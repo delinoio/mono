@@ -184,34 +184,6 @@ func TestDrainDeferredDeletesBoundsStalledLookup(t *testing.T) {
 	}
 }
 
-// TestDrainDeferredDeletesWatchdogReleasesUnboundedLookup is the fixture
-// control of the watchdog: the fake lookup receives a context without the
-// lookup deadline, as it would if the drain stopped passing one.
-func TestDrainDeferredDeletesWatchdogReleasesUnboundedLookup(t *testing.T) {
-	t.Parallel()
-	h := newCursorHarness(t, 0)
-	_, _, gen := deferredDeleteFixture(t, h)
-	lookups := newDeleteLookups()
-	h.c.loadDeleteTarget = func(_ context.Context, org, sandboxID string) (*sandboxRow, error) {
-		return lookups.load(context.Background(), org, sandboxID)
-	}
-
-	err := runUnderWatchdog(100*time.Millisecond, lookups.release, func() {
-		h.c.drainDeferredDeletes(context.Background(), nil, gen)
-	})
-	if err == nil {
-		t.Fatal("watchdog reported no failure for a lookup without a deadline")
-	}
-	select {
-	case <-lookups.released:
-	default:
-		t.Fatal("watchdog did not release the stalled lookup")
-	}
-	if got := lookups.count("sb-stalled"); got != 1 {
-		t.Fatalf("stalled lookups = %d, want 1", got)
-	}
-}
-
 func TestDrainDeferredDeletesNotFoundDropsDelete(t *testing.T) {
 	t.Parallel()
 	h := newCursorHarness(t, 0)

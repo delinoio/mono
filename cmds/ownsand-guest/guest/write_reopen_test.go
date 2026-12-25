@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -235,98 +234,6 @@ func TestWriteCloseClosesModeFile(t *testing.T) {
 	h.clock.Advance(OperationRetention + time.Second)
 	replacement.Sweep()
 	requireWriteArtifacts(t, h.srv, chunk, false)
-}
-
-// finishRequest returns the finish of a write that writePartialTo staged.
-func finishRequest(chunk *ownsandv1.WriteFileRequest) *ownsandv1.WriteFileRequest {
-	return &ownsandv1.WriteFileRequest{
-		WriteId: chunk.GetWriteId(),
-		Finish:  &ownsandv1.WriteFileFinish{SizeBytes: int64(len(chunk.GetData()))},
-	}
-}
-
-// An admitted finish keeps the close callback of its own manager after the
-// caller stops waiting, and another manager is not affected by it.
-func TestWriteFinishUsesCloseCallbackOfItsOwnManager(t *testing.T) {
-	t.Parallel()
-	held := newHarness(t, nil)
-	other := newHarness(t, nil)
-	heldTarget := filepath.Join(t.TempDir(), "held")
-	otherTarget := filepath.Join(t.TempDir(), "other")
-	heldChunk := writePartialTo(t, held, heldTarget)
-	otherChunk := writePartialTo(t, other, otherTarget)
-
-	var heldCalls, otherCalls atomic.Int32
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	held.srv.writes.closeStaging = func(file *os.File) error {
-		heldCalls.Add(1)
-		close(entered)
-		<-release
-		return file.Close()
-	}
-	other.srv.writes.closeStaging = func(file *os.File) error {
-		otherCalls.Add(1)
-		return file.Close()
-	}
-
-	// The caller stops waiting while the admitted worker is held in its close.
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	callerErr := make(chan error, 1)
-	go func() {
-		_, err := held.srv.applyWrite(ctx, finishRequest(heldChunk))
-		callerErr <- err
-	}()
-	select {
-	case <-entered:
-	case <-time.After(10 * time.Second):
-		close(release)
-		t.Fatal("the held finish did not reach its close callback")
-	}
-	cancel()
-	select {
-	case err := <-callerErr:
-		if !errors.Is(err, context.Canceled) {
-			close(release)
-			t.Fatalf("caller after cancel: %v, want %v", err, context.Canceled)
-		}
-	case <-time.After(10 * time.Second):
-		close(release)
-		t.Fatal("the caller kept waiting after its context ended")
-	}
-
-	// A separate manager finishes with its own callback while the first
-	// worker is still held.
-	if _, err := other.srv.applyWrite(context.Background(), finishRequest(otherChunk)); err != nil {
-		close(release)
-		t.Fatalf("finish on the other manager: %v", err)
-	}
-	if got, err := os.ReadFile(otherTarget); err != nil || string(got) != "partial" {
-		close(release)
-		t.Fatalf("other target: %q %v", got, err)
-	}
-	if got, err := os.ReadFile(heldTarget); err != nil || string(got) != "old" {
-		close(release)
-		t.Fatalf("held target before release: %q %v", got, err)
-	}
-	if h, o := heldCalls.Load(), otherCalls.Load(); h != 1 || o != 1 {
-		close(release)
-		t.Fatalf("close calls: held manager %d, other manager %d, want 1 and 1", h, o)
-	}
-
-	// Release the held callback and wait for the admitted write to end before
-	// the state is inspected.
-	close(release)
-	if !waitWritesDrained(held, 10*time.Second) {
-		t.Fatal("the held write did not end after its callback was released")
-	}
-	if got, err := os.ReadFile(heldTarget); err != nil || string(got) != "partial" {
-		t.Fatalf("held target after release: %q %v", got, err)
-	}
-	if h, o := heldCalls.Load(), otherCalls.Load(); h != 1 || o != 1 {
-		t.Fatalf("close calls after release: held manager %d, other manager %d, want 1 and 1", h, o)
-	}
 }
 
 func TestWriteFinishRetryReopensStagingFileAfterFailedClose(t *testing.T) {

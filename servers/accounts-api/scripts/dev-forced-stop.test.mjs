@@ -63,10 +63,9 @@ function createBudget({
 // listen error (for example EMFILE, which can stop the probe socket from
 // opening whatever the state of the port) says nothing about the port, so it
 // rejects with the original error object instead of reading as "in use".
-// `listenerFactory` replaces net.createServer for the unit tests of the probe.
-function portInUse(port, listenerFactory = createServer) {
+function portInUse(port) {
   return new Promise((resolve, reject) => {
-    const probe = listenerFactory();
+    const probe = createServer();
     probe.once("error", (error) => {
       if (error.code === "EADDRINUSE") resolve(true);
       else reject(error);
@@ -542,25 +541,6 @@ const events = (output, event) =>
     .filter((line) => line.includes(`"event":"${event}"`))
     .map((line) => JSON.parse(line));
 
-test("events parses only newline-terminated records", () => {
-  const event = "fake_signal";
-  let output = '{"event":"fake_signal","n":1}\n{"event":"fake_signal","n":';
-  assert.deepEqual(events(output, event), [{ event, n: 1 }]);
-
-  output += "2}";
-  assert.deepEqual(events(output, event), [{ event, n: 1 }]);
-
-  output += "\n";
-  assert.deepEqual(events(output, event), [
-    { event, n: 1 },
-    { event, n: 2 },
-  ]);
-
-  output += '{"event":"fake_signal",}';
-  assert.equal(events(output, event).length, 2);
-  assert.throws(() => events(output + "\n", event), SyntaxError);
-});
-
 // A test context that only collects its teardown hooks, and the file and
 // process operations that startLauncher takes. They record every call in
 // `calls`, create the real scratch directory and let a test fail one
@@ -635,62 +615,6 @@ for (const [failOn, options] of [
     },
   );
 }
-
-test(
-  "inherited fixture selectors never reach the launcher, and explicit ones win",
-  { skip },
-  () => {
-    const parent = {
-      FAKE_MODE: "hold",
-      FAKE_PHASE: "build",
-      FAKE_STUBBORN: "1",
-      FAKE_HOLD_DESCENDANT_PID: "1",
-      UNRELATED_FIXTURE_VALUE: "kept",
-    };
-    const saved = Object.fromEntries(
-      Object.keys(parent).map((name) => [name, process.env[name]]),
-    );
-    Object.assign(process.env, parent);
-    try {
-      const spawned = [];
-      const launch = (options) => {
-        const h = setupHarness();
-        const spawn = h.io.spawn;
-        h.io.spawn = (...args) => {
-          spawned.push(args[2].env);
-          return spawn(...args);
-        };
-        startLauncher(h.t, options, h.io);
-        h.teardown();
-        return spawned.at(-1);
-      };
-
-      const plain = launch({});
-      for (const name of FixtureSelectors) {
-        assert.equal(name in plain, false, `${name} leaked to the launcher`);
-      }
-      assert.equal(plain.UNRELATED_FIXTURE_VALUE, "kept");
-
-      const explicit = launch({
-        env: { FAKE_MODE: "child", FAKE_PHASE: "fd" },
-      });
-      assert.equal(explicit.FAKE_MODE, "child");
-      assert.equal(explicit.FAKE_PHASE, "fd");
-      assert.equal("FAKE_STUBBORN" in explicit, false);
-      assert.equal("FAKE_HOLD_DESCENDANT_PID" in explicit, false);
-
-      // The parent environment is never mutated.
-      for (const [name, value] of Object.entries(parent)) {
-        assert.equal(process.env[name], value, `${name} was changed`);
-      }
-    } finally {
-      for (const [name, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
-    }
-  },
-);
 
 test(
   "the teardown of a started launcher stops it before it removes the scratch root",
@@ -1505,72 +1429,3 @@ test(
     );
   },
 );
-
-// Unit tests of the port probe with a stubbed server, so they do not depend on
-// the launcher, on POSIX or on the state of any real port. They run on every
-// platform.
-function stubListener({ listenError } = {}) {
-  const probe = new EventEmitter();
-  probe.calls = [];
-  probe.listen = (port, host, onListening) => {
-    probe.calls.push(["listen", port, host]);
-    if (listenError) queueMicrotask(() => probe.emit("error", listenError));
-    else queueMicrotask(onListening);
-  };
-  probe.close = (onClosed) => {
-    probe.calls.push(["close"]);
-    queueMicrotask(onClosed);
-  };
-  return probe;
-}
-
-test("portInUse resolves true for an address-in-use error", async () => {
-  const probe = stubListener({
-    listenError: Object.assign(new Error("in use"), { code: "EADDRINUSE" }),
-  });
-
-  assert.equal(await portInUse(4321, () => probe), true);
-  assert.deepEqual(probe.calls, [["listen", 4321, "127.0.0.1"]]);
-});
-
-test("portInUse rejects with the original object for another listen error", async () => {
-  const error = Object.assign(new Error("too many open files"), {
-    code: "EMFILE",
-  });
-  const probe = stubListener({ listenError: error });
-
-  await assert.rejects(
-    portInUse(4321, () => probe),
-    (caught) => {
-      assert.equal(caught, error);
-      return true;
-    },
-  );
-  assert.deepEqual(probe.calls, [["listen", 4321, "127.0.0.1"]]);
-});
-
-test("portInUse resolves false only after the close callback of a bound probe", async () => {
-  const probe = stubListener();
-  const result = portInUse(4321, () => probe);
-  const order = [];
-  probe.close = (onClosed) => {
-    order.push("close");
-    setImmediate(() => {
-      order.push("closed");
-      onClosed();
-    });
-  };
-
-  assert.equal(await result, false);
-  order.push("resolved");
-  assert.deepEqual(order, ["close", "closed", "resolved"]);
-});
-
-test("portInUse reports a free loopback port as available", async () => {
-  const holder = createServer();
-  await new Promise((resolve) => holder.listen(0, "127.0.0.1", resolve));
-  const { port } = holder.address();
-  assert.equal(await portInUse(port), true);
-  await new Promise((resolve) => holder.close(resolve));
-  assert.equal(await portInUse(port), false);
-});

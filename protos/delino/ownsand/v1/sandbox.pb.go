@@ -255,10 +255,11 @@ type Sandbox struct {
 	// Labels never contain secrets. Components never log them.
 	Labels  map[string]string    `protobuf:"bytes,14,rep,name=labels,proto3" json:"labels,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	IdleTtl *durationpb.Duration `protobuf:"bytes,15,opt,name=idle_ttl,json=idleTtl,proto3" json:"idle_ttl,omitempty"`
-	MaxTtl  *durationpb.Duration `protobuf:"bytes,16,opt,name=max_ttl,json=maxTtl,proto3" json:"max_ttl,omitempty"`
+	// Absent when the sandbox has no maximum lifetime.
+	MaxTtl *durationpb.Duration `protobuf:"bytes,16,opt,name=max_ttl,json=maxTtl,proto3" json:"max_ttl,omitempty"`
 	// The idle deadline that the agent last reported.
 	IdleDeadline *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=idle_deadline,json=idleDeadline,proto3" json:"idle_deadline,omitempty"`
-	// create_time plus max_ttl.
+	// create_time plus max_ttl. Absent when max_ttl is absent.
 	MaxDeadline   *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=max_deadline,json=maxDeadline,proto3" json:"max_deadline,omitempty"`
 	RestorePath   SandboxRestorePath     `protobuf:"varint,19,opt,name=restore_path,json=restorePath,proto3,enum=delino.ownsand.v1.SandboxRestorePath" json:"restore_path,omitempty"`
 	CreatedBy     *Principal             `protobuf:"bytes,20,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
@@ -460,9 +461,11 @@ type CreateSandboxRequest struct {
 	IdempotencyKey string         `protobuf:"bytes,2,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	Source         *SandboxSource `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
 	Resources      *Resources     `protobuf:"bytes,4,opt,name=resources,proto3" json:"resources,omitempty"`
-	// Required. Greater than zero and not greater than max_ttl.
+	// Required. Greater than zero and not greater than max_ttl, or at most 7
+	// days when max_ttl is absent.
 	IdleTtl *durationpb.Duration `protobuf:"bytes,5,opt,name=idle_ttl,json=idleTtl,proto3" json:"idle_ttl,omitempty"`
-	// Required. Greater than zero and at most 7 days.
+	// Optional. Greater than zero and at most 7 days when present. Absent means
+	// that the sandbox has no maximum lifetime.
 	MaxTtl    *durationpb.Duration `protobuf:"bytes,6,opt,name=max_ttl,json=maxTtl,proto3" json:"max_ttl,omitempty"`
 	Placement *Placement           `protobuf:"bytes,7,opt,name=placement,proto3" json:"placement,omitempty"`
 	// Absent means NETWORK_MODE_OUTBOUND.

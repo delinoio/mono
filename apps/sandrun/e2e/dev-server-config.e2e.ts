@@ -35,12 +35,17 @@ describe("development server configuration", () => {
       [
         "an empty user-info delimiter",
         "https://@api.test",
-        "must use an authority without @, tabs or line breaks",
+        "must use an authority without @ or control characters",
       ],
       [
         "an empty port on a DNS host",
         "https://api.test:",
         "must specify a port after the colon",
+      ],
+      [
+        "an empty port followed by a control character",
+        "https://api.test:\u0001",
+        "must use an authority without @ or control characters",
       ],
       [
         "an empty port on an IPv6 host",

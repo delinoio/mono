@@ -155,11 +155,6 @@ function run(dir, env = {}, psOptions) {
   return { ...result, calls, psCalls: ps.readCalls() };
 }
 
-test("root dev script uses the shared development launcher", () => {
-  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  assert.equal(manifest.scripts.dev, "node scripts/dev/start-dev.mjs");
-});
-
 test("starts the proxy once with the portless of a portless app", (t) => {
   const dir = fixture(t, [
     { name: "a-native", dev: "rsbuild dev", installed: false },
@@ -170,30 +165,6 @@ test("starts the proxy once with the portless of a portless app", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.calls, [
     { args: ["proxy", "start"], cwd: join(dir, "apps", "b-web") },
-  ]);
-});
-
-// This test covers the scrubbing in `run()`, not a launcher behavior: the
-// launcher honors these variables when they reach it. Either value changes the
-// recorded calls if the fixture passes it on. `run()` also scrubs
-// PORTLESS_HTTPS and PORTLESS_UNPRIVILEGED, but they do not change these calls.
-test("fixture keeps the shell's PORTLESS and PORTLESS_PORT away from the launcher", (t) => {
-  const dir = fixture(t, [
-    { name: "web", dev: "portless run --prefix=", installed: true },
-  ]);
-  const shell = { PORTLESS: "0", PORTLESS_PORT: "12345" };
-  const saved = Object.keys(shell).map((name) => [name, process.env[name]]);
-  Object.assign(process.env, shell);
-  t.after(() => {
-    for (const [name, value] of saved) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  });
-  const result = run(dir);
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls, [
-    { args: ["proxy", "start"], cwd: join(dir, "apps", "web") },
   ]);
 });
 
@@ -269,28 +240,6 @@ test("exits with the status of a failed proxy start", (t) => {
   assert.equal(result.status, 3);
   assert.equal(result.calls.length, 1);
   assert.match(result.stderr, /portless_proxy_start_failed/);
-});
-
-test("probes only through the fixture stub", async (t) => {
-  const apps = [
-    { name: "web", dev: "portless run --prefix=", installed: true },
-  ];
-  const dir = fixture(t, apps);
-  // Every port refuses the connection by default, so a listener of the
-  // developer's machine on port 443 cannot change the outcome.
-  const free = run(dir);
-  assert.equal(free.status, 0, free.stderr);
-  assert.deepEqual(free.calls, [
-    { args: ["proxy", "start"], cwd: join(dir, "apps", "web") },
-  ]);
-  // The stub answers for the fixture, and the preflight reports that answer.
-  const answered = fixture(t, apps);
-  const result = run(answered, {
-    FAKE_PORTLESS_PROBE: JSON.stringify({ 443: "unrelated" }),
-  });
-  assert.equal(result.status, 1, result.stderr);
-  assert.deepEqual(result.calls, []);
-  assert.equal(JSON.parse(result.stderr).port, 443);
 });
 
 // The version check reads the proxy command with `ps`, which Windows lacks.

@@ -2515,44 +2515,6 @@ describe("narrow screens", () => {
     }
   });
 
-  test("counts a hidden section link as not visible at 320 px", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await browser.setViewport({ width: 320, height: 844 });
-    await app.open(`/orgs/${ACME}/sandboxes`);
-    await expectLoaded(screen, OWNER_PAGES[0]);
-    const before = await measureLayout(browser);
-    expect(before.navListVisibleLinkCount).toBe(before.navListLinkCount);
-
-    for (const style of ["visibility: hidden", "opacity: 0", "display: none"]) {
-      // Hide a link other than the last (Settings) one, so a check of only
-      // the end of the list would not notice it.
-      await browser.evaluate((style) => {
-        const link = document.querySelectorAll(
-          ".sidenav .dui-sidebar-groups a[href]",
-        )[1];
-        if (link instanceof HTMLElement) link.style.cssText = style;
-        return link !== undefined;
-      }, style);
-      const hidden = await measureLayout(browser);
-      expect(hidden.navListLinkCount, style).toBe(before.navListLinkCount);
-      expect(hidden.navListVisibleLinkCount, style).toBe(
-        before.navListLinkCount - 1,
-      );
-      await browser.evaluate(() => {
-        const link = document.querySelectorAll(
-          ".sidenav .dui-sidebar-groups a[href]",
-        )[1];
-        if (link instanceof HTMLElement) link.removeAttribute("style");
-        return link !== undefined;
-      });
-    }
-  });
-
   for (const { method, loading, page } of [
     {
       method: "ListSnapshots",

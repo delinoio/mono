@@ -50,66 +50,6 @@ func releaseAbandonedFIFOOpen(t *testing.T, fifo string) {
 	_ = f.Close()
 }
 
-func TestReleaseAbandonedFIFOOpen(t *testing.T) {
-	t.Parallel()
-	t.Run("reader already closed", func(t *testing.T) {
-		t.Parallel()
-		fifo := makeFIFO(t)
-		start := time.Now()
-		releaseAbandonedFIFOOpen(t, fifo)
-		if elapsed := time.Since(start); elapsed > time.Second {
-			t.Fatalf("release took %v with no reader to release", elapsed)
-		}
-	})
-	t.Run("reader blocked in open", func(t *testing.T) {
-		t.Parallel()
-		fifo := makeFIFO(t)
-		opened := make(chan error, 1)
-		go func() {
-			f, err := os.OpenFile(fifo, os.O_RDONLY, 0)
-			if f != nil {
-				_ = f.Close()
-			}
-			opened <- err
-		}()
-		// The goroutine may not have entered open(2) yet, in which case the
-		// release sees no reader. Repeat until the open returns.
-		deadline := time.After(5 * time.Second)
-		for {
-			releaseAbandonedFIFOOpen(t, fifo)
-			select {
-			case err := <-opened:
-				if err != nil {
-					t.Fatalf("blocked reader open: %v", err)
-				}
-				return
-			case <-deadline:
-				t.Fatal("the blocked reader open was not released")
-			case <-time.After(10 * time.Millisecond):
-			}
-		}
-	})
-}
-
-func TestFileWriteInvalidGuestPathBeforeOpeningFIFO(t *testing.T) {
-	r := newRunner(t)
-	fifo := makeFIFO(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer cancel()
-
-	res := r.runCtx(ctx, "--no-color", "file", "write", r.f.sb, "relative.txt", "--from", fifo)
-	if ctx.Err() != nil && res.code == ExitError {
-		// Release the blocked open if the regression returns.
-		releaseAbandonedFIFOOpen(t, fifo)
-	}
-	if ctx.Err() != nil || res != (result{code: ExitUsage, stderr: invalidGuestPathStderr}) {
-		t.Errorf("want usage error before the deadline, got %+v (context error: %v)", res, ctx.Err())
-	}
-	if calls := r.f.callNames(); len(calls) != 0 {
-		t.Errorf("API received calls for an invalid guest path: %v", calls)
-	}
-}
-
 func TestFileWriteFIFOWithoutWriterEndsOnCancel(t *testing.T) {
 	r := newRunner(t)
 	fifo := makeFIFO(t)

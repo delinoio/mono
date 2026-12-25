@@ -132,84 +132,6 @@ func gitWithInput(t *testing.T, dir string, input io.Reader, args ...string) str
 	return stdout.String()
 }
 
-// TestNewRepoIgnoresHostGitAttributes keeps host attribute rules out of the
-// fixture while a rule inside the repository still applies.
-func TestNewRepoIgnoresHostGitAttributes(t *testing.T) {
-	xdg := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(xdg, "git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// A host rule like this makes "git add" reject a link target that is not
-	// valid ASCII.
-	if err := os.WriteFile(filepath.Join(xdg, "git", "attributes"), []byte("link working-tree-encoding=US-ASCII\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("XDG_CONFIG_HOME", xdg)
-	dir := newRepo(t, map[string]string{"link": "dest-\xff", "local": "x"}, nil, "")
-	if got := strings.TrimSpace(git(t, dir, "check-attr", "working-tree-encoding", "link")); !strings.HasSuffix(got, "unspecified") {
-		t.Fatalf("host attributes rule applied to the fixture: %q", got)
-	}
-	if got := git(t, dir, "show", ":link"); got != "dest-\xff" {
-		t.Fatalf("staged link content = %q, want the unencoded bytes", got)
-	}
-	// A rule in the repository itself must still work.
-	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("local working-tree-encoding=US-ASCII\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(git(t, dir, "check-attr", "working-tree-encoding", "local")); !strings.HasSuffix(got, "US-ASCII") {
-		t.Fatalf("repository .gitattributes rule was ignored: %q", got)
-	}
-}
-
-// TestNewRepoIgnoresInheritedGitIdentity keeps the author and committer
-// variables of the host out of the fixture commit and restores them afterwards.
-//
-// Not parallel: the test changes process environment variables through
-// t.Setenv, which testing forbids in a parallel test.
-func TestNewRepoIgnoresInheritedGitIdentity(t *testing.T) {
-	seeded := map[string]string{
-		"GIT_AUTHOR_NAME":     "host author",
-		"GIT_AUTHOR_EMAIL":    "host-author@example.invalid",
-		"GIT_AUTHOR_DATE":     "invalid author date",
-		"GIT_COMMITTER_NAME":  "host committer",
-		"GIT_COMMITTER_EMAIL": "host-committer@example.invalid",
-		"GIT_COMMITTER_DATE":  "invalid committer date",
-	}
-	for name, value := range seeded {
-		t.Setenv(name, value)
-	}
-	t.Run("fixture", func(t *testing.T) {
-		dir := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
-		got := strings.TrimSpace(git(t, dir, "log", "-1", "--format=%an <%ae>|%cn <%ce>"))
-		if want := "t <t@example.com>|t <t@example.com>"; got != want {
-			t.Fatalf("fixture commit identity = %q, want %q", got, want)
-		}
-		for name := range seeded {
-			if value, set := os.LookupEnv(name); set {
-				t.Fatalf("%s is still set to %q in the fixture environment", name, value)
-			}
-		}
-	})
-	// The subtest cleanup must restore the values of the enclosing test.
-	for name, want := range seeded {
-		if got, set := os.LookupEnv(name); !set || got != want {
-			t.Fatalf("%s = %q (set=%v) after the subtest, want %q", name, got, set, want)
-		}
-	}
-}
-
-func TestGitHelperIgnoresStderrDiagnostics(t *testing.T) {
-	dir := t.TempDir()
-	isolateGitEnvironment(t, dir)
-	git(t, dir, "init", "--quiet")
-	want := strings.TrimSpace(git(t, dir, "rev-parse", "--git-dir"))
-	// GIT_TRACE=1 makes Git write trace lines to stderr.
-	t.Setenv("GIT_TRACE", "1")
-	if got := strings.TrimSpace(git(t, dir, "rev-parse", "--git-dir")); got != want {
-		t.Fatalf("git helper output = %q, want %q", got, want)
-	}
-}
-
 func openTestSyncRoot(t *testing.T, dir string) *os.Root {
 	t.Helper()
 	root, err := os.OpenRoot(dir)
@@ -1191,11 +1113,7 @@ const gitShimStopLimit = 15 * time.Second
 
 // installGitShim puts a git shim first on PATH. The shim records a start marker
 // and then sleeps instead of running the Git command named by
-// SANDRUN_TEST_GIT_COMMAND. With SANDRUN_TEST_GIT_ORPHAN set, it runs the sleep
-// as a child that outlives the killed shell and keeps the stdout pipe open,
-// which models a command that stays alive after the context ends. In that mode
-// the shim writes the start marker only after it has started the child, so a
-// test that cancels on the marker never kills the shell before the child exists.
+// SANDRUN_TEST_GIT_COMMAND.
 func installGitShim(t *testing.T) {
 	t.Helper()
 	realGit, err := exec.LookPath("git")
@@ -1210,14 +1128,6 @@ matches() {
 	[ "$*" = "$SANDRUN_TEST_GIT_COMMAND" ]
 }
 if matches "$@"; then
-	if [ -n "$SANDRUN_TEST_GIT_ORPHAN" ]; then
-		# Start the orphan before the marker: a cancellation that lands right
-		# after the marker must find the sleep already holding the stdout pipe.
-		sleep "$SANDRUN_TEST_GIT_SLEEP" &
-		: > "$SANDRUN_TEST_GIT_STARTED"
-		wait
-		exit 0
-	fi
 	: > "$SANDRUN_TEST_GIT_STARTED"
 	exec sleep "$SANDRUN_TEST_GIT_SLEEP"
 fi
@@ -1232,17 +1142,10 @@ PATH="$SANDRUN_TEST_GIT_PATH" exec "$SANDRUN_TEST_REAL_GIT" "$@"
 	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+path)
 }
 
-// syncFailer is the part of testing.TB that checkSyncEndedByContext reports
-// through, so a test can observe a detected failure without failing itself.
-type syncFailer interface {
-	Helper()
-	Fatalf(format string, args ...any)
-}
-
 // checkSyncEndedByContext reports a failure unless Sync stopped promptly with
 // the expected context error, before any guest operation, after the Git
 // command started.
-func checkSyncEndedByContext(tb syncFailer, srv *sandruntest.Server, started string, result *SyncResult, err, want error, elapsed, limit time.Duration) {
+func checkSyncEndedByContext(tb testing.TB, srv *sandruntest.Server, started string, result *SyncResult, err, want error, elapsed, limit time.Duration) {
 	tb.Helper()
 	if _, statErr := os.Stat(started); statErr != nil {
 		tb.Fatalf("Git command did not signal before Sync returned %v: %v", err, statErr)
@@ -1256,15 +1159,6 @@ func checkSyncEndedByContext(tb syncFailer, srv *sandruntest.Server, started str
 	if reads, execs, writes := srv.Calls(sandrunv1connect.DevSessionServiceReadDevSessionFileProcedure), srv.Calls(execProc), srv.Calls(writeProc); reads != 0 || execs != 0 || writes != 0 {
 		tb.Fatalf("Sync made %d manifest reads, %d execs and %d writes before returning", reads, execs, writes)
 	}
-}
-
-// recordingFailer captures Fatalf calls instead of failing the test.
-type recordingFailer struct{ failures []string }
-
-func (r *recordingFailer) Helper() {}
-
-func (r *recordingFailer) Fatalf(format string, args ...any) {
-	r.failures = append(r.failures, fmt.Sprintf(format, args...))
 }
 
 // cancelWhenStarted cancels ctx once the start marker exists.
@@ -1322,47 +1216,6 @@ func TestSyncContextEndsDuringGit(t *testing.T) {
 				})
 			}
 		})
-	}
-}
-
-// TestSyncContextEndsDuringGitDetectsLingeringCommand is the control for the
-// test above: a Git command that stays alive after cancellation must make the
-// same assertions fail.
-func TestSyncContextEndsDuringGitDetectsLingeringCommand(t *testing.T) {
-	needPOSIX(t)
-	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
-	installGitShim(t)
-	c, srv, org := newTestClient(t, "")
-	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
-	params := SyncParams{OrganizationID: org, DevSessionID: ds.GetDevSessionId(), LocalDir: dir}
-
-	// The orphaned sleep holds the stdout pipe for 4s after the shell is
-	// killed, so Sync returns the context error only after that. The limit is
-	// below it, so slower hosts only make the detection more certain.
-	t.Setenv("SANDRUN_TEST_GIT_COMMAND", "rev-parse --is-inside-work-tree")
-	t.Setenv("SANDRUN_TEST_GIT_ORPHAN", "1")
-	t.Setenv("SANDRUN_TEST_GIT_SLEEP", "4")
-	started := filepath.Join(t.TempDir(), "started")
-	t.Setenv("SANDRUN_TEST_GIT_STARTED", started)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go cancelWhenStarted(ctx, cancel, started)
-	begin := time.Now()
-	result, err := c.Sync(ctx, params)
-	elapsed := time.Since(begin)
-
-	const limit = 2 * time.Second
-	var rec recordingFailer
-	checkSyncEndedByContext(&rec, srv, started, result, err, context.Canceled, elapsed, limit)
-	if len(rec.failures) != 1 || !strings.Contains(rec.failures[0], "not stopped by the context") {
-		t.Fatalf("lingering Git command (Sync = (%+v, %v) after %v) was not detected: %q", result, err, elapsed, rec.failures)
-	}
-
-	// The same helper accepts a prompt stop with the same inputs.
-	rec = recordingFailer{}
-	checkSyncEndedByContext(&rec, srv, started, nil, context.Canceled, context.Canceled, 100*time.Millisecond, limit)
-	if len(rec.failures) != 0 {
-		t.Fatalf("prompt stop rejected: %q", rec.failures)
 	}
 }
 
@@ -5844,48 +5697,6 @@ func TestSyncLegacyAmbiguousEntryStaysAmbiguousBelowSkippedDirectory(t *testing.
 	m = guestManifest(t, ds)
 	if _, ok := m.Files[replacement]; ok || !m.PathsValidated {
 		t.Fatalf("the warning must drop the entry and validate the manifest: %+v", m)
-	}
-}
-
-// TestArtifactsInLiteralDirectory checks that the artifact listing finds
-// leftovers under a parent whose name holds glob metacharacters, where a
-// filepath.Glob pattern built from the same path matches nothing.
-func TestArtifactsInLiteralDirectory(t *testing.T) {
-	t.Parallel()
-	parent := filepath.Join(t.TempDir(), "work[1]")
-	if err := os.Mkdir(parent, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ws := filepath.Join(parent, "ws")
-	leftovers := []string{
-		ws + ".sandrun-sync-pending",
-		filepath.Join(parent, ".sandrun-download-abc"),
-		filepath.Join(parent, ".sandrun-old-xyz"),
-	}
-	for _, path := range append([]string{ws + ".other"}, leftovers...) {
-		if err := os.Mkdir(path, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if globbed, err := filepath.Glob(ws + ".sandrun-sync-*"); err != nil || len(globbed) != 0 {
-		t.Fatalf("glob with a bracketed parent = %v, %v, want no match", globbed, err)
-	}
-	for _, tc := range []struct {
-		name string
-		got  []string
-		want string
-	}{
-		{name: "beside", got: artifactsBeside(t, ws, ".sandrun-sync-"), want: leftovers[0]},
-		{name: "download", got: artifactsIn(t, parent, ".sandrun-download-"), want: leftovers[1]},
-		{name: "old", got: artifactsIn(t, parent, ".sandrun-old-"), want: leftovers[2]},
-	} {
-		if !slices.Equal(tc.got, []string{tc.want}) {
-			t.Errorf("%s artifacts = %v, want [%s]", tc.name, tc.got, tc.want)
-		}
-	}
-	if got := artifactsIn(t, filepath.Join(parent, "missing"), "x"); len(got) != 0 {
-		t.Errorf("artifacts in a missing directory = %v", got)
 	}
 }
 

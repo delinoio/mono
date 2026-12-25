@@ -74,6 +74,7 @@ import {
   formatMib,
   formatPlainNumber,
   formatTime,
+  maxDeadlineText,
   labels,
   MAX_INT32,
 } from "../format.ts";
@@ -628,7 +629,7 @@ function SandboxRow({
       <td>{deviceName ?? <ShortId id={s.deviceId} />}</td>
       <td>{resourcesText(s.resources, i18n)}</td>
       <td>{ended ? "—" : formatTime(s.idleDeadline, i18n.lang)}</td>
-      <td>{ended ? "—" : formatTime(s.maxDeadline, i18n.lang)}</td>
+      <td>{maxDeadlineText(s, i18n)}</td>
       <td className="wrap">
         <LabelList labels={s.labels} />
       </td>
@@ -756,6 +757,7 @@ function CreateSandboxDialog({
   const [disk, setDisk] = useState<number | null>(20);
   const [idleMinutes, setIdleMinutes] = useState<number | null>(60);
   const [maxHours, setMaxHours] = useState<number | null>(24);
+  const [noMaxTtl, setNoMaxTtl] = useState(false);
   const [network, setNetwork] = useState(String(NetworkMode.OUTBOUND));
   const [device, setDevice] = useState(ALL);
   const [labelText, setLabelText] = useState("");
@@ -769,6 +771,7 @@ function CreateSandboxDialog({
     disk,
     idleMinutes,
     maxHours,
+    noMaxTtl,
     network,
     device,
     labelText,
@@ -924,6 +927,7 @@ function CreateSandboxDialog({
             idleMinutes:
               idleTtlDraft.current?.valueOutsideBounds() ?? idleMinutes,
             maxHours: maxTtlDraft.current?.valueOutsideBounds() ?? maxHours,
+            noMaxTtl,
           };
           const memoryValue = memoryDraft.current?.isInvalid()
             ? Number.NaN
@@ -963,7 +967,8 @@ function CreateSandboxDialog({
             memory: memoryValue!,
             disk: disk!,
             idleMinutes: idleMinutes!,
-            maxHours: maxHours!,
+            maxHours,
+            noMaxTtl,
             network,
             device: selectedDevice ? selectedDevice.deviceId : ALL,
             labelText,
@@ -989,7 +994,10 @@ function CreateSandboxDialog({
                 diskGib: BigInt(disk!),
               },
               idleTtl: { seconds: BigInt(Math.round(idleMinutes! * 60)) },
-              maxTtl: { seconds: BigInt(Math.round(maxHours! * 3600)) },
+              // An absent maximum TTL means no maximum lifetime.
+              maxTtl: noMaxTtl
+                ? undefined
+                : { seconds: BigInt(Math.round(maxHours! * 3600)) },
               placement: selectedDevice
                 ? { deviceId: selectedDevice.deviceId }
                 : undefined,
@@ -1235,7 +1243,7 @@ function CreateSandboxDialog({
           decrementLabel={t("common.decrease")}
           incrementLabel={t("common.increase")}
           value={shown.maxHours}
-          disabled={fieldsLocked}
+          disabled={fieldsLocked || shown.noMaxTtl}
           onValueChange={setMaxHours}
           integerBoundsDraftRef={maxTtlDraft}
           min={1}
@@ -1243,6 +1251,13 @@ function CreateSandboxDialog({
           error={errors.max}
         />
       </div>
+      <Checkbox
+        label={t("sandboxes.createDialog.noMaxTtl")}
+        description={t("sandboxes.createDialog.noMaxTtlDescription")}
+        checked={shown.noMaxTtl}
+        disabled={fieldsLocked}
+        onCheckedChange={(checked) => setNoMaxTtl(checked === true)}
+      />
       <div className="field-row">
         <Select
           label={t("sandboxes.createDialog.network")}

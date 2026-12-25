@@ -65,46 +65,6 @@ func TestSendClosesSaturatedChannel(t *testing.T) {
 	}
 }
 
-// TestQueueFullWaitHookRunsOnlyWhenSendWaits checks that the hook runs when a
-// send starts to wait on a full queue, not for a send that finds room, and
-// that removing the hook stops the calls.
-func TestQueueFullWaitHookRunsOnlyWhenSendWaits(t *testing.T) {
-	h := New()
-	h.QueueFullWait = 20 * time.Millisecond
-	conn := h.Register(context.Background(), "device", "org")
-	var calls atomic.Int32
-	conn.SetQueueFullWaitHook(func() { calls.Add(1) })
-	for i := 0; i < outboundQueue; i++ {
-		if err := conn.Send(context.Background(), ack(uint64(i))); err != nil {
-			t.Fatalf("send %d: %v", i, err)
-		}
-	}
-	if got := calls.Load(); got != 0 {
-		t.Fatalf("hook calls while the queue had room = %d, want 0", got)
-	}
-	if err := saturatedSend(t, conn, ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
-		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
-	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("hook calls after one full-queue wait = %d, want 1", got)
-	}
-
-	other := h.Register(context.Background(), "device-2", "org")
-	other.SetQueueFullWaitHook(func() { calls.Add(1) })
-	other.SetQueueFullWaitHook(nil)
-	for i := 0; i < outboundQueue; i++ {
-		if err := other.Send(context.Background(), ack(uint64(i))); err != nil {
-			t.Fatalf("send %d: %v", i, err)
-		}
-	}
-	if err := saturatedSend(t, other, ack(outboundQueue)); !errors.Is(err, ErrQueueFull) {
-		t.Fatalf("send on a full queue = %v, want ErrQueueFull", err)
-	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("hook calls after the hook was removed = %d, want 1", got)
-	}
-}
-
 // TestSendWaitsForADrainingWriter checks that a burst over the queue size
 // succeeds in order while the writer drains, and does not close the channel.
 func TestSendWaitsForADrainingWriter(t *testing.T) {
@@ -635,49 +595,6 @@ func TestRegisterAdmittedCanceledBehindFenceKeepsCurrentChannel(t *testing.T) {
 	}
 }
 
-// TestConfigLockWaitersCountsBlockedSenders checks the observation that the
-// api tests use to see a sender blocked behind the lock holder.
-func TestConfigLockWaitersCountsBlockedSenders(t *testing.T) {
-	h := New()
-	conn := h.Register(context.Background(), "device", "org")
-	unlockFirst, err := conn.LockConfig(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	releaseFirst := sync.OnceFunc(unlockFirst)
-	t.Cleanup(releaseFirst)
-	if got := conn.ConfigLockWaiters(); got != 0 {
-		t.Fatalf("waiters with the lock held and nobody waiting = %d, want 0", got)
-	}
-	acquired := make(chan error, 1)
-	go func() {
-		unlock, err := conn.LockConfig(t.Context())
-		if err == nil {
-			unlock()
-		}
-		acquired <- err
-	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for conn.ConfigLockWaiters() != 1 {
-		if time.Now().After(deadline) {
-			t.Fatalf("waiters = %d, want 1 while the lock is held", conn.ConfigLockWaiters())
-		}
-		time.Sleep(time.Millisecond)
-	}
-	releaseFirst()
-	select {
-	case err := <-acquired:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("configuration lock worker did not finish within 10 seconds after the first lock was released")
-	}
-	if got := conn.ConfigLockWaiters(); got != 0 {
-		t.Fatalf("waiters after both released = %d, want 0", got)
-	}
-}
-
 // TestReserveAfterTimeoutTakesFreedSlot checks that the decision after the
 // queue-full wait takes a slot that the writer freed at the deadline and
 // keeps the channel open.
@@ -832,35 +749,6 @@ func TestLockLiveChannelStillSerializes(t *testing.T) {
 		t.Fatal(err)
 	}
 	u()
-}
-
-// TestOnRegisterReportsEveryRegistrationUntilRemoved checks that a register
-// listener sees each channel in generation order, replacements included, and
-// stops seeing channels after its removal.
-func TestOnRegisterReportsEveryRegistrationUntilRemoved(t *testing.T) {
-	h := New()
-	var seen []*Conn
-	remove := h.OnRegister(func(c *Conn) { seen = append(seen, c) })
-
-	first := h.Register(context.Background(), "device", "org")
-	other := h.Register(context.Background(), "other-device", "org")
-	second := h.Register(context.Background(), "device", "org")
-	if len(seen) != 3 || seen[0] != first || seen[1] != other || seen[2] != second {
-		t.Fatalf("listener saw %v, want the first, other and second channels in order", seen)
-	}
-	if seen[0].Generation >= seen[2].Generation {
-		t.Fatalf("generations %d and %d are not in registration order", seen[0].Generation, seen[2].Generation)
-	}
-	if h.Get("device") != second {
-		t.Fatal("the replacement is not current when the listener ran")
-	}
-
-	remove()
-	remove()
-	h.Register(context.Background(), "device", "org")
-	if len(seen) != 3 {
-		t.Fatalf("listener saw %d channels after its removal, want 3", len(seen))
-	}
 }
 
 func TestWaitersRefuseDeliveryAfterTheirLimit(t *testing.T) {

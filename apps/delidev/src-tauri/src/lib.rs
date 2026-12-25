@@ -10,11 +10,23 @@
 mod app_info;
 #[cfg(desktop)]
 mod byoa;
+mod commands;
+mod connections;
+mod error;
 mod logging;
+mod operation;
+mod secret;
+mod service;
 #[cfg(desktop)]
 mod updater;
+mod vault;
+
+use std::sync::Arc;
 
 use app_info::AppInfo;
+use connections::Connections;
+use tauri::Manager;
+use vault::{Vault, key_store::SystemKeyStore};
 
 /// Returns the build and runtime details that the frontend shows.
 #[tauri::command]
@@ -42,7 +54,24 @@ pub fn run() {
     );
 
     let app = runtime_builder()
-        .invoke_handler(tauri::generate_handler![app_info])
+        // A second `setup` replaces the first one, so this is the only one.
+        .setup(|app| {
+            let vault = Vault::new(app.path().app_data_dir()?, Arc::new(SystemKeyStore));
+            app.manage(Connections::new(Arc::new(vault)));
+            #[cfg(desktop)]
+            updater::start(app.handle())?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            app_info,
+            commands::services_list,
+            commands::vault_status,
+            commands::vault_reset,
+            commands::connections_list,
+            commands::connection_create,
+            commands::connection_update,
+            commands::connection_delete,
+        ])
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");
     app.run(|_app, _event| {
@@ -53,14 +82,13 @@ pub fn run() {
     });
 }
 
-/// Selects the CEF runtime on desktop targets, adds the plugin for `byoa`,
-/// which mobile targets cannot start, and starts the automatic updates.
+/// Selects the CEF runtime on desktop targets and adds the plugin for `byoa`,
+/// which mobile targets cannot start.
 #[cfg(desktop)]
 fn runtime_builder() -> tauri::Builder<tauri::DynRuntime> {
     tauri::Builder::default()
         .runtime(tauri_runtime_cef::Cef::default())
         .plugin(byoa::plugin())
-        .setup(|app| Ok(updater::start(app.handle())?))
 }
 
 /// Selects the system webview runtime on mobile targets.

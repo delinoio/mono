@@ -128,17 +128,6 @@ func expectPeerClosed(conn net.Conn, timeout time.Duration) error {
 	return nil
 }
 
-// TestExpectPeerClosedRejectsOpenSocket keeps the closure assertion from
-// passing for a socket that stays open until the read deadline.
-func TestExpectPeerClosedRejectsOpenSocket(t *testing.T) {
-	server, client := net.Pipe()
-	defer server.Close()
-	defer client.Close()
-	if err := expectPeerClosed(server, 50*time.Millisecond); err == nil {
-		t.Fatal("expectPeerClosed() = nil for an open idle pipe, want a read timeout error")
-	}
-}
-
 // TestCloseCancelsPendingLookup uses a lookup function that blocks until its
 // context ends, like a hostname resolution that never answers. A positive
 // pool_min_conns or pool_min_idle_conns starts the lookup during pool

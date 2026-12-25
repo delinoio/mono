@@ -84,6 +84,10 @@ message DeviceCapabilities {
   // the deduction stays. Agent-channel only: the DeviceService never returns
   // it.
   repeated string disk_setup_complete_sandbox_ids = 9;
+  // True when the agent accepts a create without max_ttl. An agent that
+  // predates the field rejects such a create, so the scheduler does not place
+  // a sandbox without max_ttl on a device that does not report it.
+  bool optional_max_ttl_supported = 10;
 }
 
 // Resources that the sandboxes of a device use together.

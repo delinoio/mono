@@ -5,6 +5,7 @@ package routing
 import (
 	"cmp"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ type State struct {
 	Sessions        map[string]preference
 	Providers       map[string]Health
 	KeyBlockedUntil map[string]time.Time
+	KeyBlocks       map[string]block `json:",omitempty"`
 	Quotas          map[string]Quota
 }
 
@@ -27,6 +29,9 @@ const (
 	Timeout      Outcome = "timeout"
 	Unauthorized Outcome = "unauthorized"
 	Throttled    Outcome = "throttled"
+	// Exhausted means that the provider reports no balance, quota or
+	// subscription for the credential.
+	Exhausted Outcome = "exhausted"
 )
 
 type HealthConfig struct {
@@ -86,19 +91,33 @@ func (s *State) setHealth(c Candidate, h Health) {
 	s.Providers[c.providerID()] = h
 }
 
-// Observe accepts both completed probes and actual attempts. Key failures
-// must never count toward the provider's outage threshold.
+// Observe accepts actual attempts. Key failures must never count toward the
+// provider's outage threshold.
 func (s *State) Observe(c Candidate, result Outcome, latency time.Duration, now time.Time, cfg HealthConfig) {
+	s.observe(c, result, nil, false, latency, now, cfg)
+}
+
+// ObserveResponse also reads the recovery time from the response headers.
+func (s *State) ObserveResponse(c Candidate, result Outcome, header http.Header, latency time.Duration, now time.Time, cfg HealthConfig) {
+	s.observe(c, result, header, false, latency, now, cfg)
+}
+
+// ObserveProbe accepts a completed health probe.
+func (s *State) ObserveProbe(c Candidate, result Outcome, header http.Header, latency time.Duration, now time.Time, cfg HealthConfig) {
+	s.observe(c, result, header, true, latency, now, cfg)
+}
+
+func (s *State) observe(c Candidate, result Outcome, header http.Header, probe bool, latency time.Duration, now time.Time, cfg HealthConfig) {
+	started := now.Add(-max(0, latency))
 	switch result {
-	case Unauthorized, Throttled:
-		if s.KeyBlockedUntil == nil {
-			s.KeyBlockedUntil = map[string]time.Time{}
-		}
-		cooldown := cfg.KeyCooldown
-		if cooldown <= 0 {
-			cooldown = time.Minute
-		}
-		s.KeyBlockedUntil[c.keyID()] = now.Add(cooldown)
+	case Unauthorized:
+		s.refuse(c, BlockUnauthorized, header, started, now, cfg)
+		return
+	case Throttled:
+		s.refuse(c, BlockThrottled, header, started, now, cfg)
+		return
+	case Exhausted:
+		s.refuse(c, BlockExhausted, header, started, now, cfg)
 		return
 	case Success, Failure, Timeout:
 	default:
@@ -110,13 +129,7 @@ func (s *State) Observe(c Candidate, result Outcome, latency time.Duration, now 
 	// Incremental mean avoids overflowing a running duration total.
 	h.Latency += (max(0, latency) - h.Latency) / time.Duration(h.Attempts)
 	if result == Success {
-		// Plan and ClaimProbe never admit a key during its cooldown, so a
-		// success observed while the cooldown is active came from an attempt
-		// admitted before a concurrent attempt established it. That success
-		// does not show that the limit has reset. Drop only expired entries.
-		if key := c.keyID(); !now.Before(s.KeyBlockedUntil[key]) {
-			delete(s.KeyBlockedUntil, key)
-		}
+		s.recover(c, probe, started, now)
 		h.Successes++
 		h.ConsecutiveFailures = 0
 		h.ConsecutiveSuccesses++
@@ -144,14 +157,25 @@ func (s *State) Observe(c Candidate, result Outcome, latency time.Duration, now 
 }
 
 // A nil counter is unknown, never equivalent to zero. Expired counters
-// become unknown until a provider supplies a fresh observation.
+// become unknown until a provider supplies a fresh observation. An assumed
+// reset ends counterWindow after the observation because the provider gave no
+// usable time.
 type Quota struct {
-	Requests, Tokens                       *int64
-	RequestsReset, TokensReset, ObservedAt time.Time
+	Requests, Tokens                         *int64
+	RequestsReset, TokensReset, ObservedAt   time.Time
+	RequestsResetAssumed, TokensResetAssumed bool `json:",omitempty"`
 }
 
+const (
+	// counterWindow bounds a counter without a usable reset. Providers count
+	// requests and tokens per minute.
+	counterWindow = time.Minute
+	// maxCounterSeconds separates a bare number of seconds from an epoch time.
+	maxCounterSeconds = 31 * 24 * time.Hour
+)
+
 func current(n *int64, reset, now time.Time) *int64 {
-	if n == nil || (!reset.IsZero() && !now.Before(reset)) {
+	if n == nil || !now.Before(reset) {
 		return nil
 	}
 	value := *n
@@ -160,6 +184,13 @@ func current(n *int64, reset, now time.Time) *int64 {
 
 func (s *State) Quota(c Candidate, now time.Time) Quota {
 	q := s.Quotas[c.quotaID()]
+	// Older versions stored a counter without a reset, which never expired.
+	if q.Requests != nil && q.RequestsReset.IsZero() {
+		q.RequestsReset, q.RequestsResetAssumed = q.ObservedAt.Add(counterWindow), true
+	}
+	if q.Tokens != nil && q.TokensReset.IsZero() {
+		q.TokensReset, q.TokensResetAssumed = q.ObservedAt.Add(counterWindow), true
+	}
 	q.Requests = current(q.Requests, q.RequestsReset, now)
 	q.Tokens = current(q.Tokens, q.TokensReset, now)
 	return q
@@ -169,6 +200,9 @@ func (q Quota) exhausted(tokens int64) bool {
 	return (q.Requests != nil && *q.Requests <= 0) ||
 		(q.Tokens != nil && (*q.Tokens <= 0 || *q.Tokens < tokens))
 }
+
+// ErrQuota reports that concurrent work used the remaining provider quota.
+var ErrQuota = errors.New("quota unavailable")
 
 func headroom(n *int64) int64 {
 	if n == nil {
@@ -187,7 +221,7 @@ func compareQuota(a, b Quota) int {
 func (s *State) Consume(c Candidate, tokens int64, now time.Time) error {
 	q := s.Quota(c, now)
 	if tokens < 0 || q.exhausted(tokens) {
-		return errors.New("quota unavailable")
+		return ErrQuota
 	}
 	if q.Requests != nil {
 		*q.Requests--
@@ -201,7 +235,17 @@ func (s *State) Consume(c Candidate, tokens int64, now time.Time) error {
 	return nil
 }
 
-func readCounter(h http.Header, unit string, now time.Time) (*int64, time.Time) {
+// seconds reads a bare number of seconds up to limit. It rejects larger
+// numbers, such as an epoch time, instead of guessing their unit.
+func seconds(value string, limit time.Duration) (time.Duration, bool) {
+	n, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(n) || n < 0 || n > limit.Seconds() {
+		return 0, false
+	}
+	return time.Duration(n * float64(time.Second)), true
+}
+
+func readCounter(h http.Header, unit string, now time.Time) (n *int64, reset time.Time, assumed bool) {
 	for _, prefix := range []string{"X-Ratelimit-", "Anthropic-Ratelimit-"} {
 		remaining, reset := "Remaining-"+unit, "Reset-"+unit
 		if strings.HasPrefix(prefix, "Anthropic") {
@@ -212,36 +256,42 @@ func readCounter(h http.Header, unit string, now time.Time) (*int64, time.Time) 
 			continue
 		}
 		value := h.Get(prefix + reset)
+		// Azure OpenAI documents a bare number of seconds.
+		if d, ok := seconds(value, maxCounterSeconds); ok {
+			return &n, now.Add(d), false
+		}
 		if d, err := time.ParseDuration(value); err == nil && d >= 0 {
-			return &n, now.Add(d)
+			return &n, now.Add(d), false
 		}
 		if t, err := time.Parse(time.RFC3339, value); err == nil {
-			return &n, t
+			return &n, t, false
 		}
-		return &n, time.Time{}
+		return &n, now.Add(counterWindow), true
 	}
-	return nil, time.Time{}
+	return nil, time.Time{}, false
 }
 
 // A provider snapshot can predate concurrent local reservations. Within
 // each active window headers can tighten the remaining allowance, but
-// only expiry can replenish it. Keep a known reset if a header omits it.
-func reconcileCounter(remaining *int64, reset time.Time, observed *int64, next time.Time) (*int64, time.Time) {
+// only expiry can replenish it. Keep a known reset if a header omits it, and
+// replace an assumed reset only with a known one, so that steady traffic
+// cannot extend the assumed window.
+func reconcileCounter(remaining *int64, reset time.Time, assumed bool, observed *int64, next time.Time, nextAssumed bool) (*int64, time.Time, bool) {
 	if observed == nil {
-		return remaining, reset
+		return remaining, reset, assumed
 	}
 	if remaining != nil {
 		*observed = min(*remaining, *observed)
-		if !reset.IsZero() {
-			next = reset
+		if !assumed || nextAssumed {
+			next, nextAssumed = reset, assumed
 		}
 	}
-	return observed, next
+	return observed, next, nextAssumed
 }
 
 func (s *State) UpdateQuota(c Candidate, h http.Header, now time.Time) {
-	requests, rr := readCounter(h, "Requests", now)
-	tokens, tr := readCounter(h, "Tokens", now)
+	requests, rr, ra := readCounter(h, "Requests", now)
+	tokens, tr, ta := readCounter(h, "Tokens", now)
 	if requests == nil && tokens == nil {
 		return
 	}
@@ -249,8 +299,8 @@ func (s *State) UpdateQuota(c Candidate, h http.Header, now time.Time) {
 	if now.Before(q.ObservedAt) {
 		return
 	}
-	q.Requests, q.RequestsReset = reconcileCounter(q.Requests, q.RequestsReset, requests, rr)
-	q.Tokens, q.TokensReset = reconcileCounter(q.Tokens, q.TokensReset, tokens, tr)
+	q.Requests, q.RequestsReset, q.RequestsResetAssumed = reconcileCounter(q.Requests, q.RequestsReset, q.RequestsResetAssumed, requests, rr, ra)
+	q.Tokens, q.TokensReset, q.TokensResetAssumed = reconcileCounter(q.Tokens, q.TokensReset, q.TokensResetAssumed, tokens, tr, ta)
 	q.ObservedAt = now
 	if s.Quotas == nil {
 		s.Quotas = map[string]Quota{}

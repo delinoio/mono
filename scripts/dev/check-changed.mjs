@@ -392,6 +392,7 @@ export function selectSteps(
         (path) =>
           path.startsWith("protos/") ||
           path.startsWith("oss/gateway/proto/") ||
+          path.startsWith("oss/delidev/proto/") ||
           path === "scripts/protos.sh",
       )
     ) {
@@ -520,6 +521,11 @@ export function main(argv, { stdout = process.stdout } = {}) {
   if (selection.e2e && !values.e2e) {
     stdout.write(
       "check_changed_note the change selects the e2e suites; CI runs them, or rerun with --e2e\n",
+    );
+  }
+  if (selection.e2eApi) {
+    stdout.write(
+      "check_changed_note the change selects the real API browser suite; CI runs it, or run TestConsole (docs/project-ownsand.md#end-to-end-test)\n",
     );
   }
   const failed = [];

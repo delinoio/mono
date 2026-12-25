@@ -141,10 +141,8 @@ func TestPurgedRequestRunnerCleanup(t *testing.T) {
 				}
 			}
 
-			var runner *sandrunv1.Runner
-			eventually(t, "orphan runner deleted", func() bool {
-				runner = w.runner(t, runnerID)
-				return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+			runner := w.eventuallyRunner(t, "orphan runner deleted", runnerID, func(r *sandrunv1.Runner) bool {
+				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 			})
 			if runner.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP {
 				t.Fatalf("runner end reason = %s, want CLEAN_UP", runner.GetEndReason())
@@ -212,8 +210,8 @@ func TestDeleteRunnerWithPurgedRequest(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("DeleteRunner with a purged request: %v", err)
 	}
-	eventually(t, "runner deleted", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	w.eventuallyRunner(t, "runner deleted", runnerID, func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 	})
 	if r := w.runner(t, runnerID); r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER {
 		t.Fatalf("runner end reason = %s, want DELETED_BY_USER", r.GetEndReason())

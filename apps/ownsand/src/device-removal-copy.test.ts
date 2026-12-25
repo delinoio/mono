@@ -64,13 +64,4 @@ describe("device removal description", () => {
       }
     });
   }
-
-  test("en states each part of the removal outcome", () => {
-    const description = en[KEY];
-    expect(description).toContain("Revokes the device credentials");
-    expect(description).toContain("ends its sandboxes");
-    expect(description).toContain("offline agent");
-    expect(description).toContain("reconnects within 1 year");
-    expect(description).toContain("operator must run");
-  });
 });

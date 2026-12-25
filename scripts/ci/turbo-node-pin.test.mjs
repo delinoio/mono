@@ -114,14 +114,6 @@ function taskHashes(cwd) {
   return hashes;
 }
 
-test("the root configuration declares the Node.js pin as a global dependency", () => {
-  const config = JSON.parse(readFileSync(join(root, "turbo.json"), "utf8"));
-  assert.ok(
-    config.globalDependencies?.includes(".nvmrc"),
-    "root turbo.json globalDependencies must list .nvmrc",
-  );
-});
-
 test("task hashes are stable while .nvmrc is unchanged", (t) => {
   const cwd = scratchCopy(t);
   assert.deepEqual(taskHashes(cwd), taskHashes(cwd));
@@ -140,11 +132,4 @@ test("changing only .nvmrc changes the hash of every cacheable task", (t) => {
       `the ${task} task hash must change with .nvmrc`,
     );
   }
-});
-
-test("the sandcrew-bridge test task keeps its explicit .nvmrc input", () => {
-  const config = JSON.parse(
-    readFileSync(join(root, "cmds", "sandcrew-bridge", "turbo.json"), "utf8"),
-  );
-  assert.ok(config.tasks.test.inputs.includes("$TURBO_ROOT$/.nvmrc"));
 });

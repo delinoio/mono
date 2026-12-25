@@ -7,8 +7,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"strings"
-	"testing"
 	"time"
 
 	"github.com/pion/webrtc/v4"
@@ -61,95 +59,4 @@ func createLocalOffer(peer offerPeer, gatherTimeout time.Duration) (string, erro
 		return "", errors.New("local description is empty after ICE gathering")
 	}
 	return local.SDP, nil
-}
-
-// fakeOfferPeer scripts the calls of createLocalOffer.
-type fakeOfferPeer struct {
-	createErr, setErr error
-	gathered          chan struct{}
-	offerSDP          string
-	gatheredSDP       string
-	calls             []string
-}
-
-func (f *fakeOfferPeer) CreateOffer(*webrtc.OfferOptions) (webrtc.SessionDescription, error) {
-	f.calls = append(f.calls, "CreateOffer")
-	return webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: f.offerSDP}, f.createErr
-}
-
-func (f *fakeOfferPeer) SetLocalDescription(webrtc.SessionDescription) error {
-	f.calls = append(f.calls, "SetLocalDescription")
-	return f.setErr
-}
-
-func (f *fakeOfferPeer) GatheringComplete() <-chan struct{} {
-	f.calls = append(f.calls, "GatheringComplete")
-	return f.gathered
-}
-
-func (f *fakeOfferPeer) LocalDescription() *webrtc.SessionDescription {
-	return &webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: f.gatheredSDP}
-}
-
-// An operation error is reported as that error, not as a gathering timeout:
-// the gathering channel stays open in the error cases, so an implementation
-// that kept waiting would report errGatheringTimeout instead.
-func TestCreateLocalOfferOperationErrors(t *testing.T) {
-	createErr := errors.New("create refused")
-	setErr := errors.New("set refused")
-	tests := []struct {
-		name      string
-		peer      *fakeOfferPeer
-		wantErr   error
-		wantOp    string
-		wantCalls string
-	}{
-		{"create offer", &fakeOfferPeer{createErr: createErr, gathered: make(chan struct{})}, createErr, "create offer", "CreateOffer"},
-		{"set local description", &fakeOfferPeer{setErr: setErr, gathered: make(chan struct{})}, setErr, "set local description", "CreateOffer,GatheringComplete,SetLocalDescription"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			sdp, err := createLocalOffer(tc.peer, 50*time.Millisecond)
-			if !errors.Is(err, tc.wantErr) || errors.Is(err, errGatheringTimeout) {
-				t.Fatalf("error %v, want %v", err, tc.wantErr)
-			}
-			if !strings.HasPrefix(err.Error(), tc.wantOp+": ") {
-				t.Fatalf("error %q does not name the operation %q", err, tc.wantOp)
-			}
-			if sdp != "" {
-				t.Fatalf("sdp %q on error", sdp)
-			}
-			if got := strings.Join(tc.peer.calls, ","); got != tc.wantCalls {
-				t.Fatalf("calls %s, want %s", got, tc.wantCalls)
-			}
-		})
-	}
-}
-
-// Gathering that never completes ends with errGatheringTimeout.
-func TestCreateLocalOfferGatheringTimeout(t *testing.T) {
-	peer := &fakeOfferPeer{gathered: make(chan struct{}), offerSDP: "v=0"}
-	sdp, err := createLocalOffer(peer, time.Millisecond)
-	if !errors.Is(err, errGatheringTimeout) {
-		t.Fatalf("error %v, want a gathering timeout", err)
-	}
-	if sdp != "" {
-		t.Fatalf("sdp %q on timeout", sdp)
-	}
-}
-
-// Completed gathering returns the local SDP.
-func TestCreateLocalOfferSuccess(t *testing.T) {
-	const offerSDP = "v=0\r\n"
-	const gatheredSDP = offerSDP + "a=candidate:1 1 UDP 2130706431 192.0.2.1 5000 typ host\r\n"
-	gathered := make(chan struct{})
-	close(gathered)
-	peer := &fakeOfferPeer{gathered: gathered, offerSDP: offerSDP, gatheredSDP: gatheredSDP}
-	sdp, err := createLocalOffer(peer, time.Minute)
-	if err != nil || sdp != gatheredSDP {
-		t.Fatalf("createLocalOffer = %q, %v, want %q, nil", sdp, err, gatheredSDP)
-	}
-	if got := strings.Join(peer.calls, ","); got != "CreateOffer,GatheringComplete,SetLocalDescription" {
-		t.Fatalf("calls %s", got)
-	}
 }

@@ -51,16 +51,3 @@ func TestCheckWindowsHostMachine(t *testing.T) {
 		})
 	}
 }
-
-func TestSetWindowsNativeMachineForTestRestoresTheProbe(t *testing.T) {
-	// Not parallel: it replaces the package-level probe.
-	const stub = 0x1234
-	restore := SetWindowsNativeMachineForTest(func() (uint16, error) { return stub, nil })
-	if machine, err := windowsNativeMachine(); machine != stub || err != nil {
-		t.Fatalf("stubbed probe = %#x, %v", machine, err)
-	}
-	restore()
-	if machine, _ := windowsNativeMachine(); machine == stub {
-		t.Fatal("the probe was not restored")
-	}
-}

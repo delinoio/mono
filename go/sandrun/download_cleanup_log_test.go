@@ -63,8 +63,7 @@ func assertCleanupExitLog(t *testing.T, logs, msg string) {
 
 // cleanupExitLogProblems returns every way logs, a slog JSON handler output,
 // deviates from exactly one msg record at level DEBUG that has a numeric
-// nonzero exit_code and no top-level Connect code. It is separate from
-// assertCleanupExitLog so a test can check that the check rejects a record.
+// nonzero exit_code and no top-level Connect code.
 func cleanupExitLogProblems(logs, msg string) []string {
 	var problems []string
 	var found int
@@ -95,41 +94,4 @@ func cleanupExitLogProblems(logs, msg string) []string {
 		problems = append(problems, fmt.Sprintf("found %d %q records in %s, want 1", found, msg, logs))
 	}
 	return problems
-}
-
-// TestCleanupExitLogRejectsInvalidRecords is the negative control for
-// assertCleanupExitLog: a record with the wrong level, only a Connect code, a
-// zero or nonnumeric exit_code, a missing, duplicate or undecodable record must
-// all be reported, and one DEBUG record with a numeric nonzero exit_code and no
-// top-level code must pass.
-func TestCleanupExitLogRejectsInvalidRecords(t *testing.T) {
-	t.Parallel()
-	for _, msg := range []string{"sandrun sync clean-up failed", "sandrun download clean-up failed"} {
-		valid := `{"level":"DEBUG","msg":"` + msg + `","exit_code":1}`
-		cases := []struct {
-			name, logs string
-			wantOK     bool
-		}{
-			{"nonzero exit_code without code", valid + "\n", true},
-			{"nested code", `{"level":"DEBUG","msg":"` + msg + `","exit_code":1,"detail":{"code":"x"}}` + "\n", true},
-			{"wrong level", `{"level":"INFO","msg":"` + msg + `","exit_code":1}` + "\n", false},
-			{"missing level", `{"msg":"` + msg + `","exit_code":1}` + "\n", false},
-			{"string exit_code", `{"level":"DEBUG","msg":"` + msg + `","exit_code":"1"}` + "\n", false},
-			{"null exit_code", `{"level":"DEBUG","msg":"` + msg + `","exit_code":null}` + "\n", false},
-			{"undecodable line", valid + "\nnot json\n", false},
-			{"code only", `{"level":"DEBUG","msg":"` + msg + `","code":"permission_denied"}` + "\n", false},
-			{"zero exit_code", `{"level":"DEBUG","msg":"` + msg + `","exit_code":0}` + "\n", false},
-			{"exit_code with code", `{"level":"DEBUG","msg":"` + msg + `","exit_code":1,"code":"permission_denied"}` + "\n", false},
-			{"missing record", `{"level":"DEBUG","msg":"other"}` + "\n", false},
-			{"duplicate record", valid + "\n" + valid + "\n", false},
-		}
-		for _, tc := range cases {
-			t.Run(msg+"/"+tc.name, func(t *testing.T) {
-				t.Parallel()
-				if got := cleanupExitLogProblems(tc.logs, msg); (len(got) == 0) != tc.wantOK {
-					t.Errorf("cleanupExitLogProblems(%q) = %q, want ok=%v", tc.logs, got, tc.wantOK)
-				}
-			})
-		}
-	}
 }

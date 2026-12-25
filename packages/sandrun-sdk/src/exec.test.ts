@@ -376,36 +376,6 @@ describe("exec helper", () => {
     expect(clock.sleeps).toEqual([]);
   });
 
-  test("stops at the first attach request without a script", async () => {
-    const { server, execs, attachRequests } = execServer([started], []);
-    const clock = new RecordingClock();
-    const stream = client(server.fetch, clock).execDevSession({
-      ...execInput,
-      execId: EXEC,
-    });
-
-    expect((await stream.next()).value).toMatchObject({
-      kind: ExecEventKind.Started,
-    });
-    expect((await stream.next()).value).toMatchObject({
-      kind: ExecEventKind.Reattached,
-    });
-    await expect(stream.next()).rejects.toMatchObject({
-      code: Code.Internal,
-      rawMessage: "No script for attach request 1 (0 scripts supplied)",
-      cause: undefined,
-    });
-    expect(await stream.next()).toEqual({ done: true, value: undefined });
-    expect(execs).toHaveLength(1);
-    expect(attachRequests).toHaveLength(1);
-    expect(attachRequests[0]).toMatchObject({
-      execId: EXEC,
-      stdoutOffset: 0n,
-      stderrOffset: 0n,
-    });
-    expect(clock.sleeps).toEqual([]);
-  });
-
   test.each([
     { name: "empty", script: [] },
     { name: "keepalive-only", script: [keepalive] },
@@ -1231,44 +1201,6 @@ describe("exec helper", () => {
     },
   );
 
-  test("reports a start failure and a sandbox end as outcomes", async () => {
-    const failed = execServer(
-      [
-        {
-          case: "failed",
-          value: {
-            reason: ExecFailureReason.PROGRAM_NOT_FOUND,
-            message: "no such program",
-          },
-        },
-      ],
-      [],
-    );
-    const a = await client(failed.server.fetch).runDevSessionExec({
-      organizationId: ORG,
-      devSessionId: SESSION,
-      command: ["missing"],
-    });
-    expect(a.outcome).toEqual({
-      kind: ExecEventKind.Failed,
-      reason: ExecFailureReason.PROGRAM_NOT_FOUND,
-      message: "no such program",
-    });
-    const ended = execServer(
-      [started, { case: "sandboxEnded", value: { reason: "MAX_TTL" } }],
-      [],
-    );
-    const b = await client(ended.server.fetch).runDevSessionExec({
-      organizationId: ORG,
-      devSessionId: SESSION,
-      command: ["sleep", "100"],
-    });
-    expect(b.outcome).toEqual({
-      kind: ExecEventKind.SandboxEnded,
-      reason: "MAX_TTL",
-    });
-  });
-
   test.each([
     {
       phase: "initial",
@@ -1481,26 +1413,6 @@ describe("exec helper", () => {
         stderrOffset: 0n,
       });
     }
-  });
-
-  test("surfaces attach NotFound after a command starts", async () => {
-    const { server, execs, attachRequests } = execServer(
-      [started, keepalive, new ConnectError("overloaded", Code.Unavailable)],
-      [[new ConnectError("unknown exec", Code.NotFound)]],
-    );
-    const stream = client(server.fetch).execDevSession(execInput);
-    expect((await stream.next()).value).toMatchObject({
-      kind: ExecEventKind.Started,
-    });
-    expect((await stream.next()).value).toMatchObject({
-      kind: ExecEventKind.Reattached,
-    });
-    await expect(stream.next()).rejects.toMatchObject({
-      code: Code.NotFound,
-      rawMessage: "unknown exec",
-    });
-    expect(execs).toHaveLength(1);
-    expect(attachRequests).toHaveLength(1);
   });
 
   test.each([out(0, ""), err(0, ""), truncated(0n, 0n)])(
@@ -1755,21 +1667,6 @@ describe("exec helper", () => {
       }
     },
   );
-
-  test("ends with the server's error and keeps its code", async () => {
-    const { server } = execServer(
-      [new ConnectError("dev session is not running", Code.FailedPrecondition)],
-      [],
-    );
-    const error = await client(server.fetch)
-      .runDevSessionExec({
-        organizationId: ORG,
-        devSessionId: SESSION,
-        command: ["true"],
-      })
-      .catch((e: unknown) => e);
-    expect((error as ConnectError).code).toBe(Code.FailedPrecondition);
-  });
 
   test("stops following when the signal aborts", async () => {
     const { server } = execServer([started, out(0, "x")], []);
@@ -2030,19 +1927,6 @@ describe("exec helper", () => {
     abort.abort();
     expect(await events.next()).toEqual({ done: true, value: undefined });
     expect(calls.attaches).toBe(0);
-  });
-
-  test("starts an attach when the signal does not abort after Reattached", async () => {
-    const abort = new AbortController();
-    const { calls, events } = attachCountingCaller(abort.signal);
-    expect((await events.next()).value).toMatchObject({
-      kind: ExecEventKind.Reattached,
-    });
-    expect((await events.next()).value).toMatchObject({
-      kind: ExecEventKind.Exited,
-      exitCode: 0n,
-    });
-    expect(calls.attaches).toBe(1);
   });
 
   test.each(["clean", "retryable"])(

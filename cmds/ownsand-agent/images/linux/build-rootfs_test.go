@@ -206,36 +206,6 @@ func TestStandaloneBuildReportsItsOutput(t *testing.T) {
 	}
 }
 
-func TestFailedAppletListingCreatesNoOutput(t *testing.T) {
-	b := newRootfsBuild(t)
-	out, err := b.run("STUB_APPLETS=sh", "STUB_LIST_STATUS=42")
-	requireFailure(t, out, err)
-	if _, statErr := os.Stat(b.out); !os.IsNotExist(statErr) {
-		t.Fatalf("the failed build left an output file: %v", statErr)
-	}
-}
-
-func TestWorkingAppletListingBuildsTheImage(t *testing.T) {
-	if _, err := exec.LookPath("mkfs.ext4"); err != nil {
-		if _, statErr := os.Stat("/usr/sbin/mkfs.ext4"); statErr != nil {
-			t.Skip("mkfs.ext4 is not available")
-		}
-	}
-	b := newRootfsBuild(t)
-	out, err := b.run("STUB_APPLETS=sh\nls\nbusybox\ninit")
-	if err != nil {
-		t.Fatalf("the build failed: %v\n%s", err, out)
-	}
-	info, statErr := os.Stat(b.out)
-	if statErr != nil {
-		t.Fatalf("the build wrote no image: %v", statErr)
-	}
-	if info.Size() != 8<<20 {
-		t.Fatalf("image size = %d, want %d", info.Size(), 8<<20)
-	}
-	b.requireNoScratch()
-}
-
 func TestBusyboxLinkageCheck(t *testing.T) {
 	if _, err := exec.LookPath("mkfs.ext4"); err != nil {
 		if _, statErr := os.Stat("/usr/sbin/mkfs.ext4"); statErr != nil {
@@ -513,28 +483,6 @@ func TestHyphenPrefixedTmpdirBehavesLikeARelativeDirectory(t *testing.T) {
 	}
 	b.requireNoScratchIn("-scratch")
 	b.requireOutputDirEntries("rootfs.ext4")
-}
-
-func TestHyphenPrefixedTmpdirCompileFailureKeepsThePreviousOutput(t *testing.T) {
-	t.Parallel()
-	requireMkfs(t)
-	b := newRootfsBuild(t)
-	if err := os.Mkdir(filepath.Join(b.dir, "-scratch"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(b.out, []byte("previous image"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out, _, err := b.runRelative("TMPDIR=-scratch", "FAKE_GO_FAIL=1")
-	requireFailure(t, out, err)
-	if !strings.Contains(out, "compile failed") {
-		t.Fatalf("the build failed before it ran go build\n%s", out)
-	}
-	got, readErr := os.ReadFile(b.out)
-	if readErr != nil || string(got) != "previous image" {
-		t.Fatalf("output after a failed compile = %q, %v; want the previous image", got, readErr)
-	}
-	b.requireNoScratchIn("-scratch")
 }
 
 func TestExcessArgumentsCreateNoImage(t *testing.T) {

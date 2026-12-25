@@ -155,7 +155,7 @@ func masked(c credential) credentialInfo {
 	return credentialInfo{c.Name, c.Provider, c.Account, c.QuotaGroup, c.Users, c.Keys, c.Models, c.Limits, c.Status}
 }
 
-func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.Time) (any, error) {
+func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.Time) (*credentialInfo, error) {
 	var in struct {
 		Name, Provider, Secret, Ref string
 		Account, QuotaGroup         *string
@@ -211,7 +211,8 @@ func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.T
 		sp.Credentials = map[string]credential{}
 	}
 	sp.Credentials[in.Name] = c
-	return masked(c), nil
+	info := masked(c)
+	return &info, nil
 }
 
 func disableAlias(cfg *settings, name string) {
@@ -318,9 +319,10 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		if err != nil {
 			return nil, err
 		}
+		s.Routing.ReplaceCredential(sp.Credentials[v.Name].candidate(ws), now)
 		sp.Epoch++
 		s.Privacy.Invalidate(ws)
-		return v, nil
+		return *v, nil
 	case "credential.revoke":
 		if decode(raw, &target) != nil || sp.Credentials[target.Name].Name == "" {
 			return nil, errInvalid
@@ -389,13 +391,25 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 			return nil, errInvalid
 		}
 		var next settings
+		denied := false
 		check := func(doc json.RawMessage) error {
 			if decode(doc, &next) != nil {
+				return config.ErrInvalid
+			}
+			if !g.approvedSettings(next) {
+				denied = true
 				return config.ErrInvalid
 			}
 			return validateSettings(next, sp, ws)
 		}
 		preview, doc, err := sp.Revisions.Execute(ws, action, raw, now, current, check)
+		if denied {
+			return nil, errDenied
+		}
+		if report, ok := preview.(config.ImportReport); ok && g.approved != nil {
+			report.Restrict(g.approved)
+			preview = report
+		}
 		if err != nil || doc == nil {
 			return preview, err
 		}

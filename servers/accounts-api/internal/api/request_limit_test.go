@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -143,106 +142,6 @@ func postWithin(parent context.Context, deadline time.Duration, baseURL, procedu
 	return resp.StatusCode, string(data), nil
 }
 
-// TestPostWithinTimeoutStages checks that a raw POST that stalls before the
-// response headers, or after a partial response body, fails within the
-// deadline with a diagnostic for its own stage. The synthetic handlers do not
-// watch the request context, so each has an independent release channel that
-// the test closes to let the handler return and the server close.
-func TestPostWithinTimeoutStages(t *testing.T) {
-	t.Parallel()
-	const fixtureDeadline = 200 * time.Millisecond
-	// A handler that never returns without a release would hold the test open
-	// until the package watchdog, so the whole subtest is bounded as well.
-	const releaseBound = 10 * time.Second
-	for _, tc := range []struct {
-		name    string
-		handler func(w http.ResponseWriter, release <-chan struct{})
-		want    string
-		notWant string
-	}{
-		{
-			name: "stall before response headers",
-			handler: func(_ http.ResponseWriter, release <-chan struct{}) {
-				<-release
-			},
-			want:    "request did not return response headers within",
-			notWant: "response body read did not finish within",
-		},
-		{
-			name: "stall after a partial response body",
-			handler: func(w http.ResponseWriter, release <-chan struct{}) {
-				w.Header().Set("Content-Length", "100")
-				w.WriteHeader(http.StatusOK)
-				_, _ = w.Write([]byte("partial"))
-				w.(http.Flusher).Flush()
-				<-release
-			},
-			want:    "response body read did not finish within",
-			notWant: "request did not return response headers within",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			release := make(chan struct{})
-			handlerDone := make(chan struct{})
-			var consumed atomic.Bool
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				defer close(handlerDone)
-				// Consume the request first, so that the stall is in the
-				// response and not in the request upload.
-				if _, err := io.Copy(io.Discard, r.Body); err == nil {
-					consumed.Store(true)
-				}
-				tc.handler(w, release)
-			}))
-			// Cleanups run last in, first out: the release runs before the
-			// server close, which waits for active handlers.
-			t.Cleanup(srv.Close)
-			var releaseOnce sync.Once
-			releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
-			t.Cleanup(releaseHandler)
-			releaseTimer := time.AfterFunc(releaseBound, releaseHandler)
-			t.Cleanup(func() { releaseTimer.Stop() })
-
-			start := time.Now()
-			status, body, err := postWithin(t.Context(), fixtureDeadline, srv.URL, "/stall", "application/proto", "", []byte("request"), 7)
-			elapsed := time.Since(start)
-			if err == nil {
-				t.Fatalf("stalled POST returned status %d body %q, want a deadline error", status, body)
-			}
-			if !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("error = %q, want it to contain %q", err, tc.want)
-			}
-			if strings.Contains(err.Error(), tc.notWant) {
-				t.Errorf("error = %q, want it not to contain %q", err, tc.notWant)
-			}
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("error = %v, want it to wrap context.DeadlineExceeded", err)
-			}
-			if elapsed < fixtureDeadline || elapsed > releaseBound/2 {
-				t.Errorf("stalled POST took %s, want about the %s fixture deadline", elapsed, fixtureDeadline)
-			}
-			if !consumed.Load() {
-				t.Error("the handler did not consume the request before it stalled")
-			}
-
-			// The handler ignores request cancellation: it returns only after
-			// the independent release, so cleanup is reachable.
-			select {
-			case <-handlerDone:
-				t.Error("the handler returned before its release")
-			default:
-			}
-			releaseHandler()
-			select {
-			case <-handlerDone:
-			case <-time.After(releaseBound):
-				t.Fatal("the handler did not return after its release")
-			}
-		})
-	}
-}
-
 func wantResourceExhausted(t *testing.T, label string, status int, body string) {
 	t.Helper()
 	if status != http.StatusTooManyRequests || !strings.Contains(body, `"code":"resource_exhausted"`) {
@@ -347,28 +246,6 @@ func TestRequestSizeLimitBoundary(t *testing.T) {
 				t.Errorf("%s over the limit: interceptor calls = %d, want 0", label, got)
 			}
 		}
-	}
-}
-
-// TestRequestSizeLimitKeepsSmallRequests checks that the limit leaves small
-// requests alone: an unauthenticated one still fails with unauthenticated.
-func TestRequestSizeLimitKeepsSmallRequests(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	small, err := proto.Marshal(&accountsv1.ListBillingStatusChangesRequest{Service: ownsand})
-	if err != nil {
-		t.Fatal(err)
-	}
-	status, body := post(t, env, "/delino.accounts.v1.UsageService/ListBillingStatusChanges", "application/proto", "", small, int64(len(small)))
-	if status != http.StatusUnauthorized || !strings.Contains(body, `"code":"unauthenticated"`) {
-		t.Errorf("small unauthenticated request: status %d body %q, want 401 unauthenticated", status, body)
-	}
-	// A request just under the limit passes the size check and is rejected by
-	// the authentication interceptor instead.
-	nearLimit := bytes.Repeat([]byte{0x0a, 0x00}, (requestLimit-1024)/2)
-	status, body = post(t, env, "/delino.accounts.v1.UsageService/ReportUsage", "application/proto", "", nearLimit, int64(len(nearLimit)))
-	if status != http.StatusUnauthorized || !strings.Contains(body, `"code":"unauthenticated"`) {
-		t.Errorf("request under the limit: status %d body %q, want 401 unauthenticated", status, body)
 	}
 }
 

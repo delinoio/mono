@@ -16,11 +16,11 @@ Self-hosting operators and release maintainers.
 
 Select `delino-gateway` in a changeset for the [Deploy workflow](repository-workflow-contract.md#binary-releases). A version bump publishes the GitHub Release `delino-gateway@<version>` with both Linux archives, the Gateway license and notice, and checksums. Each archive includes the executable with its console and CLI, Apache-2.0 terms and required notices. The executable reports `v<version>`.
 
-Publish the same archives as Linux amd64 and arm64 images at `ghcr.io/delinoio/mono/delino-gateway:v<version>`. Keep installations, credentials and databases under operator control.
+Publish the same archives as Linux amd64 and arm64 images at `ghcr.io/delinoio/mono/delino-gateway:v<version>`. `delino-gateway init` refers to this image name and tag, so change them together. Keep installations, credentials and databases under operator control.
 
 ## Storage
 
-Use external PostgreSQL and separately protected backup and encryption keys. Retain revocations, unresolved usage and deduplication state across rollback.
+Use external PostgreSQL, or the PostgreSQL service of a Compose installation from `delino-gateway init`, and separately protected backup and encryption keys. Retain revocations, unresolved usage and deduplication state across rollback.
 
 ## Security
 

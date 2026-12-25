@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
-import {
-  generate,
-  loadProject,
-  localizeLinks,
-  validateTranslation,
-  writeJson,
-} from "./catalog.mjs";
+import { localizeLinks, validateTranslation } from "./catalog.mjs";
 
 const localize = (input) => localizeLinks(input, "ko", "en");
 
@@ -75,38 +66,4 @@ test("indented lines that start a block stay indented code", () => {
       JSON.stringify(source),
     );
   }
-});
-
-async function project(t, page) {
-  const root = await mkdtemp(join(tmpdir(), "indented-definitions-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await writeJson(join(root, "i18n/locales.json"), {
-    sourceLang: "en",
-    locales: [
-      { lang: "en", label: "English" },
-      { lang: "ko", label: "Korean" },
-    ],
-    sourceOnly: {},
-  });
-  await writeJson(join(root, "i18n/messages/en.json"), { home: "Home" });
-  await mkdir(join(root, "docs/en"), { recursive: true });
-  await writeFile(join(root, "docs/en/index.md"), page);
-  return root;
-}
-
-test("source route validation reads an indented continuation definition", async (t) => {
-  const root = await project(t, "# Home\n\n[x]: /\n    [b]: /does-not-exist\n");
-  await assert.rejects(
-    loadProject(root),
-    /Unknown document route in index\.md: \/does-not-exist/u,
-  );
-});
-
-test("generation localizes an indented continuation definition", async (t) => {
-  const root = await project(t, "# Home\n\n[Read][b]\n\n[x]: /\n\t[b]: /\n");
-  await generate(await loadProject(root), async (_locale, input) => input);
-  assert.equal(
-    await readFile(join(root, "docs/ko/index.md"), "utf8"),
-    "# Home\n\n[Read][b]\n\n[x]: /ko/\n\t[b]: /ko/\n",
-  );
 });

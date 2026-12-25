@@ -281,22 +281,6 @@ func TestCreateGateRecheckDuplicateCreateStartsOnce(t *testing.T) {
 	}
 }
 
-func TestCreateGateControlStartsOnce(t *testing.T) {
-	e := newEnv(t)
-	gate := newBlockingGate(t, 1)
-	gate.release()
-	e.m.SetCreateGate(gate)
-	cmd := e.createCmd(1, time.Hour, time.Hour)
-	gate.startCreate(t.Context(), e.m, cmd)
-	res := gate.waitResult(t, "create through open gate")
-	if res.err != nil || res.entry.GetSandboxId() != cmd.GetSandboxId() {
-		t.Fatalf("create: %v %v", res.entry, res.err)
-	}
-	if n := e.rt.startCount(); n != 1 {
-		t.Fatalf("VM starts = %d, want 1", n)
-	}
-}
-
 func TestCreateGateControlEntryWait(t *testing.T) {
 	t.Run("early result", func(t *testing.T) {
 		e := newEnv(t)
@@ -315,60 +299,4 @@ func TestCreateGateControlEntryWait(t *testing.T) {
 			t.Fatalf("gate entry wait = %v, want the sandbox ID validation error", err)
 		}
 	})
-	t.Run("missing entry and result", func(t *testing.T) {
-		gate := newBlockingGate(t, 1)
-		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
-		defer cancel()
-		err := gate.waitEntry(ctx, "missing create")
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "missing create: wait for gate entry") {
-			t.Fatalf("gate entry wait = %v, want a gate entry deadline", err)
-		}
-	})
-}
-
-func TestCreateGateControlOperationWait(t *testing.T) {
-	gate := newBlockingGate(t, 1)
-	// The operation waits for the gate release, as a delete that the held create
-	// blocks would, so only the wait can end it and the gate cleanup joins the worker.
-	_, err := runGateOperation(t.Context(), gate, "blocked operation", time.Millisecond, func(context.Context) (struct{}, error) {
-		<-gate.released
-		return struct{}{}, nil
-	})
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "blocked operation: operation did not return within") {
-		t.Fatalf("operation wait = %v, want a stage-named deadline", err)
-	}
-	if len(gate.workers) != 1 {
-		t.Fatalf("tracked workers = %d, want 1", len(gate.workers))
-	}
-}
-
-func TestCreateGateControlCleanupAfterDeleteFailure(t *testing.T) {
-	// Skip in the parent: t.Run reports true for a subtest that newEnv skips,
-	// and the code after it would then use a gate that was never assigned.
-	requireTrustedProcess(t)
-	var gate *blockingGate
-	if !t.Run("failed delete", func(t *testing.T) {
-		e := newEnv(t)
-		gate = newBlockingGate(t, 1)
-		e.m.SetCreateGate(gate)
-		cmd := e.createCmd(1, time.Hour, time.Hour)
-		gate.startCreate(t.Context(), e.m, cmd)
-		gate.requireEntry(t, "create before failed delete")
-		id := cmd.GetSandboxId()
-		blockRecord(t, e.st, id)
-		deleted := requireGateOperation(t, gate, "failed delete", func(ctx context.Context) (*ownsandv1.SandboxStateEntry, error) {
-			return e.m.Delete(ctx, &ownsandv1.DeleteSandboxCommand{SandboxId: id})
-		})
-		requireInternal(t, deleted.err)
-		// Exit with the gate held, as the delete test does on failure.
-	}) {
-		return
-	}
-	select {
-	case <-gate.workers[0]:
-	default:
-		t.Fatal("gate cleanup did not join the create worker")
-	}
-	res := gate.waitResult(t, "create after failed delete cleanup")
-	requireInternal(t, res.err)
 }

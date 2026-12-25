@@ -298,9 +298,10 @@ message CreateSandboxCommand {
   NetworkMode network_mode = 5;
   GuestOs guest_os = 6;
   google.protobuf.Duration idle_ttl = 7;
+  // Absent when the sandbox has no maximum lifetime.
   google.protobuf.Duration max_ttl = 8;
   google.protobuf.Timestamp create_time = 9;
-  // create_time plus max_ttl.
+  // create_time plus max_ttl. Present exactly when max_ttl is present.
   google.protobuf.Timestamp max_deadline = 10;
   // The device limits that the scheduler used. The agent checks the create
   // against the stricter of these and its last configuration.

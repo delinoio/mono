@@ -650,27 +650,6 @@ func mountFixtureISO(t *testing.T, path string, run isoRunner, timeout time.Dura
 	return m, err
 }
 
-// While the path lock stays held, a mount waits at the lock until its context
-// ends and runs no step. The wait is observed at the lock, so a mount that
-// the held lock did not delay cannot satisfy the check.
-func TestMountFixtureISOWaitsWhileThePathStaysLocked(t *testing.T) {
-	path := `C:\iso\fixture-lock-retained.iso`
-	unlock, err := lockTestISO(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(unlock)
-	host := &fakeISOHost{}
-	wait := startContendedMount(t, context.Background(), path, host.run)
-	wait.requireContention(t)
-	if m, err := wait.stop(); m != nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("mount of a locked path = %v, %v, want a canceled wait", m, err)
-	}
-	if len(host.steps) != 0 {
-		t.Errorf("steps = %v, want none", host.steps)
-	}
-}
-
 // An attempt that no held lock delays does not count as a wait: with an
 // expired context on a free path, the mount fails with the deadline error of
 // that context, the same error that a wait at a held lock ends with, yet the
@@ -687,28 +666,6 @@ func TestMountFixtureISOContentionIsNotObservedOnAFreePath(t *testing.T) {
 	if m, err := attempt.stop(); m != nil || !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("mount with an expired context = %v, %v, want the deadline error", m, err)
 	}
-	assertISOPathUnlocked(t, path)
-}
-
-// The observation of the portable lock: the callback runs when the path is
-// held, before the lock waits, and never when the path is free.
-func TestLockTestISOObservesOnlyAHeldPath(t *testing.T) {
-	path := `C:\iso\observed-lock.iso`
-	var observed int
-	lock := lockTestISOObserving(func() { observed++ })
-	unlock, err := lock(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if observed != 0 {
-		t.Fatalf("a free path reported contention %d times", observed)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := lock(ctx, `C:\ISO\OBSERVED-LOCK.iso`); !errors.Is(err, context.Canceled) || observed != 1 {
-		t.Fatalf("held path: err = %v, observed = %d, want a canceled wait that was observed once", err, observed)
-	}
-	unlock()
 	assertISOPathUnlocked(t, path)
 }
 

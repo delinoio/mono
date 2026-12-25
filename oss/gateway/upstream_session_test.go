@@ -62,7 +62,7 @@ func TestSubscriptionConnection(t *testing.T) {
 	}
 	first := send("/v1/messages", messages("plan", `{"role":"user","content":"private question"}`), "User-Agent", "coding-tool/1.2")
 	id := first.Get(header)
-	if first.Get("Authorization") != "Bearer plan-secret" || first.Get("X-Api-Key") != "" || first.Get("User-Agent") != "coding-tool/1.2" || !regexp.MustCompile(`^ses_[0-9a-f]{32}$`).MatchString(id) {
+	if first.Get("Authorization") != "Bearer plan-secret" || first.Get("X-Api-Key") != "" || first.Get("User-Agent") != "coding-tool/1.2" || !regexp.MustCompile(`^ses_[0-9a-f]{64}$`).MatchString(id) {
 		t.Fatal(first)
 	}
 	next := send("/v1/messages", messages("plan", `{"role":"user","content":"private question"},{"role":"assistant","content":"a"},{"role":"user","content":"b"}`))
@@ -77,6 +77,12 @@ func TestSubscriptionConnection(t *testing.T) {
 		t.Fatal("the named session is unstable or disclosed", again)
 	}
 	plain := send("/v1/messages", messages("plain", `{"role":"user","content":"hi"}`), "User-Agent", "coding-tool/1.2")
+	// The identifier that a coding agent sends keeps the conversation when its
+	// first message changes, and never reaches the provider.
+	agent := send("/v1/messages", messages("plan", `{"role":"user","content":"compacted"}`), "X-Claude-Code-Session-Id", "agent-session")
+	if again := send("/v1/messages", messages("plan", `{"role":"user","content":"other"}`), "X-Claude-Code-Session-Id", "agent-session"); again.Get(header) != agent.Get(header) || again.Get(header) == id || again.Get("X-Claude-Code-Session-Id") != "" {
+		t.Fatal("the client session is unstable or forwarded", again)
+	}
 	if plain.Get("X-Api-Key") != "plain-secret" || plain.Get("Authorization") != "" || plain.Get(header) != "" || plain.Get("User-Agent") == "coding-tool/1.2" {
 		t.Fatal("a provider without these settings changed", plain)
 	}

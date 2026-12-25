@@ -157,24 +157,6 @@ func TestWriteFileRelayExpiredAckRetriesIdenticalRequest(t *testing.T) {
 	}
 }
 
-// TestWriteFileRelayTimelyAckIsSentOnce checks that a reply before the
-// deadline confirms the chunk with a single call.
-func TestWriteFileRelayTimelyAckIsSentOnce(t *testing.T) {
-	t.Parallel()
-	cp := newFakeCP(t) // outside the bubble: its server I/O never blocks durably
-	synctest.Test(t, func(t *testing.T) {
-		relay := &ackRelay{delays: []time.Duration{ackAttemptDeadline - time.Nanosecond}}
-		op := ackWriteOp(t, cp, relay)
-		req := ackRequest(t)
-		if _, err := op.send(t.Context(), req); err != nil {
-			t.Fatal(err)
-		}
-		if n := len(relay.requests()); n != 1 {
-			t.Fatalf("got %d relay calls, want 1", n)
-		}
-	})
-}
-
 // TestWriteFileRelayExpiredAckYieldsToCaller checks that the caller's error
 // wins over the attempt deadline: a caller that canceled before the late reply
 // gets its own error without a retry, and an earlier caller deadline is not

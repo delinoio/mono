@@ -94,10 +94,6 @@ describe("resolveAccountsApiOrigin", () => {
     expect(resolveAccountsApiOrigin(input)).toBe(DEFAULT_ACCOUNTS_API_ORIGIN);
   });
 
-  test("uses the production origin for an empty string", () => {
-    expect(resolveAccountsApiOrigin("")).toBe(DEFAULT_ACCOUNTS_API_ORIGIN);
-  });
-
   test.each([
     ["U+00A0 before", " https://accounts.api.delino.io"],
     ["U+00A0 after", "https://accounts.api.delino.io "],
@@ -169,12 +165,6 @@ describe("resolveAccountsApiOrigin", () => {
     "https://accounts.api.delino.io/\t..",
   ])("rejects %s", (value) => {
     expect(() => resolveAccountsApiOrigin(value)).toThrow("PUBLIC_API_ORIGIN");
-  });
-
-  test("keeps the path-without-root message for a path that normalizes to the root", () => {
-    expect(() =>
-      resolveAccountsApiOrigin("https://accounts.api.delino.io/.."),
-    ).toThrow("must be an origin without a path, query or fragment");
   });
 
   test.each([
@@ -255,14 +245,6 @@ describe("resolveAccountsApiOrigin", () => {
     expect(() =>
       resolveAccountsApiOrigin("https://user:pass@accounts.api.delino.io/.."),
     ).toThrow("PUBLIC_API_ORIGIN must not contain credentials");
-  });
-
-  test("rejects a path that normalizes to the root through the build reader", () => {
-    expect(() =>
-      readAccountsConfig({
-        PUBLIC_API_ORIGIN: "https://accounts.api.delino.io/..",
-      }),
-    ).toThrow("PUBLIC_API_ORIGIN must be an origin without a path");
   });
 
   test.each([

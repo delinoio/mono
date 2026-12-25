@@ -2224,9 +2224,10 @@ type CreateSandboxCommand struct {
 	NetworkMode NetworkMode                   `protobuf:"varint,5,opt,name=network_mode,json=networkMode,proto3,enum=delino.ownsand.v1.NetworkMode" json:"network_mode,omitempty"`
 	GuestOs     GuestOs                       `protobuf:"varint,6,opt,name=guest_os,json=guestOs,proto3,enum=delino.ownsand.v1.GuestOs" json:"guest_os,omitempty"`
 	IdleTtl     *durationpb.Duration          `protobuf:"bytes,7,opt,name=idle_ttl,json=idleTtl,proto3" json:"idle_ttl,omitempty"`
-	MaxTtl      *durationpb.Duration          `protobuf:"bytes,8,opt,name=max_ttl,json=maxTtl,proto3" json:"max_ttl,omitempty"`
-	CreateTime  *timestamppb.Timestamp        `protobuf:"bytes,9,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
-	// create_time plus max_ttl.
+	// Absent when the sandbox has no maximum lifetime.
+	MaxTtl     *durationpb.Duration   `protobuf:"bytes,8,opt,name=max_ttl,json=maxTtl,proto3" json:"max_ttl,omitempty"`
+	CreateTime *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// create_time plus max_ttl. Present exactly when max_ttl is present.
 	MaxDeadline *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=max_deadline,json=maxDeadline,proto3" json:"max_deadline,omitempty"`
 	// The device limits that the scheduler used. The agent checks the create
 	// against the stricter of these and its last configuration.

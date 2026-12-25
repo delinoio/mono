@@ -1,0 +1,280 @@
+name: DeliDev
+# Builds the unsigned DeliDev app for every release target. The jobs have no
+# secrets and sign nothing. They compile the complete app without a build
+# cache, because a restored cache could change a release build.
+on:
+  workflow_call:
+    inputs:
+      base:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+    outputs:
+      delidev-macos:
+        value: ${{ jobs.delidev-macos.outputs.result || 'skipped' }}
+      delidev-windows:
+        value: ${{ jobs.delidev-windows.outputs.result || 'skipped' }}
+      delidev-linux:
+        value: ${{ jobs.delidev-linux.outputs.result || 'skipped' }}
+      delidev-android:
+        value: ${{ jobs.delidev-android.outputs.result || 'skipped' }}
+      delidev-ios:
+        value: ${{ jobs.delidev-ios.outputs.result || 'skipped' }}
+permissions:
+  contents: read
+jobs:
+  delidev-macos:
+    name: DeliDev for macOS
+    # Arm64 runner. The Intel app is cross-compiled.
+    runs-on: macos-15
+    timeout-minutes: 150
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # The desktop bundles contain the `byoa` command.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install Rust toolchain
+        run: |
+          set -euo pipefail
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal \
+            --target aarch64-apple-darwin --target x86_64-apple-darwin
+      - name: Build the app for Apple Silicon and Intel
+        run: |
+          set -euo pipefail
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            pnpm --filter @apps/delidev tauri build --ci --no-sign \
+              --bundles app --target "$target"
+            app="target/$target/release/bundle/macos/DeliDev.app"
+            lipo -archs "$app/Contents/MacOS/delidev"
+            test -f "$app/Contents/Resources/cef/LICENSE.txt"
+          done
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Command: pnpm --filter @apps/delidev tauri build --ci --no-sign --bundles app, for aarch64-apple-darwin and x86_64-apple-darwin'
+            echo "Result: $RESULT"
+            echo 'Scope: unsigned app bundles. Code signing, notarization and app launch: not performed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+  delidev-windows:
+    name: DeliDev for Windows
+    runs-on: windows-2025
+    timeout-minutes: 150
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - name: Keep the repository line endings in the Windows checkout
+        # Tauri compiles the checked-out configuration into the binary.
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # The desktop bundles contain the `byoa` command.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal
+      - name: Build the installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --filter @apps/delidev tauri build --ci --bundles nsis
+          ls -l target/release/bundle/nsis/*-setup.exe
+      - name: Record validation result
+        if: always()
+        shell: bash
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Command: pnpm --filter @apps/delidev tauri build --ci --bundles nsis'
+            echo "Result: $RESULT"
+            echo 'Scope: unsigned x64 installer. Installation and app launch: not performed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+  delidev-linux:
+    name: DeliDev for Linux
+    # A binary needs the glibc of its build host or newer, so use the oldest
+    # image that has the GTK 4 version that the app needs. The version in
+    # Ubuntu 22.04 is too old.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # The desktop bundles contain the `byoa` command.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install Linux build packages
+        # The AppImage tool starts the app on a virtual display to find the
+        # libraries that the app loads at run time.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libgtk-4-dev file patchelf xdg-utils xvfb
+      - name: Install Rust toolchain
+        run: |
+          set -euo pipefail
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal
+      - name: Build the packages
+        run: |
+          set -euo pipefail
+          pnpm --filter @apps/delidev tauri build --ci --bundles appimage,deb,rpm
+          ls -l target/release/bundle/appimage/*.AppImage \
+            target/release/bundle/deb/*.deb target/release/bundle/rpm/*.rpm
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Command: pnpm --filter @apps/delidev tauri build --ci --bundles appimage,deb,rpm'
+            echo "Result: $RESULT"
+            echo 'Scope: x64 packages. Installation and app launch: not performed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+  delidev-android:
+    name: DeliDev for Android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install the Android NDK
+        # NDK 28 and newer align native libraries to 16 KiB pages, which
+        # Google Play requires. The default NDK of the image is older.
+        run: |
+          set -euo pipefail
+          ndk=29.0.14206865
+          if [[ ! -d "$ANDROID_HOME/ndk/$ndk" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ndk"
+          fi
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - name: Install Rust toolchain
+        run: |
+          set -euo pipefail
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal \
+            --target aarch64-linux-android --target armv7-linux-androideabi \
+            --target i686-linux-android --target x86_64-linux-android
+      - name: Build the app bundle
+        run: |
+          set -euo pipefail
+          pnpm --filter @apps/delidev tauri android build --ci --aab
+          ls -l apps/delidev/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
+      - name: Check that the build changed no committed project file
+        run: git diff --exit-code
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Command: pnpm --filter @apps/delidev tauri android build --ci --aab'
+            echo "Result: $RESULT"
+            echo 'Scope: unsigned app bundle. Signing, upload and app launch: not performed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+  delidev-ios:
+    name: DeliDev for iOS
+    # App Store Connect accepts only builds of a recent iOS SDK, so use the
+    # newest macOS image.
+    runs-on: macos-26
+    timeout-minutes: 90
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install Rust toolchain
+        run: |
+          set -euo pipefail
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal \
+            --target aarch64-apple-ios
+      - name: Build the archive
+        run: |
+          set -euo pipefail
+          pnpm --filter @apps/delidev tauri ios build --ci --archive-only --no-sign
+          ls -d apps/delidev/src-tauri/gen/apple/build/delidev_iOS.xcarchive/Products/Applications/DeliDev.app
+      - name: Check that the build changed no committed project file
+        run: git diff --exit-code
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Command: pnpm --filter @apps/delidev tauri ios build --ci --archive-only --no-sign'
+            echo "Result: $RESULT"
+            echo 'Scope: unsigned arm64 archive. Signing, upload and app launch: not performed.'
+          } >> "$GITHUB_STEP_SUMMARY"

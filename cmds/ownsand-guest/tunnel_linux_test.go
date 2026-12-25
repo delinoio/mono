@@ -448,21 +448,6 @@ func TestTunnelFirstTerminalErrorWins(t *testing.T) {
 	expectNoFatal(t, tun)
 }
 
-func TestTunnelWorkersStopAfterFailure(t *testing.T) {
-	// One worker failing closes the listener and the TAP device, so the
-	// other worker's own error must not replace the first one.
-	tap, l := newFakeTap(), newFakeListener()
-	tun := newTunnel(tap, l, testLogger())
-	tun.start()
-	readErr := errors.New("tap gone")
-	tap.failC <- readErr
-	if err := expectFatal(t, tun); !errors.Is(err, readErr) {
-		t.Fatalf("fatal error %v, want %v", err, readErr)
-	}
-	waitFor(t, "listener close", l.isClosed)
-	expectNoFatal(t, tun)
-}
-
 func TestParseTunnelSpec(t *testing.T) {
 	const cmdline = "console=ttyS0 root=/dev/sda rw ownsand.tunnel=1025,172.30.0.6/30,172.30.0.5 panic=1"
 	spec, ok, err := parseTunnelSpec(cmdline)

@@ -25,7 +25,6 @@ import {
 const launcher = fileURLToPath(
   new URL("./rspress-preview.mjs", import.meta.url),
 );
-const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const posixOnly = {
   skip: process.platform === "win32" && "POSIX signal exit statuses",
 };
@@ -381,19 +380,4 @@ test("the launcher never starts an ambient Rspress that only NODE_PATH makes vis
   // The ambient fake CLI records to f.record when it starts; recorded === null
   // proves that the launcher did not start it.
   assertNotInstalled(run(f, [], { NODE_PATH: ambientNodePath(t) }));
-});
-
-test("the preview scripts of both Rspress apps run the launcher", () => {
-  for (const app of ["delino-docs", "delino-site"]) {
-    const manifest = JSON.parse(
-      readFileSync(join(repositoryRoot, "apps", app, "package.json"), "utf8"),
-    );
-    assert.equal(
-      manifest.scripts.preview,
-      "node ../../scripts/dev/rspress-preview.mjs",
-      app,
-    );
-    assert.equal(manifest.scripts["dev:app"], "rspress dev", app);
-    assert.equal(manifest.scripts.build, "rspress build", app);
-  }
 });

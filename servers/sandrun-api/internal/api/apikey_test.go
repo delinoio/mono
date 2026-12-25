@@ -365,6 +365,64 @@ func TestAPIKeyUseFollowsWriteOfAnotherInstance(t *testing.T) {
 	wantLastUsed("update one interval after the stored write", env.Clock.Now())
 }
 
+// An instance whose update waits for another instance's uncommitted write
+// must read the committed time afterwards, not the snapshot from before the
+// wait. Otherwise it keeps its own reservation and skips a write that is due
+// one interval after the stored write.
+func TestAPIKeyUseFollowsOverlappingWriteOfAnotherInstance(t *testing.T) {
+	env := testenv.New(t, withFakeDevSessions())
+	replica := env.NewReplica(t, withFakeDevSessions())
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	org := env.NewOrg("alice")
+	keyID, secret := env.NewAPIKey(org.ID, org.Member)
+	lastUsed := func() *time.Time {
+		var used *time.Time
+		if err := env.DB.Pool.QueryRow(ctx, "SELECT last_used_time FROM api_keys WHERE api_key_id = $1", keyID).Scan(&used); err != nil {
+			t.Fatal(err)
+		}
+		return used
+	}
+	wantLastUsed := func(what string, want time.Time) {
+		t.Helper()
+		if got := lastUsed(); got == nil || !got.Equal(want) {
+			t.Fatalf("%s: last use = %v, want %v", what, got, want)
+		}
+	}
+
+	// The first instance's first-use write is still uncommitted when the
+	// replica starts its own update.
+	t0 := env.Clock.Now()
+	holder := holdTx(t, env, "UPDATE api_keys SET last_used_time = $2 WHERE api_key_id = $1", keyID, t0)
+	env.Clock.Advance(30 * time.Second)
+	done := make(chan error, 1)
+	go func() { done <- listProfiles(replica.Bearer(secret), org.ID) }()
+	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "UPDATE api_keys SET last_used_time"})
+	holder.commit()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	wantLastUsed("replica skipped its update", t0)
+
+	// The replica's own attempt at t0+30s is not yet one interval old, but the
+	// stored write at t0 is.
+	env.Clock.Advance(31 * time.Second)
+	if err := listProfiles(replica.Bearer(secret), org.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantLastUsed("update one interval after the stored write", env.Clock.Now())
+
+	// Writes stay at least one interval apart.
+	written := env.Clock.Now()
+	env.Clock.Advance(59 * time.Second)
+	for _, instance := range []*testenv.Env{replica, env} {
+		if err := listProfiles(instance.Bearer(secret), org.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantLastUsed("calls within one interval", written)
+}
+
 // A key creation that passed Authorize before a membership removal committed
 // must not leave an unrevoked key behind.
 func TestCreateApiKeyAfterConcurrentRemoval(t *testing.T) {
