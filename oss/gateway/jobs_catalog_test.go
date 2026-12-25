@@ -385,6 +385,87 @@ func TestScheduledModelSync(t *testing.T) {
 	})
 }
 
+// A change during the secret lookup stops the request that the lookup prepared.
+func TestScheduledModelSyncRecheck(t *testing.T) {
+	const installation = "installation"
+	cloud, err := hybrid.New(hybrid.Config{Endpoint: "https://cloud.example.org", InstallationID: installation, Token: "token", SigningKey: make([]byte, 32), Validity: time.Hour, MaxAttempts: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		change func(*state, *space)
+		sent   bool
+	}{
+		"unchanged":          {func(*state, *space) {}, true},
+		"unrelated change":   {func(_ *state, sp *space) { sp.Epoch++ }, true},
+		"expired lease":      {func(s *state, _ *space) { s.Hybrid.Expires = time.Now().Add(-time.Second) }, false},
+		"other installation": {func(s *state, _ *space) { s.Hybrid.InstallationID = "other" }, false},
+		"restricted key":     {func(_ *state, sp *space) { c := sp.Credentials["k"]; c.Users = []string{"u"}; sp.Credentials["k"] = c }, false},
+		"replaced key":       {func(_ *state, sp *space) { c := sp.Credentials["k"]; c.Revision = newID(); sp.Credentials["k"] = c }, false},
+		"revoked key":        {func(_ *state, sp *space) { delete(sp.Credentials, "k") }, false},
+		"other endpoint": {func(_ *state, sp *space) {
+			p := sp.Config.Providers["p"]
+			p.BaseURL = "https://other.example.org"
+			sp.Config.Providers["p"] = p
+		}, false},
+		"operation withdrawn": {func(_ *state, sp *space) {
+			p := sp.Config.Providers["p"]
+			p.Operations = nil
+			sp.Config.Providers["p"] = p
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, person, _ := operationTestDB(t)
+			g.cloud = cloud
+			ws := person.Workspace
+			var lookups, requests atomic.Int64
+			secretStore := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				lookups.Add(1)
+				if err := g.db.Update(r.Context(), func(s *state) error { test.change(s, s.space(ws)); return nil }); err != nil {
+					t.Error(err)
+				}
+				io.WriteString(w, `{"data":{"data":{"key":"value"}}}`)
+			}))
+			defer secretStore.Close()
+			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				io.WriteString(w, `{"data":[{"id":"m"}]}`)
+			}))
+			defer up.Close()
+			t.Setenv("STORE_TEST_TOKEN", "store")
+			t.Setenv("SECRET_STORES", fmt.Sprintf(`[{"Workspace":%q,"Ref":"read","Purpose":"provider","Backend":"vault","Secret":"source","TokenEnv":"STORE_TEST_TOKEN","Endpoint":%q,"Mount":"kv","Field":"key"}]`, ws, secretStore.URL))
+			// The secret client has no transport of its own.
+			old := http.DefaultTransport
+			http.DefaultTransport = secretStore.Client().Transport
+			defer func() { http.DefaultTransport = old }()
+			g.client = up.Client()
+			g.must(t, func(s *state) {
+				now := time.Now().UTC()
+				s.Hybrid = hybrid.State{InstallationID: installation, Version: 1, LastSync: now, Expires: now.Add(time.Hour)}
+				for _, step := range [][2]string{
+					{"provider.set", fmt.Sprintf(`{"Name":"p","BaseURL":%q,"RequiresKey":true,"Operations":["/v1/models"]}`, up.URL)},
+					{"credential.set", `{"Name":"k","Provider":"p","Ref":"read"}`},
+				} {
+					if _, err := g.configure(s, person.Actor, ws, step[0], json.RawMessage(step[1]), now); err != nil {
+						t.Fatal(step[0], err)
+					}
+				}
+			})
+			if _, err := g.syncProviderModels(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if lookups.Load() != 1 || (requests.Load() == 1) != test.sent {
+				t.Fatalf("%d secret lookups, %d provider requests", lookups.Load(), requests.Load())
+			}
+			g.must(t, func(s *state) {
+				if _, ok := s.Catalog.Lookup(ws, "p", "m"); ok != test.sent {
+					t.Errorf("stored the index: %t", ok)
+				}
+			})
+		})
+	}
+}
+
 func TestScheduledModelSyncReplicas(t *testing.T) {
 	g, person, _ := operationTestDB(t)
 	var requests atomic.Int64

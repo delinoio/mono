@@ -283,9 +283,10 @@ func (g *gateway) syncProviderModels(ctx context.Context) (bool, error) {
 	resolved := time.Now().UTC()
 	var updates []catalog.Update
 	if refreshErr == nil {
-		// A secret lookup can outlast the grant or the registration.
+		// A secret lookup can outlast the grant, the registration or the policy
+		// lease of a Hybrid installation.
 		if err := g.db.View(ctx, func(s *state) error {
-			if !job.current(s) {
+			if !job.current(s) || g.cloud != nil && !g.cloud.Allowed(&s.Hybrid, time.Now()) {
 				return errDenied
 			}
 			return nil
