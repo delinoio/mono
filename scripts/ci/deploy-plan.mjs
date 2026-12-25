@@ -887,6 +887,33 @@ function checkChangesetFile(repoRoot, id) {
   }
 }
 
+// The deploy workflow records each planned changeset from the selected Git
+// revision with `git rev-parse "$SHA:.changeset/<id>.md"`. A committed symlink
+// is a Git blob, so Git cannot resolve a child path under it, while the
+// filesystem resolves the parent path before `checkChangesetFile` runs
+// `lstat`, so a regular file behind a symlinked directory looks regular. Reject
+// a symlinked or non-directory `.changeset` (also the `pre` subdirectory, which
+// the reader scans) before any file is checked, also when no changeset is
+// pending: Git reads `.changeset/config.json` through the same path. A missing
+// directory is accepted, because a repository without Changesets state has
+// nothing to resolve.
+function checkChangesetDirectories(repoRoot) {
+  for (const dir of [".changeset", ".changeset/pre"]) {
+    let stat;
+    try {
+      stat = lstatSync(join(repoRoot, dir));
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      throw new DeployPlanError(
+        `${dir} is not a regular directory (a symlink or another file type is not allowed)`,
+      );
+    }
+  }
+}
+
 // Changesets prerelease mode keeps its state in `.changeset/pre.json` (also
 // after `changeset pre exit`, until a version run removes it) and moves
 // consumed changesets into `.changeset/pre/`. The deployment plan and the
@@ -909,6 +936,7 @@ function checkNoPrereleaseMode(repoRoot) {
 // this, so a change that would stop every deployment fails in its own pull
 // request.
 export function check(repoRoot) {
+  checkChangesetDirectories(repoRoot);
   checkNoPrereleaseMode(repoRoot);
   // The reader also reads `.changeset/pre/*.md`, with the id `pre/<name>`.
   const list = (dir, prefix) =>
@@ -1177,6 +1205,7 @@ export function main({
     );
   }
   // Before the status file is read or any release is selected.
+  checkChangesetDirectories(repoRoot);
   checkNoPrereleaseMode(repoRoot);
   const status = JSON.parse(readFileSync(statusPath, "utf8"));
   const result = plan(status, readWorkspacePackages(repoRoot));
