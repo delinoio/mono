@@ -168,6 +168,7 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 	b.log = log
 	defer log.Close()
 	b.prompts = openPromptLedger(filepath.Join(b.cfg.StateDir, ConsumedFileName), b.logger)
+	b.prompts.ApplyDrops(log.HasAcceptedInput)
 	defer b.prompts.Close()
 	go log.RunSyncer(ctx)
 

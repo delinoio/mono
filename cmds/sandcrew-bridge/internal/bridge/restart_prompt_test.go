@@ -203,6 +203,14 @@ func TestCancelTurnDropsQueuedPromptForGood(t *testing.T) {
 	if code := h.stop(); code != ExitAgentExited {
 		t.Fatalf("exit code %d", code)
 	}
+	// The drop is recorded before the acceptance of the cancel.
+	data, err := os.ReadFile(filepath.Join(h.stateDir, ConsumedFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "drop " + cancel + " " + queued + " end"; !slices.Contains(strings.Split(string(data), "\n"), want) {
+		t.Fatalf("consumed.log lacks %q:\n%s", want, data)
+	}
 
 	h2 := h.restart()
 	h2.run()
@@ -210,6 +218,61 @@ func TestCancelTurnDropsQueuedPromptForGood(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if got := h2.agent.promptOrderSnapshot(); len(got) != 0 {
 		t.Fatalf("a prompt that cancel_turn dropped reached the agent after a restart: %v", got)
+	}
+}
+
+// TestRestartKeepsTheDropOfAnAcceptedCancel covers the bridge ending after it
+// accepted a cancel_turn and before it consumed every queued prompt that the
+// cancel dropped: the dropped prompts do not run in the next bridge process.
+// A drop record of a cancel that the log does not hold is ignored.
+func TestRestartKeepsTheDropOfAnAcceptedCancel(t *testing.T) {
+	const (
+		active    = "01950000-0000-7000-8000-000000000010"
+		droppedA  = "01950000-0000-7000-8000-000000000011"
+		droppedB  = "01950000-0000-7000-8000-000000000012"
+		cancel    = "01950000-0000-7000-8000-000000000013"
+		lateAfter = "01950000-0000-7000-8000-000000000014"
+	)
+	for _, tt := range []struct {
+		name           string
+		cancelAccepted bool
+		want           []string
+	}{
+		{name: "accepted cancel", cancelAccepted: true, want: []string{"received queued after the cancel"}},
+		{name: "cancel not accepted", want: []string{"received dropped b", "received queued after the cancel"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t)
+			for id, text := range map[string]string{active: "active", droppedA: "dropped a", droppedB: "dropped b", lateAfter: "queued after the cancel"} {
+				input := prompt(text)
+				input.InputId = id
+				h.write(input)
+				seedEvent(t, h.stateDir, acceptedEvent(id))
+			}
+			if tt.cancelAccepted {
+				h.write(&sandcrewv1.BridgeInput{InputId: cancel, Input: &sandcrewv1.BridgeInput_CancelTurn{CancelTurn: &sandcrewv1.CancelTurnInput{}}})
+				seedEvent(t, h.stateDir, acceptedEvent(cancel))
+			}
+			// The active prompt was written to the agent, and the first dropped
+			// prompt was consumed before the bridge ended. The record was
+			// written before the acceptance of the cancel. The prompt after the
+			// cancel is no part of it.
+			ledger := active + "\n" + droppedA + "\ndrop " + cancel + " " + droppedA + " " + droppedB + " end\n"
+			if err := os.WriteFile(filepath.Join(h.stateDir, ConsumedFileName), []byte(ledger), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			h.run()
+			h.waitIdle()
+			h.waitReceived(tt.want...)
+			for _, id := range []string{active, droppedA, droppedB, lateAfter} {
+				h.waitInboxFile(id, false)
+			}
+			time.Sleep(30 * time.Millisecond)
+			if got := h.agent.promptOrderSnapshot(); !slices.Equal(got, tt.want) {
+				t.Fatalf("prompts = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -387,5 +450,43 @@ func TestPromptLedgerRepairsAPartialWrite(t *testing.T) {
 	defer reread.Close()
 	if !reread.Consumed(first) || !reread.Consumed(next) {
 		t.Fatal("the ledger lost an ID that followed a failed append")
+	}
+}
+
+func TestPromptLedgerReadsDropRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ConsumedFileName)
+	const (
+		cancelOK   = "01950000-0000-7000-8000-000000000020"
+		cancelNo   = "01950000-0000-7000-8000-000000000021"
+		cancelTorn = "01950000-0000-7000-8000-000000000022"
+		a          = "01950000-0000-7000-8000-000000000023"
+		b          = "01950000-0000-7000-8000-000000000024"
+		c          = "01950000-0000-7000-8000-000000000025"
+	)
+	l := openPromptLedger(path, slog.New(slog.DiscardHandler))
+	l.RecordDrop(cancelOK, []string{a})
+	l.RecordDrop(cancelNo, []string{b})
+	l.RecordDrop(cancelOK, nil)
+	l.Close()
+	// A torn record has no end token and counts for nothing.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("drop " + cancelTorn + " " + c); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+
+	reread := openPromptLedger(path, slog.New(slog.DiscardHandler))
+	defer reread.Close()
+	for _, id := range []string{a, b, c} {
+		if reread.Consumed(id) {
+			t.Fatalf("%s is consumed before the drops are applied", id)
+		}
+	}
+	reread.ApplyDrops(func(id string) bool { return id == cancelOK || id == cancelTorn })
+	if !reread.Consumed(a) || reread.Consumed(b) || reread.Consumed(c) {
+		t.Fatalf("drops applied wrongly: a=%v b=%v c=%v", reread.Consumed(a), reread.Consumed(b), reread.Consumed(c))
 	}
 }

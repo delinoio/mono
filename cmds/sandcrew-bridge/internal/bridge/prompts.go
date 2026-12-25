@@ -25,15 +25,27 @@ import (
 // is not consumed is delivered again by the next bridge process, without a
 // second input_accepted.
 //
-// The ledger is the append-only file consumed.log of the state directory: one
-// input ID per line, synced after each append. A line that is not a canonical
-// UUID, for example the partial last line of a crash, is ignored.
+// The ledger is the append-only file consumed.log of the state directory,
+// synced after each append. A line is one of:
+//
+//   - a canonical input ID: the prompt of that ID is consumed;
+//   - "drop <cancel ID> <input ID>... end": the cancel_turn of the cancel ID
+//     drops the queued prompts that follow. The bridge writes it before the
+//     input_accepted of the cancel, so a crash between the acceptance and the
+//     consumption of every dropped prompt cannot bring a dropped prompt back.
+//     The record counts only when the event log holds the acceptance of the
+//     cancel (see ApplyDrops).
+//
+// Any other line, for example the partial last line of a crash, is ignored.
+// The "end" token makes a record without its full ID list count for nothing.
 type promptLedger struct {
 	logger *slog.Logger
 	path   string
 
 	mu       sync.Mutex
 	consumed map[string]struct{}
+	// drops holds the drop records of the file that are not applied yet.
+	drops []dropRecord
 	// inflight holds the prompts that this process accepted or recovered and
 	// has not consumed: a queued prompt, or a prompt whose write is pending.
 	// The inbox scan leaves their files alone.
@@ -46,6 +58,39 @@ type promptLedger struct {
 	// writeFailed stops the repeated warning of a failing append.
 	writeFailed bool
 }
+
+// dropRecord is the "drop" line of a cancel_turn.
+type dropRecord struct {
+	cancelID string
+	ids      []string
+}
+
+func canonicalID(id string) bool {
+	parsed, err := uuidv7.Parse(id)
+	return err == nil && parsed.String() == id
+}
+
+func parseDropRecord(fields []string) (dropRecord, bool) {
+	// "drop", the cancel ID, at least one input ID and "end".
+	if len(fields) < 4 || fields[0] != dropKeyword || fields[len(fields)-1] != dropEnd {
+		return dropRecord{}, false
+	}
+	record := dropRecord{cancelID: fields[1], ids: fields[2 : len(fields)-1]}
+	if !canonicalID(record.cancelID) {
+		return dropRecord{}, false
+	}
+	for _, id := range record.ids {
+		if !canonicalID(id) {
+			return dropRecord{}, false
+		}
+	}
+	return record, true
+}
+
+const (
+	dropKeyword = "drop"
+	dropEnd     = "end"
+)
 
 func openPromptLedger(path string, logger *slog.Logger) *promptLedger {
 	l := &promptLedger{
@@ -66,9 +111,14 @@ func openPromptLedger(path string, logger *slog.Logger) *promptLedger {
 	defer f.Close()
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
-		id := strings.TrimSpace(scanner.Text())
-		if parsed, err := uuidv7.Parse(id); err == nil && parsed.String() == id {
-			l.consumed[id] = struct{}{}
+		fields := strings.Fields(scanner.Text())
+		switch {
+		case len(fields) == 1 && canonicalID(fields[0]):
+			l.consumed[fields[0]] = struct{}{}
+		case len(fields) > 1:
+			if record, ok := parseDropRecord(fields); ok {
+				l.drops = append(l.drops, record)
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -104,6 +154,38 @@ func (l *promptLedger) Inflight(id string) bool {
 	return ok
 }
 
+// ApplyDrops marks the prompts of every drop record whose cancel_turn the
+// event log accepted as consumed. A record of a cancel that the log does not
+// hold is ignored: that cancel is handled again, and it drops nothing now.
+func (l *promptLedger) ApplyDrops(accepted func(cancelID string) bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, record := range l.drops {
+		if !accepted(record.cancelID) {
+			continue
+		}
+		for _, id := range record.ids {
+			l.consumed[id] = struct{}{}
+		}
+	}
+	l.drops = nil
+}
+
+// RecordDrop records, before the cancel_turn of cancelID is accepted, the
+// queued prompts that it drops, in one synced append.
+func (l *promptLedger) RecordDrop(cancelID string, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.unreadable {
+		return
+	}
+	line := dropKeyword + " " + cancelID + " " + strings.Join(ids, " ") + " " + dropEnd
+	l.appendAndLogLocked(line, "cancel_id", cancelID)
+}
+
 // Consume records that the prompt of id needs no delivery and releases it.
 // A failed append is logged: the process still treats the prompt as
 // consumed, and only a restart of the bridge can then repeat the prompt, when
@@ -116,13 +198,13 @@ func (l *promptLedger) Consume(id string) {
 		return
 	}
 	l.consumed[id] = struct{}{}
-	l.appendAndLogLocked(id)
+	l.appendAndLogLocked(id, "input_id", id)
 }
 
-func (l *promptLedger) appendAndLogLocked(line string) {
+func (l *promptLedger) appendAndLogLocked(line, key, value string) {
 	if err := l.appendLocked(line); err != nil {
 		if !l.writeFailed {
-			l.logger.Error("prompt ledger append failed", "input_id", line, "error", err)
+			l.logger.Error("prompt ledger append failed", key, value, "error", err)
 		}
 		l.writeFailed = true
 		return

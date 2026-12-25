@@ -24,6 +24,14 @@ type queuedPrompt struct {
 	text string
 }
 
+func queuedPromptIDs(queue []queuedPrompt) []string {
+	ids := make([]string, len(queue))
+	for i, prompt := range queue {
+		ids[i] = prompt.id
+	}
+	return ids
+}
+
 // startTurnLocked starts the turn of the accepted prompt id. The inbox file
 // of the prompt stays until the session/prompt is written.
 func (b *Bridge) startTurnLocked(id, text string) {
@@ -82,6 +90,11 @@ func (b *Bridge) cancelTurn(id string) {
 		b.reject(id, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_NO_ACTIVE_TURN)
 		return
 	}
+	// Record the drop before the acceptance, in one synced append. A bridge
+	// that ends after the acceptance still knows which prompts the cancel
+	// dropped: a restart applies the record when the log holds the acceptance
+	// of the cancel, and ignores it otherwise.
+	b.prompts.RecordDrop(id, queuedPromptIDs(b.queue))
 	if !b.accept(id) {
 		b.mu.Unlock()
 		return
@@ -94,7 +107,8 @@ func (b *Bridge) cancelTurn(id string) {
 	sent := b.promptSent
 	b.mu.Unlock()
 	// The cancel is accepted, so the dropped prompts must not return after a
-	// restart of the bridge.
+	// restart of the bridge. The drop record already guarantees that; this
+	// loop consumes the prompts and deletes their files.
 	for _, prompt := range dropped {
 		b.logger.Info("queued prompt dropped by cancel_turn", "input_id", prompt.id)
 		b.finishPrompt(prompt.id)
