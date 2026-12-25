@@ -30,11 +30,10 @@ The app calls the relay with Connect RPC. `oss/anydash/proto/v1/relay.proto` def
 | `CreateEndpoint`      | device credential                         | Create an endpoint, subscribe the device and return the endpoint and subscription secrets |
 | `SubscribeEndpoint`   | device credential and subscription secret | Subscribe another device to an endpoint                                                   |
 | `UnsubscribeEndpoint` | device credential                         | Stop the events of an endpoint for this device                                            |
-| `RenewEndpoint`       | device credential                         | Record the new expiry time of a Google Forms watch                                        |
 | `DeleteEndpoint`      | device credential                         | Delete an endpoint for all its devices                                                    |
 | `WatchEvents`         | device credential                         | Stream the events of a desktop device                                                     |
 
-- A device can renew or delete only an endpoint that it subscribes to. The relay deletes an endpoint that has no subscription.
+- A device can delete only an endpoint that it subscribes to. The relay deletes an endpoint that has no subscription.
 - `WatchEvents` is server-streaming. The relay sends a keepalive at least every 30 seconds and ends the stream before 14 minutes. The app then connects again.
 - Send the device credential as a bearer token in the `Authorization` header.
 - Commit the Go bindings next to the schema, as the [Gateway API](protos-delino-gateway-contract.md) does. The Rust shell of the app calls the service, because the frontend never receives the device credential. Confirm the Rust client library before implementation.
@@ -44,11 +43,10 @@ The app calls the relay with Connect RPC. `oss/anydash/proto/v1/relay.proto` def
 
 Only callers that cannot use Connect RPC use plain HTTP:
 
-| Route                              | Credential          | Purpose                                                                     |
-| ---------------------------------- | ------------------- | --------------------------------------------------------------------------- |
-| `POST /v1/hooks/{endpoint_secret}` | endpoint secret     | Accept a webhook in the format of the service that the endpoint names       |
-| `POST /v1/pubsub/google-forms`     | Google-signed token | Accept a Google Forms event from the Pub/Sub push subscription of the relay |
-| `GET /healthz`                     | none                | Report readiness                                                            |
+| Route                              | Credential      | Purpose                                                               |
+| ---------------------------------- | --------------- | --------------------------------------------------------------------- |
+| `POST /v1/hooks/{endpoint_secret}` | endpoint secret | Accept a webhook in the format of the service that the endpoint names |
+| `GET /healthz`                     | none            | Report readiness                                                      |
 
 ### Event sources
 
@@ -61,7 +59,6 @@ Only callers that cannot use Connect RPC use plain HTTP:
 | `posthog`        | Webhook of insight alerts and error tracking alerts                                      | The app adds a webhook destination to the insight alerts that the user selects. The user adds the endpoint URL to error tracking alerts. |
 | `supabase`       | Platform webhook of project events; check request when the organization has no access    | The app creates the platform webhook with the Management API.                                                                            |
 | `firebase`       | Webhook from a function that receives Firebase alerts in the user's own Firebase project | The user deploys the function, which needs the Blaze plan, with the endpoint URL.                                                        |
-| `google_forms`   | Forms API watch through Pub/Sub                                                          | The app creates one watch for each form.                                                                                                 |
 | `search_console` | Check request                                                                            | None                                                                                                                                     |
 
 - The relay never registers itself with a service, because it has no credential of the service. The [app contract](apps-anydash-foundation.md#notifications) owns the registration rules.
@@ -69,15 +66,6 @@ Only callers that cannot use Connect RPC use plain HTTP:
 - Supabase gives platform webhooks only to organizations on its early access list and answers other organizations with the error code `access_disabled`. Remove the check requests for `supabase` when Supabase gives the webhooks to every organization.
 - Firebase sends alerts only to its console, email and functions. `oss/anydash/` contains the source of the function and defines the body that it sends. The function forwards Crashlytics, Performance Monitoring and App Distribution alerts.
 - The Search Console API has no push and does not contain the issue messages that Search Console sends by email. The app reports new sitemap errors and warnings.
-
-### Google Forms watches
-
-- The Pub/Sub topic must belong to the Google Cloud project of the app's OAuth client. Its push subscription calls the relay with a token that Google signs. The relay verifies the signature, the audience and the service account of the token.
-- The endpoint secret of a `google_forms` endpoint is the watch ID. The app creates the watch with this ID and its own Google credential, and the relay finds the endpoint from the watch ID in the event. A watch ID has at most 63 lowercase letters, digits and hyphens.
-- Google permits one watch for each user, form and event type in a project. Devices of one user share the endpoint of a form.
-- A watch expires after seven days. The app renews it when it runs and after a check request, and reports the new expiry time with `RenewEndpoint`. The relay sends a check request each day from two days before the expiry. One day before the expiry, it sends a notification that asks the user to open the app.
-- Google does not renew an expired watch. The app creates it again with the same watch ID and reports the new expiry time. The relay keeps the endpoint after the watch expires, so that the user does not set up notifications again.
-- An event contains only IDs, and Google sends at most one event every 30 seconds for each watch. The notification says that the form has new responses, without the form name or the number of responses.
 
 ### Check requests
 
@@ -94,7 +82,7 @@ Only callers that cannot use Connect RPC use plain HTTP:
 ## Storage
 
 - The hosted relay uses PlanetScale Postgres. A self-hosted relay uses PostgreSQL.
-- Store the device ID, push token, platform, credential hash, endpoint ID, endpoint secret hash, subscription secret hash, subscriptions, service ID, connection ID, watch expiry time, check schedule and timestamps. IDs are UUID v7.
+- Store the device ID, push token, platform, credential hash, endpoint ID, endpoint secret hash, subscription secret hash, subscriptions, service ID, connection ID, check schedule and timestamps. IDs are UUID v7.
 - Do not store event bodies or titles. Keep the identifiers that detect duplicates for one hour.
 - Delete a device that has not contacted the relay for 180 days. The app contacts the relay at least once every 30 days when it runs.
 
@@ -105,15 +93,15 @@ Only callers that cannot use Connect RPC use plain HTTP:
 - Never accept or store a credential of a third-party service.
 - Limit a webhook body to 1 MiB. Limit registrations for each source address, and endpoints and events for each device. Reject RPCs over a limit with `resource_exhausted` and webhooks over a limit with HTTP 429.
 - An unknown or deleted endpoint returns the same HTTP 404 response.
-- Push platform keys are secrets and follow the [environment contract](repository-environment-contract.md). A self-hosted relay needs its own platform keys and an app build signed for them, because the push platforms bind keys to an app. For Google Forms, that build also needs an OAuth client and a Pub/Sub topic of the same Google Cloud project.
+- Push platform keys are secrets and follow the [environment contract](repository-environment-contract.md). A self-hosted relay needs its own platform keys and an app build signed for them, because the push platforms bind keys to an app.
 
 ## Logging
 
-Use `log/slog`. Log the device ID, endpoint ID, service ID, result and duration. Never log credentials, endpoint URLs, watch IDs, push tokens, event bodies or titles. The HTTP access log replaces the endpoint secret in the path with a fixed value.
+Use `log/slog`. Log the device ID, endpoint ID, service ID, result and duration. Never log credentials, endpoint URLs, push tokens, event bodies or titles. The HTTP access log replaces the endpoint secret in the path with a fixed value.
 
 ## Build and Test
 
-- Tests cover each event source, authorization between devices, shared endpoints, duplicates, limits, expired push tokens, stream reconnection, watch expiry, check schedules and log redaction, with local fixtures for both push platforms and Pub/Sub.
+- Tests cover each event source, authorization between devices, shared endpoints, duplicates, limits, expired push tokens, stream reconnection, check schedules and log redaction, with local fixtures for both push platforms.
 - Run `pnpm check:changed` before each commit.
 
 ## Dependencies and Integrations
@@ -130,9 +118,6 @@ Use `log/slog`. Log the device ID, endpoint ID, service ID, result and duration.
 
 - [project-anydash.md](project-anydash.md)
 - [repository-defaults.md](repository-defaults.md)
-- [Google Forms push notifications](https://developers.google.com/workspace/forms/api/guides/push-notifications)
-- [Google Forms watches](https://developers.google.com/workspace/forms/api/reference/rest/v1/forms.watches)
-- [Pub/Sub push authentication](https://docs.cloud.google.com/pubsub/docs/authenticate-push-subscriptions)
 - [PostHog alerts](https://posthog.com/docs/alerts)
 - [Supabase platform webhooks](https://supabase.com/docs/guides/platform/webhooks)
 - [Firebase alert events](https://firebase.google.com/docs/functions/alert-events)

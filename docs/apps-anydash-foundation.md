@@ -30,13 +30,12 @@ A user can add more than one connection for each service. A connection has a UUI
 | `posthog`        | Region or server URL and API key         | Read saved insights and dashboards                                   |
 | `supabase`       | Personal access token                    | List projects and their health                                       |
 | `search_console` | Google sign-in                           | Read search performance and sitemaps                                 |
-| `google_forms`   | Google sign-in                           | Read responses; create and edit forms; share a form by link or QR    |
 | `firebase`       | Google sign-in                           | List projects and apps; confirm other features against official APIs |
 
 - Implement the services in this order: services that accept a token, then the Google services, because publication of the Google services depends on Google's verification of the app.
 - Use documented public APIs only. Do not use browser cookies, private endpoints or credentials of another client.
 - Request the narrowest scopes that the enabled features need. Request write access only when the user enables a feature that needs it.
-- Do not request a restricted Google scope. For Google Forms, the user selects existing forms with the Google Picker under `drive.file`; the app does not list the whole Drive.
+- Do not request a restricted Google scope.
 - Every action that changes or deletes data at a service asks for confirmation and names the affected resource.
 - A failed connection shows its last successful data with the time and a specific failure. It does not block other connections.
 
@@ -50,10 +49,10 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - The app does not schedule its own background checks on any platform.
 - When the user enables notifications for a connection, the app creates a relay endpoint and, after the user confirms, registers it with the service. The [event sources](servers-anydash-relay-contract.md#event-sources) define what the app registers and what the user does.
 - Automatic registration needs write access. The first connection asks only for the access that its other features need. The app asks for the write access when the user selects automatic registration.
-- For every service that sends webhooks, the user can add the endpoint URL without the app. The app then shows the URL and the steps, and needs no write access. Google Forms has no such option, because the app must create the watch.
+- For every service that sends webhooks, the user can add the endpoint URL without the app. The app then shows the URL and the steps, and needs no write access.
 - The app stores the ID of each registration that it creates in the vault. It changes or deletes only these registrations and does not change other alert settings of the user. When it deletes an endpoint, it also deletes the registration, or shows the steps when it has no write access.
 - The endpoint secret and the subscription secret are part of the connection in the vault. Another device that receives the connection through settings sync or a QR transfer subscribes to the same endpoint, so the user sets up each service one time.
-- A check request from the relay starts the app in the background. The app reads the connection from the vault, asks the service for changes since the last check, renews the Google Forms watches that need it and shows a local notification for each new problem. This work runs without the frontend and without the Tauri setup.
+- A check request from the relay starts the app in the background. The app reads the connection from the vault, asks the service for changes since the last check and shows a local notification for each new problem. This work runs without the frontend and without the Tauri setup.
 - iOS and Android can delay or discard a check request, and iOS discards it when the user force quits the app. The app states this limit where the user enables notifications for a source that uses check requests.
 - Users can change the relay URL to a relay that they host.
 
@@ -83,7 +82,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 ## Logging
 
-Use `tracing`. Log the service ID, connection ID, operation, duration and failure class. Never log credentials, passphrases, endpoint URLs, response bodies or form responses. Logs stay on the device.
+Use `tracing`. Log the service ID, connection ID, operation, duration and failure class. Never log credentials, passphrases, endpoint URLs or response bodies. Logs stay on the device.
 
 ## Build and Test
 

@@ -29,7 +29,7 @@ All paths are planned. Create each path in the change that starts its implementa
 - The app and the self-hosted relay are free and have no advertisements. The hosted server has no paid plan now, but Delino can add paid features to it later. Before that change, record the paid features here, use Logto for the accounts that buy them and use `delino-accounts` for billing under the [billing contract](repository-billing-contract.md). Do not put billing code in `oss/anydash/`.
 - The relay is a required part of the product: it starts every notification, on every platform and for every service ID. The app reads and manages each service directly, not through the relay. Service credentials never reach the relay or another Delino server.
 - The app is a client with its own screens for each service. It does not show the website of a service in a webview.
-- Service IDs, used in stored connections and relay events: `google_forms`, `sentry`, `glitchtip`, `grafana`, `cloudflare`, `posthog`, `search_console`, `supabase` and `firebase`.
+- Service IDs, used in stored connections and relay events: `sentry`, `glitchtip`, `grafana`, `cloudflare`, `posthog`, `search_console`, `supabase` and `firebase`.
 
 ### Identity exception
 
@@ -38,9 +38,8 @@ AnyDash has no user accounts now and does not use Logto. A user signs in to a th
 - A device credential manages the registration, the event stream and the endpoint subscriptions of one installation.
 - An endpoint secret can only submit an event to the installations that subscribe to that endpoint.
 - A subscription secret can only subscribe an installation to one endpoint.
-- A Google-signed token authenticates only the delivery of Google Forms events from the Pub/Sub subscription of the relay.
 
-No credential in this list identifies a person or gives access to a Delino account or another hosted service. The relay stores only hashes of the first three, limits request rates and supports revocation.
+No credential in this list identifies a person or gives access to a Delino account or another hosted service. The relay stores only hashes of these credentials, limits request rates and supports revocation.
 
 ### Deviations from repository defaults
 
