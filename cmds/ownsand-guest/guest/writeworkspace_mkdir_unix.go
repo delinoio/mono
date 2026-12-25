@@ -29,12 +29,16 @@ var afterWriteWorkspaceMkdir = func(string) {}
 // only when the entry is a directory of this account that no other account can
 // access. Any other entry is rejected with errWriteWorkspaceRejected and left
 // exactly as it is, including its mode.
+//
+// The destination is pinned with writeParentAccess (O_PATH on Linux, O_SEARCH
+// on macOS), not for reading: a destination directory that this account can
+// write and search but not read must still accept the workspace.
 func mkdirWriteReservation(path string) error {
 	dir, name := splitTarget(path)
 	if dir == "" {
 		dir = "."
 	}
-	parent, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	parent, err := unix.Open(dir, writeParentAccess|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return &os.PathError{Op: "mkdir", Path: path, Err: err}
 	}

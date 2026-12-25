@@ -229,3 +229,36 @@ func TestWriteWorkspaceCreationUnderRestrictiveUmask(t *testing.T) {
 		t.Fatalf("reusable workspace after publication: %v %v", info, err)
 	}
 }
+
+// A destination directory that this account can write and search but not read
+// (mode 0300) must still accept the workspace: the helper pins the directory
+// without reading it, as the staging and publication paths do.
+func TestMkdirWriteReservationInUnreadableDestination(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory, so the case cannot be reproduced")
+	}
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "dest")
+	if err := os.Mkdir(dest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dest, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dest, 0o700) })
+	if _, err := os.ReadDir(dest); err == nil {
+		t.Skip("the file system still lets this account read a mode 0300 directory")
+	}
+	workspace := filepath.Join(dest, "workspace")
+	if err := mkdirWriteReservation(workspace); err != nil {
+		t.Fatalf("workspace in an unreadable destination: %v", err)
+	}
+	st, err := os.Lstat(workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.IsDir() || st.Mode().Perm() != 0o700 {
+		t.Fatalf("workspace = %v, want a directory with mode 0700", st.Mode())
+	}
+}
