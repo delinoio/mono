@@ -30,7 +30,7 @@ type Push struct {
 }
 
 // Attempt describes one attempt. Err is nil when the platform accepted the
-// message.
+// message. The reason "expired" means that the queue dropped a retry unsent.
 type Attempt struct {
 	Push   Push
 	Number int
@@ -115,6 +115,12 @@ func (q *Queue) Run(ctx context.Context) {
 }
 
 func (q *Queue) attempt(ctx context.Context, j job) {
+	// A retry can wait behind many slow pushes until its time is over.
+	if j.attempt > 1 && q.now().After(j.started.Add(RetryTime)) {
+		q.finish()
+		q.report(ctx, Attempt{Push: j.push, Number: j.attempt, Err: &Error{Class: ClassTemporary, Reason: "expired"}})
+		return
+	}
 	started := time.Now()
 	sendCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
 	defer cancel()

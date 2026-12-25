@@ -387,6 +387,24 @@ func TestQueueRetriesForFiveMinutes(t *testing.T) {
 	}
 }
 
+func TestQueueDropsALateRetry(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		age  time.Duration
+		sent int
+	}{{RetryTime, 1}, {RetryTime + time.Second, 0}} {
+		sender := scripted{errs: make(chan error, 1)}
+		sender.errs <- nil
+		var got Attempt
+		q := NewQueue(map[delidevv1.Platform]Sender{delidevv1.Platform_PLATFORM_IOS: sender}, clock, func(_ context.Context, a Attempt) { got = a })
+		q.pending = 1
+		q.attempt(t.Context(), job{push: Push{Platform: delidevv1.Platform_PLATFORM_IOS, Token: "aa"}, started: now.Add(-test.age), attempt: 2})
+		if sent := 1 - len(sender.errs); sent != test.sent || (got.Err == nil) != (test.sent == 1) || got.Retry || q.pending != 0 {
+			t.Errorf("age %v: sent %d, got %+v with %d pending", test.age, sent, got, q.pending)
+		}
+	}
+}
+
 func TestQueueIsBounded(t *testing.T) {
 	t.Parallel()
 	q := NewQueue(map[delidevv1.Platform]Sender{delidevv1.Platform_PLATFORM_IOS: scripted{}}, clock, nil)
