@@ -274,7 +274,7 @@ func TestAccountStatuses(t *testing.T) {
 	for name, f := range map[string]func(*credential){
 		"rejected report": func(c *credential) { c.Usage.Poll = usagePoll{Revision: c.Revision, Rejected: true} },
 		"expired key":     func(c *credential) { c.ExpiresAt = p.now.Add(-time.Hour) },
-		"failed secret":   func(c *credential) { c.Status.Verified, c.Status.LastAttempt = false, p.now },
+		"failed secret":   func(c *credential) { c.Status.Verified, c.Status.LastAttempt = false, p.now.Add(-time.Hour) },
 	} {
 		before := p.s.space(p.ws).Credentials["a"]
 		p.edit("a", f)

@@ -88,7 +88,10 @@ func (s *state) accountStatus(ws string, c credential, now time.Time) (accountSt
 	candidate := c.candidate(ws)
 	block := s.Routing.Block(candidate, now)
 	rejected := c.Usage.Poll.Revision == c.Revision && c.Usage.Poll.Rejected
-	if !s.ownerActive(ws, c) || rejected || c.unresolved(now) ||
+	// The planner tries a failed secret reference again after a short wait. The
+	// account still needs its person until an attempt succeeds.
+	unread := !c.Status.Verified && !c.Status.LastAttempt.IsZero()
+	if !s.ownerActive(ws, c) || rejected || unread ||
 		!c.ExpiresAt.IsZero() && !now.Before(c.ExpiresAt) || block != nil && block.Reason == routing.BlockUnauthorized {
 		return accountReconnect, time.Time{}
 	}
