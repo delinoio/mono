@@ -3279,6 +3279,50 @@ test("check validates the content of the entitlements plist", async (t) => {
       message: `${prefix}does not set com.apple.security.virtualization`,
     },
     {
+      name: "full XML declaration and another processing instruction",
+      content: `\uFEFF<?xml version = '1.0' encoding="UTF-8" standalone="no" ?>\n<?xml-stylesheet href="a"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+    },
+    {
+      name: "XML declaration with an unquoted version",
+      content: `<?xml version=1.0?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration with mismatched quotes",
+      content: `<?xml version="1.0'?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration without a version",
+      content: `<?xml encoding="UTF-8"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration with misordered attributes",
+      content: `<?xml version="1.0" standalone="yes" encoding="UTF-8"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration with an invalid standalone value",
+      content: `<?xml version="1.0" standalone="true"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration with an uppercase target",
+      content: `<?XML version="1.0"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration after whitespace",
+      content: ` <?xml version="1.0"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "repeated XML declaration",
+      content: `<?xml version="1.0"?><?xml version="1.0"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
       name: "binary",
       content: "bplist00\u0000",
       message: `${prefix}a binary property list is not supported; use an XML property list`,

@@ -73,6 +73,11 @@ function validAttributes(text) {
   return true;
 }
 
+// The XML declaration: a quoted `1.x` version, then optionally a quoted
+// encoding name and a quoted `yes` or `no` standalone value, in this order.
+const xmlDeclaration =
+  /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])1\.[0-9]+\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])[A-Za-z][A-Za-z0-9._-]*\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\3)?[ \t\r\n]*\?>$/;
+
 // Checks the text of a scalar element against the form that `plistlib`
 // accepts, so a value that a property list parser rejects fails the check. A
 // `string` takes any text. Returns false for a value that breaks the rule.
@@ -144,6 +149,15 @@ function tokenize(source) {
     } else if (source.startsWith("<?", i)) {
       const end = source.indexOf("?>", i + 2);
       if (end === -1) throw new Error("unterminated processing instruction");
+      // XML reserves the target `xml`, in any case, for the declaration at the
+      // start of the document.
+      const instruction = source.slice(i, end + 2);
+      if (
+        /^<\?xml(?=[ \t\r\n?])/i.test(instruction) &&
+        (i !== 0 || !xmlDeclaration.test(instruction))
+      ) {
+        throw new Error("invalid or misplaced XML declaration");
+      }
       i = end + 2;
     } else if (source.startsWith("<![CDATA[", i)) {
       const end = source.indexOf("]]>", i + 9);
