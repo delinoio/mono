@@ -71,6 +71,9 @@ func (k *Connector) Check(ctx context.Context, results []Result, wait bool) {
 			continue
 		}
 		r.Overview = w.find(r.Name)
+		if r.Status == Unverified && r.Overview != nil && r.Overview.Status == reconnectNeeded {
+			r.reject()
+		}
 		if r.Status == Unverified {
 			r.step(StepVerify, "Nothing shows yet that the provider accepts the key. Check the status again later. Add --test to send one test request, which can cost money.", k.Commands.account("status", quote(r.Name)))
 		}
@@ -96,11 +99,8 @@ func (k *Connector) observe(ctx context.Context, results []Result, last bool) er
 		if j < 0 {
 			continue
 		}
-		if rows[j].Status == "reconnect_needed" {
-			r.Status = Rejected
-			if r.service.Reports {
-				r.CheckedBy = ByUsageReport
-			}
+		if rows[j].Status == reconnectNeeded {
+			r.reject()
 			continue
 		}
 		if d := rows[j].Details; d != nil && slices.ContainsFunc(d.Windows, func(w plans.Reading) bool { return w.Source == plans.Official && w.ObservedAt.After(r.at) }) {
@@ -133,4 +133,11 @@ func (k *Connector) observe(ctx context.Context, results []Result, last bool) er
 		}
 	}
 	return nil
+}
+
+func (r *Result) reject() {
+	r.Status = Rejected
+	if r.service.Reports {
+		r.CheckedBy = ByUsageReport
+	}
 }

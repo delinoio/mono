@@ -12,7 +12,15 @@ import (
 	"time"
 )
 
-const chatOperation = "/v1/chat/completions"
+const (
+	chatOperation   = "/v1/chat/completions"
+	modelsOperation = "/v1/models"
+)
+
+type providerRow struct {
+	Name, BaseURL string
+	Operations    []string
+}
 
 // probeTimeout bounds the test and its clean-up when the caller goes away.
 const probeTimeout = 30 * time.Second
@@ -25,12 +33,34 @@ func (k *Connector) Test(ctx context.Context, r *Result, model string) {
 	if r.Status == Failed {
 		return
 	}
-	if err := k.probe(ctx, r, model); err != nil {
-		r.step(StepVerify, "The test request did not succeed: "+err.Error(), "")
-		return
+	sent, err := k.probe(ctx, r, model)
+	refused := false
+	if sent {
+		// The request can change the status that the overview shows.
+		if rows, failure := k.usage(ctx); failure == nil {
+			if i := slices.IndexFunc(rows, func(row usageRow) bool { return row.Key == r.Name }); i >= 0 {
+				refused = rows[i].Status == reconnectNeeded
+				if r.Overview != nil {
+					r.Overview.Status, r.Overview.Until, r.Overview.LastUsed, r.Overview.IdleDays = rows[i].Status, rows[i].Until, rows[i].LastUsed, rows[i].IdleDays
+				}
+			}
+		}
 	}
-	r.Status, r.CheckedBy = Connected, ByTestRequest
-	r.NextSteps = slices.DeleteFunc(r.NextSteps, func(s Step) bool { return s.Code == StepVerify || s.Code == StepReconnect })
+	switch {
+	case err == nil:
+		r.Status, r.CheckedBy = Connected, ByTestRequest
+		r.drop(StepVerify, StepReconnect)
+	case refused:
+		r.Status, r.CheckedBy = Rejected, ByTestRequest
+		r.drop(StepVerify, StepReconnect)
+		r.NextSteps = slices.Insert(r.NextSteps, 0, k.reconnect(r.Name))
+	default:
+		r.step(StepVerify, "The test request did not succeed: "+err.Error(), "")
+	}
+}
+
+func (r *Result) drop(codes ...StepCode) {
+	r.NextSteps = slices.DeleteFunc(r.NextSteps, func(s Step) bool { return slices.Contains(codes, s.Code) })
 }
 
 // TestAccount sends a test request with an account that exists.
@@ -45,13 +75,11 @@ func (k *Connector) TestAccount(ctx context.Context, name, model string) (Result
 	return results[0], nil
 }
 
-func (k *Connector) probe(ctx context.Context, r *Result, model string) error {
-	var providers []struct {
-		Name       string
-		Operations []string
-	}
+// probe reports whether the gateway answered the test request.
+func (k *Connector) probe(ctx context.Context, r *Result, model string) (sent bool, err error) {
+	var providers []providerRow
 	if err := k.Caller.Call(ctx, "provider.list", struct{}{}, &providers); err != nil {
-		return err
+		return false, err
 	}
 	provider := ""
 	for _, p := range providers {
@@ -60,12 +88,11 @@ func (k *Connector) probe(ctx context.Context, r *Result, model string) error {
 		}
 	}
 	if provider == "" {
-		return errors.New("the test supports only a service with " + chatOperation)
+		return false, errors.New("the test supports only a service with " + chatOperation)
 	}
 	if model == "" {
-		var err error
 		if model, err = k.cheapest(ctx, provider); err != nil {
-			return err
+			return false, err
 		}
 	}
 	name := "connect-test-" + strings.ToLower(strings.Map(func(c rune) rune {
@@ -84,11 +111,11 @@ func (k *Connector) probe(ctx context.Context, r *Result, model string) error {
 		}
 	}()
 	if err := k.Caller.Call(ctx, "alias.set", map[string]any{"Name": name, "Routes": []map[string]string{{"Provider": provider, "Key": r.Name, "Model": model}}}, nil); err != nil {
-		return err
+		return false, err
 	}
 	var key struct{ KeyID, Token string }
 	if err := k.Caller.Call(ctx, "key.issue", map[string]any{"Name": name, "Requests": 1, "ExpiresAt": time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)}, &key); err != nil {
-		return err
+		return false, err
 	}
 	defer func() {
 		undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
@@ -102,19 +129,15 @@ func (k *Connector) probe(ctx context.Context, r *Result, model string) error {
 		Code   string
 	}
 	if err := k.Caller.Call(ctx, "playground", map[string]any{"Token": key.Token, "Text": "Reply with OK.", "Models": []string{name}, "Confirm": true}, &answers); err != nil {
-		return err
+		return false, err
 	}
 	if len(answers) == 1 && answers[0].Status == 200 {
-		return nil
-	}
-	if rows, err := k.usage(ctx); err == nil && slices.ContainsFunc(rows, func(row usageRow) bool { return row.Key == r.Name && row.Status == "reconnect_needed" }) {
-		r.Status, r.CheckedBy = Rejected, ByTestRequest
-		return errors.New("the provider refused the key")
+		return true, nil
 	}
 	if len(answers) == 1 {
-		return errors.New("the gateway answered HTTP " + strconv.Itoa(answers[0].Status) + " (" + cmp.Or(clean(answers[0].Code), "no code") + ") for the model " + clean(model) + ". Select another model with --test-model")
+		return true, errors.New("the gateway answered HTTP " + strconv.Itoa(answers[0].Status) + " (" + cmp.Or(clean(answers[0].Code), "no code") + ") for the model " + clean(model) + ". Select another model with --test-model")
 	}
-	return errors.New("the gateway returned no answer")
+	return false, errors.New("the gateway returned no answer")
 }
 
 // clean limits text of a provider to one short printable line.

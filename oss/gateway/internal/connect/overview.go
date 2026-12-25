@@ -183,18 +183,30 @@ func (k *Connector) Accounts(ctx context.Context, name string) ([]Report, error)
 	return out, nil
 }
 
+// reconnectNeeded is the status of account.usage for an account that needs its
+// person.
+const reconnectNeeded = "reconnect_needed"
+
+func (k *Connector) reconnect(name string) Step {
+	return Step{
+		Code:    StepReconnect,
+		Text:    "The provider refused the key, or the account needs your confirmation again. Create a new key and replace it.",
+		Command: k.Commands.account("reconnect", quote(name), "--own-account"),
+	}
+}
+
 // steps lists what an account needs, most important first.
 func (k *Connector) steps(w workspace, o Overview) []Step {
 	out := []Step{}
 	add := func(code StepCode, text, command string) { out = append(out, Step{code, text, command}) }
 	if !o.Mine {
-		if o.Status == "reconnect_needed" {
+		if o.Status == reconnectNeeded {
 			add(StepReconnect, "The account needs a new key. Only its owner can replace it.", "")
 		}
 		return out
 	}
-	if o.Status == "reconnect_needed" {
-		add(StepReconnect, "The provider refused the key, or the account needs your confirmation again. Create a new key and replace it.", k.Commands.account("reconnect", quote(o.Name), "--own-account"))
+	if o.Status == reconnectNeeded {
+		out = append(out, k.reconnect(o.Name))
 	}
 	if o.Models != nil && *o.Models == 0 {
 		add(StepModels, "The gateway knows no model of this account. The next model sync can add them. For a provider without a model index, add each model with its price.", k.Commands.rpc("model.sync", map[string]string{"Provider": o.Providers[0], "Key": o.Name}))

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -273,6 +274,44 @@ func TestReconnect(t *testing.T) {
 	k.Reconnect(t.Context(), target, account(g, "x"), true)
 	if last := g.calls[len(g.calls)-1]; !strings.Contains(last.input, `"OwnAccount":true`) {
 		t.Fatal("lost the statement")
+	}
+}
+
+func TestProbeOfARejectedKey(t *testing.T) {
+	g, k := newFake(t)
+	status, answer := "active", 401
+	g.answers["account.usage"] = func(object) (any, error) {
+		return object{"Accounts": []object{{"Key": "a", "Providers": []string{"plain"}, "Pools": []string{}, "Status": status, "Details": object{}}}}, nil
+	}
+	g.answers["provider.list"] = always([]object{{"Name": "plain", "BaseURL": "https://b.example"}})
+	g.answers["model.list"] = always([]object{{"ID": "m", "Provider": "plain", "InputUSD": "1", "OutputUSD": "1"}})
+	g.answers["alias.set"], g.answers["alias.delete"], g.answers["key.revoke"] = always(true), always(true), always(true)
+	g.answers["key.issue"] = always(object{"KeyID": "k", "Token": "dgv_t"})
+	g.answers["model.status"] = refuse("unavailable")
+	g.answers["playground"] = func(object) (any, error) {
+		if answer != 200 {
+			status = "reconnect_needed"
+		} else {
+			status = "active"
+		}
+		return []object{{"Status": answer}}, nil
+	}
+	service, _ := Lookup(t.Context(), g, "plain")
+	results := []Result{k.Connect(t.Context(), service, "p", account(g, "a"))}
+	k.Check(t.Context(), results, true)
+	k.Test(t.Context(), &results[0], "")
+	r := results[0]
+	if r.Status != Rejected || r.CheckedBy != ByTestRequest || r.Overview.Status != "reconnect_needed" || r.NextSteps[0].Code != StepReconnect ||
+		!strings.Contains(r.NextSteps[0].Command, "account reconnect 'a'") || slices.Contains(codes(r.NextSteps), StepVerify) {
+		t.Fatalf("%+v %+v", r, r.Overview)
+	}
+	// The next test of the account agrees with the recorded rejection.
+	if r, err := k.TestAccount(t.Context(), "a", ""); err != nil || r.Status != Rejected || slices.Contains(codes(r.NextSteps), StepVerify) || strings.Count(fmt.Sprint(codes(r.NextSteps)), string(StepReconnect)) != 1 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	answer = 200
+	if r, err := k.TestAccount(t.Context(), "a", ""); err != nil || r.Status != Connected || r.Overview.Status != "active" || slices.Contains(codes(r.NextSteps), StepReconnect) {
+		t.Fatalf("%+v %v", r, err)
 	}
 }
 
