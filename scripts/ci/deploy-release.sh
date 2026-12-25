@@ -134,12 +134,15 @@ replay_failed() {
 
 # Prints each range with a version on a released package in the manifest at
 # `$1` (a Git object name). `workspace:*`, `workspace:^` and `workspace:~`
-# follow every version.
+# follow every version, and so does a relative path (`workspace:../a`). A pnpm
+# alias (`workspace:a@1.2.3`) names the package in the value.
 versioned_ranges() {
   git show "$1" 2> /dev/null | jq -r --argjson releases "$RELEASES" '
     ($releases | map(.name)) as $names
     | (.dependencies, .devDependencies, .optionalDependencies, .peerDependencies) // {}
     | to_entries[]
+    | select(.value | test("^workspace:\\.\\.?/") | not)
+    | . + ((.value | capture("^workspace:(?<key>@?[^@]+)@(?<range>.*)$") | {key, value: "workspace:\(.range)"}) // {})
     | select(.key | IN($names[]))
     | select(.value | IN("*", "workspace:*", "workspace:^", "workspace:~") | not)
     | "\(.key)@\(.value)"' || true

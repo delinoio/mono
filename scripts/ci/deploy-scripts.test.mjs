@@ -1926,6 +1926,18 @@ test("release accepts changed package manifests on main", { skip }, (t) => {
       },
     ],
     [
+      "a dependency by relative path",
+      (other) => {
+        writeManifest(other, "pkgs/b/package.json", {
+          name: "b",
+          version: "0.0.0",
+          private: true,
+          dependencies: { a: "workspace:../a" },
+        });
+        updateLockfile(other);
+      },
+    ],
+    [
       "a removed package",
       (other) => {
         git(other, "mv", "pkgs/b/package.json", "pkgs/b/package.disabled");
@@ -1988,6 +2000,19 @@ test("release stops when the versions do not fit main", { skip }, (t) => {
         updateLockfile(other);
       },
       /pkgs\/b\/package\.json on main has the range a@workspace:0\.0\.0, .* Start a new deployment/,
+    ],
+    [
+      "an exact range of an alias on the old version",
+      (other) => {
+        writeManifest(other, "pkgs/b/package.json", {
+          name: "b",
+          version: "0.0.0",
+          private: true,
+          dependencies: { alias: "workspace:a@0.0.0" },
+        });
+        updateLockfile(other);
+      },
+      /pkgs\/b\/package\.json on main has the range a@workspace:0\.0\.0, /,
     ],
     [
       // Git applies the version to the renamed file.
