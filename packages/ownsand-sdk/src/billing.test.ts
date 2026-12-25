@@ -2,7 +2,13 @@
 import { toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
-import { billingReasonOf, DataPathError, isBillingError } from "./errors.ts";
+import {
+  billingReasonOf,
+  classifyFailure,
+  DataPathError,
+  FailureClass,
+  isBillingError,
+} from "./errors.ts";
 import { BillingService } from "@delino/ownsand-protos/v1/billing_pb";
 import {
   BillingReason,
@@ -67,6 +73,57 @@ describe("billing error helpers", () => {
       expect(billingReasonOf(wrapped)).toBe(reason);
       expect(isBillingError(wrapped)).toBe(true);
     }
+  });
+
+  test("read the first specified reason among several details, in either order", () => {
+    const unspecified = {
+      desc: ErrorDetailSchema,
+      value: {
+        code: Code.ResourceExhausted as number,
+        message: MESSAGE,
+        billingReason: BillingReason.UNSPECIFIED,
+      },
+    };
+    const blocked = {
+      desc: ErrorDetailSchema,
+      value: {
+        code: Code.ResourceExhausted as number,
+        message: MESSAGE,
+        billingReason: BillingReason.BLOCKED,
+      },
+    };
+    const suspended = {
+      desc: ErrorDetailSchema,
+      value: {
+        code: Code.ResourceExhausted as number,
+        message: MESSAGE,
+        billingReason: BillingReason.SUSPENDED,
+      },
+    };
+    const make = (...details: (typeof blocked)[]): ConnectError =>
+      new ConnectError(MESSAGE, Code.ResourceExhausted, undefined, details);
+    const cases: [ConnectError, BillingReason][] = [
+      [make(unspecified, blocked), BillingReason.BLOCKED],
+      [make(blocked, unspecified), BillingReason.BLOCKED],
+      [make(unspecified, unspecified, suspended), BillingReason.SUSPENDED],
+      [make(blocked, suspended), BillingReason.BLOCKED],
+    ];
+    for (const [error, reason] of cases) {
+      expect(billingReasonOf(error)).toBe(reason);
+      expect(isBillingError(error)).toBe(true);
+      expect(classifyFailure(error)).toBe(FailureClass.Terminal);
+      const wrapped = new DataPathError("data path failed", {
+        code: Code.ResourceExhausted,
+        cause: error,
+      });
+      expect(billingReasonOf(wrapped)).toBe(reason);
+      expect(isBillingError(wrapped)).toBe(true);
+    }
+    // Without a specified reason in any detail, the error is still retried.
+    const control = make(unspecified, unspecified);
+    expect(billingReasonOf(control)).toBe(BillingReason.UNSPECIFIED);
+    expect(isBillingError(control)).toBe(false);
+    expect(classifyFailure(control)).toBe(FailureClass.ResourceExhausted);
   });
 
   test("report no reason for errors that are not billing errors", () => {

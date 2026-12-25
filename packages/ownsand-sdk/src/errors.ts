@@ -133,10 +133,10 @@ export function errorDetailOf(error: unknown): ErrorDetail | undefined {
 const MAX_CAUSE_DEPTH = 8;
 
 /**
- * Returns the billing reason of an error: the `billingReason` of the
- * ErrorDetail of a `resource_exhausted` ConnectError, also when an SDK error
- * such as a `DataPathError` wraps it as its `cause`. It returns
- * `BillingReason.UNSPECIFIED` for every other error.
+ * Returns the billing reason of an error: the first `billingReason` other
+ * than `UNSPECIFIED` among the ErrorDetails of a `resource_exhausted`
+ * ConnectError, also when an SDK error such as a `DataPathError` wraps it as
+ * its `cause`. It returns `BillingReason.UNSPECIFIED` for every other error.
  *
  * Billing enforcement of the control plane rejects a call with such an error
  * when the organization has no linked billing account (`ACCOUNT_REQUIRED`),
@@ -152,7 +152,14 @@ export function billingReasonOf(error: unknown): BillingReason {
       if (current.code !== Code.ResourceExhausted) {
         return BillingReason.UNSPECIFIED;
       }
-      return errorDetailOf(current)?.billingReason ?? BillingReason.UNSPECIFIED;
+      // Use the first detail with a specified reason, so a detail without
+      // one never hides a later detail that carries it.
+      return (
+        current
+          .findDetails(ErrorDetailSchema)
+          .find((detail) => detail.billingReason !== BillingReason.UNSPECIFIED)
+          ?.billingReason ?? BillingReason.UNSPECIFIED
+      );
     }
     if (!(current instanceof Error)) {
       return BillingReason.UNSPECIFIED;
