@@ -147,6 +147,10 @@ delino-gateway setup claude-code --model coding --issue-key
 
 The command edits only your user-level configuration and keeps the other settings and a backup. It stores the key in a separate private file. To restore the previous settings, run `delino-gateway setup claude-code --undo`. Check [what each client needs](OPERATIONS.md#coding-agents) and the [options](cmd/delino-gateway/README.md#connect-a-coding-agent), for example for Gateway Cloud.
 
+## Let an AI agent operate the gateway
+
+`delino-gateway mcp install claude-code` registers an MCP server that shows an AI agent your accounts, usage and problems. Add `--allow manage` to let it connect accounts and issue client keys with your approval. The agent never sees a provider key. See [the command reference](cmd/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway).
+
 ## Contributing
 
 See the [CLI guide](cmd/delino-gateway/README.md) and [Linux release instructions](packaging/README.md).

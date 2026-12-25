@@ -84,6 +84,10 @@ A report blocks an account only when the vendor refuses all its requests, until 
 
 `account.connect` creates the missing providers of a catalog service, one credential and the pool membership in one transaction. It reuses a provider with the same base URL. If there are several, prefer the providers that the existing account uses, then the name of the preset. A call for an existing account keeps all its providers. Any error leaves no change.
 
+### Text for AI agents
+
+`GET /llms.txt` tells an AI agent how to send requests and how to operate the gateway, with links to the documentation, `action.describe` and the MCP command. An installation and Gateway Cloud return the same embedded file. It needs no sign-in, reads no state and contains nothing about the installation. Update it when a documentation address, an inference path or the MCP command changes.
+
 ### Service accounts
 
 A service account is a management identity for a program. A person who can manage roles creates it with `service.create` in a team, an organization or one workspace. For a workspace ID in `Scope`, the service reports the team in `Scope` and the workspace in `Workspace`, and it has no access to other workspaces of the team. Its authority is the intersection of its own permissions, its role and the current role of its owner. It cannot manage identities: services, roles, teams, workspaces, invitations and sessions always need a person.

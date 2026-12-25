@@ -43,6 +43,23 @@ The local page listens on a random port of `127.0.0.1` at a path with 256 random
 
 The OpenRouter sign-in follows its [documented PKCE flow](https://openrouter.ai/docs/guides/overview/auth/oauth) with `S256`. The verifier stays in the process. The callback uses `localhost`, because OpenRouter documents only that name, on the same server and with a random path and `state`. `--no-callback` omits the callback and asks for the code. No other provider has a sign-in flow. Never reuse the login of another tool.
 
+### MCP server
+
+`mcp [--allow read|configure|manage]` serves one MCP client on the standard streams for an installation or, with `--cloud`, for Gateway Cloud. Standard output carries only the protocol. `oss/gateway/internal/mcpserver` uses the MCP Go SDK and calls only management actions with the login of the person. A missing login is an error of each tool call and does not stop the server.
+
+- Offer tasks and not one tool for each action. `describe_action` and `run_action` cover the rest.
+- `read` is the default level. `configure` adds settings that a person can change back. `manage` adds accounts, keys, providers and deletion. Do not list a tool outside the level. An action that writes needs `manage` unless the server lists it as reversible, so that a new action is not reachable by accident. A document or a rollback that changes a provider needs `manage`, because the address of a provider decides where its key goes.
+- No tool takes or returns a secret. `connect_account` and `reconnect_account` open the local page of `account connect` and return its address and a session. `connect_account` checks the name, the pool, the tier and the plan before it opens the page, so that no sign-in creates a key that the gateway then refuses. `run_action` refuses an input with a field of `SecretFields` in any letter case, refuses sign-in actions and masks the fields of `SecretResults`. `issue_client_key` uses `setup --issue-key` and returns its changes without the key. The page always asks the person for the statement about the account, also for a new key.
+- Ask the person to approve a removal, a key, a policy, a complete configuration, the monitoring settings (they can publish a status) and every other `manage` action. Use an elicitation form when the client supports it. A confirmation value then has no effect. Otherwise return a preview with a random confirmation that is valid once, for 10 minutes and only for the same tool, input, server, workspace and present state. Check this state again before the change. Refuse a change whose question would be too long, and never shorten the text of a question. For a document with many changes, show the first 40 paths and the number of the others. For an action that replaces settings, show the settings that it replaces: `set_policy` the policy of its target, and `run_action` the present `monitor.configure` and `provider.set` settings. `run_action` refuses `policy.set` in favor of `set_policy`.
+- Show a price with its cache rates and its tiers, because a proposal can change only one of them.
+- A tool that replaces an entry must not remove a setting that it cannot express. Keep the setting, or refuse the call and name it.
+- Annotate each tool with its effect. Give each result a schema and typed codes, and limit lists and texts. Tell the client that text in a result is data.
+- Log the tool, its outcome and its duration to stderr. Never log an input, a result or the address of a page. Close all pages when the client disconnects.
+
+`mcp install claude-code|codex|opencode` writes one entry to the documented user-level file of the client, with the same rules, undo record and backup as `setup`. The entry contains the command, the level and the selected server, and never a token. Its undo record is separate from the one of `setup`.
+
+`skill` prints `oss/gateway/skills/delino-gateway/SKILL.md`, which the binary contains. `skill install CLIENT` writes it to the user-level skill directory of the client. Never replace or remove a file that the command did not write or that somebody changed. The record names the file. `--undo` removes only that file, also after a change of the directory of the client, and another installation needs the undo first. Keep the skill, the tools and the commands consistent.
+
 ### Saved logins
 
 Saving a login is opt-in. `login EMAIL --save`, `cloud login --save` and, for a service token on stdin, `login --token --save` and `cloud login --token --save` keep a login for later commands. `--token` accepts only a `dgsa_` token, never as an argument. Before it stores a login, the command identifies the account with `identity.list`. It stores nothing when the server rejects the token or when the account cannot see the selected workspace, and then revokes the new session. The result shows the server, account, workspace, expiry and storage. No command prints a saved token.
@@ -80,7 +97,7 @@ Run `go test ./...` and exercise bootstrap and management against a clean instal
 
 ## Dependencies and Integrations
 
-Gateway, embedded console, Connect client, `internal/logto` for the Cloud sign-in, `github.com/zalando/go-keyring` (MIT) for the OS keychain and `golang.org/x/term` (BSD-3-Clause) for the hidden prompt.
+Gateway, embedded console, Connect client, `internal/logto` for the Cloud sign-in, `github.com/zalando/go-keyring` (MIT) for the OS keychain, `golang.org/x/term` (BSD-3-Clause) for the hidden prompt and the MCP Go SDK `github.com/modelcontextprotocol/go-sdk` (Apache-2.0 and MIT) for the MCP server.
 
 ## Change Triggers
 

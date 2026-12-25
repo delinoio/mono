@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -753,6 +754,39 @@ func TestSetupFailureKeepsPreviousRecord(t *testing.T) {
 				t.Errorf("unexpected settings after undo:\n%s", setupRead(t, path))
 			}
 		})
+	}
+}
+
+// A lost answer leaves a key that the person must find.
+func TestSetupWithAnUnknownKey(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer func(http.ResponseWriter)
+		named  bool
+	}{
+		{"no answer", func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, true},
+		{"unavailable", func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"code":"unavailable"}`)
+		}, true},
+		{"truncated", func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"resultJson":"{`) }, true},
+		{"no token", func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"resultJson":"{\"KeyID\":\"key-1\"}"}`) }, true},
+		{"refused", func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"code":"permission_denied"}`)
+		}, false},
+	} {
+		setupHome(t)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			tc.answer(w)
+		}))
+		t.Setenv("DELINO_GATEWAY_TOKEN", "session")
+		_, err := command(t, "", nil, "setup", "codex", "--model", "coding", "--issue-key", "--workspace", "ws-1", "--url", server.URL)
+		if err == nil || strings.Contains(err.Error(), "key.list") != tc.named || strings.Contains(err.Error(), `name "codex`) != tc.named {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		server.Close()
 	}
 }
 

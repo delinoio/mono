@@ -211,7 +211,9 @@ func (k *Connector) reconnect(name string) Step {
 // steps lists what an account needs, most important first.
 func (k *Connector) steps(w workspace, o Overview) []Step {
 	out := []Step{}
-	add := func(code StepCode, text, command string) { out = append(out, Step{code, text, command}) }
+	add := func(code StepCode, text, command string) {
+		out = append(out, Step{Code: code, Text: text, Command: command})
+	}
 	if !o.Mine {
 		if o.Status == reconnectNeeded {
 			add(StepReconnect, "The account needs a new key. Only its owner can replace it.", "")

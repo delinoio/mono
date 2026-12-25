@@ -22,6 +22,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/delinoio/mono/oss/gateway/internal/connect"
 	"github.com/delinoio/mono/oss/gateway/internal/login"
 )
 
@@ -410,87 +411,13 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 		return result, err
 	}
 	result = setupResult{Config: config, URL: base, Model: args.model, KeyFile: files.key}
-	state, err := files.load()
-	if err != nil {
-		return result, err
-	}
-	if state != nil && state.Config != config {
-		return result, fmt.Errorf("setup already changed %s. Run setup %s --undo first", state.Config, args.client)
-	}
-	original, mode, err := readConfig(config)
-	if err != nil {
-		return result, err
-	}
-	next := setupState{Config: config, URL: base, Created: original == nil, Exact: true}
-	var records []setupRecord
-	if state != nil {
-		next.KeyID = state.KeyID
-	}
-	// The previous values of a deleted file do not belong into a new one.
-	if state != nil && original != nil {
-		next.Created, next.Objects, records = state.Created, state.Objects, state.Edits
-		next.Exact = state.Exact && digest(original) == state.Written
-	}
-	edit, err := newEditor(spec.format, original)
-	if err != nil {
-		return result, fmt.Errorf("could not read %s: %w", config, err)
-	}
 	wanted := spec.edits(setupTarget{base, args.model, files.key, args.context})
-	for _, record := range records {
-		if !slices.ContainsFunc(wanted, func(w setupEdit) bool { return slices.Equal(w.path, record.Path) }) {
-			change := setupChange{Setting: strings.Join(record.Path, "."), Action: setupRestore}
-			if record.Previous == nil {
-				change.Action = setupRemove
-			}
-			before := edit.data
-			if _, err := edit.revert(record); err != nil {
-				return result, err
-			}
-			if !bytes.Equal(before, edit.data) {
-				result.Changes = append(result.Changes, change)
-			}
-		}
-	}
-	for _, w := range wanted {
-		raw, exists, err := edit.format.get(edit.data, w.path)
-		if err != nil {
-			return result, fmt.Errorf("could not edit %s: %w", config, err)
-		}
-		record := setupRecord{Path: w.path, Value: w.value}
-		if exists {
-			record.Previous = &raw
-		}
-		ours := false
-		if i := slices.IndexFunc(records, func(r setupRecord) bool { return slices.Equal(r.Path, w.path) }); i >= 0 {
-			old := records[i]
-			if ours = edit.has(w.path, old.Value); ours {
-				record.Previous = old.Previous
-			}
-		}
-		if _, table := edit.format.(tomlConfig); table && len(w.path) > 1 && exists && !ours {
-			return result, fmt.Errorf("%s already defines %s. Remove or rename that table first", config, strings.Join(w.path, "."))
-		}
-		next.Edits = append(next.Edits, record)
-		if edit.has(w.path, w.value) {
-			continue
-		}
-		if parent := w.path[:len(w.path)-1]; len(parent) > 0 && w.value != nil {
-			if _, found := lookup(edit.want, parent); !found {
-				next.Objects = append(next.Objects, parent)
-			}
-		}
-		if err := edit.apply(w.path, w.value); err != nil {
-			return result, fmt.Errorf("could not edit %s: %w", config, err)
-		}
-		change := setupChange{Setting: strings.Join(w.path, "."), Action: setupRemove}
-		if w.value != nil {
-			change.Action, change.Value = setupSet, *w.value
-		}
-		result.Changes = append(result.Changes, change)
-	}
-	if err := edit.finish(); err != nil {
+	plan, err := planConfig(spec, files, "setup "+string(args.client), config, base, wanted)
+	if err != nil {
 		return result, err
 	}
+	state, edit := plan.state, plan.edit
+	result.Changes = plan.changes
 
 	for _, name := range spec.competing {
 		if os.Getenv(name) != "" {
@@ -513,17 +440,133 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 			return result, fmt.Errorf("another setting in %s reads %s, and its gateway can be a different one. Remove that setting or the key file first", config, files.key)
 		}
 	}
-	key, keyID, err := o.setupKey(ctx, in, files, args, base, stored, next.KeyID)
+	key, keyID, err := o.setupKey(ctx, in, files, args, base, stored, plan.next.KeyID)
 	if err != nil {
 		return result, err
 	}
-	next.KeyID, result.KeyID = keyID, keyID
+	plan.next.KeyID, result.KeyID = keyID, keyID
 	if args.dryRun {
 		return result, nil
 	}
 	if key == "" {
 		result.Notes = append(result.Notes, "The stored virtual key stays in use.")
 	}
+	if result.Backup, err = plan.commit(key); err != nil {
+		if args.issueKey && key != "" {
+			err = errors.New(err.Error() + ". The gateway already issued the key " + keyID + ", which is not in use. Revoke it with rpc key.revoke")
+		}
+		return result, err
+	}
+	if key != "" && state != nil && state.KeyID != "" {
+		result.Notes = append(result.Notes, "The gateway at "+state.URL+" still accepts the previous key "+state.KeyID+", which is not in use now. Revoke it with rpc key.revoke.")
+	}
+	return result, nil
+}
+
+// configPlan is a checked change of one client configuration. Nothing is on the
+// disk before commit.
+type configPlan struct {
+	files    setupFiles
+	config   string
+	original []byte
+	mode     fs.FileMode
+	state    *setupState // The record of an earlier change, or nil.
+	next     setupState
+	edit     *editor
+	changes  []setupChange
+}
+
+// planConfig computes the edits that give the wanted settings. A setting that
+// an earlier change made and that is not wanted now gets its previous value.
+// command is what the user can run to undo the change.
+func planConfig(spec clientSpec, files setupFiles, command, config, base string, wanted []setupEdit) (*configPlan, error) {
+	state, err := files.load()
+	if err != nil {
+		return nil, err
+	}
+	if state != nil && state.Config != config {
+		return nil, fmt.Errorf("setup already changed %s. Run %s --undo first", state.Config, command)
+	}
+	original, mode, err := readConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	next := setupState{Config: config, URL: base, Created: original == nil, Exact: true}
+	var records []setupRecord
+	if state != nil {
+		next.KeyID = state.KeyID
+	}
+	// The previous values of a deleted file do not belong into a new one.
+	if state != nil && original != nil {
+		next.Created, next.Objects, records = state.Created, state.Objects, state.Edits
+		next.Exact = state.Exact && digest(original) == state.Written
+	}
+	edit, err := newEditor(spec.format, original)
+	if err != nil {
+		return nil, fmt.Errorf("could not read %s: %w", config, err)
+	}
+	p := &configPlan{files: files, config: config, original: original, mode: mode, state: state, edit: edit}
+	for _, record := range records {
+		if !slices.ContainsFunc(wanted, func(w setupEdit) bool { return slices.Equal(w.path, record.Path) }) {
+			change := setupChange{Setting: strings.Join(record.Path, "."), Action: setupRestore}
+			if record.Previous == nil {
+				change.Action = setupRemove
+			}
+			before := edit.data
+			if _, err := edit.revert(record); err != nil {
+				return nil, err
+			}
+			if !bytes.Equal(before, edit.data) {
+				p.changes = append(p.changes, change)
+			}
+		}
+	}
+	for _, w := range wanted {
+		raw, exists, err := edit.format.get(edit.data, w.path)
+		if err != nil {
+			return nil, fmt.Errorf("could not edit %s: %w", config, err)
+		}
+		record := setupRecord{Path: w.path, Value: w.value}
+		if exists {
+			record.Previous = &raw
+		}
+		ours := false
+		if i := slices.IndexFunc(records, func(r setupRecord) bool { return slices.Equal(r.Path, w.path) }); i >= 0 {
+			old := records[i]
+			if ours = edit.has(w.path, old.Value); ours {
+				record.Previous = old.Previous
+			}
+		}
+		if _, table := edit.format.(tomlConfig); table && len(w.path) > 1 && exists && !ours {
+			return nil, fmt.Errorf("%s already defines %s. Remove or rename that table first", config, strings.Join(w.path, "."))
+		}
+		next.Edits = append(next.Edits, record)
+		if edit.has(w.path, w.value) {
+			continue
+		}
+		for i := 1; i < len(w.path) && w.value != nil; i++ {
+			if _, found := lookup(edit.want, w.path[:i]); !found {
+				next.Objects = append(next.Objects, w.path[:i])
+			}
+		}
+		if err := edit.apply(w.path, w.value); err != nil {
+			return nil, fmt.Errorf("could not edit %s: %w", config, err)
+		}
+		change := setupChange{Setting: strings.Join(w.path, "."), Action: setupRemove}
+		if w.value != nil {
+			change.Action, change.Value = setupSet, *w.value
+		}
+		p.changes = append(p.changes, change)
+	}
+	p.next = next
+	return p, edit.finish()
+}
+
+// commit writes the backup, the undo record, the optional key and then the
+// configuration that needs them. It returns the path of the backup. An error
+// leaves the previous files.
+func (p *configPlan) commit(key string) (string, error) {
+	files := p.files
 	// The configuration did not change, so it still needs the previous key,
 	// and only the previous record can undo it.
 	var rollback func() error
@@ -531,48 +574,44 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 		if rollback != nil && rollback() != nil {
 			message += ". Could not restore the previous files in " + files.directory
 		}
-		if args.issueKey && key != "" {
-			message += ". The gateway already issued the key " + keyID + ", which is not in use. Revoke it with rpc key.revoke"
-		}
 		return errors.New(message)
 	}
 	// Another setup can have finished while the gateway issued the key. Its
 	// private files belong to the configuration that is now active.
-	if err := checkConfig(config, original); err != nil {
-		return result, fail(err.Error())
+	if err := checkConfig(p.config, p.original); err != nil {
+		return "", fail(err.Error())
 	}
-	if latest, err := files.load(); err != nil || !reflect.DeepEqual(latest, state) {
-		return result, fail(files.state + " changed during setup. Run the command again")
+	if latest, err := files.load(); err != nil || !reflect.DeepEqual(latest, p.state) {
+		return "", fail(files.state + " changed during setup. Run the command again")
 	}
+	var err error
 	if rollback, err = files.snapshot(); err != nil {
-		return result, fail(err.Error())
+		return "", fail(err.Error())
 	}
-	if !next.Created {
-		result.Backup = files.backup
-		if state == nil {
-			if err := files.store(files.backup, original); err != nil {
-				return result, fail("could not write the backup")
+	backup := ""
+	if !p.next.Created {
+		backup = files.backup
+		if p.state == nil {
+			if err := files.store(files.backup, p.original); err != nil {
+				return "", fail("could not write the backup")
 			}
 		}
 	}
 	// Write the record and the key before the configuration that needs them.
-	next.Written = digest(edit.data)
-	record, err := json.MarshalIndent(next, "", "  ")
+	p.next.Written = digest(p.edit.data)
+	record, err := json.MarshalIndent(p.next, "", "  ")
 	if err != nil || files.store(files.state, record) != nil {
-		return result, fail("could not write the setup record")
+		return "", fail("could not write the setup record")
 	}
 	if key != "" {
 		if err := files.store(files.key, []byte(key+"\n")); err != nil {
-			return result, fail("could not write the key file")
+			return "", fail("could not write the key file")
 		}
 	}
-	if err := replaceConfig(config, original, edit.data, mode); err != nil {
-		return result, fail(err.Error())
+	if err := replaceConfig(p.config, p.original, p.edit.data, p.mode); err != nil {
+		return "", fail(err.Error())
 	}
-	if key != "" && state != nil && state.KeyID != "" {
-		result.Notes = append(result.Notes, "The gateway at "+state.URL+" still accepts the previous key "+state.KeyID+", which is not in use now. Revoke it with rpc key.revoke.")
-	}
-	return result, nil
+	return backup, nil
 }
 
 // readConfig returns nil data for a missing file.
@@ -710,11 +749,17 @@ func issueSetupKey(ctx context.Context, client setupClient, connection login.Con
 		name += " on " + host
 	}
 	var issued struct{ KeyID, Token string }
-	if err := call("key.issue", map[string]string{"Name": name}, &issued); err != nil {
-		return "", "", err
+	err := call("key.issue", map[string]string{"Name": name}, &issued)
+	var failed *rpcFailure
+	if errors.As(err, &failed) && (&connect.Problem{Code: failed.code}).Refused() {
+		return "", "", err // The gateway issued nothing.
 	}
-	if issued.Token == "" || issued.KeyID == "" {
-		return "", "", errors.New("the gateway returned an unexpected result for key.issue. Check key.list before you retry")
+	if err == nil && (issued.Token == "" || issued.KeyID == "") {
+		err = errors.New("the gateway returned an unexpected result for key.issue")
+	}
+	if err != nil {
+		// The name is not unique, so only the person can select the key.
+		return "", "", fmt.Errorf("%w. The gateway can have issued a virtual key with the name %q and without an expiry, which nothing uses. Before you run the command again, look for a new key with this name in the result of rpc key.list, and revoke it with rpc key.revoke", err, name)
 	}
 	return issued.Token, issued.KeyID, nil
 }
