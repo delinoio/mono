@@ -325,6 +325,10 @@ export type UsageSummaryRow = Message<"delino.accounts.v1.UsageSummaryRow"> & {
   organizationId: string;
 
   /**
+   * Meter of the row. METER_UNSPECIFIED when the stored meter identifier of an
+   * older usage report is not a known meter; such a row still carries the
+   * summed quantity and amount of that stored identifier.
+   *
    * @generated from field: delino.accounts.v1.Meter meter = 3;
    */
   meter: Meter;

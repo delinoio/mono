@@ -783,7 +783,10 @@ type UsageSummaryRow struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Service        ServiceId              `protobuf:"varint,1,opt,name=service,proto3,enum=delino.accounts.v1.ServiceId" json:"service,omitempty"`
 	OrganizationId string                 `protobuf:"bytes,2,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
-	Meter          Meter                  `protobuf:"varint,3,opt,name=meter,proto3,enum=delino.accounts.v1.Meter" json:"meter,omitempty"`
+	// Meter of the row. METER_UNSPECIFIED when the stored meter identifier of an
+	// older usage report is not a known meter; such a row still carries the
+	// summed quantity and amount of that stored identifier.
+	Meter Meter `protobuf:"varint,3,opt,name=meter,proto3,enum=delino.accounts.v1.Meter" json:"meter,omitempty"`
 	// Sum of the quantities, in the unit of the meter. A sum above
 	// 9223372036854775807 is returned as 9223372036854775807.
 	Quantity int64 `protobuf:"varint,4,opt,name=quantity,proto3" json:"quantity,omitempty"`
