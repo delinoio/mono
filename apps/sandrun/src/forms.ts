@@ -99,6 +99,7 @@ export interface ProfileFormValues {
   memoryMib: number | null;
   diskGib: number | null;
   idleTtlMinutes: number | null;
+  /** `null` means no maximum lifetime, for `DEV_SESSION` profiles only. */
   maxTtlHours: number | null;
   maxQueueWaitMinutes: number | null;
   /** `UNSPECIFIED` selects the default of the workload kind. */
@@ -362,10 +363,13 @@ function normalizedDurationMs(value: number, unitMs: number): number {
 }
 
 const IDLE_TTL_TOO_LONG = "profiles.form.idleTtlTooLong";
+const IDLE_TTL_TOO_LONG_WITHOUT_MAX_TTL =
+  "profiles.form.idleTtlTooLongWithoutMaxTtl";
 
 /**
  * Drops the idle-versus-maximum TTL comparison error once both TTLs are valid
- * and the idle TTL is at most the maximum TTL. The comparison error sits on the
+ * and the idle TTL is at most the maximum TTL, or at most 7 days without a
+ * maximum TTL. The comparison error sits on the
  * idle TTL field, so a correction of only the maximum TTL would otherwise
  * leave it on screen until the next save. The error stays while either TTL is
  * still invalid, including a half-typed maximum such as `0` on the way to
@@ -375,7 +379,13 @@ export function clearedTtlComparisonError(
   errors: ProfileErrors,
   values: ProfileFormValues,
 ): ProfileErrors {
-  if (errors.idleTtlMinutes?.[0] !== IDLE_TTL_TOO_LONG) return errors;
+  const shown = errors.idleTtlMinutes?.[0];
+  if (
+    shown !== IDLE_TTL_TOO_LONG &&
+    shown !== IDLE_TTL_TOO_LONG_WITHOUT_MAX_TTL
+  ) {
+    return errors;
+  }
   // The TTL rules do not depend on the vendor, which only selects the queue
   // wait limit and the Guest OS rules.
   const current = profileErrors(values, undefined);
@@ -481,7 +491,14 @@ export function profileErrors(
   } else if (Number.isFinite(idleTtlMs) && !Number.isInteger(idleTtlMs)) {
     errors.idleTtlMinutes = WHOLE_MILLISECONDS;
   }
-  if (!positive(values.maxTtlHours)) {
+  if (
+    values.maxTtlHours === null &&
+    values.workloadKind === WorkloadKind.DEV_SESSION
+  ) {
+    if (errors.idleTtlMinutes === undefined && idleTtlMs > MAX_TTL_MS) {
+      errors.idleTtlMinutes = [IDLE_TTL_TOO_LONG_WITHOUT_MAX_TTL];
+    }
+  } else if (!positive(values.maxTtlHours)) {
     errors.maxTtlHours = ["profiles.form.maxTtlRequired"];
   } else if (maxTtlMs > MAX_TTL_MS) {
     errors.maxTtlHours = ["profiles.form.maxTtlTooLong"];
@@ -598,7 +615,10 @@ export function profileFromForm(values: ProfileFormValues): RunnerProfile {
     idleTtl: durationFromMs(
       normalizedDurationMs(values.idleTtlMinutes!, MINUTE_MS),
     ),
-    maxTtl: durationFromMs(normalizedDurationMs(values.maxTtlHours!, HOUR_MS)),
+    maxTtl:
+      values.maxTtlHours === null
+        ? undefined
+        : durationFromMs(normalizedDurationMs(values.maxTtlHours, HOUR_MS)),
     maxQueueWait: durationFromMs(
       normalizedDurationMs(values.maxQueueWaitMinutes!, MINUTE_MS),
     ),

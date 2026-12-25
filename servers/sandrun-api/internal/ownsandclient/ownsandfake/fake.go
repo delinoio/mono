@@ -55,6 +55,8 @@ type Fake struct {
 	// the call's error.
 	createHook func(context.Context, *ownsandv1.CreateSandboxRequest) error
 	deleteHook func(ctx context.Context, sandboxID string) error
+	pauseHook  func(ctx context.Context, sandboxID string) error
+	resumeHook func(ctx context.Context, sandboxID string) error
 }
 
 // Org is one fake OwnSand organization.
@@ -65,9 +67,14 @@ type Org struct {
 	Devices []*ownsandv1.Device
 	// Templates maps a template ID to its guest OS.
 	Templates map[string]ownsandv1.GuestOs
-	// MaxSandboxes bounds the sandboxes that are not ended; CreateSandbox
-	// fails with unavailable beyond it. Zero means no limit.
+	// MaxSandboxes bounds the sandboxes that hold capacity: those that are
+	// neither ended nor PAUSED. CreateSandbox, and ResumeSandbox of a PAUSED
+	// sandbox, fail with unavailable beyond it. Zero means no limit.
 	MaxSandboxes int
+	// PauseError and ResumeError, when set, are the errors of the next
+	// PauseSandbox and ResumeSandbox calls. The sandbox does not change.
+	PauseError  error
+	ResumeError error
 	// CreateAdmissionError, when set, rejects creates before key lookup.
 	CreateAdmissionError error
 	// CreateError, when set, is the error of the next CreateSandbox calls.
@@ -282,6 +289,18 @@ func (o *Org) active() int {
 	return n
 }
 
+// holding returns the number of sandboxes that hold vCPUs and memory: a
+// PAUSED sandbox has its memory state on disk and holds none.
+func (o *Org) holding() int {
+	n := 0
+	for _, s := range o.sandboxes {
+		if !ownsand.IsTerminal(s.sb.GetState()) && s.sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+			n++
+		}
+	}
+	return n
+}
+
 // SetRunning moves a CREATING sandbox to RUNNING.
 func (f *Fake) SetRunning(orgID, sandboxID string) {
 	f.Update(orgID, func(o *Org) { o.sandboxes[sandboxID].sb.State = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING })
@@ -461,7 +480,7 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 	if o.CreateError != nil {
 		return nil, o.CreateError
 	}
-	if o.MaxSandboxes > 0 && o.active() >= o.MaxSandboxes {
+	if o.MaxSandboxes > 0 && o.holding() >= o.MaxSandboxes {
 		return nil, connect.NewWireError(connect.CodeUnavailable, errors.New("no device has free capacity"))
 	}
 	guest := ownsandv1.GuestOs(req.GetSource().GetBaseImage())
@@ -635,6 +654,72 @@ func (c *client) DeleteSandbox(ctx context.Context, sandboxID string) (*ownsandv
 		reason := ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER
 		s.sb.State, s.sb.EndReason = ownsandv1.SandboxState_SANDBOX_STATE_DELETED, &reason
 	}
+	return proto.Clone(s.sb).(*ownsandv1.Sandbox), nil
+}
+
+// SetPauseHook sets the hook that runs before each PauseSandbox call, and
+// SetResumeHook the one before each ResumeSandbox call. A hook runs without the
+// fake lock, and its error is the answer of the call. Passing nil removes it.
+func (f *Fake) SetPauseHook(fn func(ctx context.Context, sandboxID string) error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pauseHook = fn
+}
+
+// SetResumeHook sets the resume hook; see SetPauseHook.
+func (f *Fake) SetResumeHook(fn func(ctx context.Context, sandboxID string) error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resumeHook = fn
+}
+
+func (c *client) PauseSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error) {
+	return c.pauseOrResume(ctx, sandboxID, true)
+}
+
+func (c *client) ResumeSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error) {
+	return c.pauseOrResume(ctx, sandboxID, false)
+}
+
+// pauseOrResume follows the OwnSand state rules: both RPCs accept a RUNNING and
+// a PAUSED sandbox, answer unavailable for an UNREACHABLE one and
+// failed_precondition for every other state.
+func (c *client) pauseOrResume(ctx context.Context, sandboxID string, pause bool) (*ownsandv1.Sandbox, error) {
+	rpc, target := "ResumeSandbox", ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+	c.f.mu.Lock()
+	hook := c.f.resumeHook
+	if pause {
+		rpc, target, hook = "PauseSandbox", ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, c.f.pauseHook
+	}
+	c.f.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, sandboxID); err != nil {
+			return nil, err
+		}
+	}
+	o, s, err := c.sandbox(rpc, sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	defer c.f.mu.Unlock()
+	injected := o.ResumeError
+	if pause {
+		injected = o.PauseError
+	}
+	if injected != nil {
+		return nil, injected
+	}
+	switch s.sb.GetState() {
+	case ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED:
+	case ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE:
+		return nil, connect.NewWireError(connect.CodeUnavailable, errors.New("the sandbox is UNREACHABLE"))
+	default:
+		return nil, connect.NewWireError(connect.CodeFailedPrecondition, errors.New("the sandbox can be neither paused nor resumed"))
+	}
+	if !pause && s.sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && o.MaxSandboxes > 0 && o.holding() >= o.MaxSandboxes {
+		return nil, connect.NewWireError(connect.CodeUnavailable, errors.New("the device has no free capacity to resume the sandbox"))
+	}
+	s.sb.State = target
 	return proto.Clone(s.sb).(*ownsandv1.Sandbox), nil
 }
 

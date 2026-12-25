@@ -9,16 +9,18 @@ import {
   useInfiniteQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
 import { Select, SelectOption } from "delino-ui/select";
+import { DeviceState, RequestState } from "@delino/sandrun-protos/v1/common_pb";
 import {
   DevSessionService,
   type DevSession,
   type ListDevSessionsResponse,
 } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   refreshAuditEventsAfterWrite,
   invalidateServices,
@@ -29,11 +31,13 @@ import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
   CopyValue,
+  ErrorNotice,
   ListPagination,
   PageHeader,
   QueryBoundary,
   ShortId,
   StateBadge,
+  useActionSignInNotice,
   usableQueryData,
 } from "../components/ui.tsx";
 import {
@@ -42,17 +46,22 @@ import {
   guestOsName,
   labels,
   memberName,
+  PAUSE_TRANSITION_STATES,
   TERMINAL_REQUEST_STATES,
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import {
   deletedDevSession,
   endCachedDevSession,
+  updateCachedDevSession,
 } from "../dev-session-cache.ts";
 import { useMembers } from "../members.ts";
-import { canDeleteDevSession } from "../roles.ts";
+import { canDeleteDevSession, canPauseDevSession } from "../roles.ts";
 import { Link, orgPath, RouteId } from "../router.tsx";
 import { requestStateTone } from "./requests.tsx";
+
+/** How often the list refreshes while a pause or a resume is in progress. */
+const PAUSE_REFRESH_INTERVAL_MS = 5_000;
 
 /** Owner filter of the dev session list. */
 export enum OwnerFilter {
@@ -61,8 +70,9 @@ export enum OwnerFilter {
 }
 
 /**
- * Route `dev-sessions`: dev session metadata of the organization. It shows
- * no command, output or file content and runs no command; commands and
+ * Route `dev-sessions`: dev session metadata of the organization. The owner of
+ * a session can pause and resume it. The route shows no command, output or file
+ * content and runs no command; commands and
  * file transfers are available only through the CLI, the MCP server and
  * the SDKs.
  */
@@ -98,7 +108,55 @@ export function DevSessionsPage() {
       getNextPageParam: (last) => last.nextPageToken || undefined,
     },
   );
-  const list = useInfiniteQuery(listOptions);
+  const list = useInfiniteQuery({
+    ...listOptions,
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((page) =>
+        page.devSessions.some((s) => PAUSE_TRANSITION_STATES.has(s.state)),
+      )
+        ? PAUSE_REFRESH_INTERVAL_MS
+        : false,
+  });
+  const { signInError, startAction } = useActionSignInNotice();
+  // The dev sessions whose pause or resume request has no answer yet.
+  const pendingPauses = useRef(new Set<string>());
+  const [pendingPauseIds, setPendingPauseIds] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const pause = useMutation(DevSessionService.method.pauseDevSession);
+  const resume = useMutation(DevSessionService.method.resumeDevSession);
+  async function changePause(session: DevSession) {
+    const id = session.devSessionId;
+    if (pendingPauses.current.has(id)) return;
+    pendingPauses.current.add(id);
+    setPendingPauseIds(new Set(pendingPauses.current));
+    const result = startAction();
+    try {
+      const request = { organizationId, devSessionId: id };
+      const response =
+        session.state === RequestState.PAUSED
+          ? await resume.mutateAsync(request)
+          : await pause.mutateAsync(request);
+      result.reportSuccess();
+      await updateCachedDevSession(
+        queryClient,
+        transport,
+        organizationId,
+        response.devSession,
+      );
+    } catch (error) {
+      result.reportError(error);
+    } finally {
+      pendingPauses.current.delete(id);
+      setPendingPauseIds(new Set(pendingPauses.current));
+    }
+    // A rejected action also refreshes the lists, because its usual cause is a
+    // state that changed after the list was read.
+    await Promise.all([
+      invalidateServices(queryClient, DevSessionService, WorkService),
+      refreshAuditEventsAfterWrite(queryClient, transport, organizationId),
+    ]);
+  }
   const remove = useMutation(DevSessionService.method.deleteDevSession, {
     onSuccess: async (response, variables) => {
       // Apply the confirmed terminal result to the cached lists before they
@@ -199,7 +257,7 @@ export function DevSessionsPage() {
               {rich("devSessions.empty.apiKey", {
                 link: (
                   <Link to={orgPath(RouteId.ApiKeys, organizationId)}>
-                    {t("devSessions.empty.apiKeyLink")}
+                    {t("apiKeys.createDialog.title")}
                   </Link>
                 ),
               })}
@@ -209,7 +267,7 @@ export function DevSessionsPage() {
       </section>
       <div className="filters filters-card">
         <Select
-          label={t("devSessions.filter.owner")}
+          label={t("devSessions.column.owner")}
           value={owner}
           onValueChange={(v) =>
             setOwner((v as OwnerFilter) ?? OwnerFilter.Everyone)
@@ -228,6 +286,7 @@ export function DevSessionsPage() {
           onCheckedChange={(checked) => setIncludeEnded(checked === true)}
         />
       </div>
+      {signInError === undefined ? null : <ErrorNotice error={signInError} />}
       <QueryBoundary query={list} loading={t("devSessions.loading")}>
         {(data) => {
           const sessions = data.pages.flatMap((p) => p.devSessions);
@@ -244,7 +303,7 @@ export function DevSessionsPage() {
               {rich("devSessions.empty.apiKey", {
                 link: (
                   <Link to={orgPath(RouteId.ApiKeys, organizationId)}>
-                    {t("devSessions.empty.apiKeyLink")}
+                    {t("apiKeys.createDialog.title")}
                   </Link>
                 ),
               })}
@@ -295,6 +354,16 @@ export function DevSessionsPage() {
                             text={t(enumLabel(labels.requestState, s.state))}
                             tone={requestStateTone(s.state)}
                           />
+                          {!ended && s.deviceState === DeviceState.OFFLINE ? (
+                            <>
+                              {" "}
+                              <StateBadge
+                                text={t("devSessions.deviceOffline")}
+                                tone={BadgeVariant.DangerSubtle}
+                              />
+                            </>
+                          ) : null}
+                          <PauseTime session={s} />
                         </td>
                         <td>
                           {ended
@@ -303,6 +372,20 @@ export function DevSessionsPage() {
                         </td>
                         <td>{formatTime(s.queuedAt, lang)}</td>
                         <td>
+                          {canPauseDevSession(role, userId, s) &&
+                          (s.state === RequestState.RUNNING ||
+                            s.state === RequestState.PAUSED) ? (
+                            <Button
+                              variant={ButtonVariant.Secondary}
+                              size={ButtonSize.Small}
+                              disabled={pendingPauseIds.has(s.devSessionId)}
+                              onClick={() => void changePause(s)}
+                            >
+                              {s.state === RequestState.PAUSED
+                                ? t("devSessions.resume")
+                                : t("devSessions.pause")}
+                            </Button>
+                          ) : null}{" "}
                           {canDeleteSession(s) ? (
                             <Button
                               variant={ButtonVariant.Danger}
@@ -344,5 +427,30 @@ export function DevSessionsPage() {
         }}
       />
     </>
+  );
+}
+
+/**
+ * When the session was paused, or when its owner asked for the resume that
+ * still waits or runs.
+ */
+function PauseTime({ session }: { session: DevSession }) {
+  const { lang, t } = useI18n();
+  const resuming =
+    session.state === RequestState.RESUME_QUEUED ||
+    session.state === RequestState.RESUMING;
+  const time = resuming ? session.resumeQueuedAt : session.pausedAt;
+  if (
+    time === undefined ||
+    (!resuming && session.state !== RequestState.PAUSED)
+  ) {
+    return null;
+  }
+  return (
+    <div className="muted">
+      {t(resuming ? "devSessions.resumeQueuedAt" : "devSessions.pausedAt", {
+        time: formatTime(time, lang),
+      })}
+    </div>
   );
 }

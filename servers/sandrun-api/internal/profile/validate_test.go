@@ -122,6 +122,16 @@ func TestValidateDurationBoundaries(t *testing.T) {
 		{"Codex queue wait 1ms over 5 minutes", true, func(p *Profile) { p.MaxQueueWait = 5*time.Minute + time.Millisecond }, codexWaitErr},
 		{"max ttl of 7 days", false, func(p *Profile) { p.MaxTTL = 7 * 24 * time.Hour }, ""},
 		{"max ttl 1ms over 7 days", false, func(p *Profile) { p.MaxTTL = 7*24*time.Hour + time.Millisecond }, ttlErr},
+		{"no max ttl", false, func(p *Profile) { p.MaxTTL = 0 }, ""},
+		{"idle ttl of 7 days without max ttl", false, func(p *Profile) { p.IdleTTL, p.MaxTTL = 7*24*time.Hour, 0 }, ""},
+		{"idle ttl 1ms over 7 days without max ttl", false, func(p *Profile) { p.IdleTTL, p.MaxTTL = 7*24*time.Hour+time.Millisecond, 0 },
+			"invalid_argument: invalid ttl: invalid idle_ttl: must be at most 7 days without max_ttl"},
+		{"no idle ttl without max ttl", false, func(p *Profile) { p.IdleTTL, p.MaxTTL = 0, 0 },
+			"invalid_argument: invalid ttl: invalid idle_ttl: must be greater than zero"},
+		{"agent session without max ttl", true, func(p *Profile) { p.MaxTTL = 0 }, "invalid_argument: invalid max_ttl: is required"},
+		{"GitHub job without max ttl", false, func(p *Profile) {
+			p.Kind, p.WorkspacePath, p.MaxTTL = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, "", 0
+		}, "invalid_argument: invalid max_ttl: is required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, rules, vendor := devProfile(), DefaultRules(), sandrunv1.AgentVendor_AGENT_VENDOR_UNSPECIFIED

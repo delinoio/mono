@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -21,6 +22,7 @@ import (
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
@@ -358,4 +360,80 @@ func TestSessionCreateWaitFailures(t *testing.T) {
 			t.Fatalf("session wait = %d, stdout %q, stderr %q", r.code, r.stdout, r.stderr)
 		}
 	})
+}
+
+// TestSessionPauseAndResume pauses and resumes a session, waits for it and shows
+// the states of a pause.
+func TestSessionPauseAndResume(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.srv.AddDevSessionProfile(f.org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+	f.env[EnvAPIKey] = f.srv.APIKey
+	f.env[EnvOrganization] = f.org
+	var created struct {
+		ID string `json:"dev_session_id"`
+	}
+	if err := json.Unmarshal([]byte(f.ok("", "--output", "json", "session", "create", "linux").stdout), &created); err != nil {
+		t.Fatal(err)
+	}
+	id := created.ID
+	if r := f.ok("", "session", "pause", id); !strings.Contains(r.stdout, "PAUSING") {
+		t.Fatalf("pause = %s", r.stdout)
+	}
+	if r := f.run("", "session", "resume", id); r.code != ExitError || !strings.Contains(r.stderr, "failed_precondition") {
+		t.Fatalf("resume while PAUSING = %d %s", r.code, r.stderr)
+	}
+	if r := f.ok("", "session", "get", id); !strings.Contains(r.stdout, "PAUSED") || !strings.Contains(r.stdout, "paused_at") {
+		t.Fatalf("get = %s", r.stdout)
+	}
+	if r := f.ok("", "session", "list"); !strings.Contains(r.stdout, id) || !strings.Contains(r.stdout, "paused") {
+		t.Fatalf("list = %s", r.stdout)
+	}
+	if r := f.run("", "session", "exec", id, "--", "true"); r.code != ExitError || !strings.Contains(r.stderr, "failed_precondition") {
+		t.Fatalf("exec while PAUSED = %d %s", r.code, r.stderr)
+	}
+	r := f.ok("", "session", "resume", id)
+	if !strings.Contains(r.stdout, "RESUME_QUEUED") || !strings.Contains(r.stdout, "resume_queued_at") {
+		t.Fatalf("resume = %s", r.stdout)
+	}
+	// The queue commands need a Logto token instead of a personal API key.
+	delete(f.env, EnvAPIKey)
+	if r := f.ok("", "status"); !strings.Contains(r.stdout, id) || !strings.Contains(r.stdout, "(1 queued)") {
+		t.Fatalf("status = %s", r.stdout)
+	}
+	if r := f.ok("", "request", "list", "--state", "resume-queued"); !strings.Contains(r.stdout, id) {
+		t.Fatalf("resume-queued requests = %s", r.stdout)
+	}
+	for _, state := range []string{"pausing", "paused", "resuming"} {
+		if r := f.ok("", "request", "list", "--state", state); strings.Contains(r.stdout, id) {
+			t.Fatalf("%s requests = %s", state, r.stdout)
+		}
+	}
+	f.env[EnvAPIKey] = f.srv.APIKey
+	if r := f.ok("", "session", "wait", id, "--timeout", "30s"); !strings.Contains(r.stdout, "RUNNING") {
+		t.Fatalf("wait = %s", r.stdout)
+	}
+	// A profile without a maximum lifetime says so.
+	if _, err := sandrunv1connect.NewRunnerProfileServiceClient(http.DefaultClient, f.srv.URL).CreateRunnerProfile(t.Context(), withToken(f.srv.AccessToken, &sandrunv1.CreateRunnerProfileRequest{
+		OrganizationId: f.org, Profile: &sandrunv1.RunnerProfile{Name: "unlimited", WorkloadKind: sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION,
+			GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX, IdleTtl: durationpb.New(time.Hour), MaxQueueWait: durationpb.New(time.Minute)},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(f.ok("", "session", "profiles").stdout) {
+		if strings.HasPrefix(line, "unlimited") && !slices.Equal(strings.Fields(line)[len(strings.Fields(line))-3:], []string{"1h0m0s", "none", "1m0s"}) {
+			t.Errorf("profile line %q", line)
+		}
+	}
+	for _, args := range [][]string{{"session", "pause"}, {"session", "resume", id, "extra"}} {
+		if r := f.run("", args...); r.code != ExitUsage || !strings.Contains(r.stderr, "<session-id>") {
+			t.Errorf("%v = %d %s", args, r.code, r.stderr)
+		}
+	}
+}
+
+func withToken[T any](token string, msg *T) *connect.Request[T] {
+	req := connect.NewRequest(msg)
+	req.Header().Set("Authorization", "Bearer "+token)
+	return req
 }

@@ -412,29 +412,50 @@ const (
 	RequestState_REQUEST_STATE_CANCELED RequestState = 5
 	RequestState_REQUEST_STATE_EXPIRED  RequestState = 6
 	RequestState_REQUEST_STATE_FAILED   RequestState = 7
+	// The four pause states apply to DEV_SESSION requests only. None of them is
+	// terminal, and the runner stays BUSY in each of them.
+	// The owner paused the dev session, and OwnSand has not reported the
+	// sandbox as paused yet.
+	RequestState_REQUEST_STATE_PAUSING RequestState = 8
+	// The sandbox is paused.
+	RequestState_REQUEST_STATE_PAUSED RequestState = 9
+	// The owner resumed the dev session. It waits in the queue for capacity on
+	// the device that holds its sandbox.
+	RequestState_REQUEST_STATE_RESUME_QUEUED RequestState = 10
+	// OwnSand accepted the resume and has not reported the sandbox as running
+	// yet.
+	RequestState_REQUEST_STATE_RESUMING RequestState = 11
 )
 
 // Enum value maps for RequestState.
 var (
 	RequestState_name = map[int32]string{
-		0: "REQUEST_STATE_UNSPECIFIED",
-		1: "REQUEST_STATE_QUEUED",
-		2: "REQUEST_STATE_STARTING",
-		3: "REQUEST_STATE_RUNNING",
-		4: "REQUEST_STATE_ENDED",
-		5: "REQUEST_STATE_CANCELED",
-		6: "REQUEST_STATE_EXPIRED",
-		7: "REQUEST_STATE_FAILED",
+		0:  "REQUEST_STATE_UNSPECIFIED",
+		1:  "REQUEST_STATE_QUEUED",
+		2:  "REQUEST_STATE_STARTING",
+		3:  "REQUEST_STATE_RUNNING",
+		4:  "REQUEST_STATE_ENDED",
+		5:  "REQUEST_STATE_CANCELED",
+		6:  "REQUEST_STATE_EXPIRED",
+		7:  "REQUEST_STATE_FAILED",
+		8:  "REQUEST_STATE_PAUSING",
+		9:  "REQUEST_STATE_PAUSED",
+		10: "REQUEST_STATE_RESUME_QUEUED",
+		11: "REQUEST_STATE_RESUMING",
 	}
 	RequestState_value = map[string]int32{
-		"REQUEST_STATE_UNSPECIFIED": 0,
-		"REQUEST_STATE_QUEUED":      1,
-		"REQUEST_STATE_STARTING":    2,
-		"REQUEST_STATE_RUNNING":     3,
-		"REQUEST_STATE_ENDED":       4,
-		"REQUEST_STATE_CANCELED":    5,
-		"REQUEST_STATE_EXPIRED":     6,
-		"REQUEST_STATE_FAILED":      7,
+		"REQUEST_STATE_UNSPECIFIED":   0,
+		"REQUEST_STATE_QUEUED":        1,
+		"REQUEST_STATE_STARTING":      2,
+		"REQUEST_STATE_RUNNING":       3,
+		"REQUEST_STATE_ENDED":         4,
+		"REQUEST_STATE_CANCELED":      5,
+		"REQUEST_STATE_EXPIRED":       6,
+		"REQUEST_STATE_FAILED":        7,
+		"REQUEST_STATE_PAUSING":       8,
+		"REQUEST_STATE_PAUSED":        9,
+		"REQUEST_STATE_RESUME_QUEUED": 10,
+		"REQUEST_STATE_RESUMING":      11,
 	}
 )
 
@@ -482,6 +503,9 @@ const (
 	RequestEndReason_REQUEST_END_REASON_SESSION_DELETED     RequestEndReason = 10
 	RequestEndReason_REQUEST_END_REASON_SESSION_TTL_EXPIRED RequestEndReason = 11
 	RequestEndReason_REQUEST_END_REASON_MEMBER_REMOVED      RequestEndReason = 12
+	// The device could not restore the saved state of the paused sandbox of a
+	// dev session.
+	RequestEndReason_REQUEST_END_REASON_RESTORE_FAILED RequestEndReason = 13
 )
 
 // Enum value maps for RequestEndReason.
@@ -500,6 +524,7 @@ var (
 		10: "REQUEST_END_REASON_SESSION_DELETED",
 		11: "REQUEST_END_REASON_SESSION_TTL_EXPIRED",
 		12: "REQUEST_END_REASON_MEMBER_REMOVED",
+		13: "REQUEST_END_REASON_RESTORE_FAILED",
 	}
 	RequestEndReason_value = map[string]int32{
 		"REQUEST_END_REASON_UNSPECIFIED":         0,
@@ -515,6 +540,7 @@ var (
 		"REQUEST_END_REASON_SESSION_DELETED":     10,
 		"REQUEST_END_REASON_SESSION_TTL_EXPIRED": 11,
 		"REQUEST_END_REASON_MEMBER_REMOVED":      12,
+		"REQUEST_END_REASON_RESTORE_FAILED":      13,
 	}
 )
 
@@ -900,7 +926,8 @@ func (ExecFailureReason) EnumDescriptor() ([]byte, []int) {
 	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{14}
 }
 
-// Connection state of an OwnSand device, for the capacity view.
+// Connection state of an OwnSand device, for the capacity view and for the
+// device that serves a dev session.
 type DeviceState int32
 
 const (
@@ -1058,7 +1085,7 @@ const file_delino_sandrun_v1_common_proto_rawDesc = "" +
 	"\fPRIORITY_LOW\x10\x03*F\n" +
 	"\vNetworkMode\x12\x1c\n" +
 	"\x18NETWORK_MODE_UNSPECIFIED\x10\x00\x12\x19\n" +
-	"\x15NETWORK_MODE_OUTBOUND\x10\x01*\xe8\x01\n" +
+	"\x15NETWORK_MODE_OUTBOUND\x10\x01*\xda\x02\n" +
 	"\fRequestState\x12\x1d\n" +
 	"\x19REQUEST_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14REQUEST_STATE_QUEUED\x10\x01\x12\x1a\n" +
@@ -1067,7 +1094,12 @@ const file_delino_sandrun_v1_common_proto_rawDesc = "" +
 	"\x13REQUEST_STATE_ENDED\x10\x04\x12\x1a\n" +
 	"\x16REQUEST_STATE_CANCELED\x10\x05\x12\x19\n" +
 	"\x15REQUEST_STATE_EXPIRED\x10\x06\x12\x18\n" +
-	"\x14REQUEST_STATE_FAILED\x10\a*\x9d\x04\n" +
+	"\x14REQUEST_STATE_FAILED\x10\a\x12\x19\n" +
+	"\x15REQUEST_STATE_PAUSING\x10\b\x12\x18\n" +
+	"\x14REQUEST_STATE_PAUSED\x10\t\x12\x1f\n" +
+	"\x1bREQUEST_STATE_RESUME_QUEUED\x10\n" +
+	"\x12\x1a\n" +
+	"\x16REQUEST_STATE_RESUMING\x10\v*\xc4\x04\n" +
 	"\x10RequestEndReason\x12\"\n" +
 	"\x1eREQUEST_END_REASON_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cREQUEST_END_REASON_COMPLETED\x10\x01\x12)\n" +
@@ -1082,7 +1114,8 @@ const file_delino_sandrun_v1_common_proto_rawDesc = "" +
 	"\"REQUEST_END_REASON_SESSION_DELETED\x10\n" +
 	"\x12*\n" +
 	"&REQUEST_END_REASON_SESSION_TTL_EXPIRED\x10\v\x12%\n" +
-	"!REQUEST_END_REASON_MEMBER_REMOVED\x10\f*\x81\x02\n" +
+	"!REQUEST_END_REASON_MEMBER_REMOVED\x10\f\x12%\n" +
+	"!REQUEST_END_REASON_RESTORE_FAILED\x10\r*\x81\x02\n" +
 	"\vRunnerState\x12\x1c\n" +
 	"\x18RUNNER_STATE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15RUNNER_STATE_CREATING\x10\x01\x12\x1a\n" +

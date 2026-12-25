@@ -78,6 +78,10 @@ const STATES = [
   RequestState.QUEUED,
   RequestState.STARTING,
   RequestState.RUNNING,
+  RequestState.PAUSING,
+  RequestState.PAUSED,
+  RequestState.RESUME_QUEUED,
+  RequestState.RESUMING,
   RequestState.ENDED,
   RequestState.CANCELED,
   RequestState.EXPIRED,
@@ -89,8 +93,16 @@ export function requestStateTone(state: RequestState): BadgeVariant {
     return BadgeVariant.DangerSubtle;
   }
   if (state === RequestState.RUNNING) return BadgeVariant.Success;
-  if (state === RequestState.STARTING) return BadgeVariant.AccentSubtle;
-  if (state === RequestState.QUEUED) return BadgeVariant.Warning;
+  if (
+    state === RequestState.STARTING ||
+    state === RequestState.PAUSING ||
+    state === RequestState.RESUMING
+  ) {
+    return BadgeVariant.AccentSubtle;
+  }
+  if (state === RequestState.QUEUED || state === RequestState.RESUME_QUEUED) {
+    return BadgeVariant.Warning;
+  }
   return BadgeVariant.Neutral;
 }
 
@@ -216,10 +228,17 @@ export function RequestsPage() {
     let ended = 0;
     let failed = 0;
     for (const r of requests.values()) {
-      if (r.state === RequestState.QUEUED) queued++;
-      else if (
+      if (
+        r.state === RequestState.QUEUED ||
+        r.state === RequestState.RESUME_QUEUED
+      ) {
+        queued++;
+      } else if (
+        // A PAUSED request neither waits nor runs, so no card counts it.
         r.state === RequestState.RUNNING ||
-        r.state === RequestState.STARTING
+        r.state === RequestState.STARTING ||
+        r.state === RequestState.PAUSING ||
+        r.state === RequestState.RESUMING
       ) {
         running++;
       } else if (

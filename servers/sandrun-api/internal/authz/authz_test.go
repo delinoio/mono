@@ -65,6 +65,8 @@ func TestAPIKeyProcedures(t *testing.T) {
 		sandrunv1connect.DevSessionServiceGetDevSessionProcedure,
 		sandrunv1connect.DevSessionServiceListDevSessionsProcedure,
 		sandrunv1connect.DevSessionServiceDeleteDevSessionProcedure,
+		sandrunv1connect.DevSessionServicePauseDevSessionProcedure,
+		sandrunv1connect.DevSessionServiceResumeDevSessionProcedure,
 		sandrunv1connect.DevSessionServiceExecDevSessionProcedure,
 		sandrunv1connect.DevSessionServiceAttachDevSessionExecProcedure,
 		sandrunv1connect.DevSessionServiceReadDevSessionFileProcedure,

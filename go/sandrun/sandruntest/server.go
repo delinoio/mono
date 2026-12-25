@@ -82,6 +82,13 @@ type Server struct {
 	// PromoteAfterGets moves a QUEUED or STARTING dev session to RUNNING
 	// after this many GetDevSession calls for it. Zero never promotes.
 	PromoteAfterGets int
+	// PauseSettleAfterGets is the number of GetDevSession calls after which a
+	// PAUSING dev session is PAUSED, and a RESUME_QUEUED or RESUMING one is
+	// RUNNING. The fake counts the calls since PauseDevSession or
+	// ResumeDevSession. Zero settles at the first call, so that a caller that
+	// polls sees both states. A negative value never settles; use
+	// SetSessionState then.
+	PauseSettleAfterGets int
 	// BeforeExec, when set, is called with a copy of the ExecDevSession
 	// request after request validation and before exec admission.
 	// Tests use it to change the guest between the commands of a sync, for

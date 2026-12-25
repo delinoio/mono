@@ -377,6 +377,26 @@ func TestErrorMapping(t *testing.T) {
 	if text, isErr := h.call("create_session", map[string]any{"profile": "linux"}, nil); !isErr || !strings.HasPrefix(text, "resource_exhausted") {
 		t.Fatalf("limit = %q", text)
 	}
+	// A paused session reports its state and times, and accepts no command.
+	h.srv.PauseSettleAfterGets = -1
+	for _, tc := range []struct {
+		state  sandrunv1.RequestState
+		want   string
+		resume bool
+	}{
+		{sandrunv1.RequestState_REQUEST_STATE_PAUSED, "paused", false},
+		{sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED, "resume_queued", true},
+	} {
+		h.srv.SetSessionState(id, tc.state)
+		var got sessionResult
+		if text, isErr := h.call("get_session", map[string]any{"session_id": id}, &got); isErr || got.Session.State != tc.want || got.Session.PausedAt == "" ||
+			(got.Session.ResumeQueuedAt != "") != tc.resume || got.Session.DeviceState != "online" {
+			t.Fatalf("%s session = %q %+v", tc.want, text, got)
+		}
+		if text, isErr := h.call("exec", map[string]any{"session_id": id, "command": []string{"true"}}, nil); !isErr || !strings.HasPrefix(text, "failed_precondition") {
+			t.Fatalf("exec in a %s session = %q", tc.want, text)
+		}
+	}
 	h.srv.SetSessionState(id, sandrunv1.RequestState_REQUEST_STATE_QUEUED)
 	if text, isErr := h.call("exec", map[string]any{"session_id": id, "command": []string{"true"}}, nil); !isErr || !strings.HasPrefix(text, "failed_precondition") {
 		t.Fatalf("exec in a queued session = %q", text)

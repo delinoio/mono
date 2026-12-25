@@ -280,7 +280,7 @@ export function RunnersPage() {
               <table className="table" aria-label={t("runners.title")}>
                 <thead>
                   <tr>
-                    <th scope="col">{t("runners.column.runner")}</th>
+                    <th scope="col">{t("enum.auditTargetKind.runner")}</th>
                     <th scope="col">{t("common.column.profile")}</th>
                     <th scope="col">{t("common.column.kind")}</th>
                     <th scope="col">{t("common.column.device")}</th>

@@ -2051,3 +2051,60 @@ describe("invitation links", () => {
     expect(calls).toEqual(["https://sandrun.delino.io/invitations/accept"]);
   });
 });
+
+describe("dev session profiles without a maximum TTL", () => {
+  const form = {
+    ...emptyProfileForm(),
+    name: "linux-dev",
+    workloadKind: WorkloadKind.DEV_SESSION,
+    workspacePath: "/home/dev/work",
+    maxTtlHours: null,
+  };
+
+  test("accepts an empty maximum TTL only for dev sessions", () => {
+    expect(profileErrorDescriptors(form, undefined)).toEqual({});
+    expect(profileFromForm(form).maxTtl).toBeUndefined();
+    for (const workloadKind of [
+      WorkloadKind.GITHUB_JOB,
+      WorkloadKind.AGENT_SESSION,
+    ]) {
+      expect(
+        profileErrorDescriptors({ ...form, workloadKind }, undefined)
+          .maxTtlHours,
+      ).toEqual(["profiles.form.maxTtlRequired"]);
+    }
+    for (const maxTtlHours of [0, -1, Number.NaN]) {
+      expect(
+        profileErrorDescriptors({ ...form, maxTtlHours }, undefined)
+          .maxTtlHours,
+      ).toEqual(["profiles.form.maxTtlRequired"]);
+    }
+  });
+
+  test("limits the idle TTL to 7 days", () => {
+    expect(
+      profileErrorDescriptors({ ...form, idleTtlMinutes: 10_080 }, undefined),
+    ).toEqual({});
+    const long = { ...form, idleTtlMinutes: 10_081 };
+    const errors = profileErrorDescriptors(long, undefined);
+    expect(errors).toEqual({
+      idleTtlMinutes: ["profiles.form.idleTtlTooLongWithoutMaxTtl"],
+    });
+    // The error goes away with the idle TTL that caused it, and stays while a
+    // maximum TTL does not help.
+    expect(
+      clearedTtlComparisonError(errors, { ...long, maxTtlHours: 168 }),
+    ).toBe(errors);
+    expect(
+      clearedTtlComparisonError(errors, form).idleTtlMinutes,
+    ).toBeUndefined();
+  });
+
+  test("masks only a changed maximum TTL", () => {
+    const limited = { ...form, maxTtlHours: 6 };
+    expect(profileUpdateMask(limited, form).paths).toEqual(["max_ttl"]);
+    expect(profileUpdateMask(form, limited).paths).toEqual(["max_ttl"]);
+    expect(profileUpdateMask(form, form).paths).toEqual([]);
+    expect(formFromProfile(profileFromForm(form)).maxTtlHours).toBeNull();
+  });
+});

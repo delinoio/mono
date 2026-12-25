@@ -105,7 +105,8 @@ export type RunnerProfile = Message<"delino.sandrun.v1.RunnerProfile"> & {
   networkMode: NetworkMode;
 
   /**
-   * Required. Greater than zero and not greater than max_ttl (OwnSand rules).
+   * Required. Greater than zero and not greater than max_ttl, or at most 7 days
+   * when max_ttl is absent (OwnSand rules).
    * Must also be whole milliseconds, although OwnSand accepts fractions of a
    * millisecond: create and masked update reject 1.000500s with
    * invalid_argument, and 1.001s meets this precision rule.
@@ -115,7 +116,10 @@ export type RunnerProfile = Message<"delino.sandrun.v1.RunnerProfile"> & {
   idleTtl?: Duration | undefined;
 
   /**
-   * Required. Greater than zero and at most 7 days (OwnSand rules). Must also
+   * Greater than zero and at most 7 days (OwnSand rules). Required for
+   * GITHUB_JOB and AGENT_SESSION. Optional for DEV_SESSION: absent means that
+   * the sandboxes of the profile have no maximum lifetime, and a masked update
+   * without a value removes the maximum lifetime. Must also
    * be whole milliseconds, although OwnSand accepts fractions of a
    * millisecond: create and masked update reject 1.000500s with
    * invalid_argument, and 1.001s meets this precision rule.

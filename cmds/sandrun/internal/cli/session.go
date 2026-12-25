@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/go/sandrun"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -37,9 +38,18 @@ func (a *app) sessionProfiles(ctx context.Context, name string, args []string) e
 	for _, p := range items {
 		r := p.GetResources()
 		rows = append(rows, []string{p.GetName(), enumName(p.GetGuestOs()), fmt.Sprintf("%d vCPU, %d MiB, %d GiB", r.GetVcpuCount(), r.GetMemoryMib(), r.GetDiskGib()),
-			p.GetWorkspacePath(), dur(p.GetIdleTtl()), dur(p.GetMaxTtl()), dur(p.GetMaxQueueWait())})
+			p.GetWorkspacePath(), dur(p.GetIdleTtl()), maxTTLText(p.GetMaxTtl()), dur(p.GetMaxQueueWait())})
 	}
 	return a.printList(&sandrunv1.ListDevSessionProfilesResponse{Profiles: items}, []string{"name", "os", "resources", "workspace", "idle ttl", "max ttl", "max queue wait"}, rows)
+}
+
+// maxTTLText is the maximum TTL of a dev session profile in a table. An absent
+// value means that the dev sessions have no maximum lifetime.
+func maxTTLText(d *durationpb.Duration) string {
+	if d == nil {
+		return noMaxTTL
+	}
+	return dur(d)
 }
 
 // resolveProfile returns the DEV_SESSION profile with the name.
@@ -193,6 +203,44 @@ func (a *app) sessionGet(ctx context.Context, name string, args []string) error 
 		return err
 	}
 	res, err := c.DevSessions().GetDevSession(ctx, connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: org, DevSessionId: rest[0]}))
+	if err != nil {
+		return err
+	}
+	return a.printMessage(res.Msg.GetDevSession())
+}
+
+// sessionPause starts the pause and prints the session, which is PAUSING until
+// its sandbox is paused.
+func (a *app) sessionPause(ctx context.Context, name string, args []string) error {
+	fs := a.newFlags(name)
+	rest, err := a.positional(fs, args)
+	if err != nil {
+		return err
+	}
+	org, c, err := a.orgSetup()
+	if err != nil {
+		return err
+	}
+	res, err := c.DevSessions().PauseDevSession(ctx, connect.NewRequest(&sandrunv1.PauseDevSessionRequest{OrganizationId: org, DevSessionId: rest[0]}))
+	if err != nil {
+		return err
+	}
+	return a.printMessage(res.Msg.GetDevSession())
+}
+
+// sessionResume queues the resume and prints the session; 'sandrun session
+// wait' waits until it is RUNNING.
+func (a *app) sessionResume(ctx context.Context, name string, args []string) error {
+	fs := a.newFlags(name)
+	rest, err := a.positional(fs, args)
+	if err != nil {
+		return err
+	}
+	org, c, err := a.orgSetup()
+	if err != nil {
+		return err
+	}
+	res, err := c.DevSessions().ResumeDevSession(ctx, connect.NewRequest(&sandrunv1.ResumeDevSessionRequest{OrganizationId: org, DevSessionId: rest[0]}))
 	if err != nil {
 		return err
 	}

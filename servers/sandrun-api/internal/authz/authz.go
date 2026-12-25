@@ -49,7 +49,7 @@ const (
 	// and read the metadata of every dev session of the organization.
 	ActionUseDevSessions
 	// ActionOperateDevSession: run commands and transfer files in a dev
-	// session. The role check passes for every member; the caller must also
+	// session, and pause and resume it. The role check passes for every member; the caller must also
 	// be the session owner (CanOperateDevSession).
 	ActionOperateDevSession
 	// ActionDeleteDevSession: delete a dev session. The role check passes
@@ -121,8 +121,8 @@ func DelegationAcceptedForProcedure(procedure string) bool {
 }
 
 // CanOperateDevSession reports whether the caller may run commands and
-// transfer files in a dev session of ownerUserID: only the session owner,
-// whatever the organization role.
+// transfer files in a dev session of ownerUserID, and pause and resume it: only
+// the session owner, whatever the organization role.
 func CanOperateDevSession(callerUserID, ownerUserID string) bool {
 	return callerUserID != "" && callerUserID == ownerUserID
 }

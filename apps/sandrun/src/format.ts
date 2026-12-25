@@ -79,6 +79,10 @@ export const labels = {
     [RequestState.CANCELED]: "enum.requestState.canceled",
     [RequestState.EXPIRED]: "enum.requestState.expired",
     [RequestState.FAILED]: "enum.requestState.failed",
+    [RequestState.PAUSING]: "enum.requestState.pausing",
+    [RequestState.PAUSED]: "enum.requestState.paused",
+    [RequestState.RESUME_QUEUED]: "enum.requestState.resumeQueued",
+    [RequestState.RESUMING]: "enum.requestState.resuming",
   },
   requestEndReason: {
     [RequestEndReason.UNSPECIFIED]: UNKNOWN,
@@ -99,6 +103,7 @@ export const labels = {
     [RequestEndReason.SESSION_TTL_EXPIRED]:
       "enum.requestEndReason.sessionTtlExpired",
     [RequestEndReason.MEMBER_REMOVED]: "enum.requestEndReason.memberRemoved",
+    [RequestEndReason.RESTORE_FAILED]: "enum.requestEndReason.restoreFailed",
   },
   runnerState: {
     [RunnerState.UNSPECIFIED]: UNKNOWN,
@@ -195,6 +200,8 @@ export const labels = {
     [AuditAction.API_KEY_REVOKED]: "enum.auditAction.apiKeyRevoked",
     [AuditAction.DEV_SESSION_CREATED]: "enum.auditAction.devSessionCreated",
     [AuditAction.DEV_SESSION_DELETED]: "enum.auditAction.devSessionDeleted",
+    [AuditAction.DEV_SESSION_PAUSED]: "enum.auditAction.devSessionPaused",
+    [AuditAction.DEV_SESSION_RESUMED]: "enum.auditAction.devSessionResumed",
   },
   auditTargetKind: {
     [AuditTargetKind.UNSPECIFIED]: UNKNOWN,
@@ -282,6 +289,16 @@ export const TERMINAL_REQUEST_STATES: ReadonlySet<RequestState> = new Set([
   RequestState.CANCELED,
   RequestState.EXPIRED,
   RequestState.FAILED,
+]);
+
+/**
+ * States of a pause or a resume that end without another action of the owner:
+ * the dev session list refreshes on its own while it shows one of them.
+ */
+export const PAUSE_TRANSITION_STATES: ReadonlySet<RequestState> = new Set([
+  RequestState.PAUSING,
+  RequestState.RESUME_QUEUED,
+  RequestState.RESUMING,
 ]);
 
 /** Terminal runner states. */

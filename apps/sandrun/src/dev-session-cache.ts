@@ -118,6 +118,50 @@ export function deletedRunnerDevSession(runner?: {
   };
 }
 
+/**
+ * Applies the dev session that a successful `PauseDevSession` or
+ * `ResumeDevSession` returned to the cached Dev Sessions lists of an
+ * organization, before the lists refetch, so the row shows the new state and its
+ * next action at once. A row that ended meanwhile stays as it is. Other rows,
+ * filters and pages do not change.
+ */
+export async function updateCachedDevSession(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  updated: DevSession | undefined,
+): Promise<void> {
+  if (updated === undefined) return;
+  const queryKey = createConnectQueryKey({
+    schema: DevSessionService.method.listDevSessions,
+    input: { organizationId },
+    transport,
+    cardinality: "infinite",
+  });
+  // See endCachedDevSession for the canceled reads and the skipped writes.
+  await queryClient.cancelQueries({ queryKey, fetchStatus: "fetching" });
+  const match = (session: DevSession) =>
+    session.devSessionId === updated.devSessionId &&
+    !TERMINAL_REQUEST_STATES.has(session.state);
+  for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
+    queryClient.setQueryData<InfiniteData<ListDevSessionsResponse>>(
+      query.queryKey,
+      (data) =>
+        data?.pages.some((page) => page.devSessions.some(match))
+          ? {
+              ...data,
+              pages: data.pages.map((page) => ({
+                ...page,
+                devSessions: page.devSessions.map((session) =>
+                  match(session) ? updated : session,
+                ),
+              })),
+            }
+          : undefined,
+    );
+  }
+}
+
 /** The part of a Dev Sessions list key that tells which sessions it lists. */
 interface DevSessionListInput {
   includeEnded?: unknown;

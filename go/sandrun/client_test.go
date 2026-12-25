@@ -853,3 +853,41 @@ func TestWaitDevSessionDeadline(t *testing.T) {
 		})
 	}
 }
+
+// TestPauseAndResumeDevSession pauses and resumes a dev session with a personal
+// API key, and waits through the queue of the resume.
+func TestPauseAndResumeDevSession(t *testing.T) {
+	c, srv, org := newTestClient(t, sandruntest.DefaultAPIKey)
+	srv.PauseSettleAfterGets = 2
+	prof := srv.AddDevSessionProfile(org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+	ctx := t.Context()
+	created, err := c.DevSessions().CreateDevSession(ctx, connect.NewRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: prof.GetRunnerProfileId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.GetDevSession().GetDevSessionId()
+	if _, err := c.DevSessions().PauseDevSession(ctx, connect.NewRequest(&sandrunv1.PauseDevSessionRequest{OrganizationId: org, DevSessionId: id})); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_PAUSING, sandrunv1.RequestState_REQUEST_STATE_PAUSED} {
+		got, err := c.DevSessions().GetDevSession(ctx, connect.NewRequest(&sandrunv1.GetDevSessionRequest{OrganizationId: org, DevSessionId: id}))
+		if err != nil || got.Msg.GetDevSession().GetState() != want {
+			t.Fatalf("session %v (%v), want %v", got, err, want)
+		}
+	}
+	// PAUSED is not a final state: a wait goes on until its context ends.
+	if IsTerminalState(sandrunv1.RequestState_REQUEST_STATE_PAUSED) {
+		t.Fatal("PAUSED is terminal")
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if got, err := c.WaitDevSession(waitCtx, WaitDevSessionParams{OrganizationID: org, DevSessionID: id}); !errors.Is(err, context.DeadlineExceeded) || got.GetState() != sandrunv1.RequestState_REQUEST_STATE_PAUSED {
+		t.Fatalf("wait on a paused session: %v (%v)", got, err)
+	}
+	if _, err := c.DevSessions().ResumeDevSession(ctx, connect.NewRequest(&sandrunv1.ResumeDevSessionRequest{OrganizationId: org, DevSessionId: id})); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.WaitDevSession(ctx, WaitDevSessionParams{OrganizationID: org, DevSessionID: id}); err != nil || got.GetState() != sandrunv1.RequestState_REQUEST_STATE_RUNNING || got.GetPausedAt() == nil {
+		t.Fatalf("wait for the resume: %v (%v)", got, err)
+	}
+}

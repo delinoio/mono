@@ -369,7 +369,10 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 	if p.NetworkMode != sandrunv1.NetworkMode_NETWORK_MODE_OUTBOUND {
 		return api.ErrInvalidf("invalid network_mode: must be OUTBOUND")
 	}
-	if err := validate.TTL(durationpb.New(p.IdleTTL), durationpb.New(p.MaxTTL)); err != nil {
+	if p.MaxTTL == 0 && p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
+		return api.ErrInvalidf("invalid max_ttl: is required")
+	}
+	if err := validate.TTL(durationpb.New(p.IdleTTL), p.maxTTLProto()); err != nil {
 		return api.ErrInvalidf("invalid ttl: %v", err)
 	}
 	switch p.Priority {

@@ -3,7 +3,12 @@ import { setImmediate as nextMacrotask } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rstest, test } from "@rstest/core";
-import { Role } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  DeviceState,
+  RequestState,
+  Role,
+  WorkloadKind,
+} from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
@@ -1298,5 +1303,95 @@ describe("raw stream release", () => {
     const error = await stream.next().catch((e: unknown) => e);
     expect(ConnectError.from(error).code).toBe(Code.Canceled);
     expect(state.serverStops).toBe(0);
+  });
+});
+
+describe("dev session pause and resume", () => {
+  test("sends both calls with the personal API key and returns the session", async () => {
+    const at = { seconds: 1_800_000_000n, nanos: 0 };
+    const server = fakeServer((router) => {
+      router.service(DevSessionService, {
+        pauseDevSession: (req) => ({
+          devSession: {
+            devSessionId: req.devSessionId,
+            state: RequestState.PAUSING,
+            deviceState: DeviceState.ONLINE,
+          },
+        }),
+        resumeDevSession: (req) => ({
+          devSession: {
+            devSessionId: req.devSessionId,
+            state: RequestState.RESUME_QUEUED,
+            pausedAt: at,
+            resumeQueuedAt: at,
+            deviceState: DeviceState.OFFLINE,
+          },
+        }),
+      });
+    });
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      fetch: server.fetch,
+      token: "sandrun_personal_key",
+    });
+    const request = { organizationId: ORG, devSessionId: "dev-session" };
+    const paused = await client.devSessions.pauseDevSession(request);
+    expect(paused.devSession).toMatchObject({
+      devSessionId: "dev-session",
+      state: RequestState.PAUSING,
+      deviceState: DeviceState.ONLINE,
+    });
+    expect(paused.devSession?.pausedAt).toBeUndefined();
+    const resumed = await client.devSessions.resumeDevSession(request);
+    expect(resumed.devSession).toMatchObject({
+      state: RequestState.RESUME_QUEUED,
+      deviceState: DeviceState.OFFLINE,
+      pausedAt: at,
+      resumeQueuedAt: at,
+    });
+    expect(
+      server.calls.map((call) => call.headers.get("authorization")),
+    ).toEqual(["Bearer sandrun_personal_key", "Bearer sandrun_personal_key"]);
+  });
+
+  test("keeps an absent max_ttl of a profile absent in both directions", async () => {
+    const server = fakeServer((router) => {
+      router.service(RunnerProfileService, {
+        createRunnerProfile: (req) => {
+          expect(req.profile?.maxTtl).toBeUndefined();
+          return { profile: req.profile };
+        },
+        updateRunnerProfile: (req) => {
+          expect(req.updateMask?.paths).toEqual(["max_ttl"]);
+          return { profile: req.profile };
+        },
+      });
+      router.service(DevSessionService, {
+        listDevSessionProfiles: () => ({ profiles: [{ name: "unlimited" }] }),
+      });
+    });
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      fetch: server.fetch,
+      token: "test-token",
+    });
+    const created = await client.runnerProfiles.createRunnerProfile({
+      organizationId: ORG,
+      profile: { name: "unlimited", workloadKind: WorkloadKind.DEV_SESSION },
+    });
+    expect(created.profile?.maxTtl).toBeUndefined();
+    const updated = await client.runnerProfiles.updateRunnerProfile({
+      organizationId: ORG,
+      runnerProfileId: "profile",
+      profile: {},
+      updateMask: { paths: ["max_ttl"] },
+    });
+    expect(updated.profile?.maxTtl).toBeUndefined();
+    const { profiles } = await client.devSessions.listDevSessionProfiles({
+      organizationId: ORG,
+    });
+    expect(profiles.map((p) => [p.name, p.maxTtl])).toEqual([
+      ["unlimited", undefined],
+    ]);
   });
 });

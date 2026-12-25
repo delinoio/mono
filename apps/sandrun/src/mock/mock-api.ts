@@ -115,6 +115,7 @@ import { createQueryClient } from "../api.ts";
 import { MAX_CALLBACK_CODE_BYTES } from "../github-callback.ts";
 import {
   compareTimestamps,
+  PAUSE_TRANSITION_STATES,
   TERMINAL_REQUEST_STATES,
   TERMINAL_RUNNER_STATES,
 } from "../format.ts";
@@ -1450,9 +1451,71 @@ export function createMockTransport(
       session.state = state;
       session.endReason = reason;
       session.endedAt = r.endedAt;
+      session.resumeQueuedAt = undefined;
+      session.deviceState = DeviceState.UNSPECIFIED;
     }
     publish(org, { event: { case: "request", value: r } });
   };
+  // The dev sessions whose pause or resume is in progress, with the number of
+  // reads that still show the state in between.
+  const settlingPauses = new Map<string, number>();
+  const ownedDevSession = (org: OrgState, id: string, verb: string) => {
+    const s = org.devSessions.find((x) => x.devSessionId === id);
+    if (s === undefined)
+      throw new ConnectError("dev session not found", Code.NotFound);
+    if (s.ownerUserId !== userId)
+      throw new ConnectError(
+        `only the session owner can ${verb} a dev session`,
+        Code.PermissionDenied,
+      );
+    return s;
+  };
+  const setDevSessionState = (
+    org: OrgState,
+    s: DevSession,
+    state: RequestState,
+  ) => {
+    s.state = state;
+    if (state === RequestState.PAUSED) s.pausedAt = ts();
+    if (PAUSE_TRANSITION_STATES.has(state)) {
+      settlingPauses.set(s.devSessionId, 1);
+    } else {
+      settlingPauses.delete(s.devSessionId);
+      s.resumeQueuedAt = undefined;
+    }
+    const r = org.requests.find((x) => x.requestId === s.devSessionId);
+    if (r === undefined) return;
+    r.state = state;
+    publish(org, { event: { case: "request", value: r } });
+  };
+  /** Finishes each pause and resume after one read showed it in progress. */
+  const settlePauses = (org: OrgState) => {
+    for (const s of org.devSessions) {
+      const reads = settlingPauses.get(s.devSessionId);
+      if (reads === undefined) continue;
+      if (!PAUSE_TRANSITION_STATES.has(s.state)) {
+        settlingPauses.delete(s.devSessionId);
+      } else if (reads > 0) {
+        settlingPauses.set(s.devSessionId, reads - 1);
+      } else {
+        setDevSessionState(
+          org,
+          s,
+          s.state === RequestState.PAUSING
+            ? RequestState.PAUSED
+            : RequestState.RUNNING,
+        );
+      }
+    }
+  };
+  const auditPause = (org: OrgState, s: DevSession, action: AuditAction) =>
+    audit(
+      org,
+      action,
+      AuditTargetKind.DEV_SESSION,
+      s.devSessionId,
+      s.ownerUserId,
+    );
   const endRunner = (org: OrgState, r: Runner, reason: RunnerEndReason) => {
     r.state = RunnerState.DELETED;
     r.endReason = reason;
@@ -1852,10 +1915,7 @@ export function createMockTransport(
               RequestState.CANCELED,
               RequestEndReason.MEMBER_REMOVED,
             );
-          } else if (
-            r.state === RequestState.STARTING ||
-            r.state === RequestState.RUNNING
-          ) {
+          } else if (!TERMINAL_REQUEST_STATES.has(r.state)) {
             // The control plane deletes the sandbox of a started session, so
             // the session ends and its open runner is deleted with it.
             const session = org.devSessions.find(
@@ -1889,10 +1949,6 @@ export function createMockTransport(
           )
             continue;
           const queued = s.state === RequestState.QUEUED;
-          const started =
-            s.state === RequestState.STARTING ||
-            s.state === RequestState.RUNNING;
-          if (!queued && !started) continue;
           const runner = s.runnerId
             ? org.runners.find(
                 (x) =>
@@ -2039,10 +2095,7 @@ export function createMockTransport(
               RequestState.CANCELED,
               RequestEndReason.INTEGRATION_REMOVED,
             );
-          } else if (
-            r.state === RequestState.STARTING ||
-            r.state === RequestState.RUNNING
-          ) {
+          } else if (!TERMINAL_REQUEST_STATES.has(r.state)) {
             const runnerDeleted = requestsOnNewlyDeletedRunners.has(
               r.requestId,
             );
@@ -2235,10 +2288,7 @@ export function createMockTransport(
               RequestState.CANCELED,
               RequestEndReason.INTEGRATION_REMOVED,
             );
-          } else if (
-            r.state === RequestState.STARTING ||
-            r.state === RequestState.RUNNING
-          ) {
+          } else if (!TERMINAL_REQUEST_STATES.has(r.state)) {
             endRequest(
               org,
               r,
@@ -2488,6 +2538,9 @@ export function createMockTransport(
           createTime: ts(),
           updateTime: ts(),
         });
+        // profile() gives seeded profiles a default maximum lifetime. A created
+        // profile without one has no maximum lifetime.
+        p.maxTtl = input.maxTtl;
         org.profiles.push(p);
         audit(
           org,
@@ -3094,10 +3147,12 @@ export function createMockTransport(
         );
         if (s === undefined)
           throw new ConnectError("dev session not found", Code.NotFound);
+        settlePauses(org);
         return { devSession: devSessionWithProfileName(org, s) };
       },
       listDevSessions(req) {
         const { org } = membership(req.organizationId);
+        settlePauses(org);
         validateListFilter("states", RequestStateSchema, req.states);
         if (req.owner.case === "ownerUserId")
           requireOwnerUserIdFilter(req.owner.value);
@@ -3124,6 +3179,42 @@ export function createMockTransport(
           nextPageToken: p.nextPageToken,
         };
       },
+      pauseDevSession(req) {
+        const { org } = membership(req.organizationId);
+        const s = ownedDevSession(org, req.devSessionId, "pause");
+        if (
+          s.state !== RequestState.PAUSING &&
+          s.state !== RequestState.PAUSED
+        ) {
+          if (s.state !== RequestState.RUNNING)
+            throw new ConnectError(
+              "only a RUNNING dev session can be paused",
+              Code.FailedPrecondition,
+            );
+          setDevSessionState(org, s, RequestState.PAUSING);
+          auditPause(org, s, AuditAction.DEV_SESSION_PAUSED);
+        }
+        return { devSession: devSessionWithProfileName(org, s) };
+      },
+      resumeDevSession(req) {
+        const { org } = membership(req.organizationId);
+        const s = ownedDevSession(org, req.devSessionId, "resume");
+        if (
+          s.state !== RequestState.RESUME_QUEUED &&
+          s.state !== RequestState.RESUMING &&
+          s.state !== RequestState.RUNNING
+        ) {
+          if (s.state !== RequestState.PAUSED)
+            throw new ConnectError(
+              "only a PAUSED dev session can be resumed",
+              Code.FailedPrecondition,
+            );
+          s.resumeQueuedAt = ts();
+          setDevSessionState(org, s, RequestState.RESUME_QUEUED);
+          auditPause(org, s, AuditAction.DEV_SESSION_RESUMED);
+        }
+        return { devSession: devSessionWithProfileName(org, s) };
+      },
       deleteDevSession(req) {
         const { org, role } = membership(req.organizationId);
         const s = org.devSessions.find(
@@ -3136,11 +3227,9 @@ export function createMockTransport(
           return { devSession: devSessionWithProfileName(org, s) };
         const queued = s.state === RequestState.QUEUED;
         const r = org.requests.find((x) => x.requestId === s.devSessionId);
-        const started =
-          s.state === RequestState.STARTING || s.state === RequestState.RUNNING;
         const runnerId = s.runnerId || r?.runnerId;
         const runner =
-          started && runnerId
+          !queued && runnerId
             ? org.runners.find(
                 (x) =>
                   x.runnerId === runnerId && OPEN_RUNNER_STATES.has(x.state),
@@ -3482,10 +3571,18 @@ function validateProfile(
     fail(`invalid resources.disk_gib: must be at most ${MAX_DISK_GIB}`);
 
   const idleTtl = durationMilliseconds("idle_ttl", p.idleTtl);
-  const maxTtl = durationMilliseconds("max_ttl", p.maxTtl);
-  if (maxTtl > BigInt(MAX_TTL_MS)) fail("max_ttl must be at most 7 days");
-  if (idleTtl > maxTtl)
-    fail("invalid ttl: invalid idle_ttl: must not be greater than max_ttl");
+  if (p.maxTtl === undefined && p.workloadKind === WorkloadKind.DEV_SESSION) {
+    // The dev sessions of the profile have no maximum lifetime.
+    if (idleTtl > BigInt(MAX_TTL_MS))
+      fail(
+        "invalid ttl: invalid idle_ttl: must be at most 7 days without max_ttl",
+      );
+  } else {
+    const maxTtl = durationMilliseconds("max_ttl", p.maxTtl);
+    if (maxTtl > BigInt(MAX_TTL_MS)) fail("max_ttl must be at most 7 days");
+    if (idleTtl > maxTtl)
+      fail("invalid ttl: invalid idle_ttl: must not be greater than max_ttl");
+  }
 
   const maxQueueWait = durationMilliseconds("max_queue_wait", p.maxQueueWait);
   // Mirrors Rules.Validate: an OPENAI_CODEX profile has a shorter queue wait

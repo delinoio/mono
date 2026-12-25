@@ -11,9 +11,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
@@ -110,6 +112,18 @@ func TestProfileUpdateMask(t *testing.T) {
 			paths:   []string{"name"},
 			profile: &sandrunv1.RunnerProfile{Name: "renamed"},
 		},
+		{
+			name:    "maximum TTL",
+			flags:   []string{"--max-ttl", "7d"},
+			paths:   []string{"max_ttl"},
+			profile: &sandrunv1.RunnerProfile{MaxTtl: durationpb.New(7 * 24 * time.Hour)},
+		},
+		{
+			name:    "no maximum TTL",
+			flags:   []string{"--idle-ttl", "12h", "--max-ttl", "none"},
+			paths:   []string{"idle_ttl", "max_ttl"},
+			profile: &sandrunv1.RunnerProfile{IdleTtl: durationpb.New(12 * time.Hour)},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := f.run("", append([]string{"--org", f.org, "profile", "update", "p1"}, tc.flags...)...)
@@ -133,6 +147,21 @@ func TestProfileUpdateMask(t *testing.T) {
 	}
 	if r := f.run("", "--org", f.org, "profile", "update", "p1"); r.code != ExitUsage {
 		t.Fatalf("update without flags = %d", r.code)
+	}
+	// Only --max-ttl has the value none.
+	if r := f.run("", "--org", f.org, "profile", "update", "p1", "--idle-ttl", "none"); r.code != ExitUsage || !strings.Contains(r.stderr, "--idle-ttl") {
+		t.Fatalf("--idle-ttl none = %d %s", r.code, r.stderr)
+	}
+	for _, flags := range [][]string{nil, {"--max-ttl", "none"}} {
+		r := f.run("", append([]string{"--org", f.org, "profile", "create", "--name", "unlimited", "--kind", "dev-session", "--os", "linux", "--idle-ttl", "1h"}, flags...)...)
+		if r.code != 0 {
+			t.Fatalf("create %v = %d %s", flags, r.code, r.stderr)
+		}
+		rec.mu.Lock()
+		if p := rec.creates[len(rec.creates)-1].GetProfile(); p.GetMaxTtl() != nil || p.GetIdleTtl().AsDuration() != time.Hour {
+			t.Errorf("create %v sent %v", flags, p)
+		}
+		rec.mu.Unlock()
 	}
 }
 

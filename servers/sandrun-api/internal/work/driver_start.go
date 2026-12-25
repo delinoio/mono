@@ -114,6 +114,9 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 	pollCtx, cancel := context.WithTimeout(ctx, readTimeout)
 	sb, err := client.GetSandbox(pollCtx, r.SandboxID)
 	cancel()
+	if err == nil && r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION && !ownsand.IsTerminal(sb.GetState()) {
+		e.recordDeviceState(ctx, r, sb)
+	}
 	next := e.timing.SandboxPoll
 	remaining := startDeadline.Sub(e.svc.NowUTC())
 	if creating {

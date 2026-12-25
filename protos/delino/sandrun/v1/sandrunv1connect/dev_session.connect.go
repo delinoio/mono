@@ -50,6 +50,12 @@ const (
 	// DevSessionServiceDeleteDevSessionProcedure is the fully-qualified name of the DevSessionService's
 	// DeleteDevSession RPC.
 	DevSessionServiceDeleteDevSessionProcedure = "/delino.sandrun.v1.DevSessionService/DeleteDevSession"
+	// DevSessionServicePauseDevSessionProcedure is the fully-qualified name of the DevSessionService's
+	// PauseDevSession RPC.
+	DevSessionServicePauseDevSessionProcedure = "/delino.sandrun.v1.DevSessionService/PauseDevSession"
+	// DevSessionServiceResumeDevSessionProcedure is the fully-qualified name of the DevSessionService's
+	// ResumeDevSession RPC.
+	DevSessionServiceResumeDevSessionProcedure = "/delino.sandrun.v1.DevSessionService/ResumeDevSession"
 	// DevSessionServiceExecDevSessionProcedure is the fully-qualified name of the DevSessionService's
 	// ExecDevSession RPC.
 	DevSessionServiceExecDevSessionProcedure = "/delino.sandrun.v1.DevSessionService/ExecDevSession"
@@ -75,8 +81,21 @@ type DevSessionServiceClient interface {
 	GetDevSession(context.Context, *connect.Request[v1.GetDevSessionRequest]) (*connect.Response[v1.GetDevSessionResponse], error)
 	// List dev sessions of the organization.
 	ListDevSessions(context.Context, *connect.Request[v1.ListDevSessionsRequest]) (*connect.Response[v1.ListDevSessionsResponse], error)
-	// Cancel a queued dev session or delete a starting or running one.
+	// Cancel a queued dev session or delete one that has started, in any
+	// non-terminal state.
 	DeleteDevSession(context.Context, *connect.Request[v1.DeleteDevSessionRequest]) (*connect.Response[v1.DeleteDevSessionResponse], error)
+	// Pause the sandbox of a RUNNING dev session. Only the session owner can
+	// pause it. Returns at once with PAUSING; the state is PAUSED when OwnSand
+	// reports the sandbox as paused. Running commands are suspended and continue
+	// after the resume. A call on a PAUSING or PAUSED dev session changes
+	// nothing. Every other state fails with failed_precondition.
+	PauseDevSession(context.Context, *connect.Request[v1.PauseDevSessionRequest]) (*connect.Response[v1.PauseDevSessionResponse], error)
+	// Queue the resume of a PAUSED dev session on the device that holds its
+	// sandbox. Only the session owner can resume it. Returns at once with
+	// RESUME_QUEUED. A call on a RESUME_QUEUED, RESUMING or RUNNING dev session
+	// changes nothing. Every other state, including PAUSING, fails with
+	// failed_precondition.
+	ResumeDevSession(context.Context, *connect.Request[v1.ResumeDevSessionRequest]) (*connect.Response[v1.ResumeDevSessionResponse], error)
 	// Run a command in a running dev session and stream its events. When the
 	// command completes, the stream sends a terminal event (exited, failed or
 	// sandbox_ended) and then ends with an OK status. Relay rotation also ends
@@ -137,6 +156,18 @@ func NewDevSessionServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(devSessionServiceMethods.ByName("DeleteDevSession")),
 			connect.WithClientOptions(opts...),
 		),
+		pauseDevSession: connect.NewClient[v1.PauseDevSessionRequest, v1.PauseDevSessionResponse](
+			httpClient,
+			baseURL+DevSessionServicePauseDevSessionProcedure,
+			connect.WithSchema(devSessionServiceMethods.ByName("PauseDevSession")),
+			connect.WithClientOptions(opts...),
+		),
+		resumeDevSession: connect.NewClient[v1.ResumeDevSessionRequest, v1.ResumeDevSessionResponse](
+			httpClient,
+			baseURL+DevSessionServiceResumeDevSessionProcedure,
+			connect.WithSchema(devSessionServiceMethods.ByName("ResumeDevSession")),
+			connect.WithClientOptions(opts...),
+		),
 		execDevSession: connect.NewClient[v1.ExecDevSessionRequest, v1.ExecDevSessionResponse](
 			httpClient,
 			baseURL+DevSessionServiceExecDevSessionProcedure,
@@ -171,6 +202,8 @@ type devSessionServiceClient struct {
 	getDevSession          *connect.Client[v1.GetDevSessionRequest, v1.GetDevSessionResponse]
 	listDevSessions        *connect.Client[v1.ListDevSessionsRequest, v1.ListDevSessionsResponse]
 	deleteDevSession       *connect.Client[v1.DeleteDevSessionRequest, v1.DeleteDevSessionResponse]
+	pauseDevSession        *connect.Client[v1.PauseDevSessionRequest, v1.PauseDevSessionResponse]
+	resumeDevSession       *connect.Client[v1.ResumeDevSessionRequest, v1.ResumeDevSessionResponse]
 	execDevSession         *connect.Client[v1.ExecDevSessionRequest, v1.ExecDevSessionResponse]
 	attachDevSessionExec   *connect.Client[v1.AttachDevSessionExecRequest, v1.AttachDevSessionExecResponse]
 	readDevSessionFile     *connect.Client[v1.ReadDevSessionFileRequest, v1.ReadDevSessionFileResponse]
@@ -200,6 +233,16 @@ func (c *devSessionServiceClient) ListDevSessions(ctx context.Context, req *conn
 // DeleteDevSession calls delino.sandrun.v1.DevSessionService.DeleteDevSession.
 func (c *devSessionServiceClient) DeleteDevSession(ctx context.Context, req *connect.Request[v1.DeleteDevSessionRequest]) (*connect.Response[v1.DeleteDevSessionResponse], error) {
 	return c.deleteDevSession.CallUnary(ctx, req)
+}
+
+// PauseDevSession calls delino.sandrun.v1.DevSessionService.PauseDevSession.
+func (c *devSessionServiceClient) PauseDevSession(ctx context.Context, req *connect.Request[v1.PauseDevSessionRequest]) (*connect.Response[v1.PauseDevSessionResponse], error) {
+	return c.pauseDevSession.CallUnary(ctx, req)
+}
+
+// ResumeDevSession calls delino.sandrun.v1.DevSessionService.ResumeDevSession.
+func (c *devSessionServiceClient) ResumeDevSession(ctx context.Context, req *connect.Request[v1.ResumeDevSessionRequest]) (*connect.Response[v1.ResumeDevSessionResponse], error) {
+	return c.resumeDevSession.CallUnary(ctx, req)
 }
 
 // ExecDevSession calls delino.sandrun.v1.DevSessionService.ExecDevSession.
@@ -233,8 +276,21 @@ type DevSessionServiceHandler interface {
 	GetDevSession(context.Context, *connect.Request[v1.GetDevSessionRequest]) (*connect.Response[v1.GetDevSessionResponse], error)
 	// List dev sessions of the organization.
 	ListDevSessions(context.Context, *connect.Request[v1.ListDevSessionsRequest]) (*connect.Response[v1.ListDevSessionsResponse], error)
-	// Cancel a queued dev session or delete a starting or running one.
+	// Cancel a queued dev session or delete one that has started, in any
+	// non-terminal state.
 	DeleteDevSession(context.Context, *connect.Request[v1.DeleteDevSessionRequest]) (*connect.Response[v1.DeleteDevSessionResponse], error)
+	// Pause the sandbox of a RUNNING dev session. Only the session owner can
+	// pause it. Returns at once with PAUSING; the state is PAUSED when OwnSand
+	// reports the sandbox as paused. Running commands are suspended and continue
+	// after the resume. A call on a PAUSING or PAUSED dev session changes
+	// nothing. Every other state fails with failed_precondition.
+	PauseDevSession(context.Context, *connect.Request[v1.PauseDevSessionRequest]) (*connect.Response[v1.PauseDevSessionResponse], error)
+	// Queue the resume of a PAUSED dev session on the device that holds its
+	// sandbox. Only the session owner can resume it. Returns at once with
+	// RESUME_QUEUED. A call on a RESUME_QUEUED, RESUMING or RUNNING dev session
+	// changes nothing. Every other state, including PAUSING, fails with
+	// failed_precondition.
+	ResumeDevSession(context.Context, *connect.Request[v1.ResumeDevSessionRequest]) (*connect.Response[v1.ResumeDevSessionResponse], error)
 	// Run a command in a running dev session and stream its events. When the
 	// command completes, the stream sends a terminal event (exited, failed or
 	// sandbox_ended) and then ends with an OK status. Relay rotation also ends
@@ -291,6 +347,18 @@ func NewDevSessionServiceHandler(svc DevSessionServiceHandler, opts ...connect.H
 		connect.WithSchema(devSessionServiceMethods.ByName("DeleteDevSession")),
 		connect.WithHandlerOptions(opts...),
 	)
+	devSessionServicePauseDevSessionHandler := connect.NewUnaryHandler(
+		DevSessionServicePauseDevSessionProcedure,
+		svc.PauseDevSession,
+		connect.WithSchema(devSessionServiceMethods.ByName("PauseDevSession")),
+		connect.WithHandlerOptions(opts...),
+	)
+	devSessionServiceResumeDevSessionHandler := connect.NewUnaryHandler(
+		DevSessionServiceResumeDevSessionProcedure,
+		svc.ResumeDevSession,
+		connect.WithSchema(devSessionServiceMethods.ByName("ResumeDevSession")),
+		connect.WithHandlerOptions(opts...),
+	)
 	devSessionServiceExecDevSessionHandler := connect.NewServerStreamHandler(
 		DevSessionServiceExecDevSessionProcedure,
 		svc.ExecDevSession,
@@ -327,6 +395,10 @@ func NewDevSessionServiceHandler(svc DevSessionServiceHandler, opts ...connect.H
 			devSessionServiceListDevSessionsHandler.ServeHTTP(w, r)
 		case DevSessionServiceDeleteDevSessionProcedure:
 			devSessionServiceDeleteDevSessionHandler.ServeHTTP(w, r)
+		case DevSessionServicePauseDevSessionProcedure:
+			devSessionServicePauseDevSessionHandler.ServeHTTP(w, r)
+		case DevSessionServiceResumeDevSessionProcedure:
+			devSessionServiceResumeDevSessionHandler.ServeHTTP(w, r)
 		case DevSessionServiceExecDevSessionProcedure:
 			devSessionServiceExecDevSessionHandler.ServeHTTP(w, r)
 		case DevSessionServiceAttachDevSessionExecProcedure:
@@ -362,6 +434,14 @@ func (UnimplementedDevSessionServiceHandler) ListDevSessions(context.Context, *c
 
 func (UnimplementedDevSessionServiceHandler) DeleteDevSession(context.Context, *connect.Request[v1.DeleteDevSessionRequest]) (*connect.Response[v1.DeleteDevSessionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandrun.v1.DevSessionService.DeleteDevSession is not implemented"))
+}
+
+func (UnimplementedDevSessionServiceHandler) PauseDevSession(context.Context, *connect.Request[v1.PauseDevSessionRequest]) (*connect.Response[v1.PauseDevSessionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandrun.v1.DevSessionService.PauseDevSession is not implemented"))
+}
+
+func (UnimplementedDevSessionServiceHandler) ResumeDevSession(context.Context, *connect.Request[v1.ResumeDevSessionRequest]) (*connect.Response[v1.ResumeDevSessionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("delino.sandrun.v1.DevSessionService.ResumeDevSession is not implemented"))
 }
 
 func (UnimplementedDevSessionServiceHandler) ExecDevSession(context.Context, *connect.Request[v1.ExecDevSessionRequest], *connect.ServerStream[v1.ExecDevSessionResponse]) error {

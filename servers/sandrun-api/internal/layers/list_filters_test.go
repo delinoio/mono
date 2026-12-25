@@ -37,7 +37,8 @@ func TestListFilterEnums(t *testing.T) {
 	holdTx(t, w.env, "LOCK TABLE runner_profiles, requests, runners IN ACCESS EXCLUSIVE MODE")
 
 	kinds := []int32{4, 99, -1, 65536, 65537}
-	states := []int32{9, 99, -1, 65536, 65537, 65538}
+	requestStates := []int32{12, 99, -1, 65536, 65537, 65538}
+	runnerStates := []int32{9, 99, -1, 65536, 65537, 65538}
 	filters := []struct {
 		method string
 		field  string
@@ -56,19 +57,19 @@ func TestListFilterEnums(t *testing.T) {
 			}))
 			return err
 		}},
-		{"ListRequests", "states", states, func(ctx context.Context, value int32) error {
+		{"ListRequests", "states", requestStates, func(ctx context.Context, value int32) error {
 			_, err := client.Work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{
 				OrganizationId: w.org.ID, States: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_QUEUED, sandrunv1.RequestState(value)},
 			}))
 			return err
 		}},
-		{"ListRunners", "states", states, func(ctx context.Context, value int32) error {
+		{"ListRunners", "states", runnerStates, func(ctx context.Context, value int32) error {
 			_, err := client.Work.ListRunners(ctx, connect.NewRequest(&sandrunv1.ListRunnersRequest{
 				OrganizationId: w.org.ID, States: []sandrunv1.RunnerState{sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK, sandrunv1.RunnerState(value)},
 			}))
 			return err
 		}},
-		{"ListDevSessions", "states", states, func(ctx context.Context, value int32) error {
+		{"ListDevSessions", "states", requestStates, func(ctx context.Context, value int32) error {
 			_, err := client.DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{
 				OrganizationId: w.org.ID, States: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_ENDED, sandrunv1.RequestState(value)}, IncludeEnded: true,
 			}))

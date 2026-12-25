@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: Apache-2.0
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Transport,
+} from "@connectrpc/connect";
+import { AuditAction, AuditService } from "@delino/sandrun-protos/v1/audit_pb";
+import {
+  DeviceState,
+  GuestOs,
+  RequestEndReason,
+  RequestState,
+  Role,
+  RunnerState,
+  WorkloadKind,
+} from "@delino/sandrun-protos/v1/common_pb";
+import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
+import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import { QueryClient } from "@tanstack/react-query";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { Console } from "./App.tsx";
+import { type Auth, AuthContextProvider } from "./auth.tsx";
+import { AuthMode } from "./config.ts";
+import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock/mock-api.ts";
+import { canPauseDevSession } from "./roles.ts";
+
+const OWN = "0193b000-0000-7000-8000-0000000000e7";
+const OTHER = "0193b000-0000-7000-8000-0000000000e8";
+const RUNNER = "0193b000-0000-7000-8000-0000000000f7";
+const organizationId = MOCK_IDS.acme;
+const at = timestampFromMs(Date.UTC(2026, 11, 24, 9, 30));
+
+let queryClient: QueryClient | undefined;
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
+
+afterEach(async () => {
+  cleanup();
+  await queryClient?.cancelQueries();
+  queryClient?.clear();
+  queryClient = undefined;
+});
+
+/** A mock with one session of the caller and one of another member. */
+function pauseMock(
+  state: RequestState,
+  session: { deviceState?: DeviceState; resumeQueuedAt?: typeof at } = {},
+): Transport {
+  const common = {
+    runnerProfileId: MOCK_IDS.devProfile,
+    guestOs: GuestOs.LINUX,
+    queuedAt: at,
+    startedAt: at,
+  };
+  return createMockTransport({
+    workFixtures: [
+      {
+        organizationId,
+        requests: [
+          {
+            ...common,
+            requestId: OWN,
+            runnerId: RUNNER,
+            ownerUserId: MOCK_USER,
+            kind: WorkloadKind.DEV_SESSION,
+            state,
+          },
+        ],
+        runners: [
+          {
+            runnerId: RUNNER,
+            requestId: OWN,
+            kind: WorkloadKind.DEV_SESSION,
+            state: RunnerState.BUSY,
+            createdAt: at,
+          },
+        ],
+        devSessions: [
+          {
+            ...common,
+            devSessionId: OWN,
+            runnerId: RUNNER,
+            ownerUserId: MOCK_USER,
+            label: "own session",
+            state,
+            pausedAt: state === RequestState.RUNNING ? undefined : at,
+            deviceState: session.deviceState ?? DeviceState.ONLINE,
+            resumeQueuedAt: session.resumeQueuedAt,
+          },
+          {
+            ...common,
+            devSessionId: OTHER,
+            ownerUserId: "another-member",
+            label: "other session",
+            state,
+            deviceState: DeviceState.ONLINE,
+          },
+        ],
+      },
+    ],
+  });
+}
+
+async function renderSessions(transport: Transport) {
+  window.history.replaceState(null, "", `/orgs/${organizationId}/dev-sessions`);
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: Infinity },
+      mutations: { retry: false },
+    },
+  });
+  queryClient = client;
+  const auth: Auth = {
+    isAuthenticated: true,
+    isLoading: false,
+    userId: MOCK_USER,
+    signIn: async () => {},
+    signInFailed: false,
+    signOut: async () => {},
+    signOutFailed: false,
+    getAccessToken: async () => "token",
+  };
+  render(
+    <AuthContextProvider value={auth}>
+      <Console
+        config={{
+          apiOrigin: "https://api.test",
+          authMode: AuthMode.Mock,
+          logto: undefined,
+        }}
+        transport={transport}
+        queryClient={client}
+      />
+    </AuthContextProvider>,
+  );
+  await screen.findByRole("row", { name: /own session/ });
+  return client;
+}
+
+const row = (name: RegExp) => within(screen.getByRole("row", { name }));
+
+async function click(element: HTMLElement) {
+  await act(async () => {
+    fireEvent.click(element);
+  });
+}
+
+async function refetch(client: QueryClient) {
+  await act(async () => {
+    await client.refetchQueries({ type: "active" });
+  });
+}
+
+describe("dev session pause and resume", () => {
+  test("pauses and resumes the caller's session through every state", async () => {
+    const transport = pauseMock(RequestState.RUNNING);
+    const client = await renderSessions(transport);
+    // Only the owner gets the action, also when the caller is an admin.
+    expect(row(/other session/).queryByRole("button", { name: "Pause" })).toBe(
+      null,
+    );
+
+    await click(row(/own session/).getByRole("button", { name: "Pause" }));
+    await waitFor(() =>
+      expect(row(/own session/).getByText("Pausing")).toBeTruthy(),
+    );
+    expect(row(/own session/).queryByRole("button", { name: "Pause" })).toBe(
+      null,
+    );
+    expect(row(/own session/).queryByRole("button", { name: "Resume" })).toBe(
+      null,
+    );
+    // A session that is not ended can be deleted in every pause state.
+    expect(
+      row(/own session/).getByRole("button", { name: "Delete" }),
+    ).toBeTruthy();
+
+    await refetch(client);
+    await waitFor(() =>
+      expect(row(/own session/).getByText("Paused")).toBeTruthy(),
+    );
+    expect(row(/own session/).getByText(/^Paused: /)).toBeTruthy();
+
+    await click(row(/own session/).getByRole("button", { name: "Resume" }));
+    await waitFor(() =>
+      expect(row(/own session/).getByText("Waiting to resume")).toBeTruthy(),
+    );
+    expect(row(/own session/).getByText(/^Resume requested: /)).toBeTruthy();
+    await refetch(client);
+    await waitFor(() =>
+      expect(
+        row(/own session/).getByRole("button", { name: "Pause" }),
+      ).toBeTruthy(),
+    );
+    expect(row(/own session/).queryByText(/^Paused: /)).toBeNull();
+
+    const { events } = await createClient(
+      AuditService,
+      transport,
+    ).listAuditEvents({ organizationId });
+    expect(
+      events
+        .filter((event) => event.targetId === OWN)
+        .map((event) => [event.action, event.subjectUserId]),
+    ).toEqual([
+      [AuditAction.DEV_SESSION_RESUMED, MOCK_USER],
+      [AuditAction.DEV_SESSION_PAUSED, MOCK_USER],
+    ]);
+  });
+
+  test("shows a rejected pause and the current state", async () => {
+    const mock = pauseMock(RequestState.RUNNING);
+    let rejected = 0;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (method.name !== "PauseDevSession") {
+          return mock.unary(method, ...args);
+        }
+        rejected++;
+        // Another client deleted the session after this console read the list.
+        await createClient(DevSessionService, mock).deleteDevSession({
+          organizationId,
+          devSessionId: OWN,
+        });
+        throw new ConnectError(
+          "only a RUNNING dev session can be paused",
+          Code.FailedPrecondition,
+        );
+      },
+    };
+    await renderSessions(transport);
+    await click(row(/own session/).getByRole("button", { name: "Pause" }));
+    expect(
+      await screen.findByText(/only a RUNNING dev session can be paused/),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryByRole("row", { name: /own session/ })).toBeNull(),
+    );
+    expect(rejected).toBe(1);
+  });
+
+  test("shows an offline device and the time of a waiting resume", async () => {
+    await renderSessions(
+      pauseMock(RequestState.RESUME_QUEUED, {
+        deviceState: DeviceState.OFFLINE,
+        resumeQueuedAt: at,
+      }),
+    );
+    const own = row(/own session/);
+    expect(own.getByText("Device offline")).toBeTruthy();
+    expect(own.getByText(/^Resume requested: .*2026/)).toBeTruthy();
+    expect(own.queryByRole("button", { name: "Resume" })).toBeNull();
+    expect(row(/other session/).queryByText("Device offline")).toBeNull();
+  });
+
+  test("shows a failed restore as the end reason", async () => {
+    const transport = createMockTransport({
+      workFixtures: [
+        {
+          organizationId,
+          devSessions: [
+            {
+              devSessionId: OWN,
+              ownerUserId: MOCK_USER,
+              label: "own session",
+              state: RequestState.FAILED,
+              endReason: RequestEndReason.RESTORE_FAILED,
+              pausedAt: at,
+              deviceState: DeviceState.OFFLINE,
+              queuedAt: at,
+              endedAt: at,
+            },
+            {
+              devSessionId: OTHER,
+              ownerUserId: MOCK_USER,
+              label: "own session that runs",
+              state: RequestState.RUNNING,
+              queuedAt: at,
+            },
+          ],
+        },
+      ],
+    });
+    await renderSessions(transport);
+    await click(
+      screen.getByRole("checkbox", { name: "Show ended dev sessions" }),
+    );
+    const failed = await screen.findByRole("row", { name: /Restore failed/ });
+    expect(within(failed).getByText("Failed")).toBeTruthy();
+    expect(within(failed).queryByText("Device offline")).toBeNull();
+    expect(within(failed).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("mock dev session pause", () => {
+  test("follows the control plane state rules", async () => {
+    const transport = pauseMock(RequestState.RUNNING);
+    const sessions = createClient(DevSessionService, transport);
+    const work = createClient(WorkService, transport);
+    const own = { organizationId, devSessionId: OWN };
+    const code = (call: Promise<unknown>) =>
+      call.then(
+        () => undefined,
+        (error: unknown) => ConnectError.from(error).code,
+      );
+    const other = { organizationId, devSessionId: OTHER };
+    expect(await code(sessions.pauseDevSession(other))).toBe(
+      Code.PermissionDenied,
+    );
+    expect(await code(sessions.resumeDevSession(other))).toBe(
+      Code.PermissionDenied,
+    );
+    expect(
+      await code(
+        sessions.pauseDevSession({
+          organizationId,
+          devSessionId: MOCK_IDS.queuedDev,
+        }),
+      ),
+    ).toBe(Code.FailedPrecondition);
+
+    expect((await sessions.resumeDevSession(own)).devSession?.state).toBe(
+      RequestState.RUNNING,
+    );
+    expect((await sessions.pauseDevSession(own)).devSession?.state).toBe(
+      RequestState.PAUSING,
+    );
+    expect((await sessions.pauseDevSession(own)).devSession?.state).toBe(
+      RequestState.PAUSING,
+    );
+    expect(await code(sessions.resumeDevSession(own))).toBe(
+      Code.FailedPrecondition,
+    );
+    // The request follows its session and stays in the active list.
+    const { requests } = await work.listRequests({ organizationId });
+    expect(requests.find((r) => r.requestId === OWN)?.state).toBe(
+      RequestState.PAUSING,
+    );
+    await sessions.getDevSession(own);
+    const paused = (await sessions.getDevSession(own)).devSession;
+    expect(paused?.state).toBe(RequestState.PAUSED);
+    expect(paused?.pausedAt).toBeDefined();
+    const deleted = (await sessions.deleteDevSession(own)).devSession;
+    expect(deleted).toMatchObject({
+      state: RequestState.ENDED,
+      endReason: RequestEndReason.SESSION_DELETED,
+      deviceState: DeviceState.UNSPECIFIED,
+    });
+    const { runners } = await work.listRunners({
+      organizationId,
+      includeEnded: true,
+    });
+    expect(runners.find((r) => r.runnerId === RUNNER)?.state).toBe(
+      RunnerState.DELETED,
+    );
+    expect(await code(sessions.pauseDevSession(own))).toBe(
+      Code.FailedPrecondition,
+    );
+  });
+});
+
+describe("dev session pause permission", () => {
+  test("allows only the session owner", () => {
+    const session = { ownerUserId: "owner" };
+    for (const role of [Role.OWNER, Role.ADMIN, Role.MEMBER]) {
+      expect(canPauseDevSession(role, "owner", session)).toBe(true);
+      expect(canPauseDevSession(role, "other", session)).toBe(false);
+    }
+    expect(canPauseDevSession(undefined, "owner", session)).toBe(false);
+    expect(canPauseDevSession(Role.OWNER, undefined, session)).toBe(false);
+    expect(canPauseDevSession(Role.OWNER, "", { ownerUserId: "" })).toBe(false);
+  });
+});

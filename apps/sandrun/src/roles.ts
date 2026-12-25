@@ -70,6 +70,23 @@ export function canDeleteDevSession(
 }
 
 /**
+ * Whether the caller may pause and resume a dev session: only the session
+ * owner, also against an `owner` or `admin` of the organization.
+ */
+export function canPauseDevSession(
+  callerRole: Role | undefined,
+  callerUserId: string | undefined,
+  session: { ownerUserId: string },
+): boolean {
+  return (
+    callerRole !== undefined &&
+    callerUserId !== undefined &&
+    callerUserId !== "" &&
+    session.ownerUserId === callerUserId
+  );
+}
+
+/**
  * Whether the identified caller may change the role of, or remove, another
  * member. The owner and the caller's own membership have no row actions.
  */

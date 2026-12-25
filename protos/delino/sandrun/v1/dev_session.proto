@@ -22,8 +22,21 @@ service DevSessionService {
   rpc GetDevSession(GetDevSessionRequest) returns (GetDevSessionResponse);
   // List dev sessions of the organization.
   rpc ListDevSessions(ListDevSessionsRequest) returns (ListDevSessionsResponse);
-  // Cancel a queued dev session or delete a starting or running one.
+  // Cancel a queued dev session or delete one that has started, in any
+  // non-terminal state.
   rpc DeleteDevSession(DeleteDevSessionRequest) returns (DeleteDevSessionResponse);
+  // Pause the sandbox of a RUNNING dev session. Only the session owner can
+  // pause it. Returns at once with PAUSING; the state is PAUSED when OwnSand
+  // reports the sandbox as paused. Running commands are suspended and continue
+  // after the resume. A call on a PAUSING or PAUSED dev session changes
+  // nothing. Every other state fails with failed_precondition.
+  rpc PauseDevSession(PauseDevSessionRequest) returns (PauseDevSessionResponse);
+  // Queue the resume of a PAUSED dev session on the device that holds its
+  // sandbox. Only the session owner can resume it. Returns at once with
+  // RESUME_QUEUED. A call on a RESUME_QUEUED, RESUMING or RUNNING dev session
+  // changes nothing. Every other state, including PAUSING, fails with
+  // failed_precondition.
+  rpc ResumeDevSession(ResumeDevSessionRequest) returns (ResumeDevSessionResponse);
   // Run a command in a running dev session and stream its events. When the
   // command completes, the stream sends a terminal event (exited, failed or
   // sandbox_ended) and then ends with an OK status. Relay rotation also ends
@@ -51,6 +64,7 @@ message DevSessionProfile {
   Resources resources = 4;
   string workspace_path = 5;
   google.protobuf.Duration idle_ttl = 6;
+  // Absent when the dev sessions of the profile have no maximum lifetime.
   google.protobuf.Duration max_ttl = 7;
   google.protobuf.Duration max_queue_wait = 8;
 }
@@ -75,6 +89,14 @@ message DevSession {
   string ownsand_device_id = 14;
   // Name of the runner profile, for display.
   string runner_profile_name = 15;
+  // The time of the last completed pause. It stays set after a resume.
+  google.protobuf.Timestamp paused_at = 16;
+  // Set while a resume is in the queue or in progress (RESUME_QUEUED and
+  // RESUMING).
+  google.protobuf.Timestamp resume_queued_at = 17;
+  // Connection state of the device that holds the sandbox. Set while a runner
+  // serves the session.
+  DeviceState device_state = 18;
 }
 
 message ListDevSessionProfilesRequest {
@@ -123,7 +145,8 @@ message ListDevSessionsRequest {
   // include_ended.
   repeated RequestState states = 7;
   // Applies only when states is empty. If true, include terminal dev sessions.
-  // If false, return only QUEUED, STARTING and RUNNING dev sessions.
+  // If false, return only dev sessions in a non-terminal state: QUEUED,
+  // STARTING, RUNNING, PAUSING, PAUSED, RESUME_QUEUED and RESUMING.
   bool include_ended = 8;
 }
 
@@ -138,6 +161,24 @@ message DeleteDevSessionRequest {
 }
 
 message DeleteDevSessionResponse {
+  DevSession dev_session = 1;
+}
+
+message PauseDevSessionRequest {
+  string organization_id = 1;
+  string dev_session_id = 2;
+}
+
+message PauseDevSessionResponse {
+  DevSession dev_session = 1;
+}
+
+message ResumeDevSessionRequest {
+  string organization_id = 1;
+  string dev_session_id = 2;
+}
+
+message ResumeDevSessionResponse {
   DevSession dev_session = 1;
 }
 

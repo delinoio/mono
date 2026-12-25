@@ -70,6 +70,21 @@ type Request struct {
 	CreateTime     time.Time
 	UpdateTime     time.Time
 	ChangeSeq      int64
+	// PauseTime is the time of the last completed pause of a dev session.
+	PauseTime *time.Time
+	// ResumeQueueTime and ResumeQueueDeadline are set while a resume of a dev
+	// session is in the queue or in progress (RESUME_QUEUED and RESUMING).
+	ResumeQueueTime     *time.Time
+	ResumeQueueDeadline *time.Time
+}
+
+// queueDeadline is when the maximum queue wait of a request in the queue ends:
+// the one of its resume in RESUME_QUEUED, the one of its creation otherwise.
+func (r *Request) queueDeadline() time.Time {
+	if r.State == reqResumeQueued && r.ResumeQueueDeadline != nil {
+		return *r.ResumeQueueDeadline
+	}
+	return r.QueueDeadline
 }
 
 // Runner is a stored runner.
@@ -88,12 +103,15 @@ type Runner struct {
 	DeviceID         string
 	OwnSandEndReason string
 	WorkspacePath    string
-	ProgramExecID    string
-	CreateTime       time.Time
-	ReadyTime        *time.Time
-	EndTime          *time.Time
-	UpdateTime       time.Time
-	ChangeSeq        int64
+	// DeviceState is the state of the device as of the last sandbox check. It is
+	// recorded for dev sessions only.
+	DeviceState   sandrunv1.DeviceState
+	ProgramExecID string
+	CreateTime    time.Time
+	ReadyTime     *time.Time
+	EndTime       *time.Time
+	UpdateTime    time.Time
+	ChangeSeq     int64
 	// A Cursor program may have started before its outcome was recorded.
 	pendingProgramExecID string
 	legacyCursorStart    bool
@@ -135,6 +153,11 @@ const (
 	reqCanceled = sandrunv1.RequestState_REQUEST_STATE_CANCELED
 	reqExpired  = sandrunv1.RequestState_REQUEST_STATE_EXPIRED
 	reqFailed   = sandrunv1.RequestState_REQUEST_STATE_FAILED
+	// The pause states of a dev session. Its runner stays BUSY in each of them.
+	reqPausing      = sandrunv1.RequestState_REQUEST_STATE_PAUSING
+	reqPaused       = sandrunv1.RequestState_REQUEST_STATE_PAUSED
+	reqResumeQueued = sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED
+	reqResuming     = sandrunv1.RequestState_REQUEST_STATE_RESUMING
 )
 
 // Runner states.
@@ -158,14 +181,20 @@ func RequestTerminal(s sandrunv1.RequestState) bool {
 func RunnerTerminal(s sandrunv1.RunnerState) bool { return s == runDeleted || s == runFailed }
 
 // openRequestStates are the non-terminal request states.
-var openRequestStates = []int16{int16(reqQueued), int16(reqStarting), int16(reqRunning)}
+var openRequestStates = append([]int16{int16(reqQueued)}, startedRequestStates...)
+
+// startedRequestStates are the non-terminal request states of a request that a
+// runner serves.
+var startedRequestStates = []int16{
+	int16(reqStarting), int16(reqRunning), int16(reqPausing), int16(reqPaused), int16(reqResumeQueued), int16(reqResuming),
+}
 
 // openRunnerStates are the non-terminal runner states.
 var openRunnerStates = []int16{int16(runCreating), int16(runPrep), int16(runWarm), int16(runWaiting), int16(runBusy), int16(runDeleting)}
 
 const requestColumns = `request_id::text, organization_id::text, runner_profile_id::text, kind, source, source_key, state, end_reason, priority,
 	queue_time, queue_deadline, start_time, end_time, COALESCE(runner_id::text, ''), start_attempts, owner_user_id, label, COALESCE(pool_key, ''),
-	create_time, update_time, change_seq`
+	create_time, update_time, change_seq, pause_time, resume_queue_time, resume_queue_deadline`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -189,7 +218,7 @@ func scanRequest(row scanner) (*Request, error) {
 	var kind, source, state, reason, priority int16
 	if err := row.Scan(&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &source, &r.SourceKey, &state, &reason, &priority,
 		&r.QueueTime, &r.QueueDeadline, &r.StartTime, &r.EndTime, &r.RunnerID, &r.StartAttempts, &r.OwnerUserID, &r.Label, &r.PoolKey,
-		&r.CreateTime, &r.UpdateTime, &r.ChangeSeq); err != nil {
+		&r.CreateTime, &r.UpdateTime, &r.ChangeSeq, &r.PauseTime, &r.ResumeQueueTime, &r.ResumeQueueDeadline); err != nil {
 		return nil, err
 	}
 	r.Kind, r.Source, r.State = sandrunv1.WorkloadKind(kind), Source(source), sandrunv1.RequestState(state)
@@ -205,7 +234,7 @@ const runnerColumns = `runner_id::text, organization_id::text, runner_profile_id
 	EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = runners.runner_id)
 		OR EXISTS (SELECT FROM github_runners g WHERE g.runner_id = runners.runner_id AND g.registration_removed AND g.github_runner_id IS NOT NULL),
 	create_uncertain, create_billing_failures, create_billing_retry_after,
-	runner_group_stale(runners.runner_id), runner_label_stale(runners.runner_id)`
+	runner_group_stale(runner_id), runner_label_stale(runner_id), device_state`
 
 // coversQueue reports whether the runner, when it is a pool runner without a
 // request, may count as capacity for queued requests of its pool. A pending
@@ -217,13 +246,17 @@ func (r *Runner) coversQueue() bool {
 func scanRunner(row scanner) (*Runner, error) {
 	var r Runner
 	var kind, guest, state, reason int16
+	var device *int16
 	if err := row.Scan(&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &guest, &state, &reason, &r.RequestID, &r.PoolKey, &r.IdempotencyKey,
 		&r.SandboxID, &r.DeviceID, &r.OwnSandEndReason, &r.WorkspacePath, &r.ProgramExecID, &r.pendingProgramExecID, &r.legacyCursorStart,
 		&r.CreateTime, &r.ReadyTime, &r.EndTime, &r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.removalPending,
-		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter, &r.staleGroup, &r.staleLabel); err != nil {
+		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter, &r.staleGroup, &r.staleLabel, &device); err != nil {
 		return nil, err
 	}
 	r.Kind, r.GuestOS, r.State, r.EndReason = sandrunv1.WorkloadKind(kind), sandrunv1.GuestOs(guest), sandrunv1.RunnerState(state), sandrunv1.RunnerEndReason(reason)
+	if device != nil {
+		r.DeviceState = sandrunv1.DeviceState(*device)
+	}
 	return &r, nil
 }
 

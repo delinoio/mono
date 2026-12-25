@@ -708,3 +708,27 @@ func TestInstrumentedInvalidatesOnlyOnWireUnauthenticated(t *testing.T) {
 		})
 	}
 }
+
+// TestSDKPauseAndResumeSandbox sends the pause and the resume of one sandbox to
+// the OwnSand API and returns the sandbox that it answers.
+func TestSDKPauseAndResumeSandbox(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle(ownsandv1connect.SandboxServicePauseSandboxProcedure, connect.NewUnaryHandler(ownsandv1connect.SandboxServicePauseSandboxProcedure,
+		func(_ context.Context, req *connect.Request[ownsandv1.PauseSandboxRequest]) (*connect.Response[ownsandv1.PauseSandboxResponse], error) {
+			return connect.NewResponse(&ownsandv1.PauseSandboxResponse{Sandbox: &ownsandv1.Sandbox{
+				OrganizationId: req.Msg.GetOrganizationId(), SandboxId: req.Msg.GetSandboxId(), State: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED}}), nil
+		}))
+	mux.Handle(ownsandv1connect.SandboxServiceResumeSandboxProcedure, connect.NewUnaryHandler(ownsandv1connect.SandboxServiceResumeSandboxProcedure,
+		func(context.Context, *connect.Request[ownsandv1.ResumeSandboxRequest]) (*connect.Response[ownsandv1.ResumeSandboxResponse], error) {
+			return nil, connect.NewError(connect.CodeUnavailable, errors.New("no free capacity"))
+		}))
+	client := newDeleteSandboxFixture(t, mux)
+	sb, err := client.PauseSandbox(t.Context(), "sandbox-1")
+	if err != nil || sb.GetSandboxId() != "sandbox-1" || sb.GetOrganizationId() == "" || sb.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		t.Fatalf("PauseSandbox = %v, %v", sb, err)
+	}
+	sb, err = client.ResumeSandbox(t.Context(), "sandbox-1")
+	if sb != nil || connect.CodeOf(err) != connect.CodeUnavailable || !connect.IsWireError(err) {
+		t.Fatalf("ResumeSandbox = %v, %v, want a wire unavailable error", sb, err)
+	}
+}
