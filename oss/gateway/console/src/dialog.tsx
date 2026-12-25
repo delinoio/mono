@@ -9,6 +9,7 @@ import {
 } from "./format";
 import {
   canOperate,
+  changedModel,
   confirmationAction,
   execute,
   friendly,
@@ -205,6 +206,8 @@ function routeDraft(route: Values): RouteDraft {
 // Price overrides that the form does not show. A free route rejects a nonzero one.
 const hiddenRates = [
   "CachedUSD",
+  "CacheWriteUSD",
+  "Tiers",
   "ReasoningUSD",
   "ImageUSD",
   "AudioSecondUSD",
@@ -1148,8 +1151,14 @@ export function OperationDialog({
     if (!("action" in view)) return;
     const op = operations[view.action];
     try {
-      const params = inputFor(op, new FormData(event.currentTarget));
-      void perform(op.action ?? view.action, params);
+      const form = new FormData(event.currentTarget);
+      const params = inputFor(op, form);
+      void perform(
+        op.action ?? view.action,
+        view.action === "model.set" && view.initial
+          ? changedModel(params, view.initial, form)
+          : params,
+      );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Check your input.");
     }

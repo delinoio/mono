@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/metering"
 )
 
 // Prices are decimal USD per token. An absent rate differs from an explicit zero.
@@ -18,8 +20,15 @@ type Update struct {
 	Features                []string
 	RetiresAt               *time.Time
 	Replacement             string
+	// CachedUSD is the cache-read rate. CacheWriteUSD applies to all cache
+	// lifetimes. Without them, those tokens use the input rate.
+	CachedUSD     string               `json:",omitempty"`
+	CacheWriteUSD string               `json:",omitempty"`
+	Tiers         []metering.PriceTier `json:",omitempty"`
 }
 
+// Source names who supplied a fact. A manual value always wins over a value
+// from the provider, until model.set clears it.
 type Source string
 
 const (
@@ -33,8 +42,8 @@ type Origin struct {
 }
 
 type Price struct {
-	At                  time.Time
-	InputUSD, OutputUSD string
+	At time.Time
+	Rates
 }
 
 type Model struct {
@@ -43,6 +52,8 @@ type Model struct {
 	Fields   map[string]Origin
 	History  []Price
 	Stale    bool
+	// Hidden holds a source whose values a higher source partly replaces.
+	Hidden map[Source]Layer `json:",omitempty"`
 }
 
 type SyncStatus struct {
@@ -82,12 +93,12 @@ func (u Update) valid() bool {
 			return false
 		}
 	}
-	for _, price := range []string{u.InputUSD, u.OutputUSD} {
+	for _, price := range []string{u.InputUSD, u.OutputUSD, u.CachedUSD, u.CacheWriteUSD} {
 		if price != "" && !decimal.MatchString(price) {
 			return false
 		}
 	}
-	return true
+	return metering.ValidTiers(u.Tiers, decimal.MatchString)
 }
 
 func (s *State) inventory(workspace, provider string) *Inventory {
@@ -113,52 +124,30 @@ func (s *State) Lookup(workspace, provider, id string) (Model, bool) {
 	return m, ok
 }
 
-// A fresh provider snapshot invalidates disappeared fields unless the operator
-// supplied them. A manual edit never makes a missing upstream model available.
-func (inv *Inventory) merge(provider string, u Update, source Source, now time.Time) {
+// A fresh provider snapshot replaces all previous provider facts. A manual
+// value stays in force until the operator clears it.
+func (inv *Inventory) refresh(provider string, u Update, now time.Time) {
+	m := inv.Models[u.ID]
+	m.ID, m.Provider, m.Stale = u.ID, provider, false
+	fresh := Layer{Update{ID: u.ID}, map[string]time.Time{}}
+	fresh.set(u, now)
+	m = m.resolve(map[Source]Layer{Manual: m.layer(Manual), Provider: fresh}, now)
+	m.Fields["ID"] = Origin{Provider, now}
+	inv.Models[u.ID] = m
+}
+
+// A manual edit never makes a missing upstream model available.
+func (inv *Inventory) edit(provider string, u Update, clear []string, now time.Time) {
 	m := inv.Models[u.ID]
 	m.ID, m.Provider = u.ID, provider
-	if m.Fields == nil {
-		m.Fields = make(map[string]Origin)
+	manual := m.layer(Manual)
+	for _, name := range clear {
+		manual.clear(name)
 	}
-	if source == Provider {
-		m.Stale = false
-	}
-	replace := func(field string, present bool) bool {
-		if present {
-			m.Fields[field] = Origin{source, now}
-			return true
-		}
-		if source == Provider && m.Fields[field].Source == Provider {
-			delete(m.Fields, field)
-			return true
-		}
-		return false
-	}
-	oldIn, oldOut := m.InputUSD, m.OutputUSD
-	if replace("InputUSD", u.InputUSD != "") {
-		m.InputUSD = u.InputUSD
-	}
-	if replace("OutputUSD", u.OutputUSD != "") {
-		m.OutputUSD = u.OutputUSD
-	}
-	if oldIn != m.InputUSD || oldOut != m.OutputUSD {
-		m.History = append(m.History, Price{now, m.InputUSD, m.OutputUSD})
-	}
-	if replace("Context", u.Context > 0) {
-		m.Context = u.Context
-	}
-	if replace("Features", u.Features != nil) {
-		m.Features = slices.Clone(u.Features)
-	}
-	if replace("RetiresAt", u.RetiresAt != nil) {
-		m.RetiresAt = u.RetiresAt
-	}
-	if replace("Replacement", u.Replacement != "") {
-		m.Replacement = u.Replacement
-	}
-	if source == Provider || m.Fields["ID"].Source == "" {
-		m.Fields["ID"] = Origin{source, now}
+	manual.set(u, now)
+	m = m.resolve(map[Source]Layer{Manual: manual, Provider: m.layer(Provider)}, now)
+	if m.Fields["ID"].Source == "" {
+		m.Fields["ID"] = Origin{Manual, now}
 	}
 	inv.Models[u.ID] = m
 }
@@ -192,7 +181,7 @@ func (s *State) Sync(workspace, provider string, updates []Update, now time.Time
 		}
 	}
 	for _, u := range updates {
-		inv.merge(provider, u, Provider, now)
+		inv.refresh(provider, u, now)
 	}
 	inv.Status.LastSuccess = now
 	inv.Status.Failed = false
@@ -207,6 +196,8 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 	var args struct {
 		Provider, Query string
 		Update
+		// Clear names manual values that model.set removes.
+		Clear  []string
 		Models []Selection
 		Days   int
 	}
@@ -220,7 +211,13 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		if !validID(args.Provider) || !args.Update.valid() {
 			return nil, ErrInvalid
 		}
-		s.inventory(workspace, args.Provider).merge(args.Provider, args.Update, Manual, now)
+		for i, name := range args.Clear {
+			known := slices.ContainsFunc(fields, func(f field) bool { return f.name == name && !f.present(args.Update) })
+			if !known || slices.Contains(args.Clear[:i], name) {
+				return nil, ErrInvalid
+			}
+		}
+		s.inventory(workspace, args.Provider).edit(args.Provider, args.Update, args.Clear, now)
 		m, _ := s.Lookup(workspace, args.Provider, args.ID)
 		return m, nil
 	case "model.status":

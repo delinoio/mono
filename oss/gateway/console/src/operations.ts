@@ -644,6 +644,28 @@ export function inputFor(op: Operation, form: FormData): Values {
   return op.build ? op.build(data) : data;
 }
 
+// model.set turns every supplied value into a manual value that a later provider
+// sync cannot replace. Send only what the person changed in a prefilled form,
+// and clear the manual value of a field that the person emptied.
+export function changedModel(
+  params: Values,
+  initial: Record<string, string>,
+  form: FormData,
+): Values {
+  const changed = { ...params };
+  const clear: string[] = [];
+  for (const [field, before] of Object.entries(initial)) {
+    if (!field.endsWith("?")) continue;
+    const key = field.slice(0, -1);
+    const value = form.get(field);
+    if (typeof value !== "string") continue;
+    if (value.trim() === before.trim()) delete changed[key];
+    else if (!value.trim()) clear.push(key);
+  }
+  if (clear.length) changed.Clear = clear;
+  return changed;
+}
+
 export const secretMask = "••••••";
 
 export function isSecretKey(key: string, oneTime = false) {
