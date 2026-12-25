@@ -24,6 +24,10 @@ The relay applies its migrations when it starts. It listens on `127.0.0.1:8080` 
 
 Set `TRUSTED_PROXIES` when a reverse proxy is in front of the relay. Otherwise, all devices share the registration limit of the proxy address. The proxy must append the client address to `X-Forwarded-For`.
 
+## Firebase alerts
+
+Firebase has no webhooks. The [Firebase functions](firebase/README.md) forward the alerts of a project to an endpoint of a relay.
+
 ## Send pushes
 
 The relay needs keys of Apple and Google to send pushes. Both platforms bind the keys to an app, so you also need an app build that you signed for them. Without keys, the relay sends events only to the desktop app.
