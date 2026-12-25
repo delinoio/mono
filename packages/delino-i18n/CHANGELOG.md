@@ -1,5 +1,12 @@
 # delino-i18n
 
+## 0.1.3
+
+### Patch Changes
+
+- 340de9e: Tell the translation model to use each code span and link exactly as many times as the source does. In pages with many code spans, the model repeated one to make a sentence clearer. The validation then rejected the page on every run, and the remaining pages were not translated.
+- a1e9348: Keep a frontmatter `link` field visible to localization and the offline route check when a plain YAML scalar before it contains a literal quote, such as `description: The symbol shows a single quote '`. Before, the scanner read that quote as the start of a quoted value and skipped every later field, so the link kept its source-language route and an unknown route passed the check. Actual quoted values and Markdown body links behave as before.
+
 ## 0.1.2
 
 ### Patch Changes
