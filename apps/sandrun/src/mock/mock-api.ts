@@ -3212,8 +3212,12 @@ export function createMockTransport(
 }
 
 // Mirrors the production service: a Cursor pool name is interpolated into a
-// quoted selector, so it must not contain a double quote, and `api.ValidateName`
-// limits its length in Unicode code points, not UTF-16 code units.
+// quoted selector, so it must not contain a double quote. `api.ValidateName`
+// then rejects a blank name (Unicode `White_Space` trimming, as Go
+// `strings.TrimSpace` does, only detects a blank name), limits the
+// length in Unicode code points, not UTF-16 code units, and rejects a C0 or C1
+// control character. The control-character check runs on the raw name so a
+// surrounding control character cannot disappear before validation.
 function requireValidCursorPoolName(settings: {
   case: string | undefined;
   value?: unknown;
@@ -3225,9 +3229,19 @@ function requireValidCursorPoolName(settings: {
       "invalid settings.cursor.pool_name: must not contain a double quote",
       Code.InvalidArgument,
     );
+  if (trimDisplayName(poolName) === "")
+    throw new ConnectError(
+      "invalid settings.cursor.pool_name: is required",
+      Code.InvalidArgument,
+    );
   if ([...poolName].length > MAX_CURSOR_POOL_NAME_CHARS)
     throw new ConnectError(
       `invalid settings.cursor.pool_name: must be at most ${MAX_CURSOR_POOL_NAME_CHARS} characters`,
+      Code.InvalidArgument,
+    );
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(poolName))
+    throw new ConnectError(
+      "invalid settings.cursor.pool_name: must not contain control characters",
       Code.InvalidArgument,
     );
 }
