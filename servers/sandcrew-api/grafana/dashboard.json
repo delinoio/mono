@@ -408,6 +408,34 @@
           "legendFormat": "Credential update failures"
         }
       ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Oversized bridge exec requests per second",
+      "gridPos": {
+        "x": 0,
+        "y": 56,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (phase) (rate(sandcrew_bridge_exec_too_large_total[5m]))",
+          "legendFormat": "{{phase}}"
+        }
+      ]
     }
   ]
 }

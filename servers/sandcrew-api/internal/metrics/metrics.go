@@ -17,12 +17,12 @@ import (
 )
 
 type Metrics struct {
-	sessions                        metric.Int64Gauge
-	queue, first, age               metric.Float64Histogram
-	lag                             metric.Int64Histogram
-	recoveries, pause, resume, ends metric.Int64Counter
-	creation, lines, bridge         metric.Int64Counter
-	r2, credentials                 metric.Int64Counter
+	sessions                           metric.Int64Gauge
+	queue, first, age                  metric.Float64Histogram
+	lag                                metric.Int64Histogram
+	recoveries, pause, resume, ends    metric.Int64Counter
+	creation, lines, bridge, oversized metric.Int64Counter
+	r2, credentials                    metric.Int64Counter
 }
 
 func New(provider metric.MeterProvider) (*Metrics, error) {
@@ -55,6 +55,7 @@ func New(provider metric.MeterProvider) (*Metrics, error) {
 	m.creation = counter("session_creation_recoveries")
 	m.lines = counter("bridge_unprocessable_lines")
 	m.bridge = counter("bridge_errors")
+	m.oversized = counter("bridge_exec_too_large")
 	m.r2 = counter("r2_flush_failures")
 	m.credentials = counter("credential_update_failures")
 	return m, errors.Join(errs...)
@@ -65,6 +66,14 @@ type Phase uint8
 const (
 	Create Phase = iota
 	Resume
+)
+
+type ExecPhase uint8
+
+const (
+	ExecCreate ExecPhase = iota
+	ExecStart
+	ExecResume
 )
 
 type Recovery uint8
@@ -149,6 +158,9 @@ func (m *Metrics) UnprocessableLine(ctx context.Context, r LineReason, s Source)
 }
 func (m *Metrics) BridgeError(ctx context.Context, k pb.BridgeErrorKind) {
 	m.bridge.Add(ctx, 1, metric.WithAttributes(enum("kind", k.String(), "BRIDGE_ERROR_KIND_")))
+}
+func (m *Metrics) BridgeExecTooLarge(ctx context.Context, phase ExecPhase) {
+	m.oversized.Add(ctx, 1, metric.WithAttributes(label("phase", int(phase), "CREATE", "START", "RESUME")))
 }
 func (m *Metrics) R2FlushFailure(ctx context.Context)          { m.r2.Add(ctx, 1) }
 func (m *Metrics) CredentialUpdateFailure(ctx context.Context) { m.credentials.Add(ctx, 1) }
