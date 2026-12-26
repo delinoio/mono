@@ -535,7 +535,7 @@ Every third-party dependency of the npm workspace, the root Go module and the Ca
 
 The result does not depend on the operating system of the host. The check reads the `package.json` of each installed npm package. pnpm installs only the platform packages of the host, so the check reads the manifests of the other packages in `pnpm-lock.yaml` from the npm registry. `go mod vendor` and `cargo metadata` include the dependencies of every platform, and the check asks Cargo for the dependencies of every feature. The check needs pnpm, Go, Cargo and network access.
 
-Go modules declare no license, so the check compares the license files of the linked packages with the complete Apache-2.0, MIT, MIT-0, BSD-2-Clause, BSD-3-Clause and ISC texts. A file with any other text gets the ID `LicenseRef-<hash>`, which the failure message shows with the path of the file. After a review of the text, add an exception that names this ID. When the text changes, the ID changes and the new text needs a review.
+Go modules declare no license, so the check compares the license files of the linked packages with the complete Apache-2.0, MIT, MIT-0, BSD-2-Clause, BSD-3-Clause and ISC texts. It ignores a copyright line only when the line has nothing but years, the names of the holders and their addresses. A file with any other text gets the ID `LicenseRef-<hash>`, which the failure message shows with the path of the file. After a review of the text, add an exception that names this ID. When the text changes, the ID changes and the new text needs a review.
 
 The check does not cover the npm lockfiles in `cmds/sandcrew-bridge/internal/pins/npm/`, the Go and Rust standard libraries, container base images, or fonts and other files that are copied into the repository.
 

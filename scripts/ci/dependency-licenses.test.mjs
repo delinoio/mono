@@ -398,6 +398,45 @@ test("license texts are recognized only as a whole", () => {
   assert.equal(new Set(unknown.flat()).size, unknown.length);
 });
 
+test("a copyright line is ignored only when it names nothing but the holder", () => {
+  const classify = (line) =>
+    classifyLicenseText(mit.replace("Copyright (c) 2020 Example", line));
+  for (const line of [
+    "Copyright (c) 2020 Example. All rights reserved.",
+    "Copyright © fsnotify Authors. All rights reserved.",
+    "Copyright (c) 2018 ",
+    "Copyright (c) <year> <copyright holders>",
+    "   Copyright 2016-2017 The New York Times Company",
+    "Copyright (c) 2009,2014 Google Inc. All rights reserved.",
+    "Copyright (c) 2019 Functional Software, Inc. dba Sentry",
+    "Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.",
+    "Copyright (c) 2026 The Pion community <https://pion.ly>",
+    "Copyright (c) 2013, Georg Reinke (<guelfey at gmail dot com>), Google",
+    "Copyright 2025 - The go-yaml Project Contributors",
+    "Copyright (c) 2016 the quic-go authors & Google, Inc.",
+    "Copyright (c) 2016 Felix Geisendörfer (felix@debuggable.com)",
+    "Copyright (c) 2015-present Peter Kieltyka (https://github.com/pkieltyka), Google Inc.",
+    "Copyright (c) 2009, The Go Authors. Extensions copyright (c) 2011, Miek Gieben. ",
+    "Modified work Copyright (c) 2021 Michael Fridman, Vojtech Vitek",
+    "Extensions of the original work are copyright (c) 2011 Miek Gieben",
+  ]) {
+    assert.deepEqual(classify(line), ["MIT"], line);
+  }
+  for (const line of [
+    "Copyright (c) 2020 Example. For non-commercial use only.",
+    "Copyright (c) 2020 Example. All rights reserved. Not for resale.",
+    "Copyright (c) 2020 Example, for academics",
+    "Copyright (c) 2020 Example - Internal Copy",
+    "Copyright (c) 2020 Example. Resale Needs Consent.",
+    "Copyright (c) 2020 EXAMPLE NON-COMMERCIAL USE ONLY",
+    "Copyright (c) 2020 Example <non-commercial>",
+    "Not for resale. Copyright (c) 2020 Example",
+    "Copyright (c) 2020 Example. Extensions copyright (c) 2021 Other, for academics",
+  ]) {
+    assert.match(classify(line).join(), /^LicenseRef-[0-9a-f]{16}$/, line);
+  }
+});
+
 test("Go modules combine the license files of their linked packages", (t) => {
   const vendor = mkdtempSync(join(tmpdir(), "dependency-licenses-test-"));
   t.after(() => rmSync(vendor, { recursive: true, force: true }));

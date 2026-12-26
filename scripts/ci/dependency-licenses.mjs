@@ -380,14 +380,53 @@ function collectNpm(root) {
 
 // ---- Go ----
 
-// Lowercase words without punctuation, line breaks and copyright lines. A
-// copyright line that mentions a license stays, so that it is not ignored.
+const copyrightNotice =
+  /^\W*(?:(?:original|modified) work |extensions (?:of the original work are )?|portions )?copyright[\s:,]*(?=\(c\)|©|\d{4})(?:\(c\)|©)?(?:[\s,]*\d{4}(?:\s*[-–]\s*(?:\d{4}|present))?)*(.*)$/i;
+const licenseTerms =
+  /licen[cs]|gpl|public|commercial|permi[st]|prohibit|restrict|evaluation|\b(?:use|only|no|not|non|must|shall|terms|conditions|subject|except)\b/i;
+const holderPlaceholder = /<year> <copyright holders>|\[year\] \[fullname\]/;
+const holderAddress =
+  /<\S+ at [^\s<>]+(?: dot [^\s<>]+)?>|<[^\s<>]+>|\S+@\S+|https?:\S+/g;
+const holderName = /^[\p{Lu}\p{Lo}\d][\p{L}\p{M}\d.'’&/+-]*$/u;
+const holderAccount = /^\p{L}[\p{L}\p{M}\d.'’&/+-]*$/u;
+const holderParticle =
+  /^(?:&|\/|a|and|authors|by|community|contributors|dba|de|maintainers|of|team|the|van|von)\.?$/;
+const abbreviation = /^(?:\p{L}|Co|Corp|Dr|Inc|Jr|LLC|Ltd|Sr|St)\.$/u;
+
+// Whether a line contains only copyright notices: years and the names of the
+// holders. Any other text on the line can be a restriction, so the grammar is
+// strict. It accepts one sentence of capitalized words, a few particles,
+// addresses and one lowercase account or project name at the start.
+function isCopyrightLine(line) {
+  const notices = line.split(/\s+(?=(?:extensions|portions) copyright\b)/i);
+  return notices.every((notice) => {
+    const holder = copyrightNotice.exec(notice)?.[1];
+    if (holder === undefined || licenseTerms.test(holder)) return false;
+    const words = holder
+      .replace(/\ball rights reserved\.?\s*$/i, "")
+      .replace(holderPlaceholder, " ")
+      .replace(holderAddress, " ")
+      .replace(/^[\s,-]*(?:the )?/i, "")
+      .split(/[\s,()]+/)
+      .filter((word) => /[^.]/.test(word));
+    return words.every(
+      (word, index) =>
+        (holderName.test(word) ||
+          holderParticle.test(word) ||
+          (index === 0 && holderAccount.test(word))) &&
+        (!word.endsWith(".") ||
+          index === words.length - 1 ||
+          abbreviation.test(word)),
+    );
+  });
+}
+
+// Lowercase words without punctuation, line breaks and copyright lines.
 function normalizeLicenseText(text) {
   return text
-    .replace(
-      /^(?!.*(?:licen[cs]e|gpl|public)).*\bcopyright[\s:,]*(?:\(c\)|©|\d{4}).*$/gim,
-      " ",
-    )
+    .split(/\r?\n/)
+    .filter((line) => !isCopyrightLine(line))
+    .join("\n")
     .toLowerCase()
     .replace(/all rights reserved\b/g, " ")
     .replace(/[^a-z0-9]+/g, " ")
