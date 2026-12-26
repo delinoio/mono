@@ -254,10 +254,10 @@ func (rules Rules) Validate(p *Profile) error {
 				return api.ErrInvalidf("invalid workspace_path: must be an absolute Windows path without reserved device names or a trailing separator, and its final segment has at most %d bytes", MaxWorkspaceFinalSegment)
 			}
 			if p.GuestOS == sandrunv1.GuestOs_GUEST_OS_MACOS {
-				return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, at most %d UTF-8 bytes in total, its final segment has at most %d bytes and every earlier segment has at most %d UTF-16 code units", p.GuestOS, MaxMacOSWorkspacePath, MaxWorkspaceFinalSegment, MaxMacOSWorkspaceParentSegment)
+				return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, with at most %d UTF-8 bytes in total, %d bytes in its final segment and %d UTF-16 code units in each earlier segment", p.GuestOS, MaxMacOSWorkspacePath, MaxWorkspaceFinalSegment, MaxMacOSWorkspaceParentSegment)
 			}
 			if p.GuestOS == sandrunv1.GuestOs_GUEST_OS_LINUX {
-				return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, its final segment has at most %d bytes and every earlier segment has at most %d UTF-8 bytes", p.GuestOS, MaxWorkspaceFinalSegment, MaxLinuxWorkspaceParentSegment)
+				return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, with at most %d bytes in its final segment and %d UTF-8 bytes in each earlier segment", p.GuestOS, MaxWorkspaceFinalSegment, MaxLinuxWorkspaceParentSegment)
 			}
 			return api.ErrInvalidf("invalid workspace_path: must be an absolute %s path without a trailing separator, and its final segment has at most %d bytes", p.GuestOS, MaxWorkspaceFinalSegment)
 		}

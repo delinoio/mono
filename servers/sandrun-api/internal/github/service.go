@@ -96,9 +96,9 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 	case ghID <= 0:
 		return nil, api.ErrInvalidf("invalid github_installation_id: must be positive")
 	case m.GetCode() == "" || len(m.GetCode()) > maxCodeLength:
-		return nil, api.ErrInvalidf("invalid code: must be the code of the GitHub callback")
+		return nil, api.ErrInvalidf("invalid code: must be the code from the GitHub callback")
 	case m.GetState() == "" || len(m.GetState()) > maxStateLength:
-		return nil, api.ErrInvalidf("invalid state: must be the state of the GitHub callback")
+		return nil, api.ErrInvalidf("invalid state: must be the state from the GitHub callback")
 	}
 	// Count every attempt against the same per-user limit as OwnSand link validation.
 	if ok, retry := s.Limits.PerUser.Allow("github-link:"+c.UserID, 1); !ok {

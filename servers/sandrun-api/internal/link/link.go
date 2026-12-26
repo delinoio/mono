@@ -623,7 +623,7 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 			return errLinkRemovalInProgress()
 		}
 		if !ok || lk.OwnSandOrganizationID != ownsandOrg || lk.CredentialRevision != revision {
-			return api.ErrPrecondition("the OwnSand link changed meanwhile; try again")
+			return api.ErrPrecondition("the OwnSand link changed in the meantime; try again")
 		}
 		out = lk
 		return s.WriteAudit(ctx, tx, api.AuditEvent{
