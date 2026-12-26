@@ -146,43 +146,77 @@ type backupInput struct {
 	GrantMappings                           []grantMapping
 }
 
+// saltSize is the length of the random salt that starts every archive.
+const saltSize = 16
+
+// archiveKey is the key of one backup.create or backup.restore call. Its
+// derivation is slow, so it happens outside the installation lock.
+type archiveKey struct {
+	password  string
+	salt, key []byte
+	err       error
+}
+
+// prepareArchiveKey takes the salt of a restore from its archive and draws a
+// new one for a backup. It returns nil when restoreSettings refuses the input,
+// and that call then reports the reason.
+func prepareArchiveKey(action string, raw json.RawMessage) *archiveKey {
+	var in backupInput
+	if decode(raw, &in) != nil || !validArchivePassword(in.Password) {
+		return nil
+	}
+	if action == "backup.create" {
+		salt := make([]byte, saltSize)
+		rand.Read(salt)
+		return &archiveKey{password: in.Password, salt: salt}
+	}
+	if len(in.Archive) <= saltSize {
+		return nil
+	}
+	return &archiveKey{password: in.Password, salt: in.Archive[:saltSize]}
+}
+
+func validArchivePassword(password string) bool {
+	return len(password) >= 12 && len(password) <= 1024
+}
+
+func (k *archiveKey) derive() {
+	k.key, k.err = pbkdf2.Key(sha256.New, k.password, k.salt, 600000, 32)
+}
+
 var errOccupied = invalid("/SourceWorkspace", "Only an empty workspace accepts an archive of a different workspace.", "Create a workspace with workspace.create, and restore into it before you configure it.")
 
-func restoreSettings(s *state, actor, ws, action string, raw json.RawMessage, now time.Time) (any, error) {
+// restoreSettings runs backup.create and backup.restore with the key that
+// prepareArchiveKey and derive made from the same input.
+func restoreSettings(s *state, actor, ws, action string, raw json.RawMessage, derived *archiveKey, now time.Time) (any, error) {
 	var in backupInput
 	if err := decode(raw, &in); err != nil {
 		return nil, err
 	}
-	if len(in.Password) < 12 || len(in.Password) > 1024 {
+	if !validArchivePassword(in.Password) {
 		return nil, invalid("/Password", "The archive password must have 12 to 1024 bytes.", "")
 	}
 	live, err := snapshotSettings(s, ws)
 	if err != nil {
 		return nil, config.ErrBackup
 	}
-	const saltSize = 16
-	salt := make([]byte, saltSize)
 	if action == "backup.create" {
 		if len(in.GrantMappings) > 0 {
 			return nil, invalid("/GrantMappings", "Only backup.restore accepts grant mappings.", "")
 		}
-		rand.Read(salt)
-	} else {
-		if len(in.Archive) <= saltSize {
-			return nil, config.ErrBackup
-		}
-		salt = in.Archive[:saltSize]
-	}
-	key, err := pbkdf2.Key(sha256.New, in.Password, salt, 600000, 32)
-	if err != nil {
+	} else if len(in.Archive) <= saltSize {
 		return nil, config.ErrBackup
 	}
+	if derived == nil || derived.err != nil {
+		return nil, config.ErrBackup
+	}
+	key := derived.key
 	if action == "backup.create" {
 		payload, err := config.Backup(key, live)
 		if err != nil {
 			return nil, err
 		}
-		return map[string][]byte{"Archive": append(salt, payload...)}, nil
+		return map[string][]byte{"Archive": append(slices.Clone(derived.salt), payload...)}, nil
 	}
 	source := ws
 	if in.SourceWorkspace != "" {

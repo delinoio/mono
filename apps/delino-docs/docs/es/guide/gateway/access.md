@@ -122,6 +122,8 @@ La puerta de enlace registra cada operación de administración, incluidas las o
 
 La puerta de enlace conserva las entradas durante 365 días. Puede cambiar este plazo con el [ajuste `AUDIT_TTL`](/es/guide/gateway/settings).
 
+La puerta de enlace conserva como máximo 1000 entradas de llamadas sin un actor autenticado, como los inicios de sesión fallidos, y como máximo 1000 entradas de llamadas rechazadas de actores autenticados. Cuando se alcanza un límite, elimina la entrada más antigua de ese tipo. Sin un espacio de trabajo, `audit.list` devuelve además el número total de llamadas rechazadas para cada acción y resultado, en entradas con `Count`.
+
 ## Próximos pasos
 
 - [Claves virtuales](/es/guide/gateway/virtual-keys) explica cómo dar a las aplicaciones acceso a los modelos.

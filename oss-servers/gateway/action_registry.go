@@ -296,7 +296,7 @@ var actionDocs = map[string]actionDoc{
 		Description: "Enter the total of a provider statement for a period and compare it with the recorded usage.",
 		Example:     `{"Account":"openai/main","Provider":"openai","Currency":"USD","From":"2030-01-01T00:00:00Z","To":"2030-02-01T00:00:00Z","MicroUSD":12500000}`},
 	"budget.alerts": {ReadOnly: true, Description: "List the budget thresholds that the workspace reached."},
-	"audit.list":    {ReadOnly: true, Description: "List the management actions of the workspace. Without a workspace, the installation owner sees all actions."},
+	"audit.list":    {ReadOnly: true, Description: "List the management actions of the workspace. Only the newest refused and anonymous calls remain. Without a workspace, the installation owner sees all actions and, in rows with Count, the totals of refused calls."},
 
 	// Tests of routes
 	"estimate": {ReadOnly: true, Input: simulateInput{}, Required: []string{"Key"},

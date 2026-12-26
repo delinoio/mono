@@ -44,6 +44,8 @@ Set `DELINO_GATEWAY_IMAGE` to the verified image reference for this example. For
 | `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY`                      | Optional installation policy sync. Configure all three together.                                                                                         |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Optional OTLP HTTP endpoint or trace endpoint. Prefer HTTPS. Without an endpoint the gateway does not export traces.                                     |
 
+The audit log also has a size limit that no setting changes. It keeps the 1,000 newest entries of calls without a signed-in actor and, separately, the 1,000 newest refused calls of signed-in actors. `audit.list` without a workspace adds rows with `Count`, which hold the total of refused calls for each action and outcome.
+
 For development with `pnpm dev` or `pnpm exec turbo run dev:gateway`, supply installation settings in the shell or in the Infisical `dev` folder `/gateway`. If the repository root contains `.infisical.yaml`, both commands load that folder before they check the settings. Infisical values override shell values. Keep `ADDR` and Portless settings in the shell.
 
 The development API and console share <https://gateway.oss.localhost> with the default Portless proxy. Set `PORTLESS=0` to listen on <http://127.0.0.1:13800> or your own `ADDR`. Set `DELINO_GATEWAY_URL` to the development URL when you use the CLI.

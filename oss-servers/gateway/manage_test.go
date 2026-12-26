@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -181,6 +182,7 @@ func TestManagementConnect(t *testing.T) {
 	}
 	var auditLog []audit
 	call(owner.Token, "", "audit.list", "{}", 0, &auditLog)
+	auditLog = slices.DeleteFunc(auditLog, func(a audit) bool { return a.Count > 0 })
 	if len(auditLog) != calls-1 || auditLog[0].Action != "identity.list" || auditLog[0].Outcome != "success" ||
 		auditLog[1].Action != "unknown" || auditLog[1].Outcome != "invalid_input" ||
 		auditLog[2].Target != issued.KeyID || auditLog[3].Outcome != "authentication_required" {
