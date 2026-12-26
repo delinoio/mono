@@ -156,7 +156,7 @@ func newMarkerFixture(t *testing.T) *markerFixture {
 func newMarkerFixtureWith(t *testing.T, extra ...testenv.Option) *markerFixture {
 	t.Helper()
 	env, fake := billingEnvWith(t, extra...)
-	// Link through the fake delino-accounts, not with env.AllowBilling. The
+	// Link through the fake delino-accounts, not with env.allowBilling. The
 	// link presence scan of a control plane that holds the lease asks
 	// delino-accounts for every cached link and removes a link that it does
 	// not know. A link that exists only in the database is removed when a

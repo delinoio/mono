@@ -395,11 +395,6 @@ func TestSponsoredNoDeviceDuringDeactivation(t *testing.T) {
 	}
 }
 
-func waitForSponsoredCleanupLock(t *testing.T, ctx context.Context, w *ghWorld, blockers []int32, patterns ...string) (int32, string) {
-	t.Helper()
-	return waitForGitHubTestLockMatchingSQL(t, ctx, w.env.DB.Pool, blockers, patterns...)
-}
-
 // waitForGitHubTestBackendIdle waits until the PostgreSQL backend has finished
 // the transaction that it ran. A backend that waited for a lock stays active
 // until it gets the lock and idles again after its transaction ends.

@@ -198,7 +198,7 @@ func TestAuthorizationMatrix(t *testing.T) {
 	fake := accountstest.New(t, nil)
 	env := testenv.New(t, testenv.WithAccounts(fake))
 	// Link both organizations through the fake delino-accounts, not with
-	// env.AllowBilling (env.NewOrg). The link presence scan of a control
+	// env.NewOrg. The link presence scan of a control
 	// plane that holds the lease asks delino-accounts for every cached link
 	// and removes a link that it does not know, so a link that exists only
 	// in the database can disappear while the test runs.

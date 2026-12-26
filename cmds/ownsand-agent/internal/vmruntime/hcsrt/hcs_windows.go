@@ -186,16 +186,11 @@ func hcsLoadMemoryState() error {
 	return procHcsCreateEmptyRuntimeState.Find()
 }
 
-// hcsRun runs one asynchronous HCS call: call starts it on a new operation
-// and hcsRun waits for its result document.
-func hcsRun(name string, call func(op uintptr) uintptr) (string, error) {
-	return hcsRunWithin(name, time.Time{}, call)
-}
-
-// hcsRunWithin is hcsRun with a caller deadline. A zero deadline keeps the
-// default hcsOperationTimeout. A deadline that has passed starts no native
-// call and returns context.DeadlineExceeded; otherwise the wait ends at the
-// deadline or at hcsOperationTimeout, whichever is first.
+// hcsRunWithin runs one asynchronous HCS call: call starts it on a new
+// operation and hcsRunWithin waits for its result document. A zero deadline
+// keeps the default hcsOperationTimeout. A deadline that has passed starts no
+// native call and returns context.DeadlineExceeded; otherwise the wait ends at
+// the deadline or at hcsOperationTimeout, whichever is first.
 func hcsRunWithin(name string, deadline time.Time, call func(op uintptr) uintptr) (string, error) {
 	doc, _, err := hcsRunOperation(name, deadline, false, call)
 	return doc, err
@@ -292,7 +287,7 @@ var nativeOperations = hcsNative{
 	now: time.Now,
 }
 
-// hcsRunTimeout is hcsRun with its own wait limit, for an operation whose
+// hcsRunTimeout is hcsRunWithin with its own wait limit, for an operation whose
 // duration grows with the VM memory and can exceed hcsOperationTimeout. The
 // error of a wait that ends without a result matches isOperationTimeout.
 func hcsRunTimeout(name string, timeout time.Duration, call func(op uintptr) uintptr) error {
@@ -311,12 +306,12 @@ func hcsRunTimeout(name string, timeout time.Duration, call func(op uintptr) uin
 	return nil
 }
 
-// hcsRunContext is hcsRun that observes ctx. It starts no native call when ctx
-// ended before the call. Otherwise it waits on the one operation in slices of
+// hcsRunContext is hcsRunWithin that observes ctx. It starts no native call
+// when ctx ended before the call. Otherwise it waits on the one operation in slices of
 // opWaitInterval and returns the context error when ctx ends between slices,
 // so a canceled caller is held for at most one slice. The operation handle is
 // closed once on every exit. The total wait keeps the hcsOperationTimeout of
-// hcsRun, and the final timeout is an hcsError that keeps the last HCS
+// hcsRunWithin, and the final timeout is an hcsError that keeps the last HCS
 // diagnostic document.
 //
 // HcsCancelOperation returns E_NOTIMPL, so the operation itself keeps running

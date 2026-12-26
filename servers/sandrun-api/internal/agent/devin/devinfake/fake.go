@@ -55,7 +55,6 @@ type Fake struct {
 	seq             int
 	eventLog        []loggedEvent
 	listTimes       []time.Time
-	failWatch       int
 	htmlWatches     int
 	watchDelay      time.Duration
 	failedWatches   []time.Time
@@ -424,15 +423,6 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 		f.recordFailedWatch()
 		return
 	}
-	if f.failWatch > 0 {
-		f.failWatch--
-		delay := f.watchDelay
-		f.mu.Unlock()
-		f.sleep(r, delay)
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
-		f.recordFailedWatch()
-		return
-	}
 	st := &stream{wake: make(chan struct{}, 1), stop: make(chan struct{})}
 	cursor := r.URL.Query().Get("cursor")
 	f.watchCursors = append(f.watchCursors, cursor)
@@ -677,7 +667,7 @@ func (f *Fake) recordFailedWatch() {
 	f.failedWatches = append(f.failedWatches, time.Now())
 }
 
-// DelayFailedWatches holds every scripted watch failure (HTML or 503) back by
+// DelayFailedWatches holds every scripted watch failure (HTML) back by
 // d before the fake writes it. It lets a test show that the time spent on the
 // failed call does not count toward the wait before the next attempt.
 func (f *Fake) DelayFailedWatches(d time.Duration) {
@@ -693,13 +683,6 @@ func (f *Fake) FailedWatchTimes() []time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.failedWatches)
-}
-
-// FailWatches makes the next n watch calls fail with 503.
-func (f *Fake) FailWatches(n int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.failWatch = n
 }
 
 // ServeHTMLWatches returns a maintenance page for the next n watch calls.

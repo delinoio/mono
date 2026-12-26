@@ -290,15 +290,6 @@ func AfterKey(after string) string {
 	return after
 }
 
-// BeforeKey returns the upper bound of a descending keyset page: the max
-// UUID when the page starts at the beginning.
-func BeforeKey(after string) string {
-	if after == "" {
-		return "ffffffff-ffff-ffff-ffff-ffffffffffff"
-	}
-	return after
-}
-
 // Timestamp converts a time; the zero time gives nil.
 func Timestamp(t time.Time) *timestamppb.Timestamp {
 	if t.IsZero() {
