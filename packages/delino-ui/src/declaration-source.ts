@@ -5,7 +5,7 @@
 // rule text accepts the expected text inside a custom property, inside a
 // longer value (`0.5` contains `0`) and in a declaration that a later
 // declaration of the same rule overrides; this module does not.
-import { splitStrings } from "./stylesheet-source.ts";
+import { splitDeclarations } from "./stylesheet-source.ts";
 
 /** One declaration of a rule, in source order. */
 export type Declaration = {
@@ -15,29 +15,6 @@ export type Declaration = {
   value: string;
   important: boolean;
 };
-
-// Splits a declaration list at the semicolons that are not inside quoted
-// strings or parentheses, so `url(a;b)` and `content: ";"` stay whole.
-function splitDeclarations(body: string): string[] {
-  const declarations: string[] = [];
-  let depth = 0;
-  let start = 0;
-  for (let index = 0; index < body.length; index += 1) {
-    const char = body[index];
-    if (char === '"' || char === "'") {
-      index += (splitStrings(body.slice(index))[0]?.text.length ?? 1) - 1;
-    } else if (char === "(") {
-      depth += 1;
-    } else if (char === ")") {
-      depth = Math.max(0, depth - 1);
-    } else if (char === ";" && depth === 0) {
-      declarations.push(body.slice(start, index));
-      start = index + 1;
-    }
-  }
-  declarations.push(body.slice(start));
-  return declarations;
-}
 
 /**
  * Parses the declaration list of one rule into ordered declarations.
