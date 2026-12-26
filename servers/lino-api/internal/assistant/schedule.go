@@ -13,10 +13,12 @@ import (
 )
 
 const (
-	pollInterval     = 5 * time.Second
-	retryInterval    = time.Minute
-	researchInterval = 6 * time.Hour
-	warningWindow    = time.Hour
+	// Leave room for a message even when every monitor is due.
+	backgroundQueueLimit = maxTurns - 1
+	pollInterval         = 5 * time.Second
+	retryInterval        = time.Minute
+	researchInterval     = 6 * time.Hour
+	warningWindow        = time.Hour
 )
 
 func (s *State) hasTaskTurn(id string) bool {
@@ -186,7 +188,7 @@ func (s *State) schedule(now time.Time) error {
 			}
 			continue
 		}
-		if len(s.Turns) >= maxTurns {
+		if len(s.Turns) >= backgroundQueueLimit {
 			t.NextCheck = now.Add(retryInterval)
 			continue
 		}
@@ -196,7 +198,7 @@ func (s *State) schedule(now time.Time) error {
 	}
 	if s.researchEnabled() && !s.NextResearch.After(now) {
 		s.NextResearch = now.Add(researchInterval)
-		if len(s.Turns) < maxTurns && !slices.ContainsFunc(s.Turns, func(v turn) bool { return v.Operation == research }) {
+		if len(s.Turns) < backgroundQueueLimit && !slices.ContainsFunc(s.Turns, func(v turn) bool { return v.Operation == research }) {
 			if err := s.queue(turn{Operation: research, Text: strings.Join(s.Settings.Topics, " "), Next: now}); err != nil {
 				return err
 			}
@@ -237,6 +239,8 @@ func (s *State) blocked(now time.Time, v *turn, why string, until time.Time) err
 	return nil
 }
 
+func (v turn) background() bool { return v.Operation == check || v.Operation == research }
+
 // Reserve once under the owner lock. Retries of the same session do not
 // consume more turns. External work starts only after this update commits.
 func (s *State) reserve(now time.Time) ([]turn, error) {
@@ -250,10 +254,19 @@ func (s *State) reserve(now time.Time) ([]turn, error) {
 		s.BudgetDay = day
 	}
 	free := s.Settings.MaxConcurrent
+	// Leave one slot for conversation, including a recall requested by the
+	// planner. A single-slot owner can still run background work when idle.
+	backgroundFree := max(1, free-1)
 	planning := false
 	for _, v := range s.Turns {
+		if v.Started.IsZero() && s.Settings.MaxConcurrent == 1 && !v.background() && !v.Next.After(now) {
+			backgroundFree = 0
+		}
 		if !v.Started.IsZero() {
 			free--
+			if v.background() {
+				backgroundFree--
+			}
 			if v.Operation == plan {
 				planning = true
 			}
@@ -266,7 +279,8 @@ func (s *State) reserve(now time.Time) ([]turn, error) {
 			continue
 		}
 		if v.Started.IsZero() {
-			if planning && v.Operation == plan || free <= 0 || len(s.Cleanup) >= maxTurns {
+			if free <= 0 || len(s.Cleanup) >= maxTurns || planning && v.Operation == plan ||
+				v.background() && backgroundFree <= 0 {
 				v.Next = now.Add(pollInterval)
 				continue
 			}
@@ -284,6 +298,9 @@ func (s *State) reserve(now time.Time) ([]turn, error) {
 			}
 			v.Started = now
 			v.Execution = s.Execution
+			if v.background() {
+				backgroundFree--
+			}
 			free--
 			s.ModelTurns++
 			if v.Operation == plan {

@@ -270,3 +270,72 @@ func TestExpiredQueueRetainsPendingChat(t *testing.T) {
 		t.Fatal("chat did not resume after capacity returned")
 	}
 }
+
+func TestPlanningCanStopAStalledSpecialist(t *testing.T) {
+	f := setup(t)
+	for _, condition := range []string{"first", "second"} {
+		if err := f.state.createTask(f.now, turn{}, result{Kind: once, Condition: condition}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.state.Settings.Proactive = true
+	f.crew.nextState = crew.SessionState_SESSION_STATE_DISCONNECTED
+	f.tick()
+	if f.crew.starts != 1 || f.state.ResearchTurns != 0 {
+		t.Fatal("background work occupied the planning slot")
+	}
+	id := f.state.Tasks[0].ID
+	f.crew.nextState = crew.SessionState_SESSION_STATE_WAITING_FOR_INPUT
+	f.crew.respond = func(r *crew.CreateSessionRequest) string {
+		if r.Label != "Lino plan" {
+			t.Error("expected a planning turn")
+		}
+		return `{"action":"stop","taskID":"` + id + `","text":"Stopped."}`
+	}
+	f.now = f.now.Add(pollInterval)
+	f.message("stop the first investigation")
+	f.tick()
+	if f.state.Tasks[0].Status != stopped || f.state.Tasks[1].CheckCount != 0 || f.state.ModelTurns != 2 || f.crew.starts != 2 {
+		t.Fatal("a queued specialist displaced the stop request")
+	}
+}
+
+func TestSingleSlotPrioritizesDueMessageThenContinuesBackgroundWork(t *testing.T) {
+	f := setup(t)
+	f.state.Settings.MaxConcurrent = 1
+	if err := f.state.createTask(f.now, turn{}, result{Kind: once, Condition: "investigate"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.state.schedule(f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.message("hello")
+	f.crew.respond = func(r *crew.CreateSessionRequest) string { return `{"action":"reply","text":"Hello!"}` }
+	f.tick()
+	if f.crew.starts != 1 || f.state.Tasks[0].CheckCount != 0 || f.state.Messages[len(f.state.Messages)-1].Text != "Hello!" {
+		t.Fatal("earlier specialist took the only slot")
+	}
+	f.now = f.now.Add(pollInterval)
+	f.crew.nextState = crew.SessionState_SESSION_STATE_RUNNING
+	f.tick()
+	if f.crew.starts != 2 || f.state.Tasks[0].CheckCount != 1 {
+		t.Fatal("specialist never got a free slot")
+	}
+}
+
+func TestBackgroundQueueLeavesRoomForMessage(t *testing.T) {
+	f := setup(t)
+	f.state.Settings.Proactive = true
+	for range maxTurns {
+		if err := f.state.createTask(f.now, turn{}, result{Kind: once, Condition: "investigate"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.state.schedule(f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.message("stop")
+	if len(f.state.Turns) != maxTurns {
+		t.Fatal("expected one reserved queue entry")
+	}
+}
