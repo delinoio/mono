@@ -1,5 +1,17 @@
 # ownsand-agent
 
+## 0.3.5
+
+### Patch Changes
+
+- de34328: Publish the signed Apple silicon installer independently of the Windows installers. Keep agent updates available on all platforms.
+- acbbff1: Place new sandboxes using available host memory, CPU usage and local admission settings. Bind device enrollment to the selected organization.
+- 53ac93c: Distribute independent macOS and Windows service installers that preserve device identity.
+- 35aeb12: Publish and verify Linux guest images with a pinned SJE runtime.
+- 5847190: Manage enrollment, admission and service health with an authorized local desktop client.
+- b7c44fa: Refresh agent release policy from the signed distribution manifest.
+- daee061: Rewrite unclear disk space, deletion, installer and Windows service launcher messages, and correct the wording of two help texts.
+
 ## 0.3.4
 
 ### Patch Changes

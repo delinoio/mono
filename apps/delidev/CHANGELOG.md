@@ -1,5 +1,21 @@
 # @apps/delidev
 
+## 0.3.2
+
+### Patch Changes
+
+- 8ae91fd: Redesign all DeliDev screens to use the unified Delino Suite shell, semantic badges, KPI stat grids, structured chat cards, and alert dialogs from `delino-ui`.
+- c761a3e: Show operating system names instead of enum values, describe the signed-out Inbox in a sentence, and make several translations read naturally.
+- 10f4320: Add the Lino Desktop assistant and device setup. Share the native license generator with DeliDev.
+- 2127067: Remove the `zip` 4.6.1 dependency of the updater (RUSTSEC-2026-0367, RUSTSEC-2026-0368, RUSTSEC-2026-0369, RUSTSEC-2026-0429, RUSTSEC-2026-0545, RUSTSEC-2026-0548).
+- Updated dependencies [d230657]
+- Updated dependencies [81eca3a]
+- Updated dependencies [acbbff1]
+- Updated dependencies [c80ead8]
+  - @delino/sandcrew-protos@0.0.4
+  - delino-ui@0.0.4
+  - @delino/ownsand-protos@0.4.1
+
 ## 0.3.1
 
 ### Patch Changes

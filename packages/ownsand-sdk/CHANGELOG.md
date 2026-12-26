@@ -1,5 +1,12 @@
 # ownsand-sdk
 
+## 0.1.4
+
+### Patch Changes
+
+- Updated dependencies [acbbff1]
+  - @delino/ownsand-protos@0.4.1
+
 ## 0.1.3
 
 ### Patch Changes

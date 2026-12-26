@@ -1,5 +1,11 @@
 # @delino/ownsand-protos
 
+## 0.4.1
+
+### Patch Changes
+
+- acbbff1: Place new sandboxes using available host memory, CPU usage and local admission settings. Bind device enrollment to the selected organization.
+
 ## 0.4.0
 
 ### Minor Changes

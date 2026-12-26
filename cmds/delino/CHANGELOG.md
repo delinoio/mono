@@ -1,5 +1,14 @@
 # delino-cli
 
+## 0.1.2
+
+### Patch Changes
+
+- d290152: `delino ownsand` no longer moves a sandbox to the relay when the agent ends a peer-to-peer session and closes the connection at once, for example at the session expiry on a busy computer. The session now ends with the reason that the agent sent, and the next operation opens a new peer-to-peer session.
+- f76a9b0: Complete the message for a sandbox with too many labels: `invalid labels: must have at most 32 entries`.
+- a73a675: Make the wording of the `delino` help text, messages and MCP tool descriptions read more naturally.
+- f76a9b0: Reword the message of a `delino sandrun sync` that finds the sync lock. It now starts with `another sync is running in this dev session`.
+
 ## 0.1.1
 
 ### Patch Changes
