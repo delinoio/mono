@@ -199,3 +199,50 @@ test("starts a session with a selectable profile and opens the conversation", as
     },
   });
 });
+test("stops a turn that waits for permission without granting it", async () => {
+  const backend = signedIn({
+    GetSession: () => ({
+      session: { sessionId: "s", state: "SESSION_STATE_WAITING_FOR_INPUT" },
+    }),
+    ListSessionEvents: () => ({
+      events: [
+        {
+          sequence: "1",
+          sessionState: { state: "AGENT_ACTIVITY_WAITING_FOR_PERMISSION" },
+        },
+        { sequence: "2", sessionState: { state: 99 } },
+      ],
+    }),
+    CancelTurn: () => ({}),
+  });
+  renderApp(backend, "#/sessions/org/s");
+  fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+  await waitFor(() =>
+    expect(backend.argsOf("sand_rpc")).toContainEqual({
+      session: "one",
+      path: "/delino.sandcrew.v1.SessionService/CancelTurn",
+      body: {
+        organizationId: "org",
+        sessionId: "s",
+        clientMessageId: expect.stringMatching(/^[a-f0-9]{8}-[a-f0-9]{4}-7/),
+      },
+    }),
+  );
+});
+test("hides Stop once the agent becomes idle", async () => {
+  const backend = signedIn({
+    GetSession: () => ({
+      session: { sessionId: "s", state: "SESSION_STATE_RUNNING" },
+    }),
+    ListSessionEvents: () => ({
+      events: [
+        { sequence: "1", sessionState: { state: "AGENT_ACTIVITY_WORKING" } },
+        { sequence: "2", agentMessageChunk: { content: { text: "Finished" } } },
+        { sequence: "3", sessionState: { state: "AGENT_ACTIVITY_IDLE" } },
+      ],
+    }),
+  });
+  renderApp(backend, "#/sessions/org/s");
+  expect(await screen.findByText(/Finished/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+});

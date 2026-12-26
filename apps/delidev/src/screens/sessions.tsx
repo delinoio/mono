@@ -6,6 +6,7 @@ import {
   SessionState,
   PermissionMode,
 } from "@delino/sandcrew-protos/v1/common_pb";
+import { AgentActivity } from "@delino/sandcrew-protos/v1/bridge_pb";
 import { OrganizationService } from "@delino/sandcrew-protos/v1/organization_pb";
 import {
   SessionService,
@@ -236,6 +237,24 @@ export function NewSession({ organizationId }: { organizationId: string }) {
   );
 }
 
+// Waiting for input can mean either an idle agent or a suspended turn.
+// Unknown activity values leave the last recognized bridge state in effect.
+function hasRunningTurn(events: TranscriptEvent[]): boolean {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const { event } = events[i];
+    if (event.case !== "sessionState") continue;
+    switch (event.value.state) {
+      case AgentActivity.WORKING:
+      case AgentActivity.WAITING_FOR_PERMISSION:
+        return true;
+      case AgentActivity.STARTING:
+      case AgentActivity.IDLE:
+        return false;
+    }
+  }
+  return false;
+}
+
 interface Target {
   organizationId: string;
   sessionId: string;
@@ -300,6 +319,10 @@ export function Chat(target: Target) {
       <p>{t("common.loading")}</p>
     );
   const active = session.state !== SessionState.ENDED;
+  const canStop =
+    (session.state === SessionState.RUNNING ||
+      session.state === SessionState.WAITING_FOR_INPUT) &&
+    hasRunningTurn(events.data ?? []);
   return (
     <>
       <h2>{session.label || t("session.untitled")}</h2>
@@ -349,7 +372,7 @@ export function Chat(target: Target) {
             >
               {t("chat.composer.send")}
             </Button>
-            {session.state === SessionState.RUNNING ? (
+            {canStop ? (
               <Button
                 type="button"
                 disabled={action.isPending}
