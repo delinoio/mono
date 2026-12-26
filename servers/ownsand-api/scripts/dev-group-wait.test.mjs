@@ -283,6 +283,41 @@ test("the group wait gives each inspection only the time left before its deadlin
   assert.equal(last, ProbeGroupPollMs);
 });
 
+test("the group wait requests no delay past its deadline after a slow inspection", async () => {
+  for (const [leftMs, failure] of [
+    [0, null],
+    [
+      0,
+      Object.assign(new Error("spawnSync ps ETIMEDOUT"), { code: "ETIMEDOUT" }),
+    ],
+    [20, null],
+  ]) {
+    let timeMs = 1_000;
+    const sleeps = [];
+    await waitForGroupGone(ProbeGroupId, {
+      platform: "linux",
+      now: () => timeMs,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        timeMs += ms;
+      },
+      kill: () => {},
+      // Each inspection takes its whole budget. The final one, whose budget is
+      // the time left, leaves `leftMs` of the grace period.
+      listProcesses: (budgetMs) => {
+        timeMs += budgetMs < ProbeTimeoutMs ? budgetMs - leftMs : budgetMs;
+        if (failure) throw failure;
+        return processRows([902, ProbeGroupId, "S"]);
+      },
+    });
+    assert.deepEqual(sleeps, [
+      ...Array(9).fill(ProbeGroupPollMs),
+      ...(leftMs ? [leftMs] : []),
+    ]);
+    assert.equal(timeMs, 1_000 + ProbeGroupGraceMs);
+  }
+});
+
 // Process groups exist on POSIX only; the launcher starts no supervisor on Windows.
 test(
   "waitForGroupGone uses the real clock and probe by default",
