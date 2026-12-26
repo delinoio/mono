@@ -468,6 +468,8 @@ Provisioning uses the system Docker socket (`unix:///var/run/docker.sock`) to ch
 
 Before making any changes, `provision.sh` checks the deployment public key with OpenSSH's `ssh-keygen`. If validation fails, the script preserves the existing `authorized_keys` file and reports an error without printing the key.
 
+Provisioning replaces `authorized_keys` only with a complete file. It stages the validated key in a temporary file in the same `.ssh` directory, sets the `deploy` owner and mode 0600, and renames it over the installed file. If a step fails, provisioning removes the staged file and exits with an error, so the installed key stays unchanged. A directory at the `authorized_keys` path also makes provisioning exit with an error before it stages a file.
+
 Provision a new VPS once:
 
 1. Create the VPS and an inbound firewall that allows inbound TCP 22, TCP 80, TCP 443, UDP 443 and UDP 3478 (STUN of `ownsand-api`) and denies all other inbound traffic. Use the network firewall of the hosting provider, or a host firewall such as `ufw` when the provider has none. A host firewall does not filter the ports that Docker publishes (the Caddy ports and every `deploy.udpPorts` port), because Docker routes that traffic before the `ufw` rules ([Docker packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/)); the deployment publishes no other ports. Add a rule for every UDP port in a `deploy.udpPorts` list before the first deployment of its server. SSH stays open to all addresses, because GitHub-hosted runners have no fixed addresses; the `deploy` user accepts only its key.
