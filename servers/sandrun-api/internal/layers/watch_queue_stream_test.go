@@ -484,9 +484,9 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 		watch := startQueueWatch(t, ctx, env, org)
 		t.Cleanup(func() { _ = watch.Close() })
 		for _, id := range ids {
-			expectQueueWatchState(t, nextQueueWatchEvent(t, watch), id, watchRequestOpen, watchRunnerOpen)
+			expectQueueWatchState(t, nextQueueSnapshotEvent(t, watch), id, watchRequestOpen, watchRunnerOpen)
 		}
-		if event := nextQueueWatchEvent(t, watch); event.GetSnapshotComplete() == nil {
+		if event := nextQueueSnapshotEvent(t, watch); event.GetSnapshotComplete() == nil {
 			t.Fatalf("expected snapshot_complete, got %v", event)
 		}
 		return watch
@@ -994,6 +994,18 @@ func waitForQueueWatchFlushes(t *testing.T, watch *observedQueueWatch, want int6
 	}
 }
 
+// nextQueueSnapshotEvent returns the next event of the initial snapshot. It
+// skips keepalives, which the server can send before snapshot_complete when the
+// first read takes longer than the keepalive interval.
+func nextQueueSnapshotEvent(t *testing.T, watch *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse]) *sandrunv1.WatchQueueResponse {
+	t.Helper()
+	event := nextQueueWatchEvent(t, watch)
+	for event.GetKeepalive() != nil {
+		event = nextQueueWatchEvent(t, watch)
+	}
+	return event
+}
+
 // canceledReadGate holds the reader goroutine of a WatchQueue stream at the end
 // of its runners read after the read was canceled. The reader cannot exit until
 // the test calls release, so the test can check that the handler waits for it.
@@ -1057,7 +1069,7 @@ func TestWatchQueueKeepaliveDuringBlockedRead(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	watch := startObservedQueueWatch(t, ctx, env, org)
-	if event := nextQueueWatchEvent(t, watch.ServerStreamForClient); event.GetSnapshotComplete() == nil {
+	if event := nextQueueSnapshotEvent(t, watch.ServerStreamForClient); event.GetSnapshotComplete() == nil {
 		t.Fatalf("expected snapshot_complete, got %v", event)
 	}
 
@@ -1138,7 +1150,7 @@ func TestWatchQueueCancelStopsBlockedRead(t *testing.T) {
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	defer cancelWatch()
 	watch := startObservedQueueWatch(t, watchCtx, env, org)
-	if event := nextQueueWatchEvent(t, watch.ServerStreamForClient); event.GetSnapshotComplete() == nil {
+	if event := nextQueueSnapshotEvent(t, watch.ServerStreamForClient); event.GetSnapshotComplete() == nil {
 		t.Fatalf("expected snapshot_complete, got %v", event)
 	}
 
