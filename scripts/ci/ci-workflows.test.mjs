@@ -1031,6 +1031,31 @@ test("the nightly and repeat jobs run the gateway-api PostgreSQL tests", () => {
   );
 });
 
+// A Postgres-backed test skips, and the job stays green, when a job that runs
+// it does not set its database URL. The names come from the Go fixtures, so a
+// new service cannot be left out.
+test("every job that runs the Go tests sets each test database URL", () => {
+  const found = spawnSync(
+    "git",
+    ["grep", "-hoE", "[A-Z_]+_TEST_DATABASE_URL", "--", "*.go"],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(found.status, 0, found.stderr);
+  const names = [...new Set(found.stdout.split("\n").filter(Boolean))].sort();
+  assert.ok(names.includes("SANDCREW_TEST_DATABASE_URL"));
+  for (const file of ["ci-go.yml", "ci-flaky-test.yml", "nightly-tests.yml"]) {
+    const workflow = readFileSync(
+      join(root, ".github/workflows", file),
+      "utf8",
+    );
+    assert.deepEqual(
+      names.filter((name) => !new RegExp(`^ +${name}: `, "m").test(workflow)),
+      [],
+      file,
+    );
+  }
+});
+
 test("the repeat job runs both test groups against the planned comparison", () => {
   const jobs = validationJobs();
   const job = jobs.get("flaky-test");
