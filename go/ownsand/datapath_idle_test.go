@@ -406,6 +406,42 @@ func TestCloseAfterIdleFailureStillBlocksSetup(t *testing.T) {
 	}
 }
 
+// TestSessionEndFrameSurvivesTheAgentClose checks that a session-end frame
+// that the SDK received before the agent closed the connection still ends the
+// session as a session end, even when the SDK has not dispatched it yet.
+func TestSessionEndFrameSurvivesTheAgentClose(t *testing.T) {
+	t.Parallel()
+	cp := newFakeCP(t)
+	s := cp.handle(t, cp.client(t, TransportAuto))
+	sess := openIdleSession(t, cp, s)
+	cp.mu.Lock()
+	agent := cp.agentSessions[0]
+	cp.mu.Unlock()
+
+	// The receive handler takes this lock before it dispatches a frame, so
+	// the frame stays undispatched while the agent closes.
+	sess.mu.Lock()
+	unlock := sync.OnceFunc(sess.mu.Unlock)
+	defer unlock()
+	agent.endSession(datapath.MustNewFrame(1, agent.sandboxID, &ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED}))
+	select {
+	case <-sess.done:
+		t.Fatalf("session ended before the frame was dispatched: %v", sess.endErr)
+	case <-time.After(500 * time.Millisecond):
+	}
+	unlock()
+
+	select {
+	case <-sess.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session did not end")
+	}
+	var ended *errSessionEnded
+	if !errors.As(sess.endErr, &ended) {
+		t.Fatalf("end error %T %v, want *errSessionEnded", sess.endErr, sess.endErr)
+	}
+}
+
 // TestConnectionStateCallbackClassifiesPeerConnectionStates checks that the
 // peer connection callback ends a session with a channel failure only for the
 // Failed and Closed states.
