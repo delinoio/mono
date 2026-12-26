@@ -1317,6 +1317,44 @@ func TestIPRouteDumpCommandFailure(t *testing.T) {
 	}
 }
 
+// An unparsable IPv6 record fails the refresh and keeps the last applied
+// policy; a later valid read publishes the new routes.
+func TestRefreshKeepsRulesWhenIPv6RouteRecordIsUnparsable(t *testing.T) {
+	t.Parallel()
+	m, _ := newFakeManager(t)
+	applied, _ := useRealRefresh(m)
+	record := func(dst string) string {
+		return dst + " 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001 eth0\n"
+	}
+	table := record("20010db8000100000000000000000000")
+	m.hostRoutes = func(ctx context.Context) ([]Route, []netip.Prefix, error) {
+		readers := emptyHostRouteReaders("")
+		readers.ipv6Routes = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(table)), nil }
+		return collectHostRoutes(ctx, readers)
+	}
+	if err := m.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	before := m.rules
+	if !strings.Contains(before, "2001:db8:1::/64") {
+		t.Fatal("the first refresh did not block the IPv6 route")
+	}
+	table = record("20010db8000200000000000000000000") + "20010db8000100000000000000000000 40\n"
+	if err := m.Refresh(); err == nil || !strings.Contains(err.Error(), "ipv6 route") {
+		t.Fatalf("Refresh error = %v, want the IPv6 route error", err)
+	}
+	if len(applied()) != 1 || m.rules != before {
+		t.Fatal("an unparsable IPv6 record changed the applied rules")
+	}
+	table = record("20010db8000200000000000000000000")
+	if err := m.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if len(applied()) != 2 || !strings.Contains(m.rules, "2001:db8:2::/64") || strings.Contains(m.rules, "2001:db8:1::/64") {
+		t.Fatal("a later valid read did not publish the new routes")
+	}
+}
+
 // Refresh returns the route error and keeps the last applied rules.
 func TestRefreshKeepsRulesWhenRouteDumpFails(t *testing.T) {
 	m, h := newFakeManager(t)
