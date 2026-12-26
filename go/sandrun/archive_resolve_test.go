@@ -276,6 +276,7 @@ func TestExtractStillRejectsUnverifiableLinks(t *testing.T) {
 // path on a guest directory whose link only resolves inside the directory in
 // filesystem order, and on one whose link leaves it.
 func TestDownloadAcceptsLinksThatResolveInsideOnUnix(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())

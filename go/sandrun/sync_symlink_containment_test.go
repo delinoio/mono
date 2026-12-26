@@ -53,6 +53,7 @@ func checkFileContent(t *testing.T, name, want string) {
 // symbolic links that leave the workspace and then deletes the files that the
 // manifest lists below them.
 func TestSyncKeepsDeletionsInsideTheWorkspace(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -105,6 +106,7 @@ func TestSyncKeepsDeletionsInsideTheWorkspace(t *testing.T) {
 // TestSyncKeepsReplacementRemovalsInsideTheWorkspace turns a file into a
 // directory locally while the guest parent of that file is a symbolic link.
 func TestSyncKeepsReplacementRemovalsInsideTheWorkspace(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)

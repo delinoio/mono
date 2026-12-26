@@ -50,7 +50,6 @@ func newRepo(t *testing.T, tracked, untracked map[string]string, gitignore strin
 		t.Skip("git is not installed")
 	}
 	dir := t.TempDir()
-	isolateGitEnvironment(t, dir)
 	// Skip host template files and use the object format of the test gitlink.
 	git(t, dir, "init", "-q", "--template=", "--object-format=sha1")
 	// Git uses the default XDG ignore file even without a global config.
@@ -85,31 +84,6 @@ func newRepo(t *testing.T, tracked, untracked map[string]string, gitignore strin
 	git(t, dir, "update-ref", "HEAD", strings.TrimSpace(id))
 	write(untracked)
 	return dir
-}
-
-func isolateGitEnvironment(t *testing.T, dir string) {
-	t.Helper()
-	// The SDK's Git subprocesses inherit the test environment too.
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	// Skip the system attributes file, which GIT_CONFIG_NOSYSTEM does not cover.
-	t.Setenv("GIT_ATTR_NOSYSTEM", "1")
-	names := strings.Fields(git(t, dir, "rev-parse", "--local-env-vars"))
-	// "git rev-parse --local-env-vars" omits the identity variables. They
-	// can override the identity of later commits or supply invalid dates.
-	names = append(names,
-		"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE",
-		"GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE",
-	)
-	for _, name := range names {
-		if _, set := os.LookupEnv(name); set {
-			// Register restoration with testing.T before unsetting the variable.
-			t.Setenv(name, "")
-			if err := os.Unsetenv(name); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -165,6 +139,7 @@ func guestManifest(t *testing.T, ds *sandrunv1.DevSession) manifest {
 }
 
 func TestTransferWithoutWorkspace(t *testing.T) {
+	t.Parallel()
 	guestOS := sandrunv1.GuestOs_GUEST_OS_LINUX
 	switch runtime.GOOS {
 	case "windows":
@@ -358,7 +333,7 @@ func requireTransferWorkingDirectories(t *testing.T, ds *sandrunv1.DevSession, s
 	}
 }
 
-func TestSyncFileSelectionAndIncrementalChanges(t *testing.T) {
+func TestSyncFileSelectionAndIncrementalChanges(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	needPOSIX(t)
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
@@ -503,6 +478,7 @@ func (r *syncUploadRecorder) WriteDevSessionFile(ctx context.Context, req *conne
 }
 
 func TestSyncUploadProgress(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -621,6 +597,7 @@ func TestSyncUploadProgress(t *testing.T) {
 }
 
 func TestSyncGitSymlinkPlaceholder(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	const target = "targets/literal\\backslash and spaces "
 	const replacement = "regular replacement\n"
@@ -722,6 +699,7 @@ func newGitSymlinkPlaceholder(t *testing.T, target string) string {
 }
 
 func TestSyncRejectsGitSymlinkPlaceholderLineBreakOnWindows(t *testing.T) {
+	t.Parallel()
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
 	dir := newGitSymlinkPlaceholder(t, "target\nsecond line")
@@ -736,6 +714,7 @@ func TestSyncRejectsGitSymlinkPlaceholderLineBreakOnWindows(t *testing.T) {
 }
 
 func TestSyncRejectsGitSymlinkPlaceholderInvalidUTF8OnWindows(t *testing.T) {
+	t.Parallel()
 	const target = "dest-\xff"
 	for _, tc := range []struct {
 		name          string
@@ -774,7 +753,7 @@ func TestSyncRejectsGitSymlinkPlaceholderInvalidUTF8OnWindows(t *testing.T) {
 	}
 }
 
-func TestSyncGitSymlinkPlaceholderReplacementRuneOnWindows(t *testing.T) {
+func TestSyncGitSymlinkPlaceholderReplacementRuneOnWindows(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	const target = "dest-\uFFFD"
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
@@ -822,6 +801,7 @@ fi
 }
 
 func TestSyncGitSymlinkPlaceholderPreservesInvalidUTF8OnPOSIX(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	const target = "dest-\xff"
 	c, srv, org := newTestClient(t, "")
@@ -842,6 +822,7 @@ func TestSyncGitSymlinkPlaceholderPreservesInvalidUTF8OnPOSIX(t *testing.T) {
 }
 
 func TestSyncSkipsStaleSymlinkDescendants(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ctx := context.Background()
@@ -971,7 +952,7 @@ func TestSyncSkipsStaleSymlinkDescendants(t *testing.T) {
 	}
 }
 
-func TestSyncSkipsSubmodulesAndNeedsGit(t *testing.T) {
+func TestSyncSkipsSubmodulesAndNeedsGit(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -1039,7 +1020,7 @@ func localFilePaths(t *testing.T, dir string) []string {
 // TestListLocalFilesIgnoresInheritedRepositorySelectors covers a Git hook of
 // one repository that syncs another directory: the inherited GIT_DIR and
 // GIT_WORK_TREE must not select the hook's repository.
-func TestListLocalFilesIgnoresInheritedRepositorySelectors(t *testing.T) {
+func TestListLocalFilesIgnoresInheritedRepositorySelectors(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	// Not parallel: the test sets process environment variables.
 	other := newRepo(t, map[string]string{"other.txt": "o"}, nil, "")
 	target := newRepo(t, map[string]string{"a.txt": "a", "sub/b.txt": "b"}, map[string]string{"new.txt": "n"}, "")
@@ -1054,7 +1035,7 @@ func TestListLocalFilesIgnoresInheritedRepositorySelectors(t *testing.T) {
 	}
 }
 
-func TestListLocalFilesInheritedRepositorySelectorsLinkedWorktree(t *testing.T) {
+func TestListLocalFilesInheritedRepositorySelectorsLinkedWorktree(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	// Not parallel: the test sets process environment variables.
 	other := newRepo(t, map[string]string{"other.txt": "o"}, nil, "")
 	main := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
@@ -1074,7 +1055,7 @@ func TestListLocalFilesInheritedRepositorySelectorsLinkedWorktree(t *testing.T) 
 	}
 }
 
-func TestListLocalFilesInheritedRepositorySelectorsInvalidRoot(t *testing.T) {
+func TestListLocalFilesInheritedRepositorySelectorsInvalidRoot(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	// Not parallel: the test sets process environment variables.
 	other := newRepo(t, map[string]string{"other.txt": "o"}, nil, "")
 	plain := t.TempDir()
@@ -1178,7 +1159,7 @@ func cancelWhenStarted(ctx context.Context, cancel context.CancelFunc, started s
 	}
 }
 
-func TestSyncContextEndsDuringGit(t *testing.T) {
+func TestSyncContextEndsDuringGit(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	needPOSIX(t)
 	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
 	installGitShim(t)
@@ -1220,6 +1201,7 @@ func TestSyncContextEndsDuringGit(t *testing.T) {
 }
 
 func TestSyncLimits(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -1247,6 +1229,7 @@ func TestSyncLimits(t *testing.T) {
 }
 
 func TestSyncLimitsIncludePendingUpdates(t *testing.T) {
+	t.Parallel()
 	old := manifest{Files: map[string]manifestEntry{}}
 	local := &localList{}
 	pending := map[string]struct{}{}
@@ -1274,6 +1257,7 @@ func TestSyncLimitsIncludePendingUpdates(t *testing.T) {
 }
 
 func TestSyncManifestLimitCandidate(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -1333,6 +1317,7 @@ func TestSyncManifestLimitCandidate(t *testing.T) {
 }
 
 func TestSyncManifestLimitGuest(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, name := range []string{"initial read", "read under the lock"} {
 		t.Run(name, func(t *testing.T) {
@@ -1388,6 +1373,7 @@ func TestSyncManifestLimitGuest(t *testing.T) {
 }
 
 func TestSyncCaseCollisionsAndWindowsNames(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ctx := context.Background()
@@ -1435,6 +1421,7 @@ func TestValidRelPath(t *testing.T) {
 }
 
 func TestSyncInvalidUTF8(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	dir := newRepo(t, map[string]string{"ok.txt": "ok"}, nil, "")
@@ -1502,6 +1489,7 @@ func TestSyncInvalidUTF8(t *testing.T) {
 }
 
 func TestSyncLegacyAmbiguousUTF8Manifest(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, scenario := range []struct {
 		name              string
@@ -1646,6 +1634,7 @@ func testSyncCaseCollisions(t *testing.T, c *Client, srv *sandruntest.Server, or
 }
 
 func TestInvalidWindowsPath(t *testing.T) {
+	t.Parallel()
 	for p, want := range map[string]bool{
 		"ok.txt": false, "dir/file.go": false, "CON": true, "con.txt": true, "lpt1.log": true, "COM9": true,
 		"a<b": true, "a|b": true, "x?": true, "x*": true, `a"b`: true, "end.": true, "end ": true, "a\x01b": true,
@@ -1658,6 +1647,7 @@ func TestInvalidWindowsPath(t *testing.T) {
 }
 
 func TestSyncPOSIXListPaths(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	t.Run("single deletion", func(t *testing.T) {
 		const name = "\ufeffnote.txt"
@@ -1737,6 +1727,7 @@ func TestSyncPOSIXListPaths(t *testing.T) {
 }
 
 func TestSyncRestoresRevertedFileAfterManifestWriteFailure(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -1803,6 +1794,7 @@ func TestSyncRestoresRevertedFileAfterManifestWriteFailure(t *testing.T) {
 }
 
 func TestSyncReplaysRevertedSymlinkUpdate(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	t.Run("linux/retarget link", func(t *testing.T) {
 		testSyncReplaysRevertedSymlinkUpdate(t, sandrunv1.GuestOs_GUEST_OS_LINUX, false)
@@ -1953,6 +1945,7 @@ func testSyncReplaysRevertedSymlinkUpdate(t *testing.T, guestOS sandrunv1.GuestO
 }
 
 func TestSyncRetriesDeletionAfterManifestWriteFailure(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, tc := range []struct {
 		name    string
@@ -2128,6 +2121,7 @@ func checkPendingUpdates(t *testing.T, ws string, paths ...string) {
 }
 
 func TestSyncRetainsPendingUpdatesAcrossManifestWriteFailures(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -2184,6 +2178,7 @@ func TestSyncRetainsPendingUpdatesAcrossManifestWriteFailures(t *testing.T) {
 }
 
 func TestSyncStopsBeforeApplyOnPendingUpdateError(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, tc := range []struct {
 		name string
@@ -2326,6 +2321,7 @@ func (r *pendingWriteRecorder) WriteDevSessionFile(ctx context.Context, req *con
 }
 
 func TestSyncAcceptsExactSizePendingListWithoutGrowth(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -2362,6 +2358,7 @@ func TestSyncAcceptsExactSizePendingListWithoutGrowth(t *testing.T) {
 }
 
 func TestSyncWarnsWhenPendingUpdatesCannotBeRemoved(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -2413,7 +2410,7 @@ func TestSyncWarnsWhenPendingUpdatesCannotBeRemoved(t *testing.T) {
 	checkPendingUpdates(t, ws)
 }
 
-func TestSyncApplyDirectoryMode(t *testing.T) {
+func TestSyncApplyDirectoryMode(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	needPOSIX(t)
 	tarBin, err := exec.LookPath("tar")
 	if err != nil {
@@ -2509,6 +2506,7 @@ fi
 }
 
 func TestSyncRetryFileToDirectory(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	// Exercise a nested archive parent with a leading dash and a newline.
 	testSyncRetryFileToDirectory(t, sandrunv1.GuestOs_GUEST_OS_LINUX, "-a with space\n", "-a with space\n", func(t *testing.T, link, target string) {
@@ -2520,6 +2518,7 @@ func TestSyncRetryFileToDirectory(t *testing.T) {
 }
 
 func TestSyncRetryFileToDirectoryCaseOnly(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	testSyncRetryFileToDirectory(t, sandrunv1.GuestOs_GUEST_OS_MACOS, "Assets", "assets", func(t *testing.T, link, target string) {
 		t.Helper()
@@ -2530,6 +2529,7 @@ func TestSyncRetryFileToDirectoryCaseOnly(t *testing.T) {
 }
 
 func TestSyncRetryFileToDirectoryNormalization(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	testSyncRetryFileToDirectory(t, sandrunv1.GuestOs_GUEST_OS_MACOS, "caf\u00e9", "cafe\u0301", func(t *testing.T, link, target string) {
 		t.Helper()
@@ -2739,6 +2739,7 @@ func testSyncRetryFileToDirectory(t *testing.T, guestOS sandrunv1.GuestOs, forme
 // directories, which the apply command removes before the extraction, but
 // it keeps a directory that holds files that the guest created.
 func TestSyncReplacesDirectoryWithFile(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ctx := context.Background()
@@ -2781,6 +2782,7 @@ func TestSyncReplacesDirectoryWithFile(t *testing.T) {
 }
 
 func TestSyncUnstagedDirectoryToFile(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ctx := context.Background()
@@ -2862,6 +2864,7 @@ func (r *hashTestReader) Read(p []byte) (int, error) {
 }
 
 func TestReadLocalFileHashCancellation(t *testing.T) {
+	t.Parallel()
 	for _, want := range []error{context.Canceled, context.DeadlineExceeded} {
 		t.Run(want.Error(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -2884,6 +2887,7 @@ func TestReadLocalFileHashCancellation(t *testing.T) {
 }
 
 func TestReadLocalFileHashWithLiveContext(t *testing.T) {
+	t.Parallel()
 	const text = "abc"
 	src := &hashTestReader{Reader: strings.NewReader(text), afterRead: func() {}}
 	size, digest, err := hashLocalFile(t.Context(), src)
@@ -2898,6 +2902,7 @@ func TestReadLocalFileHashWithLiveContext(t *testing.T) {
 }
 
 func TestReadLocalFileLookupError(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	root := openTestSyncRoot(t, t.TempDir())
 	_, ok, err := readLocalFile(t.Context(), root, strings.Repeat("a", 4096), "", false)
@@ -2907,6 +2912,7 @@ func TestReadLocalFileLookupError(t *testing.T) {
 }
 
 func TestReadLocalFileRejectsSwapBeforeOpen(t *testing.T) {
+	t.Parallel()
 	root := openTestSyncRoot(t, t.TempDir())
 	const name = "file.txt"
 	if err := root.WriteFile(name, []byte("sample"), 0o644); err != nil {
@@ -2929,6 +2935,7 @@ func TestReadLocalFileRejectsSwapBeforeOpen(t *testing.T) {
 }
 
 func TestOpenSyncFileReportsPermissionError(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	root := openTestSyncRoot(t, t.TempDir())
 	const name = "secret.txt"
@@ -2953,6 +2960,7 @@ func TestOpenSyncFileReportsPermissionError(t *testing.T) {
 }
 
 func TestOpenSyncFileReportsChangeOfUnreadableFile(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	root := openTestSyncRoot(t, t.TempDir())
 	const name = "secret.txt"
@@ -2974,6 +2982,7 @@ func TestOpenSyncFileReportsChangeOfUnreadableFile(t *testing.T) {
 }
 
 func TestOpenSyncFileReportsRemovedFile(t *testing.T) {
+	t.Parallel()
 	root := openTestSyncRoot(t, t.TempDir())
 	const name = "gone.txt"
 	if err := root.WriteFile(name, []byte("sample"), 0o644); err != nil {
@@ -2991,6 +3000,7 @@ func TestOpenSyncFileReportsRemovedFile(t *testing.T) {
 }
 
 func TestSyncStopsBeforeUploadOnUnreadableFile(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -3041,6 +3051,7 @@ func requireSyncFileChange(t *testing.T, err error, rel string, reason syncFileC
 }
 
 func TestSyncRejectsLocalIdentityChangeBeforeUpload(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -3084,6 +3095,7 @@ func TestSyncRejectsLocalIdentityChangeBeforeUpload(t *testing.T) {
 }
 
 func TestPruneDirs(t *testing.T) {
+	t.Parallel()
 	changed := []localFile{{rel: "a"}, {rel: "x/y"}}
 	got, aliases := pruneDirs([]string{"a/b/c/old", "a/d", "x/y/z", "other/dir/f", "a"}, changed, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	want := []string{"a/b/c", "a/b", "x/y", "a"}
@@ -3093,6 +3105,7 @@ func TestPruneDirs(t *testing.T) {
 }
 
 func TestPruneDirsAliases(t *testing.T) {
+	t.Parallel()
 	deleted := []string{"Assets/nested/old.txt", "Assets/nested/another.txt", "Exact/sub/old.txt", "caf\u00e9/nested/old.txt"}
 	changed := []localFile{{rel: "assets"}, {rel: "Exact"}, {rel: "cafe\u0301"}}
 	wantExact := []string{"Exact/sub", "Exact"}
@@ -3122,6 +3135,7 @@ func TestPruneDirsAliases(t *testing.T) {
 }
 
 func TestPruneDirsApplyAliasRecords(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	dir := t.TempDir()
 	ws := filepath.Join(dir, "work")
@@ -3159,6 +3173,7 @@ func TestPruneDirsApplyAliasRecords(t *testing.T) {
 // TestSyncPlansAgainUnderTheLock starts with a matching manifest. Another
 // sync replaces a.txt and the manifest before this sync takes the lock.
 func TestSyncPlansAgainUnderTheLock(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -3222,6 +3237,7 @@ func TestSyncPlansAgainUnderTheLock(t *testing.T) {
 }
 
 func TestSyncUnchangedTakesLock(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	const warning = "the guest could not release the sync lock; the next sync may need force"
 	for _, tc := range []struct {
@@ -3322,6 +3338,7 @@ func TestSyncUnchangedTakesLock(t *testing.T) {
 }
 
 func TestSyncCleanupAfterCallerCancellation(t *testing.T) {
+	t.Parallel()
 	guestOS := sandrunv1.GuestOs_GUEST_OS_LINUX
 	if runtime.GOOS == "windows" {
 		guestOS = sandrunv1.GuestOs_GUEST_OS_WINDOWS
@@ -3512,6 +3529,7 @@ func (c *syncCleanupCancellationConn) Receive(msg any) error {
 }
 
 func TestPOSIXSyncCleanup(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, scenario := range []struct {
 		name        string
@@ -3595,6 +3613,7 @@ func TestPOSIXSyncCleanup(t *testing.T) {
 }
 
 func TestSyncCleanupWarnings(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, scenario := range []string{"committed sync", "manifest write fails"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -3653,6 +3672,7 @@ func TestSyncCleanupWarnings(t *testing.T) {
 }
 
 func TestSyncLockAndRestartAfterStoppedSync(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -3709,7 +3729,7 @@ func TestSyncLockAndRestartAfterStoppedSync(t *testing.T) {
 	}
 }
 
-func TestSyncLockAcquisitionStreamLoss(t *testing.T) {
+func TestSyncLockAcquisitionStreamLoss(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	needPOSIX(t)
 	unrelated := filepath.Join(t.TempDir(), "unrelated")
 	if err := os.WriteFile(unrelated, []byte("keep"), 0o644); err != nil {
@@ -3897,6 +3917,7 @@ func (a *syncLockAttachTimeout) AttachDevSessionExec(ctx context.Context, req *c
 }
 
 func TestSyncLockAcquisitionRecoveryTimeout(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
@@ -3919,7 +3940,7 @@ func TestSyncLockAcquisitionRecoveryTimeout(t *testing.T) {
 	})
 }
 
-func TestSyncApplyStreamLoss(t *testing.T) {
+func TestSyncApplyStreamLoss(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	needPOSIX(t)
 	for _, tc := range []struct {
 		name    string
@@ -4127,6 +4148,7 @@ func posixGuestOS() sandrunv1.GuestOs {
 }
 
 func TestDownloadFileAndDirectory(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())
@@ -4261,7 +4283,7 @@ func TestDownloadFileAndDirectory(t *testing.T) {
 	}
 }
 
-func TestDownloadProbeSizeFailure(t *testing.T) {
+func TestDownloadProbeSizeFailure(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	needPOSIX(t)
 	bin := t.TempDir()
 	const diagnostic = "fixture wc failure"
@@ -4314,6 +4336,7 @@ exit 7
 }
 
 func TestDownloadHardLinkFallback(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())
@@ -4406,6 +4429,7 @@ func TestDownloadHardLinkFallback(t *testing.T) {
 }
 
 func TestDownloadBackupCleanup(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())
@@ -4499,6 +4523,7 @@ func TestDownloadBackupCleanup(t *testing.T) {
 }
 
 func TestDownloadAtFilenameLimit(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())
@@ -4577,6 +4602,7 @@ func TestDownloadAtFilenameLimit(t *testing.T) {
 }
 
 func TestReplacePathRollback(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		blockRestore bool
@@ -4629,6 +4655,7 @@ func TestReplacePathRollback(t *testing.T) {
 }
 
 func TestReplacePathSerializesPublication(t *testing.T) {
+	t.Parallel()
 	for _, spelling := range []string{"same path", "relative path", "parent symlink"} {
 		t.Run(spelling, func(t *testing.T) {
 			parent := t.TempDir()
@@ -4752,6 +4779,7 @@ func TestReplacePathSerializesPublication(t *testing.T) {
 // TestDownloadResumeKeepsReadID checks that a resumed download keeps one
 // read ID and reads the original snapshot after the guest file changes.
 func TestDownloadResumeKeepsReadID(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	srv.ReadStreamChunkLimit = 1
@@ -4821,6 +4849,7 @@ func TestDownloadResumeKeepsReadID(t *testing.T) {
 // file changed after it was hashed: same size with other bytes, or more
 // bytes.
 func TestSyncArchiveRejectsChangedFiles(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for name, content := range map[string]string{"same size": "bbbb", "grown": "aaaaa", "shrunk": "aaa"} {
 		dir := newRepo(t, map[string]string{"f.txt": "aaaa"}, nil, "")
@@ -4850,6 +4879,7 @@ func TestSyncArchiveRejectsChangedFiles(t *testing.T) {
 }
 
 func TestSyncArchiveRejectsLinkedPaths(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	const rel = "src/file.txt"
 	for _, replaced := range []string{rel, "src"} {
@@ -4897,6 +4927,7 @@ func TestSyncArchiveRejectsLinkedPaths(t *testing.T) {
 }
 
 func TestSyncArchiveLinkTargetCharset(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		target  string
@@ -4948,6 +4979,7 @@ func tarOf(t *testing.T, entries ...*tar.Header) *bytes.Reader {
 }
 
 func TestExtractRejectsPathTraversal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
 	cases := map[string][]*tar.Header{
@@ -5087,6 +5119,7 @@ func TestExtractValidArchive(t *testing.T) {
 }
 
 func TestExtractHardLinkLimits(t *testing.T) {
+	t.Parallel()
 	extractor := archiveExtractor{fileLimit: 8, totalLimit: 12}
 	st := &extractStats{bytes: 4}
 	called := false
@@ -5130,6 +5163,7 @@ func TestExtractHardLinkLimits(t *testing.T) {
 }
 
 func TestLinkFailureScan(t *testing.T) {
+	t.Parallel()
 	var s linkFailureScan
 	for _, chunk := range []string{"noise\nSANDRUN-LINK-", "FAILED a\\l1\r\n", "SANDRUN-LINK-FAILED b\n", "SANDRUN-LINK-FAILED last"} {
 		s.write([]byte(chunk))
@@ -5148,7 +5182,7 @@ func TestLinkFailureScan(t *testing.T) {
 
 // TestRunGuestReadsEveryLinkFailure checks that the link failures after
 // the captured start of stdout are not lost.
-func TestRunGuestReadsEveryLinkFailure(t *testing.T) {
+func TestRunGuestReadsEveryLinkFailure(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -5178,6 +5212,7 @@ func TestWindowsApplyScriptCreatesLinksNatively(t *testing.T) {
 }
 
 func TestLinkOutcome(t *testing.T) {
+	t.Parallel()
 	links := []localFile{{rel: "a/l1"}, {rel: "l2"}, {rel: "l3"}}
 	failed, warnings := linkOutcome(links, &guestResult{linkFailures: []string{`a\l1`, "a/l1", "not-sent"}})
 	if len(failed) != 1 || !failed["a/l1"] || len(warnings) != 1 {
@@ -5190,7 +5225,7 @@ func TestLinkOutcome(t *testing.T) {
 	}
 }
 
-func TestLinkOutcomeInSyncManifest(t *testing.T) {
+func TestLinkOutcomeInSyncManifest(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
@@ -5271,6 +5306,7 @@ fi
 }
 
 func TestSyncPathListEncoding(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		windows bool
@@ -5290,6 +5326,7 @@ func TestSyncPathListEncoding(t *testing.T) {
 }
 
 func TestSyncWindowsLinkListEncoding(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		first string
@@ -5308,6 +5345,7 @@ func TestSyncWindowsLinkListEncoding(t *testing.T) {
 }
 
 func TestGuestCommandsAndPaths(t *testing.T) {
+	t.Parallel()
 	cmd, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, opApply)
 	if err != nil || cmd[0] != "powershell.exe" || cmd[len(cmd)-2] != "-EncodedCommand" {
 		t.Fatalf("windows command %v %v", cmd, err)
@@ -5345,6 +5383,7 @@ func TestGuestCommandsAndPaths(t *testing.T) {
 var _ = sandruntest.DefaultAPIKey
 
 func TestSyncKeepsFilesBelowNewlySkippedDirectory(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ctx := context.Background()
@@ -5423,6 +5462,7 @@ func TestSyncKeepsFilesBelowNewlySkippedDirectory(t *testing.T) {
 // and a linked worktree whose files the outer index still tracks. Git lists
 // such files as ordinary cached paths without a directory marker.
 func TestSyncSkipsNestedWorktreesTrackedByOuterIndex(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ctx := context.Background()
@@ -5548,7 +5588,8 @@ func TestPlanSyncMatchesSkippedRootsByGuestPathKey(t *testing.T) {
 // TestSyncKeepsFilesBelowCaseAliasedSkippedRoot checks that a macOS guest
 // keeps the published files below a skipped root that the local tree spells
 // differently, and carries their entries into the next manifest.
-func TestSyncKeepsFilesBelowCaseAliasedSkippedRoot(t *testing.T) { //nolint:paralleltest // Not parallel: the fake guest sets environment variables.
+func TestSyncKeepsFilesBelowCaseAliasedSkippedRoot(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	dir := newRepo(t, map[string]string{"sub/file.txt": "sub", "sub-other/file.txt": "other", "keep.txt": "keep"}, nil, "")
@@ -5633,6 +5674,7 @@ func TestPlanSyncKeepsAmbiguityOfSkippedLegacyEntries(t *testing.T) {
 // legacy path that contains U+FFFD, so the path is not planned for deletion
 // when its directory returns to the local file list.
 func TestSyncLegacyAmbiguousEntryStaysAmbiguousBelowSkippedDirectory(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ctx := context.Background()
@@ -5719,6 +5761,7 @@ func (c *errCountingContext) Err() error {
 }
 
 func TestListLocalFilesCallerContextWinsOverFileError(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t, map[string]string{"tracked.txt": "tracked"}, nil, "")
 
 	// A closed root makes every lookup fail with a local filesystem error.

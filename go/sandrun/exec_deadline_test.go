@@ -58,6 +58,7 @@ func TestContextEnded(t *testing.T) {
 // event that arrives at or after the caller's absolute deadline, even when the
 // context has not reported the expiry yet. A timely event keeps its semantics.
 func TestExecDiscardsEventAtDeadline(t *testing.T) {
+	t.Parallel()
 	const execID = "exec"
 	stdout := func(offset int64) *sandrunv1.DevSessionExecEvent {
 		return &sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Stdout{
@@ -178,6 +179,7 @@ func TestExecDiscardsEventAtDeadline(t *testing.T) {
 // available for replay. A gap callback that returns in time keeps the order of
 // the gap and the chunk.
 func TestExecInferredGapDeadline(t *testing.T) {
+	t.Parallel()
 	const execID = "exec"
 	output := func(kind ExecEventKind, offset int64, data string) *sandrunv1.DevSessionExecEvent {
 		chunk := &sandrunv1.DevSessionExecOutput{Offset: offset, Data: []byte(data)}
@@ -346,6 +348,7 @@ func TestExecInferredGapDeadline(t *testing.T) {
 // exec ID and the last acknowledged offsets. A caller whose deadline has not
 // passed continues from those offsets.
 func TestExecBackoffEndsAtCallerDeadline(t *testing.T) {
+	t.Parallel()
 	const execID = "exec"
 	for _, tc := range []struct {
 		name     string
@@ -402,6 +405,7 @@ func TestExecBackoffEndsAtCallerDeadline(t *testing.T) {
 // the caller's deadline error with the exec ID and offsets, even when the
 // context has not reported the expiry yet. A timely status stays unchanged.
 func TestExecInitialStatusAtCallerDeadline(t *testing.T) {
+	t.Parallel()
 	const (
 		execID      = "exec"
 		statusAfter = 10 * time.Millisecond

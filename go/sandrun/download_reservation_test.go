@@ -193,6 +193,7 @@ func assertMissing(t *testing.T, path, why string) {
 // before it creates anything, and that it cannot remove the descendant's
 // staging directory or backup when it replaces the tree afterwards.
 func TestDownloadAncestorWaitsForDescendantStage(t *testing.T) {
+	t.Parallel()
 	f := newReservationFixture(t)
 	f.writeGuest(t, "tree/inner/file.txt", "ancestor")
 	f.writeGuest(t, "tree/other.txt", "other")
@@ -243,6 +244,7 @@ func TestDownloadAncestorWaitsForDescendantStage(t *testing.T) {
 // file download below a paused directory download creates no parent
 // directories and no staging directory until the tree is in place.
 func TestDownloadDescendantWaitsForAncestorStage(t *testing.T) {
+	t.Parallel()
 	f := newReservationFixture(t)
 	f.writeGuest(t, "tree/kept.txt", "kept")
 	f.writeGuest(t, "leaf.txt", "descendant")
@@ -287,6 +289,7 @@ func TestDownloadDescendantWaitsForAncestorStage(t *testing.T) {
 // canceled while it waits for a reservation returns the cancellation and has
 // created nothing.
 func TestDownloadCanceledWaitLeavesNothing(t *testing.T) {
+	t.Parallel()
 	f := newReservationFixture(t)
 	f.writeGuest(t, "tree/kept.txt", "kept")
 	f.writeGuest(t, "leaf.txt", "descendant")
@@ -327,6 +330,7 @@ func TestDownloadCanceledWaitLeavesNothing(t *testing.T) {
 // download, including a sibling in the same directory and a sibling whose
 // directory does not exist yet.
 func TestDownloadIndependentDestinationsStayConcurrent(t *testing.T) {
+	t.Parallel()
 	f := newReservationFixture(t)
 	f.writeGuest(t, "tree/kept.txt", "kept")
 	f.writeGuest(t, "one.txt", "one")

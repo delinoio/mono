@@ -71,6 +71,7 @@ func unsupportedNameLength(size int, err error) bool {
 // segment at the limit leaves room for every sibling name; a longer one
 // fails before any guest command, with an error that names the limit.
 func TestSyncAndDownloadWorkspaceNameLimit(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, tc := range []struct {
 		name string

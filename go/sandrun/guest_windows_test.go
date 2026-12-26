@@ -83,7 +83,7 @@ func requireRemoved(t *testing.T, path string) {
 	}
 }
 
-func TestWindowsGuestSyncRetryFileToDirectory(t *testing.T) {
+func TestWindowsGuestSyncRetryFileToDirectory(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	const osys = sandrunv1.GuestOs_GUEST_OS_WINDOWS
 	inherited := filepath.Join(t.TempDir(), "inherited-list")
 	writeWindowsFixtureFile(t, inherited)
@@ -122,6 +122,7 @@ New-Item -ItemType Junction -Path $parent -Name $name -Value $env:SANDRUN_TEST_T
 }
 
 func TestWindowsGuestSyncDirectoryAliasReplacement(t *testing.T) {
+	t.Parallel()
 	const osys = sandrunv1.GuestOs_GUEST_OS_WINDOWS
 	t.Run("default", func(t *testing.T) {
 		testSyncDirectoryAliasReplacement(t, osys, "Assets", "assets", nil)
@@ -162,6 +163,7 @@ func probeWindowsCaseLookup(t *testing.T, workspace string, wantDistinct bool) {
 }
 
 func TestWindowsGuestSyncListPaths(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		paths []string
@@ -208,6 +210,7 @@ func TestWindowsGuestSyncListPaths(t *testing.T) {
 }
 
 func TestWindowsGuestApplyReplacementAndPruneListPaths(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, first string }{
 		{"U+FEFF first", "\ufefffirst"},
 		{"ordinary first", "plain"},
@@ -266,6 +269,7 @@ func TestWindowsGuestApplyReplacementAndPruneListPaths(t *testing.T) {
 }
 
 func TestWindowsGuestApplyInvalidAliasReplacementRecords(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		paths []string
@@ -291,6 +295,7 @@ func TestWindowsGuestApplyInvalidAliasReplacementRecords(t *testing.T) {
 }
 
 func TestWindowsGuestSyncReplaysRevertedSymlinkUpdate(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	target := filepath.Join(ws, "target.txt")
 	writeWindowsFixtureFile(t, target)
@@ -308,6 +313,7 @@ func TestWindowsGuestSyncReplaysRevertedSymlinkUpdate(t *testing.T) {
 }
 
 func TestWindowsGuestApplyLinkListPaths(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, first string }{
 		{"U+FEFF first", "\ufefffirst"},
 		{"ordinary first", "plain"},
@@ -350,6 +356,7 @@ func TestWindowsGuestApplyLinkListPaths(t *testing.T) {
 // probe finds that the host denies symbolic link creation. A link failure that
 // guest apply reports after the probe succeeded fails the test.
 func TestWindowsGuestApplyKeepsRelativeLinkTargets(t *testing.T) {
+	t.Parallel()
 	requireWindowsSymlinks(t, false, true)
 	ws := t.TempDir()
 	writeWindowsFixtureFile(t, filepath.Join(ws, "target.txt"))
@@ -397,6 +404,7 @@ func TestWindowsGuestApplyKeepsRelativeLinkTargets(t *testing.T) {
 // it names, so each head of a chain to a directory is created while its target
 // does not exist yet. The SDK sorts the list by path, which gives this order.
 func TestWindowsGuestApplyTypesLinkChains(t *testing.T) {
+	t.Parallel()
 	requireWindowsSymlinks(t, false, true)
 	ws := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(ws, "dir", "sub"), 0o755); err != nil {
@@ -463,6 +471,7 @@ func TestWindowsGuestApplyTypesLinkChains(t *testing.T) {
 // the type of the links that name it, so it removes and reports them for the
 // next sync. A dangling link that does not name a failed link stays.
 func TestWindowsGuestApplyReportsLinksToFailedLinks(t *testing.T) {
+	t.Parallel()
 	requireWindowsSymlinks(t, false, true)
 	ws := t.TempDir()
 	writeWindowsFixtureFile(t, filepath.Join(ws, "blocked"))
@@ -507,6 +516,7 @@ func windowsDirectoryEntry(t *testing.T, path string) bool {
 // console uses. A file in place of the parent directory makes the link fail
 // without depending on symbolic link privilege.
 func TestWindowsGuestApplyReportsNonASCIILinkFailure(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	writeWindowsFixtureFile(t, filepath.Join(ws, "ファイル"))
 	out := applyWindowsSyncLists(t, ws, map[string][]byte{
@@ -522,6 +532,7 @@ func TestWindowsGuestApplyReportsNonASCIILinkFailure(t *testing.T) {
 // the nested link's parent directory belongs. On a host that creates symbolic
 // links, the guest apply failure that follows must name the link and target.
 func TestWindowsGuestApplyLinkFailureNamesLinkAndTarget(t *testing.T) {
+	t.Parallel()
 	requireWindowsSymlinks(t, false)
 	ws := t.TempDir()
 	writeWindowsFixtureFile(t, filepath.Join(ws, "target.txt"))
@@ -541,6 +552,7 @@ func TestWindowsGuestApplyLinkFailureNamesLinkAndTarget(t *testing.T) {
 // resolves outside the workspace. An invalid manifest entry is ignored. An
 // invalid pending update list or created-file record stops the sync.
 func TestWindowsGuestSyncKeepsFilesOutsideWorkspace(t *testing.T) {
+	t.Parallel()
 	digest := sha256.Sum256([]byte("fixture"))
 	for _, escape := range []string{`..\outside.txt`, `missing/..\..\outside.txt`} {
 		for _, store := range []string{"manifest", "pending update list", "created-file record"} {
@@ -645,6 +657,7 @@ func runWindowsSyncLists(t *testing.T, workspace string, lists map[string][]byte
 }
 
 func TestWindowsGuestAliasPruneIdentity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ws := filepath.Join(root, "work")
 	target := filepath.Join(root, "target")
@@ -682,7 +695,7 @@ func TestWindowsGuestAliasPruneIdentity(t *testing.T) {
 	requireRemoved(t, same)
 }
 
-func TestWindowsGuestCleanup(t *testing.T) {
+func TestWindowsGuestCleanup(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	for _, name := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive, guestEnvCreatedRecord, guestEnvInspectList, guestEnvInspectResult} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
@@ -770,7 +783,7 @@ func TestWindowsGuestCleanup(t *testing.T) {
 // production script must treat that like an absent file and not set the
 // pending cleanup status bit, while a record that exists and cannot be removed
 // still sets it, even next to a record whose parent is missing.
-func TestWindowsGuestCleanupAbsentPendingRecords(t *testing.T) {
+func TestWindowsGuestCleanupAbsentPendingRecords(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	for _, name := range []string{guestEnvArchive, guestEnvDeletes, guestEnvReplaceFiles, guestEnvAliasReplace, guestEnvPrunes, guestEnvAliasPrunes, guestEnvLinks, guestEnvLock, guestEnvPendingUpdates, guestEnvDLArchive, guestEnvCreatedRecord, guestEnvInspectList, guestEnvInspectResult} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
@@ -850,6 +863,7 @@ func TestWindowsGuestCleanupAbsentPendingRecords(t *testing.T) {
 // TestWindowsGuestCleanupSyncPendingList checks that sync still warns when the
 // guest cannot remove an existing pending update list.
 func TestWindowsGuestCleanupSyncPendingList(t *testing.T) {
+	t.Parallel()
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
 	dir := newRepo(t, map[string]string{"a.txt": "a"}, nil, "")
@@ -880,6 +894,7 @@ func TestWindowsGuestCleanupSyncPendingList(t *testing.T) {
 }
 
 func TestWindowsGuestCleanupSyncResults(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"committed sync", "manifest write fails"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, srv, org := newTestClient(t, "")
@@ -947,6 +962,7 @@ func TestWindowsGuestCleanupSyncResults(t *testing.T) {
 }
 
 func TestWindowsGuestCleanupDownloadResult(t *testing.T) {
+	t.Parallel()
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
 	if err := os.WriteFile(filepath.Join(ds.GetWorkspacePath(), "a.txt"), []byte("a"), 0o644); err != nil {
@@ -984,6 +1000,7 @@ func TestWindowsGuestCleanupDownloadResult(t *testing.T) {
 // TestWindowsGuestInspect runs the inspect command in a temporary workspace
 // and checks each state it reports, including the paths below a junction.
 func TestWindowsGuestInspect(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	write := func(rel, contents string) {
 		t.Helper()
@@ -1151,6 +1168,7 @@ func writeWindowsWorkspaceFile(t *testing.T, ws, rel, contents string) {
 // TestWindowsGuestInspectAccessDenied checks that a lookup that Windows denies
 // is not reported as absence, for the path itself and for one of its parents.
 func TestWindowsGuestInspectAccessDenied(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	writeWindowsWorkspaceFile(t, ws, "locked/file.txt", "file")
 	writeWindowsWorkspaceFile(t, ws, "locked/dir/child.txt", "child")
@@ -1180,6 +1198,7 @@ func TestWindowsGuestInspectAccessDenied(t *testing.T) {
 // existing file must be hashed, because an unverified file that an earlier
 // failed sync created stops a sync that changes it.
 func TestWindowsGuestInspectLongPath(t *testing.T) {
+	t.Parallel()
 	ws := t.TempDir()
 	segment := strings.Repeat("d", 100)
 	parent := strings.Join([]string{segment, segment, segment}, "/")
@@ -1199,6 +1218,7 @@ func TestWindowsGuestInspectLongPath(t *testing.T) {
 // command access to a file that a failed sync created. The sync must keep the
 // file and its record until a later sync can inspect the path again.
 func TestWindowsGuestSyncKeepsEvidenceWhenInspectionFails(t *testing.T) {
+	t.Parallel()
 	const rel, contents = "gen/new.txt", "created by the failed sync"
 	for _, tc := range []struct {
 		name string
@@ -1263,6 +1283,7 @@ func setWindowsHidden(t *testing.T, path string) {
 // files and directories with and without the Hidden attribute. The hidden
 // entries must report the same result as the visible ones.
 func TestWindowsGuestProbeHiddenFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	write := func(name string) string {
 		t.Helper()
@@ -1382,6 +1403,7 @@ func TestWindowsGuestProbeHiddenFile(t *testing.T) {
 // visible one through the production probe and checks both arrive with the
 // same bytes.
 func TestWindowsGuestDownloadHiddenFile(t *testing.T) {
+	t.Parallel()
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_WINDOWS)
 	ws := ds.GetWorkspacePath()

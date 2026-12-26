@@ -19,11 +19,13 @@ import (
 )
 
 func TestSyncCaseOnlyReplacement(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	testSyncDirectoryAliasReplacement(t, sandrunv1.GuestOs_GUEST_OS_MACOS, "Assets", "assets", nil)
 }
 
 func TestSyncNormalizationDirectoryReplacement(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	testSyncDirectoryAliasReplacement(t, sandrunv1.GuestOs_GUEST_OS_MACOS, "caf\u00e9", "cafe\u0301", nil)
 }
@@ -144,6 +146,7 @@ func testSyncDirectoryAliasReplacement(t *testing.T, osys sandrunv1.GuestOs, old
 }
 
 func TestSplitSyncDeletions(t *testing.T) {
+	t.Parallel()
 	const former = "caf\u00e9"
 	const incoming = "cafe\u0301"
 	deleted := []string{"Assets", "Assets/Subdir", former, "Exact", "Same-File", "unrelated"}
@@ -169,6 +172,7 @@ func TestSplitSyncDeletions(t *testing.T) {
 }
 
 func TestSyncCaseOnlyReplacementApplyAliasRecords(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	root := t.TempDir()
 	ws := filepath.Join(root, "work")

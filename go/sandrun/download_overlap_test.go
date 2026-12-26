@@ -15,6 +15,7 @@ import (
 // The guest archive sits beside the workspace, so the parent probe must not
 // pack it. The test runs the real POSIX probe with the tar of the machine.
 func TestDownloadParentExcludesOverlappingArchive(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, tc := range []struct {
 		name    string
@@ -125,6 +126,7 @@ func TestDownloadParentExcludesOverlappingArchive(t *testing.T) {
 // TestDownloadProbeKeepsOrdinaryArchiveNames requires the probe exclusion to
 // leave files alone whose names only resemble the temporary archive.
 func TestDownloadProbeKeepsOrdinaryArchiveNames(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())

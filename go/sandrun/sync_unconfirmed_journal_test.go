@@ -106,6 +106,7 @@ func waitProxy(t *testing.T, ch <-chan struct{}, what string) {
 // of a retry cannot make the sync forget an earlier attempt of the same final
 // write that the guest admitted and may still publish.
 func TestSyncKeepsLockAfterLaterRetryRejection(t *testing.T) {
+	t.Parallel()
 	for _, target := range journalTargets() {
 		t.Run(target.name, func(t *testing.T) {
 			t.Run("earlier attempt admitted then retry rejected", func(t *testing.T) {
@@ -172,6 +173,7 @@ func TestSyncKeepsLockAfterLaterRetryRejection(t *testing.T) {
 // TestSyncKeepsLockAfterCanceledJournalWrite holds the final write of each
 // recovery journal after admission and ends the caller.
 func TestSyncKeepsLockAfterCanceledJournalWrite(t *testing.T) {
+	t.Parallel()
 	for _, target := range journalTargets()[1:] {
 		t.Run(target.name, func(t *testing.T) {
 			f := newManifestWriteFixture(t)
@@ -359,6 +361,7 @@ func TestSyncKeepsLockAfterUnconfirmedRecordReduction(t *testing.T) { //nolint:p
 // TestKeepUnresolvedRecordWithoutRequest covers the failures before any write
 // request, which cannot change the guest later and so release the lock.
 func TestKeepUnresolvedRecordWithoutRequest(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	unresolved := createdRecord{}
 	unresolved.add(createdNew, digestOf("new"))

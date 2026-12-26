@@ -21,6 +21,7 @@ type archiveReadFunc func([]byte) (int, error)
 func (read archiveReadFunc) Read(p []byte) (int, error) { return read(p) }
 
 func TestExtractStopsDuringPayloadRead(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"cancel", "deadline"} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -76,6 +77,7 @@ func TestExtractStopsDuringPayloadRead(t *testing.T) {
 }
 
 func TestExtractRejectsTruncatedPayload(t *testing.T) {
+	t.Parallel()
 	archive := tarOf(t, &tar.Header{Typeflag: tar.TypeReg, Name: "file", Size: 4, Mode: 0o644, Format: tar.FormatUSTAR})
 	extractor := archiveExtractor{fileLimit: 4, totalLimit: 4}
 	st, err := extractor.extractArchive(t.Context(), io.LimitReader(archive, 512+2), t.TempDir())
@@ -85,6 +87,7 @@ func TestExtractRejectsTruncatedPayload(t *testing.T) {
 }
 
 func TestExtractSkipsCanceledHardLinkFallback(t *testing.T) {
+	t.Parallel()
 	archive := tarOf(t,
 		&tar.Header{Typeflag: tar.TypeReg, Name: "source", Size: 4, Mode: 0o644},
 		&tar.Header{Typeflag: tar.TypeLink, Name: "copy", Linkname: "source"},
@@ -106,6 +109,7 @@ func TestExtractSkipsCanceledHardLinkFallback(t *testing.T) {
 }
 
 func TestDownloadCleansUpCanceledHardLinkFallback(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)

@@ -67,6 +67,7 @@ func TestArchiveIndexNameOtherHosts(t *testing.T) {
 // TestDownloadArchiveEquivalentSpellingCollision extracts regular entries
 // whose spellings reach one staged file and entries that stay distinct.
 func TestDownloadArchiveEquivalentSpellingCollision(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		first, second string

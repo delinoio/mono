@@ -99,6 +99,7 @@ func writeLargeRecordFiles(t *testing.T, root, contents string) {
 // before the final one leaves no write that the guest could still publish, so
 // the sync releases the lock for each file whose final write can keep it.
 func TestSyncReleasesLockAfterNonFinalChunkFailure(t *testing.T) {
+	t.Parallel()
 	for _, target := range []struct {
 		name   string
 		suffix string
@@ -144,6 +145,7 @@ func TestSyncReleasesLockAfterNonFinalChunkFailure(t *testing.T) {
 // TestSyncKeepsLockAfterFailedFinalChunkOfLargeManifest is the control of the
 // test above: the same manifest keeps the lock when the SDK sent its final chunk.
 func TestSyncKeepsLockAfterFailedFinalChunkOfLargeManifest(t *testing.T) {
+	t.Parallel()
 	f := newManifestWriteFixture(t)
 	writeLargeRecordFiles(t, f.params.LocalDir, "changed")
 	c, tr := failingClient(t, f.direct, f.srv.URL, f.srv.AccessToken,

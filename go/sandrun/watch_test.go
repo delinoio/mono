@@ -19,6 +19,7 @@ import (
 )
 
 func TestWatchQueueContextAtDispatch(t *testing.T) {
+	t.Parallel()
 	const requestID = "request-1"
 	message := &sandrunv1.WatchQueueResponse{
 		Event: &sandrunv1.WatchQueueResponse_Request{Request: &sandrunv1.Request{RequestId: requestID}},
@@ -100,6 +101,7 @@ func TestWatchQueueContextAtDispatch(t *testing.T) {
 // stream context by itself. The parent context stays active, so only the
 // cancellation of the child context of the stream can end the request context.
 func TestWatchQueueHandlerErrorCancelsStream(t *testing.T) {
+	t.Parallel()
 	message := &sandrunv1.WatchQueueResponse{
 		Event: &sandrunv1.WatchQueueResponse_Request{Request: &sandrunv1.Request{RequestId: "request-1"}},
 	}
@@ -151,6 +153,7 @@ func TestWatchQueueHandlerErrorCancelsStream(t *testing.T) {
 // TestWatchQueueEndedContext checks that a context that ended before the call
 // neither calls the token source, sends a request nor dispatches an event.
 func TestWatchQueueEndedContext(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		end  func(t *testing.T) (context.Context, context.CancelFunc)
