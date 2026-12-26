@@ -107,6 +107,9 @@ type Lease struct {
 	// next period. A loss during a drain leaves it nil, because OnDrain owns
 	// that cleanup.
 	cleanup chan struct{}
+	// workerDone is the Done channel of the context of Run. It is nil until
+	// Run starts.
+	workerDone <-chan struct{}
 }
 
 func (l *Lease) init() {
@@ -141,6 +144,21 @@ func (l *Lease) Held() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.heldLocked()
+}
+
+// ShuttingDown reports whether the context of Run has ended. It turns true at
+// once, while Held still reports true until the drain starts, which waits for
+// a renewal call in flight. Work that must not start during a shutdown checks
+// it, as Supervisor does before it runs a component.
+func (l *Lease) ShuttingDown() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	select {
+	case <-l.workerDone:
+		return true
+	default:
+		return false
+	}
 }
 
 // WhileHeld runs fn while this instance holds the lease and reports whether
@@ -529,6 +547,9 @@ func (l *Lease) confirmRenewal(ctx, callCtx context.Context, renew func(context.
 // ends at the component drain deadline.
 func (l *Lease) Run(ctx context.Context) {
 	l.init()
+	l.mu.Lock()
+	l.workerDone = ctx.Done()
+	l.mu.Unlock()
 	interval := l.renewEvery
 	if interval <= 0 {
 		interval = RenewInterval
