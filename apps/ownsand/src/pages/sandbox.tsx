@@ -12,6 +12,7 @@ import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import {
+  type GetSandboxResponse,
   type Sandbox,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
@@ -180,6 +181,11 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   // so fall back to the device id for any blank name.
   const deviceName = device.data?.device?.name;
   const ended = sandboxEnded(s);
+  // A sandbox that ended elsewhere has no Delete action, so an open
+  // confirmation closes with it.
+  if (ended && confirmDelete) {
+    setConfirmDelete(false);
+  }
   // Reads this sandbox once, without reusing a request that started before
   // the call. A failed read resolves to `undefined`.
   async function readSandboxFresh(): Promise<Sandbox | undefined> {
@@ -234,6 +240,14 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
     }
   };
   async function confirmDeleteSandbox() {
+    // A refresh can reach the cache before React renders it and closes the
+    // confirmation. Deleting an ended sandbox changes nothing and is still a
+    // metered request, so send none.
+    const cached = queryClient.getQueryData<GetSandboxResponse>(
+      createQueryOptions(SandboxService.method.getSandbox, ids, { transport })
+        .queryKey,
+    )?.sandbox;
+    if (cached !== undefined && sandboxEnded(cached)) return;
     try {
       await remove.mutateAsync(ids);
     } catch (error) {

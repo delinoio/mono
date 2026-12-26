@@ -2,10 +2,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
-import type {
-  DeleteSandboxRequest,
-  DeleteSandboxResponse,
-  GetSandboxResponse,
+import { createConnectQueryKey } from "@connectrpc/connect-query";
+import {
+  type DeleteSandboxRequest,
+  type DeleteSandboxResponse,
+  type GetSandboxResponse,
+  SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { QueryClient } from "@tanstack/react-query";
 import {
@@ -44,6 +46,7 @@ function controlPlane() {
   const mock = createMockTransport();
   const state = {
     failWith: null as Code | null,
+    endedAs: null as SandboxState | null,
     deletes: 0,
     failed: 0,
     deleteRequests: [] as DeleteSandboxRequest[],
@@ -58,7 +61,7 @@ function controlPlane() {
         throw new ConnectError("the sandbox read failed", state.failWith);
       }
       if (method.name !== "DeleteSandbox") {
-        return mock.unary(
+        const response = await mock.unary(
           method,
           signal,
           timeout,
@@ -66,6 +69,11 @@ function controlPlane() {
           input,
           contextValues,
         );
+        if (method.name === "GetSandbox" && state.endedAs !== null) {
+          (response.message as GetSandboxResponse).sandbox!.state =
+            state.endedAs;
+        }
+        return response;
       }
       state.deletes += 1;
       state.deleteRequests.push(input as DeleteSandboxRequest);
@@ -112,7 +120,7 @@ async function start() {
       await queryClient.invalidateQueries();
     });
   };
-  return { state, open, refetch };
+  return { state, open, refetch, queryClient };
 }
 
 describe("sandbox Delete confirmation across a read failure", () => {
@@ -166,6 +174,68 @@ describe("sandbox Delete confirmation across a read failure", () => {
       await waitFor(() => expect(state.failed).toBeGreaterThan(0), WAIT);
       await settle(100);
       expect(screen.getByRole("alertdialog")).toBe(dialog);
+      expect(state.deletes).toBe(0);
+    },
+    3 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
+
+describe.each([
+  { name: "deleted", ended: SandboxState.DELETED },
+  { name: "failed", ended: SandboxState.FAILED },
+])("sandbox Delete confirmation for a $name sandbox", ({ ended }) => {
+  test(
+    "a refresh closes the confirmation without a request",
+    async () => {
+      const { state, open, refetch } = await start();
+      await open();
+
+      state.endedAs = ended;
+      await refetch();
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
+      expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+      expect(state.deletes).toBe(0);
+    },
+    3 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "a confirmation before the view renders the new state sends no request",
+    async () => {
+      const { state, open, queryClient } = await start();
+      const dialog = await open();
+      const confirm = within(dialog).getByRole("button", {
+        name: "Delete sandbox",
+      });
+      const cached = queryClient.getQueryCache().find({
+        queryKey: createConnectQueryKey({
+          schema: SandboxService.method.getSandbox,
+          cardinality: "finite",
+        }),
+        exact: false,
+      })!;
+
+      await act(async () => {
+        queryClient.setQueryData<GetSandboxResponse>(
+          cached.queryKey,
+          (data) =>
+            data && {
+              ...data,
+              sandbox: { ...data.sandbox!, state: ended },
+            },
+        );
+        // React still shows the old confirmation when this click arrives.
+        expect(confirm.isConnected).toBe(true);
+        fireEvent.click(confirm);
+      });
+
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
       expect(state.deletes).toBe(0);
     },
     3 * WAIT.timeout + TEST_SETUP_MS,
