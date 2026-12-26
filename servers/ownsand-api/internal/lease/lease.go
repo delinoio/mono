@@ -6,6 +6,8 @@
 // seconds after the last renewal, so a crashed holder loses it. A holder
 // that cannot confirm a renewal stops owning the lease at the expire_time of
 // its last successful renewal, whether or not the renewal call has returned.
+// Agent channel admission also confirms the lease in the database (see
+// ConfirmHolder).
 // A draining instance releases it at once. The owning contract is the
 // Runtime and Language section of docs/servers-ownsand-api-foundation.md.
 package lease
@@ -33,6 +35,8 @@ const (
 	// releaseTimeout bounds the release, including its wait for an
 	// acquisition that is still settling in the database.
 	releaseTimeout = 5 * time.Second
+	// confirmTimeout bounds the database read of ConfirmHolder.
+	confirmTimeout = 5 * time.Second
 )
 
 // Reasons of the lease_lost log.
@@ -315,6 +319,27 @@ func (l *Lease) TryAcquire(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return holder == l.InstanceID, nil
+}
+
+// ConfirmHolder reports whether this instance holds the lease both locally
+// and in the database: the lease row names it and has not expired by the
+// database clock. The local deadline alone is not proof, because the
+// monotonic clock does not count the time of a host suspend, so a resumed
+// instance can see a valid deadline after another instance took the lease.
+// It does not change the local ownership state; the renewal loop does.
+func (l *Lease) ConfirmHolder(ctx context.Context) (bool, error) {
+	if !l.Held() {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, confirmTimeout)
+	defer cancel()
+	var confirmed bool
+	err := l.DB.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM instance_leases
+		WHERE lease_name = $1 AND holder = $2 AND expire_time > statement_timestamp())`, Name, l.InstanceID).Scan(&confirmed)
+	if err != nil {
+		return false, err
+	}
+	return confirmed, nil
 }
 
 // lockLeaseName takes the transaction-scoped advisory lock that orders the

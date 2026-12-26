@@ -426,6 +426,8 @@ type ownershipLease struct{ held bool }
 
 func (l *ownershipLease) Held() bool { return l.held }
 
+func (l *ownershipLease) ConfirmHolder(context.Context) (bool, error) { return l.Held(), nil }
+
 func (l *ownershipLease) WhileHeld(fn func(*lease.Period)) bool {
 	if !l.held {
 		return false
