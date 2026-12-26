@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import { type BoundaryQuery, isTerminalError } from "./components/ui.tsx";
 
 interface TokenPage {
@@ -170,13 +170,25 @@ export function cancelUncachedList(
   });
 }
 
-/** The part of an infinite query result that `useRejectedContinuation` reads. */
+/** The part of an infinite query result that `rejectedContinuationOf` reads. */
 interface ContinuationRequestState {
-  data: unknown;
+  data: object | undefined;
   dataUpdatedAt: number;
   error: Error | null;
   isFetchNextPageError: boolean;
 }
+
+/**
+ * The rejected continuation tokens, by the cached data that holds the token. A
+ * restart that fails clears which request failed, so the query no longer shows
+ * the rejection. It is kept here, and not in a component, because every
+ * observer of a cached list must see it, also one that mounts after that
+ * restart. An entry goes away with its data.
+ */
+const rejections = new WeakMap<
+  object,
+  { dataUpdatedAt: number; error: Error }
+>();
 
 /**
  * The `invalid_argument` error with which the server rejected the continuation
@@ -185,29 +197,22 @@ interface ContinuationRequestState {
  * instead. The rejection lasts until a request succeeds: a restart that fails
  * resets which request failed and keeps the pages that hold the rejected token.
  */
-export function useRejectedContinuation({
+export function rejectedContinuationOf({
   data,
   dataUpdatedAt,
   error,
   isFetchNextPageError,
 }: ContinuationRequestState): Error | null {
-  const [rejection, setRejection] = useState<{
-    data: unknown;
-    dataUpdatedAt: number;
-    error: Error;
-  } | null>(null);
-  const fresh =
-    isFetchNextPageError && isInvalidArgumentError(error) ? error : null;
-  if (fresh !== null && fresh !== rejection?.error) {
-    setRejection({ data, dataUpdatedAt, error: fresh });
+  // Only a later page can fail here, so the list has data.
+  if (data === undefined) return null;
+  if (isFetchNextPageError && error !== null && isInvalidArgumentError(error)) {
+    // Safe during render: every observer writes the same entry.
+    rejections.set(data, { dataUpdatedAt, error });
+    return error;
   }
-  if (fresh !== null) return fresh;
-  // A success replaces the update time, and another cached list has other data.
-  return rejection !== null &&
-    rejection.data === data &&
-    rejection.dataUpdatedAt === dataUpdatedAt
-    ? rejection.error
-    : null;
+  // A success can keep the data object, but it replaces the update time.
+  const rejection = rejections.get(data);
+  return rejection?.dataUpdatedAt === dataUpdatedAt ? rejection.error : null;
 }
 
 /** The part of an infinite query result that `useFollowAllPages` reads. */
@@ -282,6 +287,8 @@ export function useFollowAllPages(
   } = query;
   const hasTerminalError = isTerminalError(query.error);
   const repeatedContinuation = hasRepeatedContinuation(data);
+  const rejection = rejectedContinuationOf(query);
+  const rejectedContinuation = rejection !== null;
 
   // Several surfaces can observe one entry, and all of them run this effect
   // in the same commit. `cancelRefetch: false` joins the request that is in
@@ -291,13 +298,18 @@ export function useFollowAllPages(
   // the fetching state of the request before it. Then `hasNextPage` and
   // `isFetching` have the same values in two commits, and only the new page
   // tells the effect to request the page after it.
+  //
+  // A failed restart after a rejected token leaves `isFetchNextPageError`
+  // unset while the cached pages still offer that token, so the rejection
+  // itself must stop the loop.
   useEffect(() => {
     if (
       enabled &&
       hasNextPage &&
       !isFetching &&
       !isFetchNextPageError &&
-      !hasTerminalError
+      !hasTerminalError &&
+      !rejectedContinuation
     ) {
       void fetchNextPage({ cancelRefetch: false });
     }
@@ -308,6 +320,7 @@ export function useFollowAllPages(
     isFetching,
     isFetchNextPageError,
     hasTerminalError,
+    rejectedContinuation,
     fetchNextPage,
   ]);
 
@@ -315,8 +328,6 @@ export function useFollowAllPages(
   const terminalLoadMoreError = isTerminalError(continuationError)
     ? continuationError
     : null;
-  const rejection = useRejectedContinuation(query);
-  const rejectedContinuation = rejection !== null;
   const loadMoreError = hasTerminalError
     ? null
     : repeatedContinuation
