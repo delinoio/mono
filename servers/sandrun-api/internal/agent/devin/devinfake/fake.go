@@ -65,6 +65,7 @@ type Fake struct {
 	redirectRelease bool
 	messageStatus   int
 	dropMsgReply    bool
+	holdMsgReply    chan struct{}
 	messageAttempts map[string]int
 	queuePages      map[string]map[string]any
 	claimAttempts   []string
@@ -380,6 +381,23 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 				// A rejected body leaves the message history unchanged.
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid operator-message body"})
 				return
+			}
+			if f.holdMsgReply != nil {
+				// The message is delivered and the reply waits until the caller
+				// gives up, so the caller cannot learn the result. The handler
+				// releases the lock while it waits.
+				f.messages[sid] = append(f.messages[sid], body.Message)
+				entered := f.holdMsgReply
+				f.holdMsgReply = nil
+				done := f.doneLocked()
+				close(entered)
+				f.mu.Unlock()
+				select {
+				case <-r.Context().Done():
+				case <-done:
+				}
+				f.mu.Lock()
+				panic(http.ErrAbortHandler)
 			}
 			if f.dropMsgReply {
 				// The message is delivered and the connection closes without a
@@ -787,6 +805,16 @@ func (f *Fake) DropMessageReplies(drop bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dropMsgReply = drop
+}
+
+// HoldMessageReply makes the next operator-message call deliver its message
+// and withhold the reply until the caller gives up. The returned channel
+// closes once the message is delivered.
+func (f *Fake) HoldMessageReply() <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.holdMsgReply = make(chan struct{})
+	return f.holdMsgReply
 }
 
 // MessageAttempts returns the number of operator-message calls of a session,
