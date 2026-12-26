@@ -91,6 +91,8 @@ Keep bearer tokens and temporary secrets in memory only. Never cache authenticat
 
 Render untrusted fields as text. Mask credentials except at one-time issuance. Do not include credentials in URLs.
 
+A field name that ends in `token` does not make every value under it a credential. In raw JSON views, mask only text and lists under such a name. Show numbers, such as the route setting `BytesPerToken`. Show the fields of an object, such as a provider or alias with the name `my-token`, and apply the same rules to those fields.
+
 ## Logging
 
 Display sanitized errors. Omit request payloads and key material from telemetry.

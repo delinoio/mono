@@ -357,6 +357,58 @@ test("configuration confirmation submits exactly the previewed input", async () 
   expect(screen.queryByRole("button", { name: "Apply revision" })).toBeNull();
 });
 
+test("raw JSON views show token settings and hide token text", async () => {
+  const route = { Provider: "my-token", Model: "m", BytesPerToken: 4 };
+  const alias = { Name: "chat", Routes: [route], Rules: null };
+  mockGateway({
+    "config.get": {
+      Providers: { "my-token": { Kind: "openai", ApiToken: "tok-test-value" } },
+      Aliases: { chat: alias },
+    },
+    "alias.list": [alias],
+    "usage.list": [
+      { ID: "r1", Price: { BytesPerToken: 4 }, Usage: {}, MicroUSD: 0 },
+    ],
+    simulate: { Prices: [{ BytesPerToken: 4 }] },
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  const navigate = (page: string) =>
+    fireEvent.click(within(screen.getByRole("navigation")).getByText(page));
+  // The text of each raw JSON block with the given summary.
+  const raw = async (summary = "View raw JSON") =>
+    (await screen.findByText(summary)).closest("details")?.querySelector("pre")
+      ?.textContent ?? "";
+
+  navigate("Configuration");
+  const workspace = await raw("Full workspace JSON");
+  expect(workspace).toContain('"BytesPerToken": 4');
+  expect(JSON.parse(workspace).Providers["my-token"]).toEqual({
+    Kind: "openai",
+    ApiToken: "••••••",
+  });
+  expect(document.body.textContent).not.toContain("tok-test-value");
+
+  navigate("Aliases");
+  await screen.findByRole("list", { name: "Routes for chat" });
+  fireEvent.click(button("Inspect chat"));
+  expect(await raw()).toContain('"BytesPerToken": 4');
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }),
+  );
+
+  fireEvent.click(button("Simulate"));
+  enter("Virtual key ID", "vk_1");
+  fireEvent.click(button("Simulate routing"));
+  expect(await raw("Raw JSON")).toContain('"BytesPerToken": 4');
+
+  navigate("Usage");
+  fireEvent.click(await screen.findByRole("tab", { name: /records/i }));
+  fireEvent.click(button("Inspect"));
+  expect(await raw()).toContain('"BytesPerToken": 4');
+});
+
 test("the workspace YAML card carries the whole configuration into preview and copy", async () => {
   const config = {
     Providers: {
