@@ -254,6 +254,7 @@
   "sandboxes.labels.list": "Labels",
   "sandboxes.source.baseImage": "{image} base image",
   "sandboxes.source.template": "Template: {name}",
+  "sandboxes.source.templateWithId": "Template {template}: {name}",
   "sandboxes.source.snapshot": "Snapshot {id} · {time}",
   "sandboxes.createDialog.title": "Create a sandbox",
   "sandboxes.createDialog.description": "Choose the source, resources and time limits. The idle and maximum TTL start at 60 minutes and 24 hours; change them as needed.",
