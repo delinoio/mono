@@ -33,11 +33,11 @@
     "@delino/byoa-protocol": "workspace:*"
   },
   "peerDependencies": {
-    "@tauri-apps/api": "3.0.0-alpha.3"
+    "@tauri-apps/api": "3.0.0-alpha.3 || 3.0.0-alpha.4"
   },
   "devDependencies": {
     "@rstest/core": "0.12.6",
-    "@tauri-apps/api": "3.0.0-alpha.3",
+    "@tauri-apps/api": "3.0.0-alpha.4",
     "happy-dom": "21.0.4",
     "typescript": "6.0.3"
   },

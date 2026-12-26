@@ -188,8 +188,6 @@ Only pull requests select `flaky-test`. The planner sets `flakyTest` when the co
 - Node runs changed JavaScript test files and Rstest runs changed TypeScript test files in their package directories, including all cases in each file. Root tooling tests run from the repository root. The job keeps the pinned Go toolchain available for Node fixtures that call Go. Before the Node rounds, build the Gateway console for the Linux dependency checks. Repeated commands bypass Turbo test results. Browser suites follow the [e2e contract](repository-e2e-contract.md#ci).
 - When a changed Rust source contains a test attribute or lives under `tests/`, each round runs `cargo test --workspace --locked` because Rust unit tests share source files with the implementation.
 
-Manual DeliDev builds that embed CEF in Debian packages use the [pinned Tauri CLI backport](apps-delidev-foundation.md#build-and-test). These builds use the published CLI Cargo lockfile.
-
 ## Nightly tests
 
 GitHub Actions schedules [Nightly tests](../.github/workflows/nightly-tests.yml) at 17:17 UTC each day (02:17 in Korea the next day). A maintainer can also start it manually. All jobs require `refs/heads/main`. This workflow has its own concurrency group and does not affect the required `ci-result` check.

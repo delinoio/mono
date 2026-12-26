@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@tanstack/react-query": "5.106.1",
-    "@tauri-apps/api": "3.0.0-alpha.3",
+    "@tauri-apps/api": "3.0.0-alpha.4",
     "delino-ui": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -29,7 +29,7 @@
     "@rsbuild/core": "2.3.10",
     "@rsbuild/plugin-react": "2.1.1",
     "@rstest/core": "0.12.6",
-    "@tauri-apps/cli": "3.0.0-alpha.6",
+    "@tauri-apps/cli": "3.0.0-alpha.7",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
     "@types/node": "24.19.4",

@@ -9,11 +9,11 @@ rust-version.workspace = true
 links = "tauri-plugin-byoa"
 
 [build-dependencies]
-tauri-plugin = { version = "=3.0.0-alpha.4", features = ["build"] }
+tauri-plugin = { version = "=3.0.0-alpha.5", features = ["build"] }
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-tauri = { version = "=3.0.0-alpha.6", default-features = false }
+tauri = { version = "=3.0.0-alpha.7", default-features = false }
 tracing = "0.1"
 
 [[test]]
