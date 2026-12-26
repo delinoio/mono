@@ -869,6 +869,15 @@ func (s *Service) handleCommandResult(ctx context.Context, conn *hub.Conn, res *
 		log.WarnContext(ctx, "agent_command_result_wrong_device")
 		return
 	}
+	if info.kind == cmdImportSnapshot && res.GetError() == nil && res.GetImportSnapshot() == nil {
+		// Only the import result variant confirms the import; an empty one is
+		// enough. Handle any other result without an error as a failed import,
+		// so that no copy is recorded and the waiting create fails.
+		log.WarnContext(ctx, "snapshot_import_result_invalid", slog.String("snapshot_id", info.snapshotID))
+		res = &ownsandv1.AgentCommandResult{CommandId: res.GetCommandId(), Error: &ownsandv1.ErrorDetail{
+			Code: ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, Message: "the import command returned no import result",
+		}}
+	}
 	if info.kind == cmdImportSnapshot {
 		// The import result is terminal, so the import ends when the server
 		// accepts it: a download URL request that arrives while the result is
