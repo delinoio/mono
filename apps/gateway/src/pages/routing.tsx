@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { AccountStatus } from "../accounts";
 import {
   asArray,
@@ -882,6 +882,9 @@ export function ModelsPage({
   const [retirements, setRetirements] = useState<Values[] | null>(null);
   const [retireBusy, setRetireBusy] = useState(false);
   const [retireError, setRetireError] = useState("");
+  // Numbers each `model.retirements` request. Only the latest one may change the
+  // state above, so that a reply for an earlier window cannot replace it.
+  const retireRequest = useRef(0);
 
   // Sync status state
   const [syncStatuses, setSyncStatuses] = useState<
@@ -930,6 +933,7 @@ export function ModelsPage({
   }
 
   async function loadRetirements(lookahead = days) {
+    const request = ++retireRequest.current;
     setRetireBusy(true);
     setRetireError("");
     try {
@@ -939,11 +943,12 @@ export function ModelsPage({
       };
       if (providerFilter !== "all") input.Provider = providerFilter;
       const res = await execute(session, "model.retirements", input);
+      if (request !== retireRequest.current) return;
       setRetirements(asArray<Values>(res.data));
     } catch (error) {
-      setRetireError(friendly(error));
+      if (request === retireRequest.current) setRetireError(friendly(error));
     } finally {
-      setRetireBusy(false);
+      if (request === retireRequest.current) setRetireBusy(false);
     }
   }
 
