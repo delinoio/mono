@@ -428,11 +428,28 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 }
 
 // An agent channel that closes after OpenSession accepted the answer's
-// timing, but before the final decision, fails the call with unavailable. The
-// channel closes before the hub unregisters it, so only the final decision can
-// notice the closure; the session is forgotten and no success is logged.
+// timing, but before the final decision, fails the call with unavailable and
+// names the channel. The channel closes before the hub unregisters it, so the
+// final decision can run before or after the close listeners removed the
+// session; the session is forgotten and no success is logged.
 func TestOpenSessionChannelClosedBeforeFinalDecision(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		unregister bool
+	}{
+		{name: "closed"},
+		{name: "unregistered", unregister: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			openSessionChannelClosedBeforeFinalDecision(t, tc.unregister)
+		})
+	}
+}
+
+func openSessionChannelClosedBeforeFinalDecision(t *testing.T, unregister bool) {
+	t.Helper()
 	env := testenv.New(t)
 	org, agent, sandboxID := runningSandbox(t, env)
 	conn := env.App.Service.Hub.Get(agent.Device.ID)
@@ -444,9 +461,13 @@ func TestOpenSessionChannelClosedBeforeFinalDecision(t *testing.T) {
 		if !answered || !timely {
 			return
 		}
-		// Close the channel without unregistering it: the earlier checks
-		// have passed, and the close listeners have not run yet.
+		// The earlier checks have passed. Close the channel, and in one case
+		// also run the close listeners, which remove the session.
 		hooked.Add(1)
+		if unregister {
+			env.App.Service.Hub.Unregister(conn)
+			return
+		}
 		conn.Close(hub.ErrChannelClosed)
 	})
 	t.Cleanup(func() { env.App.Plane.SetAfterSignalingDecision(nil) })
