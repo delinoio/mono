@@ -94,16 +94,16 @@ Ein `ByoaError` ohne Code bedeutet, dass die Verbindung zu `byoa` vor der Antwor
 
 `byoa` verwirft die Fehlerausgabe des Agenten, da sie Prompts und Pfade enthalten kann. Die Meldung von `byoa` nennt nur den fehlgeschlagenen Schritt:
 
-| Meldung                                                     | Ursache                                                                                                                                                    |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<program> did not start`                                   | Das Betriebssystem konnte das Programm nicht starten. Prüfen Sie die Berechtigungen des Programms und bei einer npm-Installation, ob `node` verfügbar ist. |
-| `the agent did not answer <step> in time`                   | Das Programm wurde gestartet, hat aber nicht geantwortet, zum Beispiel weil es auf die Ersteinrichtung wartet.                                             |
-| `the agent rejected <step> with error <number>`             | Der Agent hat einen Fehler zurückgegeben. Grok, Antigravity und OpenCode melden auf diese Weise auch ein erreichtes Nutzungslimit.                         |
-| `the agent process ended during <step>`                     | Das Programm wurde beendet, zum Beispiel nach einem Absturz oder einer Aktualisierung.                                                                     |
-| `claude ended without a result`                             | Claude Code wurde vor dem Ende der Gesprächsrunde beendet. Eine fehlerhafte Einstellungsdatei ist eine mögliche Ursache.                                   |
-| `codex failed the turn`, `claude failed the turn`           | Die Anfrage an das Modell ist fehlgeschlagen, zum Beispiel wegen eines Netzwerkproblems.                                                                   |
-| `the agent ended the turn before it was complete`           | Der Agent hat seine Gesprächsrunde ohne Ergebnis beendet.                                                                                                  |
-| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration` | Korrigieren oder entfernen Sie diese Umgebungsvariable.                                                                                                    |
+| Meldung                                                                   | Ursache                                                                                                                                                    |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<program> did not start`                                                 | Das Betriebssystem konnte das Programm nicht starten. Prüfen Sie die Berechtigungen des Programms und bei einer npm-Installation, ob `node` verfügbar ist. |
+| `the agent did not answer <step> in time`                                 | Das Programm wurde gestartet, hat aber nicht geantwortet, zum Beispiel weil es auf die Ersteinrichtung wartet.                                             |
+| `the agent rejected <step> with error <number>`                           | Der Agent hat einen Fehler zurückgegeben. Grok, Antigravity und OpenCode melden auf diese Weise auch ein erreichtes Nutzungslimit.                         |
+| `the agent process ended during <step>`                                   | Das Programm wurde beendet, zum Beispiel nach einem Absturz oder einer Aktualisierung.                                                                     |
+| `claude ended without a result`                                           | Claude Code wurde vor dem Ende der Gesprächsrunde beendet. Eine fehlerhafte Einstellungsdatei ist eine mögliche Ursache.                                   |
+| `codex could not complete the turn`, `claude could not complete the turn` | Die Anfrage an das Modell ist fehlgeschlagen, zum Beispiel wegen eines Netzwerkproblems.                                                                   |
+| `the agent ended the turn before it was complete`                         | Der Agent hat seine Gesprächsrunde ohne Ergebnis beendet.                                                                                                  |
+| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration`               | Korrigieren oder entfernen Sie diese Umgebungsvariable.                                                                                                    |
 
 Um die Ursache zu ermitteln, führen Sie den Agenten selbst im selben Verzeichnis mit demselben Prompt aus.
 

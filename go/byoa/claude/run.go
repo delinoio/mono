@@ -466,5 +466,5 @@ func (r *run) result(m message) (byoav1.RunOutcome, error) {
 			Code: byoav1.ErrorCode_ERROR_CODE_USAGE_LIMIT_REACHED, Message: "claude reached a usage limit", RetryTime: r.limitReset,
 		}
 	}
-	return 0, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED, "claude failed the turn")
+	return 0, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED, "claude could not complete the turn")
 }

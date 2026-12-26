@@ -94,16 +94,16 @@ Un `ByoaError` sin código significa que la conexión con `byoa` se cerró antes
 
 `byoa` descarta la salida de error del agente porque puede contener instrucciones y rutas. El mensaje de `byoa` solo indica el paso que falló:
 
-| Mensaje                                                     | Causa                                                                                                                                |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `<program> did not start`                                   | El sistema operativo no pudo iniciar el programa. Compruebe sus permisos y, si usted lo instaló con npm, que `node` esté disponible. |
-| `the agent did not answer <step> in time`                   | El programa se inició, pero no respondió, por ejemplo, porque está esperando a que se complete su configuración inicial.             |
-| `the agent rejected <step> with error <number>`             | El agente devolvió un error. Grok, Antigravity y OpenCode también indican de esta forma que se ha alcanzado un límite de uso.        |
-| `the agent process ended during <step>`                     | El programa se detuvo, por ejemplo, tras un fallo o una actualización.                                                               |
-| `claude ended without a result`                             | Claude Code se detuvo antes de que terminara el turno. Una posible causa es un archivo de configuración incorrecto.                  |
-| `codex failed the turn`, `claude failed the turn`           | La solicitud al modelo falló, por ejemplo, por un problema de red.                                                                   |
-| `the agent ended the turn before it was complete`           | El agente terminó el turno sin obtener un resultado.                                                                                 |
-| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration` | Corrija o elimine esta variable de entorno.                                                                                          |
+| Mensaje                                                                   | Causa                                                                                                                                |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `<program> did not start`                                                 | El sistema operativo no pudo iniciar el programa. Compruebe sus permisos y, si usted lo instaló con npm, que `node` esté disponible. |
+| `the agent did not answer <step> in time`                                 | El programa se inició, pero no respondió, por ejemplo, porque está esperando a que se complete su configuración inicial.             |
+| `the agent rejected <step> with error <number>`                           | El agente devolvió un error. Grok, Antigravity y OpenCode también indican de esta forma que se ha alcanzado un límite de uso.        |
+| `the agent process ended during <step>`                                   | El programa se detuvo, por ejemplo, tras un fallo o una actualización.                                                               |
+| `claude ended without a result`                                           | Claude Code se detuvo antes de que terminara el turno. Una posible causa es un archivo de configuración incorrecto.                  |
+| `codex could not complete the turn`, `claude could not complete the turn` | La solicitud al modelo falló, por ejemplo, por un problema de red.                                                                   |
+| `the agent ended the turn before it was complete`                         | El agente terminó el turno sin obtener un resultado.                                                                                 |
+| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration`               | Corrija o elimine esta variable de entorno.                                                                                          |
 
 Para encontrar la causa, ejecute el agente directamente en el mismo directorio y con la misma instrucción.
 
