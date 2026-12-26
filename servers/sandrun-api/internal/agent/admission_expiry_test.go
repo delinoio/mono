@@ -587,3 +587,16 @@ func TestReconcileAdmissionWithinEndedBoundKeepsEntry(t *testing.T) {
 		t.Fatal("the poller kept the committed entry")
 	}
 }
+
+// TestBoundedLeaseEndsAtOnceForEndedBound checks that no work starts under a
+// bound that has already ended.
+func TestBoundedLeaseEndsAtOnceForEndedBound(t *testing.T) {
+	t.Parallel()
+	bound, cancel := context.WithCancel(t.Context())
+	cancel()
+	ctx, stop := boundedLease(t.Context(), bound)
+	defer stop()
+	if ctx.Err() == nil {
+		t.Fatal("the context of an ended bound is still live")
+	}
+}
