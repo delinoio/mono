@@ -529,6 +529,13 @@ func TestColdCreateRejectionLockOrderWithProfileDeletion(t *testing.T) {
 		deleted := startDeletion(t, w, c.profileID)
 		deletionPID := c.deletionLock.wait(t, "the deletion transaction")
 		waitForLockWaiter(t, w.env, lockWait{blockerPID: settlementPID, waiterPID: deletionPID})
+		// The deletion commits its claim of the work before the transaction that
+		// deletes the profile and ends the queued requests. The dispatcher can
+		// start the requeued request again between the two, so stop dispatch: a
+		// link that is being removed takes no new runner.
+		if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE ownsand_links SET removing = true WHERE organization_id = $1", w.org.ID); err != nil {
+			t.Fatal(err)
+		}
 		c.bindAttempt.release()
 
 		awaitDeletion(t, w.env, deleted)
