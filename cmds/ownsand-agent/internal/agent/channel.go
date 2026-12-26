@@ -41,6 +41,7 @@ type conn struct {
 	mu       sync.Mutex
 	acked    time.Time
 	sentHB   uint64
+	load     sysinfo.LoadSampler
 	// sendMu orders the admission of an envelope against the closure of
 	// done, so that a closed connection accepts nothing. It guards no other
 	// state and is never held while close cancels the stream.
@@ -184,6 +185,8 @@ func (a *Agent) runChannel(ctx context.Context) (uptime time.Duration, err error
 		a.logger.Info("agent channel disconnected", "generation", c.gen)
 	}()
 
+	initialCapabilities.HostLoad = c.load.Sample()
+	initialCapabilities.NewWorkPaused = a.NewWorkPaused()
 	a.setCapabilities(cctx, c, initialCapabilities.GetCapabilities())
 	initialReportAt := time.Now()
 	a.mu.Lock()
@@ -292,6 +295,7 @@ func (a *Agent) heartbeats(ctx context.Context, c *conn, cancel context.CancelFu
 		c.mu.Unlock()
 		if !c.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_Heartbeat{Heartbeat: &ownsandv1.Heartbeat{
 			Sequence: seq, UpdateState: state, UpdateTargetVersion: target,
+			HostLoad: c.load.Sample(), NewWorkPaused: a.NewWorkPaused(),
 		}}}) {
 			return
 		}
@@ -524,6 +528,7 @@ func (a *Agent) sampleCapabilities(ctx context.Context) (*ownsandv1.CapabilityRe
 		AgentVersion:         version.Version,
 		ResumeFenceSupported: true,
 		PauseFenceSupported:  true,
+		NewWorkPaused:        a.NewWorkPaused(),
 		Capabilities: &ownsandv1.DeviceCapabilities{
 			LogicalCpuCount:             sysinfo.LogicalCPUs(),
 			MemoryMib:                   sysinfo.MemoryMiB(),

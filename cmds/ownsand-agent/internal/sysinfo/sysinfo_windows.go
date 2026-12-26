@@ -24,13 +24,14 @@ type memoryStatusEx struct {
 
 var procGlobalMemoryStatusEx = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
 
-func memoryBytes() (uint64, error) {
+func memoryBytes() (uint64, error) { st, err := physicalMemory(); return st.TotalPhys, err }
+func physicalMemory() (memoryStatusEx, error) {
 	st := memoryStatusEx{Length: uint32(unsafe.Sizeof(memoryStatusEx{}))}
 	r, _, err := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&st)))
 	if r == 0 {
-		return 0, err
+		return memoryStatusEx{}, err
 	}
-	return st.TotalPhys, nil
+	return st, nil
 }
 
 func freeDiskBytes(dir string) (int64, error) {
@@ -43,4 +44,25 @@ func freeDiskBytes(dir string) (int64, error) {
 		return 0, err
 	}
 	return clampFreeBytes(free, 1), nil
+}
+
+func availableBytes() (uint64, error) {
+	st, err := physicalMemory()
+	return st.AvailPhys, err
+}
+
+var procGetSystemTimes = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetSystemTimes")
+
+func readCPU() cpuTimes {
+	// GetSystemTimes covers only the calling processor group on larger hosts.
+	if LogicalCPUs() > 64 {
+		return cpuTimes{}
+	}
+	var idle, kernel, user uint64
+	ok, _, _ := procGetSystemTimes.Call(uintptr(unsafe.Pointer(&idle)), uintptr(unsafe.Pointer(&kernel)), uintptr(unsafe.Pointer(&user)))
+	if ok == 0 {
+		return cpuTimes{}
+	}
+	// Kernel time includes idle time.
+	return cpuTimes{idle: idle, total: kernel + user}
 }

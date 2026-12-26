@@ -353,6 +353,12 @@ A sandbox that is `UNREACHABLE` also reports its last known state in `last_known
 
 A deleted snapshot has no terminal state: its record is removed. A snapshot whose local copy was removed with its device keeps its record only while it is exported or another device holds a registered imported copy of it; its `device_id` (the source device reference) is then empty. An empty `device_id` does not mean that no device holds a copy: imported copies can remain on other devices. The control plane also clears `device_id` of an exported snapshot when the state report of the source device no longer lists the original. Removing a device that only holds an imported copy keeps `device_id`. Removing the last holder of a snapshot that has no usable export deletes its record and the templates that reference it. A failed export verification that leaves a snapshot with an empty `device_id` without a usable export and without a registered copy deletes them too. The record stays while a sandbox is still being created from the snapshot, and it is deleted afterwards if that creation leaves no copy.
 
+### Placement signals and enrollment scope
+
+An optional nonempty `EnrollRequest.expected_organization_id` binds first enrollment and retries to the selected organization. A mismatch has the same result as an invalid token. When it is present, a fresh valid token and the same device public key can recover the original device ID after an earlier token expires. A new token is consumed even on recovery. No device session credential is returned. Legacy callers can omit the field and keep their original enrollment behavior.
+
+`CapabilityReport` and `Heartbeat` carry the device's current `new_work_paused` flag and optional `HostLoad`. A load sample describes all processes together. CPU is the share of busy ticks in thousandths since the preceding sample. Available memory is in MiB. An omitted measurement means unknown. No process names, commands or file data cross this boundary.
+
 ## Storage
 
 The schemas define no storage. The [control plane contract](servers-ownsand-api-foundation.md#storage) and the [agent contract](cmds-ownsand-agent-foundation.md#storage) own persisted data.

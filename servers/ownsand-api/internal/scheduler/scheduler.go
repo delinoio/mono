@@ -85,13 +85,16 @@ type Request struct {
 
 // Device is one enrolled device with what the caller knows about it.
 type Device struct {
-	ID           string
-	Online       bool
-	LiveChannel  bool
-	HostOS       ownsandv1.HostOs
-	Arch         ownsandv1.Arch
-	Capabilities *ownsandv1.DeviceCapabilities
-	Limits       *ownsandv1.DeviceLimits
+	ID            string
+	Online        bool
+	LiveChannel   bool
+	NewWorkPaused bool
+	HostLoad      *ownsandv1.HostLoad
+	LoadTime      time.Time
+	HostOS        ownsandv1.HostOs
+	Arch          ownsandv1.Arch
+	Capabilities  *ownsandv1.DeviceCapabilities
+	Limits        *ownsandv1.DeviceLimits
 	// Allocation counts CREATING, RUNNING, PAUSED and DELETING sandboxes by
 	// stored agent state, including macOS guests. A PAUSED sandbox without a VM
 	// counts its disk and its saved memory state only.
@@ -286,6 +289,12 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	if d.VersionRevoked {
 		return Transient, "the device runs a revoked agent version"
 	}
+	if d.NewWorkPaused {
+		return Transient, "the device paused new work"
+	}
+	if load := d.freshLoad(now); load.GetAvailableMemoryMib() >= 0 && load != nil && load.AvailableMemoryMib != nil && load.GetAvailableMemoryMib() < memory {
+		return Transient, "the host has insufficient available memory"
+	}
 	alloc := d.Allocation
 	if alloc == nil {
 		alloc = &ownsandv1.DeviceAllocation{}
@@ -418,21 +427,39 @@ func compareShares(a, b resourceShare) int {
 	return cmp.Compare(aLow, bLow)
 }
 
-// share returns the allocated share of the device's most constrained resource.
-func share(d Device) resourceShare {
+func (d Device) freshLoad(now time.Time) *ownsandv1.HostLoad {
+	if age := now.Sub(d.LoadTime); age < 0 || age >= 45*time.Second {
+		return nil
+	}
+	return d.HostLoad
+}
+
+// share takes the worse of reserved capacity and observed pressure. Adding
+// them would count busy sandboxes twice.
+func share(d Device, now time.Time) resourceShare {
 	alloc := d.Allocation
-	return slices.MaxFunc([]resourceShare{
+	shares := []resourceShare{
 		newResourceShare(allocatedVCPU(alloc), validate.EffectiveVCPULimit(d.Limits)),
 		newResourceShare(alloc.GetMemoryMib(), d.Limits.GetMemoryMib()),
 		newResourceShare(alloc.GetDiskGib(), d.Limits.GetDiskGib()),
-	}, compareShares)
+	}
+	if load := d.freshLoad(now); load != nil {
+		if cpu := load.GetCpuBusyPerMille(); cpu <= 1000 {
+			shares = append(shares, newResourceShare(int64(cpu), 1000))
+		}
+		total := d.Capabilities.GetMemoryMib()
+		if free := load.GetAvailableMemoryMib(); load.AvailableMemoryMib != nil && free >= 0 && free <= total && total > 0 {
+			shares = append(shares, newResourceShare(total-free, total))
+		}
+	}
+	return slices.MaxFunc(shares, compareShares)
 }
 
 // Place selects a device. Among eligible devices it prefers the snapshot
 // device when memory state can restore there, and otherwise a device that
 // reports support for the macOS hardware model of an exported snapshot over
 // one that does not report the model yet, then the device with the lowest
-// allocated share of its most constrained resource, then the lowest device
+// share of its most constrained resource, then the lowest device
 // ID. With req.DeviceID it checks only that device. The
 // error code is unavailable when a device could run the request after a
 // transient condition ends and failed_precondition otherwise.
@@ -477,7 +504,7 @@ func Place(req Request, devices []Device, now time.Time) (Decision, error) {
 		if ui != uj {
 			return uj
 		}
-		if order := compareShares(share(eligible[i]), share(eligible[j])); order != 0 {
+		if order := compareShares(share(eligible[i], now), share(eligible[j], now)); order != 0 {
 			return order < 0
 		}
 		return eligible[i].ID < eligible[j].ID

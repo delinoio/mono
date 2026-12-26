@@ -240,8 +240,9 @@ func validID(id string) error {
 // Identity is the device identity. Secret: the private key never leaves the
 // device and is never logged.
 type Identity struct {
-	DeviceID       string `json:"device_id"`
-	OrganizationID string `json:"organization_id"`
+	PendingOrganizationID string `json:"pending_organization_id,omitempty"`
+	DeviceID              string `json:"device_id"`
+	OrganizationID        string `json:"organization_id"`
 	// PrivateKeySeed is the 32-byte Ed25519 seed.
 	PrivateKeySeed []byte `json:"private_key_seed"`
 }
@@ -317,7 +318,8 @@ type RunningRevocation struct {
 
 // AgentState is the agent record apart from the identity.
 type AgentState struct {
-	APIURL string `json:"api_url"`
+	NewWorkPaused bool   `json:"new_work_paused,omitempty"`
+	APIURL        string `json:"api_url"`
 	// StateEpoch is a UUID v7 created when the agent starts with a lost or
 	// reset state directory.
 	StateEpoch string `json:"state_epoch"`

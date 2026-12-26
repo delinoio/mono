@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/cpclient"
@@ -97,6 +98,7 @@ type Agent struct {
 	removal         chan struct{}
 	removalOnce     sync.Once
 	status          Status
+	newWorkPaused   atomic.Bool
 
 	// statusMu serializes the status file writes and fences them during
 	// the device removal (see stopStatusWriter). It is acquired before mu.
@@ -185,7 +187,7 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.Sandboxes.SetCreateGate(updateGate{a.updater})
+	a.Sandboxes.SetCreateGate(updateGate{a.updater, &a.newWorkPaused})
 	httpClient := snapxfer.NewHTTPClient(30 * time.Minute)
 	a.transfer = &snapxfer.Transfer{HTTP: httpClient, URLs: a, Logger: opts.Logger, TempDir: opts.Store.Path(store.SnapshotsDir)}
 	if opts.NewDataPath != nil {
@@ -193,8 +195,15 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 	} else {
 		a.dataPath = NoDataPath{}
 	}
-	if st, err := opts.Store.LoadAgent(); err == nil && len(st.STUNURLs) > 0 {
-		a.dataPath.Configure(st.STUNURLs)
+	st, err := opts.Store.LoadAgent()
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if st != nil {
+		a.newWorkPaused.Store(st.NewWorkPaused)
+		if len(st.STUNURLs) > 0 {
+			a.dataPath.Configure(st.STUNURLs)
+		}
 	}
 	return a, nil
 }
@@ -221,9 +230,15 @@ func (a *Agent) loadLastConnected() time.Time {
 }
 
 // updateGate maps update errors to command errors.
-type updateGate struct{ u *update.Updater }
+type updateGate struct {
+	u      *update.Updater
+	paused *atomic.Bool
+}
 
 func (g updateGate) BeginCreate() (func(), error) {
+	if g.paused.Load() {
+		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "new work is paused on this device"}
+	}
 	release, err := g.u.BeginCreate()
 	if err != nil {
 		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: err.Error()}
