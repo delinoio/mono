@@ -1,0 +1,54 @@
+# SandFlow execution adapters
+
+## Scope
+
+`servers/sandflow-api/internal/executor/` connects the workflow engine to the public SandCrew and SandRun APIs. The engine owns triggers, decisions, approvals, retries and the durable run ledger.
+
+## Runtime and Language
+
+The adapters run in the Go API service. Only a SandRun guest runs a command or evaluates workflow TypeScript. Workflow code never runs in the service.
+
+## Users and Operators
+
+A workflow owner selects a SandRun organization and a Linux dev session profile. The profile must be eligible for SandCrew and its image must supply `/usr/local/bin/sje` for TypeScript. The owner or organization configures a vendor credential in SandCrew. Operators configure the two API origins and Logto machine credentials through Infisical.
+
+## Interfaces and Contracts
+
+- The service binds the authenticated owner, organization, runner profile and agent vendor to an executor for each workflow. A prompt, script or agent response cannot select another actor.
+- A manager starts a fresh read-only SandCrew session per run. Its first prompt carries the goal, constraints and workflow memory. The engine sends subsequent decisions to that same session with the results of completed work. A failed manager can restart in a fresh session. A worker agent gets a separate session. Both use the attempt's UUID v7 as the SandCrew client request or message ID. Each poll reads a page of transcript events after its saved cursor. Only a completed turn with an end-of-turn stop reason can succeed. A manager must return a JSON decision for the engine to validate. A worker returns text and the session ID, which the owner can use to inspect the full conversation.
+- A command or SJE evaluation gets a disposable SandRun dev session. Persist the session identity before dispatch. Once the session is running, record a new UUID v7 for the exec before starting it. A continuation attaches to the same exec and resumes at the saved byte offsets. A missing result or a gap in output fails the attempt. The adapter does not issue a replacement command. A lost session creation response can leave an empty session until its idle deadline because the public creation RPC has no idempotency key.
+- TypeScript uses the [workflow SDK](packages-sandflow-sdk.md) replay protocol. Upload the generated module as a private file in the guest and run SJE with a 30-second guest timeout. The adapter limits SJE output to 4 MiB and command and agent output to 512 KiB each. Commands accept an argument array. A nonzero exit, signal, timeout or start failure preserves available output and fails the attempt. Record the result before deleting the disposable session.
+- A queue wait or an unfinished turn is pending. A failure pauses the run unless the owner explicitly configured retries. Retrying after an unknown outcome can repeat external effects. Callers must make those effects idempotent.
+
+## Storage
+
+The engine stores opaque continuation state with the attempt, including the session, device, transcript cursor, exec ID and any partial output. SandCrew retains the transcript under its own policy. Guest files are ephemeral. Only the workflow's explicit memory and recorded results travel between sessions.
+
+## Security
+
+Use the Logto client credentials grant for each target resource with its own scope, `sandcrew:act-for-user` or `sandrun:act-for-user`, and send the owner's subject in `Delino-Acting-User`. Never follow redirects with a credential. Only the owner can inspect private results. SandCrew owns vendor credentials. The adapter does not forward service credentials, personal tokens or session secrets to guests. A management session cannot authorize its own work.
+
+## Logging
+
+Use structured logs with attempt ID, operation and status. Omit command arguments, prompts, transcripts, output, memory, raw upstream errors and credentials.
+
+## Build and Test
+
+Run `go test ./servers/sandflow-api/internal/executor`. The tests exercise the public RPC boundary, delegated identity, continuation after interruption, terminal outcomes and cleanup. Release validation requires a linked SandRun organization, an eligible guest image, a SandCrew credential and the configured machine scopes.
+
+## Dependencies and Integrations
+
+Use the generated SandCrew client and the [SandRun Go SDK](packages-sandrun-sdk-foundation.md). SandRun and SandCrew own membership checks and device assignment. SandFlow does not connect to devices directly.
+
+## Change Triggers
+
+Update this contract with changes to delegated permissions, execution policy, output limits or the continuation format. Keep the engine, SDK and RPC contracts aligned.
+
+## References
+
+- [SandFlow](project-sandflow.md)
+- [Workflow engine](servers-sandflow-engine.md)
+- [SandCrew RPCs](protos-sandcrew-api-contract.md)
+- [SandRun RPCs](protos-sandrun-api-contract.md)
+- [Authentication](repository-auth-contract.md)
+- [Repository defaults](repository-defaults.md)

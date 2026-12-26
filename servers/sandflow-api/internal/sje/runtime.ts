@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+// SJE drains the job queue before it exits. A new operation leaves its
+// promise pending. Every branch that reaches a suspension emits its call
+// in order, including branches of Promise.all.
+const __sandflowEmit = console.log.bind(console);
+const __sandflowJournal = (value) =>
+  __sandflowEmit("sandflow:" + JSON.stringify(value));
+let __sandflowOrdinal = 0;
+const __sandflowBatch = [];
+
+function __sandflowCall(kind, name, payload, options = {}) {
+  const ordinal = ++__sandflowOrdinal;
+  const { retries = 0, group = "", parent = 0 } = options;
+  __sandflowJournal({
+    step: { ordinal, kind, name, payload, retries, group, parent },
+  });
+  const previous = __sandflowData.history[ordinal - 1];
+  if (!previous || previous.pending) return new Promise(() => {});
+  // A sibling may need several microtasks to reach its first SDK call.
+  // Releasing a result sooner could move the next call ahead of that sibling.
+  return new Promise((resolve, reject) => {
+    __sandflowBatch.push(() =>
+      previous.failed ? reject(previous.result) : resolve(previous.result),
+    );
+    if (!previous.moreInBatch) {
+      const batch = __sandflowBatch.splice(0);
+      queueMicrotask(() => batch.forEach((finish) => finish()));
+    }
+  });
+}
+
+function command(name, command, options) {
+  return __sandflowCall("command", name, { command }, options);
+}
+
+function agent(name, prompt, options) {
+  return __sandflowCall("agent", name, { prompt }, options);
+}
+
+function sleep(ms, options) {
+  return __sandflowCall("sleep", "Sleep", { ms }, options);
+}
+
+function waitForEvent(event, options) {
+  return __sandflowCall("event", event, { event }, options);
+}
+
+function approval(name, prompt, options) {
+  return __sandflowCall("approval", name, { prompt }, options);
+}
+
+async function __sandflowRun(workflow) {
+  try {
+    const output = await workflow(__sandflowData.input);
+    __sandflowJournal({ output: output === undefined ? null : output });
+  } catch {
+    // A failure must invalidate any operations emitted earlier in the turn.
+    __sandflowEmit("failed");
+  }
+}
+
+// Keep accidental use of host time or random state out of control flow.
+// The sandbox and the service's journal validation are the trust boundary.
+function __sandflowNondeterministic() {
+  throw new Error("Use workflow input or a recorded operation instead");
+}
+Math.random = __sandflowNondeterministic;
+globalThis.Date = __sandflowNondeterministic;
+console.log = () => {};
