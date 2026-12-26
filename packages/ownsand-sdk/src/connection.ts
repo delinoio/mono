@@ -669,8 +669,9 @@ function loggingInterceptor(
  * The wrapper owns the lock of the original body. It releases that lock when
  * the source ends or fails, and as soon as it has asked the source to cancel
  * (after an abort or a cancel of the wrapper). It never waits for the
- * `cancel()` promise: a source whose cancellation never settles must neither
- * delay the abort nor keep the original body locked.
+ * `cancel()` promise and ignores its rejection: a source whose cancellation
+ * never settles must neither delay the abort or a cancel of the wrapper nor
+ * keep the original body locked.
  */
 function abortableBody(
   body: ReadableStream<Uint8Array>,
@@ -735,9 +736,9 @@ function abortableBody(
       },
       cancel(reason) {
         finish();
-        const canceled = reader.cancel(reason);
+        // Not returned: the caller's `cancel()` would wait for the source.
+        void reader.cancel(reason).catch(() => {});
         release();
-        return canceled;
       },
     },
     { highWaterMark: 0 },
