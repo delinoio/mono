@@ -57,7 +57,7 @@ func (s *Service) reconcilePendingSubscriptionCancellations(ctx context.Context)
 		s.logger.WarnContext(ctx, "billing_subscription_cancellation_budget_spent",
 			slog.Int64("elapsed_ms", spent.Milliseconds()), slog.Int64("budget_ms", budget.Milliseconds()),
 			slog.Int("attempted", attempted), slog.Int("failed", failed))
-		return s.cancellationPassError(firstErr, failed)
+		return cancellationPassError(firstErr, failed, nil)
 	}
 	// The first scan continues after the cursor; the second wraps to the
 	// candidates up to the cursor, which the previous pass tried first.
@@ -71,7 +71,7 @@ func (s *Service) reconcilePendingSubscriptionCancellations(ctx context.Context)
 		}
 		for {
 			if err := ctx.Err(); err != nil {
-				return errors.Join(firstErr, err)
+				return cancellationPassError(firstErr, failed, err)
 			}
 			spent := s.elapsed().Sub(started)
 			if spent >= budget {
@@ -88,11 +88,11 @@ func (s *Service) reconcilePendingSubscriptionCancellations(ctx context.Context)
 					errors.Is(err, context.DeadlineExceeded) {
 					return budgetSpent(s.elapsed().Sub(started))
 				}
-				return errors.Join(firstErr, err)
+				return cancellationPassError(firstErr, failed, err)
 			}
 			for _, id := range ids {
 				if err := ctx.Err(); err != nil {
-					return err
+					return cancellationPassError(firstErr, failed, err)
 				}
 				if spent := s.elapsed().Sub(started); spent >= budget {
 					return budgetSpent(spent)
@@ -102,7 +102,7 @@ func (s *Service) reconcilePendingSubscriptionCancellations(ctx context.Context)
 				if ctxErr := ctx.Err(); ctxErr != nil {
 					// The worker stopped this attempt, so it did not
 					// reach a result: the next pass starts at this row.
-					return ctxErr
+					return cancellationPassError(firstErr, failed, ctxErr)
 				}
 				cursor := id
 				s.subscriptionCancellationCursor = &cursor
@@ -119,16 +119,39 @@ func (s *Service) reconcilePendingSubscriptionCancellations(ctx context.Context)
 			after = ids[len(ids)-1]
 		}
 	}
-	return s.cancellationPassError(firstErr, failed)
+	return cancellationPassError(firstErr, failed, nil)
 }
 
 var errSubscriptionCancellationBudgetSpent = errors.New("subscription cancellation budget spent")
 
-func (s *Service) cancellationPassError(firstErr error, failed int) error {
-	if firstErr == nil {
-		return nil
+// subscriptionCancellationFailures reports the failed candidates of a pass.
+// The worker reads the type to log them also when the error matches a context
+// error: cause can be the worker stop, and first can be the timeout of one
+// attempt.
+type subscriptionCancellationFailures struct {
+	failed int
+	first  error
+	// cause is the error that ended the pass early, or nil.
+	cause error
+}
+
+func (e *subscriptionCancellationFailures) Error() string {
+	msg := fmt.Sprintf("%d pending subscription cancellations failed: %v", e.failed, e.first)
+	if e.cause != nil {
+		msg += fmt.Sprintf("; the pass ended early: %v", e.cause)
 	}
-	return fmt.Errorf("%d pending subscription cancellations failed: %w", failed, firstErr)
+	return msg
+}
+
+func (e *subscriptionCancellationFailures) Unwrap() []error { return []error{e.first, e.cause} }
+
+// cancellationPassError returns the result of a pass: cause alone when no
+// attempt failed.
+func cancellationPassError(firstErr error, failed int, cause error) error {
+	if firstErr == nil {
+		return cause
+	}
+	return &subscriptionCancellationFailures{failed: failed, first: firstErr, cause: cause}
 }
 
 // pendingSubscriptionCancellations returns the next candidates in ID order
