@@ -358,6 +358,26 @@ describe("router", () => {
     expect(parseRoute("/orgs/o1/constructor").id).toBe(RouteId.NotFound);
     expect(parseRoute("/orgs/%/requests").id).toBe(RouteId.NotFound);
   });
+
+  test("does not take a later segment as an empty organization ID", () => {
+    for (const path of [
+      "/orgs//requests",
+      "/orgs//members",
+      "/orgs//abc",
+      "/orgs//",
+    ]) {
+      expect(parseRoute(path)).toEqual({ id: RouteId.NotFound });
+    }
+    // Empty segments after a nonempty organization ID are still ignored.
+    expect(parseRoute("/orgs/abc/")).toEqual({
+      id: RouteId.Overview,
+      organizationId: "abc",
+    });
+    expect(parseRoute("/orgs/abc//members")).toEqual({
+      id: RouteId.Members,
+      organizationId: "abc",
+    });
+  });
 });
 
 describe("roles", () => {
