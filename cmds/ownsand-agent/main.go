@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/agent"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/cpclient"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/management"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/runtimes"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/service"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
@@ -48,6 +50,7 @@ const usage = `Usage: ownsand-agent <command> [flags]
 Commands:
   enroll         Enroll the device with a one-time enrollment token (stdin or --token-file).
   run            Run the agent service.
+  impact         List live sandboxes and local data affected by removal as JSON.
   status         Print the enrollment, connection, sandbox and update state.
   image install  Download the signed Linux image or reuse a local one.
   image build    Build the macOS or Windows base image locally (needs root
@@ -275,6 +278,8 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 			return runLaunchd(cfg)
 		}
 		return runService(cfg)
+	case "impact":
+		return printImpact(cfg, stdout, stderr)
 	case "status":
 		return status(cfg, stdout, stderr, c)
 	case "reset":
@@ -387,6 +392,16 @@ func runAgentOutcome(ctx context.Context, cfg config.Config) (code int, updated 
 func runAgentWithInstaller(ctx context.Context, cfg config.Config, installer update.Installer, processors ...sdklog.Processor) (code int, updated bool) {
 	logger, shutdown := runtimelog.New(os.Stderr, cfg.LogLevel, runtimelog.Agent, processors...)
 	defer shutdown()
+	if cfg.Runtime != config.RuntimeKindProcess && cfg.Runtime != config.RuntimeKindUnspecified {
+		claim, err := management.Claim()
+		if err != nil {
+			logger.Error("cannot claim the system agent instance", "error", err)
+			return exitError, false
+		}
+		if claim != nil {
+			defer claim.Close()
+		}
+	}
 	st, err := store.Open(cfg.StateDir)
 	if err != nil {
 		var rejection *store.StatePathError
@@ -413,7 +428,16 @@ func runAgentWithInstaller(ctx context.Context, cfg config.Config, installer upd
 		logger.Info("finished a confirmed device removal; the device is not enrolled")
 		return exitNotEnrolled, false
 	}
-	id, err := st.LoadIdentity()
+	local, err := management.Start(ctx, cfg, st, logger)
+	if err != nil {
+		logger.Error("local management startup failed", "error", err)
+		return exitError, false
+	}
+	defer local.Close()
+	id, err := local.Identity(ctx)
+	if ctx.Err() != nil {
+		return exitOK, false
+	}
 	switch {
 	case errors.Is(err, store.ErrNotFound) || (err == nil && id.DeviceID == ""):
 		logger.Error("the device is not enrolled; run `ownsand-agent enroll`")
@@ -472,6 +496,7 @@ func runAgentWithInstaller(ctx context.Context, cfg config.Config, installer upd
 		logger.Error("agent start failed", "error", err)
 		return exitError, false
 	}
+	local.Attach(a)
 	logger.Info("agent starting", "agent_version", version.Version, "device_id", id.DeviceID, "runtime", cfg.Runtime.String())
 	switch err := a.Run(ctx); {
 	case errors.Is(err, agent.ErrRemoved):
@@ -516,6 +541,22 @@ func controlPlaneDisplayURL(rawURL string) (string, bool) {
 	}
 	u.User = nil
 	return u.String(), true
+}
+
+func printImpact(cfg config.Config, stdout, stderr io.Writer) int {
+	st, err := store.OpenForRead(cfg.StateDir)
+	if err == nil {
+		var inv management.Inventory
+		inv, err = management.Impact(st)
+		if err == nil {
+			err = json.NewEncoder(stdout).Encode(inv)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "ownsand-agent: inspect removal impact:", err)
+		return exitError
+	}
+	return exitOK
 }
 
 func status(cfg config.Config, stdout, stderr io.Writer, c colors) int {
@@ -746,7 +787,7 @@ func servicePrint(stateDir string, stdout, stderr io.Writer) int {
 // flagsOnlyCommand reports whether the command accepts flags and no operands.
 func flagsOnlyCommand(cmd string) bool {
 	switch cmd {
-	case "enroll", "run", "reset", "image build", "image install", "status", "service print", "service install", "service migrate", "service prepare", "version":
+	case "enroll", "run", "reset", "image build", "image install", "status", "impact", "service print", "service install", "service migrate", "service prepare", "version":
 		return true
 	}
 	return false
