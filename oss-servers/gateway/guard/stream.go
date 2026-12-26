@@ -159,6 +159,10 @@ type field struct {
 }
 type fragments map[string][]field
 
+// placeholder names the group of empty tool inputs that stream fragments
+// replace.
+const placeholder = "placeholder"
+
 func (p fragments) collect(group string, obj map[string]any, key string) {
 	if _, ok := obj[key].(string); ok {
 		p[group] = append(p[group], field{obj, key})
@@ -218,6 +222,18 @@ func (p fragments) add(obj map[string]any) error {
 				return err
 			}
 			p.call(group+"/"+n, fn)
+		}
+	}
+	// An Anthropic stream starts a tool use block with an empty input and sends
+	// its arguments as partial_json fragments.
+	if block, ok := obj["content_block"].(map[string]any); ok && text(obj, "type") == "content_block_start" {
+		if input, ok := block["input"].(map[string]any); ok && len(input) == 0 {
+			n, err := index(obj, "index", 0)
+			if err != nil {
+				return err
+			}
+			group := "message/" + n + "/" + placeholder
+			p[group] = append(p[group], field{block, "input"})
 		}
 	}
 	// Responses and Anthropic have independent output and content indexes.
@@ -289,7 +305,10 @@ func (p fragments) call(group string, fn map[string]any) {
 // form.
 func (p fragments) check(g *inspector) (func(), error) {
 	var undo []func()
-	for _, fields := range p {
+	for group, fields := range p {
+		if strings.HasSuffix(group, placeholder) {
+			continue
+		}
 		var all strings.Builder
 		isName := fields[0].key == "name"
 		for _, f := range fields {
@@ -300,6 +319,15 @@ func (p fragments) check(g *inspector) (func(), error) {
 					return nil, ErrPayload
 				}
 				all.WriteString(str)
+			}
+		}
+		// The assembled arguments replace the empty input of the block start, so
+		// that input is not a document of its own.
+		if message, ok := strings.CutSuffix(group, "partial_json"); ok && all.Len() > 0 {
+			for _, f := range p[message+placeholder] {
+				input := f.obj[f.key]
+				delete(f.obj, f.key)
+				undo = append(undo, func() { f.obj[f.key] = input })
 			}
 		}
 		var value string

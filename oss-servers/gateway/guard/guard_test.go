@@ -359,25 +359,31 @@ data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"45
 
 func TestMaskChecksStreamedToolArgumentsAssembled(t *testing.T) {
 	// The pattern matches single fragments but not the assembled arguments.
-	whole := Policy{Rules: []Rule{{ID: "whole", Pattern: "^123456$", Action: Mask}}}
+	whole := Policy{Rules: []Rule{{ID: "whole", Pattern: "^123$", Action: Mask}}}
 	for _, raw := range []string{
 		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{\"note\":\""}}]}}]}
 
-data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"123456"}}]}}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"123"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"456"}}]}}]}
 
 data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"}"}}]}}]}
 
 `,
 		`data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"account\":"}}
 
-data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"123456"}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"123"}}
+
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"456"}}
 
 data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"}"}}
 
 `,
 		`data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"account\":"}
 
-data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"123456"}
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"123"}
+
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"456"}
 
 data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"}"}
 
