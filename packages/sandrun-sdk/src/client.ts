@@ -340,11 +340,18 @@ export class SandRunClient implements SandRunServices {
     // A live view of the caller's options with the client clock added, not a
     // copy: the standalone `watchQueue` reads `organizationId` when its first
     // stream opens, at the first `next()`, so this entry point must read it
-    // at the same time. Spreading here would freeze it at the call.
-    const view: WatchQueueOptions = Object.create(options, {
-      clock: { value: this.#clock, enumerable: true },
+    // at the same time. Each getter reads from the caller's object itself, so
+    // an accessor of that object (for example one backed by a private field)
+    // keeps the object as its receiver.
+    return watchQueue(this.work, {
+      get organizationId() {
+        return options.organizationId;
+      },
+      get signal() {
+        return options.signal;
+      },
+      clock: this.#clock,
     });
-    return watchQueue(this.work, view);
   }
 
   /** Runs a command in a dev session and streams it; see `execDevSession`. */
