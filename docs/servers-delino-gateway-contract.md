@@ -26,6 +26,8 @@ If every permitted route fails, answer with the most useful failure and the soon
 
 A native `POST` to `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` or `/v1/audio/speech` can omit `model`. It then routes through the workspace `DefaultAlias` with the same permission, grant, limit, pricing, fallback and shadow rules as a call that names that alias, and the upstream body carries the routed model. When the workspace has no default alias, reject the call as `invalid_request` before any provider call. An empty or null `model` is invalid.
 
+Apply the tool name and type policies of the guard to every tool call block in requests and responses, including Anthropic `mcp_tool_use` blocks. An `mcp_tool_use` block has the tool type `mcp`.
+
 Accept the envelopes that the supported coding agents send on ordinary calls and forward them unchanged: the `beta` query parameter, `context_management` and `safeguards` for `/v1/messages`, `beta` and `context_management` for its token count, and `client_metadata` for `/v1/responses`. Equal credentials in more than one header identify one caller. Reject different credentials.
 
 The URL alias is the only model selector of a native Gemini request. A body may repeat it as `models/{alias}` only in an `embedContent` request, in a `batchEmbedContents` item and in the `generateContentRequest` of `countTokens`, where it is required. Reject any other value before a provider call, and rewrite the value to the resolved provider model with the path. `countTokens` accepts `contents` or `generateContentRequest`, never both. Apply the same field rules, guard policies, capability requirements and input estimate to the wrapped request as to top-level fields.
