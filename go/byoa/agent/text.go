@@ -64,13 +64,16 @@ func ReplacedTextDiff(before, after string) string {
 	}
 	oldLines, oldTerminated := splitLines(before)
 	newLines, newTerminated := splitLines(after)
-	// Show the common lines at both ends as context, at most three.
+	// Show the common lines at both ends as context, at most three. A line is
+	// common only if both texts also end it in the same way, because a context
+	// line at the start of a hunk always ends with a line feed.
 	head := 0
-	for head < len(oldLines)-1 && head < len(newLines)-1 && oldLines[head] == newLines[head] {
+	for head < len(oldLines) && head < len(newLines) && oldLines[head] == newLines[head] &&
+		(head < len(oldLines)-1 || oldTerminated) == (head < len(newLines)-1 || newTerminated) {
 		head++
 	}
 	tail := 0
-	for oldTerminated == newTerminated && tail < len(oldLines)-head-1 && tail < len(newLines)-head-1 &&
+	for oldTerminated == newTerminated && tail < len(oldLines)-head && tail < len(newLines)-head &&
 		oldLines[len(oldLines)-1-tail] == newLines[len(newLines)-1-tail] {
 		tail++
 	}
