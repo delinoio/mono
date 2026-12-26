@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
   changesetPackages,
   CoverageProblem,
@@ -14,6 +13,7 @@ import {
   isSourcePath,
   isTestPath,
 } from "./change-coverage.mjs";
+import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 
 const packages = [
   { dir: "cmds/ownsand", name: "ownsand-cli" },
@@ -314,4 +314,63 @@ test("only a test file that the head has counts as test coverage", (t) => {
     ),
     [`${CoverageProblem.MissingChangeset} @apps/demo`],
   );
+});
+
+test("only a file that the release reads as a changeset counts", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "change-coverage-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = isolateGitEnvironment({ ...process.env });
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+      { cwd: root, env, encoding: "utf8" },
+    ).trim();
+  const write = (path, content) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  };
+  const commit = () => {
+    git("add", "-A");
+    git("commit", "-qm", "change");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-q");
+  write(
+    "apps/demo/package.json",
+    JSON.stringify({ name: "demo", deploy: { target: "cloudflare-pages" } }),
+  );
+  const base = commit();
+  write("apps/demo/main.ts", "export const value = 1;\n");
+  write("apps/demo/main.test.ts", "export const value = 1;\n");
+  const source = commit();
+  const coverage = (name) => {
+    git("checkout", "-q", source);
+    write(`.changeset/${name}`, '---\n"demo": patch\n---\n\nChange.\n');
+    return spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("./change-coverage.mjs", import.meta.url)),
+        "--base",
+        base,
+        "--head",
+        commit(),
+      ],
+      { cwd: root, env, encoding: "utf8" },
+    );
+  };
+  for (const name of [
+    ".ignored.md",
+    "README.md",
+    "Readme.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+  ]) {
+    const result = coverage(name);
+    assert.equal(result.status, 1, name);
+    assert.match(result.stderr, /kind=missing-changeset package=demo/, name);
+  }
+  const result = coverage("actual-change.md");
+  assert.equal(result.status, 0, result.stderr);
 });

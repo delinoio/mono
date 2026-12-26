@@ -858,7 +858,7 @@ function checkChangesetId(id) {
 
 // Matches the files that @changesets/read (1.0.1, used by @changesets/cli
 // 3.0.3) reads as changesets, by base name.
-function isChangesetFile(file) {
+export function isChangesetFile(file) {
   return (
     !file.startsWith(".") &&
     file.endsWith(".md") &&
