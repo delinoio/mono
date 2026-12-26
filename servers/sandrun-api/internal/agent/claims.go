@@ -807,6 +807,11 @@ func (h *Hub) reconcileAdmissionWithin(bound context.Context, key vendorRequestK
 func boundedLease(lease, bound context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(lease)
 	stopAfter := context.AfterFunc(bound, cancel)
+	// AfterFunc runs cancel in its own goroutine, also when bound already
+	// ended. Cancel here so that no database or vendor call starts then.
+	if bound.Err() != nil {
+		cancel()
+	}
 	return ctx, func() {
 		stopAfter()
 		cancel()
