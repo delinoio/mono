@@ -192,8 +192,8 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 			next = e.stepCreating(ctx, client, r)
 		case runPrep, runWarm:
 			switch {
-			case r.legacyCursorStart:
-				e.startFailed(ctx, r, "cursor_legacy_start")
+			case r.legacyProgramStart:
+				e.startFailed(ctx, r, "legacy_program_start")
 			case r.pendingProgramExecID != "":
 				if !following {
 					following = true
@@ -245,7 +245,7 @@ func (e *Engine) orphaned(ctx context.Context, r *Runner) (bool, error) {
 	case !RequestTerminal(req.State):
 		return false, nil
 	}
-	_, err = e.deleteRunnerMatching(ctx, ctx, r.OrganizationID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, 0, func(cur *Runner) bool {
+	_, err = e.deleteRunnerMatching(ctx, r.OrganizationID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, 0, func(cur *Runner) bool {
 		return hasStartupRequest(cur) && cur.RequestID == r.RequestID
 	})
 	// Reload the runner even if its state changed before we could lock it.

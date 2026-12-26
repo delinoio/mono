@@ -4,12 +4,12 @@ Wählen Sie das passende Produkt für Ihre Aufgabe aus, bereiten Sie Ihr Konto u
 
 ## Produkt auswählen
 
-| Aufgabe                                                                  | Produkt                                                                |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| Modellanfragen über einen einzigen Endpunkt senden                       | [Delino Gateway](/de/guide/gateway)                                    |
-| Isolierte Sandboxes auf Ihren Geräten erstellen                          | [OwnSand](/de/guide/ownsand)                                           |
-| CI-Jobs, Coding-Agenten oder Entwicklungssitzungen auf Geräten ausführen | Zuerst [OwnSand](/de/guide/ownsand), dann [SandRun](/de/guide/sandrun) |
-| Einen Coding-Agenten in eine Desktopanwendung integrieren                | [BYOA](/de/guide/byoa)                                                 |
+| Aufgabe                                                   | Produkt                                                                |
+| --------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Modellanfragen über einen einzigen Endpunkt senden        | [Delino Gateway](/de/guide/gateway)                                    |
+| Isolierte Sandboxes auf Ihren Geräten erstellen           | [OwnSand](/de/guide/ownsand)                                           |
+| CI-Jobs oder Entwicklungssitzungen auf Geräten ausführen  | Zuerst [OwnSand](/de/guide/ownsand), dann [SandRun](/de/guide/sandrun) |
+| Einen Coding-Agenten in eine Desktopanwendung integrieren | [BYOA](/de/guide/byoa)                                                 |
 
 ## Voraussetzungen prüfen
 

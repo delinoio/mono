@@ -16,7 +16,6 @@
 | `the installation is on a personal account; ...`                                                | 请在 GitHub 组织中安装该应用。                                                       |
 | `the installation is linked to another SandRun organization`                                    | 请先在另一个 SandRun 组织中解除关联。                                                |
 | `invalid source.ownsand_template_id: the linked OwnSand organization has no such template`      | 模板 ID 不正确，或者模板位于另一个 OwnSand 组织中。请输入模板 ID，而不是快照 ID。    |
-| `a runner profile names this agent integration; delete the profile first`                       | 请先删除使用此智能体集成的运行器配置。                                               |
 
 ## 请求一直在排队
 
@@ -40,8 +39,8 @@
 
 SandRun 已尝试三次。控制台不显示具体原因。请在 OwnSand 中使用相同的来源创建沙箱，并检查以下各项：
 
-1. 镜像包含[此类任务所需的所有工具](/zh-Hans/guide/sandrun/images)。仅包含 BusyBox 的 Linux 基础镜像无法运行 GitHub Actions 作业或智能体会话。
-2. 沙箱可以连接到互联网，并能从 `github.com`、`claude.ai`、`cursor.com` 或 `cli.devin.ai` 下载内容。
+1. 镜像包含[此类任务所需的所有工具](/zh-Hans/guide/sandrun/images)。
+2. 沙箱可以连接到互联网，并能从 `github.com` 下载内容。
 3. 配置中的磁盘容量不小于模板的磁盘容量，且有足够的空间存放运行器程序。
 4. 对于开发会话，工作区路径不能指向现有文件。
 5. 如果使用 OwnSand 模板，请确认该模板仍然存在。
@@ -56,17 +55,6 @@ SandRun 已尝试三次。控制台不显示具体原因。请在 OwnSand 中使
 | 作业停止，GitHub 报告与运行器失去连接                                        | 请检查运行器的结束原因。如果是 `MAX_TTL_EXPIRED`，请延长最长生存时间。对于其他原因，请检查设备。                                                                   |
 | 某个步骤失败并显示 `command not found`                                       | 镜像中没有该工具。请将其添加到[模板](/zh-Hans/guide/sandrun/images)中，或在作业中安装。                                                                            |
 | 无法保存配置：`a previous runner profile still holds this GitHub label; ...` | 使用此名称的旧配置仍有运行器在运行。请等待该运行器结束后重试。                                                                                                     |
-
-## 智能体会话
-
-| 问题                                                             | 原因和解决方法                                                                                                         |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| 会话没有对应的请求                                               | 集成没有运行器配置、OwnSand 关联无效、凭据无效，或者池或 Outpost 名称不正确。请检查这些设置，然后重新输入凭据。        |
-| `invalid guest_os: no guest OS is verified for OPENAI_CODEX yet` | 此版本暂不支持 OpenAI Codex。                                                                                          |
-| Claude Code 请求以**已过期**状态结束                             | 15 分钟内没有运行器就绪。请增加可用资源、提高优先级或设置预热沙箱数量。                                                |
-| 会话已启动，但无法克隆仓库                                       | 镜像中没有用于访问该私有仓库的 Git 凭据。请参阅[智能体会话](/zh-Hans/guide/sandrun/agent-sessions)中对应供应商的部分。 |
-| 会话期间显示**运行器已丢失**                                     | 沙箱达到了时间限制，或智能体程序已停止。请检查运行器的结束原因。                                                       |
-| 无法删除集成                                                     | 仍有运行器配置在使用该集成，或仍有活动会话。                                                                           |
 
 ## CLI 和开发会话
 

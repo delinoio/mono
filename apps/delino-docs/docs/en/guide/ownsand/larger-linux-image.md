@@ -130,4 +130,4 @@ There are two ways to add tools:
 ## Next steps
 
 - [Snapshots and templates](/guide/ownsand/snapshots-and-templates): start sandboxes with your tools already installed.
-- [SandRun](/guide/sandrun): use the image or a template for GitHub Actions jobs and agent sessions.
+- [SandRun](/guide/sandrun): use the image or a template for GitHub Actions jobs and dev sessions.

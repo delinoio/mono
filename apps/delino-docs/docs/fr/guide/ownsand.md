@@ -4,7 +4,7 @@ OwnSand transforme les appareils de votre équipe en un cloud privé de bacs à 
 
 ## À qui s’adresse OwnSand ?
 
-Utilisez OwnSand si vous avez besoin de machines isolées et éphémères sur votre propre matériel, par exemple pour des environnements de test, des agents de programmation ou des tâches qui exécutent du code non fiable. [SandRun](/fr/guide/sandrun) utilise OwnSand pour exécuter des tâches GitHub Actions et des sessions d’agents.
+Utilisez OwnSand si vous avez besoin de machines isolées et éphémères sur votre propre matériel, par exemple pour des environnements de test, des agents de programmation ou des tâches qui exécutent du code non fiable. [SandRun](/fr/guide/sandrun) utilise OwnSand pour exécuter des tâches GitHub Actions et des sessions de développement.
 
 OwnSand ne fournit pas d’ordinateurs. Vous devez ajouter au moins un appareil Linux, macOS ou Windows avant de pouvoir créer un bac à sable.
 

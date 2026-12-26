@@ -54,7 +54,7 @@ message Request {
   string organization_id = 2;
   string runner_profile_id = 3;
   WorkloadKind kind = 4;
-  // The GitHub job ID or vendor request key as text, for display. Empty for
+  // The GitHub job ID or historical vendor request key as text, for display. Empty for
   // DEV_SESSION.
   string source_key = 5;
   RequestState state = 6;

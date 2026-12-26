@@ -16,7 +16,7 @@ import (
 // startFailed applies a failure in lifecycle steps 1 to 3: the runner is
 // FAILED, its sandbox is deleted, and its request returns to QUEUED with its
 // original queue time, or ends with RUNNER_START_FAILED after
-// MaxStartAttempts. An unresolved Cursor start keeps its request bound until
+// MaxStartAttempts. An unresolved program start keeps its request bound until
 // sandbox cleanup confirms the end.
 func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) error {
 	_, err := e.recordStartFailure(ctx, runner, cause, "")
@@ -28,7 +28,6 @@ func (e *Engine) startFailed(ctx context.Context, runner *Runner, cause string) 
 func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, failedExecID string) (bool, error) {
 	rejectedCreate := cause == createSandboxRejected
 	var r *Runner
-	var ended *Request
 	var warmStopped bool
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := lockWarmOutcomeProfile(ctx, tx, runner); err != nil {
@@ -47,7 +46,7 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 		}
 		if failedExecID == "" {
 			if (cur.State != runCreating && cur.State != runPrep && cur.State != runWarm) ||
-				!sameCursorStart(cur, runner) || cur.ProgramExecID != "" {
+				!sameProgramStart(cur, runner) || cur.ProgramExecID != "" {
 				return nil
 			}
 		} else {
@@ -72,8 +71,8 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 			}
 			expired = start.expired
 		}
-		var pendingCursorExecID string
-		if cur.RequestID != "" && !expired && !cur.hasUnresolvedCursorStart() {
+		var pendingProgramExecID string
+		if cur.RequestID != "" && !expired && !cur.hasUnresolvedProgramStart() {
 			req, err := e.LockRequest(ctx, tx, cur.RequestID)
 			if isCode(err, connect.CodeNotFound) {
 				r, err = e.retireOrphanTx(ctx, tx, cur)
@@ -85,12 +84,12 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 			if failedExecID != "" && (req.State != reqStarting || req.RunnerID != cur.ID) {
 				return nil
 			}
-			if failedExecID != "" && reservesProgramStart(req.Source) {
+			if failedExecID != "" && req.Source == SourceGitHub {
 				// Use the reserved-start cleanup path even if Started already
-				// promoted the exec. Keep the claim bound until deletion.
-				pendingCursorExecID = failedExecID
+				// promoted the exec.
+				pendingProgramExecID = failedExecID
 			} else {
-				ended, err = e.retryStartRequestTx(ctx, tx, cur.ID, req, profileLock)
+				_, err = e.retryStartRequestTx(ctx, tx, cur.ID, req, profileLock)
 				if err != nil {
 					return err
 				}
@@ -101,7 +100,7 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 		r, err = e.updateLockedRunnerTx(ctx, tx, cur, runFailed,
 			"end_reason = $4, sandbox_cleanup = $5, pending_program_exec_id = COALESCE($6::uuid, pending_program_exec_id), "+
 				"program_exec_id = CASE WHEN $6::uuid IS NULL THEN program_exec_id ELSE NULL END",
-			int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED), cur.SandboxID != "", nullable(pendingCursorExecID))
+			int16(sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED), cur.SandboxID != "", nullable(pendingProgramExecID))
 		if err != nil || r == nil {
 			return err
 		}
@@ -130,7 +129,7 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 		e.svc.Logger.WarnContext(ctx, "warm_runner_fill_stopped", slog.String("organization_id", r.OrganizationID),
 			slog.String("runner_profile_id", r.ProfileID), slog.String("cause", cause))
 	}
-	if r.hasUnresolvedCursorStart() {
+	if r.hasUnresolvedProgramStart() {
 		// Let the runner driver perform cleanup. Its follower can record
 		// this failure while the driver is still active.
 		e.kickRunner(r.ID)
@@ -141,9 +140,6 @@ func (e *Engine) recordStartFailure(ctx context.Context, runner *Runner, cause, 
 			e.svc.Logger.WarnContext(ctx, "runner_sandbox_cleanup_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 			e.ensureDriver(r.ID)
 		}
-	}
-	if ended != nil {
-		e.releaseClaim(ctx, ended)
 	}
 	if r.RequestID != "" || r.warmProfileRevision == "" {
 		e.Kick(r.OrganizationID)
@@ -157,7 +153,7 @@ func (e *Engine) finishStartFailureTx(ctx context.Context, tx pgx.Tx, r *Runner)
 		return nil, nil
 	}
 	req, err := e.LockRequest(ctx, tx, r.RequestID)
-	if r.hasUnresolvedCursorStart() && isCode(err, connect.CodeNotFound) {
+	if r.hasUnresolvedProgramStart() && isCode(err, connect.CodeNotFound) {
 		// A concurrently ended request can expire while cleanup is pending.
 		return nil, nil
 	}
@@ -206,7 +202,7 @@ func (e *Engine) lockRetryProfileTx(ctx context.Context, tx pgx.Tx, runner *Runn
 		if err != nil {
 			return nil, err
 		}
-		if reservesProgramStart(Source(source)) {
+		if Source(source) == SourceGitHub {
 			return nil, nil
 		}
 	}

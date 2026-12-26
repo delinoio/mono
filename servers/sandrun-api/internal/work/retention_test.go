@@ -15,19 +15,13 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
 )
 
-// claimHeldState is agent.ClaimHeld. The agent package imports work, so a work
-// test cannot import it; register.go also uses the literal.
-const claimHeldState = 1
-
 // retentionCase is one row of the ended work retention matrix.
 type retentionCase struct {
 	name string
 	// age is how long before the run time the row ended.
-	age time.Duration
-	// heldClaim makes a request keep a held vendor claim; pendingCleanup sets
-	// sandbox_cleanup on a runner.
-	heldClaim, pendingCleanup bool
-	kept                      bool
+	age            time.Duration
+	pendingCleanup bool
+	kept           bool
 }
 
 // retentionRunTimes are a spring-forward and a fall-back instant of the
@@ -110,8 +104,7 @@ func checkRetentionTimeZone(parent context.Context, d *db.DB, zone string, timeo
 
 // TestEndedRequestRetentionUsesElapsedHoursInSessionTimeZone checks that the
 // ended request job deletes by a cutoff of 720 elapsed hours in UTC and
-// America/Denver sessions, keeps a request at the cutoff, and keeps a request
-// whose vendor claim is held.
+// America/Denver sessions and keeps a request at the cutoff.
 func TestEndedRequestRetentionUsesElapsedHoursInSessionTimeZone(t *testing.T) {
 	t.Parallel()
 	const cutoffAge = 720 * time.Hour
@@ -121,7 +114,6 @@ func TestEndedRequestRetentionUsesElapsedHoursInSessionTimeZone(t *testing.T) {
 		{name: "at the cutoff", age: cutoffAge, kept: true},
 		{name: "after", age: cutoffAge - time.Second, kept: true},
 		{name: "one hour after", age: cutoffAge - time.Hour, kept: true},
-		{name: "old with a held claim", age: cutoffAge + 24*time.Hour, heldClaim: true, kept: true},
 	}
 	for _, zone := range []string{"UTC", "America/Denver"} {
 		for _, rt := range retentionRunTimes {
@@ -130,12 +122,7 @@ func TestEndedRequestRetentionUsesElapsedHoursInSessionTimeZone(t *testing.T) {
 				d := openRetentionDB(t, zone)
 				ctx := context.Background()
 				orgID, _ := uuidv7.NewString()
-				integrationID, _ := uuidv7.NewString()
 				if _, err := d.Pool.Exec(ctx, `INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'retention', $2)`, orgID, rt.now); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := d.Pool.Exec(ctx, `INSERT INTO agent_integrations (agent_integration_id, organization_id, vendor, name, create_time, update_time)
-					VALUES ($1, $2, 1, 'retention', $3, $3)`, integrationID, orgID, rt.now); err != nil {
 					t.Fatal(err)
 				}
 				ids := make([]string, len(cases))
@@ -146,13 +133,6 @@ func TestEndedRequestRetentionUsesElapsedHoursInSessionTimeZone(t *testing.T) {
 						VALUES ($1, $2, gen_random_uuid(), 3, 1, $3, $6, 2, $4, $4, $5, $4, $4)`,
 						ids[i], orgID, c.name, rt.now.Add(-cutoffAge-48*time.Hour), rt.now.Add(-c.age), reqEnded); err != nil {
 						t.Fatal(err)
-					}
-					if c.heldClaim {
-						if _, err := d.Pool.Exec(ctx, `INSERT INTO agent_claims (request_id, organization_id, agent_integration_id, vendor,
-								vendor_request_id, worker_id, state, create_time, update_time)
-							VALUES ($1, $2, $3, 1, $4, 'worker', $5, $6, $6)`, ids[i], orgID, integrationID, c.name, claimHeldState, rt.now); err != nil {
-							t.Fatal(err)
-						}
 					}
 				}
 				// An open request has no end time and is never eligible.

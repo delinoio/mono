@@ -18,7 +18,6 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
@@ -27,27 +26,29 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
-// programAdapter is a test AGENT_SESSION adapter that starts a runner
-// program, as the vendor layers will.
+// programAdapter runs a test program through the GitHub reservation path.
 type programAdapter struct {
 	work.BaseAdapter
 	started chan string
 }
 
 func (programAdapter) Kind() sandrunv1.WorkloadKind {
-	return sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
+	return sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
 }
 func (programAdapter) BindsAtDispatch() bool                      { return true }
 func (programAdapter) Prepare(context.Context, *work.Guest) error { return nil }
 func (programAdapter) ProgramExited(req *work.Request, res *ownsand.ExecResult) (work.RequestEnd, bool) {
-	return new(agent.Adapter).ProgramExited(req, res)
+	if res != nil && res.Kind == ownsand.ExecResultExited && res.ExitCode != nil && *res.ExitCode == 0 && !res.TimedOut {
+		return work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED}, false
+	}
+	return work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_FAILED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST}, false
 }
 func (a programAdapter) Start(ctx context.Context, g *work.Guest) (work.StartResult, error) {
-	execID := g.ProgramExecID
-	if execID == "" {
-		execID = api.NewID()
+	execID, err := g.ReserveProgramExec(ctx)
+	if err != nil {
+		return work.StartResult{}, err
 	}
-	if _, err := g.Client.Exec(ctx, g.Runner.SandboxID, ownsand.ExecParams{ExecID: execID, Command: []string{"agent", "worker", "start"}}); err != nil {
+	if _, err := g.Client.Exec(ctx, g.Runner.SandboxID, ownsand.ExecParams{ExecID: execID, Command: []string{"worker-test", "worker", "start"}}); err != nil {
 		return work.StartResult{}, err
 	}
 	a.started <- g.Runner.ID
@@ -297,15 +298,8 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 			return nil, ctx.Err()
 		}
 	})
-	in, err := env.User(w.org.Admin).Integration.CreateAgentIntegration(ctx, connect.NewRequest(&sandrunv1.CreateAgentIntegrationRequest{OrganizationId: w.org.ID,
-		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, Name: "cursor",
-		Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{PoolName: "pool"}},
-		Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: "k"}}}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pp := devProfileProto("agent", 0, 0)
-	pp.WorkloadKind, pp.WorkspacePath, pp.AgentIntegrationId = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, "", in.Msg.GetIntegration().GetAgentIntegrationId()
+	pp := devProfileProto("worker-test", 0, 0)
+	pp.WorkloadKind, pp.WorkspacePath = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, ""
 	profileID := w.createProfile(t, pp)
 	p, err := l.Profiles.Get(ctx, env.DB.Pool, w.org.ID, profileID)
 	if err != nil {
@@ -314,7 +308,7 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 	var req *work.Request
 	err = env.DB.InTx(ctx, func(tx pgx.Tx) error {
 		var created bool
-		req, created, err = l.Engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceCursor, SourceKey: "cursor-req-1"})
+		req, created, err = l.Engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceGitHub, SourceKey: "test-req-1"})
 		if err == nil && !created {
 			err = errors.New("not created")
 		}
@@ -325,7 +319,7 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 	}
 	// A repeated claim does not create a second request.
 	err = env.DB.InTx(ctx, func(tx pgx.Tx) error {
-		again, created, err := l.Engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceCursor, SourceKey: "cursor-req-1"})
+		again, created, err := l.Engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceGitHub, SourceKey: "test-req-1"})
 		if err == nil && (created || again.ID != req.ID) {
 			err = errors.New("second request")
 		}

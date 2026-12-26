@@ -26,7 +26,10 @@ import (
 // the driver follows without a saved start result.
 type uncertainStartAdapter struct{ programAdapter }
 
-func (uncertainStartAdapter) Start(_ context.Context, g *work.Guest) (work.StartResult, error) {
+func (uncertainStartAdapter) Start(ctx context.Context, g *work.Guest) (work.StartResult, error) {
+	if _, err := g.ReserveProgramExec(ctx); err != nil {
+		return work.StartResult{}, err
+	}
 	return work.StartResult{}, &ownsand.DataPathError{Operation: "exec", OperationID: g.ProgramExecID, Err: errors.New("data path lost")}
 }
 
@@ -98,22 +101,15 @@ func testReconcilerJoinsProgramFollower(t *testing.T, pending bool) {
 		}
 	})
 
-	in, err := env.User(w.org.Admin).Integration.CreateAgentIntegration(ctx, connect.NewRequest(&sandrunv1.CreateAgentIntegrationRequest{OrganizationId: w.org.ID,
-		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, Name: "cursor",
-		Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{PoolName: "pool"}},
-		Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: "k"}}}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pp := devProfileProto("agent", 0, 0)
-	pp.WorkloadKind, pp.WorkspacePath, pp.AgentIntegrationId = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, "", in.Msg.GetIntegration().GetAgentIntegrationId()
+	pp := devProfileProto("worker-test", 0, 0)
+	pp.WorkloadKind, pp.WorkspacePath = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, ""
 	profileID := w.createProfile(t, pp)
 	p, err := l.Profiles.Get(ctx, env.DB.Pool, w.org.ID, profileID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = env.DB.InTx(ctx, func(tx pgx.Tx) error {
-		_, _, err := l.Engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceCursor, SourceKey: "cursor-req-join"})
+		_, _, err := l.Engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: work.SourceGitHub, SourceKey: "test-req-join"})
 		return err
 	})
 	if err != nil {

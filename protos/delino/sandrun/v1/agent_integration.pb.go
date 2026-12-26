@@ -1667,13 +1667,13 @@ const file_delino_sandrun_v1_agent_integration_proto_rawDesc = "" +
 	"\x1fAGENT_CREDENTIAL_WEBHOOK_SECRET\x10\x03\x12\x1e\n" +
 	"\x1aAGENT_CREDENTIAL_API_TOKEN\x10\x04\x12\"\n" +
 	"\x1eAGENT_CREDENTIAL_OUTPOST_TOKEN\x10\x05\x12\x1c\n" +
-	"\x18AGENT_CREDENTIAL_API_KEY\x10\x062\x88\x05\n" +
+	"\x18AGENT_CREDENTIAL_API_KEY\x10\x062\x8d\x05\n" +
 	"\x17AgentIntegrationService\x12}\n" +
 	"\x16CreateAgentIntegration\x120.delino.sandrun.v1.CreateAgentIntegrationRequest\x1a1.delino.sandrun.v1.CreateAgentIntegrationResponse\x12t\n" +
 	"\x13GetAgentIntegration\x12-.delino.sandrun.v1.GetAgentIntegrationRequest\x1a..delino.sandrun.v1.GetAgentIntegrationResponse\x12z\n" +
 	"\x15ListAgentIntegrations\x12/.delino.sandrun.v1.ListAgentIntegrationsRequest\x1a0.delino.sandrun.v1.ListAgentIntegrationsResponse\x12}\n" +
 	"\x16UpdateAgentIntegration\x120.delino.sandrun.v1.UpdateAgentIntegrationRequest\x1a1.delino.sandrun.v1.UpdateAgentIntegrationResponse\x12}\n" +
-	"\x16DeleteAgentIntegration\x120.delino.sandrun.v1.DeleteAgentIntegrationRequest\x1a1.delino.sandrun.v1.DeleteAgentIntegrationResponseB=Z;github.com/delinoio/mono/protos/delino/sandrun/v1;sandrunv1b\x06proto3"
+	"\x16DeleteAgentIntegration\x120.delino.sandrun.v1.DeleteAgentIntegrationRequest\x1a1.delino.sandrun.v1.DeleteAgentIntegrationResponse\x1a\x03\x88\x02\x01B=Z;github.com/delinoio/mono/protos/delino/sandrun/v1;sandrunv1b\x06proto3"
 
 var (
 	file_delino_sandrun_v1_agent_integration_proto_rawDescOnce sync.Once

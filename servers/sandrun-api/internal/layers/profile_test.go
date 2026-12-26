@@ -431,7 +431,11 @@ func TestRunnerProfiles(t *testing.T) {
 	agent := base()
 	agent.Name, agent.WorkloadKind, agent.WorkspacePath, agent.AgentIntegrationId = "agent", sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, "", api.NewID()
 	_, err = admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: agent}))
-	wantCode(t, "unknown integration", err, connect.CodeNotFound)
+	wantCode(t, "retired workload", err, connect.CodeInvalidArgument)
+	invalid := base()
+	invalid.AgentIntegrationId = api.NewID()
+	_, err = admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: invalid}))
+	wantCode(t, "retired integration field", err, connect.CodeInvalidArgument)
 
 	// List with a kind filter; members read.
 	list, err := w.env.User(w.org.Member).Profile.ListRunnerProfiles(ctx, connect.NewRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: w.org.ID, WorkloadKind: sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION}))
@@ -556,16 +560,16 @@ func TestRunnerProfileWindowsGuestRejectedBeforeOtherChecks(t *testing.T) {
 	noIdleTTL.IdleTtl = nil
 	badName := proto.CloneOf(windows)
 	badName.Name = "Not Kebab"
-	missingIntegration := proto.CloneOf(windows)
-	missingIntegration.Name = "agent"
-	missingIntegration.WorkloadKind = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
-	missingIntegration.AgentIntegrationId = api.NewID()
-	missingIntegration.WorkspacePath = ""
+	retiredProfile := proto.CloneOf(windows)
+	retiredProfile.Name = "agent"
+	retiredProfile.WorkloadKind = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
+	retiredProfile.AgentIntegrationId = api.NewID()
+	retiredProfile.WorkspacePath = ""
 	for name, p := range map[string]*sandrunv1.RunnerProfile{
-		"valid":               windows,
-		"missing idle_ttl":    noIdleTTL,
-		"invalid name":        badName,
-		"missing integration": missingIntegration,
+		"valid":            windows,
+		"missing idle_ttl": noIdleTTL,
+		"invalid name":     badName,
+		"retired profile":  retiredProfile,
 	} {
 		if err := create(p); err == nil {
 			t.Fatalf("create %s Windows profile succeeded", name)
@@ -1017,92 +1021,4 @@ func TestRunnerProfileSubMillisecondDurations(t *testing.T) {
 	_, err = admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: resp.Msg.GetProfile().GetRunnerProfileId(),
 		Profile: &sandrunv1.RunnerProfile{MaxQueueWait: durationpb.New(500 * time.Microsecond)}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"max_queue_wait"}}}))
 	wantCode(t, "update with sub-millisecond max_queue_wait", err, connect.CodeInvalidArgument)
-}
-
-func TestCreateRunnerProfileIntegrationDeletedDuringInsert(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	ctx := t.Context()
-	admin := w.env.User(w.org.Admin)
-	created, err := admin.Integration.CreateAgentIntegration(ctx, connect.NewRequest(&sandrunv1.CreateAgentIntegrationRequest{
-		OrganizationId: w.org.ID, Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, Name: "cursor",
-		Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{PoolName: "pool-a"}},
-		Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: "k"}},
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	input := linuxDevProfile()
-	input.Name = "cursor-linux"
-	input.WorkloadKind = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
-	input.AgentIntegrationId = created.Msg.GetIntegration().GetAgentIntegrationId()
-	input.WorkspacePath = ""
-
-	// The vendor lookup sees the integration until the deletion commits.
-	// The insert's foreign-key check waits for that transaction to finish.
-	holder := holdTxOutsidePool(t, w.env, "DELETE FROM agent_integrations WHERE agent_integration_id = $1", input.AgentIntegrationId)
-	staged := startStagedCall(t, holder.release, func(ctx context.Context) (*connect.Response[sandrunv1.CreateRunnerProfileResponse], error) {
-		return admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{
-			OrganizationId: w.org.ID, Profile: input,
-		}))
-	})
-	waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid,
-		query: "INSERT INTO runner_profiles (runner_profile_id, organization_id, name, workload_kind, agent_integration_id"})
-	holder.commit()
-
-	_, err = staged.await("create after the integration deletion committed")
-	var got *connect.Error
-	if !errors.As(err, &got) || got.Code() != connect.CodeNotFound || got.Message() != "agent integration not found" {
-		t.Fatalf("create after integration deletion: got %v, want not_found: agent integration not found", err)
-	}
-	list, err := admin.Profile.ListRunnerProfiles(ctx, connect.NewRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: w.org.ID}))
-	if err != nil || len(list.Msg.GetProfiles()) != 0 {
-		t.Fatalf("profiles after failed create: %v (%v)", list, err)
-	}
-	if got := countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_CREATED); got != 0 {
-		t.Fatalf("profile creation audit events after failed create: got %d, want 0", got)
-	}
-}
-
-// TestIntegrationDeleteBlockedByProfile checks that an integration cannot be
-// deleted while a runner profile names it.
-func TestIntegrationDeleteBlockedByProfile(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	ctx := context.Background()
-	admin := w.env.User(w.org.Admin)
-	created, err := admin.Integration.CreateAgentIntegration(ctx, connect.NewRequest(&sandrunv1.CreateAgentIntegrationRequest{OrganizationId: w.org.ID,
-		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, Name: "cursor",
-		Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{PoolName: "pool-a"}},
-		Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: "k"}}}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cursor := created.Msg.GetIntegration()
-	// Delete: blocked while a profile names the integration.
-	prof, err := admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: &sandrunv1.RunnerProfile{
-		Name: "cursor-linux", WorkloadKind: sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, AgentIntegrationId: cursor.GetAgentIntegrationId(),
-		GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX, Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: sandrunv1.GuestOs_GUEST_OS_LINUX},
-		Resources: &sandrunv1.Resources{VcpuCount: 2, MemoryMib: 2048, DiskGib: 10}, NetworkMode: sandrunv1.NetworkMode_NETWORK_MODE_OUTBOUND,
-		IdleTtl: durationpb.New(time.Hour), MaxTtl: durationpb.New(2 * time.Hour), MaxQueueWait: durationpb.New(time.Hour)}}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = admin.Integration.DeleteAgentIntegration(ctx, connect.NewRequest(&sandrunv1.DeleteAgentIntegrationRequest{OrganizationId: w.org.ID, AgentIntegrationId: cursor.GetAgentIntegrationId()}))
-	wantCode(t, "delete a used integration", err, connect.CodeFailedPrecondition)
-	if _, err := admin.Profile.DeleteRunnerProfile(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{OrganizationId: w.org.ID, RunnerProfileId: prof.Msg.GetProfile().GetRunnerProfileId()})); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.Integration.DeleteAgentIntegration(ctx, connect.NewRequest(&sandrunv1.DeleteAgentIntegrationRequest{OrganizationId: w.org.ID, AgentIntegrationId: cursor.GetAgentIntegrationId()})); err != nil {
-		t.Fatal(err)
-	}
-	var creds int
-	if err := w.env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM agent_integration_credentials WHERE agent_integration_id = $1", cursor.GetAgentIntegrationId()).Scan(&creds); err != nil {
-		t.Fatalf("count credentials for deleted integration: %v", err)
-	}
-	if creds != 0 {
-		t.Fatal("credentials stay after the deletion")
-	}
-	_, err = admin.Integration.GetAgentIntegration(ctx, connect.NewRequest(&sandrunv1.GetAgentIntegrationRequest{OrganizationId: w.org.ID, AgentIntegrationId: cursor.GetAgentIntegrationId()}))
-	wantCode(t, "get deleted", err, connect.CodeNotFound)
 }

@@ -16,7 +16,6 @@ Busque el estado o el mensaje que ve. Las páginas **Solicitudes** y **Ejecutore
 | `the installation is on a personal account; ...`                                                | Instale la aplicación en una organización de GitHub.                                                                                                    |
 | `the installation is linked to another SandRun organization`                                    | Desvincúlela primero de la otra organización de SandRun.                                                                                                |
 | `invalid source.ownsand_template_id: the linked OwnSand organization has no such template`      | El ID de la plantilla es incorrecto o la plantilla pertenece a otra organización de OwnSand. Introduzca el ID de la plantilla, no el de la instantánea. |
-| `a runner profile names this agent integration; delete the profile first`                       | Elimine primero los perfiles de ejecutor de la integración.                                                                                             |
 
 ## Una solicitud permanece en la cola
 
@@ -40,8 +39,8 @@ Ningún dispositivo puede ejecutar el perfil, ni siquiera cuando está inactivo.
 
 SandRun lo intentó tres veces. La consola no muestra la causa detallada. Cree un entorno aislado a partir del mismo origen en OwnSand y compruebe lo siguiente:
 
-1. La imagen tiene todas las [herramientas para este tipo de trabajo](/es/guide/sandrun/images). La imagen base de Linux que solo incluye BusyBox no puede ejecutar trabajos de GitHub Actions ni sesiones de agente.
-2. El entorno aislado puede conectarse a internet y descargar archivos de `github.com`, `claude.ai`, `cursor.com` o `cli.devin.ai`.
+1. La imagen tiene todas las [herramientas para este tipo de trabajo](/es/guide/sandrun/images).
+2. El entorno aislado puede conectarse a internet y descargar archivos de `github.com`.
 3. El disco del perfil es al menos tan grande como el de la plantilla y tiene espacio para el programa del ejecutor.
 4. En las sesiones de desarrollo, la ruta del espacio de trabajo no corresponde a un archivo existente.
 5. Si usa una plantilla de OwnSand, la plantilla sigue existiendo.
@@ -56,17 +55,6 @@ SandRun lo intentó tres veces. La consola no muestra la causa detallada. Cree u
 | El trabajo se detiene y GitHub informa de que ha perdido la conexión con el ejecutor       | Revise el motivo de finalización del ejecutor. Si es `MAX_TTL_EXPIRED`, aumente el TTL máximo. Si es otro, revise el dispositivo.                                                                                                                             |
 | Un paso falla con `command not found`                                                      | La herramienta no está en la imagen. Añádala a la [plantilla](/es/guide/sandrun/images) o instálela durante el trabajo.                                                                                                                                       |
 | No puede guardar un perfil: `a previous runner profile still holds this GitHub label; ...` | Un ejecutor de un perfil anterior con este nombre sigue en ejecución. Espere a que termine y vuelva a intentarlo.                                                                                                                                             |
-
-## Sesiones de agente
-
-| Problema                                                          | Causa y solución                                                                                                                                                                                                                   |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No aparece ninguna solicitud para una sesión                      | La integración no tiene un perfil de ejecutor, el vínculo con OwnSand no está activo, la credencial no es válida o el nombre del grupo o del outpost es incorrecto. Compruebe estos elementos y vuelva a introducir la credencial. |
-| `invalid guest_os: no guest OS is verified for OPENAI_CODEX yet`  | OpenAI Codex no está disponible en esta versión.                                                                                                                                                                                   |
-| Las solicitudes de Claude Code terminan en el estado **Caducada** | Ningún ejecutor estuvo listo en 15 minutos. Añada capacidad, aumente la prioridad o configure una cantidad de entornos en espera.                                                                                                  |
-| La sesión se inicia, pero no puede clonar el repositorio          | La imagen no tiene una credencial de Git para el repositorio privado. Consulte la sección de su proveedor en [Sesiones de agente](/es/guide/sandrun/agent-sessions).                                                               |
-| **Se perdió el ejecutor** durante una sesión                      | El entorno aislado alcanzó un límite de tiempo o el programa del agente se detuvo. Revise el motivo de finalización del ejecutor.                                                                                                  |
-| No puede eliminar la integración                                  | Un perfil de ejecutor todavía la utiliza o hay una sesión activa.                                                                                                                                                                  |
 
 ## CLI y sesiones de desarrollo
 

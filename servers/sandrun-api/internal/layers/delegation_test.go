@@ -139,6 +139,10 @@ func TestDelegationRPCMatrix(t *testing.T) {
 			}
 			return stream.Err()
 		}
+		if service.Name() == "AgentIntegrationService" {
+			wantCode(t, path, call(testenv.UserTokenPrefix+w.org.Owner), connect.CodeUnimplemented)
+			continue
+		}
 		want := connect.CodePermissionDenied
 		switch {
 		case service.Name() == "DevSessionService", method.FullName() == "delino.sandrun.v1.OrganizationService.GetOrganization":

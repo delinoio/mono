@@ -17,15 +17,13 @@ import (
 // end, for example a warm runner). It returns the runner, or nil when it was
 // already ended. The driver, or DeleteRunnerNow, deletes the sandbox.
 func (e *Engine) deleteRunner(ctx context.Context, orgID, runnerID string, reason sandrunv1.RunnerEndReason, cause DeleteCause) (*Runner, error) {
-	return e.deleteRunnerMatching(ctx, ctx, orgID, runnerID, reason, cause, nil)
+	return e.deleteRunnerMatching(ctx, orgID, runnerID, reason, cause, nil)
 }
 
 // deleteRunnerMatching checks cleanup eligibility against the locked runner.
 // Cleanup can also resume a matching runner that is already DELETING.
-func (e *Engine) deleteRunnerMatching(ctx, releaseCtx context.Context, orgID, runnerID string, reason sandrunv1.RunnerEndReason, cause DeleteCause, match func(*Runner) bool) (*Runner, error) {
+func (e *Engine) deleteRunnerMatching(ctx context.Context, orgID, runnerID string, reason sandrunv1.RunnerEndReason, cause DeleteCause, match func(*Runner) bool) (*Runner, error) {
 	var out *Runner
-	var ended *Request
-	var prevReq sandrunv1.RequestState
 	err := e.svc.InOrganizationDeletionTx(ctx, func(tx pgx.Tx) error {
 		cur, err := e.LockOrganizationRunner(ctx, tx, orgID, runnerID)
 		if err != nil {
@@ -40,14 +38,11 @@ func (e *Engine) deleteRunnerMatching(ctx, releaseCtx context.Context, orgID, ru
 				return nil
 			}
 		}
-		out, ended, prevReq, err = e.deleteLockedRunnerTx(ctx, tx, cur, reason, cause)
+		out, _, _, err = e.deleteLockedRunnerTx(ctx, tx, cur, reason, cause)
 		return err
 	})
 	if err != nil {
 		return nil, err
-	}
-	if ended != nil && prevReq != reqRunning {
-		e.releaseClaim(releaseCtx, ended)
 	}
 	if out != nil {
 		e.kickRunner(out.ID)
@@ -84,8 +79,7 @@ func (e *Engine) deleteLockedRunnerTx(ctx context.Context, tx pgx.Tx, cur *Runne
 		return r, nil, 0, nil
 	}
 	if cause == DeleteOwnSandUnlink && req.State == reqQueued {
-		// The unlink transaction cancels the request. It releases the claim
-		// after commit, when the cancellation is visible.
+		// The unlink transaction cancels the request.
 		return r, nil, 0, nil
 	}
 	end, keep := BaseAdapter{}.RunnerDeleted(req, cause)
@@ -101,9 +95,7 @@ func (e *Engine) deleteLockedRunnerTx(ctx context.Context, tx pgx.Tx, cur *Runne
 
 // Deletion is a runner deletion that a transaction started.
 type Deletion struct {
-	runner  *Runner
-	ended   *Request
-	prevReq sandrunv1.RequestState
+	runner *Runner
 }
 
 // DeleteRunnerTx starts the deletion of a runner in the caller's
@@ -117,15 +109,15 @@ func (e *Engine) DeleteRunnerTx(ctx context.Context, tx pgx.Tx, orgID, runnerID 
 	if err != nil {
 		return nil, err
 	}
-	r, ended, prev, err := e.deleteLockedRunnerTx(ctx, tx, cur, reason, cause)
+	r, _, _, err := e.deleteLockedRunnerTx(ctx, tx, cur, reason, cause)
 	if err != nil || r == nil {
 		return nil, err
 	}
-	return &Deletion{runner: r, ended: ended, prevReq: prev}, nil
+	return &Deletion{runner: r}, nil
 }
 
-// FinishDeletion runs after the commit of DeleteRunnerTx: it releases a
-// vendor claim, deletes the sandbox at once (the driver of the lease holder
+// FinishDeletion runs after the commit of DeleteRunnerTx. It deletes the
+// sandbox at once (the driver of the lease holder
 // retries a failed deletion) and returns the runner as it is then. It
 // accepts nil. Its callers are request or hook paths that must finish the
 // deletion after the caller's context ends (the DeleteRunner RPC, the dev
@@ -134,9 +126,6 @@ func (e *Engine) DeleteRunnerTx(ctx context.Context, tx pgx.Tx, orgID, runnerID 
 func (e *Engine) FinishDeletion(ctx context.Context, d *Deletion) *Runner {
 	if d == nil {
 		return nil
-	}
-	if d.ended != nil && d.prevReq != reqRunning {
-		e.releaseClaim(context.WithoutCancel(ctx), d.ended)
 	}
 	e.kickRunner(d.runner.ID)
 	e.Kick(d.runner.OrganizationID)
@@ -151,14 +140,11 @@ func (e *Engine) FinishDeletion(ctx context.Context, d *Deletion) *Runner {
 // FinishDeletionScoped is FinishDeletion for a caller whose context bounds
 // the work: the sandbox deletion, including its registration removal, runs
 // under ctx, so cancelling ctx ends the in-flight attempt and the runner
-// stays DELETING for the reconciler. It releases the claim and wakes the
+// stays DELETING for the reconciler. It wakes the
 // driver detached from ctx, and it starts no deletion when ctx has ended.
 func (e *Engine) FinishDeletionScoped(ctx context.Context, d *Deletion) {
 	if d == nil {
 		return
-	}
-	if d.ended != nil && d.prevReq != reqRunning {
-		e.releaseClaim(context.WithoutCancel(ctx), d.ended)
 	}
 	e.kickRunner(d.runner.ID)
 	e.Kick(d.runner.OrganizationID)

@@ -23,6 +23,6 @@ features:
     details: Turn your Linux, macOS and Windows devices into a private sandbox cloud. Each sandbox is a virtual machine, and its disk stays on your device.
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: Run GitHub Actions jobs, coding-agent sessions and dev sessions from one queue. Each one gets a new sandbox on your OwnSand devices.
+    details: Run GitHub Actions jobs and dev sessions from one queue. Each one gets a new sandbox on your OwnSand devices.
     link: https://docs.delino.io/guide/sandrun
 ---

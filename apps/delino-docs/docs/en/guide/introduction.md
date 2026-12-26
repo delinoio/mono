@@ -4,13 +4,13 @@ Delino builds developer tools for teams that run AI workloads, sandboxes and CI 
 
 ## Products
 
-| Product                                         | Purpose                                                                                                 |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| [Delino Gateway](/guide/gateway)                | Give applications one endpoint for your model providers. You manage the routes, keys and budgets.       |
-| [OwnSand](/guide/ownsand)                       | Turn your Linux, macOS and Windows devices into a private sandbox cloud.                                |
-| [SandRun](/guide/sandrun)                       | Run GitHub Actions jobs, coding-agent sessions and dev sessions on your OwnSand organization's devices. |
-| [BYOA](/guide/byoa)                             | Add a coding agent to a desktop application. It runs with the user's login and plan.                    |
-| [Accounts and billing](/guide/accounts-billing) | Use one account for the hosted services and pay for usage from prepaid credit.                          |
+| Product                                         | Purpose                                                                                           |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| [Delino Gateway](/guide/gateway)                | Give applications one endpoint for your model providers. You manage the routes, keys and budgets. |
+| [OwnSand](/guide/ownsand)                       | Turn your Linux, macOS and Windows devices into a private sandbox cloud.                          |
+| [SandRun](/guide/sandrun)                       | Run GitHub Actions jobs and dev sessions on your OwnSand organization's devices.                  |
+| [BYOA](/guide/byoa)                             | Add a coding agent to a desktop application. It runs with the user's login and plan.              |
+| [Accounts and billing](/guide/accounts-billing) | Use one account for the hosted services and pay for usage from prepaid credit.                    |
 
 ### Delino Gateway
 
@@ -26,7 +26,7 @@ Delino hosts the control plane, which selects a device for each sandbox and cont
 
 ### SandRun
 
-Use SandRun when your devices need to work through a queue of CI jobs, coding agents and builds on another operating system. SandRun creates one OwnSand sandbox for each job or session and deletes it when the work ends.
+Use SandRun when your devices need to work through a queue of CI jobs and builds on another operating system. SandRun creates one OwnSand sandbox for each job or session and deletes it when the work ends.
 
 ### BYOA
 
@@ -36,7 +36,7 @@ Use BYOA by Delino ("Bring Your Own Agent") when you develop a desktop applicati
 
 - Delino Gateway works on its own. A gateway that you host does not need a Delino account.
 - OwnSand also works on its own. You need a Delino account, an organization, a billing account and at least one device.
-- SandRun uses OwnSand. It keeps one queue for all its work, so a CI job and an agent session can use the same devices.
+- SandRun uses OwnSand. It keeps one queue for all its work, so a CI job and a dev session can use the same devices.
 - BYOA works on its own. It does not need a Delino account.
 
 ### Example: one Linux server and two Macs

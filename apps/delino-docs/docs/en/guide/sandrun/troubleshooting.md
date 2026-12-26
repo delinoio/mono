@@ -16,7 +16,6 @@ Find the state or the message that you see. The **Requests** and **Runners** pag
 | `the installation is on a personal account; ...`                                                | Install the app in a GitHub organization.                                                                                            |
 | `the installation is linked to another SandRun organization`                                    | Unlink it in the other SandRun organization first.                                                                                   |
 | `invalid source.ownsand_template_id: the linked OwnSand organization has no such template`      | The template ID is incorrect, or the template is in another OwnSand organization. Enter the ID of the template, not of the snapshot. |
-| `a runner profile names this agent integration; delete the profile first`                       | Delete the runner profiles of the integration first.                                                                                 |
 
 ## A request stays queued
 
@@ -40,8 +39,8 @@ No device can run the profile, even when it is idle. The usual causes are:
 
 SandRun tried three times. The console does not show the detailed cause. Create a sandbox from the same source in OwnSand, and check the following:
 
-1. The image has all [tools for this type of work](/guide/sandrun/images). The Linux base image with only BusyBox cannot run GitHub Actions jobs or agent sessions.
-2. The sandbox can connect to the internet, and can download from `github.com`, `claude.ai`, `cursor.com` or `cli.devin.ai`.
+1. The image has all [tools for this type of work](/guide/sandrun/images).
+2. The sandbox can connect to the internet, and can download from `github.com`.
 3. The disk of the profile is at least as large as the disk of the template, and has space for the runner program.
 4. For dev sessions, the workspace path is not the path of an existing file.
 5. For an OwnSand template, the template still exists.
@@ -56,17 +55,6 @@ SandRun tried three times. The console does not show the detailed cause. Create 
 | The job stops and GitHub reports that it lost the runner                                  | Check the end reason of the runner. For `MAX_TTL_EXPIRED`, increase the maximum TTL. For other reasons, check the device.                                                                                            |
 | A step fails with `command not found`                                                     | The tool is not in the image. Add it to the [template](/guide/sandrun/images), or install it in the job.                                                                                                             |
 | You cannot save a profile: `a previous runner profile still holds this GitHub label; ...` | A runner of an earlier profile with this name is still working. Wait until it ends, and try again.                                                                                                                   |
-
-## Agent sessions
-
-| Problem                                                          | Cause and fix                                                                                                                                                                           |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No request appears for a session                                 | The integration has no runner profile, the OwnSand link is not active, the credential is invalid, or the pool or outpost name is incorrect. Check them, and enter the credential again. |
-| `invalid guest_os: no guest OS is verified for OPENAI_CODEX yet` | OpenAI Codex is not available in this version.                                                                                                                                          |
-| Claude Code requests end with **Expired**                        | No runner was ready within 15 minutes. Add capacity, increase the priority, or set a warm count.                                                                                        |
-| The session starts, but cannot clone the repository              | The image has no Git credential for the private repository. See the section of your vendor in [Agent sessions](/guide/sandrun/agent-sessions).                                          |
-| **Runner lost** during a session                                 | The sandbox reached a time limit, or the agent program stopped. Check the end reason of the runner.                                                                                     |
-| You cannot delete the integration                                | A runner profile still uses it, or a session is still active.                                                                                                                           |
 
 ## CLI and dev sessions
 
