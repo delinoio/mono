@@ -143,8 +143,6 @@ import { uuidV7 } from "../uuid.ts";
 export const MOCK_USER = "mock-user-owner";
 /** A seeded invitation secret that joins the Contoso organization. */
 export const MOCK_INVITATION_SECRET = "sri_mock_contoso_invitation";
-/** The origin of the mock OpenAI webhook URLs. */
-export const MOCK_API_ORIGIN = "https://sandrun.api.delino.io";
 
 export const MOCK_IDS = {
   /** Owner; fully set up. */

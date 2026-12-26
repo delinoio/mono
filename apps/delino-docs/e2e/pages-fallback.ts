@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readFile, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 
 /** One answer of the emulated static host. */
@@ -80,9 +80,4 @@ export async function resolvePagesRequest(
     }
   }
   return undefined;
-}
-
-/** Reads the body of an answer. */
-export async function readPagesAnswer(found: PagesAnswer) {
-  return readFile(found.file);
 }
