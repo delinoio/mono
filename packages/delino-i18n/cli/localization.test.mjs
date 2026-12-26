@@ -19,13 +19,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
-import {
-  generateKeyPair,
-  SignJWT,
-  exportJWK,
-  createLocalJWKSet,
-  jwtVerify,
-} from "jose";
+import { generateKeyPair, SignJWT, exportJWK, createLocalJWKSet } from "jose";
 import {
   authorizationUrl,
   callbackListener,
