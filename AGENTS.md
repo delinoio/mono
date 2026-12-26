@@ -33,6 +33,7 @@ Checks enforce the repository rules that a program can decide. Before you finish
 - Commit each coherent unit of work after its checks pass. Never use `--no-verify`. If a Git hook binary is missing, run `pnpm install`.
 - End a commit message with one `Co-Authored-By:` trailer for each AI model that wrote content, with the exact model name and version and the provider's no-reply address, for example `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
 - A change that must be deployed or released adds `.changeset/<kebab-case-summary>.md`, with the `name` from each affected `package.json` and the bump type in the front matter. `pnpm check:changed` validates it.
+- For a package whose version is `0.x`, use `patch` for every compatible change, including a new feature or a redesign. Use `minor` only for a breaking change. Do not use `major` unless the user explicitly asks for the `1.0.0` release. See [bump types](docs/repository-workflow-contract.md#bump-types).
 - Pull request titles: `<type>(<scope>): <description>`, with a Conventional Commit type and a lowercase scope from the contracts.
 - In a pull request description, add `Closes <identifier>` for each fully resolved Linear issue and `Refs <identifier>` for each partly addressed one. Record validation there: revision, commands, results and checks not performed. Never include secrets.
 - In pull request, commit and issue text, put `@` text that is not a mention in backticks (`@delino/ui`). `Co-Authored-By:` addresses stay unquoted.
