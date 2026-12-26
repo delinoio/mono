@@ -14,7 +14,7 @@ Installation owners, people and CI service accounts.
 
 ## Interfaces and Contracts
 
-Serve the installation, bootstrap its first owner locally once, then invoke the same versioned management operations as the console. Offer JSON and readable text output. A `-h`, `--help` or `--version` flag that follows a command prints the help or the version and does not run that command: it sends no request, opens no installation database, starts no server and reads no password or input. Unknown options are still rejected.
+Serve the installation, bootstrap its first owner locally once, then invoke the same versioned management operations as the console. Offer JSON and readable text output. Text output of a management result shows each control or format character, also in a nested value or key, as an escape sequence. A nested value stays a JSON document with the same data. JSON output keeps the result of the server. A `-h`, `--help` or `--version` flag that follows a command prints the help or the version and does not run that command: it sends no request, opens no installation database, starts no server and reads no password or input. Unknown options are still rejected.
 
 `actions [ACTION]` prints the result of [`action.describe`](protos-delino-gateway-contract.md#action-descriptions). Without `ACTION`, the text output has one line for each action. For a failed management call, print `message`, `field` and `hint` of the typed `Failure` detail next to the code in text and JSON diagnostics. Never print the untyped message of a response, because an intermediary can repeat the input in it.
 
