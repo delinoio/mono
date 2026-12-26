@@ -109,6 +109,9 @@ func (f SDKFactory) New(ownsandOrganizationID, apiKey string) (Client, error) {
 		OrganizationID: ownsandOrganizationID,
 		Logger:         f.Logger,
 		Transport:      ownsand.TransportRelay,
+		// The transport keeps an intermediary's JSON 401 from looking like
+		// an answer of OwnSand.
+		HTTPClient: newHTTPClient(f.BaseURL, ownsandOrganizationID, f.Logger),
 		// Never read OWNSAND_API_KEY or OWNSAND_ORG from the server
 		// environment.
 		LookupEnv: func(string) (string, bool) { return "", false },
@@ -328,8 +331,9 @@ func (c *Instrumented) logAndInvalidate(ctx context.Context, rpc string, start t
 	}
 	c.Logger.LogAttrs(ctx, level, "ownsand_call", all...)
 	// Only a wire error proves that OwnSand rejected the key. The Connect
-	// client also reports an intermediary's plain HTTP 401 as unauthenticated;
-	// that response must not mark a valid link INVALID.
+	// client also reports an intermediary's HTTP 401 without a Connect code
+	// as unauthenticated (see unauthorizedTransport for a JSON body); that
+	// response must not mark a valid link INVALID.
 	if connect.CodeOf(err) == connect.CodeUnauthenticated && connect.IsWireError(err) && c.OnUnauthenticated != nil {
 		c.OnUnauthenticated()
 	}
