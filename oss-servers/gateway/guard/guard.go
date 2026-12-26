@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"regexp"
 	"slices"
 	"strconv"
@@ -129,86 +130,122 @@ func (g *inspector) record(event Event) {
 }
 
 func (g *inspector) filter(text string, protected bool) (string, error) {
-	// Check all blocking rules on the original so an earlier mask cannot hide
-	// content that a more restrictive policy would have denied.
-	for _, rule := range g.rules {
-		if (protected || rule.Action == Block) && rule.re.MatchString(text) {
-			g.record(Event{Rule: rule.ID, Outcome: "blocked"})
-			return "", ErrBlocked
-		}
+	out, masked, err := g.redact(text, protected, slices.Values([]view{{text: text}}))
+	if err != nil {
+		return "", err
 	}
-	// Compute the union of redactions on the original string. A partial
-	// redaction must never prevent a second policy from covering a longer match.
+	for _, id := range masked {
+		g.record(Event{Rule: id, Outcome: "masked"})
+	}
+	return out, nil
+}
+
+// redact matches the rules against the views of release and returns release
+// with the matches of the mask rules hidden, and the IDs of those rules. A
+// block rule, or any rule over protected text, denies release and records that
+// event.
+func (g *inspector) redact(release string, protected bool, views iter.Seq[view]) (string, []string, error) {
+	// Check all blocking rules on the original so an earlier mask cannot hide
+	// content that a more restrictive policy would have denied. Compute the
+	// union of redactions on the original too. A partial redaction must never
+	// prevent a second policy from covering a longer match, and no rule reads
+	// an inserted marker.
+	blocker, tooDense := len(g.rules), false
+	matched := make([]bool, len(g.rules))
 	var hide []bool
-	for _, rule := range g.rules {
-		if rule.Action != Mask {
-			continue
-		}
-		// Bound the number of offsets allocated for dense matches.
-		matches := rule.re.FindAllStringIndex(text, 65537)
-		if len(matches) > 65536 {
-			return "", ErrPayload
-		}
-		for _, match := range matches {
-			if match[0] == match[1] {
+	for v := range views {
+		for i, rule := range g.rules {
+			if protected || rule.Action == Block {
+				if i < blocker && rule.re.MatchString(v.text) {
+					blocker = i
+				}
 				continue
 			}
-			if hide == nil {
-				hide = make([]bool, len(text))
+			if blocker < len(g.rules) || tooDense {
+				continue
 			}
-			for pos := match[0]; pos < match[1]; pos++ {
-				hide[pos] = true
+			// Bound the number of offsets allocated for dense matches.
+			matches := rule.re.FindAllStringIndex(v.text, 65537)
+			if len(matches) > 65536 {
+				tooDense = true
+				continue
 			}
-			g.record(Event{Rule: rule.ID, Outcome: "masked"})
+			for _, match := range matches {
+				if match[0] == match[1] {
+					continue
+				}
+				if hide == nil {
+					hide = make([]bool, len(release))
+				}
+				from, to := v.cover(match[0], match[1])
+				for pos := from; pos < to; pos++ {
+					hide[pos] = true
+				}
+				matched[i] = true
+			}
 		}
 	}
+	if blocker < len(g.rules) {
+		g.record(Event{Rule: g.rules[blocker].ID, Outcome: "blocked"})
+		return "", nil, ErrBlocked
+	}
+	if tooDense {
+		return "", nil, ErrPayload
+	}
 	if hide == nil {
-		return text, nil
+		return release, nil, nil
+	}
+	var masked []string
+	for i, rule := range g.rules {
+		if matched[i] {
+			masked = append(masked, rule.ID)
+		}
 	}
 	var out strings.Builder
-	for pos, masked := range hide {
-		if !masked {
-			out.WriteByte(text[pos])
+	for pos, hidden := range hide {
+		if !hidden {
+			out.WriteByte(release[pos])
 		} else if pos == 0 || !hide[pos-1] {
 			out.WriteString("[REDACTED]")
 		}
 	}
-	return out.String(), nil
+	return out.String(), masked, nil
 }
 
 // filterJSON filters tool call arguments, which protocols encode as a JSON
 // document inside a string. The rules match a JSON document with its \u and \/
 // escapes replaced by their characters, so that another spelling of the same
-// content cannot skip them. A text mask over a number, a key or a structural
-// character would release a call that the SDK or tool executor cannot
-// decode. Keep masks that leave a JSON document decodable and block the
-// others. Text that is not a JSON document keeps plain text masking.
+// content cannot skip them, and also each key and value in it. A text mask over
+// a number, a key or a structural character would release a call that the SDK
+// or tool executor cannot decode. Keep masks that leave a JSON document
+// decodable and block the others. The decoder also refuses some JSON documents,
+// for example one with duplicate keys, so block every mask over such a
+// document. Text that is not a JSON document keeps plain text masking.
 func (g *inspector) filterJSON(text string) (string, error) {
-	literal := text
-	if json.Valid([]byte(text)) {
-		literal = literalJSON(text)
+	if !json.Valid([]byte(text)) {
+		return g.filter(text, false)
 	}
-	recorded := len(g.events)
-	value, err := g.filter(literal, false)
+	literal := literalJSON(text)
+	value, masked, err := g.redact(literal, false, documentViews(literal))
 	if err != nil {
 		return "", err
 	}
-	if value == literal {
-		return text, nil
-	}
-	if _, err := decode([]byte(text)); err != nil {
-		return value, nil
-	}
-	if _, err := decode([]byte(value)); err == nil {
-		return value, nil
-	}
-	g.events = g.events[:recorded]
-	for _, rule := range g.rules {
-		if rule.Action == Mask && rule.re.MatchString(literal) {
-			g.record(Event{Rule: rule.ID, Outcome: "blocked"})
+	outcome := "masked"
+	if value != literal {
+		if _, err := decode([]byte(value)); err != nil {
+			outcome = "blocked"
 		}
 	}
-	return "", ErrBlocked
+	for _, id := range masked {
+		g.record(Event{Rule: id, Outcome: outcome})
+	}
+	switch {
+	case outcome == "blocked":
+		return "", ErrBlocked
+	case value == literal:
+		return text, nil
+	}
+	return value, nil
 }
 
 // literalJSON writes each character of a valid JSON document literally where
@@ -277,6 +314,12 @@ func escapedRune(escape string) rune {
 }
 
 func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
+	return payload(body, false, policies)
+}
+
+// payload filters one JSON document. Set response for provider output, which
+// can carry audio that no rule reads.
+func payload(body []byte, response bool, policies []Policy) ([]byte, []Event, error) {
 	g, err := compile(policies)
 	if err != nil {
 		return nil, nil, err
@@ -287,6 +330,11 @@ func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
 	obj, err := decode(body)
 	if err != nil {
 		return nil, nil, err
+	}
+	if response && carriesAudio(obj) {
+		if err := g.audio(); err != nil {
+			return nil, g.events, err
+		}
 	}
 	if value, ok := obj.(string); ok {
 		obj, err = g.filter(value, false)
@@ -317,7 +365,7 @@ func Response(body []byte, policies ...Policy) ([]byte, []Event, error) {
 		}
 		return s.Finish()
 	}
-	return Request(body, policies...)
+	return payload(body, true, policies)
 }
 
 // Reject duplicate keys before filtering. Consumers that interpret the first
@@ -382,12 +430,13 @@ func readValue(d *json.Decoder, depth int) (any, error) {
 }
 
 func (g *inspector) walk(v any) error {
-	return g.walkValue(v, g.inspectTools)
+	return g.walkValue(v, "", g.inspectTools)
 }
 
 // Only follow protocol envelopes for tool checks. Application data, including
 // schemas and argument objects, still passes through every content rule.
-func (g *inspector) walkValue(v any, inspectTools bool) error {
+// envelope is the field that holds v.
+func (g *inspector) walkValue(v any, envelope string, inspectTools bool) error {
 	switch obj := v.(type) {
 	case map[string]any:
 		if inspectTools {
@@ -411,7 +460,13 @@ func (g *inspector) walkValue(v any, inspectTools bool) error {
 					return err
 				}
 				obj[k] = value
-			} else if err := g.walkValue(child, inspectTools && toolEnvelope(obj, k)); err != nil {
+			} else if child != nil && len(g.rules) > 0 && holdsArguments(envelope, obj, k) {
+				value, err := g.filterArguments(child)
+				if err != nil {
+					return err
+				}
+				obj[k] = value
+			} else if err := g.walkValue(child, k, inspectTools && toolEnvelope(obj, k)); err != nil {
 				return err
 			}
 		}
@@ -423,7 +478,7 @@ func (g *inspector) walkValue(v any, inspectTools bool) error {
 					return err
 				}
 				obj[i] = value
-			} else if err := g.walkValue(child, inspectTools); err != nil {
+			} else if err := g.walkValue(child, envelope, inspectTools); err != nil {
 				return err
 			}
 		}

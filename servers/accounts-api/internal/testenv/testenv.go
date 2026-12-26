@@ -112,18 +112,16 @@ const defaultWebhookTimeout = 30 * time.Second
 
 // Env is a running accounts-api.
 type Env struct {
-	t testing.TB
-	// webhookTimeout overrides defaultWebhookTimeout when positive.
-	webhookTimeout time.Duration
-	DB             *db.DB
-	URL            string
-	Issuer         *authtest.Issuer
-	Directory      *directory.Fake // Available when New starts the server.
-	Email          *email.Fake     // Available when the environment uses the fake sender.
-	Polar          *polartest.Server
-	Billing        *billing.Service
-	Clock          *Clock
-	Logs           *SafeBuffer
+	t         testing.TB
+	DB        *db.DB
+	URL       string
+	Issuer    *authtest.Issuer
+	Directory *directory.Fake // Available when New starts the server.
+	Email     *email.Fake     // Available when the environment uses the fake sender.
+	Polar     *polartest.Server
+	Billing   *billing.Service
+	Clock     *Clock
+	Logs      *SafeBuffer
 }
 
 // Option adjusts the environment that New and its variants start.
@@ -354,11 +352,7 @@ func (e *Env) PostWebhook(body []byte, signature string) int {
 // package cancels before the cleanup functions run. An abandoned delivery
 // therefore ends before the server cleanup waits for its handler.
 func (e *Env) PostWebhookStatus(body []byte, signature string) (int, error) {
-	timeout := e.webhookTimeout
-	if timeout <= 0 {
-		timeout = defaultWebhookTimeout
-	}
-	return e.PostWebhookStatusWithin(body, signature, timeout)
+	return e.PostWebhookStatusWithin(body, signature, defaultWebhookTimeout)
 }
 
 // PostWebhookStatusWithin is PostWebhookStatus with an explicit delivery

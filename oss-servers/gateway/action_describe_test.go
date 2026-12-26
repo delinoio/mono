@@ -65,7 +65,7 @@ func (f describeState) call(t *testing.T, action, input string) (any, error) {
 	case "oidc.login", "oidc.link":
 		err = decode(raw, &tokenInput{})
 	default:
-		out, err = f.g.dispatchManagement(f.s, f.owner.Actor, f.owner.Workspace, action, raw, identity.Verified{}, time.Now())
+		out, err = f.g.dispatchManagement(f.s, f.owner.Actor, f.owner.Workspace, action, raw, preparation{}, time.Now())
 	}
 	return out, explain(action, raw, err)
 }

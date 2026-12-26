@@ -73,6 +73,9 @@ type Config struct {
 	// the Notify method of the inbox. Tests replace it to run the bridge
 	// without notifications.
 	NotifyInbox func(*inbox.Inbox) (*inbox.Notifier, error)
+	// ReadInput reads one listed inbox file. Defaults to inbox.Read. Tests
+	// replace it to change an entry between the listing and the read.
+	ReadInput func(inbox.Item) (*sandcrewv1.BridgeInput, error)
 	// CredentialInterval is the credential file check interval. Defaults
 	// to credwatch.Interval.
 	CredentialInterval time.Duration
@@ -144,6 +147,9 @@ func (c *Config) defaults() error {
 	}
 	if c.FallbackPollInterval == 0 {
 		c.FallbackPollInterval = inbox.FallbackPollInterval
+	}
+	if c.ReadInput == nil {
+		c.ReadInput = inbox.Read
 	}
 	if c.CredentialInterval == 0 {
 		c.CredentialInterval = credwatch.Interval

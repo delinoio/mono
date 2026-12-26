@@ -12,7 +12,7 @@ import fs, {
 } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import {
@@ -406,6 +406,43 @@ test("the empty-tree comparison commit ignores an inherited legacy commit encodi
   assert.equal(comparison.base, EMPTY_TREE_COMMIT_SHA);
   assert.doesNotMatch(f.git("cat-file", "-p", comparison.base), /^encoding /mu);
 });
+
+// Some Git wrappers, for example one that signs in a bot account, export their
+// own commit identity and so replace the one that the caller sets.
+test(
+  "the empty-tree comparison commit keeps its SHA under a Git wrapper that sets the identity",
+  { skip: process.platform === "win32" && "the wrapper is a shell script" },
+  (t) => {
+    const f = fixture(t);
+    f.commit("docs/guide.md");
+    const bin = mkdtempSync(join(tmpdir(), "ci-git-wrapper-"));
+    t.after(() => rmSync(bin, { recursive: true, force: true }));
+    const git = execFileSync("sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+    }).trim();
+    const path = process.env.PATH;
+    // The next `git` must not find this wrapper again: a `git` that is itself
+    // a wrapper searches PATH for the one to run.
+    writeFileSync(
+      join(bin, "git"),
+      `#!/bin/sh
+export GIT_AUTHOR_NAME=Wrapper GIT_AUTHOR_EMAIL=wrapper@example.invalid
+export GIT_COMMITTER_NAME=Wrapper GIT_COMMITTER_EMAIL=wrapper@example.invalid
+PATH='${path}' exec '${git}' "$@"
+`,
+      { mode: 0o755 },
+    );
+    process.env.PATH = `${bin}${delimiter}${path}`;
+    t.after(() => {
+      process.env.PATH = path;
+    });
+    const comparison = resolveComparison(
+      { GITHUB_EVENT_NAME: ComparisonEvent.Push, PUSH_BASE: "0".repeat(40) },
+      f.cwd,
+    );
+    assert.equal(comparison.base, EMPTY_TREE_COMMIT_SHA);
+  },
+);
 
 test("the formatter recreates the empty-tree comparison commit that a second checkout lacks", (t) => {
   const f = fixture(t);

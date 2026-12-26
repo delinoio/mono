@@ -36,8 +36,13 @@ func (b *Bridge) processInbox() {
 		}
 		recovered := false
 		if b.log.HasInput(id) {
-			input, retry := b.recoverablePrompt(item)
-			if retry {
+			input, err := b.recoverablePrompt(item)
+			switch {
+			case errors.Is(err, inbox.ErrNotRegular):
+				b.ignoreEntry(id, err)
+				continue
+			case err != nil:
+				b.logger.Warn("inbox read failed; will retry", "input_id", id, "error", err)
 				// Keep later files pending to preserve input_id order.
 				return
 			}
@@ -54,13 +59,16 @@ func (b *Bridge) processInbox() {
 			recovered = true
 			b.applyPrompt(id, input.GetPrompt().GetText(), true)
 		} else {
-			input, err := inbox.Read(item)
+			input, err := b.cfg.ReadInput(item)
 			switch {
 			case err == nil:
 				b.apply(input)
 			case errors.Is(err, inbox.ErrMalformed):
 				b.logger.Warn("malformed input", "input_id", id, "error", err)
 				b.reject(id, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
+			case errors.Is(err, inbox.ErrNotRegular):
+				b.ignoreEntry(id, err)
+				continue
 			default:
 				b.logger.Warn("inbox read failed; will retry", "input_id", id, "error", err)
 				// Keep later files pending to preserve input_id order.
@@ -91,28 +99,34 @@ func (b *Bridge) processInbox() {
 	}
 }
 
+// ignoreEntry reports a listed entry that was no longer a regular file when it
+// was opened. It gets no event and stays, and the scan goes on, like for the
+// entries that the listing already ignores.
+func (b *Bridge) ignoreEntry(id string, err error) {
+	b.logger.Warn("ignoring inbox entry", "input_id", id, "error", err)
+}
+
 // recoverablePrompt returns the prompt of item when the log holds its
-// acceptance and the prompt is not consumed. It returns nil when item is a
-// repeated write of any other input. retry is true when the file cannot be
-// read for now.
-func (b *Bridge) recoverablePrompt(item inbox.Item) (input *sandcrewv1.BridgeInput, retry bool) {
+// acceptance and the prompt is not consumed. It returns no prompt and no error
+// when item is a repeated write of any other input. It returns the read error
+// when the file cannot be read.
+func (b *Bridge) recoverablePrompt(item inbox.Item) (*sandcrewv1.BridgeInput, error) {
 	id := item.InputID
 	if !b.log.HasAcceptedInput(id) || b.prompts.Consumed(id) {
-		return nil, false
+		return nil, nil
 	}
-	input, err := inbox.Read(item)
+	input, err := b.cfg.ReadInput(item)
 	switch {
 	case err == nil:
 	case errors.Is(err, inbox.ErrMalformed), errors.Is(err, os.ErrNotExist):
-		return nil, false
+		return nil, nil
 	default:
-		b.logger.Warn("inbox read failed; will retry", "input_id", id, "error", err)
-		return nil, true
+		return nil, err
 	}
 	if input.GetPrompt().GetText() == "" {
-		return nil, false
+		return nil, nil
 	}
-	return input, false
+	return input, nil
 }
 
 func (b *Bridge) remove(item inbox.Item) {

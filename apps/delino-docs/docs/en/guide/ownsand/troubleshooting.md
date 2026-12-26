@@ -76,7 +76,7 @@ These reasons have the code `unavailable`. Try again later:
 | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `the device is offline`                                                                                                             | See [Device is offline](#offline)                                                                         |
 | `running sandboxes hold the vCPU capacity`, and the same for memory and disk                                                        | Wait, or delete sandboxes. Paused sandboxes also use capacity                                             |
-| `the device has not enough free disk`                                                                                               | Delete snapshots, or free up space on the device's disk                                                   |
+| `the device does not have enough free disk space`                                                                                   | Delete snapshots, or free up space on the device's disk                                                   |
 | `the device runs two macOS guests`                                                                                                  | Wait, or delete a macOS sandbox                                                                           |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Only one macOS sandbox from the same original can run at a time. Wait, or delete the other one            |
 | `the device has not reported its capabilities`                                                                                      | The agent has only just connected. Try again in a minute                                                  |
@@ -135,7 +135,7 @@ Common causes:
 | `PauseSandbox is not allowed in state ...`, and similar messages                     | The sandbox is not running or paused                                                  |
 | `only a ready snapshot can be exported`, `only a ready snapshot can back a template` | Wait until the snapshot is ready. If it failed, take a new one                        |
 | `a template references the snapshot`                                                 | Delete the template first                                                             |
-| `a template with this name exists`                                                   | Use another name                                                                      |
+| `a template with this name already exists`                                           | Use another name                                                                      |
 | `no device that holds the snapshot has a live agent channel`                         | The device with the snapshot is offline                                               |
 | `invalid resources.disk_gib: must be at least the snapshot's disk size`              | Request a larger disk                                                                 |
 

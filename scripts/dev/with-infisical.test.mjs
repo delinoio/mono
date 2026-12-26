@@ -305,6 +305,13 @@ async function waitFor(predicate, what) {
   }
 }
 
+// The process group owner sends the launcher PID over IPC, and the launcher
+// writes its output through a separate pipe. The output can arrive first.
+async function startedPid(launcher) {
+  await waitFor(() => launcher.child.pid !== undefined, "the launcher PID");
+  return launcher.child.pid;
+}
+
 // The default time a test waits for the launcher to exit and for its output to
 // end. The fixture commands end at once, or 300 ms after a signal, so this only
 // expires when the launcher, a command or an output stream hangs.
@@ -1154,7 +1161,7 @@ test(
         ...commandArgs(0, "stubborn"),
       ]);
       await waitFor(() => launcher.output().includes("ready"), "the command");
-      launcherPid = launcher.child.pid;
+      launcherPid = await startedPid(launcher);
       commandPid = started(f).pid;
       launcher.signalGroup("SIGINT");
       await assert.rejects(
@@ -1167,7 +1174,9 @@ test(
     });
     // The fixture teardown ran when the subtest ended.
     await waitFor(() => !alive(commandPid), "the command to be stopped");
-    assert.equal(alive(launcherPid), false);
+    // The group kill ends both processes, but the teardown returns when their
+    // pipes close. The launcher can exist for a short time after that.
+    await waitFor(() => !alive(launcherPid), "the launcher to be stopped");
   },
 );
 
@@ -1604,7 +1613,7 @@ test(
           );
           activePid = started(f).pid;
         }
-        launcherPid = launcher.child.pid;
+        launcherPid = await startedPid(launcher);
         assert.equal(alive(launcherPid), true, "the launcher is running");
         assert.equal(alive(activePid), true, "the fixture child is running");
         // Returning without a signal runs the same hook as an early failure.

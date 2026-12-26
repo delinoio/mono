@@ -2740,7 +2740,7 @@ function createMockTransportFor(
         const name = requireDisplayName(req.name);
         if (org.templates.some((template) => template.name === name)) {
           throw new ConnectError(
-            "a template with this name exists",
+            "a template with this name already exists",
             Code.AlreadyExists,
           );
         }

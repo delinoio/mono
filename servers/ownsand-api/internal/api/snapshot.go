@@ -1116,7 +1116,7 @@ func (h SnapshotHandler) CreateTemplate(ctx context.Context, req *connect.Reques
 		t, err = scanTemplate(tx.QueryRow(ctx, `INSERT INTO templates (template_id, organization_id, name, snapshot_id, created_by_kind, created_by_id, create_time)
 			VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+templateColumns, newID(), orgID, req.Msg.GetName(), sn.pb.GetSnapshotId(), int16(p.Kind), p.ID, h.now()))
 		if db.IsUniqueViolation(err) {
-			return errAlreadyExists("a template with this name exists")
+			return errAlreadyExists("a template with this name already exists")
 		}
 		return err
 	})

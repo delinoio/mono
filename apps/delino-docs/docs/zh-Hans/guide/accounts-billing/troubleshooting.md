@@ -19,7 +19,7 @@
 | `the invitation is no longer valid`                                                 | 邀请已过期、已被撤销或已被使用。                                      | 请所有者或管理员发送新邀请。                                                       |
 | `the caller is already a member of the billing account`                             | 您之前已接受过邀请。                                                  | 打开**账单**，查看结算账户。                                                       |
 | `This page needs the link from an invitation email.`                                | 当前网址中不包含邀请信息。                                            | 打开邮件中的完整链接。                                                             |
-| `a pending invitation for this email address exists`                                | 您已向此地址发送过邀请。                                              | 等待对方接受邀请，或选择**撤销**后重新邀请对方。                                   |
+| `a pending invitation for this email address already exists`                        | 您已向此地址发送过邀请。                                              | 等待对方接受邀请，或选择**撤销**后重新邀请对方。                                   |
 | `too many invitations; try again later`                                             | 您在 24 小时内发送了超过 30 份邀请，或向同一地址发送了超过 5 份邀请。 | 等到距之前发送邀请的时间满 24 小时后再试。                                         |
 | 发送邀请时出现 `Delino Accounts is not available right now. Try again in a moment.` | 服务器无法确认邮件是否已发送。                                        | 查看**待接受的邀请**。如果其中有该邀请，请让对方查收邮件，或撤销该邀请。然后重试。 |
 

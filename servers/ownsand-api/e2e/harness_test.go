@@ -810,6 +810,9 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 		// The e2e clients connect to the server directly, so the TCP peer is
 		// the client address for rate limits.
 		"ALLOW_DIRECT_CLIENT_ADDRESS=true",
+		// The fixture agents run the process test runtime, which normal
+		// placement excludes.
+		"ALLOW_TEST_RUNTIME_PLACEMENT=true",
 		"LOG_LEVEL=debug",
 		"DATABASE_URL="+dbtest.NewURL(t),
 	)

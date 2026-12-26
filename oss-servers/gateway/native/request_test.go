@@ -300,3 +300,43 @@ func TestOperationEvidenceMatchesClassifier(t *testing.T) {
 		t.Fatalf("review changed API coverage: %d", len(seen))
 	}
 }
+
+func TestAudioOutputSelectors(t *testing.T) {
+	const chat, gemini = "/v1/chat/completions", "/v1beta/models/voice:generateContent"
+	const count = "/v1beta/models/voice:countTokens"
+	for _, test := range []struct {
+		path, fields string
+		audio        bool
+	}{
+		{chat, `"modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"}`, true},
+		{chat, `"modalities":["AUDIO"]`, true},
+		{chat, `"modalities":"audio"`, true},
+		{chat, `"audio":{"voice":"alloy"}`, true},
+		{chat, `"modalities":["text"],"audio":null`, false},
+		{chat, `"modalities":null`, false},
+		{chat, `"modalities":["image","text"]`, false},
+		{"/v1/responses", `"modalities":["text","audio"]`, true},
+		{gemini, `"generationConfig":{"responseModalities":["AUDIO"]}`, true},
+		{gemini, `"generationConfig":{"responseModalities":[3]}`, true},
+		{gemini, `"generationConfig":{"responseModalities":["MODALITY_UNSPECIFIED"]}`, true},
+		{gemini, `"generation_config":{"response_modalities":["audio"]}`, true},
+		{gemini, `"generationConfig":{"speechConfig":{}}`, true},
+		{gemini, `"generation_config":{"speech_config":{}}`, true},
+		{gemini, `"generationConfig":{"responseModalities":["TEXT",2]}`, false},
+		{gemini, `"generationConfig":{"temperature":1}`, false},
+		{count, `"generationConfig":{"responseModalities":["AUDIO"]}`, false},
+		{count, `"generateContentRequest":{"model":"models/voice","generationConfig":{"speechConfig":{}}}`, false},
+	} {
+		body := `{` + test.fields + `}`
+		if !strings.HasPrefix(test.path, "/v1beta/") {
+			body = `{"model":"voice",` + test.fields + `}`
+		}
+		q, err := Parse(httptest.NewRequest("POST", test.path, nil), []byte(body))
+		if err != nil {
+			t.Fatal(test.fields, err)
+		}
+		if q.AudioOutput != test.audio {
+			t.Errorf("%s %s: audio output %t", test.path, test.fields, q.AudioOutput)
+		}
+	}
+}

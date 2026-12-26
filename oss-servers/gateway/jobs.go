@@ -116,7 +116,7 @@ func (g *gateway) sweep(s *state, now time.Time) error {
 	s.Ledger.Alerts = slices.DeleteFunc(s.Ledger.Alerts, func(a ledger.Alert) bool {
 		return a.At.Before(now.Add(-g.usageTTL)) && !protected(a.ID)
 	})
-	s.Audit = slices.DeleteFunc(s.Audit, func(a audit) bool { return a.At.Before(now.Add(-g.auditTTL)) })
+	s.expireAudit(now.Add(-g.auditTTL), g.auditBound())
 	s.pruneSchedules()
 	for ws, sp := range s.Spaces {
 		g.adoptModels(s, ws)

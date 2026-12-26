@@ -6,6 +6,7 @@
       "passThroughEnv": [
         "ADDR",
         "ALLOW_DIRECT_CLIENT_ADDRESS",
+        "ALLOW_TEST_RUNTIME_PLACEMENT",
         "LOG_LEVEL",
         "DATABASE_URL",
         "DIRECT_DATABASE_URL",

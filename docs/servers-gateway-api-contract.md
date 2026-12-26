@@ -42,7 +42,7 @@ Use forward-only Goose migrations at startup with a direct PostgreSQL session. T
 
 ## Storage
 
-Use a dedicated database and the same 32-byte encryption key on all replicas. The shared store initializes the versioned `delino-gateway-managed` row under an advisory lock. It encrypts the snapshot and serializes writes across all workspaces. This limits throughput. Size the preview for the retained state. Keep daily database backups and retain the key separately. Restore both together before accepting traffic. The default request, usage, audit and idempotency retention periods are 30 days, 365 days, 365 days and 24 hours respectively.
+Use a dedicated database and the same 32-byte encryption key on all replicas. The shared store initializes the versioned `delino-gateway-managed` row under an advisory lock. It encrypts the snapshot and serializes writes across all workspaces. This limits throughput. Size the preview for the retained state. Keep daily database backups and retain the key separately. Restore both together before accepting traffic. The default request, usage, audit and idempotency retention periods are 30 days, 365 days, 365 days and 24 hours respectively. The [audit log limits](servers-delino-gateway-contract.md#storage) also apply, and all users share them.
 
 ## Security
 

@@ -287,6 +287,7 @@ type fakeCP struct {
 	p2pWritePaths []string
 	p2pScript     func(n int) p2pAction
 	answerers     []*webrtc.PeerConnection
+	agentSessions []*fakeAgentSession
 
 	agent *fakeAgent
 	auths []string // Authorization headers seen
@@ -1709,6 +1710,9 @@ type fakeAgentSession struct {
 func newFakeAgentSession(cp *fakeCP, pc *webrtc.PeerConnection, dc *webrtc.DataChannel, sandboxID string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &fakeAgentSession{cp: cp, pc: pc, dc: dc, sandboxID: sandboxID, dec: datapath.NewDecoder(), ctx: ctx, cancel: cancel}
+	cp.mu.Lock()
+	cp.agentSessions = append(cp.agentSessions, s)
+	cp.mu.Unlock()
 	dc.OnClose(cancel)
 	dc.OnMessage(func(msg webrtc.DataChannelMessage) {
 		frames, err := s.dec.Push(msg.Data)
@@ -1744,6 +1748,25 @@ func (s *fakeAgentSession) send(f *ownsandv1.DataFrame) error {
 		}
 	}
 	return nil
+}
+
+// endSession sends a session-end frame and closes the session. Closing drops
+// queued messages, so it first waits until the frame left, as the agent does,
+// or until the client closed the channel.
+func (s *fakeAgentSession) endSession(end *ownsandv1.DataFrame) {
+	_ = s.send(end)
+	timeout := time.After(2 * time.Second)
+wait:
+	for s.dc.BufferedAmount() > 0 {
+		select {
+		case <-s.ctx.Done():
+			break wait
+		case <-timeout:
+			break wait
+		case <-time.After(time.Millisecond):
+		}
+	}
+	_ = s.pc.Close()
 }
 
 var errSessionGone = errors.New("session gone")
@@ -1784,10 +1807,10 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 		}
 		if act.endNow || act.failNow {
 			if act.endNow {
-				_ = s.send(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
-				time.Sleep(20 * time.Millisecond)
+				s.endSession(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
+			} else {
+				_ = s.pc.Close()
 			}
-			_ = s.pc.Close()
 			return errSessionGone
 		}
 		if err := s.send(frame(ev)); err != nil {
@@ -1799,9 +1822,7 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 				act.afterStarted()
 			}
 			if act.endAfterStarted {
-				_ = s.send(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
-				time.Sleep(20 * time.Millisecond)
-				_ = s.pc.Close()
+				s.endSession(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
 				return errSessionGone
 			}
 		case *ownsandv1.ExecEvent_Stdout, *ownsandv1.ExecEvent_Stderr:
@@ -1812,9 +1833,7 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 						return err
 					}
 				}
-				_ = s.send(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
-				time.Sleep(20 * time.Millisecond)
-				_ = s.pc.Close()
+				s.endSession(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
 				return errSessionGone
 			}
 			if act.failAfter > 0 && outputs >= act.failAfter {
@@ -1878,9 +1897,7 @@ func (s *fakeAgentSession) serve(f *ownsandv1.DataFrame) {
 			if ev.GetChunk() != nil {
 				chunks++
 				if act.endAfter > 0 && chunks >= act.endAfter {
-					_ = s.send(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
-					time.Sleep(20 * time.Millisecond)
-					_ = s.pc.Close()
+					s.endSession(frame(&ownsandv1.SessionEnd{Reason: act.reason}))
 					return errSessionGone
 				}
 				if act.failAfter > 0 && chunks >= act.failAfter {

@@ -9,7 +9,7 @@
 | `invalid ownsand_api_key: must be an OwnSand organization API key (osk_...)`                    | 다른 유형의 키를 입력했습니다. 키는 SandRun이 아니라 OwnSand 콘솔에서 만드세요.                                                                 |
 | `invalid ownsand_api_key: OwnSand rejected the key`                                             | 키가 올바르지 않거나 폐기되었습니다. 새 키를 만드세요.                                                                                          |
 | `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | 조직 ID와 키가 서로 다른 조직의 것입니다.                                                                                                       |
-| `another SandRun organization links this OwnSand organization`                                  | OwnSand 조직 하나는 SandRun 조직 하나에만 연결할 수 있습니다. 다른 연결을 먼저 해제하세요.                                                      |
+| `this OwnSand organization is already linked to another SandRun organization`                   | OwnSand 조직 하나는 SandRun 조직 하나에만 연결할 수 있습니다. 다른 연결을 먼저 해제하세요.                                                      |
 | **요청 배정이 중단되었습니다**                                                                  | 저장된 API 키를 OwnSand가 거부했습니다. [키를 교체하세요](/ko/guide/sandrun/ownsand-link).                                                      |
 | **기기 풀**에 **기기 없음** 표시                                                                | OwnSand 조직에 기기가 없습니다. [기기를 추가하세요](/ko/guide/ownsand/quickstart).                                                              |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | GitHub 설치 링크를 만든 지 10분이 넘었거나 이미 사용한 링크입니다. **GitHub 연결**을 다시 선택하세요.                                           |

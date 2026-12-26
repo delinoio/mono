@@ -55,7 +55,6 @@ func TestEscapedToolArguments(t *testing.T) {
 		`{"to":"x\u0040example.com"}`,
 		`{"to":"\u0078\u0040\u0065xample.com"}`,
 		`{"x\u0040example.com":1}`,
-		`{"a":1,"a":"x\u0040example.com"}`,
 	} {
 		for _, raw := range payloads(arguments) {
 			out, events, err := Response(raw, email)
@@ -74,6 +73,8 @@ func TestEscapedToolArguments(t *testing.T) {
 		{name, `{"to":"\ud64d\uae38\ub3d9"}`},
 		{name, `{"to":"\uD64D\uAE38\uB3D9"}`},
 		{link, `{"url":"https:\/\/internal"}`},
+		// The mask leaves duplicate keys, which the decoder refuses.
+		{email, `{"a":1,"a":"x\u0040example.com"}`},
 	} {
 		for _, raw := range payloads(tc.arguments) {
 			out, events, err := Response(raw, tc.policy)

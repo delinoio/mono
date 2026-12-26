@@ -60,7 +60,7 @@ Vendored source, imported skills and bundled fonts retain their original license
 - The Go toolchain that the root `go.mod` selects (Go 1.26.1 or later)
 - Git 2.32 or newer. The tooling tests that `pnpm test` runs isolate their fixture repositories with `GIT_CONFIG_GLOBAL`, which older Git ignores. See [Installation](docs/repository-workflow-contract.md#installation).
 
-The root `pnpm build`, `pnpm dev`, `pnpm lint` and `pnpm test` tasks also run the Go server scripts in `servers/accounts-api`, `servers/ownsand-api` and `servers/sandrun-api`. These scripts call `go`.
+The root `pnpm build`, `pnpm dev`, `pnpm lint` and `pnpm test` tasks also run the Go server scripts in `servers/accounts-api`, `servers/gateway-api`, `servers/lino-api`, `servers/ownsand-api`, `servers/sandcrew-api`, `servers/sandflow-api` and `servers/sandrun-api`. These scripts call `go`.
 
 To start the self-hosted Delino Gateway and its embedded console with `pnpm dev`, set `DATABASE_URL` and `MASTER_KEY` for a [local installation](oss-servers/gateway/README.md#start-a-local-installation). Use the `/gateway` folder in the Infisical `dev` environment or export the settings in your shell. If the checkout has `.infisical.yaml`, Infisical values take precedence. Open <https://gateway.oss.localhost> or, with `PORTLESS=0`, <http://127.0.0.1:13800>. If either setting is missing or blank, `pnpm dev` skips the Gateway and starts the other apps.
 

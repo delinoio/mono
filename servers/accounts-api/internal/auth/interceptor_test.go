@@ -5,6 +5,7 @@ package auth_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -418,5 +419,66 @@ func TestInterceptorKeepsUnauthenticatedWhenFetchTimesOut(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "auth_rejected") {
 		t.Errorf("logs lack auth_rejected:\n%s", logs.String())
+	}
+}
+
+// An auth_rejected record names a user only: the subject of a
+// machine-to-machine token is a Logto application ID.
+func TestInterceptorRejectionUserID(t *testing.T) {
+	t.Parallel()
+	iss := authtest.NewIssuer(t)
+	machine := iss.MachineToken(t, "app-1", auth.ScopeBilling)
+	user := iss.UserToken(t, "user-1")
+	// The same two tokens take each path; the policy decides which check
+	// rejects them.
+	noPolicy := auth.Policy{}
+	wrongKindForMachine := auth.Policy{accountsv1connect.UsageServiceName: {Scope: auth.ScopeBilling, Kind: auth.TokenKindUser}}
+	wrongKindForUser := auth.Policy{accountsv1connect.UsageServiceName: {Scope: auth.ScopeBilling, Kind: auth.TokenKindMachineToMachine}}
+	for _, tc := range []struct {
+		name   string
+		policy auth.Policy
+		token  string
+		code   connect.Code
+		reason auth.RejectReason
+		userID string
+	}{
+		{"machine no_policy", noPolicy, machine, connect.CodePermissionDenied, auth.RejectNoPolicy, ""},
+		{"machine token_kind", wrongKindForMachine, machine, connect.CodePermissionDenied, auth.RejectTokenKind, ""},
+		{"machine missing_scope", auth.DefaultPolicy, machine, connect.CodePermissionDenied, auth.RejectMissingScope, ""},
+		{"user no_policy", noPolicy, user, connect.CodePermissionDenied, auth.RejectNoPolicy, "user-1"},
+		{"user token_kind", wrongKindForUser, user, connect.CodePermissionDenied, auth.RejectTokenKind, "user-1"},
+		{"user missing_scope", auth.Policy{accountsv1connect.UsageServiceName: {Scope: auth.ScopeReportUsage, Kind: auth.TokenKindUser}}, user, connect.CodePermissionDenied, auth.RejectMissingScope, "user-1"},
+		{"missing token", auth.DefaultPolicy, "", connect.CodeUnauthenticated, auth.RejectMissingToken, ""},
+		{"invalid signature", auth.DefaultPolicy, authtest.NewIssuer(t).UserToken(t, "user-1"), connect.CodeUnauthenticated, auth.RejectSignature, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := &lockedBuffer{}
+			interceptor := auth.NewInterceptor(newValidator(iss), tc.policy, authtest.Audience, slog.New(slog.NewJSONHandler(logs, nil)))
+			mux := http.NewServeMux()
+			mux.Handle(testProcedure, connect.NewUnaryHandler(testProcedure,
+				func(context.Context, *connect.Request[emptypb.Empty]) (*connect.Response[emptypb.Empty], error) {
+					return connect.NewResponse(&emptypb.Empty{}), nil
+				}, connect.WithInterceptors(interceptor)))
+			server := httptest.NewServer(mux)
+			defer server.Close()
+			client := connect.NewClient[emptypb.Empty, emptypb.Empty](server.Client(), server.URL+testProcedure)
+
+			_, err := client.CallUnary(context.Background(), probeRequest(tc.name, tc.token))
+			if got := codeOf(t, err); got != tc.code {
+				t.Fatalf("code = %v, want %v", got, tc.code)
+			}
+			var record struct {
+				Msg    string  `json:"msg"`
+				Reason string  `json:"reason"`
+				UserID *string `json:"user_id"`
+			}
+			// Unmarshal fails when there is more than one record.
+			if err := json.Unmarshal([]byte(logs.String()), &record); err != nil {
+				t.Fatalf("logs are not one record: %v\n%s", err, logs.String())
+			}
+			if record.Msg != "auth_rejected" || record.Reason != string(tc.reason) || record.UserID == nil || *record.UserID != tc.userID {
+				t.Errorf("record = %s, want auth_rejected with reason %q and user_id %q", logs.String(), tc.reason, tc.userID)
+			}
+		})
 	}
 }
