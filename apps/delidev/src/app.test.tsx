@@ -374,7 +374,7 @@ test("an unreadable vault can be replaced after a confirmation", async () => {
       return null;
     });
   renderApp(backend, anyDashHref());
-  expect(await screen.findByText(/The file is damaged/)).toBeTruthy();
+  expect(await screen.findByText(/the file is damaged/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Start again" }));
   const dialog = await screen.findByRole("alertdialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Start again" }));
@@ -386,7 +386,7 @@ test("a vault of a newer version cannot be replaced", async () => {
     new FakeBackend().on("vault_status", () => "unsupported-version"),
     anyDashHref(),
   );
-  expect(await screen.findByText(/A newer version of DeliDev/)).toBeTruthy();
+  expect(await screen.findByText(/a newer version of DeliDev/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
 });
 
