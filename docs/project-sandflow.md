@@ -1,0 +1,40 @@
+# Project: sandflow
+
+## Goal
+
+Run TypeScript and natural-language workflows with a shared history of steps, attempts, approvals and results.
+
+## Project ID
+
+`sandflow`
+
+## Domain Ownership Map
+
+- `apps/sandflow/`
+- `servers/sandflow-api/`
+- `protos/delino/sandflow/`
+- `packages/sandflow-sdk/`
+
+## Domain Contract Documents
+
+- [servers-sandflow-engine](servers-sandflow-engine.md)
+- [servers-sandflow-executor](servers-sandflow-executor.md)
+- [packages-sandflow-sdk](packages-sandflow-sdk.md)
+
+## Cross-Domain Invariants
+
+The web console at `https://sandflow.delino.io` uses `https://sandflow.api.delino.io`. The API authenticates Logto users and persists workflow state independently of the browser. Only public SandCrew and SandRun APIs dispatch work. OwnSand selects a machine within the caller's authorized organization. No device-to-device tunnel is required.
+
+TypeScript control flow runs in SJE inside a sandbox. The SDK exposes host operations through async functions. Until SJE supports persistent heap snapshots, recovery replays a pinned program against recorded results. A mismatch must suspend the run before any unmatched operation can execute. A new management session sees only its workflow's memory and current run context. User-authored text cannot expand the caller's rights.
+
+## Change Policy
+
+Update the affected contracts, bindings and consumers together when identity, dispatch, persistence or the wire protocol changes.
+
+## References
+
+- [Repository defaults](repository-defaults.md)
+- [Authentication](repository-auth-contract.md)
+- [OwnSand](project-ownsand.md)
+- [SandRun](project-sandrun.md)
+- [SandCrew](project-sandcrew.md)
