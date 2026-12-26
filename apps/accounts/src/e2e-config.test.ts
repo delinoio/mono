@@ -18,7 +18,7 @@ const appsDirectory = new URL("../../", import.meta.url);
 describe("e2e app command", () => {
   for (const { directory, config, configArgs, env } of [
     {
-      directory: "delino-accounts",
+      directory: "accounts",
       config: accountsConfig,
       configArgs: ["--config", "e2e/rsbuild.config.ts"],
       env: {

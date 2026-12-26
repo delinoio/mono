@@ -1,4 +1,4 @@
-# @apps/delino-accounts
+# @apps/accounts
 
 ## 0.2.4
 
