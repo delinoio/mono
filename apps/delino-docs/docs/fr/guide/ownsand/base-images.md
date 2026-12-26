@@ -1,25 +1,25 @@
 # Images de base
 
-Une image de base est le disque à partir duquel démarre un nouvel environnement isolé. Chaque appareil dispose au maximum d’une image de base Linux, d’une image de base macOS et d’une image de base Windows. Vous les créez vous-même et elles restent sur l’appareil. Delino ne fournit pas d’images et OwnSand ne copie pas les images de base d’un appareil à un autre.
+Une image de base est le disque à partir duquel démarre un nouveau bac à sable. Chaque appareil dispose au maximum d’une image de base Linux, d’une image de base macOS et d’une image de base Windows. Vous les créez vous-même et elles restent sur l’appareil. Delino ne fournit pas d’images et OwnSand ne copie pas les images de base d’un appareil à un autre.
 
 ## Images disponibles
 
-| Image   | Appareils             | Comment l’obtenir                                                                   | Taille minimale du disque de l’environnement isolé |
-| ------- | --------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------- |
-| Linux   | Linux, macOS, Windows | Un script de compilation dans le dépôt du code source ou votre propre image disque  | Taille de l’image                                  |
-| macOS   | macOS                 | [`ownsand-agent image build`](/fr/guide/ownsand/macos-devices#macos-base-image)     | 64 Gio par défaut                                  |
-| Windows | Windows (x64)         | [`ownsand-agent image build`](/fr/guide/ownsand/windows-devices#windows-base-image) | 32 Gio par défaut                                  |
+| Image   | Appareils             | Comment l’obtenir                                                                   | Taille minimale du disque du bac à sable |
+| ------- | --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------- |
+| Linux   | Linux, macOS, Windows | Un script de compilation dans le dépôt du code source ou votre propre image disque  | Taille de l’image                        |
+| macOS   | macOS                 | [`ownsand-agent image build`](/fr/guide/ownsand/macos-devices#macos-base-image)     | 64 Gio par défaut                        |
+| Windows | Windows (x64)         | [`ownsand-agent image build`](/fr/guide/ownsand/windows-devices#windows-base-image) | 32 Gio par défaut                        |
 
-Lorsque vous créez un environnement isolé, OwnSand copie l’image en donnant au disque la taille demandée. Le système de fichiers de l’environnement isolé s’agrandit pour atteindre cette taille. Le disque d’un environnement isolé ne peut pas être plus petit que l’image.
+Lorsque vous créez un bac à sable, OwnSand copie l’image sur un disque de la taille demandée. Le système de fichiers du bac à sable s’agrandit pour atteindre cette taille. Le disque d’un bac à sable ne peut pas être plus petit que l’image.
 
 ## L’image Linux {#linux-image}
 
 L’image Linux comprend deux fichiers :
 
 - `vmlinux` est un noyau Linux non compressé adapté au processeur de l’appareil.
-- `rootfs.ext4` est une image disque contenant un seul système de fichiers ext4, sans table de partitions. Son fichier `/sbin/init` est l’utilitaire invité d’OwnSand.
+- `rootfs.ext4` est une image disque contenant un seul système de fichiers ext4, sans table de partitions. Son `/sbin/init` est l’utilitaire invité d’OwnSand.
 
-L’agent lit ces fichiers dans les répertoires suivants. Les variables `OWNSAND_AGENT_LINUX_KERNEL` et `OWNSAND_AGENT_LINUX_ROOTFS` permettent de définir d’autres chemins.
+L’agent lit ces fichiers dans les répertoires suivants. Pour utiliser d’autres chemins, définissez les variables `OWNSAND_AGENT_LINUX_KERNEL` et `OWNSAND_AGENT_LINUX_ROOTFS`.
 
 | Appareil | Répertoire                                                 |
 | -------- | ---------------------------------------------------------- |
@@ -38,25 +38,25 @@ cmds/ownsand-agent/images/linux/build-image.sh <amd64|arm64> <output-directory> 
 ```
 
 - La taille du système de fichiers racine est de 256 Mio par défaut. Le troisième argument permet de la modifier.
-- Utilisez l’architecture de l’appareil. La compilation pour l’autre architecture est possible, mais Docker doit alors recourir à l’émulation, ce qui ralentit la compilation.
-- Le code source du noyau reste dans `~/.cache/ownsand-kernel`. Il est réutilisé lors des compilations suivantes. `OWNSAND_KERNEL_CACHE` permet de choisir un autre répertoire.
+- Utilisez l’architecture de l’appareil. Vous pouvez aussi compiler pour l’autre architecture, mais Docker a alors besoin de l’émulation et la compilation est plus lente.
+- Le code source du noyau reste dans `~/.cache/ownsand-kernel`. Il est réutilisé lors des compilations suivantes. Pour utiliser un autre répertoire, définissez `OWNSAND_KERNEL_CACHE`.
 
-L’image minimale contient uniquement BusyBox. Elle ne contient ni Bash, ni gestionnaire de paquets, ni bibliothèques partagées, ni certificats TLS. Les programmes qui nécessitent des bibliothèques partagées ne peuvent pas y démarrer. Pour la plupart des tâches, utilisez une [image Linux plus complète](/fr/guide/ownsand/larger-linux-image).
+L’image minimale contient uniquement BusyBox. Elle ne contient ni Bash, ni gestionnaire de paquets, ni bibliothèques partagées, ni certificats TLS. Les programmes qui nécessitent des bibliothèques partagées ne peuvent pas y démarrer. Pour la plupart des tâches, utilisez une [image Linux plus volumineuse](/fr/guide/ownsand/larger-linux-image).
 
-### Caractéristiques des environnements isolés Linux
+### Caractéristiques des bacs à sable Linux
 
-Les caractéristiques suivantes s’appliquent aussi bien à l’image minimale qu’aux images plus complètes :
+Les caractéristiques suivantes s’appliquent aussi bien à l’image minimale qu’aux images plus volumineuses :
 
-- Les commandes s’exécutent en tant que `root`. L’utilitaire invité fait office de processus d’initialisation. Par conséquent, `systemd` et ses services ne s’exécutent pas. Lancez les services dont vous avez besoin à l’aide de votre propre commande.
+- Les commandes s’exécutent en tant que `root`. L’utilitaire invité est le processus init, donc `systemd` et ses services ne s’exécutent pas. Lancez vous-même les services dont vous avez besoin avec une commande.
 - Le nom d’hôte est `sandbox`.
-- Les répertoires `/tmp`, `/run` et `/dev/shm` résident en mémoire. Les fichiers qu’ils contiennent utilisent la mémoire de l’environnement isolé et ne figurent pas dans les instantanés du disque.
-- La version du noyau est la 6.18. Les images ne contiennent aucun module de noyau chargeable. Docker et les autres moteurs de conteneurs ne fonctionnent donc pas dans un environnement isolé.
+- Les répertoires `/tmp`, `/run` et `/dev/shm` résident en mémoire. Les fichiers qu’ils contiennent utilisent la mémoire du bac à sable et ne figurent pas dans les instantanés du disque.
+- La version du noyau est la 6.18. Les images ne contiennent aucun module de noyau chargeable. Docker et les autres moteurs de conteneurs ne fonctionnent donc pas dans un bac à sable.
 
 ## Remplacer une image {#replace-an-image}
 
-Une nouvelle image ne s’applique qu’aux nouveaux environnements isolés. Les environnements isolés, les instantanés et les modèles existants conservent leurs propres disques.
+Une nouvelle image ne s’applique qu’aux nouveaux bacs à sable. Les bacs à sable, les instantanés et les modèles existants conservent leurs propres disques.
 
-Pour remplacer l’image Linux sur un appareil Linux, copiez le nouveau fichier dans le même répertoire que l’ancien, puis renommez-le. Ainsi, un environnement isolé qui démarre au même moment ne risque pas de lire un fichier incomplet.
+Pour remplacer l’image Linux sur un appareil Linux, copiez le nouveau fichier dans le même répertoire que l’ancien, puis renommez-le. Ainsi, un bac à sable qui démarre au même moment ne risque pas de lire un fichier incomplet.
 
 ```sh
 cd /
@@ -70,12 +70,12 @@ Lorsque vous ajoutez la première image d’un type donné, l’agent signale sa
 
 ## Utiliser la même image sur plusieurs appareils
 
-OwnSand sélectionne un appareil disposant de l’image de base demandée, mais ne compare pas le contenu des images. Si les appareils disposent d’images Linux différentes, un environnement isolé peut démarrer avec l’une ou l’autre.
+OwnSand sélectionne un appareil disposant de l’image de base demandée, mais ne compare pas le contenu des images. Si les appareils disposent d’images Linux différentes, un bac à sable peut démarrer avec l’une ou l’autre.
 
 - Copiez les mêmes fichiers `vmlinux` et `rootfs.ext4` sur tous les appareils de même architecture.
-- Vous pouvez aussi créer un [modèle](/fr/guide/ownsand/snapshots-and-templates) à partir d’un environnement isolé que vous avez préparé, puis exporter son instantané. Les autres appareils dotés du même système d’exploitation et de la même architecture le téléchargent alors lorsqu’ils en ont besoin.
+- Vous pouvez aussi créer un [modèle](/fr/guide/ownsand/snapshots-and-templates) à partir d’un bac à sable que vous avez préparé, puis exporter son instantané. Les autres appareils dotés du même système d’exploitation et de la même architecture le téléchargent alors lorsqu’ils en ont besoin.
 
 ## Étapes suivantes
 
-- [Images Linux plus complètes](/fr/guide/ownsand/larger-linux-image) : créez une image à partir d’une distribution Linux.
-- [Instantanés et modèles](/fr/guide/ownsand/snapshots-and-templates) : installez des outils dans un environnement isolé et conservez le résultat.
+- [Images Linux plus volumineuses](/fr/guide/ownsand/larger-linux-image) : créez une image à partir d’une distribution Linux.
+- [Instantanés et modèles](/fr/guide/ownsand/snapshots-and-templates) : installez des outils dans un bac à sable et conservez le résultat.

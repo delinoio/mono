@@ -2,7 +2,7 @@
 
 Um snapshot salva o disco de um sandbox. Um modelo dá um nome a um snapshot. Você pode criar vários sandboxes a partir de um único snapshot ou modelo, e cada um recebe sua própria cópia do disco.
 
-Use esses recursos para instalar ferramentas uma única vez e iniciar cada novo sandbox com essas ferramentas.
+Use-os para instalar as ferramentas uma única vez e tê-las prontas em todos os sandboxes seguintes.
 
 ## Preparar um modelo {#prepare}
 
@@ -48,20 +48,20 @@ No console, abra o sandbox e selecione **Criar snapshot**. Em seguida, abra **Sn
 
 ## O que um snapshot contém {#contents}
 
-- Um snapshot contém o disco inteiro. Os programas não continuam em execução em um novo sandbox criado a partir dele: o sandbox inicializa o disco como um computador ao ser ligado.
-- Em um sandbox Linux, `/tmp`, `/run` e `/dev/shm` ficam na memória. Por isso, seus arquivos não estão disponíveis após uma nova inicialização.
+- Um snapshot contém o disco inteiro. Um novo sandbox criado a partir dele é inicializado pelo disco, como um computador que você liga, portanto ainda não há programas em execução nele.
+- Em um sandbox Linux, `/tmp`, `/run` e `/dev/shm` ficam na memória. Por isso, seus arquivos deixam de existir após uma nova inicialização.
 - Um sandbox em execução é pausado por um curto período enquanto o dispositivo copia o disco e, em seguida, volta a funcionar. Arquivos que um programa ainda não gravou no disco podem não estar no snapshot. No caso de bancos de dados, interrompa o programa primeiro.
 - Você pode criar um snapshot de um sandbox em execução ou pausado.
 
 ### Estado da memória
 
-Para um sandbox com o modo de rede `none` em um dispositivo Linux ou em um Mac, o snapshot também pode conter a memória. Nesse caso, o novo sandbox retoma a execução dos programas. Todas estas condições devem ser atendidas:
+Para um sandbox com o modo de rede `none` em um dispositivo Linux ou em um Mac, o snapshot também pode conter a memória. Nesse caso, o novo sandbox retoma os programas que estavam em execução. Todas estas condições devem ser atendidas:
 
 - O novo sandbox é executado no dispositivo que criou o snapshot.
 - Ele tem a mesma quantidade de vCPUs, a mesma quantidade de memória e o mesmo tamanho de disco do snapshot, além do modo de rede `none`.
 - O hipervisor do dispositivo consegue ler a memória salva.
 
-Se alguma dessas condições não for atendida, o OwnSand inicializa o disco normalmente. O campo `restore_path` do sandbox mostra o que aconteceu: `SANDBOX_RESTORE_PATH_MEMORY_STATE` ou `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
+Se alguma dessas condições não for atendida, o OwnSand inicia o sandbox normalmente pelo disco. O campo `restore_path` do sandbox mostra o que aconteceu: `SANDBOX_RESTORE_PATH_MEMORY_STATE` ou `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
 
 **Aviso:** A memória pode conter senhas e chaves dos programas que estavam em execução. Trate esse tipo de snapshot como um segredo.
 
@@ -76,14 +76,14 @@ Um novo snapshot fica no dispositivo que o criou. Somente esse dispositivo pode 
    ```
 
 2. Aguarde até que o console mostre **Exportado**. Na CLI, o valor de `export_state` é `SNAPSHOT_EXPORT_STATE_EXPORTED`.
-3. Crie um sandbox a partir do snapshot ou do modelo dele. Se o dispositivo selecionado não tiver uma cópia, ele baixará o snapshot primeiro. O sandbox permanece no estado de criação durante o download. O download deve ser concluído em até 2 horas e antes do fim do TTL máximo do sandbox, se houver.
+3. Crie um sandbox a partir do snapshot ou do modelo dele. Se o dispositivo selecionado não tiver uma cópia, ele baixará o snapshot primeiro. O sandbox permanece no estado de criação durante o download. O download deve ser concluído em até 2 horas e, se o sandbox tiver um TTL máximo, antes que ele expire.
 
-| Estado da exportação                 | Significado                                                                                   |
-| ------------------------------------ | --------------------------------------------------------------------------------------------- |
-| **Somente no dispositivo de origem** | O snapshot é local                                                                            |
-| **Exportando**                       | O dispositivo está enviando o snapshot                                                        |
-| **Exportado**                        | A cópia está completa                                                                         |
-| **Falha na exportação**              | O envio foi interrompido, por exemplo, porque o dispositivo estava offline. Exporte novamente |
+| Estado da exportação                | Significado                                                                                   |
+| ----------------------------------- | --------------------------------------------------------------------------------------------- |
+| **Apenas no dispositivo de origem** | O snapshot é local                                                                            |
+| **Exportando**                      | O dispositivo está enviando o snapshot                                                        |
+| **Exportado**                       | A cópia está completa                                                                         |
+| **Falha na exportação**             | O envio foi interrompido, por exemplo, porque o dispositivo estava offline. Exporte novamente |
 
 Antes de exportar, considere estes pontos:
 
@@ -92,7 +92,7 @@ Antes de exportar, considere estes pontos:
 - O dispositivo precisa de espaço livre em disco para uma cópia temporária durante a exportação ou o download.
 - Um snapshot exportado é mantido quando o dispositivo de origem é removido. Um snapshot local é perdido com a remoção do dispositivo.
 
-Não é possível excluir apenas a cópia exportada. Exclua o snapshot.
+Não é possível excluir apenas a cópia exportada. Em vez disso, exclua o snapshot.
 
 ## Excluir snapshots e modelos {#delete}
 
@@ -102,7 +102,7 @@ ownsand snapshot delete <snapshot-id>
 ```
 
 - Você não pode excluir um snapshot enquanto um modelo o estiver usando. Exclua o modelo primeiro.
-- A exclusão de um modelo mantém o snapshot dele.
+- Quando você exclui um modelo, o snapshot dele é mantido.
 - Os sandboxes que você criou a partir do snapshot continuam em execução.
 - Se um dispositivo com uma cópia estiver offline, ele excluirá a cópia quando se conectar novamente.
 
@@ -110,7 +110,7 @@ O OwnSand não exclui snapshots antigos automaticamente. Eles ocupam espaço no 
 
 ## Atualizar um modelo
 
-Não é possível alterar um modelo nem seu nome. Crie um sandbox a partir dele, faça as alterações no sandbox e crie um novo snapshot e um novo modelo. O nome de um modelo deve ser exclusivo na organização e ter no máximo 100 bytes. Por isso, use um novo nome, como `node-tools-2`. Os programas que usam o ID do modelo devem receber o novo ID.
+Não é possível alterar um modelo nem seu nome. Em vez disso, crie um sandbox a partir dele, altere o sandbox e crie um novo snapshot e um novo modelo. O nome de um modelo deve ser exclusivo na organização e ter no máximo 100 bytes. Por isso, use um novo nome, como `node-tools-2`. Informe o novo ID aos programas que usam o ID do modelo.
 
 ## Próximas etapas
 

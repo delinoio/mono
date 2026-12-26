@@ -4,7 +4,7 @@ Auf dieser Seite erfahren Sie, welche Ziele eine Sandbox erreichen kann, wie Ihr
 
 ## Netzwerkmodi einer Sandbox {#modes}
 
-Sie wählen den Modus beim Erstellen der Sandbox aus. Sie können ihn später nicht mehr ändern.
+Sie wählen den Modus beim Erstellen der Sandbox aus und können ihn später nicht mehr ändern.
 
 | Modus             | CLI                  | Auswirkung                                                                              |
 | ----------------- | -------------------- | --------------------------------------------------------------------------------------- |
@@ -17,7 +17,7 @@ Befehle und Dateioperationen funktionieren in beiden Modi, da sie das Netzwerk d
 - Linux- und macOS-Sandboxes unterstützen beide Modi auf allen Geräten, auf denen sie ausgeführt werden können.
 - Verwenden Sie `none` für Code, der keine Daten nach außen senden darf, oder wenn Sie Snapshots mit [Arbeitsspeicherzustand](/de/guide/ownsand/snapshots-and-templates#contents) erstellen möchten.
 
-Es gibt keine Liste zulässiger Adressen. Wenn eine Sandbox nur bestimmte Dienste erreichen darf, verwenden Sie einen eigenen Proxy oder eine eigene Firewall außerhalb des Geräts.
+Sie können keine Liste zulässiger Adressen festlegen. Wenn eine Sandbox nur bestimmte Dienste erreichen darf, verwenden Sie einen eigenen Proxy oder eine eigene Firewall außerhalb des Geräts.
 
 ## Welche Ziele eine Sandbox im Modus „Ausgehend“ nicht erreichen kann {#blocked}
 
@@ -33,11 +33,11 @@ Die Sperre gilt auch für Cloud-Metadatenadressen wie `169.254.169.254`. Wenn si
 
 Ein VPN, das den gesamten Datenverkehr des Geräts durch seinen Tunnel leitet, blockiert den Internetzugang der Sandboxes nicht. Die Sandboxes verwenden dann ebenfalls diesen Tunnel.
 
-**DNS:** Eine Sandbox verwendet den Nameserver des Geräts über einen von OwnSand bereitgestellten DNS-Dienst. Eine Sandbox kann daher interne Namen Ihres Netzwerks auflösen, aber keine Verbindungen zu privaten Adressen herstellen.
+**DNS:** Eine Sandbox verwendet den Nameserver des Geräts über einen von OwnSand bereitgestellten DNS-Dienst. Sie kann daher interne Namen Ihres Netzwerks auflösen, aber keine Verbindungen zu privaten Adressen herstellen.
 
 ## Keine eingehenden Verbindungen {#inbound}
 
-Eine Sandbox hat keine Adresse, die andere Computer erreichen können. OwnSand bietet weder Portweiterleitung noch eine öffentliche URL für eine Sandbox. Um einen Server in einer Sandbox zu testen, führen Sie den Client mit `ownsand sandbox exec` in derselben Sandbox aus.
+Eine Sandbox hat keine Adresse, die andere Computer erreichen können. OwnSand bietet für Sandboxes weder Portweiterleitung noch öffentliche URLs. Um einen Server in einer Sandbox zu testen, führen Sie den Client mit `ownsand sandbox exec` in derselben Sandbox aus.
 
 ## Wie Ihr Computer eine Sandbox erreicht {#connections}
 
@@ -46,9 +46,9 @@ Die CLI und das SDK verwenden zwei Verbindungen:
 1. **Steuerung:** Sie rufen die OwnSand-API über HTTPS auf, beispielsweise um eine Sandbox zu erstellen.
 2. **Daten:** Befehle, deren Ausgabe und Dateien werden an das Gerät übertragen.
 
-Für die Datenübertragung versuchen sie zunächst, eine direkte Verbindung zum Gerät herzustellen. Dabei handelt es sich um einen WebRTC-Datenkanal über UDP mit Verschlüsselung zwischen Ihrem Computer und dem Gerät. Beide Seiten verwenden den STUN-Dienst von OwnSand, um ihre öffentlichen Adressen zu ermitteln. In den meisten Netzwerken muss kein Port für eingehende Verbindungen geöffnet werden.
+Für die Datenübertragung versuchen sie zunächst, eine direkte Verbindung zum Gerät herzustellen. Dabei handelt es sich um einen verschlüsselten WebRTC-Datenkanal über UDP zwischen Ihrem Computer und dem Gerät. Beide Seiten verwenden den STUN-Dienst von OwnSand, um ihre öffentlichen Adressen zu ermitteln. In den meisten Netzwerken muss kein Port für eingehende Verbindungen geöffnet werden.
 
-Wenn die direkte Verbindung fehlschlägt, verwenden sie das Relay. Das Relay leitet die Daten per HTTPS über Server von Delino weiter. Delino kann die Daten auf diesem Übertragungsweg verarbeiten, speichert sie aber nicht und schreibt sie auch nicht in Protokolle. Für das Relay fällt ein [Preis pro GiB](/de/guide/accounts-billing/prices) an. Um die Nutzung des Relays zu verhindern, setzen Sie `OWNSAND_TRANSPORT=peer-to-peer`.
+Wenn die direkte Verbindung fehlschlägt, verwenden sie das Relay. Das Relay leitet die Daten per HTTPS über Server von Delino weiter. Delino kann die Daten auf diesem Übertragungsweg verarbeiten, speichert sie aber nicht und schreibt sie auch nicht in Protokolle. Das Relay wird [pro GiB abgerechnet](/de/guide/accounts-billing/prices). Um das Relay nie zu verwenden, setzen Sie `OWNSAND_TRANSPORT=peer-to-peer`.
 
 ## Firewall-Regeln {#firewall}
 
@@ -75,7 +75,7 @@ Ein Computer, der Sandboxes verwendet, benötigt folgende Verbindungen:
 
 Wenn Sie UDP blockieren, funktioniert alles über das Relay. Wenn sich das Gerät und der Computer im selben Netzwerk befinden und UDP zwischen ihnen zulässig ist, bleiben die Daten in diesem Netzwerk.
 
-**HTTP/2 ist erforderlich.** Die Verbindung von einem Gerät zu `ownsand-relay.api.delino.io` muss durchgängig HTTP/2 verwenden. Ein Proxy, der die TLS-Verbindung aufbricht und nur HTTP/1.1 unterstützt, funktioniert nicht. Das Gerät bleibt dann offline.
+**HTTP/2 ist erforderlich.** Die Verbindung von einem Gerät zu `ownsand-relay.api.delino.io` muss durchgängig HTTP/2 verwenden. Ein Proxy, der die TLS-Verbindung entschlüsselt und nur HTTP/1.1 unterstützt, funktioniert nicht, und das Gerät bleibt offline.
 
 ## Nächste Schritte
 

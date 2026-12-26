@@ -1,6 +1,6 @@
 # Comandos y archivos
 
-Para interactuar con un sandbox en ejecución, se usan comandos y operaciones con archivos. En esta página se muestra cómo hacerlo con la CLI. El [SDK de Go](/es/guide/ownsand/go-sdk) ofrece las mismas funciones. La consola no muestra la salida de los comandos ni los archivos.
+Un sandbox en ejecución se usa mediante comandos y operaciones con archivos. En esta página se muestra cómo hacerlo con la CLI. Con el [SDK de Go](/es/guide/ownsand/go-sdk) puedes hacer lo mismo. La consola no muestra la salida de los comandos ni los archivos.
 
 Los comandos requieren una [clave de API](/es/guide/ownsand/organizations#api-keys) en `OWNSAND_API_KEY` y el ID de la organización en `OWNSAND_ORG`.
 
@@ -10,7 +10,7 @@ Los comandos requieren una [clave de API](/es/guide/ownsand/organizations#api-ke
 ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
-Los argumentos después de `--` son el programa y sus argumentos. La CLI escribe la salida del comando en sus propios flujos de salida estándar y de error estándar, y termina con el código de salida del comando.
+Todo lo que va después de `--` es el programa y sus argumentos. La CLI escribe la salida del comando en su propia salida estándar y en su propio error estándar, y termina con el código de salida del comando.
 
 OwnSand no inicia un intérprete de comandos. Para usar tuberías, variables o más de un comando, inicia un intérprete de comandos por tu cuenta:
 
@@ -117,12 +117,12 @@ Reglas:
 - El directorio principal debe existir. Créalo primero con un comando.
 - `file write` reemplaza el archivo existente. El contenido nuevo aparece de una sola vez al final de la transferencia, de modo que ningún programa lee un archivo parcial. Si la transferencia se interrumpe, se conserva el archivo anterior.
 - `--mode` establece los permisos mediante un número octal. El valor predeterminado es `0644`. Para un secreto, usa `--mode 0600`. Los sandboxes de Windows ignoran el modo.
-- `file read` solo lee archivos normales. El sandbox crea primero una copia privada del archivo, por lo que necesita tanto espacio libre en disco como ocupe el archivo. Así, siempre obtienes una versión coherente.
+- `file read` solo lee archivos normales. El sandbox crea primero una copia privada del archivo. Así, siempre obtienes una versión coherente, pero el sandbox necesita tanto espacio libre en disco como ocupa el archivo.
 - `file read --to` reemplaza el archivo local solo cuando se completa la transferencia.
 
 ## Conexión directa y retransmisión {#transport}
 
-La CLI intenta primero establecer una conexión directa y cifrada con el dispositivo. Si las redes no permiten establecerla en unos 10 segundos, la CLI usa el servicio de retransmisión de Delino. El servicio reenvía los datos sin almacenarlos, pero tiene un [coste](/es/guide/accounts-billing/prices).
+La CLI intenta primero establecer una conexión directa y cifrada con el dispositivo. Si las redes no permiten establecerla en unos 10 segundos, la CLI usa el servicio de retransmisión de Delino. El servicio reenvía los datos sin almacenarlos, pero su uso [se cobra](/es/guide/accounts-billing/prices).
 
 Puedes cambiar este comportamiento con `--transport` o con la variable `OWNSAND_TRANSPORT`:
 

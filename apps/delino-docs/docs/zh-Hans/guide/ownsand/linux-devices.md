@@ -12,9 +12,9 @@ Linux 设备通过 KVM 将每个沙箱作为 Firecracker 微虚拟机运行。�
 | 网络工具    | 允许出站网络访问的沙箱需要 `ip` 和 `nft`                 |
 | 权限        | 服务以 root 身份运行，需要访问 KVM、网络设备和防火墙规则 |
 | 服务管理器  | 使用随附的服务定义需要 `systemd`                         |
-| 磁盘        | 有足够的空间同时容纳基础镜像和每个沙箱的全部磁盘容量     |
+| 磁盘        | 有足够的空间同时容纳基础镜像和所有沙箱的完整磁盘         |
 
-使用其他版本的 Firecracker 时，代理也能启动，但会在状态信息中提示你，代理经过测试的版本是 `v1.17.0`。
+使用其他版本的 Firecracker 时，代理也能启动，但状态信息会提示代理是使用 `v1.17.0` 测试的。
 
 每个沙箱的磁盘都是基础镜像的副本。支持文件写时复制的文件系统（例如支持 reflink 的 XFS 或 Btrfs）可以快速创建副本。在其他文件系统上，代理会复制实际数据。
 
@@ -69,4 +69,4 @@ sudo systemctl enable --now ownsand-agent
 ## 后续步骤
 
 - [基础镜像](/zh-Hans/guide/ownsand/base-images)：Linux 沙箱启动所用的文件。
-- [管理设备](/zh-Hans/guide/ownsand/manage-devices)：限制、更新和移除。
+- [管理设备](/zh-Hans/guide/ownsand/manage-devices)：限额、更新和移除。

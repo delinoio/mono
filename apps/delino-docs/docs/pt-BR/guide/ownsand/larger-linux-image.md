@@ -12,13 +12,13 @@ Você cria apenas o arquivo `rootfs.ext4`. O kernel continua sendo o `vmlinux` d
 - `/etc/resolv.conf` como arquivo comum, não como link simbólico. O auxiliar do sistema convidado grava o servidor de nomes nesse arquivo a cada inicialização.
 - Uma entrada para `localhost` em `/etc/hosts`.
 
-O exemplo atende a todos esses requisitos. Não é necessário ter acesso root no seu computador.
+O exemplo desta página atende a todos esses requisitos e não precisa de acesso root no seu computador.
 
 ## Antes de começar
 
 Você precisa do Git, do Docker e do Go 1.26 ou posterior. Se o dispositivo ainda não tiver uma imagem Linux, primeiro [crie a imagem pequena](/pt-BR/guide/ownsand/base-images#linux-image) e instale-a. Você precisa do arquivo `vmlinux` dessa imagem.
 
-Os comandos usam `amd64`. Para um dispositivo `arm64`, substitua `amd64` em cada comando.
+Os comandos usam `amd64`. Para um dispositivo `arm64`, substitua `amd64` por `arm64` em cada comando.
 
 ## 1. Compile o auxiliar do sistema convidado {#build-the-guest-helper}
 
@@ -79,7 +79,7 @@ O resultado é `out/rootfs.ext4`. Se o `mkfs.ext4` exibir `Could not allocate bl
 docker build --platform linux/amd64 --build-arg IMAGE_SIZE=8G --output type=local,dest=out .
 ```
 
-`IMAGE_SIZE` também define o tamanho mínimo do disco de um sandbox criado a partir dessa imagem. Mantenha esse valor baixo. O sistema de arquivos de cada sandbox se expande até atingir o tamanho de disco que você solicitar.
+`IMAGE_SIZE` também define o tamanho mínimo do disco de um sandbox criado a partir dessa imagem, portanto use um valor baixo. O sistema de arquivos de cada sandbox se expande até atingir o tamanho de disco que você solicitar.
 
 ## 4. Instale a imagem no dispositivo {#install-the-image}
 

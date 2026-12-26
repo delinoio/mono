@@ -1,6 +1,6 @@
 # Windows デバイス
 
-Windows デバイスでは、Hyper-V を使用して Linux サンドボックスと Windows サンドボックスを実行できます。
+Windows デバイスは、Hyper-V を使用して Linux サンドボックスと Windows サンドボックスを実行します。
 
 ## 要件
 
@@ -28,7 +28,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 ## エージェントのインストール
 
-すべての手順を管理者として開いた PowerShell で実行します。
+すべての手順は、管理者として開いた PowerShell で実行します。
 
 1. 組織を作成し、請求先アカウントをリンクします。手順については、[クイックスタート](/ja/guide/ownsand/quickstart#create-an-organization)を参照してください。
 2. 最新の[デバイスエージェントのリリース](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)から `ownsand-agent-windows-amd64.exe` と `SHA256SUMS` をダウンロードします。
@@ -60,7 +60,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
    ```
 
 8. `.\ownsand-agent.exe status` でデバイスを確認します。接続状態が `connected` で、`hyper-v` のチェック結果が `passed` になっていることを確認します。
-9. コンソールで **デバイス** を開き、デバイスを選択して制限を設定します。
+9. コンソールで **デバイス** を開き、デバイスを選択して上限を設定します。
 
 `service install` はエージェントを `C:\Program Files\OwnSand Agent` にコピーします。サービスはこのコピーを実行し、更新時にはこのコピーが置き換えられます。
 
@@ -84,7 +84,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
 
 このフォルダーを作成する前に、デバイスを登録してください。登録時に、適切なアクセス権が設定された状態ディレクトリが作成されます。
 
-完全な Linux ディストリビューションを使用するには、[より大きな Linux イメージ](/ja/guide/ownsand/larger-linux-image)を作成します。
+完全な Linux ディストリビューションを使用するには、[大容量の Linux イメージ](/ja/guide/ownsand/larger-linux-image)を作成します。
 
 ## Windows ベースイメージの追加 {#windows-base-image}
 
@@ -105,7 +105,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
    .\ownsand-agent.exe image build --iso C:\iso\windows.iso --edition 2 --guest-binary .\ownsand-guest.exe
    ```
 
-完了すると、コマンドは `Built the GUEST_OS_WINDOWS base image` と出力します。実行中のエージェントが新しいイメージを OwnSand に報告します。エージェントを再起動する必要はありません。
+完了すると、`Built the GUEST_OS_WINDOWS base image` と表示されます。実行中のエージェントが新しいイメージを OwnSand に報告するため、エージェントを再起動する必要はありません。
 
 | フラグ           | デフォルト                                                                        | 説明                                                  |
 | ---------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -117,7 +117,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
 | `--cpus`         | `2`                                                                               | ビルド用仮想マシンの vCPU 数                          |
 | `--memory-mib`   | `4096`                                                                            | ビルド用仮想マシンのメモリ容量                        |
 
-1 つの ISO に複数のエディションが含まれていることがあります。たとえば、デスクトップ付きのエディションとデスクトップなしのエディションが含まれている場合があります。インデックスの一覧を表示するには、ISO をマウントし、そのドライブ文字を使用して次のコマンドを実行します。
+1 つの ISO に、デスクトップ付きとデスクトップなしなど、複数のエディションが含まれていることがあります。インデックスの一覧を表示するには、ISO をマウントし、そのドライブ文字を使用して次のコマンドを実行します。
 
 ```powershell
 Get-WindowsImage -ImagePath D:\sources\install.wim
@@ -143,10 +143,10 @@ Windows サンドボックスでは、コマンドは `LocalSystem` として実
 ## 制限事項
 
 - Linux サンドボックスのディスク容量の上限は 2040 GiB です。
-- Hyper-V では、メモリ容量を MiB 単位で偶数にする必要があります。奇数のメモリ容量をリクエストすると、OwnSand はデバイスの制限に対して 1 MiB 多く計上します。
+- Hyper-V では、メモリ容量を MiB 単位で偶数にする必要があります。奇数のメモリ容量をリクエストすると、OwnSand はデバイスの上限に対して 1 MiB 多く計上します。
 - Windows デバイス上のサンドボックスのスナップショットには、ディスクのみが含まれ、メモリは含まれません。
 
 ## 次のステップ
 
-- [デバイスの管理](/ja/guide/ownsand/manage-devices)：制限、更新、削除。
+- [デバイスの管理](/ja/guide/ownsand/manage-devices)：上限、更新、削除。
 - [スナップショットとテンプレート](/ja/guide/ownsand/snapshots-and-templates)：準備済みのディスクの保存。

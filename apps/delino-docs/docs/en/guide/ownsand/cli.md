@@ -1,6 +1,6 @@
 # Command-line tool
 
-`ownsand` creates and uses sandboxes from a terminal, a script or a CI job.
+Use `ownsand` to create and work with sandboxes from a terminal, a script or a CI job.
 
 ## Install {#install}
 
@@ -43,11 +43,11 @@ $env:OWNSAND_ORG = '<organization-id>'
 ownsand device list
 ```
 
-Some commands need a person who is signed in, and they reject an API key with `permission_denied`. The tables below mark them with **user**. The CLI has the command `ownsand login` for this, but it needs the settings `OWNSAND_LOGTO_ENDPOINT` and `OWNSAND_LOGTO_APP_ID`, and Delino does not publish values for them in this version. Use the console for these tasks.
+Some commands need a signed-in user and reject API keys with `permission_denied`. The tables below mark them with **user**. The CLI has the command `ownsand login` for this, but it needs the settings `OWNSAND_LOGTO_ENDPOINT` and `OWNSAND_LOGTO_APP_ID`, and Delino does not publish values for them in this version. Use the console for these tasks.
 
 ## Commands {#commands}
 
-Each command accepts `--help`. IDs are the full IDs that the CLI and the console show.
+Each command accepts `--help`. Use the full IDs that the CLI and the console show.
 
 ### Sandboxes and files
 
@@ -96,27 +96,27 @@ Each command accepts `--help`. IDs are the full IDs that the CLI and the console
 
 ### Organization
 
-| Command                                            | Access  | Flags                                             |
-| -------------------------------------------------- | ------- | ------------------------------------------------- |
-| `ownsand billing status`                           | API key | With an API key, it shows no balance and no usage |
-| `ownsand org list`                                 | user    | `--page-size`, `--page-token`                     |
-| `ownsand org create`                               | user    | `--name` (required)                               |
-| `ownsand org get`                                  | user    |                                                   |
-| `ownsand org transfer <user-id>`                   | user    |                                                   |
-| `ownsand org delete`                               | user    |                                                   |
-| `ownsand member list`                              | user    | `--page-size`, `--page-token`                     |
-| `ownsand member invite`                            | user    | `--role` (`member` or `admin`, default `member`)  |
-| `ownsand member invitations`                       | user    | `--page-size`, `--page-token`                     |
-| `ownsand member revoke-invitation <invitation-id>` | user    |                                                   |
-| `ownsand member accept`                            | user    | `--secret-file` (default: standard input)         |
-| `ownsand member set-role <user-id>`                | user    | `--role` (required)                               |
-| `ownsand member remove <user-id>`                  | user    |                                                   |
-| `ownsand api-key create`                           | user    | `--name` (required)                               |
-| `ownsand api-key list`                             | user    | `--page-size`, `--page-token`                     |
-| `ownsand api-key revoke <api-key-id>`              | user    |                                                   |
-| `ownsand login`, `ownsand logout`                  |         | See [Sign in](#sign-in)                           |
+| Command                                            | Access  | Flags                                                  |
+| -------------------------------------------------- | ------- | ------------------------------------------------------ |
+| `ownsand billing status`                           | API key | With an API key, it does not show the balance or usage |
+| `ownsand org list`                                 | user    | `--page-size`, `--page-token`                          |
+| `ownsand org create`                               | user    | `--name` (required)                                    |
+| `ownsand org get`                                  | user    |                                                        |
+| `ownsand org transfer <user-id>`                   | user    |                                                        |
+| `ownsand org delete`                               | user    |                                                        |
+| `ownsand member list`                              | user    | `--page-size`, `--page-token`                          |
+| `ownsand member invite`                            | user    | `--role` (`member` or `admin`, default `member`)       |
+| `ownsand member invitations`                       | user    | `--page-size`, `--page-token`                          |
+| `ownsand member revoke-invitation <invitation-id>` | user    |                                                        |
+| `ownsand member accept`                            | user    | `--secret-file` (default: standard input)              |
+| `ownsand member set-role <user-id>`                | user    | `--role` (required)                                    |
+| `ownsand member remove <user-id>`                  | user    |                                                        |
+| `ownsand api-key create`                           | user    | `--name` (required)                                    |
+| `ownsand api-key list`                             | user    | `--page-size`, `--page-token`                          |
+| `ownsand api-key revoke <api-key-id>`              | user    |                                                        |
+| `ownsand login`, `ownsand logout`                  |         | See [Sign in](#sign-in)                                |
 
-**Warning:** The commands `delete`, `remove` and `revoke` do not ask for a confirmation.
+**Warning:** The commands `delete`, `remove` and `revoke` do not ask for confirmation.
 
 ## Global flags and variables {#global-flags}
 
@@ -130,12 +130,12 @@ Each command accepts `--help`. IDs are the full IDs that the CLI and the console
 | `--no-color`          | `NO_COLOR`          | color is on                     | Turn off color                                                                                                    |
 | `--api-url <url>`     | `OWNSAND_API_URL`   | `https://ownsand.api.delino.io` | Address of the OwnSand API                                                                                        |
 
-A flag has priority over its variable. The diagnostic lines of `--verbose` contain no credentials, commands, output or file contents.
+A flag takes priority over its variable. The diagnostic lines from `--verbose` contain no credentials, commands, output or file contents.
 
 ## Output in scripts {#scripts}
 
 - With `--format json`, the CLI writes one JSON object. Field names have the form `sandbox_id`, states have the form `SANDBOX_STATE_RUNNING`, and large integers such as `memory_mib` are strings.
-- Lists have at most 50 entries, or up to 200 with `--page-size`. If there are more, the JSON has the field `next_page_token`. In the text format, the CLI prints `More results: pass --page-token <token>`. Give this value to `--page-token`.
+- Lists have at most 50 entries, or up to 200 with `--page-size`. If there are more, the JSON has the field `next_page_token`. In the text format, the CLI prints `More results: pass --page-token <token>`. Pass this value to `--page-token`.
 - Results go to standard output. Messages and errors go to standard error.
 
 This example deletes all running sandboxes with the label `owner=ci` on the first page of the list:
@@ -152,7 +152,7 @@ ownsand sandbox list --state running --page-size 200 --format json |
 | ------ | -------------------------------------------------------------------- |
 | `0`    | Success                                                              |
 | `1`    | The operation failed. The message on standard error gives the reason |
-| `2`    | Incorrect command or flag. The CLI sent no request                   |
+| `2`    | Invalid command or flag. The CLI sent no request                     |
 | `130`  | You pressed Ctrl+C                                                   |
 
 `sandbox exec` has [its own exit status](/guide/ownsand/commands-and-files#exit-status).

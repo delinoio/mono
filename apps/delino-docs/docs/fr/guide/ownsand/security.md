@@ -5,13 +5,13 @@ Cette page explique comment OwnSand isole les bacs à sable, où il stocke les d
 ## Isolation {#isolation}
 
 - Chaque bac à sable est une machine virtuelle distincte qui dispose de son propre noyau, de son propre disque et de sa propre mémoire. L’agent n’exécute jamais de commande d’un bac à sable directement sur l’appareil.
-- Les commandes s’exécutent avec tous les droits dans le bac à sable. Elles ne disposent d’aucun droit sur l’appareil.
-- Un bac à sable ne peut accéder ni à l’appareil, ni aux autres bacs à sable, ni à vos réseaux privés. Consultez la section [Réseau](/fr/guide/ownsand/networking#blocked).
+- Les commandes ont tous les droits dans le bac à sable, mais aucun sur l’appareil.
+- Un bac à sable ne peut accéder ni à l’appareil, ni aux autres bacs à sable, ni à vos réseaux privés. Consultez la page [Réseau](/fr/guide/ownsand/networking#blocked).
 - Un bac à sable ne reçoit aucun identifiant de l’appareil ou d’OwnSand.
 
 Les limites suivantes s’appliquent :
 
-- L’agent s’exécute avec les droits d’administrateur, car il démarre des machines virtuelles et définit des règles réseau. Sous Linux, les processus Firecracker s’exécutent également en tant que root dans cette version. Si vous exécutez du code auquel vous ne faites pas confiance, utilisez des appareils dédiés à cette tâche et ne contenant aucune donnée importante.
+- L’agent s’exécute avec les droits d’administrateur, car il démarre des machines virtuelles et définit des règles réseau. Sous Linux, les processus Firecracker s’exécutent également en tant que root dans cette version. Si vous exécutez du code non fiable, utilisez des appareils qui ne servent à rien d’autre et ne contiennent aucune donnée importante.
 - Un bac à sable disposant d’un accès réseau sortant peut envoyer toutes les données qu’il contient sur Internet. Ne lui fournissez que les données dont il a besoin ou utilisez le mode réseau `none`.
 - Chaque membre et chaque clé API permettent d’exécuter des commandes dans tous les bacs à sable de l’organisation. Utilisez des organisations distinctes pour les équipes qui ne doivent pas avoir accès au travail des autres.
 
@@ -27,7 +27,7 @@ Les limites suivantes s’appliquent :
 | Organisation, membres, rôles et noms des appareils et des clés                  | Plan de contrôle d’OwnSand                                                           |
 | État, ressources, étiquettes et horodatages des bacs à sable et des instantanés | Plan de contrôle d’OwnSand. Les bacs à sable terminés y restent pendant 30 jours     |
 | Événements d’audit                                                              | Plan de contrôle d’OwnSand, pendant 90 jours                                         |
-| Clés API, jetons d’enregistrement et invitations                                | Plan de contrôle d’OwnSand, uniquement sous forme de hachages et de préfixes courts  |
+| Clés API, jetons d’inscription et invitations                                   | Plan de contrôle d’OwnSand, uniquement sous forme de hachages et de préfixes courts  |
 
 OwnSand ne chiffre pas les disques, les instantanés et les images sur l’appareil. Activez le chiffrement de disque du système d’exploitation, par exemple LUKS, FileVault ou BitLocker.
 
@@ -35,34 +35,34 @@ OwnSand ne chiffre pas les disques, les instantanés et les images sur l’appar
 
 - **Données de contrôle :** L’agent envoie au plan de contrôle l’état de l’appareil et de ses bacs à sable : le nom d’hôte, le système d’exploitation, la capacité, les résultats des vérifications et l’état des bacs à sable. Il n’envoie ni commandes, ni sorties, ni fichiers.
 - **Commandes, sorties et fichiers :** Ils sont transmis à l’ordinateur qui utilise le bac à sable. En cas de connexion directe, ils sont chiffrés entre cet ordinateur et l’appareil, et Delino ne les reçoit pas.
-- **Relais :** Si une connexion directe est impossible, le relais transmet les données. Les connexions au relais utilisent TLS, mais le relais peut lire les données qu’il transmet. Il ne les stocke pas et ne les consigne pas dans les journaux. Pour empêcher l’utilisation du relais, définissez `OWNSAND_TRANSPORT=peer-to-peer`.
-- **Instantanés exportés :** L’appareil téléverse l’intégralité de l’instantané. OwnSand n’exporte jamais d’instantané sans demande explicite.
-- **Adresses réseau :** Pour établir une connexion directe, votre ordinateur et l’appareil échangent leurs adresses IP par l’intermédiaire du plan de contrôle.
+- **Relais :** Si une connexion directe est impossible, le relais transmet les données. Les connexions au relais utilisent TLS, mais le relais peut lire les données qu’il transmet. Il ne les stocke pas et ne les consigne pas dans les journaux. Pour ne jamais utiliser le relais, définissez `OWNSAND_TRANSPORT=peer-to-peer`.
+- **Instantanés exportés :** L’appareil téléverse l’intégralité de l’instantané. OwnSand n’exporte jamais d’instantané si personne ne le demande.
+- **Adresses réseau :** Pour établir une connexion directe, votre ordinateur et l’appareil échangent leurs adresses IP via le plan de contrôle.
 
 Les journaux de l’agent et de la CLI ne contiennent ni commandes, ni sorties, ni contenu de fichiers, ni identifiants.
 
 ## Identifiants {#credentials}
 
-| Identifiant            | Format                 | Durée de validité                                       | Autorisation                                                                        |
-| ---------------------- | ---------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Clé API                | Commence par `osk_`    | Jusqu’à sa révocation                                   | Utiliser les bacs à sable, les instantanés et les modèles ; consulter les appareils |
-| Jeton d’enregistrement | Commence par `ose_`    | Usage unique, 24 heures maximum                         | Ajouter un appareil                                                                 |
-| Lien d’invitation      | Lien                   | Usage unique, 7 jours                                   | Rejoindre l’organisation avec le rôle indiqué dans l’invitation                     |
-| Clé de l’appareil      | Fichier sur l’appareil | Jusqu’au retrait ou à la réinitialisation de l’appareil | Se connecter en tant que cet appareil                                               |
+| Identifiant         | Format                 | Durée de validité                                       | Autorisation                                                                        |
+| ------------------- | ---------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Clé API             | Commence par `osk_`    | Jusqu’à sa révocation                                   | Utiliser les bacs à sable, les instantanés et les modèles ; consulter les appareils |
+| Jeton d’inscription | Commence par `ose_`    | Usage unique, 24 heures maximum                         | Ajouter un appareil                                                                 |
+| Lien d’invitation   | Lien                   | Usage unique, 7 jours                                   | Rejoindre l’organisation avec le rôle indiqué dans l’invitation                     |
+| Clé de l’appareil   | Fichier sur l’appareil | Jusqu’au retrait ou à la réinitialisation de l’appareil | Se connecter en tant que cet appareil                                               |
 
 La console n’affiche une clé API, un jeton ou un lien qu’une seule fois. En cas de perte, créez-en un autre.
 
 ### Remplacer un identifiant {#rotate}
 
-- **Clé API :** Créez une nouvelle clé, mettez à jour les programmes et révoquez l’ancienne clé. Les [étapes](/fr/guide/ownsand/organizations#api-keys) sont décrites dans la section Organisations et accès.
-- **Jeton d’enregistrement ou invitation :** Sélectionnez **Révoquer** dans la console. Vous ne pouvez pas révoquer un jeton déjà utilisé par un appareil. Retirez plutôt l’appareil.
-- **Clé de l’appareil :** Vous ne pouvez pas remplacer uniquement la clé. [Retirez l’appareil](/fr/guide/ownsand/manage-devices#remove), réinitialisez-le si nécessaire, puis enregistrez-le à nouveau. Il perd ses bacs à sable, ses instantanés locaux et ses images de base.
+- **Clé API :** Créez une nouvelle clé, mettez à jour les programmes et révoquez l’ancienne clé. Les [étapes](/fr/guide/ownsand/organizations#api-keys) sont décrites sur la page Organisations et accès.
+- **Jeton d’inscription ou invitation :** Sélectionnez **Révoquer** dans la console. Vous ne pouvez pas révoquer un jeton déjà utilisé par un appareil. Retirez plutôt l’appareil.
+- **Clé de l’appareil :** Vous ne pouvez pas remplacer uniquement la clé. [Retirez l’appareil](/fr/guide/ownsand/manage-devices#remove), réinitialisez-le si nécessaire, puis inscrivez-le à nouveau. Il perd ses bacs à sable, ses instantanés locaux et ses images de base.
 
 ### En cas de vol d’un identifiant
 
 1. Révoquez la clé API ou retirez l’appareil dans la console. OwnSand met fin aux connexions ouvertes associées.
-2. Dans la liste des bacs à sable, activez **Afficher les bacs à sable terminés** pour repérer les bacs à sable que vous ne reconnaissez pas et supprimez-les.
-3. Remplacez tous les secrets qui se trouvaient dans les bacs à sable et les instantanés. Une personne disposant de la clé aurait pu les lire.
+2. Dans la liste des bacs à sable, activez **Afficher les sandboxes arrêtés**, repérez les bacs à sable que vous ne reconnaissez pas et supprimez-les.
+3. Remplacez tous les secrets qui se trouvaient dans les bacs à sable et les instantanés. Toute personne disposant de la clé pouvait les lire.
 4. Si un membre a quitté l’organisation, révoquez les clés API dont il avait connaissance.
 
 ## Secrets dans les bacs à sable {#secrets}
@@ -70,7 +70,7 @@ La console n’affiche une clé API, un jeton ou un lien qu’une seule fois. En
 - Ne placez pas de secrets dans les étiquettes ni dans les noms des modèles et des clés API.
 - Ne placez pas de secret dans les arguments d’une commande ni dans `--env`. Les autres utilisateurs du même ordinateur peuvent voir les arguments de vos processus.
 - Envoyez un secret sous forme de fichier : `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
-- Supprimez les secrets du disque avant de créer un instantané. Un instantané contient également des fichiers antérieurs à sa création.
+- Supprimez les secrets du disque avant de créer un instantané. Un instantané contient aussi les fichiers écrits avant sa création.
 
 ## Mises à jour de l’agent et licences {#updates}
 

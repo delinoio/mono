@@ -1,6 +1,6 @@
 # macOS devices
 
-A Mac runs Linux sandboxes and macOS sandboxes with the Virtualization framework of Apple.
+A Mac runs Linux sandboxes and macOS sandboxes with Apple's Virtualization framework.
 
 ## Requirements
 
@@ -26,7 +26,7 @@ You do not need Firecracker or another hypervisor.
    sudo install -m 0755 ownsand-agent-darwin-arm64 /usr/local/bin/ownsand-agent
    ```
 
-   The first command prints `ownsand-agent-darwin-arm64: OK`. The file has a Developer ID signature and is notarized. Do not sign it again: the signature carries the permission to start virtual machines.
+   The first command prints `ownsand-agent-darwin-arm64: OK`. The file has a Developer ID signature and is notarized. Do not sign it again, because the signature carries the permission to start virtual machines.
 
 4. In the console, open **Enrollment tokens**, and select **Create token**. Then enroll the Mac, paste the token, and press Enter:
 
@@ -66,7 +66,7 @@ To use a full Linux distribution, make a [larger Linux image](/guide/ownsand/lar
 
 ## Add the macOS base image {#macos-base-image}
 
-The agent installs macOS into a new disk image. It downloads the latest macOS version that this Mac supports from Apple, unless you supply a restore image. Your organization is responsible for the license terms of macOS.
+The agent installs macOS into a new disk image. Unless you provide a restore image, it downloads from Apple the latest macOS version that this Mac supports. Your organization is responsible for the license terms of macOS.
 
 1. Build the guest helper from the source of your agent version. The agent installs it in the image. This step needs Git and Go 1.26 or later.
 
@@ -83,7 +83,7 @@ The agent installs macOS into a new disk image. It downloads the latest macOS ve
    sudo ownsand-agent image build --guest-binary ./ownsand-guest
    ```
 
-The build prints its progress as JSON lines. At the end, it prints `Built the GUEST_OS_MACOS base image`. The running agent reports the new image to OwnSand. You do not have to restart it.
+The build prints its progress as JSON lines. At the end, it prints `Built the GUEST_OS_MACOS base image`. The running agent reports the new image to OwnSand. You do not need to restart it.
 
 | Flag             | Default                                           | Meaning                                     |
 | ---------------- | ------------------------------------------------- | ------------------------------------------- |
@@ -94,9 +94,9 @@ The build prints its progress as JSON lines. At the end, it prints `Built the GU
 | `--cpus`         | `4`                                               | vCPUs of the virtual machine for the build  |
 | `--memory-mib`   | `8192`, but at most half of the host memory       | Memory of the virtual machine for the build |
 
-The disk size of the image is the minimum disk size of a macOS sandbox. With the default, create macOS sandboxes with at least 64 GiB of disk. The restore image can also ask for a minimum number of vCPUs and a minimum memory size.
+A macOS sandbox needs a disk at least as large as the image's disk. With the default, create macOS sandboxes with at least 64 GiB of disk. The restore image can also require a minimum number of vCPUs and a minimum memory size.
 
-A macOS sandbox runs commands as root and has no user account for a login. The build turns off sleep, Spotlight indexing and automatic checks for macOS updates. You cannot update macOS in the guest. To get a new version, build the image again.
+A macOS sandbox runs commands as root and has no user account to log in to. The build turns off sleep, Spotlight indexing and automatic checks for macOS updates. You cannot update macOS in the guest. To get a new version, build the image again.
 
 ## Service {#service}
 
@@ -108,15 +108,15 @@ A macOS sandbox runs commands as root and has no user account for a login. The b
 | Read the log         | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
 | Read the agent state | `sudo ownsand-agent status`                                                            |
 
-The service starts when the Mac starts, before a user logs in. Set the Mac so that it does not sleep. A Mac that sleeps is offline.
+The service starts when the Mac starts, before a user logs in. Configure the Mac so that it does not sleep. A sleeping Mac is offline.
 
-**Warning:** A stop or restart of the service ends every sandbox on the Mac. Before planned work, [drain the device](/guide/ownsand/manage-devices#drain).
+**Warning:** Stopping or restarting the service ends every sandbox on the Mac. Before planned work, [drain the device](/guide/ownsand/manage-devices#drain).
 
 ## Limits
 
-- At most two macOS sandboxes exist at the same time on one Mac. Paused sandboxes count. Linux sandboxes do not count.
-- The agent reaches the network for the sandboxes with its own network program. It does not create an interface or a firewall rule on the Mac.
-- A macOS snapshot runs only on a Mac that supports the hardware model of the snapshot.
+- One Mac can have at most two macOS sandboxes at the same time. Paused sandboxes count, but Linux sandboxes do not.
+- The agent connects sandboxes to the network with its own network program. It does not create interfaces or firewall rules on the Mac.
+- A macOS snapshot runs only on a Mac that supports the snapshot's hardware model.
 
 ## Next steps
 

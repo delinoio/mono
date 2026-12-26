@@ -10,7 +10,7 @@
 | macOS   | macOS                 | [`ownsand-agent image build`](/zh-Hans/guide/ownsand/macos-devices#macos-base-image)     | 默认 64 GiB      |
 | Windows | Windows (x64)         | [`ownsand-agent image build`](/zh-Hans/guide/ownsand/windows-devices#windows-base-image) | 默认 32 GiB      |
 
-创建沙箱时，OwnSand 会复制镜像，并将副本的磁盘容量设为你请求的大小。沙箱中的文件系统会扩展到该大小。沙箱磁盘不能小于镜像。
+创建沙箱时，OwnSand 会将镜像复制到一个大小符合你请求的磁盘上，沙箱中的文件系统会扩展到该大小。沙箱磁盘不能小于镜像。
 
 ## Linux 镜像 {#linux-image}
 
@@ -19,7 +19,7 @@ Linux 镜像包含两个文件：
 - `vmlinux` 是适用于设备处理器的未压缩 Linux 内核。
 - `rootfs.ext4` 是一个磁盘镜像，包含一个 ext4 文件系统，没有分区表。其中的 `/sbin/init` 是 OwnSand 客户机辅助程序。
 
-代理从以下目录读取这两个文件。通过变量 `OWNSAND_AGENT_LINUX_KERNEL` 和 `OWNSAND_AGENT_LINUX_ROOTFS` 可以指定其他路径。
+代理从以下目录读取这两个文件。如需使用其他路径，请设置变量 `OWNSAND_AGENT_LINUX_KERNEL` 和 `OWNSAND_AGENT_LINUX_ROOTFS`。
 
 | 设备    | 目录                                                       |
 | ------- | ---------------------------------------------------------- |
@@ -39,13 +39,13 @@ cmds/ownsand-agent/images/linux/build-image.sh <amd64|arm64> <output-directory> 
 
 - 根文件系统的默认大小为 256 MiB。可通过第三个参数更改大小。
 - 使用设备的处理器架构。也可以为另一种架构构建镜像，但 Docker 需要进行模拟，构建速度会更慢。
-- 内核源代码保留在 `~/.cache/ownsand-kernel` 中，后续构建时会重复使用。通过 `OWNSAND_KERNEL_CACHE` 可以指定其他目录。
+- 内核源代码保留在 `~/.cache/ownsand-kernel` 中，后续构建时会重复使用。如需使用其他目录，请设置 `OWNSAND_KERNEL_CACHE`。
 
 小型镜像仅包含 BusyBox，不包含 Bash、包管理器、共享库或 TLS 证书。依赖共享库的程序无法在其中启动。对于大多数任务，请使用[更大的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)。
 
 ### Linux 沙箱的运行环境
 
-以下说明适用于小型镜像和更大的镜像：
+以下说明同时适用于小型镜像和更大的镜像：
 
 - 命令以 `root` 身份运行。客户机辅助程序充当 init 进程，因此 `systemd` 及其服务不会运行。请自行使用命令启动所需的服务。
 - 主机名为 `sandbox`。

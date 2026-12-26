@@ -4,7 +4,7 @@ OwnSand 将团队自有的设备组成一个私有沙箱云。用户和程序可
 
 ## 适用对象
 
-如果你需要在自有硬件上运行短期使用且相互隔离的虚拟机，可以使用 OwnSand。典型用途包括搭建测试环境、运行编程智能体，以及执行包含不受信任代码的任务。[SandRun](/zh-Hans/guide/sandrun) 使用 OwnSand 运行 GitHub Actions 任务和智能体会话。
+如果你需要在自有硬件上使用短期、隔离的机器，可以使用 OwnSand，例如用于测试环境、编程智能体，或运行不受信任代码的任务。[SandRun](/zh-Hans/guide/sandrun) 使用 OwnSand 运行 GitHub Actions 任务和智能体会话。
 
 OwnSand 不提供计算机。你必须先添加至少一台 Linux、macOS 或 Windows 设备，才能创建沙箱。
 
@@ -21,7 +21,7 @@ OwnSand 不提供计算机。你必须先添加至少一台 Linux、macOS 或 Wi
 
 ## 沙箱的生命周期
 
-创建沙箱时，你可以设置其时间限制。**空闲 TTL** 规定沙箱在无人使用多长时间后结束。**最大 TTL** 规定沙箱在固定时间结束，最晚为创建后 7 天。达到任一时间限制时，OwnSand 会删除沙箱及其磁盘。最大 TTL 为可选项。如果未设置最大 TTL，沙箱可以一直运行，直到你将其删除或空闲 TTL 到期。
+创建沙箱时，你可以设置其时间限制。**空闲 TTL** 会结束无人使用的沙箱。**最大 TTL** 会在固定时间结束沙箱，最晚为创建后 7 天。达到任一时间限制时，OwnSand 会删除沙箱及其磁盘。最大 TTL 是可选的。如果不设置，沙箱可以一直运行，直到你删除它或空闲 TTL 到期。
 
 ## 支持的设备
 
@@ -46,11 +46,11 @@ OwnSand 不提供计算机。你必须先添加至少一台 Linux、macOS 或 Wi
 
 ## 设置 OwnSand
 
-- [快速入门](/zh-Hans/guide/ownsand/quickstart)：使用 Linux 设备，从空白账号开始，直至在沙箱中运行命令。
+- [快速入门](/zh-Hans/guide/ownsand/quickstart)：从空白账号开始，到在 Linux 设备上的沙箱中运行命令。
 - [Linux 设备](/zh-Hans/guide/ownsand/linux-devices)、[macOS 设备](/zh-Hans/guide/ownsand/macos-devices)和 [Windows 设备](/zh-Hans/guide/ownsand/windows-devices)：系统要求和安装方法。
 - [基础镜像](/zh-Hans/guide/ownsand/base-images)：各类镜像包含的内容，以及如何构建或替换镜像。
 - [更大的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)：使用带有软件包管理器的 Linux 发行版。
-- [管理设备](/zh-Hans/guide/ownsand/manage-devices)：设置限制、排空设备、更新和移除设备。
+- [管理设备](/zh-Hans/guide/ownsand/manage-devices)：设置限额、排空设备、更新和移除设备。
 
 ## 使用沙箱
 
@@ -61,9 +61,9 @@ OwnSand 不提供计算机。你必须先添加至少一台 Linux、macOS 或 Wi
 
 ## 管理和参考
 
-- [组织和访问权限](/zh-Hans/guide/ownsand/organizations)：成员、角色和 API 密钥。
+- [组织与访问权限](/zh-Hans/guide/ownsand/organizations)：成员、角色和 API 密钥。
 - [命令行工具](/zh-Hans/guide/ownsand/cli)、[设备代理](/zh-Hans/guide/ownsand/agent)和 [Go SDK](/zh-Hans/guide/ownsand/go-sdk)。
-- [安全和数据](/zh-Hans/guide/ownsand/security)：各类数据的存储位置，以及如何替换凭据。
-- [故障排查](/zh-Hans/guide/ownsand/troubleshooting)：提示信息、原因和解决方法。
+- [安全与数据](/zh-Hans/guide/ownsand/security)：各类数据的存储位置，以及如何替换凭据。
+- [故障排除](/zh-Hans/guide/ownsand/troubleshooting)：提示信息、原因和解决方法。
 
-[账号和计费](/zh-Hans/guide/accounts-billing)列出了 OwnSand 的价格。
+[账号与计费](/zh-Hans/guide/accounts-billing)列出了 OwnSand 的价格。

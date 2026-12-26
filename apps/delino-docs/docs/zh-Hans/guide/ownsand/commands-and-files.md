@@ -1,8 +1,8 @@
 # 命令和文件
 
-你可以通过执行命令和操作文件来使用运行中的沙箱。本页以 CLI 为例介绍这些操作。[Go SDK](/zh-Hans/guide/ownsand/go-sdk) 提供相同的功能。控制台不显示命令输出或文件。
+你可以通过命令和文件操作来使用运行中的沙箱。本页介绍如何用 CLI 完成这些操作。[Go SDK](/zh-Hans/guide/ownsand/go-sdk) 也能做到同样的事。控制台不显示命令输出或文件。
 
-要运行这些命令，需要将[API 密钥](/zh-Hans/guide/ownsand/organizations#api-keys)设为 `OWNSAND_API_KEY` 的值，并将组织 ID 设为 `OWNSAND_ORG` 的值。
+要运行这些命令，需要在 `OWNSAND_API_KEY` 中设置 [API 密钥](/zh-Hans/guide/ownsand/organizations#api-keys)，并在 `OWNSAND_ORG` 中设置组织 ID。
 
 ## 运行命令 {#run-a-command}
 
@@ -10,7 +10,7 @@
 ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
-`--` 后面的参数指定要运行的程序及其参数。CLI 将命令的输出分别写入自身的标准输出和标准错误，并以命令的退出码退出。
+`--` 后面是要运行的程序及其参数。CLI 将命令的输出分别写入自身的标准输出和标准错误，并以命令的退出码退出。
 
 OwnSand 不会启动 shell。要使用管道、变量或多条命令，请自行启动 shell：
 
@@ -42,7 +42,7 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 
 - **用户：** Linux 和 macOS 沙箱中为 `root`，Windows 沙箱中为 `LocalSystem`。
 - **环境：** 在 Linux 沙箱中，`PATH` 包含常用的系统目录，`HOME` 为 `/`。对于在主目录中存放文件的程序，请使用 `--env HOME=/root`。
-- **输入：** 命令没有标准输入，也没有终端。需要交互式回答问题的程序无法正常运行。请使用程序提供的自动应答选项，例如 `apt-get install -y`。
+- **输入：** 命令没有标准输入，也没有终端。会向用户提问的程序无法正常运行。请使用程序提供的自动应答选项，例如 `apt-get install -y`。
 - **大小：** 命令、环境变量和工作目录的总大小不能超过 256 KiB。较长的脚本请先写入文件。
 
 ### 长时间运行的命令
@@ -51,7 +51,7 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 
 - Ctrl+C 只会终止 CLI。命令会继续在沙箱中运行。要停止命令，请使用 `--timeout`，或另行执行一条命令来停止其进程。
 - CLI 无法重新连接到它之前启动的命令。SDK 支持此操作。
-- 超时时，OwnSand 会请求 Linux 或 macOS 沙箱中的进程停止运行，并在 10 秒后强制终止这些进程。在 Windows 沙箱中，OwnSand 会立即终止这些进程。
+- 达到超时时间后，OwnSand 会请求 Linux 或 macOS 沙箱中的进程停止运行，并在 10 秒后强制终止这些进程。在 Windows 沙箱中，OwnSand 会立即终止这些进程。
 - 为应对连接中断，设备会分别保留标准输出和标准错误的最后 8 MiB 数据。如果丢失的数据量超过此上限，CLI 会显示 `warning: output was lost`。如果输出量较大，请将输出写入沙箱中的文件，然后读取该文件。
 
 要启动一个在命令结束后仍继续运行的进程，请将其放到后台运行，并将输出重定向到文件：
@@ -117,7 +117,7 @@ ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
 - 父目录必须存在。请先运行命令创建父目录。
 - `file write` 会替换现有文件。传输结束时，新内容会一次性生效，因此程序不会读到不完整的文件。如果传输中断，原文件会保留。
 - `--mode` 用八进制数设置权限。默认值为 `0644`。对于机密信息，请使用 `--mode 0600`。Windows 沙箱会忽略此权限设置。
-- `file read` 只能读取普通文件。沙箱会先创建一份文件的私有副本，因此需要与文件大小相同的可用磁盘空间。这样你每次获取的都是一个内容一致的文件版本。
+- `file read` 只能读取普通文件。沙箱会先创建一份文件的私有副本，因此你每次获取的都是内容一致的版本，但沙箱需要与文件大小相同的可用磁盘空间。
 - `file read --to` 只会在传输完成后替换本地文件。
 
 ## 直连和中继 {#transport}

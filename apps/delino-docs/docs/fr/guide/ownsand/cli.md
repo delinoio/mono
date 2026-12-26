@@ -1,6 +1,6 @@
 # Outil en ligne de commande
 
-`ownsand` permet de créer et d’utiliser des bacs à sable depuis un terminal, un script ou une tâche d’intégration continue (CI).
+`ownsand` permet de créer et d’utiliser des bacs à sable depuis un terminal, un script ou une tâche CI.
 
 ## Installation {#install}
 
@@ -43,7 +43,7 @@ $env:OWNSAND_ORG = '<organization-id>'
 ownsand device list
 ```
 
-Certaines commandes nécessitent qu’un utilisateur soit connecté et refusent les clés API avec l’erreur `permission_denied`. Les tableaux ci-dessous les signalent par la mention **utilisateur**. La CLI propose la commande `ownsand login` à cet effet, mais celle-ci nécessite les paramètres `OWNSAND_LOGTO_ENDPOINT` et `OWNSAND_LOGTO_APP_ID`, dont Delino ne publie pas les valeurs dans cette version. Utilisez la console pour ces tâches.
+Certaines commandes nécessitent qu’un utilisateur soit connecté et refusent les clés API avec l’erreur `permission_denied`. Les tableaux ci-dessous les signalent par la mention **utilisateur**. La CLI propose la commande `ownsand login` à cet effet, mais celle-ci nécessite les paramètres `OWNSAND_LOGTO_ENDPOINT` et `OWNSAND_LOGTO_APP_ID`, dont Delino ne publie pas les valeurs dans cette version. Utilisez la console pour ces opérations.
 
 ## Commandes {#commands}
 

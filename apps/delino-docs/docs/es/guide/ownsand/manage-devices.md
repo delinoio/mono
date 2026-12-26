@@ -1,20 +1,20 @@
 # Administrar dispositivos
 
-Un propietario o administrador de la organización establece los límites de un dispositivo, controla sus actualizaciones y lo elimina. Todos los miembros pueden ver los dispositivos.
+Los propietarios y administradores de la organización pueden establecer los límites de un dispositivo, controlar sus actualizaciones y eliminarlo. Todos los miembros pueden ver los dispositivos.
 
 ## Estados de los dispositivos
 
 La lista de dispositivos de la consola y `ownsand device list` muestran estos estados:
 
-| Estado       | Significado                                                                                                           |
-| ------------ | --------------------------------------------------------------------------------------------------------------------- |
-| En línea     | El agente está conectado. El dispositivo puede recibir sandboxes si sus límites lo permiten                           |
-| Sin conexión | El agente no está conectado. Sus sandboxes aparecen como **Inaccesibles** y el dispositivo no recibe nuevos sandboxes |
-| Eliminado    | El dispositivo se eliminó de la organización                                                                          |
+| Estado       | Significado                                                                                                          |
+| ------------ | -------------------------------------------------------------------------------------------------------------------- |
+| En línea     | El agente está conectado. El dispositivo puede recibir sandboxes si sus límites lo permiten                          |
+| Sin conexión | El agente no está conectado. Sus sandboxes aparecen como **Inaccesible** y el dispositivo no recibe nuevos sandboxes |
+| Retirado     | El dispositivo se retiró de la organización                                                                          |
 
 OwnSand marca un dispositivo como sin conexión cuando se cierra la conexión o cuando transcurren 45 segundos desde el último mensaje del agente. La página del dispositivo también muestra la capacidad del host, los sistemas operativos invitados que admite y la hora del último contacto.
 
-Cuando un dispositivo está sin conexión, sus sandboxes pueden seguir ejecutándose. El agente aplica los límites de tiempo de los sandboxes sin necesidad de conexión. Cuando el dispositivo vuelve a conectarse, OwnSand muestra el estado real de cada sandbox.
+Cuando un dispositivo está sin conexión, sus sandboxes pueden seguir ejecutándose. El agente aplica sus límites de tiempo incluso sin conexión. Cuando el dispositivo vuelve a conectarse, OwnSand muestra el estado real de cada sandbox.
 
 ## Establecer límites {#limits}
 
@@ -47,19 +47,19 @@ OwnSand no tiene un interruptor para desactivar un dispositivo. Para impedir que
 4. Realiza las tareas de mantenimiento.
 5. Restablece los límites a sus valores anteriores.
 
-**Advertencia:** Detener o reiniciar el agente o reiniciar el equipo finaliza todos los sandboxes del dispositivo, incluidos los que están en pausa. Aparecen como **Fallidos** con el motivo **Perdido en el dispositivo**. Las instantáneas se conservan.
+**Advertencia:** Al detener o reiniciar el agente, o al reiniciar el equipo, finalizan todos los sandboxes del dispositivo, incluidos los que están en pausa. Aparecen como **Con errores** con el motivo **Perdido en el dispositivo**. Las instantáneas se conservan.
 
 ## Actualizar el agente {#updates}
 
 El agente puede actualizarse automáticamente. Descarga una versión firmada, comprueba la firma y el hash e instala la versión cuando el dispositivo no tiene sandboxes y no hay ninguna transferencia de instantáneas en curso. A continuación, el servicio inicia la nueva versión.
 
-La política de la organización determina qué versión reciben los dispositivos. Un propietario o administrador puede cambiarla en **Configuración**, **General y políticas**, **Política de versiones del agente**:
+La política de la organización determina qué versión reciben los dispositivos. Un propietario o administrador puede cambiarla en **Configuración**, **General y política**, **Política de versión del agente**:
 
 | Modo de actualización                | Efecto                                                                                                                                    |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | **Seguir la versión predeterminada** | Los dispositivos instalan la versión predeterminada que selecciona OwnSand. Es el modo predeterminado. Nunca instala una versión anterior |
 | **Fijar una versión**                | Los dispositivos instalan la versión que indiques, aunque sea anterior                                                                    |
-| **Suspender actualizaciones**        | Los dispositivos conservan su versión                                                                                                     |
+| **Suspender las actualizaciones**    | Los dispositivos conservan su versión                                                                                                     |
 
 La versión predeterminada puede ser anterior a la versión más reciente publicada en GitHub. Si una versión se revoca por motivos de seguridad, los dispositivos que la usan reciben la versión predeterminada en todos los modos.
 
@@ -68,9 +68,9 @@ La lista de dispositivos muestra el estado de la actualización junto a la versi
 | Estado                                         | Significado                                                                                                  |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | **Al día**                                     | No se necesita ninguna actualización                                                                         |
-| **Descargando**                                | El agente descarga y comprueba la versión                                                                    |
+| **Descargando**                                | El agente está descargando y comprobando la versión                                                          |
 | **En espera de inactividad**                   | La actualización está lista. El agente la instala cuando no queda ningún sandbox                             |
-| **Instalando**                                 | El agente instala la actualización. El dispositivo no recibe sandboxes durante la instalación                |
+| **Instalando**                                 | El agente está instalando la actualización. El dispositivo no recibe sandboxes durante la instalación        |
 | **Error de actualización**                     | Se produjo un error en la descarga, la comprobación o la instalación. El registro del agente indica la causa |
 | **Versión revocada, en espera de inactividad** | La versión está revocada. El dispositivo no recibe nuevos sandboxes hasta que se instala la actualización    |
 
@@ -105,9 +105,9 @@ Si usas [variables de entorno](/es/guide/ownsand/agent#environment-variables) de
 Al eliminar el dispositivo:
 
 - Se revocan las credenciales del dispositivo.
-- Se finalizan sus sandboxes con el motivo **Dispositivo eliminado**.
+- Se finalizan sus sandboxes con el motivo **Dispositivo retirado**.
 - Se eliminan sus instantáneas y las plantillas que las usan. Se conservan las instantáneas exportadas y aquellas de las que otro dispositivo tiene una copia.
-- Se indica al agente que elimine todos sus datos locales, incluidas las imágenes base. Si el dispositivo está sin conexión, el agente lo hace cuando vuelve a conectarse en un plazo de 1 año.
+- Se indica al agente que elimine todos sus datos locales, incluidas las imágenes base. Si el dispositivo está sin conexión, el agente lo hace si vuelve a conectarse en un plazo de 1 año.
 
 A continuación, desinstala el agente del dispositivo. En Linux:
 
@@ -146,7 +146,7 @@ sudo systemctl stop ownsand-agent
 sudo ownsand-agent reset --yes
 ```
 
-Para volver a usar el equipo, regístralo con un token nuevo, instala las imágenes base e inicia el servicio. Se considera un dispositivo nuevo con los límites establecidos en 0.
+Para volver a usar el equipo, regístralo con un token nuevo, instala las imágenes base e inicia el servicio. OwnSand lo trata como un dispositivo nuevo, por lo que sus límites son 0.
 
 ## Pasos siguientes
 

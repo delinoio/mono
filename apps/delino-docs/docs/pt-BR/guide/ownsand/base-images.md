@@ -10,7 +10,7 @@ Uma imagem base é o disco a partir do qual um novo sandbox é iniciado. Cada di
 | macOS   | macOS                 | [`ownsand-agent image build`](/pt-BR/guide/ownsand/macos-devices#macos-base-image)     | 64 GiB por padrão                  |
 | Windows | Windows (x64)         | [`ownsand-agent image build`](/pt-BR/guide/ownsand/windows-devices#windows-base-image) | 32 GiB por padrão                  |
 
-Quando você cria um sandbox, o OwnSand faz uma cópia da imagem com o tamanho de disco solicitado. O sistema de arquivos do sandbox se expande até atingir esse tamanho. O disco de um sandbox não pode ser menor que a imagem.
+Quando você cria um sandbox, o OwnSand copia a imagem para um disco do tamanho solicitado, e o sistema de arquivos do sandbox se expande até esse tamanho. O disco de um sandbox não pode ser menor que a imagem.
 
 ## A imagem do Linux {#linux-image}
 
@@ -19,7 +19,7 @@ A imagem do Linux tem dois arquivos:
 - `vmlinux` é um kernel Linux não compactado para o processador do dispositivo.
 - `rootfs.ext4` é uma imagem de disco com um único sistema de arquivos ext4 e sem tabela de partições. O arquivo `/sbin/init` é o auxiliar do OwnSand no sistema convidado.
 
-O agente lê esses arquivos nos diretórios abaixo. As variáveis `OWNSAND_AGENT_LINUX_KERNEL` e `OWNSAND_AGENT_LINUX_ROOTFS` permitem selecionar outros caminhos.
+O agente lê esses arquivos nos diretórios abaixo. Para usar outros caminhos, defina as variáveis `OWNSAND_AGENT_LINUX_KERNEL` e `OWNSAND_AGENT_LINUX_ROOTFS`.
 
 | Dispositivo | Diretório                                                  |
 | ----------- | ---------------------------------------------------------- |
@@ -38,10 +38,10 @@ cmds/ownsand-agent/images/linux/build-image.sh <amd64|arm64> <output-directory> 
 ```
 
 - O sistema de arquivos raiz tem 256 MiB por padrão. O terceiro argumento altera o tamanho.
-- Use a arquitetura do dispositivo. É possível criar uma imagem para a outra arquitetura, mas o Docker precisa de emulação para isso, e o processo é mais lento.
-- O código-fonte do kernel fica em `~/.cache/ownsand-kernel`. Ele é reutilizado nas compilações seguintes. A variável `OWNSAND_KERNEL_CACHE` permite selecionar outro diretório.
+- Use a arquitetura do dispositivo. Você também pode criar a imagem para a outra arquitetura, mas o Docker precisa de emulação, e o processo é mais lento.
+- O código-fonte do kernel fica em `~/.cache/ownsand-kernel` e é reutilizado nas compilações seguintes. Para usar outro diretório, defina `OWNSAND_KERNEL_CACHE`.
 
-A imagem pequena contém apenas o BusyBox. Ela não tem Bash, gerenciador de pacotes, bibliotecas compartilhadas nem certificados TLS. Programas que precisam de bibliotecas compartilhadas não são iniciados nessa imagem. Para a maioria das tarefas, use uma [imagem maior do Linux](/pt-BR/guide/ownsand/larger-linux-image).
+A imagem pequena contém apenas o BusyBox. Ela não tem Bash, gerenciador de pacotes, bibliotecas compartilhadas nem certificados TLS. Programas que precisam de bibliotecas compartilhadas não são iniciados nessa imagem. Para a maioria das tarefas, use uma [imagem Linux maior](/pt-BR/guide/ownsand/larger-linux-image).
 
 ### Características dos sandboxes Linux
 
@@ -54,7 +54,7 @@ Estas características se aplicam tanto à imagem pequena quanto às imagens mai
 
 ## Substituir uma imagem {#replace-an-image}
 
-Uma nova imagem só é usada em novos sandboxes. Os sandboxes existentes, os snapshots e os modelos mantêm seus próprios discos.
+Uma nova imagem afeta apenas os novos sandboxes. Os sandboxes existentes, os snapshots e os modelos mantêm seus próprios discos.
 
 Para substituir a imagem do Linux em um dispositivo Linux, copie o novo arquivo para o mesmo diretório do antigo e renomeie-o. Assim, um sandbox iniciado nesse mesmo momento nunca lerá um arquivo incompleto.
 
@@ -66,7 +66,7 @@ sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-age
 
 Para substituir uma imagem do macOS ou do Windows, execute `ownsand-agent image build` novamente. O agente mantém a imagem antiga até que a nova tenha sido iniciada uma vez e esteja completa. Se a criação falhar, a imagem antiga continuará em uso.
 
-Depois que você adiciona a primeira imagem de um tipo, o agente informa o OwnSand sem precisar ser reiniciado. Até que essa informação chegue, a criação de um sandbox falha com a mensagem `the device has not built the base image`.
+Depois que você adiciona a primeira imagem de um tipo, o agente avisa o OwnSand sem precisar ser reiniciado. Até que essa informação chegue, a criação de um sandbox falha com a mensagem `the device has not built the base image`.
 
 ## Usar a mesma imagem em mais dispositivos
 
@@ -77,5 +77,5 @@ O OwnSand seleciona um dispositivo que tenha a imagem base solicitada, mas não 
 
 ## Próximas etapas
 
-- [Imagens maiores do Linux](/pt-BR/guide/ownsand/larger-linux-image): crie uma imagem a partir de uma distribuição Linux.
+- [Imagens Linux maiores](/pt-BR/guide/ownsand/larger-linux-image): crie uma imagem a partir de uma distribuição Linux.
 - [Snapshots e modelos](/pt-BR/guide/ownsand/snapshots-and-templates): instale ferramentas em um sandbox e salve o resultado.

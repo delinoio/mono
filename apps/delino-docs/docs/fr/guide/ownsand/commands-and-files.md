@@ -1,6 +1,6 @@
 # Commandes et fichiers
 
-Vous utilisez un bac à sable en cours d’exécution au moyen de commandes et d’opérations sur les fichiers. Cette page les présente avec la CLI. Le [SDK Go](/fr/guide/ownsand/go-sdk) propose les mêmes fonctions. La console n’affiche ni les sorties des commandes ni les fichiers.
+Un bac à sable en cours d’exécution s’utilise avec des commandes et des opérations sur les fichiers. Cette page explique comment procéder avec la CLI. Le [SDK Go](/fr/guide/ownsand/go-sdk) permet de faire la même chose. La console n’affiche ni les sorties des commandes ni les fichiers.
 
 Les commandes nécessitent une [clé API](/fr/guide/ownsand/organizations#api-keys) dans `OWNSAND_API_KEY` et l’identifiant de l’organisation dans `OWNSAND_ORG`.
 
@@ -10,7 +10,7 @@ Les commandes nécessitent une [clé API](/fr/guide/ownsand/organizations#api-ke
 ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
-Les arguments après `--` indiquent le programme et ses arguments. La CLI écrit les sorties de la commande sur sa propre sortie standard et sa propre sortie d’erreur standard, puis se termine avec le code de sortie de la commande.
+Tout ce qui suit `--` correspond au programme et à ses arguments. La CLI écrit les sorties de la commande sur sa propre sortie standard et sa propre sortie d’erreur standard, puis se termine avec le code de sortie de la commande.
 
 OwnSand ne lance pas d’interpréteur de commandes. Pour utiliser des tubes, des variables ou plusieurs commandes, lancez vous-même un interpréteur de commandes :
 
@@ -36,7 +36,7 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 
 Placez les options avant l’identifiant du bac à sable ou juste après celui-ci, et avant `--`.
 
-Une valeur indiquée dans `--env` est visible par les autres utilisateurs de votre ordinateur qui peuvent afficher la liste des processus. Pour un secret, écrivez un fichier avec le mode `0600` dans le bac à sable et lisez-le dans la commande.
+Les autres utilisateurs de votre ordinateur qui peuvent afficher la liste des processus voient les valeurs de `--env`. Pour un secret, écrivez un fichier avec le mode `0600` dans le bac à sable et lisez-le dans la commande.
 
 ### Ressources accessibles à une commande
 
@@ -52,7 +52,7 @@ La commande s’exécute sur l’appareil, indépendamment de la connexion. Si l
 - Ctrl+C met uniquement fin à la CLI. La commande continue de s’exécuter dans le bac à sable. Pour arrêter une commande, utilisez `--timeout` ou arrêtez son processus à l’aide d’une deuxième commande.
 - La CLI ne peut pas se rattacher à une commande qu’elle a lancée précédemment. Le SDK le permet.
 - À l’expiration du délai, OwnSand demande aux processus d’un bac à sable Linux ou macOS de s’arrêter, puis force leur arrêt 10 secondes plus tard. Dans un bac à sable Windows, il y met fin immédiatement.
-- En cas d’interruption de la connexion, l’appareil conserve les 8 derniers Mio de la sortie standard et les 8 derniers Mio de la sortie d’erreur standard. Si la quantité de données perdues dépasse cette limite, la CLI affiche `warning: output was lost`. Si la sortie est volumineuse, écrivez-la dans un fichier du bac à sable, puis lisez ce fichier.
+- Pour le cas où la connexion serait interrompue, l’appareil conserve les 8 derniers Mio de la sortie standard et les 8 derniers Mio de la sortie d’erreur standard. Si la quantité de données perdues dépasse cette limite, la CLI affiche `warning: output was lost`. Si la sortie est volumineuse, écrivez-la dans un fichier du bac à sable, puis lisez ce fichier.
 
 Pour lancer un processus qui continue de s’exécuter après la fin de la commande, placez-le en arrière-plan et redirigez sa sortie vers un fichier :
 
@@ -117,7 +117,7 @@ Règles :
 - Le répertoire parent doit exister. Créez-le d’abord à l’aide d’une commande.
 - `file write` remplace un fichier existant. Le nouveau contenu apparaît en une seule étape à la fin du transfert, de sorte qu’un programme ne lit jamais un fichier partiel. Si le transfert s’interrompt, l’ancien fichier est conservé.
 - `--mode` définit les permissions sous forme de nombre octal. La valeur par défaut est `0644`. Pour un secret, utilisez `--mode 0600`. Les bacs à sable Windows ignorent le mode.
-- `file read` ne lit que les fichiers ordinaires. Le bac à sable crée d’abord une copie privée du fichier. Il lui faut donc autant d’espace disque libre que la taille du fichier, et vous obtenez toujours une version cohérente.
+- `file read` ne lit que les fichiers ordinaires. Le bac à sable crée d’abord une copie privée du fichier. Vous obtenez donc toujours une version cohérente, mais il lui faut autant d’espace disque libre que la taille du fichier.
 - `file read --to` ne remplace le fichier local qu’une fois le transfert terminé.
 
 ## Connexion directe et relais {#transport}

@@ -4,12 +4,12 @@ En esta página se explica a qué destinos puede acceder un sandbox, cómo se co
 
 ## Modos de red de un sandbox {#modes}
 
-Elige el modo al crear el sandbox. No puedes cambiarlo más adelante.
+El modo se elige al crear el sandbox y no se puede cambiar más adelante.
 
-| Modo         | CLI                  | Efecto                                                                            |
-| ------------ | -------------------- | --------------------------------------------------------------------------------- |
-| **Saliente** | `--network outbound` | El sandbox puede establecer conexiones a internet. Este es el modo predeterminado |
-| **Sin red**  | `--network none`     | El sandbox no tiene ningún dispositivo de red                                     |
+| Modo        | CLI                  | Efecto                                                                            |
+| ----------- | -------------------- | --------------------------------------------------------------------------------- |
+| **Salida**  | `--network outbound` | El sandbox puede establecer conexiones a internet. Este es el modo predeterminado |
+| **Sin red** | `--network none`     | El sandbox no tiene ningún dispositivo de red                                     |
 
 Los comandos y las operaciones con archivos funcionan en ambos modos porque no utilizan la red del sandbox.
 
@@ -17,7 +17,7 @@ Los comandos y las operaciones con archivos funcionan en ambos modos porque no u
 - Los sandboxes de Linux y macOS admiten ambos modos en todos los dispositivos que pueden ejecutarlos.
 - Usa `none` para el código que no deba enviar datos al exterior o si quieres crear instantáneas con el [estado de la memoria](/es/guide/ownsand/snapshots-and-templates#contents).
 
-No hay una lista de direcciones permitidas. Si un sandbox debe acceder solo a determinados servicios, utiliza tu propio proxy o cortafuegos fuera del dispositivo.
+No puedes definir una lista de direcciones permitidas. Si un sandbox debe acceder solo a determinados servicios, utiliza tu propio proxy o cortafuegos fuera del dispositivo.
 
 ## Destinos a los que no puede acceder un sandbox en modo saliente {#blocked}
 
@@ -29,7 +29,7 @@ OwnSand bloquea los siguientes destinos para cada sandbox:
 - todas las redes a las que el dispositivo accede directamente o a través de una ruta distinta de la predeterminada. Esto incluye la red local y las redes detrás de una VPN,
 - todos los demás sandboxes.
 
-El bloqueo también abarca las direcciones de metadatos de la nube, como `169.254.169.254`. Si cambian las rutas del dispositivo, OwnSand actualiza las reglas. Las comprueba cada 30 segundos.
+El bloqueo también abarca las direcciones de metadatos de la nube, como `169.254.169.254`. Si cambian las rutas del dispositivo, OwnSand actualiza las reglas. Comprueba las rutas cada 30 segundos.
 
 Una VPN que dirige todo el tráfico del dispositivo a través de su túnel no bloquea el acceso a internet de los sandboxes. En ese caso, los sandboxes también utilizan ese túnel.
 
@@ -46,9 +46,9 @@ La CLI y el SDK utilizan dos conexiones:
 1. **Control:** Realizan llamadas a la API de OwnSand a través de HTTPS, por ejemplo, para crear un sandbox.
 2. **Datos:** Los comandos, su salida y los archivos se transmiten al dispositivo.
 
-Para transmitir los datos, primero intentan establecer una conexión directa con el dispositivo. Se trata de un canal de datos WebRTC sobre UDP con cifrado entre tu equipo y el dispositivo. Ambos extremos utilizan el servicio STUN de OwnSand para averiguar sus direcciones públicas. En la mayoría de las redes no es necesario abrir ningún puerto de entrada.
+Para transmitir los datos, primero intentan establecer una conexión directa con el dispositivo. Se trata de un canal de datos WebRTC cifrado sobre UDP entre tu equipo y el dispositivo. Ambos extremos utilizan el servicio STUN de OwnSand para averiguar sus direcciones públicas. En la mayoría de las redes no es necesario abrir ningún puerto de entrada.
 
-Si falla la conexión directa, utilizan el servicio de retransmisión. Este servicio reenvía los datos a través de los servidores de Delino mediante HTTPS. Delino puede procesar los datos que se transmiten por esta vía, pero no los almacena ni los guarda en registros. El servicio de retransmisión tiene un [precio por GiB](/es/guide/accounts-billing/prices). Para impedir su uso, establece `OWNSAND_TRANSPORT=peer-to-peer`.
+Si falla la conexión directa, utilizan el servicio de retransmisión. Este servicio reenvía los datos a través de los servidores de Delino mediante HTTPS. Delino puede procesar los datos que se transmiten por esta vía, pero no los almacena ni los guarda en registros. El servicio de retransmisión se cobra con un [precio por GiB](/es/guide/accounts-billing/prices). Para no usarlo nunca, establece `OWNSAND_TRANSPORT=peer-to-peer`.
 
 ## Reglas del cortafuegos {#firewall}
 
@@ -75,7 +75,7 @@ Un equipo que utiliza sandboxes necesita las siguientes conexiones:
 
 Si bloqueas UDP, todo funciona a través del servicio de retransmisión. Si el dispositivo y el equipo están en la misma red y se permite el tráfico UDP entre ellos, los datos permanecen en esa red.
 
-**HTTP/2 es obligatorio.** La conexión del dispositivo a `ownsand-relay.api.delino.io` debe utilizar HTTP/2 de extremo a extremo. Un proxy que termina la conexión TLS y solo admite HTTP/1.1 no funciona. En ese caso, el dispositivo permanece sin conexión.
+**HTTP/2 es obligatorio.** La conexión del dispositivo a `ownsand-relay.api.delino.io` debe utilizar HTTP/2 de extremo a extremo. Un proxy que descifra la conexión TLS y solo admite HTTP/1.1 no funciona, y el dispositivo permanece sin conexión.
 
 ## Próximos pasos
 

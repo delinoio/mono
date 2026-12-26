@@ -14,7 +14,7 @@ Un appareil Linux exécute chaque bac à sable dans une microVM Firecracker sur 
 | Gestionnaire de services | `systemd`, pour la définition de service fournie                                                                 |
 | Disque                   | Espace suffisant pour stocker simultanément l’image de base et la totalité du disque de chaque bac à sable       |
 
-L’agent démarre également avec une autre version de Firecracker, mais il indique dans son état qu’il a été testé avec la version `v1.17.0`.
+L’agent démarre également avec une autre version de Firecracker, mais son état signale alors qu’il a été testé avec `v1.17.0`.
 
 Le disque de chaque bac à sable est une copie de l’image de base. Un système de fichiers qui prend en charge la copie sur écriture des fichiers, comme XFS avec reflinks ou Btrfs, permet d’effectuer cette copie rapidement. Sur les autres systèmes de fichiers, l’agent copie les données.
 
@@ -38,13 +38,13 @@ La commande `sudo ownsand-agent service install` écrit le fichier `/etc/systemd
 | Consulter le journal        | `sudo journalctl -u ownsand-agent`          |
 | Consulter l’état de l’agent | `sudo ownsand-agent status`                 |
 
-`systemd` redémarre l’agent 5 secondes après son arrêt. Il ne le redémarre pas si l’appareil n’est pas enregistré.
+`systemd` redémarre l’agent 5 secondes après son arrêt, sauf si l’appareil n’est pas inscrit.
 
 **Avertissement :** L’arrêt ou le redémarrage du service met fin à tous les bacs à sable de l’appareil. Avant toute intervention planifiée, [videz l’appareil](/fr/guide/ownsand/manage-devices#drain).
 
 ## Utiliser d’autres chemins
 
-L’agent lit ses paramètres dans les variables d’environnement. Définissez-les pour la commande `service install`, qui les copie dans la définition du service. Dans cet exemple, toutes les données de l’agent sont stockées sur un autre disque :
+L’agent lit ses paramètres dans les variables d’environnement. Définissez-les lorsque vous exécutez `service install`, qui les copie dans la définition du service. Dans cet exemple, toutes les données de l’agent sont stockées sur un autre disque :
 
 ```sh
 sudo OWNSAND_AGENT_STATE_DIR=/srv/ownsand-agent ownsand-agent enroll
@@ -69,4 +69,4 @@ Toutes les 30 secondes, l’agent vérifie que sa table existe et la recrée si 
 ## Étapes suivantes
 
 - [Images de base](/fr/guide/ownsand/base-images) : les fichiers à partir desquels démarrent les bacs à sable Linux.
-- [Gérer les appareils](/fr/guide/ownsand/manage-devices) : limites, mises à jour et suppression.
+- [Gérer les appareils](/fr/guide/ownsand/manage-devices) : limites, mises à jour et retrait.

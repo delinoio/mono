@@ -2,7 +2,7 @@
 
 Una instantánea guarda el disco de un sandbox. Una plantilla asigna un nombre a una instantánea. Puedes crear muchos sandboxes a partir de una sola instantánea o plantilla, y cada uno recibe su propia copia del disco.
 
-Úsalas para instalar herramientas una sola vez e iniciar los siguientes sandboxes con esas herramientas.
+Úsalas para instalar las herramientas una sola vez y tenerlas listas en todos los sandboxes posteriores.
 
 ## Preparar una plantilla {#prepare}
 
@@ -44,12 +44,12 @@ Para este ejemplo necesitas una [imagen de Linux con un gestor de paquetes](/es/
 
 Después puedes eliminar el primer sandbox. La instantánea se conserva.
 
-En la consola, abre el sandbox y selecciona **Crear instantánea**. Luego abre **Instantáneas**. Cada instantánea lista ofrece las acciones **Exportar**, **Crear plantilla** y **Eliminar**. La plantilla aparece en la lista **Plantillas** y está disponible como origen en el formulario **Crear un sandbox**.
+En la consola, abre el sandbox y selecciona **Crear snapshot**. Luego abre **Snapshots**. Cada instantánea lista ofrece las acciones **Exportar**, **Crear plantilla** y **Eliminar**. La plantilla aparece en la lista **Plantillas** y está disponible como origen en el formulario **Crear un sandbox**.
 
 ## Qué contiene una instantánea {#contents}
 
-- Una instantánea contiene el disco completo. Los programas no siguen en ejecución en un nuevo sandbox creado a partir de ella: el sandbox arranca desde el disco como cuando enciendes un ordenador.
-- En un sandbox de Linux, `/tmp`, `/run` y `/dev/shm` se almacenan en la memoria, por lo que sus archivos no están disponibles al volver a arrancar.
+- Una instantánea contiene el disco completo. Un sandbox nuevo creado a partir de ella arranca desde el disco, como cuando enciendes un ordenador, así que al principio no hay ningún programa en ejecución.
+- En un sandbox de Linux, `/tmp`, `/run` y `/dev/shm` se almacenan en la memoria, por lo que sus archivos desaparecen al volver a arrancar.
 - Un sandbox en ejecución se pausa brevemente mientras el dispositivo copia el disco y luego reanuda su actividad. Pueden faltar archivos que un programa aún no haya escrito en el disco. En el caso de las bases de datos, detén primero el programa.
 - Puedes crear una instantánea de un sandbox en ejecución o en pausa.
 
@@ -61,7 +61,7 @@ En el caso de un sandbox con el modo de red `none` en un dispositivo Linux o un 
 - Tiene el mismo número de vCPU, la misma cantidad de memoria y el mismo tamaño de disco que la instantánea, y usa el modo de red `none`.
 - El hipervisor del dispositivo puede leer la memoria guardada.
 
-Si no se cumple alguna de estas condiciones, OwnSand arranca desde el disco de la forma habitual. El campo `restore_path` del sandbox indica qué ocurrió: `SANDBOX_RESTORE_PATH_MEMORY_STATE` o `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
+Si no se cumple alguna de estas condiciones, OwnSand inicia el sandbox desde el disco de la forma habitual. El campo `restore_path` del sandbox indica qué ocurrió: `SANDBOX_RESTORE_PATH_MEMORY_STATE` o `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
 
 **Advertencia:** La memoria puede contener contraseñas y claves de los programas que se ejecutaron. Trata una instantánea de este tipo como un secreto.
 
@@ -69,20 +69,20 @@ Si no se cumple alguna de estas condiciones, OwnSand arranca desde el disco de l
 
 Una instantánea nueva permanece en el dispositivo que la creó. Solo este dispositivo puede crear sandboxes a partir de ella. Si la necesitas en otros dispositivos, expórtala. OwnSand guardará una copia en el almacenamiento en la nube de Delino.
 
-1. En la consola, abre **Instantáneas** y selecciona **Exportar**. En la CLI:
+1. En la consola, abre **Snapshots** y selecciona **Exportar**. En la CLI:
 
    ```sh
    ownsand snapshot export <snapshot-id>
    ```
 
-2. Espera a que la consola muestre **Exportada**. En la CLI, el valor de `export_state` es `SNAPSHOT_EXPORT_STATE_EXPORTED`.
+2. Espera a que la consola muestre **Exportado**. En la CLI, el valor de `export_state` es `SNAPSHOT_EXPORT_STATE_EXPORTED`.
 3. Crea un sandbox a partir de la instantánea o de su plantilla. Si el dispositivo seleccionado no tiene una copia, primero descarga la instantánea. El sandbox permanece en el estado de creación durante la descarga. La descarga debe finalizar en un plazo de 2 horas y antes de que venza el TTL máximo del sandbox, si lo tiene.
 
 | Estado de exportación      | Significado                                                                                           |
 | -------------------------- | ----------------------------------------------------------------------------------------------------- |
 | **Solo en su dispositivo** | La instantánea es local                                                                               |
 | **Exportando**             | El dispositivo está subiendo la instantánea                                                           |
-| **Exportada**              | La copia está completa                                                                                |
+| **Exportado**              | La copia está completa                                                                                |
 | **Error de exportación**   | La subida se interrumpió, por ejemplo, porque el dispositivo estaba desconectado. Vuelve a exportarla |
 
 Antes de exportar, ten en cuenta lo siguiente:
@@ -92,7 +92,7 @@ Antes de exportar, ten en cuenta lo siguiente:
 - El dispositivo necesita espacio libre en el disco para guardar una copia temporal durante la exportación o la descarga.
 - Una instantánea exportada se conserva cuando se elimina su dispositivo. Una instantánea local se pierde al eliminar su dispositivo.
 
-No puedes eliminar solo la copia exportada. Elimina la instantánea.
+No puedes eliminar solo la copia exportada. En su lugar, elimina la instantánea.
 
 ## Eliminar instantáneas y plantillas {#delete}
 
@@ -110,7 +110,7 @@ OwnSand no elimina automáticamente las instantáneas antiguas. Ocupan espacio e
 
 ## Actualizar una plantilla
 
-No puedes modificar una plantilla ni cambiarle el nombre. Crea un sandbox a partir de ella, modifica el sandbox y crea una nueva instantánea y una nueva plantilla. El nombre de una plantilla es único en la organización y tiene una longitud máxima de 100 bytes, así que usa un nombre nuevo, como `node-tools-2`. Los programas que usan el ID de la plantilla deben recibir el nuevo ID.
+No puedes modificar una plantilla ni cambiarle el nombre. En su lugar, crea un sandbox a partir de ella, modifícalo y crea una nueva instantánea y una nueva plantilla. El nombre de una plantilla es único en la organización y tiene una longitud máxima de 100 bytes, así que usa un nombre nuevo, como `node-tools-2`. Proporciona el nuevo ID a los programas que usan el ID de la plantilla.
 
 ## Próximos pasos
 

@@ -7,20 +7,20 @@ Solo tienes que crear el archivo `rootfs.ext4`. El kernel sigue siendo el archiv
 ## Requisitos de la imagen
 
 - Un único sistema de archivos ext4 en un archivo, sin tabla de particiones.
-- El asistente de invitado de OwnSand como `/sbin/init`. OwnSand lo usa para ejecutar comandos y copiar archivos. Es un ejecutable estático de Linux, por lo que funciona en todas las distribuciones.
+- El programa auxiliar del sistema invitado de OwnSand como `/sbin/init`. OwnSand lo usa para ejecutar comandos y copiar archivos. Es un ejecutable estático de Linux, por lo que funciona en todas las distribuciones.
 - La misma arquitectura que el dispositivo: `amd64` o `arm64`.
-- `/etc/resolv.conf` como archivo normal, no como enlace simbólico. El asistente de invitado escribe en él el servidor de nombres en cada arranque.
+- `/etc/resolv.conf` como archivo normal, no como enlace simbólico. El programa auxiliar del sistema invitado escribe en él el servidor de nombres en cada arranque.
 - Una entrada para `localhost` en `/etc/hosts`.
 
-El ejemplo cumple todos estos requisitos. No necesitas acceso de superusuario en tu equipo.
+El ejemplo de esta página cumple todos estos requisitos y no necesita acceso de superusuario en tu equipo.
 
 ## Antes de empezar
 
 Necesitas Git, Docker y Go 1.26 o una versión posterior. Si el dispositivo aún no tiene una imagen de Linux, primero [crea la imagen pequeña](/es/guide/ownsand/base-images#linux-image) e instálala. Necesitas su archivo `vmlinux`.
 
-Los comandos usan `amd64`. Si el dispositivo es `arm64`, sustituye `amd64` en cada comando.
+Los comandos usan `amd64`. Si el dispositivo es `arm64`, sustituye `amd64` por `arm64` en cada comando.
 
-## 1. Compila el asistente de invitado {#build-the-guest-helper}
+## 1. Compila el programa auxiliar del sistema invitado {#build-the-guest-helper}
 
 Usa el código fuente de la versión del agente que se ejecuta en el dispositivo. `ownsand-agent version` muestra esa versión.
 
@@ -33,7 +33,7 @@ cp cmds/ownsand-guest/LICENSE ../ownsand-rootfs/LICENSE
 cd ../ownsand-rootfs
 ```
 
-`CGO_ENABLED=0` hace que el ejecutable sea estático. El asistente de invitado usa la licencia Functional Source License y su archivo de licencia debe permanecer en la imagen.
+`CGO_ENABLED=0` hace que el ejecutable sea estático. El programa auxiliar del sistema invitado usa la licencia Functional Source License y su archivo de licencia debe permanecer en la imagen.
 
 ## 2. Escribe el Dockerfile {#write-the-dockerfile}
 
@@ -79,7 +79,7 @@ El resultado es `out/rootfs.ext4`. Si `mkfs.ext4` muestra el mensaje `Could not 
 docker build --platform linux/amd64 --build-arg IMAGE_SIZE=8G --output type=local,dest=out .
 ```
 
-`IMAGE_SIZE` también determina el tamaño mínimo del disco de un sandbox creado a partir de esta imagen. Mantén este valor bajo. El sistema de archivos de cada sandbox se amplía hasta alcanzar el tamaño de disco que solicites.
+`IMAGE_SIZE` también determina el tamaño mínimo del disco de un sandbox creado a partir de esta imagen, así que usa un valor bajo. El sistema de archivos de cada sandbox se amplía hasta alcanzar el tamaño de disco que solicites.
 
 ## 4. Instala la imagen en el dispositivo {#install-the-image}
 
@@ -93,7 +93,7 @@ sudo install -m 0600 rootfs.ext4 /var/lib/ownsand-agent/images/linux/rootfs.ext4
 sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-agent/images/linux/rootfs.ext4
 ```
 
-No tienes que reiniciar el agente. Los nuevos sandboxes usan la nueva imagen.
+No es necesario reiniciar el agente. Los nuevos sandboxes usan la nueva imagen.
 
 ## 5. Prueba la imagen {#test-the-image}
 

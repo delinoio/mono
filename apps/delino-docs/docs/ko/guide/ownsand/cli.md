@@ -43,11 +43,11 @@ $env:OWNSAND_ORG = '<organization-id>'
 ownsand device list
 ```
 
-일부 명령어는 사용자가 직접 로그인해야 하며, API 키를 사용하면 `permission_denied` 오류와 함께 요청이 거부됩니다. 아래 표에서는 이러한 명령어를 **사용자**로 표시합니다. CLI에는 사용자 로그인을 위한 `ownsand login` 명령어가 있지만, `OWNSAND_LOGTO_ENDPOINT`와 `OWNSAND_LOGTO_APP_ID` 설정이 필요하며 Delino는 이 버전에서 해당 설정값을 공개하지 않습니다. 이러한 작업에는 콘솔을 사용하세요.
+일부 명령어는 로그인한 사용자만 실행할 수 있으며, API 키를 사용하면 `permission_denied` 오류로 거부됩니다. 아래 표에서는 이러한 명령어를 **사용자**로 표시합니다. CLI에는 사용자 로그인을 위한 `ownsand login` 명령어가 있지만, `OWNSAND_LOGTO_ENDPOINT`와 `OWNSAND_LOGTO_APP_ID` 설정이 필요하며 Delino는 이 버전에서 해당 설정값을 공개하지 않습니다. 이러한 작업에는 콘솔을 사용하세요.
 
 ## 명령어 {#commands}
 
-모든 명령어에서 `--help`를 사용할 수 있습니다. ID는 CLI와 콘솔에 표시되는 전체 ID를 사용합니다.
+모든 명령어에서 `--help`를 사용할 수 있습니다. ID는 CLI와 콘솔에 표시되는 전체 ID를 입력하세요.
 
 ### 샌드박스 및 파일
 
@@ -63,7 +63,7 @@ ownsand device list
 | `ownsand file read <sandbox-id> <path>`          | `--to`(기본값: 표준 출력)                                                       |
 | `ownsand file write <sandbox-id> <path>`         | `--from`(기본값: 표준 입력), `--mode`(기본값: `0644`)                           |
 
-`sandbox list`의 `--state`에 사용할 수 있는 값은 `creating`, `running`, `paused`, `deleting`, `deleted`, `failed` 또는 `unreachable`입니다. `exec`와 `file`에 관한 설명은 [명령어 및 파일](/ko/guide/ownsand/commands-and-files)을 참고하세요.
+`sandbox list`의 `--state`에 사용할 수 있는 값은 `creating`, `running`, `paused`, `deleting`, `deleted`, `failed` 또는 `unreachable`입니다. `exec`와 `file`에 관한 설명은 [명령 및 파일](/ko/guide/ownsand/commands-and-files)을 참고하세요.
 
 ### 스냅샷 및 템플릿
 
@@ -130,13 +130,13 @@ ownsand device list
 | `--no-color`          | `NO_COLOR`          | 색상 켜짐                       | 색상 끄기                                                                                                       |
 | `--api-url <url>`     | `OWNSAND_API_URL`   | `https://ownsand.api.delino.io` | OwnSand API 주소                                                                                                |
 
-플래그는 해당 변수보다 우선합니다. `--verbose`로 출력되는 진단 정보에는 인증 정보, 명령어, 출력 또는 파일 내용이 포함되지 않습니다.
+플래그는 해당 변수보다 우선합니다. `--verbose`로 출력되는 진단 정보에는 인증 정보, 명령어, 출력, 파일 내용이 포함되지 않습니다.
 
 ## 스크립트에서의 출력 {#scripts}
 
 - `--format json`을 사용하면 CLI는 JSON 객체 하나를 출력합니다. 필드 이름은 `sandbox_id` 형식이고 상태는 `SANDBOX_STATE_RUNNING` 형식이며, `memory_mib`와 같은 큰 정수는 문자열로 표시됩니다.
-- 목록에는 최대 50개의 항목이 포함되며, `--page-size`를 사용하면 최대 200개까지 포함됩니다. 항목이 더 있으면 JSON에 `next_page_token` 필드가 포함됩니다. 텍스트 형식에서는 CLI가 `More results: pass --page-token <token>`을 출력합니다. 이 값을 `--page-token`에 전달하세요.
-- 결과는 표준 출력으로 전송됩니다. 메시지와 오류는 표준 오류로 전송됩니다.
+- 목록에는 최대 50개 항목이 표시되며, `--page-size`를 사용하면 최대 200개까지 표시됩니다. 항목이 더 있으면 JSON에 `next_page_token` 필드가 포함됩니다. 텍스트 형식에서는 CLI가 `More results: pass --page-token <token>`을 출력합니다. 이 값을 `--page-token`에 전달하세요.
+- 결과는 표준 출력으로, 메시지와 오류는 표준 오류로 출력됩니다.
 
 다음 예시에서는 목록의 첫 페이지에서 `owner=ci` 라벨이 있는 실행 중인 샌드박스를 모두 삭제합니다.
 
@@ -159,5 +159,5 @@ ownsand sandbox list --state running --page-size 200 --format json |
 
 ## 다음 단계
 
-- [샌드박스](/ko/guide/ownsand/sandboxes): 생성 옵션 및 상태.
+- [샌드박스](/ko/guide/ownsand/sandboxes): 생성 옵션과 상태.
 - [문제 해결](/ko/guide/ownsand/troubleshooting): 오류 메시지.

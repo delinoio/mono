@@ -8,9 +8,9 @@ Necesitas:
 
 - Un equipo Linux con un procesador `amd64` o `arm64`, `systemd`, acceso de administrador (root) y virtualización por hardware. Una máquina virtual en la nube solo funciona si admite la virtualización anidada.
 - Git, Docker y Go 1.26 o posterior para compilar la imagen base. Puedes compilar la imagen en otro equipo y copiarla.
-- Una cuenta de Delino. La crearás al iniciar sesión.
+- Una cuenta de Delino. Puedes crearla al iniciar sesión.
 
-Comprueba que el equipo permite el acceso a KVM:
+Comprueba que el equipo tiene acceso a KVM:
 
 ```sh
 test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
@@ -69,7 +69,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 Para un dispositivo `arm64`, usa `arm64` como primer argumento. La última línea de la salida empieza por `wrote` e indica los nombres de los archivos `vmlinux`, `vmlinux.config` y `rootfs.ext4`.
 
-Esta imagen es pequeña. Incluye un intérprete de comandos y los comandos básicos de BusyBox, pero no tiene gestor de paquetes. Es suficiente para esta guía. Para trabajar en proyectos reales, crea una [imagen de Linux más grande](/es/guide/ownsand/larger-linux-image).
+Esta imagen pequeña incluye un intérprete de comandos y los comandos básicos de BusyBox, pero no tiene gestor de paquetes. Es suficiente para esta guía. Para el trabajo real, crea una [imagen de Linux más grande](/es/guide/ownsand/larger-linux-image).
 
 ## 5. Registrar el dispositivo {#enroll-the-device}
 
@@ -101,7 +101,7 @@ Esta imagen es pequeña. Incluye un intérprete de comandos y los comandos bási
 
 ## 6. Establecer los límites del dispositivo {#set-the-limits}
 
-En la lista de dispositivos, los dispositivos nuevos aparecen con el estado **Requiere límites**. Todavía no ejecutan ningún sandbox.
+En la lista de dispositivos, los dispositivos nuevos aparecen como **Requiere límites** y todavía no pueden ejecutar sandboxes.
 
 1. En la consola, abre **Dispositivos** y selecciona el dispositivo.
 2. En **Límites**, introduce el número de vCPU, la memoria en MiB y el espacio en disco en GiB que pueden usar los sandboxes en conjunto. Reserva parte de los recursos para el sistema operativo del dispositivo.
