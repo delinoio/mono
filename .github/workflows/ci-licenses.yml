@@ -1,0 +1,72 @@
+name: Dependency licenses
+on:
+  workflow_call:
+    inputs:
+      base:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+    outputs:
+      dependency-licenses:
+        value: ${{ jobs.dependency-licenses.outputs.result || 'skipped' }}
+permissions:
+  contents: read
+jobs:
+  dependency-licenses:
+    name: Dependency licenses
+    # One job checks the npm, Go and Cargo dependencies, because they share one
+    # policy and an exception that no dependency needs fails the check. The job
+    # downloads sources and builds nothing.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      result: ${{ job.status }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Find the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore the pnpm store
+        # Restore only: the changesets job saves this cache on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          # The go-test job owns the Go cache, and its build cache is much
+          # larger than the module sources that this job reads.
+          cache: false
+      - name: Install Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal
+          cargo --version
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Check dependency licenses
+        run: node scripts/ci/dependency-licenses.mjs
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo 'Commands: pnpm install --frozen-lockfile --ignore-scripts; node scripts/ci/dependency-licenses.mjs'
+            echo "Result: $RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -437,6 +437,7 @@ const expectedJobOutputs = {
     "delidev-android": "delidev",
     "delidev-ios": "delidev",
   },
+  licenses: { "dependency-licenses": "licenses" },
 };
 
 function reusableWorkflow(id) {
@@ -667,8 +668,8 @@ for (const [name, lineEnding] of lineEndings) {
       });
       const wired = added
         .replace(
-          `        delidev,${lineEnding}`,
-          `        delidev,${lineEnding}        ${id},${lineEnding}`,
+          `        licenses,${lineEnding}`,
+          `        licenses,${lineEnding}        ${id},${lineEnding}`,
         )
         .replace('"static": {', `"${id}": {"Child_Job": "go"}, "static": {`);
       assertWorkflowAggregates(wired, read, {
@@ -1284,6 +1285,17 @@ test("server packages have no check that CI skips", () => {
     );
     assert.match(scripts["test:launcher"], /^node --test /, manifest);
   }
+});
+
+// Read-only text check: the license job installs what the check reads.
+test("CI workflow checks the dependency licenses", () => {
+  const job = validationJobs().get("dependency-licenses");
+  assert.match(job, /rustup toolchain install/);
+  assert.match(job, /^\s+go-version-file: go\.mod$/m);
+  assert.match(
+    job,
+    /run: pnpm install --frozen-lockfile --ignore-scripts\n[^]*\n +run: node scripts\/ci\/dependency-licenses\.mjs\n/,
+  );
 });
 
 // Read-only text check: the workflows job lints and audits the workflows with

@@ -464,6 +464,29 @@ export function isDelidevBuildInput(path) {
   );
 }
 
+// The dependency license check: the manifests and lockfiles that select the
+// dependencies of the npm workspace, the root Go module and the Cargo workspace,
+// and the check with its policy, its Apache-2.0 reference text and its workflow.
+const licenseInputs = new Set([
+  ".github/workflows/ci-licenses.yml",
+  "LICENSE-APACHE",
+  "go.mod",
+  "go.sum",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "scripts/ci/dependency-licenses.json",
+  "scripts/ci/dependency-licenses.mjs",
+]);
+
+export function isLicenseInput(path) {
+  return (
+    licenseInputs.has(path) ||
+    isWorkspaceManifest(path) ||
+    /(^|\/)Cargo\.(toml|lock)$/.test(path)
+  );
+}
+
 // A two-dot diff from a base that is not an ancestor of the head also lists the
 // reverse of every change that only the base contains, so the selectors would
 // run checks for changes that the head never made. `scripts/ci/comparison.mjs`
@@ -561,6 +584,7 @@ export function plan(cwd, base, head) {
   const workspace = paths.some(isWorkspaceInput);
   const workflows = paths.some(isWorkflowInput);
   const delidev = paths.some(isDelidevBuildInput);
+  const licenses = paths.some(isLicenseInput);
   return {
     format,
     ...planFixtures(paths),
@@ -572,6 +596,7 @@ export function plan(cwd, base, head) {
     workspace,
     workflows,
     delidev,
+    licenses,
   };
 }
 
@@ -658,6 +683,7 @@ export function main(env = process.env, cwd) {
     // The app builds use macOS and Windows runners, so they follow the rule of
     // the platform jobs below.
     delidev: scheduled || (diffPlan.delidev && !mainPush),
+    licenses: diffPlan.licenses || mainPush,
     goPlatforms: scheduled || (diffPlan.go && !mainPush),
     rustPlatforms: scheduled || (diffPlan.rust && !mainPush),
     flakyTest: runners.length > 0,
@@ -690,6 +716,7 @@ export function main(env = process.env, cwd) {
     workspaceReason: reasonOf(diffPlan.workspace),
     workflowsReason: reasonOf(diffPlan.workflows),
     delidevReason: platformReasonOf(diffPlan.delidev),
+    licensesReason: reasonOf(diffPlan.licenses),
     goPlatformsReason: platformReasonOf(diffPlan.go),
     rustPlatformsReason: platformReasonOf(diffPlan.rust),
   };
