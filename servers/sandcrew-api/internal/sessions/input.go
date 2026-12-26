@@ -147,7 +147,7 @@ func (s *Service) Submit(ctx context.Context, in Input) (result *pb.Session, cre
 func resumeError(err error) error {
 	switch sandrun.Code(err).String() {
 	case "failed_precondition", "not_found":
-		return precondition("The session cannot be resumed now. Try again in a moment.")
+		return precondition("The session cannot be resumed right now. Try again in a moment.")
 	case "resource_exhausted":
 		return unavailable("SandRun is busy. Try again in a moment.")
 	}
@@ -183,7 +183,7 @@ func (t *Tx) accept(ctx context.Context, in Input, encoded []byte) error {
 		keep = true
 		p, ok := t.Runtime.Permissions[answer.PermissionRequestId]
 		if !ok || p.Answer != "" {
-			return precondition("The permission request was already answered or is settled.")
+			return precondition("The permission request has already been answered or settled.")
 		}
 		offered := false
 		for _, id := range p.Options {
