@@ -34,6 +34,8 @@ The project has two deployables: the native app, with one bundle per target plat
 
 ## Cross-Domain Invariants
 
+The hosted `delidev-api` runs on [Fly Machines](repository-workflow-contract.md#fly-machines) in Ashburn. This exception to the shared VPS default isolates its deployment from the OwnSand relay.
+
 - Component IDs:
 
 | Component ID       | Path                      | Purpose                                          |

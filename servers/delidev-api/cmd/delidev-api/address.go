@@ -18,9 +18,8 @@ func prefixes(texts ...string) []netip.Prefix {
 }
 
 var (
-	// proxyNetworks contains the reverse proxy. Caddy reaches the container on a
-	// Docker network, and the container publishes no port, so every peer in a
-	// private network is Caddy.
+	// proxyNetworks contains the reverse proxy. On Fly the public listener
+	// binds IPv4 only and flyproxy normalizes the forwarding header.
 	proxyNetworks = prefixes("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "127.0.0.0/8", "::1/128")
 	// cloudflareNetworks are the addresses that Cloudflare connects from:
 	// https://www.cloudflare.com/ips/. Update them when Cloudflare changes the
@@ -46,7 +45,7 @@ func parseAddress(text string) (netip.Addr, bool) {
 // clientAddress replaces X-Forwarded-For with the address of the caller, which
 // the relay uses for its registration limit.
 //
-// Caddy trusts no proxy, so the last entry of the header is the peer of Caddy.
+// The last entry identifies the client that reached the reverse proxy.
 // Behind a proxied DNS record, this peer is Cloudflare, and all callers would
 // share a few addresses. Cloudflare then names the caller in CF-Connecting-IP,
 // and it replaces a value that the caller sent. Any other peer could forge that

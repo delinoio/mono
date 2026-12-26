@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pressly/goose/v3"
 
+	"github.com/delinoio/mono/servers/internal/flyproxy"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
@@ -295,7 +296,7 @@ func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *tel
 		stop()
 		return nil
 	}
-	srv := newServer(handler, logger)
+	srv := newServer(flyproxy.Wrap(handler), logger)
 
 	workersCtx, stopWorkers := context.WithCancel(context.Background())
 	var workers sync.WaitGroup

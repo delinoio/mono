@@ -20,7 +20,7 @@ Success criterion (feature completion): an organization member creates a Claude 
 
 A `planned` path changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
-- `servers/sandcrew-api/`: Go control plane on the shared VPS, served at `https://sandcrew.api.delino.io`. It owns sessions, transcripts, vendor credentials, session secrets, the organization settings of SandCrew, the event collector and Web Push notifications.
+- `servers/sandcrew-api/`: Go control plane on Fly.io in Ashburn, served at `https://sandcrew.api.delino.io`. It owns sessions, transcripts, vendor credentials, session secrets, the organization settings of SandCrew, the event collector and Web Push notifications.
 - `apps/sandcrew/`: Rsbuild React web console (workspace package `@apps/sandcrew`) served at `https://sandcrew.delino.io`. The chat uses [BYOA React](packages-byoa-react-foundation.md) for permission choices, the Stop button and tool diffs.
 - `cmds/sandcrew-bridge/`: Go guest program (the bridge) that SandCrew copies into each session sandbox. It starts the vendor agent, speaks ACP with it over local stdio, reads input from an inbox directory and writes normalized events.
 - `protos/delino/sandcrew/`: the workspace package `@delino/sandcrew-protos` with the Connect RPC schemas and the bridge event schema in `v1/`, the committed Go bindings and the committed TypeScript bindings.
@@ -40,7 +40,7 @@ The project has one hosted server deployable (the control plane), one static sit
 
 | Component ID       | Path                         | Kind                  | Production origin or distribution                        |
 | ------------------ | ---------------------------- | --------------------- | -------------------------------------------------------- |
-| `sandcrew-api`     | `servers/sandcrew-api/`      | VPS server            | `https://sandcrew.api.delino.io`                         |
+| `sandcrew-api`     | `servers/sandcrew-api/`      | Fly Machine           | `https://sandcrew.api.delino.io`                         |
 | `sandcrew-console` | `apps/sandcrew/`             | Cloudflare Pages site | `https://sandcrew.delino.io`                             |
 | `sandcrew-bridge`  | `cmds/sandcrew-bridge/`      | Guest program binary  | Embedded in `sandcrew-api`, copied into each session     |
 | `sandcrew-protos`  | `protos/delino/sandcrew/v1/` | Schemas and bindings  | Root Go module and the `@delino/sandcrew-protos` package |

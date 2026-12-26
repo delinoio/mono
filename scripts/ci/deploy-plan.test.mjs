@@ -242,13 +242,13 @@ test("two deployables with the same destination fail", () => {
       "servers",
       vps("one", { hostname: "api.example.com" }),
       vps("two", { hostname: "api.example.com" }),
-      /one and two both deploy to vps-hostname:api\.example\.com/,
+      /one and two both deploy to server-hostname:api\.example\.com/,
     ],
     [
       "servers",
       vps("one", { additionalHostnames: ["edge.example.com"] }),
       vps("two", { hostname: "edge.example.com" }),
-      /one and two both deploy to vps-hostname:edge\.example\.com/,
+      /one and two both deploy to server-hostname:edge\.example\.com/,
     ],
     [
       "servers",
@@ -256,7 +256,7 @@ test("two deployables with the same destination fail", () => {
       vps("two", {
         additionalHostnames: ["relay.example.com", "edge.example.com"],
       }),
-      /one and two both deploy to vps-hostname:edge\.example\.com/,
+      /one and two both deploy to server-hostname:edge\.example\.com/,
     ],
     [
       "servers",
@@ -271,6 +271,50 @@ test("two deployables with the same destination fail", () => {
       pkg(`${root}/two`, { name: "two", deploy: second }),
     ];
     assert.throws(() => plan(status(["one", "1.0.0"]), shared), message);
+  }
+});
+
+test("Fly and VPS share server order, hostnames and image destinations", () => {
+  const fly = pkg("servers/web-api", {
+    name: "web-api",
+    deploy: vps("web-api", { target: DeployTarget.Fly, needs: ["worker"] }),
+  });
+  const worker = (fields) =>
+    pkg("servers/worker", {
+      name: "worker",
+      deploy: vps("worker", fields),
+    });
+  const result = plan(status(["web-api", "1.0.0"], ["worker", "1.0.0"]), [
+    fly,
+    worker(),
+  ]);
+  assert.deepEqual(
+    result.servers.map((d) => d.target),
+    ["vps", "fly"],
+  );
+  assert.throws(
+    () =>
+      plan(status(), [
+        fly,
+        worker({ additionalHostnames: ["web-api.example.com"] }),
+      ]),
+    /server-hostname/,
+  );
+  assert.throws(
+    () => plan(status(), [fly, worker({ service: "web-api" })]),
+    /registry:web-api/,
+  );
+  for (const [field, value] of [
+    ["udpPorts", [3478]],
+    ["additionalHostnames", ["web.example.com"]],
+    ["service", "worker"],
+  ]) {
+    const invalid = structuredClone(fly);
+    invalid.manifest.deploy[field] = value;
+    assert.throws(
+      () => plan(status(), [invalid, worker()]),
+      new RegExp("deploy\\." + field),
+    );
   }
 });
 
@@ -960,10 +1004,12 @@ test("check and the --check CLI reject a nameless deployable", () => {
 });
 
 const invalidTargetMessage =
-  /^(web|api): deploy\.target must be one of vps, cloudflare-pages, github-release, npm, native-app$/;
+  /^(web|api): deploy\.target must be one of vps, fly, cloudflare-pages, github-release, npm, native-app$/;
 
 test("an unknown deploy target fails", () => {
-  const bad = [pkg("servers/api", { name: "api", deploy: { target: "fly" } })];
+  const bad = [
+    pkg("servers/api", { name: "api", deploy: { target: "unknown" } }),
+  ];
   assert.throws(
     () => plan(status(["api", "1.0.0"]), bad),
     (error) => {
@@ -1677,6 +1723,10 @@ test("repository deployables use the documented targets", () => {
     .filter((p) => !taskPackageDirs.includes(p.dir))
     .map((p) => [p.manifest.name, "1.0.0"]);
   const result = plan(status(...all), packages);
+  assert.deepEqual(
+    result.servers.map((d) => d.target),
+    ["fly", "fly", "fly", "vps", "fly", "fly"],
+  );
   assert.deepEqual(
     result.servers.map((d) => [
       d.name,
