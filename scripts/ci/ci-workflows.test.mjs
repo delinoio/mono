@@ -1009,24 +1009,24 @@ test("platform Go jobs split the full suite and propagate errors", (t) => {
   assert.equal(goTestRunner(job, agent)("other").status, 1);
 });
 
-// PostgreSQL tests skip, and the job stays green, when a job that runs them
-// does not set their database URL. Read the variable names from the Go sources,
-// so that a new database fixture cannot stay skipped.
-test("every job with PostgreSQL sets the database URL of every Go test", () => {
-  const sources = spawnSync(
+// A Postgres-backed test skips, and the job stays green, when a job that runs
+// it does not set its database URL. The names come from the Go fixtures, so a
+// new service cannot be left out.
+test("every job that runs the Go tests sets each test database URL", () => {
+  const found = spawnSync(
     "git",
-    ["grep", "-hE", '"[A-Z_]+_TEST_DATABASE_URL"', "--", "*.go"],
+    ["grep", "-hoE", "[A-Z_]+_TEST_DATABASE_URL", "--", "*.go"],
     { cwd: root, encoding: "utf8" },
   );
-  assert.equal(sources.status, 0, sources.stderr);
-  const names = new Set(
-    sources.stdout.match(/[A-Z_]+_TEST_DATABASE_URL/gu) ?? [],
-  );
-  assert.ok(names.has("SANDCREW_TEST_DATABASE_URL"));
+  assert.equal(found.status, 0, found.stderr);
+  const names = [...new Set(found.stdout.split("\n").filter(Boolean))].sort();
+  assert.ok(names.includes("SANDCREW_TEST_DATABASE_URL"));
   const nightly = readFileSync(
     join(root, ".github/workflows/nightly-tests.yml"),
     "utf8",
   ).replaceAll("\r\n", "\n");
+  // Check each job, not each file: a variable that another job of the same
+  // workflow sets does not reach these tests.
   const jobs = new Map([
     ["go-test", validationJobs().get("go-test")],
     ["flaky-test", validationJobs().get("flaky-test")],
@@ -1034,16 +1034,21 @@ test("every job with PostgreSQL sets the database URL of every Go test", () => {
   ]);
   const url = "postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable";
   for (const [job, text] of jobs) {
-    for (const name of names) {
-      // The repeat job can leave the URL empty when it runs no Go test.
-      assert.ok(
-        text.includes(`\n          ${name}: ${url}\n`) ||
-          text.includes(
-            `\n          ${name}: \${{ contains(inputs.flakyRunners, 'go') && '${url}' || '' }}\n`,
+    // The repeat job can leave a URL empty when it runs no Go test.
+    const values = [
+      url,
+      `\${{ contains(inputs.flakyRunners, 'go') && '${url}' || '' }}`,
+    ];
+    assert.deepEqual(
+      names.filter(
+        (name) =>
+          !values.some((value) =>
+            text.includes(`\n          ${name}: ${value}\n`),
           ),
-        `${job} does not set ${name}`,
-      );
-    }
+      ),
+      [],
+      job,
+    );
   }
 });
 
@@ -1107,6 +1112,61 @@ test("CI workflow saves the Go cache only on main", () => {
       name,
     );
   }
+});
+
+// Read-only text check: setup-node saves its cache from every ref that misses
+// the key, so no job enables it. Each job that installs the workspace restores
+// the pnpm store first, and only the changesets job saves it, on main.
+test("CI workflow saves the pnpm store only in the changesets job on main", () => {
+  const nightly = readFileSync(
+    join(root, ".github/workflows/nightly-tests.yml"),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const key =
+    "pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}";
+  const restoreKeys =
+    "          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-\n";
+  const cacheStep = (action) =>
+    new RegExp(
+      `uses: actions/cache/${action}@[0-9a-f]{40} # v[\\d.]+\n +with:\n +path: \\$\\{\\{ steps\\.pnpm-store\\.outputs\\.path \\}\\}\n +key: (.*)\n`,
+    );
+  const jobs = validationJobs();
+  jobs.set("nightly go-linux", workflowJobs(nightly).get("go-linux"));
+  for (const [name, job] of jobs) {
+    assert.doesNotMatch(job, /^\s+cache: ["']?pnpm\b/m, name);
+    // The Go cache steps use other step IDs, so they do not match.
+    const saver = name === "changesets";
+    assert.equal(cacheStep("save").test(job), saver, name);
+    const install = job.indexOf("run: pnpm install --frozen-lockfile");
+    // The delidev jobs install the workspace without a cache.
+    if (install === -1 || name.startsWith("delidev-")) continue;
+    const restore = cacheStep("restore").exec(job);
+    assert.ok(restore, name);
+    assert.ok(restore.index < install, name);
+    assert.equal(restore[1], key, name);
+    // A store that starts from an older entry keeps its unused packages, so
+    // the job that saves the store restores only the exact key.
+    assert.equal(job.includes(restoreKeys), !saver, name);
+  }
+  const changesets = jobs.get("changesets");
+  const save = cacheStep("save").exec(changesets);
+  assert.equal(save[1], key);
+  assert.ok(
+    changesets.indexOf("run: pnpm install --frozen-lockfile") < save.index,
+  );
+  assert.equal(
+    changesets
+      .slice(0, save.index)
+      .match(/^\s+if: (.*)$/gm)
+      .at(-1)
+      .trim(),
+    "if: github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'",
+  );
+  const nightlyWorkspace = workflowJobs(nightly).get("workspace");
+  assert.match(
+    nightlyWorkspace,
+    /- \*pnpm-store\n +- \*pnpm-cache\n +- \*install\n/,
+  );
 });
 
 // Read-only text check: the platform jobs run the Go and Rust checks on macOS

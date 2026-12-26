@@ -306,7 +306,7 @@ describe("billing account removal navigation", () => {
         await expect(accountALink).toBeHidden();
         await expect(
           screen.getByText(
-            "It was not found, or you no longer have access to it.",
+            "This item was not found, or you no longer have access to it.",
           ),
         ).toBeHidden();
         await app.screenshot(`${action.method}-uppercase-url-returns-to-list`);

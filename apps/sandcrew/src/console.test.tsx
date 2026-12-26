@@ -178,7 +178,7 @@ function recording(transport: Transport) {
 }
 
 const INCOMPLETE_REPLY_MESSAGE =
-  "The service answered without the new session. Check the session list, then try again.";
+  "The service did not return the new session. Check the session list, then try again.";
 
 /**
  * A transport whose reply to one method carries the given session (`undefined`
@@ -612,7 +612,7 @@ describe("organization loss on organization-scoped reads", () => {
     });
     expect(
       await screen.findByText(
-        "It was not found, or you no longer have access to it. (not_found)",
+        "This item was not found, or you no longer have access to it. (not_found)",
       ),
     ).toBeTruthy();
     expect(screen.queryByText(lossNotice)).toBeNull();
@@ -702,7 +702,7 @@ describe("organization route with a differently cased id", () => {
     });
     expect(
       await screen.findByText(
-        "Only owners and admins of the organization change its SandCrew settings.",
+        "Only the organization's owners and admins can change its SandCrew settings.",
       ),
     ).toBeTruthy();
     expect(readSelectedOrganization()).toBe(MEMBER_ORG);
@@ -838,7 +838,7 @@ describe("organization shell", () => {
     renderConsole(`/orgs/${MOCK_IDS.northwind}/settings/organization`);
     expect(
       await screen.findByText(
-        "Only owners and admins of the organization change its SandCrew settings.",
+        "Only the organization's owners and admins can change its SandCrew settings.",
       ),
     ).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "Organization" });
@@ -875,7 +875,7 @@ describe("session list", () => {
     expect(within(list).getByText("Disconnected")).toBeTruthy();
     expect(
       within(list).getByText(
-        /^The sandbox is deleted on .* unless the session resumes\./,
+        /^The sandbox will be deleted on .* unless the session resumes\./,
       ),
     ).toBeTruthy();
     expect(within(list).queryByText("Refactor the billing module")).toBeNull();
@@ -2485,7 +2485,7 @@ describe("new-session form", () => {
       name: "First message",
     });
     await waitFor(() => expect(document.activeElement).toBe(message));
-    expect(screen.queryByText(/You have no Claude Code credential/)).toBeNull();
+    expect(screen.queryByText(/There is no Claude Code credential/)).toBeNull();
     await type(message, "Clone the repository");
     await type(
       screen.getByRole("textbox", { name: "Label (optional)" }),
@@ -2715,7 +2715,7 @@ describe("new-session form", () => {
       "OpenAI Codex",
     );
     expect(
-      await screen.findByText(/You have no OpenAI Codex credential/),
+      await screen.findByText(/There is no OpenAI Codex credential/),
     ).toBeTruthy();
     expect(
       screen.getByRole("link", { name: "Add a credential in your settings" }),
@@ -2733,7 +2733,7 @@ describe("new-session form", () => {
     renderConsole(`/orgs/${MOCK_IDS.northwind}/sessions/new`);
     expect(
       await screen.findByText(
-        /Ask an owner or admin of the organization to allow a runner profile/,
+        /Ask an organization owner or admin to allow a runner profile/,
       ),
     ).toBeTruthy();
     expect(
@@ -3146,7 +3146,7 @@ describe("chat view", () => {
       ),
     ).toBeTruthy();
     expect(
-      within(transcript).getByText("The agent exited with the code 0."),
+      within(transcript).getByText("The agent exited with code 0."),
     ).toBeTruthy();
     expect(within(transcript).getByText(/Ask before tools run/)).toBeTruthy();
     const tool = within(transcript).getByRole("article", {
@@ -4188,7 +4188,9 @@ describe("chat view", () => {
       transport,
     });
     const banner = await screen.findByRole("status", { name: "Session state" });
-    expect(within(banner).getByText(/The sandbox is deleted on/)).toBeTruthy();
+    expect(
+      within(banner).getByText(/The sandbox will be deleted on/),
+    ).toBeTruthy();
     await click(within(banner).getByRole("button", { name: "Resume again" }));
     expect(calls.some((c) => c.method === "ResumeSession")).toBe(true);
     await waitFor(() =>
@@ -4348,7 +4350,7 @@ describe("chat view", () => {
         await click(resume);
         if (!late) {
           await act(async () => reply.resolve());
-          await screen.findByText(/resume waits in the SandRun queue/);
+          await screen.findByText(/waiting in the SandRun queue to resume/);
           expect(state()).toBe(replyState);
         }
         await act(async () => watchUpdate.resolve());
@@ -4493,7 +4495,7 @@ describe("chat view", () => {
         } else {
           // Nothing wrote to the cache meanwhile: the reply applies at once.
           await waitFor(() => expect(state()).toBe(SessionState.RESUME_QUEUED));
-          await screen.findByText(/resume waits in the SandRun queue/);
+          await screen.findByText(/waiting in the SandRun queue to resume/);
           expect(reads).toBe(1);
         }
       } finally {
@@ -4510,7 +4512,9 @@ describe("chat view", () => {
       const reply = holdResponse();
       const catchUp = holdResponse();
       const watchUpdate = holdResponse();
-      const lookup = holdResponse();
+      // The catch-up lookup and the lookup after the late resume reply.
+      const catchUpLookup = holdResponse();
+      const nextLookup = holdResponse();
       const target = {
         organizationId: ACME,
         sessionId: MOCK_IDS.pausedSession,
@@ -4530,14 +4534,20 @@ describe("chat view", () => {
         state: SessionState.RUNNING,
       };
       let reads = 0;
+      // The state that each held lookup answered, by read number.
+      const answers = new Map<number, SessionState>();
       const fixture = createRouterTransport((router) =>
         router.service(SessionService, {
           async getSession() {
-            // The first read is the chat load. Every later read is a lookup
-            // that the test holds, so that it resolves with an older state.
-            if (++reads === 1) return { session: paused };
-            await lookup.promise;
-            return { session: streamUpdate && reads > 2 ? running : paused };
+            // The first read is the chat load. The test holds every later
+            // read. The request fixes its answer on arrival, so the catch-up
+            // lookup stays older than a lookup that starts after it.
+            const read = ++reads;
+            if (read === 1) return { session: paused };
+            const session = streamUpdate && read > 2 ? running : paused!;
+            await (read === 2 ? catchUpLookup : nextLookup).promise;
+            answers.set(read, session.state);
+            return { session };
           },
           async resumeSession() {
             await reply.promise;
@@ -4615,13 +4625,30 @@ describe("chat view", () => {
           await waitFor(() => expect(reads).toBe(3));
         } else {
           // The reply is newer than the lookup in flight: it cancels it.
-          await screen.findByText(/resume waits in the SandRun queue/);
+          await screen.findByText(/waiting in the SandRun queue to resume/);
           expect(state()).toBe(SessionState.RESUME_QUEUED);
         }
-        await act(async () => lookup.resolve());
+        if (streamUpdate) {
+          await act(async () => nextLookup.resolve());
+          await settled();
+          expect(state()).toBe(SessionState.RUNNING);
+        }
+        // The older lookup completes last, so it could overwrite the rest.
+        await act(async () => catchUpLookup.resolve());
+        await waitFor(() => expect(answers.has(2)).toBe(true));
         await settled();
         await settle();
         expect(reads).toBe(streamUpdate ? 3 : 2);
+        expect(answers).toEqual(
+          new Map(
+            streamUpdate
+              ? [
+                  [2, SessionState.PAUSED],
+                  [3, SessionState.RUNNING],
+                ]
+              : [[2, SessionState.PAUSED]],
+          ),
+        );
         if (streamUpdate) {
           expect(state()).toBe(SessionState.RUNNING);
           expect(
@@ -4631,14 +4658,15 @@ describe("chat view", () => {
           // The stale lookup did not overwrite the reply.
           expect(state()).toBe(SessionState.RESUME_QUEUED);
           expect(
-            screen.getByText(/resume waits in the SandRun queue/),
+            screen.getByText(/waiting in the SandRun queue to resume/),
           ).toBeTruthy();
         }
       } finally {
         reply.resolve();
         catchUp.resolve();
         watchUpdate.resolve();
-        lookup.resolve();
+        catchUpLookup.resolve();
+        nextLookup.resolve();
       }
     },
   );
@@ -4922,7 +4950,7 @@ describe("chat view", () => {
   test("shows the device-offline banner", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.disconnectedSession}`);
     expect(
-      await screen.findByText(/The device of the session is offline/),
+      await screen.findByText(/The session's device is offline/),
     ).toBeTruthy();
   });
 
@@ -4975,7 +5003,7 @@ describe("chat view", () => {
     renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, { transport });
     const banner = await screen.findByRole("status", { name: "Session state" });
     expect(banner.textContent).toBe(
-      "The session is pausing. You can send a message now. The session resumes after the pause completes.",
+      "The session is pausing. If you send a message now, the session resumes after the pause completes.",
     );
     // The composer stays usable and keeps the plain label: only PAUSED says
     // "Send and resume".
@@ -5218,7 +5246,7 @@ describe("chat view", () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.installFailedSession}`);
     expect(
       await screen.findByText(
-        /The session could not install the agent in the sandbox/,
+        /The agent could not be installed in the sandbox/,
       ),
     ).toBeTruthy();
   });
@@ -5232,7 +5260,7 @@ describe("chat view", () => {
     });
     expect(
       await screen.findByText(
-        "This session belongs to another member. Only its owner reads the chat.",
+        "This session belongs to another member. Only its owner can read the chat.",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Transcript" })).toBeNull();
@@ -5244,7 +5272,11 @@ describe("chat view", () => {
     renderConsole(chatPath);
     await click(await screen.findByRole("button", { name: "Delete session" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/transcript permanently/)).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        /permanently deletes the session's sandbox and transcript/,
+      ),
+    ).toBeTruthy();
     await click(within(dialog).getByRole("button", { name: "Delete session" }));
     await waitFor(() =>
       expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`),
@@ -5306,7 +5338,7 @@ describe("chat view", () => {
       });
       expect(
         await screen.findByText(
-          "It was not found, or you no longer have access to it. (not_found)",
+          "This item was not found, or you no longer have access to it. (not_found)",
         ),
       ).toBeTruthy();
     }
@@ -5357,7 +5389,7 @@ describe("chat view", () => {
     );
     expect(
       await screen.findByText(
-        "It was not found, or you no longer have access to it. (not_found)",
+        "This item was not found, or you no longer have access to it. (not_found)",
       ),
     ).toBeTruthy();
   });
@@ -6110,6 +6142,46 @@ describe("settings", () => {
     expect(
       calls.filter((call) => call.method === "SetSessionSecret"),
     ).toHaveLength(2);
+  });
+
+  test("keeps a secret that another view created after the list was read", async () => {
+    const mock = createMockTransport();
+    const { transport, calls } = recording(mock);
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    // Another tab adds the name. This page's list stays stale.
+    const otherTab = createClient(CredentialService, mock);
+    const { secret: kept } = await otherTab.setSessionSecret({
+      organizationId: ACME,
+      name: "NPM_TOKEN",
+      value: "kept",
+    });
+    expect(within(list).queryByText("NPM_TOKEN")).toBeNull();
+    await click(screen.getByRole("button", { name: "Add secret" }));
+    const dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "NPM_TOKEN",
+    );
+    await type(within(dialog).getByLabelText("Value"), "new-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(
+      await within(dialog).findByText(
+        "This name is already in use. Use Replace on that secret to change its value.",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
+    const { secrets } = await otherTab.listSessionSecrets({
+      organizationId: ACME,
+    });
+    expect(secrets.find((s) => s.name === "NPM_TOKEN")).toEqual(kept);
+    // The list now shows the secret, so its Replace button is reachable.
+    await waitFor(() =>
+      expect(within(list).getByText("NPM_TOKEN")).toBeTruthy(),
+    );
   });
 
   test("keeps Add unavailable until the first secret list is complete", async () => {

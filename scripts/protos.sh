@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Generate and check the repository protobuf schemas under protos/ and
-# oss/delidev/proto/ with a pinned buf CLI. The owning contract is
-# docs/protos-ownsand-api-contract.md.
+# Generate and check the repository protobuf schemas under protos/ with a
+# pinned buf CLI. The owning contract is docs/protos-ownsand-api-contract.md.
 #
 # Usage:
 #   scripts/protos.sh generate          Format the schemas and regenerate the
@@ -23,7 +22,7 @@ readonly BUF_MODULE="github.com/bufbuild/buf/cmd/buf"
 readonly BUF_VERSION="v1.72.0"
 
 # Resolve a relative TMPDIR against the invocation directory before any other
-# command runs. buf() starts Go from the temporary Buf module, and Go creates its
+# command runs. buf() starts Go from the protos directory, and Go creates its
 # work directory under TMPDIR, so a relative TMPDIR that is valid here would
 # name another (usually missing) directory there. A value that is not an
 # existing directory stays unchanged, so mktemp and Go report their own
@@ -320,25 +319,8 @@ release_generate_lock() {
   fi
 }
 
-# Keep the public delino/delidev/v1 import path while its schemas live
-# outside protos/. Only the temporary Buf module contains symbolic links.
-prepare_module() {
-  make_scratch_dir
-  local module="$scratch_dir/module" path
-  mkdir -p "$module/delino"
-  for path in "$protos_dir"/*; do
-    if [[ "${path##*/}" != delino ]]; then
-      ln -s "$path" "$module/"
-    fi
-  done
-  for path in "$protos_dir"/delino/*; do
-    ln -s "$path" "$module/delino/"
-  done
-  ln -s "$root/oss/delidev/proto" "$module/delino/delidev"
-}
-
 buf() {
-  (cd "$scratch_dir/module" && go run "${BUF_MODULE}@${BUF_VERSION}" "$@")
+  (cd "$protos_dir" && go run "${BUF_MODULE}@${BUF_VERSION}" "$@")
 }
 
 # The template and plugin come from the package that owns the schemas.
@@ -356,14 +338,9 @@ buf_generate_ts() {
 # List generated paths relative to $1. When $2 names a TypeScript target,
 # restrict the listing to that package and skip its node_modules and dist.
 list_bindings() {
-  local dir="$1" schemas="$2" base
+  local dir="$1" schemas="$2"
   if [[ -z "$schemas" ]]; then
-    for base in protos oss/delidev/proto; do
-      if [[ -d "$dir/$base" ]]; then
-        (cd "$dir/$base" && find . -type f \( -name '*.pb.go' -o -name '*.connect.go' \)) |
-          sed "s|^\\./|$base/|" | LC_ALL=C sort || return 1
-      fi
-    done
+    (cd "$dir" && find protos -type f \( -name '*.pb.go' -o -name '*.connect.go' \) | LC_ALL=C sort)
   else
     local package="protos/$schemas"
     if [[ -d "$dir/$package" ]]; then
@@ -372,8 +349,8 @@ list_bindings() {
   fi
 }
 
-# Stage all bindings with repository-relative paths so that the same
-# transaction covers the shared schemas and the schemas under oss/.
+# Generate one target and save both checked lists, with repository-relative
+# paths, for replacement or comparison.
 stage_bindings() {
   local out="$1" target="$2" schemas="${3:-}"
   mkdir -p "$out/protos"
@@ -381,10 +358,6 @@ stage_bindings() {
     buf generate --output "$out/protos"
   else
     buf_generate_ts "$schemas" "$out/protos"
-  fi
-  if [[ -d "$out/protos/delino/delidev" ]]; then
-    mkdir -p "$out/oss/delidev"
-    mv "$out/protos/delino/delidev" "$out/oss/delidev/proto"
   fi
 
   if ! list_bindings "$root" "$schemas" > "$out.existing"; then
@@ -501,8 +474,8 @@ make_scratch_dir() {
 
 generate() {
   acquire_generate_lock || exit 1
-  prepare_module
   buf format --write
+  make_scratch_dir
   local tmp="$scratch_dir"
   local schemas target
 
@@ -577,12 +550,12 @@ check_bindings() {
 }
 
 check() {
-  prepare_module
   buf lint
   if ! buf format --diff --exit-code; then
     echo "protos: schemas are not formatted; run scripts/protos.sh generate" >&2
     exit 1
   fi
+  make_scratch_dir
   local tmp="$scratch_dir"
   local schemas target
   stage_bindings "$tmp/go" "Go bindings"
@@ -613,31 +586,29 @@ breaking() {
   fi
   # Extract the base schemas with git archive instead of a buf Git input,
   # because a buf Git input cannot read a linked worktree's `.git` file.
-  prepare_module
+  make_scratch_dir
   local tmp="$scratch_dir"
-  local paths=(protos)
-  if git -C "$root" cat-file -e "$base:oss/gateway/proto" 2>/dev/null; then
-    paths+=(oss/gateway/proto)
-  fi
-  if git -C "$root" cat-file -e "$base:oss/delidev/proto" 2>/dev/null; then
-    paths+=(oss/delidev/proto)
-  fi
+  # Workaround: a base can still have the Gateway or DeliDev schemas under
+  # oss/<name>/proto/. The move to protos/delino/<name>/ changes only their Go
+  # import path. Move the base schemas and normalize that exact option, so Buf
+  # still checks every other FILE rule. Remove this mapping when CI no longer
+  # compares against those layouts.
+  local paths=(protos) name schema
+  for name in gateway delidev; do
+    if git -C "$root" cat-file -e "$base:oss/$name/proto" 2>/dev/null; then
+      paths+=("oss/$name/proto")
+    fi
+  done
   git -C "$root" archive --format=tar "$base" -- "${paths[@]}" | tar -x -C "$tmp"
-  if [[ -d "$tmp/oss/gateway/proto" ]]; then
-    # Workaround: the base still has the Gateway schemas under oss/gateway/.
-    # The move changes only their Go import path. Normalize that exact option
-    # so Buf still checks every other FILE rule. Remove this branch and the
-    # archive path above when CI no longer compares against that layout.
-    mv "$tmp/oss/gateway/proto" "$tmp/protos/delino/gateway"
-    local schema
-    for schema in "$tmp"/protos/delino/gateway/v1/*.proto; do
-      sed 's|^option go_package = "github\.com/delinoio/mono/oss/gateway/proto/v1;gatewayv1";$|option go_package = "github.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";|' "$schema" > "$tmp/updated.proto"
-      mv "$tmp/updated.proto" "$schema"
-    done
-  fi
-  if [[ -d "$tmp/oss/delidev/proto" ]]; then
-    mv "$tmp/oss/delidev/proto" "$tmp/protos/delino/delidev"
-  fi
+  for name in gateway delidev; do
+    if [[ -d "$tmp/oss/$name/proto" ]]; then
+      mv "$tmp/oss/$name/proto" "$tmp/protos/delino/$name"
+      for schema in "$tmp/protos/delino/$name"/v1/*.proto; do
+        sed "s|^option go_package = \"github\\.com/delinoio/mono/oss/$name/proto/v1;${name}v1\";\$|option go_package = \"github.com/delinoio/mono/protos/delino/$name/v1;${name}v1\";|" "$schema" > "$tmp/updated.proto"
+        mv "$tmp/updated.proto" "$schema"
+      done
+    fi
+  done
   buf breaking --against "$tmp/protos"
   echo "protos: no breaking changes against $base"
 }

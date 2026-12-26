@@ -15,8 +15,10 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
 // The recheck of a profile write reads the caller's membership under FOR SHARE.
@@ -352,6 +354,93 @@ func TestRunnerProfileUpdateRetryUsesCurrentMembership(t *testing.T) {
 			names, audits := profileState(t, w)
 			if len(names) != 1 || names[0] != "dev" || audits != auditsBefore {
 				t.Fatalf("denied retry changed state: profiles %v, audit events %d -> %d", names, auditsBefore, audits)
+			}
+		})
+	}
+}
+
+// TestRunnerProfileDeletionRechecksCallerBeforeEndingWork checks that a
+// deletion that the locked membership recheck denies ends no work: the waiting
+// agent runner keeps its request and no sandbox is deleted. A deletion by a
+// caller who is still authorized ends both.
+func TestRunnerProfileDeletionRechecksCallerBeforeEndingWork(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		change   string
+		wantCode connect.Code
+	}{
+		{name: "removed", change: "DELETE FROM memberships WHERE organization_id = $1 AND user_id = $2", wantCode: connect.CodeNotFound},
+		{name: "demoted", change: "UPDATE memberships SET role = 3 WHERE organization_id = $1 AND user_id = $2", wantCode: connect.CodePermissionDenied},
+		{name: "authorized"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			workers := newProfileWorkers(t)
+			// Only the deletion may change the seeded runner and request.
+			w.env.StopBackground()
+			pool := w.env.DB.Pool
+			requestID, runnerID := api.NewID(), api.NewID()
+			if _, err := pool.Exec(t.Context(), `WITH request AS (
+  INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key,
+    state, priority, queue_time, queue_deadline, runner_id, create_time, update_time)
+  VALUES ($1, $3, $4, $5, $6, 'waiting-worker', $7, $8, $9::timestamptz, $9::timestamptz + interval '1 hour', $2, $9, $9)
+)
+INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state,
+  request_id, ownsand_sandbox_id, idempotency_key, create_request, create_time, update_time)
+VALUES ($2, $3, $4, $5, $10, $11, $1, gen_random_uuid(), gen_random_uuid(), ''::bytea, $9, $9)`,
+				requestID, runnerID, w.org.ID, w.profileID, sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, work.SourceCursor,
+				sandrunv1.RequestState_REQUEST_STATE_STARTING, sandrunv1.Priority_PRIORITY_NORMAL, w.env.Clock.Now(),
+				sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK); err != nil {
+				t.Fatal(err)
+			}
+			namesBefore, auditsBefore := profileState(t, w.world)
+			remove := func(ctx context.Context) error {
+				return profileWrites()[2].call(ctx, w.env.User(w.org.Admin), w.org.ID, w.profileID)
+			}
+
+			if tc.change == "" {
+				if err := workers.result("deletion", workers.start(remove)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				holder := holdTxOutsidePool(t, w.env, tc.change, w.org.ID, w.org.Admin)
+				errc := workers.start(remove)
+				waitForLockWaiter(t, w.env, lockWait{blockerPID: holder.pid, query: membershipRecheckQuery})
+				holder.commit()
+				wantCode(t, "delete after membership change", workers.result("delete after the membership change commit", errc), tc.wantCode)
+			}
+
+			var runnerState sandrunv1.RunnerState
+			var requestState sandrunv1.RequestState
+			if err := pool.QueryRow(t.Context(), "SELECT state FROM runners WHERE runner_id = $1", runnerID).Scan(&runnerState); err != nil {
+				t.Fatal(err)
+			}
+			if err := pool.QueryRow(t.Context(), "SELECT state FROM requests WHERE request_id = $1", requestID).Scan(&requestState); err != nil {
+				t.Fatal(err)
+			}
+			names, audits := profileState(t, w.world)
+			if tc.change != "" {
+				if runnerState != sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK || requestState != sandrunv1.RequestState_REQUEST_STATE_STARTING {
+					t.Fatalf("denied deletion changed work: runner %s, request %s", runnerState, requestState)
+				}
+				if calls := w.fake.Calls("DeleteSandbox"); calls != 0 {
+					t.Fatalf("denied deletion made %d DeleteSandbox calls", calls)
+				}
+				if len(names) != len(namesBefore) || audits != auditsBefore {
+					t.Fatalf("denied deletion changed state: profiles %v -> %v, audit events %d -> %d", namesBefore, names, auditsBefore, audits)
+				}
+				return
+			}
+			if runnerState != sandrunv1.RunnerState_RUNNER_STATE_DELETED || requestState != sandrunv1.RequestState_REQUEST_STATE_FAILED {
+				t.Fatalf("deletion left work: runner %s, request %s", runnerState, requestState)
+			}
+			if calls := w.fake.Calls("DeleteSandbox"); calls != 1 {
+				t.Fatalf("deletion made %d DeleteSandbox calls, want 1", calls)
+			}
+			if len(names) != len(namesBefore)-1 || audits != auditsBefore+1 {
+				t.Fatalf("deletion: profiles %v -> %v, audit events %d -> %d", namesBefore, names, auditsBefore, audits)
 			}
 		})
 	}

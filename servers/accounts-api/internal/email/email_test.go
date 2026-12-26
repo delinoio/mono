@@ -47,7 +47,7 @@ func TestInvitationMessage(t *testing.T) {
 		t.Fatal("the HTML body does not escape the account name")
 	}
 	for _, body := range []string{msg.Text, msg.HTML} {
-		if !strings.Contains(body, "January 8, 2026 12:00 UTC") || !strings.Contains(body, "viewer") {
+		if !strings.Contains(body, "January 8, 2026 12:00 UTC") || !strings.Contains(body, "with the viewer role") {
 			t.Fatalf("body misses the expiry or the role: %s", body)
 		}
 	}
@@ -215,6 +215,27 @@ func TestResendAcknowledgementValidation(t *testing.T) {
 				_, _ = w.Write([]byte(" {\"id\":\"email-1\",\"extra\":true}\n\n"))
 			},
 			confirmed: true,
+		},
+		{
+			name: "valid non-ASCII UTF-8",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"id":"email-\u00e9-é-\ufffd"}`))
+			},
+			confirmed: true,
+		},
+		{
+			name: "invalid UTF-8 in the ID",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("{\"id\":\"email-1\xff\"}"))
+			},
+			wantKind: "provider",
+		},
+		{
+			name: "only invalid UTF-8 as the ID",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("{\"id\":\"\xc3\"}"))
+			},
+			wantKind: "provider",
 		},
 		{
 			name: "complete JSON then read error",

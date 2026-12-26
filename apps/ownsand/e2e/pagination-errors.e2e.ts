@@ -8,7 +8,10 @@ import { waitForDialogExit } from "./dialog-exit.ts";
 const ACME = "0193a000-0000-7000-8000-000000000001";
 const NORTHWIND = "0193a000-0000-7000-8000-000000000002";
 const TERMINAL_ERRORS = [
-  [Code.NotFound, "It was not found, or you no longer have access to it."],
+  [
+    Code.NotFound,
+    "This item was not found, or you no longer have access to it.",
+  ],
   [Code.PermissionDenied, "You do not have permission to do this."],
   [Code.Unauthenticated, "Your session ended. Sign in again."],
 ] as const;
@@ -334,7 +337,7 @@ describe("continuation errors", () => {
       noun: "enrollment tokens",
       row: "ose_91c2",
       code: Code.NotFound,
-      error: "It was not found, or you no longer have access to it.",
+      error: "This item was not found, or you no longer have access to it.",
     },
   ]) {
     paginationTest(

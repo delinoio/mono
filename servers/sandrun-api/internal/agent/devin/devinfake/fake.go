@@ -60,6 +60,7 @@ type Fake struct {
 	failedWatches   []time.Time
 	failLookup      bool
 	lookupGates     map[string]*LookupGate
+	messageGates    map[string]*MessageGate
 	failRelease     bool
 	redirectRelease bool
 	messageStatus   int
@@ -293,6 +294,9 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		sid, action, _ := strings.Cut(rest, "/")
 		if r.Method == http.MethodGet && action == "" {
 			f.holdLookup(r, sid)
+		}
+		if r.Method == http.MethodPost && action == "operator-message" {
+			f.holdMessage(r, sid)
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -749,6 +753,48 @@ func (f *Fake) GateLookups(sid string) *LookupGate {
 	}
 	f.lookupGates[sid] = g
 	return g
+}
+
+// MessageGate holds the operator-message calls of one session.
+type MessageGate struct {
+	arrived     chan struct{}
+	release     chan struct{}
+	releaseOnce sync.Once
+}
+
+// Arrived receives once for each operator-message call that reaches the gate.
+func (g *MessageGate) Arrived() <-chan struct{} { return g.arrived }
+
+// Release lets the held and later calls through. It is idempotent.
+func (g *MessageGate) Release() { g.releaseOnce.Do(func() { close(g.release) }) }
+
+// GateMessages holds every following operator-message call of the session
+// until the returned gate is released or the client cancels the request.
+func (f *Fake) GateMessages(sid string) *MessageGate {
+	g := &MessageGate{arrived: make(chan struct{}, 8), release: make(chan struct{})}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.messageGates == nil {
+		f.messageGates = map[string]*MessageGate{}
+	}
+	f.messageGates[sid] = g
+	return g
+}
+
+// holdMessage blocks an operator-message call of sid at its gate, before the
+// fake's lock.
+func (f *Fake) holdMessage(r *http.Request, sid string) {
+	f.mu.Lock()
+	g := f.messageGates[sid]
+	f.mu.Unlock()
+	if g == nil {
+		return
+	}
+	g.arrived <- struct{}{}
+	select {
+	case <-g.release:
+	case <-r.Context().Done():
+	}
 }
 
 // holdLookup blocks a lookup of sid at its gate, before the fake's lock, so

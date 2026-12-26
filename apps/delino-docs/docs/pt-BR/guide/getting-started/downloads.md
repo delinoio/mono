@@ -4,7 +4,7 @@ As ferramentas de linha de comando e o agente de dispositivo do OwnSand estão d
 
 ## Selecionar um arquivo
 
-Esta página não inclui o comando `byoa`. O [guia do BYOA](/pt-BR/guide/byoa/command-line) descreve como instalá-lo.
+Esta página não aborda o comando `byoa`. Consulte o [guia do BYOA](/pt-BR/guide/byoa/command-line) para instalá-lo.
 
 Cada ferramenta tem suas próprias versões. O nome de uma versão é composto pelo nome da ferramenta, pelo caractere `@` e pelo número da versão, por exemplo, `ownsand-cli@<version>`. O rótulo **Latest** no GitHub indica apenas a versão mais recente entre todas as ferramentas. Por isso, selecione a versão da ferramenta de que você precisa.
 
@@ -81,7 +81,7 @@ O último comando deve exibir `True`.
 
 ## Instalar no Linux e no macOS
 
-Instale o arquivo com um nome curto em um diretório que esteja no seu `PATH`. O nome do arquivo baixado não importa depois desta etapa.
+Instale o arquivo com um nome curto em um diretório que esteja no seu `PATH`. Depois desta etapa, o nome do arquivo baixado não importa mais.
 
 ```sh
 sudo mkdir -p /usr/local/bin
@@ -137,7 +137,7 @@ Abra um novo terminal e execute `ownsand help`. Para a CLI do SandRun, mova o ar
 
 Os arquivos para Windows não têm assinatura de código, por isso o Windows pode exibir um aviso quando você abre um arquivo baixado pelo navegador. Confira primeiro a soma de verificação. Para remover a marca de download, execute `Unblock-File` no arquivo.
 
-O agente de dispositivo é executado como um serviço do Windows. O [guia do OwnSand](/pt-BR/guide/ownsand) descreve como instalá-lo.
+O agente de dispositivo é executado como um serviço do Windows. Consulte o [guia do OwnSand](/pt-BR/guide/ownsand) para instalá-lo.
 
 ## Conceder acesso às ferramentas {#access}
 
@@ -153,7 +153,7 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-As ferramentas também têm os comandos `ownsand login` e `sandrun login`. Eles ainda não funcionam com os arquivos publicados: a execução é interrompida com um erro que começa com `logto: the tenant endpoint and the application ID are required`. Use uma chave de API ou realize a tarefa no console.
+As ferramentas também têm os comandos `ownsand login` e `sandrun login`, mas eles ainda não funcionam nos arquivos publicados. Eles param com um erro que começa com `logto: the tenant endpoint and the application ID are required`. Use uma chave de API ou realize a tarefa no console.
 
 ## Atualizar {#update}
 
@@ -166,7 +166,7 @@ sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
 sudo systemctl restart ownsand-agent
 ```
 
-**Aviso:** reiniciar o agente encerra todos os sandboxes em execução no dispositivo. Aguarde até que não haja nenhum sandbox em execução no dispositivo. A **Política de versão do agente** nas configurações da organização do OwnSand determina qual versão os dispositivos da organização instalam. O [guia do OwnSand](/pt-BR/guide/ownsand) descreve o agente.
+**Aviso:** reiniciar o agente encerra todos os sandboxes em execução no dispositivo. Aguarde até que não haja nenhum em execução. A **Política de versão do agente** nas configurações da organização do OwnSand determina qual versão os dispositivos da organização instalam. Consulte o [guia do OwnSand](/pt-BR/guide/ownsand) para saber mais sobre o agente.
 
 Para atualizar o Delino Gateway, leia primeiro o [guia do Delino Gateway](/pt-BR/guide/gateway).
 
@@ -191,7 +191,7 @@ Para atualizar o Delino Gateway, leia primeiro o [guia do Delino Gateway](/pt-BR
 
 3. No console, abra **Chaves de API** e revogue a chave usada pela ferramenta.
 
-Antes de remover o agente de dispositivo, remova o dispositivo no console do OwnSand. O [guia do OwnSand](/pt-BR/guide/ownsand) descreve os dispositivos.
+Antes de remover o agente de dispositivo, remova o dispositivo no console do OwnSand. Consulte o [guia do OwnSand](/pt-BR/guide/ownsand) para saber mais sobre os dispositivos.
 
 ## Próximas etapas
 

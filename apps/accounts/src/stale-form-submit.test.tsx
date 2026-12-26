@@ -135,7 +135,7 @@ const FORMS: FormUnderTest[] = [
       screen.getByRole("button", {
         name: "Send invitation",
       }) as HTMLButtonElement,
-    toast: (draft) => new RegExp(`An invitation is sent to ${draft}`),
+    toast: (draft) => new RegExp(`Invitation sent to ${draft}`),
     async expectCurrentSuccess(draft) {
       expect(shownToasts()).toEqual([expect.stringMatching(this.toast(draft))]);
     },

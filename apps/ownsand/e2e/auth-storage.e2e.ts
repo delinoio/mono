@@ -99,7 +99,7 @@ describe("Logto startup storage", () => {
     await screen.getByRole("button", "Try again").click();
     await expect(screen.getByRole("button", "Sign in to accept")).toBeVisible();
     await expect(
-      screen.getByText("needs an invitation link", { exact: false }),
+      screen.getByText("need an invitation link", { exact: false }),
     ).toHaveCount(0);
     await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
     await app.screenshot("invitation-storage-retry-resumed");

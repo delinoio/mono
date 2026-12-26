@@ -21,7 +21,7 @@ import {
 const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
 const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
 const DEBT_EXPLANATION =
-  "The balance is negative. The next credit pays off the debt first.";
+  "The balance is negative. New credit pays off the debt first.";
 
 async function interceptOverview(
   browser: Browser,

@@ -124,9 +124,9 @@ describe("billing banner reason of a suspended organization", () => {
       );
       const text = banner.textContent!;
       expect(text).toContain(
-        "Payment is missing: the linked billing account has no active subscription, or its balance is $0.00 or less.",
+        "Payment is required because the linked billing account has no active subscription or its balance is $0.00 or less.",
       );
-      expect(text).toContain("is suspended on");
+      expect(text).toContain("will be suspended on");
       expect(
         within(banner).getByRole("link", {
           name: "Manage billing at accounts.delino.io",

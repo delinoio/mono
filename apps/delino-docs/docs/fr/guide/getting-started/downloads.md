@@ -4,7 +4,7 @@ Les outils en ligne de commande et l’agent d’appareil OwnSand sont disponibl
 
 ## Choisir un fichier
 
-Cette page ne couvre pas la commande `byoa`. Le [guide BYOA](/fr/guide/byoa/command-line) décrit son installation.
+Cette page ne couvre pas la commande `byoa`. Pour l’installer, consultez le [guide BYOA](/fr/guide/byoa/command-line).
 
 Chaque outil dispose de ses propres versions. Le nom d’une version se compose du nom de l’outil, du caractère `@` et du numéro de version, par exemple `ownsand-cli@<version>`. Sur GitHub, l’étiquette **Latest** indique uniquement la version la plus récente, tous outils confondus. Sélectionnez donc la version de l’outil dont vous avez besoin.
 
@@ -115,7 +115,7 @@ ownsand-agent version
 
 ### macOS et Gatekeeper {#gatekeeper}
 
-Les fichiers pour macOS sont signés avec un identifiant Apple Developer ID et notariés par Apple. Lorsqu’un navigateur télécharge un fichier, macOS le marque comme téléchargé et Gatekeeper le vérifie lors de sa première exécution. Les fichiers passent cette vérification. Vous n’avez donc pas besoin de supprimer cette marque ni de modifier un paramètre de sécurité. La première exécution peut nécessiter une connexion Internet, car macOS demande à Apple le certificat de notarisation.
+Les fichiers pour macOS sont signés avec un identifiant Apple Developer ID et notariés par Apple. Lorsqu’un navigateur télécharge un fichier, macOS le marque comme téléchargé et Gatekeeper le vérifie lors de sa première exécution. Les fichiers passent cette vérification, vous n’avez donc pas besoin de supprimer cette marque ni de modifier un paramètre de sécurité. La première exécution peut nécessiter une connexion Internet, car macOS demande à Apple le certificat de notarisation.
 
 Si macOS indique qu’il ne peut pas vérifier le fichier, ne sélectionnez pas **Ouvrir quand même**. Comparez à nouveau la somme de contrôle et assurez-vous que le fichier provient de la page de la version.
 
@@ -133,11 +133,11 @@ $path = [Environment]::GetEnvironmentVariable("Path", "User")
 [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "User")
 ```
 
-Ouvrez un nouveau terminal et exécutez `ownsand help`. Pour la CLI SandRun, déplacez le fichier vers `$dir\sandrun.exe`. N’ajoutez pas une nouvelle fois le répertoire à la variable `Path`.
+Ouvrez un nouveau terminal et exécutez `ownsand help`. Pour la CLI SandRun, déplacez le fichier vers `$dir\sandrun.exe`. N’ajoutez pas de nouveau le répertoire à `Path`.
 
 Les fichiers pour Windows ne comportent pas de signature de code. Windows peut donc afficher un avertissement lorsque vous ouvrez un fichier téléchargé par un navigateur. Vérifiez d’abord la somme de contrôle. Pour supprimer la marque de téléchargement, exécutez `Unblock-File` sur le fichier.
 
-L’agent d’appareil s’exécute en tant que service Windows. Le [guide OwnSand](/fr/guide/ownsand) décrit son installation.
+L’agent d’appareil s’exécute en tant que service Windows. Pour l’installer, consultez le [guide OwnSand](/fr/guide/ownsand).
 
 ## Accorder l’accès aux outils {#access}
 
@@ -153,11 +153,11 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-Les outils proposent également les commandes `ownsand login` et `sandrun login`. Elles ne fonctionnent pas encore avec les fichiers publiés : leur exécution s’interrompt avec un message d’erreur qui commence par `logto: the tenant endpoint and the application ID are required`. Utilisez une clé API ou effectuez l’opération dans la console.
+Les outils proposent également les commandes `ownsand login` et `sandrun login`, mais elles ne fonctionnent pas encore dans les fichiers publiés. Elles s’arrêtent avec une erreur qui commence par `logto: the tenant endpoint and the application ID are required`. Utilisez une clé API ou effectuez l’opération dans la console.
 
 ## Mettre à jour {#update}
 
-Les outils en ligne de commande ne se mettent pas à jour automatiquement et ne vous avertissent pas de la disponibilité d’une nouvelle version. Pour mettre à jour un outil, téléchargez le nouveau fichier, vérifiez-le et installez-le à la place de l’ancien.
+Les outils en ligne de commande ne se mettent pas à jour automatiquement et ne vous signalent pas les nouvelles versions. Pour mettre à jour un outil, téléchargez le nouveau fichier, vérifiez-le et installez-le à la place de l’ancien.
 
 Pour mettre à jour l’agent d’appareil sous Linux, installez le nouveau fichier et redémarrez le service :
 
@@ -166,7 +166,7 @@ sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
 sudo systemctl restart ownsand-agent
 ```
 
-**Avertissement :** le redémarrage de l’agent met fin à tous les bacs à sable en cours d’exécution sur l’appareil. Attendez qu’aucun bac à sable ne soit en cours d’exécution sur l’appareil. La **Politique de version de l’agent**, dans les paramètres de l’organisation OwnSand, détermine la version que les appareils de l’organisation installent. Le [guide OwnSand](/fr/guide/ownsand) décrit l’agent.
+**Avertissement :** redémarrer l’agent met fin à tous les bacs à sable en cours d’exécution sur l’appareil. Attendez qu’il n’y en ait plus aucun en cours d’exécution. La **Politique de version de l’agent**, dans les paramètres de l’organisation OwnSand, détermine la version que les appareils de l’organisation installent. Pour en savoir plus sur l’agent, consultez le [guide OwnSand](/fr/guide/ownsand).
 
 Avant de mettre à jour Delino Gateway, consultez le [guide Delino Gateway](/fr/guide/gateway).
 
@@ -191,7 +191,7 @@ Avant de mettre à jour Delino Gateway, consultez le [guide Delino Gateway](/fr/
 
 3. Dans la console, ouvrez la section **Clés API** et révoquez la clé utilisée par l’outil.
 
-Avant de désinstaller l’agent d’appareil, supprimez l’appareil dans la console OwnSand. Le [guide OwnSand](/fr/guide/ownsand) décrit les appareils.
+Avant de désinstaller l’agent d’appareil, supprimez l’appareil dans la console OwnSand. Pour en savoir plus sur les appareils, consultez le [guide OwnSand](/fr/guide/ownsand).
 
 ## Étapes suivantes
 

@@ -18,7 +18,7 @@ import (
 	"github.com/delinoio/mono/oss/delidev/internal/push"
 	"github.com/delinoio/mono/oss/delidev/internal/ratelimit"
 	"github.com/delinoio/mono/oss/delidev/internal/store"
-	"github.com/delinoio/mono/oss/delidev/proto/v1/delidevv1connect"
+	"github.com/delinoio/mono/protos/delino/delidev/v1/delidevv1connect"
 )
 
 const (

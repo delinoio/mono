@@ -95,7 +95,7 @@ describe("sign-in notice after a direct action", () => {
     await settleCall(page.exportCalls(), 1);
     await waitFor(() => expect(screen.queryByText(SESSION_ENDED)).toBeNull());
     expect(
-      (await screen.findAllByText("The export started.", {}, WAIT)).length,
+      (await screen.findAllByText("Export started.", {}, WAIT)).length,
     ).toBeGreaterThan(0);
     expect(page.exportCalls()).toHaveLength(2);
   });
@@ -127,13 +127,8 @@ describe("sign-in notice after a direct action", () => {
     await settleCall(held.calls.UpdateAgentVersionPolicy!, 1);
     await waitFor(() => expect(screen.queryByText(SESSION_ENDED)).toBeNull());
     expect(
-      (
-        await screen.findAllByText(
-          "The agent version policy is saved.",
-          {},
-          WAIT,
-        )
-      ).length,
+      (await screen.findAllByText("Agent version policy saved.", {}, WAIT))
+        .length,
     ).toBeGreaterThan(0);
   });
 

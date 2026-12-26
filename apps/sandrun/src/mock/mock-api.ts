@@ -1228,6 +1228,15 @@ export interface MockTransportOptions {
   })[];
   /** Returns a synthetic secret for invitation or API key creation in tests. */
   createCredentialSecret?: (kind: "invitation" | "apiKey") => string;
+  /**
+   * GitHub installation states that the fixture owns, as if
+   * `CreateGitHubInstallUrl` had issued each one for the organization. Like an
+   * issued state, each one expires and works once.
+   */
+  githubInstallStateFixtures?: readonly {
+    organizationId: string;
+    state: string;
+  }[];
   /** Selects the fixture identity for an invitation acceptance request. */
   invitationAcceptor?: (context: HandlerContext) => string | undefined;
   /** Adds invitations to seeded organizations. */
@@ -1319,6 +1328,10 @@ export function createMockTransport(
     string,
     { organizationId: string; expiresAtMs: number }
   >();
+  for (const { organizationId, state } of options.githubInstallStateFixtures ??
+    []) {
+    issuedStates.set(state, { organizationId, expiresAtMs: now() + 600_000 });
+  }
 
   const membership = (orgId: string): { org: OrgState; role: Role } => {
     // Organization IDs are UUIDs whose hexadecimal letters the production API

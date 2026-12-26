@@ -160,6 +160,7 @@ import {
 } from "./api.ts";
 import { Console } from "./App.tsx";
 import type { InitialLanguage } from "delino-i18n/react";
+import { formatTime } from "./format.ts";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ErrorNotice } from "./components/ui.tsx";
@@ -302,6 +303,56 @@ async function click(element: HTMLElement) {
   });
   await settle();
 }
+
+/**
+ * Keeps a dialog mounted after it closes, as a browser does while the exit
+ * animation runs. React ignores a click on a button that it already removed, so
+ * a test needs this to click a button of a dismissed dialog and reach its
+ * handler. Call it while the dialog is open, and call the returned function to
+ * end the animation, which removes the dialog.
+ */
+function holdDialogExit(dialog: HTMLElement) {
+  let finish = () => {};
+  const animation = {
+    finished: new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  } as unknown as Animation;
+  dialog.getAnimations = () => [animation];
+  // The UI SDK also ends the exit on a timer for the longest CSS duration.
+  // happy-dom computes empty durations, which would end the exit at once.
+  Object.assign(dialog.style, {
+    transitionDuration: "60s",
+    transitionDelay: "0s",
+    animationDuration: "0s",
+    animationDelay: "0s",
+  });
+  return async () => {
+    await act(async () => finish());
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+  };
+}
+
+/** A dismissed dialog that is still mounted, as `holdDialogExit` keeps it. */
+async function waitForDialogExit(dialog: HTMLElement) {
+  await waitFor(() => expect(dialog.hasAttribute("data-closed")).toBe(true));
+  // Let due timers run to show that the animation still holds the dialog.
+  await settle();
+  expect(dialog.isConnected).toBe(true);
+}
+
+/**
+ * Pages render these form dialogs only while they are open. A dismissal removes
+ * such a form at once and leaves no control that could submit. The other dialogs
+ * stay mounted while they exit, and their handlers still run.
+ */
+const UNMOUNTED_ON_DISMISSAL: ReadonlySet<string> = new Set([
+  "Create a runner profile",
+  editProfile.title,
+  "Change the runner group",
+  "Create an agent integration",
+  "Edit claude-team",
+]);
 
 async function type(element: HTMLElement, value: string) {
   await act(async () => {
@@ -1119,11 +1170,15 @@ describe("leave organization confirmation", () => {
       name: leaveLabel,
     });
     const historyLength = window.history.length;
+    const endExit = holdDialogExit(first);
 
     setUserId(undefined);
+    await waitForDialogExit(first);
     await click(staleConfirm);
 
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(calls).toHaveLength(0);
+    await endExit();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(calls).toHaveLength(0);
     expect(invalidate).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe(path);
@@ -1172,13 +1227,17 @@ describe("leave organization confirmation", () => {
       const staleConfirm = within(dialog).getByRole("button", {
         name: leaveLabel,
       });
+      const endExit = holdDialogExit(dialog);
 
       await refreshRole(Role.OWNER);
       const navigation = screen.getByRole("navigation", {
         name: "Organization",
       });
       await within(navigation).findByText("Owner");
+      await waitForDialogExit(dialog);
       await click(staleConfirm);
+      expect(calls).toHaveLength(0);
+      await endExit();
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(screen.queryByRole("button", { name: leaveLabel })).toBeNull();
       expect(calls).toHaveLength(0);
@@ -1324,7 +1383,11 @@ describe("member removal confirmation", () => {
     "dismisses the confirmation on %s until the user opens it again",
     async (change) => {
       const { fixture, queryClient, remove } = await openRemoval();
-      const oldConfirm = screen.getByRole("button", { name: "Remove member" });
+      const dialog = screen.getByRole("alertdialog");
+      const oldConfirm = within(dialog).getByRole("button", {
+        name: "Remove member",
+      });
+      const endExit = holdDialogExit(dialog);
       switch (change) {
         case "demotion":
           fixture.role = Role.MEMBER;
@@ -1337,14 +1400,16 @@ describe("member removal confirmation", () => {
           break;
       }
       await refetch(queryClient);
+      await waitForDialogExit(dialog);
       await waitFor(() => {
         expect(
           screen.queryByRole("button", { name: "Remove", hidden: true }),
         ).toBeNull();
-        expect(screen.queryByRole("alertdialog")).toBeNull();
       });
       await click(oldConfirm);
       expect(remove).not.toHaveBeenCalled();
+      await endExit();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
 
       fixture.role = Role.ADMIN;
       fixture.members = [target];
@@ -3211,14 +3276,21 @@ describe("work management dialogs and organization role refresh", () => {
         await type(form.getByLabelText("Name"), "unsent-draft");
       }
       const submit = form.getByRole("button", { name: opening.action });
+      const endExit = holdDialogExit(dialog);
 
       await refreshRole(Role.MEMBER);
 
-      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      if (UNMOUNTED_ON_DISMISSAL.has(opening.title)) {
+        await waitFor(() => expect(submit.isConnected).toBe(false));
+      } else {
+        await waitForDialogExit(dialog);
+        await click(submit);
+        expect(mutations).toEqual([]);
+        await endExit();
+      }
       expect(opener.queryByRole("button", { name: opening.opener })).toBeNull();
       expect(row.isConnected).toBe(true);
       expect(window.location.pathname).toBe(path);
-      await click(submit);
       expect(mutations).toEqual([]);
 
       await refreshRole(Role.ADMIN);
@@ -3610,10 +3682,18 @@ describe("integrations", () => {
       if (opening.opener === "Change runner group") {
         await form.findByRole("combobox", { name: "Runner group" });
       }
+      const endExit = holdDialogExit(dialog);
 
       await refreshRole(Role.MEMBER);
-      await waitFor(() => expect(screen.queryByRole(opening.role)).toBeNull());
-      expect(dialog.isConnected).toBe(false);
+      if (UNMOUNTED_ON_DISMISSAL.has(opening.title)) {
+        await waitFor(() => expect(submit.isConnected).toBe(false));
+      } else {
+        await waitForDialogExit(dialog);
+        await click(submit);
+        expect(mutations).toEqual([]);
+        await endExit();
+      }
+      expect(screen.queryByRole(opening.role)).toBeNull();
       expect(
         screen.getByRole("heading", { name: "Integrations" }),
       ).toBeTruthy();
@@ -3629,7 +3709,6 @@ describe("integrations", () => {
       ).toBeTruthy();
       expect(screen.getByText("acme-robotics · Active")).toBeTruthy();
       expect(screen.getByText("claude-team · Claude Code")).toBeTruthy();
-      await click(submit);
       expect(mutations).toEqual([]);
 
       await refreshRole(Role.ADMIN);
@@ -5804,19 +5883,34 @@ describe("GitHub setup callback size limits", () => {
   );
 
   test("accepts values exactly at the limits and links the one eligible organization", async () => {
+    // Exactly 512 and 128 UTF-8 bytes.
+    const code = "é".repeat(256);
+    const state = "€".repeat(42) + "aa";
+    // Globex is the only eligible organization, and it has few installations,
+    // so its Integrations page shows the new one.
     const { transport, linkRequests } = await organizationPages({
-      firstRole: Role.OWNER,
-      lastRole: Role.MEMBER,
+      firstRole: Role.MEMBER,
+      lastRole: Role.ADMIN,
+      githubInstallStateFixtures: [{ organizationId: MOCK_IDS.globex, state }],
     });
     const query = new URLSearchParams({
       installation_id: "51000001",
-      code: "é".repeat(256),
-      state: "€".repeat(42) + "aa",
+      code,
+      state,
     });
     renderConsole(`/github/setup?${query}`, { transport });
 
-    await waitFor(() => expect(linkRequests).toHaveLength(1));
-    expect(linkRequests[0]?.code).toBe("é".repeat(256));
+    expect(await screen.findByText(/github-org-51000001/)).toBeTruthy();
+    expect(window.location.pathname).toBe(
+      `/orgs/${MOCK_IDS.globex}/integrations`,
+    );
+    expect(linkRequests).toHaveLength(1);
+    expect(linkRequests[0]).toMatchObject({
+      organizationId: MOCK_IDS.globex,
+      githubInstallationId: 51000001n,
+      code,
+      state,
+    });
   });
 });
 
@@ -10086,15 +10180,66 @@ describe("work", () => {
   });
 
   test("dev sessions show only metadata and delete actions by role", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`);
+    // Commands, output and file contents have their own RPCs, so the route
+    // keeps them out only while it calls no dev session RPC but the listing.
+    const mock = createMockTransport();
+    const devSessionCalls = new Set<string>();
+    const record = (method: { name: string; parent: { typeName: string } }) => {
+      if (method.parent.typeName === DevSessionService.typeName)
+        devSessionCalls.add(method.name);
+    };
+    const transport: Transport = {
+      unary(method, ...args) {
+        record(method);
+        return mock.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        record(method);
+        return mock.stream(method, ...args);
+      },
+    };
+    const { devSessions } = await createClient(
+      DevSessionService,
+      mock,
+    ).listDevSessions({ organizationId: MOCK_IDS.acme });
+
+    renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`, { transport });
     const table = await screen.findByRole("table", { name: "Dev sessions" });
-    expect(table.textContent).toContain("msvc build");
+    // Compare every cell of every row, so no other content fits in the table.
+    const id = MOCK_IDS.queuedDev;
+    await waitFor(() =>
+      expect(
+        within(table)
+          .getAllByRole("row")
+          .slice(1)
+          .map((row) =>
+            within(row)
+              .getAllByRole("cell")
+              .map((cell) => cell.textContent?.trim()),
+          ),
+      ).toEqual([
+        [
+          `msvc build ${id.slice(0, 8)}…${id.slice(-4)}`,
+          "Mina Kim (you)",
+          "windows-dev",
+          "Windows",
+          "Queued",
+          "—",
+          formatTime(devSessions[0]?.queuedAt, "en"),
+          "Delete",
+        ],
+      ]),
+    );
     expect(
       within(table).getAllByRole("button", { name: "Delete" }).length,
     ).toBe(1);
     expect(document.body.textContent).toContain(
       "shows no commands, output or files",
     );
+    await settle();
+    expect([...devSessionCalls]).toEqual([
+      DevSessionService.method.listDevSessions.name,
+    ]);
   });
 
   test("a member sees Delete only on their own active dev session, not on another member's", async () => {
@@ -14233,4 +14378,29 @@ describe("api keys active filter pagination", () => {
 
     expect(screen.getByText("No active personal API keys")).toBeTruthy();
   });
+});
+
+describe("an empty organization ID segment", () => {
+  test.each(["/orgs//requests", "/orgs//members"])(
+    "shows the not-found page at %s and reads no organization",
+    async (path) => {
+      const mock = createMockTransport();
+      const organizationReads: unknown[] = [];
+      const transport: Transport = {
+        ...mock,
+        unary(method, ...args) {
+          if (method.name === OrganizationService.method.getOrganization.name)
+            organizationReads.push(args[3]);
+          return mock.unary(method, ...args);
+        },
+      };
+      renderConsole(path, { transport });
+
+      expect(
+        await screen.findByRole("heading", { name: "Page not found" }),
+      ).toBeTruthy();
+      await settle();
+      expect(organizationReads).toEqual([]);
+    },
+  );
 });

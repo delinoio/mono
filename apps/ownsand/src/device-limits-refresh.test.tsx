@@ -233,7 +233,7 @@ describe("device limits during a refresh", () => {
       const refreshNotice = /The last refresh failed/;
       await within(
         screen.getByRole("region", { name: "Notifications" }),
-      ).findByText("The device limits are saved.", {}, WAIT);
+      ).findByText("Device limits saved.", {}, WAIT);
       expect(screen.getByText(refreshNotice)).toBeTruthy();
       expect(input("vCPU limit").value).toBe("6");
       expect(input("Memory limit (MiB)").value).toBe("4096");
@@ -382,7 +382,7 @@ describe("device limits during a refresh", () => {
       release();
       await within(
         await screen.findByRole("region", { name: "Notifications" }, WAIT),
-      ).findByText("The device limits are saved.", {}, WAIT);
+      ).findByText("Device limits saved.", {}, WAIT);
       await waitFor(() => {
         expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
       }, WAIT);
@@ -417,7 +417,7 @@ describe("device limits during a refresh", () => {
       release();
       await within(
         await screen.findByRole("region", { name: "Notifications" }, WAIT),
-      ).findByText("The device limits are saved.", {}, WAIT);
+      ).findByText("Device limits saved.", {}, WAIT);
       expect(input("vCPU limit").value).toBe("6");
       expect(input("vCPU limit").disabled).toBe(false);
       expect(screen.getByRole("button", { name: "Save limits" })).toBeTruthy();
@@ -454,7 +454,7 @@ describe("device limits during a refresh", () => {
       release();
       await within(
         await screen.findByRole("region", { name: "Notifications" }, WAIT),
-      ).findByText("The device limits are saved.", {}, WAIT);
+      ).findByText("Device limits saved.", {}, WAIT);
       await waitFor(() => {
         expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
       }, WAIT);
@@ -518,7 +518,7 @@ describe("device limits during a refresh", () => {
       releaseSave();
       await within(
         await screen.findByRole("region", { name: "Notifications" }, WAIT),
-      ).findByText("The device limits are saved.", {}, WAIT);
+      ).findByText("Device limits saved.", {}, WAIT);
       // The confirmed limits are newer than the earlier read.
       expect(input("vCPU limit").value).toBe("6");
       expect(input("Memory limit (MiB)").value).toBe("4096");

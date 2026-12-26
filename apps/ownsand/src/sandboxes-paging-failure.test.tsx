@@ -198,7 +198,10 @@ describe("sandboxes page when a Show more request fails", () => {
   );
 
   for (const [code, message] of [
-    [Code.NotFound, "It was not found, or you no longer have access to it."],
+    [
+      Code.NotFound,
+      "This item was not found, or you no longer have access to it.",
+    ],
     [Code.PermissionDenied, "You do not have permission to do this."],
     [Code.Unauthenticated, "Your session ended. Sign in again."],
   ] as const) {

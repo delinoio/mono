@@ -62,8 +62,17 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
-          # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
-          cache: pnpm
+          package-manager-cache: false
+      - name: Find the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore the pnpm store
+        # Restore only: the changesets job saves this cache on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install Chromium
         run: pnpm --filter @apps/accounts exec e2e-web install chromium --with-deps
@@ -220,8 +229,17 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
-          # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
-          cache: pnpm
+          package-manager-cache: false
+      - name: Find the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore the pnpm store
+        # Restore only: the changesets job saves this cache on main.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install Chromium
         run: pnpm --filter @apps/ownsand exec e2e-web install chromium --with-deps

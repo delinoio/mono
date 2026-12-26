@@ -1,6 +1,6 @@
 # Cuenta de Delino
 
-Una cuenta de Delino te identifica en todos los servicios alojados de Delino. La creas una sola vez y la usas en [Delino Accounts](https://accounts.delino.io), la [consola de OwnSand](https://ownsand.delino.io) y la [consola de SandRun](https://sandrun.delino.io).
+Tu cuenta de Delino sirve para todos los servicios alojados de Delino. La creas una sola vez y la usas en [Delino Accounts](https://accounts.delino.io), la [consola de OwnSand](https://ownsand.delino.io) y la [consola de SandRun](https://sandrun.delino.io).
 
 ## Crear una cuenta
 
@@ -22,13 +22,13 @@ Usa uno de estos métodos:
 
 La página de inicio de sesión también puede pedirte que configures un segundo factor de autenticación: una aplicación de autenticación, una clave de acceso o códigos de respaldo.
 
-El inicio de sesión es compartido. Después de iniciar sesión en una consola, las demás consolas usan la misma sesión de Delino en ese navegador.
+Las consolas comparten el inicio de sesión. Después de iniciar sesión en una, las demás usan la misma sesión de Delino en ese navegador.
 
-Si has olvidado tu contraseña, inicia sesión con tu dirección de correo electrónico y un código. La página de inicio de sesión no tiene ninguna función para restablecer la contraseña.
+Si has olvidado tu contraseña, inicia sesión con tu dirección de correo electrónico y un código. En la página de inicio de sesión no puedes restablecer la contraseña.
 
 ## Cerrar sesión
 
-Selecciona **Cerrar sesión** en la parte superior de la página. Si la página indica que no se ha iniciado el cierre de sesión compartido, selecciona **Reintentar cerrar sesión**. Hasta que se complete correctamente, tu sesión de Delino puede seguir activa en el navegador.
+Selecciona **Cerrar sesión** en la parte superior de la página. Si la página indica que no se ha iniciado el cierre de sesión compartido, selecciona **Volver a intentar cerrar sesión**. Hasta que se complete, tu sesión de Delino puede seguir activa en el navegador.
 
 ## Cambiar el idioma
 
@@ -36,7 +36,7 @@ Cada consola tiene un menú **Idioma** en la parte superior de la página, tanto
 
 - Al principio, cada consola usa el idioma de tu navegador si está disponible y, en caso contrario, el inglés.
 - El navegador guarda tu selección por separado para cada consola. La selección no se transfiere a otros navegadores ni dispositivos.
-- La página de pago de Polar se abre en el idioma de Delino Accounts. Polar no admite el chino simplificado, por lo que en ese idioma la página de pago aparece en inglés.
+- La página de pago de Polar se abre en el idioma que uses en Delino Accounts. Polar no admite el chino simplificado, por lo que en ese idioma la página de pago aparece en inglés.
 - Los correos electrónicos sobre invitaciones y facturación siempre están en inglés. Algunos mensajes de error del servidor también están en inglés.
 
 El formato de los importes y las fechas se ajusta al idioma seleccionado. En los campos de importe, usa siempre un punto como separador decimal, por ejemplo, `1,000.00`.
@@ -45,7 +45,7 @@ El formato de los importes y las fechas se ajusta al idioma seleccionado. En los
 
 Esta versión no tiene ninguna página para cambiar el nombre, la dirección de correo electrónico, la contraseña ni los métodos de inicio de sesión de tu cuenta. En la página de inicio de Delino Accounts aparece **Cuenta** con la etiqueta **Próximamente**. Tampoco hay ninguna página para eliminar una cuenta de Delino.
 
-Puedes realizar las siguientes acciones por tu cuenta:
+Puedes hacer lo siguiente por tu cuenta:
 
 - **Salir de una cuenta de facturación:** Consulta [Miembros y roles](/es/guide/accounts-billing/members#leave).
 - **Eliminar una cuenta de facturación:** Consulta [Miembros y roles](/es/guide/accounts-billing/members#delete).
@@ -55,7 +55,7 @@ Puedes realizar las siguientes acciones por tu cuenta:
 
 - Los miembros de una cuenta de facturación ven tu nombre para mostrar, tu rol y la fecha en que te uniste. Si tu cuenta no tiene un nombre para mostrar, ven tu ID de usuario.
 - Solo introduces los datos de pago en la página de pago de Polar. Delino no recibe números de tarjeta.
-- Delino conserva los registros de uso, el libro mayor, los registros de créditos y los eventos de auditoría de facturación durante 7 años, incluso después de que elimines una cuenta de facturación o una organización.
+- Delino conserva los registros de uso, el historial del saldo, los registros de crédito y los eventos de auditoría de facturación durante 7 años, incluso después de que elimines una cuenta de facturación o una organización.
 
 ## Siguientes pasos
 

@@ -55,9 +55,10 @@ type abandonableWriter struct {
 	inputEndedOnce sync.Once
 	// grace is the stall time after the input ended that abandons a write.
 	grace time.Duration
-	// progress is the Unix time in nanoseconds when a write last started or
-	// completed a chunk.
-	progress atomic.Int64
+	// progress is when a write last started or completed a chunk. It keeps
+	// the monotonic clock reading of time.Now, so that a system clock change
+	// does not change the measured stall interval.
+	progress atomic.Pointer[time.Time]
 }
 
 type writeRequest struct {
@@ -88,7 +89,13 @@ func (a *abandonableWriter) InputEnded() {
 	a.inputEndedOnce.Do(func() { close(a.inputEnded) })
 }
 
-func (a *abandonableWriter) markProgress() { a.progress.Store(time.Now().UnixNano()) }
+func (a *abandonableWriter) markProgress() {
+	now := time.Now()
+	a.progress.Store(&now)
+}
+
+// lastProgress returns the time of the last markProgress call.
+func (a *abandonableWriter) lastProgress() time.Time { return *a.progress.Load() }
 
 // abandoned reports whether Close or the end of the context abandoned the
 // writer. Both are permanent.
@@ -186,7 +193,7 @@ func (a *abandonableWriter) awaitAfterInputEnd(req writeRequest) (int, error) {
 		case <-a.ctx.Done():
 			return 0, io.ErrClosedPipe
 		case <-timer.C:
-			idle := time.Since(time.Unix(0, a.progress.Load()))
+			idle := time.Since(a.lastProgress())
 			if idle >= a.grace {
 				// Fail the later frames at once instead of stalling again.
 				_ = a.Close()

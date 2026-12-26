@@ -212,7 +212,7 @@ test(
     open(CALLBACK);
 
     await screen.findByText(
-      "This session belongs to another member. Only its owner reads the chat.",
+      "This session belongs to another member. Only its owner can read the chat.",
       {},
       TRANSCRIPT_WAIT,
     );

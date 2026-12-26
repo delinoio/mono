@@ -87,6 +87,66 @@ func TestCreateOrganizationName(t *testing.T) {
 	})
 }
 
+func TestCreateRunnerProfileRequiredEnums(t *testing.T) {
+	t.Parallel()
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("enums").GetOrganizationId()
+	client := sandrunv1connect.NewRunnerProfileServiceClient(http.DefaultClient, s.URL)
+	create := func(name string, kind sandrunv1.WorkloadKind, guestOS sandrunv1.GuestOs) (*connect.Response[sandrunv1.CreateRunnerProfileResponse], error) {
+		return client.CreateRunnerProfile(t.Context(), listTestRequest(&sandrunv1.CreateRunnerProfileRequest{
+			OrganizationId: org,
+			Profile:        &sandrunv1.RunnerProfile{Name: name, WorkloadKind: kind, GuestOs: guestOS, WorkspacePath: "/workspace"},
+		}))
+	}
+	profileNames := func(t *testing.T) []string {
+		t.Helper()
+		res, err := client.ListRunnerProfiles(t.Context(), listTestRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: org}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, profile := range res.Msg.GetProfiles() {
+			names = append(names, profile.GetName())
+		}
+		return names
+	}
+
+	const (
+		dev   = sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION
+		linux = sandrunv1.GuestOs_GUEST_OS_LINUX
+	)
+	res, err := create("control", dev, linux)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := res.Msg.GetProfile().GetPriority(); got != sandrunv1.Priority_PRIORITY_NORMAL {
+		t.Errorf("control priority = %v, want NORMAL", got)
+	}
+
+	for _, tc := range []struct {
+		label   string
+		kind    sandrunv1.WorkloadKind
+		guestOS sandrunv1.GuestOs
+		wantErr string
+	}{
+		{"undefined workload kind", 99, linux, "invalid workload_kind: must be a defined WorkloadKind value"},
+		{"negative workload kind", -1, linux, "invalid workload_kind: must be a defined WorkloadKind value"},
+		{"undefined guest OS", dev, 99, "invalid guest_os: must be a defined GuestOs value"},
+		{"negative guest OS", dev, -1, "invalid guest_os: must be a defined GuestOs value"},
+		{"unspecified workload kind", sandrunv1.WorkloadKind_WORKLOAD_KIND_UNSPECIFIED, linux, "name, workload_kind and guest_os are required"},
+		{"unspecified guest OS", dev, sandrunv1.GuestOs_GUEST_OS_UNSPECIFIED, "name, workload_kind and guest_os are required"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			_, err := create("rejected", tc.kind, tc.guestOS)
+			assertInvalidListFilter(t, err, tc.wantErr)
+			if got := profileNames(t); !slices.Equal(got, []string{"control"}) {
+				t.Errorf("profiles = %q, want only the control profile", got)
+			}
+		})
+	}
+}
+
 func TestCreateRunnerProfileDefaultPriority(t *testing.T) {
 	t.Parallel()
 

@@ -563,3 +563,72 @@ func TestReconcileCancellationsStopsAHeldScanWithTheWorker(t *testing.T) {
 		t.Fatalf("logs = %s, want no spent budget", got)
 	}
 }
+
+// A worker stop that interrupts a pass does not hide the failure of an earlier
+// attempt: RunOnce reports it once, also when the failure is the timeout of
+// that attempt. A stop before any failure stays quiet. The rows stay stored.
+// The test stops the worker on a clock reading of the pass, which reads the
+// clock at its start, before each candidate-list query and before each
+// candidate.
+func TestRunOnceReportsCancellationFailuresOfAnInterruptedPass(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		cursor     string
+		locked     string
+		stopAtRead int
+	}{
+		{name: "during the next attempt", locked: "sub_a1", stopAtRead: 4},
+		{name: "during the wrapped scan", cursor: "sub_b2", locked: "sub_c3", stopAtRead: 4},
+		{name: "before any failure", stopAtRead: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			logs := f.captureLogs()
+			f.s.subscriptionCancellationTimeout = cancelTestRowTimeout
+			ids := []string{"sub_a1", "sub_c3"}
+			for _, id := range ids {
+				f.pendingCancellation(id)
+			}
+			if tc.locked != "" {
+				f.lockSubscriptions(tc.locked)
+			}
+			if tc.cursor != "" {
+				f.s.subscriptionCancellationCursor = &tc.cursor
+			}
+			passCtx, cancel := context.WithCancel(ctx())
+			defer cancel()
+			reads := 0
+			f.s.elapsed = func() time.Time {
+				if reads++; reads == tc.stopAtRead {
+					cancel()
+				}
+				return time.Now()
+			}
+
+			f.s.RunOnce(passCtx)
+
+			if passCtx.Err() == nil {
+				t.Fatal("the worker was not stopped")
+			}
+			got := logs.String()
+			want := 0
+			if tc.locked != "" {
+				want = 1
+				if !strings.Contains(got, "1 pending subscription cancellations failed") ||
+					!strings.Contains(got, "subscription "+tc.locked) {
+					t.Fatalf("logs = %s, want the failure of %s and its count", got, tc.locked)
+				}
+			}
+			if n := strings.Count(got, "billing_worker_task_failed"); n != want {
+				t.Fatalf("task failure records = %d, want %d: %s", n, want, got)
+			}
+			for _, id := range ids {
+				if !f.cancellationPending(id) {
+					t.Fatalf("cancellation %s is not pending", id)
+				}
+			}
+		})
+	}
+}

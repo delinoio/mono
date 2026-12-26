@@ -814,8 +814,8 @@ func noticeLines(n notification) []string {
 	case NotifyPaymentFailed:
 		if n.Details[notifyDetailPaymentScope] == notifyScopeSubscription {
 			return []string{
-				"The payment of your $10 monthly Delino subscription failed.",
-				"Polar retries the payment. To keep the subscription active, update the payment method in the customer portal that the emails from Polar link to.",
+				"The payment for your $10 monthly Delino subscription failed.",
+				"Polar will retry the payment. To keep the subscription active, update the payment method in the customer portal linked in the emails from Polar.",
 			}
 		}
 		what := "A top-up"
@@ -824,12 +824,12 @@ func noticeLines(n notification) []string {
 		}
 		return []string{
 			fmt.Sprintf("%s of %s failed, and no credit was added.", what, amount(notifyDetailAmount)),
-			"Check the payment method of the subscription.",
+			"Check the subscription's payment method.",
 		}
 	case NotifyAutoTopUpDisabled:
 		return []string{
 			"Delino turned off automatic top-up after 2 consecutive failures.",
-			"Check the payment method of the subscription. If automatic top-up is still off, turn it on again.",
+			"Check the subscription's payment method. If automatic top-up is still off, turn it on again.",
 		}
 	case NotifyLowBalance:
 		return []string{
@@ -859,7 +859,7 @@ func organizationLines(n notification) []string {
 	org += fmt.Sprintf(" (%s)", n.Details[notifyDetailOrganizationID])
 	cause := "the billing account had no active subscription"
 	if n.Details[notifyDetailReason] == string(ReasonNonPositiveBalance) {
-		cause = "the credit balance of the billing account was $0.00 or less"
+		cause = "the billing account's credit balance was $0.00 or less"
 	}
 	if n.Kind == NotifyOrganizationSuspended {
 		return []string{
@@ -933,7 +933,7 @@ func creditExpiryLines(expires, amount string) []string {
 	}
 	return []string{
 		fmt.Sprintf("%s of credit expires on %s.", amount, expires),
-		"Unused credit leaves the balance when it expires.",
+		"Unused credit is removed from your balance when it expires.",
 	}
 }
 

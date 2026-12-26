@@ -629,6 +629,43 @@ describe("format", () => {
     expect(meterLabel("ownsand.class_b_rpc")).toBe("Class B API calls");
     expect(meterLabel("other.meter")).toBe("other.meter");
   });
+
+  const quantityText = (lang: string, messages: typeof source) =>
+    new Translator<MessageKey>(lang, messages, source);
+
+  // Rounded to a `number`, these counts look like `1e18`, which ICU
+  // classifies as `one` in French and Portuguese.
+  test.each([
+    1_000_000_000_000_000_000n,
+    1_000_000_000_000_000_001n,
+    -1_000_000_000_000_000_001n,
+    2_000_000_000_000_000_000n,
+    9_223_372_036_854_775_807n,
+  ])("uses the plural unit for the large quantity %s", (quantity) => {
+    for (const [lang, messages, unit] of [
+      ["en", source, "byte-seconds"],
+      ["fr", fr, "octets-secondes"],
+      ["pt-BR", ptBR, "bytes-segundo"],
+    ] as const) {
+      const text = quantityText(lang, messages);
+      expect(formatQuantity(quantity, Meter.OWNSAND_R2_STORAGE, text)).toBe(
+        `${formatCount(quantity, lang)} ${unit}`,
+      );
+    }
+  });
+
+  test("keeps the singular unit for one", () => {
+    for (const [lang, messages, unit] of [
+      ["en", source, "byte-second"],
+      ["fr", fr, "octet-seconde"],
+      ["pt-BR", ptBR, "byte-segundo"],
+    ] as const) {
+      const text = quantityText(lang, messages);
+      expect(formatQuantity(1n, Meter.OWNSAND_R2_STORAGE, text)).toBe(
+        `1 ${unit}`,
+      );
+    }
+  });
 });
 
 describe("invitation token", () => {

@@ -4,14 +4,14 @@ Sie verwenden ein einziges Delino-Konto für alle gehosteten Delino-Dienste. Abr
 
 ## Begriffe
 
-- Ein **Delino-Konto** identifiziert eine Person. Damit melden Sie sich bei Delino Accounts, der OwnSand-Konsole und der SandRun-Konsole an.
+- Ein **Delino-Konto** gehört zu einer Person. Damit melden Sie sich bei Delino Accounts, der OwnSand-Konsole und der SandRun-Konsole an.
 - Eine **Organisation** gehört zu einem Dienst. Eine OwnSand-Organisation umfasst Geräte und Sandboxes. Eine SandRun-Organisation umfasst Runner-Profile und Integrationen.
-- Ein **Abrechnungskonto** enthält im Voraus bezahltes Guthaben in US-Dollar und hat eigene Mitglieder. Es deckt die Kosten der damit verknüpften OwnSand-Organisationen.
-- **Guthaben** ist Geld, das Sie vor der Nutzung eingezahlt haben. Die Nutzung durch die verknüpften Organisationen verringert das Guthaben.
+- Ein **Abrechnungskonto** enthält Prepaid-Guthaben in US-Dollar und hat eigene Mitglieder. Es bezahlt für die damit verknüpften OwnSand-Organisationen.
+- **Guthaben** ist Geld, das Sie im Voraus bezahlen. Die Nutzung durch die verknüpften Organisationen verringert es.
 
-Für diese drei Konten- und Organisationstypen gelten jeweils eigene Mitgliedschaften und Rollen. Ein Mitglied einer OwnSand-Organisation kann deren Abrechnungskonto nur sehen, wenn Sie die Person auch zum Abrechnungskonto einladen.
+OwnSand-Organisationen, SandRun-Organisationen und Abrechnungskonten haben jeweils eigene Mitglieder und Rollen. Ein Mitglied einer OwnSand-Organisation kann deren Abrechnungskonto nur sehen, wenn Sie die Person auch zum Abrechnungskonto einladen.
 
-Ein Abrechnungskonto kann die Kosten mehrerer Organisationen decken. Jede Organisation hat höchstens ein Abrechnungskonto.
+Ein Abrechnungskonto kann für mehrere Organisationen bezahlen, aber jede Organisation hat höchstens ein Abrechnungskonto.
 
 ## Welche Kosten fallen an?
 
@@ -30,13 +30,13 @@ Die Preise verstehen sich zuzüglich Steuern. Polar ist der rechtliche Verkäufe
 Sie benötigen ein Delino-Konto. Um eine Organisation zu verknüpfen, müssen Sie Inhaber der OwnSand-Organisation und Inhaber oder Administrator des Abrechnungskontos sein.
 
 1. Melden Sie sich bei [Delino Accounts](https://accounts.delino.io) an und öffnen Sie **Abrechnung**.
-2. Wählen Sie **Abrechnungskonto erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Die Seite des neuen Abrechnungskontos öffnet sich. Sie sind der Inhaber.
-3. Wählen Sie unter **Übersicht** die Option **Abonnement starten**. Schließen Sie die Zahlung im Checkout von Polar ab.
-4. Warten Sie, bis das Abonnement den Status **Aktiv** anzeigt. Die Seite wird aktualisiert, sobald Polar die Zahlung bestätigt. Das Guthaben erscheint unter **Kontostand**, manchmal erst kurz nach der Statusänderung.
-5. Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) die Organisation, dann **Einstellungen** und anschließend **Abrechnung und Nutzung**.
+2. Wählen Sie **Abrechnungskonto erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Die Seite des neuen Abrechnungskontos öffnet sich, und Sie sind der Inhaber.
+3. Wählen Sie unter **Übersicht** die Option **Abonnement abschließen**. Schließen Sie die Zahlung im Checkout von Polar ab.
+4. Warten Sie, bis das Abonnement den Status **Aktiv** anzeigt. Die Seite wird aktualisiert, sobald Polar die Zahlung bestätigt. Der Betrag erscheint unter **Guthaben**, manchmal erst kurz nach der Statusänderung.
+5. Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) die Organisation, dann **Einstellungen** und anschließend **Abrechnung & Nutzung**.
 6. Wählen Sie **Abrechnungskonto verknüpfen**, wählen Sie das Abrechnungskonto aus und klicken Sie auf **Verknüpfen**.
 
-Unter **Abrechnung und Nutzung** werden jetzt der Status **Aktiv**, der Name des Abrechnungskontos und der Kontostand angezeigt. In Delino Accounts erscheint die Organisation unter **Organisationen**.
+Unter **Abrechnung & Nutzung** werden jetzt der Status **Aktiv**, der Name des Abrechnungskontos und der Kontostand angezeigt. In Delino Accounts erscheint die Organisation unter **Organisationen**.
 
 Wenn bei der Organisation die Meldung **Diese Organisation ist gesperrt** angezeigt wird, hat das Abrechnungskonto kein aktives Abonnement oder kein Guthaben. Siehe [Wenn das Guthaben aufgebraucht ist](/de/guide/accounts-billing/non-payment).
 
@@ -44,13 +44,13 @@ Wenn bei der Organisation die Meldung **Diese Organisation ist gesperrt** angeze
 
 Eine bereits verknüpfte Organisation kann nicht mit einem anderen Abrechnungskonto verknüpft werden. So wechseln Sie das Abrechnungskonto:
 
-1. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und anschließend **Abrechnung und Nutzung**.
-2. Wählen Sie **Verknüpfung mit dem Abrechnungskonto aufheben** und bestätigen Sie den Vorgang. OwnSand sperrt die Organisation sofort.
+1. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und anschließend **Abrechnung & Nutzung**.
+2. Wählen Sie **Verknüpfung mit Abrechnungskonto aufheben** und bestätigen Sie den Vorgang. OwnSand sperrt die Organisation sofort.
 3. Wählen Sie **Abrechnungskonto verknüpfen** und wählen Sie das neue Abrechnungskonto aus. Wenn es über ein aktives Abonnement und Guthaben verfügt, hebt OwnSand die Sperre auf.
 
-Die Nutzung vor dem Wechsel wird weiterhin dem bisherigen Abrechnungskonto zugerechnet.
+Die Nutzung vor dem Wechsel bleibt beim bisherigen Abrechnungskonto.
 
-Auch bei einer Übertragung der Inhaberschaft der Organisation wird die Verknüpfung aufgehoben. Der neue Inhaber muss ein eigenes Abrechnungskonto oder ein Abrechnungskonto verknüpfen, bei dem er Administrator ist.
+Auch wenn die Inhaberschaft der Organisation übertragen wird, wird die Verknüpfung aufgehoben. Der neue Inhaber muss ein eigenes Abrechnungskonto oder ein Abrechnungskonto verknüpfen, bei dem er Administrator ist.
 
 ## Seiten in diesem Abschnitt
 

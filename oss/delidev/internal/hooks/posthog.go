@@ -5,7 +5,7 @@ package hooks
 import (
 	"encoding/json"
 
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
 )
 
 // postHogBody has the fields of both PostHog webhooks.

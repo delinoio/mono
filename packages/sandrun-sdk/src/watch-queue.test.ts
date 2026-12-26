@@ -582,6 +582,48 @@ describe("watchQueue", () => {
         expect(organizations).toEqual([ORG_B, ORG_B]);
       });
 
+      test("runs accessor options with the caller's object as their receiver", async () => {
+        // Private fields are readable only when the receiver is the instance.
+        class AccessorOptions implements WatchQueueOptions {
+          #organizationId = ORG;
+          readonly #abort = new AbortController();
+          clock?: WatchQueueOptions["clock"];
+
+          get organizationId(): string {
+            return this.#organizationId;
+          }
+
+          get signal(): AbortSignal {
+            return this.#abort.signal;
+          }
+
+          select(organizationId: string): void {
+            this.#organizationId = organizationId;
+          }
+
+          abort(): void {
+            this.#abort.abort();
+          }
+        }
+        const organizations: string[] = [];
+        const options = new AccessorOptions();
+        const events = startWatch(options, organizations);
+        // The watch has not read the organization yet.
+        options.select(ORG_B);
+        expect(summarize((await events.next()).value!)).toBe(
+          "snapshot complete",
+        );
+        // An edit after the stream opened does not affect any reconnect.
+        options.select(ORG_C);
+        expect(summarize((await events.next()).value!)).toMatch(/^gap/);
+        expect(summarize((await events.next()).value!)).toBe(
+          "snapshot complete",
+        );
+        options.abort();
+        expect(await events.next()).toEqual({ done: true, value: undefined });
+        expect(organizations).toEqual([ORG_B, ORG_B]);
+      });
+
       test("an abort before the first read skips the request", async () => {
         const organizations: string[] = [];
         const abort = new AbortController();

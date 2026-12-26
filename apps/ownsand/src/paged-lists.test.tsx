@@ -242,7 +242,10 @@ describe("snapshot source lists", () => {
   );
 
   test.each([
-    [Code.NotFound, "It was not found, or you no longer have access to it."],
+    [
+      Code.NotFound,
+      "This item was not found, or you no longer have access to it.",
+    ],
     [Code.PermissionDenied, "You do not have permission to do this."],
     [Code.Unauthenticated, "Your session ended. Sign in again."],
   ] as const)(
@@ -1046,7 +1049,10 @@ describe("pending invitations list", () => {
   });
 
   test.each([
-    [Code.NotFound, "It was not found, or you no longer have access to it."],
+    [
+      Code.NotFound,
+      "This item was not found, or you no longer have access to it.",
+    ],
     [Code.PermissionDenied, "You do not have permission to do this."],
     [Code.Unauthenticated, "Your session ended. Sign in again."],
   ] as const)(
@@ -1662,7 +1668,10 @@ describe.each([
 ])("$list terminal continuation errors", (fixture) => {
   test.each([
     [Code.Unauthenticated, "Your session ended. Sign in again."],
-    [Code.NotFound, "It was not found, or you no longer have access to it."],
+    [
+      Code.NotFound,
+      "This item was not found, or you no longer have access to it.",
+    ],
     [Code.PermissionDenied, "You do not have permission to do this."],
   ])(
     "replaces loaded rows and actions with the full notice for %s",
@@ -2009,7 +2018,10 @@ describe.each([
   }
 
   test.each([
-    [Code.NotFound, "It was not found, or you no longer have access to it."],
+    [
+      Code.NotFound,
+      "This item was not found, or you no longer have access to it.",
+    ],
     [Code.PermissionDenied, "You do not have permission to do this."],
     [Code.Unauthenticated, "Your session ended. Sign in again."],
   ])(

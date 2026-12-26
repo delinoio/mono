@@ -212,6 +212,10 @@ func (s credentials) SetSessionSecret(ctx context.Context, r *connect.Request[pb
 	if err != nil {
 		return nil, err
 	}
+	// UNSPECIFIED is valid: it keeps the create-or-replace behavior.
+	if _, ok := pb.SessionSecretWriteMode_name[int32(m.WriteMode)]; !ok {
+		return nil, invalidf("invalid write_mode: must be a defined value")
+	}
 	upper := strings.ToUpper(m.Name)
 	switch {
 	case !secretName.MatchString(m.Name):
@@ -235,7 +239,11 @@ func (s credentials) SetSessionSecret(ctx context.Context, r *connect.Request[pb
 			return err
 		}
 		var err error
-		if id != nil {
+		if id != nil && m.WriteMode == pb.SessionSecretWriteMode_SESSION_SECRET_WRITE_MODE_CREATE {
+			// The lock makes this check and the write one step, so a stale
+			// client list cannot turn an add into a replacement.
+			return connect.NewError(connect.CodeAlreadyExists, errors.New("A session secret with this name already exists."))
+		} else if id != nil {
 			binding.EntityID = *id
 		} else if count >= maxSecrets {
 			return connect.NewError(connect.CodeResourceExhausted, errors.New("You have reached the limit of 100 session secrets. Delete a secret first."))

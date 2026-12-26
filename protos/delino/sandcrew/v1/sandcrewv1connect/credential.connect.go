@@ -64,7 +64,8 @@ type CredentialServiceClient interface {
 	ListVendorCredentials(context.Context, *connect.Request[v1.ListVendorCredentialsRequest]) (*connect.Response[v1.ListVendorCredentialsResponse], error)
 	// Delete one vendor credential.
 	DeleteVendorCredential(context.Context, *connect.Request[v1.DeleteVendorCredentialRequest]) (*connect.Response[v1.DeleteVendorCredentialResponse], error)
-	// Create or replace one session secret of the caller by name.
+	// Create or replace one session secret of the caller by name. With the write
+	// mode CREATE, it never replaces an existing secret.
 	SetSessionSecret(context.Context, *connect.Request[v1.SetSessionSecretRequest]) (*connect.Response[v1.SetSessionSecretResponse], error)
 	// List the caller's own session secrets, without values.
 	ListSessionSecrets(context.Context, *connect.Request[v1.ListSessionSecretsRequest]) (*connect.Response[v1.ListSessionSecretsResponse], error)
@@ -172,7 +173,8 @@ type CredentialServiceHandler interface {
 	ListVendorCredentials(context.Context, *connect.Request[v1.ListVendorCredentialsRequest]) (*connect.Response[v1.ListVendorCredentialsResponse], error)
 	// Delete one vendor credential.
 	DeleteVendorCredential(context.Context, *connect.Request[v1.DeleteVendorCredentialRequest]) (*connect.Response[v1.DeleteVendorCredentialResponse], error)
-	// Create or replace one session secret of the caller by name.
+	// Create or replace one session secret of the caller by name. With the write
+	// mode CREATE, it never replaces an existing secret.
 	SetSessionSecret(context.Context, *connect.Request[v1.SetSessionSecretRequest]) (*connect.Response[v1.SetSessionSecretResponse], error)
 	// List the caller's own session secrets, without values.
 	ListSessionSecrets(context.Context, *connect.Request[v1.ListSessionSecretsRequest]) (*connect.Response[v1.ListSessionSecretsResponse], error)

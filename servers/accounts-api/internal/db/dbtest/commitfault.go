@@ -48,15 +48,35 @@ const (
 	CommitFaultHoldReply
 )
 
+// CommitFaultFollowUp selects a second disruption, which follows the COMMIT
+// that CommitFault disrupted in the mode of Arm, so a test can also fail the
+// next transaction, for example the lookup that recovers an unknown commit
+// outcome. That transaction needs no marker.
+type CommitFaultFollowUp int32
+
+const (
+	// CommitFaultNoFollowUp injects nothing more.
+	CommitFaultNoFollowUp CommitFaultFollowUp = iota
+	// CommitFaultFollowUpDropBegin drops the connection before the next BEGIN
+	// reaches PostgreSQL, so that transaction fails before its first
+	// statement.
+	CommitFaultFollowUpDropBegin
+	// CommitFaultFollowUpDropCommit drops the connection before the next COMMIT
+	// reaches PostgreSQL, so the statements of that transaction succeed and
+	// only its end fails.
+	CommitFaultFollowUpDropCommit
+)
+
 // CommitFault injects a lost COMMIT reply into pooled connections. It selects
 // the transaction by a marker: the server sends a NOTICE that contains the
 // marker text (for example from a trigger that runs RAISE NOTICE) while the
 // transaction is open. The fault fires once, on the first marked COMMIT after
 // Arm, and then disarms. Only test fixtures use it.
 type CommitFault struct {
-	marker []byte
-	mode   atomic.Int32
-	fired  atomic.Int32
+	marker   []byte
+	mode     atomic.Int32
+	followUp atomic.Int32
+	fired    atomic.Int32
 	// discarded holds, as string keys, the CancelRequest messages of the
 	// connections that CommitFaultDropAfterSend dropped; see unixCancelConn.
 	discarded sync.Map
@@ -84,8 +104,32 @@ func (f *CommitFault) Release() { f.releaseOnce.Do(func() { close(f.release) }) 
 // Arm makes the next marked COMMIT fail in mode.
 func (f *CommitFault) Arm(mode CommitFaultMode) { f.mode.Store(int32(mode)) }
 
-// Fired returns how many COMMITs the fault disrupted.
+// ArmFollowUp makes the fault disrupt one more statement after the COMMIT of
+// Arm: the first BEGIN or COMMIT, as followUp selects, that any connection of
+// the fault sends after that COMMIT.
+func (f *CommitFault) ArmFollowUp(followUp CommitFaultFollowUp) { f.followUp.Store(int32(followUp)) }
+
+// Fired returns how many statements the fault disrupted: the COMMIT of Arm and
+// the statement of ArmFollowUp.
 func (f *CommitFault) Fired() int { return int(f.fired.Load()) }
+
+// takeFollowUp reports whether sql is the statement that the armed follow-up
+// disrupts, and then disarms the follow-up.
+func (f *CommitFault) takeFollowUp(sql []byte) bool {
+	followUp := CommitFaultFollowUp(f.followUp.Load())
+	var matches bool
+	switch followUp {
+	case CommitFaultFollowUpDropBegin:
+		matches = bytes.HasPrefix(bytes.ToLower(sql), []byte("begin"))
+	case CommitFaultFollowUpDropCommit:
+		matches = bytes.EqualFold(sql, []byte("commit"))
+	}
+	if !matches || f.fired.Load() == 0 || !f.followUp.CompareAndSwap(int32(followUp), int32(CommitFaultNoFollowUp)) {
+		return false
+	}
+	f.fired.Add(1)
+	return true
+}
 
 // Install makes every new connection of cfg pass through the fault. It works
 // with plaintext and TLS connections: the fault wraps the connection in
@@ -256,6 +300,12 @@ func (c *faultConn) Write(p []byte) (int, error) {
 		return 0, net.ErrClosed
 	}
 	if sql, ok := simpleQuery(p); ok {
+		if c.f.takeFollowUp(sql) {
+			c.dropped = true
+			c.mu.Unlock()
+			_ = c.Conn.Close()
+			return 0, net.ErrClosed
+		}
 		switch {
 		case bytes.EqualFold(sql, []byte("commit")):
 			mode := CommitFaultMode(c.f.mode.Load())

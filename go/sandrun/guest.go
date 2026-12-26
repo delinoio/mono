@@ -146,7 +146,7 @@ if mkdir "$SANDRUN_SYNC_LOCK"; then
   if [ -d "$SANDRUN_SYNC_WORKSPACE" ]; then exit 0; fi
   exit 76
 fi
-if [ -e "$SANDRUN_SYNC_LOCK" ]; then exit 75; fi
+if [ -e "$SANDRUN_SYNC_LOCK" ] || [ -L "$SANDRUN_SYNC_LOCK" ]; then exit 75; fi
 exit 1`,
 	opApply: `set -e
 if [ -n "$SANDRUN_SYNC_STALE_MANIFEST" ]; then rm -f "$SANDRUN_SYNC_STALE_MANIFEST"; fi

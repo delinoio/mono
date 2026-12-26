@@ -3,6 +3,7 @@
 package sandruntest
 
 import (
+	"encoding/base64"
 	"net/http"
 	"strings"
 	"testing"
@@ -65,6 +66,41 @@ func TestCreateApiKeyName(t *testing.T) {
 		}))
 		assertInvalidListFilter(t, err, "invalid name: must be valid UTF-8")
 	})
+}
+
+// TestCreateApiKeySecretFormat applies the sandrun-api personal key format to
+// issued secrets. Strict decoding rejects nonzero unused bits in the last
+// character, so the test issues enough keys that a secret whose last character
+// is not chosen by the encoder fails it.
+func TestCreateApiKeySecretFormat(t *testing.T) {
+	t.Parallel()
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("test").GetOrganizationId()
+	client := sandrunv1connect.NewApiKeyServiceClient(http.DefaultClient, s.URL)
+
+	secrets := map[string]bool{}
+	for range 64 {
+		res, err := client.CreateApiKey(t.Context(), listTestRequest(&sandrunv1.CreateApiKeyRequest{
+			OrganizationId: org, Name: "test key",
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret := res.Msg.GetSecret()
+		encoded, ok := strings.CutPrefix(secret, "sandrun_")
+		random, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
+		if !ok || len(encoded) != 43 || err != nil || len(random) != 32 {
+			t.Fatalf("issued secret does not have the personal key format: length %d, %d decoded bytes, %v", len(secret), len(random), err)
+		}
+		if got, want := res.Msg.GetApiKey().GetDisplayPrefix(), secret[:len("sandrun_")+4]; got != want {
+			t.Fatalf("display prefix = %q, want %q", got, want)
+		}
+		if secrets[secret] {
+			t.Fatal("two keys have the same secret")
+		}
+		secrets[secret] = true
+	}
 }
 
 func TestCreateApiKeyExpiry(t *testing.T) {
@@ -133,7 +169,7 @@ func TestCreateApiKeyExpiry(t *testing.T) {
 func TestCreateApiKeyExpiryAtIssuance(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const org = "org-1"
-		s := &Server{orgs: []*sandrunv1.Organization{{OrganizationId: org}}}
+		s := &Server{orgs: []*sandrunv1.Organization{{OrganizationId: org}}, apiKeyIDs: map[string]string{}}
 		service := &apiKeyService{s: s}
 		now := time.Now()
 		req := connect.NewRequest(&sandrunv1.CreateApiKeyRequest{

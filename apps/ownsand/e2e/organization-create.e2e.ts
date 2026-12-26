@@ -127,7 +127,7 @@ test("shows the initial billing deadline after organization creation", async ({
   ).toBeVisible();
   await expect(
     banner.getByText(
-      `Unless billing is fixed, the organization is suspended on ${deadline} and its running sandboxes are paused.`,
+      `Unless billing is fixed, the organization will be suspended on ${deadline} and its running sandboxes will be paused.`,
       { exact: false },
     ),
   ).toBeVisible();

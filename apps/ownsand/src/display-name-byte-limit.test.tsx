@@ -126,7 +126,7 @@ describe("API key name byte limit", () => {
     await type(dialog, "Name", "   ");
     await click(dialog, "Create key");
     expect(
-      within(dialog).getByText(/Enter a name, for example the program/),
+      within(dialog).getByText(/Enter a name, such as the name of the program/),
     ).toBeTruthy();
     expect(requests.CreateApiKey).toBeUndefined();
   });

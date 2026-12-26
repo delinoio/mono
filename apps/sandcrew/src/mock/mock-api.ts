@@ -50,6 +50,7 @@ import {
   CredentialService,
   type SessionSecret,
   SessionSecretSchema,
+  SessionSecretWriteMode,
   type VendorCredential,
   VendorCredentialSchema,
 } from "@delino/sandcrew-protos/v1/credential_pb";
@@ -2587,6 +2588,12 @@ export function createMockTransport(
       async setSessionSecret(req) {
         await respond();
         orgFor(req.organizationId);
+        if (SessionSecretWriteMode[req.writeMode] === undefined) {
+          throw new ConnectError(
+            "write_mode must be a defined value",
+            Code.InvalidArgument,
+          );
+        }
         if (secretNameError(req.name) !== undefined) {
           throw new ConnectError(
             "the secret name is not valid",
@@ -2617,6 +2624,12 @@ export function createMockTransport(
             s.userId === MOCK_USER &&
             s.secret.name === req.name,
         );
+        if (existing && req.writeMode === SessionSecretWriteMode.CREATE) {
+          throw new ConnectError(
+            "a session secret with this name already exists",
+            Code.AlreadyExists,
+          );
+        }
         if (
           !existing &&
           availableSecretRows(req.organizationId).length >=

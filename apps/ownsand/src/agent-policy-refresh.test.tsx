@@ -160,7 +160,7 @@ describe("agent version policy during a refresh", () => {
       expect(state.saves).toHaveLength(0);
 
       await save();
-      await screen.findByText("The agent version policy is saved.", {}, WAIT);
+      await screen.findByText("Agent version policy saved.", {}, WAIT);
       expect(state.saves).toHaveLength(1);
       expect(state.saves[0]).toMatchObject({
         mode: AgentVersionPolicyMode.PIN,
@@ -278,7 +278,7 @@ describe("agent version policy during a refresh", () => {
 
       state.failReadback = true;
       await save();
-      await screen.findByText("The agent version policy is saved.", {}, WAIT);
+      await screen.findByText("Agent version policy saved.", {}, WAIT);
       expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
       expect(selected(PIN)).toBe("true");
       expect(input().value).toBe("1.4.2");
@@ -335,7 +335,7 @@ describe("agent version policy during a refresh", () => {
       await act(async () => {
         release();
       });
-      await screen.findByText("The agent version policy is saved.", {}, WAIT);
+      await screen.findByText("Agent version policy saved.", {}, WAIT);
       expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
       expect(selected(HOLD)).toBe("true");
       expect(screen.queryByLabelText("Pinned version")).toBeNull();
@@ -356,7 +356,7 @@ describe("agent version policy during a refresh", () => {
 
       state.failReadback = true;
       await save();
-      await screen.findByText("The agent version policy is saved.", {}, WAIT);
+      await screen.findByText("Agent version policy saved.", {}, WAIT);
       expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
       expect(selected(PIN)).toBe("true");
       expect(input().value).toBe("1.4.2");
@@ -391,7 +391,7 @@ describe("agent version policy during a refresh", () => {
 
       state.failSaves = false;
       await save();
-      await screen.findByText("The agent version policy is saved.", {}, WAIT);
+      await screen.findByText("Agent version policy saved.", {}, WAIT);
       expect(state.saves).toHaveLength(2);
       for (const request of state.saves) {
         expect(request).toMatchObject({
