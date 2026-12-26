@@ -286,6 +286,6 @@ func TestBlockedTableTimesOutAndLaterJobsRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	if samples != 0 {
-		t.Fatalf("the expired storage sample survived; later jobs did not run after the timeout")
+		t.Fatalf("the expired storage sample survived; later jobs did not run after the timeout: %s", logs.String())
 	}
 }
