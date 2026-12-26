@@ -150,7 +150,8 @@ jobs:
           # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build server packages and test their development launchers
+      - name: Build server packages
+        id: build
         # The go-vet and go-test jobs own the Go checks of these packages:
         # their `lint` and `test` scripts would repeat `go vet` and the Go
         # tests, without a database. ci-workflows.test.mjs fails when a server
@@ -161,7 +162,18 @@ jobs:
         # together they select every package, including a package added under a
         # new workspace root. `--continue` reports the failures of every
         # package in one run.
-        run: pnpm exec turbo run build test:launcher --continue '--filter=./servers/*'
+        run: pnpm exec turbo run build --continue '--filter=./servers/*'
+      - name: Test the development launchers of server packages
+        # The launcher tests have time limits, and those of accounts-api build
+        # and start the real server. The build step runs first, so its Go build
+        # does not compete with these tests and the Go build cache already has
+        # the compiled packages. `--concurrency=2` runs at most two launcher
+        # suites at the same time on the CPUs of the runner. This step also runs
+        # after a failed build, to report the launcher failures too, but not
+        # after a cancellation or a failed setup step (GitHub then skips the
+        # build step).
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' }}
+        run: pnpm exec turbo run test:launcher --continue --concurrency=2 '--filter=./servers/*'
       - name: Record validation result
         if: always()
         env:
@@ -171,7 +183,7 @@ jobs:
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
-            echo "Commands: pnpm install --frozen-lockfile --ignore-scripts; pnpm exec turbo run build test:launcher --continue '--filter=./servers/*'"
+            echo "Commands: pnpm install --frozen-lockfile --ignore-scripts; pnpm exec turbo run build --continue '--filter=./servers/*'; pnpm exec turbo run test:launcher --continue --concurrency=2 '--filter=./servers/*'"
             echo "Result: $RESULT"
             echo 'Scope: package build output and development launcher tests. The go-vet and go-test jobs check the Go code. Deployment and release acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"

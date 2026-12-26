@@ -1174,9 +1174,11 @@ test("CI workflow runs every workspace package in the workspace jobs", () => {
     jobs.get("workspace-packages"),
     /^\s+run: pnpm exec turbo run build lint typecheck test --continue '--filter=!\.\/servers\/\*'$/m,
   );
+  // The accounts-api launcher tests build the real server within a time limit,
+  // so the build step must fill the Go build cache before the launcher tests.
   assert.match(
     jobs.get("workspace-servers"),
-    /^\s+run: pnpm exec turbo run build test:launcher --continue '--filter=\.\/servers\/\*'$/m,
+    /^\s+id: build\n(?:\s+#.*\n)*\s+run: pnpm exec turbo run build --continue '--filter=\.\/servers\/\*'\n\s+- name: .*\n(?:\s+#.*\n)*\s+if: \$\{\{ !cancelled\(\) && steps\.build\.outcome != 'skipped' \}\}\n\s+run: pnpm exec turbo run test:launcher --continue --concurrency=2 '--filter=\.\/servers\/\*'$/m,
   );
 });
 
