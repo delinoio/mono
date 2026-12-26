@@ -1,0 +1,108 @@
+{
+  "allowed": [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BlueOak-1.0.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Python-2.0",
+    "Unicode-3.0",
+    "Zlib",
+    "bzip2-1.0.6"
+  ],
+  "exceptions": [
+    {
+      "ecosystem": "npm",
+      "package": "@img/sharp-libvips-*",
+      "licenses": ["LGPL-3.0-or-later"],
+      "developmentOnly": true,
+      "reason": "Wrangler uses sharp for local development. We do not distribute this shared library."
+    },
+    {
+      "ecosystem": "npm",
+      "package": "@img/sharp-win32-*",
+      "licenses": ["LGPL-3.0-or-later"],
+      "developmentOnly": true,
+      "reason": "The Windows builds of sharp contain libvips. Wrangler uses them for local development. We do not distribute them."
+    },
+    {
+      "ecosystem": "npm",
+      "package": "@img/sharp-wasm32",
+      "licenses": ["LGPL-3.0-or-later"],
+      "developmentOnly": true,
+      "reason": "The WebAssembly build of sharp contains libvips. Wrangler uses it for local development. We do not distribute it."
+    },
+    {
+      "ecosystem": "npm",
+      "package": "@speed-highlight/core",
+      "licenses": ["CC0-1.0"],
+      "developmentOnly": true,
+      "reason": "Wrangler uses this package for local error pages. CC0-1.0 grants no patent rights, so it is not on the general list."
+    },
+    {
+      "ecosystem": "cargo",
+      "package": "cssparser",
+      "licenses": ["MPL-2.0"],
+      "reason": "Tauri needs this crate. MPL-2.0 applies only to the files of the crate, and we use the published source without changes."
+    },
+    {
+      "ecosystem": "cargo",
+      "package": "cssparser-macros",
+      "licenses": ["MPL-2.0"],
+      "reason": "Tauri needs this crate. MPL-2.0 applies only to the files of the crate, and we use the published source without changes."
+    },
+    {
+      "ecosystem": "cargo",
+      "package": "dtoa-short",
+      "licenses": ["MPL-2.0"],
+      "reason": "Tauri needs this crate. MPL-2.0 applies only to the files of the crate, and we use the published source without changes."
+    },
+    {
+      "ecosystem": "cargo",
+      "package": "option-ext",
+      "licenses": ["MPL-2.0"],
+      "reason": "Tauri needs this crate. MPL-2.0 applies only to the files of the crate, and we use the published source without changes."
+    },
+    {
+      "ecosystem": "cargo",
+      "package": "selectors",
+      "licenses": ["MPL-2.0"],
+      "reason": "Tauri needs this crate. MPL-2.0 applies only to the files of the crate, and we use the published source without changes."
+    },
+    {
+      "ecosystem": "go",
+      "package": "github.com/klauspost/compress",
+      "licenses": ["LicenseRef-0d9e582ee4bff57b"],
+      "reason": "Reviewed text: BSD-3-Clause, with Apache-2.0, MIT and BSD-3-Clause for the listed directories."
+    },
+    {
+      "ecosystem": "go",
+      "package": "github.com/modelcontextprotocol/go-sdk",
+      "licenses": ["LicenseRef-af679003d933f045"],
+      "reason": "Reviewed text: Apache-2.0 and MIT for the code. CC-BY-4.0 applies only to the documentation, which we do not distribute."
+    },
+    {
+      "ecosystem": "go",
+      "package": "github.com/pelletier/go-toml/v2",
+      "licenses": ["LicenseRef-26844e4b53c5adec"],
+      "reason": "Reviewed text: MIT, with the project name in the heading."
+    },
+    {
+      "ecosystem": "go",
+      "package": "go.yaml.in/yaml/v3",
+      "licenses": ["LicenseRef-d18f6323b71b0b76"],
+      "reason": "Reviewed text: MIT for the files from libyaml and Apache-2.0 for all other files."
+    },
+    {
+      "ecosystem": "go",
+      "package": "gvisor.dev/gvisor",
+      "licenses": ["LicenseRef-0fbab5c58efbdf6d"],
+      "reason": "Reviewed text: Apache-2.0, with MIT and BSD-3-Clause for some files."
+    }
+  ]
+}

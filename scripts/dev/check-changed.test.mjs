@@ -35,6 +35,7 @@ const none = {
   e2e: false,
   workspace: false,
   workflows: false,
+  licenses: false,
 };
 
 test("Gateway binding changes select protobuf validation", () => {
@@ -65,6 +66,7 @@ test("repository rules always run, other steps follow the planner", () => {
     e2e: true,
     workspace: true,
     workflows: true,
+    licenses: true,
   };
   const steps = selectSteps(all, {
     base: "b",
@@ -90,6 +92,7 @@ test("repository rules always run, other steps follow the planner", () => {
       Step.RustTest,
       Step.Workspace,
       Step.Workflows,
+      Step.DependencyLicenses,
     ],
   );
   assert.deepEqual(steps.find((s) => s.step === Step.Format).command, [
