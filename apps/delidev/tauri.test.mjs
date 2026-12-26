@@ -91,6 +91,7 @@ function fixture(
 const { join } = require("node:path");
 exports.run = (args) => {
   if (process.env.DELIDEV_TEST_CLI_FAIL) throw new Error("stock CLI failed");
+  if (process.env.APPIMAGETOOL) console.error(process.env.APPIMAGETOOL);
   // The pinned CLI's mobile init writes the Tauri template artwork into a new
   // host project and leaves an existing one alone.
   // Like the real CLI, help and version flags before \`--\` print and exit
@@ -147,6 +148,7 @@ exports.run = (args) => {
 const { copyFileSync, existsSync, mkdirSync, readFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const args = process.argv.slice(2);
+if (process.env.APPIMAGETOOL) console.error(process.env.APPIMAGETOOL);
 const patch = JSON.parse(args[args.lastIndexOf("--config") + 1]);
 const hook = patch.build.beforeBundleCommand;
 if (process.env.DELIDEV_TEST_RUN_HOOK) {
@@ -391,6 +393,42 @@ test(
     }
   },
 );
+
+test("adds the licenses of the system libraries to an AppImage", (t) => {
+  const { invoke } = fixture(t, "linux");
+  const run = (...args) => {
+    const result = invoke(args, { APPIMAGETOOL: undefined });
+    return { status: result.status, stderr: result.stderr.trim() };
+  };
+  const noCef = '{"bundle":{"cef":{"embed":false}}}';
+  for (const config of [embedCef, noCef]) {
+    for (const bundles of ["appimage", "deb,appimage"]) {
+      const { status, stderr } = run(
+        "bundle",
+        "--config",
+        config,
+        "--bundles",
+        bundles,
+      );
+      assert.equal(status, 0, stderr);
+      assert.match(stderr, /[\\/]appimage-licenses\.mjs$/);
+    }
+    assert.equal(
+      run("bundle", "--config", config, "--bundles", "deb,rpm").stderr,
+      "",
+    );
+  }
+  // The bundler then keeps its script in another directory.
+  const { status, stderr } = run(
+    "bundle",
+    "--config",
+    '{"bundle":{"useLocalToolsDir":true}}',
+    "--bundles",
+    "appimage",
+  );
+  assert.equal(status, 1);
+  assert.match(stderr, /useLocalToolsDir/);
+});
 
 test("passes leading help and version flags directly to the stock CLI", (t) => {
   for (const [platform, format] of [
