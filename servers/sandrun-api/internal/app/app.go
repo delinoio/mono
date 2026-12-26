@@ -213,6 +213,9 @@ func New(opts Options) (*App, error) {
 		OnLose:      supervisor.Stop,
 		OnDrain:     supervisor.BeginStop,
 	}
+	// The worker context can end between the check of OnAcquire and the Run of
+	// a component, before OnDrain cancels the components.
+	supervisor.ShuttingDown = l.ShuttingDown
 	daily := &jobs.Daily{Logger: opts.Logger, Now: opts.Now, Interval: opts.DailyJobInterval}
 	authn := &api.Authenticator{Service: svc, Logto: opts.Logto}
 	r := &Registry{

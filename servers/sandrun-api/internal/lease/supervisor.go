@@ -51,6 +51,11 @@ const (
 // Supervisor runs the registered components while the lease is held.
 type Supervisor struct {
 	Logger *slog.Logger
+	// ShuttingDown reports that the lease worker is shutting down, normally
+	// Lease.ShuttingDown. No Run starts once it returns true. A Run that
+	// already started continues until BeginStop cancels it. Nil never reports
+	// a shutdown.
+	ShuttingDown func() bool
 
 	mu         sync.Mutex
 	components []Component
@@ -122,6 +127,12 @@ func (s *Supervisor) Stop() {
 	}
 }
 
+// admits reports whether a new Run can start. The worker shutdown is checked
+// beside ctx, because it starts before the drain cancels ctx.
+func (s *Supervisor) admits(ctx context.Context) bool {
+	return ctx.Err() == nil && (s.ShuttingDown == nil || !s.ShuttingDown())
+}
+
 func (s *Supervisor) supervise(ctx context.Context, c Component) {
 	min := restartMin
 	if s.restartMin > 0 {
@@ -132,11 +143,11 @@ func (s *Supervisor) supervise(ctx context.Context, c Component) {
 	if sleep == nil {
 		sleep = backoff.Sleep
 	}
-	for ctx.Err() == nil {
+	for s.admits(ctx) {
 		s.Logger.Info("lease_component_started", slog.String("component", c.Name()))
-		// The synchronous log can block across lease loss or drain, which
-		// cancels ctx. Check again so that no Run starts after cancellation.
-		if ctx.Err() != nil {
+		// The synchronous log can block across lease loss, drain or the start
+		// of the worker shutdown. Check again so that no Run starts after them.
+		if !s.admits(ctx) {
 			break
 		}
 		err := c.Run(ctx)
