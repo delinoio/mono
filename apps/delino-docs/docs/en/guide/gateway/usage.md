@@ -45,7 +45,7 @@ An estimate uses 4 bytes per input token and at most 256 output tokens, so it ca
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-Input and output counts include cached and reasoning tokens. `CacheWrite` counts the tokens that the provider wrote to its cache. If neither the route nor the [model catalog](/guide/gateway/providers#models) has `CachedUSD` or `CacheWriteUSD`, the gateway uses the normal input price for them. Without `ReasoningUSD`, it uses the output price.
+Input and output counts include cached and reasoning tokens. `CacheWrite` counts the tokens that the provider wrote to its cache. If neither the route nor the [model catalog](/guide/gateway/providers#models) has `CachedUSD` or `CacheWriteUSD`, the gateway uses the normal input price for them. [Anthropic cache writes](/guide/gateway/routing#price-tiers) are an exception: they cost more, by their lifetime. Without `ReasoningUSD`, it uses the output price.
 
 For a subscription, the cost is the value of the usage at list prices, not a charge from the provider. [Pools of your own accounts](/guide/gateway/account-pools#usage) shows how to compare it with the fee.
 

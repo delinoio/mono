@@ -71,11 +71,11 @@ func (p Price) At(input int64) Price {
 	return p
 }
 
-// writesCostMore reports whether a cache write exceeds the input rate for a
-// request of this size. An unknown rate is not comparable.
-func (p Price) writesCostMore(input int64) bool {
+// writesCostMore reports whether a cache write of this lifetime exceeds the
+// input rate for a request of this size. An unknown rate is not comparable.
+func (p Price) writesCostMore(input int64, lifetime cacheLifetime) bool {
 	p = p.At(input)
-	write, known := amount(p.CacheWriteUSD)
+	write, known := p.writeRate(lifetime)
 	ordinary, ok := amount(p.InputUSD)
 	return known && ok && write.Cmp(ordinary) > 0
 }

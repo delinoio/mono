@@ -56,7 +56,7 @@ For the Gemini paths, the alias name is part of the URL. Use only letters, digit
 | `Context`                                      | Context size in tokens. For a real provider, set it here or in the model catalog. Without a value, the gateway refuses the route with `context_limit`. A mock route uses 8192.   |
 | `Features`                                     | What the model supports: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. If a request needs a feature that is not in the list, the gateway refuses the route. |
 | `InputUSD`, `OutputUSD`                        | Price in USD per token.                                                                                                                                                          |
-| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Prices of cache reads, cache writes and reasoning tokens. By default, the input price applies to the cache and the output price to reasoning.                                    |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Prices of cache reads, cache writes and reasoning tokens. Defaults: input price for the cache ([exceptions](#price-tiers)), output price for reasoning.                          |
 | `Tiers`                                        | [Higher prices](#price-tiers) for requests with a large input.                                                                                                                   |
 | `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Price per image, per second of audio and per second of video.                                                                                                                    |
 | `Free`                                         | `true` if the route has no cost. You cannot combine it with a price.                                                                                                             |
@@ -94,8 +94,9 @@ Some models cost more above a certain input size. `Tiers` describes these prices
 - The input size includes cache reads and cache writes. The gateway uses the highest tier that the request exceeds.
 - A route can have at most 16 tiers, with increasing `AboveInput` values.
 - A tier without `InputUSD` or `OutputUSD` keeps the usual price for that side. A tier with an input price but without a cache price uses its input price for the cache.
-- `CacheWriteUSD` is one price for all cache lifetimes. If your applications use a longer lifetime with a higher price, enter the higher price.
-- `CacheWriteUSD` and `Tiers` require a version later than 0.3.0.
+- Anthropic reports cache writes in `cache_creation_input_tokens`, with a lifetime of 5 minutes or 1 hour. Without `CacheWriteUSD`, a 5-minute write costs 1.25 times the input price. A 1-hour write costs 2 times the input price, or `CacheWriteUSD` if that is higher. A `CacheWriteUSD` of `0` makes all writes free. These prices apply to every provider that reports cache writes in this way. If your provider charges another price, enter it in `CacheWriteUSD`.
+- All other cache writes cost `CacheWriteUSD`, or the input price without it.
+- `CacheWriteUSD` and `Tiers` require a version later than 0.3.0. The prices by cache lifetime require a version later than 0.6.4.
 
 A route's prices take precedence over the model catalog's prices. If a route sets `InputUSD`, the gateway does not use the catalog's cache prices and tiers for that route.
 

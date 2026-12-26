@@ -35,6 +35,32 @@ type Quote struct {
 	Components        []Component
 }
 
+// requestedLifetime returns the longest cache lifetime that a request asks for
+// with Anthropic cache_control fields.
+func requestedLifetime(v any, depth int) cacheLifetime {
+	longest := noCacheLifetime
+	if depth > 64 {
+		return longest
+	}
+	switch part := v.(type) {
+	case []any:
+		for _, child := range part {
+			longest = max(longest, requestedLifetime(child, depth+1))
+		}
+	case map[string]any:
+		if control, ok := part["cache_control"].(map[string]any); ok && control["type"] == "ephemeral" {
+			longest = fiveMinutes
+			if control["ttl"] == "1h" {
+				longest = oneHour
+			}
+		}
+		for _, child := range part {
+			longest = max(longest, requestedLifetime(child, depth+1))
+		}
+	}
+	return longest
+}
+
 // Estimate counts the selected candidate's native request without calling a
 // provider. Unknown durations or attachment contents make the price unknown.
 // A zero output cap means an operation without generated tokens.
@@ -230,8 +256,14 @@ func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 	// The request does not tell whether the provider reads or writes its cache.
 	// Reserve for a write of the whole input when that costs more than ordinary
 	// input. A cache read never costs more than this.
-	if q.Input > 0 && p.writesCostMore(q.Input) {
+	if lifetime := requestedLifetime(request, 0); q.Input > 0 && p.writesCostMore(q.Input, lifetime) {
 		q.CacheWrite = q.Input
+		switch lifetime {
+		case fiveMinutes:
+			q.CacheWrite5m = q.Input
+		case oneHour:
+			q.CacheWrite1h = q.Input
+		}
 		q.Components = append(q.Components, Component{"cache_write", q.CacheWrite, Estimated, "Assume that the provider writes all input to its cache."})
 	}
 	var known, capKnown bool

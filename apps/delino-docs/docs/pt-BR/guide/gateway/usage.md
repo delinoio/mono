@@ -45,7 +45,7 @@ Uma estimativa considera 4 bytes por token de entrada e no máximo 256 tokens de
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-As contagens de entrada e saída incluem tokens em cache e tokens de raciocínio. `CacheWrite` conta os tokens que o provedor gravou no cache dele. Se nem a rota nem o [catálogo de modelos](/pt-BR/guide/gateway/providers#models) tiver `CachedUSD` ou `CacheWriteUSD`, o gateway usará o preço normal de entrada para esses tokens. Sem `ReasoningUSD`, ele usará o preço de saída.
+As contagens de entrada e saída incluem tokens em cache e tokens de raciocínio. `CacheWrite` conta os tokens que o provedor gravou no cache dele. Se nem a rota nem o [catálogo de modelos](/pt-BR/guide/gateway/providers#models) tiver `CachedUSD` ou `CacheWriteUSD`, o gateway usará o preço normal de entrada para esses tokens. As [gravações em cache da Anthropic](/pt-BR/guide/gateway/routing#price-tiers) são uma exceção: elas custam mais, conforme o tempo de vida. Sem `ReasoningUSD`, ele usará o preço de saída.
 
 Em uma assinatura, o custo é o valor do uso a preços de tabela, e não uma cobrança do provedor. [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools#usage) mostra como compará-lo com a mensalidade.
 

@@ -307,7 +307,7 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 		// An estimate can attribute all input to the cache. The verified total
 		// replaces that breakdown when the two no longer agree.
 		if u := r.Usage; u.Cached > u.Input || u.CacheWrite > u.Input-u.Cached {
-			r.Usage.Cached, r.Usage.CacheWrite = 0, 0
+			r.Usage.Cached, r.Usage.CacheWrite, r.Usage.CacheWrite5m, r.Usage.CacheWrite1h = 0, 0, 0, 0
 		}
 	}
 	if in.Output != nil {

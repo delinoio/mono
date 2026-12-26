@@ -43,7 +43,7 @@ func TestNativeUsage(t *testing.T) {
 	cases := map[string]Usage{
 		`{"usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":3},"completion_tokens_details":{"reasoning_tokens":2},"cost":0.0000005}}`: {Input: 10, Output: 5, Cached: 3, Reasoning: 2, ChargeUSD: "0.0000005"},
 		`data: {"response":{"usage":{"input_tokens":4,"output_tokens":5,"input_tokens_details":{"cached_tokens":3}}}}`:                                                         {Input: 4, Output: 5, Cached: 3},
-		`{"usage":{"input_tokens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":4}}`:                                                           {Input: 6, Output: 4, Cached: 2, CacheWrite: 3},
+		`{"usage":{"input_tokens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":4}}`:                                                           {Input: 6, Output: 4, Cached: 2, CacheWrite: 3, CacheWrite5m: 3},
 		`{"usageMetadata":{"promptTokenCount":11,"cachedContentTokenCount":2,"candidatesTokenCount":13,"thoughtsTokenCount":5}}`:                                               {Input: 11, Output: 18, Cached: 2, Reasoning: 5},
 		`{"meta":{"billed_units":{"input_tokens":1,"output_tokens":2}}}`:                                                                                                       {Input: 1, Output: 2},
 		`{"usage":{"images":2,"audio_ms":90,"video_ms":10,"cost":"0"}}`:                                                                                                        {Images: 2, AudioMS: 90, VideoMS: 10, ChargeUSD: "0"},
@@ -53,9 +53,71 @@ func TestNativeUsage(t *testing.T) {
 			t.Errorf("%s got %+v %t", body, u, ok)
 		}
 	}
-	for _, bad := range []string{`{}`, `{"usage":{"input_tokens":null}}`, `{"usage":{"cost":"no"}}`, `{"usage":{"prompt_tokens":-1}}`, `{"usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":2}}}`, `data: {"type":"message_start","message":{"usage":{"input_tokens":25,"output_tokens":1}}}`, `{"type":"message_delta","usage":{"output_tokens":1}}`, `{"usage":{"input_tokens":9223372036854775807,"cache_read_input_tokens":2}}`} {
+	for _, bad := range []string{`{}`, `{"usage":{"input_tokens":null}}`, `{"usage":{"cost":"no"}}`, `{"usage":{"prompt_tokens":-1}}`, `{"usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":2}}}`, `data: {"type":"message_start","message":{"usage":{"input_tokens":25,"output_tokens":1}}}`, `{"type":"message_delta","usage":{"output_tokens":1}}`, `{"usage":{"input_tokens":1,"cache_creation_input_tokens":3,"cache_creation":{"ephemeral_1h_input_tokens":-1}}}`, `{"usage":{"input_tokens":9223372036854775807,"cache_read_input_tokens":2}}`} {
 		if _, ok := Parse([]byte(bad)); ok {
 			t.Errorf("accepted invalid or partial usage %s", bad)
+		}
+	}
+}
+
+// Anthropic bills a cache write by its lifetime: 1.25 times the input price for
+// 5 minutes and 2 times for 1 hour.
+func TestAnthropicCacheWriteCost(t *testing.T) {
+	price := Price{InputUSD: "0.000001", CachedUSD: "0.0000001", OutputUSD: "0.000005"}
+	const counts = `"input_tokens":1000,"cache_creation_input_tokens":3000,"cache_read_input_tokens":2000,"output_tokens":0`
+	for name, tc := range map[string]struct {
+		usage string
+		cost  int64
+	}{
+		"5-minute writes":           {counts + `,"cache_creation":{"ephemeral_5m_input_tokens":3000,"ephemeral_1h_input_tokens":0}`, 4950},
+		"1-hour writes":             {counts + `,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":3000}`, 7200},
+		"both lifetimes":            {counts + `,"cache_creation":{"ephemeral_5m_input_tokens":1000,"ephemeral_1h_input_tokens":2000}`, 6450},
+		"no reported lifetime":      {counts, 4950},
+		"total above the lifetimes": {counts + `,"cache_creation":{"ephemeral_1h_input_tokens":1000}`, 5700},
+		"lifetimes above the total": {counts + `,"cache_creation":{"ephemeral_1h_input_tokens":4000}`, 7200},
+		"no cache writes":           {`"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":2000,"output_tokens":0`, 1200},
+		"provider charge":           {counts + `,"cost":"0.0042"`, 4200},
+		"OpenAI cached tokens":      {`"prompt_tokens":3000,"prompt_tokens_details":{"cached_tokens":2000}`, 1200},
+		"OpenAI cache writes":       {`"prompt_tokens":3000,"prompt_tokens_details":{"cache_write_tokens":3000}`, 3000},
+		// Without input_tokens, the summary is not an Anthropic one.
+		"OpenAI summary with Anthropic counts": {`"prompt_tokens":0,"cache_creation_input_tokens":3000`, 3000},
+	} {
+		u, ok := Parse([]byte(`{"usage":{` + tc.usage + `}}`))
+		if !ok {
+			t.Errorf("%s: unparsed", name)
+			continue
+		}
+		if n, known := Cost(u, price); !known || n != tc.cost {
+			t.Errorf("%s: %+v cost %d %t, want %d", name, u, n, known, tc.cost)
+		}
+	}
+}
+
+func TestCacheWriteLifetimeRates(t *testing.T) {
+	short := Usage{Input: 3000, CacheWrite: 3000, CacheWrite5m: 3000}
+	long := Usage{Input: 3000, CacheWrite: 3000, CacheWrite1h: 3000}
+	price := func(write string) Price { return Price{InputUSD: "0.000001", CacheWriteUSD: write} }
+	tiered := Price{InputUSD: "0.000001", CacheWriteUSD: "0.000001", Tiers: []PriceTier{{AboveInput: 2999, InputUSD: "0.000002"}}}
+	for name, tc := range map[string]struct {
+		u     Usage
+		p     Price
+		cost  int64
+		known bool
+	}{
+		"own rate of a 5-minute write":   {short, price("0.0000015"), 4500, true},
+		"5-minute rate below the 1-hour": {long, price("0.00000125"), 6000, true},
+		"own rate above the 1-hour":      {long, price("0.000003"), 9000, true},
+		"free 5-minute writes":           {short, price("0"), 0, true},
+		"free 1-hour writes":             {long, price("0"), 0, true},
+		"5-minute tier rate":             {short, tiered, 7500, true},
+		"1-hour tier rate":               {long, tiered, 12000, true},
+		"no input rate for 1 hour":       {long, Price{CacheWriteUSD: "0.000001"}, 0, false},
+		"no rate":                        {short, Price{OutputUSD: "1"}, 0, false},
+		"lifetimes exceed writes":        {Usage{Input: 10, CacheWrite: 5, CacheWrite5m: 3, CacheWrite1h: 3}, price(""), 0, false},
+		"negative lifetime":              {Usage{Input: 10, CacheWrite: 5, CacheWrite1h: -1}, price(""), 0, false},
+	} {
+		if n, ok := Cost(tc.u, tc.p); n != tc.cost || ok != tc.known {
+			t.Errorf("%s: %d %t", name, n, ok)
 		}
 	}
 }

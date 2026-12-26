@@ -15,8 +15,9 @@ import (
 var ErrInvalid = errors.New("invalid metering parameters")
 
 // Price contains decimal USD per token or media unit. Empty rates are unknown.
-// Without overrides, cache reads, cache writes and reasoning tokens use the
-// ordinary token rates. CacheWriteUSD is one rate for all cache lifetimes.
+// Without overrides, cache reads and reasoning tokens use the ordinary token
+// rates. So do cache writes, except those with an Anthropic cache lifetime.
+// writeRate documents the rates of cache writes.
 type Price struct {
 	Free                                         bool
 	InputUSD, OutputUSD, CachedUSD, ReasoningUSD string
@@ -70,20 +71,63 @@ func (p Price) Validate() error {
 	return CheckTiers(ErrInvalid, p.Tiers, check)
 }
 
+// cacheLifetime is how long a provider keeps a cache write. Anthropic prices a
+// write as a multiple of the input price that depends on the lifetime.
+type cacheLifetime uint8
+
+const (
+	// noCacheLifetime marks writes of providers that do not price by lifetime.
+	noCacheLifetime cacheLifetime = iota
+	fiveMinutes
+	oneHour
+)
+
+// writeRate returns the rate of a cache write. p holds the rates of one tier.
+//
+// Without CacheWriteUSD, a write costs the input rate, or 1.25 times that rate
+// for a 5-minute lifetime. A 1-hour write costs 2 times the input rate, or
+// CacheWriteUSD when that is higher, because CacheWriteUSD usually holds the
+// 5-minute price of a catalog. A CacheWriteUSD of 0 states that the provider
+// does not charge for writes of any lifetime.
+func (p Price) writeRate(lifetime cacheLifetime) (*big.Rat, bool) {
+	own, known := amount(p.CacheWriteUSD)
+	if known && (lifetime != oneHour || own.Sign() == 0) {
+		return own, true
+	}
+	rate, ok := amount(p.InputUSD)
+	if !ok {
+		return nil, false
+	}
+	switch lifetime {
+	case fiveMinutes:
+		rate.Mul(rate, big.NewRat(5, 4))
+	case oneHour:
+		rate.Mul(rate, big.NewRat(2, 1))
+		if known && own.Cmp(rate) > 0 {
+			return own, true
+		}
+	}
+	return rate, true
+}
+
 // Input includes its disjoint Cached (cache read) and CacheWrite subsets.
 // Output includes its Reasoning subset. ChargeUSD is optional. An explicit
 // provider charge of "0" differs from an absent charge.
 type Usage struct {
 	Input, Output, Cached, Reasoning int64
 	CacheWrite                       int64 `json:",omitempty"`
-	Images, AudioMS, VideoMS         int64
-	ChargeUSD                        string
-	Incomplete                       bool
+	// CacheWrite5m and CacheWrite1h are disjoint subsets of CacheWrite that
+	// have an Anthropic cache lifetime.
+	CacheWrite5m, CacheWrite1h int64 `json:",omitempty"`
+	Images, AudioMS, VideoMS   int64
+	ChargeUSD                  string
+	Incomplete                 bool
 }
 
 func (u Usage) valid() bool {
 	if u.Input < 0 || u.Output < 0 || u.Cached < 0 || u.CacheWrite < 0 || u.Reasoning < 0 ||
 		u.Images < 0 || u.AudioMS < 0 || u.VideoMS < 0 || u.Cached > u.Input || u.CacheWrite > u.Input-u.Cached ||
+		u.CacheWrite5m < 0 || u.CacheWrite1h < 0 || u.CacheWrite5m > u.CacheWrite || u.CacheWrite1h > u.CacheWrite-u.CacheWrite5m ||
 		u.Reasoning > u.Output || u.Input > math.MaxInt64-u.Output {
 		return false
 	}
@@ -126,7 +170,6 @@ func Cost(u Usage, p Price) (int64, bool) {
 		{p.InputUSD, u.Input - u.Cached - u.CacheWrite, 1},
 		{p.OutputUSD, u.Output - u.Reasoning, 1},
 		{fallback(p.CachedUSD, p.InputUSD), u.Cached, 1},
-		{fallback(p.CacheWriteUSD, p.InputUSD), u.CacheWrite, 1},
 		{fallback(p.ReasoningUSD, p.OutputUSD), u.Reasoning, 1},
 		{p.ImageUSD, u.Images, 1},
 		{p.AudioSecondUSD, u.AudioMS, 1000},
@@ -140,6 +183,20 @@ func Cost(u Usage, p Price) (int64, bool) {
 			return 0, false
 		}
 		total.Add(total, rate.Mul(rate, big.NewRat(unit.count, unit.scale)))
+	}
+	for lifetime, count := range [...]int64{
+		noCacheLifetime: u.CacheWrite - u.CacheWrite5m - u.CacheWrite1h,
+		fiveMinutes:     u.CacheWrite5m,
+		oneHour:         u.CacheWrite1h,
+	} {
+		if count == 0 {
+			continue
+		}
+		rate, ok := p.writeRate(cacheLifetime(lifetime))
+		if !ok {
+			return 0, false
+		}
+		total.Add(total, rate.Mul(rate, big.NewRat(count, 1)))
 	}
 	return micros(total)
 }

@@ -56,7 +56,7 @@ Nos caminhos do Gemini, o nome do alias faz parte da URL. Use apenas letras, dí
 | `Context`                                      | Tamanho do contexto em tokens. Para um provedor real, defina o valor aqui ou no catálogo de modelos. Sem um valor, o gateway recusa a rota com `context_limit`. Uma rota simulada usa 8192.       |
 | `Features`                                     | Recursos compatíveis com o modelo: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Se uma solicitação precisar de um recurso que não esteja na lista, o gateway recusa a rota. |
 | `InputUSD`, `OutputUSD`                        | Preço em USD por token.                                                                                                                                                                           |
-| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Preço das leituras e gravações em cache e dos tokens de raciocínio. Por padrão, o preço de entrada se aplica ao cache e o de saída, ao raciocínio.                                                |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Preço de leituras e gravações em cache e de raciocínio. Por padrão: preço de entrada para o cache ([exceções](#price-tiers)) e de saída para raciocínio.                                          |
 | `Tiers`                                        | [Preços mais altos](#price-tiers) para solicitações com entradas grandes.                                                                                                                         |
 | `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Preço por imagem, por segundo de áudio e por segundo de vídeo.                                                                                                                                    |
 | `Free`                                         | `true` se a rota não tiver custo. Não é possível combinar esse campo com um preço.                                                                                                                |
@@ -94,8 +94,9 @@ Alguns modelos custam mais acima de determinado tamanho de entrada. `Tiers` desc
 - O tamanho da entrada inclui leituras e gravações em cache. O gateway usa a faixa mais alta que a solicitação ultrapassa.
 - Uma rota pode ter no máximo 16 faixas, com valores crescentes de `AboveInput`.
 - Uma faixa sem `InputUSD` ou `OutputUSD` mantém o preço normal da entrada ou da saída, respectivamente. Uma faixa com preço de entrada, mas sem preço de cache, usa o preço de entrada para o cache.
-- `CacheWriteUSD` é um preço único para todos os tempos de vida do cache. Se seus aplicativos usarem um tempo de vida mais longo com um preço mais alto, insira o preço mais alto.
-- `CacheWriteUSD` e `Tiers` exigem uma versão posterior à 0.3.0.
+- A Anthropic informa as gravações em cache em `cache_creation_input_tokens`, com tempo de vida de 5 minutos ou de 1 hora. Sem `CacheWriteUSD`, uma gravação de 5 minutos custa 1,25 vez o preço de entrada. Uma gravação de 1 hora custa 2 vezes o preço de entrada, ou `CacheWriteUSD`, se esse valor for mais alto. Um `CacheWriteUSD` igual a `0` torna todas as gravações gratuitas. Esses preços se aplicam a todos os provedores que informam as gravações em cache dessa forma. Se o seu provedor cobrar outro preço, insira-o em `CacheWriteUSD`.
+- Todas as outras gravações em cache custam `CacheWriteUSD` ou, sem esse valor, o preço de entrada.
+- `CacheWriteUSD` e `Tiers` exigem uma versão posterior à 0.3.0. Os preços por tempo de vida do cache exigem uma versão posterior à 0.6.4.
 
 Os preços de uma rota têm prioridade sobre os preços do catálogo de modelos. Se uma rota definir `InputUSD`, o gateway não usará os preços de cache nem as faixas do catálogo para essa rota.
 

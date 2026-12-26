@@ -45,7 +45,7 @@ printf '%s\n' '{
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-入力と出力のトークン数には、キャッシュされたトークンと推論トークンが含まれます。`CacheWrite` は、プロバイダーがキャッシュに書き込んだトークンの数です。ルートと[モデルカタログ](/ja/guide/gateway/providers#models)のどちらにも `CachedUSD` または `CacheWriteUSD` がない場合、ゲートウェイは該当するトークンに通常の入力料金を適用します。`ReasoningUSD` がない場合は、出力料金を適用します。
+入力と出力のトークン数には、キャッシュされたトークンと推論トークンが含まれます。`CacheWrite` は、プロバイダーがキャッシュに書き込んだトークンの数です。ルートと[モデルカタログ](/ja/guide/gateway/providers#models)のどちらにも `CachedUSD` または `CacheWriteUSD` がない場合、ゲートウェイは該当するトークンに通常の入力料金を適用します。ただし、[Anthropic のキャッシュ書き込み](/ja/guide/gateway/routing#price-tiers)は例外で、有効期間に応じたより高い料金が適用されます。`ReasoningUSD` がない場合は、出力料金を適用します。
 
 サブスクリプションの場合、費用は使用量を定価で計算した金額であり、プロバイダーからの請求額ではありません。プラン料金と比較する方法は、[自分のアカウントのプール](/ja/guide/gateway/account-pools#usage)を参照してください。
 

@@ -76,7 +76,7 @@ func TestNativeCacheWrites(t *testing.T) {
 		`{"usage":{"prompt_tokens":20,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":3,"cache_write_tokens":4},"cost":0.1}}`:                                                        {Input: 20, Output: 5, Cached: 3, CacheWrite: 4, ChargeUSD: "0.1"},
 		`{"usage":{"prompt_tokens":20,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":0,"cache_creation_input_tokens":4}}}`:                                                          {Input: 20, Output: 5, CacheWrite: 4},
 		`{"usage":{"prompt_tokens":20,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":15,"cache_write_tokens":40},"cost":0.1}}`:                                                      {Input: 20, Output: 5, Cached: 15, CacheWrite: 5, ChargeUSD: "0.1"},
-		`{"usage":{"input_tokens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"cache_creation":{"ephemeral_5m_input_tokens":1,"ephemeral_1h_input_tokens":2},"output_tokens":4}}`: {Input: 6, Output: 4, Cached: 2, CacheWrite: 3},
+		`{"usage":{"input_tokens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"cache_creation":{"ephemeral_5m_input_tokens":1,"ephemeral_1h_input_tokens":2},"output_tokens":4}}`: {Input: 6, Output: 4, Cached: 2, CacheWrite: 3, CacheWrite5m: 1, CacheWrite1h: 2},
 		`{"usageMetadata":{"promptTokenCount":11,"cachedContentTokenCount":2,"candidatesTokenCount":13}}`:                                                                                           {Input: 11, Output: 13, Cached: 2},
 	} {
 		if u, ok := Parse([]byte(body)); !ok || u != want {
@@ -110,6 +110,31 @@ func TestEstimateCacheWriteAndTier(t *testing.T) {
 	}
 }
 
+// A request that asks for a cache write reserves the price of its lifetime.
+func TestEstimateRequestedCacheLifetime(t *testing.T) {
+	price := Price{InputUSD: "0.000004", OutputUSD: "0.00002", BytesPerToken: 1}
+	for name, tc := range map[string]struct {
+		body        string
+		write       string
+		short, long int64
+		expected    int64
+	}{
+		"automatic":           {`{"cache_control":{"type":"ephemeral"},"prompt":"abcdefgh"}`, "", 8, 0, 40},
+		"block":               {`{"system":[{"type":"text","text":"abcd","cache_control":{"type":"ephemeral","ttl":"5m"}}]}`, "", 6, 0, 30},
+		"longest wins":        {`{"system":[{"text":"abcd","cache_control":{"type":"ephemeral","ttl":"1h"}}],"cache_control":{"type":"ephemeral"}}`, "", 0, 6, 48},
+		"catalog 5-minute":    {`{"cache_control":{"type":"ephemeral","ttl":"1h"},"prompt":"abcdefgh"}`, "0.000005", 0, 8, 64},
+		"free writes":         {`{"cache_control":{"type":"ephemeral","ttl":"1h"},"prompt":"abcdefgh"}`, "0", 0, 0, 32},
+		"other cache_control": {`{"cache_control":"none","prompt":"abcdefgh"}`, "", 0, 0, 32},
+	} {
+		p := price
+		p.CacheWriteUSD = tc.write
+		q := Estimate([]byte(tc.body), 0, p)
+		if !q.Known || q.CacheWrite != tc.short+tc.long || q.CacheWrite5m != tc.short || q.CacheWrite1h != tc.long || q.Expected != tc.expected {
+			t.Errorf("%s: %+v", name, q)
+		}
+	}
+}
+
 // Records written before these fields existed keep their meaning and form.
 func TestPriceStoredForm(t *testing.T) {
 	raw, err := json.Marshal(Record{Price: Price{InputUSD: "1"}, Usage: Usage{Input: 1}})
@@ -125,7 +150,9 @@ func TestPriceStoredForm(t *testing.T) {
 			t.Error("empty rate stored:", name)
 		}
 	}
-	if _, ok := stored.Usage["CacheWrite"]; ok {
-		t.Error("empty quantity stored")
+	for _, name := range []string{"CacheWrite", "CacheWrite5m", "CacheWrite1h"} {
+		if _, ok := stored.Usage[name]; ok {
+			t.Error("empty quantity stored:", name)
+		}
 	}
 }

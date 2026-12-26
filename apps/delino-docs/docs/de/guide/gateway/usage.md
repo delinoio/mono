@@ -45,7 +45,7 @@ Eine Schätzung geht von 4 Byte pro Eingabetoken und höchstens 256 Ausgabetoken
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-Die Eingabe- und Ausgabezahlen enthalten auch zwischengespeicherte Tokens und Reasoning-Tokens. `CacheWrite` zählt die Token, die der Anbieter in seinen Cache geschrieben hat. Wenn weder die Route noch der [Modellkatalog](/de/guide/gateway/providers#models) `CachedUSD` oder `CacheWriteUSD` enthält, verwendet das Gateway für diese Tokens den normalen Eingabepreis. Ohne `ReasoningUSD` verwendet es den Ausgabepreis.
+Die Eingabe- und Ausgabezahlen enthalten auch zwischengespeicherte Tokens und Reasoning-Tokens. `CacheWrite` zählt die Token, die der Anbieter in seinen Cache geschrieben hat. Wenn weder die Route noch der [Modellkatalog](/de/guide/gateway/providers#models) `CachedUSD` oder `CacheWriteUSD` enthält, verwendet das Gateway für diese Tokens den normalen Eingabepreis. [Cache-Schreibvorgänge von Anthropic](/de/guide/gateway/routing#price-tiers) sind eine Ausnahme: Sie kosten je nach Laufzeit mehr. Ohne `ReasoningUSD` verwendet es den Ausgabepreis.
 
 Bei einem Abonnement sind die Kosten der Wert der Nutzung zu Listenpreisen und keine Forderung des Anbieters. [Pools aus eigenen Konten](/de/guide/gateway/account-pools#usage) zeigt, wie Sie diesen Wert mit der Tarifgebühr vergleichen.
 
