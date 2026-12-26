@@ -640,9 +640,9 @@ importers:
 
   cmds/byoa: {}
 
-  cmds/delino-gateway: {}
+  cmds/delino: {}
 
-  cmds/ownsand: {}
+  cmds/delino-gateway: {}
 
   cmds/ownsand-agent: {}
 

@@ -19,7 +19,7 @@ import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 const baseEnv = isolateGitEnvironment({ ...process.env });
 const skip = process.platform === "win32" && "the CI scripts run on Linux";
 const binary = {
-  name: "ownsand-cli",
+  name: "delino-cli",
   version: "0.0.0",
   deploy: {
     target: "github-release",
@@ -52,9 +52,9 @@ function run(
   for (const [name, content] of Object.entries(files)) {
     writeFileSync(join(dir, ".changeset", name), content);
   }
-  mkdirSync(join(dir, "cmds/ownsand"), { recursive: true });
+  mkdirSync(join(dir, "cmds/delino"), { recursive: true });
   writeFileSync(
-    join(dir, "cmds/ownsand/package.json"),
+    join(dir, "cmds/delino/package.json"),
     JSON.stringify(manifest),
   );
   writeFileSync(join(dir, "LICENSE"), "Fixture license\n");
@@ -150,7 +150,7 @@ exit 99
 const base = { "README.md": "# Changesets\n", "config.json": "{}\n" };
 const pending = {
   ...base,
-  "brave.md": '---\n"ownsand-cli": patch\n---\n\nx\n',
+  "brave.md": '---\n"delino-cli": patch\n---\n\nx\n',
 };
 const release = (newVersion, type = "patch") => ({
   name: binary.name,
@@ -194,7 +194,7 @@ test(
       manifest: { ...binary, deploy: { target: "invalid" } },
     });
     assert.equal(result.status, 2, result.stdout + result.stderr);
-    assert.match(result.stderr, /ownsand-cli: deploy\.target must be one of/);
+    assert.match(result.stderr, /delino-cli: deploy\.target must be one of/);
     assert.equal(result.calls, "");
   },
 );
@@ -261,7 +261,7 @@ test(
     assert.equal(result.status, 2, result.stdout + result.stderr);
     assert.match(
       result.stderr,
-      /ownsand-cli: .*MAJOR\.MINOR\.PATCH.*0\.0\.1-next\.0/,
+      /delino-cli: .*MAJOR\.MINOR\.PATCH.*0\.0\.1-next\.0/,
     );
     assert.equal(result.calls, statusCall);
     assert.equal(result.branches, `release-base ${result.head}`);
@@ -270,7 +270,7 @@ test(
 
 test("versions stable and none binary releases", { skip }, (t) => {
   for (const [plannedRelease, binaries] of [
-    [release("0.0.1"), ["ownsand-cli"]],
+    [release("0.0.1"), ["delino-cli"]],
     [release("0.0.0", "none"), []],
   ]) {
     const result = run(t, pending, { releases: [plannedRelease] });

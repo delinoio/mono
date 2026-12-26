@@ -610,7 +610,7 @@ test("changes to declared release files select changesets", async (t) => {
 test("failed manifest reads preserve other packages' release inputs", async (t) => {
   for (const manifestPath of [
     "apps/unrelated/package.json",
-    "cmds/ownsand/package.json",
+    "cmds/delino/package.json",
   ]) {
     for (const failingPath of [manifestPath, `${manifestPath}/placeholder`]) {
       await t.test(failingPath, (t) => {
@@ -956,7 +956,7 @@ const WORKSPACE_TRAILING_SETTING = "onlyBuiltDependencies:\n  - esbuild\n";
 const WORKSPACE_GLOB_PATTERN =
   /^([^*/\s!.][^*/\s!]*(?:\/[^*/\s!.][^*/\s!]*)*)\/\*$/;
 // A planner-supported single package entry is a plain directory path of one
-// or more segments without a wildcard (such as "cmds/ownsand"). The planner
+// or more segments without a wildcard (such as "cmds/delino"). The planner
 // lists these directories in `workspacePackageDirs`.
 const WORKSPACE_DIR_PATTERN = /^([^*/\s!.][^*/\s!]*(?:\/[^*/\s!.][^*/\s!]*)*)$/;
 
@@ -1123,9 +1123,9 @@ test("workspace roots cross-check detects a root after a column-zero comment", (
 test("workspace parser reads single package directories", () => {
   assert.deepEqual(
     workspaceEntries(
-      "packages:\n  - apps/*\n  - cmds/ownsand\n  - 'cmds/ownsand-agent' # note\n",
+      "packages:\n  - apps/*\n  - cmds/delino\n  - 'cmds/ownsand-agent' # note\n",
     ),
-    { roots: ["apps"], dirs: ["cmds/ownsand", "cmds/ownsand-agent"] },
+    { roots: ["apps"], dirs: ["cmds/delino", "cmds/ownsand-agent"] },
   );
 });
 
@@ -1144,7 +1144,7 @@ test("workspace cross-check accepts split roots and single package directories",
       "  - apps/*",
       "  - # root\n\n# column-zero comment\n    # indented comment\n    'apps/*' # note",
     )
-    .replace("  - cmds/ownsand\n", '  -\n    "cmds/ownsand"\n');
+    .replace("  - cmds/delino\n", '  -\n    "cmds/delino"\n');
   const manifest = `${split}${WORKSPACE_TRAILING_SETTING}`;
   assert.deepEqual(workspaceEntries(manifest), workspaceEntries(inline));
   sortedWorkspaceRootsMatch(manifest);
