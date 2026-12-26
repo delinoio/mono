@@ -301,7 +301,7 @@ var goBuildSteps = buildSteps{
 	moduleRoot: findModuleRoot,
 	budget:     goBuildBudget,
 	build: func(root, dir string, budget buildBudget) error {
-		return runBuildCommand(budget, root, nil, "go", "build", "-buildvcs=false", "-o", dir+string(filepath.Separator),
+		return runBuildCommand(budget, root, nil, "go", "build", "-buildvcs=false", "-ldflags=-X main.useTestReleaseCatalog=1", "-o", dir+string(filepath.Separator),
 			"./servers/ownsand-api/cmd/ownsand-api", "./cmds/ownsand-agent", "./cmds/ownsand-guest", "./cmds/delino")
 	},
 }
