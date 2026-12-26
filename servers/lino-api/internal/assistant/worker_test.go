@@ -167,7 +167,7 @@ func setup(t *testing.T) *fixture {
 	t.Cleanup(server.Close)
 	var lock sync.Mutex
 	f.worker = Worker{Endpoint: server.URL, Token: func(context.Context) (string, error) { return "machine", nil }, Now: func() time.Time { return f.now }, Memory: f.memory,
-		Update: func(ctx context.Context, owner string, fn func(*State) error) error {
+		Update: func(ctx context.Context, owner string, fn func(*State, Documents) error) error {
 			lock.Lock()
 			defer lock.Unlock()
 			if owner != testOwner {
@@ -182,7 +182,7 @@ func setup(t *testing.T) *fixture {
 			if err := json.Unmarshal(raw, &next); err != nil {
 				return err
 			}
-			if err := fn(&next); err != nil {
+			if err := fn(&next, f.memory); err != nil {
 				return err
 			}
 			f.state = next
@@ -347,5 +347,21 @@ func TestCancelUnconfirmedCreation(t *testing.T) {
 	f.tick()
 	if f.crew.starts != 1 || len(f.crew.sessions) != 0 || f.crew.removals != 1 || len(f.state.Cleanup) != 0 {
 		t.Fatal("lost or duplicated cancellation")
+	}
+}
+
+func TestCanceledRecallCannotSaveDocument(t *testing.T) {
+	f := setup(t)
+	v := turn{ID: newID(t), Operation: recall, Execution: f.state.Execution, SessionID: newID(t)}
+	f.state.Turns = []turn{v}
+	if err := f.state.Configure(f.state.Settings, Execution{}); err != nil {
+		t.Fatal(err)
+	}
+	r := result{Text: "Itinerary", Document: &struct{ Title, Text string }{"Trip", "Canceled details"}}
+	if err := f.worker.finish(t.Context(), testOwner, v, r, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.memory.documents) != 0 {
+		t.Fatal("canceled turn left a document")
 	}
 }

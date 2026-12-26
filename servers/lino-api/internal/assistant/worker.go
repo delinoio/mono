@@ -19,7 +19,7 @@ import (
 // Worker runs one bounded tick for a leased owner. Update serializes each
 // transition under a row lock and rolls back on error.
 type Worker struct {
-	Update     func(context.Context, string, func(*State) error) error
+	Update     func(context.Context, string, func(*State, Documents) error) error
 	Memory     Memories
 	Token      func(context.Context) (string, error)
 	Endpoint   string
@@ -40,7 +40,7 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 	now := w.now()
 	var ready []turn
 	var cleanupQueue []cleanup
-	if err := w.Update(ctx, owner, func(s *State) error {
+	if err := w.Update(ctx, owner, func(s *State, _ Documents) error {
 		var err error
 		ready, err = s.reserve(now)
 		if err != nil {
@@ -65,7 +65,7 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 	c, err := w.client(ctx, owner)
 	if err != nil {
 		slog.WarnContext(ctx, "lino_credential_unavailable")
-		return w.Update(ctx, owner, func(s *State) error {
+		return w.Update(ctx, owner, func(s *State, _ Documents) error {
 			for _, v := range ready {
 				if current := s.find(v.ID); current != nil {
 					if err := s.blocked(now, current, "Model access is temporarily unavailable.", now.Add(retryInterval)); err != nil {
@@ -96,7 +96,7 @@ func (w *Worker) Tick(ctx context.Context, owner string) error {
 			if err != nil {
 				slog.WarnContext(ctx, "lino_session_cleanup_failed", "code", connect.CodeOf(err).String())
 			}
-			if updateErr := w.Update(ctx, owner, func(s *State) error {
+			if updateErr := w.Update(ctx, owner, func(s *State, _ Documents) error {
 				i := slices.Index(s.Cleanup, item)
 				if i < 0 {
 					return nil
@@ -143,7 +143,7 @@ func (w *Worker) advance(ctx context.Context, c client, v turn) error {
 			}
 		}
 		var start bool
-		err := w.Update(ctx, c.owner, func(s *State) error {
+		err := w.Update(ctx, c.owner, func(s *State, _ Documents) error {
 			current := s.find(v.ID)
 			if current == nil {
 				return nil
@@ -169,7 +169,7 @@ func (w *Worker) advance(ctx context.Context, c client, v turn) error {
 	if v.SessionID == "" {
 		v.SessionID = session.GetSessionId()
 		var current bool
-		if err := w.Update(ctx, c.owner, func(s *State) error {
+		if err := w.Update(ctx, c.owner, func(s *State, _ Documents) error {
 			run := s.find(v.ID)
 			if run == nil {
 				// Cancellation already queued cleanup by the creation key.
@@ -199,7 +199,7 @@ func (w *Worker) advance(ctx context.Context, c client, v turn) error {
 	case crew.SessionState_SESSION_STATE_QUEUED, crew.SessionState_SESSION_STATE_RESUME_QUEUED:
 		return w.retry(ctx, c.owner, v, "Waiting for an available execution device.")
 	case crew.SessionState_SESSION_STATE_STARTING, crew.SessionState_SESSION_STATE_RUNNING, crew.SessionState_SESSION_STATE_RESUMING:
-		return w.Update(ctx, c.owner, func(s *State) error {
+		return w.Update(ctx, c.owner, func(s *State, _ Documents) error {
 			if cur := s.find(v.ID); cur != nil {
 				cur.LastProblem = ""
 				if t := s.task(v.TaskID); t != nil {
@@ -226,23 +226,13 @@ func (w *Worker) advance(ctx context.Context, c client, v turn) error {
 	if err != nil {
 		return w.handleError(ctx, c.owner, v, err)
 	}
-	if r.Document != nil {
-		doc, err := w.Memory.SaveGenerated(ctx, c.owner, memory.Input{RequestID: v.ID, Text: r.Document.Text, Title: r.Document.Title, RelatedIDs: r.MemoryIDs})
-		if err != nil {
-			if errors.Is(err, memory.ErrInvalid) || errors.Is(err, memory.ErrNotFound) || errors.Is(err, memory.ErrConflict) {
-				return w.finish(ctx, c.owner, v, result{}, "I could not save the requested document.")
-			}
-			return w.retry(ctx, c.owner, v, "Saving the requested document is temporarily unavailable.")
-		}
-		r.MemoryIDs = append(r.MemoryIDs, doc.ID)
-	}
 	return w.finish(ctx, c.owner, v, r, "")
 }
 
 func (w *Worker) handleError(ctx context.Context, owner string, v turn, err error) error {
 	slog.WarnContext(ctx, "lino_turn_failed", "turn_id", v.ID, "operation", v.Operation, "code", connect.CodeOf(err).String())
 	if errors.Is(err, errDenied) {
-		return w.Update(ctx, owner, func(s *State) error {
+		return w.Update(ctx, owner, func(s *State, _ Documents) error {
 			if s.find(v.ID) == nil {
 				return nil
 			}
@@ -274,7 +264,7 @@ func (w *Worker) handleError(ctx context.Context, owner string, v turn, err erro
 }
 
 func (w *Worker) retry(ctx context.Context, owner string, v turn, why string) error {
-	return w.Update(ctx, owner, func(s *State) error {
+	return w.Update(ctx, owner, func(s *State, _ Documents) error {
 		if cur := s.find(v.ID); cur != nil {
 			now := w.now()
 			return s.blocked(now, cur, why, now.Add(retryInterval))
@@ -284,11 +274,23 @@ func (w *Worker) retry(ctx context.Context, owner string, v turn, why string) er
 }
 
 func (w *Worker) finish(ctx context.Context, owner string, v turn, r result, problem string) error {
-	return w.Update(ctx, owner, func(s *State) error {
-		if s.find(v.ID) == nil {
+	return w.Update(ctx, owner, func(s *State, docs Documents) error {
+		current := s.find(v.ID)
+		if current == nil {
 			return nil
 		}
 		now := w.now()
+		if r.Document != nil {
+			doc, err := docs.SaveGenerated(ctx, owner, memory.Input{RequestID: v.ID, Text: r.Document.Text, Title: r.Document.Title, RelatedIDs: r.MemoryIDs})
+			switch {
+			case err == nil:
+				r.MemoryIDs = append(r.MemoryIDs, doc.ID)
+			case errors.Is(err, memory.ErrInvalid), errors.Is(err, memory.ErrNotFound), errors.Is(err, memory.ErrConflict):
+				problem = "I could not save the requested document."
+			default:
+				return s.blocked(now, current, "Saving the requested document is temporarily unavailable.", now.Add(retryInterval))
+			}
+		}
 		s.cancel(func(t turn) bool { return t.ID == v.ID }, now)
 		if problem != "" {
 			return s.gap(now, v, problem)
@@ -304,7 +306,7 @@ func (w *Worker) finish(ctx context.Context, owner string, v turn, r result, pro
 // A new creation key is safe only for a known terminal session. The same
 // authenticated owner, request and deadline still apply after a queue timeout.
 func (w *Worker) requeue(ctx context.Context, owner string, v turn) error {
-	return w.Update(ctx, owner, func(s *State) error {
+	return w.Update(ctx, owner, func(s *State, _ Documents) error {
 		if s.find(v.ID) == nil {
 			return nil
 		}

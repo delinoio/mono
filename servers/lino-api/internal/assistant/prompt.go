@@ -15,6 +15,10 @@ import (
 type Memories interface {
 	Context(context.Context, string, string, int) ([]memory.Evidence, error)
 	ContextByIDs(context.Context, string, []string) ([]memory.Evidence, error)
+}
+
+// Documents is bound to the owner transaction that applies the result.
+type Documents interface {
 	SaveGenerated(context.Context, string, memory.Input) (memory.Evidence, error)
 }
 

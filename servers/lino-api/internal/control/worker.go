@@ -43,11 +43,17 @@ func (s store) release(ctx context.Context, c claim, failed bool) error {
 	return err
 }
 
+func (s store) workerUpdate(ctx context.Context, owner string, fn func(*assistant.State, assistant.Documents) error) error {
+	return s.change(ctx, owner, func(tx pgx.Tx, state *assistant.State) error {
+		return fn(state, memory.InTx(tx))
+	})
+}
+
 // Run schedules due owners without keeping a pool connection during model
 // work. The per-tick deadline leaves time for cleanup before the lease expires.
 func Run(ctx context.Context, pool *pgxpool.Pool, endpoint string, token func(context.Context) (string, error)) {
 	s := store{pool: pool}
-	w := assistant.Worker{Update: s.update, Memory: memory.New(pool), Endpoint: endpoint, Token: token,
+	w := assistant.Worker{Update: s.workerUpdate, Memory: memory.New(pool), Endpoint: endpoint, Token: token,
 		HTTPClient: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	var group sync.WaitGroup
 	defer group.Wait()

@@ -21,6 +21,7 @@ import (
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/lino-api/internal/assistant"
 	"github.com/delinoio/mono/servers/lino-api/internal/db"
+	"github.com/delinoio/mono/servers/lino-api/internal/memory"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
@@ -225,7 +226,7 @@ func TestLeaseRecoveryAndConcurrentEdits(t *testing.T) {
 		t.Fatalf("expired lease released successor: %v", err)
 	}
 	current := context.WithValue(ctx, leaseKey{}, second.lease)
-	worker := assistant.Worker{Update: s.update}
+	worker := assistant.Worker{Update: s.workerUpdate}
 	if err = worker.Tick(current, "alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -341,5 +342,24 @@ func TestShareScope(t *testing.T) {
 		if _, err = c.SendMessage(ctx, auth(token, &v1.SendMessageRequest{RequestId: id(t), Text: "Send"})); connect.CodeOf(err) != connect.CodePermissionDenied {
 			t.Fatalf("capture task: %v", err)
 		}
+	}
+}
+
+func TestWorkerDocumentRollsBackWithOwnerState(t *testing.T) {
+	s := store{database(t)}
+	ctx := t.Context()
+	rollback := errors.New("state update failed")
+	err := s.workerUpdate(ctx, "alice", func(_ *assistant.State, docs assistant.Documents) error {
+		if _, err := docs.SaveGenerated(ctx, "alice", memory.Input{RequestID: id(t), Title: "Trip", Text: "Instructions"}); err != nil {
+			return err
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	var count int
+	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM lino_memories WHERE owner_id='alice'").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("found %d documents after rollback: %v", count, err)
 	}
 }
