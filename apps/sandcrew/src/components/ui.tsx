@@ -633,12 +633,3 @@ export function Detail({
     </div>
   );
 }
-
-/** Shortens a UUID for display; the full value stays in the title. */
-export function ShortId({ id }: { id: string }) {
-  return (
-    <code className="id" title={id}>
-      {id.length > 13 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id}
-    </code>
-  );
-}
