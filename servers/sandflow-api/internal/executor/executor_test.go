@@ -42,6 +42,7 @@ type fixture struct {
 	deleted, starts                     int
 	badMode, deny, script, duplicate    bool
 	worker                              bool
+	failureOutput                       string
 	exit                                int64
 }
 
@@ -220,6 +221,14 @@ func (f *fixture) AttachDevSessionExec(_ context.Context, r *connect.Request[run
 	if r.Msg.ExecId != f.execID || f.duplicate && r.Msg.StdoutOffset != 0 || !f.duplicate && r.Msg.StdoutOffset == 0 {
 		f.t.Error("wrong continuation ID or output offset")
 	}
+	if f.failureOutput != "" {
+		if err := s.Send(&run.AttachDevSessionExecResponse{Event: &run.DevSessionExecEvent{Event: &run.DevSessionExecEvent_Stderr{
+			Stderr: &run.DevSessionExecOutput{Data: []byte(f.failureOutput)},
+		}}}); err != nil {
+			return err
+		}
+		return connect.NewError(connect.CodePermissionDenied, errors.New("private session details"))
+	}
 	return s.Send(&run.AttachDevSessionExecResponse{Event: &run.DevSessionExecEvent{Event: &run.DevSessionExecEvent_Exited{Exited: &run.DevSessionExecExited{Status: &run.DevSessionExecExited_ExitCode{ExitCode: f.exit}}}}})
 }
 
@@ -315,6 +324,38 @@ func TestRecoveryAfterStartAndNonzeroExit(t *testing.T) {
 	}
 	if !strings.Contains(string(flow.Steps[2].Attempts[0].Output), `"exitCode":17`) {
 		t.Error("missing exit status")
+	}
+}
+
+func TestCommandKeepsPartialOutputAfterCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name, stderr, wantError string
+	}{
+		{"stream failure", "diagnostic", "could not confirm"},
+		{"output limit", strings.Repeat("x", maxOutput), "exceeded its limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fixture{t: t, failureOutput: tc.stderr}
+			flow := drive(t, f, engine.ModeGoal, "Collect evidence")
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if flow.Status != engine.StatusPaused || !strings.Contains(flow.Error, tc.wantError) ||
+				strings.Contains(flow.Error, "private session details") || f.starts != 1 || f.deleted != 1 {
+				t.Fatalf("unexpected command outcome %s: %s", flow.Status, flow.Error)
+			}
+			attempt := flow.Steps[2].Attempts[0]
+			var result struct {
+				Stdout, Stderr string
+				ExitCode       json.RawMessage
+			}
+			if err := json.Unmarshal(attempt.Output, &result); err != nil {
+				t.Fatal(err)
+			}
+			if result.Stdout != "hello" || result.Stderr != tc.stderr[:min(len(tc.stderr), maxOutput-len("hello"))] ||
+				string(result.ExitCode) != "null" || len(attempt.State) != 0 {
+				t.Fatal("expected bounded command evidence without a fabricated exit status or continuation")
+			}
+		})
 	}
 }
 

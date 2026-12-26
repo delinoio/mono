@@ -125,15 +125,17 @@ var errOutputIncomplete = errors.New("command output was truncated or exceeded i
 
 func (x *execution) capture(limit int) func(sandrun.ExecEvent) error {
 	return func(event sandrun.ExecEvent) error {
-		if len(x.Stdout)+len(x.Stderr)+len(event.Data) > limit {
-			return errOutputIncomplete
-		}
+		remaining := max(0, limit-len(x.Stdout)-len(x.Stderr))
+		data := event.Data[:min(len(event.Data), remaining)]
 		switch event.Kind {
 		case sandrun.ExecEventStdout:
-			x.Stdout = append(x.Stdout, event.Data...)
+			x.Stdout = append(x.Stdout, data...)
 		case sandrun.ExecEventStderr:
-			x.Stderr = append(x.Stderr, event.Data...)
+			x.Stderr = append(x.Stderr, data...)
 		case sandrun.ExecEventOutputTruncated:
+			return errOutputIncomplete
+		}
+		if len(data) < len(event.Data) {
 			return errOutputIncomplete
 		}
 		return nil
@@ -191,24 +193,19 @@ func (b *bound) execute(ctx context.Context, req engine.Request, x *execution) b
 			StdoutOffset: int64(len(x.Stdout)), StderrOffset: int64(len(x.Stderr)), OnEvent: x.capture(limit),
 		})
 	}
-	if err != nil {
-		switch {
-		case errors.Is(err, errOutputIncomplete):
-			x.Error = "SandRun output was truncated or exceeded its limit."
-		case errors.Is(err, context.DeadlineExceeded) && stream.Err() != nil:
-			x.Attach = true
-			// A partial 4 MiB SJE journal in base64 can exceed the durable
-			// state limit. Re-read it from offset zero on the next attach.
-			if len(x.Stdout)+len(x.Stderr) > 3<<20 {
-				x.Stdout, x.Stderr = nil, nil
-			}
-			return false
-		default:
-			x.Error = "SandRun could not confirm the command result (" + connect.CodeOf(err).String() + "). Check its effects before retrying."
-		}
-		return true
-	}
 	switch {
+	case errors.Is(err, errOutputIncomplete):
+		x.Error = "SandRun output was truncated or exceeded its limit."
+	case errors.Is(err, context.DeadlineExceeded) && stream.Err() != nil:
+		x.Attach = true
+		// A partial 4 MiB SJE journal in base64 can exceed the durable
+		// state limit. Re-read it from offset zero on the next attach.
+		if len(x.Stdout)+len(x.Stderr) > 3<<20 {
+			x.Stdout, x.Stderr = nil, nil
+		}
+		return false
+	case err != nil:
+		x.Error = "SandRun could not confirm the command result (" + connect.CodeOf(err).String() + "). Check its effects before retrying."
 	case result.Incomplete:
 		x.Error = "Incomplete SandRun output."
 	case result.TimedOut:
@@ -219,7 +216,12 @@ func (b *bound) execute(ctx context.Context, req engine.Request, x *execution) b
 		x.Error = "The command exited with a nonzero status."
 	}
 	if req.Kind == engine.KindCommand {
-		x.Output, _ = json.Marshal(map[string]any{"stdout": string(x.Stdout), "stderr": string(x.Stderr), "exitCode": result.ExitCode})
+		// A terminal stream error can leave evidence but no exit status.
+		var exitCode *int64
+		if result != nil {
+			exitCode = result.ExitCode
+		}
+		x.Output, _ = json.Marshal(map[string]any{"stdout": string(x.Stdout), "stderr": string(x.Stderr), "exitCode": exitCode})
 	} else if x.Error == "" {
 		decoded, err := sje.Decode(script, x.Stdout)
 		if err != nil {
