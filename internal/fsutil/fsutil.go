@@ -904,7 +904,7 @@ var errRootStatPanic = errors.New("os.Root.Stat panicked")
 // Windows; on other systems recoverStat returns the result of stat
 // unchanged. Remove recoverStat when go.mod requires a Go version in which
 // os.Root.Stat returns a result or an error for such a link on Windows. The
-// doInRoot source in Go 1.26.1 through 1.26.11 and in Go 1.27.4 compares
+// doInRoot source in Go 1.26.1 through 1.26.12 and in Go 1.27.4 compares
 // len(newparts) < i without the equal case.
 func recoverStat(stat func() (fs.FileInfo, error)) (_ fs.FileInfo, err error) {
 	defer func() {
