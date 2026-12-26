@@ -204,10 +204,7 @@ function fixture(t, scratchName, relativeScratch = false) {
     "sandcrew",
     "byoa",
   ]) {
-    const pkgDir =
-      pkg === "gateway"
-        ? join(repo, "oss/gateway/proto")
-        : join(repo, "protos", "delino", pkg);
+    const pkgDir = join(repo, "protos", "delino", pkg);
     write(join(pkgDir, "buf.gen.yaml"), "version: v2\n");
     write(join(pkgDir, "v1", "gen_pb.ts"), `ts delino/${pkg}\n`);
     const plugin = join(pkgDir, "node_modules", ".bin", "protoc-gen-es");

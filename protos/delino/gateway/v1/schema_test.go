@@ -8,7 +8,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	gatewayv1 "github.com/delinoio/mono/oss/gateway/proto/v1"
+	gatewayv1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 )
 
 // Both selectors of ExecuteRequest must identify the same command.

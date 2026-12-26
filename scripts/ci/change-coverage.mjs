@@ -26,7 +26,10 @@ import { createRequire } from "node:module";
 import { posix } from "node:path";
 import { parseArgs } from "node:util";
 import { isChangesetFile } from "./deploy-plan.mjs";
-import { readWorkspacePackages } from "./workspace-packages.mjs";
+import {
+  gatewaySourceDirs,
+  readWorkspacePackages,
+} from "./workspace-packages.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
 export const CoverageProblem = Object.freeze({
@@ -87,7 +90,7 @@ export function coverageProblems({
   const roots = packages.flatMap((pkg) => {
     // The Gateway command releases the entire self-hosted project.
     if (pkg.dir === "oss/gateway/cmd/delino-gateway")
-      return [{ ...pkg, dir: "oss/gateway" }];
+      return gatewaySourceDirs.map((dir) => ({ ...pkg, dir }));
     // The BYOA command releases the Go code of its project. The npm packages
     // and the Rust crate in the same directory are not part of it.
     if (pkg.dir === "oss/byoa/cmd/byoa")

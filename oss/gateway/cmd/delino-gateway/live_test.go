@@ -22,8 +22,8 @@ import (
 	"connectrpc.com/connect"
 	gateway "github.com/delinoio/mono/oss/gateway"
 	"github.com/delinoio/mono/oss/gateway/internal/login"
-	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
-	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/jackc/pgx/v5"
 )
 

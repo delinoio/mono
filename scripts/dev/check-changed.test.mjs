@@ -41,7 +41,7 @@ test("Gateway binding changes select protobuf validation", () => {
   const steps = selectSteps(
     { ...none, go: true },
     {
-      paths: ["oss/gateway/proto/v1/management_pb.ts"],
+      paths: ["protos/delino/gateway/v1/management_pb.ts"],
       goPackages: ["./..."],
     },
   );
@@ -239,7 +239,7 @@ test("an excluded package that this host imports selects the module", (t) => {
 
 test("Gateway schema edits also test the console and the embedded build", () => {
   assert.deepEqual(
-    workspaceFilter(["oss/gateway/proto/v1/management.proto"], "b"),
+    workspaceFilter(["protos/delino/gateway/v1/management.proto"], "b"),
     [
       "--filter=...[b]",
       "--filter=@delino-gateway/gateway",

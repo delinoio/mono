@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Generate and check the repository protobuf schemas under protos/,
-# oss/gateway/proto/ and oss/delidev/proto/ with a pinned buf CLI. The owning contract is docs/protos-ownsand-api-contract.md.
+# Generate and check the repository protobuf schemas under protos/ and
+# oss/delidev/proto/ with a pinned buf CLI. The owning contract is
+# docs/protos-ownsand-api-contract.md.
 #
 # Usage:
 #   scripts/protos.sh generate          Format the schemas and regenerate the
@@ -37,8 +38,8 @@ fi
 root="$(git rev-parse --show-toplevel)"
 readonly root
 readonly protos_dir="$root/protos"
-# TypeScript targets: paths in the Buf module. Each path maps to a
-# workspace package that owns its template `buf.gen.yaml`,
+# TypeScript targets: schema paths under protos/. Each schema path is also
+# the directory of a workspace package that owns its template `buf.gen.yaml`,
 # its pinned protoc-gen-es and the generated `*_pb.ts` bindings next to the
 # schemas.
 # - delino/ownsand: @delino/ownsand-protos
@@ -319,8 +320,8 @@ release_generate_lock() {
   fi
 }
 
-# Keep the public delino/gateway/v1 and delino/delidev/v1 import paths when
-# the schemas live outside protos/. Only the temporary Buf module contains symbolic links.
+# Keep the public delino/delidev/v1 import path while its schemas live
+# outside protos/. Only the temporary Buf module contains symbolic links.
 prepare_module() {
   make_scratch_dir
   local module="$scratch_dir/module" path
@@ -333,7 +334,6 @@ prepare_module() {
   for path in "$protos_dir"/delino/*; do
     ln -s "$path" "$module/delino/"
   done
-  ln -s "$root/oss/gateway/proto" "$module/delino/gateway"
   ln -s "$root/oss/delidev/proto" "$module/delino/delidev"
 }
 
@@ -342,18 +342,9 @@ buf() {
 }
 
 # The template and plugin come from the package that owns the schemas.
-buf_package() {
-  if [[ "$1" == delino/gateway ]]; then
-    echo "oss/gateway/proto"
-  else
-    echo "protos/$1"
-  fi
-}
-
 buf_generate_ts() {
   local schemas="$1" out="$2"
-  local package
-  package="$root/$(buf_package "$schemas")"
+  local package="$protos_dir/$schemas"
   local plugin_bin="$package/node_modules/.bin"
   if [[ ! -x "$plugin_bin/protoc-gen-es" ]]; then
     echo "protos: $plugin_bin/protoc-gen-es is missing; run pnpm install at the repository root" >&2
@@ -367,15 +358,14 @@ buf_generate_ts() {
 list_bindings() {
   local dir="$1" schemas="$2" base
   if [[ -z "$schemas" ]]; then
-    for base in protos oss/gateway/proto oss/delidev/proto; do
+    for base in protos oss/delidev/proto; do
       if [[ -d "$dir/$base" ]]; then
         (cd "$dir/$base" && find . -type f \( -name '*.pb.go' -o -name '*.connect.go' \)) |
           sed "s|^\\./|$base/|" | LC_ALL=C sort || return 1
       fi
     done
   else
-    local package
-    package="$(buf_package "$schemas")"
+    local package="protos/$schemas"
     if [[ -d "$dir/$package" ]]; then
       (cd "$dir" && find "$package" \( -name node_modules -o -name dist \) -prune -o -type f -name '*_pb.ts' -print | LC_ALL=C sort)
     fi
@@ -391,10 +381,6 @@ stage_bindings() {
     buf generate --output "$out/protos"
   else
     buf_generate_ts "$schemas" "$out/protos"
-  fi
-  if [[ -d "$out/protos/delino/gateway" ]]; then
-    mkdir -p "$out/oss/gateway"
-    mv "$out/protos/delino/gateway" "$out/oss/gateway/proto"
   fi
   if [[ -d "$out/protos/delino/delidev" ]]; then
     mkdir -p "$out/oss/delidev"
@@ -524,7 +510,7 @@ generate() {
   stage_bindings "$tmp/go" "Go bindings"
   require_staged_bindings "$tmp/go" "Go bindings"
   for schemas in "${ts_targets[@]}"; do
-    target="TypeScript bindings in $(buf_package "$schemas")"
+    target="TypeScript bindings in protos/$schemas"
     stage_bindings "$tmp/$schemas" "$target" "$schemas"
     require_staged_bindings "$tmp/$schemas" "$target"
   done
@@ -603,7 +589,7 @@ check() {
   require_staged_bindings "$tmp/go" "Go bindings"
   check_bindings "$tmp/go" "Go bindings"
   for schemas in "${ts_targets[@]}"; do
-    target="TypeScript bindings in $(buf_package "$schemas")"
+    target="TypeScript bindings in protos/$schemas"
     stage_bindings "$tmp/$schemas" "$target" "$schemas"
     require_staged_bindings "$tmp/$schemas" "$target"
     check_bindings "$tmp/$schemas" "$target"
@@ -638,14 +624,14 @@ breaking() {
   fi
   git -C "$root" archive --format=tar "$base" -- "${paths[@]}" | tar -x -C "$tmp"
   if [[ -d "$tmp/oss/gateway/proto" ]]; then
+    # Workaround: the base still has the Gateway schemas under oss/gateway/.
+    # The move changes only their Go import path. Normalize that exact option
+    # so Buf still checks every other FILE rule. Remove this branch and the
+    # archive path above when CI no longer compares against that layout.
     mv "$tmp/oss/gateway/proto" "$tmp/protos/delino/gateway"
-  elif [[ -d "$tmp/protos/delino/gateway/v1" ]]; then
-    # The Gateway move changes only the Go import path. Normalize that exact
-    # option in pre-move comparisons so Buf still checks every other FILE rule.
-    # Remove this branch when CI no longer compares against the old layout.
     local schema
     for schema in "$tmp"/protos/delino/gateway/v1/*.proto; do
-      sed 's|^option go_package = "github\.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";$|option go_package = "github.com/delinoio/mono/oss/gateway/proto/v1;gatewayv1";|' "$schema" > "$tmp/updated.proto"
+      sed 's|^option go_package = "github\.com/delinoio/mono/oss/gateway/proto/v1;gatewayv1";$|option go_package = "github.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";|' "$schema" > "$tmp/updated.proto"
       mv "$tmp/updated.proto" "$schema"
     done
   fi

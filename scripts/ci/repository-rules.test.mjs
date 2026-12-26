@@ -1321,17 +1321,12 @@ test("OSS projects carry Apache terms, notices and release instructions", (t) =>
 });
 
 test("only the original Gateway Hybrid usage field keeps its v1 spelling", (t) => {
-  const path = "oss/gateway/proto/v1/hybrid.proto";
+  const path = "protos/delino/gateway/v1/hybrid.proto";
   const root = fixture(t, {
-    "LICENSE-APACHE": "Apache terms",
-    "oss/gateway/README.md": "# Gateway",
-    "oss/gateway/LICENSE": "Apache terms",
-    "oss/gateway/NOTICE": "Copyright",
-    "oss/gateway/packaging/README.md": "# Release",
     [path]:
       "// SPDX-License-Identifier: Apache-2.0\nmessage HybridUsage {\n  int64 micro_usd = 5;\n  int64 other_usd = 6;\n}\nmessage Other {\n  int64 micro_usd = 5;\n}\n",
     "docs/project-demo.md":
-      "# Demo\n\n`apps/demo/`, `internal/util/`, `oss/gateway/proto/`.\n",
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `protos/delino/gateway/`.\n",
   });
   assert.deepEqual(rulesOf(root).sort(), [
     `${RuleKind.MoneyField} ${path}:4`,
