@@ -114,6 +114,8 @@ func (s Store) load(read func(string) ([]byte, error)) (*Credentials, error) {
 // LoadContext reads stored credentials and respects caller cancellation.
 // On Windows, retryDeadline bounds waits for the store lock and retries
 // after a sharing violation. A zero deadline allows one attempt at each.
+// On Linux and macOS, retryDeadline has no effect, and the call stops waiting
+// for a pending file read when ctx ends or after WaitLimit.
 func (s Store) LoadContext(ctx context.Context, retryDeadline time.Time) (*Credentials, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
