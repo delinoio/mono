@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package fakeagent
+package byoatest
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/agent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 

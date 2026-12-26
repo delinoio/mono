@@ -21,7 +21,8 @@ In public text, use the name "BYOA by Delino". Another open source project also 
 A `planned` path changes to an actual path in the change that creates it.
 
 - `protos/delino/byoa/`: the protocol schemas in `v1/`, the committed Go bindings and the npm package `@delino/byoa-protocol`.
-- `oss/byoa/`: the Go command, the public Go packages, the Rust crate `tauri-plugin-byoa` and the npm packages `@delino/byoa-tauri` and `@delino/byoa-react`.
+- `go/byoa/`: the public Go packages that run the agents and serve the protocol.
+- `oss/byoa/`: the Go command, the Rust crate `tauri-plugin-byoa` and the npm packages `@delino/byoa-tauri` and `@delino/byoa-react`.
 
 | Component ID    | Artifact                | Kind        | Responsibility                                                                         | Status |
 | --------------- | ----------------------- | ----------- | -------------------------------------------------------------------------------------- | ------ |

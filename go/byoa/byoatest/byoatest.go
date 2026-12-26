@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package fakeagent lets a test binary act as an agent program, so that the
-// driver tests need no installed agent.
-package fakeagent
+// Package byoatest lets a test binary act as an agent program, so that the
+// tests of the drivers and of the byoa command need no installed agent.
+package byoatest
 
 import (
 	"bufio"

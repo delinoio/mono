@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/agent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 	"google.golang.org/protobuf/proto"
 )

@@ -16,11 +16,11 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/delinoio/mono/oss/byoa/acp"
-	"github.com/delinoio/mono/oss/byoa/agent"
-	"github.com/delinoio/mono/oss/byoa/claude"
+	"github.com/delinoio/mono/go/byoa/acp"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/claude"
+	"github.com/delinoio/mono/go/byoa/codex"
 	"github.com/delinoio/mono/oss/byoa/cmd/byoa/internal/version"
-	"github.com/delinoio/mono/oss/byoa/codex"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 

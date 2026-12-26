@@ -172,7 +172,8 @@ const e2eApiDirectories = [
   "cmds/ownsand/",
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
-  "go/",
+  "go/ownsand/",
+  "go/uuidv7/",
   "internal/",
   "packages/delino-auth/",
   "packages/delino-i18n/",
@@ -454,8 +455,8 @@ const delidevBuildInputs = new Set([
 export function isDelidevBuildInput(path) {
   return (
     delidevBuildInputs.has(path) ||
-    // The shared Go packages and the generated protocol of the `byoa` command.
-    (/^(?:internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
+    // The Go packages and the generated protocol of the `byoa` command.
+    (/^(?:go\/byoa|internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
       !path.endsWith("_test.go")) ||
     (/^(?:apps\/delidev|oss\/byoa)\//.test(path) &&
       !/\.md$|\.test\.mjs$|_test\.go$/.test(path) &&

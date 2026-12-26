@@ -223,15 +223,15 @@ test("the byoa release covers the Go code of BYOA only", () => {
     kinds(
       coverageProblems({
         packages: [...packages, byoa],
-        paths: [path, "oss/byoa/agent/find_test.go"],
+        paths: [path, "go/byoa/agent/find_test.go"],
         changesets: {},
       }),
     );
   for (const path of [
     "oss/byoa/cmd/byoa/main.go",
     "oss/byoa/cmd/byoa/package.json",
-    "oss/byoa/agent/find.go",
-    "oss/byoa/serve/server.go",
+    "go/byoa/agent/find.go",
+    "go/byoa/serve/server.go",
   ]) {
     assert.deepEqual(problems(path), [
       `${CoverageProblem.MissingChangeset} byoa`,

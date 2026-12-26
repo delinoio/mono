@@ -13,15 +13,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
-	"github.com/delinoio/mono/oss/byoa/internal/fakeagent"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/byoatest"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 
-type message = fakeagent.Message
+type message = byoatest.Message
 
 func TestMain(m *testing.M) {
-	fakeagent.Main(m, map[string]func([]string){"acp": server})
+	byoatest.Main(m, map[string]func([]string){"acp": server})
 }
 
 // server is a short ACP agent. BYOA_FAKE_ACCOUNT is its account: "none",
@@ -55,7 +55,7 @@ func server(arguments []string) {
 		return
 	}
 	method := map[string]any{"none": nil, "key": "xai.api_key", "user": "grok.com"}[account]
-	stream := fakeagent.NewStream()
+	stream := byoatest.NewStream()
 	modelOption := func(current string) []message {
 		return []message{{"id": "model", "category": "model", "type": "select", "currentValue": current, "options": []message{
 			{"value": "small"}, {"name": "group", "options": []message{{"value": "large"}}},
@@ -155,9 +155,9 @@ func server(arguments []string) {
 
 func use(t *testing.T, account string, create func(string, *slog.Logger) *Driver) *Driver {
 	t.Helper()
-	path := fakeagent.Use(t, "acp")
+	path := byoatest.Use(t, "acp")
 	t.Setenv("BYOA_FAKE_ACCOUNT", account)
-	d := create(path, fakeagent.Log())
+	d := create(path, byoatest.Log())
 	t.Cleanup(d.Close)
 	return d
 }
@@ -216,7 +216,7 @@ func TestLogin(t *testing.T) {
 }
 
 func TestRunEvents(t *testing.T) {
-	result := fakeagent.Execute(t.Context(), use(t, "user", NewGrok), agent.RunRequest{Prompt: "work"}, nil)
+	result := byoatest.Execute(t.Context(), use(t, "user", NewGrok), agent.RunRequest{Prompt: "work"}, nil)
 	if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
 		t.Fatal(result.Outcome, result.Err)
 	}
@@ -237,7 +237,7 @@ func TestRunEvents(t *testing.T) {
 func settingsOf(t *testing.T, d *Driver, request agent.RunRequest) string {
 	t.Helper()
 	request.Prompt = "settings"
-	result := fakeagent.Execute(t.Context(), d, request, nil)
+	result := byoatest.Execute(t.Context(), d, request, nil)
 	if result.Err != nil {
 		t.Fatal(result.Err)
 	}
@@ -300,7 +300,7 @@ func TestOpenCodeKeepsInheritedConfig(t *testing.T) {
 	t.Setenv("BYOA_FAKE_VERSION", "2.6.7")
 	for _, invalid := range []string{"{// comment\n}", `{"permissions":{}}`, "[]"} {
 		t.Setenv("OPENCODE_CONFIG_CONTENT", invalid)
-		result := fakeagent.Execute(t.Context(), use(t, "user", NewOpenCode), agent.RunRequest{Prompt: "work"}, nil)
+		result := byoatest.Execute(t.Context(), use(t, "user", NewOpenCode), agent.RunRequest{Prompt: "work"}, nil)
 		if result.Code() != byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED || len(result.Events) != 0 {
 			t.Errorf("%s: events = %q, error = %v", invalid, result.Events, result.Err)
 		}
@@ -311,7 +311,7 @@ func TestDefaultModelBelongsToDirectory(t *testing.T) {
 	d := use(t, "user", NewGrok)
 	for _, test := range []struct{ directory, model string }{{"/small", "small"}, {"/large", "large"}, {"/small", "small"}} {
 		for _, session := range []string{"", "old"} {
-			result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "end", Directory: test.directory, SessionID: session}, nil)
+			result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "end", Directory: test.directory, SessionID: session}, nil)
 			if result.Err != nil || !strings.HasSuffix(result.Events[0], " "+test.model) {
 				t.Errorf("%s: events = %q, error = %v", test.directory, result.Events, result.Err)
 			}
@@ -329,7 +329,7 @@ func TestNullCapabilitiesAreNotSupported(t *testing.T) {
 
 func TestOpenCodeWithUnknownRulesDoesNotRun(t *testing.T) {
 	t.Setenv("BYOA_FAKE_VERSION", "3.0.0")
-	result := fakeagent.Execute(t.Context(), use(t, "user", NewOpenCode), agent.RunRequest{Prompt: "work"}, nil)
+	result := byoatest.Execute(t.Context(), use(t, "user", NewOpenCode), agent.RunRequest{Prompt: "work"}, nil)
 	if result.Code() != byoav1.ErrorCode_ERROR_CODE_AGENT_INCOMPATIBLE {
 		t.Fatal(result.Events, result.Err)
 	}
@@ -340,7 +340,7 @@ func TestRunPermission(t *testing.T) {
 	for option, outcome := range map[string]byoav1.RunOutcome{
 		"ok": byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, "stop": byoav1.RunOutcome_RUN_OUTCOME_REJECTED,
 	} {
-		result := fakeagent.Execute(t.Context(), use(t, "user", NewGrok), agent.RunRequest{Prompt: "ask"}, func(string) string { return option })
+		result := byoatest.Execute(t.Context(), use(t, "user", NewGrok), agent.RunRequest{Prompt: "ask"}, func(string) string { return option })
 		if result.Err != nil || result.Outcome != outcome {
 			t.Fatal(result.Outcome, result.Err)
 		}
@@ -352,7 +352,7 @@ func TestRunPermission(t *testing.T) {
 func TestRunCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	d := use(t, "user", NewGrok)
-	result := fakeagent.Execute(ctx, d, agent.RunRequest{Prompt: "ask"}, func(text string) string {
+	result := byoatest.Execute(ctx, d, agent.RunRequest{Prompt: "ask"}, func(text string) string {
 		if strings.HasPrefix(text, "permission") {
 			cancel()
 		}
@@ -361,7 +361,7 @@ func TestRunCancel(t *testing.T) {
 	if !errors.Is(result.Err, context.Canceled) || !slices.Contains(result.Events, "resolved ") {
 		t.Fatal(result.Events, result.Err)
 	}
-	if again := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "work"}, nil); again.Err != nil {
+	if again := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "work"}, nil); again.Err != nil {
 		t.Fatal(again.Err)
 	}
 }
@@ -376,15 +376,15 @@ func TestRunErrors(t *testing.T) {
 		"session":      {agent.RunRequest{Prompt: "work", SessionID: "missing"}, byoav1.ErrorCode_ERROR_CODE_NOT_FOUND},
 		"model":        {agent.RunRequest{Prompt: "work", Model: "none"}, byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST},
 	} {
-		if result := fakeagent.Execute(t.Context(), d, test.request, nil); result.Code() != test.want {
+		if result := byoatest.Execute(t.Context(), d, test.request, nil); result.Code() != test.want {
 			t.Errorf("%s: %v", name, result.Err)
 		}
 	}
-	if result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "limit"}, nil); result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_LIMIT_REACHED {
+	if result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "limit"}, nil); result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_LIMIT_REACHED {
 		t.Errorf("limit: %v, %v", result.Outcome, result.Err)
 	}
 	loggedOut := use(t, "none", NewGrok)
-	if result := fakeagent.Execute(t.Context(), loggedOut, agent.RunRequest{Prompt: "work"}, nil); result.Code() != byoav1.ErrorCode_ERROR_CODE_LOGIN_REQUIRED {
+	if result := byoatest.Execute(t.Context(), loggedOut, agent.RunRequest{Prompt: "work"}, nil); result.Code() != byoav1.ErrorCode_ERROR_CODE_LOGIN_REQUIRED {
 		t.Errorf("logged out: %v", result.Err)
 	}
 }

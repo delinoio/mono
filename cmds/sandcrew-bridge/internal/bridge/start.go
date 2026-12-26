@@ -15,7 +15,7 @@ import (
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/install"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/vendor"
-	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
+	acp "github.com/delinoio/mono/go/byoa/acp/wire"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 

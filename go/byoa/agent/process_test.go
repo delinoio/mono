@@ -16,13 +16,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
-	"github.com/delinoio/mono/oss/byoa/internal/fakeagent"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/byoatest"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 
 func TestMain(m *testing.M) {
-	fakeagent.Main(m, map[string]func([]string){
+	byoatest.Main(m, map[string]func([]string){
 		"version": func(arguments []string) {
 			if len(arguments) == 1 && arguments[0] == "--version" {
 				fmt.Println("fake-agent v1.2.3 (build 9)")
@@ -40,7 +40,7 @@ func TestMain(m *testing.M) {
 		},
 		// A server that ignores the end of its input and has a child.
 		"stubborn": func([]string) {
-			child := fakeagent.Child()
+			child := byoatest.Child()
 			if child.Start() != nil {
 				os.Exit(2)
 			}
@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 		},
 		// An agent that ends in order but leaves a child.
 		"careless": func([]string) {
-			if fakeagent.Child().Start() != nil {
+			if byoatest.Child().Start() != nil {
 				os.Exit(2)
 			}
 			fmt.Println("{}")
@@ -59,19 +59,19 @@ func TestMain(m *testing.M) {
 		"deaf":  func([]string) { time.Sleep(time.Hour) },
 		"child": func([]string) { time.Sleep(time.Hour) },
 		"rpc": func([]string) {
-			stream := fakeagent.NewStream()
+			stream := byoatest.NewStream()
 			fmt.Println("a notice that is not JSON")
 			for message := stream.Read(); message != nil; message = stream.Read() {
 				switch message["method"] {
 				case "echo":
-					stream.Write(fakeagent.Message{"method": "before", "params": 1},
-						fakeagent.Message{"id": message["id"], "result": message["params"]})
+					stream.Write(byoatest.Message{"method": "before", "params": 1},
+						byoatest.Message{"id": message["id"], "result": message["params"]})
 				case "ask":
 					// Returns the raw answer to a question.
-					stream.Write(fakeagent.Message{"id": "q", "method": "question"})
-					stream.Write(fakeagent.Message{"id": message["id"], "result": stream.Read()})
+					stream.Write(byoatest.Message{"id": "q", "method": "question"})
+					stream.Write(byoatest.Message{"id": message["id"], "result": stream.Read()})
 				case "fail":
-					stream.Write(fakeagent.Message{"id": message["id"], "error": fakeagent.Message{"code": -5, "message": "private"}})
+					stream.Write(byoatest.Message{"id": message["id"], "error": byoatest.Message{"code": -5, "message": "private"}})
 				case "exit":
 					os.Exit(7)
 				}
@@ -88,7 +88,7 @@ func TestMain(m *testing.M) {
 }
 
 func program(override string) *agent.Program {
-	return &agent.Program{Agent: byoav1.Agent_AGENT_CODEX, Name: "fake-agent", Minimum: "1.2.0", Override: override, Log: fakeagent.Log()}
+	return &agent.Program{Agent: byoav1.Agent_AGENT_CODEX, Name: "fake-agent", Minimum: "1.2.0", Override: override, Log: byoatest.Log()}
 }
 
 // install puts an executable file in a directory. The search never runs it.
@@ -135,7 +135,7 @@ func TestProgramFindOrder(t *testing.T) {
 }
 
 func TestProgramVersion(t *testing.T) {
-	p := program(fakeagent.Use(t, "version"))
+	p := program(byoatest.Use(t, "version"))
 	got := p.Inspect(t.Context())
 	if got.State != byoav1.InstallState_INSTALL_STATE_INSTALLED || got.Version != "1.2.3" {
 		t.Fatalf("installation = %+v", got)
@@ -152,7 +152,7 @@ func TestProgramVersion(t *testing.T) {
 func TestProgramKeepsUnknownVersion(t *testing.T) {
 	starts := filepath.Join(t.TempDir(), "starts")
 	t.Setenv("BYOA_FAKE_STARTS", starts)
-	p := program(fakeagent.Use(t, "unknown version"))
+	p := program(byoatest.Use(t, "unknown version"))
 	// A cancelled check gives no result to keep.
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -169,8 +169,8 @@ func TestProgramKeepsUnknownVersion(t *testing.T) {
 
 func start(t *testing.T, name string) *agent.Process {
 	t.Helper()
-	executable, _ := program(fakeagent.Use(t, name)).Find()
-	process, err := agent.StartProcess(agent.ProcessOptions{Agent: byoav1.Agent_AGENT_CODEX, Executable: executable, Log: fakeagent.Log()})
+	executable, _ := program(byoatest.Use(t, name)).Find()
+	process, err := agent.StartProcess(agent.ProcessOptions{Agent: byoav1.Agent_AGENT_CODEX, Executable: executable, Log: byoatest.Log()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestReplyHasNullResult(t *testing.T) {
 }
 
 func TestFollow(t *testing.T) {
-	path := fakeagent.Use(t, "login")
+	path := byoatest.Use(t, "login")
 	var lines []string
 	if err := agent.Follow(t.Context(), path, nil, func(line string) { lines = append(lines, line) }); err != nil {
 		t.Fatal(err)
@@ -302,7 +302,7 @@ func (c *connection) Closed() <-chan struct{} { return c.closed }
 func (c *connection) Stop(reason agent.StopReason) { c.reason.Store(reason) }
 
 func newPool(t *testing.T) *agent.Pool[*connection] {
-	p := program(fakeagent.Use(t, "version"))
+	p := program(byoatest.Use(t, "version"))
 	p.Version(t.Context(), func() agent.Executable { found, _ := p.Find(); return found }())
 	return agent.NewPool(p, func(context.Context, agent.Executable) (*connection, error) {
 		return &connection{closed: make(chan struct{})}, nil
@@ -370,7 +370,7 @@ func TestPoolReplacesOnlyIdleConnections(t *testing.T) {
 }
 
 func TestPoolStopsIdleConnection(t *testing.T) {
-	p := program(fakeagent.Use(t, "version"))
+	p := program(byoatest.Use(t, "version"))
 	executable, _ := p.Find()
 	p.Version(t.Context(), executable)
 	synctest.Test(t, func(t *testing.T) {

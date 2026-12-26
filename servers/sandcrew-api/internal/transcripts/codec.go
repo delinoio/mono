@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/agent"
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 )

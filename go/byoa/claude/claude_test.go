@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
-	"github.com/delinoio/mono/oss/byoa/internal/fakeagent"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/byoatest"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 
-type line = fakeagent.Message
+type line = byoatest.Message
 
 func TestMain(m *testing.M) {
-	fakeagent.Main(m, map[string]func([]string){"claude": printMode})
+	byoatest.Main(m, map[string]func([]string){"claude": printMode})
 }
 
 // printMode is a short version of Claude Code. The prompt selects the turn.
@@ -40,7 +40,7 @@ func printMode(arguments []string) {
 	if os.Getenv("BYOA_FAKE_DEAF") != "" {
 		time.Sleep(time.Hour)
 	}
-	stream := fakeagent.NewStream()
+	stream := byoatest.NewStream()
 	assistant := func(id string, content ...line) {
 		stream.Write(line{"type": "assistant", "message": line{"id": id, "content": content}})
 	}
@@ -134,7 +134,7 @@ func printMode(arguments []string) {
 	}
 }
 
-func newDriver(t *testing.T) *Driver { return New(fakeagent.Use(t, "claude"), fakeagent.Log()) }
+func newDriver(t *testing.T) *Driver { return New(byoatest.Use(t, "claude"), byoatest.Log()) }
 
 func TestStatus(t *testing.T) {
 	for account, want := range map[string]struct {
@@ -169,7 +169,7 @@ func TestLoginIsNotSupported(t *testing.T) {
 }
 
 func TestRunEvents(t *testing.T) {
-	result := fakeagent.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "work"}, nil)
+	result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "work"}, nil)
 	if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
 		t.Fatal(result.Outcome, result.Err)
 	}
@@ -186,7 +186,7 @@ func TestRunEvents(t *testing.T) {
 
 func TestRunArguments(t *testing.T) {
 	d := newDriver(t)
-	result := fakeagent.Execute(t.Context(), d, agent.RunRequest{
+	result := byoatest.Execute(t.Context(), d, agent.RunRequest{
 		Prompt: "arguments", SessionID: "earlier", Model: "opus", AutoApprove: true,
 	}, nil)
 	for _, want := range []string{"--permission-mode default", "--permission-prompt-tool stdio", "--resume earlier", "--model opus"} {
@@ -216,7 +216,7 @@ func TestRunPermission(t *testing.T) {
 		{"plain", "allow", `permission t OTHER PENDING "Unknown" [allow:ALLOW_ONCE:Allow once] [reject:REJECT_ONCE:Reject]`, `{"behavior":"allow","updatedInput":{}}`},
 	} {
 		t.Run(test.prompt+" "+test.option, func(t *testing.T) {
-			result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: test.prompt}, func(string) string { return test.option })
+			result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: test.prompt}, func(string) string { return test.option })
 			if result.Err != nil {
 				t.Fatal(result.Err)
 			}
@@ -226,7 +226,7 @@ func TestRunPermission(t *testing.T) {
 }
 
 func TestRunWithdrawnPermission(t *testing.T) {
-	result := fakeagent.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "withdraw"}, nil)
+	result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "withdraw"}, nil)
 	if result.Err != nil || result.Events[2] != "resolved " {
 		t.Fatalf("events = %q, error = %v", result.Events, result.Err)
 	}
@@ -244,7 +244,7 @@ func TestRunResults(t *testing.T) {
 		"refuse": {byoav1.RunOutcome_RUN_OUTCOME_REFUSED, 0},
 		"turns":  {byoav1.RunOutcome_RUN_OUTCOME_LIMIT_REACHED, 0},
 	} {
-		result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, nil)
+		result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, nil)
 		if result.Outcome != want.outcome || result.Code() != want.code {
 			t.Errorf("%s: %v, %v", prompt, result.Outcome, result.Err)
 		}
@@ -261,7 +261,7 @@ func TestRunResults(t *testing.T) {
 		"missing-old":      byoav1.ErrorCode_ERROR_CODE_NOT_FOUND,
 		"invalid-settings": byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED,
 	} {
-		result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "work", SessionID: session}, nil)
+		result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "work", SessionID: session}, nil)
 		if result.Code() != want || len(result.Events) != 0 {
 			t.Errorf("%s: %q, %v", session, result.Events, result.Err)
 		}
@@ -275,7 +275,7 @@ func TestRunCancelWhileClaudeDoesNotRead(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(100*time.Millisecond, cancel)
 	started := time.Now()
-	result := fakeagent.Execute(ctx, d, agent.RunRequest{Prompt: strings.Repeat("x", 1<<20)}, nil)
+	result := byoatest.Execute(ctx, d, agent.RunRequest{Prompt: strings.Repeat("x", 1<<20)}, nil)
 	if !errors.Is(result.Err, context.Canceled) {
 		t.Fatal(result.Err)
 	}
@@ -287,7 +287,7 @@ func TestRunCancelWhileClaudeDoesNotRead(t *testing.T) {
 
 func TestRunCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	result := fakeagent.Execute(ctx, newDriver(t), agent.RunRequest{Prompt: "plain"}, func(text string) string {
+	result := byoatest.Execute(ctx, newDriver(t), agent.RunRequest{Prompt: "plain"}, func(text string) string {
 		if strings.HasPrefix(text, "permission") {
 			cancel()
 		}

@@ -5,7 +5,7 @@ package acp
 import (
 	"testing"
 
-	"github.com/delinoio/mono/oss/byoa/acp/wire"
+	"github.com/delinoio/mono/go/byoa/acp/wire"
 )
 
 func TestApproval(t *testing.T) {

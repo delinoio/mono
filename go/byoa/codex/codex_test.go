@@ -12,15 +12,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
-	"github.com/delinoio/mono/oss/byoa/internal/fakeagent"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/byoatest"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 
-type message = fakeagent.Message
+type message = byoatest.Message
 
 func TestMain(m *testing.M) {
-	fakeagent.Main(m, map[string]func([]string){"codex": appServer})
+	byoatest.Main(m, map[string]func([]string){"codex": appServer})
 }
 
 // appServer is a short version of `codex app-server`. The prompt selects what
@@ -30,7 +30,7 @@ func appServer(arguments []string) {
 		fmt.Println("codex-cli 0.179.0")
 		return
 	}
-	stream := fakeagent.NewStream()
+	stream := byoatest.NewStream()
 	unsubscribed := 0
 	notify := func(method string, params message) { stream.Write(message{"method": method, "params": params}) }
 	item := func(method string, value message) {
@@ -164,7 +164,7 @@ func appServer(arguments []string) {
 }
 
 func newDriver(t *testing.T) *Driver {
-	d := New(fakeagent.Use(t, "codex"), fakeagent.Log())
+	d := New(byoatest.Use(t, "codex"), byoatest.Log())
 	t.Cleanup(d.Close)
 	return d
 }
@@ -206,7 +206,7 @@ func TestLogin(t *testing.T) {
 }
 
 func TestRunEvents(t *testing.T) {
-	result := fakeagent.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "work"}, nil)
+	result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "work"}, nil)
 	if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
 		t.Fatal(result.Outcome, result.Err)
 	}
@@ -223,7 +223,7 @@ func TestRunEvents(t *testing.T) {
 
 func TestRunSendsAllSettings(t *testing.T) {
 	d := newDriver(t)
-	ask := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "settings", Directory: "/work", SessionID: "thread"}, nil)
+	ask := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "settings", Directory: "/work", SessionID: "thread"}, nil)
 	if len(ask.Events) != 2 || ask.Events[0] != "started thread default-model" {
 		t.Fatalf("a resumed run must select the default model: %q", ask.Events)
 	}
@@ -232,7 +232,7 @@ func TestRunSendsAllSettings(t *testing.T) {
 			t.Errorf("settings %s do not have %s", ask.Events[1], want)
 		}
 	}
-	automatic := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "settings", SessionID: "thread", Model: "other", AutoApprove: true}, nil)
+	automatic := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "settings", SessionID: "thread", Model: "other", AutoApprove: true}, nil)
 	for _, want := range []string{`\"approvalPolicy\":\"never\"`, `dangerFullAccess`, `\"model\":\"other\"`} {
 		if !strings.Contains(automatic.Events[1], want) {
 			t.Errorf("settings %s do not have %s", automatic.Events[1], want)
@@ -241,7 +241,7 @@ func TestRunSendsAllSettings(t *testing.T) {
 }
 
 func TestRunPermissionShowsRequestedAccess(t *testing.T) {
-	result := fakeagent.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "permissions"}, func(string) string { return "decline" })
+	result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "permissions"}, func(string) string { return "decline" })
 	if result.Err != nil {
 		t.Fatal(result.Err)
 	}
@@ -257,7 +257,7 @@ func TestRunPermissionShowsRequestedAccess(t *testing.T) {
 func TestRunEndsSubscription(t *testing.T) {
 	d := newDriver(t)
 	for _, want := range []string{`message a "0"`, `message a "1"`} {
-		if result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "subscriptions"}, nil); len(result.Events) != 2 || result.Events[1] != want {
+		if result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "subscriptions"}, nil); len(result.Events) != 2 || result.Events[1] != want {
 			t.Fatalf("events = %q, error = %v, want %s", result.Events, result.Err, want)
 		}
 	}
@@ -275,7 +275,7 @@ func TestRunPermission(t *testing.T) {
 		{"approve", "cancel", `{"decision":"cancel"}`, byoav1.RunOutcome_RUN_OUTCOME_REJECTED},
 	} {
 		t.Run(test.prompt+" "+test.option, func(t *testing.T) {
-			result := fakeagent.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(string) string { return test.option })
+			result := byoatest.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(string) string { return test.option })
 			if result.Err != nil || result.Outcome != test.outcome {
 				t.Fatal(result.Outcome, result.Err)
 			}
@@ -295,7 +295,7 @@ func TestRuleLabel(t *testing.T) {
 func TestRunPermissionOfKnownSubagent(t *testing.T) {
 	d := newDriver(t)
 	for _, prompt := range []string{"known subagent", "subagent", "known subagent"} {
-		result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, func(string) string { return "accept" })
+		result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, func(string) string { return "accept" })
 		if result.Err != nil || len(result.Events) != 4 {
 			t.Fatalf("%s: events = %q, error = %v", prompt, result.Events, result.Err)
 		}
@@ -305,7 +305,7 @@ func TestRunPermissionOfKnownSubagent(t *testing.T) {
 func TestRunWithdrawnPermission(t *testing.T) {
 	d := newDriver(t)
 	for _, prompt := range []string{"withdraw", "withdraw subagent"} {
-		result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, nil)
+		result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, nil)
 		if result.Err != nil || len(result.Events) != 4 || result.Events[2] != "resolved " {
 			t.Fatalf("%s: events = %q, error = %v", prompt, result.Events, result.Err)
 		}
@@ -320,7 +320,7 @@ func TestRunErrors(t *testing.T) {
 		"unauthorized": byoav1.ErrorCode_ERROR_CODE_LOGIN_REQUIRED,
 		"exit":         byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED,
 	} {
-		result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, nil)
+		result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, nil)
 		if result.Code() != want {
 			t.Errorf("%s: %v", prompt, result.Err)
 		}
@@ -329,7 +329,7 @@ func TestRunErrors(t *testing.T) {
 			t.Errorf("limit: retry time of %v", result.Err)
 		}
 	}
-	result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "work", SessionID: "missing"}, nil)
+	result := byoatest.Execute(t.Context(), d, agent.RunRequest{Prompt: "work", SessionID: "missing"}, nil)
 	if result.Code() != byoav1.ErrorCode_ERROR_CODE_NOT_FOUND {
 		t.Errorf("unknown session: %v", result.Err)
 	}
@@ -354,7 +354,7 @@ func TestRunWithoutTurnIDStopsProcess(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			limit(d, cancel)
-			result := fakeagent.Execute(ctx, d, agent.RunRequest{Prompt: "silent"}, nil)
+			result := byoatest.Execute(ctx, d, agent.RunRequest{Prompt: "silent"}, nil)
 			if result.Err == nil {
 				t.Fatal("the run completed")
 			}
@@ -370,7 +370,7 @@ func TestRunWithoutTurnIDStopsProcess(t *testing.T) {
 func TestRunCancelKeepsProcess(t *testing.T) {
 	d := newDriver(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	result := fakeagent.Execute(ctx, d, agent.RunRequest{Prompt: "approve"}, func(text string) string {
+	result := byoatest.Execute(ctx, d, agent.RunRequest{Prompt: "approve"}, func(text string) string {
 		if strings.HasPrefix(text, "permission") {
 			cancel()
 		}

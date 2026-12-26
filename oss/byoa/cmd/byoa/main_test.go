@@ -17,14 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/byoatest"
 	"github.com/delinoio/mono/oss/byoa/cmd/byoa/internal/version"
-	"github.com/delinoio/mono/oss/byoa/internal/fakeagent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 
 func TestMain(m *testing.M) {
-	fakeagent.Main(m, map[string]func([]string){"byoa": func(arguments []string) {
+	byoatest.Main(m, map[string]func([]string){"byoa": func(arguments []string) {
 		os.Exit((&app{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}).run(context.Background(), arguments))
 	}, "claude": func(arguments []string) {
 		switch arguments[0] {
@@ -35,20 +35,20 @@ func TestMain(m *testing.M) {
 			fmt.Println(`{"loggedIn":false}`)
 			return
 		}
-		stream := fakeagent.NewStream()
+		stream := byoatest.NewStream()
 		for message := stream.Read(); message != nil; message = stream.Read() {
 			switch message["type"] {
 			case "user":
-				stream.Write(fakeagent.Message{"type": "system", "subtype": "init", "session_id": "s1", "model": "m"},
-					fakeagent.Message{"type": "assistant", "message": fakeagent.Message{"id": "a", "content": message["message"].(fakeagent.Message)["content"]}},
-					fakeagent.Message{"type": "control_request", "request_id": "p", "request": fakeagent.Message{
-						"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "t", "input": fakeagent.Message{"command": "rm a"},
+				stream.Write(byoatest.Message{"type": "system", "subtype": "init", "session_id": "s1", "model": "m"},
+					byoatest.Message{"type": "assistant", "message": byoatest.Message{"id": "a", "content": message["message"].(byoatest.Message)["content"]}},
+					byoatest.Message{"type": "control_request", "request_id": "p", "request": byoatest.Message{
+						"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "t", "input": byoatest.Message{"command": "rm a"},
 					}})
 			case "control_response":
 				answer, _ := json.Marshal(message["response"])
-				stream.Write(fakeagent.Message{"type": "assistant", "message": fakeagent.Message{"id": "b", "content": []fakeagent.Message{
+				stream.Write(byoatest.Message{"type": "assistant", "message": byoatest.Message{"id": "b", "content": []byoatest.Message{
 					{"type": "text", "text": fmt.Sprint(strings.Contains(string(answer), `"allow"`))},
-				}}}, fakeagent.Message{"type": "result", "subtype": "success"})
+				}}}, byoatest.Message{"type": "result", "subtype": "success"})
 			}
 		}
 	}})
@@ -102,7 +102,7 @@ func TestVersionPrintsOnlyTheVersion(t *testing.T) {
 }
 
 func TestInterruptedCommandExitsWith130(t *testing.T) {
-	path := fakeagent.Use(t, "claude")
+	path := byoatest.Use(t, "claude")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	for _, arguments := range [][]string{
@@ -117,7 +117,7 @@ func TestInterruptedCommandExitsWith130(t *testing.T) {
 }
 
 func TestStatusListsAllAgents(t *testing.T) {
-	path := fakeagent.Use(t, "claude")
+	path := byoatest.Use(t, "claude")
 	code, stdout, stderr := runApp(t, "", "status", "--agent-path", "claude-code="+path)
 	if code != exitOK || stderr != "" {
 		t.Fatalf("code %d, stderr %q", code, stderr)
@@ -141,7 +141,7 @@ func TestLoginNamesTheCommandOfTheAgent(t *testing.T) {
 }
 
 func TestRunPrintsAnswerAndRejectsWithoutTerminal(t *testing.T) {
-	path := fakeagent.Use(t, "claude")
+	path := byoatest.Use(t, "claude")
 	code, stdout, stderr := runApp(t, "say \x1b[31mthis", "run", "--agent", "claude-code", "--agent-path", "claude-code="+path, "--dir", t.TempDir(), "-")
 	if code != exitOK || stdout != "say [31mthis\nfalse\n" {
 		t.Fatalf("code %d, stdout %q, stderr %q", code, stdout, stderr)
@@ -157,7 +157,7 @@ func TestRunPrintsAnswerAndRejectsWithoutTerminal(t *testing.T) {
 }
 
 func TestServeEndsNormallyWhenNobodyReadsStdout(t *testing.T) {
-	command := exec.Command(fakeagent.Use(t, "byoa"), "serve", "--stdio")
+	command := exec.Command(byoatest.Use(t, "byoa"), "serve", "--stdio")
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -439,7 +439,7 @@ func TestAgentTextCannotControlTheTerminal(t *testing.T) {
 }
 
 func TestAgentNamesMatchDrivers(t *testing.T) {
-	drivers := (&app{}).drivers(fakeagent.Log())
+	drivers := (&app{}).drivers(byoatest.Log())
 	if len(drivers) != len(agentNames) || len(drivers) != len(byoav1.Agent_name)-1 {
 		t.Fatalf("%d drivers, %d names, %d agents in the protocol", len(drivers), len(agentNames), len(byoav1.Agent_name)-1)
 	}

@@ -2,14 +2,16 @@
 
 ## Scope
 
-This contract owns the component `byoa-command` of [`byoa`](project-byoa.md) at `oss/byoa/` (Apache-2.0):
+This contract owns the component `byoa-command` of [`byoa`](project-byoa.md) (Apache-2.0):
 
 - `oss/byoa/cmd/byoa/`: the command `byoa`.
-- `oss/byoa/serve/`: the server of the [protocol](protos-byoa-contract.md) and the policy of the host application.
-- `oss/byoa/agent/`: the `Driver` interface, `Execution`, the search for programs, processes, the shared connection pool and JSON-RPC.
-- `oss/byoa/codex/`, `oss/byoa/claude/` and `oss/byoa/acp/`: the drivers.
-- `oss/byoa/acp/wire/`: ACP messages and a JSON-RPC client for programs that own the agent process.
-- `oss/byoa/internal/fakeagent/`: the fake agents of the tests.
+- `go/byoa/serve/`: the server of the [protocol](protos-byoa-contract.md) and the policy of the host application.
+- `go/byoa/agent/`: the `Driver` interface, `Execution`, the search for programs, processes, the shared connection pool and JSON-RPC.
+- `go/byoa/codex/`, `go/byoa/claude/` and `go/byoa/acp/`: the drivers.
+- `go/byoa/acp/wire/`: ACP messages and a JSON-RPC client for programs that own the agent process.
+- `go/byoa/byoatest/`: the fake agents of the tests. The tests of the command also use them, so the package is not in an `internal/` directory.
+
+The Go packages are under `go/` because external users import them (see the [workflow contract](repository-workflow-contract.md#public-go-packages)). Their import path was `github.com/delinoio/mono/oss/byoa/<package>` in the release `byoa@0.1.0`.
 
 ## Runtime and Language
 
@@ -116,7 +118,7 @@ The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the
 
 ## Build and Test
 
-- `go test -race ./oss/byoa/...` runs all tests. The test binaries act as fake agents, so the tests need no installed agent, login or network.
+- `go test -race ./go/byoa/... ./oss/byoa/...` runs all tests. The test binaries act as fake agents, so the tests need no installed agent, login or network.
 - Before a change of a driver or of a minimum version, check the real agent through `byoa serve --stdio`: a rejected, a permitted and an automatic action, a cancellation, a continued session, an unknown session and an unknown model. Record the agent versions in the pull request. CI does not do this check, because it needs the login of a user.
 
 ## Release
