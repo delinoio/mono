@@ -237,6 +237,22 @@ function scanReferenceDefinitions(
   return definitions;
 }
 
+// Tells the heading scan which written reference labels have a definition in
+// `text`, with the label matching of the link scan.
+const definedLabels =
+  (text) =>
+  ({ continuations, rawHtml, definitionStarts }) => {
+    const labels = new Set(
+      scanReferenceDefinitions(
+        text,
+        continuations,
+        rawHtml,
+        definitionStarts,
+      ).map(({ label }) => label),
+    );
+    return (written) => labels.has(referenceLabel(written));
+  };
+
 // CommonMark: when a link forms, every earlier `[` opener goes inactive so
 // that no link contains another link. `![` openers are unaffected.
 function deactivateLinkOpeners(openers) {
@@ -953,8 +969,16 @@ export function validateTranslation(source, target, markdown = false) {
   const original = frontmatter(source);
   const translated = frontmatter(target);
   validateFrontmatter(original.data, translated.data);
-  const sourceMarkdown = scanMarkdown(original.body);
-  const targetMarkdown = scanMarkdown(translated.body);
+  const sourceMarkdown = scanMarkdown(
+    original.body,
+    0,
+    definedLabels(original.body),
+  );
+  const targetMarkdown = scanMarkdown(
+    translated.body,
+    0,
+    definedLabels(translated.body),
+  );
   const sourceCode = sourceMarkdown.code;
   const targetCode = targetMarkdown.code;
   const codeValues = (text, ranges, block) =>
