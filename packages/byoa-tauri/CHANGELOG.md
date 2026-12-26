@@ -1,5 +1,16 @@
 # @delino/byoa-tauri
 
+## 0.1.1
+
+### Patch Changes
+
+- 48be7d4: Move the `byoa` command, the BYOA npm packages and the Tauri plugin to the repository directories for their kind. The names of the packages, the command, the crate and the release files stay the same.
+- 442cb6d: Accept `@tauri-apps/api` `3.0.0-alpha.4` in addition to `3.0.0-alpha.3`.
+- c27377f: Make the package descriptions and READMEs easier to read.
+- Updated dependencies [48be7d4]
+- Updated dependencies [c27377f]
+  - @delino/byoa-protocol@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes

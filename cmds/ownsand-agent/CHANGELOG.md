@@ -1,5 +1,38 @@
 # ownsand-agent
 
+## 0.3.2
+
+### Patch Changes
+
+- 2d9abfc: A Linux or macOS guest helper now removes all files of an expired unfinished upload after its destination directory was renamed, also when the upload reservation is in that directory because the destination is on another mount. Before, the temporary file and its seed link stayed in the renamed directory.
+- 2d9abfc: A restarted Linux or macOS guest helper now finds an upload destination directory that was renamed before the restart, and removes its temporary file there when the unfinished upload expires. Before, the helper dropped its cleanup record and the temporary file stayed.
+- a9600e3: Enforce the timeout of a running command on Linux guests after the guest helper exits and restarts.
+- 99936a6: On Linux, `ownsand-agent` waits for the whole exit deadline of a Firecracker process. A process that exits in the last millisecond of the wait no longer makes a delete or an offline reset fail.
+- 2120946: Keep one file read snapshot when a caller resumes a read with another hex case of the same `read_id`.
+- 4a71013: Keep the error of the last completed guest readiness probe when the caller cancels a retry.
+- c78720e: On Linux, `ownsand-agent` now fails a network policy refresh when an IPv6 route record is incomplete or invalid. It keeps the policy that it applied last. Before, it applied a new policy without that route.
+- 929b910: Keep a relay grant when the agent aborts its stream for a protocol violation, so a running exec does not lose its grant.
+- a1bada5: Publish the exit of a Firecracker process even when the log sink stalls on a console log diagnostic, so that a stop does not time out for a process that already ended.
+- 4c4fe1d: Treat a Firecracker API response that does not end within the 64 KiB read limit as a failed request, so it cannot mark the API ready.
+- 806a3a5: Do not report a new sandbox as `RUNNING` with an idle deadline that expired while its record was saved.
+- 11aeba5: Confirm that the process handle and the launch evidence identify the same Firecracker process before orphan clean-up uses the exit of that handle.
+- be1634c: Update `status.json` on each failed device removal attempt, so that an enrolled device that retries its local clean-up after restarts does not report a stale status.
+- 6c4ad3f: `ownsand-agent reset` now rejects a state directory that resolves to the filesystem root on Linux and macOS.
+- 1a65746: Keep owner access on the snapshot capture directory, so that a snapshot succeeds when the agent runs with a umask that removes owner access.
+- 63e4ff1: Accept a process runtime supervisor reply that was decoded before the deadline when the waiting goroutine runs after it.
+- e8d416e: The agent no longer reports a sandbox revision whose record save failed when it reports a moved idle deadline. State reports and resends keep the previous record until a retry succeeds.
+- c10a970: Keep the "no confirmation within" text in the Windows setup cleanup error when the cleanup deadline fires while the error is built.
+- c3fe518: The Linux guest helper now accepts vsock connections only from the host. It closes guest-local and unidentified connections before it serves them.
+- 34e636d: Recover an interrupted write reservation that a restrictive umask left without owner read access in the guest helper.
+- 9a50c5e: Omit the rejected listener value from the guest helper startup log when the listener spec is malformed.
+- bb8646a: Refuse new relay streams and requests as soon as the agent channel that granted them closes.
+- 7ed027e: Refuse the filesystem root as the state directory on Linux and macOS, so the agent cannot restrict access to the whole host.
+- fc934f2: Remove the staging link of a failed upload initialization when the destination directory moved before the guest helper pinned it.
+- 5f1b06e: Report the tested-version advisory when the first line of `firecracker --version` has any token after the pinned version.
+- bd0c3dd: Make Pause and Delete of the process test runtime cover a worker that moved to another process group after the first listing.
+- 9563eb9: Refuse a Linux or macOS state directory, or required subdirectory, that the agent account does not own.
+- d9c0039: Verify that a discovered worker group still belongs to the sandbox before the `process` test runtime signals it.
+
 ## 0.3.1
 
 ### Patch Changes

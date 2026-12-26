@@ -1,5 +1,23 @@
 # @apps/accounts
 
+## 0.2.5
+
+### Patch Changes
+
+- 5bb9349: Show the plural unit name for very large usage quantities in French and Portuguese.
+- 3a4556c: Open the hosted Polar checkout page for the subscription instead of the Paddle overlay, and link to the payment page when the bank wants the customer to confirm a manual top-up.
+- 12d5c19: Improve the wording of messages and descriptions in Delino Accounts and its translations.
+- Updated dependencies [f146801]
+- Updated dependencies [52f0aab]
+- Updated dependencies [a5d347b]
+- Updated dependencies [8b0d814]
+- Updated dependencies [1743a24]
+- Updated dependencies [20ff96b]
+- Updated dependencies [0954341]
+- Updated dependencies [e6885d5]
+- Updated dependencies [f28f1a9]
+  - delino-i18n@0.1.5
+
 ## 0.2.4
 
 ### Patch Changes
