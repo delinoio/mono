@@ -5,7 +5,8 @@ import { pressSearchShortcut } from "./search-shortcut.ts";
 
 type SearchGate = {
   held: boolean;
-  heldTimers: Array<{ id: number; run: () => void }>;
+  // Handler of each held timer that was not cancelled, by timer id.
+  heldTimers: Map<number, () => void>;
   release: () => void;
 };
 type SearchGateProbe = typeof window & { searchGate?: SearchGate };
@@ -17,19 +18,25 @@ type SearchGateProbe = typeof window & { searchGate?: SearchGate };
 const SEARCH_DEBOUNCE_MS = 150;
 
 // Hold the debounce timer of the search panel until `release` runs. The gate
-// replaces `window.setTimeout` for the page and lasts until the page closes.
+// replaces `window.setTimeout` and `window.clearTimeout` for the page and lasts
+// until the page closes.
 async function holdSearchStart(browser: WebFixtures["browser"]) {
   await browser.evaluate((delay) => {
     const probe = window as SearchGateProbe;
     const nativeSetTimeout = window.setTimeout.bind(window);
+    const nativeClearTimeout = window.clearTimeout.bind(window);
     const gate: SearchGate = {
       held: true,
-      heldTimers: [],
+      heldTimers: new Map(),
       release: () => {
         gate.held = false;
-        for (const timer of gate.heldTimers.splice(0)) {
-          window.clearTimeout(timer.id);
-          nativeSetTimeout(timer.run, 0);
+        for (const [id, run] of gate.heldTimers) {
+          nativeClearTimeout(id);
+          // The entry stays until the handler runs, so `clearTimeout` can
+          // also cancel a released timer that has not run yet.
+          nativeSetTimeout(() => {
+            if (gate.heldTimers.delete(id)) run();
+          }, 0);
         }
       },
     };
@@ -41,12 +48,16 @@ async function holdSearchStart(browser: WebFixtures["browser"]) {
       if (!gate.held || timeout !== delay || typeof handler !== "function") {
         return nativeSetTimeout(handler, timeout, ...args);
       }
-      // The largest delay never fires in the test, and `clearTimeout` of the
-      // returned id still cancels the held timer like a native one.
+      // The largest delay never fires in the test. The native timer only
+      // reserves a unique id for the held handler.
       const id = nativeSetTimeout(() => undefined, 2 ** 31 - 1);
-      gate.heldTimers.push({ id, run: () => handler(...args) });
+      gate.heldTimers.set(id, () => handler(...args));
       return id;
     }) as typeof window.setTimeout;
+    window.clearTimeout = ((id?: number) => {
+      if (id !== undefined) gate.heldTimers.delete(id);
+      nativeClearTimeout(id);
+    }) as typeof window.clearTimeout;
     probe.searchGate = gate;
     return true;
   }, SEARCH_DEBOUNCE_MS);
@@ -54,7 +65,7 @@ async function holdSearchStart(browser: WebFixtures["browser"]) {
 
 async function heldSearchStarts(browser: WebFixtures["browser"]) {
   return browser.evaluate(
-    () => (window as SearchGateProbe).searchGate?.heldTimers.length ?? 0,
+    () => (window as SearchGateProbe).searchGate?.heldTimers.size ?? 0,
   );
 }
 
@@ -90,6 +101,62 @@ async function dialogFocus(browser: WebFixtures["browser"]) {
 }
 
 describe("search keyboard", () => {
+  test("cancels held search timers like native timers", async ({
+    app,
+    browser,
+  }) => {
+    await app.open("/");
+    await holdSearchStart(browser);
+
+    // The names record which handlers ran. The delay of 151 ms does not match
+    // the debounce delay, so the gate must leave that timer native.
+    const nativeWhileHeld = await browser.evaluate(
+      (delay) =>
+        new Promise<string[]>((resolve) => {
+          const probe = window as typeof window & { ran?: string[] };
+          const ran: string[] = [];
+          probe.ran = ran;
+          const superseded = window.setTimeout(
+            () => ran.push("superseded"),
+            delay,
+          );
+          window.clearTimeout(superseded);
+          window.setTimeout(() => ran.push("replacement"), delay);
+          const cancelledNative = window.setTimeout(
+            () => ran.push("cancelled native"),
+            delay + 1,
+          );
+          window.clearTimeout(cancelledNative);
+          window.setTimeout(() => {
+            ran.push("native");
+            resolve([...ran]);
+          }, delay + 1);
+        }),
+      SEARCH_DEBOUNCE_MS,
+    );
+    expect(nativeWhileHeld).toEqual(["native"]);
+    expect(await heldSearchStarts(browser)).toBe(1);
+
+    await releaseSearchStart(browser);
+    const afterRelease = await browser.evaluate(
+      (delay) =>
+        new Promise<string[]>((resolve) => {
+          const probe = window as typeof window & { ran?: string[] };
+          const cancelled = window.setTimeout(
+            () => probe.ran?.push("cancelled after release"),
+            delay,
+          );
+          window.clearTimeout(cancelled);
+          window.setTimeout(() => {
+            probe.ran?.push("after release");
+            resolve([...(probe.ran ?? [])]);
+          }, delay);
+        }),
+      SEARCH_DEBOUNCE_MS,
+    );
+    expect(afterRelease).toEqual(["native", "replacement", "after release"]);
+  });
+
   for (const width of [375, 1440]) {
     const opener =
       width === 375
