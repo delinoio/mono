@@ -173,11 +173,25 @@ function matchesPackage(exception, dependency) {
 
 // Checks `dependencies`, a list of `{ ecosystem, name, version, license,
 // development, detail }`. `license` is an SPDX expression, or null when the
-// package declares none. An exception counts as used only when a dependency
-// needs it, so an exception for a removed or relicensed package is reported.
+// package declares none. An exception that the dependencies do not need is a
+// problem: without it, the other exceptions still permit the same dependencies.
 export function checkDependencies(dependencies, policy) {
   const allowed = new Set(policy.allowed);
-  const used = new Set();
+  const permits = (exceptions, { dependency, expression }) =>
+    isPermitted(
+      expression,
+      new Set([
+        ...allowed,
+        ...exceptions
+          .filter(
+            (exception) =>
+              matchesPackage(exception, dependency) &&
+              (!exception.developmentOnly || dependency.development),
+          )
+          .flatMap((exception) => exception.licenses),
+      ]),
+    );
+  const excepted = [];
   const problems = [];
   for (const dependency of dependencies) {
     let expression = NoAssertion;
@@ -191,17 +205,8 @@ export function checkDependencies(dependencies, policy) {
       // The text is not an SPDX expression, for example "SEE LICENSE IN x".
     }
     if (isPermitted(expression, allowed)) continue;
-    const exceptions = policy.exceptions.filter(
-      (exception) =>
-        matchesPackage(exception, dependency) &&
-        (!exception.developmentOnly || dependency.development),
-    );
-    const permitted = new Set([
-      ...allowed,
-      ...exceptions.flatMap((exception) => exception.licenses),
-    ]);
-    if (isPermitted(expression, permitted)) {
-      for (const exception of exceptions) used.add(exception);
+    if (permits(policy.exceptions, { dependency, expression })) {
+      excepted.push({ dependency, expression });
       continue;
     }
     problems.push({
@@ -213,8 +218,11 @@ export function checkDependencies(dependencies, policy) {
       ...(dependency.detail ? { detail: dependency.detail } : {}),
     });
   }
+  let needed = policy.exceptions;
   for (const exception of policy.exceptions) {
-    if (used.has(exception)) continue;
+    const others = needed.filter((other) => other !== exception);
+    if (!excepted.every((entry) => permits(others, entry))) continue;
+    needed = others;
     problems.push({
       problem: Problem.StaleException,
       ecosystem: exception.ecosystem,

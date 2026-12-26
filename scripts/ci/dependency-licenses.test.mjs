@@ -216,6 +216,36 @@ test("an exception that no dependency needs fails", () => {
   ]);
 });
 
+test("an exception that others replace fails", () => {
+  const stale = (license, exceptions) =>
+    checkDependencies([dependency({ name: "example-linux", license })], {
+      allowed: ["MIT"],
+      exceptions,
+    }).map((problem) => [problem.problem, problem.package]);
+  const family = (licenses) => exception({ package: "example-*", licenses });
+  const linux = exception({ package: "example-linux" });
+  const familyIsStale = [[Problem.StaleException, "example-*"]];
+  // The exception for the family matches, but it does not permit the license.
+  assert.deepEqual(
+    stale("MPL-2.0", [family(["GPL-3.0-only"]), linux]),
+    familyIsStale,
+  );
+  // Only one of two equal permissions is necessary.
+  assert.deepEqual(
+    stale("MPL-2.0", [family(["MPL-2.0"]), linux]),
+    familyIsStale,
+  );
+  assert.deepEqual(
+    stale("MPL-2.0 OR GPL-3.0-only", [family(["GPL-3.0-only"]), linux]),
+    familyIsStale,
+  );
+  // Both are necessary.
+  assert.deepEqual(
+    stale("MPL-2.0 AND GPL-3.0-only", [family(["GPL-3.0-only"]), linux]),
+    [],
+  );
+});
+
 test("a development-only exception does not permit a production use", () => {
   const license = "LGPL-3.0-or-later";
   const exceptions = [
