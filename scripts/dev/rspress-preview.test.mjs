@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -13,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -31,9 +34,18 @@ const posixOnly = {
 
 // A fake `@rspress/core` package whose bin file records its arguments and
 // environment in FAKE_RSPRESS_RECORD, then exits with FAKE_RSPRESS_EXIT or ends
-// itself with the signal in FAKE_RSPRESS_SIGNAL.
+// itself with the signal in FAKE_RSPRESS_SIGNAL. With FAKE_RSPRESS_SERVE it
+// first runs like a server: it exits 7 shortly after SIGTERM, and with status 0
+// when no signal arrives. FAKE_RSPRESS_LINGER keeps it alive without a handler.
 const fakeBin = `
 const { writeFileSync } = require("node:fs");
+if (process.env.FAKE_RSPRESS_SERVE) {
+  process.once("SIGTERM", () => setTimeout(() => process.exit(7), 200));
+  setTimeout(() => process.exit(0), 20000);
+}
+if (process.env.FAKE_RSPRESS_LINGER) {
+  setTimeout(() => {}, 5000);
+}
 writeFileSync(
   process.env.FAKE_RSPRESS_RECORD,
   JSON.stringify({
@@ -338,6 +350,116 @@ test(
     const f = fixture(t);
     const result = run(f, [], { FAKE_RSPRESS_SIGNAL: "SIGTERM" });
     assert.equal(result.status, 128 + 15);
+  },
+);
+
+// A preload that sends SIGTERM to the process group of the launcher from inside
+// the launcher, at the point in FAKE_SIGNAL_AT: during the CLI lookup, or
+// immediately before the Rspress process is created.
+const groupSignalPreload = `
+const fs = require("node:fs");
+const childProcess = require("node:child_process");
+const { syncBuiltinESMExports } = require("node:module");
+function signalBefore(module, name, matches) {
+  const original = module[name];
+  module[name] = (...args) => {
+    if (matches(args[0])) process.kill(0, "SIGTERM");
+    return original(...args);
+  };
+}
+if (process.env.FAKE_SIGNAL_AT === "lookup") {
+  signalBefore(fs, "statSync", (path) => String(path).endsWith("rspress.cjs"));
+} else {
+  signalBefore(childProcess, "spawn", () => true);
+}
+syncBuiltinESMExports();
+`;
+
+// Runs the launcher as the leader of its own process group, so that the group
+// signal does not reach the test runner.
+function runWithStartupSignal(f, point) {
+  const preload = join(f.root, "group-signal.cjs");
+  writeFileSync(preload, groupSignalPreload);
+  const result = spawnSync(process.execPath, ["--require", preload, launcher], {
+    cwd: f.root,
+    detached: true,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PORT: undefined,
+      HOST: undefined,
+      FAKE_RSPRESS_RECORD: f.record,
+      FAKE_RSPRESS_LINGER: "1",
+      FAKE_SIGNAL_AT: point,
+    },
+  });
+  const events = result.stderr
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line).event);
+  return { ...result, events };
+}
+
+test(
+  "a group signal during the CLI lookup stops the launcher before Rspress starts",
+  posixOnly,
+  (t) => {
+    const f = fixture(t);
+    const result = runWithStartupSignal(f, "lookup");
+    assert.equal(result.status, 128 + 15, result.stderr);
+    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(result.events, [
+      "rspress_preview_signal",
+      "rspress_preview_cancelled",
+    ]);
+  },
+);
+
+test(
+  "a group signal that Rspress misses during its creation still stops it",
+  posixOnly,
+  (t) => {
+    // spawnSync returns only after Rspress, which inherits the standard
+    // streams, also exited. A status of 143 shows that the signal ended it.
+    const result = runWithStartupSignal(fixture(t), "spawn");
+    assert.equal(result.status, 128 + 15, result.stderr);
+    assert.deepEqual(result.events, [
+      "rspress_preview_signal",
+      "rspress_preview_signal_forwarded",
+    ]);
+  },
+);
+
+test(
+  "a group signal after Rspress starts reaches it, and the launcher waits for its status",
+  posixOnly,
+  async (t) => {
+    const f = fixture(t);
+    const child = spawn(process.execPath, [launcher], {
+      cwd: f.root,
+      detached: true,
+      stdio: ["ignore", "ignore", "pipe"],
+      env: {
+        ...process.env,
+        PORT: undefined,
+        HOST: undefined,
+        FAKE_RSPRESS_RECORD: f.record,
+        FAKE_RSPRESS_SERVE: "1",
+      },
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+      stderr += chunk;
+    });
+    const closed = once(child, "close");
+    while (!existsSync(f.record)) {
+      assert.equal(child.exitCode, null, stderr);
+      await delay(20);
+    }
+    process.kill(-child.pid, "SIGTERM");
+    const [code] = await closed;
+    assert.equal(code, 7, stderr);
+    assert.doesNotMatch(stderr, /rspress_preview_signal_forwarded/);
   },
 );
 
