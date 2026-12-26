@@ -1,0 +1,82 @@
+name: Publish OwnSand Linux image
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ownsand-linux-image-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          lfs: true
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install the SJE build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools linux-libc-dev
+      - name: Build the guest and collect sources and notices
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: cmds/ownsand-agent/images/linux/release-build.sh "$ARCH" "$RUNNER_TEMP/image"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-image-${{ matrix.arch }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/image
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    environment: releases
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the release tool from this checkout
+        run: scripts/ci/release-binaries.sh build-manifest-tool "$RUNNER_TEMP/tool/release-manifest"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-image-${{ matrix.arch }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/image
+      - name: Sign the Linux image manifest
+        env:
+          ARCH: ${{ matrix.arch }}
+          OWNSAND_AGENT_RELEASE_SIGNING_KEY: ${{ secrets.OWNSAND_AGENT_RELEASE_SIGNING_KEY }}
+        run: |
+          "$RUNNER_TEMP/tool/release-manifest" sign-linux-image --arch "$ARCH" --artifacts "$RUNNER_TEMP/image"
+      - name: Upload the Linux image
+        env:
+          ARCH: ${{ matrix.arch }}
+          RELEASES_R2_ACCOUNT_ID: ${{ secrets.RELEASES_R2_ACCOUNT_ID }}
+          RELEASES_R2_ACCESS_KEY_ID: ${{ secrets.RELEASES_R2_ACCESS_KEY_ID }}
+          RELEASES_R2_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_R2_SECRET_ACCESS_KEY }}
+          RELEASES_R2_BUCKET: ${{ secrets.RELEASES_R2_BUCKET }}
+        run: cmds/ownsand-agent/images/linux/release-upload.sh "$ARCH" "$RUNNER_TEMP/image"

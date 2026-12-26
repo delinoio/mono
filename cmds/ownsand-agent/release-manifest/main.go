@@ -15,6 +15,7 @@
 //	release-manifest add-release [--current <manifest> --current-signature <sig>]
 //	    --version <version> --binary <name> --platforms <list>
 //	    --artifacts <dir> --url-prefix <url> --out <manifest>
+//	release-manifest sign-linux-image --arch <arch> --artifacts <dir>
 //	release-manifest sign --manifest <manifest> --out <sig>
 //	release-manifest verify --manifest <manifest> --signature <sig>
 //
@@ -103,6 +104,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer, getenv func(string) s
 		return runCheckKeys(args[1:], logger)
 	case "add-release":
 		return runAddRelease(args[1:], logger)
+	case "sign-linux-image":
+		return runSignLinux(args[1:], getenv, logger)
 	case "sign":
 		return runSign(args[1:], getenv, logger)
 	case "verify":

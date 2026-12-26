@@ -234,3 +234,36 @@ func TestImageBuildRefusedBeforeOpeningStore(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallLinuxImageFromLocalStore(t *testing.T) {
+	clearAgentEnv(t)
+	state := filepath.Join(t.TempDir(), "agent")
+	args := []string{"image", "install", "--state-dir", state, "--no-color"}
+	var stdout, stderr bytes.Buffer
+	if code := run(append(args, "unexpected"), nil, &stdout, &stderr); code != exitUsage {
+		t.Fatalf("unexpected operand: exit %d, stderr %s", code, stderr.String())
+	}
+	if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected state: %v", err)
+	}
+	st, err := store.Open(state)
+	if runtime.GOOS == "windows" && errors.Is(err, store.ErrUntrustedStateDir) {
+		t.Skip("the Windows state store needs an elevated test account")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := st.Path(store.ImagesDir, "linux")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"vmlinux", "rootfs.ext4"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("operator image"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stderr.Reset()
+	if code := run(args, nil, &stdout, &stderr); code != exitOK || stdout.String() != "Linux base image ready\n" {
+		t.Fatalf("install exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}

@@ -49,6 +49,7 @@ Commands:
   enroll         Enroll the device with a one-time enrollment token (stdin or --token-file).
   run            Run the agent service.
   status         Print the enrollment, connection, sandbox and update state.
+  image install  Download the signed Linux image or reuse a local one.
   image build    Build the macOS or Windows base image locally (needs root
                  or an Administrator): --os macos|windows (default: the host
                  OS), --ipsw <file> (macOS; default: the latest supported
@@ -278,6 +279,8 @@ func runWithConfigErrorHandler(args []string, stdin io.Reader, stdout, stderr io
 		return status(cfg, stdout, stderr, c)
 	case "reset":
 		return reset(cfg, *yes, stdout, stderr)
+	case "image install":
+		return installLinuxImage(cfg, stdout, stderr, c)
 	case "image build":
 		return imageBuild(cfg, ib, stdout, stderr, c)
 	case "service print":
@@ -743,7 +746,7 @@ func servicePrint(stateDir string, stdout, stderr io.Writer) int {
 // flagsOnlyCommand reports whether the command accepts flags and no operands.
 func flagsOnlyCommand(cmd string) bool {
 	switch cmd {
-	case "enroll", "run", "reset", "image build", "status", "service print", "service install", "service migrate", "service prepare", "version":
+	case "enroll", "run", "reset", "image build", "image install", "status", "service print", "service install", "service migrate", "service prepare", "version":
 		return true
 	}
 	return false
