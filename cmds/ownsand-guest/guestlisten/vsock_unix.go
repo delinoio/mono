@@ -33,7 +33,12 @@ type vsockListener struct {
 	raw  syscall.RawConn
 	addr *VsockAddr
 	once sync.Once
+	// rejected receives the CID of every peer that Accept rejects. It is set
+	// before the first Accept and can be nil.
+	rejected func(peerCID uint32)
 }
+
+func (l *vsockListener) reportRejectedPeers(report func(peerCID uint32)) { l.rejected = report }
 
 // setCloseOnExec marks fd close-on-exec. It is a variable so that tests can
 // inject a failure.
@@ -119,9 +124,30 @@ func listenVsock(port uint32) (net.Listener, error) {
 	return &vsockListener{file: f, raw: raw, addr: &VsockAddr{CID: unix.VMADDR_CID_ANY, Port: port}}, nil
 }
 
-// Accept waits for a connection. It follows the contract of the standard
-// library's internal/poll.FD.Accept: EINTR and ECONNABORTED retry at once
-// inside the same raw read callback, and only EAGAIN waits for readiness.
+// Accept waits for a connection of an admitted peer (see admitVsockPeer). It
+// closes the connection of every other peer and waits for the next one, so
+// that such a peer never reaches the caller.
+func (l *vsockListener) Accept() (net.Conn, error) {
+	for {
+		nfd, remote, err := l.acceptPeer()
+		if err != nil {
+			return nil, err
+		}
+		if admitVsockPeer(remote.CID) {
+			return &vsockConn{File: os.NewFile(uintptr(nfd), "vsock-conn"), local: l.addr, remote: remote}, nil
+		}
+		unix.Close(nfd)
+		if l.rejected != nil {
+			l.rejected(remote.CID)
+		}
+	}
+}
+
+// acceptPeer accepts one connection and returns its descriptor and peer. A
+// peer without a vsock address has the CID VMADDR_CID_ANY. It follows the
+// contract of the standard library's internal/poll.FD.Accept: EINTR and
+// ECONNABORTED retry at once inside the same raw read callback, and only
+// EAGAIN waits for readiness.
 //
 // EINTR reaches here on Linux guest kernels before commit 98f28d8d6e5a, where
 // a non-blocking accept on an empty backlog fails with EINTR when a signal is
@@ -129,7 +155,7 @@ func listenVsock(port uint32) (net.Listener, error) {
 // connection that resets before accept makes x/sys/unix close the descriptor
 // and report ECONNABORTED. Neither is terminal: http.Server.Serve treats
 // ECONNABORTED as fatal, so returning it would end the helper.
-func (l *vsockListener) Accept() (net.Conn, error) {
+func (l *vsockListener) acceptPeer() (int, *VsockAddr, error) {
 	var (
 		nfd       int
 		peer      unix.Sockaddr
@@ -149,16 +175,16 @@ func (l *vsockListener) Accept() (net.Conn, error) {
 		}
 	})
 	if err != nil {
-		return nil, err
+		return -1, nil, err
 	}
 	if acceptErr != nil {
-		return nil, acceptErr
+		return -1, nil, acceptErr
 	}
-	remote := &VsockAddr{}
+	remote := &VsockAddr{CID: unix.VMADDR_CID_ANY}
 	if vm, ok := peer.(*unix.SockaddrVM); ok {
 		remote.CID, remote.Port = vm.CID, vm.Port
 	}
-	return &vsockConn{File: os.NewFile(uintptr(nfd), "vsock-conn"), local: l.addr, remote: remote}, nil
+	return nfd, remote, nil
 }
 
 func (l *vsockListener) Close() error {

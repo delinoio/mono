@@ -9,7 +9,7 @@
 //
 // A listener spec is a URL-like string:
 //
-//	vsock://:1024       vsock port 1024, any CID
+//	vsock://:1024       vsock port 1024; a Linux guest admits only the host
 //	hvsock://<service>  Hyper-V socket service GUID (Windows guests)
 //	unix:///path/sock   unix domain socket
 //	tcp://127.0.0.1:0   TCP, for tests only
@@ -583,4 +583,19 @@ func (e *causedError) Unwrap() []error { return []error{e.kind, e.errno} }
 // a Hyper-V host sees Hyper-V sockets as vsock and uses vsock:// instead.
 var listenHvsock = func(string) (net.Listener, error) {
 	return nil, fmt.Errorf("%w: Hyper-V sockets need a Windows guest", ErrUnsupported)
+}
+
+// peerRejecter is a listener that closes the connections of peers that it
+// does not admit.
+type peerRejecter interface {
+	reportRejectedPeers(report func(peerCID uint32))
+}
+
+// ReportRejectedPeers makes l call report with the peer CID of every
+// connection that it rejects. Only vsock listeners reject peers; other
+// listeners never call report. Call it before the first Accept.
+func ReportRejectedPeers(l net.Listener, report func(peerCID uint32)) {
+	if r, ok := l.(peerRejecter); ok {
+		r.reportRejectedPeers(report)
+	}
 }

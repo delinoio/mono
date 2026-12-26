@@ -254,7 +254,7 @@ func TestAcceptWaitsForReadinessAfterEAGAIN(t *testing.T) {
 			calls := stubAccept(t,
 				acceptResult{fd: -1, err: transient},
 				acceptResult{fd: -1, err: unix.EAGAIN},
-				acceptResult{fd: openDevNull(t), peer: &unix.SockaddrVM{CID: 3, Port: 7}},
+				acceptResult{fd: openDevNull(t), peer: &unix.SockaddrVM{CID: 2, Port: 7}},
 			)
 			raw := &fakeRawConn{}
 			conn, err := newFakeListener(raw).Accept()
@@ -262,8 +262,8 @@ func TestAcceptWaitsForReadinessAfterEAGAIN(t *testing.T) {
 				t.Fatalf("Accept: %v", err)
 			}
 			defer conn.Close()
-			if got := conn.RemoteAddr().String(); got != "3:7" {
-				t.Errorf("RemoteAddr = %q, want %q", got, "3:7")
+			if got := conn.RemoteAddr().String(); got != "2:7" {
+				t.Errorf("RemoteAddr = %q, want %q", got, "2:7")
 			}
 			if *calls != 3 {
 				t.Errorf("accept calls = %d, want 3", *calls)

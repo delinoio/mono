@@ -14,8 +14,10 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -197,6 +199,7 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 		logger.Error("listen failed", "error", err)
 		return 1
 	}
+	reportRejectedPeers(l, logger)
 	srv, err := guest.New(guest.Config{StateDir: *stateDir, Version: version, Clock: mode, Logger: logger})
 	if err != nil {
 		_ = l.Close()
@@ -234,6 +237,20 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 		hooks.ready()
 	}
 	return serve(ctx, logger, tunnelFatal, func(ctx context.Context) error { return srv.Run(ctx, l) })
+}
+
+// reportRejectedPeers logs the connections that l rejects because they are
+// not from the host. A guest process can retry without limit, so only the
+// first rejection of a listener is a warning and the others are debug records.
+func reportRejectedPeers(l net.Listener, logger *slog.Logger) {
+	var warned atomic.Bool
+	guestlisten.ReportRejectedPeers(l, func(peerCID uint32) {
+		level := slog.LevelWarn
+		if warned.Swap(true) {
+			level = slog.LevelDebug
+		}
+		logger.Log(context.Background(), level, "rejected a connection that is not from the host", "peer_cid", peerCID)
+	})
 }
 
 // printVersion writes the version to stdout (os.Stdout when nil) and returns
