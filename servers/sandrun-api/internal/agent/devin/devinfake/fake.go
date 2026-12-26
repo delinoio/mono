@@ -559,6 +559,14 @@ func (f *Fake) AddSession(sid string, announce bool) {
 	}
 }
 
+// SetCreatedAt changes the creation time of a session's queue entry, which is
+// its demand marker, so the entry is a new demand.
+func (f *Fake) SetCreatedAt(sid string, createdAt int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.entries[sid].CreatedAt = createdAt
+}
+
 // Announce sends the current state of a session again (a duplicate).
 func (f *Fake) Announce(sid string) {
 	f.mu.Lock()
