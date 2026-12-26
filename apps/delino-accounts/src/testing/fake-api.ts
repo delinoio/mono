@@ -148,6 +148,12 @@ export interface FakeApi {
     email: string,
   ): string;
   calls: Call[];
+  /**
+   * The `payment_url` of the next successful `CreateTopUp` calls, in order: the
+   * bank wants the customer to confirm the payment. Without an entry, the
+   * charge is accepted.
+   */
+  topUpPaymentUrls: string[];
   /** Fails the next call of a method with the given error once. */
   failNext: Map<string, ConnectError>;
   /**
@@ -347,6 +353,11 @@ export function checkoutTransactionId(accountId: string): string {
     : `txn_checkout_${accountId.slice(-12)}`;
 }
 
+/** The hosted checkout page of `accountId`, which `StartSubscription` returns. */
+export function checkoutUrl(accountId: string): string {
+  return `https://polar.test/checkout/${checkoutTransactionId(accountId)}`;
+}
+
 /** The RPCs whose page tokens are opaque `(create_time, ID)` tuple cursors. */
 enum TupleCursorMethod {
   ListBillingAccounts = "ListBillingAccounts",
@@ -409,7 +420,7 @@ function compareTupleKeys(left: TupleKey, right: TupleKey): number {
  *
  * `ListInvoices` is newest first too, but breaks a tie in time by ascending
  * transaction ID. The server breaks it by descending invoice ID, which a
- * fixture invoice does not carry: its Paddle transaction ID is the only
+ * fixture invoice does not carry: its Polar order ID is the only
  * stable identity, and the ascending order keeps numbered fixtures such as
  * `txn_inv0001` and `txn_inv0002` listed in the order that they were added.
  */
@@ -436,7 +447,7 @@ const memberKey = ({
   userId,
 }: Init<BillingAccountMember>): TupleKey => ({ createTime, id: userId });
 
-/** The tuple key of an invoice: creation time and Paddle transaction ID. */
+/** The tuple key of an invoice: creation time and Polar order ID. */
 const invoiceKey = ({
   createTime,
   paddleTransactionId,
@@ -811,6 +822,7 @@ export function createFakeApi({
     ]),
     accounts: new Map([[ACCOUNT_ID, seedAccount()]]),
     calls: [] as Call[],
+    topUpPaymentUrls: [] as string[],
     failNext: new Map<string, ConnectError>(),
     failContinuation: new Map<string, ConnectError>(),
     billingAccountsNextToken: undefined,
@@ -1257,6 +1269,7 @@ export function createFakeApi({
         };
         return {
           paddleTransactionId: checkoutTransactionId(account.id),
+          checkoutUrl: checkoutUrl(account.id),
           subscription: subscription(account),
         };
       },
@@ -1293,7 +1306,7 @@ export function createFakeApi({
           accepted.add(req.idempotencyKey);
           acceptedTopUpKeys.set(account.id, accepted);
         }
-        return {};
+        return { paymentUrl: api.topUpPaymentUrls.shift() ?? "" };
       },
       async getAutoTopUpSettings(req) {
         record("GetAutoTopUpSettings", req);
@@ -1371,7 +1384,7 @@ export function createFakeApi({
         // Hold the authorized response so access can change before delivery.
         await api.gates.get("GetInvoiceUrl");
         return {
-          invoiceUrl: `https://sandbox-invoice.paddle.test/${req.paddleTransactionId}.pdf`,
+          invoiceUrl: `https://sandbox-invoice.polar.test/${req.paddleTransactionId}.pdf`,
         };
       },
     });

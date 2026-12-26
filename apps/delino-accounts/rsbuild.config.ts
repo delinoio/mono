@@ -9,8 +9,6 @@ const PUBLIC_ENV_NAMES = [
   "PUBLIC_API_ORIGIN",
   "PUBLIC_LOGTO_ENDPOINT",
   "PUBLIC_LOGTO_APP_ID",
-  "PUBLIC_PADDLE_CLIENT_TOKEN",
-  "PUBLIC_PADDLE_ENVIRONMENT",
 ] as const;
 
 export default defineConfig({

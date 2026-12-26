@@ -7,8 +7,6 @@
         "PUBLIC_API_ORIGIN",
         "PUBLIC_LOGTO_ENDPOINT",
         "PUBLIC_LOGTO_APP_ID",
-        "PUBLIC_PADDLE_CLIENT_TOKEN",
-        "PUBLIC_PADDLE_ENVIRONMENT",
         "PORTLESS",
         "PORTLESS_*"
       ]
@@ -17,9 +15,7 @@
       "env": [
         "PUBLIC_API_ORIGIN",
         "PUBLIC_LOGTO_ENDPOINT",
-        "PUBLIC_LOGTO_APP_ID",
-        "PUBLIC_PADDLE_CLIENT_TOKEN",
-        "PUBLIC_PADDLE_ENVIRONMENT"
+        "PUBLIC_LOGTO_APP_ID"
       ],
       "inputs": ["$TURBO_DEFAULT$", ".env", ".env.*"]
     },

@@ -37,6 +37,7 @@ import {
   addLinkedOrganizations,
   addMembers,
   addUsageRows,
+  checkoutUrl,
   createFakeApi,
   INVITATION_TOKEN,
   numbered,
@@ -170,7 +171,6 @@ describe("sign-in", () => {
       config: {
         apiOrigin: "https://accounts.api.test",
         logto: undefined,
-        paddle: undefined,
       },
     });
     expect(
@@ -865,7 +865,7 @@ describe("subscription", () => {
     },
   );
 
-  test("starts the Paddle checkout with the transaction from StartSubscription and shows the pending state", async () => {
+  test("opens the checkout page from StartSubscription and shows the pending state", async () => {
     const api = createFakeApi();
     api.accounts.get(ACCOUNT_ID)!.subscription = {
       status: SubscriptionStatus.NONE,
@@ -877,9 +877,7 @@ describe("subscription", () => {
       await screen.findByRole("button", { name: "Start subscription" }),
     );
     await settle(60);
-    expect(checkout.opened).toEqual(["txn_checkout1"]);
-    await act(async () => checkout.close());
-    await settle(60);
+    expect(checkout.opened).toEqual([checkoutUrl(ACCOUNT_ID)]);
     expect(screen.getByText("Waiting for payment")).toBeTruthy();
     expect(
       screen.getByRole("button", { name: "Continue checkout" }),
@@ -889,18 +887,6 @@ describe("subscription", () => {
       (screen.getByRole("button", { name: "Top up" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
-  });
-
-  test("shows that checkout is not configured without Paddle settings", async () => {
-    const api = createFakeApi();
-    api.accounts.get(ACCOUNT_ID)!.subscription = {
-      status: SubscriptionStatus.CANCELED,
-      cancelAtPeriodEnd: false,
-    };
-    await renderAccount(undefined, { api });
-    expect(
-      await screen.findByText("Checkout is not configured for this build."),
-    ).toBeTruthy();
   });
 
   test("cancels at the period end and resumes", async () => {
@@ -1261,7 +1247,7 @@ describe("pending subscription polling", () => {
     }
   });
 
-  test("a paid checkout refreshes on close and activation, then stops polling", async () => {
+  test("a payment in the open checkout updates the page that started it", async () => {
     const checkout = fakeCheckout();
     const api = await renderPending(SubscriptionStatus.NONE, { checkout });
     await act(async () => {
@@ -1271,25 +1257,11 @@ describe("pending subscription polling", () => {
     });
     await advance(SETTLE_MS);
     await advance(SETTLE_MS);
-    expect(checkout.opened).toEqual(["txn_checkout1"]);
+    expect(checkout.opened).toEqual([checkoutUrl(ACCOUNT_ID)]);
     expect(screen.getByText("Waiting for payment")).toBeTruthy();
-    const closeOffset = api.calls.length;
-    // The webhook arrives before the poll runs and before the close callback.
     confirm(api);
-    await act(async () => checkout.close());
+    await advance(POLL_MS);
     await advance(SETTLE_MS);
-    await advance(SETTLE_MS);
-    const closeCalls = api.calls.slice(closeOffset);
-    expect(
-      closeCalls
-        .filter((call) => call.method === "GetBalance")
-        .map((call) => call.request.billingAccountId),
-    ).toEqual([ACCOUNT_ID, ACCOUNT_ID]);
-    expect(
-      closeCalls
-        .filter((call) => call.method === "GetSubscription")
-        .map((call) => call.request.billingAccountId),
-    ).toEqual([ACCOUNT_ID, ACCOUNT_ID]);
     expect(screen.queryByText("Waiting for payment")).toBeNull();
     expect(topUpDisabled()).toBe(false);
     expect(balanceNow()).toBe("$22.35");
@@ -1299,7 +1271,7 @@ describe("pending subscription polling", () => {
     expect(api.calls.slice(settledOffset)).toEqual([]);
   });
 
-  test("an unpaid closed checkout stays pending with reads only", async () => {
+  test("an unpaid checkout stays pending with reads only", async () => {
     const checkout = fakeCheckout();
     const api = await renderPending(SubscriptionStatus.NONE, { checkout });
     const startingBalance = balanceNow();
@@ -1315,16 +1287,7 @@ describe("pending subscription polling", () => {
     expect(calls(api, "StartSubscription")).toEqual([
       expect.objectContaining({ billingAccountId: ACCOUNT_ID }),
     ]);
-    expect(checkout.opened).toEqual(["txn_checkout1"]);
-
-    // Check the close refresh before the first poll is due.
-    api.calls.length = 0;
-    await act(async () => checkout.close());
-    await advance(SETTLE_MS);
-    await advance(SETTLE_MS);
-    expect(calls(api, "GetSubscription")).toContainEqual(
-      expect.objectContaining({ billingAccountId: ACCOUNT_ID }),
-    );
+    expect(checkout.opened).toEqual([checkoutUrl(ACCOUNT_ID)]);
 
     api.calls.length = 0;
     for (let interval = 0; interval < 5; interval++) {
@@ -1338,7 +1301,7 @@ describe("pending subscription polling", () => {
     expect(screen.getByText("Waiting for payment")).toBeTruthy();
     expect(topUpDisabled()).toBe(true);
     expect(balanceNow()).toBe(startingBalance);
-    expect(checkout.opened).toEqual(["txn_checkout1"]);
+    expect(checkout.opened).toEqual([checkoutUrl(ACCOUNT_ID)]);
   });
 
   test("unmounting stops the polling", async () => {
@@ -1414,7 +1377,7 @@ describe("top-up", () => {
     await type(input, "25.50");
     api.failNext.set(
       "CreateTopUp",
-      new ConnectError("Paddle is unavailable", Code.Unavailable),
+      new ConnectError("Polar is unavailable", Code.Unavailable),
     );
     const dialog = screen.getByRole("dialog");
     await click(within(dialog).getByRole("button", { name: "Top up" }));
@@ -1455,6 +1418,44 @@ describe("top-up", () => {
     expect(third.amountUsdMicros).toBe(25_500_000n);
     expect(third.idempotencyKey).toMatch(UUID_V7);
     expect(third.idempotencyKey).not.toBe(requests[0]!.idempotencyKey);
+  });
+
+  test("a payment that the bank must confirm links to its page and stays open until a retry", async () => {
+    const { api } = await renderAccount();
+    const input = await openTopUp();
+    await type(input, "26.75");
+    api.topUpPaymentUrls = [
+      "https://polar.test/pay/first",
+      "https://polar.test/pay/second",
+    ];
+    const dialog = screen.getByRole("dialog");
+    const link = () =>
+      within(dialog).queryByRole("link", { name: "Confirm payment" });
+    await click(within(dialog).getByRole("button", { name: "Top up" }));
+    await settle(60);
+    expect(within(dialog).getByRole("status").textContent).toContain(
+      "Your bank wants you to confirm the $26.75 payment.",
+    );
+    expect(link()?.getAttribute("href")).toBe("https://polar.test/pay/first");
+    expect(link()?.getAttribute("target")).toBe("_blank");
+    expect(link()?.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(screen.queryByText(/Polar accepted the \$26\.75/)).toBeNull();
+
+    // The link expires. A retry of the same top-up returns a new one.
+    const retry = () =>
+      click(within(dialog).getByRole("button", { name: "Retry top-up" }));
+    await retry();
+    await settle(60);
+    expect(link()?.getAttribute("href")).toBe("https://polar.test/pay/second");
+
+    // The customer confirmed the payment, so the next retry is accepted.
+    await retry();
+    await settle(60);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText(/Polar accepted the \$26\.75 top-up/)).toBeTruthy();
+    const keys = calls(api, "CreateTopUp").map((r) => r.idempotencyKey);
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
   });
 });
 
@@ -1637,7 +1638,7 @@ describe("invoices", () => {
         expect.objectContaining({ paddleTransactionId: "txn_top1" }),
       ]);
       expect(opened.replaced).toEqual([
-        "https://sandbox-invoice.paddle.test/txn_top1.pdf",
+        "https://sandbox-invoice.polar.test/txn_top1.pdf",
       ]);
       expect(opened.opener).toBeNull();
       const stored = JSON.stringify({
@@ -1688,7 +1689,7 @@ describe("invoices", () => {
       await waitFor(() =>
         expect(tabs.map((tab) => tab.replaced)).toEqual(
           transactionIds.map((id) => [
-            `https://sandbox-invoice.paddle.test/${id}.pdf`,
+            `https://sandbox-invoice.polar.test/${id}.pdf`,
           ]),
         ),
       );
@@ -1698,7 +1699,7 @@ describe("invoices", () => {
   });
 
   describe("while the link is in flight", () => {
-    const INVOICE_URL = "https://sandbox-invoice.paddle.test/txn_top1.pdf";
+    const INVOICE_URL = "https://sandbox-invoice.polar.test/txn_top1.pdf";
 
     /**
      * Opens the invoice with the given `window.open` result and holds the

@@ -29,11 +29,7 @@ import {
 import type { AccountsConfig } from "./config.ts";
 import { useI18n } from "./i18n.ts";
 import { pendingInvitation } from "./invitation.ts";
-import {
-  type Checkout,
-  CheckoutProvider,
-  createPaddleCheckout,
-} from "./paddle.tsx";
+import { type Checkout, CheckoutProvider } from "./checkout.tsx";
 import { BillingAccountPage } from "./pages/billing-account.tsx";
 import { BillingAccountsPage } from "./pages/billing-accounts.tsx";
 import { LogtoCallbackPage } from "./pages/callback.tsx";
@@ -75,14 +71,7 @@ export function clearInvitationOnStart(route: Route): void {
 
 /** The whole app with the auth provider of its configuration. */
 export function App({ config }: { config: AccountsConfig }) {
-  const checkout = useMemo(
-    () =>
-      config.paddle === undefined
-        ? undefined
-        : createPaddleCheckout(config.paddle),
-    [config.paddle],
-  );
-  const body = <Accounts config={config} checkout={checkout} />;
+  const body = <Accounts config={config} />;
   if (config.logto === undefined) {
     return (
       <AuthContextProvider value={NOT_CONFIGURED}>{body}</AuthContextProvider>
@@ -92,7 +81,7 @@ export function App({ config }: { config: AccountsConfig }) {
 }
 
 /**
- * The app below the auth provider: API transport, React Query, the Paddle
+ * The app below the auth provider: API transport, React Query, the
  * checkout, the router and the pages. Tests render it with their own auth,
  * transport and checkout.
  */
@@ -105,7 +94,8 @@ export function Accounts({
   config: AccountsConfig;
   transport?: Transport;
   queryClient?: QueryClient;
-  checkout: Checkout | undefined;
+  /** The hosted checkout when undefined. */
+  checkout?: Checkout;
 }) {
   const client = useMemo(
     () => queryClient ?? createQueryClient(),

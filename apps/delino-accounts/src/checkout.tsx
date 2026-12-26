@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+import { createContext, type ReactNode, useContext } from "react";
+
+/**
+ * Opens the hosted Polar checkout page that accounts-api created. Payment
+ * details go only into that page; the app never sees them.
+ */
+export interface Checkout {
+  /**
+   * Leaves the app for the checkout page at `url`. Polar returns the user to
+   * the billing account page after the payment and from its back button.
+   * `locale` is the selected app language.
+   */
+  open(url: string, locale: string): void;
+}
+
+/** Languages whose tag in Polar differs from the tag in the app. */
+const POLAR_LOCALES: Readonly<Record<string, string>> = { "pt-BR": "pt" };
+
+/**
+ * The address of the checkout page in the app language. Polar shows English
+ * for a language that it does not support. Throws for an address that is not
+ * HTTPS, without the address in the message, because it lets everyone pay.
+ */
+export function checkoutPage(url: string, locale: string): string {
+  const page = URL.parse(url);
+  if (page?.protocol !== "https:") {
+    throw new Error("The checkout address is not valid");
+  }
+  page.searchParams.set("locale", POLAR_LOCALES[locale] ?? locale);
+  return page.href;
+}
+
+export const hostedCheckout: Checkout = {
+  open(url, locale) {
+    window.location.assign(checkoutPage(url, locale));
+  },
+};
+
+const CheckoutContext = createContext<Checkout>(hostedCheckout);
+
+/** Provides the checkout; tests pass their own. */
+export function CheckoutProvider({
+  checkout = hostedCheckout,
+  children,
+}: {
+  checkout?: Checkout;
+  children: ReactNode;
+}) {
+  return (
+    <CheckoutContext.Provider value={checkout}>
+      {children}
+    </CheckoutContext.Provider>
+  );
+}
+
+export function useCheckout(): Checkout {
+  return useContext(CheckoutContext);
+}

@@ -4,44 +4,30 @@ import { StrictMode } from "react";
 import { act, render } from "@testing-library/react";
 import { Accounts } from "../App.tsx";
 import { type Auth, AuthContextProvider } from "../auth.tsx";
+import type { Checkout } from "../checkout.tsx";
 import type { AccountsConfig } from "../config.ts";
 import { I18nProvider, loadInitialLanguage } from "../i18n.ts";
-import type { Checkout } from "../paddle.tsx";
 import { createFakeApi, type FakeApi } from "./fake-api.ts";
 
 export const TEST_CONFIG: AccountsConfig = {
   apiOrigin: "https://accounts.api.test",
   logto: { endpoint: "https://logto.test", appId: "app", scopes: [] },
-  paddle: undefined,
 };
 
-/** A checkout that records the transactions it opens. */
+/** A checkout that records the pages it opens and stays in the app. */
 export function fakeCheckout(): Checkout & {
   opened: string[];
-  /** The signal of every `open` call, in call order. */
-  signals: (AbortSignal | undefined)[];
-  /** The locale of every opened checkout, resolved when it opened. */
-  locales: (string | undefined)[];
-  close(): void;
+  /** The locale of every opened checkout. */
+  locales: string[];
 } {
-  let onClosed: (() => void) | undefined;
   const opened: string[] = [];
-  const signals: (AbortSignal | undefined)[] = [];
-  const locales: (string | undefined)[] = [];
+  const locales: string[] = [];
   return {
     opened,
-    signals,
     locales,
-    async open(transactionId, closed, signal, locale) {
-      signals.push(signal);
-      // Like the Paddle adapter, an aborted request opens nothing.
-      if (signal?.aborted) return;
-      opened.push(transactionId);
-      locales.push(typeof locale === "function" ? locale() : locale);
-      onClosed = closed;
-    },
-    close() {
-      onClosed?.();
+    open(url, locale) {
+      opened.push(url);
+      locales.push(locale);
     },
   };
 }

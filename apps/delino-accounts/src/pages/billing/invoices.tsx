@@ -59,7 +59,7 @@ const invoiceWindow = {
 };
 
 /**
- * The invoices tab (owner and admin only): completed Paddle transactions and
+ * The invoices tab (owner and admin only): completed Polar transactions and
  * a short-lived link to each invoice PDF. The link is fetched only when the
  * user opens it and is never stored or logged.
  */

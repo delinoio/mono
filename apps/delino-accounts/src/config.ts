@@ -55,14 +55,6 @@ export interface AccountsBuildEnv {
 export interface AccountsAppBuildEnv extends AccountsBuildEnv {
   readonly PUBLIC_LOGTO_ENDPOINT?: string;
   readonly PUBLIC_LOGTO_APP_ID?: string;
-  readonly PUBLIC_PADDLE_CLIENT_TOKEN?: string;
-  readonly PUBLIC_PADDLE_ENVIRONMENT?: string;
-}
-
-/** Paddle environments that `PUBLIC_PADDLE_ENVIRONMENT` selects. */
-export enum PaddleEnvironment {
-  Sandbox = "sandbox",
-  Production = "production",
 }
 
 export interface LogtoSettings {
@@ -71,18 +63,10 @@ export interface LogtoSettings {
   scopes: string[];
 }
 
-export interface PaddleSettings {
-  /** The Paddle client-side token. Public, not a secret. */
-  clientToken: string;
-  environment: PaddleEnvironment;
-}
-
 export interface AccountsConfig {
   apiOrigin: string;
   /** Undefined when the Logto registration is not configured. */
   logto: LogtoSettings | undefined;
-  /** Undefined when the Paddle checkout is not configured. */
-  paddle: PaddleSettings | undefined;
 }
 
 /**
@@ -90,12 +74,8 @@ export interface AccountsConfig {
  * calls it with `process.env` to fail the build early, and
  * `src/build-config.ts` calls it with `import.meta.env`.
  *
- * - Without both `PUBLIC_LOGTO_ENDPOINT` and `PUBLIC_LOGTO_APP_ID`, sign-in
- *   is not configured and the billing pages show a notice.
- * - Without `PUBLIC_PADDLE_CLIENT_TOKEN`, the subscription checkout is not
- *   configured. With a token, `PUBLIC_PADDLE_ENVIRONMENT` is required and
- *   must match the token: a Paddle sandbox token is `test_` followed by 27
- *   ASCII letters or digits, and a live token is `live_` followed by 27.
+ * Without both `PUBLIC_LOGTO_ENDPOINT` and `PUBLIC_LOGTO_APP_ID`, sign-in is
+ * not configured and the billing pages show a notice.
  *
  * Error messages never echo the raw values.
  */
@@ -116,7 +96,7 @@ export function readAccountsConfig(env: AccountsAppBuildEnv): AccountsConfig {
           appId,
           scopes: [REQUIRED_API_SCOPE],
         };
-  return { apiOrigin, logto, paddle: readPaddleSettings(env) };
+  return { apiOrigin, logto };
 }
 
 /**
@@ -179,39 +159,6 @@ function resolveLogtoEndpoint(value: string): string {
     throw new Error("PUBLIC_LOGTO_ENDPOINT must not contain backslashes");
   }
   return url.origin;
-}
-
-function readPaddleSettings(
-  env: AccountsAppBuildEnv,
-): PaddleSettings | undefined {
-  const clientToken = (env.PUBLIC_PADDLE_CLIENT_TOKEN ?? "").trim();
-  const rawEnvironment = (env.PUBLIC_PADDLE_ENVIRONMENT ?? "").trim();
-  let environment: PaddleEnvironment | undefined;
-  if (rawEnvironment === PaddleEnvironment.Sandbox) {
-    environment = PaddleEnvironment.Sandbox;
-  } else if (rawEnvironment === PaddleEnvironment.Production) {
-    environment = PaddleEnvironment.Production;
-  } else if (rawEnvironment !== "") {
-    throw new Error("PUBLIC_PADDLE_ENVIRONMENT must be sandbox or production");
-  }
-  if (clientToken === "") {
-    return undefined;
-  }
-  if (environment === undefined) {
-    throw new Error(
-      "PUBLIC_PADDLE_ENVIRONMENT must be set with PUBLIC_PADDLE_CLIENT_TOKEN",
-    );
-  }
-  const prefix = environment === PaddleEnvironment.Sandbox ? "test_" : "live_";
-  // Paddle documents a client-side token as the `test_` or `live_` prefix and
-  // exactly 27 ASCII letters or digits. The prefix must match the environment.
-  const tokenPattern = new RegExp(`^${prefix}[a-zA-Z0-9]{27}$`);
-  if (!tokenPattern.test(clientToken)) {
-    throw new Error(
-      `PUBLIC_PADDLE_CLIENT_TOKEN must be a Paddle ${environment} client-side token (${prefix} followed by 27 letters or digits)`,
-    );
-  }
-  return { clientToken, environment };
 }
 
 /**

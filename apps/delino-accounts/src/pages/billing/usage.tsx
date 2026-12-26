@@ -252,7 +252,7 @@ function ledgerDetails(entry: LedgerEntry, text: Text): string {
   if (entry.kind !== LedgerEntryKind.USAGE) {
     // A product name and an identifier: nothing to translate.
     return entry.paddleTransactionId !== ""
-      ? `Paddle ${entry.paddleTransactionId}`
+      ? `Polar ${entry.paddleTransactionId}`
       : "";
   }
   return [

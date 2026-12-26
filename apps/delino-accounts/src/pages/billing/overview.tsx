@@ -38,7 +38,7 @@ import {
   formatUsd,
   usd,
 } from "../../money.ts";
-import { useCheckout } from "../../paddle.tsx";
+import { useCheckout } from "../../checkout.tsx";
 import { can, Permission } from "../../roles.ts";
 import { BillingSection, Link, RouteId, routePath } from "../../router.tsx";
 import { suiteAppUrls } from "../../config.ts";
@@ -323,26 +323,20 @@ function SubscriptionCard() {
 
   const startCheckout = async () => {
     const scope = checkoutScope.current;
-    if (checkout === undefined || scope === undefined || scope.starting) return;
+    if (scope === undefined || scope.starting) return;
     scope.starting = true;
     setStartingCheckout(true);
     const { signal } = scope.controller;
     setStartError(undefined);
     try {
       const res = await start.mutateAsync({ billingAccountId });
-      // A stale request still refreshes the reads of its own account. The
-      // checkout needs nothing from these reads, so a slow read must not
-      // delay the overlay. A failed read only leaves stale data.
+      // Read the stored status again: the browser can keep this page and show
+      // it when the user comes back. A stale request also refreshes the reads
+      // of its own account. A slow read must not delay the checkout, and a
+      // failed read only leaves stale data.
       void refresh().catch(() => undefined);
       if (signal.aborted) return;
-      // Read the stored subscription status again when checkout closes. The
-      // language is read when the SDK opens the overlay, after the awaits.
-      await checkout.open(
-        res.paddleTransactionId,
-        () => void refresh(),
-        signal,
-        () => currentI18n.current.lang,
-      );
+      checkout.open(res.checkoutUrl, currentI18n.current.lang);
     } catch (error) {
       // The server already has a subscription, so the cached status that
       // offered this action is stale. Read it again, even for an abandoned
@@ -423,22 +417,18 @@ function SubscriptionCard() {
       {canPay ? (
         <div className="actions">
           {startable ? (
-            checkout === undefined ? (
-              <p role="alert">{t("subscription.checkoutNotConfigured")}</p>
-            ) : (
-              <Button
-                pendingAnnouncement={t("common.loading")}
-                disabled={startingCheckout}
-                focusableWhenDisabled
-                onClick={startCheckout}
-              >
-                {t(
-                  status === SubscriptionStatus.PENDING
-                    ? "subscription.continueCheckout"
-                    : "subscription.start",
-                )}
-              </Button>
-            )
+            <Button
+              pendingAnnouncement={t("common.loading")}
+              disabled={startingCheckout}
+              focusableWhenDisabled
+              onClick={startCheckout}
+            >
+              {t(
+                status === SubscriptionStatus.PENDING
+                  ? "subscription.continueCheckout"
+                  : "subscription.start",
+              )}
+            </Button>
           ) : null}
           {canCancel ? (
             <Button

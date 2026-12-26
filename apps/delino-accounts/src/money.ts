@@ -12,7 +12,7 @@ import { englishText, type MessageKey, type Text } from "./text.ts";
 /** Micro-USD in one USD. */
 export const MICROS_PER_USD = 1_000_000n;
 
-/** Micro-USD in one cent. Paddle amounts are whole cents. */
+/** Micro-USD in one cent. Polar amounts are whole cents. */
 export const MICROS_PER_CENT = 10_000n;
 
 /**

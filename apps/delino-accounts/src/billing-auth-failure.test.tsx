@@ -212,7 +212,7 @@ describe("invoices", () => {
     expect(stub.tabs).toHaveLength(2);
     expect(stub.tabs[1]!.closeCalls).toBe(0);
     expect(stub.tabs[1]!.replaced).toEqual([
-      "https://sandbox-invoice.paddle.test/txn_top1.pdf",
+      "https://sandbox-invoice.polar.test/txn_top1.pdf",
     ]);
     expect(document.querySelector(".notice-error")).toBeNull();
     expect(screen.queryByRole("button", SIGN_IN)).toBeNull();

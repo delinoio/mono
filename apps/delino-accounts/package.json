@@ -9,9 +9,7 @@
     "project": "delino-accounts",
     "buildEnv": {
       "PUBLIC_LOGTO_ENDPOINT": "LOGTO_ENDPOINT",
-      "PUBLIC_LOGTO_APP_ID": "DELINO_ACCOUNTS_LOGTO_APP_ID",
-      "PUBLIC_PADDLE_CLIENT_TOKEN": "DELINO_ACCOUNTS_PADDLE_CLIENT_TOKEN",
-      "PUBLIC_PADDLE_ENVIRONMENT": "DELINO_ACCOUNTS_PADDLE_ENVIRONMENT"
+      "PUBLIC_LOGTO_APP_ID": "DELINO_ACCOUNTS_LOGTO_APP_ID"
     }
   },
   "scripts": {
@@ -37,7 +35,6 @@
     "@connectrpc/connect-web": "2.3.0",
     "@delino/accounts-protos": "workspace:*",
     "@logto/react": "4.1.3",
-    "@paddle/paddle-js": "1.6.6",
     "@tanstack/react-query": "5.106.1",
     "delino-auth": "workspace:*",
     "delino-i18n": "workspace:*",

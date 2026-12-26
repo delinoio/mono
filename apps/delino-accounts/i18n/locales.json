@@ -1,6 +1,6 @@
 {
   "sourceLang": "en",
-  "context": "User interface text of Delino Accounts, the web app where Delino users manage their profile, organizations, members and billing (payment methods, balances, credits, usage and invoices). Keep product and company names (Delino, Logto, Paddle) unchanged.",
+  "context": "User interface text of Delino Accounts, the web app where Delino users manage their profile, organizations, members and billing (payment methods, balances, credits, usage and invoices). Keep product and company names (Delino, Logto, Polar) unchanged.",
   "locales": [
     {
       "lang": "en",

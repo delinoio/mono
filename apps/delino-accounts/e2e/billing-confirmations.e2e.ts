@@ -6,7 +6,7 @@ import { expect, type TestFixtures } from "e2e";
 import {
   ACCOUNT_ID,
   ADMIN,
-  checkoutTransactionId,
+  checkoutUrl,
   OWNER,
 } from "../src/testing/fake-api.ts";
 import de from "../i18n/messages/de.json";
@@ -20,8 +20,8 @@ const UUID_V7 =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // The first generated account, which `?second-account` adds to the fixture.
 const SECOND_ACCOUNT_ID = "0193a1b2-0001-7000-8000-000000000001";
-const FIRST_CHECKOUT = checkoutTransactionId(ACCOUNT_ID);
-const SECOND_CHECKOUT = checkoutTransactionId(SECOND_ACCOUNT_ID);
+const FIRST_CHECKOUT = checkoutUrl(ACCOUNT_ID);
+const SECOND_CHECKOUT = checkoutUrl(SECOND_ACCOUNT_ID);
 const toViewer = { [ADMIN]: BillingAccountRole.VIEWER };
 const toAdmin = { [ADMIN]: BillingAccountRole.ADMIN };
 const transferToAdmin = {
@@ -449,7 +449,7 @@ describe("manual top-up recovery", () => {
     ).toBeVisible();
     await expect(dialog.getByRole("button", "Retry top-up")).toBeDisabled();
     await expect(
-      screen.getByText("Paddle accepted the $30.00 top-up.", { exact: false }),
+      screen.getByText("Polar accepted the $30.00 top-up.", { exact: false }),
     ).toBeHidden();
     await app.screenshot("additional-top-up-after-late-acceptance");
 
@@ -1088,6 +1088,50 @@ describe("subscription Resume pending announcement", () => {
   }
 });
 
+describe("top-up payment confirmation", () => {
+  test("opens the payment page in a new tab and accepts the retry", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const pages = ["https://polar.test/pay/1", "https://polar.test/pay/2"];
+    await app.open(FIXTURE);
+    await browser.evaluate(
+      (pages) => window.billingConfirmations.confirmTopUpsAt(pages),
+      pages,
+    );
+    const dialog = screen.getByRole("dialog", "Top up credit");
+    const link = dialog.getByRole("link", "Confirm payment");
+    const retry = dialog.getByRole("button", "Retry top-up");
+    await screen.getByRole("button", "Top up", { exact: true }).click();
+    await dialog.getByRole("button", "Top up", { exact: true }).click();
+    await expect(
+      dialog.getByText("Your bank wants you to confirm the $25.00 payment.", {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(link).toHaveAttribute("href", pages[0]!);
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    await app.screenshot("top-up-confirm-payment");
+
+    await retry.click();
+    await expect(link).toHaveAttribute("href", pages[1]!);
+    await retry.click();
+    await expect(dialog).toBeHidden();
+    await expect(
+      screen
+        .getByRole("listitem")
+        .getByText("Polar accepted the $25.00 top-up.", { exact: false }),
+    ).toBeVisible();
+    const keys = (
+      await browser.evaluate(() => window.billingConfirmations.topUpRequests())
+    ).map(({ key }) => key);
+    expect(keys).toHaveLength(3);
+    expect(new Set(keys).size).toBe(1);
+  });
+});
+
 describe("subscription checkout launch", () => {
   test("opens the checkout while a post-start credit read is pending", async ({
     app,
@@ -1108,10 +1152,9 @@ describe("subscription checkout launch", () => {
       await window.billingConfirmations.waitForStartResponse();
       window.billingConfirmations.releaseStartResponse();
       await window.billingConfirmations.waitForHeldBalanceRead();
-      await window.billingConfirmations.loadPaddle();
       return null;
     });
-    // The credit read is still held, yet Paddle opened the transaction.
+    // The credit read is still held, yet the checkout opened.
     await expect
       .poll(
         async () =>
@@ -1119,9 +1162,9 @@ describe("subscription checkout launch", () => {
             await browser.evaluate(() =>
               window.billingConfirmations.checkoutState(),
             )
-          ).openedTransactions,
+          ).openedCheckouts,
       )
-      .toEqual(["txn_checkout1"]);
+      .toEqual([FIRST_CHECKOUT]);
     await app.screenshot("checkout-opened-while-credit-read-pending");
     await browser.evaluate(() => {
       window.billingConfirmations.releaseBalanceReads();
@@ -1236,7 +1279,6 @@ describe("subscription checkout launch", () => {
       }
       await browser.evaluate(async () => {
         window.billingConfirmations.releaseStartResponse();
-        await window.billingConfirmations.loadPaddle();
         return null;
       });
       await expect
@@ -1256,7 +1298,7 @@ describe("subscription checkout launch", () => {
     ["Start subscription", ""],
     ["Continue checkout", "&pending"],
   ] as const) {
-    test(`accepts one ${label} activation while the request and Paddle load`, async ({
+    test(`accepts one ${label} activation while the request is pending`, async ({
       app,
       browser,
       screen,
@@ -1267,6 +1309,10 @@ describe("subscription checkout launch", () => {
       const startRequests = () =>
         browser.evaluate(() =>
           window.billingConfirmations.actionRequests("StartSubscription"),
+        );
+      const openedCheckouts = () =>
+        browser.evaluate(
+          () => window.billingConfirmations.checkoutState().openedCheckouts,
         );
 
       await expect(action).toBeEnabled();
@@ -1286,30 +1332,23 @@ describe("subscription checkout launch", () => {
       expect(await startRequests()).toHaveLength(1);
       await app.screenshot(`checkout-request-${label}`);
 
-      await browser.evaluate(async () => {
-        window.billingConfirmations.releaseStartResponse();
-        await window.billingConfirmations.waitForPaddleScript();
-        return null;
-      });
-      await expect(continuation).toBeDisabled();
-
-      // A status refresh can hide and then recreate the button while Paddle
-      // is still loading. The new button belongs to the same checkout attempt.
-      await browser.evaluate(
-        (status) =>
-          window.billingConfirmations
-            .setSubscription({ status, cancelAtPeriodEnd: false })
-            .then(() => null),
+      // A status refresh can hide and then recreate the button while the
+      // request is pending. The new button belongs to the same attempt.
+      for (const status of [
         SubscriptionStatus.ACTIVE,
-      );
-      await expect(continuation).toBeHidden();
-      await browser.evaluate(
-        (status) =>
-          window.billingConfirmations
-            .setSubscription({ status, cancelAtPeriodEnd: false })
-            .then(() => null),
         SubscriptionStatus.PENDING,
-      );
+      ]) {
+        await browser.evaluate(
+          (status) =>
+            window.billingConfirmations
+              .setSubscription({ status, cancelAtPeriodEnd: false })
+              .then(() => null),
+          status,
+        );
+        if (status === SubscriptionStatus.ACTIVE) {
+          await expect(continuation).toBeHidden();
+        }
+      }
       await expect(continuation).toBeDisabled();
       await browser.evaluate(() => {
         [...document.querySelectorAll("button")]
@@ -1318,39 +1357,29 @@ describe("subscription checkout launch", () => {
         return null;
       });
       expect(await startRequests()).toHaveLength(1);
-      await app.screenshot(`checkout-paddle-${label}`);
+      expect(await openedCheckouts()).toEqual([]);
 
-      await browser.evaluate(() =>
-        window.billingConfirmations.loadPaddle().then(() => null),
-      );
-      await expect(continuation).toBeEnabled();
-      const readState = () =>
-        browser.evaluate(() => window.billingConfirmations.checkoutState());
-      const openedState = await readState();
-      expect(openedState.openedTransactions).toEqual(["txn_checkout1"]);
       await browser.evaluate(() => {
-        window.billingConfirmations.closeCheckout();
+        window.billingConfirmations.releaseStartResponse();
         return null;
       });
-      await expect
-        .poll(async () => (await readState()).balanceReads)
-        .toBeGreaterThan(openedState.balanceReads);
+      await expect(continuation).toBeEnabled();
+      expect(await openedCheckouts()).toEqual([FIRST_CHECKOUT]);
       await continuation.click();
+      await expect
+        .poll(openedCheckouts)
+        .toEqual([FIRST_CHECKOUT, FIRST_CHECKOUT]);
       await expect(continuation).toBeEnabled();
       expect(await startRequests()).toHaveLength(2);
-      expect((await readState()).openedTransactions).toEqual([
-        "txn_checkout1",
-        "txn_checkout1",
-      ]);
     });
   }
 
-  test("allows another launch after a request or Paddle load fails", async ({
+  test("allows another launch after a request or the checkout fails", async ({
     app,
     browser,
     screen,
   }) => {
-    await app.open(`${FIXTURE}?checkout=script`);
+    await app.open(`${FIXTURE}?checkout=open`);
     const start = screen.getByRole("button", "Start subscription");
     const continuation = screen.getByRole("button", "Continue checkout");
     await browser.evaluate(() => {
@@ -1364,84 +1393,54 @@ describe("subscription checkout launch", () => {
     await expect(start).toBeEnabled();
     await app.screenshot("checkout-request-rejected");
 
-    await start.click();
     await browser.evaluate(() =>
-      window.billingConfirmations.failPaddle().then(() => null),
+      window.billingConfirmations.failNextCheckout(),
     );
+    await start.click();
+    const error = screen.getByText("Something went wrong. Try again.");
+    await expect(error).toBeVisible();
     await expect(
-      screen.getByText("Something went wrong. Try again."),
-    ).toBeVisible();
+      screen.getByText("Fixture checkout error details"),
+    ).toHaveCount(0);
     await expect(continuation).toBeEnabled();
-    await app.screenshot("checkout-paddle-rejected");
+    await app.screenshot("checkout-open-rejected");
 
     await continuation.click();
-    await browser.evaluate(() =>
-      window.billingConfirmations.loadPaddle().then(() => null),
-    );
+    await expect(error).toHaveCount(0);
     await expect(continuation).toBeEnabled();
     expect(
-      await browser.evaluate(() => window.billingConfirmations.checkoutState()),
-    ).toMatchObject({ openedTransactions: ["txn_checkout1"] });
+      await browser.evaluate(
+        () => window.billingConfirmations.checkoutState().openedCheckouts,
+      ),
+    ).toEqual([FIRST_CHECKOUT]);
   });
 
-  for (const when of ["during", "after"] as const) {
-    test(`shows a fatal error emitted ${when} the SDK call and retries the transaction`, async ({
-      app,
-      browser,
-      screen,
-    }) => {
-      await app.open(`${FIXTURE}?checkout=script`);
-      const continuation = screen.getByRole("button", "Continue checkout");
-      const error = screen.getByText("Something went wrong. Try again.");
-      const readState = () =>
-        browser.evaluate(() => window.billingConfirmations.checkoutState());
-      await screen.getByRole("button", "Start subscription").click();
-      await browser.evaluate(
-        (outcome) =>
-          window.billingConfirmations.loadPaddle(outcome).then(() => null),
-        when === "during" ? ("error" as const) : ("deferred" as const),
-      );
-      if (when === "after") {
-        await expect
-          .poll(async () => (await readState()).openedTransactions)
-          .toEqual(["txn_checkout1"]);
-        await browser.evaluate(() => {
-          window.billingConfirmations.warnCheckout();
-          return null;
-        });
-        await expect(continuation).toBeDisabled();
-        await expect(error).toHaveCount(0);
-        await browser.evaluate(() => {
-          window.billingConfirmations.failCheckout();
-          return null;
-        });
-      }
-
-      await expect(error).toBeVisible();
-      await expect(error).toHaveCount(1);
-      await expect(
-        screen.getByText("Fixture Paddle error details"),
-      ).toHaveCount(0);
-      await expect(continuation).toBeEnabled();
-      await app.screenshot(`checkout-fatal-${when}-open`);
-
-      await continuation.click();
-      await expect(continuation).toBeEnabled();
-      await expect(error).toHaveCount(0);
-      expect(await readState()).toMatchObject({
-        openedTransactions: ["txn_checkout1", "txn_checkout1"],
-        paddleInitializations: 1,
-      });
-      await app.screenshot(`checkout-retry-${when}-open`);
-    });
-  }
+  test("leaves the app for the hosted checkout page in the app language", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.route(`${FIRST_CHECKOUT}*`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html",
+        body: "<h1>Hosted checkout</h1>",
+      }),
+    );
+    await app.open(`${FIXTURE}?checkout=hosted`);
+    await screen.getByRole("button", "Start subscription").click();
+    await expect(screen.getByRole("heading", "Hosted checkout")).toBeVisible();
+    expect(await browser.evaluate(() => window.location.href)).toBe(
+      `${FIRST_CHECKOUT}?locale=en`,
+    );
+  });
 
   test("drops a settled start error when payment access ends and not when it returns", async ({
     app,
     browser,
     screen,
   }) => {
-    await app.open(`${FIXTURE}?checkout=script`);
+    await app.open(`${FIXTURE}?checkout=open`);
     const start = screen.getByRole("button", "Start subscription");
     const error = screen.getByText(/Delino Accounts is not available/);
     await browser.evaluate(() => {
@@ -1477,110 +1476,7 @@ describe("subscription checkout launch", () => {
     await app.screenshot("checkout-error-new-attempt");
   });
 
-  test("ignores an abandoned launch error while a new account is waiting to open checkout", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open(`${FIXTURE}?checkout=script&second-account`);
-    const start = screen.getByRole("button", "Start subscription");
-    const continuation = screen.getByRole("button", "Continue checkout");
-    const error = screen.getByText("Something went wrong. Try again.");
-    const readState = () =>
-      browser.evaluate(() => window.billingConfirmations.checkoutState());
-
-    await start.click();
-    await browser.evaluate(() =>
-      window.billingConfirmations.loadPaddle("deferred").then(() => null),
-    );
-    await expect
-      .poll(async () => (await readState()).openedTransactions)
-      .toEqual([FIRST_CHECKOUT]);
-    await screen.getByRole("link", "Billing accounts", { exact: true }).click();
-    await screen.getByRole("link", /Account 0001.*Owner/).click();
-    await start.click();
-    await expect(continuation).toBeDisabled();
-    // The selected account's checkout has its own transaction, so a launch
-    // that reused the previous account's ID would differ from it.
-    expect(SECOND_CHECKOUT).not.toBe(FIRST_CHECKOUT);
-    expect((await readState()).openedTransactions).toEqual([FIRST_CHECKOUT]);
-
-    await browser.evaluate(() => {
-      window.billingConfirmations.failCheckout();
-      return null;
-    });
-    await expect(continuation).toBeEnabled();
-    await expect(error).toHaveCount(0);
-    expect(await readState()).toMatchObject({
-      openedTransactions: [FIRST_CHECKOUT, SECOND_CHECKOUT],
-      paddleInitializations: 1,
-    });
-    await app.screenshot("checkout-abandoned-error-isolated");
-  });
-
-  test("removes each Paddle script that loads without a global and retries checkout", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const scriptUrl = "https://cdn.paddle.com/paddle/v2/paddle.js";
-    let scriptRequests = 0;
-    await browser.route(scriptUrl, (route) => {
-      scriptRequests++;
-      return route.fulfill({
-        status: 200,
-        contentType: "application/javascript",
-        body:
-          scriptRequests <= 2
-            ? ""
-            : "window.billingConfirmations.installPaddle();",
-      });
-    });
-    await app.open(`${FIXTURE}?checkout=network`);
-    const start = screen.getByRole("button", "Start subscription");
-    const continuation = screen.getByRole("button", "Continue checkout");
-    const error = screen.getByText("Something went wrong. Try again.");
-    const scripts = browser.locator(`script[src="${scriptUrl}"]`);
-    const readState = () =>
-      browser.evaluate(() => window.billingConfirmations.checkoutState());
-
-    for (const [button, requestCount] of [
-      [start, 1],
-      [continuation, 2],
-    ] as const) {
-      await button.click();
-      await expect.poll(() => scriptRequests).toBe(requestCount);
-      await expect(error).toBeVisible();
-      await expect(continuation).toBeEnabled();
-      await expect(scripts).toHaveCount(0);
-    }
-    expect(await readState()).toMatchObject({
-      paddleInitializations: 0,
-      openedTransactions: [],
-    });
-    await app.screenshot("checkout-paddle-global-missing");
-
-    await continuation.click();
-    await expect(error).toBeHidden();
-    await expect(continuation).toBeEnabled();
-    await expect(scripts).toHaveCount(1);
-    expect(await readState()).toMatchObject({
-      paddleInitializations: 1,
-      openedTransactions: ["txn_checkout1"],
-    });
-    await app.screenshot("checkout-paddle-global-retry");
-
-    await continuation.click();
-    await expect(continuation).toBeEnabled();
-    await expect(scripts).toHaveCount(1);
-    expect(scriptRequests).toBe(3);
-    expect(await readState()).toMatchObject({
-      paddleInitializations: 1,
-      openedTransactions: ["txn_checkout1", "txn_checkout1"],
-    });
-  });
-
-  test("keeps the new billing account guarded when an old request finishes", async ({
+  test("does not open the checkout of an old account after an account switch", async ({
     app,
     browser,
     screen,
@@ -1598,11 +1494,12 @@ describe("subscription checkout launch", () => {
     await screen.getByRole("link", "Billing accounts", { exact: true }).click();
     await screen.getByRole("link", /Account 0001.*Owner/).click();
     await start.click();
-    await browser.evaluate(() =>
-      window.billingConfirmations.waitForPaddleScript().then(() => null),
-    );
-    await expect(continuation).toBeDisabled();
+    await expect(continuation).toBeEnabled();
+    // The selected account has its own checkout, so a launch that reused the
+    // page of the previous account would differ from it.
+    expect(SECOND_CHECKOUT).not.toBe(FIRST_CHECKOUT);
     const before = await readState();
+    expect(before.openedCheckouts).toEqual([SECOND_CHECKOUT]);
     await browser.evaluate(() => {
       window.billingConfirmations.releaseStartResponse();
       return null;
@@ -1610,103 +1507,60 @@ describe("subscription checkout launch", () => {
     await expect
       .poll(async () => (await readState()).balanceReads)
       .toBeGreaterThan(before.balanceReads);
-    await expect(continuation).toBeDisabled();
-    expect((await readState()).openedTransactions).toEqual([]);
-    await app.screenshot("checkout-account-switched");
-
-    await browser.evaluate(() =>
-      window.billingConfirmations.loadPaddle().then(() => null),
-    );
     await expect(continuation).toBeEnabled();
-    expect((await readState()).openedTransactions).toEqual([SECOND_CHECKOUT]);
+    expect((await readState()).openedCheckouts).toEqual([SECOND_CHECKOUT]);
+    await app.screenshot("checkout-account-switched");
   });
 });
 
 describe("subscription checkout after a role refresh", () => {
-  for (const stage of ["response", "script"] as const) {
-    test(`abandons checkout when payment access is revoked during the ${stage} wait`, async ({
-      app,
-      browser,
-      screen,
-    }) => {
-      await app.open(`${FIXTURE}?checkout=${stage}`);
-      const start = screen.getByRole("button", "Start subscription");
-      const continueCheckout = screen.getByRole("button", "Continue checkout");
-      const readState = () =>
-        browser.evaluate(() => window.billingConfirmations.checkoutState());
-      await expect(start).toBeEnabled();
-      const initialBalanceReads = (await readState()).balanceReads;
-      await start.click();
-      await browser.evaluate(async (stage) => {
-        if (stage === "response") {
-          await window.billingConfirmations.waitForStartResponse();
-        } else {
-          await window.billingConfirmations.waitForPaddleScript();
-        }
-        return null;
-      }, stage);
-
-      await browser.evaluate(async (roles) => {
-        await window.billingConfirmations.setRoles(roles);
-        return null;
-      }, toViewer);
-      await expect(screen.getByText("Your role: Viewer")).toBeVisible();
-      await expect(start).toBeHidden();
-      await expect(continueCheckout).toBeHidden();
-      await browser.evaluate(async (stage) => {
-        if (stage === "response") {
-          window.billingConfirmations.releaseStartResponse();
-        } else {
-          await window.billingConfirmations.loadPaddle();
-        }
-        return null;
-      }, stage);
-
-      await expect(
-        screen.getByText("Waiting for payment", { exact: true }),
-      ).toBeVisible();
-      if (stage === "script") {
-        // Deliver an event through the real adapter's SDK callback. An
-        // abandoned attempt must not have installed a callback to refresh.
-        const beforeEvent = await readState();
-        await browser.evaluate(() => {
-          window.billingConfirmations.completeCheckout();
-          return null;
-        });
-        expect(await readState()).toEqual(beforeEvent);
-      }
-      expect((await readState()).balanceReads).toBeGreaterThan(
-        initialBalanceReads,
-      );
-      expect((await readState()).openedTransactions).toEqual([]);
-      await app.screenshot(`checkout-viewer-${stage}`);
-
-      await browser.evaluate(async (roles) => {
-        await window.billingConfirmations.setRoles(roles);
-        return null;
-      }, toAdmin);
-      await expect(continueCheckout).toBeEnabled();
-      expect((await readState()).openedTransactions).toEqual([]);
-      await continueCheckout.click();
-      if (stage === "response") {
-        await browser.evaluate(async () => {
-          await window.billingConfirmations.loadPaddle();
-          return null;
-        });
-      }
-      await expect(continueCheckout).toBeEnabled();
-      const openedState = await readState();
-      expect(openedState.openedTransactions).toEqual(["txn_checkout1"]);
-      await browser.evaluate(() => {
-        window.billingConfirmations.completeCheckout();
-        return null;
-      });
-      expect((await readState()).balanceReads).toBeGreaterThan(
-        openedState.balanceReads,
-      );
-      await app.screenshot(`checkout-fresh-attempt-${stage}`);
+  test("abandons checkout when payment access is revoked during the request", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open(`${FIXTURE}?checkout=response`);
+    const start = screen.getByRole("button", "Start subscription");
+    const continueCheckout = screen.getByRole("button", "Continue checkout");
+    const readState = () =>
+      browser.evaluate(() => window.billingConfirmations.checkoutState());
+    await expect(start).toBeEnabled();
+    const initialBalanceReads = (await readState()).balanceReads;
+    await start.click();
+    await browser.evaluate(async (roles) => {
+      await window.billingConfirmations.waitForStartResponse();
+      await window.billingConfirmations.setRoles(roles);
+      return null;
+    }, toViewer);
+    await expect(screen.getByText("Your role: Viewer")).toBeVisible();
+    await expect(start).toBeHidden();
+    await expect(continueCheckout).toBeHidden();
+    await browser.evaluate(() => {
+      window.billingConfirmations.releaseStartResponse();
+      return null;
     });
-  }
+    await expect(
+      screen.getByText("Waiting for payment", { exact: true }),
+    ).toBeVisible();
+    await expect
+      .poll(async () => (await readState()).balanceReads)
+      .toBeGreaterThan(initialBalanceReads);
+    expect((await readState()).openedCheckouts).toEqual([]);
+    await app.screenshot("checkout-viewer-response");
+
+    await browser.evaluate(async (roles) => {
+      await window.billingConfirmations.setRoles(roles);
+      return null;
+    }, toAdmin);
+    await expect(continueCheckout).toBeEnabled();
+    expect((await readState()).openedCheckouts).toEqual([]);
+    await continueCheckout.click();
+    await expect
+      .poll(async () => (await readState()).openedCheckouts)
+      .toEqual([FIRST_CHECKOUT]);
+    await expect(continueCheckout).toBeEnabled();
+    await app.screenshot("checkout-fresh-attempt-response");
+  });
 
   test("finishes a pending checkout when Owner becomes Admin", async ({
     app,
@@ -1723,15 +1577,14 @@ describe("subscription checkout after a role refresh", () => {
     await expect(screen.getByText("Your role: Admin")).toBeVisible();
     await browser.evaluate(async () => {
       window.billingConfirmations.releaseStartResponse();
-      await window.billingConfirmations.loadPaddle();
       return null;
     });
     await expect(screen.getByRole("button", "Continue checkout")).toBeEnabled();
     expect(
       await browser.evaluate(
-        () => window.billingConfirmations.checkoutState().openedTransactions,
+        () => window.billingConfirmations.checkoutState().openedCheckouts,
       ),
-    ).toEqual(["txn_checkout1"]);
+    ).toEqual([FIRST_CHECKOUT]);
     await app.screenshot("checkout-permission-retained");
   });
 });
