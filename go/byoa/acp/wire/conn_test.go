@@ -264,6 +264,71 @@ func TestSendsCanceledDuringWriterHandoff(t *testing.T) {
 	})
 }
 
+// closeAtAdmission is a context that stays live and closes the connection at
+// the second Err call, which is the admission check of the writer: send makes
+// the first one before it queues the message.
+type closeAtAdmission struct {
+	context.Context
+	calls *atomic.Int32
+	close func()
+}
+
+func (c closeAtAdmission) Err() error {
+	if c.calls.Add(1) == 2 {
+		c.close()
+	}
+	return c.Context.Err()
+}
+
+func TestMessagesAreNotAdmittedAfterClosure(t *testing.T) {
+	t.Parallel()
+	for _, method := range []string{"Call", "CallSent", "Notify"} {
+		for _, closeBy := range []string{"explicit", "EOF"} {
+			t.Run(method+"/"+closeBy, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					agentOut, connIn := io.Pipe()
+					defer connIn.Close()
+					var recorded bytes.Buffer
+					conn := NewConn(agentOut, &recorded, &recordingHandler{})
+					defer conn.Close()
+
+					ctx := closeAtAdmission{Context: t.Context(), calls: new(atomic.Int32), close: func() {
+						if closeBy == "explicit" {
+							conn.Close()
+							return
+						}
+						_ = connIn.Close()
+						<-conn.ReadDone()
+					}}
+					var written bool
+					var err error
+					switch method {
+					case "Call":
+						err = conn.Call(ctx, MethodSessionSetMode, nil, nil)
+					case "CallSent":
+						err = conn.CallSent(ctx, MethodSessionSetMode, nil, nil, func(w bool) { written = w })
+					case "Notify":
+						err = conn.Notify(ctx, MethodSessionCancel, nil)
+					}
+					if !errors.Is(err, ErrClosed) {
+						t.Errorf("%s() = %v, want ErrClosed", method, err)
+					}
+					if written {
+						t.Error("CallSent reported a rejected request as written")
+					}
+					// The writer goroutine has ended its step when every
+					// goroutine of the bubble blocks.
+					synctest.Wait()
+					if recorded.Len() != 0 {
+						t.Errorf("wire = %q, want no bytes after closure", recorded.String())
+					}
+				})
+			})
+		}
+	}
+}
+
 func TestCallDiscardsReplyBufferedAfterCancellation(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
