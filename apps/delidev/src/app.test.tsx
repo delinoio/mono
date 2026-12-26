@@ -468,3 +468,70 @@ test("stops auto-scrolling the chat transcript while the user scrolled up", asyn
     Element.prototype.scrollIntoView = originalScrollIntoView;
   }
 });
+
+test("keeps a focusable heading while opening an uncached conversation", async () => {
+  let resolveSession!: (value: { status: number; body: string }) => void;
+  const sessionResponse = new Promise<{ status: number; body: string }>(
+    (resolve) => {
+      resolveSession = resolve;
+    },
+  );
+  const backend = new FakeBackend()
+    .on("sand_status", () => ({ configured: true, session: "one" }))
+    .on("sand_rpc", ({ path }) => {
+      const name = String(path).split("/").at(-1)!;
+      if (name === "ListOrganizations") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            organizations: [{ organizationId: "org", name: "Engineering" }],
+          }),
+        };
+      }
+      if (name === "ListSessions") {
+        return {
+          status: 200,
+          body: JSON.stringify({
+            sessions: [
+              {
+                sessionId: "s",
+                label: "Uncached chat",
+                state: "SESSION_STATE_RUNNING",
+              },
+            ],
+          }),
+        };
+      }
+      if (name === "GetSession") {
+        return sessionResponse;
+      }
+      if (name === "ListSessionEvents") {
+        return { status: 200, body: JSON.stringify({ events: [] }) };
+      }
+      throw { code: "internal" };
+    });
+
+  renderApp(backend, "#/sessions/org");
+  const link = await screen.findByRole("link", { name: /Uncached chat/ });
+  link.focus();
+  await go("#/sessions/org/s");
+
+  const heading = await screen.findByRole("heading", { name: "Sessions" });
+  expect(heading.hasAttribute("data-screen-title")).toBe(true);
+  expect(document.activeElement).toBe(heading);
+
+  resolveSession({
+    status: 200,
+    body: JSON.stringify({
+      session: {
+        sessionId: "s",
+        label: "Uncached chat",
+        state: "SESSION_STATE_RUNNING",
+      },
+    }),
+  });
+  expect(await screen.findByRole("heading", { name: "Uncached chat" })).toBe(
+    heading,
+  );
+  expect(document.activeElement).toBe(heading);
+});

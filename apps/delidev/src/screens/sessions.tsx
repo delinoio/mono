@@ -540,16 +540,9 @@ export function Chat({
     },
   });
 
-  if (metadata.isError || !session) {
-    return metadata.isError || metadata.data ? (
-      <Failure error={metadata.error} retry={metadata.refetch} />
-    ) : (
-      <LoadingList rows={3} />
-    );
-  }
-
-  const active = session.state !== SessionState.ENDED;
+  const active = session ? session.state !== SessionState.ENDED : false;
   const canStop =
+    !!session &&
     (session.state === SessionState.RUNNING ||
       session.state === SessionState.WAITING_FOR_INPUT) &&
     hasRunningTurn(events.data ?? []);
@@ -571,74 +564,90 @@ export function Chat({
             <span>{organizationName}</span>
           </div>
           <h1 className="chat-title" tabIndex={-1} data-screen-title="">
-            {session.label || t("session.untitled")}
+            {session
+              ? session.label || t("session.untitled")
+              : t("nav.sessions")}
           </h1>
-          <p className="chat-meta">
-            {vendors[session.vendor] ?? t("enum.unknown")} ·{" "}
-            {t(
-              session.permissionMode === PermissionMode.ASK
-                ? "enum.permissionMode.ask"
-                : "enum.permissionMode.autoApprove",
-            )}
-          </p>
+          {session ? (
+            <p className="chat-meta">
+              {vendors[session.vendor] ?? t("enum.unknown")} ·{" "}
+              {t(
+                session.permissionMode === PermissionMode.ASK
+                  ? "enum.permissionMode.ask"
+                  : "enum.permissionMode.autoApprove",
+              )}
+            </p>
+          ) : null}
         </div>
-        <Badge variant={sessionStateTone(session.state)}>
-          {t(states[session.state] ?? "enum.unknown")}
-        </Badge>
+        {session ? (
+          <Badge variant={sessionStateTone(session.state)}>
+            {t(states[session.state] ?? "enum.unknown")}
+          </Badge>
+        ) : null}
       </header>
-      {events.isError ? (
-        <Failure error={events.error} retry={events.refetch} />
-      ) : !events.data ? (
-        <LoadingList rows={3} />
+      {metadata.isError || !session ? (
+        metadata.isError || metadata.data ? (
+          <Failure error={metadata.error} retry={metadata.refetch} />
+        ) : (
+          <LoadingList rows={3} />
+        )
       ) : (
-        <Transcript
-          events={events.data}
-          pending={action.isPending}
-          active={active}
-          composerRef={composerRef}
-          answer={(permissionRequestId, optionId) =>
-            action.mutate({ permissionRequestId, optionId })
-          }
-        />
-      )}
-      {action.isError ? <Failure error={action.error} /> : null}
-      {active ? (
-        <form
-          ref={composerRef}
-          className="composer"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (message.trim() && !action.isPending)
-              action.mutate({ text: message });
-          }}
-        >
-          <Textarea
-            label={t("chat.composer.label")}
-            value={message}
-            onValueChange={setMessage}
-            autoResize
-            rows={2}
-          />
-          <div className="composer-actions">
-            {canStop ? (
-              <Button
-                type="button"
-                variant={ButtonVariant.Danger}
-                disabled={action.isPending}
-                onClick={() => action.mutate({ stop: true })}
-              >
-                {t("chat.composer.stop")}
-              </Button>
-            ) : null}
-            <Button
-              type="submit"
-              disabled={action.isPending || !message.trim()}
+        <>
+          {events.isError ? (
+            <Failure error={events.error} retry={events.refetch} />
+          ) : !events.data ? (
+            <LoadingList rows={3} />
+          ) : (
+            <Transcript
+              events={events.data}
+              pending={action.isPending}
+              active={active}
+              composerRef={composerRef}
+              answer={(permissionRequestId, optionId) =>
+                action.mutate({ permissionRequestId, optionId })
+              }
+            />
+          )}
+          {action.isError ? <Failure error={action.error} /> : null}
+          {active ? (
+            <form
+              ref={composerRef}
+              className="composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (message.trim() && !action.isPending)
+                  action.mutate({ text: message });
+              }}
             >
-              {t("chat.composer.send")}
-            </Button>
-          </div>
-        </form>
-      ) : null}
+              <Textarea
+                label={t("chat.composer.label")}
+                value={message}
+                onValueChange={setMessage}
+                autoResize
+                rows={2}
+              />
+              <div className="composer-actions">
+                {canStop ? (
+                  <Button
+                    type="button"
+                    variant={ButtonVariant.Danger}
+                    disabled={action.isPending}
+                    onClick={() => action.mutate({ stop: true })}
+                  >
+                    {t("chat.composer.stop")}
+                  </Button>
+                ) : null}
+                <Button
+                  type="submit"
+                  disabled={action.isPending || !message.trim()}
+                >
+                  {t("chat.composer.send")}
+                </Button>
+              </div>
+            </form>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }
