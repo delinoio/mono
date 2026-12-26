@@ -18,10 +18,6 @@ const (
 	// them.
 	workerStopTimeout = 15 * time.Second
 
-	// shutdownRecordWait bounds how long the process waits for one of its own
-	// lifecycle log records.
-	shutdownRecordWait = 500 * time.Millisecond
-
 	// finalFlushGrace is how long the usage finish still waits for the final
 	// flush after its window ended, so that a flush that observes its context
 	// returns its own error.
@@ -31,6 +27,11 @@ const (
 	// which can still hold a pool connection.
 	databaseCloseTimeout = 5 * time.Second
 )
+
+// shutdownRecordWait bounds how long the process waits for one of its own
+// lifecycle log records. It is a variable only so that the startup tests,
+// which assert the server_exited record of a child process, can lengthen it.
+var shutdownRecordWait = 500 * time.Millisecond
 
 // errWorkerStopTimeout is returned by run when background workers were still
 // running after workerStopTimeout, so their last work (the usage flush, the

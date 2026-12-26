@@ -262,7 +262,7 @@ func TestStartupPreservesBindAndCleanupErrors(t *testing.T) {
 func TestStartupRejectsMalformedDatabaseURL(t *testing.T) {
 	const helper = "OWNSAND_TEST_MALFORMED_DATABASE_URL_PROCESS"
 	if os.Getenv(helper) == "1" {
-		main()
+		runStartupMain()
 		return
 	}
 
@@ -301,6 +301,16 @@ func TestStartupRejectsMalformedDatabaseURL(t *testing.T) {
 	}
 }
 
+// runStartupMain runs main in a child process whose parent asserts the
+// server_exited record. The process waits at most shutdownRecordWait for that
+// record and then exits without it, so a child on a loaded host exited with
+// an empty standard output. The parent reads the output until the child ends,
+// so the write always completes and the child can wait longer for it.
+func runStartupMain() {
+	shutdownRecordWait = telemetry.ShutdownTimeout
+	main()
+}
+
 const (
 	exitProcessEnv  = "OWNSAND_TEST_EXIT_PROCESS"
 	listenerFailure = "listener failed"
@@ -317,7 +327,7 @@ type serverExitLog struct {
 func TestStartupExitOTLP(t *testing.T) {
 	switch mode := os.Getenv(exitProcessEnv); mode {
 	case "main":
-		main()
+		runStartupMain()
 		return
 	case "bind", "joined", "success":
 		runFinalizerProcess(t, mode)
