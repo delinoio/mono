@@ -1399,7 +1399,8 @@ func TestLeaseRunBoundsComponentDrain(t *testing.T) {
 	t.Parallel()
 	a, _ := newTestLease()
 	a.DB = dbtest.New(t)
-	a.componentDrainTimeout = 100 * time.Millisecond
+	// Long enough for the delete to complete in the release reserve.
+	a.componentDrainTimeout = 2 * time.Second
 	// The gate stays open for the assertions: only the drain deadline may end
 	// Run. Cleanup closes it so a Run that waits only for OnDrain still stops,
 	// and then joins the goroutine with a bound instead of blocking until the
@@ -1423,7 +1424,8 @@ func TestLeaseRunBoundsComponentDrain(t *testing.T) {
 	start := time.Now()
 	cancel()
 	awaitLeaseEvent(t, done, "lease release at the component drain deadline")
-	if time.Since(start) < a.componentDrainTimeout {
+	// The components get the window without the release reserve.
+	if time.Since(start) < a.componentDrainTimeout*3/4 {
 		t.Fatal("the holder released the lease before the drain deadline")
 	}
 	b := &Lease{DB: a.DB, InstanceID: "successor", Logger: a.Logger}
@@ -1788,7 +1790,8 @@ func (c *lossCleanup) onLose() {
 // closed until the assertions end.
 func TestLeaseShutdownBoundedDuringLossCleanup(t *testing.T) {
 	t.Parallel()
-	const drainTimeout = 200 * time.Millisecond
+	// Long enough for the delete to complete in the release reserve.
+	const drainTimeout = 2 * time.Second
 	cases := []struct {
 		name  string
 		setup func(l *Lease, clock *testClock, refuse *atomic.Bool) (trigger func())
@@ -1998,5 +2001,63 @@ func TestLeaseReacquisitionWaitsForLossCleanup(t *testing.T) {
 	want := []string{"acquire", "first-acquire-done", "lose-begin", "lose-end", "acquire"}
 	if strings.Join(events.order, ",") != strings.Join(want, ",") {
 		t.Fatalf("callback order %v, want %v", events.order, want)
+	}
+}
+
+// TestLeaseShutdownReleaseSharesDeadline checks that a delete that waits on a
+// row lock ends at the shared shutdown deadline, after a loss cleanup used the
+// share of the components, instead of starting its own release timeout.
+func TestLeaseShutdownReleaseSharesDeadline(t *testing.T) {
+	t.Parallel()
+	const drainTimeout = 400 * time.Millisecond
+	database := dbtest.New(t)
+	cleanup := newLossCleanup()
+	var acquired, refuse atomic.Bool
+	l := &Lease{
+		DB: database, InstanceID: "a", Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OnLose: cleanup.onLose, renewEvery: 10 * time.Millisecond, poll: time.Hour,
+		componentDrainTimeout: drainTimeout,
+	}
+	l.renew = func(ctx context.Context) (bool, error) {
+		if !acquired.CompareAndSwap(false, true) {
+			if refuse.Load() {
+				return false, nil
+			}
+			return false, errors.New("keep the local deadline")
+		}
+		return l.TryAcquire(ctx)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); l.Run(ctx) }()
+	t.Cleanup(func() {
+		cleanup.open()
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("timed out joining the Run goroutine after opening the cleanup gate")
+		}
+	})
+	eventually(t, "initial acquisition", l.Held)
+	refuse.Store(true)
+	awaitLeaseEvent(t, cleanup.started, "the loss cleanup to start")
+
+	tx, err := database.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(t.Context(), "SELECT 1 FROM instance_leases WHERE lease_name = $1 FOR UPDATE", Name); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	cancel()
+	// Well above the shared deadline and well below releaseTimeout.
+	select {
+	case <-done:
+	case <-time.After(releaseTimeout / 2):
+		t.Fatalf("Run did not return %v after the shutdown started with deadline %v", time.Since(start), drainTimeout)
 	}
 }
