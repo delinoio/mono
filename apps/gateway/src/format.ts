@@ -210,9 +210,8 @@ export function redactValue<T>(value: T): T {
 }
 
 // The YAML card is submitted back as the complete configuration, so mask only
-// string values. Masking whole entries, like `redactValue` does, would also hit
-// user-chosen alias or provider names such as "my-token" and numeric fields such
-// as BytesPerToken.
+// string values. `redactValue` also masks lists, and whole entries with a secret
+// name, which would drop a provider or alias that the user named "secret".
 export function redactSecretStrings(value: unknown): unknown {
   return JSON.parse(
     JSON.stringify(value, (key, item) =>
