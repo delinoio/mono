@@ -411,6 +411,20 @@ func (p *DataPlane) rejectGrant(pr auth.Principal, rejection error) error {
 	return rejection
 }
 
+// authorizeGrantMembership applies the authorization matrix to the caller
+// again and, for a user, requires the current membership to be the one of the
+// grant.
+func (p *DataPlane) authorizeGrantMembership(ctx context.Context, pr auth.Principal, g *grants.Grant) error {
+	_, membership, err := p.S.authorizeDataPath(ctx, p.S.DB.Pool, g.OrgID)
+	if err != nil {
+		return err
+	}
+	if membership.ID != g.Membership.ID {
+		return p.rejectGrant(pr, errGrantInvalid())
+	}
+	return nil
+}
+
 // open checks the relay grant in the request headers for the authenticated
 // caller, waits up to 10 seconds for the agent relay connection and opens a
 // relay stream.
@@ -428,12 +442,8 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 	}
 	// The organization of the request is not known yet; begin compares it
 	// with the grant's after Connect decoded the request.
-	_, membership, err := p.S.authorizeDataPath(ctx, p.S.DB.Pool, g.OrgID)
-	if err != nil {
+	if err := p.authorizeGrantMembership(ctx, pr, g); err != nil {
 		return nil, err
-	}
-	if membership.ID != g.Membership.ID {
-		return nil, p.rejectGrant(pr, errGrantInvalid())
 	}
 	// Exec, AttachExec, ReadFile and WriteFile are rejected while the
 	// grant's organization is suspended; a stream that is already open is
@@ -455,15 +465,19 @@ func (p *DataPlane) open(ctx context.Context, procedure string, header http.Head
 		}
 		return nil, errUnavailable("the device has no relay connection")
 	}
-	// The billing check above can be many seconds old when the stream open
-	// frame is published: Open waits for its turn and for room in the
-	// outbound queue. The final admission check applies the same gate again
-	// at the last moment before publication, so a suspension that became
-	// effective in the meantime rejects the stream. A stream that is already
-	// open is not ended.
+	// The membership and billing checks above can be many seconds old when the
+	// stream open frame is published: Open waits for the relay connection, for
+	// its turn and for room in the outbound queue. The final admission check
+	// applies the same gates again at the last moment before publication, so a
+	// membership that ended or a suspension that became effective in the
+	// meantime rejects the stream. A stream that is already open is not ended
+	// here.
 	s, err := conn.Open(ctx, g.ID, g.SandboxID, relay.WithAdmission(func(ctx context.Context) error {
 		if hook := p.beforeRelayAdmission.Load(); hook != nil {
 			(*hook)(ctx)
+		}
+		if err := p.authorizeGrantMembership(ctx, pr, g); err != nil {
+			return err
 		}
 		return p.S.checkBilling(ctx, p.S.DB.Pool, g.OrgID, restrictWhenSuspended)
 	}))
