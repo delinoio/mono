@@ -623,7 +623,6 @@ jobs:
     # names and pass only this job's artifact IDs to consumers.
     outputs:
       gateway_images_id: ${{ steps.gateway-images.outputs.artifact-id }}
-      manifest_tool_artifact_id: ${{ steps.upload-manifest-tool.outputs.artifact-id }}
       release_artifact_id: ${{ steps.upload-release.outputs.artifact-id }}
       unsigned_darwin_artifact_id: ${{ steps.upload-unsigned-darwin.outputs.artifact-id }}
     steps:
@@ -650,7 +649,7 @@ jobs:
           platforms: arm64
           cache-image: false
           image: docker.io/tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
-      - name: Build every platform without cgo, the license notices and the manifest tool
+      - name: Build every platform without cgo and the license notices
         env:
           BINARIES: ${{ needs.plan.outputs.binaries }}
         run: scripts/ci/release-binaries.sh build cross "$RUNNER_TEMP/binaries"
@@ -660,15 +659,6 @@ jobs:
         with:
           name: gateway-images-${{ github.run_attempt }}
           path: ${{ runner.temp }}/binaries/gateway-images.tar.gz
-          if-no-files-found: error
-          retention-days: 30
-      - id: upload-manifest-tool
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # `publish-binaries` has secrets and therefore runs no build; it
-        # signs the manifests with this tool.
-        with:
-          name: release-manifest-tool-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/binaries/tools
           if-no-files-found: error
           retention-days: 30
       - id: upload-release
@@ -824,9 +814,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      # No build runs in this job: it has secrets, so it receives only build
-      # artifacts, including the release manifest tool that `build-binaries`
-      # built. Each secret reaches only the step that needs it.
+      # This job has secrets, so it treats the artifacts of the build jobs as
+      # data and runs none of their files. It compiles only the release
+      # manifest tool, from its own checkout. Each secret reaches only the
+      # step that needs it.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.plan.outputs.sha }}
@@ -835,18 +826,21 @@ jobs:
           # Hydrate the Git LFS objects, as the build jobs do: otherwise a
           # license stored in LFS would ship as its pointer file.
           lfs: true
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the release manifest tool from the checkout
+        # The tool runs next to the release signing key. It needs only the
+        # standard library, so this build runs no third-party code.
+        run: scripts/ci/release-binaries.sh build-manifest-tool "$RUNNER_TEMP/manifest-tool/release-manifest"
       - name: Reject missing release artifact IDs
         if: >-
-          needs.build-binaries.outputs.manifest_tool_artifact_id == ''
-          || needs.build-binaries.outputs.release_artifact_id == ''
+          needs.build-binaries.outputs.release_artifact_id == ''
           || (needs.plan.outputs.has_darwin_binaries == 'true' && needs.sign-macos-binaries.outputs.signed_darwin_artifact_id == '')
         run: |
           echo "::error::A required binary release artifact ID is missing."
           exit 1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.build-binaries.outputs.manifest_tool_artifact_id }}
-          path: ${{ runner.temp }}/artifacts/tools
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.build-binaries.outputs.release_artifact_id }}
@@ -880,12 +874,12 @@ jobs:
         env:
           BINARIES: ${{ needs.plan.outputs.binaries }}
           REPOSITORY: ${{ github.repository }}
-          RELEASE_MANIFEST_TOOL: ${{ runner.temp }}/artifacts/tools/release-manifest
+          RELEASE_MANIFEST_TOOL: ${{ runner.temp }}/manifest-tool/release-manifest
         run: scripts/ci/release-binaries.sh prepare-manifests "$RUNNER_TEMP/manifests" "$RUNNER_TEMP/assets"
       - name: Sign the manifests
         env:
           BINARIES: ${{ needs.plan.outputs.binaries }}
-          RELEASE_MANIFEST_TOOL: ${{ runner.temp }}/artifacts/tools/release-manifest
+          RELEASE_MANIFEST_TOOL: ${{ runner.temp }}/manifest-tool/release-manifest
           OWNSAND_AGENT_RELEASE_SIGNING_KEY: ${{ secrets.OWNSAND_AGENT_RELEASE_SIGNING_KEY }}
         run: scripts/ci/release-binaries.sh sign-manifests "$RUNNER_TEMP/manifests"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
