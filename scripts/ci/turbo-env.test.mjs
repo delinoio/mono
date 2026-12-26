@@ -250,7 +250,7 @@ const expectedPassThroughEnv = {
     "PUBLIC_LOGTO_SCOPES",
     "PUBLIC_SANDRUN_MOCK_API",
   ],
-  "@apps/delino-gateway-cloud#dev": [
+  "@apps/gateway-cloud#dev": [
     "PORTLESS",
     "PORTLESS_*",
     "PUBLIC_API_ORIGIN",

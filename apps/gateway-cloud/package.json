@@ -1,5 +1,5 @@
 {
-  "name": "@apps/delino-gateway-cloud",
+  "name": "@apps/gateway-cloud",
   "version": "0.3.0",
   "private": true,
   "license": "Apache-2.0",
