@@ -13,7 +13,7 @@ export const API_RESOURCE = "https://ownsand.api.delino.io";
 export const REQUIRED_API_SCOPE = "ownsand:use";
 
 /**
- * The production origin of delino-accounts. The messages of the control plane
+ * The production origin of Delino Accounts. The messages of the control plane
  * name this origin in every environment.
  */
 export const PRODUCTION_ACCOUNTS_URL = "https://accounts.delino.io";
@@ -28,8 +28,8 @@ function currentHostname(): string {
 }
 
 /**
- * The delino-accounts origin for a console that runs on `hostname`: the local
- * delino-accounts for a `.delino.localhost` console, whose control plane reads
+ * The Delino Accounts origin for a console that runs on `hostname`: the local
+ * Delino Accounts for a `.delino.localhost` console, whose control plane reads
  * billing accounts from the local accounts-api, and production everywhere else.
  */
 export function accountsUrl(hostname: string): string {
@@ -38,7 +38,7 @@ export function accountsUrl(hostname: string): string {
     : PRODUCTION_ACCOUNTS_URL;
 }
 
-/** Account settings and billing live in delino-accounts. */
+/** Account settings and billing live in Delino Accounts. */
 export const ACCOUNTS_URL = accountsUrl(currentHostname());
 
 /** URLs of sibling Delino consoles for the shared app switcher. */

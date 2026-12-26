@@ -15,7 +15,7 @@ export default defineConfig({
   plugins: [
     pluginReact(),
     {
-      name: "delino-accounts:build-config",
+      name: "accounts:build-config",
       setup(api) {
         api.modifyEnvironmentConfig(() => {
           // Preview serves files with their compiled values.

@@ -2391,7 +2391,7 @@ for (const [path, operations, selected] of [
 // checks. Another document stays unselected.
 for (const [path, selected] of [
   ["docs/protos-ownsand-api-contract.md", true],
-  ["docs/protos-delino-accounts-api-contract.md", false],
+  ["docs/protos-accounts-api-contract.md", false],
 ]) {
   for (const operation of ["edit", "delete", "rename"]) {
     test(`Go selection for ${operation} of ${path}`, (t) => {

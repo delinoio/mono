@@ -160,7 +160,7 @@ const billingControlPath = "/billing/"
 // applies.
 type billingControlTarget struct {
 	// status is the status of the billing account in the fake
-	// delino-accounts.
+	// Delino Accounts.
 	status accountsv1.BillingStatus
 	// blockedFor is how long ago the non-payment started; zero for ALLOWED.
 	// A suspension starts 3 days after the block.
@@ -179,7 +179,7 @@ var billingControlTargets = map[string]billingControlTarget{
 
 // billingControl serves the billing control endpoint of the TypeScript SDK
 // end-to-end test on loopback. `POST /billing/<status>` sets the status of
-// the suite's billing account in the fake delino-accounts and applies it at
+// the suite's billing account in the fake Delino Accounts and applies it at
 // once with a repeated link of the user, as linkBilling does; the API key
 // of the TypeScript test cannot link. It answers 200 when the control plane
 // applied the billing phase of the status.

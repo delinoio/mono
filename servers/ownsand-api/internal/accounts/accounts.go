@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Package accounts is the control plane's client of the delino-accounts
+// Package accounts is the control plane's client of the Delino Accounts
 // API: a Logto machine-to-machine access token source (the client
 // credentials grant) and a UsageService client that sends the token. The
 // owning contracts are the Billing section of
 // docs/servers-ownsand-api-foundation.md and
-// docs/protos-delino-accounts-api-contract.md.
+// docs/protos-accounts-api-contract.md.
 package accounts
 
 import (
@@ -27,7 +27,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 )
 
-// Logto API resource and scope of the delino-accounts usage API.
+// Logto API resource and scope of the Delino Accounts usage API.
 const (
 	Resource         = "https://accounts.api.delino.io"
 	ScopeReportUsage = "accounts:report-usage"

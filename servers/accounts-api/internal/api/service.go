@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package api implements the Connect services of accounts-api. The protos
-// contract (docs/protos-delino-accounts-api-contract.md) owns every RPC, its
+// contract (docs/protos-accounts-api-contract.md) owns every RPC, its
 // request rules and its error codes; the API server contract
 // (docs/servers-accounts-api-foundation.md) owns roles, storage and logging.
 //

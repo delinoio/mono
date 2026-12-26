@@ -60,9 +60,9 @@ type StatusOptions struct {
 	Ownership func() (epoch uint64, held bool)
 	// WhileHeld captures the lease period for a presence scan.
 	WhileHeld func(func(*lease.Period)) bool
-	// Client is the delino-accounts UsageService client. Without it, the
+	// Client is the Delino Accounts UsageService client. Without it, the
 	// poll and the pending unlinks stay idle, and the RPCs that need
-	// delino-accounts fail with unavailable.
+	// Delino Accounts fail with unavailable.
 	Client accountsv1connect.UsageServiceClient
 	// WriteOwnerUnlinks allows creation of durable owner unlink intents.
 	// All instances read and retry existing intents during rollout.
@@ -93,7 +93,7 @@ type StatusOptions struct {
 // (docs/servers-ownsand-api-foundation.md#billing-status-cache). It applies
 // the statuses of usage report responses (it is the StatusSink of
 // Metering), polls changed statuses on the lease holder, records time-based
-// suspensions and retries the unlinks that delino-accounts has not
+// suspensions and retries the unlinks that Delino Accounts has not
 // confirmed yet. Gated RPCs read only the cache.
 type Statuses struct {
 	db        *db.DB
@@ -153,7 +153,7 @@ func NewStatuses(opts StatusOptions) *Statuses {
 	}
 }
 
-// Client returns the delino-accounts client, or nil when none is configured.
+// Client returns the Delino Accounts client, or nil when none is configured.
 func (s *Statuses) Client() accountsv1connect.UsageServiceClient { return s.client }
 
 // OnChange registers fn to run after a status change committed, for example
@@ -430,7 +430,7 @@ func (s *Statuses) Advance(ctx context.Context) error {
 
 // UnlinkPending sends UnlinkOrganization for the pending unlink of the
 // organization, if it has one that is due, and deletes it after
-// delino-accounts accepted it. An owner intent also clears the cached link
+// Delino Accounts accepted it. An owner intent also clears the cached link
 // at commit. Other pending rows come from TransferOwnership,
 // DeleteOrganization or a link attempt with an unknown outcome.
 // It takes the organization row lock in the mode
@@ -490,11 +490,11 @@ func (s *Statuses) UnlinkPending(ctx context.Context, orgID string) error {
 	return err
 }
 
-// ConfirmUnlinkedTx makes sure that delino-accounts has no link for the
+// ConfirmUnlinkedTx makes sure that Delino Accounts has no link for the
 // organization when the organization has no local link: it sends the pending
 // unlink of the organization, or, when there is none, an UnlinkOrganization
-// call that is idempotent on delino-accounts. A cached link or a link
-// attempt record is not a precondition, because delino-accounts can hold a
+// call that is idempotent on Delino Accounts. A cached link or a link
+// attempt record is not a precondition, because Delino Accounts can hold a
 // link that left no local trace. It records a pending unlink without a
 // billing account first and lets UnlinkPendingTx send and delete it, so it
 // has the errors, the locking rules and the ordering of UnlinkPendingTx.
@@ -525,7 +525,7 @@ var ErrUnlinkFailed = errors.New("billing: UnlinkOrganization failed")
 
 // UnlinkPendingTx sends the pending unlink of the organization in tx, which
 // must hold the organization row lock (FOR NO KEY UPDATE or stronger) when
-// the organization exists. It deletes the pending row after delino-accounts
+// the organization exists. It deletes the pending row after Delino Accounts
 // accepted the unlink. It clears any expired link attempt before sending.
 // When the call fails, it records the next attempt time in tx (the time of
 // the failure plus the back-off of the attempt) and returns an error that
@@ -808,6 +808,6 @@ func newStatusMetrics(provider metric.MeterProvider) *statusMetrics {
 	return &statusMetrics{
 		organizations:  int64Gauge(m, "ownsand_billing_organizations", "Organizations in each confirmed billing phase (allowed, blocked or suspended)."),
 		pollFailures:   int64Counter(m, "ownsand_billing_status_poll_failures", "Failed ListBillingStatusChanges requests, by Connect code."),
-		pendingUnlinks: int64Gauge(m, "ownsand_billing_pending_unlinks", "Billing links that were removed locally, or link attempts with an unknown outcome, that delino-accounts has not confirmed yet."),
+		pendingUnlinks: int64Gauge(m, "ownsand_billing_pending_unlinks", "Billing links that were removed locally, or link attempts with an unknown outcome, that Delino Accounts has not confirmed yet."),
 	}
 }

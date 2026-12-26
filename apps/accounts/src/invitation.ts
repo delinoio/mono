@@ -5,7 +5,7 @@
  * link (`/billing/invitations/accept#token=<token>`), so they do not reach
  * the Cloudflare Pages logs. The app removes the fragment after it reads it
  * and keeps the token in `sessionStorage` only across the Logto sign-in
- * redirect (docs/apps-delino-accounts-foundation.md). The token is a secret:
+ * redirect (docs/apps-accounts-foundation.md). The token is a secret:
  * never log it.
  */
 

@@ -95,7 +95,7 @@ Status: the optional `max_ttl` and the memory-state pause are implemented. The m
 
 Status: recorded decisions. Metering, usage reporting, the status sync, enforcement, the suspension, linking and the `BillingService` RPCs run in `ownsand-api`; the console, the CLI and both SDKs implement the billing surfaces and the terminal billing errors. The [control plane contract](servers-ownsand-api-foundation.md#billing) owns metering, reporting and enforcement, and the [protos contract](protos-ownsand-api-contract.md#billing) owns the RPC classification, the billing RPCs and the billing error reasons.
 
-- Model: OwnSand organizations pay from prepaid USD credits that [`delino-accounts`](project-delino-accounts.md) keeps in shared billing accounts, according to the [billing contract](repository-billing-contract.md). Polar is the payment provider and merchant of record. Each organization links to at most one billing account, and the billing account needs an active $10/month subscription for any billable use. OwnSand never calls Polar and keeps no balance. The [SandRun project](project-sandrun.md), which uses the public API, pays as a normal OwnSand customer; billing changes nothing in SandRun.
+- Model: OwnSand organizations pay from prepaid USD credits that [Delino Accounts](project-accounts.md) keeps in shared billing accounts, according to the [billing contract](repository-billing-contract.md). Polar is the payment provider and merchant of record. Each organization links to at most one billing account, and the billing account needs an active $10/month subscription for any billable use. OwnSand never calls Polar and keeps no balance. The [SandRun project](project-sandrun.md), which uses the public API, pays as a normal OwnSand customer; billing changes nothing in SandRun.
 - OwnSand charges for four meters only. It does not charge per device, per member or for sandbox runtime, and it has no free tier, starting credit or trial.
 
 | Meter (stable ID)                          | Unit price            | Measurement                                                                                                                                                                                                                                              |
@@ -108,7 +108,7 @@ Status: recorded decisions. Metering, usage reporting, the status sync, enforcem
 - A GiB is 2^30 bytes. The [protos contract](protos-ownsand-api-contract.md#billing) classifies every public RPC.
 - Only authenticated public RPCs (a Logto access token or an API key; for `AgentService.Enroll`, its enrollment token) that end with an OK status are counted. Rejected calls are not billed. Not billed: the agent channel (`AgentService`, except `Enroll`), `RelayAgentService.Connect`, STUN, `GuestService`, the OwnSand `BillingService` and the RPCs that are not scoped to one organization (`CreateOrganization`, `ListOrganizations` and `AcceptInvitation`), which have no billing subject.
 - Rounding (as the billing contract requires): calls, bytes and byte-seconds are counted exactly in each aligned 5-minute UTC window. The total of each (organization, meter, window) is rounded up (ceil) to a whole micro-USD once. The [control plane contract](servers-ownsand-api-foundation.md#metering) records the formulas.
-- Reporting: every 5 minutes, `ownsand-api` writes the aggregate of each (organization, meter, window) to a Postgres outbox and reports it to the `delino-accounts` usage-report API with its Logto machine-to-machine credential. It retries with back-off until `accounts-api` accepts the report. Reported usage is never dropped, also for organizations that were unlinked or deleted.
+- Reporting: every 5 minutes, `ownsand-api` writes the aggregate of each (organization, meter, window) to a Postgres outbox and reports it to the Delino Accounts usage-report API with its Logto machine-to-machine credential. It retries with back-off until `accounts-api` accepts the report. Reported usage is never dropped, also for organizations that were unlinked or deleted.
 - Non-payment: an organization is in non-payment when no billing account is linked, the linked billing account has no active subscription, or its balance is 0 or less.
 
 | Phase     | Starts                                                     | Effect                                                                                                                                                                                             |
@@ -128,7 +128,7 @@ Status: recorded decisions. Metering, usage reporting, the status sync, enforcem
 ### Repository rules that apply without change
 
 - Account management links to `https://accounts.delino.io`. OwnSand builds no profile or account settings pages.
-- Billing uses `delino-accounts` according to the [billing contract](repository-billing-contract.md), as described in [Billing](#billing). OwnSand builds no payment or invoice pages.
+- Billing uses Delino Accounts according to the [billing contract](repository-billing-contract.md), as described in [Billing](#billing). OwnSand builds no payment or invoice pages.
 - Logs use `log/slog` in Go. No log record or audit event contains secrets, tokens, API keys, exec commands, exec output or file contents.
 
 ### Deviations from repository defaults
@@ -189,7 +189,7 @@ The cross-component suite in `servers/ownsand-api/e2e/` (package `e2e`, licensed
 - Change a `planned` path to an actual path in the same change that creates it. That change also adds the workspace membership, the package scripts and the validation commands that the owning domain contract defines.
 - Update the [protos contract](protos-ownsand-api-contract.md) before or with every RPC, message or enum change. Check the [SandRun project](project-sandrun.md), which consumes the public API, when a public RPC changes. Update the SDK, CLI and console contracts when a change affects their surface.
 - Update [repository-auth-contract.md](repository-auth-contract.md) when the API key, enrollment token or device credential exception changes.
-- Update [Billing](#billing), the [control plane contract](servers-ownsand-api-foundation.md#billing) and the [protos contract](protos-ownsand-api-contract.md#billing) together when a price, a meter, the RPC classification or the enforcement changes. A price or meter change also updates the prices on the Prices and usage page in the [accounts-billing section of Delino Docs](apps-delino-docs-foundation.md#interfaces-and-contracts). A meter change also updates the [`delino-accounts` protos contract](protos-delino-accounts-api-contract.md#enums).
+- Update [Billing](#billing), the [control plane contract](servers-ownsand-api-foundation.md#billing) and the [protos contract](protos-ownsand-api-contract.md#billing) together when a price, a meter, the RPC classification or the enforcement changes. A price or meter change also updates the prices on the Prices and usage page in the [accounts-billing section of Delino Docs](apps-delino-docs-foundation.md#interfaces-and-contracts). A meter change also updates the [Delino Accounts protos contract](protos-accounts-api-contract.md#enums).
 - Update the [documentation catalog](README.md) when contracts are added, renamed or removed.
 - Update the [control plane contract](servers-ownsand-api-foundation.md) and this index together when the traffic placement or the deployment target changes.
 - Update the root `AGENTS.md` only when development procedures, directory ownership or development rules change; follow the [instruction-update policy](README.md#instruction-update-policy).
@@ -207,7 +207,7 @@ The cross-component suite in `servers/ownsand-api/e2e/` (package `e2e`, licensed
 - [repository-environment-contract.md](repository-environment-contract.md)
 - [repository-license-contract.md](repository-license-contract.md)
 - [repository-workflow-contract.md](repository-workflow-contract.md)
-- [project-delino-accounts.md](project-delino-accounts.md)
-- [protos-delino-accounts-api-contract.md](protos-delino-accounts-api-contract.md)
+- [project-accounts.md](project-accounts.md)
+- [protos-accounts-api-contract.md](protos-accounts-api-contract.md)
 - [Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/)
 - [project-template.md](project-template.md)

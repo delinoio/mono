@@ -126,9 +126,9 @@ func newStaleFixtureWith(t *testing.T, victimCount int, extra ...testenv.Option)
 		o.DB = &db.DB{Pool: pool}
 	}}, extra...)...)
 	ctx := context.Background()
-	// Link through the fake delino-accounts, not with env.allowBilling. The
+	// Link through the fake Delino Accounts, not with env.allowBilling. The
 	// link presence scan of a control plane that holds the lease asks
-	// delino-accounts for every cached link and removes a link that it does
+	// Delino Accounts for every cached link and removes a link that it does
 	// not know. A link that exists only in the database is removed when a
 	// scan runs after the organizations exist, and setPhase then cannot
 	// write a phase that needs a link.
@@ -172,7 +172,7 @@ func (f *staleFixture) requirePendingSetupKick(t *testing.T) {
 // setPhase commits the billing phase of an organization the way the status
 // worker stores it: SUSPENDED (non-payment for 4 days) or ALLOWED. The test
 // writes the cache row directly so it can change phase during the pass
-// without polling delino-accounts.
+// without polling Delino Accounts.
 func (f *staleFixture) setPhase(t *testing.T, org *testenv.Org, phase ownsandv1.BillingPhase) {
 	t.Helper()
 	var err error

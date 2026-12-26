@@ -33,7 +33,7 @@ const (
 	StatusPageSize = 200
 )
 
-// AccountsWebURL is the delino-accounts web app, where users manage billing.
+// AccountsWebURL is the Delino Accounts web app, where users manage billing.
 const AccountsWebURL = "https://accounts.delino.io"
 
 // Phases, for brevity.
@@ -48,18 +48,18 @@ type Status struct {
 	OrganizationID string
 	// BillingAccountID is the linked billing account; empty without a link.
 	BillingAccountID string
-	// Phase is the stored phase: the status that delino-accounts reported
+	// Phase is the stored phase: the status that Delino Accounts reported
 	// for a linked organization, or the status that the control plane
 	// decided for an organization without a link.
 	Phase ownsandv1.BillingPhase
 	// BlockedSince is the start of the non-payment; nil while ALLOWED.
 	BlockedSince *time.Time
-	// SyncTime is the last time delino-accounts confirmed the status of a
+	// SyncTime is the last time Delino Accounts confirmed the status of a
 	// linked organization; nil without a link.
 	SyncTime *time.Time
-	// Sequence is the delino-accounts sequence of the applied status.
+	// Sequence is the Delino Accounts sequence of the applied status.
 	Sequence int64
-	// RemoteBlockedSince is the block start that delino-accounts reported
+	// RemoteBlockedSince is the block start that Delino Accounts reported
 	// with the last applied BLOCKED or SUSPENDED status of the current link
 	// (not the local BlockedSince, which can be earlier). It is nil without
 	// a link, in ALLOWED, after an unlink and until a status that carries a
@@ -283,7 +283,7 @@ func syncTimeAt(stored *time.Time, now time.Time) *time.Time {
 	return &now
 }
 
-// mergeRemote returns st with the delino-accounts status r applied at now.
+// mergeRemote returns st with the Delino Accounts status r applied at now.
 // While the organization stays in the same non-payment interval, the earlier
 // block start is kept, so a link, a repeated poll or a BLOCKED to SUSPENDED
 // change never restarts the 3-day period. A reported block start identifies
@@ -339,7 +339,7 @@ func remoteOrganization(r *accountsv1.OrganizationBillingStatus) (string, bool) 
 	return strings.ToLower(r.GetOrganizationId()), true
 }
 
-// ApplyRemoteTx applies a delino-accounts status of a linked organization
+// ApplyRemoteTx applies a Delino Accounts status of a linked organization
 // in tx. A status of another billing account than the known link (for
 // example one that arrives after an unlink), of an unknown organization or
 // with a sequence below the applied one is ignored. A replay refreshes the
@@ -468,7 +468,7 @@ func UnlinkTx(ctx context.Context, tx pgx.Tx, orgID, source string, now time.Tim
 // AddPendingUnlinkTx records that UnlinkOrganization must still be sent for
 // the organization, whose link to billingAccountID was removed locally. An
 // empty billingAccountID records a pending unlink for an organization whose
-// former billing account is unknown (the column is NULL): delino-accounts
+// former billing account is unknown (the column is NULL): Delino Accounts
 // can still hold a link that left no local trace, and UnlinkOrganization
 // needs only the organization ID. A link attempt row of the organization
 // becomes a plain pending unlink whose first send waits for the call of the

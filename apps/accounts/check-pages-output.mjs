@@ -11,6 +11,6 @@ if (
   })?.isFile()
 ) {
   throw new Error(
-    "Missing dist/index.html. Build delino-accounts before checking Pages output.",
+    "Missing dist/index.html. Build Delino Accounts before checking Pages output.",
   );
 }

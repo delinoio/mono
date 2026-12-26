@@ -21,29 +21,29 @@ This contract defines the currency and monetary precision for every user-facing 
 
 ## Billing ownership
 
-Every Delino-hosted service uses [`delino-accounts`](project-delino-accounts.md) for billing. [Self-hosted Gateway](project-delino-gateway.md) operators track provider costs and local budgets separately. These records do not charge a Delino account.
+Every Delino-hosted service uses [Delino Accounts](project-accounts.md) for billing. [Self-hosted Gateway](project-delino-gateway.md) operators track provider costs and local budgets separately. These records do not charge a Delino account.
 
-- `delino-accounts` owns payment methods, billing contacts, the payment-provider integration, balances, credits, charges and invoices. It is the only component that calls a payment provider.
+- Delino Accounts owns payment methods, billing contacts, the payment-provider integration, balances, credits, charges and invoices. It is the only component that calls a payment provider.
 - Other services must not integrate a payment provider directly, store payment methods or keep their own balances or credits.
-- Other services report billable usage or charges to the `delino-accounts` API at `https://accounts.api.delino.io`. Each service owns the pricing of its own products and documents it in its domain contract. Record each consuming service in the [API server contract](servers-accounts-api-foundation.md) before it calls the API.
-- User-facing billing management lives in the `delino-accounts` web app at `https://accounts.delino.io`. Other services link to it. They must not build their own payment or invoice pages.
+- Other services report billable usage or charges to the Delino Accounts API at `https://accounts.api.delino.io`. Each service owns the pricing of its own products and documents it in its domain contract. Record each consuming service in the [API server contract](servers-accounts-api-foundation.md) before it calls the API.
+- User-facing billing management lives in the Delino Accounts web app at `https://accounts.delino.io`. Other services link to it. They must not build their own payment or invoice pages.
 
 ## Shared billing accounts and prepaid credits
 
-The [`delino-accounts` API server contract](servers-accounts-api-foundation.md) and [protos contract](protos-delino-accounts-api-contract.md) own the details. Billing accounts, prepaid credits, the Polar integration, the billing emails, usage reports, organization links and billing statuses are implemented in `accounts-api`.
+The [Delino Accounts API server contract](servers-accounts-api-foundation.md) and [protos contract](protos-accounts-api-contract.md) own the details. Billing accounts, prepaid credits, the Polar integration, the billing emails, usage reports, organization links and billing statuses are implemented in `accounts-api`.
 
-- Billing accounts: `delino-accounts` keeps shared billing accounts with the roles `owner`, `admin` and `viewer`. Any Logto user can create one. One billing account can pay for organizations of several services. Each organization of a service links to at most one billing account. A user links an organization in the consuming service and must manage both the organization and the billing account.
-- Prepaid credits: services charge from prepaid USD credits in the billing account, never by a direct payment per charge. Usage is deducted also when the balance goes below zero, down to exactly -2^63 micro-USD; a negative balance is debt. A usage report whose exact result would be below that floor is rejected atomically with `failed_precondition` and retried later by the sender, as the [protos contract](protos-delino-accounts-api-contract.md#usage-reports) describes.
-- Payment provider (recorded decision): [Polar](https://polar.sh/) is the payment provider and merchant of record. Charges are tax-exclusive: Polar adds the tax on top, and the balance receives the full purchased amount. Polar amounts are whole USD cents; `delino-accounts` converts them to micro-USD by multiplying by 10,000, only at the payment boundary, which is exact and needs no rounding.
+- Billing accounts: Delino Accounts keeps shared billing accounts with the roles `owner`, `admin` and `viewer`. Any Logto user can create one. One billing account can pay for organizations of several services. Each organization of a service links to at most one billing account. A user links an organization in the consuming service and must manage both the organization and the billing account.
+- Prepaid credits: services charge from prepaid USD credits in the billing account, never by a direct payment per charge. Usage is deducted also when the balance goes below zero, down to exactly -2^63 micro-USD; a negative balance is debt. A usage report whose exact result would be below that floor is rejected atomically with `failed_precondition` and retried later by the sender, as the [protos contract](protos-accounts-api-contract.md#usage-reports) describes.
+- Payment provider (recorded decision): [Polar](https://polar.sh/) is the payment provider and merchant of record. Charges are tax-exclusive: Polar adds the tax on top, and the balance receives the full purchased amount. Polar amounts are whole USD cents; Delino Accounts converts them to micro-USD by multiplying by 10,000, only at the payment boundary, which is exact and needs no rounding.
 - Credits come from a required $10/month subscription (up to $10 of credit per payment, capped at the positive tax-exclusive amount paid after discounts), manual top-ups of $25 to $10,000 and optional automatic top-ups. Credit is added only by verified and deduplicated Polar webhooks. Credit grants expire 12 months after purchase and are consumed first-expiring first (FIFO); a new grant pays off debt first. Credits are non-refundable except by a manual refund in the Polar dashboard. When a dispute is decided for the seller, the credit that the chargeback removed is restored, at most what the purchase's chargebacks and refunds removed and not yet restored.
 - Usage reports: a service reports each usage aggregate with the amount that it computed from its own prices, with its documented rounding, and with the idempotency key (service, organization, meter, window start). A repeated key deducts nothing again. Services call the usage-report API with a Logto machine-to-machine access token and the scope `accounts:report-usage`, according to the [authentication contract](repository-auth-contract.md#service-to-service-calls).
-- Billing status: `delino-accounts` returns the status `ALLOWED`, `BLOCKED` or `SUSPENDED` of each linked organization. Each service documents in its own contract how it enforces these statuses and how it treats organizations without a link.
+- Billing status: Delino Accounts returns the status `ALLOWED`, `BLOCKED` or `SUSPENDED` of each linked organization. Each service documents in its own contract how it enforces these statuses and how it treats organizations without a link.
 - Retention: usage records, the ledger, credit grants and billing audit events are kept for 7 years. Deleting a billing account or an organization keeps these records.
 - Consuming services: [`ownsand`](project-ownsand.md#billing).
 
 ## References
 
 - [Repository defaults](repository-defaults.md)
-- [delino-accounts project index](project-delino-accounts.md)
-- [delino-accounts API server contract](servers-accounts-api-foundation.md)
-- [delino-accounts protos contract](protos-delino-accounts-api-contract.md)
+- [Delino Accounts project index](project-accounts.md)
+- [Delino Accounts API server contract](servers-accounts-api-foundation.md)
+- [Delino Accounts protos contract](protos-accounts-api-contract.md)

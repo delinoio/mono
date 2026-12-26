@@ -313,7 +313,7 @@ func (e *Env) StartPeer() *Env {
 }
 
 // WithAccounts points usage reporting, the billing status poll and the
-// billing RPCs at a fake delino-accounts API.
+// billing RPCs at a fake Delino Accounts API.
 func WithAccounts(f *accountstest.Server) Option {
 	return func(o *app.Options) { o.UsageClient = f.Client() }
 }
@@ -455,13 +455,13 @@ func (e *Env) NewOrg(owner string) *Org {
 const TestBillingAccountID = "01900000-0000-7000-8000-00000000b111"
 
 // allowBilling links the organization to TestBillingAccountID in the status
-// cache with the status ALLOWED, without delino-accounts, so the tests that
+// cache with the status ALLOWED, without Delino Accounts, so the tests that
 // do not test billing run as an organization in good standing.
 //
 // Workaround (test-only): the sync time is set far in the future, so the
 // fake clock of a test can advance by more than the 1-hour fail-open age
 // without logging billing_status_stale warnings. Billing tests that need a
-// real sync time link through a fake delino-accounts instead; remove this
+// real sync time link through a fake Delino Accounts instead; remove this
 // when every test environment links through one.
 func (e *Env) allowBilling(ctx context.Context, orgID string) {
 	e.T.Helper()

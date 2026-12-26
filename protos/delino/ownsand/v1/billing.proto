@@ -10,7 +10,7 @@ import "google/protobuf/timestamp.proto";
 option go_package = "github.com/delinoio/mono/protos/delino/ownsand/v1;ownsandv1";
 
 // Billing phase of an organization. The control plane computes it from the
-// organization's link and the billing status that delino-accounts reports.
+// organization's link and the billing status that Delino Accounts reports.
 enum BillingPhase {
   BILLING_PHASE_UNSPECIFIED = 0;
   // No billing restriction.
@@ -36,7 +36,7 @@ enum BillingMeter {
   BILLING_METER_CLASS_B_RPC = 4;
 }
 
-// Role of a user in a delino-accounts billing account.
+// Role of a user in a Delino Accounts billing account.
 enum BillingAccountRole {
   BILLING_ACCOUNT_ROLE_UNSPECIFIED = 0;
   BILLING_ACCOUNT_ROLE_OWNER = 1;
@@ -45,14 +45,14 @@ enum BillingAccountRole {
 }
 
 // BillingService shows the billing of an organization and links it to a
-// delino-accounts billing account. Every RPC takes an organization_id and
+// Delino Accounts billing account. Every RPC takes an organization_id and
 // needs a membership in the organization (`not_found` otherwise), except that
 // GetBillingStatus also accepts an API key of the organization. Every other
 // RPC keeps its own member-role requirement below, and an API key gets
 // `permission_denied` on it. These RPCs are never billed and never rejected by billing enforcement, so that an
 // organization can always recover. Payments, top-ups and billing account
 // management stay on `https://accounts.delino.io`. An RPC that needs
-// delino-accounts fails with `unavailable` while it cannot be reached.
+// Delino Accounts fails with `unavailable` while it cannot be reached.
 service BillingService {
   // Read the billing phase of the organization. Every member and API key of
   // the organization may call it. It reads only the control plane's status
@@ -174,7 +174,7 @@ message ListLinkableBillingAccountsResponse {
 
 message LinkBillingAccountRequest {
   string organization_id = 1;
-  // UUID of a delino-accounts billing account.
+  // UUID of a Delino Accounts billing account.
   string billing_account_id = 2;
 }
 

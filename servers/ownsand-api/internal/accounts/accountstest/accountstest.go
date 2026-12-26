@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Package accountstest is an in-memory fake of the delino-accounts API for
+// Package accountstest is an in-memory fake of the Delino Accounts API for
 // the control plane tests: a Logto token endpoint for the client credentials
 // grant and the UsageService with billing accounts, organization links,
 // billing statuses with a change sequence and usage reports. It follows the
-// rules of docs/protos-delino-accounts-api-contract.md that the control
+// rules of docs/protos-accounts-api-contract.md that the control
 // plane depends on; it is not a second implementation of accounts-api.
 package accountstest
 
@@ -108,7 +108,7 @@ func utcMonth(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
 }
 
-// Server is a running fake delino-accounts API.
+// Server is a running fake Delino Accounts API.
 type Server struct {
 	// URL is the API origin and TokenEndpoint the Logto token endpoint.
 	URL           string
