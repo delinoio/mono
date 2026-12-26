@@ -53,6 +53,7 @@ The credential file is in `cmds/internal/credstore` and the Logto device flow is
 | `ownsand` | `https://ownsand.api.delino.io` | `ownsand:use` | `OWNSAND_API_KEY`                  |
 | `sandrun` | `https://sandrun.api.delino.io` | `sandrun:use` | `SANDRUN_API_KEY`                  |
 
+- An interrupt before `delino login` writes `credentials.json` keeps the previous sign-in, removes the new keychain entry and exits with `130`. When the keychain has not answered, the command first waits up to 5 seconds for it. An entry that the keychain stores after the process ended can stay. The command does not revoke its new token: Logto uses one grant for all sign-ins of a browser session to the application, so a revocation could also end the previous sign-in.
 - Logto issues an access token only for a resource that the device authorization named. When a release adds a service, a stored sign-in does not cover it. The commands of that service then tell the user to run `delino login` again; the other services keep working.
 - `DELINO_LOGTO_ENDPOINT` and `DELINO_LOGTO_APP_ID` select the tenant and the application. The program has no built-in values, because the shared tenant has no registered application for it yet. Before a release that offers the sign-in, register the application, assign the scopes of the table and record its ID here.
 - The stored sign-in records its tenant and application. When one of the variables names another value, a command fails before it sends a request.

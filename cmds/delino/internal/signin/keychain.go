@@ -3,6 +3,7 @@
 package signin
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -27,45 +28,70 @@ const keychainService = "delino"
 // unlock it. A program without a display must not hang there.
 var keychainWait = 20 * time.Second
 
+// keychainCancelWait bounds the rest of a call that stores a token after the
+// caller canceled. The call gets this time to finish, because the process can
+// remove a new entry only while it runs.
+var keychainCancelWait = 5 * time.Second
+
 var errKeychainBusy = errors.New("the OS keychain did not answer")
 
 // Variables so that a test can change one of the calls.
 var (
 	keyringGet    = keyring.Get
+	keyringSet    = keyring.Set
 	keyringDelete = keyring.Delete
 )
 
-func withKeychain(call func() (string, error)) (string, error) {
+// withKeychain runs call and waits for it at most keychainWait, or
+// keychainCancelWait after the end of ctx. It returns errKeychainBusy when it
+// stops waiting, and late then runs after call finishes.
+func withKeychain(ctx context.Context, call func() (string, error), late func()) (string, error) {
 	type result struct {
 		value string
 		err   error
 	}
-	done := make(chan result, 1)
+	done, abandoned := make(chan result), make(chan struct{})
 	go func() {
 		value, err := call()
-		done <- result{value, err}
+		select {
+		case done <- result{value, err}:
+		case <-abandoned:
+			late()
+		}
 	}()
 	timer := time.NewTimer(keychainWait)
 	defer timer.Stop()
-	select {
-	case r := <-done:
-		return r.value, r.err
-	case <-timer.C:
-		return "", errKeychainBusy
+	ended := ctx.Done()
+	for {
+		select {
+		case r := <-done:
+			return r.value, r.err
+		case <-ended:
+			ended = nil
+			timer.Reset(keychainCancelWait)
+		case <-timer.C:
+			close(abandoned)
+			return "", errKeychainBusy
+		}
 	}
 }
 
 func getKeychain(entry string) (string, error) {
-	return withKeychain(func() (string, error) { return keyringGet(keychainService, entry) })
+	return withKeychain(context.Background(), func() (string, error) { return keyringGet(keychainService, entry) }, func() {})
 }
 
-func setKeychain(entry, secret string) error {
-	_, err := withKeychain(func() (string, error) { return "", keyring.Set(keychainService, entry, secret) })
+// setKeychain stores secret in a new entry. When it returns errKeychainBusy,
+// nothing refers to the entry, so a call that still stores it later also
+// deletes it.
+func setKeychain(ctx context.Context, entry, secret string) error {
+	_, err := withKeychain(ctx,
+		func() (string, error) { return "", keyringSet(keychainService, entry, secret) },
+		func() { _ = keyringDelete(keychainService, entry) })
 	return err
 }
 
 func deleteKeychain(entry string) error {
-	_, err := withKeychain(func() (string, error) { return "", keyringDelete(keychainService, entry) })
+	_, err := withKeychain(context.Background(), func() (string, error) { return "", keyringDelete(keychainService, entry) }, func() {})
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}

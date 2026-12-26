@@ -242,19 +242,36 @@ func load(ctx context.Context, st credstore.Store) (*record, error) {
 
 // save stores r with the refresh token and reports its place. It prefers the
 // given storage and falls back to the file when the keychain refuses. The
-// caller holds the refresh lock.
-func (c *Client) save(st credstore.Store, r *record, refreshToken string, storage Storage) error {
+// caller holds the refresh lock. When ctx ends before the write of the file,
+// save returns the context error, keeps the stored sign-in and removes the new
+// keychain entry. A caller that spent a refresh token must pass a context that
+// does not end.
+func (c *Client) save(ctx context.Context, st credstore.Store, r *record, refreshToken string, storage Storage) error {
 	previous := r.KeychainEntry
 	r.KeychainEntry, r.RefreshToken = "", refreshToken
 	if storage == Keychain {
 		entry := rand.Text()
-		if err := setKeychain(entry, refreshToken); err == nil {
+		err := setKeychain(ctx, entry, refreshToken)
+		canceled := ctx.Err() != nil
+		if err == nil {
 			r.KeychainEntry, r.RefreshToken = entry, ""
-		} else {
+		} else if !canceled {
 			c.opts.Logger.Debug("the OS keychain refused the sign-in; the credential file holds it", "path", st.Path())
-			// A call that timed out can still store the token later.
+		}
+		// A refused call can still have stored the token. After a cancellation,
+		// do not wait again for a keychain that does not answer: setKeychain
+		// then deletes the entry.
+		if err != nil && !(canceled && errors.Is(err, errKeychainBusy)) {
 			_ = deleteKeychain(entry)
 		}
+	}
+	// The keychain can wait for a person, who can cancel meanwhile.
+	if err := ctx.Err(); err != nil {
+		if r.KeychainEntry != "" {
+			_ = deleteKeychain(r.KeychainEntry)
+		}
+		c.opts.Logger.Debug("the sign-in was canceled before it was stored", "path", st.Path())
+		return err
 	}
 	b, err := json.Marshal(r)
 	if err == nil {
@@ -368,7 +385,10 @@ func (c *Client) Login(ctx context.Context, prompt func(url, code string) error,
 	if err == nil {
 		r.KeychainEntry = old.KeychainEntry
 	}
-	if err := c.save(st, r, tok.RefreshToken, storage); err != nil {
+	// A canceled login does not revoke its new token. Logto uses one grant for
+	// all sign-ins of a browser session to an application, and a revocation
+	// ends the whole grant, so it could also end the previous sign-in.
+	if err := c.save(ctx, st, r, tok.RefreshToken, storage); err != nil {
 		return Session{}, err
 	}
 	c.opts.Logger.Debug("delino login stored the credentials", "path", st.Path(), "storage", string(r.storage()))
@@ -648,7 +668,7 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 	if tok.RefreshToken != "" {
 		refreshToken = tok.RefreshToken
 	}
-	if err := s.c.save(s.st, r, refreshToken, r.storage()); err != nil {
+	if err := s.c.save(context.WithoutCancel(ctx), s.st, r, refreshToken, r.storage()); err != nil {
 		return none, err
 	}
 	s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)

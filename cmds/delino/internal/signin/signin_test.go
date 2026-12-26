@@ -5,7 +5,9 @@ package signin_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"os"
@@ -392,6 +394,94 @@ func TestCanceledLoginKeepsThePreviousSignIn(t *testing.T) {
 	}
 	if f.file(t) != before {
 		t.Fatal("a canceled login replaced the stored sign-in")
+	}
+}
+
+// The keychain can wait for a person who then interrupts the login. Its new
+// entry must go away, also when the keychain stores it after the login ended.
+func TestLoginCanceledInTheKeychainKeepsThePreviousSignIn(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(fmt.Sprintf("late=%v", late), func(t *testing.T) {
+			keyring.MockInit()
+			f := newFixture(t)
+			delete(f.env, signin.EnvLoginStore)
+			f.login(t)
+			before := f.file(t)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			entry, deleted, release := "", make(chan string, 1), make(chan struct{})
+			signin.OnKeychainSet(t, func(name string) {
+				entry = name
+				cancel()
+				<-release
+			})
+			signin.OnKeychainDeleted(t, func(name string) { deleted <- name })
+			if late {
+				signin.SetKeychainCancelWait(t, time.Millisecond)
+			} else {
+				close(release)
+			}
+			s, err := f.client().Login(ctx, func(string, string) error { return nil }, time.Millisecond)
+			if late {
+				close(release)
+			}
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("session %+v, error %v, want canceled", s, err)
+			}
+			select {
+			case name := <-deleted:
+				if name != entry {
+					t.Fatalf("deleted the entry %q, want the new one %q", name, entry)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the new keychain entry stays")
+			}
+			if _, err := keyring.Get("delino", entry); !errors.Is(err, keyring.ErrNotFound) {
+				t.Fatalf("read the new keychain entry: %v", err)
+			}
+			if f.file(t) != before {
+				t.Fatal("a canceled login replaced the stored sign-in")
+			}
+			var stored struct {
+				Entry string `json:"keychain_entry"`
+			}
+			if err := json.Unmarshal([]byte(before), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if token, err := keyring.Get("delino", stored.Entry); err != nil || token == "" {
+				t.Fatalf("read the previous keychain entry: %v", err)
+			}
+			if f.logto.Revoked() {
+				t.Fatal("a canceled login revoked a grant that the previous sign-in can share")
+			}
+		})
+	}
+}
+
+// A refresh spent the previous token, so an interrupt during the keychain call
+// must not stop the write of the new one.
+func TestRefreshCanceledInTheKeychainStoresTheRotatedToken(t *testing.T) {
+	keyring.MockInit()
+	f := newFixture(t)
+	delete(f.env, signin.EnvLoginStore)
+	f.login(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	signin.OnKeychainSet(t, func(string) { cancel() })
+	c := f.client()
+	src, err := c.Source(t.Context(), signin.OwnSand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.Token(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error %v, want canceled", err)
+	}
+	if !c.Drain(10 * time.Second) {
+		t.Fatal("the token request did not finish")
+	}
+	f.token(t, signin.OwnSand)
+	f.token(t, signin.SandRun)
+	if f.logto.Revoked() || f.logto.Refreshes(signin.OwnSand.Resource) != 1 {
+		t.Fatal("the rotated refresh token or the access token was lost")
 	}
 }
 
