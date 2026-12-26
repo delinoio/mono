@@ -1167,7 +1167,9 @@ test(
     });
     // The fixture teardown ran when the subtest ended.
     await waitFor(() => !alive(commandPid), "the command to be stopped");
-    assert.equal(alive(launcherPid), false);
+    // The group kill ends both processes, but the teardown returns when their
+    // pipes close. The launcher can exist for a short time after that.
+    await waitFor(() => !alive(launcherPid), "the launcher to be stopped");
   },
 );
 
