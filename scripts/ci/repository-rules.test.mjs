@@ -638,6 +638,28 @@ test("colliding Markdown headings keep unique anchors", (t) => {
   }
 });
 
+test("explicit HTML anchors accept both quotes and any letter case", (t) => {
+  const messages = (target) =>
+    verifyRepositoryRules(
+      fixture(t, {
+        "AGENTS.md": "[o](docs/project-demo.md#overview)\n",
+        "docs/project-demo.md": `${baseFiles["docs/project-demo.md"]}\n${target}\n`,
+      }),
+    ).map((problem) => problem.message);
+  for (const target of [
+    "<a name='overview'></a>",
+    '<A NAME="overview"></A>',
+    '<a name="overview"></a>',
+    "<a Id='overview'></a>",
+    "## Overview",
+  ]) {
+    assert.deepEqual(messages(target), [], target);
+  }
+  assert.deepEqual(messages("<a name='other'></a>"), [
+    "link target docs/project-demo.md#overview has no such heading",
+  ]);
+});
+
 test("Markdown headings with links are slugged from their text", () => {
   for (const [heading, expected] of [
     ["[Foo](x.md)", "foo"],
