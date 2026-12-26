@@ -24,7 +24,7 @@ A signed-in user chooses chat, execution, or both. An OwnSand owner or administr
 
 ## Storage
 
-The app stores non-secret mode, limits and device selection per Logto subject on this computer. These preferences have no authority. A new session rechecks local service state. SandRun stores the encrypted OwnSand key. SandCrew owns model credentials. The native shell manages pending enrollment.
+The app stores non-secret mode, limits and device selection per Logto subject on this computer. These preferences have no authority. A new session rechecks local service state. SandRun stores the encrypted OwnSand key. SandCrew owns model credentials. Before requesting local enrollment, the app records the selected organization for this user. If the reply is lost, setup binds that intent to the device reported for the same organization on retry. It clears the marker after checking or initializing the limits. The native shell manages pending enrollment credentials.
 
 ## Security
 

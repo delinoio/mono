@@ -49,6 +49,7 @@ function fixture(
     shared?: boolean;
     blocked?: boolean;
     loseEnrollment?: boolean;
+    loseRegisteredReply?: boolean;
     lostToken?: boolean;
     configured?: boolean;
     loseCreate?: boolean;
@@ -106,6 +107,7 @@ function fixture(
         connected: true,
         pendingOrganizationId: "",
       });
+      if (options.loseRegisteredReply) throw "unavailable";
     }
     if (request.action === "image") localState.linuxReady = true;
     if (request.action === "pause") localState.newWorkPaused = true;
@@ -316,6 +318,8 @@ function fixture(
   const setup = createSetup(transport, local, options.subject);
   return {
     ...setup,
+    restart: (subject = options.subject) =>
+      createSetup(transport, local, subject),
     requests,
     events,
     localState,
@@ -432,6 +436,23 @@ describe("Lino computer setup", () => {
       f.requests.filter((r) => r.action === "enroll").map((r) => r.token),
     ).toEqual(["enroll-once", undefined]);
     expect(f.events.filter((e) => e === "issue")).toHaveLength(1);
+  });
+  it("initializes a registered device after the enrollment reply was lost across restart", async () => {
+    const f = fixture({ loseRegisteredReply: true, subject: "lost-reply" });
+    await f.actions.start("both");
+    expect(f.snapshot().error).toBe("unavailable");
+    expect(f.localState.deviceId).toBe("computer");
+    f.active(false);
+    const other = f.restart("different-owner");
+    await other.actions.start("both");
+    expect(other.snapshot().error).toBe("limits");
+    expect(f.events).not.toContain("replace");
+    const retry = f.restart();
+    await retry.actions.start("both");
+    expect(retry.snapshot().step).toBe("ready");
+    expect(f.limits()).toEqual(resources(minimum));
+    expect(f.events.filter((event) => event === "replace")).toHaveLength(1);
+    expect(f.requests.filter((r) => r.action === "enroll")).toHaveLength(1);
   });
   it("replaces only an explicitly rejected pending token for the same organization", async () => {
     const f = fixture({ lostToken: true });

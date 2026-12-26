@@ -281,10 +281,19 @@ export function createSetup(
     return false;
   }
 
+  function enrollmentIntent(organizationId: string) {
+    return `enrolling:${organizationId}`;
+  }
+
   async function enroll(organizationId: string, pending: boolean) {
+    function submit(token?: string) {
+      // The service can finish registration even if the reply never arrives.
+      pendingDevice(enrollmentIntent(organizationId));
+      return device({ action: "enroll", organizationId, token });
+    }
     if (pending) {
       try {
-        return await device({ action: "enroll", organizationId });
+        return await submit();
       } catch (error) {
         // A lost reply can hide a successful registration. Only a missing
         // or rejected token permits retry with a fresh one for the same key.
@@ -297,7 +306,7 @@ export function createSetup(
       ttl: { seconds: 86400n },
     });
     if (!enrollmentToken) throw "enrollment_failed";
-    return device({ action: "enroll", organizationId, token: enrollmentToken });
+    return submit(enrollmentToken);
   }
 
   async function setup(
@@ -348,10 +357,11 @@ export function createSetup(
       update({ step: "enrolling" });
       checkLimits(limits, current);
       current = await enroll(organizationId, !!current.pendingOrganizationId);
-      pendingDevice(current.deviceId);
     }
     if (!current.deviceId || current.organizationId !== organizationId)
       throw "enrollment_failed";
+    if (pendingInitialization === enrollmentIntent(organizationId))
+      pendingDevice(current.deviceId);
     if (current.newWorkPaused) throw "paused";
     if (!current.linuxReady) {
       update({ step: "image" });
