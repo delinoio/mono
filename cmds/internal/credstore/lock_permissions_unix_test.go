@@ -28,14 +28,14 @@ func TestLockPermissionsAcrossProcesses(t *testing.T) {
 	original := requireFileMode(t, lockPath, 0o600)
 	requireFileMode(t, s.Path(), 0o600)
 	run("rotate")
-	credentials, err := s.Load()
-	if err != nil || credentials.RefreshToken != "r1" {
+	content, err := loadNow(t, s)
+	if err != nil || string(content) != "r1" {
 		t.Fatal("refresh did not publish the rotated token")
 	}
 	run("save")
 	requireFileMode(t, s.Path(), 0o600)
 	run("delete")
-	if _, err := s.Load(); !errors.Is(err, ErrNotFound) {
+	if _, err := loadNow(t, s); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Load after Delete: %v", err)
 	}
 	if !os.SameFile(original, requireFileMode(t, lockPath, 0o600)) {
@@ -57,9 +57,9 @@ func TestHelperCredentialMutation(t *testing.T) {
 	switch action {
 	case "save":
 		syscall.Umask(0o200)
-		err = s.Save(&Credentials{SessionID: "s", RefreshToken: "r0"})
+		err = s.Save([]byte("r0"))
 	case "rotate":
-		err = s.SaveIfCurrent("s", "r0", &Credentials{SessionID: "s", RefreshToken: "r1"})
+		err = s.Save([]byte("r1"))
 	case "delete":
 		err = s.Delete()
 	default:
@@ -72,7 +72,7 @@ func TestHelperCredentialMutation(t *testing.T) {
 
 func TestRepairLockPreservesInodeAndExclusion(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
-	if err := s.Save(&Credentials{RefreshToken: "r"}); err != nil {
+	if err := s.Save([]byte("content")); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(s.Dir, LockFileName)
@@ -115,7 +115,7 @@ func TestLockRejectsSymlink(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(s.Dir, LockFileName)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Save(&Credentials{RefreshToken: "r"}); !errors.Is(err, syscall.ELOOP) {
+	if err := s.Save([]byte("content")); !errors.Is(err, syscall.ELOOP) {
 		t.Fatalf("Save with a symlink as the lock: %v", err)
 	}
 	requireFileMode(t, target, 0o400)

@@ -32,8 +32,11 @@ const (
 	gateRelease                  = 'G'
 )
 
-func TestMain(m *testing.M) {
-	if os.Getenv(envRunInterruptFixture) == "1" {
+func init() {
+	interruptFixture = func() bool {
+		if os.Getenv(envRunInterruptFixture) != "1" {
+			return false
+		}
 		// The parent passes the status pipe as the first ExtraFile and, in the
 		// gated mode, the gate pipe as the second.
 		status := os.NewFile(3, "interrupt fixture status")
@@ -93,8 +96,8 @@ func TestMain(m *testing.M) {
 			_, _ = os.Stdin.Read(release[:])
 			return 0
 		}, hooks))
+		return true
 	}
-	os.Exit(m.Run())
 }
 
 func TestSecondInterruptEndsACommandThatIgnoresTheFirst(t *testing.T) {

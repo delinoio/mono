@@ -19,7 +19,7 @@ The removal of vendor-initiated sessions breaks callers of the Go methods `Clien
 
 ## Users and Operators
 
-- The SandRun CLI and the `sandrun mcp` MCP server (Go SDK).
+- The SandRun CLI and the `delino sandrun mcp` MCP server (Go SDK).
 - Programs of SandRun users that read the queue or manage runner profiles with a Logto access token, or that use dev sessions with a Logto access token or a personal API key.
 
 ## Interfaces and Contracts

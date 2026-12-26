@@ -5,6 +5,7 @@
 package credstore
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -47,9 +48,8 @@ func holdWithoutDeleteShare(t *testing.T, path string) (release func()) {
 
 func TestWindowsCredentialReadSerializesReplacement(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
-	old := Credentials{SessionID: "session", RefreshToken: "old-refresh", AccessToken: "old-access"}
-	next := Credentials{SessionID: "session", RefreshToken: "new-refresh", AccessToken: "new-access"}
-	if err := s.Save(&old); err != nil {
+	old, next := []byte("old credentials"), []byte("new credentials")
+	if err := s.Save(old); err != nil {
 		t.Fatal(err)
 	}
 
@@ -58,14 +58,14 @@ func TestWindowsCredentialReadSerializesReplacement(t *testing.T) {
 	release := sync.OnceFunc(func() { close(resume) })
 	defer release()
 	type loadResult struct {
-		credentials *Credentials
+		credentials []byte
 		err         error
 	}
 	loaded := make(chan loadResult, 1)
 	loadedDone := make(chan struct{})
 	go func() {
 		defer close(loadedDone)
-		c, err := s.loadWithLock(func(path string) ([]byte, error) {
+		c, err := s.readWithLockUntil(t.Context(), time.Now().Add(lockTimeout), func(path string) ([]byte, error) {
 			// Use the same Windows sharing mode as os.ReadFile. Hold the
 			// handle past the replacement retry window before reading it.
 			f, err := os.Open(path)
@@ -99,7 +99,7 @@ func TestWindowsCredentialReadSerializesReplacement(t *testing.T) {
 	savedDone := make(chan struct{})
 	go func() {
 		defer close(savedDone)
-		saved <- s.SaveIfCurrent(old.SessionID, old.RefreshToken, &next)
+		saved <- s.Save(next)
 	}()
 	// Release the reader and wait for the publication, so a failed assertion
 	// leaves no publication blocked on the lock. This cleanup runs before the
@@ -117,13 +117,13 @@ func TestWindowsCredentialReadSerializesReplacement(t *testing.T) {
 	default:
 	}
 	release()
-	if res := <-loaded; res.err != nil || *res.credentials != old {
+	if res := <-loaded; res.err != nil || !bytes.Equal(res.credentials, old) {
 		t.Fatalf("reader did not get the complete old credentials: %v", res.err)
 	}
 	if err := <-saved; err != nil {
 		t.Fatalf("publish rotation after the read: %v", err)
 	}
-	if got, err := s.Load(); err != nil || *got != next {
+	if got, err := loadNow(t, s); err != nil || !bytes.Equal(got, next) {
 		t.Fatalf("reader did not get the complete new credentials: %v", err)
 	}
 	assertUserOnlyDACL(t, s.Dir)
@@ -144,7 +144,7 @@ func TestWindowsLoadWaitsForStoreLock(t *testing.T) {
 	loadedDone := make(chan struct{})
 	go func() {
 		defer close(loadedDone)
-		_, err := s.Load()
+		_, err := loadNow(t, s)
 		loaded <- err
 	}()
 	t.Cleanup(func() {
@@ -323,7 +323,7 @@ func TestWindowsLoadContextSingleAttempt(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), replaceRetryTimeout)
 		defer cancel()
 		start := time.Now()
-		_, err := s.LoadContext(ctx, time.Time{})
+		_, err := s.Load(ctx, time.Time{})
 		if elapsed := time.Since(start); elapsed != 0 {
 			t.Fatalf("single attempt waited %v", elapsed)
 		}
@@ -348,20 +348,20 @@ func TestWindowsLoadContextBoundsLockWait(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			start := time.Now()
-			_, err := s.LoadContext(ctx, time.Time{})
+			_, err := s.Load(ctx, time.Time{})
 			if elapsed := time.Since(start); !errors.Is(err, ErrLockTimeout) || elapsed != 0 {
 				t.Fatalf("want an immediate lock timeout, got %v after %v", err, elapsed)
 			}
 		})
 	})
 
-	_, err = s.LoadContext(t.Context(), time.Now().Add(2*lockPollInterval))
+	_, err = s.Load(t.Context(), time.Now().Add(2*lockPollInterval))
 	if !errors.Is(err, ErrLockTimeout) {
 		t.Fatalf("want lock timeout, got %v", err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*lockPollInterval)
 	defer cancel()
-	_, err = s.LoadContext(ctx, time.Now().Add(time.Second))
+	_, err = s.Load(ctx, time.Now().Add(time.Second))
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("want caller deadline, got %v", err)
 	}
@@ -379,7 +379,7 @@ func stubRemoveRetry(t *testing.T, timeout time.Duration, sleep func(time.Durati
 func savedStore(t *testing.T) Store {
 	t.Helper()
 	s := Store{Dir: t.TempDir()}
-	if err := s.Save(&Credentials{RefreshToken: "r"}); err != nil {
+	if err := s.Save([]byte("content")); err != nil {
 		t.Fatal(err)
 	}
 	return s

@@ -44,6 +44,7 @@ type Logto struct {
 	hold      func(resource string)
 	refreshes map[string]int
 	lifetime  int
+	access    string
 }
 
 // NewLogto starts a tenant.
@@ -60,6 +61,9 @@ func (l *Logto) SetPending(n int) { l.mu.Lock(); defer l.mu.Unlock(); l.pending 
 
 // SetLifetime sets expires_in of later access tokens.
 func (l *Logto) SetLifetime(seconds int) { l.mu.Lock(); defer l.mu.Unlock(); l.lifetime = seconds }
+
+// SetAccessToken makes the tenant issue token in place of a numbered one.
+func (l *Logto) SetAccessToken(token string) { l.mu.Lock(); defer l.mu.Unlock(); l.access = token }
 
 // Hold runs f in every refresh request, after the tenant spent the token and
 // before it answers.
@@ -132,7 +136,7 @@ func Store(t testing.TB, dir, endpoint, session, refresh string, resources []str
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := (credstore.Store{Dir: dir}).WriteContent(b); err != nil {
+	if err := (credstore.Store{Dir: dir}).Save(b); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -189,7 +193,11 @@ func (l *Logto) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		l.issued++
 		l.current = fmt.Sprintf("refresh-%d", l.issued)
-		answer := fmt.Sprintf(`{"access_token":"access-%d","refresh_token":%q,"expires_in":%d}`, l.issued, l.current, l.lifetime)
+		access := l.access
+		if access == "" {
+			access = fmt.Sprintf("access-%d", l.issued)
+		}
+		answer := fmt.Sprintf(`{"access_token":%q,"refresh_token":%q,"expires_in":%d}`, access, l.current, l.lifetime)
 		if hold := l.hold; hold != nil {
 			l.mu.Unlock()
 			hold(resource)

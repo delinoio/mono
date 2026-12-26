@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const syntheticCredentials = `{"session_id":"s","refresh_token":"synthetic"}`
+const syntheticCredentials = "synthetic"
 
 // holdRead replaces the credential file of s with a named pipe, so a read of
 // it stays pending. The returned function waits until a read is pending, and
@@ -52,7 +52,7 @@ func holdRead(t *testing.T, s Store) (waitPending func()) {
 	return waitPending
 }
 
-func TestLoadContextEndsAPendingRead(t *testing.T) {
+func TestLoadEndsAPendingRead(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		context func(context.Context) (context.Context, context.CancelFunc)
@@ -71,7 +71,7 @@ func TestLoadContextEndsAPendingRead(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				c, err := s.LoadContext(ctx, time.Now().Add(WaitLimit))
+				c, err := s.Load(ctx, time.Now().Add(WaitLimit))
 				if c != nil {
 					err = errors.New("returned credentials from a pending read")
 				}
@@ -87,31 +87,9 @@ func TestLoadContextEndsAPendingRead(t *testing.T) {
 					t.Fatalf("got %v, want %v", err, tc.want)
 				}
 			case <-time.After(10 * time.Second):
-				t.Fatal("LoadContext still waits for the pending read")
+				t.Fatal("Load still waits for the pending read")
 			}
 		})
-	}
-}
-
-func TestReadContextEndsAPendingRead(t *testing.T) {
-	s := Store{Dir: t.TempDir()}
-	waitPending := holdRead(t, s)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := s.ReadContext(ctx, time.Now().Add(WaitLimit))
-		done <- err
-	}()
-	waitPending()
-	cancel()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("got %v, want %v", err, context.Canceled)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("ReadContext still waits for the pending read")
 	}
 }
 
@@ -140,7 +118,7 @@ func TestLoadWithinKeepsAReadThatFinishesInTime(t *testing.T) {
 			time.Sleep(WaitLimit - time.Nanosecond)
 			return []byte(syntheticCredentials), nil
 		})
-		if err != nil || c.RefreshToken != "synthetic" {
+		if err != nil || string(c) != syntheticCredentials {
 			t.Fatalf("got %v, %v, want the credentials", c, err)
 		}
 	})
@@ -148,18 +126,18 @@ func TestLoadWithinKeepsAReadThatFinishesInTime(t *testing.T) {
 
 // A caller reads once more after its retry deadline, so that deadline must not
 // end an ordinary read.
-func TestLoadContextReadsAfterTheRetryDeadline(t *testing.T) {
+func TestLoadReadsAfterTheRetryDeadline(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
 	for _, deadline := range []time.Time{{}, time.Now().Add(-time.Second)} {
-		if _, err := s.LoadContext(t.Context(), deadline); !errors.Is(err, ErrNotFound) {
+		if _, err := s.Load(t.Context(), deadline); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("deadline %v: got %v, want ErrNotFound", deadline, err)
 		}
 	}
-	if err := s.Save(&Credentials{RefreshToken: "synthetic"}); err != nil {
+	if err := s.Save([]byte(syntheticCredentials)); err != nil {
 		t.Fatal(err)
 	}
 	for _, deadline := range []time.Time{{}, time.Now().Add(-time.Second)} {
-		if c, err := s.LoadContext(t.Context(), deadline); err != nil || c.RefreshToken != "synthetic" {
+		if c, err := s.Load(t.Context(), deadline); err != nil || string(c) != syntheticCredentials {
 			t.Fatalf("deadline %v: got %v, %v", deadline, c, err)
 		}
 	}

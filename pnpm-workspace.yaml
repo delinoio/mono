@@ -9,7 +9,6 @@ packages:
   - cmds/delino
   - cmds/delino-gateway
   - cmds/ownsand-agent
-  - cmds/sandrun
   # Go command package with package tasks (docs/repository-workflow-contract.md).
   - cmds/sandcrew-bridge
   - oss/gateway/dev

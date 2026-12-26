@@ -150,7 +150,7 @@ func (c *Client) store() (credstore.Store, error) {
 	if err != nil {
 		return credstore.Store{}, err
 	}
-	return credstore.Store{Dir: dir, Program: Program}, nil
+	return credstore.Store{Dir: dir}, nil
 }
 
 // config returns the Logto settings of the environment.
@@ -228,7 +228,7 @@ func load(ctx context.Context, st credstore.Store) (*record, error) {
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	b, err := st.ReadContext(ctx, deadline)
+	b, err := st.Load(ctx, deadline)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +275,7 @@ func (c *Client) save(ctx context.Context, st credstore.Store, r *record, refres
 	}
 	b, err := json.Marshal(r)
 	if err == nil {
-		err = st.WriteContent(b)
+		err = st.Save(b)
 	}
 	if err != nil {
 		if r.KeychainEntry != "" {
