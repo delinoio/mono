@@ -388,7 +388,10 @@ func runAgentWithInstaller(ctx context.Context, cfg config.Config, installer upd
 	if err != nil {
 		var rejection *store.StatePathError
 		if errors.As(err, &rejection) {
-			logger = logger.With("path", rejection.Path, "reason", string(rejection.Reason), "owner_sid", rejection.OwnerSID)
+			logger = logger.With("path", rejection.Path, "reason", string(rejection.Reason))
+			if rejection.OwnerSID != "" {
+				logger = logger.With("owner_sid", rejection.OwnerSID)
+			}
 		}
 		logger.Error("open state directory failed", "error", err)
 		return exitError, false
