@@ -19,7 +19,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import {
   ASCII_CONTROL_NAME,
-  entryPath,
   tryNamedEntry,
   writeNamedEntry,
 } from "./fixture-named-entry.mjs";
