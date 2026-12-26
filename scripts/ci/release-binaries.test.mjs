@@ -1828,6 +1828,7 @@ function tagApi(
     targetType = "commit",
     targetSha = `${targetType}-${tag}`,
     parent = sha,
+    mergedParents = [],
   } = {},
 ) {
   const api = join(f.dir, "gh-api");
@@ -1843,7 +1844,9 @@ function tagApi(
   if (targetType === "commit" && targetSha) {
     write(
       file(`repos/owner/repo/commits/${targetSha}`),
-      JSON.stringify({ parents: [{ sha: parent }] }),
+      JSON.stringify({
+        parents: [parent, ...mergedParents].map((sha) => ({ sha })),
+      }),
     );
   }
 }
@@ -2367,7 +2370,7 @@ exec ${JSON.stringify(realJq)} "$@"
 );
 
 test(
-  "github-releases rejects a missing, lightweight or foreign tag",
+  "github-releases rejects a missing, lightweight, foreign or merge tag",
   { skip },
   async (t) => {
     for (const [label, setup, message] of [
@@ -2380,6 +2383,12 @@ test(
       [
         "foreign",
         (f) => tagApi(f, "ownsand-agent@0.1.0", { parent: "d".repeat(40) }),
+        /is not on the version commit of the deployed revision/,
+      ],
+      [
+        "merge commit",
+        (f) =>
+          tagApi(f, "ownsand-agent@0.1.0", { mergedParents: ["d".repeat(40)] }),
         /is not on the version commit of the deployed revision/,
       ],
     ]) {
