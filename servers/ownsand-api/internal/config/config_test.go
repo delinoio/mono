@@ -378,6 +378,13 @@ func TestLoadR2Endpoint(t *testing.T) {
 		"https://r2%09.example.test",
 		"https://r2%E2%80%83.example.test/",
 		"https://r2%C2%A0.example.test:8443",
+		"https://synthetic-user:synthetic-secret@acct.example.test",
+		"https://synthetic-user@acct.example.test/",
+		"http://:synthetic-secret@127.0.0.1:13100",
+		"https://@acct.example.test",
+		"https://synthetic-user:synthetic-secret@acct.example.test/storage",
+		"https://synthetic-user:synthetic-secret@acct.example.test?source=copy",
+		"https://synthetic-user:synthetic%zz@acct.example.test",
 	} {
 		v := minimal()
 		setR2(v, endpoint)
@@ -386,7 +393,7 @@ func TestLoadR2Endpoint(t *testing.T) {
 			t.Errorf("%q: err = %v, want an error that names %s", endpoint, err, EnvR2Endpoint)
 			continue
 		}
-		for _, value := range []string{"example.test", "127.0.0.1", "/s3", "source=", "copy", "?", "#"} {
+		for _, value := range []string{"example.test", "127.0.0.1", "/s3", "source=", "copy", "?", "#", "synthetic", "@"} {
 			if strings.Contains(err.Error(), value) {
 				t.Errorf("%q: error %q contains %q from the rejected value", endpoint, err, value)
 			}

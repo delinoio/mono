@@ -603,6 +603,9 @@ func validHTTPURL(u *url.URL) bool {
 // validateR2Endpoint requires a root HTTP or HTTPS account endpoint.
 // The object store appends the bucket to the endpoint for list requests.
 // A path, query or fragment can send those requests to the wrong location.
+// The object store also copies the endpoint into the signed URLs that devices
+// receive, so user information would send it to them. The signing keys have
+// their own settings.
 func validateR2Endpoint(value string) error {
 	if err := validateURL(EnvR2Endpoint, value); err != nil {
 		return err
@@ -614,6 +617,10 @@ func validateR2Endpoint(value string) error {
 	// validateURL has already parsed value, so Parse cannot fail here, and it
 	// has rejected a host name with whitespace or control characters.
 	u, _ := url.Parse(value)
+	// u.User is also non-nil for empty user information ("https://@host").
+	if u.User != nil {
+		return fmt.Errorf("%s must be an account endpoint without user information", EnvR2Endpoint)
+	}
 	if u.Path != "" && u.Path != "/" {
 		return fmt.Errorf("%s must be an account endpoint without a path such as https://<account>.r2.cloudflarestorage.com", EnvR2Endpoint)
 	}
