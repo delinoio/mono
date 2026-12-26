@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -112,6 +113,19 @@ func TestStreamFiltering(t *testing.T) {
 	if res.Committed || res.Retryable || res.Status != 403 || w.Body.Len() != 0 {
 		t.Fatal(res)
 	}
+}
+
+// The Windows clock can report no elapsed time for a response that arrives at
+// once. The fake clock of synctest does the same on every platform.
+func TestStreamWithoutElapsedTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, q := parsed(t, "/v1/chat/completions", `{"model":"code","stream":true}`)
+		w := httptest.NewRecorder()
+		res := Dispatch(t.Context(), w, r, q, Target{Mock: &Step{}})
+		if !res.Committed || res.Code != "" || res.Uncertain || res.First <= 0 {
+			t.Fatal(res)
+		}
+	})
 }
 
 func TestWebSocketFrames(t *testing.T) {
