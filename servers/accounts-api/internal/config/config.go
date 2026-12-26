@@ -17,6 +17,7 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/stableid"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/weborigin"
 )
@@ -411,7 +412,7 @@ func parseUsageServiceClients(value string) (map[string][]accountsv1.ServiceId, 
 		if !ok || !clientID(client) {
 			return nil, fmt.Errorf("%s must hold entries such as <Logto application ID>=ownsand", EnvUsageServiceClients)
 		}
-		id, ok := serviceFromKey(service)
+		id, ok := stableid.ServiceFromKey(service)
 		if !ok {
 			return nil, fmt.Errorf("%s names an unknown service %q", EnvUsageServiceClients, service)
 		}
@@ -423,38 +424,6 @@ func parseUsageServiceClients(value string) (map[string][]accountsv1.ServiceId, 
 		return nil, fmt.Errorf("%s must hold at least one entry such as <Logto application ID>=ownsand or be empty", EnvUsageServiceClients)
 	}
 	return out, nil
-}
-
-// serviceFromKey returns the ServiceId of a stable lowercase identifier.
-func serviceFromKey(key string) (accountsv1.ServiceId, bool) {
-	// Reject anything outside a-z, 0-9 and "_" before the lookup:
-	// strings.ToUpper is Unicode-aware and folds characters such as U+017F
-	// (long s) to ASCII letters, so the lookup alone would accept "ownſand".
-	// billing.ServiceFromKey applies the same rule; the packages keep
-	// separate copies because config cannot import billing.
-	if !stableKey(key) {
-		return accountsv1.ServiceId_SERVICE_ID_UNSPECIFIED, false
-	}
-	v, ok := accountsv1.ServiceId_value["SERVICE_ID_"+strings.ToUpper(key)]
-	if !ok || v == 0 {
-		return accountsv1.ServiceId_SERVICE_ID_UNSPECIFIED, false
-	}
-	return accountsv1.ServiceId(v), true
-}
-
-// stableKey reports whether key is non-empty and holds only the bytes a-z,
-// 0-9 and "_" that stable identifiers use.
-func stableKey(key string) bool {
-	if key == "" {
-		return false
-	}
-	for i := 0; i < len(key); i++ {
-		c := key[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
-			return false
-		}
-	}
-	return true
 }
 
 // httpURL checks that value is an absolute http or https URL with a host name

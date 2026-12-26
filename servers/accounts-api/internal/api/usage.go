@@ -22,6 +22,7 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/auth"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
+	"github.com/delinoio/mono/servers/accounts-api/internal/stableid"
 )
 
 // UsageHandler implements UsageService, the service API of the consuming
@@ -682,7 +683,7 @@ func (h *BillingUsageHandler) ListLinkedOrganizations(ctx context.Context, req *
 		resp.NextPageToken = encodePageToken(pageToken{RPC: rpc, Scope: accountID, After: last.LinkID, AfterTime: last.LinkTime.UnixMicro()})
 	}
 	for _, st := range statuses {
-		service, _ := billing.ServiceFromKey(st.Service)
+		service, _ := stableid.ServiceFromKey(st.Service)
 		resp.LinkedOrganizations = append(resp.LinkedOrganizations, &accountsv1.LinkedOrganization{
 			Service:          service,
 			OrganizationId:   st.OrganizationID,
@@ -740,7 +741,7 @@ func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect
 		if len(parts) != 3 {
 			return nil, invalidArgument(invalidPosition)
 		}
-		service, ok := billing.ServiceFromKey(parts[0])
+		service, ok := stableid.ServiceFromKey(parts[0])
 		if !ok {
 			return nil, invalidArgument(invalidPosition)
 		}
@@ -790,7 +791,7 @@ func (h *BillingUsageHandler) ListUsageSummary(ctx context.Context, req *connect
 			After: strings.Join([]string{last.Service, last.OrganizationID, last.Meter}, summaryKeySeparator)})
 	}
 	for _, r := range rows {
-		service, _ := billing.ServiceFromKey(r.Service)
+		service, _ := stableid.ServiceFromKey(r.Service)
 		meter, _ := billing.MeterFromKey(r.Meter)
 		resp.Rows = append(resp.Rows, &accountsv1.UsageSummaryRow{
 			Service: service, OrganizationId: r.OrganizationID, Meter: meter, Quantity: r.Quantity, AmountUsdMicros: r.Amount,
