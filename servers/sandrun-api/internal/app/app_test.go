@@ -32,6 +32,7 @@ func TestNewRejectsBadExtensionRoutes(t *testing.T) {
 		patterns []string
 	}{
 		{"reserved healthz", []string{"GET /healthz"}},
+		{"reserved head healthz", []string{"HEAD /healthz"}},
 		{"repeated pattern", []string{"POST /hooks/a", "POST /hooks/a"}},
 		{"conflicting pattern", []string{"/hooks/{id}", "/hooks/{name}"}},
 		{"invalid pattern", []string{"GET"}},
