@@ -104,6 +104,13 @@ const fixtureTestInputs = new Map([
   ["servers/sandflow-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/ownsand-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/sandrun-api/scripts/dev.mjs", [workspaceNodeTest]],
+  // The launcher that the lino-api and sandflow-api entry points import.
+  ["oss-servers/gateway/dev/dev.mjs", [workspaceNodeTest]],
+  // The DeliDev release tests require this file.
+  [
+    "apps/delidev/src-tauri/entitlements/helper.plist",
+    ["scripts/ci/delidev-release.test.mjs"],
+  ],
 ]);
 
 // Publish only fixed test paths. A shared or unknown tooling input selects
@@ -190,12 +197,18 @@ function isPnpmPatchInput(path) {
   return path.startsWith("patches/") && path.endsWith(".patch");
 }
 
+// The logo files outside every package that the Rspress sites build with and
+// that their e2e suites compare with the built files. The `build` inputs of
+// their `turbo.json` files name the same files.
+const siteLogo = /^assets\/delino-logo[^/]*\.png$/;
+
 // Paths inside an app package or inside a workspace package that an app
 // depends on select the app e2e suites.
 export function isE2eInput(path) {
   return (
     e2eInputs.has(path) ||
     isPnpmPatchInput(path) ||
+    siteLogo.test(path) ||
     /^apps\/[^/]+\//.test(path) ||
     e2eWorkspacePackages.some((prefix) => path.startsWith(prefix))
   );
@@ -212,6 +225,8 @@ const e2eApiDirectories = [
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
   "go/ownsand/",
+  // The CLI has the `delino sandrun` commands, which use the SandRun client.
+  "go/sandrun/",
   "go/uuidv7/",
   "internal/",
   "packages/delino-auth/",
@@ -219,6 +234,7 @@ const e2eApiDirectories = [
   "packages/delino-ui/",
   "protos/delino/accounts/",
   "protos/delino/ownsand/",
+  "protos/delino/sandrun/",
   "servers/internal/",
   "servers/ownsand-api/",
 ];
@@ -311,6 +327,7 @@ export function isWorkspaceInput(path) {
     isPnpmPatchInput(path) ||
     path === workspaceNodeHelper ||
     path === relayDigestVectors ||
+    siteLogo.test(path) ||
     workspaceExternalInputs.has(path) ||
     isWorkspaceManifest(path) ||
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
@@ -401,7 +418,8 @@ const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 // `fetch-kernel.sh` by `fetchkernel_test.go`, `build-kernel.sh` by
 // `buildkernel_test.go` and `build-image.sh` by `build-image_test.go`. These
 // two build wrappers both source `build-worker.sh`. `release-upload.sh` is run
-// by `release_upload_test.go`. The package manifest is read by
+// by `release_upload_test.go` and `release-check.sh` by
+// `release_check_test.go`. The package manifest is read by
 // `TestDefaultReleaseManifestURLMatchesThePackageManifest` in
 // `cmds/ownsand-agent/internal/config`. A change to one of them alone must
 // select the Go checks. `kernel.config` and the scripts of other image
@@ -433,6 +451,7 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/images/linux/build-worker.sh",
   "cmds/ownsand-agent/images/linux/fetch-kernel-source.sh",
   "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
+  "cmds/ownsand-agent/images/linux/release-check.sh",
   "cmds/ownsand-agent/images/linux/release-upload.sh",
   "cmds/ownsand-agent/package.json",
   "cmds/ownsand-agent/packaging/macos/postinstall",

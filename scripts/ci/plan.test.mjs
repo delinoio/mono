@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -38,6 +39,8 @@ import {
   SCHEDULE_EVENT,
   e2eWorkspacePackages,
   isE2eApiInput,
+  isE2eInput,
+  isGoInput,
   isLicenseInput,
   isMainPush,
   isScheduledMain,
@@ -378,6 +381,8 @@ test("files that tooling tests read select those tests", async (t) => {
     ["servers/sandflow-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/ownsand-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/sandrun-api/scripts/dev.mjs", [workspaceNode]],
+    ["oss-servers/gateway/dev/dev.mjs", [workspaceNode]],
+    ["apps/delidev/src-tauri/entitlements/helper.plist", [delidevRelease]],
   ]) {
     await t.test(path, (t) => {
       for (const selected of expected)
@@ -404,6 +409,28 @@ function importClosure(entry) {
   }
   return [...modules];
 }
+
+test("the modules that the server launchers import select their tests", (t) => {
+  const launchers = readdirSync(join(root, "servers"))
+    .map((name) => `servers/${name}/scripts/dev.mjs`)
+    .filter((path) => existsSync(join(root, path)));
+  const shared = launchers
+    .flatMap((launcher) => importClosure(launcher))
+    .filter(
+      (path) => !path.startsWith("scripts/") && !launchers.includes(path),
+    );
+  assert.ok(shared.includes("oss-servers/gateway/dev/dev.mjs"));
+  for (const path of new Set(shared)) {
+    const f = fixture(t);
+    f.write(path);
+    assert.ok(
+      plan(f.cwd, f.base, f.commit()).fixtureTests.includes(
+        "scripts/ci/workspace-node.test.mjs",
+      ),
+      path,
+    );
+  }
+});
 
 test("the modules that a selected job imports select that job", () => {
   for (const [entry, selects] of [
@@ -436,6 +463,40 @@ test("files that package tasks read outside their package select workspace tasks
   for (const path of ["scripts/ci/release-binaries.sh", "LICENSE-FSL"]) {
     assert.equal(isWorkspaceInput(path), false, path);
   }
+});
+
+test("the files that turbo.json names outside a package select workspace tasks", () => {
+  const prefix = "$TURBO_ROOT$/";
+  const named = new Set();
+  for (const { dir } of readWorkspacePackages(root)) {
+    const config = join(root, dir, "turbo.json");
+    if (!existsSync(config)) continue;
+    const { tasks = {} } = JSON.parse(readFileSync(config, "utf8"));
+    for (const { inputs = [] } of Object.values(tasks))
+      for (const input of inputs)
+        if (input.startsWith(prefix)) named.add(input.slice(prefix.length));
+  }
+  assert.ok(named.has("assets/delino-logo*.png"));
+  const tracked = execFileSync("git", ["ls-files", "-z"], {
+    cwd: root,
+    encoding: "utf8",
+  })
+    .split("\0")
+    .filter(Boolean);
+  for (const pattern of named) {
+    const matches = tracked.filter((path) => posix.matchesGlob(path, pattern));
+    assert.ok(matches.length > 0, pattern);
+    for (const path of matches)
+      assert.equal(isWorkspaceInput(path), true, `${pattern}: ${path}`);
+  }
+});
+
+test("the logo files of the Rspress sites select their e2e suites", () => {
+  for (const path of ["assets/delino-logo.png", "assets/delino-logo-96.png"]) {
+    assert.ok(existsSync(join(root, path)), path);
+    assert.equal(isE2eInput(path), true, path);
+  }
+  assert.equal(isE2eInput("assets/image.svg"), false);
 });
 
 test("changesets run independently on adds, renames and deletions", (t) => {
@@ -1427,6 +1488,7 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
     "cmds/ownsand-agent/images/linux/build-kernel.sh",
     "cmds/ownsand-agent/images/linux/build-image.sh",
+    "cmds/ownsand-agent/images/linux/release-check.sh",
     "cmds/ownsand-agent/images/linux/release-upload.sh",
     "cmds/ownsand-agent/images/linux/.gitattributes",
     "cmds/ownsand-agent/package.json",
@@ -1503,6 +1565,21 @@ for (const [path, selectsLauncherChecks] of [
   });
 }
 
+test("the image scripts that Go tests run select the Go checks", () => {
+  const directory = "cmds/ownsand-agent/images/linux";
+  const names = readdirSync(join(root, directory));
+  const sources = names
+    .filter((name) => name.endsWith("_test.go"))
+    .map((name) => readFileSync(join(root, directory, name), "utf8"))
+    .join("\n");
+  const run = names.filter(
+    (name) => name.endsWith(".sh") && sources.includes(`"${name}"`),
+  );
+  assert.ok(run.includes("release-check.sh"));
+  for (const name of run)
+    assert.equal(isGoInput(`${directory}/${name}`), true, name);
+});
+
 for (const script of [
   "build-image.sh",
   "build-kernel.sh",
@@ -1510,6 +1587,7 @@ for (const script of [
   "build-worker.sh",
   "fetch-kernel-source.sh",
   "fetch-kernel.sh",
+  "release-check.sh",
   "release-upload.sh",
 ]) {
   test(`the image script ${script} selects only the Go checks`, (t) => {
@@ -1699,6 +1777,8 @@ test("console, control plane and agent paths select the real API suite", () => {
     "cmds/ownsand-guest/guest/exec.go",
     "go/ownsand/client.go",
     "go/uuidv7/uuidv7.go",
+    "go/sandrun/client.go",
+    "protos/delino/sandrun/v1/work.pb.go",
     "internal/procgroup/procgroup.go",
     ".github/workflows/ci-e2e.yml",
     "go.mod",
@@ -1712,7 +1792,6 @@ test("console, control plane and agent paths select the real API suite", () => {
     "servers/sandrun-api/internal/api/work.go",
     "cmds/ownsandbox/main.go",
     "go/byoa/agent/find.go",
-    "go/sandrun/client.go",
     "docs/project-ownsand.md",
     "patches/README.md",
   ]) {
@@ -1728,6 +1807,45 @@ test("the real API suite selection covers the packages of the OwnSand console", 
     const dependency = packages.find((entry) => entry.manifest.name === name);
     assert.ok(isE2eApiInput(`${dependency.dir}/package.json`), dependency.dir);
   }
+});
+
+// The repository directories of the Go packages that `entries` and their
+// imports use. The scan reads the source text, so it also follows the imports
+// of files for other platforms and needs no Go toolchain.
+function goImportClosure(entries) {
+  const directories = new Set(entries);
+  for (const directory of directories) {
+    const testsToo = directory === "servers/ownsand-api/e2e";
+    for (const name of readdirSync(join(root, directory))) {
+      if (!name.endsWith(".go")) continue;
+      if (!testsToo && name.endsWith("_test.go")) continue;
+      const source = readFileSync(join(root, directory, name), "utf8");
+      for (const [, imported] of source.matchAll(
+        /^(?:import)?\s*(?:[\w.]+\s+)?"github\.com\/delinoio\/mono\/([^"]+)"$/gm,
+      ))
+        directories.add(imported);
+    }
+  }
+  return [...directories];
+}
+
+test("the real API suite selection covers the Go packages that it builds", () => {
+  const commands = [
+    "servers/ownsand-api/cmd/ownsand-api",
+    "cmds/ownsand-agent",
+    "cmds/ownsand-guest",
+    "cmds/delino",
+  ];
+  const harness = readFileSync(
+    join(root, "servers/ownsand-api/e2e/harness_test.go"),
+    "utf8",
+  );
+  for (const command of commands)
+    assert.ok(harness.includes(`"./${command}"`), command);
+  const directories = goImportClosure(["servers/ownsand-api/e2e", ...commands]);
+  assert.ok(directories.includes("go/sandrun"));
+  for (const directory of directories)
+    assert.ok(isE2eApiInput(`${directory}/example.go`), directory);
 });
 
 function assertE2eWorkspacePackages(packages, plannerPackages) {
