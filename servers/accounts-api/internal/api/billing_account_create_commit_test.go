@@ -217,15 +217,31 @@ func TestCreateBillingAccountSettlingCommit(t *testing.T) {
 		resp, err := owner.Client.CreateBillingAccount(ctx(), connect.NewRequest(&accountsv1.CreateBillingAccountRequest{Name: "Acme"}))
 		done <- result{resp, err}
 	}()
-	// Two advisory lock requests wait: the COMMIT of the original transaction
-	// on the gate, and the recovery lookup on the lock of the account ID.
+	// Wait for both lock requests of this test database: the COMMIT of the
+	// original transaction on the gate, and the recovery lookup on an advisory
+	// lock that the backend of that COMMIT holds, which is the lock of the
+	// account ID. pg_locks covers the whole server, so a count of advisory
+	// waiters would also accept the waiters of other tests.
+	const waits = `WITH gate AS (
+			SELECT pid, database FROM pg_locks
+			WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+			AND classid::bigint = 0 AND objid::bigint = $1 AND objsubid = 1
+		)
+		SELECT (SELECT count(*) FROM gate),
+			(SELECT count(*) FROM gate
+			JOIN pg_locks held ON held.pid = gate.pid AND held.locktype = 'advisory'
+				AND held.granted AND held.database = gate.database
+			JOIN pg_locks recovery ON recovery.locktype = 'advisory' AND NOT recovery.granted
+				AND recovery.database = held.database AND recovery.classid = held.classid
+				AND recovery.objid = held.objid AND recovery.objsubid = held.objsubid)`
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		var waiting int
-		if err := env.DB.Pool.QueryRow(ctx(), "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted").Scan(&waiting); err != nil {
+		var commitWaits, recoveryWaits int
+		if err := env.DB.Pool.QueryRow(ctx(), waits, gate).Scan(&commitWaits, &recoveryWaits); err != nil {
 			t.Fatal(err)
 		}
-		if waiting >= 2 {
+		if commitWaits == 1 && recoveryWaits == 1 {
 			break
 		}
 		select {
@@ -234,7 +250,8 @@ func TestCreateBillingAccountSettlingCommit(t *testing.T) {
 		default:
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("recovery did not wait for the settling COMMIT (%d advisory waits)", waiting)
+			t.Fatalf("recovery did not wait for the settling COMMIT (%d COMMIT waits on the gate, %d recovery waits on the account ID lock)",
+				commitWaits, recoveryWaits)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
