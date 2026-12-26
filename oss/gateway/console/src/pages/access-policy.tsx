@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   asArray,
   asRecord,
@@ -488,21 +488,31 @@ export function PoliciesPage({
     return () => controller.abort();
   }, [session, permissions]);
 
+  // Only the latest selection may set the panel, the error and the busy state.
+  const policyRequest = useRef<AbortController | null>(null);
+
   async function inspectKeyPolicy(keyId: string) {
+    policyRequest.current?.abort();
+    const controller = new AbortController();
+    policyRequest.current = controller;
     setSelectedKey(keyId);
-    if (!keyId) {
-      setKeyPolicy(null);
-      return;
-    }
-    setBusy(true);
+    // Never show the policy of one key under another one.
+    setKeyPolicy(null);
     setError("");
+    setBusy(Boolean(keyId));
+    if (!keyId) return;
     try {
-      const res = await execute(session, "policy.get", { Key: keyId });
-      setKeyPolicy(asRecord(res.data));
+      const res = await execute(
+        session,
+        "policy.get",
+        { Key: keyId },
+        controller.signal,
+      );
+      if (!controller.signal.aborted) setKeyPolicy(asRecord(res.data));
     } catch (err) {
-      setError(friendly(err));
+      if (!controller.signal.aborted) setError(friendly(err));
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted) setBusy(false);
     }
   }
 
