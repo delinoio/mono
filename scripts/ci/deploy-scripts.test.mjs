@@ -7664,6 +7664,123 @@ test(
   },
 );
 
+// Holds the startup retry pause (`sleep 2`) until `<scratch>/release` exists or
+// the health deadline kills it. Every other `sleep` runs as usual.
+const blockingPause = `if [[ "$*" != 2 ]]; then command -p sleep "$@"; exit; fi
+while [[ -d "$STUB_DIR" && ! -e "$STUB_DIR/release" ]]; do command -p sleep 0.05; done`;
+
+test(
+  "vps deploy reports on stderr a signal that arrives during the startup retry pause",
+  { skip: skipVps },
+  async (t) => {
+    for (const {
+      name,
+      args = udpArgs,
+      signal = "SIGTERM",
+      status = 143,
+      startFails = false,
+      stopFails = false,
+    } of [
+      { name: "UDP TERM with a failed restart", startFails: true },
+      {
+        name: "UDP INT with a failed restart",
+        signal: "SIGINT",
+        status: 130,
+        startFails: true,
+      },
+      {
+        name: "UDP HUP with a failed restart",
+        signal: "SIGHUP",
+        status: 129,
+        startFails: true,
+      },
+      { name: "UDP TERM with a successful restart" },
+      { name: "HTTP TERM", args: httpArgs },
+      {
+        name: "Accounts TERM with a rejected stop",
+        args: accountsArgs,
+        stopFails: true,
+      },
+    ]) {
+      await t.test(name, async (t) => {
+        const setup = setupVps(t, args, {
+          old: ["old1"],
+          stubs: { sleep: blockingPause },
+        });
+        const run = startVps(t, setup, args, {
+          // The health check fails at once, so the signal arrives in the
+          // pause before the next attempt and not during a probe.
+          STUB_HTTP_CODE: "503",
+          // The deadline must not end the pause before the signal arrives.
+          VPS_HEALTH_TIMEOUT: "30",
+          STUB_START_FAIL: startFails ? "old1" : "",
+          STUB_STOP_FAIL: stopFails ? "accounts-api-*" : "",
+        });
+        await waitFor(
+          () => setup.calls().includes("sleep 2"),
+          "the retry pause of the health check",
+        );
+        assert.equal(await run.child.kill(signal), true);
+        writeFileSync(join(setup.dir, "release"), "");
+
+        const result = await run.done;
+        assert.equal(result.status, status, result.stderr);
+        const replacement = setup
+          .calls()
+          .join("\n")
+          .match(/^docker (?:run|create) .*?--name (\S+)/m)[1];
+        const expected = [
+          `::error::received ${signal} before the route of the service switched; cleaning up the replacement ${replacement}.`,
+        ];
+        if (stopFails) {
+          expected.push(
+            `::error::docker stop failed for the replacement ${replacement}; it was not removed.`,
+          );
+        }
+        if (startFails) {
+          expected.push(
+            "::error::docker start failed for the previous container old1; old1 does not serve until it is started by hand.",
+            "::error::UDP recovery incomplete. Failed to start previous containers: old1.",
+          );
+        }
+        assert.deepEqual(result.stderr.trimEnd().split("\n"), expected);
+        assert.ok(
+          result.stdout.includes(`Last log lines of ${replacement}:`),
+          result.stdout,
+        );
+        assert.equal(
+          result.stdout.includes("Start the previous container old1 again"),
+          args === udpArgs,
+          result.stdout,
+        );
+      });
+    }
+  },
+);
+
+// Bash reports a command that the deadline kills as `Killed` on the stderr of
+// the shell that waits for it. The retry pause must keep that notice out.
+test(
+  "vps deploy reports only the failed health check when the deadline ends the retry pause",
+  { skip: skipVps },
+  (t) => {
+    const result = runVps(t, undefined, {
+      old: ["old1"],
+      stubs: { sleep: blockingPause },
+      env: { STUB_HTTP_CODE: "503" },
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.ok(result.calls.includes("sleep 2"), result.calls.join("\n"));
+    const replacement = result.calls
+      .join("\n")
+      .match(/^docker run .*?--name (\S+)/m)[1];
+    assert.deepEqual(result.stderr.trimEnd().split("\n"), [
+      `::error::${replacement} did not pass the health check within 3 seconds.`,
+      `::error::${replacement} did not pass the health check; the previous container keeps serving.`,
+    ]);
+  },
+);
+
 test(
   "vps deploy keeps the replacement when a signal arrives during the route switch",
   { skip: skipVps },
