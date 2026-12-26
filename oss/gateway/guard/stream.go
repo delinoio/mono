@@ -5,6 +5,7 @@ package guard
 import (
 	"bytes"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -159,13 +160,24 @@ func (p fragments) collect(group string, obj map[string]any, key string) {
 	}
 }
 
-func index(obj map[string]any, key string, fallback int) string {
-	if n, ok := obj[key].(json.Number); ok {
-		if v, err := n.Int64(); err == nil && v >= 0 {
-			return strconv.FormatInt(v, 10)
-		}
+// index returns the canonical form of a protocol index, or fallback when the
+// object has none. SDKs group fragments by the numeric value of an index, so 1,
+// 1.0 and 1e0 name one group. SDKs can read any other value differently, so it
+// fails the stream.
+func index(obj map[string]any, key string, fallback int) (string, error) {
+	value, ok := obj[key]
+	if !ok {
+		return strconv.Itoa(fallback), nil
 	}
-	return strconv.Itoa(fallback)
+	number, ok := value.(json.Number)
+	if !ok {
+		return "", ErrPayload
+	}
+	n, err := number.Float64()
+	if err != nil || n < 0 || n > math.MaxInt32 || n != math.Trunc(n) {
+		return "", ErrPayload
+	}
+	return strconv.Itoa(int(n)), nil
 }
 
 func (p fragments) add(obj map[string]any) error {
@@ -176,7 +188,11 @@ func (p fragments) add(obj map[string]any) error {
 	for i, v := range choices {
 		choice, _ := v.(map[string]any)
 		delta, _ := choice["delta"].(map[string]any)
-		group := "chat/" + index(choice, "index", i)
+		n, err := index(choice, "index", i)
+		if err != nil {
+			return err
+		}
+		group := "chat/" + n
 		for _, key := range []string{"content", "reasoning", "reasoning_content", "refusal"} {
 			p.collect(group+"/"+key, delta, key)
 		}
@@ -190,27 +206,46 @@ func (p fragments) add(obj map[string]any) error {
 			if !ok {
 				return ErrPayload
 			}
-			p.call(group+"/"+index(call, "index", j), fn)
+			n, err := index(call, "index", j)
+			if err != nil {
+				return err
+			}
+			p.call(group+"/"+n, fn)
 		}
 	}
 	// Responses and Anthropic have independent output and content indexes.
 	if delta, ok := obj["delta"].(map[string]any); ok {
+		n, err := index(obj, "index", 0)
+		if err != nil {
+			return err
+		}
 		for _, key := range []string{"text", "partial_json", "thinking"} {
-			p.collect("message/"+index(obj, "index", 0)+"/"+key, delta, key)
+			p.collect("message/"+n+"/"+key, delta, key)
 		}
 	}
 	if _, ok := obj["delta"].(string); ok {
-		group := "response/" + text(obj, "type") + "/" + index(obj, "output_index", 0) + "/" + index(obj, "content_index", 0)
-		p.collect(group, obj, "delta")
+		output, err := index(obj, "output_index", 0)
+		if err != nil {
+			return err
+		}
+		content, err := index(obj, "content_index", 0)
+		if err != nil {
+			return err
+		}
+		p.collect("response/"+text(obj, "type")+"/"+output+"/"+content, obj, "delta")
 	}
 	candidates, _ := obj["candidates"].([]any)
 	for i, v := range candidates {
 		choice, _ := v.(map[string]any)
 		content, _ := choice["content"].(map[string]any)
 		parts, _ := content["parts"].([]any)
+		n, err := index(choice, "index", i)
+		if err != nil {
+			return err
+		}
 		for _, v := range parts {
 			part, _ := v.(map[string]any)
-			p.collect("gemini/"+index(choice, "index", i), part, "text")
+			p.collect("gemini/"+n, part, "text")
 		}
 	}
 	return nil
