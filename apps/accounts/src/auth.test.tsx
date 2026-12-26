@@ -2,12 +2,12 @@
 import { LogtoProvider } from "@logto/react";
 import { afterEach, describe, expect, test } from "@rstest/core";
 import { act, cleanup, render } from "@testing-library/react";
+import { TokenRefreshError } from "delino-auth";
 import { useEffect } from "react";
 import {
   type Auth,
   isTransientTokenError,
   LogtoBridge,
-  TokenRefreshError,
   useAuth,
 } from "./auth.tsx";
 

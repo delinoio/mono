@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import {
-  type Auth,
-  LogtoAuthProvider,
-  TokenRefreshError,
-  useAuth,
-} from "./auth.tsx";
+import { TokenRefreshError } from "delino-auth";
+import { type Auth, LogtoAuthProvider, useAuth } from "./auth.tsx";
 import { API_RESOURCE } from "./config.ts";
 
 /**

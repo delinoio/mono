@@ -12,7 +12,7 @@ import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { QueryClient } from "@tanstack/react-query";
-import { TokenRefreshError } from "./auth.tsx";
+import { TokenRefreshError } from "delino-auth";
 
 /** Page size of the console's lists. */
 export const PAGE_SIZE = 50;

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from "react";
 
+export {
+  isTransientTokenError,
+  responseStatus,
+  TokenRefreshError,
+} from "./token-refresh.ts";
+
 const SIGN_OUT_RETURN = "delino.sign-out-return";
 
 function consumeSignOutReturn(): boolean {
