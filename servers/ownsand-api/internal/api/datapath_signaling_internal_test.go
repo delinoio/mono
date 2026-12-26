@@ -4,6 +4,7 @@ package api
 
 import (
 	"testing"
+	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
@@ -11,7 +12,7 @@ import (
 
 func TestReceiveSignalingAnswerMatchesChannelGeneration(t *testing.T) {
 	t.Parallel()
-	p := &DataPlane{signals: hub.NewWaiters[signalingKey, signalingResult]()}
+	p := &DataPlane{S: &Service{Now: time.Now}, signals: hub.NewWaiters[signalingKey, signalingResult]()}
 	channels := hub.New()
 	original := channels.Register(t.Context(), "device", "org")
 	answer := &ownsandv1.SignalingAnswer{SessionId: "session", Sdp: "v=0"}
