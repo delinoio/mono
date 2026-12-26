@@ -4224,6 +4224,7 @@ function runTargets(
     env = {},
     pnpmBody = "",
     dockerBody = "",
+    flyBody,
     sshBody = "",
     serverEnvBody = 'printf "LOG_LEVEL=info\\nSERVICE_DIR=%s\\n" "$1"',
     relativeCdpath,
@@ -4263,6 +4264,7 @@ ${pnpmBody}`,
     `n=$(ls "$STUB_DIR" | grep -c '^remote-' || true); cat > "$STUB_DIR/remote-$n.sh"\n${sshBody}`,
   );
   writeFileSync(join(dir, "ssh_config"), "Host vps\n");
+  if (flyBody) shellStub(bin, "node", flyBody);
   const serverEnvStub = shellStub(bin, "serverenv", serverEnvBody);
   const guardStub = shellStub(
     bin,
@@ -4337,6 +4339,7 @@ esac`,
       SERVERS: JSON.stringify([
         {
           name: "@servers/api",
+          target: "vps",
           imageName: "api",
           dir: "servers/api",
           version: "1.0.0",
@@ -4349,6 +4352,7 @@ esac`,
         },
         {
           name: "@servers/worker",
+          target: "vps",
           imageName: "worker",
           dir: "servers/worker",
           version: "1.0.0",
@@ -4923,6 +4927,81 @@ test(
     const deploys = result.calls.filter((call) => call.startsWith("ssh "));
     assert.equal(deploys.length, 1);
     assert.match(deploys[0], / api ghcr\.io\//);
+  },
+);
+
+test(
+  "targets deploy Fly and VPS targets in order and fail closed",
+  { skip },
+  (t) => {
+    const fly = {
+      name: "@servers/accounts-api",
+      imageName: "accounts-api",
+      service: "accounts-api",
+      dir: "servers/accounts-api",
+      version: "1.0.0",
+      target: "fly",
+      hostnames: "accounts.api.delino.io",
+      port: "8080",
+      upstreamProtocol: "http1",
+      udpPorts: "none",
+    };
+    const vps = {
+      ...fly,
+      name: "@servers/ownsand-api",
+      imageName: "ownsand-api",
+      service: "ownsand-api",
+      dir: "servers/ownsand-api",
+      target: "vps",
+      hostnames: "ownsand.api.delino.io",
+      upstreamProtocol: "h2c",
+      udpPorts: "3478",
+    };
+    const env = {
+      SERVERS: JSON.stringify([fly, vps]),
+      FLY_ACCOUNTS_API_TOKEN: "FlyV1 fixture-token",
+    };
+    const flyBody = `[[ "$FLY_API_TOKEN" == "FlyV1 fixture-token" ]] && [[ "$(cat)" == $'LOG_LEVEL=info\nSERVICE_DIR=/servers/accounts-api' ]]`;
+    const mixed = runTargets(t, "servers", { env, flyBody });
+    assert.equal(mixed.status, 0, mixed.stdout + mixed.stderr);
+    const calls = mixed.calls.filter((line) =>
+      /^(guard |ssh |node )/.test(line),
+    );
+    assert.equal(calls.length, 4);
+    assert.equal(calls[0], "guard ");
+    assert.ok(
+      calls[1].endsWith(
+        `fly-deploy.mjs accounts-api 8080 http1 registry.fly.io/delino-accounts-api@${digest}`,
+      ),
+    );
+    assert.equal(calls[2], "guard ");
+    assert.match(calls[3], /^ssh .* ownsand-api ghcr.io/);
+    assert.doesNotMatch(
+      mixed.calls.join("") + mixed.summary,
+      /fixture-token|LOG_LEVEL=info/,
+    );
+    assert.match(mixed.summary, /Fly app .*delino-accounts-api/);
+    assert.equal(
+      runTargets(t, "servers", {
+        env: { ...env, SERVERS: JSON.stringify([fly]), VPS_SSH_CONFIG: "" },
+        flyBody,
+      }).status,
+      0,
+    );
+    const failed = runTargets(t, "servers", { env, flyBody: "exit 1" });
+    assert.notEqual(failed.status, 0);
+    assert.ok(!failed.calls.some((line) => line.startsWith("ssh ")));
+    for (const overrides of [
+      { FLY_ACCOUNTS_API_TOKEN: "" },
+      { SERVERS: JSON.stringify([vps, { ...fly, target: "unknown" }]) },
+    ]) {
+      const invalid = runTargets(t, "servers", {
+        env: { ...env, ...overrides },
+        flyBody,
+      });
+      assert.notEqual(invalid.status, 0);
+      assert.deepEqual(invalid.calls, [""]);
+    }
   },
 );
 
@@ -14895,5 +14974,67 @@ test(
     assert.equal(result.read("caddy/sites/api.caddy.previous"), undefined);
     assert.equal(result.read("state/api.current"), undefined);
     assert.ok(!result.calls.some((call) => call.startsWith("docker exec")));
+  },
+);
+
+test(
+  "Fly drain stops only the selected, recorded VPS predecessor",
+  { skip },
+  (t) => {
+    const dir = scratch(t);
+    const image = "ghcr.io/example/sandrun-api@sha256:" + "1".repeat(64);
+    mkdirSync(join(dir, "state"));
+    writeFileSync(join(dir, "state/sandrun-api.current"), image + "\n");
+    writeFileSync(join(dir, "flock"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    writeFileSync(
+      join(dir, "docker"),
+      `#!/bin/sh
+echo "$*" >> "$VPS_ROOT/calls"
+case "$*" in
+  "ps --all --quiet --filter label=io.delino.service=sandrun-api") echo "$IDS" ;;
+  "inspect --format {{.Config.Image}} abc") echo "$IMAGE" ;;
+  "inspect --format {{.State.Status}} abc") echo exited ;;
+  "ps --quiet --filter label=io.delino.service=sandrun-api") echo "$REMAINING" ;;
+  "update --restart=no abc"|"stop --time 80 abc") ;;
+  *) exit 1 ;;
+esac
+`,
+      { mode: 0o700 },
+    );
+    const run = (service, overrides = {}) => {
+      writeFileSync(join(dir, "calls"), "");
+      const result = spawnSync(
+        "bash",
+        [join(root, "scripts/ci/fly-drain.sh"), service],
+        {
+          env: {
+            ...baseEnv,
+            PATH: dir + delimiter + baseEnv.PATH,
+            VPS_ROOT: dir,
+            IMAGE: image,
+            IDS: "abc",
+            REMAINING: "",
+            ...overrides,
+          },
+        },
+      );
+      return {
+        status: result.status,
+        calls: readFileSync(join(dir, "calls"), "utf8"),
+      };
+    };
+    for (const args of [
+      ["ownsand-api"],
+      ["sandrun-api", { IDS: "abc\ndef" }],
+      ["sandrun-api", { IMAGE: "wrong" }],
+    ]) {
+      const result = run(...args);
+      assert.notEqual(result.status, 0);
+      assert.doesNotMatch(result.calls, /stop|update/);
+    }
+    assert.notEqual(run("sandrun-api", { REMAINING: "abc" }).status, 0);
+    const result = run("sandrun-api");
+    assert.equal(result.status, 0);
+    assert.match(result.calls, /update --restart=no abc\nstop --time 80 abc/);
   },
 );

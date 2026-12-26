@@ -2,7 +2,7 @@
 
 ## Scope
 
-`servers/gateway-api/` serves hosted inference and management. The service deploys to the shared VPS behind Caddy.
+`servers/gateway-api/` serves hosted inference and management. The service deploys to [Fly Machines](repository-workflow-contract.md#fly-machines) in Ashburn behind Fly Proxy. The deployment keeps one Machine running for background recovery and exposes only the API port at `gateway.api.delino.io`.
 
 ## Runtime and Language
 

@@ -4,7 +4,7 @@
   "private": true,
   "license": "FSL-1.1-ALv2",
   "deploy": {
-    "target": "vps",
+    "target": "fly",
     "service": "delidev-api",
     "hostname": "delidev.api.delino.io",
     "port": 8080

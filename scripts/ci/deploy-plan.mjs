@@ -38,6 +38,7 @@ export { readWorkspacePackages };
 // Stable deployment target identifiers of the `deploy.target` manifest field.
 export const DeployTarget = Object.freeze({
   VPS: "vps",
+  Fly: "fly",
   CloudflarePages: "cloudflare-pages",
   GithubRelease: "github-release",
   Npm: "npm",
@@ -77,6 +78,7 @@ const versionedKinds = new Map([
 // `Object.prototype` members (`constructor`, `__proto__`, ...) and arrays that
 // coerce to a valid key (`["vps"]`) never resolve to a rule.
 const targetRules = new Map([
+  [DeployTarget.Fly, { kind: DeployKind.Server, root: "servers" }],
   [DeployTarget.VPS, { kind: DeployKind.Server, root: "servers" }],
   [DeployTarget.CloudflarePages, { kind: DeployKind.StaticSite, root: "apps" }],
   [DeployTarget.GithubRelease, { kind: DeployKind.Binary, root: "cmds" }],
@@ -348,22 +350,22 @@ function checkReleaseTagName(name, version) {
   }
 }
 
-// The deploy workflow builds the image of a VPS deployable with
+// The deploy workflow builds the image of a server with
 // `docker build --tag <imageName>:<sha>`, so the unscoped name is a container image
 // repository name: lowercase alphanumeric runs joined by one separator, where
 // a separator is `.`, `_`, `__` or one or more `-`. This is the repository
 // path component grammar of the OCI distribution specification. A static-site
 // deployable has no image and keeps the looser `deployableName` rule.
-const vpsImageName = /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*$/;
+const serverImageName = /^[a-z0-9]+(?:(?:\.|_|__|-+)[a-z0-9]+)*$/;
 
 // A VPS service name is a container name, a Docker network alias that
 // the reverse proxy resolves, and a file name on the VPS, so it allows no
 // dots and no other characters that a shell, DNS or a path would interpret.
-const vpsServiceName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const serverServiceName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 // A fully qualified host name of lowercase DNS labels. The reverse proxy
 // requests a certificate for it, so it must have at least two labels.
-const vpsHostname =
+const serverHostname =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
 
 // A Cloudflare Pages project name is passed to `wrangler pages deploy
@@ -587,24 +589,24 @@ function deployable(pkg) {
   if (deploy.target === DeployTarget.GithubRelease) {
     return { ...base, ...binaryFields(name, deploy, pkg.dir) };
   }
-  if (deploy.target === DeployTarget.VPS) {
-    if (!vpsImageName.test(localName)) {
+  if (rule.kind === DeployKind.Server) {
+    if (!serverImageName.test(localName)) {
       throw new DeployPlanError(
-        `${name}: a vps deployable package name must be a container image repository name matching ${vpsImageName}`,
+        `${name}: a server package name must be a container image repository name matching ${serverImageName}`,
       );
     }
     if (typeof deploy.service !== "string" || deploy.service === "") {
       throw new DeployPlanError(`${name}: deploy.service is required`);
     }
-    if (!vpsServiceName.test(deploy.service)) {
+    if (!serverServiceName.test(deploy.service)) {
       throw new DeployPlanError(
-        `${name}: deploy.service must match ${vpsServiceName}`,
+        `${name}: deploy.service must match ${serverServiceName}`,
       );
     }
     if (typeof deploy.hostname !== "string" || deploy.hostname === "") {
       throw new DeployPlanError(`${name}: deploy.hostname is required`);
     }
-    if (!vpsHostname.test(deploy.hostname)) {
+    if (!serverHostname.test(deploy.hostname)) {
       throw new DeployPlanError(
         `${name}: deploy.hostname must be a lowercase fully qualified host name`,
       );
@@ -618,7 +620,9 @@ function deployable(pkg) {
         additionalHostnames.length === 0) ||
       !additionalHostnames.every(
         (h) =>
-          typeof h === "string" && vpsHostname.test(h) && h !== deploy.hostname,
+          typeof h === "string" &&
+          serverHostname.test(h) &&
+          h !== deploy.hostname,
       ) ||
       new Set(additionalHostnames).size !== additionalHostnames.length
     ) {
@@ -645,6 +649,23 @@ function deployable(pkg) {
       throw new DeployPlanError(
         `${name}: deploy.upstreamProtocol must be one of ${Object.values(UpstreamProtocol).join(", ")}`,
       );
+    }
+    if (deploy.target === DeployTarget.Fly) {
+      if (deploy.udpPorts !== undefined) {
+        throw new DeployPlanError(
+          `${name}: deploy.udpPorts requires the vps target`,
+        );
+      }
+      // Fly apps have a dedicated deploy token for the matching service.
+      if (
+        !localName.endsWith("-api") ||
+        deploy.service !== localName ||
+        `delino-${localName}`.length > 63
+      ) {
+        throw new DeployPlanError(
+          `${name}: Fly requires deploy.service to match the -api package and delino-<service> to fit a DNS label`,
+        );
+      }
     }
     const udpPorts = deploy.udpPorts ?? [];
     // The VPS publishes each UDP port on the same host port, so ports
@@ -1007,8 +1028,8 @@ export function check(repoRoot) {
   return ids;
 }
 
-// Two deployables that name the same VPS service or Pages project would
-// overwrite each other, while both get a release tag. Two VPS services
+// Two deployables that name the same server service or Pages project would
+// overwrite each other, while both get a release tag. Two servers
 // with the same host name (primary or additional) would replace each other's
 // reverse proxy route, and
 // two that publish the same UDP port could not run at the same time.
@@ -1019,12 +1040,12 @@ function rejectSharedDestinations(packages) {
     const d = deployable(pkg);
     if (!d) continue;
     const keys = [`${d.target}:${d.service ?? d.project ?? d.binary}`];
-    if (d.imageName) keys.push(`image:${d.imageName}`);
+    if (d.imageName) keys.push(`image:${d.imageName}`, `registry:${d.service}`);
     if (d.manifestObjectKey)
       keys.push(`${d.target}-manifest:${d.manifestObjectKey}`);
     if (d.hostnames !== undefined) {
       for (const hostname of d.hostnames.split(","))
-        keys.push(`${d.target}-hostname:${hostname}`);
+        keys.push(`server-hostname:${hostname}`);
     }
     if (d.udpPorts !== undefined && d.udpPorts !== noUdpPorts) {
       for (const port of d.udpPorts.split(","))

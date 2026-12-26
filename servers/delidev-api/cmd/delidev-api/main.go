@@ -8,11 +8,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/delinoio/mono/oss-servers/delidev/relay"
+	"github.com/delinoio/mono/servers/internal/flyproxy"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 )
@@ -73,7 +75,9 @@ func run(ctx context.Context, c config) error {
 		_ = tel.Shutdown(ctx)
 	}()
 	c.relay.Logger = tel.Logger
-	if err := relay.Serve(ctx, c.addr, c.relay, clientAddress); err != nil {
+	if err := relay.Serve(ctx, c.addr, c.relay, func(next http.Handler) http.Handler {
+		return flyproxy.Wrap(clientAddress(next))
+	}); err != nil {
 		// An error of the database can name its host and user.
 		slog.Error("delidev_server_failed", "stage", "relay")
 		return err

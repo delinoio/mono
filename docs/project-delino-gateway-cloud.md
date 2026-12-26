@@ -22,6 +22,8 @@ Let people run model requests through a Delino-hosted endpoint with their own pr
 
 ## Cross-Domain Invariants
 
+The hosted `gateway-api` runs on [Fly Machines](repository-workflow-contract.md#fly-machines) in Ashburn. This exception to the shared VPS default isolates its deployment from the OwnSand relay.
+
 Only a verified Logto user can provision hosted workspaces and delegate access to them. That user can issue a service token so that a program, such as an AI agent, manages one of the user's teams or workspaces without a new sign-in. The token has only the permissions that the user selected and only while the user has them. It works only on `ManagementService/Execute`. It cannot manage services, roles, teams or sessions, register Hybrid installations or run inference. The server retains only its digest and supports an optional expiry of at most 365 days and revocation.
 
 A manager can issue a virtual key for programs. It grants inference in one workspace, subject to current owner permissions, key restrictions, expiry and revocation. The server retains only the digest of the bearer credential. The key grants no management access. The self-hosted command runs independently of this service.
