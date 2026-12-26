@@ -256,12 +256,24 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
     }),
   );
 
+  /**
+   * Returns the registry spelling of a stored tag, or null when no registered
+   * language has it. BCP 47 tags are case-insensitive, so a selection that an
+   * earlier release stored in another casing names the same language.
+   */
+  function registeredSpelling(stored: string | null): string | null {
+    const wanted = stored?.toLowerCase();
+    return (
+      registry.locales.find(({ lang }) => lang.toLowerCase() === wanted)
+        ?.lang ?? null
+    );
+  }
+
   /** Returns the registered explicit selection of the shared storage. */
   function storedSelection(): LanguageSelection | null {
     const { lang, generation } = readStoredSelection(storageKey);
-    return lang !== null && isRegistered(registry, lang)
-      ? { lang, generation }
-      : null;
+    const registered = registeredSpelling(lang);
+    return registered === null ? null : { lang: registered, generation };
   }
 
   /** Calls the persistence callback with what `select` returns now. */
@@ -289,10 +301,9 @@ export function createI18n<M extends Messages>(options: I18nOptions<M>) {
     // belong to the same selection. Observed before the catalog loads: a
     // write that this start makes late must not claim a newer generation.
     const observed = readStoredSelection(storageKey);
-    const stored = observed.lang;
-    const explicit = stored !== null && isRegistered(registry, stored);
-    const observedGeneration = explicit ? observed.generation : 0;
-    const lang = explicit ? stored : matchLanguage(registry, requested);
+    const stored = registeredSpelling(observed.lang);
+    const observedGeneration = stored === null ? 0 : observed.generation;
+    const lang = stored ?? matchLanguage(registry, requested);
     let current: InitialLanguage;
     try {
       current = { lang, messages: await catalog(lang) };
