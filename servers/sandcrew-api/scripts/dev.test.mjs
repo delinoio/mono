@@ -1284,3 +1284,14 @@ chmod 755 "$2"`,
     assert.deepEqual(readdirSync(tmp), []);
   },
 );
+
+test("Fly routes sandcrew to the packaged h2c server", () => {
+  const { deploy } = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  assert.equal(deploy.target, "fly");
+  assert.equal(deploy.hostname, "sandcrew.api.delino.io");
+  assert.equal(deploy.upstreamProtocol ?? "http1", "h2c");
+  const image = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
+  assert.ok(image.includes(`ENTRYPOINT ["/usr/local/bin/${deploy.service}"]`));
+});

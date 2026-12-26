@@ -1,6 +1,6 @@
 name: Deploy
 # Deploys the packages selected by the pending changesets on `main`, in
-# dependency order: servers (the shared VPS) first, then
+# dependency order: servers (Fly.io and the shared VPS) first, then
 # static sites (Cloudflare Pages). After the version commit and tags, it
 # publishes the binary releases (GitHub Releases and the signed agent update
 # manifest on R2), the self-hosted Gateway image on GHCR, the npm packages and
@@ -160,7 +160,7 @@ jobs:
       - name: Build
         env:
           NAME: ${{ matrix.server.name }}
-          # The VPS runs linux/amd64 containers on a distroless static base.
+          # Both providers run linux/amd64 containers on a distroless static base.
           CGO_ENABLED: "0"
           GOOS: linux
           GOARCH: amd64
@@ -249,6 +249,9 @@ jobs:
             scripts/ci/check-pending-changesets.sh
             scripts/ci/deploy-provider.sh
             scripts/ci/deploy-targets.sh
+            .nvmrc
+            scripts/ci/fly-deploy.mjs
+            scripts/ci/fly-drain.sh
             scripts/ci/infisical-env.sh
             scripts/ci/select-deploy-artifacts.sh
             scripts/ci/vps-deploy.sh
@@ -289,6 +292,11 @@ jobs:
           run-id: ${{ github.run_id }}
           path: ${{ runner.temp }}/servers
           merge-multiple: true
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        if: ${{ contains(fromJSON(needs.plan.outputs.servers).*.target, 'fly') }}
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
       - name: Check that every server archive was downloaded
         env:
           SERVERS: ${{ needs.plan.outputs.servers }}
@@ -352,6 +360,12 @@ jobs:
           echo "VPS_REGISTRY=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
       - name: Deploy in dependency order
         env:
+          FLY_ORG: ${{ secrets.FLY_ORG }}
+          FLY_ACCOUNTS_API_TOKEN: ${{ secrets.FLY_ACCOUNTS_API_TOKEN }}
+          FLY_DELIDEV_API_TOKEN: ${{ secrets.FLY_DELIDEV_API_TOKEN }}
+          FLY_GATEWAY_API_TOKEN: ${{ secrets.FLY_GATEWAY_API_TOKEN }}
+          FLY_SANDRUN_API_TOKEN: ${{ secrets.FLY_SANDRUN_API_TOKEN }}
+          FLY_SANDCREW_API_TOKEN: ${{ secrets.FLY_SANDCREW_API_TOKEN }}
           SERVERS: ${{ needs.plan.outputs.servers }}
           SHA: ${{ needs.plan.outputs.sha }}
           # The stale-plan check runs again right before each upload.

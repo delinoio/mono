@@ -1549,3 +1549,14 @@ test("the group wait probes a group that is already gone once", async () => {
   });
   assert.deepEqual(kills, [[-4242, 0]]);
 });
+
+test("Fly routes accounts to the packaged http1 server", () => {
+  const { deploy } = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  assert.equal(deploy.target, "fly");
+  assert.equal(deploy.hostname, "accounts.api.delino.io");
+  assert.equal(deploy.upstreamProtocol ?? "http1", "http1");
+  const image = readFileSync(new URL("../Dockerfile", import.meta.url), "utf8");
+  assert.ok(image.includes(`ENTRYPOINT ["/usr/local/bin/${deploy.service}"]`));
+});

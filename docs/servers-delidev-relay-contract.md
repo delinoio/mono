@@ -6,7 +6,7 @@ This contract owns two components of [`delidev`](project-delidev.md): `delidev-r
 
 ## Runtime and Language
 
-Go. The hosted relay runs as a container on the shared VPS. The same source builds a command that other people can host. The function that forwards Firebase alerts uses TypeScript, because Cloud Functions for Firebase does not support Go.
+Go. The hosted relay runs on a Fly Machine in Ashburn. The same source builds a command that other people can host. The function that forwards Firebase alerts uses TypeScript, because Cloud Functions for Firebase does not support Go.
 
 ## Users and Operators
 
@@ -124,11 +124,11 @@ iOS shows the title of an event as the notification. The app reads the other val
 
 ## Hosted server
 
-`delidev-api` runs one container on the shared VPS behind Caddy.
+`delidev-api` runs one always-on Machine behind Fly Proxy under the [Fly Machines](repository-workflow-contract.md#fly-machines) deployment contract.
 
 - Its production settings are in the Infisical folder `/servers/delidev-api`. `DATABASE_URL` is required. `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` and `APNS_ENVIRONMENT` configure iOS pushes, and `FCM_SERVICE_ACCOUNT` configures Android pushes. `LOG_LEVEL` is optional. The deployment sets `ADDR`. The [standard server settings](repository-defaults.md) turn on OTLP export, error reports and profiles.
-- `TRUSTED_PROXIES` is not a setting of this server. It trusts only peers in private networks, because Caddy reaches the container on a Docker network and the container publishes no port.
-- The registration limit counts the caller. Caddy trusts no proxy, so the last `X-Forwarded-For` entry is the peer of Caddy. When this peer is in the [Cloudflare networks](https://www.cloudflare.com/ips/), the server uses `CF-Connecting-IP`, which Cloudflare sets. It ignores this header from every other peer, because a caller could forge it. The DNS record can therefore be proxied or DNS-only.
+- `TRUSTED_PROXIES` is not a setting of this server. It trusts only peers in private networks, with an IPv4-only listener behind Fly Proxy. On Fly the shared adapter discards incoming forwarding chains and sets the header from a single valid `Fly-Client-IP` received from the private IPv4 proxy.
+- The registration limit counts the caller. The normalized `X-Forwarded-For` entry is the peer of Fly Proxy. When this peer is in the [Cloudflare networks](https://www.cloudflare.com/ips/), the server uses `CF-Connecting-IP`, which Cloudflare sets. It ignores this header from every other peer, because a caller could forge it. The DNS record can therefore be proxied or DNS-only.
 - `servers/delidev-api/cmd/delidev-api/address.go` contains the Cloudflare networks. Update it when Cloudflare changes the list. Callers behind a missing network share one limit.
 - Before the first deployment, create the PlanetScale database, the Infisical folder, the push keys and the DNS record of `delidev.api.delino.io`. Do not select `@servers/delidev-api` in a changeset before this setup is complete, because the failed deployment would stop the whole `deploy.yml` run.
 
