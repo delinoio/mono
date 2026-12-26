@@ -3800,6 +3800,32 @@ describe("chat view", () => {
     expect(await screen.findByText("Turn stopped")).toBeTruthy();
   });
 
+  test("shows a read-only policy without mode controls or permission choices", async () => {
+    const base = createMockTransport();
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        const response = await base.unary(method, ...rest);
+        if (method.name === "GetSession") {
+          const { session } = response.message as GetSessionResponse;
+          if (session) session.permissionMode = PermissionMode.READ_ONLY;
+        }
+        return response;
+      },
+    };
+    renderConsole(chatPath, { transport });
+    const request = await screen.findByRole("article", {
+      name: "Permission request for go test ./...",
+    });
+    expect(screen.getByText(/Read-only/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Mode and model" })).toBeNull();
+    expect(
+      within(request).queryByRole("button", { name: "Allow once" }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+  });
+
   test("switches between auto-approve and ask in the mode menu, selects a model and Esc closes it", async () => {
     const { transport, calls } = recording(
       createMockTransport({ agentStepMs: 5 }),

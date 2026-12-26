@@ -103,6 +103,8 @@ message Session {
   // wait of the runner profile. A new input or ResumeSession starts the
   // resume again.
   bool resume_wait_expired = 18;
+  // Owner only. Empty until SandRun reports the assigned device.
+  string ownsand_device_id = 19;
 }
 
 // One stored transcript event: a BridgeEvent without the credential_update
@@ -152,6 +154,9 @@ message CreateSessionRequest {
   // Required UUID v7, for idempotency. The client creates it once for a user
   // action and repeats it in every retry of that action.
   string client_request_id = 9;
+  // Defaults to AUTO_APPROVE. READ_ONLY excludes mode_id, config_options
+  // and session_secret_ids.
+  PermissionMode permission_mode = 10;
 }
 
 message CreateSessionResponse {

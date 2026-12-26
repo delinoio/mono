@@ -62,6 +62,8 @@ type Spec struct {
 	// AskModeID is the agent mode that asks for permission. The bridge
 	// switches to it in ASK when the agent offers it.
 	AskModeID string
+	// ReadOnlyModeID must be offered and active before a READ_ONLY turn.
+	ReadOnlyModeID string
 	// CredentialKinds are the credential kinds that the vendor accepts.
 	CredentialKinds []sandcrewv1.VendorCredentialKind
 }
@@ -71,6 +73,7 @@ var specs = map[sandcrewv1.AgentVendor]Spec{
 		Vendor:            sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE,
 		AutoApproveModeID: claudeAutoApproveID,
 		AskModeID:         claudeAskModeID,
+		ReadOnlyModeID:    "plan",
 		CredentialKinds: []sandcrewv1.VendorCredentialKind{
 			sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_API_KEY,
 			sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CLAUDE_OAUTH_TOKEN,
@@ -80,11 +83,27 @@ var specs = map[sandcrewv1.AgentVendor]Spec{
 		Vendor:            sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX,
 		AutoApproveModeID: codexAutoApproveID,
 		AskModeID:         codexAskModeID,
+		ReadOnlyModeID:    "read-only",
 		CredentialKinds: []sandcrewv1.VendorCredentialKind{
 			sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_API_KEY,
 			sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON,
 		},
 	},
+}
+
+// SessionMeta supplies fixed options to the Claude ACP adapter. Plan mode
+// alone can still run commands approved by the vendor. Limit built-in tools
+// before session/new and keep ambient MCP servers and settings out.
+func (s Spec) SessionMeta(mode sandcrewv1.PermissionMode) map[string]any {
+	if s.Vendor != sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE || mode != sandcrewv1.PermissionMode_PERMISSION_MODE_READ_ONLY {
+		return nil
+	}
+	return map[string]any{"claudeCode": map[string]any{"options": map[string]any{
+		"tools":                           []string{"Read", "WebSearch"},
+		"allowDangerouslySkipPermissions": false,
+		"settingSources":                  []string{},
+		"strictMcpConfig":                 true,
+	}}}
 }
 
 // Lookup returns the spec of vendor.

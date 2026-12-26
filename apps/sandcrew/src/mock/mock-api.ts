@@ -331,6 +331,7 @@ interface PendingInput {
 }
 
 interface SessionRecord {
+  initialPermissionMode: PermissionMode;
   session: Session;
   /** Creation order, the tie-break for sessions that share a `createdAt`. */
   listOrder: number;
@@ -839,6 +840,7 @@ export function createMockTransport(
     events: EventInit[] = [],
   ) => {
     const record: SessionRecord = {
+      initialPermissionMode: init.permissionMode ?? PermissionMode.AUTO_APPROVE,
       session: create(SessionSchema, {
         permissionMode: PermissionMode.AUTO_APPROVE,
         guestOs: GuestOs.LINUX,
@@ -868,7 +870,7 @@ export function createMockTransport(
     case: "hello",
     value: {
       bridgeVersion: "1.0.0",
-      protocolVersion: { major: 1, minor: 1 },
+      protocolVersion: { major: 1, minor: 2 },
       vendor,
       agentVersion: "2.1.0",
       adapterVersion: "0.9.0",
@@ -1662,6 +1664,15 @@ export function createMockTransport(
     }
   };
 
+  const requireMutablePermissions = (record: SessionRecord) => {
+    if (record.session.permissionMode === PermissionMode.READ_ONLY) {
+      throw new ConnectError(
+        "the session is read-only",
+        Code.FailedPrecondition,
+      );
+    }
+  };
+
   const startTurn = (record: SessionRecord): MockTurn => {
     const turn: MockTurn = {};
     record.activeTurn = turn;
@@ -1737,6 +1748,10 @@ export function createMockTransport(
         case: "permissionRequest",
         value: turn.permission,
       });
+      if (record.session.permissionMode === PermissionMode.READ_ONLY) {
+        endTurn(record, turn, StopReason.END_TURN);
+        return;
+      }
       const autoAllow = allowOptionOf(turn.permission);
       if (
         record.session.permissionMode === PermissionMode.AUTO_APPROVE &&
@@ -2022,6 +2037,7 @@ export function createMockTransport(
       runnerProfileId: string;
       label: string;
       firstMessage: string;
+      permissionMode: PermissionMode;
       previousSessionId?: string;
       modeId?: string;
       configOptions?: ConfigOptionSelection[];
@@ -2078,7 +2094,7 @@ export function createMockTransport(
       runnerProfileId: init.runnerProfileId,
       guestOs: profile.guestOs,
       state: SessionState.QUEUED,
-      permissionMode: PermissionMode.AUTO_APPROVE,
+      permissionMode: init.permissionMode,
       createdAt: timestampFromMs(now()),
       startedAt: undefined,
       previousSessionId: init.previousSessionId ?? "",
@@ -2102,6 +2118,10 @@ export function createMockTransport(
         });
       };
       let currentModeId = availableModes[0]?.modeId ?? "";
+      if (init.permissionMode === PermissionMode.READ_ONLY) {
+        currentModeId =
+          init.vendor === AgentVendor.CLAUDE_CODE ? "plan" : "read-only";
+      }
       if (init.modeId) {
         if (availableModes.some((mode) => mode.modeId === init.modeId)) {
           currentModeId = init.modeId;
@@ -2699,12 +2719,29 @@ export function createMockTransport(
         }
         // Count each selected secret once, as the control plane does.
         const selectedIds = new Set(req.sessionSecretIds);
+        const permissionMode =
+          req.permissionMode === PermissionMode.UNSPECIFIED
+            ? PermissionMode.AUTO_APPROVE
+            : req.permissionMode;
+        if (
+          PermissionMode[permissionMode] === undefined ||
+          (permissionMode === PermissionMode.READ_ONLY &&
+            (selectedIds.size > 0 ||
+              req.modeId ||
+              req.configOptions.length > 0))
+        ) {
+          throw new ConnectError(
+            "invalid permission mode or overrides",
+            Code.InvalidArgument,
+          );
+        }
         const request = [
           req.vendor,
           req.runnerProfileId,
           req.label,
           req.firstMessage,
           [...selectedIds].sort(),
+          permissionMode,
           req.modeId,
           req.configOptions.map((o) => [o.configOptionId, o.valueId]),
         ];
@@ -2733,6 +2770,7 @@ export function createMockTransport(
             requirePromptFits(req.firstMessage);
             return createSessionRecord(req.organizationId, {
               vendor: req.vendor,
+              permissionMode,
               runnerProfileId: req.runnerProfileId,
               label: req.label,
               firstMessage: req.firstMessage,
@@ -2764,6 +2802,7 @@ export function createMockTransport(
             );
             return createSessionRecord(req.organizationId, {
               vendor: previous.session.vendor,
+              permissionMode: previous.initialPermissionMode,
               runnerProfileId: previous.session.runnerProfileId,
               label: previous.session.label,
               firstMessage: req.firstMessage,
@@ -2989,6 +3028,7 @@ export function createMockTransport(
         }
         const response = acceptInput(req, (accepting) => {
           requireNotEnded(accepting);
+          requireMutablePermissions(accepting);
           const turn = accepting.permissionTurns.get(req.permissionRequestId);
           // A request that is settled or already holds an accepted answer
           // under another client message ID is not pending. A replay of the
@@ -3061,6 +3101,7 @@ export function createMockTransport(
         await respond();
         const reply = acceptInput(req, (record) => {
           requireNotEnded(record);
+          requireMutablePermissions(record);
           if (isPaused(record)) {
             throw new ConnectError(
               "the session is paused",
@@ -3083,10 +3124,11 @@ export function createMockTransport(
           if (
             req.mode.case === "permissionMode" &&
             (req.mode.value === PermissionMode.UNSPECIFIED ||
+              req.mode.value === PermissionMode.READ_ONLY ||
               PermissionMode[req.mode.value] === undefined)
           ) {
             throw new ConnectError(
-              "permission_mode is unspecified or unknown",
+              "permission_mode must be ASK or AUTO_APPROVE",
               Code.InvalidArgument,
             );
           }
@@ -3132,6 +3174,7 @@ export function createMockTransport(
         await respond();
         const reply = acceptInput(req, (record) => {
           requireNotEnded(record);
+          requireMutablePermissions(record);
           if (isPaused(record)) {
             throw new ConnectError(
               "the session is paused",

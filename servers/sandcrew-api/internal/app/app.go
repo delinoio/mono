@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/delinoio/mono/go/uuidv7"
+	"github.com/delinoio/mono/servers/internal/logtomachine"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/analytics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/api"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/auth"
@@ -79,7 +80,8 @@ func New(ctx context.Context, c config.Config, d *db.DB, o Options) (*App, error
 	if o.Watch == (api.WatchTiming{}) {
 		o.Watch = api.DefaultWatchTiming()
 	}
-	client := sandrun.New(c.SandRunAPIOrigin, auth.NewMachineTokens(c), nil, o.Log)
+	tokens := logtomachine.New(c.LogtoTokenEndpoint, c.SandRunM2MClientID, c.SandRunM2MClientSecret, config.SandRunResource, "sandrun:act-for-user")
+	client := sandrun.New(c.SandRunAPIOrigin, tokens, nil, o.Log)
 	hub := events.NewHub(d, o.Log)
 	reader := &transcripts.Reader{DB: d, Store: o.Objects}
 	pushes := notify.NewDispatcher(ctx, notify.New(d, c, o.PushClient))

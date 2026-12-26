@@ -23,6 +23,7 @@
   "enum.endReason.executorEnded": "SandRun 개발 세션이 종료됨",
   "enum.permissionMode.autoApprove": "자동 승인",
   "enum.permissionMode.ask": "도구 실행 전 확인",
+  "enum.permissionMode.readOnly": "읽기 전용",
   "enum.credentialKind.apiKey": "API 키",
   "enum.credentialKind.claudeOauthToken": "Claude Code 토큰",
   "enum.credentialKind.codexAuthJson": "Codex auth.json",

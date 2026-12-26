@@ -23,6 +23,7 @@
   "enum.endReason.executorEnded": "SandRun 开发会话已结束",
   "enum.permissionMode.autoApprove": "自动批准",
   "enum.permissionMode.ask": "运行工具前询问",
+  "enum.permissionMode.readOnly": "只读",
   "enum.credentialKind.apiKey": "API 密钥",
   "enum.credentialKind.claudeOauthToken": "Claude Code 令牌",
   "enum.credentialKind.codexAuthJson": "Codex auth.json",

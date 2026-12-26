@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-package auth
+// Package logtomachine obtains and caches Logto machine access tokens for
+// server-to-server requests. Each client serves one API resource and scope.
+package logtomachine
 
 import (
 	"context"
@@ -13,13 +15,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/delinoio/mono/servers/sandcrew-api/internal/config"
 	"golang.org/x/sync/singleflight"
 )
 
-const ActingScope = "sandrun:act-for-user"
-
-type MachineTokens struct {
+// Client is safe for concurrent use. Construct it with New.
+type Client struct {
+	resource, scope      string
 	endpoint, id, secret string
 	client               *http.Client
 	now                  func() time.Time
@@ -29,11 +30,13 @@ type MachineTokens struct {
 	refresh              time.Time
 }
 
-func NewMachineTokens(c config.Config) *MachineTokens {
-	return &MachineTokens{endpoint: c.LogtoTokenEndpoint, id: c.SandRunM2MClientID, secret: c.SandRunM2MClientSecret,
+// New uses the full Logto token endpoint and the credentials of a machine application.
+func New(endpoint, clientID, clientSecret, resource, scope string) *Client {
+	return &Client{endpoint: endpoint, id: clientID, secret: clientSecret, resource: resource, scope: scope,
 		client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, now: time.Now}
 }
-func (m *MachineTokens) cached() string {
+
+func (m *Client) cached() string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.now().Before(m.refresh) {
@@ -43,14 +46,14 @@ func (m *MachineTokens) cached() string {
 }
 
 // Token lets each waiter cancel independently of the shared Logto request.
-func (m *MachineTokens) Token(ctx context.Context) (string, error) {
+func (m *Client) Token(ctx context.Context) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
 	if token := m.cached(); token != "" {
 		return token, nil
 	}
-	result := m.flight.DoChan(ActingScope, func() (any, error) {
+	result := m.flight.DoChan(m.scope, func() (any, error) {
 		if token := m.cached(); token != "" {
 			return token, nil
 		}
@@ -68,9 +71,10 @@ func (m *MachineTokens) Token(ctx context.Context) (string, error) {
 		return r.Val.(string), nil
 	}
 }
-func (m *MachineTokens) fetch(ctx context.Context) (string, error) {
+
+func (m *Client) fetch(ctx context.Context) (string, error) {
 	failed := errors.New("Logto client credentials grant failed")
-	form := url.Values{"grant_type": {"client_credentials"}, "resource": {config.SandRunResource}, "scope": {ActingScope}}
+	form := url.Values{"grant_type": {"client_credentials"}, "resource": {m.resource}, "scope": {m.scope}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", failed

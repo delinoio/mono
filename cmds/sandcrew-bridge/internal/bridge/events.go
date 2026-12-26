@@ -187,6 +187,13 @@ func (b *Bridge) SessionUpdate(raw json.RawMessage, sequence acp.Sequence) {
 	case update.ConfigOptions != nil:
 		b.replaceConfigOptionsLocked(update.ConfigOptions, sequence, true)
 	}
+	if b.readOnlyReady && b.currentModeID != b.spec.ReadOnlyModeID {
+		// Cancellation closes admission and prevents queued prompts from
+		// starting before the loop stops the adapter.
+		b.cancel()
+		b.logger.Error("agent left read-only mode; stopping the session")
+		b.emitError(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR, "the agent left read-only mode")
+	}
 }
 
 // ProtocolError implements agent.Handler.

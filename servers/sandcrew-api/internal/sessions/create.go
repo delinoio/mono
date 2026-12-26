@@ -43,6 +43,8 @@ var (
 
 // Creation is one CreateSession or RestartSessionFromTranscript call.
 type Creation struct {
+	DelegateClientID                        string
+	PermissionMode                          pb.PermissionMode
 	OrganizationID, UserID, ClientRequestID string
 	Vendor                                  pb.AgentVendor
 	RunnerProfileID, Message, Label, ModeID string
@@ -56,18 +58,20 @@ type Creation struct {
 // creationRequest is the validated request of an intent. The first message is
 // only in the encoded input.
 type creationRequest struct {
-	Vendor            pb.AgentVendor `json:"vendor"`
-	RunnerProfileID   string         `json:"runner_profile_id"`
-	GuestOS           pb.GuestOs     `json:"guest_os"`
-	WorkspacePath     string         `json:"workspace_path"`
-	Label             string         `json:"label"`
-	ModeID            string         `json:"mode_id"`
-	Options           []Option       `json:"options"`
-	CredentialID      string         `json:"credential_id"`
-	UserGeneration    int64          `json:"user_generation"`
-	SecretIDs         []string       `json:"secret_ids"`
-	PreviousSessionID string         `json:"previous_session_id"`
-	InputID           string         `json:"input_id"`
+	DelegateClientID  string            `json:"delegate_client_id,omitempty"`
+	PermissionMode    pb.PermissionMode `json:"permission_mode,omitempty"`
+	Vendor            pb.AgentVendor    `json:"vendor"`
+	RunnerProfileID   string            `json:"runner_profile_id"`
+	GuestOS           pb.GuestOs        `json:"guest_os"`
+	WorkspacePath     string            `json:"workspace_path"`
+	Label             string            `json:"label"`
+	ModeID            string            `json:"mode_id"`
+	Options           []Option          `json:"options"`
+	CredentialID      string            `json:"credential_id"`
+	UserGeneration    int64             `json:"user_generation"`
+	SecretIDs         []string          `json:"secret_ids"`
+	PreviousSessionID string            `json:"previous_session_id"`
+	InputID           string            `json:"input_id"`
 }
 
 type phase string
@@ -112,7 +116,12 @@ func (c *Creation) fingerprint() ([]byte, error) {
 	ids := slices.Clone(c.SecretIDs)
 	slices.Sort(ids)
 	message := sha256.Sum256([]byte(c.Message))
-	raw, err := json.Marshal([]any{1, c.PreviousSessionID, c.Vendor, c.RunnerProfileID, message[:], c.Label, slices.Compact(ids), c.ModeID, c.Options})
+	fields := []any{1, c.PreviousSessionID, c.Vendor, c.RunnerProfileID, message[:], c.Label, slices.Compact(ids), c.ModeID, c.Options}
+	// Preserve the pre-1.2 identity for retries of default-mode creations.
+	if c.PermissionMode != pb.PermissionMode_PERMISSION_MODE_UNSPECIFIED && c.PermissionMode != pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
+		fields = append(fields, c.PermissionMode)
+	}
+	raw, err := json.Marshal(fields)
 	if err != nil {
 		return nil, err
 	}
@@ -132,6 +141,15 @@ func (c *Creation) validate() error {
 	c.ClientRequestID = strings.ToLower(c.ClientRequestID)
 	if c.PreviousSessionID != "" {
 		return nil
+	}
+	switch c.PermissionMode {
+	case pb.PermissionMode_PERMISSION_MODE_UNSPECIFIED, pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE, pb.PermissionMode_PERMISSION_MODE_ASK:
+	case pb.PermissionMode_PERMISSION_MODE_READ_ONLY:
+		if c.ModeID != "" || len(c.Options) != 0 || len(c.SecretIDs) != 0 {
+			return invalid("A read-only session cannot use a mode override, configuration choices or session secrets.")
+		}
+	default:
+		return invalid("invalid permission_mode")
 	}
 	if c.Vendor != pb.AgentVendor_AGENT_VENDOR_CLAUDE_CODE && c.Vendor != pb.AgentVendor_AGENT_VENDOR_OPENAI_CODEX {
 		return invalid("invalid vendor: must be a supported AgentVendor value")
@@ -229,7 +247,7 @@ func (s *Service) existing(ctx context.Context, c *Creation, print []byte) (*Ses
 			return nil, false, err
 		}
 		if len(found) > 0 {
-			if !bytes.Equal(found[0].RequestFingerprint, print) {
+			if found[0].DelegateClientID != c.DelegateClientID || !bytes.Equal(found[0].RequestFingerprint, print) {
 				return nil, false, errFingerprint
 			}
 			return found[0], false, nil
@@ -237,7 +255,7 @@ func (s *Service) existing(ctx context.Context, c *Creation, print []byte) (*Ses
 		if i == nil {
 			return nil, false, nil
 		}
-		if !bytes.Equal(i.Fingerprint, print) {
+		if i.Request.DelegateClientID != c.DelegateClientID || !bytes.Equal(i.Fingerprint, print) {
 			return nil, false, errFingerprint
 		}
 		var session *Session
@@ -266,7 +284,7 @@ func (s *Service) prepare(ctx context.Context, c *Creation, id string) (*creatio
 	if err != nil {
 		return nil, nil, err
 	}
-	r := &creationRequest{Vendor: c.Vendor, RunnerProfileID: c.RunnerProfileID, Label: c.Label, ModeID: c.ModeID, Options: c.Options, SecretIDs: c.SecretIDs, InputID: inputID}
+	r := &creationRequest{DelegateClientID: c.DelegateClientID, PermissionMode: c.PermissionMode, Vendor: c.Vendor, RunnerProfileID: c.RunnerProfileID, Label: c.Label, ModeID: c.ModeID, Options: c.Options, SecretIDs: c.SecretIDs, InputID: inputID}
 	if restart {
 		prev, err := s.Load(ctx, c.PreviousSessionID)
 		if err != nil {
@@ -279,6 +297,7 @@ func (s *Service) prepare(ctx context.Context, c *Creation, id string) (*creatio
 			return nil, nil, precondition("The session has not ended.")
 		}
 		r.Vendor, r.RunnerProfileID, r.Label = prev.Vendor, prev.RunnerProfileID, prev.Label
+		r.PermissionMode = prev.Runtime.StartPermission
 		r.ModeID, r.Options, r.PreviousSessionID = prev.Runtime.StartMode, prev.Runtime.StartOptions, prev.ID
 		if r.SecretIDs, err = s.selections(ctx, prev.ID); err != nil {
 			return nil, nil, err
@@ -453,9 +472,13 @@ func devLabel(session string) string { return "sandcrew " + session }
 // commit is step 3: the session replaces its intent in one transaction.
 func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSession) (*Session, error) {
 	r := i.Request
+	// An intent that predates explicit permission modes also uses this default.
+	if r.PermissionMode == pb.PermissionMode_PERMISSION_MODE_UNSPECIFIED {
+		r.PermissionMode = pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
+	}
 	state := &Session{
 		ID: i.SessionID, OrganizationID: i.OrganizationID, OwnerUserID: i.UserID, Vendor: r.Vendor, DevSessionID: dev.GetDevSessionId(),
-		Runtime: Runtime{StartMode: r.ModeID, StartOptions: r.Options},
+		Runtime: Runtime{StartPermission: r.PermissionMode, StartMode: r.ModeID, StartOptions: r.Options},
 	}
 	runtime, err := json.Marshal(state.Runtime)
 	if err != nil {
@@ -478,9 +501,9 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 			return pgx.ErrNoRows
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO sessions(session_id,organization_id,owner_user_id,label,vendor,runner_profile_id,guest_os,dev_session_id,state,vendor_credential_id,
- user_generation,previous_session_id,client_request_id,request_fingerprint,created_at,dev_state,workspace_path,runtime)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11,$12,$13,$14,1,$15,$16)`, i.SessionID, i.OrganizationID, i.UserID, r.Label, r.Vendor, r.RunnerProfileID, r.GuestOS, dev.GetDevSessionId(),
-			r.CredentialID, r.UserGeneration, previous, i.ClientRequestID, i.Fingerprint, i.CreatedAt, r.WorkspacePath, runtime); err != nil {
+ user_generation,previous_session_id,client_request_id,request_fingerprint,created_at,dev_state,workspace_path,runtime,permission_mode,delegate_client_id)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,1,$9,$10,$11,$12,$13,$14,1,$15,$16,$17,$18)`, i.SessionID, i.OrganizationID, i.UserID, r.Label, r.Vendor, r.RunnerProfileID, r.GuestOS, dev.GetDevSessionId(),
+			r.CredentialID, r.UserGeneration, previous, i.ClientRequestID, i.Fingerprint, i.CreatedAt, r.WorkspacePath, runtime, r.PermissionMode, r.DelegateClientID); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `INSERT INTO session_secret_selections(session_id,session_secret_id) SELECT $1,session_secret_id FROM session_secrets

@@ -19,6 +19,7 @@ import (
 
 // Session is one row of the table sessions.
 type Session struct {
+	DelegateClientID                       string
 	ID, OrganizationID, OwnerUserID, Label string
 	Vendor                                 pb.AgentVendor
 	RunnerProfileID                        string
@@ -77,9 +78,13 @@ type Permission struct {
 // Runtime is the bookkeeping of the state machine. It holds identifiers and
 // flags only, never prompt text or agent output.
 type Runtime struct {
-	// StartMode and StartOptions are the choices of the creation.
-	StartMode    string   `json:"start_mode,omitempty"`
-	StartOptions []Option `json:"start_options,omitempty"`
+	// SandRun may omit the device once its dev session ends.
+	OwnSandDeviceID string `json:"ownsand_device_id,omitempty"`
+
+	// A restart from a transcript uses the original choices.
+	StartPermission pb.PermissionMode `json:"start_permission,omitempty"`
+	StartMode       string            `json:"start_mode,omitempty"`
+	StartOptions    []Option          `json:"start_options,omitempty"`
 	// Latest are the effective choices after a change in a started agent. They
 	// replace the choices of the creation when the bridge starts again.
 	Latest *Choices `json:"latest,omitempty"`
@@ -210,11 +215,12 @@ func (s *Session) Proto(viewer string) *pb.Session {
 	}
 	if viewer == s.OwnerUserID {
 		p.Agent = s.Agent
+		p.OwnsandDeviceId = s.Runtime.OwnSandDeviceID
 	}
 	return p
 }
 
-const columns = `session_id::text,organization_id::text,owner_user_id,label,vendor,runner_profile_id::text,guest_os,dev_session_id::text,
+const columns = `delegate_client_id,session_id::text,organization_id::text,owner_user_id,label,vendor,runner_profile_id::text,guest_os,dev_session_id::text,
  workspace_path,dev_state,dev_cleanup,state,end_reason,permission_mode,vendor_credential_id::text,user_generation,previous_session_id::text,
  client_request_id::text,request_fingerprint,bridge_version,protocol_major,protocol_minor,agent_version,last_sequence,log_end_offset,
  bridge_exec_id::text,stdout_offset,created_at,started_at,paused_at,scheduled_deletion_at,ended_at,waiting_since,agent_options,runtime`
@@ -224,7 +230,7 @@ type scanner interface{ Scan(...any) error }
 func scan(row scanner) (*Session, error) {
 	s := &Session{}
 	var agent, runtime []byte
-	if err := row.Scan(&s.ID, &s.OrganizationID, &s.OwnerUserID, &s.Label, &s.Vendor, &s.RunnerProfileID, &s.GuestOS, &s.DevSessionID,
+	if err := row.Scan(&s.DelegateClientID, &s.ID, &s.OrganizationID, &s.OwnerUserID, &s.Label, &s.Vendor, &s.RunnerProfileID, &s.GuestOS, &s.DevSessionID,
 		&s.WorkspacePath, &s.DevState, &s.DevCleanup, &s.State, &s.EndReason, &s.PermissionMode, &s.CredentialID, &s.UserGeneration, &s.PreviousSessionID,
 		&s.ClientRequestID, &s.RequestFingerprint, &s.BridgeVersion, &s.ProtocolMajor, &s.ProtocolMinor, &s.AgentVersion, &s.LastSequence, &s.LogEndOffset,
 		&s.BridgeExecID, &s.StdoutOffset, &s.CreatedAt, &s.StartedAt, &s.PausedAt, &s.ScheduledDeletion, &s.EndedAt, &s.WaitingSince, &agent, &runtime); err != nil {

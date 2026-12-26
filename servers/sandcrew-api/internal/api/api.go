@@ -15,12 +15,15 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/delinoio/mono/go/uuidv7"
 	rpc "github.com/delinoio/mono/protos/delino/sandcrew/v1/sandcrewv1connect"
+	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/analytics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/config"
@@ -34,9 +37,9 @@ import (
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/transcripts"
 )
 
-// TokenValidator returns the Logto user ID of an access token.
+// TokenValidator validates an access token and the required scopes.
 type TokenValidator interface {
-	Validate(ctx context.Context, token string) (string, error)
+	Validate(ctx context.Context, token string) (logtojwt.Token, error)
 }
 
 // WatchTiming holds the stream intervals of the contract.
@@ -105,6 +108,8 @@ func notFound(what string) error {
 // caller is the state of one RPC.
 type caller struct {
 	user, procedure string
+	clientID        string // Only for delegated calls.
+	readOnly        bool
 	org             string
 }
 type callerKey struct{}
@@ -149,15 +154,49 @@ func (i *interceptor) before(ctx context.Context, procedure, peer string, header
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return ctx, c, unauthenticated
 	}
-	user, err := i.s.Tokens.Validate(ctx, strings.TrimSpace(token))
+	claims, err := i.s.Tokens.Validate(ctx, strings.TrimSpace(token))
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalidToken) {
 			return ctx, c, unauthenticated
 		}
 		return ctx, c, err
 	}
-	c.user = user
+	if err := c.bind(claims, header.Values("Delino-Acting-User")); err != nil {
+		return ctx, c, err
+	}
 	return context.WithValue(ctx, callerKey{}, c), c, nil
+}
+
+// bind applies the same identity and procedure checks to unary and streaming calls.
+func (c *caller) bind(claims logtojwt.Token, users []string) error {
+	if !claims.MachineToMachine() {
+		if len(users) != 0 {
+			return invalidf("Delino-Acting-User requires a delegated token")
+		}
+		c.user = claims.Subject
+		return nil
+	}
+	c.clientID = claims.ClientID
+	// A proxy can combine multiple header lines into a single comma-separated value.
+	if len(users) != 1 || len(users[0]) > 128 || strings.TrimSpace(users[0]) == "" ||
+		strings.Contains(users[0], ",") || !utf8.ValidString(users[0]) || strings.ContainsFunc(users[0], unicode.IsControl) {
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("invalid acting user"))
+	}
+	c.user = users[0]
+	c.readOnly = claims.HasScope(auth.ReadOnlyScope)
+	switch c.procedure {
+	case rpc.SessionServiceCreateSessionProcedure, rpc.SessionServiceGetSessionProcedure, rpc.SessionServiceListSessionEventsProcedure:
+		return nil
+	case rpc.SessionServiceSendMessageProcedure:
+		if !c.readOnly {
+			return nil
+		}
+	case rpc.SessionServiceDeleteSessionProcedure:
+		if c.readOnly {
+			return nil
+		}
+	}
+	return connect.NewError(connect.CodePermissionDenied, errors.New("this RPC does not accept this delegated scope"))
 }
 
 func (i *interceptor) after(ctx context.Context, c *caller, start time.Time, err error) error {
@@ -182,7 +221,11 @@ func (i *interceptor) after(ctx context.Context, c *caller, start time.Time, err
 	if err != nil {
 		code = connect.CodeOf(err).String()
 	}
-	i.s.Log.InfoContext(context.WithoutCancel(ctx), "rpc", "procedure", c.procedure, "user_id", c.user, "organization_id", c.org, "code", code, "duration_ms", time.Since(start).Milliseconds())
+	attrs := []any{"procedure", c.procedure, "user_id", c.user, "organization_id", c.org, "code", code, "duration_ms", time.Since(start).Milliseconds()}
+	if c.clientID != "" {
+		attrs = append(attrs, "actor_user_id", c.user, "actor_client_id", c.clientID)
+	}
+	i.s.Log.InfoContext(context.WithoutCancel(ctx), "rpc", attrs...)
 	return err
 }
 

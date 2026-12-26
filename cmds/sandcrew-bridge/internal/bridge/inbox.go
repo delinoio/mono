@@ -176,6 +176,10 @@ func (b *Bridge) applyPrompt(id, text string, recovered bool) {
 func (b *Bridge) apply(input *sandcrewv1.BridgeInput) {
 	id := input.GetInputId()
 	malformed := sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED
+	if b.start.GetPermissionMode() == sandcrewv1.PermissionMode_PERMISSION_MODE_READ_ONLY && input.GetPrompt() == nil && input.GetCancelTurn() == nil {
+		b.reject(id, malformed)
+		return
+	}
 	switch in := input.GetInput().(type) {
 	case *sandcrewv1.BridgeInput_Prompt:
 		if in.Prompt.GetText() == "" {

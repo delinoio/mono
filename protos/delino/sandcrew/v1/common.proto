@@ -35,6 +35,9 @@ enum PermissionMode {
   PERMISSION_MODE_AUTO_APPROVE = 1;
   // The user answers each request.
   PERMISSION_MODE_ASK = 2;
+  // Creation only. Require the restrictive vendor mode and cancel every
+  // permission request. This policy cannot be changed on a live session.
+  PERMISSION_MODE_READ_ONLY = 3;
 }
 
 // Kind of a vendor credential.

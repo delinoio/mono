@@ -83,7 +83,7 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 
 The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the same request types for initialization, prompts, cancellation, modes and configuration. The driver uses its shared process pool. A program that already owns the process can use `wire.NewConn` with its streams and a handler. The program must close the streams when it stops the process.
 
-- `StartSession` checks the ACP version, authenticates with the requested method if specified and advertised, and opens a session without client tools. An unavailable method fails the start.
+- `StartSession` checks the ACP version, authenticates with the requested method if specified and advertised, and opens a session without client tools. An unavailable method fails the start. `StartSessionWithMeta` also forwards the caller’s optional ACP `_meta` object on `session/new` only. The caller owns any vendor-specific options. The command continues to use its own driver settings.
 - `Prompt` reports when it wrote the request so the caller can order a cancellation after it. The response must have a stop reason.
 - A closed connection admits no more messages. A request or notification that the writer has not admitted when the connection closes adds no bytes to the agent input and fails with `wire.ErrClosed`, unless the context of the caller already ended. A write that the writer admitted before the closure can still finish until the program closes the streams.
 - The connection assigns sequence numbers to incoming messages. The caller can order updates against the replies to `StartSession` and `SetConfigOption`.

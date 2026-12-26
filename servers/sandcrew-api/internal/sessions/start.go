@@ -234,6 +234,10 @@ func (b *Starter) provision(ctx context.Context, cur *Session, cred *credential,
 		}
 	}
 	choices := cur.Runtime.Choices()
+	if cur.PermissionMode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
+		// Never replay options advertised by the guest as policy overrides.
+		choices = Choices{}
+	}
 	config := &pb.BridgeStartConfig{SessionId: cur.ID, Vendor: cur.Vendor, CredentialKind: cred.kind, PermissionMode: cur.PermissionMode, ModeId: choices.Mode}
 	for _, o := range choices.Options {
 		config.ConfigOptions = append(config.ConfigOptions, &pb.ConfigOptionSelection{ConfigOptionId: o.ID, ValueId: o.Value})

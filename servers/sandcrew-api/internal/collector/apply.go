@@ -215,7 +215,9 @@ func (c *Collector) apply(ctx context.Context, t *sessions.Tx, ev *pb.BridgeEven
 		}
 		switch m := v.ModeChanged.PermissionMode; m {
 		case pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE, pb.PermissionMode_PERMISSION_MODE_ASK:
-			t.PermissionMode = m
+			if t.PermissionMode != pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
+				t.PermissionMode = m
+			}
 		}
 	case *pb.BridgeEvent_ConfigOptions:
 		if proto.Size(v.ConfigOptions) <= maxAgentInfo {
@@ -320,9 +322,16 @@ func takeInput(ctx context.Context, t *sessions.Tx, id string) (*pb.BridgeInput,
 	return in, decoder.Unmarshal(encoded, in)
 }
 
-func unsupportedHello(ev *pb.BridgeEvent) bool {
-	h := ev.GetHello()
-	return h != nil && !slices.Contains(supportedMajors, h.GetProtocolVersion().GetMajor())
+func unsupportedHello(ev *pb.BridgeEvent, mode pb.PermissionMode) bool {
+	if ev.GetHello() == nil {
+		return false
+	}
+	version := ev.GetHello().GetProtocolVersion()
+	if !slices.Contains(supportedMajors, version.GetMajor()) {
+		return true
+	}
+	// A 1.0 or 1.1 bridge cannot enforce the restricted start policy.
+	return mode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY && version.GetMinor() < 2
 }
 
 func age(now time.Time, ev *pb.BridgeEvent) time.Duration {

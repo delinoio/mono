@@ -100,7 +100,8 @@ func (b *Bridge) AdmitPermissionRequest(ctx context.Context) context.Context {
 }
 
 // RequestPermission implements agent.Handler. In AUTO_APPROVE it allows
-// the request at once and records both events. Otherwise it waits for a
+// the request at once. In READ_ONLY it cancels it. Both paths record the
+// request and the response. Otherwise the bridge waits for a
 // permission_answer, a cancel or a switch to AUTO_APPROVE. A request whose
 // turn already ended or was canceled by cancel_turn is answered cancelled
 // without any event, because the events of that turn are complete. A request
@@ -135,6 +136,15 @@ func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermi
 		b.mu.Unlock()
 		b.logger.Info("permission request of a canceled turn was settled without events", "permission_request_id", requestID, "turn", turn)
 		return acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}, nil
+	}
+	if b.permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_READ_ONLY {
+		outcome := acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}
+		if published, _ := b.publish(event); published {
+			b.emit(permissionResponse(requestID, outcome, false))
+		}
+		b.mu.Unlock()
+		b.logger.Info("permission cancelled in read-only session", "permission_request_id", requestID)
+		return outcome, nil
 	}
 	if b.permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
 		if optionID, ok := byoa.Approval(request.Options); ok {

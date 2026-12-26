@@ -168,6 +168,8 @@ function OwnerChat({ session }: { session: Session }) {
     [transcriptState.events],
   );
   const ended = session.state === SessionState.ENDED;
+  const canConfigure =
+    !ended && session.permissionMode !== PermissionMode.READ_ONLY;
   const composerRef = useRef<HTMLFormElement>(null);
   // Whether the restart field takes focus when the ended panel mounts. Direct
   // entry to an ended session focuses it. A live ENDED transition keeps the
@@ -235,7 +237,7 @@ function OwnerChat({ session }: { session: Session }) {
         action={
           <div className="header-actions">
             <SessionStateBadge session={session} />
-            {!ended ? (
+            {canConfigure ? (
               <Button
                 variant={ButtonVariant.Secondary}
                 onClick={() => setOptionsOpen(true)}
@@ -280,7 +282,7 @@ function OwnerChat({ session }: { session: Session }) {
         onRetry={transcriptState.retryLoad}
         composerRef={ended ? undefined : composerRef}
         answer={
-          ended
+          !canConfigure
             ? undefined
             : (permissionRequestId, optionId) => {
                 const clientMessageId = answerRetry.idFor(
@@ -323,7 +325,7 @@ function OwnerChat({ session }: { session: Session }) {
           runDirectAction={runDirectAction}
         />
       )}
-      {!ended ? (
+      {canConfigure ? (
         <SessionOptionsDialog
           open={optionsOpen}
           onOpenChange={setOptionsOpen}

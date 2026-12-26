@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-package auth
+package logtomachine
 
 import (
 	"context"
-	"github.com/delinoio/mono/servers/sandcrew-api/internal/config"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +27,7 @@ func TestMachineTokens(t *testing.T) {
 		_, _ = io.WriteString(w, `{"access_token":"token","expires_in":120,"token_type":"Bearer"}`)
 	}))
 	defer srv.Close()
-	m := NewMachineTokens(config.Config{LogtoTokenEndpoint: srv.URL, SandRunM2MClientID: "client", SandRunM2MClientSecret: "secret"})
+	m := New(srv.URL, "client", "secret", "https://sandrun.api.delino.io", "sandrun:act-for-user")
 	now := time.Now()
 	m.now = func() time.Time { return now }
 	ctx := t.Context()
@@ -56,5 +55,44 @@ func TestMachineTokens(t *testing.T) {
 	cancel()
 	if _, err := m.Token(cancelled); err != context.Canceled {
 		t.Error(err)
+	}
+}
+
+func TestSeparateResourceAndScope(t *testing.T) {
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n.Add(1)
+		resource, scope := r.FormValue("resource"), r.FormValue("scope")
+		_, _ = io.WriteString(w, `{"access_token":"`+resource+"/"+scope+`","expires_in":3600,"token_type":"Bearer"}`)
+	}))
+	defer srv.Close()
+	for _, request := range []struct{ resource, scope string }{
+		{"run", "delegate"},
+		{"crew", "delegate"},
+		{"crew", "assistant"},
+	} {
+		grant := New(srv.URL, "client", "secret", request.resource, request.scope)
+		for range 2 {
+			token, err := grant.Token(t.Context())
+			if err != nil || token != request.resource+"/"+request.scope {
+				t.Fatal("incorrect grant", err)
+			}
+		}
+	}
+	if n.Load() != 3 {
+		t.Fatal("token fetches", n.Load())
+	}
+}
+
+func TestNoRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			t.Error("followed token redirect")
+		}
+		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	if _, err := New(srv.URL, "client", "secret", "resource", "scope").Token(t.Context()); err == nil {
+		t.Fatal("redirect accepted")
 	}
 }
