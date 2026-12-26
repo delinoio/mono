@@ -260,6 +260,7 @@ This section owns the release channels, the signing decisions and the setup of t
 - CI builds both mobile targets without store credentials and fails when a build changes a committed project file.
 - `pnpm --filter @apps/delidev tauri ios build --archive-only --no-sign` writes the unsigned archive to `src-tauri/gen/apple/build/`. `pnpm --filter @apps/delidev tauri android build --aab` writes the unsigned app bundle to `src-tauri/gen/android/app/build/outputs/bundle/universalRelease/`. Git ignores both directories.
 - The Android build needs Android NDK 28 or newer in `NDK_HOME`, because Google Play requires native libraries that are aligned to 16 KiB pages. CI uses NDK 29.0.14206865.
+- Gradle downloads the Android build dependencies from public repositories and does not repeat a request that gets a 403 answer. The `delidev-android` job therefore repeats `tauri android build --aab` when a repository answers a Gradle download with 403, 429 or 5xx: at most four attempts, with waits of 30, 60 and 120 seconds. It repeats no other failure. Cargo reuses the libraries that an earlier attempt compiled. Remove the repeat when Gradle repeats these requests itself.
 - To update a host project for a new Tauri version, delete it, run the `init` command, and then restore the changes of this repository from the diff. `bindings.h` in the iOS project has an added license header.
 
 ### Automatic updates
