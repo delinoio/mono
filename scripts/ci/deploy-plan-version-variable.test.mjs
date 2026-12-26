@@ -78,16 +78,16 @@ test("check and the --check CLI reject a version variable that leaves the packag
     mkdirSync(join(workDir, ".changeset"));
     writeFileSync(join(workDir, "LICENSE"), "license\n");
     // Workspace discovery reads `cmds/` packages only from fixed directories.
-    mkdirSync(join(workDir, "cmds", "sandrun"), { recursive: true });
+    mkdirSync(join(workDir, "cmds", "delino"), { recursive: true });
     writeFileSync(
-      join(workDir, "cmds", "sandrun", "package.json"),
+      join(workDir, "cmds", "delino", "package.json"),
       JSON.stringify(
         manifest(
-          "github.com/delinoio/mono/cmds/sandrun/../../servers/x/internal.Version",
+          "github.com/delinoio/mono/cmds/delino/../../servers/x/internal.Version",
         ),
       ),
     );
-    assert.throws(() => check(workDir), rejection("tool", "cmds/sandrun"));
+    assert.throws(() => check(workDir), rejection("tool", "cmds/delino"));
     const run = spawnSync(process.execPath, [cli, "--check", workDir], {
       encoding: "utf8",
     });

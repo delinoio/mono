@@ -12634,10 +12634,12 @@ describe("dev sessions quick start", () => {
       name: "CLI & MCP quick start",
     });
     expect(
-      within(quickStart).getByText("sandrun session create <profile-name>"),
+      within(quickStart).getByText(
+        "delino sandrun session create <profile-name>",
+      ),
     ).toBeTruthy();
     expect(
-      within(quickStart).getByText("sandrun session profiles"),
+      within(quickStart).getByText("delino sandrun session profiles"),
     ).toBeTruthy();
     const profilesLink = within(quickStart).getByRole("link", {
       name: "View runner profiles",

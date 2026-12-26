@@ -1,6 +1,6 @@
 ---
 "@apps/sandrun": minor
-"sandrun-cli": minor
+"delino-cli": minor
 "sandrun-sdk": minor
 ---
 

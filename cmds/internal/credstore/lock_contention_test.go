@@ -61,7 +61,7 @@ func (c *lockContention) waitContended(t *testing.T, returned <-chan struct{}) {
 // other processes can read the credentials during a token request.
 func TestLockRefreshLeavesTheStoreReadable(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
-	if err := s.WriteContent([]byte("content")); err != nil {
+	if err := s.Save([]byte("content")); err != nil {
 		t.Fatal(err)
 	}
 	unlock, err := s.LockRefresh(t.Context(), time.Now().Add(time.Second))
@@ -71,7 +71,7 @@ func TestLockRefreshLeavesTheStoreReadable(t *testing.T) {
 	if _, err := s.LockRefresh(t.Context(), time.Now().Add(20*time.Millisecond)); !errors.Is(err, ErrLockTimeout) {
 		t.Fatalf("second refresh lock: %v, want ErrLockTimeout", err)
 	}
-	if b, err := s.ReadContext(t.Context(), time.Now().Add(time.Second)); err != nil || string(b) != "content" {
+	if b, err := s.Load(t.Context(), time.Now().Add(time.Second)); err != nil || string(b) != "content" {
 		t.Fatalf("read during a refresh: %q, %v", b, err)
 	}
 	unlock()

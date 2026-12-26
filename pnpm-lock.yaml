@@ -669,8 +669,6 @@ importers:
 
   cmds/sandcrew-bridge: {}
 
-  cmds/sandrun: {}
-
   oss/delidev/firebase:
     dependencies:
       firebase-admin:
