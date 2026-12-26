@@ -75,6 +75,10 @@ type Config struct {
 	// CredentialInterval is the credential file check interval. Defaults
 	// to credwatch.Interval.
 	CredentialInterval time.Duration
+	// RunCredentialWatcher runs the credential file watcher until ctx ends.
+	// Defaults to the Run method of the watcher. Tests replace it to stop
+	// the watcher before a change that only the exit check must publish.
+	RunCredentialWatcher func(ctx context.Context, w *credwatch.Watcher, handlers credwatch.Handlers)
 	// Now returns the event time. Defaults to time.Now.
 	Now func() time.Time
 	// NewID returns a new UUID v7 for permission requests. Defaults to
@@ -142,6 +146,11 @@ func (c *Config) defaults() error {
 	}
 	if c.CredentialInterval == 0 {
 		c.CredentialInterval = credwatch.Interval
+	}
+	if c.RunCredentialWatcher == nil {
+		c.RunCredentialWatcher = func(ctx context.Context, w *credwatch.Watcher, handlers credwatch.Handlers) {
+			w.Run(ctx, handlers)
+		}
 	}
 	if c.Now == nil {
 		c.Now = time.Now
