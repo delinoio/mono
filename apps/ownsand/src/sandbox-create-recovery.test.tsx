@@ -24,11 +24,19 @@ import {
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { MOCK_IDS } from "./mock/mock-api.ts";
 import {
+  DEFAULT_WAIT_MS,
+  TEST_SETUP_MS,
   holdingTransport,
   onFixtureTeardown,
   renderConsole,
   settle,
 } from "./test-support.tsx";
+
+// A test here renders the console and opens the dialog up to four times, with
+// two waits for each opening. That is CPU work with no single slow step, and a
+// CI runner that tests all packages at once runs it about ten times slower, so
+// the 5 s default ends a test that is still progressing.
+rs.setConfig({ testTimeout: 8 * DEFAULT_WAIT_MS + TEST_SETUP_MS });
 
 beforeEach(() => {
   window.sessionStorage.clear();
