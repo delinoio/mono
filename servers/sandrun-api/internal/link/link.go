@@ -509,8 +509,8 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	if _, err := l.instrument(c.OrganizationID, inner, nil).ListDevices(ctx); err != nil {
 		code := connect.CodeOf(err)
 		// Only a wire error proves that OwnSand rejected the key. The Connect
-		// client also reports an intermediary's plain HTTP 401 as
-		// unauthenticated, which says nothing about the submitted key.
+		// client also reports an intermediary's HTTP 401 without a Connect
+		// code as unauthenticated, which says nothing about the submitted key.
 		if code == connect.CodeUnauthenticated && !connect.IsWireError(err) {
 			s.Logger.WarnContext(ctx, "ownsand_link_validation_unauthenticated_without_wire_error",
 				slog.String("organization_id", c.OrganizationID), slog.String("ownsand_organization_id", ownsandOrg))

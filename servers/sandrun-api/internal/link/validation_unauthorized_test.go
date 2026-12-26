@@ -5,6 +5,7 @@ package link_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,6 +30,8 @@ type validationAnswer int32
 const (
 	answerDevices validationAnswer = iota
 	answerPlainUnauthorized
+	// The JSON 401 without a Connect code of an intermediary.
+	answerCodelessJSONUnauthorized
 	answerWireUnauthenticated
 )
 
@@ -46,11 +49,16 @@ func newValidationFixture(t *testing.T, answer *atomic.Int32) *httptest.Server {
 		})
 	mux := http.NewServeMux()
 	mux.HandleFunc(procedure, func(w http.ResponseWriter, r *http.Request) {
-		if validationAnswer(answer.Load()) == answerPlainUnauthorized {
+		switch validationAnswer(answer.Load()) {
+		case answerPlainUnauthorized:
 			http.Error(w, "proxy authentication required", http.StatusUnauthorized)
-			return
+		case answerCodelessJSONUnauthorized:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"message":"Unauthorized"}`)
+		default:
+			rpc.ServeHTTP(w, r)
 		}
-		rpc.ServeHTTP(w, r)
 	})
 	server := httptest.NewUnstartedServer(mux)
 	server.Config.Protocols = new(http.Protocols)
@@ -83,6 +91,10 @@ func TestSetOwnSandLinkDistinguishesIntermediaryUnauthorized(t *testing.T) {
 		{name: "create with intermediary 401", answer: answerPlainUnauthorized,
 			code: connect.CodeUnavailable, message: "OwnSand is unavailable; try again"},
 		{name: "replace with intermediary 401", replace: true, answer: answerPlainUnauthorized,
+			code: connect.CodeUnavailable, message: "OwnSand is unavailable; try again"},
+		{name: "create with intermediary JSON 401", answer: answerCodelessJSONUnauthorized,
+			code: connect.CodeUnavailable, message: "OwnSand is unavailable; try again"},
+		{name: "replace with intermediary JSON 401", replace: true, answer: answerCodelessJSONUnauthorized,
 			code: connect.CodeUnavailable, message: "OwnSand is unavailable; try again"},
 		{name: "create with rejected key", answer: answerWireUnauthenticated,
 			code: connect.CodeInvalidArgument, message: "invalid ownsand_api_key: OwnSand rejected the key"},
@@ -123,6 +135,55 @@ func TestSetOwnSandLinkDistinguishesIntermediaryUnauthorized(t *testing.T) {
 			}
 			if after := storedLinks(ctx, t, env, org.ID); after != before {
 				t.Fatalf("stored link rows changed from %q to %q", before, after)
+			}
+		})
+	}
+}
+
+// The client of a stored link marks the link INVALID only for an answer that
+// OwnSand sent.
+func TestStoredLinkKeepsItsStateForIntermediaryUnauthorized(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer validationAnswer
+		state  sandrunv1.OwnSandLinkState
+	}{
+		{name: "intermediary plain 401", answer: answerPlainUnauthorized,
+			state: sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE},
+		{name: "intermediary JSON 401", answer: answerCodelessJSONUnauthorized,
+			state: sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE},
+		{name: "rejected key", answer: answerWireUnauthenticated,
+			state: sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_INVALID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			t.Cleanup(cancel)
+			var answer atomic.Int32
+			server := newValidationFixture(t, &answer)
+			var wired layers.Layers
+			env := testenv.New(t, testenv.WithLayerOptions(layers.Options{OwnSand: ownsandclient.SDKFactory{BaseURL: server.URL}}, &wired))
+			env.StopBackground()
+			org := env.NewOrg("stored")
+			if _, err := env.User(org.Admin).OwnSandLink.SetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
+				OrganizationId: org.ID, OwnsandOrganizationId: api.NewID(), OwnsandApiKey: "osk_" + strings.Repeat("o", 43),
+			})); err != nil {
+				t.Fatal(err)
+			}
+			client, _, err := wired.Links.Client(ctx, org.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			answer.Store(int32(tc.answer))
+			if _, err := client.ListDevices(ctx); connect.CodeOf(err) != connect.CodeUnauthenticated {
+				t.Fatalf("ListDevices error = %v, want unauthenticated", err)
+			}
+			var state int16
+			if err := env.DB.Pool.QueryRow(ctx, "SELECT state FROM ownsand_links WHERE organization_id = $1", org.ID).Scan(&state); err != nil {
+				t.Fatal(err)
+			}
+			if got := sandrunv1.OwnSandLinkState(state); got != tc.state {
+				t.Fatalf("link state = %v, want %v", got, tc.state)
 			}
 		})
 	}
