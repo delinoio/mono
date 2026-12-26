@@ -14,6 +14,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 )
 
@@ -49,6 +50,11 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ow
 		return nil, err
 	}
 	var resp *ownsandv1.CreateApiKeyResponse
+	id := newID()
+	// auditID identifies this attempt's audit event, so commit recovery
+	// credits no other creation, see resolveSecretCreateCommit.
+	auditID := newID()
+	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		p, _, err := h.authorize(ctx, tx, orgID, authz.ActionManageAPIKeys)
 		if err != nil {
@@ -65,7 +71,11 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ow
 		if err != nil {
 			return err
 		}
-		id := newID()
+		// The lock is held until COMMIT or ROLLBACK finishes on the server,
+		// so commit recovery can wait for a COMMIT that is still settling.
+		if err := lockAPIKeyCreate(ctx, tx, id); err != nil {
+			return err
+		}
 		key, err := scanAPIKey(tx.QueryRow(ctx, `INSERT INTO api_keys (api_key_id, organization_id, name, secret_sha256, key_prefix, created_by_kind, created_by_id, create_time)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING `+apiKeyColumns,
 			id, orgID, req.Msg.GetName(), secret.Hash, secret.DisplayPrefix, int16(p.Kind), p.ID, h.now()))
@@ -73,16 +83,25 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[ow
 			return err
 		}
 		if err := h.writeAudit(ctx, tx, auditEvent{
-			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_API_KEY_CREATED, Actor: p,
+			ID: auditID, OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_API_KEY_CREATED, Actor: p,
 			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_API_KEY, TargetID: id,
 		}); err != nil {
 			return err
 		}
 		resp = &ownsandv1.CreateApiKeyResponse{ApiKey: key, ApiKeySecret: secret.Value}
+		prepared = true
 		return nil
 	})
 	if err != nil {
-		return nil, h.internal(ctx, "create api key", err)
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The secret exists only in resp,
+		// so returning an error would strand an active key whose secret
+		// nobody holds. The callback succeeds only after its last statement,
+		// so a failure of any statement is a definite rollback: pgx sent no
+		// COMMIT.
+		if !prepared || !db.IsCommitOutcomeUnknown(err) || !h.resolveSecretCreateCommit(ctx, secretRecordAPIKey, orgID, id, auditID, err) {
+			return nil, h.internal(ctx, "create api key", err)
+		}
 	}
 	return connect.NewResponse(resp), nil
 }

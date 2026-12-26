@@ -106,8 +106,9 @@ const (
 const (
 	recoveryLockQuery  = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"
 	recoveryAuditQuery = "SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND audit_event_id = $2)"
-	// secretCreateAuditQuery is the audit lookup of resolveSecretCreateCommit.
-	// It shares the statement-level faults with the organization lookup.
+	// secretCreateAuditQuery is the audit lookup of resolveSecretCreateCommit,
+	// which every creation with a one-time secret uses. It shares the
+	// statement-level faults with the organization lookup.
 	secretCreateAuditQuery = "SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND audit_event_id = $2 AND action = $3"
 )
 
