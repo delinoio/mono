@@ -453,11 +453,33 @@ func mergeUsage(previous, payload []byte) []byte {
 	}
 	for _, m := range []map[string]json.RawMessage{event.Message.Usage, event.Usage} {
 		for k, v := range m {
+			// Anthropic's message_delta can repeat cache_creation with 1-hour
+			// writes counted as 5-minute writes, which would lower their price.
+			// Keep the lifetimes of the first report, as Anthropic advises in
+			// anthropics/anthropic-sdk-typescript#1266, and take only running
+			// totals from later events. Remove this when message_delta reports
+			// the same lifetimes as message_start.
+			if k == "cache_creation" && reportsWrites(snapshot.Usage[k]) {
+				continue
+			}
 			snapshot.Usage[k] = v
 		}
 	}
 	body, _ := json.Marshal(snapshot)
 	return body
+}
+
+// reportsWrites reports whether a cache_creation object counts a written token.
+func reportsWrites(raw json.RawMessage) bool {
+	var lifetimes map[string]int64
+	// A value of another type leaves the other counts readable.
+	_ = json.Unmarshal(raw, &lifetimes)
+	for _, n := range lifetimes {
+		if n > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func keepalive(payload []byte) bool {

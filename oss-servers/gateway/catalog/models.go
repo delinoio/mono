@@ -21,8 +21,8 @@ type Update struct {
 	Features                []string
 	RetiresAt               *time.Time
 	Replacement             string
-	// CachedUSD is the cache-read rate. CacheWriteUSD applies to all cache
-	// lifetimes. Without them, those tokens use the input rate.
+	// CachedUSD is the cache-read rate and CacheWriteUSD the cache-write rate.
+	// metering.Price documents the price of those tokens without them.
 	CachedUSD     string               `json:",omitempty"`
 	CacheWriteUSD string               `json:",omitempty"`
 	Tiers         []metering.PriceTier `json:",omitempty"`

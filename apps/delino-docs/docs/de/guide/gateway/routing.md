@@ -56,7 +56,7 @@ Bei den Gemini-Pfaden ist der Aliasname Teil der URL. Verwenden Sie in einem sol
 | `Context`                                      | Kontextgröße in Tokens. Legen Sie sie bei einem echten Anbieter hier oder im Modellkatalog fest. Ohne Angabe lehnt das Gateway die Route mit `context_limit` ab. Eine Mock-Route verwendet 8192.          |
 | `Features`                                     | Vom Modell unterstützte Funktionen: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Benötigt eine Anfrage eine Funktion, die nicht in der Liste steht, lehnt das Gateway die Route ab. |
 | `InputUSD`, `OutputUSD`                        | Preis in USD pro Token.                                                                                                                                                                                   |
-| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Preis für Cache-Lesevorgänge, Cache-Schreibvorgänge und Reasoning-Tokens. Standardmäßig gilt für den Cache der Eingabepreis und für Reasoning der Ausgabepreis.                                           |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Preise für Cache-Lese- und -Schreibvorgänge und Reasoning. Standard: Eingabepreis für den Cache ([Ausnahmen](#price-tiers)), Ausgabepreis für Reasoning.                                                  |
 | `Tiers`                                        | [Höhere Preise](#price-tiers) für Anfragen mit großer Eingabe.                                                                                                                                            |
 | `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Preis pro Bild, pro Sekunde Audio und pro Sekunde Video.                                                                                                                                                  |
 | `Free`                                         | `true`, wenn die Route kostenlos ist. Sie können diese Einstellung nicht mit einer Preisangabe kombinieren.                                                                                               |
@@ -94,8 +94,9 @@ Einige Modelle kosten ab einer bestimmten Eingabegröße mehr. `Tiers` beschreib
 - Die Eingabegröße umfasst auch Cache-Lese- und -Schreibvorgänge. Das Gateway verwendet die höchste Preisstufe, deren Schwellenwert die Anfrage überschreitet.
 - Eine Route kann höchstens 16 Preisstufen mit aufsteigenden Werten für `AboveInput` haben.
 - Fehlt in einer Preisstufe `InputUSD` oder `OutputUSD`, bleibt für die jeweilige Seite der übliche Preis bestehen. Bei einer Preisstufe mit Eingabepreis, aber ohne Cache-Preis gilt der Eingabepreis auch für den Cache.
-- `CacheWriteUSD` ist ein einziger Preis für alle Cache-Laufzeiten. Wenn Ihre Anwendungen eine längere Laufzeit mit einem höheren Preis verwenden, geben Sie den höheren Preis ein.
-- `CacheWriteUSD` und `Tiers` erfordern eine neuere Version als 0.3.0.
+- Anthropic meldet Cache-Schreibvorgänge in `cache_creation_input_tokens`, mit einer Laufzeit von 5 Minuten oder 1 Stunde. Ohne `CacheWriteUSD` kostet ein 5-Minuten-Schreibvorgang das 1,25-Fache des Eingabepreises. Ein 1-Stunden-Schreibvorgang kostet das 2-Fache des Eingabepreises oder `CacheWriteUSD`, falls dieser Preis höher ist. Ist `CacheWriteUSD` `0`, sind alle Schreibvorgänge kostenlos. Diese Preise gelten für jeden Anbieter, der Cache-Schreibvorgänge auf diese Weise meldet. Berechnet Ihr Anbieter einen anderen Preis, geben Sie ihn in `CacheWriteUSD` ein.
+- Alle anderen Cache-Schreibvorgänge kosten `CacheWriteUSD` oder, ohne diesen Wert, den Eingabepreis.
+- `CacheWriteUSD` und `Tiers` erfordern eine neuere Version als 0.3.0. Die Preise je Cache-Laufzeit erfordern eine neuere Version als 0.6.4.
 
 Die Preise einer Route haben Vorrang vor den Preisen im Modellkatalog. Wenn eine Route `InputUSD` festlegt, verwendet das Gateway für diese Route weder die Cache-Preise noch die Preisstufen des Katalogs.
 

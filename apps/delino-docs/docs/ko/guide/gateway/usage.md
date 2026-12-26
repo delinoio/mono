@@ -45,7 +45,7 @@ printf '%s\n' '{
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-입력과 출력 토큰 수에는 캐시된 토큰과 추론 토큰이 포함됩니다. `CacheWrite`는 제공업체가 캐시에 쓴 토큰 수입니다. 라우트와 [모델 카탈로그](/ko/guide/gateway/providers#models)에 모두 `CachedUSD` 또는 `CacheWriteUSD`가 없으면 게이트웨이는 해당 토큰에 일반 입력 가격을 적용합니다. `ReasoningUSD`가 없으면 출력 가격을 적용합니다.
+입력과 출력 토큰 수에는 캐시된 토큰과 추론 토큰이 포함됩니다. `CacheWrite`는 제공업체가 캐시에 쓴 토큰 수입니다. 라우트와 [모델 카탈로그](/ko/guide/gateway/providers#models)에 모두 `CachedUSD` 또는 `CacheWriteUSD`가 없으면 게이트웨이는 해당 토큰에 일반 입력 가격을 적용합니다. 단, [Anthropic 캐시 쓰기](/ko/guide/gateway/routing#price-tiers)는 예외로, 캐시 수명에 따라 더 높은 가격이 적용됩니다. `ReasoningUSD`가 없으면 출력 가격을 적용합니다.
 
 구독의 경우 비용은 사용량을 정가로 계산한 값이며 제공업체가 청구하는 금액이 아닙니다. 이 값을 요금과 비교하는 방법은 [본인 계정 풀](/ko/guide/gateway/account-pools#usage)을 참고하세요.
 

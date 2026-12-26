@@ -45,7 +45,7 @@ printf '%s\n' '{
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-输入和输出令牌数包含缓存令牌和推理令牌。`CacheWrite` 是提供商写入缓存的令牌数。如果路由和[模型目录](/zh-Hans/guide/gateway/providers#models)都没有 `CachedUSD` 或 `CacheWriteUSD`，网关会对相应的令牌使用常规输入价格。如果没有 `ReasoningUSD`，则使用输出价格。
+输入和输出令牌数包含缓存令牌和推理令牌。`CacheWrite` 是提供商写入缓存的令牌数。如果路由和[模型目录](/zh-Hans/guide/gateway/providers#models)都没有 `CachedUSD` 或 `CacheWriteUSD`，网关会对相应的令牌使用常规输入价格。[Anthropic 缓存写入](/zh-Hans/guide/gateway/routing#price-tiers)除外：其价格更高，并按缓存有效期计算。如果没有 `ReasoningUSD`，则使用输出价格。
 
 对于订阅，费用是按标价计算的用量价值，而不是提供商收取的费用。[自有账号池](/zh-Hans/guide/gateway/account-pools#usage)介绍如何将其与套餐费用进行比较。
 

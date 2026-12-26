@@ -117,6 +117,13 @@ func Parse(body []byte) (Usage, bool) {
 		}
 		u.Input += u.Cached + created
 		u.CacheWrite = created
+		// Anthropic prices these writes by lifetime. Its default lifetime is 5
+		// minutes, so a write without a reported one has it. An OpenAI-style
+		// summary has prompt_tokens and keeps writes without a lifetime.
+		if data["prompt_tokens"] == nil {
+			u.CacheWrite1h = min(count(data.nested("cache_creation"), "ephemeral_1h_input_tokens"), created)
+			u.CacheWrite5m = created - u.CacheWrite1h
+		}
 	}
 	if invalid || !u.valid() {
 		return Usage{}, false

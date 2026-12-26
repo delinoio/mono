@@ -56,7 +56,7 @@ En las rutas de Gemini, el nombre del alias forma parte de la URL. Use únicamen
 | `Context`                                      | Tamaño del contexto en tokens. Para un proveedor real, defínalo aquí o en el catálogo de modelos. Si no hay ningún valor, la puerta de enlace rechaza la ruta con `context_limit`. Una ruta simulada usa 8192.        |
 | `Features`                                     | Características que admite el modelo: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Si una solicitud necesita una característica que no figura en la lista, la puerta de enlace rechaza la ruta. |
 | `InputUSD`, `OutputUSD`                        | Precio en USD por token.                                                                                                                                                                                              |
-| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Precio de las lecturas de caché, las escrituras en caché y los tokens de razonamiento. De forma predeterminada, se aplica el precio de entrada a la caché y el de salida al razonamiento.                             |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Precio de lecturas y escrituras de caché y de razonamiento. Por defecto: precio de entrada para la caché ([excepciones](#price-tiers)) y de salida para razonar.                                                      |
 | `Tiers`                                        | [Precios más altos](#price-tiers) para solicitudes con entradas de gran tamaño.                                                                                                                                       |
 | `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Precio por imagen, por segundo de audio y por segundo de vídeo.                                                                                                                                                       |
 | `Free`                                         | `true` si la ruta no tiene coste. No se puede combinar con un precio.                                                                                                                                                 |
@@ -94,8 +94,9 @@ Algunos modelos cuestan más a partir de cierto tamaño de entrada. `Tiers` desc
 - El tamaño de entrada incluye las lecturas y escrituras de caché. La puerta de enlace usa el tramo más alto que la solicitud supera.
 - Una ruta puede tener como máximo 16 tramos, con valores crecientes de `AboveInput`.
 - Un tramo sin `InputUSD` u `OutputUSD` conserva el precio habitual para el concepto correspondiente. Un tramo con precio de entrada pero sin precio de caché usa su precio de entrada para la caché.
-- `CacheWriteUSD` es un único precio para todas las duraciones de la caché. Si sus aplicaciones usan una duración mayor con un precio más alto, introduzca el precio más alto.
-- `CacheWriteUSD` y `Tiers` requieren una versión posterior a la 0.3.0.
+- Anthropic informa de las escrituras en caché en `cache_creation_input_tokens`, con una duración de 5 minutos o de 1 hora. Sin `CacheWriteUSD`, una escritura de 5 minutos cuesta 1,25 veces el precio de entrada. Una escritura de 1 hora cuesta 2 veces el precio de entrada, o `CacheWriteUSD` si este es más alto. Un `CacheWriteUSD` de `0` hace que todas las escrituras sean gratuitas. Estos precios se aplican a todos los proveedores que informan de las escrituras en caché de esta forma. Si su proveedor cobra otro precio, introdúzcalo en `CacheWriteUSD`.
+- Las demás escrituras en caché cuestan `CacheWriteUSD` o, sin ese valor, el precio de entrada.
+- `CacheWriteUSD` y `Tiers` requieren una versión posterior a la 0.3.0. Los precios según la duración de la caché requieren una versión posterior a la 0.6.4.
 
 Los precios de una ruta tienen prioridad sobre los del catálogo de modelos. Si una ruta define `InputUSD`, la puerta de enlace no usa los precios de caché ni los tramos del catálogo para esa ruta.
 

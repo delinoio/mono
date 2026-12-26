@@ -56,7 +56,7 @@ printf '%s\n' '{
 | `Context`                                      | 上下文大小，以令牌数计。对于真实提供商，请在此处或模型目录中设置。如果未设置，网关会拒绝该路由，原因为 `context_limit`。模拟路由使用 8192。 |
 | `Features`                                     | 模型支持的功能：`streaming`、`tools`、`structured_outputs`、`images`、`reasoning`。如果请求需要的功能不在列表中，网关会拒绝该路由。         |
 | `InputUSD`, `OutputUSD`                        | 每个令牌的价格，以美元计。                                                                                                                  |
-| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | 缓存读取、缓存写入和推理令牌的价格。默认情况下，缓存使用输入价格，推理使用输出价格。                                                        |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | 缓存读取、缓存写入和推理令牌的价格。默认情况下，缓存使用输入价格（[例外](#price-tiers)除外），推理使用输出价格。                            |
 | `Tiers`                                        | 针对输入量较大的请求设置的[更高价格](#price-tiers)。                                                                                        |
 | `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | 每张图片、每秒音频和每秒视频的价格。                                                                                                        |
 | `Free`                                         | 如果路由不产生费用，则设为 `true`。不能同时设置价格。                                                                                       |
@@ -94,8 +94,9 @@ printf '%s\n' '{
 - 输入量包括缓存读取和缓存写入。网关会在请求超过阈值的所有价格档位中选择最高档。
 - 每条路由最多可以设置 16 个价格档位，`AboveInput` 的值必须递增。
 - 如果某个档位未设置 `InputUSD` 或 `OutputUSD`，则相应的输入或输出仍使用常规价格。如果某个档位设置了输入价格但未设置缓存价格，则缓存使用该档位的输入价格。
-- 所有缓存有效期统一使用 `CacheWriteUSD` 指定的价格。如果您的应用程序使用更长的缓存有效期，且相应价格更高，请填写较高的价格。
-- `CacheWriteUSD` 和 `Tiers` 需要高于 0.3.0 的版本。
+- Anthropic 在 `cache_creation_input_tokens` 中报告缓存写入，缓存有效期为 5 分钟或 1 小时。如果未设置 `CacheWriteUSD`，5 分钟写入的价格为输入价格的 1.25 倍。1 小时写入的价格为输入价格的 2 倍；如果 `CacheWriteUSD` 更高，则使用该价格。`CacheWriteUSD` 为 `0` 时，所有写入均免费。这些价格适用于以这种方式报告缓存写入的所有提供商。如果您的提供商采用其他价格，请在 `CacheWriteUSD` 中填写该价格。
+- 其他缓存写入使用 `CacheWriteUSD`；如果未设置，则使用输入价格。
+- `CacheWriteUSD` 和 `Tiers` 需要高于 0.3.0 的版本。按缓存有效期定价需要高于 0.6.4 的版本。
 
 路由价格优先于模型目录中的价格。如果路由设置了 `InputUSD`，网关就不会对该路由使用模型目录中的缓存价格和价格档位。
 

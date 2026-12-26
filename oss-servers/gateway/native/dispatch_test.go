@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
 func TestNativeForward(t *testing.T) {
@@ -507,5 +508,33 @@ func TestConnectionFailureBeforeDispatch(t *testing.T) {
 	res := Dispatch(t.Context(), httptest.NewRecorder(), r, q, Target{BaseURL: srv.URL})
 	if res.Retryable || !res.Uncertain {
 		t.Fatal(res)
+	}
+}
+
+// message_delta can report 1-hour writes as 5-minute writes. The lifetimes of
+// message_start set the price, and the later totals the quantity.
+func TestAnthropicCacheLifetimes(t *testing.T) {
+	const start = `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":3000}`
+	const empty = `"cache_creation_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":0}`
+	for name, tc := range map[string]struct {
+		start, delta string
+		short, long  int64
+	}{
+		"repeated as 5-minute":     {start, `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_5m_input_tokens":3000}`, 0, 3000},
+		"without lifetimes":        {start, `"cache_creation_input_tokens":3500`, 500, 3000},
+		"null lifetimes":           {start, `"cache_creation":null`, 0, 3000},
+		"reported only at the end": {empty, `"cache_creation_input_tokens":3000,"cache_creation":{"ephemeral_1h_input_tokens":3000}`, 0, 3000},
+	} {
+		r, q := parsed(t, "/v1/messages", `{"model":"code","stream":true}`)
+		step := Step{Chunks: []string{
+			"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1000,\"output_tokens\":1," + tc.start + "}}}\n\n",
+			"event: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":20," + tc.delta + "}}\n\n",
+			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+		}}
+		result := Dispatch(t.Context(), httptest.NewRecorder(), r, q, Target{Mock: &step})
+		u, ok := metering.Parse(result.Body)
+		if !ok || u.CacheWrite5m != tc.short || u.CacheWrite1h != tc.long {
+			t.Errorf("%s: %+v %t %s", name, u, ok, result.Body)
+		}
 	}
 }

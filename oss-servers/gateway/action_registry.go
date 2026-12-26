@@ -429,7 +429,7 @@ var inputNotes = schema.Notes{
 		"gateway.credentialInput.Plan":       "Plan of your own account. An empty object removes it.",
 		"gateway.connectInput.ExpiresAt":     "Expiry of the provider key, for alerts.",
 		"gateway.connectInput.Plan":          "Plan of the account. Omit it for the documented windows of the service.",
-		"CacheWriteUSD":                      "USD per token that is written to the provider cache. Without it, the input rate applies.",
+		"CacheWriteUSD":                      "USD per token that is written to the provider cache. Without it, the input rate applies, or 1.25 times that rate to Anthropic-style writes. A 1-hour write costs at least 2 times the input rate unless this rate is 0.",
 		"CachedUSD":                          "USD per token that is read from the provider cache. Without it, the input rate applies.",
 		"Confirmation":                       "Confirmation value of the preview.",
 		"InputUSD":                           "USD per input token as a decimal string. 0.0000025 is 2.50 USD per million tokens.",

@@ -56,7 +56,7 @@ Pour les chemins Gemini, le nom de l’alias fait partie de l’URL. Utilisez un
 | `Context`                                      | Taille du contexte en jetons. Pour un fournisseur réel, définissez-la ici ou dans le catalogue de modèles. Sans cette valeur, la passerelle refuse la route avec le code `context_limit`. Une route simulée utilise 8192. |
 | `Features`                                     | Fonctionnalités prises en charge par le modèle : `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Si une requête nécessite une fonctionnalité absente de la liste, la passerelle refuse la route.       |
 | `InputUSD`, `OutputUSD`                        | Prix en USD par jeton.                                                                                                                                                                                                    |
-| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Prix des lectures et écritures dans le cache et des jetons de raisonnement. Par défaut, le prix d’entrée s’applique au cache et le prix de sortie au raisonnement.                                                        |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Prix des lectures et écritures en cache et du raisonnement. Par défaut : prix d’entrée pour le cache ([exceptions](#price-tiers)), de sortie pour le raisonnement.                                                        |
 | `Tiers`                                        | [Tarifs plus élevés](#price-tiers) pour les requêtes dont l’entrée est volumineuse.                                                                                                                                       |
 | `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Prix par image, par seconde d’audio et par seconde de vidéo.                                                                                                                                                              |
 | `Free`                                         | `true` si la route est gratuite. Ce champ ne peut pas être combiné avec un prix.                                                                                                                                          |
@@ -94,8 +94,9 @@ Certains modèles coûtent plus cher au-delà d’une certaine taille d’entré
 - La taille de l’entrée inclut les lectures et les écritures dans le cache. La passerelle utilise le palier le plus élevé que la requête dépasse.
 - Une route peut comporter jusqu’à 16 paliers, avec des valeurs de `AboveInput` croissantes.
 - Un palier sans `InputUSD` ou `OutputUSD` conserve le tarif habituel pour l’entrée ou la sortie correspondante. Un palier qui définit un prix d’entrée, mais pas de prix pour le cache, applique son prix d’entrée au cache.
-- `CacheWriteUSD` est un prix unique pour toutes les durées de vie du cache. Si vos applications utilisent une durée de vie plus longue à un tarif plus élevé, saisissez le tarif le plus élevé.
-- `CacheWriteUSD` et `Tiers` nécessitent une version ultérieure à la 0.3.0.
+- Anthropic indique les écritures dans le cache dans `cache_creation_input_tokens`, avec une durée de vie de 5 minutes ou d’une heure. Sans `CacheWriteUSD`, une écriture de 5 minutes coûte 1,25 fois le prix d’entrée. Une écriture d’une heure coûte 2 fois le prix d’entrée, ou `CacheWriteUSD` si ce tarif est plus élevé. Avec un `CacheWriteUSD` égal à `0`, toutes les écritures sont gratuites. Ces prix s’appliquent à tous les fournisseurs qui indiquent les écritures dans le cache de cette manière. Si votre fournisseur facture un autre tarif, saisissez-le dans `CacheWriteUSD`.
+- Toutes les autres écritures dans le cache coûtent `CacheWriteUSD` ou, à défaut, le prix d’entrée.
+- `CacheWriteUSD` et `Tiers` nécessitent une version ultérieure à la 0.3.0. Les prix selon la durée de vie du cache nécessitent une version ultérieure à la 0.6.4.
 
 Les prix d’une route sont prioritaires sur ceux du catalogue de modèles. Si une route définit `InputUSD`, la passerelle n’utilise pas les prix du cache ni les paliers du catalogue pour cette route.
 
