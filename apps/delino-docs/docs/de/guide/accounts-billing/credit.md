@@ -14,9 +14,9 @@ Zu diesen Beträgen kommen Steuern hinzu. Sie erhöhen das Guthaben nicht. Alle 
 
 1. Öffnen Sie das Abrechnungskonto und dann die **Übersicht**.
 2. Wählen Sie **Abonnement abschließen**.
-3. Schließen Sie die Zahlung im Checkout von Paddle ab. Paddle speichert die Zahlungsmethode für die nächsten Zahlungen und für Aufladungen.
+3. Schließen Sie die Zahlung im Checkout von Polar ab. Polar speichert die Zahlungsmethode für die nächsten Zahlungen und für Aufladungen.
 
-Der Status lautet **Warten auf Zahlung**, bis Paddle die Zahlung bestätigt, und danach **Aktiv**. Das Guthaben kann kurz nach der Statusänderung erscheinen. Wenn Sie den Checkout vor der Zahlung geschlossen haben, wählen Sie **Checkout fortsetzen**.
+Der Status lautet **Warten auf Zahlung**, bis Polar die Zahlung bestätigt, und danach **Aktiv**. Das Guthaben kann kurz nach der Statusänderung erscheinen. Wenn Sie den Checkout vor der Zahlung geschlossen haben, wählen Sie **Checkout fortsetzen**.
 
 Das Guthaben aus einer Abonnementzahlung entspricht dem Betrag, den Sie vor Steuern und nach Abzug von Rabatten bezahlt haben, höchstens jedoch 10 $. Bei einem Rabatt von 100 % wird kein Guthaben gutgeschrieben.
 
@@ -42,7 +42,9 @@ Für Aufladungen benötigen Sie ein aktives Abonnement. Bei einer Aufladung wird
 2. Geben Sie einen Betrag zwischen 25 $ und 10.000 $ in ganzen Cent ein.
 3. Wählen Sie **Aufladen**, um zu bezahlen.
 
-Die Seite bestätigt, dass Paddle die Aufladung angenommen hat. Das Guthaben erscheint unter **Kontostand**, sobald Paddle die Zahlung bestätigt.
+Die Seite bestätigt, dass Polar die Aufladung angenommen hat. Das Guthaben erscheint unter **Kontostand**, sobald Polar die Zahlung bestätigt.
+
+Wenn die Seite meldet, dass Ihre Bank eine Bestätigung der Zahlung verlangt, wurde noch nichts abgebucht. Wählen Sie **Zahlung bestätigen** und bestätigen Sie die Zahlung auf der Polar-Seite, die sich öffnet. Danach erscheint das Guthaben unter **Kontostand**. Der Link ist eine Stunde lang gültig. Wenn er nicht mehr funktioniert, wählen Sie **Aufladung erneut versuchen**, um einen neuen Link zu erhalten.
 
 Wenn der Ausgang der Zahlung unbekannt ist, öffnen Sie erneut **Aufladen** und wählen Sie **Aufladung erneut versuchen**. Beim erneuten Versuch wird dieselbe Aufladung überprüft, ohne dass Sie erneut belastet werden. Die Seite bietet diese Option 24 Stunden lang und nur so lange an, wie Sie auf der Seite bleiben. Prüfen Sie danach die **Rechnungen**, bevor Sie **Weitere Aufladung vornehmen** wählen, da eine weitere Aufladung eine neue Zahlung auslöst.
 
@@ -81,11 +83,11 @@ Durch die Nutzung kann der Kontostand auch negativ werden, da OwnSand die Nutzun
 
 ## Zahlungsmethode {#payment-method}
 
-Delino Accounts hat keine Seite zum Ändern der Zahlungsmethode. Paddle verwaltet die Zahlungsmethode. Die E-Mails von Paddle zu Ihrem Abonnement enthalten einen Link zum Kundenportal von Paddle, in dem Sie die Zahlungsmethode ändern können.
+Delino Accounts hat keine Seite zum Ändern der Zahlungsmethode. Polar verwaltet die Zahlungsmethode. Die E-Mails von Polar zu Ihrem Abonnement enthalten einen Link zum Kundenportal von Polar, in dem Sie eine Zahlungsmethode hinzufügen und als Standard festlegen können. Polar sendet diese E-Mails an die Person, die das Abonnement abgeschlossen hat.
 
 ## Rechnungen und Zahlungsbelege {#invoices}
 
-Inhaber und Administratoren können unter **Rechnungen** die Zahlungen einsehen, beginnend mit der neuesten. Jede Zeile zeigt die Art der Zahlung, den Betrag ohne Steuern, das Datum und die Transaktions-ID. Wählen Sie **Rechnung öffnen**, um die PDF-Datei von Paddle abzurufen. Der Link ist nur kurz gültig. Öffnen Sie ihn daher jedes Mal über diese Seite.
+Inhaber und Administratoren können unter **Rechnungen** die Zahlungen einsehen, beginnend mit der neuesten. Jede Zeile zeigt die Art der Zahlung, den Betrag ohne Steuern, das Datum und die Transaktions-ID. Wählen Sie **Rechnung öffnen**, um die PDF-Datei von Polar abzurufen. Der Link ist nur kurz gültig. Öffnen Sie ihn daher jedes Mal über diese Seite.
 
 Wenn der Browser das neue Fenster blockiert, öffnet sich die PDF-Datei im aktuellen Tab.
 
@@ -93,7 +95,7 @@ Wenn der Browser das neue Fenster blockiert, öffnet sich die PDF-Datei im aktue
 
 Guthaben ist nicht erstattungsfähig. Das gilt auch für Guthaben, das bei der Kündigung des Abonnements oder beim Löschen des Abrechnungskontos übrig bleibt.
 
-Wenn eine Zahlung dennoch erstattet oder zurückgebucht wird, wird das Guthaben aus diesem Kauf vom Kontostand abgezogen und im Buchungsjournal als **Rückerstattung** ausgewiesen. Der Kontostand kann dadurch negativ werden. In diesem Fall werden die verknüpften Organisationen gesperrt. Wenn Paddle eine Rückbuchung ablehnt, wird das Guthaben als **Stornierung der Rückbuchung** wieder gutgeschrieben.
+Wenn eine Zahlung dennoch erstattet oder zurückgebucht wird, wird das Guthaben aus diesem Kauf vom Kontostand abgezogen und im Buchungsjournal als **Rückerstattung** ausgewiesen. Der Kontostand kann dadurch negativ werden. In diesem Fall werden die verknüpften Organisationen gesperrt. Wenn eine Rückbuchung zugunsten von Delino entschieden wird, wird das Guthaben als **Stornierung der Rückbuchung** wieder gutgeschrieben. Solange eine Rückbuchung offen ist, können Sie kein Guthaben aufladen.
 
 ## E-Mails zur Abrechnung {#emails}
 

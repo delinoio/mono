@@ -23,7 +23,7 @@ Uma conta de faturamento pode pagar pelo uso de mais de uma organização. Cada 
 
 A conta de faturamento exige uma assinatura de US$ 10 por mês. Cada pagamento adiciona até US$ 10 em créditos, de modo que você pode gastar o valor da assinatura com o uso dos serviços. Não há plano gratuito nem período de avaliação.
 
-Os preços não incluem impostos. A Paddle é a responsável legal pelas vendas: processa os pagamentos, acrescenta os impostos e emite as faturas.
+Os preços não incluem impostos. A Polar é a responsável legal pelas vendas: processa os pagamentos, acrescenta os impostos e emite as faturas.
 
 ## Configurar o faturamento {#set-up-billing}
 
@@ -31,8 +31,8 @@ Você precisa de uma conta Delino. Para vincular uma organização, você deve s
 
 1. Entre no [Delino Accounts](https://accounts.delino.io) e abra **Faturamento**.
 2. Selecione **Criar conta de faturamento**, insira um nome e selecione **Criar**. A página da nova conta de faturamento será aberta. Você é o proprietário da conta.
-3. Em **Visão geral**, selecione **Iniciar assinatura**. Conclua o pagamento na página de pagamento da Paddle.
-4. Aguarde até que o status da assinatura seja **Ativa**. A página é atualizada quando a Paddle confirma o pagamento. Os créditos aparecem em **Saldo**, às vezes pouco depois da atualização do status.
+3. Em **Visão geral**, selecione **Iniciar assinatura**. Conclua o pagamento na página de pagamento da Polar.
+4. Aguarde até que o status da assinatura seja **Ativa**. A página é atualizada quando a Polar confirma o pagamento. Os créditos aparecem em **Saldo**, às vezes pouco depois da atualização do status.
 5. No [console do OwnSand](https://ownsand.delino.io), abra a organização, depois **Configurações** e, em seguida, **Faturamento e uso**.
 6. Selecione **Vincular uma conta de faturamento**, escolha a conta de faturamento e selecione **Vincular**.
 

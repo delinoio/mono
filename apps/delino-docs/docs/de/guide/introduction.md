@@ -63,7 +63,7 @@ Am Monatsende zeigt das Abrechnungskonto die OwnSand-Nutzung für all diese Aufg
 | Exportierte Snapshots                                | In einem von Delino verwalteten Speicher. Ein Snapshot verlässt ein Gerät nur, wenn Sie ihn exportieren.                                                                 |
 | Befehlsausgaben und Dateiinhalte                     | Werden direkt zwischen Ihrem Computer und dem Gerät übertragen, sofern das Netzwerk dies zulässt. Andernfalls leitet ein Delino-Relay sie weiter, ohne sie zu speichern. |
 | Organisationen, Mitglieder, Geräte und Sandbox-Liste | Auf den von Delino gehosteten Steuerungsebenen von OwnSand und SandRun.                                                                                                  |
-| Abrechnungskonten, Nutzung, Guthaben und Rechnungen  | In Delino Accounts. Paddle verarbeitet die Zahlungen und speichert die Zahlungsdaten.                                                                                    |
+| Abrechnungskonten, Nutzung, Guthaben und Rechnungen  | In Delino Accounts. Polar verarbeitet die Zahlungen und speichert die Zahlungsdaten.                                                                                     |
 
 ## Quellcode und Lizenzen
 

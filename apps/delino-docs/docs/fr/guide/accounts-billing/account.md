@@ -36,7 +36,7 @@ Chaque console dispose d’un menu **Langue** en haut de la page, accessible ava
 
 - Par défaut, une console utilise la langue de votre navigateur si elle est disponible, et l’anglais dans le cas contraire.
 - Le navigateur enregistre votre choix séparément pour chaque console. Ce choix n’est pas transmis aux autres navigateurs ou appareils.
-- La page de paiement Paddle s’ouvre dans la langue de Delino Accounts.
+- La page de paiement Polar s’ouvre dans la langue de Delino Accounts. Polar ne prend pas en charge le chinois simplifié : dans cette langue, la page de paiement s’affiche en anglais.
 - Les e-mails d’invitation et de facturation sont toujours en anglais. Certains messages d’erreur du serveur sont également en anglais.
 
 Le format des montants et des dates dépend de la langue sélectionnée. Dans les champs de saisie des montants, utilisez toujours un point comme séparateur décimal, par exemple `1,000.00`.
@@ -54,7 +54,7 @@ Vous pouvez effectuer vous-même les opérations suivantes :
 ## Données dans Delino Accounts
 
 - Les membres d’un compte de facturation voient votre nom d’affichage, votre rôle et la date à laquelle vous avez rejoint le compte. Si votre compte n’a pas de nom d’affichage, ils voient votre identifiant utilisateur.
-- Vous saisissez vos informations de paiement uniquement sur la page de paiement Paddle. Delino ne reçoit pas les numéros de carte bancaire.
+- Vous saisissez vos informations de paiement uniquement sur la page de paiement Polar. Delino ne reçoit pas les numéros de carte bancaire.
 - Delino conserve les données d’utilisation, le grand livre comptable, les enregistrements de crédits et les événements d’audit de facturation pendant 7 ans, même après la suppression d’un compte de facturation ou d’une organisation.
 
 ## Étapes suivantes

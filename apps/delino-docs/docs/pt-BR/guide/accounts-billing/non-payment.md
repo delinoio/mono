@@ -57,7 +57,7 @@ Ele também exibe o início do bloqueio e o horário da suspensão. Se nenhuma c
    | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | Nenhuma conta de cobrança vinculada        | O proprietário da organização [vincula uma conta de cobrança](/pt-BR/guide/accounts-billing#set-up-billing).                                                                                            |
    | Sem assinatura ou assinatura **Cancelada** | Um proprietário ou administrador da conta de cobrança [inicia a assinatura](/pt-BR/guide/accounts-billing/credit#start).                                                                                |
-   | **Assinatura inativa**                     | Houve uma falha no pagamento da renovação. [Corrija a forma de pagamento](/pt-BR/guide/accounts-billing/credit#payment-method) e aguarde até que a Paddle efetue a cobrança.                            |
+   | **Assinatura inativa**                     | Houve uma falha no pagamento da renovação. [Corrija a forma de pagamento](/pt-BR/guide/accounts-billing/credit#payment-method) e aguarde até que a Polar efetue a cobrança.                             |
    | O saldo é igual ou inferior a US$ 0        | [Adicione crédito](/pt-BR/guide/accounts-billing/credit#top-up) até que o saldo fique acima de US$ 0. O crédito é usado primeiro para quitar a dívida, portanto, compre um valor superior ao da dívida. |
 
 3. Aguarde alguns minutos. O OwnSand verifica o status da cobrança a cada minuto.

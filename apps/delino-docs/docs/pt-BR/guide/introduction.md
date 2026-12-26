@@ -63,7 +63,7 @@ No fim do mês, a conta de cobrança mostra o uso do OwnSand referente a todas e
 | Snapshots exportados                                           | No armazenamento gerenciado pela Delino. Um snapshot só sai de um dispositivo quando você o exporta.                                                                             |
 | Saída de comandos e conteúdo de arquivos                       | São enviados diretamente entre seu computador e o dispositivo quando a rede permite. Caso contrário, um servidor de retransmissão da Delino encaminha os dados sem armazená-los. |
 | Organizações, membros, dispositivos e lista de sandboxes       | Nos planos de controle do OwnSand e do SandRun, hospedados pela Delino.                                                                                                          |
-| Contas de cobrança, uso, créditos e faturas                    | No Delino Accounts. A Paddle processa os pagamentos e mantém os dados de pagamento.                                                                                              |
+| Contas de cobrança, uso, créditos e faturas                    | No Delino Accounts. A Polar processa os pagamentos e mantém os dados de pagamento.                                                                                               |
 
 ## Código-fonte e licenças
 

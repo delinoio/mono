@@ -53,12 +53,12 @@ It also prints the start of the block and the time of the suspension. If no bill
 1. Find the reason in the banner of the OwnSand console.
 2. Correct it:
 
-   | Reason                           | Solution                                                                                                                                           |
-   | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | No billing account is linked     | The owner of the organization [links a billing account](/guide/accounts-billing#set-up-billing).                                                   |
-   | No subscription, or **Canceled** | An owner or admin of the billing account [starts the subscription](/guide/accounts-billing/credit#start).                                          |
-   | **Subscription inactive**        | A renewal payment failed. [Correct the payment method](/guide/accounts-billing/credit#payment-method), and wait until Paddle collects the payment. |
-   | The balance is $0 or less        | [Add credit](/guide/accounts-billing/credit#top-up) until the balance is above $0. The credit pays the debt first, so buy more than the debt.      |
+   | Reason                           | Solution                                                                                                                                          |
+   | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | No billing account is linked     | The owner of the organization [links a billing account](/guide/accounts-billing#set-up-billing).                                                  |
+   | No subscription, or **Canceled** | An owner or admin of the billing account [starts the subscription](/guide/accounts-billing/credit#start).                                         |
+   | **Subscription inactive**        | A renewal payment failed. [Correct the payment method](/guide/accounts-billing/credit#payment-method), and wait until Polar collects the payment. |
+   | The balance is $0 or less        | [Add credit](/guide/accounts-billing/credit#top-up) until the balance is above $0. The credit pays the debt first, so buy more than the debt.     |
 
 3. Wait a few minutes. OwnSand checks the billing status every minute.
 

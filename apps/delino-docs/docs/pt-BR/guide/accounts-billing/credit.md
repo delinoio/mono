@@ -14,9 +14,9 @@ Os impostos são acrescentados a esses valores e não geram crédito. Todos os p
 
 1. Abra a conta de faturamento e, em seguida, **Visão geral**.
 2. Selecione **Iniciar assinatura**.
-3. Conclua o pagamento no checkout da Paddle. A Paddle salva a forma de pagamento para os próximos pagamentos e para as recargas.
+3. Conclua o pagamento no checkout da Polar. A Polar salva a forma de pagamento para os próximos pagamentos e para as recargas.
 
-O status fica como **Aguardando pagamento** até a Paddle confirmar o pagamento e, em seguida, muda para **Ativa**. O crédito pode aparecer um pouco depois da mudança de status. Se você fechou o checkout antes de pagar, selecione **Continuar checkout**.
+O status fica como **Aguardando pagamento** até a Polar confirmar o pagamento e, em seguida, muda para **Ativa**. O crédito pode aparecer um pouco depois da mudança de status. Se você fechou o checkout antes de pagar, selecione **Continuar checkout**.
 
 O crédito de um pagamento da assinatura corresponde ao valor que você pagou, antes dos impostos e após os descontos, até o limite de US$ 10. Um pagamento com desconto de 100% não adiciona crédito.
 
@@ -42,7 +42,9 @@ As recargas exigem uma assinatura ativa. A recarga é cobrada na forma de pagame
 2. Insira um valor de US$ 25 a US$ 10.000, em centavos inteiros.
 3. Selecione **Recarregar** para pagar.
 
-A página confirma que a Paddle aceitou a recarga. O crédito aparece em **Saldo** quando a Paddle confirma o pagamento.
+A página confirma que a Polar aceitou a recarga. O crédito aparece em **Saldo** quando a Polar confirma o pagamento.
+
+Se a página informar que seu banco pede a confirmação do pagamento, nada foi cobrado ainda. Selecione **Confirmar pagamento** e confirme na página da Polar que é aberta. Depois disso, o crédito aparece em **Saldo**. O link funciona por uma hora. Se ele parar de funcionar, selecione **Tentar recarga novamente** para obter um novo.
 
 Se o resultado do pagamento for desconhecido, abra **Recarregar** novamente e selecione **Tentar recarga novamente**. A nova tentativa verifica a mesma recarga e não gera outra cobrança. A página oferece essa opção por 24 horas e somente enquanto você permanecer nela. Depois disso, consulte **Faturas** antes de selecionar **Fazer outra recarga**, pois uma nova recarga gera uma nova cobrança.
 
@@ -81,11 +83,11 @@ O uso também pode deixar o saldo negativo, pois o OwnSand informa o uso alguns 
 
 ## Forma de pagamento {#payment-method}
 
-O Delino Accounts não tem uma página para alterar a forma de pagamento. A Paddle armazena esses dados. Os e-mails da Paddle sobre sua assinatura contêm um link para o portal do cliente da Paddle, onde você pode alterar a forma de pagamento.
+O Delino Accounts não tem uma página para alterar a forma de pagamento. A Polar armazena esses dados. Os e-mails da Polar sobre sua assinatura contêm um link para o portal do cliente da Polar, onde você pode adicionar uma forma de pagamento e defini-la como padrão. A Polar envia esses e-mails para a pessoa que iniciou a assinatura.
 
 ## Faturas e recibos {#invoices}
 
-Os proprietários e administradores podem abrir **Faturas** para ver os pagamentos, do mais recente ao mais antigo. Cada linha mostra o tipo, o valor sem impostos, a data e o ID da transação. Selecione **Abrir fatura** para obter o arquivo PDF da Paddle. O link funciona por pouco tempo, portanto, abra-o nessa página sempre que precisar.
+Os proprietários e administradores podem abrir **Faturas** para ver os pagamentos, do mais recente ao mais antigo. Cada linha mostra o tipo, o valor sem impostos, a data e o ID da transação. Selecione **Abrir fatura** para obter o arquivo PDF da Polar. O link funciona por pouco tempo, portanto, abra-o nessa página sempre que precisar.
 
 Se o navegador bloquear a nova janela, o PDF será aberto na guia atual.
 
@@ -93,7 +95,7 @@ Se o navegador bloquear a nova janela, o PDF será aberto na guia atual.
 
 O crédito não é reembolsável. Isso inclui o crédito restante quando você cancela a assinatura ou exclui a conta de faturamento.
 
-Se, apesar disso, um pagamento for reembolsado ou estornado, o crédito dessa compra será deduzido do saldo e aparecerá como **Reembolso** no extrato. O saldo pode ficar negativo e, nesse caso, as organizações vinculadas são bloqueadas. Se a Paddle rejeitar um estorno, o crédito será devolvido como **Reversão de estorno**.
+Se, apesar disso, um pagamento for reembolsado ou estornado, o crédito dessa compra será deduzido do saldo e aparecerá como **Reembolso** no extrato. O saldo pode ficar negativo e, nesse caso, as organizações vinculadas são bloqueadas. Se um estorno for decidido a favor da Delino, o crédito será devolvido como **Reversão de estorno**. Enquanto houver um estorno em aberto, não é possível fazer recargas.
 
 ## E-mails de faturamento {#emails}
 

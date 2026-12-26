@@ -36,7 +36,7 @@ Jede Konsole verfügt oben auf der Seite über das Menü **Sprache**, sowohl vor
 
 - Eine Konsole verwendet zunächst die Sprache Ihres Browsers, sofern diese verfügbar ist, andernfalls Englisch.
 - Der Browser speichert Ihre Auswahl für jede Konsole separat. Sie wird nicht auf andere Browser oder Geräte übertragen.
-- Der Paddle-Checkout öffnet sich in der Sprache von Delino Accounts.
+- Der Polar-Checkout öffnet sich in der Sprache von Delino Accounts. Polar unterstützt kein vereinfachtes Chinesisch, daher erscheint der Checkout bei dieser Sprache auf Englisch.
 - E-Mails zu Einladungen und zur Abrechnung sind immer auf Englisch. Einige Fehlermeldungen des Servers sind ebenfalls auf Englisch.
 
 Beträge und Datumsangaben werden entsprechend der ausgewählten Sprache formatiert. Verwenden Sie in Betragsfeldern immer einen Punkt als Dezimaltrennzeichen, zum Beispiel `1,000.00`.
@@ -54,7 +54,7 @@ Folgende Schritte können Sie selbst ausführen:
 ## Daten in Delino Accounts
 
 - Mitglieder eines Abrechnungskontos sehen Ihren Anzeigenamen, Ihre Rolle und Ihr Beitrittsdatum. Wenn Ihr Konto keinen Anzeigenamen hat, sehen sie Ihre Benutzer-ID.
-- Zahlungsdaten geben Sie ausschließlich im Paddle-Checkout ein. Delino erhält keine Kartennummern.
+- Zahlungsdaten geben Sie ausschließlich im Polar-Checkout ein. Delino erhält keine Kartennummern.
 - Delino bewahrt Nutzungsdaten, das Buchungsjournal, Guthabendaten und Audit-Ereignisse zur Abrechnung 7 Jahre lang auf, auch nachdem Sie ein Abrechnungskonto oder eine Organisation gelöscht haben.
 
 ## Nächste Schritte
