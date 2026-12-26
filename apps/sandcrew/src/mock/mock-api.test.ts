@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, createClient } from "@connectrpc/connect";
+import { AgentVendor } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   SessionService,
   TranscriptEventSchema,
 } from "@delino/sandcrew-protos/v1/session_pb";
 import { expect, rs, test } from "@rstest/core";
+import { uuidV7 } from "../api.ts";
 import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
 
 test("seeds every transcript event kind in the designated active session", async () => {
@@ -86,4 +88,55 @@ test("keeps authorization, validation, and the 24-hour replay window", async () 
   } finally {
     rs.useRealTimers();
   }
+});
+
+test("creates one session for each client request ID", async () => {
+  const client = createClient(SessionService, createMockTransport());
+  const organizationId = MOCK_IDS.acme;
+  const create = {
+    organizationId,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    vendor: AgentVendor.CLAUDE_CODE,
+    firstMessage: "hello",
+    clientRequestId: uuidV7(),
+  };
+  const restart = {
+    organizationId,
+    sessionId: MOCK_IDS.endedSession,
+    firstMessage: "go on",
+    clientRequestId: uuidV7(),
+  };
+  const count = async () =>
+    (await client.listSessions({ organizationId, pageSize: 100 })).sessions
+      .length;
+  const before = await count();
+
+  const created = await client.createSession(create);
+  expect((await client.createSession(create)).session?.sessionId).toBe(
+    created.session?.sessionId,
+  );
+  const restarted = await client.restartSessionFromTranscript(restart);
+  expect(
+    (await client.restartSessionFromTranscript(restart)).session?.sessionId,
+  ).toBe(restarted.session?.sessionId);
+
+  // A used ID never serves another request, of either kind.
+  const conflict = { code: Code.InvalidArgument };
+  await expect(
+    client.createSession({ ...create, firstMessage: "other" }),
+  ).rejects.toMatchObject(conflict);
+  await expect(
+    client.restartSessionFromTranscript({
+      ...restart,
+      clientRequestId: create.clientRequestId,
+    }),
+  ).rejects.toMatchObject(conflict);
+  await expect(
+    client.createSession({ ...create, clientRequestId: "" }),
+  ).rejects.toMatchObject(conflict);
+  expect(await count()).toBe(before + 2);
+
+  // A new ID is a new action, also for the same values.
+  await client.createSession({ ...create, clientRequestId: uuidV7() });
+  expect(await count()).toBe(before + 3);
 });
