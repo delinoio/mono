@@ -2,7 +2,7 @@ module github.com/delinoio/mono
 
 go 1.26.1
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	connectrpc.com/connect v1.21.1
