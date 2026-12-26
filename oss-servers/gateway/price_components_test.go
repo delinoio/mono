@@ -48,6 +48,32 @@ func TestReconcileReplacesEstimatedCacheWrites(t *testing.T) {
 	}
 }
 
+// A verified input total that replaces the estimated breakdown must also clear
+// the cache-write lifetimes, or the usage is invalid and cannot be priced.
+func TestReconcileReplacesEstimatedCacheWriteLifetimes(t *testing.T) {
+	t.Parallel()
+	for name, estimate := range map[string]metering.Usage{
+		"five minutes": {Input: 50, CacheWrite: 50, CacheWrite5m: 50},
+		"one hour":     {Input: 50, CacheWrite: 50, CacheWrite1h: 50},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSettlement(t)
+			f.quote.Input, f.quote.CacheWrite = estimate.Input, estimate.CacheWrite
+			f.quote.CacheWrite5m, f.quote.CacheWrite1h = estimate.CacheWrite5m, estimate.CacheWrite1h
+			if err := f.finish(native.Result{Status: 504, Code: "timeout", Uncertain: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.g.reconcile(&f.s, "ws", json.RawMessage(`{"ID":"request","ChargeUSD":"0.00001","Input":20,"Output":2}`), f.now); err != nil {
+				t.Fatal(err)
+			}
+			if u := f.s.Usage.Records["ws"]["request"].Usage; u.Input != 20 || u.CacheWrite != 0 || u.CacheWrite5m != 0 || u.CacheWrite1h != 0 {
+				t.Fatalf("%+v", u)
+			}
+		})
+	}
+}
+
 func TestPlanUsesCatalogCacheAndTierRates(t *testing.T) {
 	t.Parallel()
 	s, a, q, now := plannerFixture()

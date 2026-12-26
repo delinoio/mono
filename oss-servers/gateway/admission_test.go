@@ -195,3 +195,27 @@ func TestRevocationBeforeAdmissionRejects(t *testing.T) {
 		})
 	}
 }
+
+// Content rules cannot inspect encoded audio, so admission refuses a request
+// for audio output.
+func TestContentRulesRefuseAudioOutput(t *testing.T) {
+	t.Parallel()
+	g, person, token, _ := admissionFixture(t)
+	if err := g.db.Update(t.Context(), func(s *state) error {
+		_, err := g.configure(s, person.Actor, person.Workspace, "policy.set", []byte(`{"Guard":{"Rules":[{"ID":"private","Pattern":"sensitive-input","Action":"mask"}]}}`), time.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"coding","messages":[{"role":"user","content":"hi"}],"modalities":["text","audio"],"audio":{"voice":"alloy","format":"wav"}}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden || w.Header().Get("X-Delino-Gateway-Code") != "permission_denied" {
+		t.Fatalf("audio output: %d %s", w.Code, w.Body)
+	}
+	if w := completion(t.Context(), g, token); w.Code != http.StatusOK {
+		t.Fatalf("text output: %d %s", w.Code, w.Body)
+	}
+}
