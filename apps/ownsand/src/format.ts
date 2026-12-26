@@ -30,7 +30,7 @@ import {
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { ACCOUNTS_URL } from "./config.ts";
-import { repeatedLabels } from "./revocation.ts";
+import { distinctLabels } from "./revocation.ts";
 import {
   enumText,
   type MessageKey,
@@ -411,21 +411,17 @@ export function deviceOptionLabel(
 
 /**
  * The text of each option in a Device selector, keyed by device ID. A device
- * names no other device uniquely, so two devices can show the same text. The
- * option text of such a device ends with the full device ID in parentheses,
- * as in the account picker of the billing link dialog. The comparison is
- * exact, so labels that differ only in case stay as they are. The option
- * value stays the device ID.
+ * name is not unique, so two devices can show the same text. The option text
+ * of such a device ends with the full device ID in parentheses, and the check
+ * repeats on the final texts, because a literal name can equal a generated
+ * text (see `distinctLabels`). The comparison is exact, so labels that differ
+ * only in case stay as they are. The option value stays the device ID.
  */
 export function deviceSelectLabels(
   devices: readonly { deviceId: string; label: string }[],
 ): Map<string, string> {
-  const collisions = repeatedLabels(devices.map(({ label }) => label));
-  return new Map(
-    devices.map(({ deviceId, label }) => [
-      deviceId,
-      collisions.has(label) ? `${label} (${deviceId})` : label,
-    ]),
+  return distinctLabels(
+    devices.map(({ deviceId, label }) => ({ id: deviceId, label })),
   );
 }
 
