@@ -226,6 +226,9 @@ for (const [name, lineEnding] of lineEndings) {
 // header may carry trailing whitespace or an inline comment after the colon.
 // A job ID may be a plain, double-quoted or single-quoted YAML key; the map
 // key is always the unquoted ID.
+// GitHub job IDs start with a letter or `_` and then also allow digits and `-`.
+const jobId = "[A-Za-z_][A-Za-z0-9_-]*";
+
 function workflowJobs(
   workflowText = readFileSync(join(root, ".github/workflows/CI.yml"), "utf8"),
 ) {
@@ -236,7 +239,10 @@ function workflowJobs(
   for (const match of workflow
     .slice(jobsStart)
     .matchAll(
-      /^ {2}(["']?)([a-z][a-z0-9-]*)\1:[ \t]*(?:#.*)?\n((?:(?: {4}.*| {2,}#.*)?\n)*)/gm,
+      new RegExp(
+        `^ {2}(["']?)(${jobId})\\1:[ \\t]*(?:#.*)?\\n((?:(?: {4}.*| {2,}#.*)?\\n)*)`,
+        "gm",
+      ),
     )) {
     jobs.set(match[2], match[3]);
   }
@@ -469,7 +475,7 @@ function assertWorkflowAggregates(
   const table = ciResultTable(jobs);
   assert.deepEqual(table, outputs);
   assert.deepEqual(Object.keys(table).sort(), [...calls].sort());
-  const needs = /^ {4}needs:\s*\[([a-z0-9,\s-]+)\]/m.exec(ciResult);
+  const needs = /^ {4}needs:\s*\[([A-Za-z0-9_,\s-]+)\]/m.exec(ciResult);
   assert.ok(needs, "ci-result has no needs list");
   assert.deepEqual(needs[1].split(/[\s,]+/).filter(Boolean), [
     "changes",
@@ -613,6 +619,56 @@ for (const [name, lineEnding] of lineEndings) {
           { code: "ERR_ASSERTION" },
         );
       }
+    }
+  });
+}
+
+for (const [name, lineEnding] of lineEndings) {
+  const main = ciWorkflow.replaceAll("\n", lineEnding);
+
+  test(`CI aggregate assertions cover every supported job ID (${name})`, () => {
+    for (const id of ["Verify_Linux", "_verify2"]) {
+      const call = [
+        `  ${id}:`,
+        "    needs: changes",
+        "    if: needs.changes.outputs.go == 'true'",
+        `    uses: ./.github/workflows/ci-${id}.yml`,
+        "    with:",
+        "      base: ${{ needs.changes.outputs.base }}",
+        "      head: ${{ needs.changes.outputs.head }}",
+        "",
+      ].join(lineEnding);
+      const child = [
+        "on:",
+        "  workflow_call:",
+        "    outputs:",
+        "      Child_Job:",
+        "        value: ${{ jobs.Child_Job.outputs.result || 'skipped' }}",
+        "jobs:",
+        "  Child_Job:",
+        "    runs-on: ubuntu-latest",
+        "    timeout-minutes: 5",
+        "    outputs:",
+        "      result: ${{ job.status }}",
+        "",
+      ].join("\n");
+      const read = (workflow) =>
+        workflow === id ? child : reusableWorkflow(workflow);
+      const added = main.replace("  ci-result:", `${call}  ci-result:`);
+      // The job is in neither `ci-result.needs` nor `job_outputs`.
+      assert.throws(() => assertWorkflowAggregates(added, read), {
+        code: "ERR_ASSERTION",
+      });
+      const wired = added
+        .replace(
+          `        delidev,${lineEnding}`,
+          `        delidev,${lineEnding}        ${id},${lineEnding}`,
+        )
+        .replace('"static": {', `"${id}": {"Child_Job": "go"}, "static": {`);
+      assertWorkflowAggregates(wired, read, {
+        ...expectedJobOutputs,
+        [id]: { Child_Job: "go" },
+      });
     }
   });
 }
