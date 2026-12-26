@@ -6,7 +6,7 @@ SandRun runs GitHub Actions jobs on your devices. When GitHub queues a job with 
 
 You need:
 
-- A GitHub organization on github.com, and an account that can install GitHub Apps in it. Personal accounts and GitHub Enterprise Server are not supported.
+- A GitHub organization on github.com, and a GitHub account with admin access to it, such as an organization owner. SandRun connects the organization only for such an account. Personal accounts and GitHub Enterprise Server are not supported.
 - The owner or admin role in the SandRun organization, and an active [OwnSand link](/guide/sandrun/ownsand-link).
 - An image that meets the [requirements for GitHub Actions jobs](/guide/sandrun/images). The BusyBox base image does not.
 
@@ -22,11 +22,11 @@ The link that **Connect GitHub** opens works once and expires after 10 minutes. 
 
 The app has these permissions:
 
-| Permission                               | Use                                                   |
-| ---------------------------------------- | ----------------------------------------------------- |
-| Organization, self-hosted runners: write | Create and remove runners, and list runner groups     |
-| Repository, actions: read                | Receive an event when a job is queued, starts or ends |
-| Repository, metadata: read               | GitHub requires it for every app                      |
+| Permission                               | Use                                                                                         |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Organization, self-hosted runners: write | Create and remove runners, list runner groups, and check your admin access when you connect |
+| Repository, actions: read                | Receive an event when a job is queued, starts or ends                                       |
+| Repository, metadata: read               | GitHub requires it for every app                                                            |
 
 The app cannot read your code. A job gets access to the repository through its own `GITHUB_TOKEN`, as on any runner.
 

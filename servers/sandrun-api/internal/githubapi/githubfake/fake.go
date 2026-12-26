@@ -4,8 +4,8 @@
 // app webhook sender for sandrun-api tests. It serves, on an httptest server,
 // the endpoints that package githubapi calls: installation state and tokens
 // (it verifies the RS256 app JWT), the organization runner endpoints, the OAuth
-// code exchange, GET /user/installations and the app webhook deliveries
-// with redelivery. Send and SendLost deliver signed webhooks to a target URL
+// code exchange, GET /user/installations, the runner listing with a user
+// access token and the app webhook deliveries with redelivery. Send and SendLost deliver signed webhooks to a target URL
 // and record the deliveries like GitHub, so tests can lose a delivery and
 // let the redelivery job repeat it.
 package githubfake
@@ -88,6 +88,14 @@ type Fake struct {
 	DeleteRequestGate func(ctx context.Context, runnerID int64)
 	// RunnerGroupsGate runs before the fake serves a runner group listing, without the fake lock.
 	RunnerGroupsGate func()
+	// InstallationLookupGate runs before the fake serves an installation lookup, without the fake lock.
+	InstallationLookupGate func()
+	// FailAdminCheck makes the runner listing with a user access token answer
+	// this status (0: normal), with AdminCheckErrorHeaders and
+	// AdminCheckErrorMessage.
+	FailAdminCheck         int
+	AdminCheckErrorHeaders http.Header
+	AdminCheckErrorMessage string
 }
 
 // Installation is a fake installation.
@@ -97,9 +105,11 @@ type Installation struct {
 	// SuspendedAt is when the installation moved from active to suspended. It
 	// is set only while Suspended is true; SetSuspended maintains it.
 	SuspendedAt time.Time
-	// Users can see the installation in GET /user/installations.
-	Users  []string
-	Groups []githubapi.RunnerGroup
+	// Users can see the installation in GET /user/installations. They also
+	// have admin access to the organization, unless NonAdmins lists them.
+	Users     []string
+	NonAdmins []string
+	Groups    []githubapi.RunnerGroup
 	// UserInstallationsAppID overrides app_id in GET /user/installations.
 	// An empty override omits the field.
 	UserInstallationsAppID *json.RawMessage
@@ -401,6 +411,14 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			gate()
 		}
 	}
+	if r.Method == http.MethodGet && len(parts) == 3 && parts[0] == "app" && parts[1] == "installations" {
+		f.mu.Lock()
+		gate := f.InstallationLookupGate
+		f.mu.Unlock()
+		if gate != nil {
+			gate()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	count := func(op string) { f.calls[op]++ }
@@ -547,6 +565,12 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 		writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 		return
 	}
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if user, ok := f.userTokens[token]; ok && op == "list_runners" {
+		f.calls["check_organization_admin"]++
+		f.listRunnersAsUser(w, r, org, user)
+		return
+	}
 	inst, status := f.installationOf(r, org)
 	f.calls[op]++
 	if inst == nil {
@@ -641,6 +665,38 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 	default:
 		writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 	}
+}
+
+// listRunnersAsUser answers the runner listing of a user access token with
+// f.mu held. GitHub allows it only to a user with admin access to the
+// organization.
+func (f *Fake) listRunnersAsUser(w http.ResponseWriter, r *http.Request, org, user string) {
+	if f.FailAdminCheck != 0 {
+		for name, values := range f.AdminCheckErrorHeaders {
+			w.Header()[name] = values
+		}
+		writeJSON(w, f.FailAdminCheck, map[string]string{"message": cmp.Or(f.AdminCheckErrorMessage, "failed")})
+		return
+	}
+	for _, inst := range f.installations {
+		if !strings.EqualFold(inst.Account.Login, org) {
+			continue
+		}
+		if inst.Suspended || !slices.Contains(inst.Users, user) || slices.Contains(inst.NonAdmins, user) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"message": "Must have admin rights to the organization."})
+			return
+		}
+		list := []githubapi.Runner{}
+		for _, x := range f.runners {
+			if x.accountID == inst.Account.ID {
+				list = append(list, x.Runner)
+			}
+		}
+		slices.SortFunc(list, func(a, b githubapi.Runner) int { return cmp.Compare(a.ID, b.ID) })
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "runners": pageOf(r, list)})
+		return
+	}
+	writeJSON(w, http.StatusNotFound, map[string]string{"message": "Not Found"})
 }
 
 func pageOf[T any](r *http.Request, items []T) []T {

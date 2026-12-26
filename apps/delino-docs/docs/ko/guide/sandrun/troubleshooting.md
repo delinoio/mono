@@ -4,18 +4,19 @@
 
 ## 설정
 
-| 메시지 또는 문제                                                                                | 원인 및 해결 방법                                                                                           |
-| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `invalid ownsand_api_key: must be an OwnSand organization API key (osk_...)`                    | 다른 유형의 키를 입력했습니다. 키는 SandRun이 아니라 OwnSand 콘솔에서 만드세요.                             |
-| `invalid ownsand_api_key: OwnSand rejected the key`                                             | 키가 올바르지 않거나 폐기되었습니다. 새 키를 만드세요.                                                      |
-| `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | 조직 ID와 키가 서로 다른 조직의 것입니다.                                                                   |
-| `this OwnSand organization is already linked to another SandRun organization`                   | OwnSand 조직 하나는 SandRun 조직 하나에만 연결할 수 있습니다. 다른 연결을 먼저 해제하세요.                  |
-| **요청 배정이 중단되었습니다**                                                                  | 저장된 API 키를 OwnSand가 거부했습니다. [키를 교체하세요](/ko/guide/sandrun/ownsand-link).                  |
-| **기기 풀**에 **기기 없음** 표시                                                                | OwnSand 조직에 기기가 없습니다. [기기를 추가하세요](/ko/guide/ownsand/quickstart).                          |
-| `invalid state: unknown, expired, already used or created by another user or organization; ...` | GitHub 설치 링크를 만든 지 10분이 넘었거나 이미 사용한 링크입니다. **GitHub 연결**을 다시 선택하세요.       |
-| `the installation is on a personal account; ...`                                                | GitHub 조직에 앱을 설치하세요.                                                                              |
-| `the installation is linked to another SandRun organization`                                    | 먼저 다른 SandRun 조직에서 연결을 해제하세요.                                                               |
-| `invalid source.ownsand_template_id: the linked OwnSand organization has no such template`      | 템플릿 ID가 올바르지 않거나 템플릿이 다른 OwnSand 조직에 있습니다. 스냅샷 ID가 아닌 템플릿 ID를 입력하세요. |
+| 메시지 또는 문제                                                                                | 원인 및 해결 방법                                                                                                                               |
+| ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid ownsand_api_key: must be an OwnSand organization API key (osk_...)`                    | 다른 유형의 키를 입력했습니다. 키는 SandRun이 아니라 OwnSand 콘솔에서 만드세요.                                                                 |
+| `invalid ownsand_api_key: OwnSand rejected the key`                                             | 키가 올바르지 않거나 폐기되었습니다. 새 키를 만드세요.                                                                                          |
+| `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | 조직 ID와 키가 서로 다른 조직의 것입니다.                                                                                                       |
+| `this OwnSand organization is already linked to another SandRun organization`                   | OwnSand 조직 하나는 SandRun 조직 하나에만 연결할 수 있습니다. 다른 연결을 먼저 해제하세요.                                                      |
+| **요청 배정이 중단되었습니다**                                                                  | 저장된 API 키를 OwnSand가 거부했습니다. [키를 교체하세요](/ko/guide/sandrun/ownsand-link).                                                      |
+| **기기 풀**에 **기기 없음** 표시                                                                | OwnSand 조직에 기기가 없습니다. [기기를 추가하세요](/ko/guide/ownsand/quickstart).                                                              |
+| `invalid state: unknown, expired, already used or created by another user or organization; ...` | GitHub 설치 링크를 만든 지 10분이 넘었거나 이미 사용한 링크입니다. **GitHub 연결**을 다시 선택하세요.                                           |
+| GitHub에서 콘솔로 돌아온 후 **이 작업을 수행할 권한이 없습니다.**                               | GitHub 계정에 GitHub 조직의 관리자 액세스 권한이 없습니다. 해당 권한이 있는 사람이 GitHub에서 앱을 제거한 후 **GitHub 연결**을 선택해야 합니다. |
+| `the installation is on a personal account; ...`                                                | GitHub 조직에 앱을 설치하세요.                                                                                                                  |
+| `the installation is linked to another SandRun organization`                                    | 먼저 다른 SandRun 조직에서 연결을 해제하세요.                                                                                                   |
+| `invalid source.ownsand_template_id: the linked OwnSand organization has no such template`      | 템플릿 ID가 올바르지 않거나 템플릿이 다른 OwnSand 조직에 있습니다. 스냅샷 ID가 아닌 템플릿 ID를 입력하세요.                                     |
 
 ## 요청이 대기열에 계속 남아 있는 경우
 

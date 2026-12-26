@@ -6,7 +6,7 @@ SandRun exécute des tâches GitHub Actions sur vos appareils. Lorsque GitHub me
 
 Vous avez besoin des éléments suivants :
 
-- Une organisation GitHub sur github.com et un compte autorisé à y installer des applications GitHub. Les comptes personnels et GitHub Enterprise Server ne sont pas pris en charge.
+- Une organisation GitHub sur github.com et un compte GitHub disposant d’un accès administrateur à cette organisation, par exemple celui d’un propriétaire de l’organisation. SandRun ne connecte l’organisation que pour un tel compte. Les comptes personnels et GitHub Enterprise Server ne sont pas pris en charge.
 - Le rôle de propriétaire ou d’administrateur dans l’organisation SandRun et une [liaison OwnSand](/fr/guide/sandrun/ownsand-link) active.
 - Une image qui répond aux [exigences des tâches GitHub Actions](/fr/guide/sandrun/images). L’image de base BusyBox ne répond pas à ces exigences.
 
@@ -22,11 +22,11 @@ Le lien qu’ouvre **Connecter GitHub** est à usage unique et expire au bout de
 
 L’application dispose des autorisations suivantes :
 
-| Autorisation                                      | Utilisation                                                                              |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Organisation, exécuteurs auto-hébergés : écriture | Créer et supprimer des exécuteurs et répertorier les groupes d’exécuteurs                |
-| Dépôt, actions : lecture                          | Recevoir un événement lorsqu’une tâche est mise en file d’attente, démarre ou se termine |
-| Dépôt, métadonnées : lecture                      | GitHub l’exige pour toutes les applications                                              |
+| Autorisation                                      | Utilisation                                                                                                                         |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Organisation, exécuteurs auto-hébergés : écriture | Créer et supprimer des exécuteurs, répertorier les groupes d’exécuteurs et vérifier votre accès administrateur lors de la connexion |
+| Dépôt, actions : lecture                          | Recevoir un événement lorsqu’une tâche est mise en file d’attente, démarre ou se termine                                            |
+| Dépôt, métadonnées : lecture                      | GitHub l’exige pour toutes les applications                                                                                         |
 
 L’application ne peut pas lire votre code. Une tâche accède au dépôt à l’aide de son propre `GITHUB_TOKEN`, comme sur tout autre exécuteur.
 
