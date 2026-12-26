@@ -651,6 +651,7 @@ function emptyOrg(
     policy: create(AgentVersionPolicySchema, {
       organizationId: id,
       mode: AgentVersionPolicyMode.FOLLOW_DEFAULT,
+      revision: 0n,
     }),
     billing: {
       billingAccountId: undefined,
@@ -2308,6 +2309,8 @@ function createMockTransportFor(
             ),
           ),
           updatedBy: { kind: PrincipalKind.USER, id: userId },
+          // Like the server: every save increments the ordering token.
+          revision: (org.policy.revision ?? 0n) + 1n,
         });
         return { policy: org.policy };
       },
