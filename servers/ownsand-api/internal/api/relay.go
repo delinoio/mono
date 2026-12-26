@@ -20,6 +20,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/internal/clientaddr"
+	"github.com/delinoio/mono/servers/internal/connectcode"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
@@ -602,7 +603,7 @@ func (p *DataPlane) logCall(ctx context.Context, c *relayCall, err error) {
 		slog.String("procedure", c.procedure), slog.String("grant_id", c.grant.ID),
 		slog.String("principal_kind", c.grant.Principal.Kind.String()), slog.String("principal_id", c.grant.Principal.ID),
 		slog.String("organization_id", c.grant.OrgID), slog.String("sandbox_id", c.grant.SandboxID), slog.String("device_id", c.grant.DeviceID),
-		slog.Uint64("stream_id", c.stream.ID), slog.String("code", codeString(err)), slog.Int("frames", c.frames), slog.Int64("bytes", c.bytes),
+		slog.Uint64("stream_id", c.stream.ID), slog.String("code", connectcode.Name(err)), slog.Int("frames", c.frames), slog.Int64("bytes", c.bytes),
 		slog.Int64("duration_ms", time.Since(c.start).Milliseconds()))
 }
 

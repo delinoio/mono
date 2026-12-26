@@ -19,6 +19,7 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/connectcode"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
@@ -239,7 +240,7 @@ func (h *Handler) relayExec(ctx context.Context, sess *session, execID string, o
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		log.WarnContext(ctx, "dev_session_exec_relay_failed", slog.String("code", ownsandclient.Code(err)))
+		log.WarnContext(ctx, "dev_session_exec_relay_failed", slog.String("code", connectcode.Name(err)))
 		return ownsandError(err)
 	}
 	// A successful return can complete after the cutoff, for example while a
@@ -411,7 +412,7 @@ func (h *Handler) ReadDevSessionFile(ctx context.Context, req *connect.Request[s
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		log.WarnContext(ctx, "dev_session_read_failed", slog.String("code", ownsandclient.Code(err)), slog.Int64("bytes", w.bytes))
+		log.WarnContext(ctx, "dev_session_read_failed", slog.String("code", connectcode.Name(err)), slog.Int64("bytes", w.bytes))
 		return fileTransferError(err)
 	}
 	if rotationDue(ctx, streamCtx) {
@@ -786,7 +787,7 @@ func (h *Handler) WriteDevSessionFile(ctx context.Context, req *connect.Request[
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		log.WarnContext(ctx, "dev_session_write_failed", slog.String("code", ownsandclient.Code(err)), slog.Int("size", len(m.GetData())))
+		log.WarnContext(ctx, "dev_session_write_failed", slog.String("code", connectcode.Name(err)), slog.Int("size", len(m.GetData())))
 		return nil, fileTransferError(err)
 	}
 	h.e.Metrics().TransferBytes("upload", strings.TrimPrefix(sess.guestOS.String(), "GUEST_OS_"), int64(len(m.GetData())))

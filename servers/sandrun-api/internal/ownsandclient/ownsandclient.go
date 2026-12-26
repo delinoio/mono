@@ -21,6 +21,7 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/connectcode"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/metrics"
 )
 
@@ -281,26 +282,6 @@ func (s *sdkClient) OpenFileWrite(sandboxID string, p ownsand.FileWriteParams) (
 	return sb.OpenFileWrite(p)
 }
 
-// Code returns the Connect code of an OwnSand call result as the metric and
-// log value ("ok" for nil). An error that carries an explicit Connect code
-// reports that code, even when its cause wraps a context error. Only an error
-// without a Connect code maps a context cancellation or deadline to canceled
-// or deadline_exceeded. Keep this in step with api.codeString.
-func Code(err error) string {
-	var connectErr *connect.Error
-	switch {
-	case err == nil:
-		return "ok"
-	case errors.As(err, &connectErr):
-		return connectErr.Code().String()
-	case errors.Is(err, context.Canceled):
-		return connect.CodeCanceled.String()
-	case errors.Is(err, context.DeadlineExceeded):
-		return connect.CodeDeadlineExceeded.String()
-	}
-	return connect.CodeOf(err).String()
-}
-
 // Instrumented records OwnSand metrics and logs. It calls OnUnauthenticated
 // when OwnSand rejects the key with a wire error, so the link layer marks the link INVALID.
 type Instrumented struct {
@@ -315,7 +296,7 @@ type Instrumented struct {
 // Observe records one call; the data path operations of later layers use it
 // too.
 func (c *Instrumented) Observe(ctx context.Context, rpc string, start time.Time, err error, attrs ...slog.Attr) {
-	code := Code(err)
+	code := connectcode.Name(err)
 	c.Metrics.OwnSandCall(rpc, code)
 	c.logAndInvalidate(ctx, rpc, start, err, code, attrs...)
 }
@@ -344,9 +325,9 @@ func (c *Instrumented) ListDevices(ctx context.Context) ([]*ownsandv1.Device, er
 	start := time.Now()
 	if sdk, ok := c.Inner.(*sdkClient); ok {
 		devices, err := sdk.listDevices(ctx, func(err error) {
-			c.Metrics.OwnSandCall(rpc, Code(err))
+			c.Metrics.OwnSandCall(rpc, connectcode.Name(err))
 		})
-		c.logAndInvalidate(ctx, rpc, start, err, Code(err))
+		c.logAndInvalidate(ctx, rpc, start, err, connectcode.Name(err))
 		return devices, err
 	}
 	devices, err := c.Inner.ListDevices(ctx)
@@ -363,7 +344,7 @@ func (c *Instrumented) TemplateGuestOS(ctx context.Context, templateID string) (
 	loggedRPC := "ListTemplates"
 	if sdk, ok := c.Inner.(*sdkClient); ok {
 		g, err = sdk.templateGuestOS(ctx, templateID, func(rpc string, err error) {
-			c.Metrics.OwnSandCall(rpc, Code(err))
+			c.Metrics.OwnSandCall(rpc, connectcode.Name(err))
 			if err != nil {
 				loggedRPC = rpc
 			}
@@ -372,10 +353,10 @@ func (c *Instrumented) TemplateGuestOS(ctx context.Context, templateID string) (
 		g, err = c.Inner.TemplateGuestOS(ctx, templateID)
 		// An alternate client reports no per-RPC callback, so count the whole
 		// lookup once as ListTemplates. logAndInvalidate below does not count.
-		c.Metrics.OwnSandCall("ListTemplates", Code(err))
+		c.Metrics.OwnSandCall("ListTemplates", connectcode.Name(err))
 	}
 	// Keep one log and at most one key invalidation for the complete lookup.
-	c.logAndInvalidate(ctx, loggedRPC, start, err, Code(err), slog.String("ownsand_template_id", templateID))
+	c.logAndInvalidate(ctx, loggedRPC, start, err, connectcode.Name(err), slog.String("ownsand_template_id", templateID))
 	return g, err
 }
 

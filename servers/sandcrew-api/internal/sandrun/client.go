@@ -15,6 +15,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	rpc "github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/connectcode"
 )
 
 // ActingUserHeader names the user that SandRun authorizes for the call.
@@ -97,7 +98,7 @@ type call struct {
 
 func (c *Client) done(ctx context.Context, k call, err error) {
 	attrs := []slog.Attr{
-		slog.String("rpc", k.name), slog.String("code", codeName(err)),
+		slog.String("rpc", k.name), slog.String("code", connectcode.Name(err)),
 		slog.Int64("duration_ms", time.Since(k.start).Milliseconds()), slog.String("user_id", k.user),
 	}
 	if k.org != "" {
@@ -112,26 +113,8 @@ func (c *Client) done(ctx context.Context, k call, err error) {
 	c.log.LogAttrs(context.WithoutCancel(ctx), slog.LevelInfo, "sandrun_call", attrs...)
 }
 
-func codeName(err error) string {
-	if err == nil {
-		return "ok"
-	}
-	return Code(err).String()
-}
-
 // Code returns the Connect code of err. A bare context error keeps its code.
-func Code(err error) connect.Code {
-	var ce *connect.Error
-	switch {
-	case errors.As(err, &ce):
-		return ce.Code()
-	case errors.Is(err, context.Canceled):
-		return connect.CodeCanceled
-	case errors.Is(err, context.DeadlineExceeded):
-		return connect.CodeDeadlineExceeded
-	}
-	return connect.CodeUnknown
-}
+func Code(err error) connect.Code { return connectcode.Of(err) }
 
 func (c *Client) authorize(ctx context.Context, header http.Header, user string) error {
 	token, err := c.tokens.Token(ctx)
