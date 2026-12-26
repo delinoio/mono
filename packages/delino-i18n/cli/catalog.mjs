@@ -576,6 +576,24 @@ function yamlQuoteStartsScalar(yamlText, index, inFlow) {
   return cursor < 0 || /[[{,:]/u.test(yamlText[cursor]);
 }
 
+// Whether the `[`, `{`, `]` or `}` at `index` opens or closes a flow
+// collection. Inside a flow collection each unquoted one does, because a plain
+// scalar cannot hold them there, whatever precedes it (`[a]`, `['a']`). In
+// block context one opens a collection only where a node starts; elsewhere it
+// is literal text of a plain scalar (`description: see [x]`).
+function isYamlFlowIndicator(yamlText, index, inFlow) {
+  const char = yamlText[index];
+  if (inFlow) return "[{]}".includes(char);
+  if (char !== "[" && char !== "{") return false;
+  const lineStart = yamlText.lastIndexOf("\n", index - 1) + 1;
+  const prefix = yamlText.slice(lineStart, index);
+  return (
+    YAML_BLOCK_SCALAR_PREFIX.test(prefix) ||
+    // The value line of an explicit key (`: [a]`).
+    /^[ \t]*(?:[-?:][ \t]+)+$/u.test(prefix)
+  );
+}
+
 // Finds absolute `link` values in the YAML frontmatter slice. It reads block
 // and flow mappings, quoted keys and quoted values, and skips quoted strings,
 // comments and block scalar bodies so that prose containing `link:` is not a
@@ -596,7 +614,18 @@ function* frontmatterLinkValues(yamlText) {
       index = lineEnd === -1 ? yamlText.length : lineEnd;
       continue;
     }
-    if (!boundary) {
+    if (isYamlFlowIndicator(yamlText, index, flowDepth > 0)) {
+      flowDepth += char === "[" || char === "{" ? 1 : -1;
+      index++;
+      continue;
+    }
+    // A JSON-like flow entry can join its value to the quoted key
+    // (`{"a":"]"}`), and a bracket in that value closes nothing.
+    const adjacentQuote =
+      flowDepth > 0 &&
+      (char === '"' || char === "'") &&
+      /["'\]}]:$/u.test(yamlText.slice(index - 2, index));
+    if (!boundary && !adjacentQuote) {
       index++;
       continue;
     }
@@ -618,6 +647,11 @@ function* frontmatterLinkValues(yamlText) {
       const quote = yamlText[cursor];
       if (flowDepth === 0 && blockScalarEnd(yamlText, cursor) !== -1) {
         // A block scalar value is not a route; the loop skips its body.
+        index = cursor;
+        continue;
+      }
+      if (quote === "[" || quote === "{") {
+        // A collection is not a route. The loop reads its brackets and fields.
         index = cursor;
         continue;
       }
@@ -681,7 +715,11 @@ function* frontmatterLinkValues(yamlText) {
                 ? DestinationSyntax.YamlDoubleQuoted
                 : DestinationSyntax.YamlLiteral,
         };
-      index = Math.max(end, index + key[0].length);
+      // Continue after the closing quote of a quoted value, so that the loop
+      // never reads it as the start of another scalar.
+      const closed =
+        (quote === '"' || quote === "'") && yamlText[end] === quote;
+      index = Math.max(closed ? end + 1 : end, index + key[0].length);
       continue;
     }
     if (
@@ -707,8 +745,6 @@ function* frontmatterLinkValues(yamlText) {
         continue;
       }
     }
-    if (char === "[" || char === "{") flowDepth++;
-    else if ((char === "]" || char === "}") && flowDepth > 0) flowDepth--;
     index++;
   }
 }
