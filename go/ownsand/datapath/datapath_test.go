@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -119,6 +120,13 @@ func TestNewFrameCoversEveryKind(t *testing.T) {
 	if _, err := NewFrame(1, sandboxID, &ownsandv1.Sandbox{}); !errors.Is(err, ErrMalformedFrame) {
 		t.Fatalf("non-payload type: %v", err)
 	}
+	// A typed nil message is an absent payload, not an empty one.
+	for _, sample := range sampleFrames() {
+		typedNil := reflect.Zero(reflect.TypeOf(sample.payload)).Interface().(proto.Message)
+		if f, err := NewFrame(1, sandboxID, typedNil); !errors.Is(err, ErrMalformedFrame) || f != nil {
+			t.Errorf("typed nil %T: frame = %v, err = %v", typedNil, f, err)
+		}
+	}
 }
 
 // supportedKindsFrame builds a SUPPORTED_FRAME_KINDS announcement by hand,
@@ -155,6 +163,9 @@ func TestValidateFrame(t *testing.T) {
 		{"keepalive with sandbox", MustNewFrame(0, sandboxID, &ownsandv1.RelayKeepalive{}), ErrMalformedFrame},
 		{"typed nil exec request", &ownsandv1.DataFrame{StreamId: 1, Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_REQUEST, Payload: (*ownsandv1.DataFrame_ExecRequest)(nil)}, ErrMalformedFrame},
 		{"typed nil keepalive", &ownsandv1.DataFrame{StreamId: 0, Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE, Payload: (*ownsandv1.DataFrame_RelayKeepalive)(nil)}, ErrMalformedFrame},
+		{"nil exec request in wrapper", &ownsandv1.DataFrame{StreamId: 1, Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_REQUEST, Payload: &ownsandv1.DataFrame_ExecRequest{}}, ErrMalformedFrame},
+		{"nil keepalive in wrapper", &ownsandv1.DataFrame{Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_RELAY_KEEPALIVE, Payload: &ownsandv1.DataFrame_RelayKeepalive{}}, ErrMalformedFrame},
+		{"present exec request", &ownsandv1.DataFrame{StreamId: 1, Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_EXEC_REQUEST, Payload: &ownsandv1.DataFrame_ExecRequest{ExecRequest: &ownsandv1.ExecRequest{}}}, nil},
 		{"payload on stream 0", MustNewFrame(0, sandboxID, &ownsandv1.ExecEvent{}), ErrMalformedFrame},
 		{"supported kinds on a stream", supportedKindsFrame(3, ""), ErrMalformedFrame},
 		{"supported kinds with sandbox", supportedKindsFrame(0, sandboxID), ErrMalformedFrame},
