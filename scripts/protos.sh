@@ -216,6 +216,20 @@ record_owner_identity() {
   return 0
 }
 
+# Succeeds unless no process has the PID $1. `kill -0` fails both then (ESRCH)
+# and when the process runs but this user may not signal it (EPERM), for example
+# a run of another user in a shared checkout. Only the error text tells the two
+# apart, so it is read in the C locale. Every failure other than ESRCH counts as
+# an existing process: the user can remove a lock that stays held, but two runs
+# that publish at the same time can lose bindings.
+process_exists() {
+  local pid="$1" failure
+  if failure="$(LC_ALL=C; kill -0 "$pid" 2>&1)"; then
+    return 0
+  fi
+  [[ "$failure" != *"No such process"* ]]
+}
+
 # Succeeds when the process $1 is the running owner at chain position $3 of the
 # lock directory $2. A process that is not running is no owner. A running
 # process whose start time differs from the recorded one reuses the PID of an
@@ -225,7 +239,7 @@ record_owner_identity() {
 # that cannot be read now, or tokens of two methods.
 lock_owner_running() {
   local pid="$1" dir="$2" position="$3" recorded="" current
-  kill -0 "$pid" 2>/dev/null || return 1
+  process_exists "$pid" || return 1
   { read -r recorded < "$dir/start.$position"; } 2>/dev/null || recorded=""
   if [[ -z "$recorded" ]]; then
     return 0
