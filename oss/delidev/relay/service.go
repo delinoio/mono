@@ -15,8 +15,8 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/oss/delidev/internal/store"
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
-	"github.com/delinoio/mono/oss/delidev/proto/v1/delidevv1connect"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
+	"github.com/delinoio/mono/protos/delino/delidev/v1/delidevv1connect"
 )
 
 // maxPushTokenBytes is well above the tokens of both platforms, which do not

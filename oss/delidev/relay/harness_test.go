@@ -18,8 +18,8 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/oss/delidev/internal/testdb"
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
-	"github.com/delinoio/mono/oss/delidev/proto/v1/delidevv1connect"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
+	"github.com/delinoio/mono/protos/delino/delidev/v1/delidevv1connect"
 )
 
 // clock is a clock that a test moves.

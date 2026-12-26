@@ -2,7 +2,7 @@
 
 //! A client for the Connect RPCs of the relay with the JSON codec.
 //!
-//! - Schema: `oss/delidev/proto/v1/relay.proto`
+//! - Schema: `protos/delino/delidev/v1/relay.proto`
 //! - Protocol: <https://connectrpc.com/docs/protocol/>
 //!
 //! The JSON mapping of Protocol Buffers omits fields with a default value, so

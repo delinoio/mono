@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
 )
 
 // glitchTipIssue is a webhook without an identifier.
