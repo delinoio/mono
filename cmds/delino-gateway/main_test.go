@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -158,6 +160,60 @@ func TestTextResultsPreservePrecisionAndOrder(t *testing.T) {
 	err := (options{}).display(&output, []byte(`[{"Name":"A","Budget":9007199254740993},{"Name":"B"}]`))
 	if err != nil || output.String() != "[1]\nBudget: 9007199254740993\nName: A\n[2]\nName: B\n" {
 		t.Fatalf("display %q, err %v", output.String(), err)
+	}
+}
+
+// Format characters are invisible or reorder text in a terminal. They must
+// never reach text output from any depth of a server result.
+func TestTextResultsEscapeNestedValues(t *testing.T) {
+	// The server can send these characters literally or as escapes, and it can
+	// format a nested value over several lines.
+	const hidden = "\u202e\u200b\u007f\u009b\u00a0\U000e0001"
+	nested := "{\"a" + hidden + "\": [\"b" + hidden + "\",\n\t{\"c\": \"d\\u001b\"}]}"
+	for name, data := range map[string]string{
+		"object":      `{"Outer":` + nested + `}`,
+		"list":        `[{"Outer":` + nested + `},["` + hidden + `"],"` + hidden + `"]`,
+		"scalar":      `"` + hidden + `"`,
+		"description": `{"Name":"a","Example":` + nested + `,"InputSchema":` + nested + `}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var out bytes.Buffer
+			var err error
+			if name == "description" {
+				err = printAction(&out, []byte(data))
+			} else {
+				err = (options{}).display(&out, []byte(data))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i := strings.IndexFunc(out.String(), func(r rune) bool { return r != '\n' && !strconv.IsPrint(r) }); i >= 0 {
+				t.Fatalf("literal control or format character in %q", out.String())
+			}
+			for _, escape := range []string{`\u202e`, `\u200b`, `\u007f`, `\u009b`, `\u00a0`, `\udb40\udc01`} {
+				if name != "scalar" && !strings.Contains(out.String(), escape) {
+					t.Errorf("missing %s in %q", escape, out.String())
+				}
+			}
+		})
+	}
+	// A nested value stays a JSON document with the same data.
+	var out bytes.Buffer
+	if err := (options{}).display(&out, []byte(`{"Outer":`+nested+`}`)); err != nil {
+		t.Fatal(err)
+	}
+	var want, got any
+	if err := json.Unmarshal([]byte(nested), &want); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(out.String(), "Outer: ")), &got); err != nil || !reflect.DeepEqual(want, got) {
+		t.Fatalf("nested value %q, %v", out.String(), err)
+	}
+	// JSON mode keeps the data of the server.
+	out.Reset()
+	data := `{"Outer":` + nested + `}`
+	if err := (options{json: true}).display(&out, []byte(data)); err != nil || out.String() != data+"\n" {
+		t.Fatalf("JSON output %q, %v", out.String(), err)
 	}
 }
 

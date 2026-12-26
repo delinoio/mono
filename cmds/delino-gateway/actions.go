@@ -76,12 +76,11 @@ func printAction(out io.Writer, data []byte) error {
 		return err
 	}
 	for _, document := range documents {
-		// Encoding escapes the control characters of a string.
 		text, err := json.MarshalIndent(fields[document.name], "", "  ")
 		if err != nil {
 			return errors.New("invalid action description. Check the gateway version")
 		}
-		if _, err := fmt.Fprintf(out, "%s:\n%s\n", document.title, text); err != nil {
+		if _, err := fmt.Fprintf(out, "%s:\n%s\n", document.title, visibleJSON(text)); err != nil {
 			return err
 		}
 	}
