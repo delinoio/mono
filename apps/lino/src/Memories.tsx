@@ -162,6 +162,10 @@ function ImagePreview({
   return url ? <img className="preview" alt={memory.name} src={url} /> : null;
 }
 
+function sameLinks(a: string[], b: string[]) {
+  return a.length === b.length && a.every((id) => b.includes(id));
+}
+
 function Detail({
   memory,
   bytes,
@@ -171,18 +175,25 @@ function Detail({
   const { t } = useI18n();
   const action = useAction();
   const client = useLino();
+  const [previous, setPrevious] = useState(memory);
   const [title, setTitle] = useState(memory.title);
   const [note, setNote] = useState(memory.userNote);
   const [related, setRelated] = useState(memory.relatedIds);
   const [deleting, setDeleting] = useState(false);
   const candidates = useQuery(LinoService.method.listMemories, { query: "" });
   const choices = candidates.data?.memories ?? [];
+  // Keep unsaved edits, but refresh every field that still matches its source.
+  if (memory !== previous) {
+    setPrevious(memory);
+    if (title === previous.title) setTitle(memory.title);
+    if (note === previous.userNote) setNote(memory.userNote);
+    if (sameLinks(related, previous.relatedIds)) setRelated(memory.relatedIds);
+  }
   const { memoryId } = memory;
   const changed =
     title !== memory.title ||
     note !== memory.userNote ||
-    related.length !== memory.relatedIds.length ||
-    related.some((id) => !memory.relatedIds.includes(id));
+    !sameLinks(related, memory.relatedIds);
   return (
     <article className="stack">
       <div>

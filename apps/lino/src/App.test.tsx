@@ -307,6 +307,38 @@ test("an expired session discards the draft and does not show the previous user'
   expect(screen.queryByDisplayValue("private draft")).toBeNull();
 });
 
+test("Refresh loads mobile shares and external changes without losing local edits", async () => {
+  let memory = {
+    memoryId: "travel",
+    title: "Phone share",
+    original: "Photo",
+    userNote: "Initial note",
+  };
+  let shared = false;
+  mount((method) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories") return { memories: shared ? [memory] : [] };
+    return { memory };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  await screen.findByText(source["memory.empty"]);
+  const refresh = screen.getByRole("button", { name: "Refresh" });
+  shared = true;
+  fireEvent.click(refresh);
+  fireEvent.click(await screen.findByText("Phone share"));
+  fireEvent.input(await screen.findByLabelText("Your note"), {
+    target: { value: "My unsaved draft" },
+  });
+  memory = { ...memory, title: "Other computer", userNote: "Remote note" };
+  fireEvent.click(refresh);
+  await screen.findByRole("heading", { name: "Other computer" });
+  expect(screen.getByDisplayValue("Other computer")).toBeTruthy();
+  expect(screen.getByDisplayValue("My unsaved draft")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "← Memories" }));
+  expect(await screen.findByText("Other computer")).toBeTruthy();
+  expect(screen.getByText("Remote note")).toBeTruthy();
+});
+
 test("memory edits keep the source separate and unlink only the selected related record", async () => {
   const memory = {
     title: "Trip",

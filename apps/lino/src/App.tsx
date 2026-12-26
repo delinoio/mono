@@ -5,7 +5,11 @@ import {
   type GetHomeResponse,
   type Memory,
 } from "@delino/lino-protos/v1/lino_pb";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n, type MessageKey } from "./i18n.ts";
 import { expired, linoTransport, native, type Session } from "./ipc.ts";
@@ -187,6 +191,7 @@ function Home({
   signOut: () => void;
 }) {
   const { t } = useI18n();
+  const cache = useQueryClient();
   const home = useQuery(
     LinoService.method.getHome,
     {},
@@ -219,7 +224,7 @@ function Home({
       sessionId={sessionId}
       stale={home.isError}
       signOut={signOut}
-      refresh={() => void home.refetch()}
+      refresh={() => void cache.invalidateQueries()}
     />
   );
 }
