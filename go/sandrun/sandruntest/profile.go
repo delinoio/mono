@@ -107,6 +107,12 @@ func (p *profileService) CreateRunnerProfile(_ context.Context, req *connect.Req
 	if err := validateRunnerProfileName(in.GetName()); err != nil {
 		return nil, err
 	}
+	if err := definedListEnum("workload_kind", "WorkloadKind", in.GetWorkloadKind(), sandrunv1.WorkloadKind_name); err != nil {
+		return nil, err
+	}
+	if err := definedListEnum("guest_os", "GuestOs", in.GetGuestOs(), sandrunv1.GuestOs_name); err != nil {
+		return nil, err
+	}
 	pr := proto.CloneOf(in)
 	if pr.GetPriority() == sandrunv1.Priority_PRIORITY_UNSPECIFIED {
 		pr.Priority = defaultProfilePriority(pr.GetWorkloadKind())
