@@ -6112,6 +6112,46 @@ describe("settings", () => {
     ).toHaveLength(2);
   });
 
+  test("keeps a secret that another view created after the list was read", async () => {
+    const mock = createMockTransport();
+    const { transport, calls } = recording(mock);
+    renderConsole(`/orgs/${ACME}/settings`, { transport });
+    const list = await screen.findByRole("list", { name: "Session secrets" });
+    await within(list).findByText("GITHUB_TOKEN");
+    // Another tab adds the name. This page's list stays stale.
+    const otherTab = createClient(CredentialService, mock);
+    const { secret: kept } = await otherTab.setSessionSecret({
+      organizationId: ACME,
+      name: "NPM_TOKEN",
+      value: "kept",
+    });
+    expect(within(list).queryByText("NPM_TOKEN")).toBeNull();
+    await click(screen.getByRole("button", { name: "Add secret" }));
+    const dialog = await screen.findByRole("dialog");
+    await type(
+      within(dialog).getByRole("textbox", { name: "Name" }),
+      "NPM_TOKEN",
+    );
+    await type(within(dialog).getByLabelText("Value"), "new-value");
+    await click(within(dialog).getByRole("button", { name: "Save secret" }));
+    expect(
+      await within(dialog).findByText(
+        "This name is already in use. Use Replace on that secret to change its value.",
+      ),
+    ).toBeTruthy();
+    expect(
+      calls.filter((call) => call.method === "SetSessionSecret"),
+    ).toHaveLength(1);
+    const { secrets } = await otherTab.listSessionSecrets({
+      organizationId: ACME,
+    });
+    expect(secrets.find((s) => s.name === "NPM_TOKEN")).toEqual(kept);
+    // The list now shows the secret, so its Replace button is reachable.
+    await waitFor(() =>
+      expect(within(list).getByText("NPM_TOKEN")).toBeTruthy(),
+    );
+  });
+
   test("keeps Add unavailable until the first secret list is complete", async () => {
     const base = createMockTransport();
     const held = holdResponse();

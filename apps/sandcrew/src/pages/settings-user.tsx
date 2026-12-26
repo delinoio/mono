@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import {
   callUnaryMethod,
   useMutation,
@@ -8,6 +9,7 @@ import { CredentialScope } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   CredentialService,
   type SessionSecret,
+  SessionSecretWriteMode,
 } from "@delino/sandcrew-protos/v1/credential_pb";
 import {
   NotificationService,
@@ -268,9 +270,10 @@ function SessionSecretsSection() {
                   ? ("secrets.error.valueTooLarge" as const)
                   : undefined,
           };
-          // Add must not overwrite a listed secret: the service creates or
-          // replaces by exact, case-sensitive name, so Replace is the only
-          // path that changes an existing value.
+          // Add must not overwrite a secret: the service matches names
+          // exactly and case-sensitively, so Replace is the only path that
+          // changes an existing value. This check catches a listed name
+          // before a request; the CREATE write mode covers a stale list.
           if (
             editing === null &&
             !nextErrors.name &&
@@ -280,7 +283,32 @@ function SessionSecretsSection() {
           }
           setErrors(nextErrors);
           if (nextErrors.name || nextErrors.value) return;
-          await set.mutateAsync({ organizationId, name: trimmedName, value });
+          try {
+            await set.mutateAsync({
+              organizationId,
+              name: trimmedName,
+              value,
+              writeMode:
+                editing === null
+                  ? SessionSecretWriteMode.CREATE
+                  : SessionSecretWriteMode.UNSPECIFIED,
+            });
+          } catch (error) {
+            if (
+              editing !== null ||
+              !(error instanceof ConnectError) ||
+              error.code !== Code.AlreadyExists
+            ) {
+              throw error;
+            }
+            // Another view created the name. Show that secret in the list so
+            // that the user can replace it there.
+            void refresh();
+            if (opening.isCurrent()) {
+              setErrors({ name: "secrets.error.nameExists" });
+            }
+            return;
+          }
           // The value never stays in the form after it is saved. A dismissal
           // already cleared it, and a later opening keeps its own draft.
           if (opening.isCurrent()) close();
