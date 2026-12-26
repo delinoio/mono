@@ -576,6 +576,10 @@ func TestLoadRelayOrigin(t *testing.T) {
 		{"scheme", "wss://relay.example", ""},
 		{"no host", "https://", ""},
 		{"port out of range", "https://relay.example:65536", ""},
+		{"port zero", "https://relay.example:0", ""},
+		{"port zero with zeroes", "http://127.0.0.1:000", ""},
+		{"lowest port", "https://relay.example:1", "https://relay.example:1"},
+		{"highest port", "https://relay.example:65535", "https://relay.example:65535"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -583,8 +587,8 @@ func TestLoadRelayOrigin(t *testing.T) {
 			v[EnvRelayOrigin] = tc.value
 			cfg, err := Load(env(v))
 			if tc.want == "" {
-				if err == nil {
-					t.Fatalf("Load(%q) = %q, want an error", tc.value, cfg.RelayOrigin)
+				if err == nil || !strings.Contains(err.Error(), EnvRelayOrigin) {
+					t.Fatalf("Load(%q) = %q, %v; want an error that names %s", tc.value, cfg.RelayOrigin, err, EnvRelayOrigin)
 				}
 				return
 			}

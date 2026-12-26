@@ -565,9 +565,10 @@ func errHostWhitespace(name string) error {
 }
 
 // parseRelayOrigin returns the canonical form of an http or https origin
-// with a host, an optional port and at most a single "/" path. It rejects
-// user information, a query and a fragment, because callers append the
-// RelayService paths to the origin and send their credential to it.
+// with a host, an optional port from 1 through 65535 and at most a single "/"
+// path. It rejects user information, a query and a fragment, because callers
+// append the RelayService paths to the origin and send their credential to it.
+// It rejects port 0, because the SDKs refuse a relay origin with that port.
 func parseRelayOrigin(v string) (string, bool) {
 	u, err := url.Parse(v)
 	if err != nil || !validHTTPURL(u) || (u.Path != "" && u.Path != "/") || u.RawPath != "" || u.RawQuery != "" ||
@@ -575,6 +576,13 @@ func parseRelayOrigin(v string) (string, bool) {
 		// a bare "#" leaves u.Fragment empty, so check both too.
 		u.ForceQuery || u.User != nil || u.Fragment != "" || strings.ContainsAny(v, "?#") {
 		return "", false
+	}
+	// validHTTPURL has already limited the port to a 16-bit number. It and
+	// weborigin.Canonical accept port 0, which no outbound request can use.
+	if port := u.Port(); port != "" {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return "", false
+		}
 	}
 	return weborigin.Canonical(u)
 }
