@@ -1746,14 +1746,6 @@ test("repository deployables use the documented targets", () => {
         "none",
       ],
       [
-        "@servers/delidev-api",
-        "delidev-api",
-        "delidev.api.delino.io",
-        "8080",
-        "http1",
-        "none",
-      ],
-      [
         "@servers/gateway-api",
         "gateway-api",
         "gateway.api.delino.io",

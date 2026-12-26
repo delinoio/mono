@@ -1321,7 +1321,6 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "servers/ownsand-api/internal/db/migrations/0001_initial.sql",
     "servers/accounts-api/internal/db/migrations/00001_billing_accounts.sql",
     "servers/gateway-api/internal/db/migrations/00001_hybrid.sql",
-    "oss/delidev/internal/store/migrations/00001_devices.sql",
     "servers/sandcrew-api/internal/db/migrations/00001_initial.sql",
     "servers/sandrun-api/internal/db/migrations/00001_core.sql",
     "servers/ownsand-api/Dockerfile",
