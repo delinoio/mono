@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
-import type { Transport } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   BillingService,
   type GetBillingStatusResponse,
+  type ListLinkableBillingAccountsResponse,
 } from "@delino/ownsand-protos/v1/billing_pb";
 import { QueryClient } from "@tanstack/react-query";
 import {
@@ -136,6 +137,183 @@ describe("billing link submit guard", () => {
       expect(linkRequests).toHaveLength(1);
       expect(linkRequests[0]).toMatchObject({
         organizationId: MOCK_IDS.acme,
+        billingAccountId: MOCK_IDS.acmeBillingAccount,
+      });
+    },
+    TEST_SETUP_MS + 10_000,
+  );
+});
+
+const newQueryClient = () =>
+  new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: Infinity },
+      mutations: { retry: false },
+    },
+  });
+
+/** The cached query of the accounts that the open link dialog lists. */
+function accountsQuery(queryClient: QueryClient) {
+  // The closed dialog leaves a skipped query without data in the cache.
+  const query = queryClient
+    .getQueryCache()
+    .findAll({
+      queryKey: createConnectQueryKey({
+        schema: BillingService.method.listLinkableBillingAccounts,
+        cardinality: undefined,
+      }),
+    })
+    .find((candidate) => candidate.state.data !== undefined);
+  return query!;
+}
+
+/**
+ * Replaces the cached account list with the accounts that `keep` accepts and
+ * submits in the same turn, so the dialog cannot render the new list first.
+ */
+async function replaceAccountsAndSubmit(
+  queryClient: QueryClient,
+  dialog: HTMLElement,
+  keep: (billingAccountId: string) => boolean,
+) {
+  const { queryKey } = accountsQuery(queryClient);
+  const current =
+    queryClient.getQueryData<ListLinkableBillingAccountsResponse>(queryKey)!;
+  await act(async () => {
+    queryClient.setQueryData<ListLinkableBillingAccountsResponse>(queryKey, {
+      ...current,
+      billingAccounts: current.billingAccounts.filter((account) =>
+        keep(account.billingAccountId),
+      ),
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Link" }));
+  });
+  await settle(100);
+}
+
+describe("billing link account list guard", () => {
+  test(
+    "a list that omits the selected account stops the request before the dialog rerenders",
+    async () => {
+      const { transport, linkRequests } = unlinkedTransport();
+      const queryClient = newQueryClient();
+      renderConsole(SETTINGS, { transport, queryClient });
+      const dialog = await openLinkDialog();
+
+      await replaceAccountsAndSubmit(
+        queryClient,
+        dialog,
+        (id) => id !== MOCK_IDS.acmeBillingAccount,
+      );
+
+      expect(linkRequests).toHaveLength(0);
+      expect(
+        within(dialog).getByText("Choose a billing account."),
+      ).toBeTruthy();
+      const [remaining, ...others] = within(dialog).getAllByRole("radio");
+      expect(others).toHaveLength(0);
+      expect(remaining!.getAttribute("aria-checked")).toBe("false");
+
+      await act(async () => {
+        fireEvent.click(remaining!);
+      });
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Link" }));
+      });
+      await screen.findByRole(
+        "button",
+        { name: "Unlink billing account" },
+        WAIT,
+      );
+
+      expect(linkRequests).toHaveLength(1);
+      expect(linkRequests[0]).toMatchObject({
+        billingAccountId: MOCK_IDS.labBillingAccount,
+      });
+    },
+    TEST_SETUP_MS + 10_000,
+  );
+
+  test(
+    "a new list that keeps the selected account sends one request for it",
+    async () => {
+      const { transport, linkRequests } = unlinkedTransport();
+      const queryClient = newQueryClient();
+      renderConsole(SETTINGS, { transport, queryClient });
+      const dialog = await openLinkDialog();
+
+      await replaceAccountsAndSubmit(
+        queryClient,
+        dialog,
+        (id) => id === MOCK_IDS.acmeBillingAccount,
+      );
+
+      expect(linkRequests).toHaveLength(1);
+      expect(linkRequests[0]).toMatchObject({
+        billingAccountId: MOCK_IDS.acmeBillingAccount,
+      });
+    },
+    TEST_SETUP_MS + 10_000,
+  );
+
+  test(
+    "a terminal list error in the cache stops the request before the dialog rerenders",
+    async () => {
+      const { transport, linkRequests } = unlinkedTransport();
+      const queryClient = newQueryClient();
+      renderConsole(SETTINGS, { transport, queryClient });
+      const dialog = await openLinkDialog();
+
+      await act(async () => {
+        accountsQuery(queryClient).setState({
+          status: "error",
+          error: new ConnectError("denied", Code.PermissionDenied),
+        });
+        fireEvent.click(within(dialog).getByRole("button", { name: "Link" }));
+      });
+      await settle(100);
+
+      expect(linkRequests).toHaveLength(0);
+    },
+    TEST_SETUP_MS + 10_000,
+  );
+
+  test(
+    "a transient list failure keeps the cached selection submittable",
+    async () => {
+      const mock = unlinkedTransport();
+      let failList = false;
+      const transport: Transport = {
+        ...mock.transport,
+        async unary(method, ...rest) {
+          if (failList && method.name === "ListLinkableBillingAccounts") {
+            throw new ConnectError("list unavailable", Code.Unavailable);
+          }
+          return mock.transport.unary(method, ...rest);
+        },
+      };
+      const queryClient = newQueryClient();
+      renderConsole(SETTINGS, { transport, queryClient });
+      const dialog = await openLinkDialog();
+
+      const { queryKey } = accountsQuery(queryClient);
+      failList = true;
+      await act(async () => {
+        await queryClient.refetchQueries({ queryKey, exact: true });
+      });
+      await within(dialog).findByText(/The last refresh failed/, {}, WAIT);
+
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Link" }));
+      });
+      await screen.findByRole(
+        "button",
+        { name: "Unlink billing account" },
+        WAIT,
+      );
+
+      expect(mock.linkRequests).toHaveLength(1);
+      expect(mock.linkRequests[0]).toMatchObject({
         billingAccountId: MOCK_IDS.acmeBillingAccount,
       });
     },
