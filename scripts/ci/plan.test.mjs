@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -39,6 +40,7 @@ import {
   e2eWorkspacePackages,
   isE2eApiInput,
   isE2eInput,
+  isGoInput,
   isLicenseInput,
   isMainPush,
   isScheduledMain,
@@ -1462,6 +1464,7 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
     "cmds/ownsand-agent/images/linux/build-kernel.sh",
     "cmds/ownsand-agent/images/linux/build-image.sh",
+    "cmds/ownsand-agent/images/linux/release-check.sh",
     "cmds/ownsand-agent/images/linux/release-upload.sh",
     "cmds/ownsand-agent/images/linux/.gitattributes",
     "cmds/ownsand-agent/package.json",
@@ -1538,6 +1541,21 @@ for (const [path, selectsLauncherChecks] of [
   });
 }
 
+test("the image scripts that Go tests run select the Go checks", () => {
+  const directory = "cmds/ownsand-agent/images/linux";
+  const names = readdirSync(join(root, directory));
+  const sources = names
+    .filter((name) => name.endsWith("_test.go"))
+    .map((name) => readFileSync(join(root, directory, name), "utf8"))
+    .join("\n");
+  const run = names.filter(
+    (name) => name.endsWith(".sh") && sources.includes(`"${name}"`),
+  );
+  assert.ok(run.includes("release-check.sh"));
+  for (const name of run)
+    assert.equal(isGoInput(`${directory}/${name}`), true, name);
+});
+
 for (const script of [
   "build-image.sh",
   "build-kernel.sh",
@@ -1545,6 +1563,7 @@ for (const script of [
   "build-worker.sh",
   "fetch-kernel-source.sh",
   "fetch-kernel.sh",
+  "release-check.sh",
   "release-upload.sh",
 ]) {
   test(`the image script ${script} selects only the Go checks`, (t) => {
