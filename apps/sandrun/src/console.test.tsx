@@ -6485,6 +6485,58 @@ describe("runner profiles", () => {
     );
   });
 
+  test("rejects duration drafts that only round to the saved values", async () => {
+    const mock = createMockTransport();
+    let saves = 0;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (
+          method.name === RunnerProfileService.method.updateRunnerProfile.name
+        ) {
+          saves += 1;
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+    const label = await screen.findByLabelText("runs-on label of linux-build");
+    await click(
+      within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit linux-build",
+    });
+    const form = within(dialog);
+    const submit = form.getByRole("button", { name: "Save changes" });
+    const name = form.getByRole("textbox", { name: "Name" });
+
+    for (const nextName of ["linux-build", "renamed-build"]) {
+      await type(name, nextName);
+      for (const field of [
+        "Idle TTL (minutes)",
+        "Maximum TTL (hours)",
+        "Maximum queue wait (minutes)",
+      ]) {
+        const input = form.getByLabelText<HTMLInputElement>(field);
+        const saved = input.value;
+        const draft = `${saved}${saved.includes(".") ? "" : "."}00000000000000000001`;
+        expect(Number(draft)).toBe(Number(saved));
+
+        await type(input, draft);
+        await click(submit);
+
+        expect(input.getAttribute("aria-invalid")).toBe("true");
+        expect(
+          form.getByText("Enter a duration in whole milliseconds."),
+        ).toBeTruthy();
+        expect(screen.getByRole("dialog")).toBe(dialog);
+        expect(saves).toBe(0);
+        await type(input, saved);
+      }
+    }
+  });
+
   test.each(["create", "edit"] as const)(
     "keeps the %s dialog open without sending a request for invalid resources",
     async (mode) => {
