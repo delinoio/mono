@@ -1777,6 +1777,9 @@ export function HealthPage({
   open,
 }: PageContext) {
   const [monitorData, setMonitorData] = useState<Values | null>(null);
+  // The reason of the last failed monitor.get. A later failure keeps the data
+  // of an earlier reply.
+  const [monitorError, setMonitorError] = useState("");
   const [budgetAlerts, setBudgetAlerts] = useState<Values[] | null>(null);
   const [auditLogs, setAuditLogs] = useState<Values[] | null>(null);
   const [auditFilter, setAuditFilter] = useState("");
@@ -1792,12 +1795,22 @@ export function HealthPage({
 
   const deliveries = asArray<Values>(monitorData?.Deliveries);
   const heldDeliveries = deliveries.filter((d) => Boolean(d.Held));
+  // Only a current reply can show that there are no rules or deliveries.
+  const monitorLoaded = monitorData !== null && !monitorError;
+  const heldUnknown = !monitorLoaded && heldDeliveries.length === 0;
   const { tabs, active: tab } = pageTabs(requestedTab, [
     { id: "services", label: t("monitoring.serviceHealth") },
     {
       id: "monitoring",
       label: t("monitoring.alertRulesAndWebhooks"),
-      badge: heldDeliveries.length > 0 ? heldDeliveries.length : undefined,
+      // After a failure, a missing badge would read as no held deliveries.
+      badge:
+        heldDeliveries.length > 0
+          ? heldDeliveries.length
+          : monitorError
+            ? "—"
+            : undefined,
+      badgeTone: monitorError ? BadgeTone.Warning : undefined,
     },
     { id: "budgets", label: t("monitoring.budgetAlerts") },
     ...(canAudit
@@ -1808,16 +1821,18 @@ export function HealthPage({
   const subError =
     tab === "budgets" ? budgetError : tab === "audit" ? auditError : "";
 
-  // Best-effort load monitoring summary for held webhook badge
+  // An auxiliary load: a failure does not block the other sub-tabs.
   useEffect(() => {
     if (!session.Workspace || !permissions.includes("view")) return;
     const controller = new AbortController();
     execute(session, "monitor.get", {}, controller.signal)
       .then((res) => {
-        if (!controller.signal.aborted) setMonitorData(asRecord(res.data));
+        if (controller.signal.aborted) return;
+        setMonitorData(asRecord(res.data));
+        setMonitorError("");
       })
-      .catch(() => {
-        // Optional auxiliary fetch.
+      .catch((err) => {
+        if (!controller.signal.aborted) setMonitorError(friendly(err));
       });
     return () => controller.abort();
   }, [session, permissions]);
@@ -1936,11 +1951,15 @@ export function HealthPage({
             />
             <KpiCard
               label={t("monitoring.heldWebhooks")}
-              value={formatNumber(heldDeliveries.length)}
+              value={heldUnknown ? "—" : formatNumber(heldDeliveries.length)}
               caption={
-                heldDeliveries.length > 0
-                  ? t("monitoring.readyForReplay")
-                  : t("monitoring.noFailedDeliveries")
+                monitorError
+                  ? t("monitoring.detailsNotLoaded")
+                  : !monitorLoaded
+                    ? t("monitoring.loadingDetails")
+                    : heldDeliveries.length > 0
+                      ? t("monitoring.readyForReplay")
+                      : t("monitoring.noFailedDeliveries")
               }
             />
           </div>
@@ -2063,10 +2082,25 @@ export function HealthPage({
 
       {tab === "monitoring" && (
         <div className="section-stack">
+          {monitorError ? (
+            <p className="notice" role="alert">
+              {t("monitoring.couldNotLoadDetails", { reason: monitorError })}
+            </p>
+          ) : (
+            !monitorLoaded && (
+              <p className="caption" role="status">
+                {t("monitoring.loadingDetails")}
+              </p>
+            )
+          )}
           <article className="surface-card">
             <div className="card-header">
               <div>
-                <h2>{t("monitoring.alertRules", { count: rules.length })}</h2>
+                <h2>
+                  {monitorLoaded || rules.length > 0
+                    ? t("monitoring.alertRules", { count: rules.length })
+                    : t("monitoring.alertRulesHeading")}
+                </h2>
                 <p className="card-subtitle">
                   {t("monitoring.anomalyIncidentBudgetAndRetirement")}
                 </p>
@@ -2082,9 +2116,11 @@ export function HealthPage({
               )}
             </div>
             {rules.length === 0 ? (
-              <p className="caption">
-                {t("monitoring.noMonitoringAlertRulesConfigured")}
-              </p>
+              monitorLoaded && (
+                <p className="caption">
+                  {t("monitoring.noMonitoringAlertRulesConfigured")}
+                </p>
+              )
             ) : (
               <div className="scroll" tabIndex={0}>
                 <table>
@@ -2146,9 +2182,11 @@ export function HealthPage({
             <div className="card-header">
               <div>
                 <h2>
-                  {t("monitoring.webhookDeliveries", {
-                    count: deliveries.length,
-                  })}
+                  {monitorLoaded || deliveries.length > 0
+                    ? t("monitoring.webhookDeliveries", {
+                        count: deliveries.length,
+                      })
+                    : t("monitoring.webhookDeliveriesHeading")}
                 </h2>
                 <p className="card-subtitle">
                   {t("monitoring.heldDeliveriesPreserveTheirOriginal")}
@@ -2165,9 +2203,11 @@ export function HealthPage({
               )}
             </div>
             {deliveries.length === 0 ? (
-              <p className="caption">
-                {t("monitoring.noWebhookDeliveriesRecorded")}
-              </p>
+              monitorLoaded && (
+                <p className="caption">
+                  {t("monitoring.noWebhookDeliveriesRecorded")}
+                </p>
+              )
             ) : (
               <div className="scroll" tabIndex={0}>
                 <table>
