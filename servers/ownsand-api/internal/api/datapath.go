@@ -368,6 +368,12 @@ func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *own
 			// logs the result alone.
 			if elapsed, ok := p.Grants.Ack(a.GetGrantId(), a.GetResult(), a.GetReplacedGrantId()); ok {
 				attrs = append(attrs, slog.Int64("duration_ms", elapsed.Milliseconds()))
+				// Ack settles the grant, so its outcome is published. An
+				// accepted grant that ends as a limit rejection found no slot
+				// for itself beside its predecessor.
+				if a.GetResult() == ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED && g.Outcome() == grants.OutcomeRejectedLimit {
+					attrs = append(attrs, slog.Bool("principal_limit_reached", true))
+				}
 			}
 		}
 		p.S.Logger.InfoContext(ctx, "relay_grant_ack", attrs...)

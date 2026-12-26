@@ -14,10 +14,13 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
+	"github.com/delinoio/mono/go/ownsand/relaybinding"
+	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -217,5 +220,46 @@ func TestRelayWriteFileReplacementAfterDequeuingResult(t *testing.T) {
 			waitRelayRPC(t, c.env, c.grant, want)
 			c.requireCallFrames(t, 0)
 		})
+	}
+}
+
+// TestRelayReplacementWithoutSwapAtPrincipalLimit checks that a replacement
+// that the agent accepts without naming the swap fails like another grant
+// limit rejection when the principal has no slot for a second grant.
+func TestRelayReplacementWithoutSwapAtPrincipalLimit(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org, agent, sandboxID := runningSandbox(t, env)
+	c := org.OwnerClient
+	var requests []*ownsandv1.ExecRequest
+	var grantIDs []string
+	for range grants.MaxPerPrincipal {
+		// Refill the AuthorizeRelay rate budget of the principal.
+		env.Clock.Advance(200 * time.Millisecond)
+		req := newExec(org.ID, sandboxID)
+		resp, err := authorizeExec(t, c, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requests, grantIDs = append(requests, req), append(grantIDs, resp.GetGrantId())
+	}
+	agent.SetOnGrant(func(g *ownsandv1.RelayGrant) *ownsandv1.RelayGrantAck {
+		return &ownsandv1.RelayGrantAck{GrantId: g.GetGrantId(), Result: ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED}
+	})
+	env.Clock.Advance(2 * time.Second)
+	authID, _ := uuidv7.NewString()
+	_, err := c.DataPath.AuthorizeRelay(t.Context(), connect.NewRequest(&ownsandv1.AuthorizeRelayRequest{
+		OrganizationId: org.ID, SandboxId: sandboxID, OperationKind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_EXEC,
+		OperationId: requests[0].GetExecId(), RequestDigest: relaybinding.ExecDigest(requests[0]), AuthorizationId: authID,
+		ReplacesGrantId: &grantIDs[0],
+	}))
+	if testenv.Code(err) != connect.CodeResourceExhausted || errDetail(err).GetRetryAfter() == nil {
+		t.Fatalf("replacement without the swap at the limit: %v", err)
+	}
+	if n := env.App.Plane.Grants.Len(); n != grants.MaxPerPrincipal {
+		t.Fatalf("grants = %d, want %d", n, grants.MaxPerPrincipal)
+	}
+	if env.App.Plane.Grants.Admittable(grantIDs[0]) == nil {
+		t.Fatal("the predecessor was removed")
 	}
 }
