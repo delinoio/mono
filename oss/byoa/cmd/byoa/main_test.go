@@ -308,15 +308,16 @@ func TestLineWithoutAQuestionAnswersNothing(t *testing.T) {
 	s.waitFor(question)
 	s.resolve("1")
 	s.waitFor("The request closed.\n")
-	// Wait until the question gets no more lines. The pipe returns from the
-	// second write after the reader handled the first line.
+	// Wait until the question gets no more lines. The pipe returns from an
+	// empty write when the reader reads again, so it has handled the line
+	// before. A second line could still reach the next question.
 	for open := true; open; {
 		s.mu.Lock()
 		open = s.lines != nil
 		s.mu.Unlock()
 	}
 	_, _ = io.WriteString(keyboard, "1\n")
-	_, _ = io.WriteString(keyboard, "\n")
+	_, _ = keyboard.Write(nil)
 	s.request("2", "yes")
 	s.waitFor("action 2\n  1) yes\n" + question)
 	// The end of the input rejects the open question.
