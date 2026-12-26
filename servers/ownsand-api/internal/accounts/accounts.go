@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -172,9 +173,13 @@ func sameOrigin(a, b *url.URL) bool {
 }
 
 // effectivePort returns the explicit port of u, or the default port of its
-// scheme.
+// scheme. It writes a TCP port without leading zeros, because 0443 and 443
+// name the same port. A value that is not a TCP port stays as written.
 func effectivePort(u *url.URL) string {
 	if port := u.Port(); port != "" {
+		if number, err := strconv.ParseUint(port, 10, 16); err == nil {
+			return strconv.FormatUint(number, 10)
+		}
 		return port
 	}
 	switch strings.ToLower(u.Scheme) {
