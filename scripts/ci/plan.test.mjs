@@ -41,6 +41,7 @@ import {
   isLicenseInput,
   isMainPush,
   isScheduledMain,
+  isWorkspaceInput,
   main,
   plan,
   releaseOnlyPackageDirs,
@@ -344,6 +345,92 @@ test("skill and rule changes select only their tooling tests", (t) => {
   assert.deepEqual(shared.fixtureTests, []);
 });
 
+test("files that tooling tests read select those tests", async (t) => {
+  const workflows = "scripts/ci/ci-workflows.test.mjs";
+  const delidevRelease = "scripts/ci/delidev-release.test.mjs";
+  const workspaceNode = "scripts/ci/workspace-node.test.mjs";
+  for (const [path, expected] of [
+    [".github/workflows/nightly-tests.yml", [workflows]],
+    [
+      ".github/workflows/ci-e2e.yml",
+      [workflows, "scripts/ci/e2e-summary-cache-outcome.test.mjs"],
+    ],
+    [".github/workflows/ci-delidev.yml", [workflows, delidevRelease]],
+    [
+      "apps/delidev/src-tauri/tauri.conf.json",
+      [
+        delidevRelease,
+        "scripts/ci/deploy-plan.test.mjs",
+        "scripts/ci/native-version.test.mjs",
+      ],
+    ],
+    [
+      "scripts/ci/imported-skills.mjs",
+      ["scripts/ci/imported-skills.test.mjs", workspaceNode],
+    ],
+    ["servers/accounts-api/scripts/dev.mjs", [workspaceNode]],
+    ["servers/ownsand-api/scripts/dev.mjs", [workspaceNode]],
+    ["servers/sandrun-api/scripts/dev.mjs", [workspaceNode]],
+  ]) {
+    await t.test(path, (t) => {
+      for (const selected of expected)
+        assert.ok(existsSync(join(root, selected)), selected);
+      const f = fixture(t);
+      f.write(path);
+      const result = plan(f.cwd, f.base, f.commit());
+      assert.equal(result.fixtures, true);
+      assert.deepEqual(result.fixtureTests, expected);
+    });
+  }
+});
+
+// The repository modules that `entry` loads through static relative imports,
+// with `entry` itself.
+function importClosure(entry) {
+  const modules = new Set([entry]);
+  for (const path of modules) {
+    const source = readFileSync(join(root, path), "utf8");
+    for (const [, specifier] of source.matchAll(
+      /^(?:import|export)\s(?:[^;"']*?\sfrom\s*)?["'](\.{1,2}\/[^"']+)["']/gm,
+    ))
+      modules.add(posix.join(posix.dirname(path), specifier));
+  }
+  return [...modules];
+}
+
+test("the modules that a selected job imports select that job", () => {
+  for (const [entry, selects] of [
+    ["scripts/ci/dependency-licenses.mjs", isLicenseInput],
+    ["scripts/ci/delidev-release.mjs", isDelidevBuildInput],
+    ["oss-servers/gateway/packaging/dependencies.test.mjs", isWorkspaceInput],
+    ["oss-servers/gateway/dev/dev.mjs", isWorkspaceInput],
+  ]) {
+    const modules = importClosure(entry);
+    assert.ok(modules.length > 1, entry);
+    for (const path of modules)
+      assert.equal(selects(path), true, `${entry}: ${path}`);
+  }
+});
+
+test("files that package tasks read outside their package select workspace tasks", () => {
+  for (const path of [
+    "scripts/ci/native-version.mjs",
+    "scripts/ci/repository-rules.mjs",
+    "scripts/ci/source-comments.mjs",
+    "scripts/ci/workspace-packages.mjs",
+    "scripts/ci/nested-license-files.sh",
+    "scripts/ci/server-notices.sh",
+    "LICENSE-APACHE",
+    "NOTICE",
+  ]) {
+    assert.ok(existsSync(join(root, path)), path);
+    assert.equal(isWorkspaceInput(path), true, path);
+  }
+  for (const path of ["scripts/ci/release-binaries.sh", "LICENSE-FSL"]) {
+    assert.equal(isWorkspaceInput(path), false, path);
+  }
+});
+
 test("changesets run independently on adds, renames and deletions", (t) => {
   const f = fixture(t);
   f.write(".changeset/first.md");
@@ -379,6 +466,7 @@ test("release validator inputs select pending changeset validation", (t) => {
     "scripts/ci/workspace-packages.mjs",
     "scripts/ci/entitlements-plist.mjs",
     "scripts/ci/workspace-node.mjs",
+    "apps/delidev/src-tauri/tauri.conf.json",
   ]) {
     f.write(path);
     const head = f.commit();
@@ -1632,10 +1720,24 @@ function assertE2eWorkspacePackages(packages, plannerPackages) {
     packages.map(({ dir, manifest }) => [manifest.name, dir]),
   );
   const workspaceDirs = new Set(packages.map(({ dir }) => dir));
+  const manifests = new Map(
+    packages.map(({ dir, manifest }) => [dir, manifest]),
+  );
   const expected = new Set();
-  for (const { dir, manifest: app } of packages) {
-    if (!dir.startsWith("apps/")) continue;
-    for (const dependencies of [app.dependencies, app.devDependencies]) {
+  // The apps, followed by each workspace package that they reach.
+  const pending = packages.filter(({ dir }) => dir.startsWith("apps/"));
+  const visited = new Set(pending.map(({ dir }) => dir));
+  const addExpected = (targetDir) => {
+    expected.add(`${targetDir}/`);
+    if (visited.has(targetDir)) return;
+    visited.add(targetDir);
+    pending.push({ dir: targetDir, manifest: manifests.get(targetDir) });
+  };
+  for (const { dir, manifest } of pending) {
+    for (const dependencies of [
+      manifest.dependencies,
+      manifest.devDependencies,
+    ]) {
       for (const [key, spec] of Object.entries(dependencies ?? {})) {
         if (typeof spec !== "string" || !spec.startsWith("workspace:"))
           continue;
@@ -1646,12 +1748,12 @@ function assertE2eWorkspacePackages(packages, plannerPackages) {
             workspaceDirs.has(targetDir),
             `${targetDir} is not a workspace package`,
           );
-          expected.add(`${targetDir}/`);
+          addExpected(targetDir);
           continue;
         }
         const name = namedWorkspaceAlias(target) ?? key;
         assert.ok(packageDirs.has(name), `${name} is not a workspace package`);
-        expected.add(`${packageDirs.get(name)}/`);
+        addExpected(packageDirs.get(name));
       }
     }
   }
@@ -1661,6 +1763,27 @@ function assertE2eWorkspacePackages(packages, plannerPackages) {
 test("the e2e workspace packages equal the workspace dependencies of the apps", () => {
   // The planner lists these paths so it can run without installed dependencies.
   assertE2eWorkspacePackages(readWorkspacePackages(root), e2eWorkspacePackages);
+});
+
+test("the e2e workspace comparison follows transitive dependencies", () => {
+  const packages = [
+    {
+      dir: "apps/example",
+      manifest: { name: "app", dependencies: { ui: "workspace:*" } },
+    },
+    {
+      dir: "packages/ui",
+      manifest: { name: "ui", dependencies: { protocol: "workspace:*" } },
+    },
+    { dir: "protos/delino/protocol", manifest: { name: "protocol" } },
+  ];
+  assertE2eWorkspacePackages(packages, [
+    "packages/ui/",
+    "protos/delino/protocol/",
+  ]);
+  assert.throws(() => assertE2eWorkspacePackages(packages, ["packages/ui/"]), {
+    name: "AssertionError",
+  });
 });
 
 test("workspace discovery skips the directories that pnpm ignores", (t) => {
@@ -1844,7 +1967,12 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
         licenses: false,
       };
       if (suite) expected[suite] = true;
-      if (suite === "e2e") expected.e2eApi = true;
+      if (suite === "e2e") {
+        expected.e2eApi = true;
+        expected.fixtureTests.push(
+          "scripts/ci/e2e-summary-cache-outcome.test.mjs",
+        );
+      }
       if (name === "ci-tooling") expected.fixtureTests = [];
       assert.deepEqual(plan(f.cwd, base, head), expected, path);
       base = head;
@@ -2813,6 +2941,9 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     "Cargo.toml",
     "rust-toolchain",
     ".github/workflows/ci-delidev.yml",
+    ".nvmrc",
+    "scripts/ci/delidev-release.mjs",
+    "scripts/ci/workspace-node.mjs",
   ]) {
     assert.equal(isDelidevBuildInput(path), true, path);
   }
@@ -2871,6 +3002,10 @@ test("manifests, lockfiles and the policy select the license check", (t) => {
     "scripts/ci/dependency-licenses.mjs",
     "scripts/ci/dependency-licenses.json",
     ".github/workflows/ci-licenses.yml",
+    ".nvmrc",
+    "rust-toolchain",
+    "scripts/ci/workspace-node.mjs",
+    "scripts/dev/check-changed.mjs",
   ]) {
     const f = fixture(t);
     f.write(path, path.endsWith("package.json") ? "{}\n" : undefined);
@@ -3621,7 +3756,7 @@ for (const relative of [true, false]) {
     const fromRoot = run(f.cwd, "root");
     assert.equal(
       fromRoot.output,
-      "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=false\ndelidev=false\nlicenses=false\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+      "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=false\ndelidev=true\nlicenses=true\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
     );
     for (const directory of startDirectories) {
       assert.deepEqual(
