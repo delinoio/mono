@@ -159,10 +159,21 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 	var observed atomic.Pointer[supervisorReply]
 	// supervisorExited ends when wait has reaped the supervisor.
 	supervisorExited := make(chan struct{})
+	// startupRead ends when the read of the first reply returned.
+	startupRead := make(chan struct{})
+	channel := newSupervisorChannel(controlWrite, replyRead, supervisorSignalTimeout, func() {
+		// The supervisor stopped answering signals. Treat it like a supervisor
+		// that never answered startup: EOF on the control pipe makes a live
+		// supervisor kill the helper, and SIGKILL covers a stuck one. Either
+		// way the runtime learns how the supervisor ended and what that proves
+		// about the helper; a killed supervisor leaves the helper's exit to be
+		// verified by its identity.
+		go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
+	})
 	wait := func() {
 		_ = supervisor.Wait()
 		controlWrite.Close()
-		replyRead.Close()
+		channel.closeReplies(replyRead, startupRead, supervisorWaitDelay)
 		close(supervisorExited)
 	}
 	// verdict is the proof that the original helper exited, for the reaped
@@ -206,17 +217,9 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 		return helperEnd{done: ready, reconfirm: end.reconfirm}
 	}
 
-	channel := newSupervisorChannel(controlWrite, replyRead, supervisorSignalTimeout, func() {
-		// The supervisor stopped answering signals. Treat it like a supervisor
-		// that never answered startup: EOF on the control pipe makes a live
-		// supervisor kill the helper, and SIGKILL covers a stuck one. Either
-		// way the runtime learns how the supervisor ended and what that proves
-		// about the helper; a killed supervisor leaves the helper's exit to be
-		// verified by its identity.
-		go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
-	})
 	ready, err := awaitSupervisorReply(ctx, supervisorStartTimeout, func() (supervisorReply, error) {
 		var reply supervisorReply
+		defer close(startupRead)
 		err := channel.decoder.Decode(&reply)
 		if err == nil && reply.PID > 0 {
 			observed.Store(&reply)
@@ -228,8 +231,8 @@ func startHelper(ctx context.Context, cmd *exec.Cmd, logger *slog.Logger) (helpe
 			// The supervisor may never reply. Return now and let a goroutine
 			// own its cleanup: EOF on the control pipe makes a live
 			// supervisor kill the helper, and SIGKILL covers a stuck one.
-			// wait closes replyRead, which also ends the blocked decode. The
-			// caller keeps the sandbox until end.done shows proof.
+			// The exit of the supervisor ends the blocked decode. The caller
+			// keeps the sandbox until end.done shows proof.
 			go reapUnresponsiveSupervisor(func() { controlWrite.Close() }, func() { _ = supervisor.Process.Kill() }, supervisorExited, supervisorReapGrace)
 			return helperProcess{}, end, err
 		}
