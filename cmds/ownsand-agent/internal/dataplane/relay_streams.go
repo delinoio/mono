@@ -88,7 +88,10 @@ func (r *relay) onFrame(c *rconn, f *ownsandv1.DataFrame) {
 	}
 }
 
-// abortStream ends a stream with an error frame.
+// abortStream ends a stream with an error frame for a protocol violation of
+// the control plane. It reports no outcome of the operation, so it does not
+// mark the grant done: an exec may still run, and the grant keeps to the other
+// release rules.
 func (r *relay) abortStream(c *rconn, id uint64, sandboxID string, code ownsandv1.ErrorCode, msg string) {
 	r.mu.Lock()
 	st := c.streams[id]
@@ -106,7 +109,9 @@ func (r *relay) abortStream(c *rconn, id uint64, sandboxID string, code ownsandv
 		r.rejectStream(c, id, sandboxID, detail)
 		return
 	}
-	r.finishStream(st, &ops.Outcome{Terminal: true}, detail)
+	r.d.logger.Warn("relay stream aborted for a protocol violation",
+		"grant_id", st.g.id, "stream_id", id, "error_code", code.String())
+	r.finishStream(st, nil, detail)
 }
 
 // openStream admits a stream on the active relay connection for a live
