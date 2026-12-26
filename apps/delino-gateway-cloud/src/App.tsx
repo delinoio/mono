@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { setHost, SignInTopBar, Workspace } from "@apps/delino-gateway/embed";
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useSignInOnEntry } from "delino-auth";
 import { type ReactNode, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { HOSTED_ACTIONS } from "./actions.ts";
-import { createApiTransport, createQueryClient, errorMessage } from "./api.ts";
+import { createApiTransport, createQueryClient } from "./api.ts";
 import {
   AuthContextProvider,
   CALLBACK_PATH,
@@ -17,7 +17,7 @@ import {
 } from "./auth.tsx";
 import { CallbackPage } from "./callback.tsx";
 import { ACCOUNTS_URL, type ConsoleConfig } from "./config.ts";
-import { useI18n } from "./i18n.tsx";
+import { type MessageKey, useI18n } from "./i18n.tsx";
 import { InstallationsPage } from "./installations.tsx";
 
 /** The console with the auth provider of its configuration. */
@@ -30,6 +30,12 @@ export function App({ config }: { config: ConsoleConfig }) {
   );
 }
 
+/**
+ * Why the console closed: a key of this app, so that the text follows the
+ * language menu, or the text of the embedded console.
+ */
+type EndNotice = MessageKey | { text: string };
+
 // The access token identifies the user. The console needs this record only to
 // keep its state, so one constant object serves every session.
 const SESSION = { ID: "hosted" };
@@ -37,20 +43,15 @@ const SESSION = { ID: "hosted" };
 /** The console below the auth provider. */
 export function Console({ config }: { config: ConsoleConfig }) {
   const auth = useAuth();
-  const { t } = useI18n();
-  // Keep the token source stable while the auth state changes identity. A
-  // request that ends later uses the language of that time.
-  const [current] = useState(() => ({ auth, t }));
+  // Keep the token source stable while the auth state changes identity.
+  const [current] = useState(() => ({ auth }));
   current.auth = auth;
-  current.t = t;
   // The notice of the sign-in screen after a session ended, or undefined.
-  const [ended, setEnded] = useState<string>();
+  const [ended, setEnded] = useState<EndNotice>();
   const [services] = useState(() => {
     const token = () => current.auth.getAccessToken();
     const transport = createApiTransport(config.apiOrigin, token, () =>
-      setEnded(
-        errorMessage(new ConnectError("", Code.Unauthenticated), current.t),
-      ),
+      setEnded("form.sessionEnded"),
     );
     const queryClient = createQueryClient();
     setHost({
@@ -114,8 +115,8 @@ function Routes({
   onEnd,
 }: {
   config: ConsoleConfig;
-  ended: string | undefined;
-  onEnd: (notice: string) => void;
+  ended: EndNotice | undefined;
+  onEnd: (notice: EndNotice) => void;
 }) {
   const auth = useAuth();
   const { t } = useI18n();
@@ -132,7 +133,7 @@ function Routes({
   async function signOut() {
     setSigningOut(true);
     // Show the retry screen if this fails. The SDK clears the local session first.
-    onEnd("");
+    onEnd({ text: "" });
     await auth.signOut();
     // The browser leaves the page after a successful shared sign-out.
     setSigningOut(false);
@@ -157,7 +158,7 @@ function Routes({
     return (
       <Workspace
         session={SESSION}
-        onReset={(notice) => onEnd(notice ?? "")}
+        onReset={(notice) => onEnd({ text: notice ?? "" })}
         onSignOut={() => void signOut()}
       />
     );
@@ -165,7 +166,7 @@ function Routes({
   return (
     <SignIn
       configured={config.logto !== undefined}
-      notice={ended}
+      notice={typeof ended === "string" ? t(ended) : ended?.text}
       onSignOut={() => void signOut()}
     />
   );

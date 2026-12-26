@@ -317,6 +317,36 @@ test("one language menu translates this app and the embedded console", async () 
   expect(window.localStorage.getItem("delino.language")).toBe("ko");
 });
 
+test("a failed form explains itself in the language that is selected later", async () => {
+  const api = rs.mocked(globalThis.fetch).getMockImplementation()!;
+  rs.mocked(globalThis.fetch).mockImplementation(async (url, init) =>
+    String(url).includes("RegisterInstallation")
+      ? Response.json({ code: "permission_denied" }, { status: 403 })
+      : String(url).includes("CloudService")
+        ? Response.json({})
+        : api(url, init),
+  );
+  await openIn("en", "/#!/installations");
+  await screen.findByText("No installations yet");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Register installation" }),
+  );
+  fireEvent.change(screen.getByLabelText("Name"), {
+    target: { value: "edge" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Register" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Access denied",
+  );
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "ko" },
+  });
+  await screen.findByText(korean["cloud.accessDenied"]);
+  expect(
+    screen.getByLabelText<HTMLInputElement>(consoleKorean["common.name"]).value,
+  ).toBe("edge");
+});
+
 test("the sign-in screen follows the selected language", async () => {
   authenticated = false;
   failStart = true;
@@ -324,7 +354,9 @@ test("the sign-in screen follows the selected language", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe(
     korean["cloud.signInNotStarted"],
   );
-  expect(document.title).toBe(korean["cloud.signInDocumentTitle"]);
+  await waitFor(() =>
+    expect(document.title).toBe(korean["cloud.signInDocumentTitle"]),
+  );
   fireEvent.change(
     screen.getByRole("combobox", { name: consoleKorean["common.language"] }),
     { target: { value: "en" } },
@@ -334,5 +366,7 @@ test("the sign-in screen follows the selected language", async () => {
       name: "Sign in to Delino Gateway Cloud",
     }),
   ).toBeTruthy();
-  expect(document.title).toBe("Sign in · Delino Gateway Cloud");
+  await waitFor(() =>
+    expect(document.title).toBe("Sign in · Delino Gateway Cloud"),
+  );
 });

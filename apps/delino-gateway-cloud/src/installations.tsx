@@ -468,18 +468,17 @@ function DialogForm({
 }) {
   const { t } = useI18n();
   const [pending, setPending] = useState(false);
-  const [problem, setProblem] = useState("");
+  // Keep the error, not its text, so that the text follows the language menu.
+  const [problem, setProblem] = useState<unknown>();
   async function handle(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
     setPending(true);
-    setProblem("");
+    setProblem(undefined);
     try {
       await onSubmit(new FormData(event.currentTarget));
     } catch (error) {
-      setProblem(
-        error instanceof PolicyError ? t(error.key) : errorMessage(error, t),
-      );
+      setProblem(error);
     } finally {
       setPending(false);
     }
@@ -493,9 +492,11 @@ function DialogForm({
           {t("dialog.waitingForAResponse")}
         </p>
       ) : (
-        problem && (
+        problem !== undefined && (
           <p className="notice" role="alert">
-            {problem}
+            {problem instanceof PolicyError
+              ? t(problem.key)
+              : errorMessage(problem, t)}
           </p>
         )
       )}
