@@ -107,7 +107,7 @@ The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the
 ## Security
 
 - The arguments of `serve` are the policy. `serve` resolves symbolic links of `--allow-dir` and of each working directory, compares the results and gives the resolved path to the agent.
-- A session ID and a model name must match a fixed character set and cannot start with `-`, because they become arguments of an agent.
+- A session ID and a model name must match a fixed character set and cannot start with `-`, because they become arguments of an agent. A session ID has at most 1 KiB, the limit of a [reported session ID](protos-byoa-contract.md#framing), so `start_run.session_id` and `run --session` accept each ID that `byoa` reports with these characters. A model name has at most 256 characters.
 - The stderr of an agent is discarded, because it can hold prompts and paths.
 - Error messages never hold text from an agent.
 - `byoa` starts only programs from the search above. It passes its own environment to them.

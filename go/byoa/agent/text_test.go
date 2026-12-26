@@ -127,6 +127,24 @@ func checkHunk(t *testing.T, diff, before, after string) {
 	}
 }
 
+func TestValidSessionID(t *testing.T) {
+	long := strings.Repeat("x", maximumID-1)
+	for _, value := range []string{"a", "opencode/big-pickle", "a" + long} {
+		if !ValidSessionID(value) {
+			t.Errorf("%q must be valid", value)
+		}
+	}
+	for _, value := range []string{"", "-a", "a b", "a\n", "ab" + long} {
+		if ValidSessionID(value) {
+			t.Errorf("%q must not be valid", value)
+		}
+	}
+	// A model name keeps the shorter limit.
+	if !ValidIdentifier("a"+long[:255]) || ValidIdentifier("a"+long[:256]) {
+		t.Error("a model name has at most 256 characters")
+	}
+}
+
 func TestValidIdentifier(t *testing.T) {
 	for _, value := range []string{"opencode/big-pickle", "sonnet[1m]", "01a2-b", "gpt-6.2"} {
 		if !ValidIdentifier(value) {
