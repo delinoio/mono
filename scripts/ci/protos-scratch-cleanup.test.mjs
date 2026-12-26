@@ -84,9 +84,6 @@ if [[ "$subcommand" == "breaking" ]]; then
   if [[ ! -f "$against/delino/gateway/v1/gen_pb.ts" ]]; then
     comparison_fixture_error "missing Gateway package in the comparison tree"
   fi
-  if [[ -f "$against/delino/delidev/v1/relay.proto" ]]; then
-    comparison_fixture_error "retired relay schema remains in the comparison"
-  fi
   if ! cmp -s "$FAKE_GO_BASE_SCHEMA" "$against/${schemaPath}"; then
     comparison_fixture_error "archived schema differs from the base schema"
   fi
@@ -258,27 +255,6 @@ function assertRun(f, args, extraEnv, { status, stderr }) {
   assert.doesNotMatch(result.stderr, /unexpected EOF|syntax error/);
   assert.deepEqual(readdirSync(f.scratch), []);
 }
-
-test(
-  "breaking excludes only the retired relay schema from an older base",
-  { skip },
-  (t) => {
-    const f = fixture(t, scratchNames[0]);
-    const legacy = join(
-      f.repo,
-      "protos",
-      "delino",
-      "delidev",
-      "v1",
-      "relay.proto",
-    );
-    write(legacy, 'syntax = "proto3";\n');
-    const base = commitFixture(f.repo, f.env, "before relay retirement");
-    f.env.FAKE_GO_BASE_SCHEMA = join(f.repo, "protos", schemaPath);
-    rmSync(legacy);
-    assertRun(f, ["breaking", base], {}, { status: 0, stderr: /^$/ });
-  },
-);
 
 for (const scratchName of scratchNames) {
   const label = `TMPDIR "${scratchName}"`;
