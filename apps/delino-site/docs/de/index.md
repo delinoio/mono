@@ -17,12 +17,12 @@ hero:
     alt: Delino-Logo
 features:
   - title: Delino Gateway
-    details: Geben Sie Ihren Anwendungen einen einzigen Endpunkt für Modellanbieter. Ändern Sie Routen, rotieren Sie Zugangsdaten und legen Sie Budgets fest, ohne Ihre Anwendungen anzupassen. Verfügbar als selbst gehostete Entwicklungsvorschau.
+    details: Geben Sie Ihren Anwendungen einen einzigen Endpunkt für Ihre Modellanbieter. Ändern Sie Routen, rotieren Sie Zugangsdaten und legen Sie Budgets fest, ohne Ihre Anwendungen anzupassen. Verfügbar als selbst gehostete Entwicklungsvorschau.
     link: https://docs.delino.io/guide/gateway
   - title: OwnSand
     details: Machen Sie aus Ihren Linux-, macOS- und Windows-Geräten eine private Sandbox-Cloud. Jede Sandbox ist eine virtuelle Maschine, und ihr Datenträger bleibt auf Ihrem Gerät.
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: Führen Sie GitHub-Actions-Jobs, Sitzungen von Coding-Agenten und Entwicklungssitzungen aus einer einzigen Warteschlange aus. Jede Ausführung erhält eine neue Sandbox auf Ihren OwnSand-Geräten.
+    details: Führen Sie GitHub-Actions-Jobs, Sitzungen von Coding-Agenten und Entwicklungssitzungen über eine einzige Warteschlange aus. Jeder Job und jede Sitzung erhält eine neue Sandbox auf Ihren OwnSand-Geräten.
     link: https://docs.delino.io/guide/sandrun
 ---

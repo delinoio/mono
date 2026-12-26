@@ -3,8 +3,8 @@ pageType: home
 
 hero:
   name: Delino
-  text: 自分のハードウェアで使う開発者ツール
-  tagline: 自分で運用するゲートウェイからモデルにリクエストを送信し、隔離されたサンドボックスを作成し、所有するマシンで CI ジョブとコーディングエージェントを実行できます。
+  text: 自分のハードウェアで動かす開発者ツール
+  tagline: 自前のゲートウェイ経由でモデルにリクエストを送り、隔離されたサンドボックスを作成し、自分のマシンで CI ジョブやコーディングエージェントを実行できます。
   actions:
     - theme: brand
       text: ドキュメントを読む
@@ -17,12 +17,12 @@ hero:
     alt: Delinoのロゴ
 features:
   - title: Delino Gateway
-    details: アプリケーションから複数のモデルプロバイダーを 1 つのエンドポイントで利用できます。アプリケーションを変更せずに、ルートの変更、認証情報のローテーション、予算の設定ができます。セルフホスト型の開発プレビュー版として提供しています。
+    details: アプリケーションからは、1 つのエンドポイントで複数のモデルプロバイダーを利用できます。アプリケーションに手を加えずに、ルートの変更、認証情報のローテーション、予算の設定ができます。セルフホスト型の開発プレビュー版として提供しています。
     link: https://docs.delino.io/guide/gateway
   - title: OwnSand
-    details: 所有する Linux、macOS、Windows デバイスをプライベートなサンドボックスクラウドに変えます。各サンドボックスは仮想マシンで、ディスクはデバイスに残ります。
+    details: お持ちの Linux、macOS、Windows デバイスをプライベートなサンドボックスクラウドに変えます。各サンドボックスは仮想マシンで、ディスクはデバイスに残ります。
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: GitHub Actions ジョブ、コーディングエージェントのセッション、開発セッションを 1 つのキューから実行します。それぞれに OwnSand デバイス上の新しいサンドボックスが割り当てられます。
+    details: GitHub Actions ジョブ、コーディングエージェントのセッション、開発セッションを 1 つのキューから実行できます。ジョブやセッションごとに、OwnSand デバイス上に新しいサンドボックスが用意されます。
     link: https://docs.delino.io/guide/sandrun
 ---
