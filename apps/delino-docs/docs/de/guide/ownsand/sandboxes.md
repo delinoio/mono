@@ -16,7 +16,7 @@ Sie benötigen ein Gerät, das online ist, für das Limits festgelegt sind und a
 ### Mit der CLI
 
 ```sh
-ownsand sandbox create \
+delino ownsand sandbox create \
   --image linux \
   --vcpu 2 --memory 4096 --disk 20 \
   --idle-ttl 1h --max-ttl 24h \
@@ -28,8 +28,8 @@ Der Befehl wartet, bis die Sandbox ausgeführt wird. Wenn der Start der Sandbox 
 Verwenden Sie in einem Skript die JSON-Ausgabe:
 
 ```bash
-sandbox_id="$(ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
-  --idle-ttl 1h --max-ttl 24h --format json | jq -r .sandbox_id)"
+sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
+  --idle-ttl 1h --max-ttl 24h --output json | jq -r .sandbox_id)"
 ```
 
 ## Optionen zum Erstellen {#options}
@@ -78,7 +78,7 @@ Wenn derzeit kein Gerät passt, später aber eines passen könnte, lautet der Fe
 | **Fehlgeschlagen**   | `SANDBOX_STATE_FAILED`      | Die Sandbox konnte nicht gestartet werden oder ging auf dem Gerät verloren. Ihre Festplatte wurde gelöscht               |
 | **Nicht erreichbar** | `SANDBOX_STATE_UNREACHABLE` | Das Gerät ist offline. OwnSand zeigt auch den letzten bekannten Zustand an. Die Sandbox kann weiterhin ausgeführt werden |
 
-Die Konsole und `ownsand sandbox list` blenden gelöschte und fehlgeschlagene Sandboxes aus. Um sie zu sehen, wählen Sie **Beendete Sandboxes anzeigen** oder verwenden Sie `--include-ended`. OwnSand bewahrt den Datensatz einer beendeten Sandbox 30 Tage lang auf.
+Die Konsole und `delino ownsand sandbox list` blenden gelöschte und fehlgeschlagene Sandboxes aus. Um sie zu sehen, wählen Sie **Beendete Sandboxes anzeigen** oder verwenden Sie `--include-ended`. OwnSand bewahrt den Datensatz einer beendeten Sandbox 30 Tage lang auf.
 
 Für eine gelöschte oder fehlgeschlagene Sandbox liegt einer der folgenden Gründe vor:
 
@@ -122,8 +122,8 @@ Das Gerät setzt alle Zeitlimits auch dann durch, wenn es keine Verbindung zu Ow
 Beim Pausieren werden die Prozessoren der virtuellen Maschine angehalten. Der Inhalt des Arbeitsspeichers und alle Prozesse bleiben erhalten. Nach dem Fortsetzen laufen die Prozesse weiter.
 
 ```sh
-ownsand sandbox pause <sandbox-id>
-ownsand sandbox resume <sandbox-id>
+delino ownsand sandbox pause <sandbox-id>
+delino ownsand sandbox resume <sandbox-id>
 ```
 
 Öffnen Sie in der Konsole die Sandbox und wählen Sie **Pausieren** oder **Fortsetzen**.
@@ -136,7 +136,7 @@ ownsand sandbox resume <sandbox-id>
 ## Sandbox löschen {#delete}
 
 ```sh
-ownsand sandbox delete <sandbox-id>
+delino ownsand sandbox delete <sandbox-id>
 ```
 
 Öffnen Sie in der Konsole die Sandbox, wählen Sie **Löschen** und dann **Sandbox löschen**. Die Festplatte wird auf dem Gerät gelöscht. Snapshots der Sandbox bleiben erhalten.

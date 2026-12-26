@@ -16,7 +16,6 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/go/ownsand/validate"
@@ -27,7 +26,6 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/link"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
@@ -41,13 +39,12 @@ type Resources struct {
 
 // Profile is a stored runner profile.
 type Profile struct {
-	ID                 string
-	OrganizationID     string
-	Name               string
-	Kind               sandrunv1.WorkloadKind
-	AgentIntegrationID string
-	WorkspacePath      string
-	GuestOS            sandrunv1.GuestOs
+	ID             string
+	OrganizationID string
+	Name           string
+	Kind           sandrunv1.WorkloadKind
+	WorkspacePath  string
+	GuestOS        sandrunv1.GuestOs
 	// Exactly one of BaseImage (a guest OS) and TemplateID is set.
 	BaseImage   sandrunv1.GuestOs
 	TemplateID  string
@@ -77,7 +74,7 @@ func (p *Profile) GitHubLabel() string {
 func (p *Profile) Proto() *sandrunv1.RunnerProfile {
 	out := &sandrunv1.RunnerProfile{
 		RunnerProfileId: p.ID, OrganizationId: p.OrganizationID, Name: p.Name, WorkloadKind: p.Kind,
-		AgentIntegrationId: p.AgentIntegrationID, WorkspacePath: p.WorkspacePath, GuestOs: p.GuestOS,
+		WorkspacePath: p.WorkspacePath, GuestOs: p.GuestOS,
 		Resources:   &sandrunv1.Resources{VcpuCount: p.Resources.VCPUCount, MemoryMib: p.Resources.MemoryMiB, DiskGib: p.Resources.DiskGiB},
 		NetworkMode: p.NetworkMode, IdleTtl: durationpb.New(p.IdleTTL), MaxTtl: p.maxTTLProto(), Priority: p.Priority,
 		MaxQueueWait: durationpb.New(p.MaxQueueWait), WarmCount: p.WarmCount, GithubLabel: p.GitHubLabel(),
@@ -144,15 +141,14 @@ type GitHubLabelClaim struct {
 type Profiles struct {
 	svc              *api.Service
 	links            *link.Links
-	integrations     *integration.Store
 	rules            Rules
 	hooks            []DeletionHook
 	githubLabelClaim GitHubLabelClaim
 }
 
 // Register mounts RunnerProfileService with the validation rules.
-func Register(r *app.Registry, links *link.Links, integrations *integration.Store, rules Rules) *Profiles {
-	p := &Profiles{svc: r.Service, links: links, integrations: integrations, rules: rules}
+func Register(r *app.Registry, links *link.Links, rules Rules) *Profiles {
+	p := &Profiles{svc: r.Service, links: links, rules: rules}
 	r.Handle(sandrunv1connect.NewRunnerProfileServiceHandler(&Handler{p: p}, r.HandlerOptions()...))
 	return p
 }
@@ -213,7 +209,7 @@ func (p *Profile) storedMaxTTL() (int64, bool) {
 	return p.MaxTTL.Milliseconds(), false
 }
 
-const profileColumns = `runner_profile_id::text, organization_id::text, name, workload_kind, COALESCE(agent_integration_id::text, ''), workspace_path,
+const profileColumns = `runner_profile_id::text, organization_id::text, name, workload_kind, workspace_path,
 	guest_os, COALESCE(base_image, 0), COALESCE(ownsand_template_id::text, ''), vcpu_count, memory_mib, disk_gib, network_mode,
 	idle_ttl_ms, max_ttl_ms, priority, max_queue_wait_ms, warm_count, create_time, update_time, warm_revision::text, no_max_ttl`
 
@@ -223,7 +219,7 @@ func Scan(row pgx.Row) (*Profile, error) {
 	var kind, guest, base, network, priority int16
 	var idle, maxTTL, wait int64
 	var noMaxTTL bool
-	if err := row.Scan(&p.ID, &p.OrganizationID, &p.Name, &kind, &p.AgentIntegrationID, &p.WorkspacePath, &guest, &base, &p.TemplateID,
+	if err := row.Scan(&p.ID, &p.OrganizationID, &p.Name, &kind, &p.WorkspacePath, &guest, &base, &p.TemplateID,
 		&p.Resources.VCPUCount, &p.Resources.MemoryMiB, &p.Resources.DiskGiB, &network, &idle, &maxTTL, &priority, &wait, &p.WarmCount,
 		&p.CreateTime, &p.UpdateTime, &p.WarmRevision, &noMaxTTL); err != nil {
 		return nil, err
@@ -236,9 +232,6 @@ func Scan(row pgx.Row) (*Profile, error) {
 	}
 	return &p, nil
 }
-
-// Columns is the column list that Scan reads, for joins of later layers.
-const Columns = profileColumns
 
 // Get loads a profile of the organization (not_found otherwise).
 func (ps *Profiles) Get(ctx context.Context, q db.Querier, orgID, id string) (*Profile, error) {
@@ -396,23 +389,6 @@ func applyUpdateMask(p *Profile, in *sandrunv1.RunnerProfile, paths []string) er
 
 var settablePaths = []string{"name", "workspace_path", "guest_os", "source", "resources", "network_mode", "idle_ttl", "max_ttl", "priority", "max_queue_wait", "warm_count"}
 
-// vendorOf returns the vendor of the profile's integration.
-func (ps *Profiles) vendorOf(ctx context.Context, q db.Querier, p *Profile) (sandrunv1.AgentVendor, error) {
-	if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION || p.AgentIntegrationID == "" {
-		return sandrunv1.AgentVendor_AGENT_VENDOR_UNSPECIFIED, nil
-	}
-	id, err := api.NormalizeID("agent_integration_id", p.AgentIntegrationID)
-	if err != nil {
-		return 0, err
-	}
-	p.AgentIntegrationID = id
-	in, err := ps.integrations.Get(ctx, q, p.OrganizationID, id)
-	if err != nil {
-		return 0, err
-	}
-	return in.Vendor, nil
-}
-
 // checkTemplate checks the guest OS of a template source with OwnSand when
 // the organization has an ACTIVE link. The dispatcher checks the template
 // again with the active link before provisioning a runner.
@@ -487,12 +463,15 @@ func (h *Handler) CreateRunnerProfile(ctx context.Context, req *connect.Request[
 	if in == nil {
 		return nil, api.ErrInvalidf("invalid profile: is required")
 	}
-	// Reject an unsupported guest OS before any field or integration check, so
+	// Reject an unsupported guest OS before any other field check, so
 	// the caller sees the guest OS guidance first.
 	if err := ps.rules.CheckGuestOS(in.GetGuestOs()); err != nil {
 		return nil, err
 	}
-	p := &Profile{OrganizationID: c.OrganizationID, Kind: in.GetWorkloadKind(), AgentIntegrationID: in.GetAgentIntegrationId()}
+	if in.GetAgentIntegrationId() != "" {
+		return nil, api.ErrInvalidf("invalid agent_integration_id: must be absent")
+	}
+	p := &Profile{OrganizationID: c.OrganizationID, Kind: in.GetWorkloadKind()}
 	for _, path := range settablePaths {
 		if err := applyField(p, in, path); err != nil {
 			return nil, err
@@ -501,11 +480,7 @@ func (h *Handler) CreateRunnerProfile(ctx context.Context, req *connect.Request[
 	if p.Priority == sandrunv1.Priority_PRIORITY_UNSPECIFIED {
 		p.Priority = DefaultPriority(p.Kind)
 	}
-	vendor, err := ps.vendorOf(ctx, s.DB.Pool, p)
-	if err != nil {
-		return nil, s.Internal(ctx, "create runner profile", err)
-	}
-	if err := ps.rules.Validate(p, vendor); err != nil {
+	if err := ps.rules.Validate(p); err != nil {
 		return nil, err
 	}
 	if p.TemplateID != "" {
@@ -566,20 +541,15 @@ func nullable[T comparable](v T) any {
 // the caller set.
 func insert(ctx context.Context, tx pgx.Tx, p *Profile) error {
 	maxTTL, noMaxTTL := p.storedMaxTTL()
-	err := tx.QueryRow(ctx, `INSERT INTO runner_profiles (runner_profile_id, organization_id, name, workload_kind, agent_integration_id, workspace_path, guest_os,
+	err := tx.QueryRow(ctx, `INSERT INTO runner_profiles (runner_profile_id, organization_id, name, workload_kind, workspace_path, guest_os,
 		base_image, ownsand_template_id, vcpu_count, memory_mib, disk_gib, network_mode, idle_ttl_ms, max_ttl_ms, priority, max_queue_wait_ms, warm_count, create_time, update_time, no_max_ttl)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		RETURNING create_time, update_time`,
-		p.ID, p.OrganizationID, p.Name, int16(p.Kind), nullable(p.AgentIntegrationID), p.WorkspacePath, int16(p.GuestOS),
+		p.ID, p.OrganizationID, p.Name, int16(p.Kind), p.WorkspacePath, int16(p.GuestOS),
 		nullable(int16(p.BaseImage)), nullable(p.TemplateID), p.Resources.VCPUCount, p.Resources.MemoryMiB, p.Resources.DiskGiB, int16(p.NetworkMode),
 		p.IdleTTL.Milliseconds(), maxTTL, int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.CreateTime, p.UpdateTime, noMaxTTL).Scan(&p.CreateTime, &p.UpdateTime)
 	if db.IsUniqueViolation(err) {
 		return api.ErrAlreadyExists("a runner profile with this name exists")
-	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23503" &&
-		pgErr.ConstraintName == "runner_profiles_organization_id_agent_integration_id_fkey" {
-		return api.ErrNotFound("agent integration")
 	}
 	return err
 }
@@ -798,11 +768,7 @@ func (ps *Profiles) prepareUpdate(ctx context.Context, p, snapshot *Profile, in 
 	if err := applyUpdateMask(p, in, paths); err != nil {
 		return false, err
 	}
-	vendor, err := ps.vendorOf(ctx, ps.svc.DB.Pool, p)
-	if err != nil {
-		return false, err
-	}
-	if err := ps.rules.Validate(p, vendor); err != nil {
+	if err := ps.rules.Validate(p); err != nil {
 		return false, err
 	}
 	if p.TemplateID != "" {

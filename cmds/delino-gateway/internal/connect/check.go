@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/delinoio/mono/oss/gateway/plans"
+	"github.com/delinoio/mono/oss-servers/gateway/plans"
 )
 
 // The scheduler of the gateway reads the usage report and the model index of a

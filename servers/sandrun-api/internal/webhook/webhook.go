@@ -38,7 +38,6 @@ type Sender int16
 const (
 	SenderUnspecified Sender = iota
 	SenderGitHub
-	SenderOpenAI
 )
 
 // Label returns the `sender` label of sandrun_webhook_deliveries_total.
@@ -46,8 +45,6 @@ func (s Sender) Label() string {
 	switch s {
 	case SenderGitHub:
 		return "github"
-	case SenderOpenAI:
-		return "openai"
 	}
 	return "unknown"
 }

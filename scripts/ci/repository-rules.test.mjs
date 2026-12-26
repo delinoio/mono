@@ -1297,17 +1297,17 @@ test("only the legacy server migrations may have a goose down section", (t) => {
   ]);
 });
 
-test("Apache-2.0 code under oss/ cannot import a server", (t) => {
+test("Apache-2.0 code under oss-servers/ cannot import a server", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":
-      "Owns `apps/demo/`, `internal/util/`, `oss/demo/` and `servers/demo/`.",
-    "oss/demo/demo.go":
+      "Owns `apps/demo/`, `internal/util/`, `oss-servers/demo/` and `servers/demo/`.",
+    "oss-servers/demo/demo.go":
       '// SPDX-License-Identifier: Apache-2.0\npackage demo\nimport "github.com/delinoio/mono/servers/demo"\n',
     "servers/demo/demo.go":
-      '// SPDX-License-Identifier: FSL-1.1-ALv2\npackage demo\nimport "github.com/delinoio/mono/oss/demo"\n',
+      '// SPDX-License-Identifier: FSL-1.1-ALv2\npackage demo\nimport "github.com/delinoio/mono/oss-servers/demo"\n',
   });
   assert.deepEqual(rulesOf(root), [
-    `${RuleKind.GoImportBoundary} oss/demo/demo.go`,
+    `${RuleKind.GoImportBoundary} oss-servers/demo/demo.go`,
   ]);
 });
 

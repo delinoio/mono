@@ -4,13 +4,13 @@ A Delino cria ferramentas de desenvolvimento para equipes que executam cargas de
 
 ## Produtos
 
-| Produto                                               | Finalidade                                                                                                                                     |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Delino Gateway](/pt-BR/guide/gateway)                | Ofereça às aplicações um único endpoint para seus provedores de modelos. Você gerencia as rotas, as chaves e os orçamentos.                    |
-| [OwnSand](/pt-BR/guide/ownsand)                       | Transforme seus dispositivos Linux, macOS e Windows em uma nuvem privada de sandboxes.                                                         |
-| [SandRun](/pt-BR/guide/sandrun)                       | Execute jobs do GitHub Actions, sessões de agentes de programação e sessões de desenvolvimento nos dispositivos da sua organização do OwnSand. |
-| [BYOA](/pt-BR/guide/byoa)                             | Adicione um agente de programação a uma aplicação para desktop. Ele é executado com a conta e o plano do usuário.                              |
-| [Contas e faturamento](/pt-BR/guide/accounts-billing) | Use uma única conta para os serviços hospedados e pague pelo uso com créditos pré-pagos.                                                       |
+| Produto                                               | Finalidade                                                                                                                  |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| [Delino Gateway](/pt-BR/guide/gateway)                | Ofereça às aplicações um único endpoint para seus provedores de modelos. Você gerencia as rotas, as chaves e os orçamentos. |
+| [OwnSand](/pt-BR/guide/ownsand)                       | Transforme seus dispositivos Linux, macOS e Windows em uma nuvem privada de sandboxes.                                      |
+| [SandRun](/pt-BR/guide/sandrun)                       | Execute jobs do GitHub Actions e sessões de desenvolvimento nos dispositivos da sua organização do OwnSand.                 |
+| [BYOA](/pt-BR/guide/byoa)                             | Adicione um agente de programação a uma aplicação para desktop. Ele é executado com a conta e o plano do usuário.           |
+| [Contas e faturamento](/pt-BR/guide/accounts-billing) | Use uma única conta para os serviços hospedados e pague pelo uso com créditos pré-pagos.                                    |
 
 ### Delino Gateway
 
@@ -26,7 +26,7 @@ A Delino hospeda o plano de controle, que seleciona um dispositivo para cada san
 
 ### SandRun
 
-Use o SandRun quando seus dispositivos precisarem processar uma fila de jobs de CI, agentes de programação e builds em outro sistema operacional. O SandRun cria um sandbox do OwnSand para cada job ou sessão e o exclui quando o trabalho termina.
+Use o SandRun quando seus dispositivos precisarem processar uma fila de jobs de CI e builds em outro sistema operacional. O SandRun cria um sandbox do OwnSand para cada job ou sessão e o exclui quando o trabalho termina.
 
 ### BYOA
 
@@ -36,7 +36,7 @@ Use o BYOA da Delino ("Bring Your Own Agent", ou "Traga seu próprio agente") ao
 
 - O Delino Gateway funciona de forma independente. Um gateway hospedado por você não precisa de uma conta da Delino.
 - O OwnSand também funciona de forma independente. Você precisa de uma conta da Delino, uma organização, uma conta de faturamento e pelo menos um dispositivo.
-- O SandRun usa o OwnSand. Ele mantém uma única fila para todas as tarefas, de modo que um job de CI e uma sessão de agente podem usar os mesmos dispositivos.
+- O SandRun usa o OwnSand. Ele mantém uma única fila para todas as tarefas, de modo que um job de CI e uma sessão de desenvolvimento podem usar os mesmos dispositivos.
 - O BYOA funciona de forma independente. Não exige uma conta da Delino.
 
 ### Exemplo: um servidor Linux e dois Macs
@@ -72,7 +72,7 @@ O código-fonte está no repositório [delinoio/mono](https://github.com/delinoi
 | Componente                                                          | Licença                                    |
 | ------------------------------------------------------------------- | ------------------------------------------ |
 | Delino Gateway                                                      | Licença Apache 2.0                         |
-| CLI do OwnSand, CLI do SandRun e SDKs                               | Licença Apache 2.0                         |
+| CLI do Delino e SDKs                                                | Licença Apache 2.0                         |
 | BYOA                                                                | Licença Apache 2.0                         |
 | Consoles web                                                        | Licença Apache 2.0                         |
 | Servidores hospedados                                               | Functional Source License (`FSL-1.1-ALv2`) |

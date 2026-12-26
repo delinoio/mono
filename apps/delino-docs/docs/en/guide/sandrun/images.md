@@ -7,7 +7,7 @@ A runner profile can use one of two sources:
 - **OwnSand base image of the guest OS:** the image that you installed on the devices.
 - **OwnSand template:** the saved disk of a sandbox in which you installed your tools.
 
-The Linux base image that you build for OwnSand contains only BusyBox. It is enough to try out dev sessions, but not for GitHub Actions jobs, agent sessions or typical builds. First [supply a larger Linux image](/guide/ownsand/larger-linux-image), for example one from Debian or Ubuntu. Then add your tools with a template.
+The Linux base image that you build for OwnSand contains only BusyBox. It is enough to try out dev sessions, but not for GitHub Actions jobs or typical builds. First [supply a larger Linux image](/guide/ownsand/larger-linux-image), for example one from Debian or Ubuntu. Then add your tools with a template.
 
 ## Requirements for each type of work
 
@@ -16,15 +16,10 @@ All runners need internet access. SandRun creates every sandbox with outbound ne
 | Work                | The image must contain                                                                                                                                             | SandRun installs if missing                    |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
 | GitHub Actions jobs | `/bin/sh`, `curl` or `wget`, `tar` with gzip, `sha256sum` or `shasum`. On Linux: a distribution that the GitHub Actions runner supports, with its package manager. | GitHub Actions runner in `/opt/actions-runner` |
-| Claude Code         | `/bin/sh`, `git` 2.24 or later, `curl`, `bash`                                                                                                                     | Claude Code 2.1.224 or later                   |
-| Cursor              | `/bin/sh`, `curl`, `bash`                                                                                                                                          | Cursor CLI (`agent`)                           |
-| Devin               | `/bin/sh`, `git`, `curl`, `bash`                                                                                                                                   | Devin CLI (`devin`)                            |
 | Dev sessions        | `/bin/sh`, `tar`, `xargs`, and the tools of your project                                                                                                           | Nothing                                        |
 
-- If the image already has the GitHub Actions runner in `/opt/actions-runner`, SandRun uses it. The same applies to `claude`, `agent` and `devin` on the `PATH` or in `~/.local/bin`. SandRun reinstalls `claude` only if it is older than 2.1.224.
+- If the image already has the GitHub Actions runner in `/opt/actions-runner`, SandRun uses it.
 - SandRun installs missing programs each time a runner starts. If your image already contains them, runners start faster and do not depend on the download.
-- An agent needs `curl` and `bash` only if SandRun has to install its program. The vendors' installers also use common commands such as `tar`, `mktemp` and `sha256sum`.
-- Cursor does not need `git` to start, but its agent needs `git` to clone a repository.
 - For GitHub Actions, GitHub supports Debian 10, Ubuntu 20.04, Fedora 29, Red Hat Enterprise Linux 8 and later versions of these, among other Linux distributions. Alpine Linux is not on the list.
 
 ## Properties of a runner
@@ -36,54 +31,48 @@ All runners need internet access. SandRun creates every sandbox with outbound ne
 
 ## Create a template
 
-You need the [OwnSand CLI](/guide/ownsand) or the OwnSand console, and an OwnSand API key. The commands use a Debian or Ubuntu base image.
+You need the [Delino CLI](/guide/ownsand/cli) or the OwnSand console, and an OwnSand API key. The commands use a Debian or Ubuntu base image.
 
 1. Create a sandbox. Use the smallest disk that is large enough, because a runner profile cannot use a smaller disk than its template.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
-2. Install the tools. This example adds the tools for agents and C or C++ builds.
+2. Install the tools. This example adds the tools for C or C++ builds.
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
+   delino ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
-3. Optional: Install an agent program, so that runners start faster. This example installs Claude Code.
+3. Save a snapshot, and copy its ID. Repeat the second command until the state is `SNAPSHOT_STATE_READY`.
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
+   delino ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
-4. Save a snapshot, and copy its ID. Repeat the second command until the state is `SNAPSHOT_STATE_READY`.
+4. If you have more than one device for this work, export the snapshot. Without an export, only the device that has the snapshot can start runners from it.
 
    ```sh
-   ownsand snapshot create <sandbox-id>
-   ownsand snapshot get <snapshot-id>
-   ```
-
-5. If you have more than one device for this work, export the snapshot. Without an export, only the device that has the snapshot can start runners from it.
-
-   ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
    OwnSand charges for storing exported snapshots. An exported snapshot works on devices with the same operating system and architecture.
 
-6. Create the template, and copy its ID from the output:
+5. Create the template, and copy its ID from the output:
 
    ```sh
-   ownsand template create --name linux-ci --snapshot <snapshot-id>
+   delino ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
-7. Delete the sandbox:
+6. Delete the sandbox:
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
-8. In the SandRun console, create or edit a runner profile. Select **OwnSand template** in **Source**, and enter the **Template ID**.
+7. In the SandRun console, create or edit a runner profile. Select **OwnSand template** in **Source**, and enter the **Template ID**.
 
 When the link is active, SandRun checks the template when you save the profile. It rejects a template that does not exist or that has a different guest system.
 
@@ -100,7 +89,7 @@ To run two macOS runners at the same time, use the base image as the source, or 
 
 ## Update an image
 
-1. Create a sandbox from the current template with `ownsand sandbox create --template <template-id>`.
+1. Create a sandbox from the current template with `delino ownsand sandbox create --template <template-id>`.
 2. Update the tools, save a new snapshot and create a new template.
 3. Change the **Template ID** in the runner profile.
 
@@ -111,7 +100,7 @@ Runners that have already started keep the old image, and new runners use the ne
 SandRun deletes a runner that fails to start, so you cannot inspect it. Test the image in OwnSand instead. Create a sandbox from the template with the same resources as the profile, and run the commands that your work needs:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
 The command prints the path of each tool, the architecture and the HTTP status of GitHub. If a path is missing, install that tool.

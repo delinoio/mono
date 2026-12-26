@@ -20,14 +20,13 @@ import {
 } from "@delino/sandrun-protos/v1/github_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import { useMemo } from "react";
-import { MAX_PAGE_SIZE, useAgentIntegrations } from "../api.ts";
+import { MAX_PAGE_SIZE } from "../api.ts";
 import { useOrg } from "../components/shell.tsx";
 import { PageHeader, StateBadge, usableQueryData } from "../components/ui.tsx";
 import { enumLabel, labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
-import { AgentIntegrationsSection } from "./integrations-agents.tsx";
 import { GitHubSection } from "./integrations-github.tsx";
 import { OwnSandLinkSection } from "./integrations-ownsand-link.tsx";
 
@@ -35,22 +34,17 @@ enum IntegrationTab {
   All = "all",
   OwnSand = "ownsand",
   GitHub = "github",
-  Agents = "agents",
 }
 
 function readIntegrationTab(search: string): IntegrationTab {
   const value = new URLSearchParams(search).get("tab");
-  if (
-    value === IntegrationTab.OwnSand ||
-    value === IntegrationTab.GitHub ||
-    value === IntegrationTab.Agents
-  ) {
+  if (value === IntegrationTab.OwnSand || value === IntegrationTab.GitHub) {
     return value;
   }
   return IntegrationTab.All;
 }
 
-/** Route `integrations`: the OwnSand link, GitHub and agent integrations. */
+/** Route `integrations`: the OwnSand link and GitHub installations. */
 export function IntegrationsPage() {
   const { t, plural } = useI18n();
   const { organizationId, role } = useOrg();
@@ -88,7 +82,6 @@ export function IntegrationsPage() {
       },
     ),
   );
-  const agents = useAgentIntegrations(organizationId);
 
   const ownSandLink = usableQueryData(linkQuery)?.link;
   const githubData = usableQueryData(githubQuery);
@@ -126,7 +119,6 @@ export function IntegrationsPage() {
       deleted,
     };
   }, [githubInstallations]);
-  const agentCount = agents.integrations.length;
 
   const ownSandTone =
     ownSandLink?.state === OwnSandLinkState.ACTIVE
@@ -227,39 +219,6 @@ export function IntegrationsPage() {
             {plural("integrations.summary.githubCount", githubSummary.total)}
           </span>
         </button>
-        <button
-          type="button"
-          className="integration-summary-card"
-          data-selected={tab === IntegrationTab.Agents}
-          onClick={() =>
-            selectTab(
-              tab === IntegrationTab.Agents
-                ? IntegrationTab.All
-                : IntegrationTab.Agents,
-            )
-          }
-        >
-          <span className="integration-summary-head">
-            <span className="integration-summary-name">
-              {t("integrations.tabs.agents")}
-            </span>
-            <StateBadge
-              text={
-                agentCount > 0
-                  ? t("integrations.summary.configured")
-                  : t("integrations.summary.notConfigured")
-              }
-              tone={
-                agentCount > 0
-                  ? BadgeVariant.AccentSubtle
-                  : BadgeVariant.Neutral
-              }
-            />
-          </span>
-          <span className="muted integration-summary-meta">
-            {plural("integrations.summary.agentCount", agentCount)}
-          </span>
-        </button>
       </div>
       <div className="tabs-toolbar">
         <SegmentedControl
@@ -278,9 +237,6 @@ export function IntegrationsPage() {
           <SegmentedControlItem value={IntegrationTab.GitHub}>
             GitHub
           </SegmentedControlItem>
-          <SegmentedControlItem value={IntegrationTab.Agents}>
-            {t("integrations.tabs.agents")}
-          </SegmentedControlItem>
         </SegmentedControl>
       </div>
       {tab === IntegrationTab.All || tab === IntegrationTab.OwnSand ? (
@@ -289,15 +245,6 @@ export function IntegrationsPage() {
       {tab === IntegrationTab.All || tab === IntegrationTab.GitHub ? (
         <GitHubSection admin={admin} />
       ) : null}
-      {tab === IntegrationTab.All || tab === IntegrationTab.Agents ? (
-        <AgentIntegrationsSection admin={admin} />
-      ) : null}
     </>
   );
 }
-
-export {
-  VENDOR_CREDENTIALS,
-  vendorCredentials,
-  vendorSettings,
-} from "./integrations-agents.tsx";

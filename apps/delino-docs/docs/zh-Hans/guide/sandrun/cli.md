@@ -1,18 +1,16 @@
 # CLI 参考
 
-通过 `sandrun` 命令，您可以在终端或脚本中使用开发会话。该命令还包含供编程智能体使用的 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。
-
-本页介绍的是 `0.1` 版本。
+通过 `delino sandrun` 命令，您可以在终端或脚本中使用开发会话。该命令还包含供编程智能体使用的 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。
 
 ## 安装和更新
 
-从 [SandRun CLI 发布页面](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)下载适用于您系统的文件：
+从 [Delino CLI 发布页面](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)下载适用于您所用系统的文件。该文件还包含 [OwnSand 命令](/zh-Hans/guide/ownsand/cli)。
 
-| 系统    | 文件                                                     |
-| ------- | -------------------------------------------------------- |
-| Linux   | `sandrun-linux-amd64`、`sandrun-linux-arm64`             |
-| macOS   | `sandrun-darwin-amd64`、`sandrun-darwin-arm64`           |
-| Windows | `sandrun-windows-amd64.exe`、`sandrun-windows-arm64.exe` |
+| 系统    | 文件                                                   |
+| ------- | ------------------------------------------------------ |
+| Linux   | `delino-linux-amd64`、`delino-linux-arm64`             |
+| macOS   | `delino-darwin-amd64`、`delino-darwin-arm64`           |
+| Windows | `delino-windows-amd64.exe`、`delino-windows-arm64.exe` |
 
 每个发行版还包含 `SHA256SUMS`。在 Linux 上，在下载文件所在的目录中校验文件：
 
@@ -25,7 +23,7 @@ sha256sum --ignore-missing -c SHA256SUMS
 然后安装文件。在 Linux 和 macOS 上，执行以下命令：
 
 ```sh
-sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
+sudo install -m 0755 delino-<system>-<architecture> /usr/local/bin/delino
 ```
 
 CLI 不会自动更新。要更新 CLI，请安装较新版本的文件。要卸载 CLI，请删除该文件和配置目录。
@@ -34,10 +32,10 @@ CLI 不会自动更新。要更新 CLI，请安装较新版本的文件。要卸
 
 CLI 需要在环境变量 `SANDRUN_API_KEY` 中设置[个人 API 密钥](/zh-Hans/guide/sandrun/organization)。由于计算机上的其他用户可以查看命令行，因此 CLI 不提供用于指定密钥的标志。
 
-个人 API 密钥仅适用于 `sandrun session` 和 `sandrun mcp`。所有其他读取或更改数据的命令都需要通过 `sandrun login` 登录。登录需要应用程序 ID，而 Delino 在此版本中未公开该 ID，因此 `sandrun login` 会停止运行并显示以下错误：
+个人 API 密钥仅适用于 `delino sandrun session` 和 `delino sandrun mcp`。所有其他读取或更改数据的命令都需要通过 `delino login` 登录。登录需要应用程序 ID，而 Delino 在此版本中未公开该 ID，因此 `delino login` 会停止运行并显示以下错误：
 
 ```text
-error: logto: the tenant endpoint and the application ID are required (SANDRUN_LOGTO_ENDPOINT and SANDRUN_LOGTO_APP_ID)
+error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
 ```
 
 请使用[控制台](https://sandrun.delino.io)执行以下任务：
@@ -47,7 +45,7 @@ error: logto: the tenant endpoint and the application ID are required (SANDRUN_L
 | `org create`、`org list`、`org delete` | **组织**和**设置**             |
 | `org-settings`                         | **设置**                       |
 | `member`                               | **成员**                       |
-| `ownsand`、`github`、`integration`     | **集成**                       |
+| `ownsand`、`github`                    | **集成**                       |
 | `profile`                              | **运行器配置**                 |
 | `request`、`runner`、`status`          | **请求**、**运行器**、**概览** |
 | `api-key`                              | **API 密钥**                   |
@@ -58,7 +56,7 @@ CLI 按以下顺序使用第一个可用的值：
 
 1. 标志 `--org <organization-id>`
 2. 环境变量 `SANDRUN_ORG`
-3. `sandrun org use <organization-id>` 保存的 ID
+3. `delino sandrun org use <organization-id>` 保存的 ID
 
 使用 API 密钥时，请选择创建该密钥的组织。如果选择其他组织，CLI 会显示 `not_found: organization not found`。
 
@@ -76,20 +74,20 @@ CLI 按以下顺序使用第一个可用的值：
 
 ## 会话命令
 
-| 命令                                                                 | 功能                                          |
-| -------------------------------------------------------------------- | --------------------------------------------- |
-| `sandrun session profiles`                                           | 列出可用于开发会话的运行器配置。              |
-| `sandrun session create [flags] <profile-name>`                      | 创建会话并输出会话信息。                      |
-| `sandrun session wait [flags] <session-id>`                          | 等待会话开始运行或结束。                      |
-| `sandrun session list [flags]`                                       | 列出您尚未结束的会话。                        |
-| `sandrun session get <session-id>`                                   | 输出单个会话的信息。                          |
-| `sandrun session sync [flags] <session-id> [<local-dir>]`            | 将 Git 工作树复制到工作区。默认使用当前目录。 |
-| `sandrun session exec [flags] <session-id> -- <command> [arguments]` | 运行命令。                                    |
-| `sandrun session attach [flags] <session-id> <exec-id>`              | 显示由 `exec` 启动的命令的输出和执行结果。    |
-| `sandrun session download <session-id> <guest-path> <local-path>`    | 将文件或目录复制到您的计算机。                |
-| `sandrun session pause <session-id>`                                 | 暂停会话。                                    |
-| `sandrun session resume <session-id>`                                | 将已暂停的会话加入队列以继续运行。            |
-| `sandrun session delete <session-id>`                                | 删除会话，如果会话仍在等待，则将其取消。      |
+| 命令                                                                        | 功能                                          |
+| --------------------------------------------------------------------------- | --------------------------------------------- |
+| `delino sandrun session profiles`                                           | 列出可用于开发会话的运行器配置。              |
+| `delino sandrun session create [flags] <profile-name>`                      | 创建会话并输出会话信息。                      |
+| `delino sandrun session wait [flags] <session-id>`                          | 等待会话开始运行或结束。                      |
+| `delino sandrun session list [flags]`                                       | 列出您尚未结束的会话。                        |
+| `delino sandrun session get <session-id>`                                   | 输出单个会话的信息。                          |
+| `delino sandrun session sync [flags] <session-id> [<local-dir>]`            | 将 Git 工作树复制到工作区。默认使用当前目录。 |
+| `delino sandrun session exec [flags] <session-id> -- <command> [arguments]` | 运行命令。                                    |
+| `delino sandrun session attach [flags] <session-id> <exec-id>`              | 显示由 `exec` 启动的命令的输出和执行结果。    |
+| `delino sandrun session download <session-id> <guest-path> <local-path>`    | 将文件或目录复制到您的计算机。                |
+| `delino sandrun session pause <session-id>`                                 | 暂停会话。                                    |
+| `delino sandrun session resume <session-id>`                                | 将已暂停的会话加入队列以继续运行。            |
+| `delino sandrun session delete <session-id>`                                | 删除会话，如果会话仍在等待，则将其取消。      |
 
 | 命令     | 标志                      | 默认值 | 作用                           |
 | -------- | ------------------------- | ------ | ------------------------------ |
@@ -111,24 +109,24 @@ CLI 按以下顺序使用第一个可用的值：
 
 ## 其他命令
 
-| 命令                                | 功能                                                                                      |
-| ----------------------------------- | ----------------------------------------------------------------------------------------- |
-| `sandrun mcp [--pass-env <name>]`   | 启动 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。                                           |
-| `sandrun org use <organization-id>` | 保存默认组织。使用 API 密钥时，CLI 会直接保存 ID，不进行验证。                            |
-| `sandrun version`                   | 输出版本号。                                                                              |
-| `sandrun help`                      | 列出所有命令。要查看某个命令的标志，请使用 `--help`，例如 `sandrun session exec --help`。 |
+| 命令                                       | 功能                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| `delino sandrun mcp [--pass-env <name>]`   | 启动 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。                                                  |
+| `delino sandrun org use <organization-id>` | 保存默认组织。使用 API 密钥时，CLI 会直接保存 ID，不进行验证。                                   |
+| `delino sandrun version`                   | 输出版本号。                                                                                     |
+| `delino sandrun help`                      | 列出所有命令。要查看某个命令的标志，请使用 `--help`，例如 `delino sandrun session exec --help`。 |
 
 ## 环境变量
 
-| 变量                 | 用途                          |
-| -------------------- | ----------------------------- |
-| `SANDRUN_API_KEY`    | 个人 API 密钥                 |
-| `SANDRUN_ORG`        | 组织 ID                       |
-| `SANDRUN_API_URL`    | API 地址，与 `--api-url` 相同 |
-| `SANDRUN_CONFIG_DIR` | 保存设置的目录                |
-| `NO_COLOR`           | 关闭彩色输出                  |
+| 变量                | 用途                          |
+| ------------------- | ----------------------------- |
+| `SANDRUN_API_KEY`   | 个人 API 密钥                 |
+| `SANDRUN_ORG`       | 组织 ID                       |
+| `SANDRUN_API_URL`   | API 地址，与 `--api-url` 相同 |
+| `DELINO_CONFIG_DIR` | 保存设置的目录                |
+| `NO_COLOR`          | 关闭彩色输出                  |
 
-保存设置的默认目录在 Linux 上为 `~/.config/sandrun`，在 macOS 上为 `~/Library/Application Support/sandrun`，在 Windows 上为 `%AppData%\sandrun`。该目录包含已保存的组织信息。CLI 不会保存 API 密钥。
+保存设置的默认目录在 Linux 上为 `~/.config/delino`，在 macOS 上为 `~/Library/Application Support/delino`，在 Windows 上为 `%AppData%\delino`。该目录包含已保存的组织信息。CLI 不会保存 API 密钥。
 
 ## 退出码
 
@@ -158,7 +156,7 @@ CLI 按以下顺序使用第一个可用的值：
 列表包含一个字段，其值为数组：
 
 ```sh
-sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
+delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
 `session exec` 和 `session attach` 每行输出一个对象。在此格式下，只要命令已运行，CLI 就会以 `0` 退出。请读取 `exit_code` 以了解命令的执行结果。

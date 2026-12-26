@@ -8,7 +8,7 @@ Delino는 자체 하드웨어에서 AI 워크로드, 샌드박스, CI 작업을 
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | [Delino Gateway](/ko/guide/gateway)        | 애플리케이션에서 엔드포인트 하나로 여러 모델 제공업체를 사용합니다. 라우트, 키, 예산은 직접 관리합니다. |
 | [OwnSand](/ko/guide/ownsand)               | 보유한 Linux, macOS, Windows 기기로 프라이빗 샌드박스 클라우드를 구축합니다.                            |
-| [SandRun](/ko/guide/sandrun)               | OwnSand 조직의 기기에서 GitHub Actions 작업, 코딩 에이전트 세션, 개발 세션을 실행합니다.                |
+| [SandRun](/ko/guide/sandrun)               | OwnSand 조직의 기기에서 GitHub Actions 작업, 개발 세션을 실행합니다.                                    |
 | [BYOA](/ko/guide/byoa)                     | 데스크톱 애플리케이션에 코딩 에이전트를 추가합니다. 에이전트는 사용자의 계정과 요금제로 실행됩니다.     |
 | [계정 및 결제](/ko/guide/accounts-billing) | 계정 하나로 호스팅 서비스를 이용하고 선불 크레딧으로 사용료를 냅니다.                                   |
 
@@ -26,7 +26,7 @@ Delino가 호스팅하는 컨트롤 플레인이 샌드박스마다 기기를 �
 
 ### SandRun
 
-CI 작업, 코딩 에이전트, 다른 운영 체제용 빌드가 쌓인 대기열을 내 기기에서 처리해야 할 때 SandRun을 사용하세요. SandRun은 작업이나 세션마다 OwnSand 샌드박스를 하나씩 만들고, 작업이 끝나면 삭제합니다.
+CI 작업, 다른 운영 체제용 빌드가 쌓인 대기열을 내 기기에서 처리해야 할 때 SandRun을 사용하세요. SandRun은 작업이나 세션마다 OwnSand 샌드박스를 하나씩 만들고, 작업이 끝나면 삭제합니다.
 
 ### BYOA
 
@@ -36,7 +36,7 @@ Codex나 Claude Code 같은 코딩 에이전트를 실행해야 하는 데스크
 
 - Delino Gateway는 단독으로 사용할 수 있습니다. 직접 호스팅하는 게이트웨이에는 Delino 계정이 필요하지 않습니다.
 - OwnSand도 단독으로 사용할 수 있습니다. Delino 계정, 조직, 결제 계정, 기기 한 대 이상이 필요합니다.
-- SandRun은 OwnSand를 사용합니다. 모든 작업을 대기열 하나로 관리하므로 CI 작업과 에이전트 세션이 같은 기기를 사용할 수 있습니다.
+- SandRun은 OwnSand를 사용합니다. 모든 작업을 대기열 하나로 관리하므로 CI 작업과 개발 세션이 같은 기기를 사용할 수 있습니다.
 - BYOA는 단독으로 사용할 수 있으며 Delino 계정이 필요하지 않습니다.
 
 ### 예시: Linux 서버 한 대와 Mac 두 대
@@ -72,7 +72,7 @@ Linux 서버 한 대와 Mac 두 대가 있는 팀이 이 기기들을 CI, 코딩
 | 구성 요소                                          | 라이선스                                   |
 | -------------------------------------------------- | ------------------------------------------ |
 | Delino Gateway                                     | Apache License 2.0                         |
-| OwnSand CLI, SandRun CLI 및 SDK                    | Apache License 2.0                         |
+| Delino CLI 및 SDK                                  | Apache License 2.0                         |
 | BYOA                                               | Apache License 2.0                         |
 | 웹 콘솔                                            | Apache License 2.0                         |
 | 호스팅 서버                                        | Functional Source License (`FSL-1.1-ALv2`) |

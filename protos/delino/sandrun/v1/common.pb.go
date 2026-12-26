@@ -139,7 +139,7 @@ const (
 	WorkloadKind_WORKLOAD_KIND_UNSPECIFIED WorkloadKind = 0
 	// One queued GitHub Actions job.
 	WorkloadKind_WORKLOAD_KIND_GITHUB_JOB WorkloadKind = 1
-	// One coding-agent session that a vendor asks to run.
+	// Historical requests and runners only. New profiles reject this value.
 	WorkloadKind_WORKLOAD_KIND_AGENT_SESSION WorkloadKind = 2
 	// One dev session that a SandRun user asks for.
 	WorkloadKind_WORKLOAD_KIND_DEV_SESSION WorkloadKind = 3
@@ -188,7 +188,7 @@ func (WorkloadKind) EnumDescriptor() ([]byte, []int) {
 	return file_delino_sandrun_v1_common_proto_rawDescGZIP(), []int{2}
 }
 
-// Coding-agent vendor of an agent integration.
+// Retained for the retired AgentIntegrationService wire format.
 type AgentVendor int32
 
 const (

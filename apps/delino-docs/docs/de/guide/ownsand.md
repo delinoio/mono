@@ -4,7 +4,7 @@ OwnSand macht aus den Geräten Ihres Teams eine private Sandbox-Cloud. Benutzer 
 
 ## Für wen sich OwnSand eignet
 
-Verwenden Sie OwnSand, wenn Sie kurzlebige, isolierte Maschinen auf Ihrer eigenen Hardware benötigen, zum Beispiel für Testumgebungen, Programmieragenten oder Jobs, die nicht vertrauenswürdigen Code ausführen. [SandRun](/de/guide/sandrun) nutzt OwnSand, um GitHub-Actions-Jobs und Agentensitzungen auszuführen.
+Verwenden Sie OwnSand, wenn Sie kurzlebige, isolierte Maschinen auf Ihrer eigenen Hardware benötigen, zum Beispiel für Testumgebungen, Programmieragenten oder Jobs, die nicht vertrauenswürdigen Code ausführen. [SandRun](/de/guide/sandrun) nutzt OwnSand, um GitHub-Actions-Jobs und Entwicklungssitzungen auszuführen.
 
 OwnSand stellt keine Rechner bereit. Sie müssen mindestens ein Linux-, macOS- oder Windows-Gerät hinzufügen, bevor Sie eine Sandbox erstellen können.
 
@@ -17,7 +17,7 @@ OwnSand stellt keine Rechner bereit. Sie müssen mindestens ein Linux-, macOS- o
 - Eine **Sandbox** ist eine virtuelle Maschine auf einem Gerät. Sie verbleibt auf diesem Gerät, bis sie beendet wird.
 - Ein **Snapshot** sichert den Inhalt der Festplatte einer Sandbox. Eine **Vorlage** gibt einem Snapshot einen Namen, damit Sie daraus Sandboxes erstellen können.
 
-Sie bedienen OwnSand über die [Konsole](https://ownsand.delino.io), das Befehlszeilentool `ownsand` oder das Go SDK. Über die Konsole können Sie weder Befehle in einer Sandbox ausführen noch Dateien anzeigen. Verwenden Sie dafür das Befehlszeilentool oder das SDK.
+Sie bedienen OwnSand über die [Konsole](https://ownsand.delino.io), das Befehlszeilentool `delino` oder das Go SDK. Über die Konsole können Sie weder Befehle in einer Sandbox ausführen noch Dateien anzeigen. Verwenden Sie dafür das Befehlszeilentool oder das SDK.
 
 ## Lebensdauer einer Sandbox
 

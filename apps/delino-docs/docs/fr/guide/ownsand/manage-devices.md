@@ -4,7 +4,7 @@ Les propriétaires et les administrateurs de l’organisation peuvent définir l
 
 ## États des appareils
 
-La liste des appareils dans la console et la commande `ownsand device list` affichent les états suivants :
+La liste des appareils dans la console et la commande `delino ownsand device list` affichent les états suivants :
 
 | État       | Signification                                                                                                      |
 | ---------- | ------------------------------------------------------------------------------------------------------------------ |

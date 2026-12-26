@@ -4,7 +4,7 @@ OwnSand convierte los dispositivos de su equipo en una nube privada de sandboxes
 
 ## A quién va dirigido
 
-Use OwnSand cuando necesite máquinas aisladas de corta duración en su propio hardware, por ejemplo, para entornos de prueba, agentes de programación o trabajos que ejecutan código que no es de confianza. [SandRun](/es/guide/sandrun) usa OwnSand para ejecutar trabajos de GitHub Actions y sesiones de agentes.
+Use OwnSand cuando necesite máquinas aisladas de corta duración en su propio hardware, por ejemplo, para entornos de prueba, agentes de programación o trabajos que ejecutan código que no es de confianza. [SandRun](/es/guide/sandrun) usa OwnSand para ejecutar trabajos de GitHub Actions y sesiones de desarrollo.
 
 OwnSand no proporciona equipos. Usted debe añadir al menos un dispositivo Linux, macOS o Windows antes de poder crear un sandbox.
 
@@ -17,7 +17,7 @@ OwnSand no proporciona equipos. Usted debe añadir al menos un dispositivo Linux
 - Un **sandbox** es una máquina virtual que se ejecuta en un dispositivo. Permanece en ese dispositivo hasta que finaliza.
 - Una **instantánea** guarda el disco de un sandbox. Una **plantilla** asigna un nombre a una instantánea para que usted pueda crear sandboxes a partir de ella.
 
-Puede usar OwnSand desde la [consola](https://ownsand.delino.io), la herramienta de línea de comandos `ownsand` o el SDK de Go. La consola no ejecuta comandos en un sandbox ni muestra archivos. Para ello, use la herramienta de línea de comandos o el SDK.
+Puede usar OwnSand desde la [consola](https://ownsand.delino.io), la herramienta de línea de comandos `delino` o el SDK de Go. La consola no ejecuta comandos en un sandbox ni muestra archivos. Para ello, use la herramienta de línea de comandos o el SDK.
 
 ## Duración de un sandbox
 

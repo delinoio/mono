@@ -6,132 +6,19 @@ import {
   type Interceptor,
   type Transport,
 } from "@connectrpc/connect";
-import {
-  createConnectQueryKey,
-  createInfiniteQueryOptions,
-  useTransport,
-} from "@connectrpc/connect-query";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { createConnectTransport } from "@connectrpc/connect-web";
-import {
-  type AgentIntegration,
-  AgentIntegrationService,
-  type ListAgentIntegrationsResponse,
-} from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
-import {
-  type InfiniteData,
-  QueryClient,
-  useInfiniteQuery,
-} from "@tanstack/react-query";
-import { useEffect, useMemo } from "react";
-import { TokenRefreshError } from "./auth.tsx";
-import {
-  refetchUnlessContinuationFailed,
-  rejectRepeatedPageToken,
-} from "./complete-list-pagination.ts";
+import { QueryClient } from "@tanstack/react-query";
+import { TokenRefreshError } from "delino-auth";
 
 /** Page size of the console's lists. */
 export const PAGE_SIZE = 50;
 
 /** The largest page that the control plane returns. */
 export const MAX_PAGE_SIZE = 200;
-
-const EMPTY_INTEGRATIONS: readonly AgentIntegration[] = [];
-
-export const agentIntegrationListCycleError = new Error(
-  "Repeated agent integration continuation token",
-);
-
-/**
- * Reports whether a cached agent integration list proves that the integration
- * no longer exists. Only a complete list can prove it: the last cached page
- * must have no continuation token. A partial list, an empty cache or a list
- * that stopped at a repeated token never proves absence.
- */
-export function isAgentIntegrationAbsent(
-  data: InfiniteData<ListAgentIntegrationsResponse> | undefined,
-  agentIntegrationId: string,
-): boolean {
-  const last = data?.pages.at(-1);
-  if (data === undefined || last === undefined || last.nextPageToken !== "") {
-    return false;
-  }
-  return !data.pages.some((page) =>
-    page.integrations.some(
-      (integration) => integration.agentIntegrationId === agentIntegrationId,
-    ),
-  );
-}
-
-/** Loads all integration pages into one query per organization. */
-export function useAgentIntegrations(organizationId: string) {
-  const transport = useTransport();
-  const listOptions = createInfiniteQueryOptions(
-    AgentIntegrationService.method.listAgentIntegrations,
-    { organizationId, pageSize: MAX_PAGE_SIZE, pageToken: "" },
-    {
-      transport,
-      pageParamKey: "pageToken",
-      getNextPageParam: (last) => last.nextPageToken || undefined,
-    },
-  );
-  const {
-    data,
-    error,
-    fetchNextPage,
-    fetchStatus,
-    hasNextPage,
-    isFetching,
-    isFetchNextPageError,
-    isPending,
-    refetch,
-  } = useInfiniteQuery({
-    ...listOptions,
-    queryFn: rejectRepeatedPageToken(
-      listOptions.queryFn,
-      agentIntegrationListCycleError,
-    ),
-    refetchOnMount: refetchUnlessContinuationFailed,
-    refetchOnReconnect: refetchUnlessContinuationFailed,
-    refetchOnWindowFocus: refetchUnlessContinuationFailed,
-  });
-  useEffect(() => {
-    if (hasNextPage && !isFetching && !error) {
-      void fetchNextPage({ cancelRefetch: false });
-    }
-  }, [data, error, fetchNextPage, hasNextPage, isFetching]);
-
-  const hasTokenCycle = error === agentIntegrationListCycleError;
-  const refresh = () => refetch({ cancelRefetch: false });
-  return {
-    queryKey: listOptions.queryKey,
-    integrations: useMemo(() => {
-      if (data === undefined) return EMPTY_INTEGRATIONS;
-      const byId = new Map<string, AgentIntegration>();
-      for (const page of data.pages) {
-        for (const integration of page.integrations) {
-          byId.set(integration.agentIntegrationId, integration);
-        }
-      }
-      return [...byId.values()];
-    }, [data]),
-    hasNextPage,
-    hasTokenCycle,
-    isLoadingMore: (hasNextPage && !error) || (hasTokenCycle && isFetching),
-    query: {
-      data,
-      error,
-      isFetching,
-      fetchStatus,
-      isFetchNextPageError,
-      isPending,
-      refetch: refresh,
-      retryNextPage: () => void fetchNextPage({ cancelRefetch: false }),
-    },
-  };
-}
 
 /**
  * The Connect transport of the console: binary Connect protocol to the

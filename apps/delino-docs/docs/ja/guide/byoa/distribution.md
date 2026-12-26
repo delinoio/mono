@@ -4,7 +4,7 @@
 
 ## プラットフォームごとのファイル {#files}
 
-[リリース `byoa@0.1.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0) からファイルをダウンロードします。Tauri では、ビルドする Rust ターゲットごとに 1 つの実行ファイルが必要です。ファイル名は、サイドカー名、ハイフン、ターゲットの順に組み合わせます。
+[リリース `byoa@0.2.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0) からファイルをダウンロードします。Tauri では、ビルドする Rust ターゲットごとに 1 つの実行ファイルが必要です。ファイル名は、サイドカー名、ハイフン、ターゲットの順に組み合わせます。
 
 | リリースのファイル       | Rust ターゲット             | `src-tauri/binaries/` 内のファイル名      |
 | ------------------------ | --------------------------- | ----------------------------------------- |
@@ -25,7 +25,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=0.1.0
+version=0.2.0
 name=my-app-byoa
 target=${1:-$(rustc --print host-tuple)}
 

@@ -5,7 +5,6 @@ package work
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"time"
 
@@ -184,36 +183,6 @@ func (e *Engine) checkRunnerGuestOS(ctx context.Context, r *Runner, sb *ownsandv
 	return false
 }
 
-func (e *Engine) guest(ctx context.Context, client ownsandclient.Client, r *Runner, preparing bool) (*Guest, error) {
-	g := &Guest{Client: client, Runner: r}
-	agent := r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
-	// Agent preparation uses the profile and checks the bound request's
-	// deadline. Agent startup uses the request and its held claim, so it can
-	// start a warm runner without reloading the profile.
-	if r.RequestID != "" {
-		req, err := e.GetRequest(ctx, e.svc.DB.Pool, r.OrganizationID, r.RequestID)
-		if agent && err != nil && !isCode(err, connect.CodeNotFound) {
-			return nil, fmt.Errorf("load request: %w", err)
-		}
-		g.Request = req
-	}
-	if !agent || preparing {
-		p, err := e.profiles.Get(ctx, e.svc.DB.Pool, r.OrganizationID, r.ProfileID)
-		if agent && err != nil && !isCode(err, connect.CodeNotFound) {
-			return nil, fmt.Errorf("load runner profile: %w", err)
-		}
-		g.Profile = p
-	}
-	return g, nil
-}
-
-func (e *Engine) retryGuestRead(ctx context.Context, r *Runner, err error) time.Duration {
-	if ctx.Err() == nil {
-		e.svc.Logger.WarnContext(ctx, "runner_guest_load_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
-	}
-	return e.timing.SandboxPoll
-}
-
 // stepPreparing runs Adapter.Prepare, then starts the work or makes the
 // runner WARM.
 func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client, r *Runner) time.Duration {
@@ -226,22 +195,8 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 	if a == nil {
 		return e.failStart(ctx, r, "no_adapter")
 	}
-	g, err := e.guest(ctx, client, r, true)
-	if err != nil {
-		return e.retryGuestRead(ctx, r, err)
-	}
+	g := &Guest{Client: client, Runner: r}
 	if err := a.Prepare(ctx, g); err != nil {
-		if errors.Is(err, ErrPreparationExpired) {
-			_, err := e.EndAgentRequestForClaimPoller(ctx, g.Request.OrganizationID, g.Request.ID, RequestEnd{
-				State: reqExpired, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT,
-			})
-			if err != nil {
-				e.svc.Logger.WarnContext(ctx, "request_update_failed", slog.String("request_id", g.Request.ID), slog.Any("error", err))
-				return e.timing.SandboxPoll
-			}
-			// The next driver pass cleans up the runner of the ended request.
-			return 0
-		}
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_prepare_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 			return e.failStart(ctx, r, "prepare_failed")
@@ -251,7 +206,7 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 	if r.RequestID != "" || !a.BindsAtDispatch() {
 		return e.stepStart(ctx, client, r)
 	}
-	err = e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := lockWarmOutcomeProfile(ctx, tx, r); err != nil {
 			return err
 		}
@@ -272,36 +227,17 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 // stepStart runs Adapter.Start (lifecycle step 3).
 func (e *Engine) stepStart(ctx context.Context, client ownsandclient.Client, r *Runner) time.Duration {
 	a := e.adapters[r.Kind]
-	g, err := e.guest(ctx, client, r, false)
-	if err != nil {
-		return e.retryGuestRead(ctx, r, err)
-	}
-	if r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION {
-		req, err := e.storedCreateRequest(ctx, r.ID)
-		if err == nil {
-			err = req.GetMaxTtl().CheckValid()
-		}
-		if err != nil {
-			e.svc.Logger.WarnContext(ctx, "runner_create_request_load_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
-		} else {
-			g.SandboxMaxTTL = req.GetMaxTtl().AsDuration()
-		}
-	}
-	switch {
-	case r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB:
+	g := &Guest{Client: client, Runner: r}
+	if r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB {
 		// GitHub registers the runner before it sends the exec. A holder that
 		// stops during the registration leaves no exec behind, so the start
 		// retry must stay possible until the adapter is about to send the
 		// exec. The adapter reserves the ID right before it.
 		g.ReserveProgramExec = func(ctx context.Context) (string, error) {
-			if !e.reserveCursorStart(ctx, g) {
+			if !e.reserveProgramStart(ctx, g) {
 				return "", ErrProgramStartNotReserved
 			}
 			return g.ProgramExecID, nil
-		}
-	case reservesRunnerStart(g.Request):
-		if !e.reserveCursorStart(ctx, g) {
-			return e.timing.SandboxPoll
 		}
 	}
 	res, err := a.Start(ctx, g)
@@ -320,7 +256,7 @@ func (e *Engine) stepStart(ctx context.Context, client ownsandclient.Client, r *
 	if err != nil {
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_start_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
-			if r.pendingProgramExecID == "" || !cursorStartUncertain(err) {
+			if r.pendingProgramExecID == "" || !programStartUncertain(err) {
 				return e.failStart(ctx, r, "start_failed")
 			}
 		}
@@ -362,7 +298,7 @@ func (e *Engine) applyStartResult(ctx context.Context, tx pgx.Tx, r *Runner, res
 	if err != nil {
 		return err
 	}
-	if current.ProgramExecID != "" || current.legacyCursorStart || !sameCursorStart(current, r) {
+	if current.ProgramExecID != "" || current.legacyProgramStart || !sameProgramStart(current, r) {
 		return nil
 	}
 	if current.pendingProgramExecID != "" && res.ProgramExecID != current.pendingProgramExecID {

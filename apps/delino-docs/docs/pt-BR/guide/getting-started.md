@@ -4,12 +4,12 @@ Selecione o produto para sua tarefa, prepare sua conta e seu hardware e depois s
 
 ## Selecione um produto
 
-| Tarefa                                                                                    | Produto                                                                               |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Enviar solicitações a modelos por um único endpoint                                       | [Delino Gateway](/pt-BR/guide/gateway)                                                |
-| Criar sandboxes isolados nos seus dispositivos                                            | [OwnSand](/pt-BR/guide/ownsand)                                                       |
-| Executar jobs de CI, agentes de programação ou sessões de desenvolvimento em dispositivos | Primeiro o [OwnSand](/pt-BR/guide/ownsand) e depois o [SandRun](/pt-BR/guide/sandrun) |
-| Adicionar um agente de programação a um aplicativo para desktop                           | [BYOA](/pt-BR/guide/byoa)                                                             |
+| Tarefa                                                            | Produto                                                                               |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Enviar solicitações a modelos por um único endpoint               | [Delino Gateway](/pt-BR/guide/gateway)                                                |
+| Criar sandboxes isolados nos seus dispositivos                    | [OwnSand](/pt-BR/guide/ownsand)                                                       |
+| Executar jobs de CI ou sessões de desenvolvimento em dispositivos | Primeiro o [OwnSand](/pt-BR/guide/ownsand) e depois o [SandRun](/pt-BR/guide/sandrun) |
+| Adicionar um agente de programação a um aplicativo para desktop   | [BYOA](/pt-BR/guide/byoa)                                                             |
 
 ## Verifique os requisitos
 
@@ -51,7 +51,7 @@ Consulte o procedimento completo em [Contas e faturamento](/pt-BR/guide/accounts
 Você pode fazer a maioria das tarefas nos consoles, sem uma ferramenta de linha de comando. Um download é necessário nestes casos:
 
 - **Agente de dispositivo do OwnSand:** em cada computador que executa sandboxes.
-- **CLI do OwnSand e CLI do SandRun:** para scripts, transferências de arquivos, sessões de desenvolvimento e o servidor MCP do SandRun.
+- **CLI do Delino:** para scripts, transferências de arquivos, sessões de desenvolvimento e o servidor MCP do SandRun.
 - **Delino Gateway:** no servidor que executa o gateway.
 
 [Downloads](/pt-BR/guide/getting-started/downloads) lista os arquivos e explica como verificá-los, instalá-los, atualizá-los e removê-los.

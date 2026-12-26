@@ -21,10 +21,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -782,14 +782,14 @@ type inFlightFinalCommit struct {
 	t        *testing.T
 	env      *testenv.Env
 	observer *pgx.Conn
-	fault    *dbtest.CommitFault
+	fault    *dbfixture.CommitFault
 	released bool
 }
 
 const inFlightCommitLockKey = 424242
 const finalCommitMarker = "organization-deletion-in-flight"
 
-func holdFinalCommit(t *testing.T, env *testenv.Env, fault *dbtest.CommitFault) *inFlightFinalCommit {
+func holdFinalCommit(t *testing.T, env *testenv.Env, fault *dbfixture.CommitFault) *inFlightFinalCommit {
 	t.Helper()
 	ctx := t.Context()
 	// The test database is private to this test.
@@ -828,7 +828,7 @@ func holdFinalCommit(t *testing.T, env *testenv.Env, fault *dbtest.CommitFault) 
 	}
 	// A lost connection cannot deliver pgx's cancellation to PostgreSQL.
 	// Drop it at the transport so it cannot roll back the held COMMIT.
-	fault.Arm(dbtest.CommitFaultDropAfterSend)
+	fault.Arm(dbfixture.CommitFaultDropAfterSend)
 	return &inFlightFinalCommit{t: t, env: env, observer: observer, fault: fault}
 }
 
@@ -889,7 +889,7 @@ func (g *inFlightFinalCommit) waitForBackend(condition, failure string) {
 
 func inFlightFinalCommitEnv(t *testing.T, hooks *finalCommitHooks) (*testenv.Env, testenv.Org, *inFlightFinalCommit) {
 	t.Helper()
-	fault := dbtest.NewCommitFault(finalCommitMarker)
+	fault := dbfixture.NewCommitFault(finalCommitMarker)
 	env := testenv.New(t, testenv.WithCommitFault(t, fault), hooks.extension(false))
 	org := env.NewOrg("alice")
 	return env, org, holdFinalCommit(t, env, fault)

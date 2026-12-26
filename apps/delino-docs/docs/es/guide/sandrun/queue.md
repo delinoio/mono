@@ -1,6 +1,6 @@
 # Cola y ejecutores
 
-SandRun tiene una cola por organización. Los trabajos de GitHub, las sesiones de agente y las sesiones de desarrollo esperan juntos en ella. En esta página se explican el orden de la cola, los estados de las solicitudes y los ejecutores y los motivos por los que finalizan.
+SandRun tiene una cola por organización. Los trabajos de GitHub y las sesiones de desarrollo esperan juntos en ella. En esta página se explican el orden de la cola, los estados de las solicitudes y los ejecutores y los motivos por los que finalizan.
 
 ## Dónde ver el trabajo
 
@@ -30,7 +30,7 @@ Una solicitud grande puede esperar mucho tiempo mientras las solicitudes pequeñ
 | Estado                       | Significado                                                                                                                                                                      |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **En cola**                  | La solicitud está esperando un ejecutor. Un trabajo de GitHub permanece en este estado hasta que GitHub lo asigna a un ejecutor.                                                 |
-| **Iniciando**                | Una sesión de agente o de desarrollo tiene un entorno aislado y SandRun lo está preparando.                                                                                      |
+| **Iniciando**                | Una sesión de desarrollo tiene un entorno aislado y SandRun lo está preparando.                                                                                                  |
 | **En ejecución**             | El trabajo o la sesión está en ejecución.                                                                                                                                        |
 | **Pausando**                 | SandRun está pausando una sesión de desarrollo.                                                                                                                                  |
 | **En pausa**                 | El propietario pausó la sesión de desarrollo. No está en la cola.                                                                                                                |
@@ -43,21 +43,21 @@ Una solicitud grande puede esperar mucho tiempo mientras las solicitudes pequeñ
 
 ## Motivos de finalización de una solicitud
 
-| Motivo de finalización                            | Causa                                                                                                                                              | Qué puede hacer                                                                                               |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| **Completada**                                    | El trabajo o la sesión finalizó con normalidad.                                                                                                    | —                                                                                                             |
-| **Cancelada por el origen**                       | GitHub o el proveedor canceló el trabajo antes de que se iniciara.                                                                                 | —                                                                                                             |
-| **Cancelada por el usuario**                      | Un propietario, un administrador o el propietario de la sesión de desarrollo la canceló.                                                           | —                                                                                                             |
-| **Se alcanzó el tiempo máximo de espera en cola** | Ningún dispositivo tuvo capacidad disponible a tiempo.                                                                                             | Aumente el tiempo máximo de espera en cola o la prioridad, o añada capacidad.                                 |
-| **Ningún dispositivo cumple los requisitos**      | Ningún dispositivo puede ejecutar el perfil, ni siquiera cuando está inactivo.                                                                     | Compare el sistema invitado, la imagen y los recursos del perfil con sus dispositivos y los límites de estos. |
-| **Error al iniciar el ejecutor**                  | Fallaron tres intentos de iniciar un ejecutor.                                                                                                     | Pruebe la imagen. Consulte [Imágenes de ejecutor](/es/guide/sandrun/images).                                  |
-| **Se perdió el ejecutor**                         | El entorno aislado finalizó o el programa del agente se detuvo con un error. Esto incluye las sesiones de agente que alcanzan un límite de tiempo. | Revise el **Motivo de finalización** del ejecutor. Aumente el TTL máximo si el motivo es un límite de tiempo. |
-| **Perfil eliminado**                              | Alguien eliminó el perfil de ejecutor.                                                                                                             | Vuelva a crear el perfil y a iniciar el trabajo.                                                              |
-| **Integración eliminada**                         | Alguien eliminó el vínculo con OwnSand o la instalación de GitHub, o GitHub suspendió la aplicación.                                               | Vuelva a conectarla y a iniciar el trabajo.                                                                   |
-| **Sesión eliminada**                              | Alguien eliminó la sesión de desarrollo o su ejecutor.                                                                                             | —                                                                                                             |
-| **TTL de la sesión agotado**                      | La sesión de desarrollo alcanzó su TTL de inactividad o su TTL máximo.                                                                             | Aumente los límites de tiempo del perfil.                                                                     |
-| **Error al restaurar**                            | OwnSand no pudo restaurar la sesión de desarrollo en pausa.                                                                                        | Cree una sesión nueva.                                                                                        |
-| **Miembro eliminado**                             | El propietario de la sesión de desarrollo dejó la organización.                                                                                    | —                                                                                                             |
+| Motivo de finalización                            | Causa                                                                                                | Qué puede hacer                                                                                               |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Completada**                                    | El trabajo o la sesión finalizó con normalidad.                                                      | —                                                                                                             |
+| **Cancelada por el origen**                       | GitHub canceló el trabajo antes de que se iniciara.                                                  | —                                                                                                             |
+| **Cancelada por el usuario**                      | Un propietario, un administrador o el propietario de la sesión de desarrollo la canceló.             | —                                                                                                             |
+| **Se alcanzó el tiempo máximo de espera en cola** | Ningún dispositivo tuvo capacidad disponible a tiempo.                                               | Aumente el tiempo máximo de espera en cola o la prioridad, o añada capacidad.                                 |
+| **Ningún dispositivo cumple los requisitos**      | Ningún dispositivo puede ejecutar el perfil, ni siquiera cuando está inactivo.                       | Compare el sistema invitado, la imagen y los recursos del perfil con sus dispositivos y los límites de estos. |
+| **Error al iniciar el ejecutor**                  | Fallaron tres intentos de iniciar un ejecutor.                                                       | Pruebe la imagen. Consulte [Imágenes de ejecutor](/es/guide/sandrun/images).                                  |
+| **Se perdió el ejecutor**                         | El entorno aislado terminó de forma inesperada.                                                      | Revise el **Motivo de finalización** del ejecutor. Aumente el TTL máximo si el motivo es un límite de tiempo. |
+| **Perfil eliminado**                              | Alguien eliminó el perfil de ejecutor.                                                               | Vuelva a crear el perfil y a iniciar el trabajo.                                                              |
+| **Integración eliminada**                         | Alguien eliminó el vínculo con OwnSand o la instalación de GitHub, o GitHub suspendió la aplicación. | Vuelva a conectarla y a iniciar el trabajo.                                                                   |
+| **Sesión eliminada**                              | Alguien eliminó la sesión de desarrollo o su ejecutor.                                               | —                                                                                                             |
+| **TTL de la sesión agotado**                      | La sesión de desarrollo alcanzó su TTL de inactividad o su TTL máximo.                               | Aumente los límites de tiempo del perfil.                                                                     |
+| **Error al restaurar**                            | OwnSand no pudo restaurar la sesión de desarrollo en pausa.                                          | Cree una sesión nueva.                                                                                        |
+| **Miembro eliminado**                             | El propietario de la sesión de desarrollo dejó la organización.                                      | —                                                                                                             |
 
 Cuando un ejecutor no consigue iniciarse, SandRun elimina el entorno aislado y vuelve a colocar la solicitud en su posición original en la cola. Tras el tercer intento fallido, la solicitud finaliza.
 
@@ -91,10 +91,9 @@ Motivos de finalización de un ejecutor:
 Los propietarios y administradores pueden cancelar una solicitud que esté **En cola**. Abra **Solicitudes**, seleccione **Cancelar** en la fila de la solicitud y confirme con **Cancelar solicitud**.
 
 - **Trabajo de GitHub:** El trabajo permanece en la cola de GitHub hasta que GitHub lo da por finalizado al cabo de 24 horas. Cancele también el flujo de trabajo en GitHub.
-- **Sesión de agente:** SandRun devuelve la sesión al proveedor y no vuelve a aceptar la misma solicitud.
-- **Sesión de desarrollo:** La sesión finaliza. Su propietario también puede eliminarla con `sandrun session delete`.
+- **Sesión de desarrollo:** La sesión finaliza. Su propietario también puede eliminarla con `delino sandrun session delete`.
 
-No puede cancelar una solicitud que ya se haya iniciado. En su lugar, cancele el trabajo en GitHub, detenga la sesión en la plataforma del proveedor, elimine la sesión de desarrollo o elimine el ejecutor.
+No puede cancelar una solicitud que ya se haya iniciado. En su lugar, cancele el trabajo en GitHub, elimine la sesión de desarrollo o elimine el ejecutor.
 
 ## Eliminar un ejecutor
 

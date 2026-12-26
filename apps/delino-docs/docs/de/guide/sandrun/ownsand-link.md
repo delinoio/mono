@@ -54,7 +54,7 @@ Die OwnSand-Organisation einer Verknüpfung können Sie auf diese Weise nicht ä
 
 SandRun löscht die Sandboxes, bevor die Verknüpfung entfernt wird. Wenn ein Gerät offline ist, kann das Entfernen mit einer Meldung fehlschlagen, dass die Löschung noch aussteht. Versuchen Sie es erneut, sobald das Gerät wieder online ist.
 
-Ihre Runner-Profile, GitHub-Installationen und Agenten-Integrationen bleiben erhalten. Profile, die eine Vorlage verwenden, behalten die Vorlagen-ID der bisherigen OwnSand-Organisation. Passen Sie diese Profile daher an, bevor Sie eine neue Verknüpfung verwenden.
+Ihre Runner-Profile und GitHub-Installationen bleiben erhalten. Profile, die eine Vorlage verwenden, behalten die Vorlagen-ID der bisherigen OwnSand-Organisation. Passen Sie diese Profile daher an, bevor Sie eine neue Verknüpfung verwenden.
 
 ## So nutzt SandRun die Geräte
 

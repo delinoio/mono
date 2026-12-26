@@ -100,14 +100,14 @@ sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-age
 イメージのサイズ以上のディスク容量を持つサンドボックスを作成します。`--disk` の値の単位は GiB です。
 
 ```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
+delino ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
 ```
 
 出力には、ディストリビューション名、約 10 GiB のルートファイルシステム、Git のバージョンが表示されます。ネットワークとパッケージマネージャーを確認するには、次のコマンドを実行します。
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
 サンドボックスが `failed` 状態で終了した場合は、[トラブルシューティング](/ja/guide/ownsand/troubleshooting#create-failed)を参照してください。
@@ -125,9 +125,9 @@ ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get ins
 ツールを追加するには 2 つの方法があります。
 
 - **Dockerfile を変更**して、新しいイメージをインストールします。すべてのサンドボックスで必要なツールにはこの方法を使います。ビルドは繰り返し実行できます。
-- **テンプレートを作成します。** サンドボックスを作成し、`ownsand sandbox exec` でツールをインストールしてから、スナップショットを取得して[テンプレート](/ja/guide/ownsand/snapshots-and-templates)を作成します。この方法ではデバイスへのアクセスは必要ありません。
+- **テンプレートを作成します。** サンドボックスを作成し、`delino ownsand sandbox exec` でツールをインストールしてから、スナップショットを取得して[テンプレート](/ja/guide/ownsand/snapshots-and-templates)を作成します。この方法ではデバイスへのアクセスは必要ありません。
 
 ## 次のステップ
 
 - [スナップショットとテンプレート](/ja/guide/ownsand/snapshots-and-templates)：ツールがすでにインストールされた状態でサンドボックスを起動します。
-- [SandRun](/ja/guide/sandrun)：GitHub Actions のジョブやエージェントセッションにイメージまたはテンプレートを使います。
+- [SandRun](/ja/guide/sandrun)：GitHub Actions のジョブや開発セッションにイメージまたはテンプレートを使います。

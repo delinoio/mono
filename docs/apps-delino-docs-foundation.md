@@ -42,7 +42,7 @@ This contract owns the `delino-docs` documentation site at `apps/delino-docs/`:
 | `getting-started`  | Product selection, requirements, sign-in and downloads.                       |
 | `gateway`          | Delino Gateway: installation, configuration, operation and reference.         |
 | `ownsand`          | OwnSand: organizations, devices, sandboxes and reference.                     |
-| `sandrun`          | SandRun: runners, GitHub Actions jobs, agent and dev sessions.                |
+| `sandrun`          | SandRun: runners, GitHub Actions jobs and dev sessions.                       |
 | `byoa`             | BYOA: Tauri integration, React components, command, protocol and Go packages. |
 | `accounts-billing` | Billing accounts, OwnSand prices and the effect of non-payment.               |
 

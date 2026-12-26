@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package ownsand is the Go SDK of the OwnSand public API. It gives programs
-// and the ownsand CLI one client for the Connect RPC services of
+// and the delino ownsand commands one client for the Connect RPC services of
 // delino.ownsand.v1, a sandbox handle and the data path (a peer-to-peer
 // WebRTC data channel with the relay of the control plane as the fallback).
 //

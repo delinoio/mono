@@ -24,7 +24,8 @@
 #   VPS_REGISTRY     container registry repository prefix for `servers`,
 #                        for example `ghcr.io/<owner>/<repository>`.
 #                        The job must be logged in to the registry.
-#   VPS_SSH_CONFIG   SSH client configuration file for `servers` that
+#   FLY_<SERVICE>_TOKEN  app-scoped deploy token, e.g. FLY_ACCOUNTS_API_TOKEN.
+#   VPS_SSH_CONFIG   SSH client configuration file for VPS services that
 #                        defines the host alias `vps`.
 #   VPS_DEPLOY       remote deploy script that runs on the VPS
 #                        (default scripts/ci/vps-deploy.sh).
@@ -53,7 +54,7 @@ if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 4) ))
   exit 2
 fi
 
-here="$(CDPATH= cd -- "$(dirname "$0")" && pwd)"
+here="$(CDPATH='' cd -- "$(dirname "$0")" && pwd)"
 guard="${DEPLOY_GUARD:-$here/check-pending-changesets.sh}"
 provider="${DEPLOY_PROVIDER:-$here/deploy-provider.sh}"
 remote_deploy="${VPS_DEPLOY:-$here/vps-deploy.sh}"
@@ -104,7 +105,7 @@ check_plan() {
 }
 
 # Pushes each server image to the registry, reads the configuration of the
-# server from Infisical and replaces its container on the VPS.
+# server from Infisical and waits for the selected provider to report health.
 # `vps-deploy.sh` waits for the health check on the VPS, so its exit code is
 # the verdict.
 #
@@ -116,24 +117,40 @@ check_plan() {
 # stores the snapshot. The fourth argument is the `hostnames` field of the
 # plan: every host name of the server, comma-separated, the primary first.
 deploy_servers() {
-  require_targets SERVERS "${SERVERS:-}" name imageName dir version service hostnames port upstreamProtocol udpPorts
+  require_targets SERVERS "${SERVERS:-}" target name imageName dir version service hostnames port upstreamProtocol udpPorts
   if [[ ! "${VPS_REGISTRY:-}" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]]; then
     echo "::error::VPS_REGISTRY is not a registry repository prefix: ${VPS_REGISTRY:-<empty>}" >&2
     exit 1
   fi
-  if [[ ! -f "${VPS_SSH_CONFIG:-}" ]]; then
-    echo "::error::VPS_SSH_CONFIG is not an SSH client configuration file: ${VPS_SSH_CONFIG:-<empty>}" >&2
+  if ! jq -e 'all(.[]; .target == "vps" or
+      (.target == "fly" and .udpPorts == "none" and .service == .imageName and
+        (.service | test("\\A[a-z0-9][a-z0-9-]*-api\\z"))))' <<< "$SERVERS" > /dev/null; then
+    echo "::error::Invalid server deployment target." >&2
     exit 1
   fi
-  # The registry push precedes the last stale-plan check before SSH.
+  # The registry push precedes the last stale-plan check for either target.
   source "$here/changeset-plan.sh"
   validate_changeset_plan
   echo "## Servers" >> "$summary"
   local name image_name dir version service hostnames port protocol udp_ports ref digest image origins
-  local env_content env_digest env_payload rows
-  rows="$(plan_rows SERVERS "$SERVERS" '.[] | [.name, .imageName, .dir, .version, .service, .hostnames, .port, .upstreamProtocol, .udpPorts] | @tsv')" || exit 1
-  while IFS=$'\t' read -r -u 3 name image_name dir version service hostnames port protocol udp_ports; do
-    echo "::group::Deploy $name@$version to VPS service $service"
+  local env_content env_digest env_payload rows target token_key destination repository token
+  rows="$(plan_rows SERVERS "$SERVERS" '.[] | [.name, .imageName, .dir, .version, .service, .hostnames, .port, .upstreamProtocol, .udpPorts, .target] | @tsv')" || exit 1
+  while IFS=$'\t' read -r -u 3 name image_name dir version service hostnames port protocol udp_ports target; do
+    if [[ "$target" == fly ]]; then
+      token_key="FLY_${service^^}_TOKEN"
+      token_key="${token_key//-/_}"
+      if [[ -z "${!token_key:-}" ]]; then
+        echo "::error::The servers environment has no $token_key secret." >&2
+        exit 1
+      fi
+    elif [[ ! -f "${VPS_SSH_CONFIG:-}" ]]; then
+      echo "::error::VPS_SSH_CONFIG is not an SSH client configuration file: ${VPS_SSH_CONFIG:-<empty>}" >&2
+      exit 1
+    fi
+  done 3<<< "$rows"
+
+  while IFS=$'\t' read -r -u 3 name image_name dir version service hostnames port protocol udp_ports target; do
+    echo "::group::Deploy $name@$version to $target service $service"
     # Read the configuration first, so that a missing or invalid secret stops
     # the run before the image push. The Infisical folder mirrors the package
     # directory, as in development.
@@ -141,31 +158,68 @@ deploy_servers() {
     # Command substitution removes the final line feed; every line of the env
     # file ends with one.
     env_digest="sha256:$(printf '%s\n' "$env_content" | sha256sum | cut -d ' ' -f 1)"
-    env_payload="$(printf '%s\n' "$env_content" | base64 -w 0)"
-    env_content=""
     docker load --quiet --input "$RUNNER_TEMP/servers/$image_name.tar.gz" < /dev/null
+    if [[ "$target" == fly && "$service" == sandrun-api ]]; then
+      # Fly has no legacy VPS state or compatibility probe container.
+      # Require all current recovery capabilities before replacing SandRun.
+      if ! docker image inspect "$image_name:$SHA" --format '{{json .Config.Labels}}' < /dev/null |
+        jq -e '."io.delino.sandrun.ownsand-removal" == "rollback-guard-v1" and
+          ."io.delino.sandrun.cursor-start" == "reservation-v1" and
+          ."io.delino.sandrun.surplus-claims" == "recovery-v1" and
+          ."io.delino.sandrun.renewal-recovery" == "durable-v1"' > /dev/null; then
+        echo "::error::SandRun image lacks required Fly recovery capabilities." >&2
+        exit 1
+      fi
+    fi
     ref="$VPS_REGISTRY/$service:$SHA"
     docker tag "$image_name:$SHA" "$ref" < /dev/null
     docker push --quiet "$ref" < /dev/null
-    # Deploy by digest, so the VPS runs exactly the pushed image even
-    # when the tag moves.
+    repository="$VPS_REGISTRY/$service"
+    if [[ "$target" == fly ]]; then
+      # A new GHCR package starts private. Publish the same build to the
+      # app's Fly registry so its first Machine can start without GHCR access.
+      token_key="FLY_${service^^}_TOKEN"
+      token_key="${token_key//-/_}"
+      token="${!token_key}"
+      repository="registry.fly.io/delino-$service"
+      ref="$repository:$SHA"
+      # Docker's password is the token without the HTTP authorization scheme.
+      docker login registry.fly.io --username x --password-stdin <<< "${token#FlyV1 }"
+      docker tag "$image_name:$SHA" "$ref" < /dev/null
+      docker push --quiet "$ref" < /dev/null
+    fi
+    # Fly reports the running platform manifest. An index can also include
+    # BuildKit attestations, so only a unique linux/amd64 image can match.
     digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' < /dev/null \
-      | jq -r '.digest')"
+      | jq -r --arg target "$target" '
+          if $target == "fly" and has("manifests") then
+            [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
+            | if length == 1 then .[0].digest else error("expected one linux/amd64 manifest") end
+          else .digest end')"
     if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
       echo "::error::The registry returned no digest for $ref: ${digest:-<empty>}" >&2
       exit 1
     fi
-    image="$VPS_REGISTRY/$service@$digest"
+    image="$repository@$digest"
     check_plan
-    # Base64 has no quote, so the single-quoted assignment holds it verbatim.
-    { printf "vps_env_payload='%s'\n" "$env_payload"; cat "$remote_deploy"; } |
-      ssh -F "$VPS_SSH_CONFIG" vps bash -s -- \
-        "$service" "$image" "$port" "$hostnames" "$protocol" "$udp_ports" "$env_digest"
-    env_payload=""
+    if [[ "$target" == fly ]]; then
+      printf '%s\n' "$env_content" | FLY_API_TOKEN="$token" \
+        node "$here/fly-deploy.mjs" "$service" "$port" "$protocol" "$image"
+      destination="Fly app \`delino-$service\`"
+    else
+      env_payload="$(printf '%s\n' "$env_content" | base64 -w 0)"
+      # Base64 has no quote, so the single-quoted assignment holds it verbatim.
+      { printf "vps_env_payload='%s'\n" "$env_payload"; cat "$remote_deploy"; } |
+        ssh -F "$VPS_SSH_CONFIG" vps bash -s -- \
+          "$service" "$image" "$port" "$hostnames" "$protocol" "$udp_ports" "$env_digest"
+      env_payload=""
+      destination="VPS service \`$service\`"
+    fi
+    env_content=""
     echo "::endgroup::"
     # `hostnames` is the comma-separated list of the plan, the primary first.
     origins="\`https://${hostnames//,/\`, \`https://}\`"
-    echo "- $name@$version: VPS service \`$service\` at $origins, image \`$image\`, env snapshot \`$env_digest\`" >> "$summary"
+    echo "- $name@$version: $destination at $origins, image \`$image\`, env snapshot \`$env_digest\`" >> "$summary"
   done 3<<< "$rows"
 }
 

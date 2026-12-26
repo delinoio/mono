@@ -5,13 +5,12 @@
 // HTTP/2 test server, a settable clock, a fake Logto validator, a random
 // secrets keyring and Connect clients that authenticate as users or with
 // personal API keys. Later layers add their services with WithExtension and
-// their fakes (OwnSand, GitHub, vendors) next to this package.
+// their fakes (OwnSand and GitHub) next to this package.
 package testenv
 
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -27,9 +26,9 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
@@ -145,19 +144,9 @@ func FastWorkTiming() work.Timing {
 // WithLayerOptions is WithLayers with explicit layer options; empty fields
 // get test defaults.
 func WithLayerOptions(opts layers.Options, out *layers.Layers) Option {
-	if opts.PublicOrigin == "" {
-		opts.PublicOrigin = "https://sandrun.test"
-	}
 	if opts.WorkTiming == nil {
 		t := FastWorkTiming()
 		opts.WorkTiming = &t
-	}
-	if opts.Claude.Start == nil {
-		// Tests never start a real claude binary; Claude Code tests pass
-		// the claudefake orchestrator.
-		opts.Claude.Start = func(claude.ProcessSpec) (claude.Process, error) {
-			return nil, errors.New("no Claude Code orchestrator in this test")
-		}
 	}
 	return func(o *app.Options) {
 		o.Extensions = append(o.Extensions, layers.Extensions(opts, out)...)
@@ -196,7 +185,7 @@ func WithPoolCapacityAtLeast(t testing.TB, capacity int32) Option {
 // WithCommitFault routes the application pool's connections through fault,
 // which can lose the reply of a COMMIT. The application gets its own pool on
 // the same database; Env.DB keeps the unmodified pool for reads.
-func WithCommitFault(t testing.TB, fault *dbtest.CommitFault) Option {
+func WithCommitFault(t testing.TB, fault *dbfixture.CommitFault) Option {
 	t.Helper()
 	return func(o *app.Options) {
 		t.Helper()
@@ -381,7 +370,6 @@ type Clients struct {
 	Audit        sandrunv1connect.AuditServiceClient
 	DevSession   sandrunv1connect.DevSessionServiceClient
 	OwnSandLink  sandrunv1connect.OwnSandLinkServiceClient
-	Integration  sandrunv1connect.AgentIntegrationServiceClient
 	Profile      sandrunv1connect.RunnerProfileServiceClient
 	Work         sandrunv1connect.WorkServiceClient
 	GitHub       sandrunv1connect.GitHubServiceClient
@@ -420,7 +408,6 @@ func (e *Env) BearerWithTimeout(token string, timeout time.Duration) *Clients {
 		Audit:        sandrunv1connect.NewAuditServiceClient(hc, url),
 		DevSession:   sandrunv1connect.NewDevSessionServiceClient(hc, url),
 		OwnSandLink:  sandrunv1connect.NewOwnSandLinkServiceClient(hc, url),
-		Integration:  sandrunv1connect.NewAgentIntegrationServiceClient(hc, url),
 		Profile:      sandrunv1connect.NewRunnerProfileServiceClient(hc, url),
 		Work:         sandrunv1connect.NewWorkServiceClient(hc, url),
 		GitHub:       sandrunv1connect.NewGitHubServiceClient(hc, url),

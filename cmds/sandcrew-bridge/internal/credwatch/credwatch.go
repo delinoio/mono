@@ -9,8 +9,10 @@
 package credwatch
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -24,6 +26,9 @@ import (
 // Interval is the check interval. The interval check also finds changes
 // whose notification was lost or that the file system does not report.
 const Interval = 10 * time.Second
+
+// ErrIncomplete reports changed content that is not a complete JSON object.
+var ErrIncomplete = errors.New("credwatch: the credential content is not a complete JSON object")
 
 // Debounce is the quiet time after the last notification before the
 // check. The agent writes the file with a truncation and one or more
@@ -95,6 +100,32 @@ func (w *Watcher) Check() (changed bool, revision uint64, err error) {
 	}
 	changed = w.record(current)
 	return changed, w.revision, nil
+}
+
+// CheckFinal is Check for the last check, after the writer of the file ended.
+// Nothing completes an interrupted write then, so changed content that is not
+// a complete JSON object is no change: CheckFinal records nothing and returns
+// ErrIncomplete. It validates the same bytes that it compares. Callers stop
+// Run first, as for Check.
+func (w *Watcher) CheckFinal() (changed bool, revision uint64, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var content bytes.Buffer
+	current, err := w.readInto(&content)
+	if err != nil {
+		return false, w.revision, err
+	}
+	if w.hasChange(current) && !completeObject(content.Bytes()) {
+		return false, w.revision, ErrIncomplete
+	}
+	changed = w.record(current)
+	return changed, w.revision, nil
+}
+
+// completeObject reports whether data is one whole JSON object.
+func completeObject(data []byte) bool {
+	start := bytes.TrimLeft(data, " \t\r\n")
+	return len(start) > 0 && start[0] == '{' && json.Valid(data)
 }
 
 func (w *Watcher) hasChange(current state) bool {
@@ -270,7 +301,10 @@ func (w *Watcher) notify() (*fsnotify.Watcher, error) {
 // check: the file is small, and the modification time can stay the same
 // after a quick rewrite with the same size (on Windows, for example), so
 // the time and the size cannot show a change.
-func (w *Watcher) read() (state, error) {
+func (w *Watcher) read() (state, error) { return w.readInto(io.Discard) }
+
+// readInto is read that also copies the hashed content to content.
+func (w *Watcher) readInto(content io.Writer) (state, error) {
 	info, err := os.Stat(w.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return state{}, nil
@@ -300,7 +334,7 @@ func (w *Watcher) read() (state, error) {
 	}
 	defer f.Close()
 	hash := sha256.New()
-	if _, err := io.Copy(hash, f); err != nil {
+	if _, err := io.Copy(io.MultiWriter(hash, content), f); err != nil {
 		return state{}, err
 	}
 	copy(current.digest[:], hash.Sum(nil))

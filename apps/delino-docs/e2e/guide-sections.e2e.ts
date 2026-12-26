@@ -33,6 +33,11 @@ describe("guide sections", () => {
       );
       await expect(link("accounts-billing/prices")).toHaveText(prices);
       await expect(browser.locator(".rp-doc h1")).toContainText(prices);
+
+      await link("sandrun").click();
+      await expect(link("sandrun/github-actions")).toBeVisible();
+      await expect(link("sandrun/dev-sessions")).toBeVisible();
+      await expect(link("sandrun/agent-sessions")).toHaveCount(0);
     });
   }
 
@@ -53,6 +58,11 @@ describe("guide sections", () => {
         browser.locator(`${sidebar} a[href="${prefix}/guide/${page}"]`);
 
       await app.open(`${prefix}/guide/gateway`);
+      await expect(
+        browser.locator(
+          '.rp-doc a[href="https://github.com/delinoio/mono/tree/main/oss-servers/gateway"]',
+        ),
+      ).toBeVisible();
       for (const [page, title] of [
         ["gateway/account-pools", pools],
         ["gateway/ai-agents", agents],

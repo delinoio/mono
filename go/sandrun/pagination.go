@@ -93,12 +93,6 @@ func (c *Client) AllGitHubInstallations(ctx context.Context, req *sandrunv1.List
 	return paginate(ctx, c.gitHub.ListGitHubInstallations, req, (*sandrunv1.ListGitHubInstallationsResponse).GetInstallations)
 }
 
-// AllAgentIntegrations iterates over every integration of
-// ListAgentIntegrations.
-func (c *Client) AllAgentIntegrations(ctx context.Context, req *sandrunv1.ListAgentIntegrationsRequest) iter.Seq2[*sandrunv1.AgentIntegration, error] {
-	return paginate(ctx, c.agentIntegrations.ListAgentIntegrations, req, (*sandrunv1.ListAgentIntegrationsResponse).GetIntegrations)
-}
-
 // AllRunnerProfiles iterates over every runner profile of
 // ListRunnerProfiles.
 func (c *Client) AllRunnerProfiles(ctx context.Context, req *sandrunv1.ListRunnerProfilesRequest) iter.Seq2[*sandrunv1.RunnerProfile, error] {

@@ -1,0 +1,713 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package signin owns the one sign-in that every delino command shares. A
+// user signs in once with the Logto device authorization flow, and each
+// service then gets its own access token from the shared refresh token.
+//
+// Logto rotates the refresh token on every use and revokes the whole sign-in
+// when a spent one returns. Exactly one process at a time therefore spends the
+// refresh token: it holds the refresh lock of the credential store from the
+// read of the token to the write of its replacement, and every other process
+// then uses the stored result.
+//
+// Tokens are secrets: errors and logs never contain them. The owning contract
+// is docs/cmds-delino-cli-foundation.md.
+package signin
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/delinoio/mono/cmds/internal/credstore"
+	"github.com/delinoio/mono/internal/logto"
+)
+
+// Program is the name of the command, which messages and paths use.
+const Program = "delino"
+
+// Environment variables of the shared sign-in.
+const (
+	EnvConfigDir     = "DELINO_CONFIG_DIR"
+	EnvLogtoEndpoint = "DELINO_LOGTO_ENDPOINT"
+	EnvLogtoAppID    = "DELINO_LOGTO_APP_ID"
+	// EnvLoginStore selects where login keeps the refresh token. Use "file" on
+	// a host where the keychain is present but locked, such as in a scheduled
+	// job.
+	EnvLoginStore = "DELINO_LOGIN_STORE"
+)
+
+// Service is one API that the sign-in covers.
+type Service struct {
+	// Name is the command name of the service.
+	Name string
+	// Resource is the Logto API resource indicator of its API.
+	Resource string
+	// Scope is the scope that the API requires in a user access token.
+	Scope string
+	// EnvAPIKey is the variable of a credential that replaces the sign-in for
+	// the commands of this service.
+	EnvAPIKey string
+}
+
+// OwnSand is the OwnSand API.
+var OwnSand = Service{Name: "ownsand", Resource: "https://ownsand.api.delino.io", Scope: "ownsand:use", EnvAPIKey: "OWNSAND_API_KEY"}
+
+// SandRun is the SandRun API.
+var SandRun = Service{Name: "sandrun", Resource: "https://sandrun.api.delino.io", Scope: "sandrun:use", EnvAPIKey: "SANDRUN_API_KEY"}
+
+// Services are the services that a new sign-in requests.
+var Services = []Service{OwnSand, SandRun}
+
+const (
+	// refreshMargin renews an access token this long before it expires.
+	refreshMargin = time.Minute
+	// exchangeTimeout bounds one token request. The request does not end with
+	// the caller, because its result can be the only copy of the new refresh
+	// token.
+	exchangeTimeout = 30 * time.Second
+	// refreshLockWait is longer than one token request of another process,
+	// its keychain call and its write.
+	refreshLockWait = 60 * time.Second
+	// DrainTimeout is the wait of a command at its exit for a token request
+	// that its caller has left.
+	DrainTimeout = 10 * time.Second
+)
+
+var (
+	// ErrNotSignedIn reports that there is no stored sign-in.
+	ErrNotSignedIn = errors.New("not signed in: run 'delino login'")
+	// ErrRemoved reports that the user signed out while the command ran.
+	ErrRemoved = errors.New("the stored credentials were removed (signed out); run 'delino login' to sign in again")
+	// ErrReplaced reports that the user signed in again while the command ran.
+	ErrReplaced = errors.New("the stored credentials were replaced (signed in again); run the command again to load them")
+
+	errInvalidFile = errors.New("the credential file is not valid; run 'delino logout' and 'delino login'")
+	errNoKeychain  = errors.New("cannot read the OS keychain; unlock it, or sign in again with " + EnvLoginStore + "=file")
+)
+
+// NotRevoked describes a logout without a confirmed revocation.
+const NotRevoked = "the sign-in is deleted from this computer, but the sign-in service did not confirm the revocation"
+
+// Options configure a Client.
+type Options struct {
+	// LookupEnv reads environment variables; nil means os.LookupEnv.
+	LookupEnv func(string) (string, bool)
+	// HTTPClient overrides the HTTP client of Logto (tests).
+	HTTPClient *http.Client
+	// Logger receives debug records; nil discards them.
+	Logger *slog.Logger
+}
+
+// Client signs in, signs out and issues access tokens.
+type Client struct {
+	opts Options
+
+	mu sync.Mutex
+	// inflight counts the token requests that still have to be stored. idle is
+	// closed when it returns to zero and exists while it is positive.
+	inflight int
+	idle     chan struct{}
+}
+
+// New returns a client of the sign-in of the current user.
+func New(o Options) *Client {
+	if o.LookupEnv == nil {
+		o.LookupEnv = os.LookupEnv
+	}
+	if o.Logger == nil {
+		o.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	return &Client{opts: o}
+}
+
+func (c *Client) getenv(k string) string {
+	v, _ := c.opts.LookupEnv(k)
+	return v
+}
+
+// ConfigDir returns the configuration directory of the delino command.
+func ConfigDir(lookupEnv func(string) (string, bool)) (string, error) {
+	if dir, _ := lookupEnv(EnvConfigDir); dir != "" {
+		return dir, nil
+	}
+	return credstore.DefaultDir(Program)
+}
+
+func (c *Client) store() (credstore.Store, error) {
+	dir, err := ConfigDir(c.opts.LookupEnv)
+	if err != nil {
+		return credstore.Store{}, err
+	}
+	return credstore.Store{Dir: dir}, nil
+}
+
+// config returns the Logto settings of the environment.
+func (c *Client) config() logto.Config {
+	cfg := logto.Config{
+		Endpoint:   c.getenv(EnvLogtoEndpoint),
+		AppID:      c.getenv(EnvLogtoAppID),
+		HTTPClient: c.opts.HTTPClient,
+	}
+	for _, s := range Services {
+		cfg.Resources = append(cfg.Resources, s.Resource)
+		cfg.Scopes = append(cfg.Scopes, s.Scope)
+	}
+	return cfg
+}
+
+const recordVersion = 1
+
+// record is the credential file.
+type record struct {
+	Version int `json:"version"`
+	// SessionID identifies one sign-in. Refreshes keep it, so a command can
+	// tell that a newer sign-in replaced its session.
+	SessionID string `json:"session_id"`
+	// LogtoEndpoint and AppID issued the tokens. Only that tenant receives the
+	// refresh token again, whatever the current environment says.
+	LogtoEndpoint string    `json:"logto_endpoint"`
+	AppID         string    `json:"app_id"`
+	UserID        string    `json:"user_id,omitempty"`
+	SignedInAt    time.Time `json:"signed_in_at,omitzero"`
+	// Resources are the API resources that the sign-in covers.
+	Resources []string `json:"resources"`
+	// KeychainEntry names the keychain entry of the refresh token. Each write
+	// uses a new random name, so a call that the keychain finishes too late
+	// cannot change a newer token. When it is empty, RefreshToken holds it.
+	KeychainEntry string                 `json:"keychain_entry,omitempty"`
+	RefreshToken  string                 `json:"refresh_token,omitempty"`
+	AccessTokens  map[string]accessToken `json:"access_tokens,omitempty"`
+}
+
+type accessToken struct {
+	Token  string    `json:"token"`
+	Expiry time.Time `json:"expiry"`
+}
+
+func (t accessToken) fresh() bool {
+	return t.Token != "" && time.Until(t.Expiry) > refreshMargin
+}
+
+func (r *record) storage() Storage {
+	if r.KeychainEntry != "" {
+		return Keychain
+	}
+	return File
+}
+
+func (r *record) refreshToken() (string, error) {
+	if r.KeychainEntry == "" {
+		if r.RefreshToken == "" {
+			return "", errInvalidFile
+		}
+		return r.RefreshToken, nil
+	}
+	token, err := getKeychain(r.KeychainEntry)
+	if err != nil || token == "" {
+		return "", errNoKeychain
+	}
+	return token, nil
+}
+
+// load reads the record. The wait for the store lock ends at the deadline of
+// ctx or at the store wait limit, whichever comes first.
+func load(ctx context.Context, st credstore.Store) (*record, error) {
+	deadline := time.Now().Add(credstore.WaitLimit)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	b, err := st.Load(ctx, deadline)
+	if err != nil {
+		return nil, err
+	}
+	var r *record
+	// Do not include the parser error. It can quote the file.
+	if json.Unmarshal(b, &r) != nil || r == nil || r.Version != recordVersion || r.SessionID == "" {
+		return nil, errInvalidFile
+	}
+	return r, nil
+}
+
+// save stores r with the refresh token and reports its place. It prefers the
+// given storage and falls back to the file when the keychain refuses. The
+// caller holds the refresh lock. When ctx ends before the write of the file,
+// save returns the context error, keeps the stored sign-in and removes the new
+// keychain entry. A caller that spent a refresh token must pass a context that
+// does not end.
+func (c *Client) save(ctx context.Context, st credstore.Store, r *record, refreshToken string, storage Storage) error {
+	previous := r.KeychainEntry
+	r.KeychainEntry, r.RefreshToken = "", refreshToken
+	if storage == Keychain {
+		entry := rand.Text()
+		err := setKeychain(ctx, entry, refreshToken)
+		canceled := ctx.Err() != nil
+		if err == nil {
+			r.KeychainEntry, r.RefreshToken = entry, ""
+		} else if !canceled {
+			c.opts.Logger.Debug("the OS keychain refused the sign-in; the credential file holds it", "path", st.Path())
+		}
+		// A refused call can still have stored the token. After a cancellation,
+		// do not wait again for a keychain that does not answer: setKeychain
+		// then deletes the entry.
+		if err != nil && !(canceled && errors.Is(err, errKeychainBusy)) {
+			_ = deleteKeychain(entry)
+		}
+	}
+	// The keychain can wait for a person, who can cancel meanwhile.
+	if err := ctx.Err(); err != nil {
+		if r.KeychainEntry != "" {
+			_ = deleteKeychain(r.KeychainEntry)
+		}
+		c.opts.Logger.Debug("the sign-in was canceled before it was stored", "path", st.Path())
+		return err
+	}
+	b, err := json.Marshal(r)
+	if err == nil {
+		err = st.Save(b)
+	}
+	if err != nil {
+		if r.KeychainEntry != "" {
+			_ = deleteKeychain(r.KeychainEntry)
+		}
+		return err
+	}
+	if previous != "" {
+		// The old entry is unreachable now. It must not outlive the token, but
+		// a locked keychain cannot stop the new one.
+		_ = deleteKeychain(previous)
+	}
+	return nil
+}
+
+func (c *Client) lockRefresh(ctx context.Context, st credstore.Store) (func(), error) {
+	unlock, err := st.LockRefresh(ctx, time.Now().Add(refreshLockWait))
+	if errors.Is(err, credstore.ErrLockTimeout) {
+		return nil, errors.New("another process holds the stored credentials; try again")
+	}
+	return unlock, err
+}
+
+// Session is the public part of a stored sign-in.
+type Session struct {
+	UserID        string
+	LogtoEndpoint string
+	SignedInAt    time.Time
+	// Services are the names of the services that the sign-in covers.
+	Services []string
+	Storage  Storage
+	// Path is the credential file.
+	Path string
+}
+
+func (r *record) session(st credstore.Store) Session {
+	s := Session{UserID: r.UserID, LogtoEndpoint: r.LogtoEndpoint, SignedInAt: r.SignedInAt, Storage: r.storage(), Path: st.Path()}
+	for _, svc := range Services {
+		if slices.Contains(r.Resources, svc.Resource) {
+			s.Services = append(s.Services, svc.Name)
+		}
+	}
+	return s
+}
+
+// Login runs the device authorization flow and stores the sign-in. prompt
+// shows the verification address and the user code; when it fails, Login sends
+// no token request. pollInterval overrides the minimum interval of the token
+// requests (tests).
+func (c *Client) Login(ctx context.Context, prompt func(url, code string) error, pollInterval time.Duration) (Session, error) {
+	storage := Keychain
+	switch v := Storage(c.getenv(EnvLoginStore)); v {
+	case "":
+	case Keychain, File:
+		storage = v
+	default:
+		return Session{}, fmt.Errorf("%s must be keychain or file", EnvLoginStore)
+	}
+	cfg := c.config()
+	if err := cfg.Validate(); err != nil {
+		if errors.Is(err, logto.ErrMissingConfig) {
+			return Session{}, fmt.Errorf("%w (%s and %s)", err, EnvLogtoEndpoint, EnvLogtoAppID)
+		}
+		return Session{}, err
+	}
+	st, err := c.store()
+	if err != nil {
+		return Session{}, err
+	}
+	da, err := cfg.StartDeviceAuthorization(ctx)
+	if err != nil {
+		return Session{}, err
+	}
+	// The verification URL and the user code are not secrets of the session.
+	// The device code is, and nothing prints it.
+	url := da.VerificationURIComplete
+	if url == "" {
+		url = da.VerificationURI
+	}
+	if err := prompt(url, da.UserCode); err != nil {
+		return Session{}, fmt.Errorf("write the sign-in instructions: %w", err)
+	}
+	tok, err := cfg.PollToken(ctx, da, pollInterval)
+	if err != nil {
+		return Session{}, err
+	}
+	if tok.RefreshToken == "" {
+		return Session{}, errors.New("logto returned no refresh token; the application must allow offline_access")
+	}
+	r := &record{
+		Version: recordVersion, SessionID: rand.Text(),
+		LogtoEndpoint: cfg.Endpoint, AppID: cfg.AppID,
+		UserID: subject(tok.IDToken), SignedInAt: time.Now().UTC().Truncate(time.Second),
+		Resources: cfg.Resources,
+	}
+	unlock, err := c.lockRefresh(ctx, st)
+	if err != nil {
+		return Session{}, err
+	}
+	defer unlock()
+	// Take over the keychain entry of the previous sign-in, so that save
+	// deletes it. An unreadable file has none that can be found.
+	old, err := load(ctx, st)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return Session{}, ctxErr
+	}
+	if err == nil {
+		r.KeychainEntry = old.KeychainEntry
+	}
+	// A canceled login does not revoke its new token. Logto uses one grant for
+	// all sign-ins of a browser session to an application, and a revocation
+	// ends the whole grant, so it could also end the previous sign-in.
+	if err := c.save(ctx, st, r, tok.RefreshToken, storage); err != nil {
+		return Session{}, err
+	}
+	c.opts.Logger.Debug("delino login stored the credentials", "path", st.Path(), "storage", string(r.storage()))
+	return r.session(st), nil
+}
+
+// Status returns the stored sign-in, or ErrNotSignedIn. It sends no request.
+func (c *Client) Status(ctx context.Context) (Session, error) {
+	st, err := c.store()
+	if err != nil {
+		return Session{}, err
+	}
+	r, err := load(ctx, st)
+	if errors.Is(err, credstore.ErrNotFound) {
+		return Session{}, ErrNotSignedIn
+	}
+	if err != nil {
+		return Session{}, err
+	}
+	return r.session(st), nil
+}
+
+// IncompleteLogoutError reports that Logout deleted the credential file, but
+// that a part of the sign-in stays.
+type IncompleteLogoutError struct {
+	// Left describes that part.
+	Left string
+	// Cause is the context error when the caller ended Logout.
+	Cause error
+}
+
+func (e *IncompleteLogoutError) Error() string { return e.Left }
+func (e *IncompleteLogoutError) Unwrap() error { return e.Cause }
+
+// Logout deletes the stored sign-in and then revokes it. It succeeds when
+// there is none. revoked is false when Logto did not confirm the revocation.
+// The sign-in stays when ctx ends before the deletion. After the deletion,
+// Logout returns an IncompleteLogoutError when ctx ends before Logto confirms
+// the revocation or when the keychain does not delete the entry.
+func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
+	st, err := c.store()
+	if err != nil {
+		return false, err
+	}
+	if _, err := os.Stat(st.Path()); errors.Is(err, os.ErrNotExist) {
+		return true, nil
+	}
+	unlock, err := c.lockRefresh(ctx, st)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	r, loadErr := load(ctx, st)
+	var token string
+	if loadErr == nil {
+		token, _ = r.refreshToken()
+	}
+	// The keychain can wait for a person, who can cancel meanwhile.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, ctxErr
+	}
+	// Delete the file first: a failure of the keychain must not keep a usable
+	// sign-in on this computer.
+	if err := st.Delete(); err != nil {
+		return false, err
+	}
+	if errors.Is(loadErr, credstore.ErrNotFound) {
+		return true, nil
+	}
+	entryLeft := loadErr == nil && r.KeychainEntry != "" && deleteKeychain(r.KeychainEntry) != nil
+	// Revoke also when the entry stays: without the file, a later logout does
+	// not find the token again.
+	if token != "" {
+		call, cancel := context.WithTimeout(ctx, exchangeTimeout)
+		defer cancel()
+		revoked = r.config(c.opts.HTTPClient).Revoke(call, token) == nil
+	}
+	var ended error
+	if !revoked {
+		ended = ctx.Err()
+	}
+	switch {
+	case !entryLeft && ended == nil:
+		return revoked, nil
+	case !entryLeft:
+		return false, &IncompleteLogoutError{Left: NotRevoked, Cause: ended}
+	case revoked:
+		return true, &IncompleteLogoutError{Left: "signed out, but the OS keychain still holds an unused entry of the service " + keychainService + "; unlock the keychain and delete it"}
+	default:
+		return false, &IncompleteLogoutError{Left: "the credential file is deleted, but the sign-in service did not confirm the revocation and the OS keychain still holds the refresh token in an entry of the service " + keychainService + "; unlock the keychain and delete it", Cause: ended}
+	}
+}
+
+func (r *record) config(client *http.Client) logto.Config {
+	return logto.Config{Endpoint: r.LogtoEndpoint, AppID: r.AppID, HTTPClient: client}
+}
+
+// subject returns the Logto user ID of an ID token that the token endpoint of
+// the tenant returned on this connection. It is shown to the user only.
+func subject(idToken string) string {
+	parts := strings.Split(idToken, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Subject string `json:"sub"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	return claims.Subject
+}
+
+// Source issues the access tokens of one service in one sign-in session.
+type Source struct {
+	c       *Client
+	st      credstore.Store
+	service Service
+	session string
+
+	mu     sync.Mutex
+	cached accessToken
+	// stale is set once a read of the store finds that the session was removed
+	// or replaced. The source then refuses to use the token that it holds.
+	stale error
+}
+
+// Source loads the stored sign-in for service. It returns ErrNotSignedIn when
+// there is none.
+func (c *Client) Source(ctx context.Context, service Service) (*Source, error) {
+	st, err := c.store()
+	if err != nil {
+		return nil, err
+	}
+	r, err := load(ctx, st)
+	if errors.Is(err, credstore.ErrNotFound) {
+		return nil, ErrNotSignedIn
+	}
+	if err != nil {
+		return nil, err
+	}
+	// The tokens belong to the tenant and the application that issued them. A
+	// configuration that names others must not use them.
+	normalize := func(u string) string { return strings.TrimRight(u, "/") }
+	if v := c.getenv(EnvLogtoEndpoint); v != "" && normalize(v) != normalize(r.LogtoEndpoint) {
+		return nil, mismatch(EnvLogtoEndpoint)
+	}
+	if v := c.getenv(EnvLogtoAppID); v != "" && v != r.AppID {
+		return nil, mismatch(EnvLogtoAppID)
+	}
+	if !slices.Contains(r.Resources, service.Resource) {
+		return nil, fmt.Errorf("the stored sign-in does not cover %s; run 'delino login' again", service.Name)
+	}
+	return &Source{c: c, st: st, service: service, session: r.SessionID, cached: r.AccessTokens[service.Resource]}, nil
+}
+
+func mismatch(name string) error {
+	return fmt.Errorf("the stored credentials were issued for a different %s value; run 'delino login' again", name)
+}
+
+// SessionID identifies the sign-in of the source.
+func (s *Source) SessionID() string { return s.session }
+
+// load reads the stored sign-in and reports ErrRemoved or ErrReplaced when it
+// is not the session of the source anymore.
+func (s *Source) load(ctx context.Context) (*record, error) {
+	r, err := load(ctx, s.st)
+	switch {
+	case errors.Is(err, credstore.ErrNotFound):
+		err = ErrRemoved
+	case err != nil:
+		return nil, err
+	case r.SessionID != s.session:
+		err = ErrReplaced
+	default:
+		return r, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stale = err
+	return nil, err
+}
+
+// Token returns an access token for the service. It reads the stored sign-in
+// on every call, so that a sign-out or a new sign-in also ends the use of a
+// token that is still valid. It returns at the end of ctx
+// with the context error. A token request that already runs then finishes in
+// the background, because Logto has spent the refresh token; Client.Drain
+// waits for it.
+func (s *Source) Token(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	cached, stale := s.cached, s.stale
+	s.mu.Unlock()
+	if stale != nil {
+		return "", stale
+	}
+	if cached.fresh() {
+		if _, err := s.load(ctx); err != nil {
+			return "", err
+		}
+		return cached.Token, nil
+	}
+	type result struct {
+		token accessToken
+		err   error
+	}
+	done := make(chan result, 1)
+	end := s.c.begin()
+	go func() {
+		defer end()
+		token, err := s.exchange(ctx)
+		if err == nil {
+			s.mu.Lock()
+			s.cached = token
+			s.mu.Unlock()
+		}
+		done <- result{token, err}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case r := <-done:
+		// The context and the result can be ready at the same time.
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return r.token.Token, r.err
+	}
+}
+
+// exchange gets an access token under the refresh lock: the one that another
+// process stored meanwhile, or a new one.
+func (s *Source) exchange(ctx context.Context) (accessToken, error) {
+	none := accessToken{}
+	unlock, err := s.c.lockRefresh(ctx, s.st)
+	if err != nil {
+		return none, err
+	}
+	defer unlock()
+	r, err := s.load(ctx)
+	if err != nil {
+		return none, err
+	}
+	if t := r.AccessTokens[s.service.Resource]; t.fresh() {
+		s.c.opts.Logger.Debug("delino uses the access token that another command stored", "service", s.service.Name)
+		return t, nil
+	}
+	refreshToken, err := r.refreshToken()
+	if err != nil {
+		return none, err
+	}
+	if err := ctx.Err(); err != nil {
+		return none, err
+	}
+	cfg := r.config(s.c.opts.HTTPClient)
+	cfg.Resource = s.service.Resource
+	// From here on, the refresh token can be spent. The caller cannot end the
+	// request, so that the rotated token always reaches the store.
+	call, cancel := context.WithTimeout(context.WithoutCancel(ctx), exchangeTimeout)
+	defer cancel()
+	tok, err := cfg.Refresh(call, refreshToken)
+	if err != nil {
+		return none, fmt.Errorf("refresh the Logto token (run 'delino login' again if it was revoked): %w", err)
+	}
+	t := accessToken{Token: tok.AccessToken, Expiry: time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second)}
+	if r.AccessTokens == nil {
+		r.AccessTokens = map[string]accessToken{}
+	}
+	r.AccessTokens[s.service.Resource] = t
+	if tok.RefreshToken != "" {
+		refreshToken = tok.RefreshToken
+	}
+	if err := s.c.save(context.WithoutCancel(ctx), s.st, r, refreshToken, r.storage()); err != nil {
+		return none, err
+	}
+	s.c.opts.Logger.Debug("delino refreshed the access token", "service", s.service.Name)
+	return t, nil
+}
+
+// begin records one token request and returns the function that ends it.
+func (c *Client) begin() func() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.inflight == 0 {
+		c.idle = make(chan struct{})
+	}
+	c.inflight++
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.inflight--; c.inflight == 0 {
+			close(c.idle)
+		}
+	}
+}
+
+// Drain waits until no token request is pending and reports false when the
+// timeout ends first. Call it before the process exits: a request that its
+// caller left can hold the only copy of the rotated refresh token.
+func (c *Client) Drain(timeout time.Duration) bool {
+	c.mu.Lock()
+	pending, idle := c.inflight > 0, c.idle
+	c.mu.Unlock()
+	if !pending {
+		return true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-idle:
+		return true
+	case <-timer.C:
+		return false
+	}
+}

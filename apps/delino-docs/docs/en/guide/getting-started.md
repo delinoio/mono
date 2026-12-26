@@ -4,12 +4,12 @@ Select the product for your task, prepare your account and hardware, and then co
 
 ## Select a product
 
-| Task                                                  | Product                                                         |
-| ----------------------------------------------------- | --------------------------------------------------------------- |
-| Send model requests through one endpoint              | [Delino Gateway](/guide/gateway)                                |
-| Create isolated sandboxes on your devices             | [OwnSand](/guide/ownsand)                                       |
-| Run CI jobs, coding agents or dev sessions on devices | [OwnSand](/guide/ownsand) first, then [SandRun](/guide/sandrun) |
-| Add a coding agent to a desktop application           | [BYOA](/guide/byoa)                                             |
+| Task                                        | Product                                                         |
+| ------------------------------------------- | --------------------------------------------------------------- |
+| Send model requests through one endpoint    | [Delino Gateway](/guide/gateway)                                |
+| Create isolated sandboxes on your devices   | [OwnSand](/guide/ownsand)                                       |
+| Run CI jobs or dev sessions on devices      | [OwnSand](/guide/ownsand) first, then [SandRun](/guide/sandrun) |
+| Add a coding agent to a desktop application | [BYOA](/guide/byoa)                                             |
 
 ## Check the requirements
 
@@ -51,7 +51,7 @@ See [Accounts and billing](/guide/accounts-billing#set-up-billing) for the full 
 You can do most tasks in the consoles, without a command-line tool. You need a download in these cases:
 
 - **OwnSand device agent:** On each computer that runs sandboxes.
-- **OwnSand CLI and SandRun CLI:** For scripts, file transfers, dev sessions and the SandRun MCP server.
+- **Delino CLI:** For scripts, file transfers, dev sessions and the SandRun MCP server.
 - **Delino Gateway:** On the server that runs the gateway.
 
 [Downloads](/guide/getting-started/downloads) lists the files and explains how to check, install, update and remove them.

@@ -11,15 +11,15 @@ This example needs a [Linux image with a package manager](/guide/ownsand/larger-
 1. Create a sandbox, and install your tools:
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
-   ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
+   delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
    ```
 
 2. Remove credentials and data that later users must not get. A snapshot contains all files on the disk.
 3. Take the snapshot:
 
    ```sh
-   ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot create <sandbox-id>
    ```
 
    The output includes a `snapshot_id` and the state `SNAPSHOT_STATE_CREATING`.
@@ -27,19 +27,19 @@ This example needs a [Linux image with a package manager](/guide/ownsand/larger-
 4. Wait until the snapshot is ready. Run this command again until the state is `SNAPSHOT_STATE_READY`:
 
    ```sh
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 5. Make the template:
 
    ```sh
-   ownsand template create --snapshot <snapshot-id> --name node-tools
+   delino ownsand template create --snapshot <snapshot-id> --name node-tools
    ```
 
 6. Create sandboxes from it. The disk must be at least as large as the snapshot disk.
 
    ```sh
-   ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
+   delino ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
    ```
 
 You can then delete the first sandbox. The snapshot stays.
@@ -72,7 +72,7 @@ A new snapshot stays on the device that took it. Only this device can create san
 1. In the console, open **Snapshots**, and select **Export**. In the CLI:
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
 2. Wait until the console shows **Exported**. In the CLI, `export_state` is `SNAPSHOT_EXPORT_STATE_EXPORTED`.
@@ -97,8 +97,8 @@ You cannot delete only the exported copy. Delete the snapshot instead.
 ## Delete snapshots and templates {#delete}
 
 ```sh
-ownsand template delete <template-id>
-ownsand snapshot delete <snapshot-id>
+delino ownsand template delete <template-id>
+delino ownsand snapshot delete <snapshot-id>
 ```
 
 - You cannot delete a snapshot while a template uses it. Delete the template first.

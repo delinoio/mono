@@ -169,7 +169,7 @@ export function isE2eInput(path) {
 const e2eApiDirectories = [
   "apps/ownsand/",
   "cmds/internal/",
-  "cmds/ownsand/",
+  "cmds/delino/",
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
   "go/ownsand/",
@@ -315,8 +315,7 @@ const goWorkspaceInputs = new Set([
 // The schema migrations, embedded into each service and applied by the
 // Postgres-backed tests (and the OwnSand end-to-end suite) that the go-test
 // job runs.
-const goMigrations =
-  /^(?:oss\/delidev\/internal\/store|servers\/[^/]+\/internal\/db)\/migrations\//;
+const goMigrations = /^servers\/[^/]+\/internal\/db\/migrations\//;
 
 // The relay request digest vectors are read by the Go relaybinding tests and by
 // the TypeScript SDK digest test of `packages/ownsand-sdk`, so a change selects
@@ -327,8 +326,7 @@ const relayDigestVectors =
 // Fixture data under a `testdata` directory of a Go tree is read by Go tests
 // (the Go tool ignores such directories as packages, so it holds no `.go`
 // package sources that the `.go` selector would catch).
-const goTestdata =
-  /^(?:go|cmds|internal|oss\/delidev|servers)\/(?:.+\/)?testdata\//;
+const goTestdata = /^(?:go|cmds|internal|servers)\/(?:.+\/)?testdata\//;
 
 // The golangci-lint configuration that the go-vet job runs.
 const golangciConfig = ".golangci.yml";

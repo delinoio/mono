@@ -79,7 +79,7 @@ func TestUncovered(t *testing.T) {
 		t.Fatalf("uncovered with a second pool runner = %s", got)
 	}
 	// A kind without an adapter stays uncovered (and the pass skips it).
-	queued = append(queued, req("a1", sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, "pa", "", 0))
+	queued = append(queued, req("a1", sandrunv1.WorkloadKind(99), "pa", "", 0))
 	if got := ids(e.uncovered(queued, runners)); got != "d1,g3,a1" {
 		t.Fatalf("uncovered with an unknown kind = %s", got)
 	}

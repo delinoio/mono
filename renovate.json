@@ -35,26 +35,6 @@
     },
     {
       "customType": "regex",
-      "description": "The @openai/codex version that sandrun-api installs in OPENAI_CODEX guests.",
-      "managerFilePatterns": [
-        "/^servers/sandrun-api/internal/agent/codex/install\\.go$/"
-      ],
-      "matchStrings": [
-        "// renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s+const CodexVersion = \"(?<currentValue>[^\"]+)\""
-      ]
-    },
-    {
-      "customType": "regex",
-      "description": "The Node.js 24 version that sandrun-api installs in OPENAI_CODEX guests without Node.js.",
-      "managerFilePatterns": [
-        "/^servers/sandrun-api/internal/agent/codex/install\\.go$/"
-      ],
-      "matchStrings": [
-        "// renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+)\\s+const NodeVersion = \"(?<currentValue>[^\"]+)\""
-      ]
-    },
-    {
-      "customType": "regex",
       "description": "The Node.js version that the SandCrew guest bridge installs for the ACP adapters.",
       "managerFilePatterns": [
         "/^cmds/sandcrew-bridge/internal/pins/pins\\.json$/"
@@ -92,23 +72,6 @@
       "matchPackageNames": ["actions/runner"],
       "prBodyNotes": [
         "Copy the sha256 values of the six release archives into `runnerSHA256` and set `runnerChecksumsVersion` in `servers/sandrun-api/internal/github/install.go`, and replace `servers/sandrun-api/internal/github/testdata/runner_release_checksums.txt` with the checksum lines of the release notes of the new version; `TestRunnerChecksums` fails until the table matches the digests in that file."
-      ]
-    },
-    {
-      "matchManagers": ["custom.regex"],
-      "matchPackageNames": ["@openai/codex"],
-      "followTag": "alpha",
-      "prBodyNotes": [
-        "The OpenAI self-hosted guide installs `@openai/codex@alpha`, so this pin follows the `alpha` dist-tag. Check that `codex exec-server --help` still lists `--remote` and `--environment-id`."
-      ]
-    },
-    {
-      "matchManagers": ["custom.regex"],
-      "matchPackageNames": ["node"],
-      "matchFileNames": ["servers/sandrun-api/internal/agent/codex/install.go"],
-      "allowedVersions": "<25",
-      "prBodyNotes": [
-        "Copy the sha256 values of the four `.tar.gz` archives (linux-x64, linux-arm64, darwin-x64, darwin-arm64) from the release's `SHASUMS256.txt` into `nodeSHA256` and set `nodeChecksumsVersion` in `servers/sandrun-api/internal/agent/codex/install.go`. `TestNodeChecksums` checks only that `nodeChecksumsVersion` equals `NodeVersion`, that `NodeVersion` starts with `24.` and that each of the four digests has 64 characters; it does not compare the digest values with `SHASUMS256.txt`."
       ]
     }
   ]

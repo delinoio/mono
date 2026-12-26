@@ -110,6 +110,12 @@ func (p *profileService) CreateRunnerProfile(_ context.Context, req *connect.Req
 	if err := definedListEnum("workload_kind", "WorkloadKind", in.GetWorkloadKind(), sandrunv1.WorkloadKind_name); err != nil {
 		return nil, err
 	}
+	if in.GetWorkloadKind() != sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB && in.GetWorkloadKind() != sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid workload_kind: must be GITHUB_JOB or DEV_SESSION"))
+	}
+	if in.GetAgentIntegrationId() != "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid agent_integration_id: must be absent"))
+	}
 	if err := definedListEnum("guest_os", "GuestOs", in.GetGuestOs(), sandrunv1.GuestOs_name); err != nil {
 		return nil, err
 	}

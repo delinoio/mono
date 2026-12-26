@@ -242,13 +242,13 @@ test("two deployables with the same destination fail", () => {
       "servers",
       vps("one", { hostname: "api.example.com" }),
       vps("two", { hostname: "api.example.com" }),
-      /one and two both deploy to vps-hostname:api\.example\.com/,
+      /one and two both deploy to server-hostname:api\.example\.com/,
     ],
     [
       "servers",
       vps("one", { additionalHostnames: ["edge.example.com"] }),
       vps("two", { hostname: "edge.example.com" }),
-      /one and two both deploy to vps-hostname:edge\.example\.com/,
+      /one and two both deploy to server-hostname:edge\.example\.com/,
     ],
     [
       "servers",
@@ -256,7 +256,7 @@ test("two deployables with the same destination fail", () => {
       vps("two", {
         additionalHostnames: ["relay.example.com", "edge.example.com"],
       }),
-      /one and two both deploy to vps-hostname:edge\.example\.com/,
+      /one and two both deploy to server-hostname:edge\.example\.com/,
     ],
     [
       "servers",
@@ -271,6 +271,50 @@ test("two deployables with the same destination fail", () => {
       pkg(`${root}/two`, { name: "two", deploy: second }),
     ];
     assert.throws(() => plan(status(["one", "1.0.0"]), shared), message);
+  }
+});
+
+test("Fly and VPS share server order, hostnames and image destinations", () => {
+  const fly = pkg("servers/web-api", {
+    name: "web-api",
+    deploy: vps("web-api", { target: DeployTarget.Fly, needs: ["worker"] }),
+  });
+  const worker = (fields) =>
+    pkg("servers/worker", {
+      name: "worker",
+      deploy: vps("worker", fields),
+    });
+  const result = plan(status(["web-api", "1.0.0"], ["worker", "1.0.0"]), [
+    fly,
+    worker(),
+  ]);
+  assert.deepEqual(
+    result.servers.map((d) => d.target),
+    ["vps", "fly"],
+  );
+  assert.throws(
+    () =>
+      plan(status(), [
+        fly,
+        worker({ additionalHostnames: ["web-api.example.com"] }),
+      ]),
+    /server-hostname/,
+  );
+  assert.throws(
+    () => plan(status(), [fly, worker({ service: "web-api" })]),
+    /registry:web-api/,
+  );
+  for (const [field, value] of [
+    ["udpPorts", [3478]],
+    ["additionalHostnames", ["web.example.com"]],
+    ["service", "worker"],
+  ]) {
+    const invalid = structuredClone(fly);
+    invalid.manifest.deploy[field] = value;
+    assert.throws(
+      () => plan(status(), [invalid, worker()]),
+      new RegExp("deploy\\." + field),
+    );
   }
 });
 
@@ -647,7 +691,7 @@ test("check and the --check CLI reject a deployable name with consecutive dots",
     ["apps/a..b", { target: DeployTarget.CloudflarePages, project: "web" }],
     // Workspace discovery reads `cmds/` packages only from fixed directories,
     // so the binary package uses one of them and takes the name `a..b`.
-    ["cmds/sandrun", githubRelease("tool")],
+    ["cmds/delino", githubRelease("tool")],
   ];
   for (const [dir, deploy] of cases) {
     const workDir = mkdtempSync(join(tmpdir(), "deploy-plan-dots-"));
@@ -960,10 +1004,12 @@ test("check and the --check CLI reject a nameless deployable", () => {
 });
 
 const invalidTargetMessage =
-  /^(web|api): deploy\.target must be one of vps, cloudflare-pages, github-release, npm, native-app$/;
+  /^(web|api): deploy\.target must be one of vps, fly, cloudflare-pages, github-release, npm, native-app$/;
 
 test("an unknown deploy target fails", () => {
-  const bad = [pkg("servers/api", { name: "api", deploy: { target: "fly" } })];
+  const bad = [
+    pkg("servers/api", { name: "api", deploy: { target: "unknown" } }),
+  ];
   assert.throws(
     () => plan(status(["api", "1.0.0"]), bad),
     (error) => {
@@ -1678,6 +1724,10 @@ test("repository deployables use the documented targets", () => {
     .map((p) => [p.manifest.name, "1.0.0"]);
   const result = plan(status(...all), packages);
   assert.deepEqual(
+    result.servers.map((d) => d.target),
+    ["fly", "fly", "vps", "fly", "fly"],
+  );
+  assert.deepEqual(
     result.servers.map((d) => [
       d.name,
       d.service,
@@ -1691,14 +1741,6 @@ test("repository deployables use the documented targets", () => {
         "@servers/accounts-api",
         "accounts-api",
         "accounts.api.delino.io",
-        "8080",
-        "http1",
-        "none",
-      ],
-      [
-        "@servers/delidev-api",
-        "delidev-api",
-        "delidev.api.delino.io",
         "8080",
         "http1",
         "none",
@@ -1798,13 +1840,30 @@ test("repository deployables use the documented targets", () => {
         "",
       ],
       [
+        "delino-cli",
+        "cmds/delino",
+        "delino",
+        [
+          "linux-amd64",
+          "linux-arm64",
+          "darwin-amd64",
+          "darwin-arm64",
+          "windows-amd64",
+          "windows-arm64",
+        ],
+        [],
+        "",
+        ["LICENSE-APACHE", "NOTICE"],
+        "",
+      ],
+      [
         "delino-gateway",
         "cmds/delino-gateway",
         "delino-gateway",
         ["linux-amd64", "linux-arm64"],
         [],
         "",
-        ["oss/gateway/LICENSE", "oss/gateway/NOTICE"],
+        ["oss-servers/gateway/LICENSE", "oss-servers/gateway/NOTICE"],
         "",
       ],
       [
@@ -1822,40 +1881,6 @@ test("repository deployables use the documented targets", () => {
         "cmds/ownsand-agent/entitlements.plist",
         ["cmds/ownsand-agent/LICENSE"],
         "ownsand-agent/manifest.json",
-      ],
-      [
-        "ownsand-cli",
-        "cmds/ownsand",
-        "ownsand",
-        [
-          "linux-amd64",
-          "linux-arm64",
-          "darwin-amd64",
-          "darwin-arm64",
-          "windows-amd64",
-          "windows-arm64",
-        ],
-        [],
-        "",
-        ["LICENSE-APACHE", "NOTICE"],
-        "",
-      ],
-      [
-        "sandrun-cli",
-        "cmds/sandrun",
-        "sandrun",
-        [
-          "linux-amd64",
-          "linux-arm64",
-          "darwin-amd64",
-          "darwin-arm64",
-          "windows-amd64",
-          "windows-arm64",
-        ],
-        [],
-        "",
-        ["LICENSE-APACHE", "NOTICE"],
-        "",
       ],
     ],
   );
@@ -2068,7 +2093,7 @@ test("invalid github-release fields fail", async (t) => {
 });
 
 test("a github-release deployable must be under cmds/", () => {
-  for (const dir of ["apps/tool", "oss/tool/cmd/tool"]) {
+  for (const dir of ["apps/tool", "oss-servers/tool/cmd/tool"]) {
     assert.throws(
       () =>
         plan(status(["tool", "1.0.0"]), [
@@ -2124,9 +2149,9 @@ test("check rejects a missing license or entitlements file", (t) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   // check() reads the single workspace package directories, so the fixture
   // package sits at one of them.
-  mkdirSync(join(dir, "cmds/ownsand"), { recursive: true });
+  mkdirSync(join(dir, "cmds/delino"), { recursive: true });
   writeFileSync(
-    join(dir, "cmds/ownsand/package.json"),
+    join(dir, "cmds/delino/package.json"),
     JSON.stringify({
       name: "tool",
       deploy: githubRelease("tool", {
@@ -2139,12 +2164,9 @@ test("check rejects a missing license or entitlements file", (t) => {
   writeFileSync(join(dir, "LICENSE"), "license\n");
   assert.throws(
     () => check(dir),
-    /tool: cmds\/ownsand\/entitlements\.plist does not exist/,
+    /tool: cmds\/delino\/entitlements\.plist does not exist/,
   );
-  writeFileSync(
-    join(dir, "cmds/ownsand/entitlements.plist"),
-    validEntitlements,
-  );
+  writeFileSync(join(dir, "cmds/delino/entitlements.plist"), validEntitlements);
   check(dir);
 });
 
@@ -2156,9 +2178,9 @@ function releaseFixture(
 ) {
   const dir = mkdtempSync(join(tmpdir(), "deploy-plan-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, "cmds/ownsand"), { recursive: true });
+  mkdirSync(join(dir, "cmds/delino"), { recursive: true });
   writeFileSync(
-    join(dir, "cmds/ownsand/package.json"),
+    join(dir, "cmds/delino/package.json"),
     JSON.stringify({
       name: "tool",
       deploy: githubRelease("tool", {
@@ -2263,26 +2285,23 @@ test("check names a malformed workspace manifest", (t) => {
     readWorkspacePackages(dir, { skipUnreadableManifests: true }).map(
       (entry) => entry.dir,
     ),
-    ["cmds/ownsand", "apps/first", "apps/third"],
+    ["cmds/delino", "apps/first", "apps/third"],
   );
 });
 
 test("check rejects a directory at a license or entitlements path", (t) => {
   const dir = releaseFixture(t);
   mkdirSync(join(dir, "LICENSE"));
-  writeFileSync(
-    join(dir, "cmds/ownsand/entitlements.plist"),
-    validEntitlements,
-  );
+  writeFileSync(join(dir, "cmds/delino/entitlements.plist"), validEntitlements);
   assert.throws(() => check(dir), /tool: LICENSE is not a regular file/);
   rmSync(join(dir, "LICENSE"), { recursive: true });
   writeFileSync(join(dir, "LICENSE"), "license\n");
   check(dir);
-  rmSync(join(dir, "cmds/ownsand/entitlements.plist"));
-  mkdirSync(join(dir, "cmds/ownsand/entitlements.plist"));
+  rmSync(join(dir, "cmds/delino/entitlements.plist"));
+  mkdirSync(join(dir, "cmds/delino/entitlements.plist"));
   assert.throws(
     () => check(dir),
-    /tool: cmds\/ownsand\/entitlements\.plist is not a regular file/,
+    /tool: cmds\/delino\/entitlements\.plist is not a regular file/,
   );
 });
 
@@ -2332,9 +2351,9 @@ test("check rejects a license symlink, even to a regular file", (t) => {
 test("check accepts an entitlements symlink to a regular file only", (t) => {
   const dir = releaseFixture(t);
   writeFileSync(join(dir, "LICENSE"), "license\n");
-  writeFileSync(join(dir, "cmds/ownsand/real.plist"), validEntitlements);
+  writeFileSync(join(dir, "cmds/delino/real.plist"), validEntitlements);
   try {
-    symlinkSync("real.plist", join(dir, "cmds/ownsand/entitlements.plist"));
+    symlinkSync("real.plist", join(dir, "cmds/delino/entitlements.plist"));
   } catch (error) {
     if (error?.code === "EPERM") {
       t.skip("cannot create a symlink on this system");
@@ -2343,10 +2362,10 @@ test("check accepts an entitlements symlink to a regular file only", (t) => {
     throw error;
   }
   check(dir);
-  rmSync(join(dir, "cmds/ownsand/real.plist"));
+  rmSync(join(dir, "cmds/delino/real.plist"));
   assert.throws(
     () => check(dir),
-    /tool: cmds\/ownsand\/entitlements\.plist does not exist/,
+    /tool: cmds\/delino\/entitlements\.plist does not exist/,
   );
 });
 
@@ -2496,9 +2515,7 @@ test("main writes the binary outputs", (t) => {
   const outputPath = join(dir, "output");
   writeFileSync(
     statusPath,
-    JSON.stringify(
-      status(["ownsand-agent", "0.1.0"], ["ownsand-cli", "0.0.1"]),
-    ),
+    JSON.stringify(status(["ownsand-agent", "0.1.0"], ["delino-cli", "0.0.1"])),
   );
   writeFileSync(outputPath, "");
   main({
@@ -2521,8 +2538,8 @@ test("main writes the binary outputs", (t) => {
   assert.deepEqual(
     JSON.parse(outputs.binaries).map((d) => [d.name, d.version]),
     [
+      ["delino-cli", "0.0.1"],
       ["ownsand-agent", "0.1.0"],
-      ["ownsand-cli", "0.0.1"],
     ],
   );
 });
@@ -2928,7 +2945,7 @@ test("check validates the content of the entitlements plist", async (t) => {
   const wrap = (body) =>
     `<?xml version="1.0"?>\n<plist version="1.0">${body}</plist>\n`;
   const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
-  const prefix = "tool: cmds/ownsand/entitlements.plist ";
+  const prefix = "tool: cmds/delino/entitlements.plist ";
   for (const { name, content, message } of [
     { name: "valid", content: validEntitlements },
     {
@@ -3442,7 +3459,7 @@ test("check validates the content of the entitlements plist", async (t) => {
     await t.test(name, (t) => {
       const dir = releaseFixture(t);
       writeFileSync(join(dir, "LICENSE"), "license\n");
-      writeFileSync(join(dir, "cmds/ownsand/entitlements.plist"), content);
+      writeFileSync(join(dir, "cmds/delino/entitlements.plist"), content);
       const run = spawnSync(process.execPath, [cli, "--check", dir], {
         encoding: "utf8",
       });
@@ -3480,7 +3497,7 @@ test("only a Gateway version bump selects image publication", (t) => {
     ["delino-gateway", "patch", "1.2.3"],
     ["delino-gateway", "none", ""],
     ["@apps/gateway", "patch", ""],
-    ["sandrun-cli", "patch", ""],
+    ["delino-cli", "patch", ""],
   ]) {
     writeFileSync(input, JSON.stringify(status([name, "1.2.3", type])));
     writeFileSync(output, "");
@@ -3526,7 +3543,7 @@ const npmManifest = (dir, name, fields = {}) =>
     ...fields,
   });
 const npmWorkspace = (fields) => [
-  npmManifest("oss/x/client", "@delino/client", {
+  npmManifest("oss-servers/x/client", "@delino/client", {
     dependencies: { "@delino/proto": "workspace:*" },
     ...fields,
   }),
@@ -3548,7 +3565,7 @@ test("npm packages are planned in dependency order", () => {
     },
     {
       name: "@delino/client",
-      dir: "oss/x/client",
+      dir: "oss-servers/x/client",
       ...fields,
       version: "1.2.0",
     },

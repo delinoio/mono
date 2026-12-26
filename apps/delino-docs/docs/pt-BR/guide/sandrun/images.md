@@ -7,7 +7,7 @@ Um perfil de executor pode usar uma destas duas origens:
 - **Imagem base do OwnSand para o sistema operacional convidado:** a imagem que você instalou nos dispositivos.
 - **Modelo do OwnSand:** o disco salvo de um sandbox no qual você instalou suas ferramentas.
 
-A imagem base do Linux que você cria para o OwnSand contém apenas o BusyBox. Ela é suficiente para testar sessões de desenvolvimento, mas não para jobs do GitHub Actions, sessões de agentes ou compilações comuns. Primeiro, [forneça uma imagem maior do Linux](/pt-BR/guide/ownsand/larger-linux-image), por exemplo, uma do Debian ou do Ubuntu. Depois, adicione suas ferramentas usando um modelo.
+A imagem base do Linux que você cria para o OwnSand contém apenas o BusyBox. Ela é suficiente para testar sessões de desenvolvimento, mas não para jobs do GitHub Actions ou compilações comuns. Primeiro, [forneça uma imagem maior do Linux](/pt-BR/guide/ownsand/larger-linux-image), por exemplo, uma do Debian ou do Ubuntu. Depois, adicione suas ferramentas usando um modelo.
 
 ## Requisitos para cada tipo de trabalho
 
@@ -16,15 +16,10 @@ Todos os executores precisam de acesso à internet. O SandRun cria todos os sand
 | Trabalho                   | A imagem deve conter                                                                                                                                                          | O que o SandRun instala se estiver ausente          |
 | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | Jobs do GitHub Actions     | `/bin/sh`, `curl` ou `wget`, `tar` com gzip, `sha256sum` ou `shasum`. No Linux: uma distribuição compatível com o executor do GitHub Actions, com seu gerenciador de pacotes. | Executor do GitHub Actions em `/opt/actions-runner` |
-| Claude Code                | `/bin/sh`, `git` 2.24 ou posterior, `curl`, `bash`                                                                                                                            | Claude Code 2.1.224 ou posterior                    |
-| Cursor                     | `/bin/sh`, `curl`, `bash`                                                                                                                                                     | CLI do Cursor (`agent`)                             |
-| Devin                      | `/bin/sh`, `git`, `curl`, `bash`                                                                                                                                              | CLI do Devin (`devin`)                              |
 | Sessões de desenvolvimento | `/bin/sh`, `tar`, `xargs` e as ferramentas do seu projeto                                                                                                                     | Nada                                                |
 
-- Se a imagem já tiver o executor do GitHub Actions em `/opt/actions-runner`, o SandRun o usará. O mesmo vale para `claude`, `agent` e `devin` no `PATH` ou em `~/.local/bin`. O SandRun só reinstala o `claude` quando a versão é anterior à 2.1.224.
+- Se a imagem já tiver o executor do GitHub Actions em `/opt/actions-runner`, o SandRun o usará.
 - O SandRun instala esses programas sempre que um executor é iniciado. Se a imagem já contiver esses programas, os executores serão iniciados mais rapidamente e não dependerão do download.
-- Um agente só precisa de `curl` e `bash` quando o SandRun precisa instalar o programa do agente. Os instaladores dos fornecedores também usam comandos comuns, como `tar`, `mktemp` e `sha256sum`.
-- O Cursor não precisa do `git` para ser iniciado, mas seu agente precisa do `git` para clonar um repositório.
 - Para o GitHub Actions, o GitHub oferece suporte às seguintes distribuições Linux, entre outras: Debian 10, Ubuntu 20.04, Fedora 29 e Red Hat Enterprise Linux 8, ou versões posteriores. O Alpine Linux não está na lista.
 
 ## Propriedades de um executor
@@ -36,54 +31,48 @@ Todos os executores precisam de acesso à internet. O SandRun cria todos os sand
 
 ## Criar um modelo
 
-Você precisa da [CLI do OwnSand](/pt-BR/guide/ownsand) ou do console do OwnSand e de uma chave de API do OwnSand. Os comandos usam uma imagem base do Debian ou do Ubuntu.
+Você precisa da [CLI do Delino](/pt-BR/guide/ownsand/cli) ou do console do OwnSand e de uma chave de API do OwnSand. Os comandos usam uma imagem base do Debian ou do Ubuntu.
 
 1. Crie um sandbox. Use o menor disco que atenda às suas necessidades, pois um perfil de executor não pode usar um disco menor que o do modelo.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
-2. Instale as ferramentas. Este exemplo adiciona as ferramentas para agentes e compilações em C ou C++.
+2. Instale as ferramentas. Este exemplo adiciona as ferramentas para compilações em C ou C++.
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
+   delino ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
-3. Opcional: instale o programa de um agente para que os executores sejam iniciados mais rapidamente. Este exemplo instala o Claude Code.
+3. Salve um snapshot e copie o ID dele. Repita o segundo comando até que o estado seja `SNAPSHOT_STATE_READY`.
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
+   delino ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
-4. Salve um snapshot e copie o ID dele. Repita o segundo comando até que o estado seja `SNAPSHOT_STATE_READY`.
+4. Se você tiver mais de um dispositivo para esse trabalho, exporte o snapshot. Sem a exportação, apenas o dispositivo que contém o snapshot pode iniciar executores a partir dele.
 
    ```sh
-   ownsand snapshot create <sandbox-id>
-   ownsand snapshot get <snapshot-id>
-   ```
-
-5. Se você tiver mais de um dispositivo para esse trabalho, exporte o snapshot. Sem a exportação, apenas o dispositivo que contém o snapshot pode iniciar executores a partir dele.
-
-   ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
    O OwnSand cobra pelo armazenamento de snapshots exportados. Um snapshot exportado funciona em dispositivos com o mesmo sistema operacional e a mesma arquitetura.
 
-6. Crie o modelo e copie o ID dele da saída do comando:
+5. Crie o modelo e copie o ID dele da saída do comando:
 
    ```sh
-   ownsand template create --name linux-ci --snapshot <snapshot-id>
+   delino ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
-7. Exclua o sandbox:
+6. Exclua o sandbox:
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
-8. No console do SandRun, crie ou edite um perfil de executor. Selecione **Modelo do OwnSand** em **Origem** e insira o **ID do modelo**.
+7. No console do SandRun, crie ou edite um perfil de executor. Selecione **Modelo do OwnSand** em **Origem** e insira o **ID do modelo**.
 
 Quando o vínculo está ativo, o SandRun verifica o modelo ao salvar o perfil. Ele rejeita modelos que não existem ou que têm um sistema operacional convidado diferente.
 
@@ -100,7 +89,7 @@ Para manter dois executores do macOS em funcionamento ao mesmo tempo, use a imag
 
 ## Atualizar uma imagem
 
-1. Crie um sandbox a partir do modelo atual com `ownsand sandbox create --template <template-id>`.
+1. Crie um sandbox a partir do modelo atual com `delino ownsand sandbox create --template <template-id>`.
 2. Atualize as ferramentas, salve um novo snapshot e crie um novo modelo.
 3. Altere o **ID do modelo** no perfil de executor.
 
@@ -111,7 +100,7 @@ Os executores que já foram iniciados continuam usando a imagem antiga. Os novos
 O SandRun exclui um executor que não consegue iniciar, por isso você não pode examiná-lo. Em vez disso, teste a imagem no OwnSand. Crie um sandbox a partir do modelo com os mesmos recursos do perfil e execute os comandos necessários para o seu trabalho:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
 O comando exibe o caminho de cada ferramenta, a arquitetura e o status HTTP do GitHub. Se faltar um caminho, instale a ferramenta correspondente.

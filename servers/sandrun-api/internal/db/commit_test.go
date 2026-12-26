@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 )
@@ -96,7 +97,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fault := dbtest.NewCommitFault(commitFaultMarker)
+	fault := dbfixture.NewCommitFault(commitFaultMarker)
 	fault.Install(cfg)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -122,7 +123,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 
 	for _, tc := range []struct {
 		name         string
-		mode         dbtest.CommitFaultMode
+		mode         dbfixture.CommitFaultMode
 		wantErr      bool
 		wantRows     []int
 		wantCallback int
@@ -130,15 +131,15 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 		wantOutcomes []db.CommitOutcome
 	}{
 		{name: "clean commit", wantRows: []int{1}, wantCallback: 1},
-		{name: "reply lost after commit", mode: dbtest.CommitFaultLoseReply, wantErr: true, wantRows: []int{2}, wantCallback: 1, wantOutcomes: []db.CommitOutcome{db.CommitOutcomeCommitted}},
-		{name: "connection lost before commit", mode: dbtest.CommitFaultDropBeforeCommit, wantErr: true, wantRows: []int{}, wantCallback: 0, wantOutcomes: []db.CommitOutcome{db.CommitOutcomeAborted}},
+		{name: "reply lost after commit", mode: dbfixture.CommitFaultLoseReply, wantErr: true, wantRows: []int{2}, wantCallback: 1, wantOutcomes: []db.CommitOutcome{db.CommitOutcomeCommitted}},
+		{name: "connection lost before commit", mode: dbfixture.CommitFaultDropBeforeCommit, wantErr: true, wantRows: []int{}, wantCallback: 0, wantOutcomes: []db.CommitOutcome{db.CommitOutcomeAborted}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := pool.Exec(ctx, "DELETE FROM settle_rows"); err != nil {
 				t.Fatal(err)
 			}
 			id := 1
-			if tc.mode == dbtest.CommitFaultLoseReply {
+			if tc.mode == dbfixture.CommitFaultLoseReply {
 				id = 2
 			}
 			firedBefore := fault.Fired()
@@ -163,7 +164,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 			// from before this case armed the fault: an armed case must disrupt
 			// exactly one COMMIT of its own and the clean case none.
 			wantFired := 0
-			if tc.mode != dbtest.CommitFaultOff {
+			if tc.mode != dbfixture.CommitFaultOff {
 				wantFired = 1
 			}
 			if gotFired := fault.Fired() - firedBefore; gotFired != wantFired {
@@ -255,7 +256,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 		}
 		defer conn.Release()
 		firedBefore := fault.Fired()
-		fault.Arm(dbtest.CommitFaultLoseReply)
+		fault.Arm(dbfixture.CommitFaultLoseReply)
 		calls := 0
 		settled := 0
 		err = db.InTxWithContexts(ctx, ctx, conn.Conn().Begin, func(tx pgx.Tx) error {
@@ -308,7 +309,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 		if _, err := pool.Exec(ctx, "DELETE FROM settle_rows"); err != nil {
 			t.Fatal(err)
 		}
-		fault.Arm(dbtest.CommitFaultLoseReply)
+		fault.Arm(dbfixture.CommitFaultLoseReply)
 		calls := 0
 		var outcomes []db.CommitOutcome
 		err := db.InTxWithContexts(ctx, ctx, func(ctx context.Context) (pgx.Tx, error) { return pool.Begin(ctx) }, func(tx pgx.Tx) error {
@@ -337,7 +338,7 @@ func TestAfterCommitUncertainCommit(t *testing.T) {
 		if _, err := pool.Exec(ctx, "DELETE FROM settle_rows"); err != nil {
 			t.Fatal(err)
 		}
-		fault.Arm(dbtest.CommitFaultLoseReply)
+		fault.Arm(dbfixture.CommitFaultLoseReply)
 		var outcomes []string
 		rollback := errors.New("roll back")
 		err := d.InTx(ctx, func(tx pgx.Tx) error {

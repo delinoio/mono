@@ -11,15 +11,15 @@ Para este ejemplo necesita una [imagen de Linux con un gestor de paquetes](/es/g
 1. Cree un sandbox e instale sus herramientas:
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
-   ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
+   delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
    ```
 
 2. Elimine las credenciales y los datos a los que no deban tener acceso los futuros usuarios. Una instantánea contiene todos los archivos del disco.
 3. Cree la instantánea:
 
    ```sh
-   ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot create <sandbox-id>
    ```
 
    La salida incluye un `snapshot_id` y el estado `SNAPSHOT_STATE_CREATING`.
@@ -27,19 +27,19 @@ Para este ejemplo necesita una [imagen de Linux con un gestor de paquetes](/es/g
 4. Espere a que la instantánea esté lista. Vuelva a ejecutar este comando hasta que el estado sea `SNAPSHOT_STATE_READY`:
 
    ```sh
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 5. Cree la plantilla:
 
    ```sh
-   ownsand template create --snapshot <snapshot-id> --name node-tools
+   delino ownsand template create --snapshot <snapshot-id> --name node-tools
    ```
 
 6. Cree sandboxes a partir de la plantilla. El disco debe tener al menos el mismo tamaño que el disco de la instantánea.
 
    ```sh
-   ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
+   delino ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
    ```
 
 Después puede eliminar el primer sandbox. La instantánea se conserva.
@@ -72,7 +72,7 @@ Una instantánea nueva permanece en el dispositivo que la creó. Solo este dispo
 1. En la consola, abra **Snapshots** y seleccione **Exportar**. En la CLI:
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
 2. Espere a que la consola muestre **Exportado**. En la CLI, el valor de `export_state` es `SNAPSHOT_EXPORT_STATE_EXPORTED`.
@@ -97,8 +97,8 @@ No puede eliminar solo la copia exportada. En su lugar, elimine la instantánea.
 ## Eliminar instantáneas y plantillas {#delete}
 
 ```sh
-ownsand template delete <template-id>
-ownsand snapshot delete <snapshot-id>
+delino ownsand template delete <template-id>
+delino ownsand snapshot delete <snapshot-id>
 ```
 
 - No puede eliminar una instantánea mientras una plantilla la esté usando. Elimine primero la plantilla.

@@ -10,12 +10,10 @@ import {
   useHash,
   useScreenFocus,
 } from "./router.tsx";
-import { AnyDash, useAnyDashBackground } from "./screens/anydash.tsx";
 import { ConsentScreen } from "./screens/consent.tsx";
-import { HomeScreen } from "./screens/home.tsx";
+import { Sand, tabs, Tab } from "./sand.tsx";
 import { SettingsScreen } from "./screens/settings.tsx";
 import { record, useTelemetry } from "./telemetry.ts";
-import { ToolId, tools } from "./tools.ts";
 import { ErrorBoundary } from "./ui/error-boundary.tsx";
 import { Screen } from "./ui/screen.tsx";
 
@@ -70,59 +68,45 @@ function FirstStart({ children }: { children: ReactNode }) {
 }
 
 function Shell({ route }: { route: string[] }) {
-  useAnyDashBackground();
+  const { t } = useI18n();
+  const [section = Tab.Sessions, ...parts] = route;
+  const tab = tabs.find((item) => item.id === section);
   return (
     <div className="app">
-      <Sidebar route={route} />
+      <nav className="sidebar" aria-label={t("app.navigation")}>
+        <p className="sidebar-name">DeliDev</p>
+        {tabs.map((item) => (
+          <Link
+            key={item.id}
+            to={hrefOf(item.id)}
+            aria-current={tab === item ? "page" : undefined}
+          >
+            {t(item.title)}
+          </Link>
+        ))}
+        <Link
+          to={hrefOf(SETTINGS_ROUTE)}
+          className="sidebar-last"
+          aria-current={section === SETTINGS_ROUTE ? "page" : undefined}
+        >
+          {t("settings.title")}
+        </Link>
+      </nav>
       <main className="app-main">
         <ErrorBoundary route={route.join("/")}>
-          <Content route={route} />
+          {section === SETTINGS_ROUTE && !parts.length ? (
+            <SettingsScreen />
+          ) : tab &&
+            (parts.length <= 1 ||
+              (tab.id === Tab.Sessions && parts.length === 2)) ? (
+            <Sand tab={tab} parts={parts} />
+          ) : (
+            <Screen title={t("common.notFound")} back={{ to: "#/" }}>
+              <p>{t("common.notFoundText")}</p>
+            </Screen>
+          )}
         </ErrorBoundary>
       </main>
     </div>
-  );
-}
-
-function Content({ route }: { route: string[] }) {
-  const { t } = useI18n();
-  switch (route[0]) {
-    case undefined:
-      return <HomeScreen />;
-    case ToolId.AnyDash:
-      return <AnyDash route={route.slice(1)} />;
-    case SETTINGS_ROUTE:
-      return <SettingsScreen />;
-    default:
-      return (
-        <Screen title={t("common.notFound")} back={{ to: "#/" }}>
-          <p>{t("common.notFoundText")}</p>
-        </Screen>
-      );
-  }
-}
-
-/** Wide windows only. A narrow window uses the home screen instead. */
-function Sidebar({ route }: { route: string[] }) {
-  const { t } = useI18n();
-  const current = (selected: boolean) => (selected ? "page" : undefined);
-  return (
-    <nav className="sidebar" aria-label={t("app.navigation")}>
-      <p className="sidebar-name">DeliDev</p>
-      <Link to="#/" aria-current={current(route.length === 0)}>
-        {t("home.title")}
-      </Link>
-      {tools.map(({ id, name }) => (
-        <Link key={id} to={hrefOf(id)} aria-current={current(route[0] === id)}>
-          {name}
-        </Link>
-      ))}
-      <Link
-        to={hrefOf(SETTINGS_ROUTE)}
-        className="sidebar-last"
-        aria-current={current(route[0] === SETTINGS_ROUTE)}
-      >
-        {t("settings.title")}
-      </Link>
-    </nav>
   );
 }

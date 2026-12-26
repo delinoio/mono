@@ -1,18 +1,16 @@
 # CLI reference
 
-Use the `sandrun` command to work with dev sessions from a terminal or a script. It also includes the [MCP server](/guide/sandrun/mcp) for coding agents.
-
-This page describes version `0.1`.
+Use the `delino sandrun` command to work with dev sessions from a terminal or a script. It also includes the [MCP server](/guide/sandrun/mcp) for coding agents.
 
 ## Install and update
 
-Download the file for your system from the [SandRun CLI releases](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true):
+Download the file for your system from the [Delino CLI releases](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true). It also contains the [OwnSand commands](/guide/ownsand/cli).
 
-| System  | Files                                                    |
-| ------- | -------------------------------------------------------- |
-| Linux   | `sandrun-linux-amd64`, `sandrun-linux-arm64`             |
-| macOS   | `sandrun-darwin-amd64`, `sandrun-darwin-arm64`           |
-| Windows | `sandrun-windows-amd64.exe`, `sandrun-windows-arm64.exe` |
+| System  | Files                                                  |
+| ------- | ------------------------------------------------------ |
+| Linux   | `delino-linux-amd64`, `delino-linux-arm64`             |
+| macOS   | `delino-darwin-amd64`, `delino-darwin-arm64`           |
+| Windows | `delino-windows-amd64.exe`, `delino-windows-arm64.exe` |
 
 Each release also contains `SHA256SUMS`. On Linux, check the download in the same directory:
 
@@ -25,7 +23,7 @@ On macOS, use `shasum -a 256 --ignore-missing -c SHA256SUMS`.
 Then install the file. On Linux and macOS:
 
 ```sh
-sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
+sudo install -m 0755 delino-<system>-<architecture> /usr/local/bin/delino
 ```
 
 The CLI does not update itself. To update it, install the file of a newer release. To remove it, delete the file and the configuration directory.
@@ -34,10 +32,10 @@ The CLI does not update itself. To update it, install the file of a newer releas
 
 The CLI needs a [personal API key](/guide/sandrun/organization) in the environment variable `SANDRUN_API_KEY`. There is no flag for the key, because other users of the computer can read command lines.
 
-A personal API key works only for `sandrun session` and `sandrun mcp`. All other commands that read or change data need a sign-in with `sandrun login`. This sign-in needs an application ID that Delino does not publish in this version, so `sandrun login` stops with this error:
+A personal API key works only for `delino sandrun session` and `delino sandrun mcp`. All other commands that read or change data need a sign-in with `delino login`. This sign-in needs an application ID that Delino does not publish in this version, so `delino login` stops with this error:
 
 ```text
-error: logto: the tenant endpoint and the application ID are required (SANDRUN_LOGTO_ENDPOINT and SANDRUN_LOGTO_APP_ID)
+error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
 ```
 
 Use the [console](https://sandrun.delino.io) for these tasks:
@@ -47,7 +45,7 @@ Use the [console](https://sandrun.delino.io) for these tasks:
 | `org create`, `org list`, `org delete` | **Organizations** and **Settings**      |
 | `org-settings`                         | **Settings**                            |
 | `member`                               | **Members**                             |
-| `ownsand`, `github`, `integration`     | **Integrations**                        |
+| `ownsand`, `github`                    | **Integrations**                        |
 | `profile`                              | **Runner profiles**                     |
 | `request`, `runner`, `status`          | **Requests**, **Runners**, **Overview** |
 | `api-key`                              | **API keys**                            |
@@ -58,7 +56,7 @@ The CLI uses the first of these values:
 
 1. the flag `--org <organization-id>`
 2. the environment variable `SANDRUN_ORG`
-3. the ID that `sandrun org use <organization-id>` saved
+3. the ID that `delino sandrun org use <organization-id>` saved
 
 With an API key, use the organization in which you created the key. For any other organization, the CLI shows `not_found: organization not found`.
 
@@ -76,20 +74,20 @@ You can write global flags before or after the command. In commands with a `--` 
 
 ## Session commands
 
-| Command                                                              | Function                                                                            |
-| -------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `sandrun session profiles`                                           | Lists the runner profiles for dev sessions.                                         |
-| `sandrun session create [flags] <profile-name>`                      | Creates a session and prints it.                                                    |
-| `sandrun session wait [flags] <session-id>`                          | Waits until the session runs or ends.                                               |
-| `sandrun session list [flags]`                                       | Lists your sessions that have not ended.                                            |
-| `sandrun session get <session-id>`                                   | Prints one session.                                                                 |
-| `sandrun session sync [flags] <session-id> [<local-dir>]`            | Copies a Git working tree into the workspace. The default is the current directory. |
-| `sandrun session exec [flags] <session-id> -- <command> [arguments]` | Runs a command.                                                                     |
-| `sandrun session attach [flags] <session-id> <exec-id>`              | Shows the output and the result of a command that `exec` started.                   |
-| `sandrun session download <session-id> <guest-path> <local-path>`    | Copies a file or directory to your computer.                                        |
-| `sandrun session pause <session-id>`                                 | Pauses a session.                                                                   |
-| `sandrun session resume <session-id>`                                | Puts a paused session in the queue to continue it.                                  |
-| `sandrun session delete <session-id>`                                | Deletes a session, or cancels it while it waits.                                    |
+| Command                                                                     | Function                                                                            |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `delino sandrun session profiles`                                           | Lists the runner profiles for dev sessions.                                         |
+| `delino sandrun session create [flags] <profile-name>`                      | Creates a session and prints it.                                                    |
+| `delino sandrun session wait [flags] <session-id>`                          | Waits until the session runs or ends.                                               |
+| `delino sandrun session list [flags]`                                       | Lists your sessions that have not ended.                                            |
+| `delino sandrun session get <session-id>`                                   | Prints one session.                                                                 |
+| `delino sandrun session sync [flags] <session-id> [<local-dir>]`            | Copies a Git working tree into the workspace. The default is the current directory. |
+| `delino sandrun session exec [flags] <session-id> -- <command> [arguments]` | Runs a command.                                                                     |
+| `delino sandrun session attach [flags] <session-id> <exec-id>`              | Shows the output and the result of a command that `exec` started.                   |
+| `delino sandrun session download <session-id> <guest-path> <local-path>`    | Copies a file or directory to your computer.                                        |
+| `delino sandrun session pause <session-id>`                                 | Pauses a session.                                                                   |
+| `delino sandrun session resume <session-id>`                                | Puts a paused session in the queue to continue it.                                  |
+| `delino sandrun session delete <session-id>`                                | Deletes a session, or cancels it while it waits.                                    |
 
 | Command  | Flag                      | Default   | Effect                                            |
 | -------- | ------------------------- | --------- | ------------------------------------------------- |
@@ -111,24 +109,24 @@ A duration is a number with a unit, such as `30s`, `10m`, `2h` or `1h30m`. For d
 
 ## Other commands
 
-| Command                             | Function                                                                                                   |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `sandrun mcp [--pass-env <name>]`   | Starts the [MCP server](/guide/sandrun/mcp).                                                               |
-| `sandrun org use <organization-id>` | Saves the default organization. With an API key, the CLI saves the ID without checking it.                 |
-| `sandrun version`                   | Prints the version.                                                                                        |
-| `sandrun help`                      | Lists all commands. For the flags of one command, use `--help`, for example `sandrun session exec --help`. |
+| Command                                    | Function                                                                                                          |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `delino sandrun mcp [--pass-env <name>]`   | Starts the [MCP server](/guide/sandrun/mcp).                                                                      |
+| `delino sandrun org use <organization-id>` | Saves the default organization. With an API key, the CLI saves the ID without checking it.                        |
+| `delino sandrun version`                   | Prints the version.                                                                                               |
+| `delino sandrun help`                      | Lists all commands. For the flags of one command, use `--help`, for example `delino sandrun session exec --help`. |
 
 ## Environment variables
 
-| Variable             | Use                                      |
-| -------------------- | ---------------------------------------- |
-| `SANDRUN_API_KEY`    | The personal API key                     |
-| `SANDRUN_ORG`        | The organization ID                      |
-| `SANDRUN_API_URL`    | The API address, the same as `--api-url` |
-| `SANDRUN_CONFIG_DIR` | The directory for saved settings         |
-| `NO_COLOR`           | Turns off colors                         |
+| Variable            | Use                                      |
+| ------------------- | ---------------------------------------- |
+| `SANDRUN_API_KEY`   | The personal API key                     |
+| `SANDRUN_ORG`       | The organization ID                      |
+| `SANDRUN_API_URL`   | The API address, the same as `--api-url` |
+| `DELINO_CONFIG_DIR` | The directory for saved settings         |
+| `NO_COLOR`          | Turns off colors                         |
 
-The default directory for saved settings is `~/.config/sandrun` on Linux, `~/Library/Application Support/sandrun` on macOS and `%AppData%\sandrun` on Windows. It contains the saved organization. The CLI does not save the API key.
+The default directory for saved settings is `~/.config/delino` on Linux, `~/Library/Application Support/delino` on macOS and `%AppData%\delino` on Windows. It contains the saved organization. The CLI does not save the API key.
 
 ## Exit codes
 
@@ -158,7 +156,7 @@ With `--output json`, each command prints JSON to standard output. Errors go to 
 Lists have one field with an array:
 
 ```sh
-sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
+delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
 `session exec` and `session attach` print one object in each line. In this format, the CLI exits with `0` if the command ran. Read `exit_code` for the result of the command.

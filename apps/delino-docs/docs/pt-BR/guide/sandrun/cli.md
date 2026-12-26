@@ -1,18 +1,16 @@
 # Referência da CLI
 
-O comando `sandrun` permite usar sessões de desenvolvimento em um terminal ou script. Ele também inclui o [servidor MCP](/pt-BR/guide/sandrun/mcp) para agentes de programação.
-
-Esta página descreve a versão `0.1`.
+O comando `delino sandrun` permite usar sessões de desenvolvimento em um terminal ou script. Ele também inclui o [servidor MCP](/pt-BR/guide/sandrun/mcp) para agentes de programação.
 
 ## Instalação e atualização
 
-Baixe o arquivo para o seu sistema na página de [versões da CLI do SandRun](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true):
+Baixe o arquivo para o seu sistema na página de [versões da CLI do Delino](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true). Ele também inclui os [comandos do OwnSand](/pt-BR/guide/ownsand/cli).
 
-| Sistema | Arquivos                                                 |
-| ------- | -------------------------------------------------------- |
-| Linux   | `sandrun-linux-amd64`, `sandrun-linux-arm64`             |
-| macOS   | `sandrun-darwin-amd64`, `sandrun-darwin-arm64`           |
-| Windows | `sandrun-windows-amd64.exe`, `sandrun-windows-arm64.exe` |
+| Sistema | Arquivos                                               |
+| ------- | ------------------------------------------------------ |
+| Linux   | `delino-linux-amd64`, `delino-linux-arm64`             |
+| macOS   | `delino-darwin-amd64`, `delino-darwin-arm64`           |
+| Windows | `delino-windows-amd64.exe`, `delino-windows-arm64.exe` |
 
 Cada versão também inclui o arquivo `SHA256SUMS`. No Linux, verifique o download no mesmo diretório:
 
@@ -25,7 +23,7 @@ No macOS, use `shasum -a 256 --ignore-missing -c SHA256SUMS`.
 Em seguida, instale o arquivo. No Linux e no macOS:
 
 ```sh
-sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
+sudo install -m 0755 delino-<system>-<architecture> /usr/local/bin/delino
 ```
 
 A CLI não se atualiza automaticamente. Para atualizá-la, instale o arquivo de uma versão mais recente. Para removê-la, exclua o arquivo e o diretório de configuração.
@@ -34,10 +32,10 @@ A CLI não se atualiza automaticamente. Para atualizá-la, instale o arquivo de 
 
 A CLI precisa de uma [chave de API pessoal](/pt-BR/guide/sandrun/organization) na variável de ambiente `SANDRUN_API_KEY`. Não há uma opção para informar a chave, pois outros usuários do computador podem ler as linhas de comando.
 
-Uma chave de API pessoal funciona apenas com `sandrun session` e `sandrun mcp`. Todos os outros comandos que leem ou alteram dados exigem que você faça login com `sandrun login`. Esse login exige um ID de aplicativo que a Delino não divulga nesta versão. Por isso, `sandrun login` é interrompido com o seguinte erro:
+Uma chave de API pessoal funciona apenas com `delino sandrun session` e `delino sandrun mcp`. Todos os outros comandos que leem ou alteram dados exigem que você faça login com `delino login`. Esse login exige um ID de aplicativo que a Delino não divulga nesta versão. Por isso, `delino login` é interrompido com o seguinte erro:
 
 ```text
-error: logto: the tenant endpoint and the application ID are required (SANDRUN_LOGTO_ENDPOINT and SANDRUN_LOGTO_APP_ID)
+error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
 ```
 
 Use o [console](https://sandrun.delino.io) para estas tarefas:
@@ -47,7 +45,7 @@ Use o [console](https://sandrun.delino.io) para estas tarefas:
 | `org create`, `org list`, `org delete` | **Organizações** e **Configurações**              |
 | `org-settings`                         | **Configurações**                                 |
 | `member`                               | **Membros**                                       |
-| `ownsand`, `github`, `integration`     | **Integrações**                                   |
+| `ownsand`, `github`                    | **Integrações**                                   |
 | `profile`                              | **Perfis de executores**                          |
 | `request`, `runner`, `status`          | **Solicitações**, **Executores**, **Visão geral** |
 | `api-key`                              | **Chaves de API**                                 |
@@ -58,7 +56,7 @@ A CLI usa o primeiro valor disponível nesta ordem:
 
 1. a opção `--org <organization-id>`
 2. a variável de ambiente `SANDRUN_ORG`
-3. o ID salvo por `sandrun org use <organization-id>`
+3. o ID salvo por `delino sandrun org use <organization-id>`
 
 Ao usar uma chave de API, selecione a organização em que você criou a chave. Se selecionar outra organização, a CLI exibirá `not_found: organization not found`.
 
@@ -76,20 +74,20 @@ Você pode especificar as opções globais antes ou depois do comando. Em comand
 
 ## Comandos de sessão
 
-| Comando                                                              | Função                                                                                     |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `sandrun session profiles`                                           | Lista os perfis de executor para sessões de desenvolvimento.                               |
-| `sandrun session create [flags] <profile-name>`                      | Cria uma sessão e exibe seus dados.                                                        |
-| `sandrun session wait [flags] <session-id>`                          | Aguarda até que a sessão entre em execução ou termine.                                     |
-| `sandrun session list [flags]`                                       | Lista suas sessões que ainda não terminaram.                                               |
-| `sandrun session get <session-id>`                                   | Exibe os dados de uma sessão.                                                              |
-| `sandrun session sync [flags] <session-id> [<local-dir>]`            | Copia uma árvore de trabalho do Git para a área de trabalho. O padrão é o diretório atual. |
-| `sandrun session exec [flags] <session-id> -- <command> [arguments]` | Executa um comando.                                                                        |
-| `sandrun session attach [flags] <session-id> <exec-id>`              | Exibe a saída e o resultado de um comando iniciado por `exec`.                             |
-| `sandrun session download <session-id> <guest-path> <local-path>`    | Copia um arquivo ou diretório para o seu computador.                                       |
-| `sandrun session pause <session-id>`                                 | Pausa uma sessão.                                                                          |
-| `sandrun session resume <session-id>`                                | Coloca uma sessão em pausa na fila para continuá-la.                                       |
-| `sandrun session delete <session-id>`                                | Exclui uma sessão ou a cancela enquanto ela está em espera.                                |
+| Comando                                                                     | Função                                                                                     |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `delino sandrun session profiles`                                           | Lista os perfis de executor para sessões de desenvolvimento.                               |
+| `delino sandrun session create [flags] <profile-name>`                      | Cria uma sessão e exibe seus dados.                                                        |
+| `delino sandrun session wait [flags] <session-id>`                          | Aguarda até que a sessão entre em execução ou termine.                                     |
+| `delino sandrun session list [flags]`                                       | Lista suas sessões que ainda não terminaram.                                               |
+| `delino sandrun session get <session-id>`                                   | Exibe os dados de uma sessão.                                                              |
+| `delino sandrun session sync [flags] <session-id> [<local-dir>]`            | Copia uma árvore de trabalho do Git para a área de trabalho. O padrão é o diretório atual. |
+| `delino sandrun session exec [flags] <session-id> -- <command> [arguments]` | Executa um comando.                                                                        |
+| `delino sandrun session attach [flags] <session-id> <exec-id>`              | Exibe a saída e o resultado de um comando iniciado por `exec`.                             |
+| `delino sandrun session download <session-id> <guest-path> <local-path>`    | Copia um arquivo ou diretório para o seu computador.                                       |
+| `delino sandrun session pause <session-id>`                                 | Pausa uma sessão.                                                                          |
+| `delino sandrun session resume <session-id>`                                | Coloca uma sessão em pausa na fila para continuá-la.                                       |
+| `delino sandrun session delete <session-id>`                                | Exclui uma sessão ou a cancela enquanto ela está em espera.                                |
 
 | Comando  | Opção                     | Padrão           | Efeito                                                |
 | -------- | ------------------------- | ---------------- | ----------------------------------------------------- |
@@ -111,24 +109,24 @@ A página [Sessões de desenvolvimento](/pt-BR/guide/sandrun/dev-sessions) expli
 
 ## Outros comandos
 
-| Comando                             | Função                                                                                                               |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `sandrun mcp [--pass-env <name>]`   | Inicia o [servidor MCP](/pt-BR/guide/sandrun/mcp).                                                                   |
-| `sandrun org use <organization-id>` | Salva a organização padrão. Ao usar uma chave de API, a CLI salva o ID sem verificá-lo.                              |
-| `sandrun version`                   | Exibe a versão.                                                                                                      |
-| `sandrun help`                      | Lista todos os comandos. Para ver as opções de um comando, use `--help`, por exemplo, `sandrun session exec --help`. |
+| Comando                                    | Função                                                                                                                      |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `delino sandrun mcp [--pass-env <name>]`   | Inicia o [servidor MCP](/pt-BR/guide/sandrun/mcp).                                                                          |
+| `delino sandrun org use <organization-id>` | Salva a organização padrão. Ao usar uma chave de API, a CLI salva o ID sem verificá-lo.                                     |
+| `delino sandrun version`                   | Exibe a versão.                                                                                                             |
+| `delino sandrun help`                      | Lista todos os comandos. Para ver as opções de um comando, use `--help`, por exemplo, `delino sandrun session exec --help`. |
 
 ## Variáveis de ambiente
 
-| Variável             | Uso                                          |
-| -------------------- | -------------------------------------------- |
-| `SANDRUN_API_KEY`    | A chave de API pessoal                       |
-| `SANDRUN_ORG`        | O ID da organização                          |
-| `SANDRUN_API_URL`    | O endereço da API, equivalente a `--api-url` |
-| `SANDRUN_CONFIG_DIR` | O diretório das configurações salvas         |
-| `NO_COLOR`           | Desativa as cores                            |
+| Variável            | Uso                                          |
+| ------------------- | -------------------------------------------- |
+| `SANDRUN_API_KEY`   | A chave de API pessoal                       |
+| `SANDRUN_ORG`       | O ID da organização                          |
+| `SANDRUN_API_URL`   | O endereço da API, equivalente a `--api-url` |
+| `DELINO_CONFIG_DIR` | O diretório das configurações salvas         |
+| `NO_COLOR`          | Desativa as cores                            |
 
-O diretório padrão das configurações salvas é `~/.config/sandrun` no Linux, `~/Library/Application Support/sandrun` no macOS e `%AppData%\sandrun` no Windows. Ele contém a organização salva. A CLI não salva a chave de API.
+O diretório padrão das configurações salvas é `~/.config/delino` no Linux, `~/Library/Application Support/delino` no macOS e `%AppData%\delino` no Windows. Ele contém a organização salva. A CLI não salva a chave de API.
 
 ## Códigos de saída
 
@@ -158,7 +156,7 @@ Com `--output json`, cada comando grava JSON na saída padrão. Os erros são en
 As listas têm um campo com um array:
 
 ```sh
-sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
+delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
 `session exec` e `session attach` exibem um objeto por linha. Nesse formato, um comando que foi executado retorna `0`. Leia `exit_code` para saber o resultado.

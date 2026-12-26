@@ -7,7 +7,7 @@ Os comandos exigem uma [chave de API](/pt-BR/guide/ownsand/organizations#api-key
 ## Executar um comando {#run-a-command}
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- uname -a
+delino ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
 Tudo o que vem após `--` é o programa e seus argumentos. A CLI grava a saída do comando em suas próprias saídas padrão e de erro padrão e termina com o código de saída do comando.
@@ -15,13 +15,13 @@ Tudo o que vem após `--` é o programa e seus argumentos. A CLI grava a saída 
 O OwnSand não inicia um shell. Para usar pipes, variáveis ou mais de um comando, inicie um shell por conta própria:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
 ```
 
 Em um sandbox Windows:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
+delino ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 ```
 
 ### Opções
@@ -31,8 +31,8 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 | `--env <name>=<value>` | nenhuma                                    | Variável de ambiente para o comando. Você pode repetir a opção |
 | `--cwd <directory>`    | Diretório do auxiliar do sistema convidado | Diretório de trabalho. Em um sandbox Linux, o padrão é `/`     |
 | `--timeout <duration>` | sem limite                                 | Interrompe o comando após esse período, por exemplo, `10m`     |
-| `--format json`        | `text`                                     | Grava um objeto JSON para cada evento                          |
-| `--binary`             | desativada                                 | Com `--format json`, grava a saída em Base64                   |
+| `--output json`        | `text`                                     | Grava um objeto JSON para cada evento                          |
+| `--binary`             | desativada                                 | Com `--output json`, grava a saída em Base64                   |
 
 Coloque as opções antes do ID do sandbox ou logo após ele e antes de `--`.
 
@@ -57,7 +57,7 @@ O comando é executado no dispositivo, independentemente da conexão. Se a conex
 Para iniciar um processo que continue em execução após o término do comando, coloque-o em segundo plano e redirecione a saída para um arquivo:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
 ```
 
 ### Status de saída {#exit-status}
@@ -77,7 +77,7 @@ O próprio comando pode usar os mesmos números. Para obter um resultado inequí
 ### Saída JSON
 
 ```sh
-ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
+delino ownsand sandbox exec --output json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
 ```
 
 ```json
@@ -86,27 +86,27 @@ ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 
 {"event":"exited","exec_id":"<exec-id>","exit_code":3,"timed_out":false,"transport":"peer-to-peer"}
 ```
 
-A última linha contém o resultado: `exited`, `failed`, `sandbox_ended` ou `data_path_error`. Com `--format json`, o status de saída é 0 para cada resultado completo, mesmo se o comando falhar. Leia `exit_code` na última linha. O status é 255 se a conexão falhar ou houver perda de dados de saída.
+A última linha contém o resultado: `exited`, `failed`, `sandbox_ended` ou `data_path_error`. Com `--output json`, o status de saída é 0 para cada resultado completo, mesmo se o comando falhar. Leia `exit_code` na última linha. O status é 255 se a conexão falhar ou houver perda de dados de saída.
 
 ## Copiar arquivos {#copy-files}
 
 Copie um arquivo para o sandbox:
 
 ```sh
-ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
+delino ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
 ```
 
 Copie um arquivo do sandbox:
 
 ```sh
-ownsand file read <sandbox-id> /root/result.json --to result.json
+delino ownsand file read <sandbox-id> /root/result.json --to result.json
 ```
 
 Sem `--from` e `--to`, a CLI usa a entrada padrão e a saída padrão:
 
 ```sh
-tar -cz src | ownsand file write <sandbox-id> /root/src.tar.gz
-ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
+tar -cz src | delino ownsand file write <sandbox-id> /root/src.tar.gz
+delino ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
 ```
 
 Não há um comando para copiar um diretório. Compacte-o com `tar`, como neste exemplo.

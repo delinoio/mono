@@ -4,7 +4,7 @@
   "private": true,
   "license": "FSL-1.1-ALv2",
   "deploy": {
-    "target": "vps",
+    "target": "fly",
     "service": "gateway-api",
     "hostname": "gateway.api.delino.io",
     "port": 8080

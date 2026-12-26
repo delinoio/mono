@@ -4,7 +4,7 @@
 
 ## 플랫폼별 파일 {#files}
 
-[`byoa@0.1.0` 릴리스](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0)에서 파일을 다운로드하세요. Tauri에는 빌드하는 Rust 타깃마다 실행 파일이 하나씩 필요합니다. 파일 이름은 사이드카 이름, 하이픈, 타깃 순으로 구성합니다.
+[`byoa@0.2.0` 릴리스](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0)에서 파일을 다운로드하세요. Tauri에는 빌드하는 Rust 타깃마다 실행 파일이 하나씩 필요합니다. 파일 이름은 사이드카 이름, 하이픈, 타깃 순으로 구성합니다.
 
 | 릴리스 파일              | Rust 타깃                   | `src-tauri/binaries/` 내 파일 이름        |
 | ------------------------ | --------------------------- | ----------------------------------------- |
@@ -25,7 +25,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=0.1.0
+version=0.2.0
 name=my-app-byoa
 target=${1:-$(rustc --print host-tuple)}
 

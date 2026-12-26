@@ -52,13 +52,21 @@ func (l *Lease) Run(ctx context.Context, work func(context.Context)) {
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		start := time.Now()
-		attempt, cancel := context.WithTimeout(ctx, RenewInterval)
+		// PostgreSQL can apply the statement although its caller was canceled.
+		// The row would then name a stopped instance until it expired. So the
+		// attempt does not follow ctx, and an unused lease is released.
+		attempt, cancel := context.WithTimeout(context.WithoutCancel(ctx), RenewInterval)
 		ok, err := l.TryAcquire(attempt)
 		cancel()
-		if err != nil {
+		switch {
+		case err != nil:
 			l.Logger.Warn("lease_acquire_failed")
-		} else if ok && ctx.Err() == nil && time.Since(start) < TTL {
+		case !ok:
+		case ctx.Err() == nil && time.Since(start) < TTL:
 			l.hold(ctx, start, work)
+		default:
+			l.Logger.Info("lease_unused", "instance_id", l.InstanceID)
+			l.releaseBounded()
 		}
 		select {
 		case <-ctx.Done():
@@ -98,10 +106,15 @@ loop:
 	expiry.Stop()
 	stop()
 	<-done
+	l.releaseBounded()
+	l.Logger.Info("lease_lost", "instance_id", l.InstanceID)
+}
+
+// releaseBounded releases the lease also after its caller was canceled.
+func (l *Lease) releaseBounded() {
 	release, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := l.Release(release); err != nil {
 		l.Logger.Warn("lease_release_failed")
 	}
-	l.Logger.Info("lease_lost", "instance_id", l.InstanceID)
 }

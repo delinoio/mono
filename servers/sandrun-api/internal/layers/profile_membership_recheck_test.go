@@ -17,6 +17,7 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
@@ -361,7 +362,7 @@ func TestRunnerProfileUpdateRetryUsesCurrentMembership(t *testing.T) {
 
 // TestRunnerProfileDeletionRechecksCallerBeforeEndingWork checks that a
 // deletion that the locked membership recheck denies ends no work: the waiting
-// agent runner keeps its request and no sandbox is deleted. A deletion by a
+// runner keeps its request and no sandbox is deleted. A deletion by a
 // caller who is still authorized ends both.
 func TestRunnerProfileDeletionRechecksCallerBeforeEndingWork(t *testing.T) {
 	t.Parallel()
@@ -376,7 +377,8 @@ func TestRunnerProfileDeletionRechecksCallerBeforeEndingWork(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			w := newWorkWorld(t, devsession.Timing{})
+			profileID := w.createProfile(t, devProfileProto("deletion", 0, 0))
 			workers := newProfileWorkers(t)
 			// Only the deletion may change the seeded runner and request.
 			w.env.StopBackground()
@@ -390,14 +392,14 @@ func TestRunnerProfileDeletionRechecksCallerBeforeEndingWork(t *testing.T) {
 INSERT INTO runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state,
   request_id, ownsand_sandbox_id, idempotency_key, create_request, create_time, update_time)
 VALUES ($2, $3, $4, $5, $10, $11, $1, gen_random_uuid(), gen_random_uuid(), ''::bytea, $9, $9)`,
-				requestID, runnerID, w.org.ID, w.profileID, sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, work.SourceCursor,
+				requestID, runnerID, w.org.ID, profileID, sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION, work.SourceDevSession,
 				sandrunv1.RequestState_REQUEST_STATE_STARTING, sandrunv1.Priority_PRIORITY_NORMAL, w.env.Clock.Now(),
 				sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK); err != nil {
 				t.Fatal(err)
 			}
 			namesBefore, auditsBefore := profileState(t, w.world)
 			remove := func(ctx context.Context) error {
-				return profileWrites()[2].call(ctx, w.env.User(w.org.Admin), w.org.ID, w.profileID)
+				return profileWrites()[2].call(ctx, w.env.User(w.org.Admin), w.org.ID, profileID)
 			}
 
 			if tc.change == "" {
@@ -433,7 +435,7 @@ VALUES ($2, $3, $4, $5, $10, $11, $1, gen_random_uuid(), gen_random_uuid(), ''::
 				}
 				return
 			}
-			if runnerState != sandrunv1.RunnerState_RUNNER_STATE_DELETED || requestState != sandrunv1.RequestState_REQUEST_STATE_FAILED {
+			if runnerState != sandrunv1.RunnerState_RUNNER_STATE_DELETED || requestState != sandrunv1.RequestState_REQUEST_STATE_ENDED {
 				t.Fatalf("deletion left work: runner %s, request %s", runnerState, requestState)
 			}
 			if calls := w.fake.Calls("DeleteSandbox"); calls != 1 {

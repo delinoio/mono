@@ -1,18 +1,16 @@
 # CLI リファレンス
 
-`sandrun` コマンドを使うと、ターミナルやスクリプトから開発セッションを利用できます。コーディングエージェント向けの [MCP サーバー](/ja/guide/sandrun/mcp)も含まれています。
-
-このページではバージョン `0.1` について説明します。
+`delino sandrun` コマンドを使うと、ターミナルやスクリプトから開発セッションを利用できます。コーディングエージェント向けの [MCP サーバー](/ja/guide/sandrun/mcp)も含まれています。
 
 ## インストールと更新
 
-[SandRun CLI のリリース](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)から、お使いのシステムに対応するファイルをダウンロードしてください。
+[Delino CLI のリリース](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)から、お使いのシステムに対応するファイルをダウンロードしてください。このファイルには [OwnSand コマンド](/ja/guide/ownsand/cli)も含まれています。
 
-| システム | ファイル                                                 |
-| -------- | -------------------------------------------------------- |
-| Linux    | `sandrun-linux-amd64`, `sandrun-linux-arm64`             |
-| macOS    | `sandrun-darwin-amd64`, `sandrun-darwin-arm64`           |
-| Windows  | `sandrun-windows-amd64.exe`, `sandrun-windows-arm64.exe` |
+| システム | ファイル                                               |
+| -------- | ------------------------------------------------------ |
+| Linux    | `delino-linux-amd64`, `delino-linux-arm64`             |
+| macOS    | `delino-darwin-amd64`, `delino-darwin-arm64`           |
+| Windows  | `delino-windows-amd64.exe`, `delino-windows-arm64.exe` |
 
 各リリースには `SHA256SUMS` も含まれています。Linux では、同じディレクトリで次のコマンドを実行して、ダウンロードしたファイルを検証します。
 
@@ -25,7 +23,7 @@ macOS では `shasum -a 256 --ignore-missing -c SHA256SUMS` を使用します�
 次に、ファイルをインストールします。Linux と macOS では、次のコマンドを実行します。
 
 ```sh
-sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
+sudo install -m 0755 delino-<system>-<architecture> /usr/local/bin/delino
 ```
 
 CLI は自動更新されません。更新するには、新しいリリースのファイルをインストールしてください。アンインストールするには、ファイルと設定ディレクトリを削除してください。
@@ -34,10 +32,10 @@ CLI は自動更新されません。更新するには、新しいリリース�
 
 CLI を使用するには、環境変数 `SANDRUN_API_KEY` に[個人用 API キー](/ja/guide/sandrun/organization)を設定する必要があります。同じコンピューターのほかのユーザーがコマンドラインを読み取れるため、キーを指定するフラグはありません。
 
-個人用 API キーを使用できるのは `sandrun session` と `sandrun mcp` のみです。データの読み取りや変更を行うほかのコマンドはすべて、`sandrun login` でサインインする必要があります。サインインにはアプリケーション ID が必要ですが、このバージョンでは Delino がその ID を公開していないため、`sandrun login` は次のエラーで停止します。
+個人用 API キーを使用できるのは `delino sandrun session` と `delino sandrun mcp` のみです。データの読み取りや変更を行うほかのコマンドはすべて、`delino login` でサインインする必要があります。サインインにはアプリケーション ID が必要ですが、このバージョンでは Delino がその ID を公開していないため、`delino login` は次のエラーで停止します。
 
 ```text
-error: logto: the tenant endpoint and the application ID are required (SANDRUN_LOGTO_ENDPOINT and SANDRUN_LOGTO_APP_ID)
+error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
 ```
 
 次の操作には[コンソール](https://sandrun.delino.io)を使用してください。
@@ -47,7 +45,7 @@ error: logto: the tenant endpoint and the application ID are required (SANDRUN_L
 | `org create`, `org list`, `org delete` | **組織**と**設定**                     |
 | `org-settings`                         | **設定**                               |
 | `member`                               | **メンバー**                           |
-| `ownsand`, `github`, `integration`     | **連携**                               |
+| `ownsand`, `github`                    | **連携**                               |
 | `profile`                              | **ランナープロファイル**               |
 | `request`, `runner`, `status`          | **リクエスト**、**ランナー**、**概要** |
 | `api-key`                              | **API キー**                           |
@@ -58,7 +56,7 @@ CLI は、次のうち最初に見つかった値を使用します。
 
 1. フラグ `--org <organization-id>`
 2. 環境変数 `SANDRUN_ORG`
-3. `sandrun org use <organization-id>` で保存した ID
+3. `delino sandrun org use <organization-id>` で保存した ID
 
 API キーを使用する場合は、そのキーを作成した組織を指定してください。別の組織を指定すると、CLI に `not_found: organization not found` と表示されます。
 
@@ -76,20 +74,20 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 
 ## セッションコマンド
 
-| コマンド                                                             | 機能                                                                                 |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `sandrun session profiles`                                           | 開発セッション用のランナープロファイルを一覧表示します。                             |
-| `sandrun session create [flags] <profile-name>`                      | セッションを作成し、その情報を表示します。                                           |
-| `sandrun session wait [flags] <session-id>`                          | セッションが実行中になるか、終了するまで待機します。                                 |
-| `sandrun session list [flags]`                                       | 自分のセッションのうち、終了していないものを一覧表示します。                         |
-| `sandrun session get <session-id>`                                   | 1 つのセッションの情報を表示します。                                                 |
-| `sandrun session sync [flags] <session-id> [<local-dir>]`            | Git の作業ツリーをワークスペースにコピーします。デフォルトは現在のディレクトリです。 |
-| `sandrun session exec [flags] <session-id> -- <command> [arguments]` | コマンドを実行します。                                                               |
-| `sandrun session attach [flags] <session-id> <exec-id>`              | `exec` で開始したコマンドの出力と実行結果を表示します。                              |
-| `sandrun session download <session-id> <guest-path> <local-path>`    | ファイルまたはディレクトリを自分のコンピューターにコピーします。                     |
-| `sandrun session pause <session-id>`                                 | セッションを一時停止します。                                                         |
-| `sandrun session resume <session-id>`                                | 一時停止中のセッションをキューに入れて再開します。                                   |
-| `sandrun session delete <session-id>`                                | セッションを削除します。待機中の場合はキャンセルします。                             |
+| コマンド                                                                    | 機能                                                                                 |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `delino sandrun session profiles`                                           | 開発セッション用のランナープロファイルを一覧表示します。                             |
+| `delino sandrun session create [flags] <profile-name>`                      | セッションを作成し、その情報を表示します。                                           |
+| `delino sandrun session wait [flags] <session-id>`                          | セッションが実行中になるか、終了するまで待機します。                                 |
+| `delino sandrun session list [flags]`                                       | 自分のセッションのうち、終了していないものを一覧表示します。                         |
+| `delino sandrun session get <session-id>`                                   | 1 つのセッションの情報を表示します。                                                 |
+| `delino sandrun session sync [flags] <session-id> [<local-dir>]`            | Git の作業ツリーをワークスペースにコピーします。デフォルトは現在のディレクトリです。 |
+| `delino sandrun session exec [flags] <session-id> -- <command> [arguments]` | コマンドを実行します。                                                               |
+| `delino sandrun session attach [flags] <session-id> <exec-id>`              | `exec` で開始したコマンドの出力と実行結果を表示します。                              |
+| `delino sandrun session download <session-id> <guest-path> <local-path>`    | ファイルまたはディレクトリを自分のコンピューターにコピーします。                     |
+| `delino sandrun session pause <session-id>`                                 | セッションを一時停止します。                                                         |
+| `delino sandrun session resume <session-id>`                                | 一時停止中のセッションをキューに入れて再開します。                                   |
+| `delino sandrun session delete <session-id>`                                | セッションを削除します。待機中の場合はキャンセルします。                             |
 
 | コマンド | フラグ                    | デフォルト     | 効果                                               |
 | -------- | ------------------------- | -------------- | -------------------------------------------------- |
@@ -111,24 +109,24 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 
 ## その他のコマンド
 
-| コマンド                            | 機能                                                                                                                                   |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `sandrun mcp [--pass-env <name>]`   | [MCP サーバー](/ja/guide/sandrun/mcp)を起動します。                                                                                    |
-| `sandrun org use <organization-id>` | デフォルトの組織を保存します。API キーを使用する場合、CLI は ID を検証せずに保存します。                                               |
-| `sandrun version`                   | バージョンを表示します。                                                                                                               |
-| `sandrun help`                      | すべてのコマンドを一覧表示します。個別のコマンドのフラグを確認するには、`sandrun session exec --help` のように `--help` を使用します。 |
+| コマンド                                   | 機能                                                                                                                                          |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `delino sandrun mcp [--pass-env <name>]`   | [MCP サーバー](/ja/guide/sandrun/mcp)を起動します。                                                                                           |
+| `delino sandrun org use <organization-id>` | デフォルトの組織を保存します。API キーを使用する場合、CLI は ID を検証せずに保存します。                                                      |
+| `delino sandrun version`                   | バージョンを表示します。                                                                                                                      |
+| `delino sandrun help`                      | すべてのコマンドを一覧表示します。個別のコマンドのフラグを確認するには、`delino sandrun session exec --help` のように `--help` を使用します。 |
 
 ## 環境変数
 
-| 変数                 | 用途                                 |
-| -------------------- | ------------------------------------ |
-| `SANDRUN_API_KEY`    | 個人用 API キー                      |
-| `SANDRUN_ORG`        | 組織 ID                              |
-| `SANDRUN_API_URL`    | API アドレス。`--api-url` と同じです |
-| `SANDRUN_CONFIG_DIR` | 設定の保存先ディレクトリ             |
-| `NO_COLOR`           | 色付き表示を無効にします             |
+| 変数                | 用途                                 |
+| ------------------- | ------------------------------------ |
+| `SANDRUN_API_KEY`   | 個人用 API キー                      |
+| `SANDRUN_ORG`       | 組織 ID                              |
+| `SANDRUN_API_URL`   | API アドレス。`--api-url` と同じです |
+| `DELINO_CONFIG_DIR` | 設定の保存先ディレクトリ             |
+| `NO_COLOR`          | 色付き表示を無効にします             |
 
-設定のデフォルトの保存先ディレクトリは、Linux では `~/.config/sandrun`、macOS では `~/Library/Application Support/sandrun`、Windows では `%AppData%\sandrun` です。このディレクトリには、選択した組織が保存されます。CLI は API キーを保存しません。
+設定のデフォルトの保存先ディレクトリは、Linux では `~/.config/delino`、macOS では `~/Library/Application Support/delino`、Windows では `%AppData%\delino` です。このディレクトリには、選択した組織が保存されます。CLI は API キーを保存しません。
 
 ## 終了コード
 
@@ -158,7 +156,7 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 一覧には、配列を格納するフィールドが 1 つあります。
 
 ```sh
-sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
+delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
 `session exec` と `session attach` は、1 行に 1 つのオブジェクトを出力します。この形式では、コマンドが実行された場合、CLI は `0` で終了します。コマンドの実行結果は `exit_code` で確認してください。

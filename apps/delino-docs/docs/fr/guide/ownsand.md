@@ -4,7 +4,7 @@ OwnSand transforme les appareils de votre équipe en un cloud privé de bacs à 
 
 ## À qui s’adresse OwnSand ?
 
-Utilisez OwnSand si vous avez besoin de machines isolées et éphémères sur votre propre matériel, par exemple pour des environnements de test, des agents de programmation ou des tâches qui exécutent du code non fiable. [SandRun](/fr/guide/sandrun) utilise OwnSand pour exécuter des tâches GitHub Actions et des sessions d’agents.
+Utilisez OwnSand si vous avez besoin de machines isolées et éphémères sur votre propre matériel, par exemple pour des environnements de test, des agents de programmation ou des tâches qui exécutent du code non fiable. [SandRun](/fr/guide/sandrun) utilise OwnSand pour exécuter des tâches GitHub Actions et des sessions de développement.
 
 OwnSand ne fournit pas d’ordinateurs. Vous devez ajouter au moins un appareil Linux, macOS ou Windows avant de pouvoir créer un bac à sable.
 
@@ -17,7 +17,7 @@ OwnSand ne fournit pas d’ordinateurs. Vous devez ajouter au moins un appareil 
 - Un **bac à sable** est une machine virtuelle hébergée sur un appareil. Il y reste jusqu’à ce qu’il prenne fin.
 - Un **instantané** enregistre le disque d’un bac à sable. Un **modèle** donne un nom à un instantané pour que vous puissiez en tirer des bacs à sable.
 
-Vous pouvez utiliser OwnSand depuis la [console](https://ownsand.delino.io), l’outil en ligne de commande `ownsand` ou le SDK Go. La console ne permet ni d’exécuter des commandes dans un bac à sable ni d’afficher des fichiers. Pour cela, utilisez l’outil en ligne de commande ou le SDK.
+Vous pouvez utiliser OwnSand depuis la [console](https://ownsand.delino.io), l’outil en ligne de commande `delino` ou le SDK Go. La console ne permet ni d’exécuter des commandes dans un bac à sable ni d’afficher des fichiers. Pour cela, utilisez l’outil en ligne de commande ou le SDK.
 
 ## Durée de vie d’un bac à sable
 

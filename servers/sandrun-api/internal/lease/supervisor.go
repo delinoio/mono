@@ -12,7 +12,7 @@ import (
 )
 
 // Component is a background component that runs only on the lease holder,
-// for example the dispatcher, a vendor watcher, a Claude Code orchestrator,
+// for example the dispatcher,
 // a reconciler or the daily jobs. Later layers register components with
 // app.Registry.AddLeaseComponent.
 //

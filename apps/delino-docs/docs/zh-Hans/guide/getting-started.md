@@ -4,12 +4,12 @@
 
 ## 选择产品
 
-| 任务                                       | 产品                                                                               |
-| ------------------------------------------ | ---------------------------------------------------------------------------------- |
-| 通过一个端点发送模型请求                   | [Delino Gateway](/zh-Hans/guide/gateway)                                           |
-| 在自己的设备上创建隔离沙箱                 | [OwnSand](/zh-Hans/guide/ownsand)                                                  |
-| 在设备上运行 CI 作业、编程智能体或开发会话 | 先使用 [OwnSand](/zh-Hans/guide/ownsand)，再使用 [SandRun](/zh-Hans/guide/sandrun) |
-| 为桌面应用添加编程智能体                   | [BYOA](/zh-Hans/guide/byoa)                                                        |
+| 任务                           | 产品                                                                               |
+| ------------------------------ | ---------------------------------------------------------------------------------- |
+| 通过一个端点发送模型请求       | [Delino Gateway](/zh-Hans/guide/gateway)                                           |
+| 在自己的设备上创建隔离沙箱     | [OwnSand](/zh-Hans/guide/ownsand)                                                  |
+| 在设备上运行 CI 作业或开发会话 | 先使用 [OwnSand](/zh-Hans/guide/ownsand)，再使用 [SandRun](/zh-Hans/guide/sandrun) |
+| 为桌面应用添加编程智能体       | [BYOA](/zh-Hans/guide/byoa)                                                        |
 
 ## 检查所需条件
 
@@ -51,7 +51,7 @@ OwnSand 组织从一开始就需要结算账户。如果没有结算账户，Own
 大多数任务都可以在控制台中完成，无需使用命令行工具。以下情况需要下载相应工具：
 
 - **OwnSand 设备代理：** 每台运行沙箱的计算机都需要安装。
-- **OwnSand CLI 和 SandRun CLI：** 用于运行脚本、传输文件、使用开发会话和 SandRun 的 MCP 服务器。
+- **Delino CLI：** 用于运行脚本、传输文件、使用开发会话和 SandRun 的 MCP 服务器。
 - **Delino Gateway：** 需要安装在运行网关的服务器上。
 
 [下载](/zh-Hans/guide/getting-started/downloads)页面列出了可下载的文件，并提供了验证、安装、更新和卸载步骤。

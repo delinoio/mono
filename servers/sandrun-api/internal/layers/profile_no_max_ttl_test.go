@@ -12,7 +12,6 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
 )
 
@@ -87,11 +86,6 @@ func TestDevSessionWithoutMaxTTL(t *testing.T) {
 		"GITHUB_JOB without max_ttl": func() *sandrunv1.RunnerProfile {
 			p := unlimited("e", time.Hour)
 			p.WorkloadKind, p.WorkspacePath = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, ""
-			return p
-		}(),
-		"AGENT_SESSION without max_ttl": func() *sandrunv1.RunnerProfile {
-			p := unlimited("f", time.Hour)
-			p.WorkloadKind, p.WorkspacePath, p.AgentIntegrationId = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, "", api.NewID()
 			return p
 		}(),
 	} {

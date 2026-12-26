@@ -67,32 +67,6 @@ export const integrationOpenings: readonly IntegrationOpening[] = [
     mutation: "UnlinkGitHubInstallation",
     row: "acme-robotics · Active",
   },
-  {
-    opener: "Create agent integration",
-    title: "Create an agent integration",
-    action: "Create integration",
-    role: "dialog",
-    mutation: "CreateAgentIntegration",
-    credential: "Environment key",
-    draftField: "Name",
-  },
-  {
-    opener: "Edit",
-    title: "Edit claude-team",
-    action: "Save changes",
-    role: "dialog",
-    mutation: "UpdateAgentIntegration",
-    row: "claude-team · Claude Code",
-    credential: "Environment key",
-  },
-  {
-    opener: "Delete",
-    title: "Delete claude-team?",
-    action: "Delete integration",
-    role: "alertdialog",
-    mutation: "DeleteAgentIntegration",
-    row: "claude-team · Claude Code",
-  },
 ];
 
 export function integrationPermissionFixture(

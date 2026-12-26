@@ -19,7 +19,7 @@ import (
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/mcpserver"
-	"github.com/delinoio/mono/oss/gateway/skills"
+	"github.com/delinoio/mono/oss-servers/gateway/skills"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

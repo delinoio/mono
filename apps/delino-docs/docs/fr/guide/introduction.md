@@ -4,13 +4,13 @@ Delino crée des outils de développement pour les équipes qui exécutent des c
 
 ## Produits
 
-| Produit                                              | Fonction                                                                                                                                                     |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [Delino Gateway](/fr/guide/gateway)                  | Donnez à vos applications un point de terminaison unique pour vos fournisseurs de modèles. Vous gérez les routes, les clés et les budgets.                   |
-| [OwnSand](/fr/guide/ownsand)                         | Transformez vos appareils Linux, macOS et Windows en un cloud privé de bacs à sable.                                                                         |
-| [SandRun](/fr/guide/sandrun)                         | Exécutez des tâches GitHub Actions, des sessions d’agents de programmation et des sessions de développement sur les appareils de votre organisation OwnSand. |
-| [BYOA](/fr/guide/byoa)                               | Ajoutez un agent de programmation à une application de bureau. Il s’exécute avec le compte et l’abonnement de l’utilisateur.                                 |
-| [Comptes et facturation](/fr/guide/accounts-billing) | Utilisez un seul compte pour les services hébergés et payez leur utilisation avec du crédit prépayé.                                                         |
+| Produit                                              | Fonction                                                                                                                                   |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| [Delino Gateway](/fr/guide/gateway)                  | Donnez à vos applications un point de terminaison unique pour vos fournisseurs de modèles. Vous gérez les routes, les clés et les budgets. |
+| [OwnSand](/fr/guide/ownsand)                         | Transformez vos appareils Linux, macOS et Windows en un cloud privé de bacs à sable.                                                       |
+| [SandRun](/fr/guide/sandrun)                         | Exécutez des tâches GitHub Actions et des sessions de développement sur les appareils de votre organisation OwnSand.                       |
+| [BYOA](/fr/guide/byoa)                               | Ajoutez un agent de programmation à une application de bureau. Il s’exécute avec le compte et l’abonnement de l’utilisateur.               |
+| [Comptes et facturation](/fr/guide/accounts-billing) | Utilisez un seul compte pour les services hébergés et payez leur utilisation avec du crédit prépayé.                                       |
 
 ### Delino Gateway
 
@@ -26,7 +26,7 @@ Delino héberge le plan de contrôle, qui sélectionne un appareil pour chaque b
 
 ### SandRun
 
-Utilisez SandRun lorsque vos appareils doivent traiter une file d’attente de tâches de CI, d’agents de programmation et de compilations sur un autre système d’exploitation. SandRun crée un bac à sable OwnSand pour chaque tâche ou session et le supprime une fois le travail terminé.
+Utilisez SandRun lorsque vos appareils doivent traiter une file d’attente de tâches de CI et de compilations sur un autre système d’exploitation. SandRun crée un bac à sable OwnSand pour chaque tâche ou session et le supprime une fois le travail terminé.
 
 ### BYOA
 
@@ -36,7 +36,7 @@ Utilisez BYOA de Delino (« Bring Your Own Agent ») lorsque vous développez un
 
 - Delino Gateway fonctionne de manière autonome. Si vous hébergez vous-même la passerelle, vous n’avez pas besoin de compte Delino.
 - OwnSand fonctionne également de manière autonome. Vous avez besoin d’un compte Delino, d’une organisation, d’un compte de facturation et d’au moins un appareil.
-- SandRun s’appuie sur OwnSand. Il utilise une file d’attente unique pour tous les travaux, ce qui permet à une tâche de CI et à une session d’agent d’utiliser les mêmes appareils.
+- SandRun s’appuie sur OwnSand. Il utilise une file d’attente unique pour tous les travaux, ce qui permet à une tâche de CI et à une session de développement d’utiliser les mêmes appareils.
 - BYOA fonctionne de manière autonome. Il ne nécessite pas de compte Delino.
 
 ### Exemple : un serveur Linux et deux Mac
@@ -72,7 +72,7 @@ Le code source se trouve dans le dépôt [delinoio/mono](https://github.com/deli
 | Composant                                                                    | Licence                                    |
 | ---------------------------------------------------------------------------- | ------------------------------------------ |
 | Delino Gateway                                                               | Licence Apache 2.0                         |
-| Outils en ligne de commande OwnSand et SandRun et SDK                        | Licence Apache 2.0                         |
+| Outil en ligne de commande Delino et SDK                                     | Licence Apache 2.0                         |
 | BYOA                                                                         | Licence Apache 2.0                         |
 | Consoles web                                                                 | Licence Apache 2.0                         |
 | Serveurs hébergés                                                            | Functional Source License (`FSL-1.1-ALv2`) |

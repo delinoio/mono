@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -24,18 +24,18 @@ func TestWebhookUncertainCommit(t *testing.T) {
 	const marker = "github-webhook-commit-fault"
 	for _, tc := range []struct {
 		name string
-		mode dbtest.CommitFaultMode
+		mode dbfixture.CommitFaultMode
 		// wantStatus is the answer to the delivery with the fault.
 		wantStatus int
 		// durable is whether the delivery ID and the request are stored.
 		durable bool
 	}{
-		{name: "lost commit reply is a processed delivery", mode: dbtest.CommitFaultLoseReply, wantStatus: http.StatusNoContent, durable: true},
-		{name: "connection lost before commit stays replayable", mode: dbtest.CommitFaultDropBeforeCommit, wantStatus: http.StatusInternalServerError},
+		{name: "lost commit reply is a processed delivery", mode: dbfixture.CommitFaultLoseReply, wantStatus: http.StatusNoContent, durable: true},
+		{name: "connection lost before commit stays replayable", mode: dbfixture.CommitFaultDropBeforeCommit, wantStatus: http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fault := dbtest.NewCommitFault(marker)
+			fault := dbfixture.NewCommitFault(marker)
 			// kicks counts the dispatcher kicks, the follow-up work of a
 			// created request. manualDispatch keeps the other kick sources
 			// (the surplus worker) from running.

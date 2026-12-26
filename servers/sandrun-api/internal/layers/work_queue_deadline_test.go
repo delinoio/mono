@@ -338,7 +338,7 @@ func TestWarmAssignmentRollback(t *testing.T) {
 					}
 				}
 			}
-			proxy := newAdmissionProxy(t, admissionDropAck)
+			proxy := newAdmissionProxy()
 			proxy.commitAfterQuery = "UPDATE requests SET start_attempts = start_attempts + 1"
 			var replica layers.Layers
 			replicaEnv := w.env.NewReplica(t, testenv.WithLayers(w.fake, &replica), func(o *app.Options) {

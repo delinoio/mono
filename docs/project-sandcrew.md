@@ -6,7 +6,7 @@ SandCrew is a coding-agent session product. A member of a [SandRun](project-sand
 
 SandCrew does not implement an agent harness (agent loop, tools, context compaction or model calls). It runs the agents of the vendors through the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP), and it uses SandRun dev sessions as its executor. A session needs only a vendor credential of the user or the organization (an API key or a subscription token), not an Enterprise, Team or Outposts plan of the vendor.
 
-Problem: the SandRun `AGENT_SESSION` workload is vendor-initiated. The vendor sends the demand, and the session UI and the harness stay at the vendor. Each of these integrations needs an upper-tier vendor plan. SandCrew is user-initiated: the user starts the session in SandCrew, and SandCrew shows the transcript.
+A user starts each session in SandCrew and reads the transcript there. SandCrew connects to the vendor harness over ACP and uses a SandRun dev session for execution.
 
 The first version (MVP) supports Claude Code and OpenAI Codex on Linux, macOS and Windows guests. Cursor and Devin come after the MVP. Other ACP agents can be added with a new vendor value, a pinned agent installation in the bridge and no server change.
 
@@ -20,7 +20,7 @@ Success criterion (feature completion): an organization member creates a Claude 
 
 A `planned` path changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
-- `servers/sandcrew-api/`: Go control plane on the shared VPS, served at `https://sandcrew.api.delino.io`. It owns sessions, transcripts, vendor credentials, session secrets, the organization settings of SandCrew, the event collector and Web Push notifications.
+- `servers/sandcrew-api/`: Go control plane on Fly.io in Ashburn, served at `https://sandcrew.api.delino.io`. It owns sessions, transcripts, vendor credentials, session secrets, the organization settings of SandCrew, the event collector and Web Push notifications.
 - `apps/sandcrew/`: Rsbuild React web console (workspace package `@apps/sandcrew`) served at `https://sandcrew.delino.io`. The chat uses [BYOA React](packages-byoa-react-foundation.md) for permission choices, the Stop button and tool diffs.
 - `cmds/sandcrew-bridge/`: Go guest program (the bridge) that SandCrew copies into each session sandbox. It starts the vendor agent, speaks ACP with it over local stdio, reads input from an inbox directory and writes normalized events.
 - `protos/delino/sandcrew/`: the workspace package `@delino/sandcrew-protos` with the Connect RPC schemas and the bridge event schema in `v1/`, the committed Go bindings and the committed TypeScript bindings.
@@ -40,7 +40,7 @@ The project has one hosted server deployable (the control plane), one static sit
 
 | Component ID       | Path                         | Kind                  | Production origin or distribution                        |
 | ------------------ | ---------------------------- | --------------------- | -------------------------------------------------------- |
-| `sandcrew-api`     | `servers/sandcrew-api/`      | VPS server            | `https://sandcrew.api.delino.io`                         |
+| `sandcrew-api`     | `servers/sandcrew-api/`      | Fly Machine           | `https://sandcrew.api.delino.io`                         |
 | `sandcrew-console` | `apps/sandcrew/`             | Cloudflare Pages site | `https://sandcrew.delino.io`                             |
 | `sandcrew-bridge`  | `cmds/sandcrew-bridge/`      | Guest program binary  | Embedded in `sandcrew-api`, copied into each session     |
 | `sandcrew-protos`  | `protos/delino/sandcrew/v1/` | Schemas and bindings  | Root Go module and the `@delino/sandcrew-protos` package |
@@ -49,7 +49,7 @@ The project has one hosted server deployable (the control plane), one static sit
 
 ```
 OwnSand  : sandboxes (knows nothing about GitHub or agent vendors)
-SandRun  : queue, scheduling, CI jobs, vendor agent sessions, dev sessions (knows nothing about ACP or transcripts)
+SandRun  : queue, scheduling, CI jobs, dev sessions (knows nothing about ACP or transcripts)
 SandCrew : ACP sessions, transcripts, chat UI
 ```
 

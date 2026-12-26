@@ -50,22 +50,23 @@ func (u *unownedCallerPauses) record(commandID string, reason unownedPauseReason
 // recorded reports whether commandID is a recorded attempt. It keeps the
 // record.
 func (u *unownedCallerPauses) recorded(commandID string) bool {
-	_, ok := u.ids.Load(commandID)
+	_, ok := u.reason(commandID)
 	return ok
+}
+
+// reason returns the reason of the recorded attempt commandID. It keeps the
+// record.
+func (u *unownedCallerPauses) reason(commandID string) (unownedPauseReason, bool) {
+	reason, ok := u.ids.Load(commandID)
+	if !ok {
+		return 0, false
+	}
+	return reason.(unownedPauseReason), true
 }
 
 // forget drops the record of commandID.
 func (u *unownedCallerPauses) forget(commandID string) {
 	u.ids.Delete(commandID)
-}
-
-// take returns the reason of the recorded attempt commandID and forgets it.
-func (u *unownedCallerPauses) take(commandID string) (unownedPauseReason, bool) {
-	reason, ok := u.ids.LoadAndDelete(commandID)
-	if !ok {
-		return 0, false
-	}
-	return reason.(unownedPauseReason), true
 }
 
 // retireUnownedCallerPause clears the marker of a recorded caller pause
@@ -74,18 +75,23 @@ func (u *unownedCallerPauses) take(commandID string) (unownedPauseReason, bool) 
 // write matches the exact command ID, so it keeps paused_by_billing and any
 // marker of a later attempt. A marker without a record belongs to a command
 // whose outcome is unknown and keeps the ordinary result and fence handling.
+//
+// The record stays until the clear has committed. A result or fence answer
+// can settle the same marker while this write is pending, because settlement
+// does not take the ordering lock, and it must still see that the attempt
+// took no ownership.
 func (s *Service) retireUnownedCallerPause(ctx context.Context, conn *pgx.Conn, sandboxID, pending string) (string, error) {
-	reason, ok := s.unownedCallerPauses.take(pending)
+	reason, ok := s.unownedCallerPauses.reason(pending)
 	if !ok {
 		return pending, nil
 	}
 	if _, err := conn.Exec(ctx, `UPDATE sandboxes SET caller_pause_command_id = NULL
 		WHERE sandbox_id = $1 AND caller_pause_command_id = $2`, sandboxID, pending); err != nil {
-		// The write did not commit, or its outcome is unknown. Keep the
-		// record so that the next pass retries the exact clear.
-		s.unownedCallerPauses.record(pending, reason)
+		// The write did not commit, or its outcome is unknown. The record
+		// stays, so the next pass retries the exact clear.
 		return pending, err
 	}
+	s.unownedCallerPauses.forget(pending)
 	event := "caller_pause_undispatched_marker_retired"
 	if reason == unownedPauseRejected {
 		event = "caller_pause_rejected_marker_retired"

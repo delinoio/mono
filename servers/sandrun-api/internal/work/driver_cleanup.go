@@ -247,11 +247,11 @@ func (e *Engine) cleanUpEnded(ctx context.Context, runnerID, orgID string) error
 	}
 
 	client, lk, err := e.links.ClientForRemoval(ctx, orgID)
-	if r.hasUnresolvedCursorStart() {
+	if r.hasUnresolvedProgramStart() {
 		if err != nil {
-			return fmt.Errorf("load OwnSand client for Cursor start cleanup: %w", err)
+			return fmt.Errorf("load OwnSand client for program start cleanup: %w", err)
 		}
-		return e.cleanUpCursorStart(ctx, client, r)
+		return e.cleanUpProgramStart(ctx, client, r)
 	}
 
 	// If the link is gone or OwnSand rejects the key, the sandbox's idle_ttl

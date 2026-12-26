@@ -100,4 +100,4 @@ Delino Gateway 是一个自托管的 AI 网关。应用程序使用您定义的�
 
 ## 许可证
 
-Delino Gateway 采用 Apache License 2.0 许可证。[源代码](https://github.com/delinoio/mono/tree/main/oss/gateway)已公开。
+Delino Gateway 采用 Apache License 2.0 许可证。[源代码](https://github.com/delinoio/mono/tree/main/oss-servers/gateway)已公开。

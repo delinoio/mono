@@ -22,6 +22,11 @@
 
 ## Project catalog
 
+### delino-cli
+
+- [Project index](project-delino-cli.md)
+- [Command and sign-in foundation](cmds-delino-cli-foundation.md)
+
 ### delino-gateway
 
 - [Project index](project-delino-gateway.md)
@@ -73,8 +78,6 @@
 
 - [Project index](project-delidev.md)
 - [Desktop and mobile app foundation](apps-delidev-foundation.md)
-- [AnyDash and its service connections](apps-delidev-services-contract.md)
-- [Push relay and hosted server](servers-delidev-relay-contract.md)
 
 ### ownsand
 

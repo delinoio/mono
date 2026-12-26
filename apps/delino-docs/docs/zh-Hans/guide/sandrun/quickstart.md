@@ -1,6 +1,6 @@
 # 快速入门
 
-本指南将介绍如何设置 SandRun 并在开发会话中运行命令。开发会话不需要 GitHub 组织或智能体供应商，因此是验证整个流程的最快方式。
+本指南将介绍如何设置 SandRun 并在开发会话中运行命令。
 
 ## 开始之前
 
@@ -53,18 +53,18 @@ OwnSand 的 Linux 基础镜像仅包含 BusyBox 的基本命令。这足以完�
 
 ## 5. 安装 CLI
 
-从 [SandRun CLI 发布页面](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)下载适用于您计算机的文件。文件名格式为 `sandrun-<system>-<architecture>`。发布包还包含 `SHA256SUMS`，可用于校验下载的文件。
+从 [Delino CLI 发布页面](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)下载适用于您计算机的文件。文件名格式为 `delino-<system>-<architecture>`。发布包还包含 `SHA256SUMS`，可用于校验下载的文件。
 
 在 Linux 和 macOS 上，运行以下命令安装文件：
 
 ```sh
-sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
-sandrun version
+sudo install -m 0755 delino-<system>-<architecture> /usr/local/bin/delino
+delino version
 ```
 
-在 Windows 上，将 `sandrun-windows-<architecture>.exe` 重命名为 `sandrun.exe`，然后将其移至 `PATH` 中的某个目录。
+在 Windows 上，将 `delino-windows-<architecture>.exe` 重命名为 `delino.exe`，然后将其移至 `PATH` 中的某个目录。
 
-`sandrun version` 会输出版本号。
+`delino version` 会输出版本号。
 
 ## 6. 将密钥提供给 CLI
 
@@ -75,7 +75,7 @@ sandrun version
 ```bash
 read -rs -p 'API key: ' SANDRUN_API_KEY
 export SANDRUN_API_KEY
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
 在 macOS 的默认 Shell zsh 中，只有第一行不同：
@@ -83,30 +83,30 @@ sandrun org use <organization-id>
 ```sh
 read -rs 'SANDRUN_API_KEY?API key: '
 export SANDRUN_API_KEY
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
 在 PowerShell 7.1 或更高版本中：
 
 ```powershell
 $env:SANDRUN_API_KEY = Read-Host -Prompt 'API key' -MaskInput
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
-`sandrun org use` 会将该组织 ID 保存为默认值。保存密钥的变量仅在当前终端中可用。
+`delino sandrun org use` 会将该组织 ID 保存为默认值。保存密钥的变量仅在当前终端中可用。
 
 ## 7. 运行命令
 
 1. 列出可用于开发会话的配置。输出中包含 `linux-dev`。
 
    ```sh
-   sandrun session profiles
+   delino sandrun session profiles
    ```
 
 2. 创建开发会话，并等待其开始运行：
 
    ```sh
-   sandrun session create --wait 10m linux-dev
+   delino sandrun session create --wait 10m linux-dev
    ```
 
    该命令会输出会话信息。状态为 `REQUEST_STATE_RUNNING`。复制 `dev_session_id` 的值。
@@ -114,7 +114,7 @@ sandrun org use <organization-id>
 3. 打开 Git 仓库中的一个目录，将其中的文件复制到会话中：
 
    ```sh
-   sandrun session sync <session-id>
+   delino sandrun session sync <session-id>
    ```
 
    输出的最后一行会显示文件数量，例如 `Uploaded 12, deleted 0 and skipped 0 files; sent 40960 bytes.`
@@ -122,13 +122,13 @@ sandrun org use <organization-id>
 4. 运行命令。该命令从工作区启动，因此会列出您的文件。
 
    ```sh
-   sandrun session exec <session-id> -- ls -l
+   delino sandrun session exec <session-id> -- ls -l
    ```
 
 5. 删除会话：
 
    ```sh
-   sandrun session delete <session-id>
+   delino sandrun session delete <session-id>
    ```
 
 如果某个步骤未得到预期结果，请参阅[故障排查](/zh-Hans/guide/sandrun/troubleshooting)。
@@ -137,5 +137,4 @@ sandrun org use <organization-id>
 
 - [运行器镜像](/zh-Hans/guide/sandrun/images)介绍了如何将您的工具添加到镜像中。
 - [GitHub Actions](/zh-Hans/guide/sandrun/github-actions)介绍了如何连接 GitHub 组织。
-- [智能体会话](/zh-Hans/guide/sandrun/agent-sessions)介绍了如何连接 Claude Code、Cursor 或 Devin。
 - [MCP 服务器](/zh-Hans/guide/sandrun/mcp)让编程智能体能够使用开发会话。

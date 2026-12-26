@@ -167,6 +167,22 @@ func newSupervisorChannel(control io.Writer, replies io.Reader, timeout time.Dur
 	return &supervisorChannel{control: control, decoder: json.NewDecoder(replies), timeout: timeout, abandon: abandon}
 }
 
+// closeReplies closes the reply reader of a supervisor that exited. The
+// supervisor can write a reply and exit at once, so a reader may not have taken
+// that reply yet. closeReplies therefore waits for the read of the first reply,
+// which ends startupRead, and for a running signal exchange. The exit closed the
+// only writer, so these reads end after the buffered data; bound only keeps the
+// reap of the supervisor bounded.
+func (c *supervisorChannel) closeReplies(replies io.Closer, startupRead <-chan struct{}, bound time.Duration) {
+	select {
+	case <-startupRead:
+	case <-time.After(bound):
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	replies.Close()
+}
+
 // signal writes sig to the supervisor and waits for its reply, for at most
 // the channel timeout. A timeout returns an error that wraps
 // context.DeadlineExceeded, marks the channel broken and abandons the

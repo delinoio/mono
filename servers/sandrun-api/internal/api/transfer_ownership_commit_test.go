@@ -13,7 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -94,19 +94,19 @@ func TestTransferOwnershipUncertainCommit(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// mode is the injected commit fault; CommitFaultOff injects nothing.
-		mode dbtest.CommitFaultMode
+		mode dbfixture.CommitFaultMode
 		// failAudit makes the audit insert fail inside the transaction.
 		failAudit bool
 		committed bool
 	}{
-		{name: "acknowledged commit", mode: dbtest.CommitFaultOff, committed: true},
-		{name: "lost commit reply is recovered", mode: dbtest.CommitFaultLoseReply, committed: true},
-		{name: "connection lost before commit keeps the error", mode: dbtest.CommitFaultDropBeforeCommit},
+		{name: "acknowledged commit", mode: dbfixture.CommitFaultOff, committed: true},
+		{name: "lost commit reply is recovered", mode: dbfixture.CommitFaultLoseReply, committed: true},
+		{name: "connection lost before commit keeps the error", mode: dbfixture.CommitFaultDropBeforeCommit},
 		{name: "audit insert failure keeps the error", failAudit: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fault := dbtest.NewCommitFault(marker)
+			fault := dbfixture.NewCommitFault(marker)
 			env := testenv.New(t, testenv.WithCommitFault(t, fault))
 			ctx := t.Context()
 			if tc.failAudit {
@@ -118,7 +118,7 @@ func TestTransferOwnershipUncertainCommit(t *testing.T) {
 			fault.Arm(tc.mode)
 			err := transferOwnership(ctx, env, org.Owner, org.ID, org.Admin)
 			wantFired := 0
-			if tc.mode != dbtest.CommitFaultOff {
+			if tc.mode != dbfixture.CommitFaultOff {
 				wantFired = 1
 			}
 			if fault.Fired() != wantFired {
@@ -152,7 +152,7 @@ func TestTransferOwnershipUncertainCommit(t *testing.T) {
 func TestTransferOwnershipOtherAttemptCannotConfirm(t *testing.T) {
 	t.Parallel()
 	const marker = "transfer-ownership-other-attempt"
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	var env *testenv.Env
 	var org testenv.Org
 	var hooked atomic.Bool
@@ -184,7 +184,7 @@ func TestTransferOwnershipOtherAttemptCannotConfirm(t *testing.T) {
 	env = testenv.New(t, testenv.WithCommitFault(t, fault), testenv.WithQueryTracer(t, hook))
 	installTransferTrigger(t, env, marker)
 	org = env.NewOrg("alice")
-	fault.Arm(dbtest.CommitFaultDropBeforeCommit)
+	fault.Arm(dbfixture.CommitFaultDropBeforeCommit)
 	err := transferOwnership(t.Context(), env, org.Owner, org.ID, org.Admin)
 	if fault.Fired() != 1 || !hooked.Load() {
 		t.Fatalf("faults fired = %d, lookup ran = %v, want 1 and true", fault.Fired(), hooked.Load())
@@ -201,7 +201,7 @@ func TestTransferOwnershipOtherAttemptCannotConfirm(t *testing.T) {
 func TestTransferOwnershipLookupFailureKeepsError(t *testing.T) {
 	t.Parallel()
 	const marker = "transfer-ownership-lookup-failure"
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	var broke atomic.Bool
 	hook := transferQueryHook{match: transferLookupSQL, fn: func(ctx context.Context, conn *pgx.Conn) {
 		broke.Store(true)
@@ -210,7 +210,7 @@ func TestTransferOwnershipLookupFailureKeepsError(t *testing.T) {
 	env := testenv.New(t, testenv.WithCommitFault(t, fault), testenv.WithQueryTracer(t, hook))
 	installTransferTrigger(t, env, marker)
 	org := env.NewOrg("alice")
-	fault.Arm(dbtest.CommitFaultLoseReply)
+	fault.Arm(dbfixture.CommitFaultLoseReply)
 	err := transferOwnership(t.Context(), env, org.Owner, org.ID, org.Admin)
 	if fault.Fired() != 1 || !broke.Load() {
 		t.Fatalf("faults fired = %d, lookup broken = %v, want 1 and true", fault.Fired(), broke.Load())
@@ -229,7 +229,7 @@ func TestTransferOwnershipLookupFailureKeepsError(t *testing.T) {
 func TestTransferOwnershipSecondTransferBeforeLookup(t *testing.T) {
 	t.Parallel()
 	const marker = "transfer-ownership-second-transfer"
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	var env *testenv.Env
 	var org testenv.Org
 	var secondErr error
@@ -245,7 +245,7 @@ func TestTransferOwnershipSecondTransferBeforeLookup(t *testing.T) {
 	env = testenv.New(t, testenv.WithCommitFault(t, fault), testenv.WithQueryTracer(t, hook))
 	installTransferTrigger(t, env, marker)
 	org = env.NewOrg("alice")
-	fault.Arm(dbtest.CommitFaultLoseReply)
+	fault.Arm(dbfixture.CommitFaultLoseReply)
 	err := transferOwnership(t.Context(), env, org.Owner, org.ID, org.Admin)
 	if fault.Fired() != 1 || !second.Load() {
 		t.Fatalf("faults fired = %d, second transfer ran = %v, want 1 and true", fault.Fired(), second.Load())

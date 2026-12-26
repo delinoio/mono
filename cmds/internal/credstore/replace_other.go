@@ -16,16 +16,11 @@ import (
 // store wait limit.
 var errReadTimeout = errors.New("timed out reading the credential file")
 
-// Load reads the stored credentials.
-func (s Store) Load() (*Credentials, error) {
-	return s.load(readFile)
-}
-
 // loadContext ignores retryDeadline: it bounds lock waits and sharing
 // violation retries, which only Windows has. It must not end a read here,
 // because a caller reads once more after that deadline passed.
-func (s Store) loadContext(ctx context.Context, _ time.Time) (*Credentials, error) {
-	return s.loadWithin(ctx, readFile)
+func (s Store) loadContext(ctx context.Context, _ time.Time) ([]byte, error) {
+	return s.loadWithin(ctx, os.ReadFile)
 }
 
 // loadWithin reads the credential file and stops waiting for the read when ctx
@@ -37,7 +32,7 @@ func (s Store) loadContext(ctx context.Context, _ time.Time) (*Credentials, erro
 // filesystem returns, and its result is then discarded. The buffered channel
 // lets it exit without a receiver. Remove this when the Go runtime can cancel
 // a file read.
-func (s Store) loadWithin(ctx context.Context, read func(string) ([]byte, error)) (*Credentials, error) {
+func (s Store) loadWithin(ctx context.Context, read func(string) ([]byte, error)) ([]byte, error) {
 	type result struct {
 		data []byte
 		err  error
@@ -52,16 +47,12 @@ func (s Store) loadWithin(ctx context.Context, read func(string) ([]byte, error)
 	defer limit.Stop()
 	select {
 	case r := <-done:
-		return s.load(func(string) ([]byte, error) { return r.data, r.err })
+		return s.read(func(string) ([]byte, error) { return r.data, r.err })
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-limit.C:
 		return nil, fmt.Errorf("credstore: read: %w", errReadTimeout)
 	}
-}
-
-func readFile(path string) ([]byte, error) {
-	return os.ReadFile(path)
 }
 
 // removeFile deletes path once. On Linux and macOS, unlinking a file works

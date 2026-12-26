@@ -16,8 +16,8 @@ import (
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/accounts-api/internal/api"
-	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 )
 
 func TestGetAutoTopUpSettingsWithNoSettingsRow(t *testing.T) {
@@ -377,7 +377,7 @@ func TestUpdateAutoTopUpSettingsResponseIgnoresLaterCommit(t *testing.T) {
 	t.Parallel()
 	const marker = "auto-top-up-held-commit"
 	capA, capB := autoTopUpCap(0), autoTopUpCap(1)
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	// Writer A holds a pooled connection while writer B runs on another one.
 	env := testenv.New(t, testenv.WithCommitFault(fault), testenv.WithMinPoolConns(2*stagedRequestConns))
 	f := newFixture(t, env)
@@ -405,7 +405,7 @@ func TestUpdateAutoTopUpSettingsResponseIgnoresLaterCommit(t *testing.T) {
 		cap int64
 		err error
 	}
-	fault.Arm(dbtest.CommitFaultHoldReply)
+	fault.Arm(dbfixture.CommitFaultHoldReply)
 	resultA := make(chan result, 1)
 	doneA, stopA := startFixtureRPC(t, autoTopUpWriterTimeout, func(ctx context.Context) error {
 		got, err := updateAutoTopUp(ctx, owner, f.AccountID, capA)

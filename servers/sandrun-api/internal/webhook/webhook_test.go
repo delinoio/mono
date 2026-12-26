@@ -47,8 +47,6 @@ func TestRecordAndRetention(t *testing.T) {
 	}{
 		{webhook.SenderGitHub, "d1", true},
 		{webhook.SenderGitHub, "d1", false},
-		// The same ID of another sender is another delivery.
-		{webhook.SenderOpenAI, "d1", true},
 	} {
 		got, err := webhook.Record(ctx, d.Pool, tc.sender, tc.id, now.Add(-8*24*time.Hour))
 		if err != nil || got != tc.want {
@@ -59,7 +57,7 @@ func TestRecordAndRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	n, err := webhook.RetentionJob(d).Run(ctx, now)
-	if err != nil || n != 2 {
+	if err != nil || n != 1 {
 		t.Fatalf("retention deleted %d, %v", n, err)
 	}
 	// Check each lookup error before the presence, so a failed lookup is not
@@ -78,7 +76,7 @@ func TestRecordAndRetention(t *testing.T) {
 	if expired {
 		t.Fatal("an old delivery was kept")
 	}
-	if webhook.SenderGitHub.Label() != "github" || webhook.SenderOpenAI.Label() != "openai" {
+	if webhook.SenderGitHub.Label() != "github" {
 		t.Fatal("labels")
 	}
 }

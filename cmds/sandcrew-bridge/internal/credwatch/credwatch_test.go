@@ -576,3 +576,37 @@ func overwriteInPlace(path string, content []byte) error {
 	}
 	return f.Close()
 }
+
+func TestCheckFinalSkipsIncompleteContent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "auth.json")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"tokens":"one"}`)
+	w, err := New(path, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, content := range []string{"", " \n", `{"tokens":`, `{"tokens":"two"}{`, `[1]`, `"two"`, "null"} {
+		write(content)
+		if changed, revision, err := w.CheckFinal(); changed || revision != 0 || !errors.Is(err, ErrIncomplete) {
+			t.Errorf("CheckFinal() of %q = %v, %d, %v, want ErrIncomplete", content, changed, revision, err)
+		}
+	}
+	write("\n {\"tokens\":\"two\"}\n")
+	if changed, revision, err := w.CheckFinal(); err != nil || !changed || revision != 1 {
+		t.Fatalf("CheckFinal() of a complete object = %v, %d, %v, want revision 1", changed, revision, err)
+	}
+	if changed, revision, err := w.CheckFinal(); err != nil || changed || revision != 1 {
+		t.Fatalf("CheckFinal() of unchanged content = %v, %d, %v, want no change", changed, revision, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if changed, _, err := w.CheckFinal(); err != nil || changed {
+		t.Fatalf("CheckFinal() of a missing file = %v, %v, want no change", changed, err)
+	}
+}

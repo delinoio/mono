@@ -14,6 +14,7 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
+	"github.com/delinoio/mono/servers/accounts-api/internal/stableid"
 )
 
 // Billing status rules (docs/protos-accounts-api-contract.md, Billing
@@ -101,7 +102,7 @@ type OrganizationStatus struct {
 
 // Proto returns the protobuf message.
 func (o OrganizationStatus) Proto() *accountsv1.OrganizationBillingStatus {
-	service, _ := ServiceFromKey(o.Service)
+	service, _ := stableid.ServiceFromKey(o.Service)
 	out := &accountsv1.OrganizationBillingStatus{
 		Service:             service,
 		OrganizationId:      o.OrganizationID,

@@ -1,18 +1,16 @@
 # CLI 레퍼런스
 
-`sandrun` 명령어로 터미널이나 스크립트에서 개발 세션을 사용합니다. 코딩 에이전트용 [MCP 서버](/ko/guide/sandrun/mcp)도 들어 있습니다.
-
-이 페이지에서는 버전 `0.1`을 설명합니다.
+`delino sandrun` 명령어로 터미널이나 스크립트에서 개발 세션을 사용합니다. 코딩 에이전트용 [MCP 서버](/ko/guide/sandrun/mcp)도 들어 있습니다.
 
 ## 설치와 업데이트
 
-[SandRun CLI 릴리스](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)에서 시스템에 맞는 파일을 다운로드하세요.
+[Delino CLI 릴리스](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)에서 시스템에 맞는 파일을 다운로드하세요. 이 파일에는 [OwnSand 명령](/ko/guide/ownsand/cli)도 포함되어 있습니다.
 
-| 시스템  | 파일                                                     |
-| ------- | -------------------------------------------------------- |
-| Linux   | `sandrun-linux-amd64`, `sandrun-linux-arm64`             |
-| macOS   | `sandrun-darwin-amd64`, `sandrun-darwin-arm64`           |
-| Windows | `sandrun-windows-amd64.exe`, `sandrun-windows-arm64.exe` |
+| 시스템  | 파일                                                   |
+| ------- | ------------------------------------------------------ |
+| Linux   | `delino-linux-amd64`, `delino-linux-arm64`             |
+| macOS   | `delino-darwin-amd64`, `delino-darwin-arm64`           |
+| Windows | `delino-windows-amd64.exe`, `delino-windows-arm64.exe` |
 
 각 릴리스에는 `SHA256SUMS`도 있습니다. Linux에서는 다운로드한 파일이 있는 디렉터리에서 다음 명령어로 파일을 검증하세요.
 
@@ -25,7 +23,7 @@ macOS에서는 `shasum -a 256 --ignore-missing -c SHA256SUMS`를 사용하세요
 그런 다음 파일을 설치하세요. Linux와 macOS에서는 다음 명령어를 사용합니다.
 
 ```sh
-sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
+sudo install -m 0755 delino-<system>-<architecture> /usr/local/bin/delino
 ```
 
 CLI는 자동으로 업데이트되지 않습니다. 업데이트하려면 최신 릴리스의 파일을 설치하세요. 제거하려면 파일과 구성 디렉터리를 삭제하세요.
@@ -34,10 +32,10 @@ CLI는 자동으로 업데이트되지 않습니다. 업데이트하려면 최�
 
 CLI를 사용하려면 `SANDRUN_API_KEY` 환경 변수에 [개인 API 키](/ko/guide/sandrun/organization)를 설정해야 합니다. 컴퓨터의 다른 사용자가 명령줄을 볼 수 있으므로 키를 지정하는 플래그는 없습니다.
 
-개인 API 키는 `sandrun session`과 `sandrun mcp`에서만 사용할 수 있습니다. 데이터를 읽거나 변경하는 다른 명령어는 모두 `sandrun login`으로 로그인해야 합니다. 로그인에 필요한 애플리케이션 ID를 Delino가 이 버전에서 공개하지 않으므로, `sandrun login`은 다음 오류와 함께 중단됩니다.
+개인 API 키는 `delino sandrun session`과 `delino sandrun mcp`에서만 사용할 수 있습니다. 데이터를 읽거나 변경하는 다른 명령어는 모두 `delino login`으로 로그인해야 합니다. 로그인에 필요한 애플리케이션 ID를 Delino가 이 버전에서 공개하지 않으므로, `delino login`은 다음 오류와 함께 중단됩니다.
 
 ```text
-error: logto: the tenant endpoint and the application ID are required (SANDRUN_LOGTO_ENDPOINT and SANDRUN_LOGTO_APP_ID)
+error: logto: the tenant endpoint and the application ID are required (DELINO_LOGTO_ENDPOINT and DELINO_LOGTO_APP_ID)
 ```
 
 다음 작업에는 [콘솔](https://sandrun.delino.io)을 사용하세요.
@@ -47,7 +45,7 @@ error: logto: the tenant endpoint and the application ID are required (SANDRUN_L
 | `org create`, `org list`, `org delete` | **조직**, **설정**           |
 | `org-settings`                         | **설정**                     |
 | `member`                               | **멤버**                     |
-| `ownsand`, `github`, `integration`     | **연동**                     |
+| `ownsand`, `github`                    | **연동**                     |
 | `profile`                              | **러너 프로필**              |
 | `request`, `runner`, `status`          | **요청**, **러너**, **개요** |
 | `api-key`                              | **API 키**                   |
@@ -58,7 +56,7 @@ CLI는 다음 중 가장 먼저 찾은 값을 사용합니다.
 
 1. `--org <organization-id>` 플래그
 2. `SANDRUN_ORG` 환경 변수
-3. `sandrun org use <organization-id>`로 저장한 ID
+3. `delino sandrun org use <organization-id>`로 저장한 ID
 
 API 키를 사용할 때는 키를 만든 조직을 지정하세요. 다른 조직을 지정하면 CLI에 `not_found: organization not found`가 표시됩니다.
 
@@ -76,20 +74,20 @@ API 키를 사용할 때는 키를 만든 조직을 지정하세요. 다른 조�
 
 ## 세션 명령어
 
-| 명령어                                                               | 기능                                                                  |
-| -------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `sandrun session profiles`                                           | 개발 세션용 러너 프로필 목록을 표시합니다.                            |
-| `sandrun session create [flags] <profile-name>`                      | 세션을 만들고 정보를 출력합니다.                                      |
-| `sandrun session wait [flags] <session-id>`                          | 세션이 실행되거나 종료될 때까지 기다립니다.                           |
-| `sandrun session list [flags]`                                       | 아직 종료되지 않은 내 세션 목록을 표시합니다.                         |
-| `sandrun session get <session-id>`                                   | 세션 하나의 정보를 출력합니다.                                        |
-| `sandrun session sync [flags] <session-id> [<local-dir>]`            | Git 작업 트리를 작업 공간에 복사합니다. 기본값은 현재 디렉터리입니다. |
-| `sandrun session exec [flags] <session-id> -- <command> [arguments]` | 명령어를 실행합니다.                                                  |
-| `sandrun session attach [flags] <session-id> <exec-id>`              | `exec`로 시작한 명령어의 출력과 결과를 표시합니다.                    |
-| `sandrun session download <session-id> <guest-path> <local-path>`    | 파일이나 디렉터리를 내 컴퓨터로 복사합니다.                           |
-| `sandrun session pause <session-id>`                                 | 세션을 일시 중지합니다.                                               |
-| `sandrun session resume <session-id>`                                | 일시 중지된 세션을 대기열에 넣어 다시 실행합니다.                     |
-| `sandrun session delete <session-id>`                                | 세션을 삭제하거나 대기 중인 세션을 취소합니다.                        |
+| 명령어                                                                      | 기능                                                                  |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `delino sandrun session profiles`                                           | 개발 세션용 러너 프로필 목록을 표시합니다.                            |
+| `delino sandrun session create [flags] <profile-name>`                      | 세션을 만들고 정보를 출력합니다.                                      |
+| `delino sandrun session wait [flags] <session-id>`                          | 세션이 실행되거나 종료될 때까지 기다립니다.                           |
+| `delino sandrun session list [flags]`                                       | 아직 종료되지 않은 내 세션 목록을 표시합니다.                         |
+| `delino sandrun session get <session-id>`                                   | 세션 하나의 정보를 출력합니다.                                        |
+| `delino sandrun session sync [flags] <session-id> [<local-dir>]`            | Git 작업 트리를 작업 공간에 복사합니다. 기본값은 현재 디렉터리입니다. |
+| `delino sandrun session exec [flags] <session-id> -- <command> [arguments]` | 명령어를 실행합니다.                                                  |
+| `delino sandrun session attach [flags] <session-id> <exec-id>`              | `exec`로 시작한 명령어의 출력과 결과를 표시합니다.                    |
+| `delino sandrun session download <session-id> <guest-path> <local-path>`    | 파일이나 디렉터리를 내 컴퓨터로 복사합니다.                           |
+| `delino sandrun session pause <session-id>`                                 | 세션을 일시 중지합니다.                                               |
+| `delino sandrun session resume <session-id>`                                | 일시 중지된 세션을 대기열에 넣어 다시 실행합니다.                     |
+| `delino sandrun session delete <session-id>`                                | 세션을 삭제하거나 대기 중인 세션을 취소합니다.                        |
 
 | 명령어   | 플래그                    | 기본값     | 효과                                                  |
 | -------- | ------------------------- | ---------- | ----------------------------------------------------- |
@@ -111,24 +109,24 @@ API 키를 사용할 때는 키를 만든 조직을 지정하세요. 다른 조�
 
 ## 기타 명령어
 
-| 명령어                              | 기능                                                                                                                |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `sandrun mcp [--pass-env <name>]`   | [MCP 서버](/ko/guide/sandrun/mcp)를 시작합니다.                                                                     |
-| `sandrun org use <organization-id>` | 기본 조직을 저장합니다. API 키를 사용하면 CLI가 ID를 확인하지 않고 저장합니다.                                      |
-| `sandrun version`                   | 버전을 출력합니다.                                                                                                  |
-| `sandrun help`                      | 모든 명령어 목록을 표시합니다. 한 명령어의 플래그를 보려면 `sandrun session exec --help`처럼 `--help`를 사용하세요. |
+| 명령어                                     | 기능                                                                                                                       |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `delino sandrun mcp [--pass-env <name>]`   | [MCP 서버](/ko/guide/sandrun/mcp)를 시작합니다.                                                                            |
+| `delino sandrun org use <organization-id>` | 기본 조직을 저장합니다. API 키를 사용하면 CLI가 ID를 확인하지 않고 저장합니다.                                             |
+| `delino sandrun version`                   | 버전을 출력합니다.                                                                                                         |
+| `delino sandrun help`                      | 모든 명령어 목록을 표시합니다. 한 명령어의 플래그를 보려면 `delino sandrun session exec --help`처럼 `--help`를 사용하세요. |
 
 ## 환경 변수
 
-| 변수                 | 용도                         |
-| -------------------- | ---------------------------- |
-| `SANDRUN_API_KEY`    | 개인 API 키                  |
-| `SANDRUN_ORG`        | 조직 ID                      |
-| `SANDRUN_API_URL`    | API 주소(`--api-url`과 동일) |
-| `SANDRUN_CONFIG_DIR` | 설정을 저장할 디렉터리       |
-| `NO_COLOR`           | 색상 표시를 끕니다.          |
+| 변수                | 용도                         |
+| ------------------- | ---------------------------- |
+| `SANDRUN_API_KEY`   | 개인 API 키                  |
+| `SANDRUN_ORG`       | 조직 ID                      |
+| `SANDRUN_API_URL`   | API 주소(`--api-url`과 동일) |
+| `DELINO_CONFIG_DIR` | 설정을 저장할 디렉터리       |
+| `NO_COLOR`          | 색상 표시를 끕니다.          |
 
-설정을 저장하는 기본 디렉터리는 Linux에서는 `~/.config/sandrun`, macOS에서는 `~/Library/Application Support/sandrun`, Windows에서는 `%AppData%\sandrun`입니다. 이 디렉터리에는 저장한 조직 정보가 들어 있습니다. CLI는 API 키를 저장하지 않습니다.
+설정을 저장하는 기본 디렉터리는 Linux에서는 `~/.config/delino`, macOS에서는 `~/Library/Application Support/delino`, Windows에서는 `%AppData%\delino`입니다. 이 디렉터리에는 저장한 조직 정보가 들어 있습니다. CLI는 API 키를 저장하지 않습니다.
 
 ## 종료 코드
 
@@ -158,7 +156,7 @@ API 키를 사용할 때는 키를 만든 조직을 지정하세요. 다른 조�
 목록에는 배열이 담긴 필드가 하나 있습니다.
 
 ```sh
-sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
+delino sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
 `session exec`와 `session attach`는 한 줄에 객체 하나를 출력합니다. 이 형식에서는 명령어가 실행되기만 하면 CLI가 `0`으로 종료됩니다. 명령어의 결과는 `exit_code`에서 확인하세요.

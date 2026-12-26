@@ -1132,13 +1132,6 @@ test("an invalid name is reported even when a valid sibling decodes to the same 
   assert.deepEqual(kinds(f.root), [ProblemKind.InvalidFilename]);
 });
 
-test("a valid name that contains U+FFFD is accepted", (t) => {
-  const f = fixture(t);
-  f.write(`${SkillsDirectory}/demo/rules/bad-\uFFFD`, "valid\n");
-  f.write(ManifestFile, `${JSON.stringify(buildManifest(f.root), null, 2)}\n`);
-  assert.deepEqual(verifyImportedSkills(f.root), []);
-});
-
 test("verification continues past an invalid name and checks the other entries", (t) => {
   const f = fixture(t);
   if (!writeRawName(t, f, `${SkillsDirectory}/demo/rules`, invalidName)) {

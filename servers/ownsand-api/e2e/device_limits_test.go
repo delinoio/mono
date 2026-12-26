@@ -160,8 +160,11 @@ func checkCLIPreservesConcurrentOvercommit(t *testing.T, s *stack) {
 	// SDK requests, via the CLI's local credential store.
 	configDir := t.TempDir()
 	credentials, err := json.Marshal(map[string]any{
-		"refresh_token": "unused", "access_token": s.userToken(),
-		"access_token_expiry": time.Now().Add(5 * time.Minute),
+		"version": 1, "session_id": "e2e", "logto_endpoint": "https://logto.invalid", "app_id": "e2e",
+		"resources": []string{"https://ownsand.api.delino.io"}, "refresh_token": "unused",
+		"access_tokens": map[string]any{"https://ownsand.api.delino.io": map[string]any{
+			"token": s.userToken(), "expiry": time.Now().Add(5 * time.Minute),
+		}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -169,11 +172,11 @@ func checkCLIPreservesConcurrentOvercommit(t *testing.T, s *stack) {
 	if err := os.WriteFile(filepath.Join(configDir, "credentials.json"), credentials, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--format", "json", "device", "set-limits", s.deviceID, "--vcpu", "2", "--memory", "1000", "--disk", "10"}
+	args := []string{"--output", "json", "device", "set-limits", s.deviceID, "--vcpu", "2", "--memory", "1000", "--disk", "10"}
 	cli := func(ctx context.Context, args ...string) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, filepath.Join(s.bins, "ownsand"), args...)
+		cmd := exec.CommandContext(ctx, filepath.Join(s.bins, "delino"), append([]string{"ownsand"}, args...)...)
 		cmd.Env = append(os.Environ(), "OWNSAND_API_URL="+proxy.URL, "OWNSAND_API_KEY=", "OWNSAND_ORG="+s.orgID,
-			"OWNSAND_CONFIG_DIR="+configDir, "OWNSAND_TRANSPORT=auto", "OWNSAND_LOGTO_ENDPOINT=", "OWNSAND_LOGTO_APP_ID=", "OWNSAND_LOGTO_RESOURCE=", "NO_COLOR=1")
+			"DELINO_CONFIG_DIR="+configDir, "OWNSAND_TRANSPORT=auto", "DELINO_LOGTO_ENDPOINT=", "DELINO_LOGTO_APP_ID=", "NO_COLOR=1")
 		return cmd
 	}
 	if out, err := cli(ctx, append(slices.Clone(args), "--vcpu-overcommit", "100")...).CombinedOutput(); err != nil {

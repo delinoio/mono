@@ -16,12 +16,10 @@ use url::Url;
 use crate::{
     error::{CommandError, ErrorCode, Field},
     secret::Secret,
-    vault::now_ms,
 };
 
 const USER_AGENT: &str = concat!("DeliDev/", env!("CARGO_PKG_VERSION"));
 const MAX_REDIRECTS: usize = 5;
-const MAX_RELATIVE_RESET_SECONDS: u64 = 24 * 60 * 60;
 
 /// Bounds of one request.
 #[derive(Debug, Clone, Copy)]
@@ -52,6 +50,7 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
+    #[cfg(test)]
     pub fn https(url: &str) -> Self {
         Self {
             url: Url::parse(url).expect("a built-in service address is a valid URL"),
@@ -105,8 +104,6 @@ pub enum Body {
     Form(String),
     /// The message of a unary Connect RPC.
     Rpc(Value),
-    /// The enveloped message of a streaming Connect RPC.
-    RpcStream(Vec<u8>),
     Bytes {
         content_type: String,
         body: Vec<u8>,
@@ -122,7 +119,6 @@ impl Body {
                 ("application/json", value.to_string().into_bytes())
             }
             Self::Form(form) => ("application/x-www-form-urlencoded", form.into_bytes()),
-            Self::RpcStream(message) => ("application/connect+json", message),
         };
         (content_type.into(), body)
     }
@@ -150,7 +146,6 @@ impl FormResponse {
 /// A response with a success status.
 #[derive(Debug)]
 pub struct Response {
-    pub headers: HeaderMap,
     body: Vec<u8>,
 }
 
@@ -241,29 +236,7 @@ impl HttpClient {
         })
     }
 
-    /// Starts a request whose response has no end in the normal time. The
-    /// caller limits the time between two parts of the body.
-    pub async fn open(
-        &self,
-        request: Request<'_>,
-        total_timeout: Duration,
-    ) -> Result<reqwest::Response, CommandError> {
-        let headers = tokio::time::timeout(
-            self.limits.total_timeout,
-            self.start_with(request, Some(total_timeout)),
-        );
-        headers.await.map_err(|_| ErrorCode::TimedOut)?
-    }
-
     async fn start(&self, request: Request<'_>) -> Result<reqwest::Response, CommandError> {
-        self.start_with(request, None).await
-    }
-
-    async fn start_with(
-        &self,
-        request: Request<'_>,
-        total_timeout: Option<Duration>,
-    ) -> Result<reqwest::Response, CommandError> {
         match request.url.scheme() {
             "https" => {}
             "http" if request.allow_http => {}
@@ -281,11 +254,8 @@ impl HttpClient {
             value.set_sensitive(true);
             builder = builder.header(AUTHORIZATION, value);
         }
-        if let Some(timeout) = total_timeout {
-            builder = builder.timeout(timeout);
-        }
         if let Some(body) = request.body {
-            if matches!(body, Body::Rpc(_) | Body::RpcStream(_)) {
+            if matches!(body, Body::Rpc(_)) {
                 builder = builder.header("connect-protocol-version", "1");
             }
             let (content_type, body) = body.encode();
@@ -297,7 +267,6 @@ impl HttpClient {
     }
 
     async fn read_body(&self, mut response: reqwest::Response) -> Result<Response, CommandError> {
-        let headers = std::mem::take(response.headers_mut());
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(classify)? {
             if body.len() + chunk.len() > self.limits.max_body_bytes {
@@ -305,7 +274,7 @@ impl HttpClient {
             }
             body.extend_from_slice(&chunk);
         }
-        Ok(Response { headers, body })
+        Ok(Response { body })
     }
 }
 
@@ -347,7 +316,7 @@ pub fn check_status(status: StatusCode, headers: &HeaderMap) -> Result<(), Comma
         404 | 410 => ErrorCode::ResourceNotFound,
         429 => {
             return Err(CommandError {
-                retry_after_ms: retry_after_ms(headers, now_ms()),
+                retry_after_ms: retry_after_ms(headers),
                 ..ErrorCode::RateLimited.into()
             });
         }
@@ -357,30 +326,15 @@ pub fn check_status(status: StatusCode, headers: &HeaderMap) -> Result<(), Comma
     Err(code.into())
 }
 
-/// Reads the wait time from `Retry-After` in seconds, from the reset time that
-/// Sentry sends in seconds since the Unix epoch, or from the wait time that
-/// Supabase sends in seconds.
-fn retry_after_ms(headers: &HeaderMap, now_ms: u64) -> Option<u64> {
-    let seconds = |value: &HeaderValue| value.to_str().ok()?.trim().parse::<u64>().ok();
-
+fn retry_after_ms(headers: &HeaderMap) -> Option<u64> {
     headers
-        .get(RETRY_AFTER)
-        .and_then(seconds)
-        .map(|wait| wait.saturating_mul(1000))
-        .or_else(|| {
-            headers
-                .get("x-sentry-rate-limit-reset")
-                .and_then(seconds)
-                .map(|reset| reset.saturating_mul(1000).saturating_sub(now_ms))
-        })
-        .or_else(|| {
-            headers
-                .get("x-ratelimit-reset")
-                .and_then(seconds)
-                // Other services use this name for a time since the epoch.
-                .filter(|wait| *wait <= MAX_RELATIVE_RESET_SECONDS)
-                .map(|wait| wait * 1000)
-        })
+        .get(RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .map(|seconds| seconds.saturating_mul(1000))
 }
 
 pub fn classify(error: reqwest::Error) -> CommandError {
@@ -435,11 +389,7 @@ pub mod testing {
     pub struct Fixture {
         pub url: Url,
         received: Arc<Mutex<Vec<Received>>>,
-        hook: Arc<Mutex<Option<Hook>>>,
     }
-
-    /// Runs before the answer to the request with this number.
-    type Hook = (usize, Box<dyn FnOnce() + Send>);
 
     impl Fixture {
         pub fn new(responses: Vec<String>) -> Self {
@@ -454,31 +404,16 @@ pub mod testing {
             let responses = responses(&url);
             let received = Arc::new(Mutex::new(Vec::new()));
             let log = received.clone();
-            let hook = Arc::new(Mutex::new(None::<Hook>));
-            let next_hook = hook.clone();
             thread::spawn(move || {
-                for (index, response) in responses.into_iter().enumerate() {
+                for response in responses {
                     let (mut stream, _) = listener.accept().unwrap();
                     log.lock().unwrap().push(read_request(&stream));
-                    let hook = next_hook.lock().unwrap().take_if(|hook| hook.0 == index);
-                    if let Some((_, run)) = hook {
-                        run();
-                    }
                     // The client can close the connection before the end of an
                     // oversized body.
                     let _ = stream.write_all(response.as_bytes());
                 }
             });
-            Self {
-                url,
-                received,
-                hook,
-            }
-        }
-
-        /// Runs `hook` while the client waits for the answer to a request.
-        pub fn during(&self, index: usize, hook: impl FnOnce() + Send + 'static) {
-            *self.hook.lock().unwrap() = Some((index, Box::new(hook)));
+            Self { url, received }
         }
 
         pub fn received(&self) -> Vec<Received> {
@@ -666,17 +601,14 @@ mod tests {
         assert_eq!(result.unwrap_err().retry_after_ms, Some(7000));
 
         let mut headers = HeaderMap::new();
-        assert_eq!(retry_after_ms(&headers, 0), None);
-        headers.insert("x-sentry-rate-limit-reset", HeaderValue::from_static("12"));
-        assert_eq!(retry_after_ms(&headers, 10_000), Some(2000));
-        assert_eq!(retry_after_ms(&headers, 20_000), Some(0));
+        assert_eq!(retry_after_ms(&headers), None);
         // A date has no supported meaning here.
         headers.clear();
         headers.insert(
             RETRY_AFTER,
             HeaderValue::from_static("Fri, 25 Dec 2026 00:00:00 GMT"),
         );
-        assert_eq!(retry_after_ms(&headers, 0), None);
+        assert_eq!(retry_after_ms(&headers), None);
     }
 
     #[test]

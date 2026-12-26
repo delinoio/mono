@@ -8,7 +8,7 @@ Delino entwickelt Entwicklertools für Teams, die KI-Workloads, Sandboxes und CI
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | [Delino Gateway](/de/guide/gateway)                 | Stellen Sie Ihren Anwendungen einen zentralen Endpunkt für Ihre Modellanbieter bereit. Sie verwalten die Routen, Schlüssel und Budgets. |
 | [OwnSand](/de/guide/ownsand)                        | Verwandeln Sie Ihre Linux-, macOS- und Windows-Geräte in eine private Sandbox-Cloud.                                                    |
-| [SandRun](/de/guide/sandrun)                        | Führen Sie GitHub Actions-Jobs, Sitzungen mit Coding-Agenten und Entwicklungssitzungen auf den Geräten Ihrer OwnSand-Organisation aus.  |
+| [SandRun](/de/guide/sandrun)                        | Führen Sie GitHub Actions-Jobs und Entwicklungssitzungen auf den Geräten Ihrer OwnSand-Organisation aus.                                |
 | [BYOA](/de/guide/byoa)                              | Integrieren Sie einen Coding-Agenten in eine Desktop-Anwendung. Er läuft mit dem Konto und dem Tarif des Benutzers.                     |
 | [Konten und Abrechnung](/de/guide/accounts-billing) | Nutzen Sie ein Konto für alle gehosteten Dienste und bezahlen Sie die Nutzung aus Ihrem Prepaid-Guthaben.                               |
 
@@ -26,7 +26,7 @@ Delino hostet die Steuerungsebene, die für jede Sandbox ein Gerät auswählt un
 
 ### SandRun
 
-Verwenden Sie SandRun, wenn Ihre Geräte eine Warteschlange aus CI-Jobs, Coding-Agenten und Builds auf einem anderen Betriebssystem abarbeiten sollen. SandRun erstellt für jeden Job und jede Sitzung eine eigene OwnSand-Sandbox und löscht sie, sobald die Arbeit abgeschlossen ist.
+Verwenden Sie SandRun, wenn Ihre Geräte eine Warteschlange aus CI-Jobs und Builds auf einem anderen Betriebssystem abarbeiten sollen. SandRun erstellt für jeden Job und jede Sitzung eine eigene OwnSand-Sandbox und löscht sie, sobald die Arbeit abgeschlossen ist.
 
 ### BYOA
 
@@ -36,7 +36,7 @@ Verwenden Sie BYOA von Delino ("Bring Your Own Agent"), wenn Sie eine Desktop-An
 
 - Delino Gateway funktioniert eigenständig. Für ein selbst gehostetes Gateway benötigen Sie kein Delino-Konto.
 - OwnSand funktioniert ebenfalls eigenständig. Sie benötigen ein Delino-Konto, eine Organisation, ein Abrechnungskonto und mindestens ein Gerät.
-- SandRun nutzt OwnSand. Es verwaltet eine gemeinsame Warteschlange für alle Aufgaben, sodass ein CI-Job und eine Agentensitzung dieselben Geräte nutzen können.
+- SandRun nutzt OwnSand. Es verwaltet eine gemeinsame Warteschlange für alle Aufgaben, sodass ein CI-Job und eine Entwicklungssitzung dieselben Geräte nutzen können.
 - BYOA funktioniert eigenständig. Sie benötigen dafür kein Delino-Konto.
 
 ### Beispiel: ein Linux-Server und zwei Macs
@@ -72,7 +72,7 @@ Der Quellcode befindet sich im Repository [delinoio/mono](https://github.com/del
 | Komponente                                                  | Lizenz                                     |
 | ----------------------------------------------------------- | ------------------------------------------ |
 | Delino Gateway                                              | Apache License 2.0                         |
-| OwnSand CLI, SandRun CLI und die SDKs                       | Apache License 2.0                         |
+| Delino CLI und die SDKs                                     | Apache License 2.0                         |
 | BYOA                                                        | Apache License 2.0                         |
 | Webkonsolen                                                 | Apache License 2.0                         |
 | Gehostete Server                                            | Functional Source License (`FSL-1.1-ALv2`) |

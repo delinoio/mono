@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import yaml from "js-yaml";
 
-export const LINK_WHITESPACE = /^[ \t]*(?:\r?\n[ \t]*)?/u;
+const LINK_WHITESPACE = /^[ \t]*(?:\r?\n[ \t]*)?/u;
 export const ANGLE_DESTINATION = /^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u;
 // A link title can continue on the next line but never holds a blank line
 // (CommonMark): the paragraph ends there, so the sequence is neither a title nor

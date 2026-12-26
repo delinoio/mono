@@ -4,13 +4,13 @@ Delino 为在自有硬件上运行 AI 工作负载、沙箱和 CI 作业的团�
 
 ## 产品
 
-| 产品                                          | 用途                                                                        |
-| --------------------------------------------- | --------------------------------------------------------------------------- |
-| [Delino Gateway](/zh-Hans/guide/gateway)      | 让应用通过一个端点使用多家模型提供商。路由、密钥和预算由您管理。            |
-| [OwnSand](/zh-Hans/guide/ownsand)             | 将您的 Linux、macOS 和 Windows 设备变成私有沙箱云。                         |
-| [SandRun](/zh-Hans/guide/sandrun)             | 在 OwnSand 组织的设备上运行 GitHub Actions 作业、编程智能体会话和开发会话。 |
-| [BYOA](/zh-Hans/guide/byoa)                   | 为桌面应用添加编程智能体。智能体使用用户自己的账户和订阅方案运行。          |
-| [账户与计费](/zh-Hans/guide/accounts-billing) | 使用同一个账户访问各项托管服务，并用预付额度支付使用费用。                  |
+| 产品                                          | 用途                                                               |
+| --------------------------------------------- | ------------------------------------------------------------------ |
+| [Delino Gateway](/zh-Hans/guide/gateway)      | 让应用通过一个端点使用多家模型提供商。路由、密钥和预算由您管理。   |
+| [OwnSand](/zh-Hans/guide/ownsand)             | 将您的 Linux、macOS 和 Windows 设备变成私有沙箱云。                |
+| [SandRun](/zh-Hans/guide/sandrun)             | 在 OwnSand 组织的设备上运行 GitHub Actions 作业和开发会话。        |
+| [BYOA](/zh-Hans/guide/byoa)                   | 为桌面应用添加编程智能体。智能体使用用户自己的账户和订阅方案运行。 |
+| [账户与计费](/zh-Hans/guide/accounts-billing) | 使用同一个账户访问各项托管服务，并用预付额度支付使用费用。         |
 
 ### Delino Gateway
 
@@ -26,7 +26,7 @@ Delino Gateway 目前处于开发预览阶段。您需要在配有 PostgreSQL �
 
 ### SandRun
 
-如果您的设备需要处理一队任务，例如 CI 作业、编程智能体以及在其他操作系统上的构建，可以使用 SandRun。SandRun 为每个作业或会话创建一个 OwnSand 沙箱，并在任务结束后将其删除。
+如果您的设备需要处理一队任务，例如 CI 作业以及在其他操作系统上的构建，可以使用 SandRun。SandRun 为每个作业或会话创建一个 OwnSand 沙箱，并在任务结束后将其删除。
 
 ### BYOA
 
@@ -36,7 +36,7 @@ Delino Gateway 目前处于开发预览阶段。您需要在配有 PostgreSQL �
 
 - Delino Gateway 可独立使用。自行托管网关无需 Delino 账户。
 - OwnSand 也可独立使用。您需要一个 Delino 账户、一个组织、一个结算账户和至少一台设备。
-- SandRun 使用 OwnSand。所有任务共用一个队列，因此 CI 作业和智能体会话可以使用同一批设备。
+- SandRun 使用 OwnSand。所有任务共用一个队列，因此 CI 作业和开发会话可以使用同一批设备。
 - BYOA 可独立使用，无需 Delino 账户。
 
 ### 示例：一台 Linux 服务器和两台 Mac
@@ -72,7 +72,7 @@ Delino Gateway 目前处于开发预览阶段。您需要在配有 PostgreSQL �
 | 组件                                       | 许可证                             |
 | ------------------------------------------ | ---------------------------------- |
 | Delino Gateway                             | Apache 许可证 2.0                  |
-| OwnSand CLI、SandRun CLI 和各 SDK          | Apache 许可证 2.0                  |
+| Delino CLI 和各 SDK                        | Apache 许可证 2.0                  |
 | BYOA                                       | Apache 许可证 2.0                  |
 | Web 控制台                                 | Apache 许可证 2.0                  |
 | 托管服务端程序                             | 功能源代码许可证（`FSL-1.1-ALv2`） |

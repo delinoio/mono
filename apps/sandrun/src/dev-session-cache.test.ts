@@ -414,7 +414,7 @@ describe("dev session end of a work mutation response", () => {
       deletedRunnerDevSession({ ...runner, requestId: "" }),
     ).toBeUndefined();
     expect(
-      deletedRunnerDevSession({ ...runner, kind: WorkloadKind.AGENT_SESSION }),
+      deletedRunnerDevSession({ ...runner, kind: WorkloadKind.GITHUB_JOB }),
     ).toBeUndefined();
   });
 });

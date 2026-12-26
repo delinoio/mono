@@ -16,7 +16,7 @@
 ### CLI から
 
 ```sh
-ownsand sandbox create \
+delino ownsand sandbox create \
   --image linux \
   --vcpu 2 --memory 4096 --disk 20 \
   --idle-ttl 1h --max-ttl 24h \
@@ -28,8 +28,8 @@ ownsand sandbox create \
 スクリプトでは JSON 出力を使用します。
 
 ```bash
-sandbox_id="$(ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
-  --idle-ttl 1h --max-ttl 24h --format json | jq -r .sandbox_id)"
+sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
+  --idle-ttl 1h --max-ttl 24h --output json | jq -r .sandbox_id)"
 ```
 
 ## 作成オプション {#options}
@@ -78,7 +78,7 @@ OwnSand は、これらのデバイスの中から、上限に対する使用率
 | **失敗**       | `SANDBOX_STATE_FAILED`      | サンドボックスが起動しなかったか、デバイス上で失われました。ディスクは削除されています                                         |
 | **接続不可**   | `SANDBOX_STATE_UNREACHABLE` | デバイスがオフラインです。OwnSand には最後に確認された状態も表示されます。サンドボックスは引き続き動作している可能性があります |
 
-コンソールと `ownsand sandbox list` では、削除済みおよび失敗したサンドボックスは非表示になります。表示するには、**終了済みのサンドボックスを表示**を選択するか、`--include-ended` を使用します。OwnSand は終了したサンドボックスの記録を 30 日間保持します。
+コンソールと `delino ownsand sandbox list` では、削除済みおよび失敗したサンドボックスは非表示になります。表示するには、**終了済みのサンドボックスを表示**を選択するか、`--include-ended` を使用します。OwnSand は終了したサンドボックスの記録を 30 日間保持します。
 
 削除済みまたは失敗したサンドボックスには、次のいずれかの終了理由が記録されます。
 
@@ -122,8 +122,8 @@ OwnSand は、これらのデバイスの中から、上限に対する使用率
 一時停止すると、仮想マシンのプロセッサが停止します。メモリの内容とすべてのプロセスは保持され、再開後に処理が続行されます。
 
 ```sh
-ownsand sandbox pause <sandbox-id>
-ownsand sandbox resume <sandbox-id>
+delino ownsand sandbox pause <sandbox-id>
+delino ownsand sandbox resume <sandbox-id>
 ```
 
 コンソールでは、サンドボックスを開き、**一時停止**または**再開**を選択します。
@@ -136,7 +136,7 @@ ownsand sandbox resume <sandbox-id>
 ## サンドボックスを削除する {#delete}
 
 ```sh
-ownsand sandbox delete <sandbox-id>
+delino ownsand sandbox delete <sandbox-id>
 ```
 
 コンソールでは、サンドボックスを開き、**削除**を選択してから、**サンドボックスを削除**を選択します。デバイス上のディスクは削除されます。サンドボックスのスナップショットは残ります。

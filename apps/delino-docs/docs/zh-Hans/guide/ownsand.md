@@ -4,7 +4,7 @@ OwnSand 将团队自有的设备组成一个私有沙箱云。用户和程序可
 
 ## 适用对象
 
-如果您需要在自有硬件上使用短期、隔离的机器，可以使用 OwnSand，例如用于测试环境、编程智能体，或运行不受信任代码的任务。[SandRun](/zh-Hans/guide/sandrun) 使用 OwnSand 运行 GitHub Actions 任务和智能体会话。
+如果您需要在自有硬件上使用短期、隔离的机器，可以使用 OwnSand，例如用于测试环境、编程智能体，或运行不受信任代码的任务。[SandRun](/zh-Hans/guide/sandrun) 使用 OwnSand 运行 GitHub Actions 任务和开发会话。
 
 OwnSand 不提供计算机。您必须先添加至少一台 Linux、macOS 或 Windows 设备，才能创建沙箱。
 
@@ -17,7 +17,7 @@ OwnSand 不提供计算机。您必须先添加至少一台 Linux、macOS 或 Wi
 - **沙箱**是在一台设备上运行的虚拟机。在沙箱结束之前，它始终位于该设备上。
 - **快照**保存沙箱的磁盘内容。**模板**为快照命名，方便您基于该快照创建沙箱。
 
-您可以通过[控制台](https://ownsand.delino.io)、`ownsand` 命令行工具或 Go SDK 使用 OwnSand。控制台不支持在沙箱中运行命令或查看文件。请使用命令行工具或 SDK 执行这些操作。
+您可以通过[控制台](https://ownsand.delino.io)、`delino` 命令行工具或 Go SDK 使用 OwnSand。控制台不支持在沙箱中运行命令或查看文件。请使用命令行工具或 SDK 执行这些操作。
 
 ## 沙箱的生命周期
 

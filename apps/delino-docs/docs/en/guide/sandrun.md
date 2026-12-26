@@ -1,23 +1,21 @@
 # SandRun
 
-SandRun runs GitHub Actions jobs, coding-agent sessions and dev sessions on the devices of an OwnSand organization. Each job or session gets a new sandbox, which SandRun deletes when the work ends.
+SandRun runs GitHub Actions jobs and dev sessions on the devices of an OwnSand organization. Each job or session gets a new sandbox, which SandRun deletes when the work ends.
 
-SandRun is for teams that already own a few machines and want every machine to take any kind of work. CI jobs, agents and builds wait in one queue, so no device stays idle for one type of work while another type waits.
+SandRun is for teams that already own a few machines and want every machine to take any kind of work. CI jobs and builds wait in one queue, so no device stays idle for one type of work while another type waits.
 
 ## Types of work
 
 | Work                | How it starts                                                                     |
 | ------------------- | --------------------------------------------------------------------------------- |
 | GitHub Actions jobs | A workflow job uses the label of a runner profile.                                |
-| Agent sessions      | Claude Code, Cursor or Devin requests a runner for a session.                     |
 | Dev sessions        | A member or a coding agent creates a sandbox to build and test on another system. |
 
 ## Concepts
 
 - An **organization** holds the members, the settings and the queue. It links to one OwnSand organization, which owns the devices.
-- An **integration** brings work to SandRun. It is a GitHub installation or an account with a coding-agent vendor. Dev sessions need no integration.
 - A **runner profile** describes one kind of runner: the type of work, the guest operating system, the image, the resources, the time limits and the priority.
-- A **request** is one unit of work: one job, one agent session or one dev session. It waits in the queue until a device has capacity.
+- A **request** is one unit of work: one job or one dev session. It waits in the queue until a device has capacity.
 - A **runner** is one OwnSand sandbox that SandRun creates from a runner profile. It serves at most one request and is never used again.
 
 All work follows the same path:
@@ -33,14 +31,13 @@ All work follows the same path:
 | ------------------------ | ------------------------------------------------------------------------------- |
 | Guest systems of runners | Linux and macOS                                                                 |
 | Devices                  | All [OwnSand devices](/guide/ownsand). macOS runners need an Apple silicon Mac. |
-| SandRun CLI              | Linux, macOS and Windows, on `amd64` and `arm64`                                |
+| Delino CLI               | Linux, macOS and Windows, on `amd64` and `arm64`                                |
 | Architecture of a runner | The same as the architecture of its device                                      |
 
 ## Current limits
 
 - Runners cannot use Windows. The console shows Windows as a guest system, but you cannot save such a profile.
 - GitHub Actions jobs need a GitHub organization on github.com. SandRun does not support repositories of personal accounts or GitHub Enterprise Server.
-- Agent sessions need a vendor plan that includes self-hosted runners. OpenAI Codex sessions are not available. The console lists OpenAI Codex as a vendor, but you cannot save a runner profile for it.
 - The CLI uses a personal API key, which works only for dev sessions. Use the console for everything else. See [CLI reference](/guide/sandrun/cli).
 - Dev sessions have no interactive terminal and no standard input. You cannot forward a port.
 - SandRun does not stop running work to make room for work with a higher priority.
@@ -59,7 +56,6 @@ SandRun itself is free of charge in this version. OwnSand charges its usual [usa
 | Build an image with the tools your work needs       | [Runner images](/guide/sandrun/images)            |
 | Set resources, time limits and priorities           | [Runner profiles](/guide/sandrun/profiles)        |
 | Run CI jobs                                         | [GitHub Actions](/guide/sandrun/github-actions)   |
-| Run Claude Code, Cursor or Devin                    | [Agent sessions](/guide/sandrun/agent-sessions)   |
 | Build and test on another system from your computer | [Dev sessions](/guide/sandrun/dev-sessions)       |
 | Let a coding agent use dev sessions                 | [MCP server](/guide/sandrun/mcp)                  |
 | Understand why work waits or ended                  | [Queue and runners](/guide/sandrun/queue)         |

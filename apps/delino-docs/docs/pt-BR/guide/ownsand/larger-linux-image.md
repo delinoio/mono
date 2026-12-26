@@ -100,14 +100,14 @@ Não é necessário reiniciar o agente. Os novos sandboxes usam a nova imagem.
 Crie um sandbox com um disco de tamanho igual ou superior ao da imagem. O valor de `--disk` é expresso em GiB.
 
 ```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
+delino ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
 ```
 
 A saída mostra o nome da distribuição, um sistema de arquivos raiz de cerca de 10 GiB e a versão do Git. Para verificar a rede e o gerenciador de pacotes:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
 Se o sandbox terminar no estado `failed`, consulte [Solução de problemas](/pt-BR/guide/ownsand/troubleshooting#create-failed).
@@ -125,9 +125,9 @@ Se o sandbox terminar no estado `failed`, consulte [Solução de problemas](/pt-
 Há duas maneiras de adicionar ferramentas:
 
 - **Altere o Dockerfile** e instale a nova imagem. Use esse método para ferramentas necessárias em todos os sandboxes. Você pode repetir o processo de criação da imagem.
-- **Crie um modelo.** Crie um sandbox, instale as ferramentas com `ownsand sandbox exec`, tire um snapshot e crie um [modelo](/pt-BR/guide/ownsand/snapshots-and-templates). Não é necessário ter acesso ao dispositivo para isso.
+- **Crie um modelo.** Crie um sandbox, instale as ferramentas com `delino ownsand sandbox exec`, tire um snapshot e crie um [modelo](/pt-BR/guide/ownsand/snapshots-and-templates). Não é necessário ter acesso ao dispositivo para isso.
 
 ## Próximas etapas
 
 - [Snapshots e modelos](/pt-BR/guide/ownsand/snapshots-and-templates): inicie sandboxes com as suas ferramentas já instaladas.
-- [SandRun](/pt-BR/guide/sandrun): use a imagem ou um modelo para trabalhos do GitHub Actions e sessões de agentes.
+- [SandRun](/pt-BR/guide/sandrun): use a imagem ou um modelo para trabalhos do GitHub Actions e sessões de desenvolvimento.

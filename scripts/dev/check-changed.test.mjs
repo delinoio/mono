@@ -255,7 +255,7 @@ test("shared workspace inputs run the tasks of every package", () => {
   assert.deepEqual(workspaceFilter(["apps/x/src/a.ts", "README.md"], "b"), [
     "--filter=...[b]",
   ]);
-  assert.deepEqual(workspaceFilter(["cmds/ownsand/package.json"], "b"), [
+  assert.deepEqual(workspaceFilter(["cmds/delino/package.json"], "b"), [
     "--filter=...[b]",
   ]);
   assert.deepEqual(

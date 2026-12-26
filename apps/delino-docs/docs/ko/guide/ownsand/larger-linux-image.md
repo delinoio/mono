@@ -100,14 +100,14 @@ sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-age
 디스크 크기가 이미지 크기 이상인 샌드박스를 만드세요. `--disk` 값의 단위는 GiB입니다.
 
 ```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
+delino ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
 ```
 
 출력에는 배포판 이름, 약 10GiB 크기의 루트 파일 시스템, Git 버전이 표시됩니다. 네트워크와 패키지 관리자를 확인하려면 다음 명령을 실행하세요.
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
 샌드박스가 `failed` 상태로 종료되면 [문제 해결](/ko/guide/ownsand/troubleshooting#create-failed)을 참조하세요.
@@ -125,9 +125,9 @@ ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get ins
 도구를 추가하는 방법은 두 가지입니다.
 
 - **Dockerfile 변경:** Dockerfile을 변경하고 새 이미지를 설치합니다. 모든 샌드박스에 필요한 도구에 이 방법을 사용하세요. 같은 빌드를 다시 실행할 수도 있습니다.
-- **템플릿 만들기:** 샌드박스를 만들고 `ownsand sandbox exec`로 도구를 설치한 다음 스냅샷을 찍어 [템플릿](/ko/guide/ownsand/snapshots-and-templates)을 만드세요. 이 방법은 기기 접근 권한이 없어도 됩니다.
+- **템플릿 만들기:** 샌드박스를 만들고 `delino ownsand sandbox exec`로 도구를 설치한 다음 스냅샷을 찍어 [템플릿](/ko/guide/ownsand/snapshots-and-templates)을 만드세요. 이 방법은 기기 접근 권한이 없어도 됩니다.
 
 ## 다음 단계
 
 - [스냅샷과 템플릿](/ko/guide/ownsand/snapshots-and-templates): 도구가 미리 설치된 상태로 샌드박스를 시작합니다.
-- [SandRun](/ko/guide/sandrun): GitHub Actions 작업과 에이전트 세션에 이미지 또는 템플릿을 사용합니다.
+- [SandRun](/ko/guide/sandrun): GitHub Actions 작업과 개발 세션에 이미지 또는 템플릿을 사용합니다.

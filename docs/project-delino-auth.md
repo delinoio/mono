@@ -2,7 +2,7 @@
 
 ## Goal
 
-Give the hosted web apps the same sign-in behavior when someone opens a link.
+Give the hosted web apps the same sign-in behavior when someone opens a link, and the same handling of a failed access token refresh.
 
 ## Project ID
 
@@ -18,11 +18,11 @@ Give the hosted web apps the same sign-in behavior when someone opens a link.
 
 ## Cross-Domain Invariants
 
-[Accounts](project-accounts.md), [OwnSand](project-ownsand.md), [SandRun](project-sandrun.md) and [SandCrew](project-sandcrew.md) use the package with their existing Logto providers. The package ships TypeScript source for the React apps. Each app owns its routes, Logto registration, error messages and callback destinations.
+[Accounts](project-accounts.md), [OwnSand](project-ownsand.md), [SandRun](project-sandrun.md), [SandCrew](project-sandcrew.md) and [Gateway Cloud](project-delino-gateway-cloud.md) use the package with their existing Logto providers. The package ships TypeScript source for the React apps. Each app owns its routes, Logto registration, error messages and callback destinations.
 
 ## Change Policy
 
-Update the package contract and affected app contracts together when sign-in behavior changes.
+Update the package contract and affected app contracts together when sign-in or token refresh behavior changes.
 
 ## References
 

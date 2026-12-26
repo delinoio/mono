@@ -24,7 +24,7 @@ import {
   useQuery,
   type UseQueryResult,
 } from "@tanstack/react-query";
-import { TokenRefreshError } from "./auth.tsx";
+import { TokenRefreshError } from "delino-auth";
 
 /** The largest page that the control plane returns. */
 export const MAX_PAGE_SIZE = 200;

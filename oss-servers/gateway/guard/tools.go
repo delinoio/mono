@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package guard
+
+import (
+	"slices"
+	"strings"
+	"unicode"
+)
+
+func text(obj map[string]any, field string) string {
+	value, _ := obj[field].(string)
+	return value
+}
+
+// tool checks one tool against every policy. Aliases are further spellings of
+// the same name and type, so that a policy entry in any spelling applies.
+func (g *inspector) tool(name, kind string, aliases ...string) error {
+	if !identifier.MatchString(name) || !identifier.MatchString(kind) {
+		return ErrPayload
+	}
+	names := append([]string{name}, aliases...)
+	kinds := append([]string{kind}, aliases...)
+	for _, spelling := range names {
+		if _, err := g.filter(spelling, true); err != nil {
+			return err
+		}
+	}
+	listed := func(list, spellings []string) bool {
+		return slices.ContainsFunc(spellings, func(v string) bool { return slices.Contains(list, v) })
+	}
+	for _, p := range g.policies {
+		var rule string
+		switch {
+		case listed(p.DenyNames, names):
+			rule = "tool.deny_name"
+		case listed(p.DenyTypes, kinds):
+			rule = "tool.deny_type"
+		case p.AllowNames != nil && !listed(p.AllowNames, names):
+			rule = "tool.allow_name"
+		case p.AllowTypes != nil && !listed(p.AllowTypes, kinds):
+			rule = "tool.allow_type"
+		default:
+			continue
+		}
+		g.record(Event{Rule: rule, Tool: name, Outcome: "blocked"})
+		return ErrBlocked
+	}
+	return nil
+}
+
+// geminiTool checks a built-in tool that Gemini names by a field. Gemini reads
+// protobuf JSON, which accepts the lowerCamelCase name and the original
+// snake_case name of a field. Both are one tool, reported in lowerCamelCase.
+func (g *inspector) geminiTool(field string) error {
+	var camel, snake strings.Builder
+	upper := false
+	for _, r := range field {
+		if r == '_' {
+			upper = true
+			continue
+		}
+		if upper {
+			r = unicode.ToUpper(r)
+			upper = false
+		}
+		camel.WriteRune(r)
+		if unicode.IsUpper(r) {
+			snake.WriteByte('_')
+		}
+		snake.WriteRune(unicode.ToLower(r))
+	}
+	name := camel.String()
+	return g.tool(name, name, snake.String())
+}
+
+func (g *inspector) definition(obj map[string]any) error {
+	kind, name := text(obj, "type"), text(obj, "name")
+	if fn, ok := obj["function"].(map[string]any); ok {
+		if kind != "" && kind != "function" {
+			return ErrPayload
+		}
+		return g.tool(text(fn, "name"), "function")
+	}
+	if kind == "" {
+		if name != "" {
+			return g.tool(name, "function")
+		}
+		// Gemini represents built-ins as object keys, and custom functions as
+		// arrays of declarations. Inspect every entry of a mixed tool.
+		if len(obj) == 0 {
+			return ErrPayload
+		}
+		for key := range obj {
+			if key == "functionDeclarations" || key == "function_declarations" {
+				continue
+			}
+			if err := g.geminiTool(key); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if name == "" && kind != "function" && kind != "custom" {
+		name = kind
+	}
+	return g.tool(name, kind)
+}
+
+func (g *inspector) checkTools(obj map[string]any) error {
+	kind := text(obj, "type")
+	switch kind {
+	case "function_call", "tool_use", "server_tool_use":
+		if err := g.tool(text(obj, "name"), "function"); err != nil {
+			return err
+		}
+	case "custom_tool_call":
+		if err := g.tool(text(obj, "name"), "custom"); err != nil {
+			return err
+		}
+	case "mcp_tool_use":
+		// Anthropic reports MCP connector calls with this type. They have the
+		// tool type of the Responses mcp_call item.
+		if err := g.tool(text(obj, "name"), "mcp"); err != nil {
+			return err
+		}
+	case "executable_code":
+		if err := g.geminiTool("codeExecution"); err != nil {
+			return err
+		}
+	default:
+		if strings.HasSuffix(kind, "_call") {
+			typ := strings.TrimSuffix(kind, "_call")
+			name := text(obj, "name")
+			if name == "" {
+				name = typ
+			}
+			if err := g.tool(name, typ); err != nil {
+				return err
+			}
+		}
+	}
+	for key, value := range obj {
+		if value == nil {
+			continue
+		}
+		switch key {
+		case "tools", "tool_calls", "functions", "functionDeclarations", "function_declarations":
+			list, ok := value.([]any)
+			if !ok {
+				return ErrPayload
+			}
+			for _, entry := range list {
+				tool, ok := entry.(map[string]any)
+				if !ok {
+					return ErrPayload
+				}
+				if err := g.definition(tool); err != nil {
+					return err
+				}
+			}
+		case "functionCall", "function_call", "tool_choice":
+			if s, ok := value.(string); ok && (s == "auto" || s == "none" || s == "required") {
+				continue
+			}
+			tool, ok := value.(map[string]any)
+			if !ok {
+				return ErrPayload
+			}
+			if key == "tool_choice" {
+				switch text(tool, "type") {
+				case "auto", "any", "none":
+					continue
+				case "tool":
+					if err := g.tool(text(tool, "name"), "function"); err != nil {
+						return err
+					}
+					continue
+				}
+			}
+			if err := g.definition(tool); err != nil {
+				return err
+			}
+		case "executableCode", "executable_code":
+			if err := g.geminiTool("codeExecution"); err != nil {
+				return err
+			}
+		case "web_search_options":
+			// Chat Completions enables the web search of the provider with this
+			// option instead of a tool list entry, even when it is empty. It
+			// has the same identity as the web_search built-in tool.
+			if err := g.tool("web_search", "web_search"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func toolEnvelope(parent map[string]any, key string) bool {
+	switch key {
+	case "input":
+		return parent["type"] != "tool_use" && parent["type"] != "server_tool_use" && parent["type"] != "mcp_tool_use"
+	case "output":
+		return parent["type"] != "function_call_output" && parent["type"] != "custom_tool_call_output"
+	case "content":
+		return parent["type"] != "tool_result" && parent["role"] != "tool"
+	case "tools", "messages", "message", "choices", "delta", "response", "item",
+		"content_block", "candidates", "contents", "parts", "system", "instructions",
+		"session", "conversation", "tool_choice", "allowed_tools", "generateContentRequest":
+		return true
+	}
+	return false
+}

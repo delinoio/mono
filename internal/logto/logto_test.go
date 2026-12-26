@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -574,5 +576,34 @@ func TestValidate(t *testing.T) {
 		if err == nil || err.Error() != wantError {
 			t.Errorf("Validate(%q) = %v, want %q", endpoint, err, wantError)
 		}
+	}
+}
+
+// A sign-in for several APIs names each resource in the device
+// authorization, and each refresh names exactly one.
+func TestDeviceAuthorizationNamesEveryResource(t *testing.T) {
+	var forms []url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		forms = append(forms, r.Form)
+		if r.URL.Path == "/oidc/device/auth" {
+			fmt.Fprint(w, `{"device_code":"d","user_code":"u","verification_uri":"https://login.example","expires_in":60}`)
+			return
+		}
+		fmt.Fprint(w, `{"access_token":"a","refresh_token":"r","expires_in":60}`)
+	}))
+	defer srv.Close()
+	c := Config{Endpoint: srv.URL, AppID: "app", Resource: "https://b.example", Resources: []string{"https://a.example", "https://b.example"}}
+	if _, err := c.StartDeviceAuthorization(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Refresh(t.Context(), "r"); err != nil {
+		t.Fatal(err)
+	}
+	if got := forms[0]["resource"]; !slices.Equal(got, c.Resources) {
+		t.Fatalf("device authorization resources %v, want %v", got, c.Resources)
+	}
+	if got := forms[1]["resource"]; !slices.Equal(got, []string{c.Resource}) {
+		t.Fatalf("refresh resources %v, want %v", got, c.Resource)
 	}
 }

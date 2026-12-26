@@ -69,7 +69,7 @@ OwnSand는 기기의 디스크, 스냅샷, 이미지를 암호화하지 않습�
 
 - 라벨이나 템플릿 이름, API 키 이름에 비밀 정보를 넣지 마세요.
 - 명령 인수나 `--env`에 비밀 정보를 넣지 마세요. 같은 컴퓨터를 사용하는 다른 사용자가 프로세스의 인수를 볼 수 있습니다.
-- 비밀 정보는 파일로 전송하세요. 예: `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
+- 비밀 정보는 파일로 전송하세요. 예: `delino ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
 - 스냅샷을 생성하기 전에 디스크에서 비밀 정보를 삭제하세요. 스냅샷에는 스냅샷을 만들기 전에 쓴 파일도 포함됩니다.
 
 ## 에이전트 업데이트 및 라이선스 {#updates}

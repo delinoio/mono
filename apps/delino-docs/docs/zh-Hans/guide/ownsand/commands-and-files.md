@@ -7,7 +7,7 @@
 ## 运行命令 {#run-a-command}
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- uname -a
+delino ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
 `--` 后面是要运行的程序及其参数。CLI 将命令的输出分别写入自身的标准输出和标准错误，并以命令的退出码退出。
@@ -15,13 +15,13 @@ ownsand sandbox exec <sandbox-id> -- uname -a
 OwnSand 不会启动 shell。要使用管道、变量或多条命令，请自行启动 shell：
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
 ```
 
 在 Windows 沙箱中：
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
+delino ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 ```
 
 ### 选项
@@ -31,8 +31,8 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 | `--env <name>=<value>` | 无                       | 命令的环境变量。可重复使用此标志                  |
 | `--cwd <directory>`    | 客户机辅助程序所在的目录 | 工作目录。在 Linux 沙箱中，默认值为 `/`           |
 | `--timeout <duration>` | 无限制                   | 在指定时间后停止命令，例如 `10m`                  |
-| `--format json`        | `text`                   | 为每个事件输出一个 JSON 对象                      |
-| `--binary`             | 关闭                     | 与 `--format json` 一起使用时，以 Base64 编码输出 |
+| `--output json`        | `text`                   | 为每个事件输出一个 JSON 对象                      |
+| `--binary`             | 关闭                     | 与 `--output json` 一起使用时，以 Base64 编码输出 |
 
 将标志放在沙箱 ID 之前或紧接其后，且必须位于 `--` 之前。
 
@@ -57,7 +57,7 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 要启动一个在命令结束后仍继续运行的进程，请将其放到后台运行，并将输出重定向到文件：
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
 ```
 
 ### 退出状态 {#exit-status}
@@ -77,7 +77,7 @@ ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-s
 ### JSON 输出
 
 ```sh
-ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
+delino ownsand sandbox exec --output json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
 ```
 
 ```json
@@ -86,27 +86,27 @@ ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 
 {"event":"exited","exec_id":"<exec-id>","exit_code":3,"timed_out":false,"transport":"peer-to-peer"}
 ```
 
-最后一行是执行结果：`exited`、`failed`、`sandbox_ended` 或 `data_path_error`。使用 `--format json` 时，只要获得完整结果，CLI 的退出状态就是 0，即使命令执行失败也是如此。请从最后一行读取 `exit_code`。如果连接失败或输出丢失，退出状态为 255。
+最后一行是执行结果：`exited`、`failed`、`sandbox_ended` 或 `data_path_error`。使用 `--output json` 时，只要获得完整结果，CLI 的退出状态就是 0，即使命令执行失败也是如此。请从最后一行读取 `exit_code`。如果连接失败或输出丢失，退出状态为 255。
 
 ## 复制文件 {#copy-files}
 
 将文件复制到沙箱中：
 
 ```sh
-ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
+delino ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
 ```
 
 从沙箱中复制文件：
 
 ```sh
-ownsand file read <sandbox-id> /root/result.json --to result.json
+delino ownsand file read <sandbox-id> /root/result.json --to result.json
 ```
 
 如果不指定 `--from` 和 `--to`，CLI 会使用标准输入和标准输出：
 
 ```sh
-tar -cz src | ownsand file write <sandbox-id> /root/src.tar.gz
-ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
+tar -cz src | delino ownsand file write <sandbox-id> /root/src.tar.gz
+delino ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
 ```
 
 没有直接复制目录的命令。请像上例一样使用 `tar` 打包目录。

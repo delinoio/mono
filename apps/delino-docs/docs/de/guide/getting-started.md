@@ -4,12 +4,12 @@ Wählen Sie das passende Produkt für Ihre Aufgabe aus, bereiten Sie Ihr Konto u
 
 ## Produkt auswählen
 
-| Aufgabe                                                                  | Produkt                                                                |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| Modellanfragen über einen einzigen Endpunkt senden                       | [Delino Gateway](/de/guide/gateway)                                    |
-| Isolierte Sandboxes auf Ihren Geräten erstellen                          | [OwnSand](/de/guide/ownsand)                                           |
-| CI-Jobs, Coding-Agenten oder Entwicklungssitzungen auf Geräten ausführen | Zuerst [OwnSand](/de/guide/ownsand), dann [SandRun](/de/guide/sandrun) |
-| Einen Coding-Agenten in eine Desktopanwendung integrieren                | [BYOA](/de/guide/byoa)                                                 |
+| Aufgabe                                                   | Produkt                                                                |
+| --------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Modellanfragen über einen einzigen Endpunkt senden        | [Delino Gateway](/de/guide/gateway)                                    |
+| Isolierte Sandboxes auf Ihren Geräten erstellen           | [OwnSand](/de/guide/ownsand)                                           |
+| CI-Jobs oder Entwicklungssitzungen auf Geräten ausführen  | Zuerst [OwnSand](/de/guide/ownsand), dann [SandRun](/de/guide/sandrun) |
+| Einen Coding-Agenten in eine Desktopanwendung integrieren | [BYOA](/de/guide/byoa)                                                 |
 
 ## Voraussetzungen prüfen
 
@@ -51,7 +51,7 @@ Die vollständige Anleitung finden Sie unter [Konten und Abrechnung](/de/guide/a
 Die meisten Aufgaben können Sie in den Konsolen ohne Befehlszeilentool erledigen. In folgenden Fällen ist ein Download erforderlich:
 
 - **OwnSand-Geräteagent:** Auf jedem Computer, auf dem Sandboxes ausgeführt werden.
-- **OwnSand CLI und SandRun CLI:** Für Skripte, Dateiübertragungen, Entwicklungssitzungen und den SandRun-MCP-Server.
+- **Delino CLI:** Für Skripte, Dateiübertragungen, Entwicklungssitzungen und den SandRun-MCP-Server.
 - **Delino Gateway:** Auf dem Server, auf dem das Gateway ausgeführt wird.
 
 Unter [Downloads](/de/guide/getting-started/downloads) finden Sie die Dateien und erfahren, wie Sie sie überprüfen, installieren, aktualisieren und entfernen.

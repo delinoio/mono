@@ -8,7 +8,6 @@ import {
 } from "@bufbuild/protobuf/wkt";
 import { describe, expect, test } from "@rstest/core";
 import {
-  AgentVendor,
   GuestOs,
   OwnSandLinkState,
   Priority,
@@ -74,12 +73,9 @@ import { sourceLocalizer } from "./i18n.ts";
 import { parseRoute, RouteId, routePath } from "./router.tsx";
 
 /** The profile form errors in the source language. */
-function profileErrors(
-  values: ProfileFormValues,
-  vendor: AgentVendor | undefined,
-) {
+function profileErrors(values: ProfileFormValues) {
   return localizeProfileErrors(
-    profileErrorDescriptors(values, vendor),
+    profileErrorDescriptors(values),
     sourceLocalizer,
   );
 }
@@ -457,7 +453,7 @@ describe("runner profile form", () => {
     values: Parameters<typeof profileErrors>[0],
   ): Record<string, unknown> =>
     Object.fromEntries(
-      Object.entries(profileErrors(values, undefined)).filter(
+      Object.entries(profileErrors(values)).filter(
         ([field]) => field !== "guestOs",
       ),
     );
@@ -558,16 +554,13 @@ describe("runner profile form", () => {
     const value = parseProfileDurationDraft(draft, unitMs)!;
     expect(Number.isInteger(value * unitMs)).toBe(false);
     expect(
-      profileErrors(
-        {
-          ...emptyProfileForm(),
-          name: "linux-build",
-          maxTtlHours: 100,
-          idleTtlMinutes: unitMs === 60_000 ? value : 1,
-          ...(unitMs === 3_600_000 && { maxTtlHours: value }),
-        },
-        undefined,
-      ),
+      profileErrors({
+        ...emptyProfileForm(),
+        name: "linux-build",
+        maxTtlHours: 100,
+        idleTtlMinutes: unitMs === 60_000 ? value : 1,
+        ...(unitMs === 3_600_000 && { maxTtlHours: value }),
+      }),
     ).toMatchObject({
       [unitMs === 60_000 ? "idleTtlMinutes" : "maxTtlHours"]:
         "Enter a duration in whole milliseconds.",
@@ -677,7 +670,7 @@ describe("runner profile form", () => {
       memoryMib: 16_777_217,
       diskGib: 1_048_577,
     };
-    const errors = profileErrorDescriptors(form, undefined);
+    const errors = profileErrorDescriptors(form);
     // Echo the interpolated values so that only the formatting is observed.
     const t = (_key: string, values?: Record<string, string | number>) =>
       String(values?.max);
@@ -729,19 +722,17 @@ describe("runner profile form", () => {
     ({ field, max, oversized, requiredMessage, rangeMessage }) => {
       const form = { ...emptyProfileForm(), name: "linux-build" };
       for (const value of [null, 0, -1]) {
-        expect(profileErrors({ ...form, [field]: value }, undefined)).toEqual({
+        expect(profileErrors({ ...form, [field]: value })).toEqual({
           [field]: requiredMessage,
         });
       }
       for (const value of [1.5, max + 1, oversized]) {
-        expect(profileErrors({ ...form, [field]: value }, undefined)).toEqual({
+        expect(profileErrors({ ...form, [field]: value })).toEqual({
           [field]: rangeMessage,
         });
       }
       for (const value of [1, max]) {
-        expect(profileErrors({ ...form, [field]: value }, undefined)).toEqual(
-          {},
-        );
+        expect(profileErrors({ ...form, [field]: value })).toEqual({});
       }
     },
   );
@@ -761,7 +752,7 @@ describe("runner profile form", () => {
     (name, ok) => {
       const message =
         "Use 1 to 40 lowercase letters (a–z), digits and single hyphens. The name must start and end with a letter or digit, for example linux-build.";
-      expect(profileErrors({ ...emptyProfileForm(), name }, undefined)).toEqual(
+      expect(profileErrors({ ...emptyProfileForm(), name })).toEqual(
         ok ? {} : { name: message },
       );
     },
@@ -774,7 +765,7 @@ describe("runner profile form", () => {
       idleTtlMinutes: 60,
       maxTtlHours: 0.5,
     };
-    const errors = profileErrorDescriptors(form, undefined);
+    const errors = profileErrorDescriptors(form);
     expect(errors.idleTtlMinutes?.[0]).toBe("profiles.form.idleTtlTooLong");
     // A still-invalid combination keeps the error object as it is.
     expect(
@@ -816,32 +807,28 @@ describe("runner profile form", () => {
 
   test("compares the idle TTL only when both TTLs are valid", () => {
     const form = { ...emptyProfileForm(), name: "linux-build", maxTtlHours: 1 };
-    expect(profileErrors({ ...form, idleTtlMinutes: 61 }, undefined)).toEqual({
+    expect(profileErrors({ ...form, idleTtlMinutes: 61 })).toEqual({
       idleTtlMinutes: "The idle TTL must not be longer than the maximum TTL.",
     });
     for (const idleTtlMinutes of [59.5, 60]) {
-      expect(profileErrors({ ...form, idleTtlMinutes }, undefined)).toEqual({});
+      expect(profileErrors({ ...form, idleTtlMinutes })).toEqual({});
     }
     for (const maxTtlHours of [null, 0, -1, 1.0000001, 200]) {
       expect(
-        profileErrors(
-          { ...form, maxTtlHours, idleTtlMinutes: 1_000_000 },
-          undefined,
-        ),
+        profileErrors({ ...form, maxTtlHours, idleTtlMinutes: 1_000_000 }),
       ).toEqual({
         maxTtlHours: expect.any(String),
       });
     }
-    expect(profileErrors({ ...form, idleTtlMinutes: null }, undefined)).toEqual(
-      {
-        idleTtlMinutes: "Enter an idle TTL greater than zero.",
-      },
-    );
+    expect(profileErrors({ ...form, idleTtlMinutes: null })).toEqual({
+      idleTtlMinutes: "Enter an idle TTL greater than zero.",
+    });
     expect(
-      profileErrors(
-        { ...form, idleTtlMinutes: 1 / 60_000, maxTtlHours: 1 / 3_600_000 },
-        undefined,
-      ),
+      profileErrors({
+        ...form,
+        idleTtlMinutes: 1 / 60_000,
+        maxTtlHours: 1 / 3_600_000,
+      }),
     ).toEqual({});
   });
 
@@ -858,7 +845,7 @@ describe("runner profile form", () => {
         name: "linux-build",
         [field]: value,
       };
-      expect(profileErrors(form, undefined)).toEqual({});
+      expect(profileErrors(form)).toEqual({});
       const profile = profileFromForm(form);
       const createRequest = create(CreateRunnerProfileRequestSchema, {
         profile,
@@ -915,7 +902,7 @@ describe("runner profile form", () => {
       idleTtl,
     });
     const after = { ...before, vcpuCount: 3 };
-    expect(profileErrors(after, undefined)).toEqual({});
+    expect(profileErrors(after)).toEqual({});
     const request = create(UpdateRunnerProfileRequestSchema, {
       profile: profileFromForm(after),
       updateMask: profileUpdateMask(before, after),
@@ -935,7 +922,7 @@ describe("runner profile form", () => {
     ["maxQueueWaitMinutes", 1.000001],
   ] as const)("rejects sub-millisecond precision for %s", (field, value) => {
     const form = { ...emptyProfileForm(), name: "linux-build", [field]: value };
-    expect(profileErrors(form, undefined)).toEqual({
+    expect(profileErrors(form)).toEqual({
       [field]: "Enter a duration in whole milliseconds.",
     });
   });
@@ -953,7 +940,7 @@ describe("runner profile form", () => {
         maxQueueWaitMinutes: 1.5,
         ...resources,
       };
-      expect(profileErrors(form, undefined)).toEqual({});
+      expect(profileErrors(form)).toEqual({});
       const profile = profileFromForm(form);
       const createRequest = create(CreateRunnerProfileRequestSchema, {
         profile,
@@ -996,18 +983,15 @@ describe("runner profile form", () => {
       workloadKind: WorkloadKind.DEV_SESSION,
       guestOs: GuestOs.WINDOWS,
     };
-    expect(profileErrors(values, undefined).workspacePath).toContain(
-      "workspace path",
-    );
+    expect(profileErrors(values).workspacePath).toContain("workspace path");
     expect(
-      profileErrors({ ...values, workspacePath: "/home/dev" }, undefined)
-        .workspacePath,
+      profileErrors({ ...values, workspacePath: "/home/dev" }).workspacePath,
     ).toContain("Windows");
     expect(
       withoutGuestOsError({ ...values, workspacePath: "C:\\work" }),
     ).toEqual({});
     const linux = { ...values, guestOs: GuestOs.LINUX, workspacePath: "work" };
-    expect(profileErrors(linux, undefined).workspacePath).toBeDefined();
+    expect(profileErrors(linux).workspacePath).toBeDefined();
   });
 
   test.each([
@@ -1166,7 +1150,7 @@ describe("runner profile form", () => {
       "/work/\u007f",
       "/work/\ud800",
     ]) {
-      expect(profileErrors({ ...form, workspacePath }, undefined)).toEqual({
+      expect(profileErrors({ ...form, workspacePath })).toEqual({
         workspacePath: expect.any(String),
       });
     }
@@ -1214,7 +1198,7 @@ describe("runner profile form", () => {
         guestOs,
         workspacePath,
       };
-      expect(profileErrors(form, undefined).workspacePath).toContain(
+      expect(profileErrors(form).workspacePath).toContain(
         `${MAX_WORKSPACE_FINAL_SEGMENT_BYTES} UTF-8 bytes`,
       );
     },
@@ -1473,17 +1457,16 @@ describe("runner profile form", () => {
     },
   );
 
-  test.each([WorkloadKind.GITHUB_JOB, WorkloadKind.AGENT_SESSION])(
+  test.each([WorkloadKind.GITHUB_JOB])(
     "does not send workspace_path for workload kind %s",
     (workloadKind) => {
       const form = {
         ...emptyProfileForm(),
         name: "linux-build",
         workloadKind,
-        agentIntegrationId: "integration",
         workspacePath: "/ignored/",
       };
-      expect(profileErrors(form, undefined)).toEqual({});
+      expect(profileErrors(form)).toEqual({});
       const request = create(CreateRunnerProfileRequestSchema, {
         profile: profileFromForm(form),
       });
@@ -1508,109 +1491,35 @@ describe("runner profile form", () => {
       ),
     };
     const windowsBase = { ...form, guestOs: GuestOs.WINDOWS };
-    expect(profileErrors(windowsBase, undefined)).toEqual(windowsError);
+    expect(profileErrors(windowsBase)).toEqual(windowsError);
     expect(
-      profileErrors(
-        {
-          ...windowsBase,
-          sourceKind: SourceKind.Template,
-          templateId: windowsTemplateId,
-        },
-        undefined,
-      ),
+      profileErrors({
+        ...windowsBase,
+        sourceKind: SourceKind.Template,
+        templateId: windowsTemplateId,
+      }),
     ).toEqual(windowsError);
     for (const guestOs of [GuestOs.LINUX, GuestOs.MACOS]) {
-      expect(profileErrors({ ...form, guestOs }, undefined)).toEqual({});
+      expect(profileErrors({ ...form, guestOs })).toEqual({});
     }
     // Moving a saved Windows profile to a supported guest clears the error.
-    expect(
-      profileErrors({ ...windowsBase, guestOs: GuestOs.LINUX }, undefined),
-    ).toEqual({});
+    expect(profileErrors({ ...windowsBase, guestOs: GuestOs.LINUX })).toEqual(
+      {},
+    );
     // A template still needs a valid UUID v7.
     expect(
-      profileErrors(
-        {
-          ...windowsBase,
-          guestOs: GuestOs.LINUX,
-          sourceKind: SourceKind.Template,
-          templateId: "not-a-uuid",
-        },
-        undefined,
-      ),
+      profileErrors({
+        ...windowsBase,
+        guestOs: GuestOs.LINUX,
+        sourceKind: SourceKind.Template,
+        templateId: "not-a-uuid",
+      }),
     ).toEqual({ templateId: expect.any(String) });
   });
 
-  test("checks the name and the agent integration", () => {
+  test("checks the profile name", () => {
     const base = { ...emptyProfileForm(), name: "Bad Name" };
-    expect(profileErrors(base, undefined).name).toBeDefined();
-    const agent = {
-      ...emptyProfileForm(),
-      name: "codex",
-      workloadKind: WorkloadKind.AGENT_SESSION,
-    };
-    expect(profileErrors(agent, undefined).agentIntegrationId).toBeDefined();
-  });
-
-  test.each([GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS])(
-    "rejects guest OS %s for OpenAI Codex before verification",
-    (guestOs) => {
-      const codex = {
-        ...emptyProfileForm(),
-        name: "codex",
-        workloadKind: WorkloadKind.AGENT_SESSION,
-        agentIntegrationId: "i1",
-        maxQueueWaitMinutes: 5,
-        guestOs,
-      };
-      expect(profileErrors(codex, AgentVendor.OPENAI_CODEX)).toEqual({
-        guestOs: expect.stringContaining("has not verified a guest OS"),
-      });
-    },
-  );
-
-  test("checks the OpenAI queue wait", () => {
-    const codex = {
-      ...emptyProfileForm(),
-      name: "codex",
-      workloadKind: WorkloadKind.AGENT_SESSION,
-      agentIntegrationId: "i1",
-      maxQueueWaitMinutes: 10,
-    };
-    expect(
-      profileErrors(codex, AgentVendor.OPENAI_CODEX).maxQueueWaitMinutes,
-    ).toContain("5 minutes");
-  });
-
-  test.each([GuestOs.LINUX, GuestOs.MACOS])(
-    "accepts guest OS %s for Claude Code",
-    (guestOs) => {
-      const claude = {
-        ...emptyProfileForm(),
-        name: "claude",
-        workloadKind: WorkloadKind.AGENT_SESSION,
-        agentIntegrationId: "i1",
-        guestOs,
-      };
-      expect(
-        profileErrors(claude, AgentVendor.CLAUDE_CODE).guestOs,
-      ).toBeUndefined();
-    },
-  );
-
-  // The generic Windows rule runs before the vendor allowlist, so Windows is
-  // asserted by its own message and not as a Claude Code vendor error.
-  test("rejects Windows for Claude Code with the generic Windows error", () => {
-    const claude = {
-      ...emptyProfileForm(),
-      name: "claude",
-      workloadKind: WorkloadKind.AGENT_SESSION,
-      agentIntegrationId: "i1",
-      guestOs: GuestOs.WINDOWS,
-    };
-    expect(profileErrors(claude, AgentVendor.CLAUDE_CODE)).toEqual({
-      guestOs:
-        "Windows runner profiles are not supported yet. Select Linux or macOS.",
-    });
+    expect(profileErrors(base).name).toBeDefined();
   });
 
   test("masks only the changed mutable fields", () => {
@@ -1886,7 +1795,6 @@ describe("setup guide", () => {
     const none = {
       linkState: null,
       hasGitHubInstallation: false,
-      hasAgentIntegration: false,
       hasRunnerProfile: false,
     };
     expect(nextSetupStep(none)).toBe(SetupStep.LinkOwnSand);
@@ -1897,14 +1805,13 @@ describe("setup guide", () => {
       nextSetupStep({
         ...none,
         linkState: OwnSandLinkState.ACTIVE,
-        hasAgentIntegration: true,
+        hasGitHubInstallation: true,
       }),
     ).toBe(SetupStep.CreateRunnerProfile);
     expect(
       nextSetupStep({
         linkState: OwnSandLinkState.ACTIVE,
         hasGitHubInstallation: true,
-        hasAgentIntegration: false,
         hasRunnerProfile: true,
       }),
     ).toBe(SetupStep.Done);
@@ -1913,7 +1820,6 @@ describe("setup guide", () => {
   const unknown = {
     linkState: undefined,
     hasGitHubInstallation: undefined,
-    hasAgentIntegration: undefined,
     hasRunnerProfile: undefined,
   };
 
@@ -1929,11 +1835,10 @@ describe("setup guide", () => {
       SetupStep.LinkOwnSand,
     ],
     [
-      "neither work source",
+      "no GitHub installation",
       {
         linkState: OwnSandLinkState.ACTIVE,
         hasGitHubInstallation: false,
-        hasAgentIntegration: false,
       },
       SetupStep.ConnectWorkSource,
     ],
@@ -1947,33 +1852,15 @@ describe("setup guide", () => {
       SetupStep.CreateRunnerProfile,
     ],
     [
-      "an agent integration and no profile",
+      "a profile without GitHub",
       {
         linkState: OwnSandLinkState.ACTIVE,
-        hasAgentIntegration: true,
-        hasRunnerProfile: false,
-      },
-      SetupStep.CreateRunnerProfile,
-    ],
-    [
-      "an agent integration and a profile",
-      {
-        linkState: OwnSandLinkState.ACTIVE,
-        hasAgentIntegration: true,
+        hasGitHubInstallation: false,
         hasRunnerProfile: true,
       },
       SetupStep.Done,
     ],
     ["an unknown link", { hasGitHubInstallation: true }, undefined],
-    [
-      "an empty list and an unknown work source",
-      {
-        linkState: OwnSandLinkState.ACTIVE,
-        hasGitHubInstallation: false,
-        hasRunnerProfile: false,
-      },
-      undefined,
-    ],
     [
       "an unknown profile list",
       { linkState: OwnSandLinkState.ACTIVE, hasGitHubInstallation: true },
@@ -2087,31 +1974,26 @@ describe("dev session profiles without a maximum TTL", () => {
   };
 
   test("accepts an empty maximum TTL only for dev sessions", () => {
-    expect(profileErrorDescriptors(form, undefined)).toEqual({});
+    expect(profileErrorDescriptors(form)).toEqual({});
     expect(profileFromForm(form).maxTtl).toBeUndefined();
-    for (const workloadKind of [
-      WorkloadKind.GITHUB_JOB,
-      WorkloadKind.AGENT_SESSION,
-    ]) {
+    for (const workloadKind of [WorkloadKind.GITHUB_JOB]) {
       expect(
-        profileErrorDescriptors({ ...form, workloadKind }, undefined)
-          .maxTtlHours,
+        profileErrorDescriptors({ ...form, workloadKind }).maxTtlHours,
       ).toEqual(["profiles.form.maxTtlRequired"]);
     }
     for (const maxTtlHours of [0, -1, Number.NaN]) {
       expect(
-        profileErrorDescriptors({ ...form, maxTtlHours }, undefined)
-          .maxTtlHours,
+        profileErrorDescriptors({ ...form, maxTtlHours }).maxTtlHours,
       ).toEqual(["profiles.form.maxTtlRequired"]);
     }
   });
 
   test("limits the idle TTL to 7 days", () => {
     expect(
-      profileErrorDescriptors({ ...form, idleTtlMinutes: 10_080 }, undefined),
+      profileErrorDescriptors({ ...form, idleTtlMinutes: 10_080 }),
     ).toEqual({});
     const long = { ...form, idleTtlMinutes: 10_081 };
-    const errors = profileErrorDescriptors(long, undefined);
+    const errors = profileErrorDescriptors(long);
     expect(errors).toEqual({
       idleTtlMinutes: ["profiles.form.idleTtlTooLongWithoutMaxTtl"],
     });

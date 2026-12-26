@@ -2,7 +2,7 @@
 
 Delino is the monorepo for Delino services. It contains web apps, a desktop and mobile app, Go servers, SDKs, command-line tools, Connect RPC schemas and shared tooling.
 
-[Delino Gateway](oss/gateway/README.md) is a self-hosted AI gateway. Its Apache-2.0 executable includes the operator command and web console. See the [operator guide](oss/gateway/OPERATIONS.md) for installation settings and compatibility.
+[Delino Gateway](oss-servers/gateway/README.md) is a self-hosted AI gateway. Its Apache-2.0 executable includes the operator command and web console. See the [operator guide](oss-servers/gateway/OPERATIONS.md) for installation settings and compatibility.
 
 ## Releases
 
@@ -11,26 +11,21 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 | Product              | Releases                                                                                     | Changelog                                     |
 | -------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | Delino Gateway       | [`delino-gateway`](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | [Changelog](cmds/delino-gateway/CHANGELOG.md) |
-| OwnSand CLI          | [`ownsand-cli`](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)       | [Changelog](cmds/ownsand/CHANGELOG.md)        |
+| Delino CLI           | [`delino-cli`](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)         | [Changelog](cmds/delino/CHANGELOG.md)         |
 | OwnSand device agent | [`ownsand-agent`](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | [Changelog](cmds/ownsand-agent/CHANGELOG.md)  |
-| SandRun CLI          | [`sandrun-cli`](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)       | [Changelog](cmds/sandrun/CHANGELOG.md)        |
 
 ## Repository contents
 
-| Path             | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/`          | The `delino-site`, `delino-docs`, `accounts` and `ownsand` web apps, the SandRun web console in `apps/sandrun` (package `sandrun-console`), the SandCrew web console in `apps/sandcrew` (package `sandcrew-console`), the self-hosted Gateway web console in `apps/gateway`, the Gateway Cloud web console in `apps/gateway-cloud` and the `delidev` desktop and mobile app                                                                                                        |
-| `oss/`           | `oss/gateway/` contains the self-hosted Gateway core and Linux packaging tools. `oss/delidev/` contains the [DeliDev push relay](oss/delidev/README.md) and its [Firebase functions](oss/delidev/firebase/README.md).                                                                                                                                                                                                                                                              |
-| `servers/`       | The `gateway-api`, `accounts-api`, `delidev-api`, `ownsand-api` and `sandrun-api` Go servers                                                                                                                                                                                                                                                                                                                                                                                       |
-| `packages/`      | The shared React UI component package `delino-ui`, the React sign-in package `delino-auth`, the localization package `delino-i18n`, the BYOA packages `byoa-react` and `byoa-tauri` and the TypeScript SDKs `ownsand-sdk` and `sandrun-sdk`                                                                                                                                                                                                                                        |
-| `go/`            | The public Go package tree, including the Go SDKs `ownsand-sdk-go` in `go/ownsand` and `sandrun-sdk-go` in `go/sandrun`, and the BYOA packages in `go/byoa`                                                                                                                                                                                                                                                                                                                        |
-| `cmds/`          | The Go command-line tools `cmds/delino-gateway`, `cmds/ownsand`, `cmds/ownsand-agent`, `cmds/ownsand-guest`, `cmds/sandcrew-bridge`, `cmds/sandrun` and `cmds/byoa`. [BYOA](cmds/byoa/README.md) runs an installed coding agent with its user's login                                                                                                                                                                                                                              |
-| `protos/delino/` | Connect RPC schemas in `protos/delino/ownsand/v1`, `protos/delino/accounts/v1`, `protos/delino/gateway/v1`, `protos/delino/sandrun/v1`, `protos/delino/sandcrew/v1` and `protos/delino/delidev/v1` and the BYOA protocol in `protos/delino/byoa/v1`, with committed Go bindings and the TypeScript binding packages `@delino/ownsand-protos`, `@delino/accounts-protos`, `@delino/gateway-protos`, `@delino/sandrun-protos`, `@delino/sandcrew-protos` and `@delino/byoa-protocol` |
-| `crates/`        | The Rust crate `tauri-plugin-byoa`, which connects a Tauri app to the `byoa` command                                                                                                                                                                                                                                                                                                                                                                                               |
-
-The repository also contains shared instructions, skills, documentation and formatting tooling.
-
-The root Cargo workspace has two members: `apps/delidev/src-tauri` and `crates/tauri-plugin-byoa`.
+| Path                               | Contents                                                      |
+| ---------------------------------- | ------------------------------------------------------------- |
+| [`apps/`](apps/)                   | Web apps and the DeliDev desktop and mobile app               |
+| [`cmds/`](cmds/)                   | Command-line tools, agents and helpers                        |
+| [`crates/`](crates/)               | Rust plugin for BYOA in Tauri apps                            |
+| [`go/`](go/)                       | Public Go packages and SDKs                                   |
+| [`oss-servers/`](oss-servers/)     | Self-hosted Gateway                                           |
+| [`packages/`](packages/)           | Shared libraries and TypeScript SDKs                          |
+| [`protos/delino/`](protos/delino/) | Protocol definitions and generated Go and TypeScript bindings |
+| [`servers/`](servers/)             | Go API servers                                                |
 
 ## License
 
@@ -48,7 +43,7 @@ The `FSL-1.1-ALv2` directories contain the backend services (`servers/`), the Ow
 - You can use, change and redistribute it for any purpose other than a Competing Use, as defined in [servers/LICENSE](servers/LICENSE).
 - Each version becomes available under Apache-2.0 two years after its release.
 
-The OwnSand CLI in `cmds/ownsand/`, the SDKs and the Connect RPC schemas use Apache-2.0.
+The `delino` command in `cmds/delino/`, the SDKs and the Connect RPC schemas use Apache-2.0.
 
 [LICENSE-FSL](LICENSE-FSL) is a root copy of the FSL-1.1-ALv2 license files. It exists so that the GitHub license summary shows both licenses. Its terms apply only to `servers/`, `cmds/ownsand-agent/` and `cmds/ownsand-guest/`.
 
@@ -59,13 +54,13 @@ Vendored source, imported skills and bundled fonts retain their original license
 ### Requirements
 
 - Node.js 24.8.0 or newer. If you use nvm, run `nvm install` and `nvm use` from the repository root to select the release pinned in `.nvmrc`.
-- pnpm 10.26.2
+- pnpm 10.34.5
 - The Go toolchain that the root `go.mod` selects (Go 1.26.1 or later)
 - Git 2.32 or newer. The tooling tests that `pnpm test` runs isolate their fixture repositories with `GIT_CONFIG_GLOBAL`, which older Git ignores. See [Installation](docs/repository-workflow-contract.md#installation).
 
 The root `pnpm build`, `pnpm dev`, `pnpm lint` and `pnpm test` tasks also run the Go server scripts in `servers/accounts-api`, `servers/ownsand-api` and `servers/sandrun-api`. These scripts call `go`.
 
-To start the self-hosted Delino Gateway and its embedded console with `pnpm dev`, set `DATABASE_URL` and `MASTER_KEY` for a [local installation](oss/gateway/README.md#start-a-local-installation). Use the `/gateway` folder in the Infisical `dev` environment or export the settings in your shell. If the checkout has `.infisical.yaml`, Infisical values take precedence. Open <https://gateway.oss.localhost> or, with `PORTLESS=0`, <http://127.0.0.1:13800>. If either setting is missing or blank, `pnpm dev` skips the Gateway and starts the other apps.
+To start the self-hosted Delino Gateway and its embedded console with `pnpm dev`, set `DATABASE_URL` and `MASTER_KEY` for a [local installation](oss-servers/gateway/README.md#start-a-local-installation). Use the `/gateway` folder in the Infisical `dev` environment or export the settings in your shell. If the checkout has `.infisical.yaml`, Infisical values take precedence. Open <https://gateway.oss.localhost> or, with `PORTLESS=0`, <http://127.0.0.1:13800>. If either setting is missing or blank, `pnpm dev` skips the Gateway and starts the other apps.
 
 For [Gateway Cloud](docs/servers-gateway-api-contract.md#build-and-test), set `DATABASE_URL`, `MASTER_KEY` and `LOGTO_ISSUER` in `/servers/gateway-api` or in your shell. Run `pnpm --filter @servers/gateway-api dev` to serve the API at <http://127.0.0.1:18800>. For the [web console](docs/apps-delino-gateway-cloud-foundation.md#build-and-test), set the Logto values in `/apps/delino-gateway-cloud` or in your shell. Run `pnpm --filter @apps/gateway-cloud dev` and open <https://gateway.delino.localhost> or, with `PORTLESS=0`, <http://127.0.0.1:13900>.
 

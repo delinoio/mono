@@ -1,6 +1,6 @@
 # 빠른 시작
 
-이 가이드에서는 SandRun을 설정하고 개발 세션에서 명령을 실행합니다. 개발 세션에는 GitHub 조직이나 에이전트 공급업체가 필요 없으므로, 전체 설정을 가장 빠르게 확인하는 방법입니다.
+이 가이드에서는 SandRun을 설정하고 개발 세션에서 명령을 실행합니다.
 
 ## 시작하기 전에
 
@@ -53,18 +53,18 @@ OwnSand의 Linux 기본 이미지에는 BusyBox의 기본 명령만 있습니다
 
 ## 5. CLI 설치
 
-[SandRun CLI 릴리스](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)에서 컴퓨터에 맞는 파일을 다운로드합니다. 파일 이름은 `sandrun-<system>-<architecture>` 형식입니다. 릴리스에는 다운로드한 파일을 검증하는 데 쓰는 `SHA256SUMS`도 있습니다.
+[Delino CLI 릴리스](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)에서 컴퓨터에 맞는 파일을 다운로드합니다. 파일 이름은 `delino-<system>-<architecture>` 형식입니다. 릴리스에는 다운로드한 파일을 검증하는 데 쓰는 `SHA256SUMS`도 있습니다.
 
 Linux와 macOS에서는 다음과 같이 파일을 설치합니다.
 
 ```sh
-sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
-sandrun version
+sudo install -m 0755 delino-<system>-<architecture> /usr/local/bin/delino
+delino version
 ```
 
-Windows에서는 `sandrun-windows-<architecture>.exe`의 이름을 `sandrun.exe`로 변경하고 `PATH`에 있는 디렉터리로 옮깁니다.
+Windows에서는 `delino-windows-<architecture>.exe`의 이름을 `delino.exe`로 변경하고 `PATH`에 있는 디렉터리로 옮깁니다.
 
-`sandrun version`은 버전 번호를 출력합니다.
+`delino version`은 버전 번호를 출력합니다.
 
 ## 6. CLI에 키 전달
 
@@ -75,7 +75,7 @@ Bash에서는 다음과 같이 실행합니다.
 ```bash
 read -rs -p 'API key: ' SANDRUN_API_KEY
 export SANDRUN_API_KEY
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
 macOS의 기본 셸인 zsh에서는 첫 번째 줄만 다릅니다.
@@ -83,30 +83,30 @@ macOS의 기본 셸인 zsh에서는 첫 번째 줄만 다릅니다.
 ```sh
 read -rs 'SANDRUN_API_KEY?API key: '
 export SANDRUN_API_KEY
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
 PowerShell 7.1 이상에서는 다음과 같이 실행합니다.
 
 ```powershell
 $env:SANDRUN_API_KEY = Read-Host -Prompt 'API key' -MaskInput
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
-`sandrun org use`는 조직 ID를 기본값으로 저장합니다. 키가 담긴 변수는 현재 터미널에서만 사용할 수 있습니다.
+`delino sandrun org use`는 조직 ID를 기본값으로 저장합니다. 키가 담긴 변수는 현재 터미널에서만 사용할 수 있습니다.
 
 ## 7. 명령 실행
 
 1. 개발 세션용 프로필 목록을 조회합니다. 출력에 `linux-dev`가 있습니다.
 
    ```sh
-   sandrun session profiles
+   delino sandrun session profiles
    ```
 
 2. 개발 세션을 생성하고 실행될 때까지 기다립니다.
 
    ```sh
-   sandrun session create --wait 10m linux-dev
+   delino sandrun session create --wait 10m linux-dev
    ```
 
    명령은 세션 정보를 출력합니다. 상태는 `REQUEST_STATE_RUNNING`입니다. `dev_session_id` 값을 복사합니다.
@@ -114,7 +114,7 @@ sandrun org use <organization-id>
 3. Git 저장소의 디렉터리를 열고 그 안의 파일을 세션으로 복사합니다.
 
    ```sh
-   sandrun session sync <session-id>
+   delino sandrun session sync <session-id>
    ```
 
    출력의 마지막 줄에 파일 수가 표시됩니다. 예: `Uploaded 12, deleted 0 and skipped 0 files; sent 40960 bytes.`
@@ -122,13 +122,13 @@ sandrun org use <organization-id>
 4. 명령을 실행합니다. 명령은 작업 공간에서 시작하므로 내 파일 목록이 나옵니다.
 
    ```sh
-   sandrun session exec <session-id> -- ls -l
+   delino sandrun session exec <session-id> -- ls -l
    ```
 
 5. 세션을 삭제합니다.
 
    ```sh
-   sandrun session delete <session-id>
+   delino sandrun session delete <session-id>
    ```
 
 결과가 다르게 나오는 단계가 있으면 [문제 해결](/ko/guide/sandrun/troubleshooting)을 참조하세요.
@@ -137,5 +137,4 @@ sandrun org use <organization-id>
 
 - [러너 이미지](/ko/guide/sandrun/images)에서는 이미지에 도구를 추가하는 방법을 설명합니다.
 - [GitHub Actions](/ko/guide/sandrun/github-actions)에서는 GitHub 조직을 연결합니다.
-- [에이전트 세션](/ko/guide/sandrun/agent-sessions)에서는 Claude Code, Cursor 또는 Devin을 연결합니다.
 - [MCP 서버](/ko/guide/sandrun/mcp)를 사용하면 코딩 에이전트가 개발 세션을 사용할 수 있습니다.

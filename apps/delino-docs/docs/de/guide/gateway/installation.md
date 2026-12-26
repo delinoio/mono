@@ -56,7 +56,7 @@ Geben Sie immer eine Version an. Um die Version zu ändern, folgen Sie der [Upgr
 
 ## Aus dem Quellcode kompilieren {#build}
 
-Verwenden Sie dieses Verfahren für Systeme, für die es kein Release gibt, etwa macOS. Sie benötigen Git, Go 1.26.1 oder höher, Node.js 24 und pnpm 10.26.2.
+Verwenden Sie dieses Verfahren für Systeme, für die es kein Release gibt, etwa macOS. Sie benötigen Git, Go 1.26.1 oder höher, Node.js 24 und pnpm 10.34.5.
 
 ```sh
 git clone https://github.com/delinoio/mono.git

@@ -100,4 +100,4 @@ Consultar información específica:
 
 ## Licencia
 
-Delino Gateway utiliza la licencia Apache 2.0. El [código fuente](https://github.com/delinoio/mono/tree/main/oss/gateway) es público.
+Delino Gateway utiliza la licencia Apache 2.0. El [código fuente](https://github.com/delinoio/mono/tree/main/oss-servers/gateway) es público.

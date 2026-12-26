@@ -23,6 +23,6 @@ features:
     details: Convierta sus dispositivos Linux, macOS y Windows en una nube privada de sandboxes. Cada sandbox es una máquina virtual y su disco permanece en su dispositivo.
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: Ejecute trabajos de GitHub Actions, sesiones de agentes de programación y sesiones de desarrollo desde una única cola. Cada trabajo o sesión recibe un sandbox nuevo en sus dispositivos de OwnSand.
+    details: Ejecute trabajos de GitHub Actions y sesiones de desarrollo desde una única cola. Cada trabajo o sesión recibe un sandbox nuevo en sus dispositivos de OwnSand.
     link: https://docs.delino.io/guide/sandrun
 ---
