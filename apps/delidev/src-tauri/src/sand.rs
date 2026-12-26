@@ -246,6 +246,13 @@ impl Sand {
                 )
                 .await;
             let response = match response {
+                // The OS can close the app's connections while the user signs
+                // in through the browser. Keep the same grant and poll
+                // interval.
+                Err(e) if e.code == ErrorCode::Unreachable => {
+                    tracing::warn!(?e.code, "retrying interrupted device authorization poll");
+                    continue;
+                }
                 Err(e) if e.code == ErrorCode::TimedOut => {
                     interval = interval.saturating_mul(2);
                     continue;
@@ -469,6 +476,35 @@ mod tests {
             "https://tenant.test:3000/",
         ] {
             assert!(!config.verify(&Url::parse(url).unwrap()));
+        }
+    }
+
+    #[test]
+    fn resumes_device_authorization_after_a_dropped_connection() {
+        let fixture = Fixture::with_url(|url| {
+            vec![
+                ok(
+                    json!({"verification_uri":url,"user_code":"ABCD","device_code":"device","expires_in":60,"interval":1}),
+                ),
+                // Close the first poll's connection without a response.
+                String::new(),
+                respond(400, &[], r#"{"error":"authorization_pending"}"#),
+                ok(json!({"refresh_token":"granted"})),
+            ]
+        });
+        let sand = sand(&fixture);
+        tauri::async_runtime::block_on(async {
+            let id = Uuid::now_v7();
+            *sand.attempt.lock().await = Some(id);
+            let device = sand.device().await.unwrap();
+            assert_eq!(sand.poll(id, device).await.unwrap(), id);
+            assert_eq!(sand.session.lock().await.as_ref().unwrap().id, id);
+        });
+        let requests = fixture.received();
+        assert_eq!(requests.len(), 4);
+        for poll in &requests[1..] {
+            assert_eq!(poll.line, "POST /oidc/token");
+            assert!(poll.body.contains("device_code=device"));
         }
     }
 
