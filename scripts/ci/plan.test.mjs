@@ -1430,6 +1430,8 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "cmds/ownsand-agent/images/linux/.gitattributes",
     "cmds/ownsand-agent/package.json",
     "servers/sandflow-api/internal/sje/runtime.ts",
+    "servers/lino-api/internal/share/assets/sw.js",
+    "cmds/ownsand-agent/packaging/macos/postinstall",
     "go/example/testdata/case.golden",
     "cmds/example/internal/testdata/input.json",
     "internal/example/testdata/input.txt",
@@ -1464,6 +1466,7 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
   f.write("cmds/ownsand-agent/images/linux/kernel.config");
   f.write("cmds/ownsand-agent/images/linux/release-build.sh");
   f.write("cmds/ownsand-agent/images/linux/release-userland.sh");
+  f.write("cmds/ownsand-agent/packaging/macos/uninstall");
   f.write("cmds/ownsand-agent/images/other/build-rootfs.sh");
   f.write("cmds/ownsand-agent/images/other/fetch-kernel-source.sh");
   f.write("cmds/ownsand-agent/images/other/.gitattributes");

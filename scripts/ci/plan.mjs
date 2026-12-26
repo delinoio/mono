@@ -420,7 +420,8 @@ const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 // the RPC table of the OwnSand protos contract, so a change to that document
 // alone must select the Go checks. Every other document under `docs/` stays
 // unselected. `dockerfile_test.go` in `servers/ownsand-api/internal/config`
-// reads the Dockerfile of the service.
+// reads the Dockerfile of the service. `install_darwin_test.go` in
+// `cmds/ownsand-agent/packaging` runs the macOS `postinstall` script.
 const goTestInputs = new Set([
   "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",
   "cmds/ownsand-guest/LICENSE",
@@ -433,6 +434,7 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
   "cmds/ownsand-agent/images/linux/release-upload.sh",
   "cmds/ownsand-agent/package.json",
+  "cmds/ownsand-agent/packaging/macos/postinstall",
   "docs/protos-ownsand-api-contract.md",
   "servers/ownsand-api/Dockerfile",
 ]);
@@ -441,6 +443,11 @@ const goTestInputs = new Set([
 // `go:embed`. It is inside a server directory without a package manifest, so no
 // other selector makes a change to it run the Go checks.
 const sandflowRuntime = "servers/sandflow-api/internal/sje/runtime.ts";
+
+// The web share pages that the Lino share package embeds with `go:embed` and
+// serves in its tests. The other selectors treat them as server package files,
+// which run no Go check.
+const linoShareAssets = "servers/lino-api/internal/share/assets/";
 
 // The OwnSand macOS installer compiles and includes these files through cgo
 // on Darwin arm64.
@@ -467,6 +474,7 @@ export function isGoInput(path) {
     path === workspaceNodeHelper ||
     path === golangciConfig ||
     path === sandflowRuntime ||
+    path.startsWith(linoShareAssets) ||
     goNativeInputs.has(path) ||
     goTestInputs.has(path) ||
     goTestdata.test(path) ||
