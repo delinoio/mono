@@ -380,10 +380,13 @@ func (c *Control) handle(ctx context.Context, e events.Event, channels channelGe
 		if conn := s.Hub.Get(e.DeviceID); channels.includes(conn) {
 			_ = s.sendConfiguration(ctx, conn)
 		}
-	case events.KindAgentPolicyChanged:
+	case events.KindAgentPolicyChanged, events.KindAgentReleasesChanged:
 		var retryErr error
 		for _, conn := range s.Hub.All() {
-			if !channels.includes(conn) || conn.OrganizationID != e.OrganizationID || s.Hub.Live(conn.DeviceID) != conn {
+			if e.Kind == events.KindAgentPolicyChanged && conn.OrganizationID != e.OrganizationID {
+				continue
+			}
+			if !channels.includes(conn) || s.Hub.Live(conn.DeviceID) != conn {
 				continue
 			}
 			// Keep delivering to healthy channels. If a send closes the

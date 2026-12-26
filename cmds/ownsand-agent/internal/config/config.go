@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/delinoio/mono/cmds/internal/loglevel"
+	"github.com/delinoio/mono/cmds/ownsand-agent/releasemanifest"
 )
 
 // Environment variables of the agent.
@@ -100,7 +101,7 @@ func RunAPIURL(saved string) (string, bool) {
 // workflow publishes (deploy.updateManifest.publicUrl in
 // cmds/ownsand-agent/package.json). OWNSAND_AGENT_RELEASE_MANIFEST_URL
 // replaces it.
-const DefaultReleaseManifestURL = "https://releases.delino.io/ownsand-agent/manifest.json"
+const DefaultReleaseManifestURL = releasemanifest.DefaultURL
 
 // RuntimeKind selects the sandbox runtime backend.
 type RuntimeKind int

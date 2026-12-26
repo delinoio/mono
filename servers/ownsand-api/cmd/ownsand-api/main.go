@@ -161,8 +161,9 @@ func run() (runErr error) {
 	billingUnlinkCtx, stopBillingUnlinks := context.WithCancel(context.Background())
 	defer stopBillingUnlinks()
 	a, err := app.New(app.Options{
-		DB:     database,
-		Logger: logger,
+		DB:                database,
+		SyncAgentReleases: true,
+		Logger:            logger,
 		Logto: auth.NewLogtoValidator(auth.LogtoConfig{
 			Issuer:   cfg.LogtoIssuer,
 			Audience: cfg.LogtoAudience,
