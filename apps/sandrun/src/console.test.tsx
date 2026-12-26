@@ -303,6 +303,56 @@ async function click(element: HTMLElement) {
   await settle();
 }
 
+/**
+ * Keeps a dialog mounted after it closes, as a browser does while the exit
+ * animation runs. React ignores a click on a button that it already removed, so
+ * a test needs this to click a button of a dismissed dialog and reach its
+ * handler. Call it while the dialog is open, and call the returned function to
+ * end the animation, which removes the dialog.
+ */
+function holdDialogExit(dialog: HTMLElement) {
+  let finish = () => {};
+  const animation = {
+    finished: new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  } as unknown as Animation;
+  dialog.getAnimations = () => [animation];
+  // The UI SDK also ends the exit on a timer for the longest CSS duration.
+  // happy-dom computes empty durations, which would end the exit at once.
+  Object.assign(dialog.style, {
+    transitionDuration: "60s",
+    transitionDelay: "0s",
+    animationDuration: "0s",
+    animationDelay: "0s",
+  });
+  return async () => {
+    await act(async () => finish());
+    await waitFor(() => expect(dialog.isConnected).toBe(false));
+  };
+}
+
+/** A dismissed dialog that is still mounted, as `holdDialogExit` keeps it. */
+async function waitForDialogExit(dialog: HTMLElement) {
+  await waitFor(() => expect(dialog.hasAttribute("data-closed")).toBe(true));
+  // Let due timers run to show that the animation still holds the dialog.
+  await settle();
+  expect(dialog.isConnected).toBe(true);
+}
+
+/**
+ * Pages render these form dialogs only while they are open. A dismissal removes
+ * such a form at once and leaves no control that could submit. The other dialogs
+ * stay mounted while they exit, and their handlers still run.
+ */
+const UNMOUNTED_ON_DISMISSAL: ReadonlySet<string> = new Set([
+  "Create a runner profile",
+  editProfile.title,
+  "Change the runner group",
+  "Create an agent integration",
+  "Edit claude-team",
+]);
+
 async function type(element: HTMLElement, value: string) {
   await act(async () => {
     fireEvent.input(element, { target: { value } });
@@ -1119,11 +1169,15 @@ describe("leave organization confirmation", () => {
       name: leaveLabel,
     });
     const historyLength = window.history.length;
+    const endExit = holdDialogExit(first);
 
     setUserId(undefined);
+    await waitForDialogExit(first);
     await click(staleConfirm);
 
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(calls).toHaveLength(0);
+    await endExit();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(calls).toHaveLength(0);
     expect(invalidate).not.toHaveBeenCalled();
     expect(window.location.pathname).toBe(path);
@@ -1172,13 +1226,17 @@ describe("leave organization confirmation", () => {
       const staleConfirm = within(dialog).getByRole("button", {
         name: leaveLabel,
       });
+      const endExit = holdDialogExit(dialog);
 
       await refreshRole(Role.OWNER);
       const navigation = screen.getByRole("navigation", {
         name: "Organization",
       });
       await within(navigation).findByText("Owner");
+      await waitForDialogExit(dialog);
       await click(staleConfirm);
+      expect(calls).toHaveLength(0);
+      await endExit();
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(screen.queryByRole("button", { name: leaveLabel })).toBeNull();
       expect(calls).toHaveLength(0);
@@ -1324,7 +1382,11 @@ describe("member removal confirmation", () => {
     "dismisses the confirmation on %s until the user opens it again",
     async (change) => {
       const { fixture, queryClient, remove } = await openRemoval();
-      const oldConfirm = screen.getByRole("button", { name: "Remove member" });
+      const dialog = screen.getByRole("alertdialog");
+      const oldConfirm = within(dialog).getByRole("button", {
+        name: "Remove member",
+      });
+      const endExit = holdDialogExit(dialog);
       switch (change) {
         case "demotion":
           fixture.role = Role.MEMBER;
@@ -1337,14 +1399,16 @@ describe("member removal confirmation", () => {
           break;
       }
       await refetch(queryClient);
+      await waitForDialogExit(dialog);
       await waitFor(() => {
         expect(
           screen.queryByRole("button", { name: "Remove", hidden: true }),
         ).toBeNull();
-        expect(screen.queryByRole("alertdialog")).toBeNull();
       });
       await click(oldConfirm);
       expect(remove).not.toHaveBeenCalled();
+      await endExit();
+      expect(screen.queryByRole("alertdialog")).toBeNull();
 
       fixture.role = Role.ADMIN;
       fixture.members = [target];
@@ -3211,14 +3275,21 @@ describe("work management dialogs and organization role refresh", () => {
         await type(form.getByLabelText("Name"), "unsent-draft");
       }
       const submit = form.getByRole("button", { name: opening.action });
+      const endExit = holdDialogExit(dialog);
 
       await refreshRole(Role.MEMBER);
 
-      await waitFor(() => expect(dialog.isConnected).toBe(false));
+      if (UNMOUNTED_ON_DISMISSAL.has(opening.title)) {
+        await waitFor(() => expect(submit.isConnected).toBe(false));
+      } else {
+        await waitForDialogExit(dialog);
+        await click(submit);
+        expect(mutations).toEqual([]);
+        await endExit();
+      }
       expect(opener.queryByRole("button", { name: opening.opener })).toBeNull();
       expect(row.isConnected).toBe(true);
       expect(window.location.pathname).toBe(path);
-      await click(submit);
       expect(mutations).toEqual([]);
 
       await refreshRole(Role.ADMIN);
@@ -3610,10 +3681,18 @@ describe("integrations", () => {
       if (opening.opener === "Change runner group") {
         await form.findByRole("combobox", { name: "Runner group" });
       }
+      const endExit = holdDialogExit(dialog);
 
       await refreshRole(Role.MEMBER);
-      await waitFor(() => expect(screen.queryByRole(opening.role)).toBeNull());
-      expect(dialog.isConnected).toBe(false);
+      if (UNMOUNTED_ON_DISMISSAL.has(opening.title)) {
+        await waitFor(() => expect(submit.isConnected).toBe(false));
+      } else {
+        await waitForDialogExit(dialog);
+        await click(submit);
+        expect(mutations).toEqual([]);
+        await endExit();
+      }
+      expect(screen.queryByRole(opening.role)).toBeNull();
       expect(
         screen.getByRole("heading", { name: "Integrations" }),
       ).toBeTruthy();
@@ -3629,7 +3708,6 @@ describe("integrations", () => {
       ).toBeTruthy();
       expect(screen.getByText("acme-robotics · Active")).toBeTruthy();
       expect(screen.getByText("claude-team · Claude Code")).toBeTruthy();
-      await click(submit);
       expect(mutations).toEqual([]);
 
       await refreshRole(Role.ADMIN);
