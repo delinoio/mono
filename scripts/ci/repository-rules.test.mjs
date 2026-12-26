@@ -1297,26 +1297,17 @@ test("only the legacy server migrations may have a goose down section", (t) => {
   ]);
 });
 
-test("OSS projects carry Apache terms, notices and release instructions", (t) => {
+test("Apache-2.0 code under oss/ cannot import a server", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":
       "Owns `apps/demo/`, `internal/util/`, `oss/demo/` and `servers/demo/`.",
-    "LICENSE-APACHE": "Apache terms",
-    "oss/demo/LICENSE": "Other terms",
-    "oss/demo/NOTICE": "",
-    "oss/demo/console/package.json": '{"license":"FSL-1.1-ALv2"}',
     "oss/demo/demo.go":
       '// SPDX-License-Identifier: Apache-2.0\npackage demo\nimport "github.com/delinoio/mono/servers/demo"\n',
     "servers/demo/demo.go":
       '// SPDX-License-Identifier: FSL-1.1-ALv2\npackage demo\nimport "github.com/delinoio/mono/oss/demo"\n',
   });
-  assert.deepEqual(rulesOf(root).sort(), [
+  assert.deepEqual(rulesOf(root), [
     `${RuleKind.GoImportBoundary} oss/demo/demo.go`,
-    `${RuleKind.OssProject} oss/demo/LICENSE`,
-    `${RuleKind.OssProject} oss/demo/NOTICE`,
-    `${RuleKind.OssProject} oss/demo/README.md`,
-    `${RuleKind.OssProject} oss/demo/console/package.json`,
-    `${RuleKind.OssProject} oss/demo/packaging/README.md`,
   ]);
 });
 

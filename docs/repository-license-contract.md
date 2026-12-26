@@ -4,12 +4,6 @@
 
 Delino-owned source and future distributions use Apache-2.0, except the FSL-1.1-ALv2 directories described below. Root `LICENSE-APACHE` contains the complete terms and `NOTICE` identifies the copyright holder. New repository-owned manifests must declare Apache-2.0, or `FSL-1.1-ALv2` in an FSL-1.1-ALv2 directory.
 
-## Independent open source projects
-
-Use `oss/<project>/` for Apache-2.0 projects that ship independently. Keep each project's source, console and distribution tools together. Commands can live in `cmds/` and API schemas in `protos/delino/` with those of the other projects. Shared libraries and clients can stay in their existing directories. Hosted services stay in `servers/`.
-
-Each project includes a `README.md`, a copy of `LICENSE-APACHE` named `LICENSE`, a project `NOTICE` and release instructions in `packaging/README.md`. Declare Apache-2.0 in its package manifests. The repository checks these files and the [Go import boundaries](#code-sharing-across-licenses).
-
 ## FSL-1.1-ALv2 directories
 
 Source in these directories uses the Functional Source License, Version 1.1, ALv2 Future License (`FSL-1.1-ALv2`):
