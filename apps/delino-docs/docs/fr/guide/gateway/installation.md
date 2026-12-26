@@ -56,7 +56,7 @@ Indiquez toujours une version. Pour en changer, suivez la [procédure de mise à
 
 ## Compilation à partir du code source {#build}
 
-Utilisez cette procédure pour un système pour lequel aucune version n’est publiée, comme macOS. Vous avez besoin de Git, de Go 1.26.1 ou version ultérieure, de Node.js 24 et de pnpm 10.26.2.
+Utilisez cette procédure pour un système pour lequel aucune version n’est publiée, comme macOS. Vous avez besoin de Git, de Go 1.26.1 ou version ultérieure, de Node.js 24 et de pnpm 10.34.5.
 
 ```sh
 git clone https://github.com/delinoio/mono.git
