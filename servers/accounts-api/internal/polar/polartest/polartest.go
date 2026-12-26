@@ -486,16 +486,20 @@ func readJSONBody(r io.Reader) (map[string]any, error) {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Authorization") != "Bearer "+AccessToken || r.Header.Get("Polar-Version") != "2026-10" {
-		s.writeError(w, r, &Failure{Status: http.StatusUnauthorized, Code: "Unauthorized"})
-		return
-	}
+	authorized := r.Header.Get("Authorization") == "Bearer "+AccessToken && r.Header.Get("Polar-Version") == "2026-10"
 	// An unreadable or malformed body is reported after the failure rules and
 	// overrides, which keep precedence, and before any route changes state.
 	body, bodyErr := readJSONBody(r.Body)
 	_, isCharge := chargeRoute(r.Method, r.URL.Path)
 	s.mu.Lock()
 	s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, Body: body})
+	if !authorized {
+		// The history has the rejected request, but no failure rule or route
+		// sees it.
+		s.mu.Unlock()
+		s.writeError(w, r, &Failure{Status: http.StatusUnauthorized, Code: "Unauthorized"})
+		return
+	}
 	// The rule is a copy, so writeError reads it without the lock.
 	failure, hasFailure := longestMatchingRule(s.failures, r.Method, r.URL.Path)
 	if !hasFailure && isCharge && s.chargeFailure != nil {
