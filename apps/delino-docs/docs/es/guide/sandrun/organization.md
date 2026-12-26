@@ -13,7 +13,7 @@ Una organización de SandRun tiene sus propios miembros, claves, ajustes e histo
 | Eliminar una sesión de desarrollo                                                                   | Todas       | Todas         | Solo las propias |
 | Cancelar solicitudes y eliminar ejecutores                                                          | Sí          | Sí            | No               |
 | Modificar perfiles de ejecutor                                                                      | Sí          | Sí            | No               |
-| Modificar el vínculo con OwnSand, las instalaciones de GitHub y las integraciones de agentes        | Sí          | Sí            | No               |
+| Modificar el vínculo con OwnSand y las instalaciones de GitHub                                      | Sí          | Sí            | No               |
 | Invitar y eliminar miembros y cambiar roles                                                         | Sí          | Sí            | No               |
 | Modificar el límite de sesiones de desarrollo                                                       | Sí          | Sí            | No               |
 | Transferir la propiedad y eliminar la organización                                                  | Sí          | No            | No               |
@@ -41,7 +41,7 @@ Cuando una persona abandona la organización o se la elimina, SandRun realiza de
 - Revoca las claves de API personales y las invitaciones pendientes de esa persona en esta organización.
 - Finaliza las sesiones de desarrollo de esa persona y elimina sus entornos aislados.
 
-Los perfiles de ejecutor, las integraciones y el resto del trabajo no se ven afectados. Si la persona conocía la clave de API de OwnSand o alguna credencial de un proveedor, sustitúyala.
+Los perfiles de ejecutor, las integraciones y el resto del trabajo no se ven afectados. Si la persona conocía la clave de API de OwnSand, sustitúyala.
 
 El propietario no puede abandonar la organización ni ser eliminado. Primero debe transferir la propiedad.
 
@@ -70,7 +70,7 @@ SandRun registra las siguientes acciones:
 
 - la creación y eliminación de la organización, las transferencias de propiedad y los cambios de configuración
 - las invitaciones, las incorporaciones de miembros, los cambios de rol y las eliminaciones de miembros
-- los cambios en el vínculo con OwnSand, las instalaciones de GitHub, las integraciones de agentes y sus credenciales
+- los cambios en el vínculo con OwnSand, las instalaciones de GitHub y sus credenciales
 - los cambios en los perfiles de ejecutor
 - las solicitudes canceladas por un usuario y los ejecutores eliminados por un usuario
 - la creación y revocación de claves de API personales
@@ -91,9 +91,9 @@ Usted pasa a ser administrador. Solo el nuevo propietario puede devolverle la pr
 
 1. Abra **Configuración** y seleccione **Eliminar organización**.
 2. En cada organización de GitHub, desinstale la aplicación de GitHub de SandRun. SandRun no puede desinstalarla.
-3. Revoque la clave de API de OwnSand en la consola de OwnSand y las credenciales de los proveedores en sus respectivas plataformas.
+3. Revoque la clave de API de OwnSand en la consola de OwnSand.
 
-Si un dispositivo está sin conexión o un proveedor no responde, la eliminación puede fallar porque SandRun debe eliminar primero los entornos aislados y devolver las sesiones al proveedor. Vuelva a intentarlo más tarde.
+Si un dispositivo está sin conexión, la eliminación del entorno aislado puede fallar. Vuelva a intentarlo más tarde.
 
 La organización de OwnSand, sus dispositivos y sus plantillas no se ven afectados.
 

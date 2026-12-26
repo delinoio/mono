@@ -28,7 +28,20 @@ func (s Store) loadContext(ctx context.Context, _ time.Time) (*Credentials, erro
 	return s.loadWithin(ctx, readFile)
 }
 
-// loadWithin reads the credential file and stops waiting for the read when ctx
+func (s Store) loadWithin(ctx context.Context, read func(string) ([]byte, error)) (*Credentials, error) {
+	b, err := s.readWithin(ctx, read)
+	if err != nil {
+		return nil, err
+	}
+	return s.decode(b)
+}
+
+// readContext ignores retryDeadline for the reason of loadContext.
+func (s Store) readContext(ctx context.Context, _ time.Time) ([]byte, error) {
+	return s.readWithin(ctx, readFile)
+}
+
+// readWithin reads the credential file and stops waiting for the read when ctx
 // ends or after WaitLimit, whichever comes first.
 //
 // Workaround: a pending filesystem read cannot be interrupted, and os.File
@@ -37,7 +50,7 @@ func (s Store) loadContext(ctx context.Context, _ time.Time) (*Credentials, erro
 // filesystem returns, and its result is then discarded. The buffered channel
 // lets it exit without a receiver. Remove this when the Go runtime can cancel
 // a file read.
-func (s Store) loadWithin(ctx context.Context, read func(string) ([]byte, error)) (*Credentials, error) {
+func (s Store) readWithin(ctx context.Context, read func(string) ([]byte, error)) ([]byte, error) {
 	type result struct {
 		data []byte
 		err  error
@@ -52,7 +65,7 @@ func (s Store) loadWithin(ctx context.Context, read func(string) ([]byte, error)
 	defer limit.Stop()
 	select {
 	case r := <-done:
-		return s.load(func(string) ([]byte, error) { return r.data, r.err })
+		return s.read(func(string) ([]byte, error) { return r.data, r.err })
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-limit.C:

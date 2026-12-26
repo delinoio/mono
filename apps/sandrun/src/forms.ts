@@ -14,7 +14,6 @@ import {
   FieldMaskSchema,
 } from "@bufbuild/protobuf/wkt";
 import {
-  AgentVendor,
   GuestOs,
   NetworkMode,
   Priority,
@@ -25,18 +24,13 @@ import {
   RunnerProfileSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { isUuidV7 } from "sandrun-sdk";
-import type { Localizer, MessageKey, Translate } from "./i18n.ts";
-import { getVerifiedCodexGuestOses } from "./verified-codex-guest-oses.ts";
+import type { Localizer, Translate } from "./i18n.ts";
 
 export const MINUTE_MS = 60_000;
 export const HOUR_MS = 60 * MINUTE_MS;
 export const MAX_TTL_MS = 7 * 24 * HOUR_MS;
 export const MAX_QUEUE_WAIT_MS = 24 * HOUR_MS;
-export const OPENAI_MAX_QUEUE_WAIT_MS = 5 * MINUTE_MS;
 export const MAX_WARM_COUNT = 10;
-/** The catalog key of the notice that no guest OS runs OpenAI Codex yet. */
-export const CODEX_GUEST_OS_UNAVAILABLE: MessageKey =
-  "profiles.form.codexGuestOsUnavailable";
 
 // Runner profile resource limits from servers/sandrun-api/internal/profile/validate.go.
 export const MAX_VCPU_COUNT = 1024;
@@ -90,7 +84,6 @@ export enum SourceKind {
 export interface ProfileFormValues {
   name: string;
   workloadKind: WorkloadKind;
-  agentIntegrationId: string;
   workspacePath: string;
   guestOs: GuestOs;
   sourceKind: SourceKind;
@@ -120,7 +113,6 @@ export function emptyProfileForm(): ProfileFormValues {
   return {
     name: "",
     workloadKind: WorkloadKind.GITHUB_JOB,
-    agentIntegrationId: "",
     workspacePath: "",
     guestOs: GuestOs.LINUX,
     sourceKind: SourceKind.BaseImage,
@@ -135,16 +127,6 @@ export function emptyProfileForm(): ProfileFormValues {
     warmCount: 0,
   };
 }
-
-/** The guest OSes supported by vendors other than OpenAI Codex. */
-const VENDOR_GUEST_OSES: Readonly<
-  Record<Exclude<AgentVendor, AgentVendor.OPENAI_CODEX>, readonly GuestOs[]>
-> = {
-  [AgentVendor.UNSPECIFIED]: [],
-  [AgentVendor.CLAUDE_CODE]: [GuestOs.LINUX, GuestOs.MACOS],
-  [AgentVendor.CURSOR]: [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS],
-  [AgentVendor.DEVIN]: [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS],
-};
 
 // Keep these checks in sync with ValidWorkspacePath in the control plane.
 export function workspacePathIssue(
@@ -420,9 +402,7 @@ export function clearedTtlComparisonError(
   ) {
     return errors;
   }
-  // The TTL rules do not depend on the vendor, which only selects the queue
-  // wait limit and the Guest OS rules.
-  const current = profileErrors(values, undefined);
+  const current = profileErrors(values);
   if (
     current.idleTtlMinutes !== undefined ||
     current.maxTtlHours !== undefined
@@ -434,23 +414,11 @@ export function clearedTtlComparisonError(
 
 /**
  * Returns the field errors of a runner profile form as untranslated
- * descriptors, or an empty object. `vendor` is the vendor of the selected
- * agent integration.
+ * descriptors, or an empty object.
  */
-export function profileErrors(
-  values: ProfileFormValues,
-  vendor: AgentVendor | undefined,
-): ProfileErrors {
+export function profileErrors(values: ProfileFormValues): ProfileErrors {
   const WHOLE_MILLISECONDS: ProfileError = ["profiles.form.wholeMilliseconds"];
   const errors: ProfileErrors = {};
-  const agentVendor =
-    values.workloadKind === WorkloadKind.AGENT_SESSION ? vendor : undefined;
-  const codex = agentVendor === AgentVendor.OPENAI_CODEX;
-  const guestOses = codex
-    ? getVerifiedCodexGuestOses()
-    : agentVendor === undefined
-      ? undefined
-      : VENDOR_GUEST_OSES[agentVendor];
   if (
     values.name.length < 1 ||
     values.name.length > 40 ||
@@ -458,29 +426,17 @@ export function profileErrors(
   ) {
     errors.name = ["profiles.form.nameInvalid", { example: "linux-build" }];
   }
-  if (
-    values.workloadKind === WorkloadKind.AGENT_SESSION &&
-    values.agentIntegrationId === ""
-  ) {
-    errors.agentIntegrationId = ["profiles.form.integrationRequired"];
-  }
   if (values.workloadKind === WorkloadKind.DEV_SESSION) {
     const issue = workspacePathIssue(values.guestOs, values.workspacePath);
     if (issue !== undefined) errors.workspacePath = issue;
   }
-  if (codex && guestOses?.length === 0) {
-    errors.guestOs = [CODEX_GUEST_OS_UNAVAILABLE];
-  } else if (values.guestOs === GuestOs.UNSPECIFIED) {
+  if (values.guestOs === GuestOs.UNSPECIFIED) {
     errors.guestOs = ["profiles.form.guestOsRequired"];
   } else if (values.guestOs === GuestOs.WINDOWS) {
     // The API rejects every Windows profile: OwnSand Windows guests need NONE
     // networking and SandRun requires OUTBOUND. Remove this rule together
     // with the API rejection when SandRun supports Windows guests again.
     errors.guestOs = ["profiles.form.guestOsWindowsUnsupported"];
-  } else if (guestOses && !guestOses.includes(values.guestOs)) {
-    errors.guestOs = codex
-      ? ["profiles.form.guestOsNotVerified"]
-      : ["profiles.form.guestOsUnsupported"];
   }
   if (values.sourceKind === SourceKind.Template) {
     const templateId = values.templateId.trim();
@@ -541,14 +497,10 @@ export function profileErrors(
   } else if (errors.idleTtlMinutes === undefined && idleTtlMs > maxTtlMs) {
     errors.idleTtlMinutes = [IDLE_TTL_TOO_LONG];
   }
-  const limit = codex ? OPENAI_MAX_QUEUE_WAIT_MS : MAX_QUEUE_WAIT_MS;
   if (!positive(values.maxQueueWaitMinutes)) {
     errors.maxQueueWaitMinutes = ["profiles.form.maxQueueWaitRequired"];
-  } else if (maxQueueWaitMs > limit) {
-    errors.maxQueueWaitMinutes =
-      limit === OPENAI_MAX_QUEUE_WAIT_MS
-        ? ["profiles.form.maxQueueWaitOpenAi"]
-        : ["profiles.form.maxQueueWaitTooLong"];
+  } else if (maxQueueWaitMs > MAX_QUEUE_WAIT_MS) {
+    errors.maxQueueWaitMinutes = ["profiles.form.maxQueueWaitTooLong"];
   } else if (!Number.isInteger(maxQueueWaitMs)) {
     errors.maxQueueWaitMinutes = WHOLE_MILLISECONDS;
   }
@@ -630,10 +582,6 @@ export function profileFromForm(values: ProfileFormValues): RunnerProfile {
   return create(RunnerProfileSchema, {
     name: values.name,
     workloadKind: values.workloadKind,
-    agentIntegrationId:
-      values.workloadKind === WorkloadKind.AGENT_SESSION
-        ? values.agentIntegrationId
-        : "",
     workspacePath:
       values.workloadKind === WorkloadKind.DEV_SESSION
         ? values.workspacePath
@@ -666,7 +614,6 @@ export function formFromProfile(profile: RunnerProfile): ProfileFormValues {
   return {
     name: profile.name,
     workloadKind: profile.workloadKind,
-    agentIntegrationId: profile.agentIntegrationId,
     workspacePath: profile.workspacePath,
     guestOs: profile.guestOs,
     sourceKind:
@@ -710,7 +657,7 @@ function hours(ms: number | undefined): number | null {
 
 /**
  * The field mask of an update: the paths of the mutable fields that differ
- * from the stored profile. `workload_kind` and `agent_integration_id` never
+ * from the stored profile. `workload_kind` never
  * change after creation, so they are never in the mask.
  */
 export function profileUpdateMask(

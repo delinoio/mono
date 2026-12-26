@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
-import { AgentIntegrationService } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { RequestState } from "@delino/sandrun-protos/v1/common_pb";
 import { ApiKeyService } from "@delino/sandrun-protos/v1/api_key_pb";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
@@ -50,10 +49,6 @@ const iteratorCases = {
   gitHubInstallations: {
     path: `${RPC_PREFIX}GitHubService/ListGitHubInstallations`,
     item: { installationId: "installation" },
-  },
-  agentIntegrations: {
-    path: `${RPC_PREFIX}AgentIntegrationService/ListAgentIntegrations`,
-    item: { agentIntegrationId: "integration" },
   },
   runnerProfiles: {
     path: `${RPC_PREFIX}RunnerProfileService/ListRunnerProfiles`,
@@ -431,7 +426,6 @@ describe("pagination", () => {
       MemberService,
       OwnSandLinkService,
       GitHubService,
-      AgentIntegrationService,
       RunnerProfileService,
       WorkService,
       ApiKeyService,
@@ -481,12 +475,6 @@ describe("pagination", () => {
           listGitHubInstallations: () => ({
             ...lastPage,
             installations: [iteratorCases.gitHubInstallations.item],
-          }),
-        });
-        router.service(AgentIntegrationService, {
-          listAgentIntegrations: () => ({
-            ...lastPage,
-            integrations: [iteratorCases.agentIntegrations.item],
           }),
         });
         router.service(RunnerProfileService, {

@@ -31,16 +31,8 @@ import (
 // every session time zone.
 const (
 	// endedRequestsRetentionSQL deletes ended requests more than 30 days after
-	// their end time, unless a vendor claim is still held. The poller and
-	// organization teardown need the request to release a held claim.
-	// Migration 00005_agent_claims.sql stores ClaimHeld as state 1.
-	endedRequestsRetentionSQL = `
-		DELETE FROM requests
-		WHERE end_time < $1::timestamptz - interval '720 hours'
-		  AND NOT EXISTS (
-			SELECT 1 FROM agent_claims
-			WHERE agent_claims.request_id = requests.request_id AND agent_claims.state = 1
-		  )`
+	// their end time.
+	endedRequestsRetentionSQL = "DELETE FROM requests WHERE end_time < $1::timestamptz - interval '720 hours'"
 	// endedRunnersRetentionSQL deletes ended runners more than 30 days after
 	// their end time, unless their sandbox still has to be cleaned up.
 	endedRunnersRetentionSQL = "DELETE FROM runners WHERE end_time < $1::timestamptz - interval '720 hours' AND NOT sandbox_cleanup"
@@ -80,11 +72,11 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 			return e.cleanUpOrganizationRunners(ctx, orgID, DeleteOwnSandUnlink)
 		},
 		InTx: func(ctx context.Context, tx pgx.Tx, orgID string) (func(context.Context), error) {
-			ended, err := e.endOpenTx(ctx, tx, orgID, "", RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED})
+			_, err := e.endOpenTx(ctx, tx, orgID, "", RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED})
 			if err != nil {
 				return nil, err
 			}
-			return func(ctx context.Context) { e.releaseClaims(ctx, ended) }, nil
+			return nil, nil
 		},
 	})
 	profiles.OnDeletion(profile.DeletionHook{
@@ -119,7 +111,6 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 					return api.OrganizationDeletionSteps{}, err
 				}
 			}
-			var ended []*Request
 			return api.OrganizationDeletionSteps{
 				PrepareContext: cleanupCtx,
 				Abort:          abort,
@@ -131,14 +122,11 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 						return err
 					}
 					var err error
-					ended, err = e.endOpenTx(ctx, tx, d.OrganizationID, "", RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER})
+					_, err = e.endOpenTx(ctx, tx, d.OrganizationID, "", RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER})
 					if err != nil {
 						return err
 					}
 					return e.checkNoPendingCleanupTx(ctx, tx, d.OrganizationID)
-				},
-				AfterCommit: func(ctx context.Context) {
-					e.releaseClaims(ctx, ended)
 				},
 			}, nil
 		},
@@ -178,11 +166,6 @@ func (e *Engine) claimProfileWorkTx(ctx context.Context, tx pgx.Tx, orgID, profi
 	}
 	return func(ctx context.Context) {
 		for _, d := range deletions {
-			// Claim releases are quick and must complete, so they ignore
-			// cancellation.
-			if d.ended != nil && d.prevReq != reqRunning {
-				e.releaseClaim(context.WithoutCancel(ctx), d.ended)
-			}
 			e.kickRunner(d.runner.ID)
 			e.Kick(orgID)
 		}
@@ -192,7 +175,7 @@ func (e *Engine) claimProfileWorkTx(ctx context.Context, tx pgx.Tx, orgID, profi
 func (e *Engine) deleteProfileWorkTx(ctx context.Context, tx pgx.Tx, orgID, profileID string) (func(context.Context), error) {
 	// GitHub can bind a waiting runner while holding its request lock.
 	// Lock queued requests before runners to use the same order.
-	ended, err := e.endQueuedTx(ctx, tx, orgID, profileID, RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED})
+	_, err := e.endQueuedTx(ctx, tx, orgID, profileID, RequestEnd{State: reqCanceled, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_PROFILE_DELETED})
 	if err != nil {
 		return nil, err
 	}
@@ -217,13 +200,6 @@ func (e *Engine) deleteProfileWorkTx(ctx context.Context, tx pgx.Tx, orgID, prof
 		deletions = append(deletions, d)
 	}
 	return func(ctx context.Context) {
-		// Claim releases are quick and must complete, so they ignore
-		// cancellation. The inline sandbox deletions stop when the profile
-		// deletion request ends: the committed DELETING runners keep their
-		// state and the reconciler finishes them.
-		for _, r := range ended {
-			e.releaseClaim(context.WithoutCancel(ctx), r)
-		}
 		for _, d := range deletions {
 			if ctx.Err() != nil {
 				return
@@ -231,14 +207,6 @@ func (e *Engine) deleteProfileWorkTx(ctx context.Context, tx pgx.Tx, orgID, prof
 			e.FinishDeletionScoped(ctx, d)
 		}
 	}, nil
-}
-
-func (e *Engine) releaseClaims(ctx context.Context, requests []*Request) {
-	for _, r := range requests {
-		if r.State == reqCanceled {
-			e.releaseClaim(ctx, r)
-		}
-	}
 }
 
 // cleanUpOrganizationRunners runs before the organization loses its OwnSand
@@ -318,7 +286,7 @@ func (e *Engine) cleanUpRunners(ctx context.Context, orgID string, cause DeleteC
 		if err := api.CheckTeardown(ctx); err != nil {
 			return err
 		}
-		r, err := e.deleteRunnerMatching(ctx, context.WithoutCancel(ctx), orgID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, cause, match)
+		r, err := e.deleteRunnerMatching(ctx, orgID, r.ID, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, cause, match)
 		if err != nil {
 			if isCode(err, connect.CodeNotFound) {
 				// OwnSand rejected the creation and the dispatcher removed

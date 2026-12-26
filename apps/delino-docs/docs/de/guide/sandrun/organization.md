@@ -13,7 +13,7 @@ Eine Organisation in SandRun hat eigene Mitglieder, Schlüssel, Einstellungen un
 | Eine Entwicklungssitzung löschen                                                           | Alle    | Alle   | Nur eigene |
 | Anfragen abbrechen und Runner löschen                                                      | Ja      | Ja     | Nein       |
 | Runner-Profile ändern                                                                      | Ja      | Ja     | Nein       |
-| Die OwnSand-Verknüpfung, GitHub-Installationen und Agenten-Integrationen ändern            | Ja      | Ja     | Nein       |
+| Die OwnSand-Verknüpfung und GitHub-Installationen ändern                                   | Ja      | Ja     | Nein       |
 | Mitglieder einladen und entfernen sowie Rollen ändern                                      | Ja      | Ja     | Nein       |
 | Das Limit für Entwicklungssitzungen ändern                                                 | Ja      | Ja     | Nein       |
 | Die Inhaberschaft übertragen und die Organisation löschen                                  | Ja      | Nein   | Nein       |
@@ -41,7 +41,7 @@ Wenn eine Person die Organisation verlässt oder entfernt wird, führt SandRun s
 - SandRun widerruft die persönlichen API-Schlüssel und die ausstehenden Einladungen der Person in dieser Organisation.
 - SandRun beendet die Entwicklungssitzungen der Person und löscht ihre Sandboxes.
 
-Runner-Profile, Integrationen und andere Arbeiten sind davon nicht betroffen. Wenn die Person den OwnSand-API-Schlüssel oder Zugangsdaten eines Anbieters kannte, ersetzen Sie diese.
+Runner-Profile, Integrationen und andere Arbeiten sind davon nicht betroffen. Ersetzen Sie den OwnSand-API-Schlüssel, wenn die Person ihn kannte.
 
 Der Inhaber kann die Organisation weder verlassen noch aus ihr entfernt werden. Übertragen Sie zuerst die Inhaberschaft.
 
@@ -70,7 +70,7 @@ SandRun protokolliert folgende Aktionen:
 
 - Erstellung und Löschung der Organisation, Übertragung der Inhaberschaft und Änderungen der Einstellungen
 - Einladungen, neue Mitglieder, Rollenänderungen und Entfernungen von Mitgliedern
-- Änderungen an der OwnSand-Verknüpfung, an GitHub-Installationen, Agenten-Integrationen und den zugehörigen Zugangsdaten
+- Änderungen an der OwnSand-Verknüpfung, an GitHub-Installationen und den zugehörigen Zugangsdaten
 - Änderungen an Runner-Profilen
 - von Benutzern abgebrochene Anfragen und gelöschte Runner
 - Erstellung und Widerruf persönlicher API-Schlüssel
@@ -91,9 +91,9 @@ Sie werden Admin. Nur der neue Inhaber kann Ihnen die Inhaberschaft zurücküber
 
 1. Öffnen Sie **Einstellungen** und wählen Sie **Organisation löschen**.
 2. Deinstallieren Sie die SandRun GitHub App in jeder GitHub-Organisation. SandRun kann sie nicht deinstallieren.
-3. Widerrufen Sie den OwnSand-API-Schlüssel in der OwnSand-Konsole und die Zugangsdaten der Anbieter bei den jeweiligen Anbietern.
+3. Widerrufen Sie den OwnSand-API-Schlüssel in der OwnSand-Konsole.
 
-Wenn ein Gerät offline ist oder ein Anbieter nicht antwortet, kann die Löschung fehlschlagen, da SandRun zuerst die Sandboxes löschen und die Sitzungen an den Anbieter zurückgeben muss. Versuchen Sie es später erneut.
+Wenn ein Gerät offline ist, kann das Löschen der Sandbox fehlschlagen. Versuchen Sie es später erneut.
 
 Die OwnSand-Organisation, ihre Geräte und ihre Vorlagen sind davon nicht betroffen.
 

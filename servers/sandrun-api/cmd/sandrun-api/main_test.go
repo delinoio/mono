@@ -667,20 +667,3 @@ func TestServerClosesConnectionWithBlockedWrites(t *testing.T) {
 		t.Fatalf("HTTP2 config = %+v, want WriteByteTimeout %v", srv.HTTP2, writeByteTimeout)
 	}
 }
-
-// TestHookMode: the binary is the spawn-runner hook under the hook name
-// (the link in the hooks directory) or with it as the first argument.
-func TestHookMode(t *testing.T) {
-	for args, want := range map[string]bool{
-		"/tmp/tc1/hooks/spawn-runner":               true,
-		"/usr/local/bin/sandrun-api spawn-runner":   true,
-		"/usr/local/bin/sandrun-api":                false,
-		"/usr/local/bin/sandrun-api serve --x=y":    false,
-		"spawn-runner-other":                        false,
-		"/usr/local/bin/sandrun-api x spawn-runner": false,
-	} {
-		if got := hookMode(strings.Fields(args)); got != want {
-			t.Errorf("%q: %v", args, got)
-		}
-	}
-}

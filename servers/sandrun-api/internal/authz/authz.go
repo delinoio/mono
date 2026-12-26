@@ -29,8 +29,7 @@ const (
 	ActionManageMembers
 	// ActionLeave: remove the caller's own membership.
 	ActionLeave
-	// ActionManageIntegrations: the OwnSand link, GitHub installations,
-	// agent integrations and their credentials.
+	// ActionManageIntegrations: the OwnSand link and GitHub installations.
 	ActionManageIntegrations
 	// ActionManageRunnerProfiles: create, change and delete runner profiles.
 	ActionManageRunnerProfiles

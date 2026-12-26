@@ -1,6 +1,6 @@
 # Quickstart
 
-This guide sets up SandRun and runs a command in a dev session. A dev session needs no GitHub organization and no agent vendor, so it is the fastest way to check the whole setup.
+This guide sets up SandRun and runs a command in a dev session.
 
 ## Before you start
 
@@ -137,5 +137,4 @@ If a step gives a different result, see [Troubleshooting](/guide/sandrun/trouble
 
 - [Runner images](/guide/sandrun/images) explains how to add your tools to the image.
 - [GitHub Actions](/guide/sandrun/github-actions) connects a GitHub organization.
-- [Agent sessions](/guide/sandrun/agent-sessions) connects Claude Code, Cursor or Devin.
 - [MCP server](/guide/sandrun/mcp) lets a coding agent use dev sessions.

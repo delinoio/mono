@@ -6,7 +6,7 @@ SandCrew is a coding-agent session product. A member of a [SandRun](project-sand
 
 SandCrew does not implement an agent harness (agent loop, tools, context compaction or model calls). It runs the agents of the vendors through the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP), and it uses SandRun dev sessions as its executor. A session needs only a vendor credential of the user or the organization (an API key or a subscription token), not an Enterprise, Team or Outposts plan of the vendor.
 
-Problem: the SandRun `AGENT_SESSION` workload is vendor-initiated. The vendor sends the demand, and the session UI and the harness stay at the vendor. Each of these integrations needs an upper-tier vendor plan. SandCrew is user-initiated: the user starts the session in SandCrew, and SandCrew shows the transcript.
+A user starts each session in SandCrew and reads the transcript there. SandCrew connects to the vendor harness over ACP and uses a SandRun dev session for execution.
 
 The first version (MVP) supports Claude Code and OpenAI Codex on Linux, macOS and Windows guests. Cursor and Devin come after the MVP. Other ACP agents can be added with a new vendor value, a pinned agent installation in the bridge and no server change.
 
@@ -49,7 +49,7 @@ The project has one hosted server deployable (the control plane), one static sit
 
 ```
 OwnSand  : sandboxes (knows nothing about GitHub or agent vendors)
-SandRun  : queue, scheduling, CI jobs, vendor agent sessions, dev sessions (knows nothing about ACP or transcripts)
+SandRun  : queue, scheduling, CI jobs, dev sessions (knows nothing about ACP or transcripts)
 SandCrew : ACP sessions, transcripts, chat UI
 ```
 

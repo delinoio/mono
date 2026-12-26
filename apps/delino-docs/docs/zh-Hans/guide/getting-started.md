@@ -4,12 +4,12 @@
 
 ## 选择产品
 
-| 任务                                       | 产品                                                                               |
-| ------------------------------------------ | ---------------------------------------------------------------------------------- |
-| 通过一个端点发送模型请求                   | [Delino Gateway](/zh-Hans/guide/gateway)                                           |
-| 在自己的设备上创建隔离沙箱                 | [OwnSand](/zh-Hans/guide/ownsand)                                                  |
-| 在设备上运行 CI 作业、编程智能体或开发会话 | 先使用 [OwnSand](/zh-Hans/guide/ownsand)，再使用 [SandRun](/zh-Hans/guide/sandrun) |
-| 为桌面应用添加编程智能体                   | [BYOA](/zh-Hans/guide/byoa)                                                        |
+| 任务                           | 产品                                                                               |
+| ------------------------------ | ---------------------------------------------------------------------------------- |
+| 通过一个端点发送模型请求       | [Delino Gateway](/zh-Hans/guide/gateway)                                           |
+| 在自己的设备上创建隔离沙箱     | [OwnSand](/zh-Hans/guide/ownsand)                                                  |
+| 在设备上运行 CI 作业或开发会话 | 先使用 [OwnSand](/zh-Hans/guide/ownsand)，再使用 [SandRun](/zh-Hans/guide/sandrun) |
+| 为桌面应用添加编程智能体       | [BYOA](/zh-Hans/guide/byoa)                                                        |
 
 ## 检查所需条件
 

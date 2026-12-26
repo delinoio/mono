@@ -7,13 +7,11 @@ import {
   timestampMs,
 } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { AgentCredential } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import {
   AuditAction,
   AuditTargetKind,
 } from "@delino/sandrun-protos/v1/audit_pb";
 import {
-  AgentVendor,
   ApiKeyState,
   DeviceState,
   GitHubInstallationState,
@@ -29,7 +27,6 @@ import {
   RunnerState,
   WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
-import { agentIntegrationListCycleError } from "./api.ts";
 import type { Localizer, MessageKey, Translate } from "./i18n.ts";
 
 const UNKNOWN = "enum.unknown";
@@ -57,6 +54,7 @@ export const labels = {
   workloadKind: {
     [WorkloadKind.UNSPECIFIED]: UNKNOWN,
     [WorkloadKind.GITHUB_JOB]: "enum.workloadKind.githubJob",
+    // Retired sessions can still appear in request and runner history.
     [WorkloadKind.AGENT_SESSION]: "enum.workloadKind.agentSession",
     [WorkloadKind.DEV_SESSION]: "enum.workloadKind.devSession",
   },
@@ -149,16 +147,6 @@ export const labels = {
     [DeviceState.ONLINE]: "enum.deviceState.online",
     [DeviceState.OFFLINE]: "enum.deviceState.offline",
   },
-  credential: {
-    [AgentCredential.UNSPECIFIED]: UNKNOWN,
-    [AgentCredential.ENVIRONMENT_KEY]: "enum.credential.environmentKey",
-    [AgentCredential.SERVICE_ACCOUNT_API_KEY]:
-      "enum.credential.serviceAccountApiKey",
-    [AgentCredential.WEBHOOK_SECRET]: "enum.credential.webhookSecret",
-    [AgentCredential.API_TOKEN]: "enum.credential.apiToken",
-    [AgentCredential.OUTPOST_TOKEN]: "enum.credential.outpostToken",
-    [AgentCredential.API_KEY]: "enum.credential.apiKey",
-  },
   auditAction: {
     [AuditAction.UNSPECIFIED]: UNKNOWN,
     [AuditAction.ORGANIZATION_CREATED]: "enum.auditAction.organizationCreated",
@@ -233,7 +221,6 @@ export const labels = {
   gitHubInstallationState: Record<GitHubInstallationState, MessageKey>;
   apiKeyState: Record<ApiKeyState, MessageKey>;
   deviceState: Record<DeviceState, MessageKey>;
-  credential: Record<AgentCredential, MessageKey>;
   auditAction: Record<AuditAction, MessageKey>;
   auditTargetKind: Record<AuditTargetKind, MessageKey>;
 };
@@ -251,30 +238,12 @@ export function enumLabel(
   return keys[value] ?? UNKNOWN;
 }
 
-/** Vendor names, which stay untranslated in every language. */
-const VENDOR_NAMES = {
-  [AgentVendor.CLAUDE_CODE]: "Claude Code",
-  [AgentVendor.CURSOR]: "Cursor",
-  [AgentVendor.OPENAI_CODEX]: "OpenAI Codex",
-  [AgentVendor.DEVIN]: "Devin",
-} as const satisfies Record<
-  Exclude<AgentVendor, AgentVendor.UNSPECIFIED>,
-  string
->;
-
 /** Guest OS names, which stay untranslated in every language. */
 const GUEST_OS_NAMES = {
   [GuestOs.LINUX]: "Linux",
   [GuestOs.MACOS]: "macOS",
   [GuestOs.WINDOWS]: "Windows",
 } as const satisfies Record<Exclude<GuestOs, GuestOs.UNSPECIFIED>, string>;
-
-/** The name of an agent vendor, or "Unknown" in the selected language. */
-export function vendorName(vendor: AgentVendor, t: Translate): string {
-  return vendor === AgentVendor.UNSPECIFIED
-    ? t(UNKNOWN)
-    : (VENDOR_NAMES[vendor] ?? t(UNKNOWN));
-}
 
 /** The name of a guest OS, or "Unknown" in the selected language. */
 export function guestOsName(guestOs: GuestOs, t: Translate): string {
@@ -426,9 +395,6 @@ export function errorMessage(
   t: Translate,
   fallback = t("errors.generic"),
 ): string {
-  if (error === agentIntegrationListCycleError) {
-    return t("errors.agentIntegrationListIncomplete");
-  }
   if (!(error instanceof ConnectError)) {
     return fallback;
   }

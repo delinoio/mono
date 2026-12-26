@@ -5,7 +5,6 @@ import {
   useQuery,
   useTransport,
 } from "@connectrpc/connect-query";
-import { AgentIntegrationService } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import {
   GitHubInstallationState,
   OwnSandLinkState,
@@ -31,7 +30,6 @@ export enum SetupStep {
 interface SetupState {
   linkState: OwnSandLinkState | null | undefined;
   hasGitHubInstallation: boolean | undefined;
-  hasAgentIntegration: boolean | undefined;
   hasRunnerProfile: boolean | undefined;
 }
 
@@ -39,17 +37,13 @@ interface SetupState {
 export function nextSetupStep(state: SetupState): SetupStep | undefined {
   if (state.linkState === undefined) return undefined;
   if (state.linkState !== OwnSandLinkState.ACTIVE) return SetupStep.LinkOwnSand;
-  if (
-    state.hasGitHubInstallation === false &&
-    state.hasAgentIntegration === false
-  ) {
+  if (state.hasRunnerProfile) return SetupStep.Done;
+  if (state.hasGitHubInstallation === false) {
     return SetupStep.ConnectWorkSource;
   }
-  if (state.hasGitHubInstallation || state.hasAgentIntegration) {
+  if (state.hasGitHubInstallation) {
     if (state.hasRunnerProfile === undefined) return undefined;
-    return state.hasRunnerProfile
-      ? SetupStep.Done
-      : SetupStep.CreateRunnerProfile;
+    return SetupStep.CreateRunnerProfile;
   }
   return undefined;
 }
@@ -138,24 +132,17 @@ function useSetupGuidance(organizationId: string) {
     organizationId,
   });
   const hasGitHubInstallation = useActiveGitHubInstallation(organizationId);
-  const integrations = useQuery(
-    AgentIntegrationService.method.listAgentIntegrations,
-    { organizationId, pageSize: 1 },
-  );
   const profiles = useQuery(RunnerProfileService.method.listRunnerProfiles, {
     organizationId,
     pageSize: 1,
   });
   if (showsFullError(link)) return undefined;
   // A terminal refresh error makes a cached lookup unknown, like the link.
-  const integrationsData = usableQueryData(integrations);
   const profilesData = usableQueryData(profiles);
   const linkState = link.data && (link.data.link?.state ?? null);
   const step = nextSetupStep({
     linkState,
     hasGitHubInstallation,
-    hasAgentIntegration:
-      integrationsData && integrationsData.integrations.length > 0,
     hasRunnerProfile: profilesData && profilesData.profiles.length > 0,
   });
   if (step === undefined || step === SetupStep.Done) return undefined;

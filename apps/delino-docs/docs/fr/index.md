@@ -23,7 +23,7 @@ features:
     details: Transformez vos appareils Linux, macOS et Windows en un cloud privé de bacs à sable. Ajoutez des appareils et créez des bacs à sable.
     link: /fr/guide/ownsand
   - title: SandRun
-    details: Exécutez des tâches GitHub Actions, des sessions d’agents de programmation et des sessions de développement sur les appareils de votre organisation OwnSand.
+    details: Exécutez des tâches GitHub Actions et des sessions de développement sur les appareils de votre organisation OwnSand.
     link: /fr/guide/sandrun
   - title: BYOA
     details: Intégrez un agent de programmation à votre application Tauri. Vos utilisateurs exécutent l’agent avec leur propre compte et leur propre abonnement.

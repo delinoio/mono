@@ -1,6 +1,6 @@
 # 빠른 시작
 
-이 가이드에서는 SandRun을 설정하고 개발 세션에서 명령을 실행합니다. 개발 세션에는 GitHub 조직이나 에이전트 공급업체가 필요 없으므로, 전체 설정을 가장 빠르게 확인하는 방법입니다.
+이 가이드에서는 SandRun을 설정하고 개발 세션에서 명령을 실행합니다.
 
 ## 시작하기 전에
 
@@ -137,5 +137,4 @@ sandrun org use <organization-id>
 
 - [러너 이미지](/ko/guide/sandrun/images)에서는 이미지에 도구를 추가하는 방법을 설명합니다.
 - [GitHub Actions](/ko/guide/sandrun/github-actions)에서는 GitHub 조직을 연결합니다.
-- [에이전트 세션](/ko/guide/sandrun/agent-sessions)에서는 Claude Code, Cursor 또는 Devin을 연결합니다.
 - [MCP 서버](/ko/guide/sandrun/mcp)를 사용하면 코딩 에이전트가 개발 세션을 사용할 수 있습니다.

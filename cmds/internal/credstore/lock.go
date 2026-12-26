@@ -15,6 +15,10 @@ import (
 // credential store across processes. It never holds a secret.
 const LockFileName = "credentials.lock"
 
+// RefreshLockFileName is the name of the lock file of LockRefresh. It never
+// holds a secret.
+const RefreshLockFileName = "refresh.lock"
+
 // lockTimeout bounds the wait for the store lock. Holders only run local file
 // operations, so a longer wait means that a holder is stuck.
 const lockTimeout = 30 * time.Second
@@ -52,6 +56,27 @@ func (s Store) lockUntil(ctx context.Context, retryDeadline time.Time) (func(), 
 		retryDeadline = limit
 	}
 	return lockFileUntil(ctx, f, retryDeadline, tryLockFor(s.Dir))
+}
+
+// LockRefresh takes a second cross-process lock of the store and returns the
+// function that releases it. A program holds it while it spends a rotating
+// refresh token: from the read of the token, through the network request, to
+// the write of its replacement. The store lock stays free meanwhile, so other
+// processes can still read the credentials. Take LockRefresh before any call
+// that takes the store lock, never after it. The wait ends at the
+// cancellation of ctx or at retryDeadline, whichever comes first.
+func (s Store) LockRefresh(ctx context.Context, retryDeadline time.Time) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := s.prepareDir(); err != nil {
+		return nil, err
+	}
+	f, err := openLockFile(filepath.Join(s.Dir, RefreshLockFileName))
+	if err != nil {
+		return nil, fmt.Errorf("credstore: open refresh lock file: %w", err)
+	}
+	return lockFileUntil(ctx, f, retryDeadline, tryLockFileFn)
 }
 
 // tryLockFileFn is the lock attempt that lockUntil makes. It is a test seam:

@@ -406,7 +406,7 @@ func TestOwnSandRollbackPendingStateProbes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			url := dbtest.NewURL(t)
+			url := dbtest.NewURLAtVersion(t, 34)
 			seedPendingStateFixture(t, url)
 			if tc.seed != "" {
 				d, err := dbtest.OpenWithin(t.Context(), url, dbtest.OpenTimeout)

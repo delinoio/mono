@@ -30,15 +30,31 @@ func (s Store) loadWithLock(read func(string) ([]byte, error)) (*Credentials, er
 }
 
 func (s Store) loadContext(ctx context.Context, retryDeadline time.Time) (*Credentials, error) {
-	if retryDeadline.IsZero() {
-		return s.loadWithLockUntil(ctx, retryDeadline, os.ReadFile)
+	b, err := s.readContext(ctx, retryDeadline)
+	if err != nil {
+		return nil, err
 	}
-	return s.loadWithLockUntil(ctx, retryDeadline, func(path string) ([]byte, error) {
+	return s.decode(b)
+}
+
+func (s Store) readContext(ctx context.Context, retryDeadline time.Time) ([]byte, error) {
+	if retryDeadline.IsZero() {
+		return s.readWithLockUntil(ctx, retryDeadline, os.ReadFile)
+	}
+	return s.readWithLockUntil(ctx, retryDeadline, func(path string) ([]byte, error) {
 		return readFileRetry(ctx, retryDeadline, path, os.ReadFile)
 	})
 }
 
 func (s Store) loadWithLockUntil(ctx context.Context, retryDeadline time.Time, read func(string) ([]byte, error)) (*Credentials, error) {
+	b, err := s.readWithLockUntil(ctx, retryDeadline, read)
+	if err != nil {
+		return nil, err
+	}
+	return s.decode(b)
+}
+
+func (s Store) readWithLockUntil(ctx context.Context, retryDeadline time.Time, read func(string) ([]byte, error)) ([]byte, error) {
 	unlock, err := s.lockUntil(ctx, retryDeadline)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotFound
@@ -50,7 +66,7 @@ func (s Store) loadWithLockUntil(ctx context.Context, retryDeadline time.Time, r
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return s.load(read)
+	return s.read(read)
 }
 
 // The caller holds the store lock. Another program can still hold an

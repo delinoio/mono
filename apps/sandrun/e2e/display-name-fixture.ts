@@ -3,12 +3,7 @@ import type { Transport } from "@connectrpc/connect";
 
 export const DISPLAY_NAME_FIXTURE = "sandrun-e2e-display-name-writes";
 
-const displayNameMethods = new Set([
-  "CreateOrganization",
-  "CreateApiKey",
-  "CreateAgentIntegration",
-  "UpdateAgentIntegration",
-]);
+const displayNameMethods = new Set(["CreateOrganization", "CreateApiKey"]);
 
 declare global {
   interface Window {

@@ -14,7 +14,7 @@
 //
 // Workload-specific behavior is in adapters (adapter.go). This package
 // implements no adapter; the dev session layer registers the DEV_SESSION
-// adapter, and the GitHub and vendor layers add theirs.
+// adapter, and the GitHub layer adds its adapter.
 package work
 
 import (
@@ -65,10 +65,6 @@ type Timing struct {
 	// sandbox to run before it returns to the queue (90 seconds when zero).
 	ResumeConfirmTimeout time.Duration
 }
-
-// claimReleaseTimeout leaves time for up to two 30-second vendor calls,
-// claim lookups, lock acquisition, and settlement.
-const claimReleaseTimeout = 65 * time.Second
 
 // defaultCreateTimeout is the CreateTimeout of a zero Timing field.
 const defaultCreateTimeout = 15 * time.Second
@@ -360,22 +356,11 @@ type NewRequest struct {
 	PoolKey string
 	// RequestID is the ID of the new request; empty selects a new UUID v7.
 	RequestID string
-	// QueueTime is when the demand reached SandRun, when that is earlier
-	// than the insert of the request (for example, the Claude Code spawn
-	// request that waited in intake). Zero, or a time after the insert,
-	// selects the insert time. It becomes the queue time of the request.
-	QueueTime time.Time
-	// MaxQueueWait, when greater than zero, caps the queue wait of this
-	// request (for example, the lifetime of a Claude Code work order). The
-	// cap runs from QueueTime, so time that the demand already spent before
-	// the insert counts. The profile's maximum queue wait still runs from the
-	// insert; the earlier deadline of the two applies.
-	MaxQueueWait time.Duration
 }
 
 // CreateRequest creates a QUEUED request in tx, or returns the existing
 // request of the same organization, source and source key (created is then
-// false), so a repeated event or claim never creates a second request. The
+// false), so a repeated event never creates a second request. The
 // caller holds the organization and profile share locks, in that order,
 // and kicks the dispatcher after the commit (Service.WorkChanged).
 func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*Request, bool, error) {
@@ -389,16 +374,7 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 		key = id
 	}
 	now := e.svc.NowUTC()
-	queueTime := now
-	if !n.QueueTime.IsZero() && n.QueueTime.Before(now) {
-		queueTime = n.QueueTime.UTC()
-	}
 	deadline := now.Add(p.MaxQueueWait)
-	if n.MaxQueueWait > 0 {
-		if capped := queueTime.Add(n.MaxQueueWait); capped.Before(deadline) {
-			deadline = capped
-		}
-	}
 	var pool any
 	if n.PoolKey != "" {
 		pool = n.PoolKey
@@ -411,10 +387,10 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 	}
 	r, err := scanRequest(tx.QueryRow(ctx, `INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key, state, priority,
 		queue_time, queue_deadline, owner_user_id, label, pool_key, dev_profile_name, dev_guest_os, dev_workspace_path, create_time, update_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $17, $10, $11, $12, $13, $14, $15, $16, $9, $9)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $9, $9)
 		ON CONFLICT (organization_id, source, source_key) DO NOTHING RETURNING `+requestColumns,
 		id, p.OrganizationID, p.ID, int16(p.Kind), int16(n.Source), key, int16(reqQueued), int16(p.Priority),
-		now, deadline, n.OwnerUserID, n.Label, pool, devName, devGuest, devWorkspace, queueTime))
+		now, deadline, n.OwnerUserID, n.Label, pool, devName, devGuest, devWorkspace))
 	if errors.Is(err, pgx.ErrNoRows) {
 		existing, err := scanRequest(tx.QueryRow(ctx, "SELECT "+requestColumns+" FROM requests WHERE organization_id = $1 AND source = $2 AND source_key = $3",
 			p.OrganizationID, int16(n.Source), key))
@@ -428,9 +404,7 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 }
 
 // endRequestTx ends an open request of tx. It returns the ended request, or
-// nil when the request was already terminal. It queues telemetry for commit
-// and clears the stored work order. Call releaseClaim after commit when
-// the request ended before a runner took its work.
+// nil when the request was already terminal. It queues telemetry for commit.
 func (e *Engine) endRequestTx(ctx context.Context, tx pgx.Tx, id string, end RequestEnd) (*Request, sandrunv1.RequestState, error) {
 	r, err := e.LockRequest(ctx, tx, id)
 	if err != nil {
@@ -442,7 +416,7 @@ func (e *Engine) endRequestTx(ctx context.Context, tx pgx.Tx, id string, end Req
 	prev := r.State
 	now := e.svc.NowUTC()
 	r, err = scanRequest(tx.QueryRow(ctx, `UPDATE requests SET state = $2, end_reason = $3, end_time = $4, update_time = $4,
-		runner_id = COALESCE(runner_id, $5), work_order_key_id = NULL, work_order_ciphertext = NULL
+		runner_id = COALESCE(runner_id, $5)
 		WHERE request_id = $1 RETURNING `+requestColumns, id, int16(end.State), int16(end.Reason), now, nullable(end.RunnerID)))
 	if err != nil {
 		return nil, 0, err
@@ -452,8 +426,7 @@ func (e *Engine) endRequestTx(ctx context.Context, tx pgx.Tx, id string, end Req
 }
 
 // EndRequestTx ends an open request in the caller's transaction and returns
-// it, or nil when it was already terminal. The caller releases a vendor
-// claim itself when it needs to.
+// it, or nil when it was already terminal.
 func (e *Engine) EndRequestTx(ctx context.Context, tx pgx.Tx, id string, end RequestEnd) (*Request, error) {
 	r, _, err := e.endRequestTx(ctx, tx, id, end)
 	return r, err
@@ -463,48 +436,20 @@ func (e *Engine) EndRequestTx(ctx context.Context, tx pgx.Tx, id string, end Req
 // a source reports that the work completed). It returns nil when the
 // request was already terminal. A runner of the request is not changed.
 func (e *Engine) EndRequest(ctx context.Context, orgID, id string, end RequestEnd) (*Request, error) {
-	return e.endRequest(ctx, orgID, id, end, true)
-}
-
-// EndAgentRequestForClaimPoller ends a request within the caller's context.
-// The agent claim poller releases the held claim after the transaction commits.
-func (e *Engine) EndAgentRequestForClaimPoller(ctx context.Context, orgID, id string, end RequestEnd) (*Request, error) {
-	return e.endRequest(ctx, orgID, id, end, false)
-}
-
-func (e *Engine) endRequest(ctx context.Context, orgID, id string, end RequestEnd, releaseClaim bool) (*Request, error) {
 	var out *Request
-	var prev sandrunv1.RequestState
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		r, err := e.GetRequest(ctx, tx, orgID, id)
 		if err != nil {
 			return err
 		}
-		out, prev, err = e.endRequestTx(ctx, tx, r.ID, end)
+		out, _, err = e.endRequestTx(ctx, tx, r.ID, end)
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	if releaseClaim && out != nil && prev != reqRunning {
-		e.releaseClaim(context.WithoutCancel(ctx), out)
-	}
 	e.Kick(orgID)
 	return out, nil
-}
-
-// releaseClaim bounds one post-commit attempt. Lease workers pass their
-// own context. RPCs can detach cancellation for best-effort cleanup.
-func (e *Engine) releaseClaim(ctx context.Context, r *Request) {
-	a := e.adapters[r.Kind]
-	if a == nil {
-		return
-	}
-	releaseCtx, cancel := context.WithTimeout(ctx, claimReleaseTimeout)
-	defer cancel()
-	if err := a.ReleaseClaim(releaseCtx, r); err != nil {
-		e.svc.Logger.WarnContext(ctx, "request_claim_release_failed", slog.String("organization_id", r.OrganizationID), slog.String("request_id", r.ID), slog.Any("error", err))
-	}
 }
 
 // setRunnerTx changes the state of a runner from one of from. It returns
@@ -702,7 +647,7 @@ func (e *Engine) startRequestTx(ctx context.Context, tx pgx.Tx, requestID, runne
 	now := e.svc.NowUTC()
 	extra := ""
 	if to == reqRunning {
-		extra = ", start_time = $4, work_order_key_id = NULL, work_order_ciphertext = NULL"
+		extra = ", start_time = $4"
 	}
 	req, err = scanRequest(tx.QueryRow(ctx, "UPDATE requests SET state = $2, runner_id = $3, update_time = $4"+extra+" WHERE request_id = $1 RETURNING "+requestColumns,
 		requestID, int16(to), runnerID, now))

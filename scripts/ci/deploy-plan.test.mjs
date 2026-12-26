@@ -1848,6 +1848,23 @@ test("repository deployables use the documented targets", () => {
         "",
       ],
       [
+        "delino-cli",
+        "cmds/delino",
+        "delino",
+        [
+          "linux-amd64",
+          "linux-arm64",
+          "darwin-amd64",
+          "darwin-arm64",
+          "windows-amd64",
+          "windows-arm64",
+        ],
+        [],
+        "",
+        ["LICENSE-APACHE", "NOTICE"],
+        "",
+      ],
+      [
         "delino-gateway",
         "cmds/delino-gateway",
         "delino-gateway",
@@ -1872,23 +1889,6 @@ test("repository deployables use the documented targets", () => {
         "cmds/ownsand-agent/entitlements.plist",
         ["cmds/ownsand-agent/LICENSE"],
         "ownsand-agent/manifest.json",
-      ],
-      [
-        "ownsand-cli",
-        "cmds/ownsand",
-        "ownsand",
-        [
-          "linux-amd64",
-          "linux-arm64",
-          "darwin-amd64",
-          "darwin-arm64",
-          "windows-amd64",
-          "windows-arm64",
-        ],
-        [],
-        "",
-        ["LICENSE-APACHE", "NOTICE"],
-        "",
       ],
       [
         "sandrun-cli",
@@ -2174,9 +2174,9 @@ test("check rejects a missing license or entitlements file", (t) => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   // check() reads the single workspace package directories, so the fixture
   // package sits at one of them.
-  mkdirSync(join(dir, "cmds/ownsand"), { recursive: true });
+  mkdirSync(join(dir, "cmds/delino"), { recursive: true });
   writeFileSync(
-    join(dir, "cmds/ownsand/package.json"),
+    join(dir, "cmds/delino/package.json"),
     JSON.stringify({
       name: "tool",
       deploy: githubRelease("tool", {
@@ -2189,12 +2189,9 @@ test("check rejects a missing license or entitlements file", (t) => {
   writeFileSync(join(dir, "LICENSE"), "license\n");
   assert.throws(
     () => check(dir),
-    /tool: cmds\/ownsand\/entitlements\.plist does not exist/,
+    /tool: cmds\/delino\/entitlements\.plist does not exist/,
   );
-  writeFileSync(
-    join(dir, "cmds/ownsand/entitlements.plist"),
-    validEntitlements,
-  );
+  writeFileSync(join(dir, "cmds/delino/entitlements.plist"), validEntitlements);
   check(dir);
 });
 
@@ -2206,9 +2203,9 @@ function releaseFixture(
 ) {
   const dir = mkdtempSync(join(tmpdir(), "deploy-plan-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  mkdirSync(join(dir, "cmds/ownsand"), { recursive: true });
+  mkdirSync(join(dir, "cmds/delino"), { recursive: true });
   writeFileSync(
-    join(dir, "cmds/ownsand/package.json"),
+    join(dir, "cmds/delino/package.json"),
     JSON.stringify({
       name: "tool",
       deploy: githubRelease("tool", {
@@ -2313,26 +2310,23 @@ test("check names a malformed workspace manifest", (t) => {
     readWorkspacePackages(dir, { skipUnreadableManifests: true }).map(
       (entry) => entry.dir,
     ),
-    ["cmds/ownsand", "apps/first", "apps/third"],
+    ["cmds/delino", "apps/first", "apps/third"],
   );
 });
 
 test("check rejects a directory at a license or entitlements path", (t) => {
   const dir = releaseFixture(t);
   mkdirSync(join(dir, "LICENSE"));
-  writeFileSync(
-    join(dir, "cmds/ownsand/entitlements.plist"),
-    validEntitlements,
-  );
+  writeFileSync(join(dir, "cmds/delino/entitlements.plist"), validEntitlements);
   assert.throws(() => check(dir), /tool: LICENSE is not a regular file/);
   rmSync(join(dir, "LICENSE"), { recursive: true });
   writeFileSync(join(dir, "LICENSE"), "license\n");
   check(dir);
-  rmSync(join(dir, "cmds/ownsand/entitlements.plist"));
-  mkdirSync(join(dir, "cmds/ownsand/entitlements.plist"));
+  rmSync(join(dir, "cmds/delino/entitlements.plist"));
+  mkdirSync(join(dir, "cmds/delino/entitlements.plist"));
   assert.throws(
     () => check(dir),
-    /tool: cmds\/ownsand\/entitlements\.plist is not a regular file/,
+    /tool: cmds\/delino\/entitlements\.plist is not a regular file/,
   );
 });
 
@@ -2382,9 +2376,9 @@ test("check rejects a license symlink, even to a regular file", (t) => {
 test("check accepts an entitlements symlink to a regular file only", (t) => {
   const dir = releaseFixture(t);
   writeFileSync(join(dir, "LICENSE"), "license\n");
-  writeFileSync(join(dir, "cmds/ownsand/real.plist"), validEntitlements);
+  writeFileSync(join(dir, "cmds/delino/real.plist"), validEntitlements);
   try {
-    symlinkSync("real.plist", join(dir, "cmds/ownsand/entitlements.plist"));
+    symlinkSync("real.plist", join(dir, "cmds/delino/entitlements.plist"));
   } catch (error) {
     if (error?.code === "EPERM") {
       t.skip("cannot create a symlink on this system");
@@ -2393,10 +2387,10 @@ test("check accepts an entitlements symlink to a regular file only", (t) => {
     throw error;
   }
   check(dir);
-  rmSync(join(dir, "cmds/ownsand/real.plist"));
+  rmSync(join(dir, "cmds/delino/real.plist"));
   assert.throws(
     () => check(dir),
-    /tool: cmds\/ownsand\/entitlements\.plist does not exist/,
+    /tool: cmds\/delino\/entitlements\.plist does not exist/,
   );
 });
 
@@ -2546,9 +2540,7 @@ test("main writes the binary outputs", (t) => {
   const outputPath = join(dir, "output");
   writeFileSync(
     statusPath,
-    JSON.stringify(
-      status(["ownsand-agent", "0.1.0"], ["ownsand-cli", "0.0.1"]),
-    ),
+    JSON.stringify(status(["ownsand-agent", "0.1.0"], ["delino-cli", "0.0.1"])),
   );
   writeFileSync(outputPath, "");
   main({
@@ -2571,8 +2563,8 @@ test("main writes the binary outputs", (t) => {
   assert.deepEqual(
     JSON.parse(outputs.binaries).map((d) => [d.name, d.version]),
     [
+      ["delino-cli", "0.0.1"],
       ["ownsand-agent", "0.1.0"],
-      ["ownsand-cli", "0.0.1"],
     ],
   );
 });
@@ -2978,7 +2970,7 @@ test("check validates the content of the entitlements plist", async (t) => {
   const wrap = (body) =>
     `<?xml version="1.0"?>\n<plist version="1.0">${body}</plist>\n`;
   const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
-  const prefix = "tool: cmds/ownsand/entitlements.plist ";
+  const prefix = "tool: cmds/delino/entitlements.plist ";
   for (const { name, content, message } of [
     { name: "valid", content: validEntitlements },
     {
@@ -3492,7 +3484,7 @@ test("check validates the content of the entitlements plist", async (t) => {
     await t.test(name, (t) => {
       const dir = releaseFixture(t);
       writeFileSync(join(dir, "LICENSE"), "license\n");
-      writeFileSync(join(dir, "cmds/ownsand/entitlements.plist"), content);
+      writeFileSync(join(dir, "cmds/delino/entitlements.plist"), content);
       const run = spawnSync(process.execPath, [cli, "--check", dir], {
         encoding: "utf8",
       });

@@ -15,6 +15,7 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 )
 
@@ -114,7 +115,7 @@ func TestDeletedRunnerRetiresProgramStartMarks(t *testing.T) {
 		// mark changes the stored mark of the DELETING runner.
 		mark string
 	}{
-		{name: "pending exec reservation"},
+		{name: "pending exec reservation", mark: "UPDATE runners SET pending_program_exec_id = gen_random_uuid() WHERE runner_id = $1"},
 		{
 			name: "legacy start backfilled by a migration",
 			mark: "UPDATE runners SET pending_program_exec_id = NULL, legacy_cursor_start = true WHERE runner_id = $1",
@@ -122,13 +123,10 @@ func TestDeletedRunnerRetiresProgramStartMarks(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			w := newReservedCodexWorld(t)
+			w := newWorkWorld(t, devsession.Timing{})
 			ctx := t.Context()
-			// The guest never confirms the start, so the reservation stays.
-			w.guest.mu.Lock()
-			w.guest.admitOnly = func(string) bool { return true }
-			w.guest.attachStart = func(string, string) attachStartEvent { return attachAdmitted }
-			w.guest.mu.Unlock()
+			session, _ := w.runningSession(t)
+			runnerID := session.GetRunnerId()
 			var deleted atomic.Bool
 			w.fake.SetDeleteHook(func(context.Context) error {
 				if !deleted.Load() {
@@ -137,11 +135,6 @@ func TestDeletedRunnerRetiresProgramStartMarks(t *testing.T) {
 				return nil
 			})
 
-			runnerID := w.runnerOf(t, w.submit(t))
-			eventually(t, "a pending program start", func() bool {
-				pending, _ := w.execIDs(t, runnerID)
-				return pending != "" && len(w.guest.programStarts()) > 0
-			})
 			if _, err := w.env.User(w.org.Admin).Work.DeleteRunner(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerRequest{
 				OrganizationId: w.org.ID, RunnerId: runnerID,
 			})); err != nil {
@@ -159,7 +152,7 @@ func TestDeletedRunnerRetiresProgramStartMarks(t *testing.T) {
 				t.Fatalf("pending starts of a deleting runner = %t, %v, want true", pending, err)
 			}
 			deleted.Store(true)
-			w.waitRunner(t, runnerID, sandrunv1.RunnerState_RUNNER_STATE_DELETED)
+			w.eventuallyRunner(t, "runner deletion", runnerID, func(r *sandrunv1.Runner) bool { return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED })
 			var marked bool
 			if err := w.env.DB.Pool.QueryRow(ctx,
 				"SELECT pending_program_exec_id IS NOT NULL OR legacy_cursor_start FROM runners WHERE runner_id = $1", runnerID).Scan(&marked); err != nil {

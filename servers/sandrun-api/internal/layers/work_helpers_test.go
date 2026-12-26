@@ -299,3 +299,11 @@ func githubAppOptions(t *testing.T) github.Options {
 		WebhookSecret: gh.WebhookSecret,
 	}
 }
+
+func getRequest(ctx context.Context, work sandrunv1connect.WorkServiceClient, organizationID, id string) (*sandrunv1.Request, error) {
+	resp, err := work.GetRequest(ctx, connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: organizationID, RequestId: id}))
+	if err != nil {
+		return nil, err
+	}
+	return resp.Msg.GetRequest(), nil
+}

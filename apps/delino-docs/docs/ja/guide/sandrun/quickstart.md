@@ -1,6 +1,6 @@
 # クイックスタート
 
-このガイドでは、SandRun をセットアップし、開発セッションでコマンドを実行します。開発セッションには GitHub 組織もエージェントベンダーも必要ないため、一連の流れを最も手早く確認できます。
+このガイドでは、SandRun をセットアップし、開発セッションでコマンドを実行します。
 
 ## 始める前に
 
@@ -137,5 +137,4 @@ sandrun org use <organization-id>
 
 - [ランナーイメージ](/ja/guide/sandrun/images)では、イメージにツールを追加する方法を説明します。
 - [GitHub Actions](/ja/guide/sandrun/github-actions)では、GitHub 組織を接続します。
-- [エージェントセッション](/ja/guide/sandrun/agent-sessions)では、Claude Code、Cursor、Devin のいずれかを接続します。
 - [MCP サーバー](/ja/guide/sandrun/mcp)を使用すると、コーディングエージェントから開発セッションを利用できます。

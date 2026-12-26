@@ -15,8 +15,7 @@ const (
 	// once, and so the load of passes that run at their usual speed.
 	maxPassOrganizations = 8
 	// maxPassSlotHold is the longest time a pass holds its slot. A pass that
-	// runs longer usually waits for a remote service, for example the claim
-	// check of a vendor, so it gives the slot to the pass of another
+	// runs longer usually waits for a remote service, so it gives the slot to the pass of another
 	// organization and finishes outside the limit. This keeps any number of
 	// stalled organizations from filling every slot.
 	maxPassSlotHold = time.Second

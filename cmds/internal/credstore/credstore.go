@@ -89,7 +89,8 @@ func DefaultDir(program string) (string, error) {
 // Path returns the credential file path.
 func (s Store) Path() string { return filepath.Join(s.Dir, FileName) }
 
-func (s Store) load(read func(string) ([]byte, error)) (*Credentials, error) {
+// read returns the content of the credential file.
+func (s Store) read(read func(string) ([]byte, error)) ([]byte, error) {
 	b, err := read(s.Path())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotFound
@@ -97,6 +98,18 @@ func (s Store) load(read func(string) ([]byte, error)) (*Credentials, error) {
 	if err != nil {
 		return nil, fmt.Errorf("credstore: read: %w", err)
 	}
+	return b, nil
+}
+
+func (s Store) load(read func(string) ([]byte, error)) (*Credentials, error) {
+	b, err := s.read(read)
+	if err != nil {
+		return nil, err
+	}
+	return s.decode(b)
+}
+
+func (s Store) decode(b []byte) (*Credentials, error) {
 	// Decode into a pointer so a file that holds the JSON literal null is
 	// detected: Unmarshal succeeds on null and leaves a value untouched, which
 	// would look like empty credentials instead of an invalid file.
@@ -125,6 +138,31 @@ func (s Store) LoadContext(ctx context.Context, retryDeadline time.Time) (*Crede
 		return nil, ctxErr
 	}
 	return c, err
+}
+
+// ReadContext returns the content of the credential file, for a program that
+// owns the format of its record. It waits and retries like LoadContext and
+// returns ErrNotFound when no credentials are stored.
+func (s Store) ReadContext(ctx context.Context, retryDeadline time.Time) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	b, err := s.readContext(ctx, retryDeadline)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return b, err
+}
+
+// WriteContent replaces the credential file with content, under the store lock
+// and with the same access rules as Save.
+func (s Store) WriteContent(content []byte) error {
+	unlock, err := s.lockDir()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.writeContent(content)
 }
 
 // Save writes the credentials atomically to a user-only file. It holds the
@@ -227,7 +265,11 @@ func (s Store) write(c *Credentials) error {
 	if err != nil {
 		return fmt.Errorf("credstore: encode: %w", err)
 	}
-	err = atomicfile.WriteFile(s.Path(), b, atomicfile.Options{
+	return s.writeContent(b)
+}
+
+func (s Store) writeContent(b []byte) error {
+	err := atomicfile.WriteFile(s.Path(), b, atomicfile.Options{
 		Perm: 0o600,
 		// Restrict the file before it holds a secret.
 		BeforeWrite:         func(f *os.File) error { return restrictFile(f, f.Name()) },

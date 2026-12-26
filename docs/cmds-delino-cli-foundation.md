@@ -1,0 +1,143 @@
+# cmds-delino-cli foundation contract
+
+## Scope
+
+This contract owns the shared parts of the `delino` command, component `delino-cli` of [`delino-cli`](project-delino-cli.md), at `cmds/delino/`:
+
+- `cmds/delino/main.go`: process entry point, interrupts and output streams.
+- `cmds/delino/internal/cli`: shared commands and the selection of a service.
+- `cmds/delino/internal/signin`: the sign-in and the access tokens of the services.
+- `cmds/delino/internal/term`: colors, escaping of untrusted text and the log format.
+- `cmds/delino/internal/version`: the release version.
+
+The credential file is in `cmds/internal/credstore` and the Logto device flow is in `internal/logto`. The command uses Apache-2.0 and must not import code from `servers/`.
+
+## Runtime and Language
+
+- Go in the root module, without cgo.
+- Targets: Linux, macOS and Windows on `amd64` and `arm64`.
+- Release builds set `github.com/delinoio/mono/cmds/delino/internal/version.Version`. Other builds report `dev`.
+- Release: `deploy.yml` releases the command as the `github-release` deployable `delino-cli` (`cmds/delino/package.json`, a release-only workspace package without scripts) when a pending changeset selects it, according to the [workflow contract](repository-workflow-contract.md#binary-releases). The GitHub Release `delino-cli@<version>` holds `delino-<GOOS>-<GOARCH>` (`.exe` on Windows) for all six targets, with the root `LICENSE-APACHE` and `NOTICE`, `GO-LICENSE`, `THIRD-PARTY-LICENSES.txt` and `SHA256SUMS`. The darwin executables carry a Developer ID signature with the hardened runtime (identifier `io.delino.delino`, no entitlements) and are notarized. No package repository publishes the command yet.
+
+## Users and Operators
+
+- People who use the hosted Delino services from a terminal.
+- Programs and CI jobs that use an API key of a service.
+
+## Interfaces and Contracts
+
+### Services
+
+| Service   | Contract                                           |
+| --------- | -------------------------------------------------- |
+| `ownsand` | [OwnSand commands](cmds-ownsand-cli-foundation.md) |
+
+### Commands
+
+| Command          | Purpose                                             |
+| ---------------- | --------------------------------------------------- |
+| `delino login`   | Sign in once for every service.                     |
+| `delino logout`  | Delete the stored sign-in and revoke it.            |
+| `delino whoami`  | Show the stored sign-in. It sends no request.       |
+| `delino version` | Print the version. `delino --version` is a synonym. |
+| `delino help`    | Print the usage. `-h` and `--help` are synonyms.    |
+
+- The shared commands take no operands. They accept `--output text|json`, `--no-color`, `--verbose` and `--help` after the command name.
+- `delino <service> ...` passes all later arguments to the service. The contract of the service owns its flags, commands and exit statuses.
+- Exit statuses of the shared commands: `0` for success, `1` for a failure, `2` for a usage error and `130` after an interrupt.
+- Results go to standard output. Prompts, warnings and errors go to standard error. A failed write of a result exits with `1`.
+- `--no-color` and a non-empty `NO_COLOR` turn color off. An empty `NO_COLOR` counts as unset.
+- Text output escapes control characters and other non-printable characters of every value that a server or the user supplied.
+- The first interrupt cancels the command. A second interrupt ends the process.
+
+### Sign-in
+
+- `delino login` uses the Logto device authorization flow. The program is one Logto native application with device flow and `offline_access`.
+- One sign-in requests every service of this table. The [access token of a service](repository-auth-contract.md#token-validation) is valid for that service only.
+
+| Service   | API resource                    | Scope         | Variable that replaces the sign-in |
+| --------- | ------------------------------- | ------------- | ---------------------------------- |
+| `ownsand` | `https://ownsand.api.delino.io` | `ownsand:use` | `OWNSAND_API_KEY`                  |
+| `sandrun` | `https://sandrun.api.delino.io` | `sandrun:use` | `SANDRUN_API_KEY`                  |
+
+- An interrupt before `delino login` writes `credentials.json` keeps the previous sign-in, removes the new keychain entry and exits with `130`. When the keychain has not answered, the command first waits up to 5 seconds for it. An entry that the keychain stores after the process ended can stay. The command does not revoke its new token: Logto uses one grant for all sign-ins of a browser session to the application, so a revocation could also end the previous sign-in.
+- Logto issues an access token only for a resource that the device authorization named. When a release adds a service, a stored sign-in does not cover it. The commands of that service then tell the user to run `delino login` again; the other services keep working.
+- `DELINO_LOGTO_ENDPOINT` and `DELINO_LOGTO_APP_ID` select the tenant and the application. The program has no built-in values, because the shared tenant has no registered application for it yet. Before a release that offers the sign-in, register the application, assign the scopes of the table and record its ID here.
+- The stored sign-in records its tenant and application. When one of the variables names another value, a command fails before it sends a request.
+
+#### Logto client rules
+
+- `delino login` sends `POST <endpoint>/oidc/device/auth` with the application ID, the scopes `openid offline_access` plus the scope of each service, and one `resource` parameter for each API resource. It polls `POST <endpoint>/oidc/token` with the device code grant at least every 5 seconds, and longer after `slow_down`. A timeout while the connection to the endpoint is established (10 seconds for the default HTTP client, whose whole request timeout is 30 seconds) doubles the interval for every later poll, as [RFC 8628 section 3.5](https://datatracker.ietf.org/doc/html/rfc8628#section-3.5) requires. A refused connection, a response timeout and any other transport failure end the login. The polling ends at `access_denied`, `expired_token` or the device code expiry.
+- The device code expiry is a local deadline of `expires_in` seconds after the device authorization response (10 minutes when `expires_in` is not positive). It bounds the wait between polls and every token request: the CLI starts no token request at or after the deadline, also not after `slow_down` has moved the next poll past it, cancels a token request that is still pending at the deadline, and then ends the login with the expiry error. Cancellation of the command or an earlier deadline of the command context ends the login with that cancellation, not with the expiry error.
+- A failed write of the sign-in instructions (the verification URL and the user code) to standard error exits with status `1` and the write error before the CLI sends any token request, because the user cannot finish a sign-in that they never saw.
+- Login rejects a device authorization response with an `expires_in` or `interval` above 9,223,372,036 seconds. It names the field without quoting response contents, showing sign-in instructions, or sending a token request. A missing or nonpositive `interval` uses the five-second polling minimum.
+- Login checks the command context and device code expiry after processing each poll response. If either has ended the poll, login discards the response and returns the caller cancellation, caller deadline, or device code expiry error in that order.
+- `DELINO_LOGTO_ENDPOINT` requires an HTTP or HTTPS tenant URL with a hostname. The URL can include a port number up to 65535, a path prefix, or a trailing slash. Login rejects a missing hostname, a query, a fragment, or a port number above 65535 before sending any request to Logto. A query or fragment delimiter (`?` or `#`) is invalid even without a value. The error omits the configured URL.
+- Logto device authorization, token polling, and refresh follow redirects only when every destination has the scheme, normalized hostname, and effective port of the configured tenant. The CLI stops a redirect that changes the origin before sending a request to the destination. The error omits the destination and request data. Same-origin redirects use the standard HTTP redirect limit. A caller redirect policy that returns `http.ErrUseLastResponse` keeps the redirect response, and the CLI reports it as an HTTP status error; the origin and limit checks still run first.
+- The CLI decodes Logto response bodies up to and including 1 MiB. For larger bodies, it reports a fixed invalid-response message for successful HTTP statuses and the numeric HTTP status for all other replies.
+- For Logto OAuth errors during device authorization, token polling and refresh, the CLI reports a fixed message for a recognized code. Unknown codes, missing codes and malformed OAuth error bodies use the numeric HTTP status. Diagnostics omit free-form text from the response.
+- During a refresh, the CLI rejects resource token responses whose `expires_in` falls outside −9,223,372,036 to 9,223,372,036 whole seconds. The error names `expires_in` and omits all response values. The CLI discards the rejected response and leaves the credential file as it was. Omitted and zero lifetimes produce an expiry at the time the CLI processes the response.
+
+### Access tokens
+
+Logto rotates the refresh token on each use. When a spent refresh token returns, Logto revokes the whole sign-in, for every service. Only one process at a time therefore spends the refresh token:
+
+- A command uses the stored access token of its service until one minute before its expiry.
+- To get a new one, it takes the refresh lock, reads the stored sign-in again and uses an access token that another command stored meanwhile. Otherwise it sends the refresh token, stores the rotated token with the new access token and releases the lock.
+- The wait for the lock ends at the cancellation or the deadline of the command, or after 60 seconds.
+- A command that is canceled during the token request returns at once. The request still finishes, for at most 30 seconds, and the process waits up to 10 seconds for it before it exits.
+- When another command signed out or signed in again, a running command does not use its old tokens, even when they are still valid. It therefore reads the stored sign-in again each time it needs an access token. It reports the change and tells the user what to do.
+
+`delino logout` takes the same lock, deletes the stored sign-in and then revokes it. When Logto does not confirm the revocation, the command prints a warning and succeeds. An interrupt before the deletion keeps the stored sign-in. An interrupt during the revocation prints the same warning and exits with `130`. When the keychain does not delete the entry of the refresh token, the command still sends the revocation. It then fails and tells the user to delete the entry. An access token stays valid until it expires.
+
+## Storage
+
+- Configuration directory: `<user configuration directory>/delino`, or `DELINO_CONFIG_DIR`.
+- `credentials.json` holds the session ID, the tenant, the application, the user ID, the covered resources and the access tokens. `credentials.lock` and `refresh.lock` hold no secret.
+- The refresh token is in the OS keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service) under the service `delino`. Each write uses a new random entry name and then deletes the previous entry. When the keychain is missing, refuses the entry or does not answer in 20 seconds, the refresh token stays in `credentials.json` and `delino login` says so. `DELINO_LOGIN_STORE=file` selects the file directly, for a host where the keychain is locked.
+- A service keeps its own settings in a subdirectory with its service name.
+
+### Credential file rules
+
+- Only the user can read the file. The CLI writes it atomically through a temporary file in the same directory that it restricts before it writes the tokens: mode `0600` in a `0700` directory on Linux and macOS, and on Windows a protected DACL that grants access only to the current user's SID (`golang.org/x/sys/windows`), which removes inherited entries.
+- On Windows, the rename that replaces the file fails while another program (for example an antivirus scanner) holds the file open for a short time, so the CLI retries the rename for up to 2 seconds while it fails with access denied or a sharing violation. Credential reads also retry a Windows sharing violation every 10 milliseconds for up to 2 seconds, then return the last error. Reads return a missing-file or other error without retrying.
+- For the same reason, `logout` retries the deletion of the file on Windows every 10 milliseconds for up to 2 seconds while it fails with access denied or a sharing violation. It treats a file that is already absent as success and returns any other error at once. When the file stays blocked, `logout` fails with the error of the last attempt and keeps the credentials, so a later `logout` can succeed. Linux and macOS delete the file with a single attempt.
+- Every change of the file runs under a cross-process lock, an advisory OS file lock on `credentials.lock` (`flock` on Linux and macOS, `LockFileEx` on Windows). The lock file stays in place. It is never held during a network request, and a wait for it ends with an error after 30 seconds. The refresh lock on `refresh.lock` is a separate lock of the same kind, and a program takes it before the store lock.
+- On Linux and macOS, a lock file has mode `0600` even if the process umask removes owner access on creation. If an owner-owned regular lock file in the private store directory has lost owner read or write permission, the CLI restores those permissions on the existing file. The inode stays the same, so a process holding the lock continues to exclude other processes.
+- On Windows, credential reads also hold the store lock until they close the file. A concurrent save or logout waits for the read to finish before it attempts to replace or remove the file. A read leaves a missing configuration directory absent.
+- A read of the stored credentials ends at the cancellation or deadline of the command or at the 30-second store wait limit, whichever comes first, so a held store lock does not keep a command pending after an interrupt. On Linux and macOS, a pending filesystem read does not keep it pending either: the CLI stops waiting for the read and discards its later result.
+- The Windows ACL and lock path are compiled and vetted but not verified on a Windows host.
+
+## Security
+
+- Tokens and device codes never appear in output, errors or logs.
+- The refresh token goes only to the tenant that issued it.
+- Secrets never come from command-line arguments, because other local users can read them.
+
+## Logging
+
+`--verbose` writes `log/slog` records to standard error, one escaped line for each record. Without it, the shared commands write no records.
+
+## Build and Test
+
+- `go test ./cmds/delino/... ./cmds/internal/... ./internal/logto`.
+- `GOOS=darwin go vet ./cmds/delino/...` and `GOOS=windows go vet ./cmds/delino/...`.
+- `cmds/delino/internal/signin/signintest` is a fake tenant with the rotation and revocation rules of Logto. A test of a token change uses it.
+
+## Dependencies and Integrations
+
+- `internal/logto`, `cmds/internal/credstore` and `github.com/zalando/go-keyring` (MIT) for the OS keychain.
+- Logto: [device flow](https://docs.logto.io/quick-starts/device-flow).
+
+## Change Triggers
+
+- Update this contract with a change of a shared command, the sign-in, the storage or the distribution.
+- Update the service table, `signin.Services` and the Logto application together when a service joins.
+- Update the [authentication contract](repository-auth-contract.md) when a credential of the program changes.
+
+## References
+
+- [Project index](project-delino-cli.md)
+- [Repository defaults](repository-defaults.md)
+- [Authentication](repository-auth-contract.md)
+- [Development and CI](repository-workflow-contract.md)

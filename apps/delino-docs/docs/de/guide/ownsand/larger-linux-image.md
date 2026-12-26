@@ -130,4 +130,4 @@ Es gibt zwei Möglichkeiten, Tools hinzuzufügen:
 ## Nächste Schritte
 
 - [Snapshots und Vorlagen](/de/guide/ownsand/snapshots-and-templates): Starten Sie Sandboxes, in denen Ihre Tools bereits installiert sind.
-- [SandRun](/de/guide/sandrun): Verwenden Sie das Image oder eine Vorlage für GitHub Actions-Jobs und Agentensitzungen.
+- [SandRun](/de/guide/sandrun): Verwenden Sie das Image oder eine Vorlage für GitHub Actions-Jobs und Entwicklungssitzungen.

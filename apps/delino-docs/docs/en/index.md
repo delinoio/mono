@@ -23,7 +23,7 @@ features:
     details: Turn your Linux, macOS and Windows devices into a private sandbox cloud. Add devices and create sandboxes.
     link: /guide/ownsand
   - title: SandRun
-    details: Run GitHub Actions jobs, coding-agent sessions and dev sessions on your OwnSand organization's devices.
+    details: Run GitHub Actions jobs and dev sessions on your OwnSand organization's devices.
     link: /guide/sandrun
   - title: BYOA
     details: Add a coding agent to your Tauri application. Your users run the agent with their own login and plan.

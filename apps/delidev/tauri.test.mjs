@@ -3353,6 +3353,18 @@ test("declares the CEF minimum macOS version in the bundle config", () => {
   assert.equal(config.bundle.macOS.minimumSystemVersion, "13.0");
 });
 
+test("declares exempt encryption in the iOS plist and its XcodeGen source", () => {
+  const apple = new URL("./src-tauri/gen/apple/", import.meta.url);
+  assert.match(
+    readFileSync(new URL("delidev_iOS/Info.plist", apple), "utf8"),
+    /<key>ITSAppUsesNonExemptEncryption<\/key>\s*<false\s*\/>/,
+  );
+  assert.match(
+    readFileSync(new URL("project.yml", apple), "utf8"),
+    /^\s*ITSAppUsesNonExemptEncryption:\s*false\s*$/m,
+  );
+});
+
 test("tracks DeliDev mobile icons with an opaque iOS marketing icon", () => {
   const icons = new URL("./src-tauri/icons/", import.meta.url);
   const marketing = readFileSync(new URL("ios/AppIcon-512@2x.png", icons));

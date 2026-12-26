@@ -23,7 +23,7 @@ features:
     details: 将您的 Linux、macOS 和 Windows 设备变成私有沙箱云。添加设备，创建沙箱。
     link: /zh-Hans/guide/ownsand
   - title: SandRun
-    details: 在 OwnSand 组织的设备上运行 GitHub Actions 作业、编程智能体会话和开发会话。
+    details: 在 OwnSand 组织的设备上运行 GitHub Actions 作业和开发会话。
     link: /zh-Hans/guide/sandrun
   - title: BYOA
     details: 为您的 Tauri 应用添加编程智能体。用户使用自己的账户和订阅方案运行智能体。

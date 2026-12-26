@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-// Package secrets encrypts the organization credentials that sandrun-api
-// stores: the OwnSand API key, the agent integration credentials and the
-// Claude Code work orders of queued requests. It uses AES-256-GCM with the
+// Package secrets encrypts stored OwnSand API keys with AES-256-GCM and the
 // keys of the service secret SANDRUN_SECRET_KEYS. Each sealed value records the
 // ID of the key that encrypted it, so that the operator can add a new key,
 // re-encrypt the stored values with it and then remove the old key. The

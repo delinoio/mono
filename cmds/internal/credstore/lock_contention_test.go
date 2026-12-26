@@ -3,6 +3,7 @@
 package credstore
 
 import (
+	"errors"
 	"os"
 	"sync"
 	"testing"
@@ -54,4 +55,29 @@ func (c *lockContention) waitContended(t *testing.T, returned <-chan struct{}) {
 	case <-time.After(contentionWait):
 		t.Fatalf("no failed lock attempt on the held lock within %v", contentionWait)
 	}
+}
+
+// The refresh lock excludes another refresh and leaves the store lock free, so
+// other processes can read the credentials during a token request.
+func TestLockRefreshLeavesTheStoreReadable(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	if err := s.WriteContent([]byte("content")); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := s.LockRefresh(t.Context(), time.Now().Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LockRefresh(t.Context(), time.Now().Add(20*time.Millisecond)); !errors.Is(err, ErrLockTimeout) {
+		t.Fatalf("second refresh lock: %v, want ErrLockTimeout", err)
+	}
+	if b, err := s.ReadContext(t.Context(), time.Now().Add(time.Second)); err != nil || string(b) != "content" {
+		t.Fatalf("read during a refresh: %q, %v", b, err)
+	}
+	unlock()
+	unlock, err = s.LockRefresh(t.Context(), time.Now().Add(time.Second))
+	if err != nil {
+		t.Fatalf("refresh lock after its release: %v", err)
+	}
+	unlock()
 }

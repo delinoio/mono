@@ -8,7 +8,7 @@ export enum Permission {
   ManageInvitations = "manage_invitations",
   ManageMembers = "manage_members",
   LeaveOrganization = "leave_organization",
-  /** The OwnSand link, GitHub installations and agent integrations. */
+  /** The OwnSand link and GitHub installations. */
   ManageIntegrations = "manage_integrations",
   ManageRunnerProfiles = "manage_runner_profiles",
   CancelRequests = "cancel_requests",

@@ -103,11 +103,11 @@ func TestMigrateMarksBoundClaudeAndCodexStarts(t *testing.T) {
 	// A live lease blocks the migration.
 	exec(`INSERT INTO instance_leases (lease_name, holder, expire_time) VALUES ('control-plane', 'old-worker', now() + interval '1 hour')`)
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	if err := d.Migrate(ctx, logger); err == nil {
+	if err := d.MigrateUpTo(ctx, logger, 32); err == nil {
 		t.Fatal("Migrate() succeeded with a live control-plane lease, want an error")
 	}
 	exec("DELETE FROM instance_leases")
-	if err := d.Migrate(ctx, logger); err != nil {
+	if err := d.MigrateUpTo(ctx, logger, 32); err != nil {
 		t.Fatalf("Migrate() error = %v", err)
 	}
 

@@ -1,6 +1,6 @@
 # Fila e executores
 
-O SandRun tem uma fila para cada organização. Os jobs do GitHub, as sessões de agente e as sessões de desenvolvimento aguardam juntos nessa fila. Esta página explica a ordem da fila, os estados das solicitações e dos executores e os motivos pelos quais eles são encerrados.
+O SandRun tem uma fila para cada organização. Os jobs do GitHub e as sessões de desenvolvimento aguardam juntos nessa fila. Esta página explica a ordem da fila, os estados das solicitações e dos executores e os motivos pelos quais eles são encerrados.
 
 ## Onde acompanhar as tarefas
 
@@ -30,7 +30,7 @@ Uma solicitação grande pode esperar por muito tempo enquanto as pequenas usam 
 | Estado                  | Significado                                                                                                                                                                                  |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Na fila**             | A solicitação está aguardando um executor. Um job do GitHub permanece nesse estado até que o GitHub o atribua a um executor.                                                                 |
-| **Iniciando**           | Uma sessão de agente ou de desenvolvimento já tem um sandbox, e o SandRun está preparando o ambiente.                                                                                        |
+| **Iniciando**           | Uma sessão de desenvolvimento já tem um sandbox, e o SandRun está preparando o ambiente.                                                                                                     |
 | **Em execução**         | O job ou a sessão está em execução.                                                                                                                                                          |
 | **Pausando**            | O SandRun está pausando uma sessão de desenvolvimento.                                                                                                                                       |
 | **Em pausa**            | O proprietário pausou a sessão de desenvolvimento. Ela não está na fila.                                                                                                                     |
@@ -43,21 +43,21 @@ Uma solicitação grande pode esperar por muito tempo enquanto as pequenas usam 
 
 ## Motivos de encerramento de uma solicitação
 
-| Motivo do encerramento                      | Causa                                                                                                                            | O que você pode fazer                                                                                         |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| **Concluída**                               | O job ou a sessão terminou normalmente.                                                                                          | —                                                                                                             |
-| **Cancelada pela origem**                   | O GitHub ou o fornecedor cancelou a tarefa antes do início.                                                                      | —                                                                                                             |
-| **Cancelada pelo usuário**                  | Um proprietário, um administrador ou o proprietário da sessão de desenvolvimento cancelou a solicitação.                         | —                                                                                                             |
-| **Tempo máximo de espera na fila atingido** | Nenhum dispositivo teve capacidade livre a tempo.                                                                                | Aumente o tempo máximo de espera na fila ou a prioridade ou adicione capacidade.                              |
-| **Nenhum dispositivo elegível**             | Nenhum dispositivo pode executar o perfil, mesmo quando ocioso.                                                                  | Compare o sistema convidado, a imagem e os recursos do perfil com seus dispositivos e os respectivos limites. |
-| **Falha ao iniciar o executor**             | Três tentativas de iniciar um executor falharam.                                                                                 | Teste a imagem. Consulte [Imagens de executor](/pt-BR/guide/sandrun/images).                                  |
-| **Executor perdido**                        | O sandbox foi encerrado ou o programa do agente parou com um erro. Isso inclui sessões de agente que atingem um limite de tempo. | Verifique o **Motivo do encerramento** do executor. Se for um limite de tempo, aumente o TTL máximo.          |
-| **Perfil excluído**                         | Alguém excluiu o perfil de executor.                                                                                             | Crie o perfil novamente e reinicie a tarefa.                                                                  |
-| **Integração removida**                     | Alguém removeu o vínculo com o OwnSand ou a instalação do GitHub, ou o GitHub suspendeu o aplicativo.                            | Restabeleça a conexão e reinicie a tarefa.                                                                    |
-| **Sessão excluída**                         | Alguém excluiu a sessão de desenvolvimento ou o executor dela.                                                                   | —                                                                                                             |
-| **Tempo de vida da sessão expirado**        | A sessão de desenvolvimento atingiu o TTL de inatividade ou o TTL máximo.                                                        | Aumente os limites de tempo do perfil.                                                                        |
-| **Falha na restauração**                    | O OwnSand não conseguiu restaurar a sessão de desenvolvimento em pausa.                                                          | Crie uma nova sessão.                                                                                         |
-| **Membro removido**                         | O proprietário da sessão de desenvolvimento saiu da organização.                                                                 | —                                                                                                             |
+| Motivo do encerramento                      | Causa                                                                                                    | O que você pode fazer                                                                                         |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Concluída**                               | O job ou a sessão terminou normalmente.                                                                  | —                                                                                                             |
+| **Cancelada pela origem**                   | O GitHub cancelou a tarefa antes do início.                                                              | —                                                                                                             |
+| **Cancelada pelo usuário**                  | Um proprietário, um administrador ou o proprietário da sessão de desenvolvimento cancelou a solicitação. | —                                                                                                             |
+| **Tempo máximo de espera na fila atingido** | Nenhum dispositivo teve capacidade livre a tempo.                                                        | Aumente o tempo máximo de espera na fila ou a prioridade ou adicione capacidade.                              |
+| **Nenhum dispositivo elegível**             | Nenhum dispositivo pode executar o perfil, mesmo quando ocioso.                                          | Compare o sistema convidado, a imagem e os recursos do perfil com seus dispositivos e os respectivos limites. |
+| **Falha ao iniciar o executor**             | Três tentativas de iniciar um executor falharam.                                                         | Teste a imagem. Consulte [Imagens de executor](/pt-BR/guide/sandrun/images).                                  |
+| **Executor perdido**                        | O sandbox foi encerrado inesperadamente.                                                                 | Verifique o **Motivo do encerramento** do executor. Se for um limite de tempo, aumente o TTL máximo.          |
+| **Perfil excluído**                         | Alguém excluiu o perfil de executor.                                                                     | Crie o perfil novamente e reinicie a tarefa.                                                                  |
+| **Integração removida**                     | Alguém removeu o vínculo com o OwnSand ou a instalação do GitHub, ou o GitHub suspendeu o aplicativo.    | Restabeleça a conexão e reinicie a tarefa.                                                                    |
+| **Sessão excluída**                         | Alguém excluiu a sessão de desenvolvimento ou o executor dela.                                           | —                                                                                                             |
+| **Tempo de vida da sessão expirado**        | A sessão de desenvolvimento atingiu o TTL de inatividade ou o TTL máximo.                                | Aumente os limites de tempo do perfil.                                                                        |
+| **Falha na restauração**                    | O OwnSand não conseguiu restaurar a sessão de desenvolvimento em pausa.                                  | Crie uma nova sessão.                                                                                         |
+| **Membro removido**                         | O proprietário da sessão de desenvolvimento saiu da organização.                                         | —                                                                                                             |
 
 Quando um executor não consegue iniciar, o SandRun exclui o sandbox e recoloca a solicitação na posição original da fila. Após a terceira tentativa malsucedida, a solicitação é encerrada.
 
@@ -91,10 +91,9 @@ Motivos de encerramento de um executor:
 Proprietários e administradores podem cancelar uma solicitação com o estado **Na fila**. Abra **Solicitações**, selecione **Cancelar** na linha da solicitação e confirme com **Cancelar solicitação**.
 
 - **Job do GitHub:** o job permanece na fila do GitHub até que o GitHub o encerre após 24 horas. Cancele também o fluxo de trabalho no GitHub.
-- **Sessão de agente:** o SandRun devolve a sessão ao fornecedor e não aceita a mesma solicitação novamente.
 - **Sessão de desenvolvimento:** a sessão é encerrada. O proprietário também pode excluí-la com `sandrun session delete`.
 
-Não é possível cancelar uma solicitação que já foi iniciada. Em vez disso, cancele o job no GitHub, interrompa a sessão no fornecedor, exclua a sessão de desenvolvimento ou exclua o executor.
+Não é possível cancelar uma solicitação que já foi iniciada. Em vez disso, cancele o job no GitHub, exclua a sessão de desenvolvimento ou exclua o executor.
 
 ## Excluir um executor
 

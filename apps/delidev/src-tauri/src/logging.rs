@@ -62,23 +62,20 @@ const MAX_LOG_FILE_BYTES: u64 = 1024 * 1024;
 /// `MAX_LOG_FILE_BYTES` and the files have no total size bound.
 const ROTATED_LOG_FILES: u32 = 2;
 
-/// Crates whose events can contain request URLs, headers or host names, or the
-/// text of a notification.
-const PRIVATE_TARGETS: [&str; 10] = [
+/// Crates whose events can contain request URLs, headers or host names.
+const PRIVATE_TARGETS: [&str; 8] = [
     "h2",
     "hyper",
     "hyper_util",
-    "notify_rust",
     "reqwest",
     "rustls",
     "rustls_platform_verifier",
-    "tauri_plugin_notification",
     "tower",
     "zbus",
 ];
 
-/// Drops the events of these crates. The privacy rules of the service
-/// connections apply with every value of `DELIDEV_LOG`, so this check is
+/// Drops the events of these crates. The privacy rules of the app
+/// apply with every value of `DELIDEV_LOG`, so this check is
 /// separate from the filter that the user controls.
 fn is_loggable(target: &str) -> bool {
     let crate_name = target.split("::").next().unwrap_or(target);

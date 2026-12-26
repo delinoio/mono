@@ -95,7 +95,7 @@ func TestOwnSandRemovalClaimLostReply(t *testing.T) {
 					}
 					reply := make(chan claimResult, 1)
 					newToken := api.NewID()
-					proxy := newAdmissionProxy(t, admissionDropAck)
+					proxy := newAdmissionProxy()
 					const claimQuery = "UPDATE ownsand_links AS link SET removing = true"
 					if rpc.name == "unlink" {
 						// The unlink claim commits in a transaction with the

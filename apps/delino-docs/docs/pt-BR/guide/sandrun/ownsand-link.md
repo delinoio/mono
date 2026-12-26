@@ -54,7 +54,7 @@ Não é possível alterar a organização do OwnSand associada ao vínculo dessa
 
 O SandRun exclui os sandboxes antes de remover o vínculo. Se um dispositivo estiver offline, a remoção poderá falhar com uma mensagem informando que a exclusão está pendente. Tente novamente quando o dispositivo voltar a ficar online.
 
-Seus perfis de executor, instalações do GitHub e integrações de agentes são mantidos. Os perfis que usam um modelo mantêm o ID do modelo da organização anterior do OwnSand. Por isso, altere esses perfis antes de usar um novo vínculo.
+Seus perfis de executor e instalações do GitHub são mantidos. Os perfis que usam um modelo mantêm o ID do modelo da organização anterior do OwnSand. Por isso, altere esses perfis antes de usar um novo vínculo.
 
 ## Como o SandRun usa os dispositivos
 

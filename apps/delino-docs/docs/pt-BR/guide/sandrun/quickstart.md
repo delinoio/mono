@@ -1,6 +1,6 @@
 # Início rápido
 
-Este guia mostra como configurar o SandRun e executar um comando em uma sessão de desenvolvimento. Uma sessão de desenvolvimento não requer uma organização do GitHub nem um fornecedor de agentes, por isso é a maneira mais rápida de verificar todo o fluxo.
+Este guia mostra como configurar o SandRun e executar um comando em uma sessão de desenvolvimento.
 
 ## Antes de começar
 
@@ -137,5 +137,4 @@ Se alguma etapa não produzir o resultado esperado, consulte [Solução de probl
 
 - [Imagens de executor](/pt-BR/guide/sandrun/images) explica como adicionar suas ferramentas à imagem.
 - [GitHub Actions](/pt-BR/guide/sandrun/github-actions) mostra como conectar uma organização do GitHub.
-- [Sessões de agentes](/pt-BR/guide/sandrun/agent-sessions) mostra como conectar o Claude Code, o Cursor ou o Devin.
 - [Servidor MCP](/pt-BR/guide/sandrun/mcp) permite que um agente de programação use sessões de desenvolvimento.

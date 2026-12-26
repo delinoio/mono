@@ -25,11 +25,17 @@ const androidTargets = [
   "x86_64-linux-android",
 ];
 
-// The license files of repositories whose crates contain none. The key is the
-// license and the repository that the crate declares, so a crate that changes
+// The license files of repositories whose packages contain none. The key is the
+// license and the repository that the package declares, so a package that changes
 // its license needs a new review. Copy the file of the repository without
 // changes, and never write a copyright notice yourself.
 const upstreamTexts = {
+  // LICENSE and the header of packages/protobuf/src/wire/varint.ts at
+  // b3b232f7f466eda27c66e8f63c82f930578b6cc6. The npm package requires both.
+  "(Apache-2.0 AND BSD-3-Clause) https://github.com/bufbuild/protobuf-es.git": [
+    "protobuf-es-Apache-2.0.txt",
+    "protobuf-es-BSD-3-Clause.txt",
+  ],
   // LICENSE-MIT.txt at ee9a7ada2131f5944b8750428e265c15632f2a19.
   "MIT https://github.com/madsmtm/objc2": "objc2-MIT.txt",
   // LICENSE at d0304f3bcd2ceae6688277091ee7473aa7480e51.
@@ -100,8 +106,12 @@ function legalTexts({ name, version, license, repository, directory }) {
 
   const upstream = upstreamTexts[`${license} ${repository}`];
   if (upstream) {
+    const files = Array.isArray(upstream) ? upstream : [upstream];
     return [
-      ["License file of the repository", licenseText(upstream)],
+      ...files.map((file) => [
+        "License file of the repository",
+        licenseText(file),
+      ]),
       ...texts,
     ];
   }

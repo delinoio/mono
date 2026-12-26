@@ -54,7 +54,7 @@ Replacing the key does not change the OwnSand organization of the link. To use a
 
 SandRun deletes the sandboxes before it removes the link. If a device is offline, removing the link can fail with a message that deletion is pending. Try again when the device is back online.
 
-Your runner profiles, GitHub installations and agent integrations stay in place. Profiles that use a template keep the template ID of the old OwnSand organization, so change them before you use a new link.
+Your runner profiles and GitHub installations stay in place. Profiles that use a template keep the template ID of the old OwnSand organization, so change them before you use a new link.
 
 ## How SandRun uses the devices
 

@@ -130,4 +130,4 @@ Há duas maneiras de adicionar ferramentas:
 ## Próximas etapas
 
 - [Snapshots e modelos](/pt-BR/guide/ownsand/snapshots-and-templates): inicie sandboxes com as suas ferramentas já instaladas.
-- [SandRun](/pt-BR/guide/sandrun): use a imagem ou um modelo para trabalhos do GitHub Actions e sessões de agentes.
+- [SandRun](/pt-BR/guide/sandrun): use a imagem ou um modelo para trabalhos do GitHub Actions e sessões de desenvolvimento.

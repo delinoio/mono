@@ -302,7 +302,7 @@ var goBuildSteps = buildSteps{
 	budget:     goBuildBudget,
 	build: func(root, dir string, budget buildBudget) error {
 		return runBuildCommand(budget, root, nil, "go", "build", "-buildvcs=false", "-o", dir+string(filepath.Separator),
-			"./servers/ownsand-api/cmd/ownsand-api", "./cmds/ownsand-agent", "./cmds/ownsand-guest", "./cmds/ownsand")
+			"./servers/ownsand-api/cmd/ownsand-api", "./cmds/ownsand-agent", "./cmds/ownsand-guest", "./cmds/delino")
 	},
 }
 
@@ -1538,18 +1538,18 @@ type cliResult struct {
 	stderr string
 }
 
-// cli runs the ownsand CLI with the API key and the organization.
+// cli runs `delino ownsand` with the API key and the organization.
 func (s *stack) cli(t *testing.T, transport ownsand.Transport, stdin io.Reader, args ...string) cliResult {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, filepath.Join(s.bins, "ownsand"), args...)
+	cmd := exec.CommandContext(ctx, filepath.Join(s.bins, "delino"), append([]string{"ownsand"}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"OWNSAND_API_URL="+s.apiURL,
 		"OWNSAND_API_KEY="+s.apiKey,
 		"OWNSAND_ORG="+s.orgID,
 		"OWNSAND_TRANSPORT="+transport.String(),
-		"OWNSAND_CONFIG_DIR="+t.TempDir(),
+		"DELINO_CONFIG_DIR="+t.TempDir(),
 		"NO_COLOR=1",
 	)
 	var stdout, stderr bytes.Buffer
@@ -1561,7 +1561,7 @@ func (s *stack) cli(t *testing.T, transport ownsand.Transport, stdin io.Reader, 
 	if err != nil {
 		ee, ok := err.(*exec.ExitError)
 		if !ok {
-			t.Fatalf("ownsand %v: %v", args, err)
+			t.Fatalf("delino ownsand %v: %v", args, err)
 		}
 		code = ee.ExitCode()
 	}

@@ -78,16 +78,15 @@ type Client struct {
 	logger     *slog.Logger
 	timing     timing
 
-	organizations     sandrunv1connect.OrganizationServiceClient
-	members           sandrunv1connect.MemberServiceClient
-	ownSandLinks      sandrunv1connect.OwnSandLinkServiceClient
-	gitHub            sandrunv1connect.GitHubServiceClient
-	agentIntegrations sandrunv1connect.AgentIntegrationServiceClient
-	runnerProfiles    sandrunv1connect.RunnerProfileServiceClient
-	work              sandrunv1connect.WorkServiceClient
-	apiKeys           sandrunv1connect.ApiKeyServiceClient
-	audit             sandrunv1connect.AuditServiceClient
-	devSessions       sandrunv1connect.DevSessionServiceClient
+	organizations  sandrunv1connect.OrganizationServiceClient
+	members        sandrunv1connect.MemberServiceClient
+	ownSandLinks   sandrunv1connect.OwnSandLinkServiceClient
+	gitHub         sandrunv1connect.GitHubServiceClient
+	runnerProfiles sandrunv1connect.RunnerProfileServiceClient
+	work           sandrunv1connect.WorkServiceClient
+	apiKeys        sandrunv1connect.ApiKeyServiceClient
+	audit          sandrunv1connect.AuditServiceClient
+	devSessions    sandrunv1connect.DevSessionServiceClient
 }
 
 // timing holds the delays of the helpers. Tests shorten them.
@@ -167,7 +166,6 @@ func New(opts Options) (*Client, error) {
 	c.members = sandrunv1connect.NewMemberServiceClient(hc, base, o)
 	c.ownSandLinks = sandrunv1connect.NewOwnSandLinkServiceClient(hc, base, o)
 	c.gitHub = sandrunv1connect.NewGitHubServiceClient(hc, base, o)
-	c.agentIntegrations = sandrunv1connect.NewAgentIntegrationServiceClient(hc, base, o)
 	c.runnerProfiles = sandrunv1connect.NewRunnerProfileServiceClient(hc, base, o)
 	c.work = sandrunv1connect.NewWorkServiceClient(hc, base, o)
 	c.apiKeys = sandrunv1connect.NewApiKeyServiceClient(hc, base, o)
@@ -201,11 +199,6 @@ func (c *Client) OwnSandLinks() sandrunv1connect.OwnSandLinkServiceClient { retu
 
 // GitHub returns the GitHubService client.
 func (c *Client) GitHub() sandrunv1connect.GitHubServiceClient { return c.gitHub }
-
-// AgentIntegrations returns the AgentIntegrationService client.
-func (c *Client) AgentIntegrations() sandrunv1connect.AgentIntegrationServiceClient {
-	return c.agentIntegrations
-}
 
 // RunnerProfiles returns the RunnerProfileService client.
 func (c *Client) RunnerProfiles() sandrunv1connect.RunnerProfileServiceClient {

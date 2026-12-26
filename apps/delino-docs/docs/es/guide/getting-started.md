@@ -4,12 +4,12 @@ Seleccione el producto adecuado para su tarea, prepare su cuenta y su hardware, 
 
 ## Seleccione un producto
 
-| Tarea                                                                                     | Producto                                                                    |
-| ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| Enviar solicitudes a modelos a través de un único punto de conexión                       | [Delino Gateway](/es/guide/gateway)                                         |
-| Crear sandboxes aislados en sus dispositivos                                              | [OwnSand](/es/guide/ownsand)                                                |
-| Ejecutar trabajos de CI, agentes de programación o sesiones de desarrollo en dispositivos | Primero [OwnSand](/es/guide/ownsand) y después [SandRun](/es/guide/sandrun) |
-| Añadir un agente de programación a una aplicación de escritorio                           | [BYOA](/es/guide/byoa)                                                      |
+| Tarea                                                               | Producto                                                                    |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Enviar solicitudes a modelos a través de un único punto de conexión | [Delino Gateway](/es/guide/gateway)                                         |
+| Crear sandboxes aislados en sus dispositivos                        | [OwnSand](/es/guide/ownsand)                                                |
+| Ejecutar trabajos de CI o sesiones de desarrollo en dispositivos    | Primero [OwnSand](/es/guide/ownsand) y después [SandRun](/es/guide/sandrun) |
+| Añadir un agente de programación a una aplicación de escritorio     | [BYOA](/es/guide/byoa)                                                      |
 
 ## Compruebe los requisitos
 

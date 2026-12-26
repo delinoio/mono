@@ -4,23 +4,6 @@
   color-scheme: light dark;
   --space: 16px;
   --title-size: 20px;
-  /* Series colors in their fixed order. Neighbors stay different for people
-     with a color vision deficiency, on the surfaces of both color schemes. */
-  --series-1: #257de0;
-  --series-2: #f47230;
-  --series-3: #00b894;
-  --series-4: #f2a600;
-  --series-5: #ee7fac;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --series-1: #338ced;
-    --series-2: #e76624;
-    --series-3: #00a888;
-    --series-4: #d28e05;
-    --series-5: #e24d8b;
-  }
 }
 
 body {
@@ -54,23 +37,6 @@ code {
 .dui-button,
 .dui-select-trigger {
   min-height: 44px;
-}
-
-.dui-segmented-control-item {
-  min-height: 40px;
-}
-
-.dui-radio-item {
-  min-height: 44px;
-}
-
-.dui-radio-group {
-  gap: 0;
-}
-
-.dui-password-input-toggle {
-  min-width: 44px;
-  min-height: 42px;
 }
 
 .muted {
@@ -116,7 +82,7 @@ p > .text-link {
   text-decoration: underline;
 }
 
-:is(.text-link, .icon-link, .row, .tool, .sidebar a):focus-visible {
+:is(.text-link, .icon-link, .row, .sidebar a):focus-visible {
   outline: 2px solid var(--dui-color-focus-ring);
   outline-offset: -2px;
   border-radius: 10px;
@@ -125,12 +91,6 @@ p > .text-link {
 /* A script moves the focus here after a navigation. */
 [data-screen-title]:focus {
   outline: none;
-}
-
-/* Shell. The narrow layout comes first; 860px is the smallest width that has
-   room for the sidebar, a list and an item. */
-.sidebar {
-  display: none;
 }
 
 .app-main {
@@ -229,48 +189,6 @@ p > .text-link {
   font-size: 14px;
   font-weight: 600;
 }
-
-.subsection {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
-}
-
-.subsection + .subsection {
-  margin-top: 8px;
-}
-
-.subsection > h3 {
-  font-size: 15px;
-  font-weight: 600;
-}
-
-/* The tools on the home screen */
-.tools {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
-  gap: 12px;
-  list-style: none;
-}
-
-.tool {
-  display: grid;
-  align-content: start;
-  gap: 4px;
-  box-sizing: border-box;
-  height: 100%;
-  padding: 16px;
-  border-radius: 16px;
-  background: var(--dui-color-surface);
-  color: inherit;
-  overflow-wrap: anywhere;
-  text-decoration: none;
-}
-
-.tool:hover {
-  background: var(--dui-color-neutral);
-}
-
 /* Lists */
 .list {
   overflow: hidden;
@@ -401,333 +319,11 @@ a.row[aria-current] {
   flex-wrap: wrap;
   gap: 8px;
 }
-
-.exception,
-.write-access,
-.stack {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-
-/* The secondary button has the color of the canvas. */
-.dui-button.show-more {
-  background: var(--dui-color-surface);
-}
-
-.code-block {
-  overflow-x: auto;
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--dui-color-neutral);
-  white-space: pre;
-}
-
-.dui-segmented-control.segments {
-  display: flex;
-  background: var(--dui-color-border-subtle);
-}
-
-.segments .dui-segmented-control-item {
-  flex: 1;
-  padding: 0 6px;
-}
-
-.loading {
-  display: grid;
-  gap: 8px;
-}
-
-.empty {
-  padding: 24px 14px;
-  border-radius: 16px;
-  background: var(--dui-color-surface);
-  color: var(--dui-color-text-muted);
-  text-align: center;
-}
-
-.welcome {
-  display: grid;
-  justify-items: start;
-  gap: 12px;
-  padding: 24px 0;
-}
-
-/* Charts */
-.chart {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  margin: 0;
-}
-
-.chart-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  font-size: 13px;
-  list-style: none;
-}
-
-.chart-key {
-  display: inline-block;
-  width: 14px;
-  height: 0;
-  margin-inline-end: 4px;
-  border-top: 2px solid var(--series);
-  vertical-align: middle;
-}
-
-[data-series="1"] {
-  --series: var(--series-1);
-}
-
-[data-series="2"] {
-  --series: var(--series-2);
-}
-
-[data-series="3"] {
-  --series: var(--series-3);
-}
-
-[data-series="4"] {
-  --series: var(--series-4);
-}
-
-[data-series="5"] {
-  --series: var(--series-5);
-}
-
-.chart-frame {
-  overflow: hidden;
-  border-radius: 8px;
-}
-
-.chart-frame:focus-visible,
-.code-block:focus-visible,
-.chart-table summary:focus-visible {
-  outline: 2px solid var(--dui-color-focus-ring);
-}
-
-.chart-frame svg {
-  display: block;
-  touch-action: pan-y;
-}
-
-.chart-line {
-  fill: none;
-  stroke: var(--series);
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.chart-dot {
-  fill: var(--series);
-  stroke: var(--dui-color-surface);
-  stroke-width: 2;
-}
-
-.chart-grid {
-  stroke: var(--dui-color-border-subtle);
-}
-
-.chart-axis,
-.chart-cursor {
-  stroke: var(--dui-color-border);
-}
-
-.chart-cursor {
-  opacity: 0.6;
-}
-
-.chart-tick {
-  fill: var(--dui-color-text-muted);
-  font-size: 11px;
-}
-
-.chart-table summary {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--dui-color-accent-text);
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.funnel {
-  display: grid;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.funnel-text {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.funnel-track {
-  display: block;
-  height: 12px;
-  margin-top: 4px;
-  border-radius: 4px;
-  background: var(--dui-color-neutral);
-}
-
-.funnel-bar {
-  display: block;
-  height: 100%;
-  border-radius: 0 4px 4px 0;
-  background: var(--series-1);
-}
-
-.data-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-.data-table :is(th, td) {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--dui-color-border-subtle);
-  text-align: end;
-  white-space: nowrap;
-}
-
-.data-table :is(th, td):first-child {
-  max-width: 220px;
-  overflow: hidden;
-  text-align: start;
-  text-overflow: ellipsis;
-}
-
-.labels {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.labels li {
-  padding: 2px 8px;
-  border-radius: 8px;
-  background: var(--dui-color-neutral);
-}
-
-.plain-list {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding-inline-start: 18px;
-}
-
-.pane-title {
-  font-size: 17px;
-}
-
-.card .list {
-  border: 1px solid var(--dui-color-border-subtle);
-}
-
-/* Forms */
-.dialog-form {
-  margin-top: 16px;
-}
-
 .form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   max-width: 480px;
-}
-
-.form .dui-banner-content {
-  display: grid;
-  gap: 10px;
-}
-
-.sign-in {
-  display: grid;
-  gap: 8px;
-}
-
-.choices {
-  display: grid;
-  gap: 12px;
-}
-
-.filter {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  padding-inline-start: 32px;
-  border: 0;
-}
-
-.filter legend {
-  padding: 0;
-  color: var(--dui-color-text-muted);
-  font-size: 13px;
-}
-
-.filter-value {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-}
-
-.filter-value input {
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  accent-color: var(--dui-color-accent);
-}
-
-.secret-url {
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--dui-color-neutral);
-  overflow-wrap: anywhere;
-  user-select: all;
-}
-
-.user-code {
-  margin: 16px 0;
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 28px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-align: center;
-  user-select: all;
-}
-
-.dui-dialog-content :is(.form-error, .muted) {
-  margin: 12px 0 0;
-}
-
-.dui-dialog-description p {
-  margin: 0 0 8px;
-}
-
-/* The list and the item share the screen only in a wide window. */
-.list-detail:not([data-open]) .detail-pane,
-.list-detail[data-open] .list-pane {
-  display: none;
-}
-
-@media (max-width: 859.98px) {
-  [data-wide-only] {
-    display: none;
-  }
 }
 
 @media (min-width: 860px) {
@@ -798,24 +394,103 @@ a.row[aria-current] {
     max-width: 1100px;
     padding: 0 8px;
   }
-
-  .list-detail {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
-    gap: 16px;
-  }
-
-  .list-detail:not([data-open]) .detail-pane,
-  .list-detail[data-open] .list-pane {
-    display: grid;
-  }
-
-  /* The item stays visible while the list scrolls. */
-  .detail-pane {
+}
+@media (max-width: 859.98px) {
+  .sidebar {
+    display: flex;
     position: sticky;
-    top: 60px;
-    max-height: calc(100dvh - 76px);
-    overflow-y: auto;
+    top: 0;
+    z-index: 2;
+    gap: 4px;
+    overflow-x: auto;
+    padding: max(8px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-right)) 8px
+      max(12px, env(safe-area-inset-left));
+    background: var(--dui-color-surface);
   }
+  .sidebar-name {
+    display: none;
+  }
+  .sidebar a {
+    flex: none;
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding-inline: 12px;
+    border-radius: 10px;
+    color: inherit;
+    text-decoration: none;
+    font-weight: 600;
+  }
+  .sidebar a[aria-current] {
+    color: var(--dui-color-accent-text);
+    background: var(--dui-color-accent-subtle);
+  }
+  .app .app-main {
+    padding-top: 0;
+    min-height: 0;
+  }
+  .app .screen-bar {
+    position: static;
+  }
+}
+.screen {
+  margin: auto;
+  max-width: 880px;
+}
+.card,
+.list {
+  border: 1px solid var(--dui-color-border-subtle);
+}
+.welcome {
+  display: grid;
+  gap: 18px;
+  max-width: 440px;
+  margin: 10vh auto;
+  padding: 24px;
+  align-self: start;
+}
+.welcome strong {
+  color: var(--dui-color-accent-text);
+  font-size: 18px;
+}
+.welcome code {
+  font-size: 24px;
+  letter-spacing: 0.12em;
+}
+textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 90px;
+  margin-block: 8px;
+  resize: vertical;
+  background: var(--dui-color-surface);
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--dui-color-border-subtle);
+  border-radius: 12px;
+  padding: 12px;
+}
+.transcript {
+  max-height: 48dvh;
+  overflow: auto;
+  display: grid;
+  gap: 12px;
+  list-style: none;
+}
+.transcript li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  background: var(--dui-color-surface);
+  border-radius: 14px;
+}
+.transcript li[data-mine] {
+  margin-inline-start: 10%;
+  background: var(--dui-color-accent-subtle);
+}
+.transcript pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

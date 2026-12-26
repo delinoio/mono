@@ -326,9 +326,6 @@ func TestOperandUsageMatchesHelp(t *testing.T) {
 		"github runner-groups":               "<installation-id>",
 		"github set-runner-group":            "<installation-id> <github-runner-group-id>",
 		"github unlink":                      "<installation-id>",
-		"integration delete":                 "<integration-id>",
-		"integration get":                    "<integration-id>",
-		"integration update":                 "<integration-id>",
 		"member remove":                      "<user-id>",
 		"member revoke-invite":               "<invitation-id>",
 		"member set-role":                    "<user-id>",
@@ -488,16 +485,6 @@ func TestCredentialInput(t *testing.T) {
 	// There is no flag that takes a credential value.
 	if r := f.run("", "--org", f.org, "ownsand", "link", "--ownsand-org", "os-org", "--api-key", "k"); r.code != ExitUsage {
 		t.Fatalf("--api-key accepted: %d", r.code)
-	}
-
-	f.ok(`{"environment_key": "ek", "webhook_secret": "ws"}`, "--org", f.org, "integration", "create", "--vendor", "openai-codex", "--name", "codex")
-	_, reqs := f.srv.Integrations()
-	if c := reqs[0].GetOpenaiCodexCredentials(); c.GetEnvironmentKey() != "ek" || c.GetWebhookSecret() != "ws" {
-		t.Fatalf("integration credentials = %v", c)
-	}
-	r = f.run("not json super-secret", "--org", f.org, "integration", "create", "--vendor", "cursor", "--name", "c")
-	if r.code != ExitUsage || strings.Contains(r.stderr, "super-secret") {
-		t.Fatalf("invalid credentials = %d %s", r.code, r.stderr)
 	}
 }
 

@@ -4,7 +4,7 @@ OwnSand 将团队自有的设备组成一个私有沙箱云。用户和程序可
 
 ## 适用对象
 
-如果您需要在自有硬件上使用短期、隔离的机器，可以使用 OwnSand，例如用于测试环境、编程智能体，或运行不受信任代码的任务。[SandRun](/zh-Hans/guide/sandrun) 使用 OwnSand 运行 GitHub Actions 任务和智能体会话。
+如果您需要在自有硬件上使用短期、隔离的机器，可以使用 OwnSand，例如用于测试环境、编程智能体，或运行不受信任代码的任务。[SandRun](/zh-Hans/guide/sandrun) 使用 OwnSand 运行 GitHub Actions 任务和开发会话。
 
 OwnSand 不提供计算机。您必须先添加至少一台 Linux、macOS 或 Windows 设备，才能创建沙箱。
 

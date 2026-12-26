@@ -54,7 +54,7 @@ No puede cambiar la organización de OwnSand de un vínculo de esta manera. Para
 
 SandRun elimina los entornos aislados antes de eliminar el vínculo. Si un dispositivo está desconectado, la eliminación puede fallar y aparecerá un mensaje que indica que está pendiente. Vuelva a intentarlo cuando el dispositivo vuelva a estar en línea.
 
-Se conservan los perfiles de ejecutor, las instalaciones de GitHub y las integraciones de agentes. Los perfiles que usan una plantilla conservan el ID de la plantilla de la organización de OwnSand anterior, así que modifíquelos antes de usar un vínculo nuevo.
+Se conservan los perfiles de ejecutor y las instalaciones de GitHub. Los perfiles que usan una plantilla conservan el ID de la plantilla de la organización de OwnSand anterior, así que modifíquelos antes de usar un vínculo nuevo.
 
 ## Cómo usa SandRun los dispositivos
 

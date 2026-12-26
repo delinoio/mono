@@ -28,18 +28,6 @@ func (s *Server) OwnSandLink(orgID string) (*sandrunv1.OwnSandLink, string) {
 	return proto.CloneOf(l), s.linkKeys[orgID]
 }
 
-// Integrations returns the agent integrations with the credentials of
-// their last create or update request.
-func (s *Server) Integrations() ([]*sandrunv1.AgentIntegration, []*sandrunv1.CreateAgentIntegrationRequest) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]*sandrunv1.AgentIntegration, 0, len(s.integration))
-	for _, i := range s.integration {
-		out = append(out, proto.CloneOf(i))
-	}
-	return out, cloneMessages(s.integrationReqs)
-}
-
 type linkService struct {
 	sandrunv1connect.UnimplementedOwnSandLinkServiceHandler
 	s *Server
@@ -158,48 +146,4 @@ func (g *gitHubService) CreateGitHubInstallUrl(_ context.Context, req *connect.R
 		Url:        "https://github.com/apps/sandrun/installations/new?state=test-state",
 		ExpireTime: timestamppb.New(time.Now().Add(10 * time.Minute)),
 	}), nil
-}
-
-type integrationService struct {
-	sandrunv1connect.UnimplementedAgentIntegrationServiceHandler
-	s *Server
-}
-
-func (i *integrationService) CreateAgentIntegration(_ context.Context, req *connect.Request[sandrunv1.CreateAgentIntegrationRequest]) (*connect.Response[sandrunv1.CreateAgentIntegrationResponse], error) {
-	i.s.mu.Lock()
-	defer i.s.mu.Unlock()
-	if _, err := i.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
-		return nil, err
-	}
-	it := &sandrunv1.AgentIntegration{
-		AgentIntegrationId: i.s.newID(), OrganizationId: req.Msg.GetOrganizationId(),
-		Vendor: req.Msg.GetVendor(), Name: req.Msg.GetName(),
-		CreateTime: timestamppb.Now(), UpdateTime: timestamppb.Now(),
-	}
-	i.s.integration = append(i.s.integration, it)
-	i.s.integrationReqs = append(i.s.integrationReqs, proto.CloneOf(req.Msg))
-	return connect.NewResponse(&sandrunv1.CreateAgentIntegrationResponse{Integration: proto.CloneOf(it)}), nil
-}
-
-func (i *integrationService) ListAgentIntegrations(_ context.Context, req *connect.Request[sandrunv1.ListAgentIntegrationsRequest]) (*connect.Response[sandrunv1.ListAgentIntegrationsResponse], error) {
-	i.s.mu.Lock()
-	defer i.s.mu.Unlock()
-	if _, err := i.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
-		return nil, err
-	}
-	var mine []*sandrunv1.AgentIntegration
-	for _, it := range i.s.integration {
-		if it.GetOrganizationId() == req.Msg.GetOrganizationId() {
-			mine = append(mine, it)
-		}
-	}
-	items, next, err := page(mine, req.Msg.GetPageSize(), req.Msg.GetPageToken())
-	if err != nil {
-		return nil, err
-	}
-	res := &sandrunv1.ListAgentIntegrationsResponse{NextPageToken: next}
-	for _, it := range items {
-		res.Integrations = append(res.Integrations, proto.CloneOf(it))
-	}
-	return connect.NewResponse(res), nil
 }
