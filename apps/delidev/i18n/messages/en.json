@@ -123,5 +123,18 @@
   "nav.inbox": "Inbox",
   "inbox.empty": "No sessions need your input.",
   "console.open": "Open {product} in a browser",
-  "auth.verify": "Confirm this code in your browser."
+  "auth.verify": "Confirm this code in your browser.",
+  "nav.group.workspace": "Workspace",
+  "nav.group.preferences": "Preferences",
+  "shell.organization": "Organization",
+  "sessions.kpi.active": "Active sessions",
+  "sessions.kpi.paused": "Paused sessions",
+  "sessions.kpi.ended": "Ended sessions",
+  "requests.kpi.queued": "Queued requests",
+  "requests.kpi.running": "Running requests",
+  "requests.kpi.failed": "Failed requests",
+  "requests.kpi.ended": "Ended requests",
+  "devices.kpi.online": "Online devices",
+  "sandboxes.kpi.running": "Running sandboxes",
+  "sandboxes.kpi.paused": "Paused sandboxes"
 }

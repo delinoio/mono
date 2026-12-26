@@ -123,5 +123,18 @@
   "nav.inbox": "Caixa de entrada",
   "inbox.empty": "Nenhuma sessão precisa da sua resposta.",
   "console.open": "Abrir {product} no navegador",
-  "auth.verify": "Confirme este código no navegador."
+  "auth.verify": "Confirme este código no navegador.",
+  "nav.group.workspace": "Espaço de trabalho",
+  "nav.group.preferences": "Preferências",
+  "shell.organization": "Organização",
+  "sessions.kpi.active": "Sessões ativas",
+  "sessions.kpi.paused": "Sessões pausadas",
+  "sessions.kpi.ended": "Sessões encerradas",
+  "requests.kpi.queued": "Solicitações na fila",
+  "requests.kpi.running": "Solicitações em execução",
+  "requests.kpi.failed": "Solicitações com falha",
+  "requests.kpi.ended": "Solicitações encerradas",
+  "devices.kpi.online": "Dispositivos online",
+  "sandboxes.kpi.running": "Sandboxes em execução",
+  "sandboxes.kpi.paused": "Sandboxes pausados"
 }
