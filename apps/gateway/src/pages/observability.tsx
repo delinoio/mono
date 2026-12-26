@@ -1781,7 +1781,10 @@ export function HealthPage({
   const [auditLogs, setAuditLogs] = useState<Values[] | null>(null);
   const [auditFilter, setAuditFilter] = useState("");
   const [subBusy, setSubBusy] = useState(false);
-  const [subError, setSubError] = useState("");
+  // Each sub-tab keeps the error of its own load, because a load can fail
+  // after the operator has left the sub-tab that started it.
+  const [budgetError, setBudgetError] = useState("");
+  const [auditError, setAuditError] = useState("");
 
   const services = asArray<Values>(data);
   const canManage = canOperate("monitor.configure", permissions);
@@ -1802,6 +1805,9 @@ export function HealthPage({
       : []),
   ]);
 
+  const subError =
+    tab === "budgets" ? budgetError : tab === "audit" ? auditError : "";
+
   // Best-effort load monitoring summary for held webhook badge
   useEffect(() => {
     if (!session.Workspace || !permissions.includes("view")) return;
@@ -1819,18 +1825,18 @@ export function HealthPage({
   useEffect(() => {
     if (tab === "budgets" && budgetAlerts === null) {
       setSubBusy(true);
-      setSubError("");
+      setBudgetError("");
       execute(session, "budget.alerts", {})
         .then((res) => setBudgetAlerts(asArray<Values>(res.data)))
-        .catch((err) => setSubError(friendly(err)))
+        .catch((err) => setBudgetError(friendly(err)))
         .finally(() => setSubBusy(false));
     }
     if (tab === "audit" && auditLogs === null && canAudit) {
       setSubBusy(true);
-      setSubError("");
+      setAuditError("");
       execute(session, "audit.list", {})
         .then((res) => setAuditLogs(asArray<Values>(res.data)))
-        .catch((err) => setSubError(friendly(err)))
+        .catch((err) => setAuditError(friendly(err)))
         .finally(() => setSubBusy(false));
     }
   }, [tab]);
