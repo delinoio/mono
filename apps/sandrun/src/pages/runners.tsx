@@ -53,6 +53,7 @@ import {
   guestOsName,
   labels,
   TERMINAL_RUNNER_STATES,
+  WARM_RUNNER_STATES,
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
@@ -174,10 +175,7 @@ export function RunnersPage() {
     let failed = 0;
     for (const r of loadedRunners ?? []) {
       if (r.state === RunnerState.BUSY) busy++;
-      else if (
-        r.state === RunnerState.WARM ||
-        r.state === RunnerState.WAITING_FOR_WORK
-      ) {
+      else if (WARM_RUNNER_STATES.has(r.state)) {
         warm++;
       } else if (
         r.state === RunnerState.CREATING ||
