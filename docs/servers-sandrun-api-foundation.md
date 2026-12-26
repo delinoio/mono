@@ -40,7 +40,7 @@ Layout, following the `accounts-api` server conventions:
 - Coding agents that act for a member through the [`delino sandrun mcp` MCP server](cmds-sandrun-cli-foundation.md#mcp-server), with the member's Logto access token or personal API key.
 - GitHub, which sends webhook deliveries of the SandRun GitHub App.
 - `ownsand-api`, which SandRun calls with the OwnSand API key of each organization.
-- Delino services that call `DevSessionService` and the organization reads for a user with the scope `sandrun:act-for-user` ([Delegated authentication](#delegated-authentication)); today only `sandcrew-api`.
+- Delino services that call `DevSessionService` and the organization reads for a user with the scope `sandrun:act-for-user` ([Delegated authentication](#delegated-authentication)); `sandcrew-api` and `sandflow-api`.
 - Operators who deploy and monitor the service.
 
 ## Interfaces and Contracts
@@ -65,7 +65,7 @@ The shared handler error mapper preserves existing Connect errors. It maps a con
 
 ### Delegated authentication
 
-- The API resource `https://sandrun.api.delino.io` defines the scope `sandrun:act-for-user`, which only machine-to-machine applications of Delino services get. The [authentication contract](repository-auth-contract.md#service-to-service-calls) records it and its consuming services; today the only consumer is [`sandcrew-api`](servers-sandcrew-api-foundation.md).
+- The API resource `https://sandrun.api.delino.io` defines the scope `sandrun:act-for-user`, which only machine-to-machine applications of Delino services get. The [authentication contract](repository-auth-contract.md#service-to-service-calls) records the consumers [`sandcrew-api`](servers-sandcrew-api-foundation.md) and `sandflow-api`.
 - The server accepts a Logto machine-to-machine access token (`typ` equal to `at+jwt` and `sub` equal to `client_id`) only with the scope `sandrun:act-for-user` and the request header `Delino-Acting-User`, which holds the Logto user ID of the acting user, and only on these RPCs: every RPC of `DevSessionService` (including `PauseDevSession` and `ResumeDevSession`), `OrganizationService.ListOrganizations` and `OrganizationService.GetOrganization`. Every other RPC rejects such a token with `permission_denied`. A machine-to-machine token without the scope, or without a valid header, is rejected with `unauthenticated` on every RPC. The header must contain exactly one nonblank UTF-8 value of at most 128 bytes with no Unicode control characters (C0, DEL or C1). A comma-separated list is invalid even if a proxy combined repeated headers.
 - A Logto user access token or a personal API key with a `Delino-Acting-User` header is rejected with `invalid_argument`, so a caller cannot mix the two identities.
 - The server authorizes the acting user exactly as if the user called with a user access token: the membership check, the role of the [authorization matrix](#authorization), the session owner rules and the per-user limits use the acting user. A dev session that a delegated call creates has the acting user as its owner. `ListOrganizations` returns the acting user's organizations, and `GetOrganization` returns `not_found` when the acting user is not a member.

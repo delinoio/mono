@@ -86,7 +86,7 @@ func newHarness(t *testing.T, options ...harnessOption) *harness {
 		},
 		StartAgent: func(_ context.Context, launch Launch) (agent.Agent, error) {
 			h.launches = append(h.launches, launch)
-			return agent.NewACPAgent(h.agent, agent.ACPOptions{Handler: launch.Handler, ClientInfo: launch.ClientInfo, AuthMethodID: launch.AuthMethodID}), nil
+			return agent.NewACPAgent(h.agent, agent.ACPOptions{Handler: launch.Handler, ClientInfo: launch.ClientInfo, AuthMethodID: launch.AuthMethodID, SessionMeta: launch.SessionMeta}), nil
 		},
 		PollInterval:         5 * time.Millisecond,
 		FallbackPollInterval: 5 * time.Millisecond,

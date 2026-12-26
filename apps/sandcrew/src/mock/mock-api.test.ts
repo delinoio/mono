@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, createClient } from "@connectrpc/connect";
-import { AgentVendor } from "@delino/sandcrew-protos/v1/common_pb";
+import { PermissionOutcome } from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
+  AgentVendor,
+  PermissionMode,
+} from "@delino/sandcrew-protos/v1/common_pb";
 import {
   SessionService,
   TranscriptEventSchema,
@@ -139,4 +143,57 @@ test("creates one session for each client request ID", async () => {
   // A new ID is a new action, also for the same values.
   await client.createSession({ ...create, clientRequestId: uuidV7() });
   expect(await count()).toBe(before + 3);
+});
+
+test("enforces read-only sessions before the first prompt", async () => {
+  const client = createClient(
+    SessionService,
+    createMockTransport({ agentStepMs: 1 }),
+  );
+  const request = {
+    organizationId: MOCK_IDS.acme,
+    runnerProfileId: MOCK_IDS.linuxProfile,
+    vendor: AgentVendor.CLAUDE_CODE,
+    firstMessage: "request permission",
+    clientRequestId: uuidV7(),
+    permissionMode: PermissionMode.READ_ONLY,
+  };
+  await expect(
+    client.createSession({ ...request, modeId: "default" }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  const { session } = await client.createSession(request);
+  expect(session?.permissionMode).toBe(PermissionMode.READ_ONLY);
+  await expect(
+    client.createSession({
+      ...request,
+      permissionMode: PermissionMode.AUTO_APPROVE,
+    }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  const target = {
+    organizationId: request.organizationId,
+    sessionId: session!.sessionId,
+  };
+  await expect(
+    client.setSessionMode({
+      ...target,
+      clientMessageId: uuidV7(),
+      mode: { case: "permissionMode", value: PermissionMode.AUTO_APPROVE },
+    }),
+  ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+  await expect(
+    client.setSessionConfigOption({
+      ...target,
+      clientMessageId: uuidV7(),
+      configOptionId: "model",
+      valueId: "another",
+    }),
+  ).rejects.toMatchObject({ code: Code.FailedPrecondition });
+  await expect
+    .poll(async () => {
+      const { events } = await client.listSessionEvents(target);
+      return events.flatMap(({ event }) =>
+        event.case === "permissionResponse" ? [event.value.outcome] : [],
+      );
+    })
+    .toEqual([PermissionOutcome.CANCELLED]);
 });

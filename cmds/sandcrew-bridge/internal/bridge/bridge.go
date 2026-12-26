@@ -29,7 +29,7 @@ import (
 // contract owns the major and minor rules.
 const (
 	ProtocolMajor = 1
-	ProtocolMinor = 1
+	ProtocolMinor = 2
 )
 
 // ExitCode is the exit code of the bridge process.
@@ -101,6 +101,7 @@ type Bridge struct {
 	credStopped chan struct{}
 
 	ctx      context.Context
+	cancel   context.CancelFunc
 	turnDone chan turnResult
 	fatal    chan struct{}
 	failOnce sync.Once
@@ -130,6 +131,7 @@ type Bridge struct {
 	configOptions     []normalize.ConfigOption
 	configSequence    acp.Sequence
 	configReady       bool
+	readOnlyReady     bool
 }
 
 // Run runs the bridge until the agent ends, the start fails or the event
@@ -152,7 +154,7 @@ func Run(ctx context.Context, cfg Config) ExitCode {
 func (b *Bridge) run(ctx context.Context) ExitCode {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	b.ctx = ctx
+	b.ctx, b.cancel = ctx, cancel
 
 	log, err := eventlog.Open(filepath.Join(b.cfg.StateDir, EventsFileName), eventlog.Options{
 		Stdout:   b.cfg.Stdout,

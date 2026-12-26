@@ -218,6 +218,7 @@ type ACPAgent struct {
 	// AuthMethodID is called with `authenticate` after `initialize` when
 	// the agent offers it.
 	authMethodID string
+	sessionMeta  map[string]any
 
 	mu         sync.Mutex
 	sessionID  string
@@ -240,6 +241,7 @@ type ACPOptions struct {
 	Logger       *slog.Logger
 	ClientInfo   acp.Implementation
 	AuthMethodID string
+	SessionMeta  map[string]any
 }
 
 // NewACPAgent connects to process.
@@ -253,6 +255,7 @@ func NewACPAgent(process Process, opts ACPOptions) *ACPAgent {
 		logger:       opts.Logger,
 		info:         opts.ClientInfo,
 		authMethodID: opts.AuthMethodID,
+		sessionMeta:  opts.SessionMeta,
 		exited:       make(chan struct{}),
 		done:         make(chan struct{}),
 		stopping:     make(chan struct{}),
@@ -353,7 +356,7 @@ func (a *ACPAgent) watchConn() {
 
 // Start implements Agent.
 func (a *ACPAgent) Start(ctx context.Context, cwd string) (Info, error) {
-	start, err := a.conn.StartSession(ctx, a.info, a.authMethodID, cwd)
+	start, err := a.conn.StartSessionWithMeta(ctx, a.info, a.authMethodID, cwd, a.sessionMeta)
 	if err != nil {
 		return Info{}, a.wrapClosed(err)
 	}

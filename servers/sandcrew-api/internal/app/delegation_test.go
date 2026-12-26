@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package app
+
+import (
+	"testing"
+
+	"connectrpc.com/connect"
+
+	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/auth"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
+)
+
+func (e *env) delegate(client, scope string) api4 {
+	return e.with(e.token(client, func(claims map[string]any) {
+		claims["client_id"] = client
+		claims["scope"] = scope
+	}))
+}
+
+func actingFor[T any](user string, msg *T) *connect.Request[T] {
+	r := connect.NewRequest(msg)
+	r.Header().Set("Delino-Acting-User", user)
+	return r
+}
+
+func TestDelegatedAuthentication(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	workflow := e.delegate("workflow", auth.DelegatedScope)
+	msg := &pb.GetSessionRequest{OrganizationId: e.org, SessionId: dbtest.ID(t)}
+	fails(t, connect.CodeUnauthenticated, workflow.GetSession, msg)
+	for _, scope := range []string{auth.RequiredScope, auth.DelegatedScope + "-other", auth.DelegatedScope + " " + auth.ReadOnlyScope} {
+		if _, err := e.delegate("machine", scope).GetSession(ctx, actingFor(alice, msg)); connect.CodeOf(err) != connect.CodeUnauthenticated {
+			t.Errorf("scope %q: %v", scope, err)
+		}
+	}
+	for _, user := range []string{"", bob} {
+		if _, err := e.as(alice).GetSession(ctx, actingFor(user, msg)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("direct user with acting user %q: %v", user, err)
+		}
+	}
+	if _, err := workflow.orgs.GetOrganizationSettings(ctx, actingFor(alice, &pb.GetOrganizationSettingsRequest{OrganizationId: e.org})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatal(err)
+	}
+	if calls := e.fake.Calls(); len(calls) != 0 {
+		t.Fatal(calls)
+	}
+	if _, err := workflow.GetSession(ctx, actingFor(dave, msg)); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatal(err)
+	}
+	if calls := e.fake.Calls(); len(calls) != 1 || calls[0].User != dave || calls[0].RPC != "GetOrganization" {
+		t.Fatal(calls)
+	}
+}
+
+func TestDelegatedSessionOwnership(t *testing.T) {
+	e := newEnv(t).setup()
+	ctx := t.Context()
+	workflow := e.delegate("workflow", auth.DelegatedScope)
+	other := e.delegate("other", auth.DelegatedScope)
+	create := e.creation("work")
+	first, err := workflow.CreateSession(ctx, actingFor(carol, create))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := first.Msg.Session
+	if session.OwnerUserId != carol {
+		t.Fatal("wrong owner", session.OwnerUserId)
+	}
+	if _, err := other.CreateSession(ctx, actingFor(carol, create)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatal(err)
+	}
+	fails(t, connect.CodeInvalidArgument, e.as(carol).CreateSession, create)
+	e.restart()
+	workflow = e.delegate("workflow", auth.DelegatedScope)
+	other = e.delegate("other", auth.DelegatedScope)
+	again, err := workflow.CreateSession(ctx, actingFor(carol, create))
+	if err != nil || again.Msg.Session.SessionId != session.SessionId {
+		t.Fatalf("retry: %v", err)
+	}
+	get := &pb.GetSessionRequest{OrganizationId: e.org, SessionId: session.SessionId}
+	if _, err := other.GetSession(ctx, actingFor(carol, get)); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatal("another service", err)
+	}
+	if _, err := workflow.GetSession(ctx, actingFor(alice, get)); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatal("another acting user", err)
+	}
+	if _, err := workflow.GetSession(ctx, actingFor(carol, get)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workflow.ListSessionEvents(ctx, actingFor(carol, &pb.ListSessionEventsRequest{OrganizationId: e.org, SessionId: session.SessionId})); err != nil {
+		t.Fatal(err)
+	}
+	e.get(carol, session.SessionId)
+	direct := e.create(carol, "personal")
+	get.SessionId = direct.SessionId
+	if _, err := workflow.GetSession(ctx, actingFor(carol, get)); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatal("direct session", err)
+	}
+	req := e.creation("work")
+	req.SessionSecretIds = []string{dbtest.ID(t)}
+	if _, err := workflow.CreateSession(ctx, actingFor(carol, req)); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatal(err)
+	}
+	for _, r := range e.logs.records("rpc") {
+		if r["actor_user_id"] == carol && r["actor_client_id"] == "workflow" && r["code"] == "ok" {
+			return
+		}
+	}
+	t.Fatal("missing delegated actor log")
+}
+
+func TestReadOnlyDelegation(t *testing.T) {
+	e := newEnv(t).setup()
+	ctx := t.Context()
+	lino := e.delegate("lino", auth.ReadOnlyScope)
+	req := e.creation("look up events")
+	if _, err := lino.CreateSession(ctx, actingFor(carol, req)); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatal("missing read-only mode", err)
+	}
+	req.PermissionMode = pb.PermissionMode_PERMISSION_MODE_READ_ONLY
+	created, err := lino.CreateSession(ctx, actingFor(carol, req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := created.Msg.Session
+	if session.PermissionMode != pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
+		t.Fatal(session.PermissionMode)
+	}
+	if _, err := lino.SendMessage(ctx, actingFor(carol, &pb.SendMessageRequest{OrganizationId: e.org, SessionId: session.SessionId})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatal("additional input", err)
+	}
+	del := &pb.DeleteSessionRequest{OrganizationId: e.org, SessionId: session.SessionId}
+	if _, err := e.delegate("another", auth.ReadOnlyScope).DeleteSession(ctx, actingFor(carol, del)); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatal("another service", err)
+	}
+	if _, err := lino.DeleteSession(ctx, actingFor(carol, del)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDelegatedCreationRecovery(t *testing.T) {
+	e := newEnv(t).setup()
+	ctx := t.Context()
+	e.fake.After("CreateDevSession", lost)
+	req := e.creation("monitor launch")
+	req.PermissionMode = pb.PermissionMode_PERMISSION_MODE_READ_ONLY
+	if _, err := e.delegate("lino", auth.ReadOnlyScope).CreateSession(ctx, actingFor(carol, req)); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatal(err)
+	}
+	e.stop()
+	e.settle()
+	e.start()
+	if _, err := e.delegate("other", auth.ReadOnlyScope).CreateSession(ctx, actingFor(carol, req)); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatal("another client adopted a pending session", err)
+	}
+	if e.count("session_creation_intents") != 1 {
+		t.Fatal("intent lost")
+	}
+	lino := e.delegate("lino", auth.ReadOnlyScope)
+	result, err := lino.CreateSession(ctx, actingFor(carol, req))
+	if err != nil || len(e.fake.Calls("CreateDevSession")) != 1 {
+		t.Fatalf("recovery: %v", err)
+	}
+	get := &pb.GetSessionRequest{OrganizationId: e.org, SessionId: result.Msg.Session.SessionId}
+	if _, err := lino.GetSession(ctx, actingFor(carol, get)); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -37,6 +37,9 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, fmt.Sprintf("vendor %s is not supported", b.start.GetVendor()))
 	}
 	b.spec = spec
+	if b.start.GetPermissionMode() == sandcrewv1.PermissionMode_PERMISSION_MODE_READ_ONLY && (b.start.GetModeId() != "" || len(b.start.GetConfigOptions()) > 0) {
+		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, "a read-only session cannot apply agent options")
+	}
 	credential := vendor.Credential{Kind: b.start.GetCredentialKind(), Value: envValue(b.cfg.Environ, vendor.EnvVendorCredential, b.cfg.GuestOS)}
 	// A directory or another special file at the credential path is no
 	// credential. os.Stat follows a symlink, so a link to a regular file stays
@@ -75,6 +78,7 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		Dir:          b.cfg.Workspace,
 		Env:          launch.Env,
 		AuthMethodID: launch.AuthMethodID,
+		SessionMeta:  spec.SessionMeta(b.start.GetPermissionMode()),
 		Handler:      b,
 		Logger:       b.logger,
 		ClientInfo:   acp.Implementation{Name: "sandcrew-bridge", Title: "SandCrew", Version: b.cfg.BridgeVersion},
@@ -167,7 +171,17 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	// rejection by the agent and no IDLE follows it. An adapter that ends
 	// during one of these calls is a start failure, as one that ends during
 	// session/new is: no IDLE follows it either.
-	outcomes := []func() optionOutcome{func() optionOutcome { return b.applyPermissionMode(permissionMode, false) }}
+	var outcomes []func() optionOutcome
+	if permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_READ_ONLY {
+		if err := b.requireReadOnly(); err != nil {
+			if ctx.Err() != nil {
+				return b.stopAndReportExit(), false
+			}
+			return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, err.Error())
+		}
+	} else {
+		outcomes = append(outcomes, func() optionOutcome { return b.applyPermissionMode(permissionMode, false) })
+	}
 	if modeID := b.start.GetModeId(); modeID != "" {
 		outcomes = append(outcomes, func() optionOutcome { return b.applyModeID(modeID, true) })
 	}

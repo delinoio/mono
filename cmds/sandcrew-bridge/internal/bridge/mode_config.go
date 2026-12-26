@@ -82,6 +82,33 @@ func (b *Bridge) applyModeID(id string, atStart bool) optionOutcome {
 	return optionContinue
 }
 
+// requireReadOnly accepts no fallback. A mode notification can supersede
+// a successful set_mode response, so check the effective mode under the same
+// lock that enables the guard for subsequent adapter notifications.
+func (b *Bridge) requireReadOnly() error {
+	target := b.spec.ReadOnlyModeID
+	b.mu.Lock()
+	offered := target != "" && b.modeOfferedLocked(target)
+	switchMode := b.currentModeID != target
+	b.mu.Unlock()
+	if !offered {
+		return errors.New("the agent does not offer a read-only mode")
+	}
+	if switchMode {
+		if err := b.setAgentMode(target, false); err != nil {
+			return fmt.Errorf("the agent rejected the read-only mode: %s", rpcSummary(err))
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.currentModeID != target {
+		return errors.New("the agent did not enter the read-only mode")
+	}
+	b.readOnlyReady = true
+	b.emitModeChangedLocked()
+	return nil
+}
+
 // applyPermissionMode switches between AUTO_APPROVE and ASK: it switches
 // the agent to the vendor's auto-approve or asking mode when the agent
 // offers it, and in AUTO_APPROVE it answers the pending requests.

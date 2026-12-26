@@ -31,6 +31,7 @@ type Launch struct {
 	Dir          string
 	Env          []string
 	AuthMethodID string
+	SessionMeta  map[string]any
 	Handler      agent.Handler
 	Logger       *slog.Logger
 	ClientInfo   acp.Implementation
@@ -186,6 +187,7 @@ func startProcessAgent(ctx context.Context, launch Launch) (agent.Agent, error) 
 		Logger:       launch.Logger,
 		ClientInfo:   launch.ClientInfo,
 		AuthMethodID: launch.AuthMethodID,
+		SessionMeta:  launch.SessionMeta,
 	}), nil
 }
 

@@ -99,6 +99,7 @@ SandCrew : ACP sessions, transcripts, chat UI
 ### Identity and access
 
 - People authenticate with Logto access tokens for the API resource `https://sandcrew.api.delino.io` according to the [authentication contract](repository-auth-contract.md). The Logto user ID (`sub`) is the user ID in every SandCrew table.
+- SandFlow and Lino can act for the owner of a workflow or assistant through the [delegated session RPCs](servers-sandcrew-api-foundation.md#delegated-authentication). Each service can access only the sessions that it created for that user.
 - SandCrew works inside SandRun organizations. It stores no organizations, memberships, roles or invitations. Members are managed only in SandRun, and the console links to the SandRun console for member management. SandCrew stores its own settings per SandRun organization ID.
 - `sandcrew-api` calls `sandrun-api` with a Logto machine-to-machine access token with the scope `sandrun:act-for-user` and names the acting user in the request header `Delino-Acting-User`. SandRun authorizes that user as if the user called, records the user as the dev session owner, applies the per-user limits and records the user and the calling service in its audit events. The [authentication contract](repository-auth-contract.md#service-to-service-calls) records the scope and the on-behalf-of rule.
 - Every SandCrew request checks the caller's SandRun membership and role (with a cache of at most 60 seconds). A reconciliation job deletes the data of users who left an organization and of deleted organizations. The [control plane contract](servers-sandcrew-api-foundation.md#membership) owns the cache and the job.
@@ -107,8 +108,9 @@ SandCrew : ACP sessions, transcripts, chat UI
 
 ### Permissions and the security boundary
 
-- New sessions auto-approve agent permission requests. The bridge starts the vendor's auto-approve mode where one exists and answers every remaining ACP permission request with an allow option. The transcript records each auto-approved request.
-- The user can switch the session to an ask mode. Permission requests then appear in the chat, and an unanswered request counts as waiting for input.
+- By default, new sessions auto-approve agent permission requests. The bridge starts the vendor's auto-approve mode where one exists and answers every remaining ACP permission request with an allow option. The transcript records each auto-approved request.
+- A caller can create a session in `READ_ONLY` for supervision or analysis. The bridge requires the vendor’s restrictive mode before the first turn and cancels every permission request. These sessions cannot receive session secrets, permission answers, mode changes or configuration overrides.
+- For other sessions the user can switch to an ask mode. Permission requests then appear in the chat, and an unanswered request counts as waiting for input.
 - Permission prompts are advisory. The bridge and the agent run in the same sandbox, so an agent with shell access can bypass them. The sandbox is the security boundary.
 
 ### Credentials and secrets

@@ -138,6 +138,9 @@ const (
 	PermissionMode_PERMISSION_MODE_AUTO_APPROVE PermissionMode = 1
 	// The user answers each request.
 	PermissionMode_PERMISSION_MODE_ASK PermissionMode = 2
+	// Creation only. Require the restrictive vendor mode and cancel every
+	// permission request. This policy cannot be changed on a live session.
+	PermissionMode_PERMISSION_MODE_READ_ONLY PermissionMode = 3
 )
 
 // Enum value maps for PermissionMode.
@@ -146,11 +149,13 @@ var (
 		0: "PERMISSION_MODE_UNSPECIFIED",
 		1: "PERMISSION_MODE_AUTO_APPROVE",
 		2: "PERMISSION_MODE_ASK",
+		3: "PERMISSION_MODE_READ_ONLY",
 	}
 	PermissionMode_value = map[string]int32{
 		"PERMISSION_MODE_UNSPECIFIED":  0,
 		"PERMISSION_MODE_AUTO_APPROVE": 1,
 		"PERMISSION_MODE_ASK":          2,
+		"PERMISSION_MODE_READ_ONLY":    3,
 	}
 )
 
@@ -604,11 +609,12 @@ const file_delino_sandcrew_v1_common_proto_rawDesc = "" +
 	"\x14GUEST_OS_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eGUEST_OS_LINUX\x10\x01\x12\x12\n" +
 	"\x0eGUEST_OS_MACOS\x10\x02\x12\x14\n" +
-	"\x10GUEST_OS_WINDOWS\x10\x03*l\n" +
+	"\x10GUEST_OS_WINDOWS\x10\x03*\x8b\x01\n" +
 	"\x0ePermissionMode\x12\x1f\n" +
 	"\x1bPERMISSION_MODE_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cPERMISSION_MODE_AUTO_APPROVE\x10\x01\x12\x17\n" +
-	"\x13PERMISSION_MODE_ASK\x10\x02*\xbd\x01\n" +
+	"\x13PERMISSION_MODE_ASK\x10\x02\x12\x1d\n" +
+	"\x19PERMISSION_MODE_READ_ONLY\x10\x03*\xbd\x01\n" +
 	"\x14VendorCredentialKind\x12&\n" +
 	"\"VENDOR_CREDENTIAL_KIND_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eVENDOR_CREDENTIAL_KIND_API_KEY\x10\x01\x12-\n" +

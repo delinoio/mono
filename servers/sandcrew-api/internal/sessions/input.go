@@ -175,6 +175,9 @@ func (t *Tx) accept(ctx context.Context, in Input, encoded []byte) error {
 	if t.Ended() {
 		return precondition("The session has ended.")
 	}
+	if t.PermissionMode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY && in.Message.GetPrompt() == nil && in.Message.GetCancelTurn() == nil {
+		return precondition("A read-only session accepts only messages and turn cancellation.")
+	}
 	keep := in.Message.GetPrompt() != nil
 	if answer := in.Message.GetPermissionAnswer(); answer != nil {
 		keep = true

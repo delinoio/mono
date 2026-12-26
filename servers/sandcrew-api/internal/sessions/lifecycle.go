@@ -76,6 +76,9 @@ func (t *Tx) applyDev(ctx context.Context, dev *sandrunv1.DevSession) error {
 		}
 		return nil
 	}
+	if dev.OwnsandDeviceId != "" {
+		t.Runtime.OwnSandDeviceID = dev.OwnsandDeviceId
+	}
 	if dev.WorkspacePath != "" {
 		t.WorkspacePath = dev.WorkspacePath
 	}

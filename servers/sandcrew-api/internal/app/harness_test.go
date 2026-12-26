@@ -505,7 +505,7 @@ const (
 
 // Events of the scripted bridge.
 func hello(major uint32) *pb.BridgeEvent {
-	return &pb.BridgeEvent{Event: &pb.BridgeEvent_Hello{Hello: &pb.BridgeHello{BridgeVersion: "1.2.3", AgentVersion: "9.9", ProtocolVersion: &pb.ProtocolVersion{Major: major, Minor: 1}}}}
+	return &pb.BridgeEvent{Event: &pb.BridgeEvent_Hello{Hello: &pb.BridgeHello{BridgeVersion: "1.2.3", AgentVersion: "9.9", ProtocolVersion: &pb.ProtocolVersion{Major: major, Minor: 2}}}}
 }
 func activity(a pb.AgentActivity) *pb.BridgeEvent {
 	return &pb.BridgeEvent{Event: &pb.BridgeEvent_SessionState{SessionState: &pb.AgentSessionState{State: a}}}

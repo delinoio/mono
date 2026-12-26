@@ -35,7 +35,11 @@ func (s sessionAPI) session(ctx context.Context, org, id string, ownerOnly bool)
 	if err != nil {
 		return nil, err
 	}
-	if cur.OrganizationID != org || ownerOnly && cur.OwnerUserID != user {
+	actor := from(ctx)
+	if cur.OrganizationID != org || (ownerOnly || actor.clientID != "") && cur.OwnerUserID != user {
+		return nil, sessions.ErrGone
+	}
+	if actor.clientID != "" && (cur.DelegateClientID != actor.clientID || actor.readOnly && cur.PermissionMode != pb.PermissionMode_PERMISSION_MODE_READ_ONLY) {
 		return nil, sessions.ErrGone
 	}
 	return cur, nil
@@ -47,8 +51,12 @@ func (s sessionAPI) CreateSession(ctx context.Context, r *connect.Request[pb.Cre
 	if err != nil {
 		return nil, err
 	}
-	c := sessions.Creation{OrganizationID: org, UserID: user, ClientRequestID: m.ClientRequestId, Vendor: m.Vendor, RunnerProfileID: m.RunnerProfileId,
-		Message: m.FirstMessage, Label: m.Label, ModeID: m.ModeId, SecretIDs: m.SessionSecretIds}
+	actor := from(ctx)
+	if actor.clientID != "" && (len(m.SessionSecretIds) != 0 || actor.readOnly && m.PermissionMode != pb.PermissionMode_PERMISSION_MODE_READ_ONLY) {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("the delegated scope does not allow these session options"))
+	}
+	c := sessions.Creation{DelegateClientID: actor.clientID, OrganizationID: org, UserID: user, ClientRequestID: m.ClientRequestId, Vendor: m.Vendor, RunnerProfileID: m.RunnerProfileId,
+		Message: m.FirstMessage, PermissionMode: m.PermissionMode, Label: m.Label, ModeID: m.ModeId, SecretIDs: m.SessionSecretIds}
 	for _, o := range m.ConfigOptions {
 		c.Options = append(c.Options, sessions.Option{ID: o.ConfigOptionId, Value: o.ValueId})
 	}
@@ -251,6 +259,9 @@ func (s sessionAPI) SetSessionMode(ctx context.Context, r *connect.Request[pb.Se
 		set.Target = &pb.SetModeInput_ModeId{ModeId: v.ModeId}
 	case *pb.SetSessionModeRequest_PermissionMode:
 		bad = definedEnum("permission_mode", v.PermissionMode, pb.PermissionMode_name)
+		if v.PermissionMode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
+			bad = invalidf("READ_ONLY must be selected when creating a session")
+		}
 		set.Target = &pb.SetModeInput_PermissionMode{PermissionMode: v.PermissionMode}
 		// The event has only the permission mode, so a change of the agent mode
 		// sends none.

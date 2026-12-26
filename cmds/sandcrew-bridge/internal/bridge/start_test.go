@@ -145,7 +145,7 @@ func TestStartWritesHelloFirstAndAppliesAutoApprove(t *testing.T) {
 	pinned, _ := h.cfg.Pins.Vendor(sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE)
 	want := &sandcrewv1.BridgeHello{
 		BridgeVersion:   "1.2.3+abc",
-		ProtocolVersion: &sandcrewv1.ProtocolVersion{Major: 1, Minor: 1},
+		ProtocolVersion: &sandcrewv1.ProtocolVersion{Major: 1, Minor: 2},
 		Vendor:          sandcrewv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE,
 		AgentVersion:    pinned.Agent.Version,
 		AdapterVersion:  pinned.Adapter.Version,

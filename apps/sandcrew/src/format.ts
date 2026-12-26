@@ -64,6 +64,7 @@ export const labels = {
     [PermissionMode.UNSPECIFIED]: UNKNOWN,
     [PermissionMode.AUTO_APPROVE]: "enum.permissionMode.autoApprove",
     [PermissionMode.ASK]: "enum.permissionMode.ask",
+    [PermissionMode.READ_ONLY]: "enum.permissionMode.readOnly",
   },
   credentialKind: {
     [VendorCredentialKind.UNSPECIFIED]: UNKNOWN,

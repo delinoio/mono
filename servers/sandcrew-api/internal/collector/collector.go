@@ -509,7 +509,7 @@ func (c *Collector) store(ctx context.Context, batch []*parsed, source metrics.S
 			case ev.Sequence > t.LastSequence+1:
 				gap = true
 			case ev.Sequence == t.LastSequence+1:
-				if unsupportedHello(ev) {
+				if unsupportedHello(ev, t.PermissionMode) {
 					unsupported = true
 					break
 				}

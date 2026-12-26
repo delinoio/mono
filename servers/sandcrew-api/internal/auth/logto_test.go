@@ -69,9 +69,9 @@ func TestLogtoValidator(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	sub, err := v.Validate(ctx, f.sign(t, "at+jwt", base()))
-	if err != nil || sub != "user-1" {
-		t.Fatalf("valid token: %q %v", sub, err)
+	token, err := v.Validate(ctx, f.sign(t, "at+jwt", base()))
+	if err != nil || token.Subject != "user-1" {
+		t.Fatalf("valid token: %q %v", token.Subject, err)
 	}
 	cases := map[string]func(c map[string]any) (string, map[string]any){
 		"id token type":  func(c map[string]any) (string, map[string]any) { return "JWT", c },

@@ -23,6 +23,7 @@
   "enum.endReason.executorEnded": "Die SandRun-Entwicklungssitzung wurde beendet",
   "enum.permissionMode.autoApprove": "Automatisch genehmigen",
   "enum.permissionMode.ask": "Vor der Tool-Ausführung nachfragen",
+  "enum.permissionMode.readOnly": "Schreibgeschützt",
   "enum.credentialKind.apiKey": "API-Schlüssel",
   "enum.credentialKind.claudeOauthToken": "Claude Code-Token",
   "enum.credentialKind.codexAuthJson": "Codex auth.json",
