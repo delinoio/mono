@@ -17,7 +17,7 @@
 //
 // - a changeset added or changed in the comparison names the package, or an
 //   empty changeset (no packages in its front matter) states that nothing is
-//   released;
+//   released. Only a file that release validation reads as a changeset counts;
 // - a test file of the package was added or changed; a deleted test file does
 //   not count. `--allow-untested` skips this rule for a change that cannot
 //   have a test, such as a rename; say why in the pull request.
@@ -25,6 +25,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { posix } from "node:path";
 import { parseArgs } from "node:util";
+import { isChangesetFile } from "./deploy-plan.mjs";
 import { readWorkspacePackages } from "./workspace-packages.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
@@ -186,11 +187,8 @@ export function main(
     .map(({ dir, manifest }) => ({ dir, name: manifest.name }));
   const changesets = {};
   for (const path of paths) {
-    if (
-      !/^\.changeset\/[^/]+\.md$/.test(path) ||
-      path === ".changeset/README.md"
-    )
-      continue;
+    const file = /^\.changeset\/([^/]+)$/.exec(path)?.[1];
+    if (file === undefined || !isChangesetFile(file)) continue;
     try {
       changesets[path] = git(["show", `${values.head}:${path}`]);
     } catch {
