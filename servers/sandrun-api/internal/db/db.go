@@ -54,6 +54,7 @@ import (
 	"github.com/pressly/goose/v3/lock"
 
 	"github.com/delinoio/mono/servers/internal/migratelock"
+	"github.com/delinoio/mono/servers/internal/pgerror"
 )
 
 //go:embed migrations/*.sql
@@ -646,7 +647,4 @@ func watchTransactionApplied(ctx context.Context, store database.Store, conn dat
 }
 
 // IsUniqueViolation reports whether err is a unique constraint violation.
-func IsUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
-}
+func IsUniqueViolation(err error) bool { return pgerror.IsUniqueViolation(err) }

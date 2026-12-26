@@ -22,7 +22,6 @@ import (
 	"maps"
 	"net"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -32,6 +31,8 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
+
+	"github.com/delinoio/mono/servers/internal/pgerror"
 )
 
 //go:embed migrations/*.sql
@@ -293,27 +294,7 @@ func (d *DB) InTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
 // IsCommitOutcomeUnknown reports whether a COMMIT error can hide a successful
 // commit. Call it only when the transaction callback already succeeded, so the
 // error comes from COMMIT and not from a statement of the callback.
-//
-// This is a local copy of the helper in the other services: each service keeps
-// its own copy so that no service package imports another one. Remove the
-// copies when the services share one implementation under servers/internal.
-func IsCommitOutcomeUnknown(err error) bool {
-	if err == nil || errors.Is(err, pgx.ErrTxCommitRollback) {
-		return false
-	}
-	// pgx can turn an EOF while reading the COMMIT reply into a "conn
-	// closed" error that SafeToRetry classifies as before-send. A context
-	// error with that classification still means the context ended before
-	// pgx sent COMMIT.
-	if pgconn.SafeToRetry(err) && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-		return false
-	}
-	// A server statement error rejects COMMIT. Connection errors and
-	// statement_completion_unknown can hide its outcome.
-	var pgErr *pgconn.PgError
-	return !errors.As(err, &pgErr) || pgErr.SeverityUnlocalized != "ERROR" ||
-		strings.HasPrefix(pgErr.Code, "08") || pgErr.Code == "40003"
-}
+func IsCommitOutcomeUnknown(err error) bool { return pgerror.IsCommitOutcomeUnknown(err) }
 
 // InReadSnapshot runs fn in a read-only Repeatable Read transaction, so every
 // statement of fn reads one snapshot of the database. Use it when a read RPC
@@ -469,7 +450,4 @@ func (r *commitRecorder) WithAttrs([]slog.Attr) slog.Handler { return r }
 func (r *commitRecorder) WithGroup(string) slog.Handler      { return r }
 
 // IsUniqueViolation reports whether err is a unique constraint violation.
-func IsUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
-}
+func IsUniqueViolation(err error) bool { return pgerror.IsUniqueViolation(err) }
