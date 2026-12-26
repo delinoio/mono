@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { describe, test } from "@e2e-dev/web";
 import registry from "../i18n/locales.json" with { type: "json" };
 import { notFoundReferenceProblems } from "./not-found-references";
+import { PRODUCTION_BUILD_TEST_TIMEOUT } from "./production-build-timeout";
 import { rspressBin } from "./rspress-bin";
 
 // Production origin: Rspress derives every absolute URL from `siteOrigin`.
@@ -836,6 +837,7 @@ export function extractHintPaths(hint: string): string[] {
 
 describe("production Markdown discovery", () => {
   test("advertises Markdown on content pages and omits discovery from the 404 page", async () => {
+    test.setTimeout(PRODUCTION_BUILD_TEST_TIMEOUT);
     const outDir = await mkdtemp(join(tmpdir(), "delino-docs-artifacts-"));
     try {
       await run(

@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { describe, test, type WebFixtures } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { resolvePagesRequest } from "./pages-fallback";
+import { PRODUCTION_BUILD_TEST_TIMEOUT } from "./production-build-timeout";
 import { rspressBin } from "./rspress-bin";
 
 // The sibling site whose links keep the language of the current page.
@@ -249,6 +250,7 @@ describe("home feature card links", () => {
   test("keep the selected language in Markdown and in the click destination", async ({
     browser,
   }) => {
+    test.setTimeout(PRODUCTION_BUILD_TEST_TIMEOUT);
     const root = await mkdtemp(join(tmpdir(), "delino-docs-home-feature-"));
     try {
       // Build the production config over a copy of the documentation tree
