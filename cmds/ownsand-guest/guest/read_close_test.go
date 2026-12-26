@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/delinoio/mono/internal/atomicfile"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -453,7 +454,9 @@ func TestPeriodicWriteSweepRunsWhileReadRemovalIsBlocked(t *testing.T) {
 			if errors.Is(err, os.ErrNotExist) {
 				return
 			}
-			if err != nil || time.Now().After(deadline) {
+			// Windows answers "access denied" for a file that was removed
+			// while another handle is still open. Wait until it is gone.
+			if (err != nil && !atomicfile.IsTransientReplaceError(err)) || time.Now().After(deadline) {
 				t.Fatalf("%s was not removed by the periodic sweep: %v", what, err)
 			}
 			time.Sleep(time.Millisecond)
