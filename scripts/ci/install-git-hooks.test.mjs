@@ -539,6 +539,47 @@ test(
   },
 );
 
+// Both edits keep every generated template line at its line start.
+for (const [name, customize] of [
+  [
+    "text on its Lefthook call line",
+    (generated) =>
+      generated.replace(/^(call_lefthook run "pre-commit".*)$/m, "$1 # CUSTOM"),
+  ],
+  [
+    "a command after its Lefthook call line",
+    (generated) => `${generated}echo CUSTOM\n`,
+  ],
+]) {
+  test(
+    `refuses a generated shared hook with ${name} when a backup exists`,
+    posixOnly,
+    (t) => {
+      const { linked, sharedHooks, install, writeHook, snapshot } =
+        sharedHooksFixture(t);
+      const hook = join(sharedHooks, "pre-commit");
+      const backup = join(sharedHooks, "pre-commit.old");
+      const first = install(linked);
+      assert.equal(first.status, 0, first.stderr);
+      const generated = readFileSync(hook, "utf8");
+      const customized = customize(generated);
+      assert.notEqual(customized, generated);
+      writeHook(hook, customized);
+      writeHook(backup, "#!/bin/sh\n# ORIGINAL backup\n");
+      const before = { hook: snapshot(hook), backup: snapshot(backup) };
+
+      const result = install(linked);
+
+      assert.equal(result.status, 1, result.stdout);
+      assert.ok(result.stderr.includes(hook), result.stderr);
+      assert.ok(result.stderr.includes(backup), result.stderr);
+      assert.equal(result.stdout, "");
+      assert.deepEqual(snapshot(hook), before.hook);
+      assert.deepEqual(snapshot(backup), before.backup);
+    },
+  );
+}
+
 test(
   "installs Lefthook beside a backup when the shared hooks directory has no current hook",
   posixOnly,

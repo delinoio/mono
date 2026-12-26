@@ -90,13 +90,14 @@ function isSharedHooksPath(configured, shared) {
 }
 
 // Lefthook generates every hook from one template. Match whole lines of that
-// template, anchored at line starts, so a custom hook that only mentions
-// "LEFTHOOK" in a comment or string is not mistaken for a generated hook. The
+// template, so a custom hook that only mentions "LEFTHOOK" in a comment or
+// string is not mistaken for a generated hook. The template ends with the call
+// line, so that line must be unchanged and only blank space can follow it. The
 // lines do not depend on the Lefthook version or its install path.
 const generatedHookLines = [
   /^if \[ "\$LEFTHOOK" = "0" \]; then$/m,
   /^call_lefthook\(\)$/m,
-  /^call_lefthook run "pre-commit"/m,
+  /\ncall_lefthook run "pre-commit" "\$@"\s*$/,
 ];
 
 function isLefthookGeneratedHook(content) {
