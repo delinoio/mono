@@ -68,7 +68,6 @@ createRoot(document.getElementById("root")!).render(
       config={{
         apiOrigin: window.location.origin,
         logto: undefined,
-        paddle: undefined,
       }}
       transport={transport}
       queryClient={createQueryClient()}

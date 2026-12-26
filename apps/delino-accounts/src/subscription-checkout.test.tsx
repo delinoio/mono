@@ -17,10 +17,11 @@ import {
   ACCOUNT_ID,
   ADMIN,
   addBillingAccounts,
+  checkoutUrl,
   createFakeApi,
   numbered,
 } from "./testing/fake-api.ts";
-import type { Checkout } from "./paddle.tsx";
+import type { Checkout } from "./checkout.tsx";
 import { deferNextCall } from "./testing/form-submit-deferral.ts";
 import {
   fakeCheckout,
@@ -28,6 +29,8 @@ import {
   renderAppWithI18n,
   settle,
 } from "./testing/render.tsx";
+
+const CHECKOUT_URL = checkoutUrl(ACCOUNT_ID);
 
 function startableApi() {
   const api = createFakeApi();
@@ -79,35 +82,11 @@ describe("subscription checkout", () => {
     [SubscriptionStatus.NONE, "Start subscription"],
     [SubscriptionStatus.PENDING, "Continue checkout"],
   ] as const) {
-    test(`guards ${label} through the RPC and checkout initialization`, async () => {
+    test(`guards ${label} until the checkout opens`, async () => {
       const { api } = startableApi();
       api.accounts.get(ACCOUNT_ID)!.subscription.status = status;
       const request = deferNextCall(api, "StartSubscription");
-      const refreshing = hold();
-      const refresh = hold();
-      const opening = hold();
-      const adapterReady = hold();
-      const fake = fakeCheckout();
-      const checkout: Checkout = {
-        async open(...args) {
-          adapterReady.resolve();
-          await opening.promise;
-          await fake.open(...args);
-        },
-      };
-      const unary = api.transport.unary.bind(api.transport);
-      let holdBalance = false;
-      api.transport.unary = async (method, ...args) => {
-        if (
-          method.parent.typeName === CreditService.typeName &&
-          method.name === CreditService.method.getBalance.name &&
-          holdBalance
-        ) {
-          refreshing.resolve();
-          await refresh.promise;
-        }
-        return unary(method, ...args);
-      };
+      const checkout = fakeCheckout();
       renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
       const button = await screen.findByRole("button", { name: label });
       const startCount = () =>
@@ -118,37 +97,21 @@ describe("subscription checkout", () => {
       });
       expect(startCount()).toBe(1);
       expect(button.getAttribute("aria-disabled")).toBe("true");
+      expect(checkout.opened).toEqual([]);
 
-      holdBalance = true;
-      await act(async () => {
-        request.release();
-        await refreshing.promise;
-      });
+      await act(async () => request.release());
+      await waitFor(() => expect(checkout.opened).toEqual([CHECKOUT_URL]));
+      // The browser can show this page again, for example after its back
+      // button, so the action works again.
       const continuation = await screen.findByRole("button", {
         name: "Continue checkout",
       });
-      expect(continuation.getAttribute("aria-disabled")).toBe("true");
-      fireEvent.click(continuation);
-      expect(startCount()).toBe(1);
-
-      await act(async () => {
-        refresh.resolve();
-        await adapterReady.promise;
-      });
-      expect(continuation.getAttribute("aria-disabled")).toBe("true");
-      fireEvent.click(continuation);
-      expect(startCount()).toBe(1);
-      expect(fake.opened).toEqual([]);
-      await act(async () => opening.resolve());
-      await waitFor(() => expect(fake.opened).toEqual(["txn_checkout1"]));
-
-      await act(async () => fake.close());
       await waitFor(() => {
         expect(continuation.getAttribute("aria-disabled")).not.toBe("true");
       });
       await act(async () => fireEvent.click(continuation));
       await waitFor(() => {
-        expect(fake.opened).toEqual(["txn_checkout1", "txn_checkout1"]);
+        expect(checkout.opened).toEqual([CHECKOUT_URL, CHECKOUT_URL]);
       });
       expect(startCount()).toBe(2);
     });
@@ -162,12 +125,12 @@ describe("subscription checkout", () => {
       const error = new ConnectError("down", Code.Unavailable);
       let failOpening = stage === "checkout";
       const checkout: Checkout = {
-        async open(...args) {
+        open(...args) {
           if (failOpening) {
             failOpening = false;
             throw error;
           }
-          await fake.open(...args);
+          fake.open(...args);
         },
       };
       renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
@@ -183,7 +146,7 @@ describe("subscription checkout", () => {
       });
       expect(retry.getAttribute("aria-disabled")).not.toBe("true");
       await act(async () => fireEvent.click(retry));
-      await waitFor(() => expect(fake.opened).toEqual(["txn_checkout1"]));
+      await waitFor(() => expect(fake.opened).toEqual([CHECKOUT_URL]));
       expect(
         api.calls.filter((call) => call.method === "StartSubscription"),
       ).toHaveLength(2);
@@ -236,9 +199,7 @@ describe("subscription checkout", () => {
       expect(checkout.opened).toEqual([]);
       held.release();
       await settle(60);
-      expect(checkout.opened).toEqual(["txn_checkout1"]);
-      expect(checkout.signals).toHaveLength(1);
-      expect(checkout.signals[0]?.aborted).toBe(false);
+      expect(checkout.opened).toEqual([CHECKOUT_URL]);
     });
   }
 
@@ -270,26 +231,13 @@ describe("subscription checkout", () => {
       await settle();
       holdBalance = true;
       await act(async () => fireEvent.click(button));
-      // The post-start credit read began and is still held, yet the overlay
-      // already opened for the returned transaction.
+      // The post-start credit read began and is still held, yet the checkout
+      // already opened.
       await act(async () => readStarted.promise);
-      await waitFor(() => expect(checkout.opened).toEqual(["txn_checkout1"]));
-      expect(checkout.signals).toHaveLength(1);
-      expect(checkout.signals[0]?.aborted).toBe(false);
-
-      // Closing the checkout still reads the stored subscription again.
-      const subscriptionReads = () =>
-        api.calls.filter((call) => call.method === "GetSubscription").length;
-      const readsBefore = subscriptionReads();
-      await act(async () => {
-        readRelease.resolve();
-        checkout.close();
-      });
-      await waitFor(() =>
-        expect(subscriptionReads()).toBeGreaterThan(readsBefore),
-      );
+      await waitFor(() => expect(checkout.opened).toEqual([CHECKOUT_URL]));
+      await act(async () => readRelease.resolve());
       await screen.findByText(
-        "Waiting for Paddle to confirm the first payment.",
+        "Waiting for Polar to confirm the first payment.",
         { exact: false },
       );
     });
@@ -311,7 +259,7 @@ describe("subscription checkout", () => {
       expect(screen.getByRole("combobox", { name: "언어" })).toBeTruthy(),
     );
     held.release();
-    await waitFor(() => expect(checkout.opened).toEqual(["txn_checkout1"]));
+    await waitFor(() => expect(checkout.opened).toEqual([CHECKOUT_URL]));
     expect(checkout.locales).toEqual(["ko"]);
   });
 
@@ -320,7 +268,7 @@ describe("subscription checkout", () => {
     const checkout = fakeCheckout();
     await renderAppWithI18n(`/billing/${ACCOUNT_ID}`, { api, checkout });
     await startSubscription();
-    await waitFor(() => expect(checkout.opened).toEqual(["txn_checkout1"]));
+    await waitFor(() => expect(checkout.opened).toEqual([CHECKOUT_URL]));
     expect(checkout.locales).toEqual(["en"]);
   });
 
@@ -338,7 +286,6 @@ describe("subscription checkout", () => {
     held.release();
     await settle(60);
     expect(checkout.opened).toEqual([]);
-    expect(checkout.signals).toEqual([]);
     // The request itself completed; only the checkout was dropped.
     expect(
       api.calls.filter((c) => c.method === "StartSubscription"),
@@ -368,20 +315,7 @@ describe("subscription checkout", () => {
       );
     });
     await settle(60);
-    expect(checkout.opened).toEqual(["txn_checkout1"]);
-  });
-
-  test("aborts the signal of an open checkout call when the user leaves the account", async () => {
-    const { api, secondId } = startableApi();
-    const checkout = fakeCheckout();
-    renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
-    await startSubscription();
-    await settle(60);
-    expect(checkout.signals).toHaveLength(1);
-    expect(checkout.signals[0]?.aborted).toBe(false);
-    await goTo(secondId);
-    await settle(60);
-    expect(checkout.signals[0]?.aborted).toBe(true);
+    expect(checkout.opened).toEqual([CHECKOUT_URL]);
   });
 
   test("drops a settled start error when payment access ends and keeps it away when access returns", async () => {
@@ -422,27 +356,17 @@ describe("subscription checkout", () => {
     expect(checkout.opened).toEqual([]);
   });
 
-  test("ignores a stale opening error after a fresh checkout starts", async () => {
+  test("ignores a stale start error after a fresh checkout starts", async () => {
     const { api } = startableApi();
     api.userId = ADMIN;
     const member = api.accounts
       .get(ACCOUNT_ID)!
       .members.find((member) => member.userId === ADMIN)!;
-    let failOpening!: (error: ConnectError) => void;
-    const firstOpening = new Promise<void>((_resolve, reject) => {
-      failOpening = reject;
-    });
-    const secondOpening = hold();
-    const signals: (AbortSignal | undefined)[] = [];
-    const checkout: Checkout = {
-      async open(_transaction, _onClosed, signal) {
-        signals.push(signal);
-        await (signals.length === 1 ? firstOpening : secondOpening.promise);
-      },
-    };
+    const first = deferNextCall(api, "StartSubscription");
+    const second = deferNextCall(api, "StartSubscription");
+    const checkout = fakeCheckout();
     renderApp(`/billing/${ACCOUNT_ID}`, { api, checkout });
     await startSubscription();
-    expect(signals).toHaveLength(1);
 
     async function refreshRole(role: BillingAccountRole, label: string) {
       member.role = role;
@@ -453,27 +377,20 @@ describe("subscription checkout", () => {
     }
 
     await refreshRole(BillingAccountRole.VIEWER, "Viewer");
-    expect(signals[0]?.aborted).toBe(true);
     await refreshRole(BillingAccountRole.ADMIN, "Admin");
-    expect(signals).toHaveLength(1);
+    await startSubscription();
     await act(async () => {
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Continue checkout" }),
-      );
+      first.fail(new ConnectError("down", Code.Unavailable));
     });
     await settle();
-    expect(signals).toHaveLength(2);
-    expect(signals[1]?.aborted).toBe(false);
-
-    await act(async () => {
-      failOpening(new ConnectError("down", Code.Unavailable));
-    });
     expect(screen.queryByText(/Delino Accounts is not available/)).toBeNull();
-    const continuation = screen.getByRole("button", {
-      name: "Continue checkout",
-    });
-    expect(continuation.getAttribute("aria-disabled")).toBe("true");
-    await act(async () => secondOpening.resolve());
-    expect(continuation.getAttribute("aria-disabled")).not.toBe("true");
+    expect(
+      screen
+        .getByRole("button", { name: "Start subscription" })
+        .getAttribute("aria-disabled"),
+    ).toBe("true");
+    expect(checkout.opened).toEqual([]);
+    await act(async () => second.release());
+    await waitFor(() => expect(checkout.opened).toEqual([CHECKOUT_URL]));
   });
 });

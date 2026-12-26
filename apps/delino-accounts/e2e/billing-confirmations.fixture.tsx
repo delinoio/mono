@@ -17,8 +17,7 @@ import { createQueryClient, invalidateServices } from "../src/api.ts";
 import { Accounts } from "../src/App.tsx";
 import { AuthContextProvider, NOT_CONFIGURED } from "../src/auth.tsx";
 import { ACCOUNTS_CONFIG } from "../src/build-config.ts";
-import { PaddleEnvironment } from "../src/config.ts";
-import { createPaddleCheckout } from "../src/paddle.tsx";
+import { type Checkout, hostedCheckout } from "../src/checkout.tsx";
 import { I18nProvider, loadInitialLanguage } from "../src/i18n.ts";
 import {
   ACCOUNT_ID,
@@ -124,16 +123,27 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const holdStage = params.get("checkout");
-const checkout =
-  holdStage === null
-    ? undefined
-    : createPaddleCheckout({
-        clientToken: "test_fixture",
-        environment: PaddleEnvironment.Sandbox,
-      });
-const openedTransactions: string[] = [];
-const openedLocales: (string | null)[] = [];
+// `?checkout` selects the start of a subscription:
+// - `open` records the checkout page and stays in the app;
+// - `response` also holds the first StartSubscription response;
+// - `hosted` leaves the app for the checkout page, like the real app.
+const checkoutMode = params.get("checkout");
+const openedCheckouts: string[] = [];
+const openedLocales: string[] = [];
+let failNextOpen = false;
+const checkout: Checkout | undefined =
+  checkoutMode === "hosted"
+    ? hostedCheckout
+    : {
+        open(url, locale) {
+          if (failNextOpen) {
+            failNextOpen = false;
+            throw new Error("Fixture checkout error details");
+          }
+          openedCheckouts.push(url);
+          openedLocales.push(locale);
+        },
+      };
 // Holds every GetBalance read that starts after `holdBalanceReads()`, so a
 // test can observe checkout opening while a post-start credit read is pending.
 let balanceHold: ReturnType<typeof deferred<void>> | undefined;
@@ -151,23 +161,7 @@ const firstBalanceRelease = deferred<void>();
 const firstBalanceSettled = deferred<boolean>();
 const responseReady = deferred<void>();
 const releaseResponse = deferred<void>();
-let scriptReady = deferred<HTMLScriptElement>();
-let holdFirstStart = holdStage === "response";
-let paddleInitializations = 0;
-let paddleEvent:
-  | ((event: {
-      name: string;
-      data?: { transaction_id: string };
-      detail?: string;
-    }) => void)
-  | undefined;
-
-function failCheckout() {
-  paddleEvent?.({
-    name: "checkout.error",
-    detail: "Fixture Paddle error details",
-  });
-}
+let holdFirstStart = checkoutMode === "response";
 const transport: Transport = {
   ...api.transport,
   async unary(method, ...args) {
@@ -213,7 +207,7 @@ const transport: Transport = {
     }
   },
 };
-if (checkout !== undefined) {
+if (checkoutMode !== null) {
   api.accounts.get(ACCOUNT_ID)!.subscription = {
     status: params.has("pending")
       ? SubscriptionStatus.PENDING
@@ -228,20 +222,6 @@ if (checkout !== undefined) {
     }
   }
 }
-if (checkout !== undefined && holdStage !== "network") {
-  const appendChild = document.head.appendChild.bind(document.head);
-  document.head.appendChild = function <T extends Node>(node: T): T {
-    if (
-      node instanceof HTMLScriptElement &&
-      node.src === "https://cdn.paddle.com/paddle/v2/paddle.js"
-    ) {
-      scriptReady.resolve(node);
-      return node;
-    }
-    return appendChild(node);
-  };
-}
-
 const initialLanguage = await loadInitialLanguage();
 const root = createRoot(document.getElementById("root")!);
 function render(userId: string | undefined) {
@@ -265,40 +245,6 @@ let resume: ReturnType<typeof deferNextCall> | undefined;
 let roleUpdate: ReturnType<typeof deferNextCall>;
 let memberRead: ReturnType<typeof deferNextCall>;
 const topUps: ReturnType<typeof deferNextCall>[] = [];
-function installPaddle(
-  firstLaunch: "loaded" | "deferred" | "error" = "loaded",
-) {
-  Object.assign(window, {
-    PaddleBillingV1: {
-      Environment: { set() {} },
-      Initialize(options: { eventCallback: typeof paddleEvent }) {
-        paddleInitializations++;
-        paddleEvent = options.eventCallback;
-      },
-      Checkout: {
-        open({
-          transactionId,
-          settings,
-        }: {
-          transactionId: string;
-          settings?: { locale?: string };
-        }) {
-          openedTransactions.push(transactionId);
-          openedLocales.push(settings?.locale ?? null);
-          const outcome =
-            openedTransactions.length === 1 ? firstLaunch : "loaded";
-          if (outcome === "error") failCheckout();
-          if (outcome === "loaded") {
-            paddleEvent?.({
-              name: "checkout.loaded",
-              data: { transaction_id: transactionId },
-            });
-          }
-        },
-      },
-    },
-  });
-}
 
 const fixture = {
   waitForStartResponse() {
@@ -349,40 +295,19 @@ const fixture = {
     api.accounts.get(ACCOUNT_ID)!.balance += 10_000_000n;
     return null;
   },
-  async waitForPaddleScript() {
-    await scriptReady.promise;
-  },
-  installPaddle,
-  async loadPaddle(firstLaunch?: Parameters<typeof installPaddle>[0]) {
-    const script = await scriptReady.promise;
-    installPaddle(firstLaunch);
-    script.dispatchEvent(new Event("load"));
-  },
-  async failPaddle() {
-    const script = await scriptReady.promise;
-    scriptReady = deferred<HTMLScriptElement>();
-    script.dispatchEvent(new Event("error"));
-  },
   failNextSubscriptionStart() {
     deferNextCall(api, "StartSubscription").fail(
       new ConnectError("down", Code.Unavailable),
     );
   },
-  failCheckout,
-  warnCheckout() {
-    paddleEvent?.({ name: "checkout.warning" });
-  },
-  closeCheckout() {
-    paddleEvent?.({ name: "checkout.closed" });
-  },
-  completeCheckout() {
-    paddleEvent?.({ name: "checkout.completed" });
+  failNextCheckout() {
+    failNextOpen = true;
+    return null;
   },
   checkoutState() {
     return {
-      openedTransactions,
+      openedCheckouts,
       openedLocales,
-      paddleInitializations,
       balanceReads: api.calls.filter(({ method }) => method === "GetBalance")
         .length,
     };
@@ -425,8 +350,13 @@ const fixture = {
   failNextTopUp() {
     api.failNext.set(
       "CreateTopUp",
-      new ConnectError("Paddle is unavailable", Code.Unavailable),
+      new ConnectError("Polar is unavailable", Code.Unavailable),
     );
+  },
+  /** The bank wants a confirmation of the next top-ups, on these pages. */
+  confirmTopUpsAt(urls: string[]) {
+    api.topUpPaymentUrls = urls;
+    return null;
   },
   holdTopUp() {
     topUps.push(deferNextCall(api, "CreateTopUp"));
@@ -435,7 +365,7 @@ const fixture = {
   settleTopUp(index: number, ambiguous = false) {
     if (ambiguous) {
       topUps[index]!.fail(
-        new ConnectError("Paddle is unavailable", Code.Unavailable),
+        new ConnectError("Polar is unavailable", Code.Unavailable),
       );
     } else {
       topUps[index]!.release();

@@ -106,7 +106,7 @@ const FORMS: FormUnderTest[] = [
       ).toBeNull();
     },
     toast: (draft) =>
-      new RegExp(`Paddle accepted the \\$${draft.replace(".", "\\.")} top-up`),
+      new RegExp(`Polar accepted the \\$${draft.replace(".", "\\.")} top-up`),
     async expectCurrentSuccess(draft) {
       expect(shownToasts()).toEqual([expect.stringMatching(this.toast(draft))]);
     },
@@ -318,7 +318,7 @@ describe.each(FORMS)("$name dialog", (form) => {
     const held = deferrals.deferNextCall(api, form.method);
     await type(await openDialog(), form.firstDraft);
     await click(form.submitButton());
-    held.fail(new ConnectError("Paddle is unavailable", Code.Unavailable));
+    held.fail(new ConnectError("Polar is unavailable", Code.Unavailable));
     await settle(80);
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByRole("alert")).toBeTruthy();
@@ -352,7 +352,7 @@ describe("top-up dialog idempotency", () => {
     await click(form.submitButton());
     expect(calls(api, form.method)).toHaveLength(1);
 
-    held.fail(new ConnectError("Paddle is unavailable", Code.Unavailable));
+    held.fail(new ConnectError("Polar is unavailable", Code.Unavailable));
     await settle(80);
     expect(form.submitButton().disabled).toBe(false);
     const refreshes = calls(api, form.refreshMethod).length;

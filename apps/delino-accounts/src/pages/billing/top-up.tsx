@@ -8,7 +8,7 @@ import {
 import { createConnectQueryKey, useTransport } from "@connectrpc/connect-query";
 import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Button, ButtonVariant } from "delino-ui/button";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
   Dialog,
   DialogActions,
@@ -63,6 +63,12 @@ interface TopUpAttempt {
   /** `performance.now()` at the first submission. Immune to wall-clock changes. */
   monotonicStart: number;
   status: AttemptStatus;
+  /**
+   * The page where the customer confirms the payment for the bank. Nothing is
+   * charged before that, and the attempt stays unresolved. The link signs the
+   * customer in to Polar for one hour; a retry returns a new one.
+   */
+  paymentUrl?: string;
 }
 
 /** Milliseconds until the retry window ends; zero or less once it has ended. */
@@ -83,7 +89,7 @@ function unresolved(attempt: TopUpAttempt): boolean {
 function isDefinitiveFailure(error: unknown, replay: boolean): boolean {
   if (!(error instanceof ConnectError)) return false;
   if (error.code === Code.FailedPrecondition) return true;
-  // These codes can reject a first request before it reaches Paddle. If a
+  // These codes can reject a first request before it reaches Polar. If a
   // retry gets one of these codes, the first request could still have charged.
   return (
     !replay &&
@@ -163,19 +169,26 @@ export function TopUpActions({
       replay
         ? current.map((item) =>
             item.request.idempotencyKey === key
-              ? { ...item, status: AttemptStatus.Pending }
+              ? {
+                  ...item,
+                  status: AttemptStatus.Pending,
+                  paymentUrl: undefined,
+                }
               : item,
           )
         : [...current, attempt],
     );
-    const finish = (status: AttemptStatus) =>
+    const finish = (status: AttemptStatus, paymentUrl?: string) =>
       setAttempts((current) =>
         current.map((item) =>
-          item.request.idempotencyKey === key ? { ...item, status } : item,
+          item.request.idempotencyKey === key
+            ? { ...item, status, paymentUrl }
+            : item,
         ),
       );
+    let paymentUrl: string;
     try {
-      await topUp.mutateAsync({ attempt, replay });
+      ({ paymentUrl } = await topUp.mutateAsync({ attempt, replay }));
     } catch (error) {
       finish(
         isDefinitiveFailure(error, replay)
@@ -183,6 +196,10 @@ export function TopUpActions({
           : AttemptStatus.Unresolved,
       );
       throw error;
+    }
+    if (paymentUrl !== "") {
+      finish(AttemptStatus.Unresolved, paymentUrl);
+      return false;
     }
     finish(AttemptStatus.Accepted);
     onAccepted?.(attempt.request.billingAccountId);
@@ -201,6 +218,7 @@ export function TopUpActions({
     void (cancellation
       ? cancellation.then(() => invalidateServices(queryClient, CreditService))
       : invalidateServices(queryClient, CreditService));
+    return true;
   };
 
   if (!canPay) return null;
@@ -232,6 +250,7 @@ export function TopUpActions({
               onShow={show}
               onClose={close}
               onSend={send}
+              onConfirming={onAccepted}
             />
           ) : null}
         </DialogContent>
@@ -247,13 +266,17 @@ function TopUpForm({
   onShow,
   onClose,
   onSend,
+  onConfirming,
 }: {
   initialAttemptKey?: string;
   attempts: TopUpAttempt[];
   active: boolean;
   onShow: (attemptKey?: string) => void;
   onClose: () => void;
-  onSend: (attempt: TopUpAttempt, replay: boolean) => Promise<void>;
+  /** Resolves to false when the customer must confirm the payment first. */
+  onSend: (attempt: TopUpAttempt, replay: boolean) => Promise<boolean>;
+  /** The customer opened the page that confirms the payment. */
+  onConfirming?: (billingAccountId: string) => void;
 }) {
   const i18n = useI18n();
   const { lang, t } = i18n;
@@ -309,14 +332,15 @@ function TopUpForm({
       async () => {
         setAttemptKey(next.request.idempotencyKey);
         try {
-          await onSend(next, replay);
+          return await onSend(next, replay);
         } catch (error) {
           // The expiry timer can be late, for example after a wall-clock jump.
           if (notSent(error)) setExpired(true);
           throw error;
         }
       },
-      () => {
+      (accepted) => {
+        if (!accepted) return;
         onClose();
         const { lang, t } = currentI18n.current;
         toast.success(
@@ -429,8 +453,30 @@ function TopUpForm({
               {t("topUp.additional")}
             </Button>
           ) : null}
+          {attempt?.paymentUrl !== undefined && !expired ? (
+            // Polar shows its own pages after the payment, so keep this one.
+            <a
+              className="dui-button"
+              data-variant={ButtonVariant.Primary}
+              data-size={ButtonSize.Medium}
+              href={attempt.paymentUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => onConfirming?.(attempt.request.billingAccountId)}
+            >
+              {t("topUp.confirmPayment")}
+            </a>
+          ) : null}
           {showSubmit ? (
-            <Button type="submit" disabled={pending || !canSubmit}>
+            <Button
+              type="submit"
+              variant={
+                attempt?.paymentUrl === undefined
+                  ? ButtonVariant.Primary
+                  : ButtonVariant.Secondary
+              }
+              disabled={pending || !canSubmit}
+            >
               {t(replay ? "topUp.retry" : "topUp.submit")}
             </Button>
           ) : null}
@@ -449,7 +495,11 @@ function topUpStatus(
     case AttemptStatus.Pending:
       return t("topUp.pending");
     case AttemptStatus.Unresolved:
-      return t(expired ? "topUp.expired" : "topUp.unresolved");
+      if (expired) return t("topUp.expired");
+      if (attempt.paymentUrl === undefined) return t("topUp.unresolved");
+      return t("topUp.confirmationNeeded", {
+        amount: formatUsd(attempt.request.amountUsdMicros, lang),
+      });
     case AttemptStatus.Accepted:
       return t("topUp.accepted", {
         amount: formatUsd(attempt.request.amountUsdMicros, lang),

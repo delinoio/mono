@@ -172,7 +172,7 @@ describe("balance refresh after an accepted manual top-up", () => {
     const api = await renderOverview();
     api.failNext.set(
       "CreateTopUp",
-      new ConnectError("Paddle is unavailable", Code.Unavailable),
+      new ConnectError("Polar is unavailable", Code.Unavailable),
     );
     const dialog = await openTopUp();
     await submit(dialog);
