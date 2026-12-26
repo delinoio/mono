@@ -64,7 +64,7 @@ const (
 	callTimeout  = time.Minute
 	stopTimeout  = 15 * time.Second
 	// credentialFlushTimeout bounds the stop of the credential watcher and
-	// its final check before agent_exited.
+	// its final check before agent_exited or a start failure.
 	credentialFlushTimeout = 2 * time.Second
 )
 
@@ -93,8 +93,9 @@ type Bridge struct {
 	stopWaitOnce sync.Once
 	stopWaited   bool
 
-	// credMu guards the credential watch that watchCredential started, so
-	// the exit path can stop it and run a final check.
+	// credMu guards the credential watch that holdCredential recorded and
+	// watchCredential started, so an exit or a start failure can stop it and
+	// run a final check. credStop and credStopped are nil until it runs.
 	credMu      sync.Mutex
 	credWatch   *credwatch.Watcher
 	credStop    context.CancelFunc
