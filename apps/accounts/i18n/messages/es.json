@@ -293,5 +293,8 @@
   "organizations.callout": "Para vincular una organización nueva o desvincular una existente, abra su configuración de facturación en {service}.",
   "members.pageDescription": "Personas con acceso a esta cuenta de facturación, sus facturas y la configuración de crédito.",
   "settings.description": "Gestione el nombre de la cuenta, las reglas de recarga automática, las alertas de saldo y la eliminación de la cuenta.",
-  "invitation.signedInAs": "Sesión iniciada como {account}."
+  "invitation.signedInAs": "Sesión iniciada como {account}.",
+  "browser.open": "Abrir en el navegador",
+  "browser.continue": "Continuar aquí",
+  "browser.help": "Si la página no se abre, seleccione «Abrir en el navegador» en el menú de la aplicación."
 }

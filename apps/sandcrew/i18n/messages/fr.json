@@ -371,5 +371,8 @@
   "userSettings.tabs.label": "Catégorie de paramètres",
   "userSettings.tabs.all": "Tout",
   "userSettings.tabs.credentials": "Identifiants",
-  "sessions.kpi.loadedOnly": "Sessions chargées uniquement"
+  "sessions.kpi.loadedOnly": "Sessions chargées uniquement",
+  "browser.open": "Ouvrir dans le navigateur",
+  "browser.continue": "Continuer ici",
+  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application."
 }

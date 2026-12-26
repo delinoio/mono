@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Transport } from "@connectrpc/connect";
 import type { QueryClient } from "@tanstack/react-query";
+import { escapeInAppBrowser } from "delino-ui/in-app-browser";
 import { StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { InitialLanguage } from "delino-i18n/react";
@@ -38,6 +39,7 @@ export async function bootstrap({
   // Load the selected catalog before the first render, so the first render
   // (including the sign-in and callback pages) shows the selected language.
   const initial = await loadInitialLanguage();
+  await escapeInAppBrowser(initial);
   const reactRoot = createRoot(root);
   reactRoot.render(
     <StrictMode>

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import "@apps/gateway/console.css";
+import { escapeInAppBrowser } from "delino-ui/in-app-browser";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { readConsoleConfig } from "./config.ts";
@@ -20,10 +21,11 @@ const config = readConsoleConfig(import.meta.env, {
 // repeats effects in development, and the queued close event would remove the
 // dialog that just opened. Add Strict Mode when the console supports it.
 // Load the selected catalog first, so that the first render uses it.
-void loadInitialLanguage().then((initial) =>
+void loadInitialLanguage().then(async (initial) => {
+  await escapeInAppBrowser(initial);
   root.render(
     <LanguageProvider initial={initial}>
       <App config={config} />
     </LanguageProvider>,
-  ),
-);
+  );
+});

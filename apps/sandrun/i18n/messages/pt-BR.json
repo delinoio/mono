@@ -594,5 +594,8 @@
   "devSessions.quickStart.profileHint": "Substitua {placeholder} por um perfil de sessão de desenvolvimento ({link}) ou liste os perfis com {command}.",
   "apiKeys.empty.activeLoadedTitle": "Nenhuma chave ativa nas páginas carregadas",
   "apiKeys.empty.activeLoadedDescription": "Há mais chaves de API disponíveis. Use Mostrar mais, abaixo, para carregar mais páginas ou crie uma nova chave acima.",
-  "devSessions.quickStart.profilesLink": "Ver perfis de runner"
+  "devSessions.quickStart.profilesLink": "Ver perfis de runner",
+  "browser.open": "Abrir no navegador",
+  "browser.continue": "Continuar aqui",
+  "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo."
 }

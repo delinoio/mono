@@ -20,6 +20,7 @@ The project is a library, not a deployable. It has no `apps`, `cmds`, `servers`,
 
 ## Cross-Domain Invariants
 
+- The standalone [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers) is exported as `delino-ui/in-app-browser`. It runs before React sign-in or on Rspress hydration and loads only its own styles.
 - Component IDs, which are also the package subpath exports:
 
 | Component ID        | Export                        | UI SDK parts used                                                                                                                    |

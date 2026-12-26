@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "delino-ui/styles.css";
 import "./index.css";
+import { escapeInAppBrowser } from "delino-ui/in-app-browser";
 import { Code } from "@connectrpc/connect";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -82,6 +83,7 @@ async function start() {
   // Load the selected catalog before the first render, so the first render
   // (including the sign-in and callback pages) shows the selected language.
   const initial = await loadInitialLanguage();
+  await escapeInAppBrowser(initial);
   createRoot(root!).render(
     <StrictMode>
       <I18nProvider initial={initial}>

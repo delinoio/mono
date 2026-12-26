@@ -293,5 +293,8 @@
   "organizations.callout": "組織を新たに連携する場合や、既存の連携を解除する場合は、{service} で組織の請求設定を開いてください。",
   "members.pageDescription": "この請求先アカウントと、その請求書やクレジット設定にアクセスできるメンバーです。",
   "settings.description": "アカウント名、自動チャージのルール、残高アラート、アカウントの削除を管理します。",
-  "invitation.signedInAs": "{account} でサインインしています。"
+  "invitation.signedInAs": "{account} でサインインしています。",
+  "browser.open": "ブラウザで開く",
+  "browser.continue": "ここで続ける",
+  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。"
 }

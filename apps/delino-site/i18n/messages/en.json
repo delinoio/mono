@@ -38,5 +38,8 @@
   "theme.promptCopyText": "Copy Prompt",
   "theme.promptCopiedText": "Copied",
   "theme.promptExpandText": "Expand",
-  "theme.promptCollapseText": "Collapse"
+  "theme.promptCollapseText": "Collapse",
+  "browser.open": "Open in browser",
+  "browser.continue": "Continue here",
+  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu."
 }

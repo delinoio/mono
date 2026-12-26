@@ -28,6 +28,8 @@ This contract owns the `accounts-web` component of [`accounts`](project-accounts
 
 ## Interfaces and Contracts
 
+Before automatic sign-in, run the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers). Sign-in callbacks stay in the original browser. Invitation links also stay in the original browser.
+
 - Production origin: `https://accounts.delino.io`. The asset prefix is `/`.
 - Content language: English (`lang="en"`) is the source and default language; see [Localization](#localization) for the other languages.
 

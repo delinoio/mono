@@ -75,5 +75,8 @@
   "config": "尚未配置 Logto 登录。",
   "storage": "请允许浏览器存储以登录。",
   "resolve": "提供结果",
-  "resolveHint": "使用您提供的结果继续，不会重复执行工作。对于智能体，请输入文本并将 sessionId 留空。"
+  "resolveHint": "使用您提供的结果继续，不会重复执行工作。对于智能体，请输入文本并将 sessionId 留空。",
+  "browser.open": "在浏览器中打开",
+  "browser.continue": "在此处继续",
+  "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。"
 }

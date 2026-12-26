@@ -371,5 +371,8 @@
   "userSettings.tabs.label": "设置类别",
   "userSettings.tabs.all": "全部",
   "userSettings.tabs.credentials": "凭据",
-  "sessions.kpi.loadedOnly": "仅统计已加载会话"
+  "sessions.kpi.loadedOnly": "仅统计已加载会话",
+  "browser.open": "在浏览器中打开",
+  "browser.continue": "在此处继续",
+  "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。"
 }
