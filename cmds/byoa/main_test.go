@@ -92,6 +92,25 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestRunAcceptsTheSessionIDsOfTheProtocol(t *testing.T) {
+	path := byoatest.Use(t, "claude")
+	run := func(flag string, length int) (int, string) {
+		code, _, stderr := runApp(t, "", "run", "--auto-approve", "--agent", "claude-code", "--agent-path", "claude-code="+path,
+			"--dir", t.TempDir(), flag, strings.Repeat("x", length), "go")
+		return code, stderr
+	}
+	for _, length := range []int{256, 257, 1024} {
+		if code, stderr := run("--session", length); code != exitOK {
+			t.Errorf("a session ID of %d bytes: code %d, stderr %q", length, code, stderr)
+		}
+	}
+	for flag, length := range map[string]int{"--session": 1025, "--model": 257} {
+		if code, stderr := run(flag, length); code != exitUsage || !strings.Contains(stderr, "the model or the session ID is malformed") {
+			t.Errorf("%s of %d bytes: code %d, stderr %q", flag, length, code, stderr)
+		}
+	}
+}
+
 // The release build rejects an executable that prints anything else.
 func TestVersionPrintsOnlyTheVersion(t *testing.T) {
 	for _, argument := range []string{"version", "--version"} {
