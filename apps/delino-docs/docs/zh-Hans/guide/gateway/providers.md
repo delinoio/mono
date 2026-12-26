@@ -1,8 +1,8 @@
 # 提供商和密钥
 
-提供商是上游 API 端点。提供商密钥是你在该提供商处的账号的凭据。应用程序永远不会收到提供商密钥。
+提供商是上游 API 端点。提供商密钥是您在该提供商处的账号的凭据。应用程序永远不会收到提供商密钥。
 
-要更改提供商和提供商密钥，你需要拥有工作区的 `manage_keys` 权限。[所有者和管理员角色](/zh-Hans/guide/gateway/access#roles)拥有此权限。
+要更改提供商和提供商密钥，您需要拥有工作区的 `manage_keys` 权限。[所有者和管理员角色](/zh-Hans/guide/gateway/access#roles)拥有此权限。
 
 **警告：** 调用真实提供商可能会产生由该提供商收取的费用。将应用程序路由到它之前，请先设置[限额](/zh-Hans/guide/gateway/policies)。
 
@@ -22,7 +22,7 @@
 
 4. 选择**添加提供商**。
 
-预设只是一组建议值。不代表你的账号可以使用该 API。价格由[模型目录](#models)提供。
+预设只是一组建议值。不代表您的账号可以使用该 API。价格由[模型目录](#models)提供。
 
 类型为 `subscription` 的预设适用于固定费用的套餐。对于这类套餐，请先阅读提供商的规则，然后按照[自有账号池](/zh-Hans/guide/gateway/account-pools)中的说明操作。这些预设需要高于 0.3.0 的版本。
 
@@ -62,7 +62,7 @@
 | `BaseURL`          | 必填              | HTTPS 源地址，可带路径前缀。不能包含用户名、查询字符串或片段。                                                            |
 | `RequiresKey`      | `false`           | 拒绝没有提供商密钥的路由。                                                                                                |
 | `Operations`       | 仅限聊天补全      | 允许的[操作路径](/zh-Hans/guide/gateway/inference-api#operations)。如果省略此字段，则只有 `/v1/chat/completions` 可用。   |
-| `Local`            | `false`           | 请求始终留在你自己的系统内。请先确认提供商在哪里处理请求，再设置此字段。                                                  |
+| `Local`            | `false`           | 请求始终留在您自己的系统内。请先确认提供商在哪里处理请求，再设置此字段。                                                  |
 | `Limits`           | 无                | 工作区向此提供商发送的所有请求的[限额](/zh-Hans/guide/gateway/policies#limits)。                                          |
 | `Auth`             | 原生 API 的请求头 | 设为 `bearer` 时，对所有操作都以 Bearer 令牌的形式发送密钥。                                                              |
 | `SessionHeader`    | 无                | 设为 `x-opencode-session` 时，会发送[会话](/zh-Hans/guide/gateway/routing#sessions)的化名标识符。OpenCode Go 需要此设置。 |
@@ -102,7 +102,7 @@ unset secret
 | `Keys`       | 可以使用此密钥的虚拟密钥 ID。                                                                                                           |
 | `Models`     | 此密钥可以调用的上游模型。                                                                                                              |
 | `Limits`     | 此密钥的[限额](/zh-Hans/guide/gateway/policies#limits)。                                                                                |
-| `OwnAccount` | `true` 表示你声明该账号属于你。此后只有你自己的虚拟密钥可以使用此密钥。请参阅[自有账号池](/zh-Hans/guide/gateway/account-pools#rules)。 |
+| `OwnAccount` | `true` 表示您声明该账号属于您。此后只有您自己的虚拟密钥可以使用此密钥。请参阅[自有账号池](/zh-Hans/guide/gateway/account-pools#rules)。 |
 | `Endpoints`  | 同一主机上接受此密钥的其他提供商，例如用于另一种 API 格式。它们共用同一配额。                                                           |
 
 省略列表表示不增加限制。空列表表示一律不允许。
@@ -141,11 +141,11 @@ printf '%s\n' '{"Name":"service"}' |
 
 对于每个值，网关会使用以下来源中第一个提供该值的来源：
 
-1. **你设置的值：** 你在控制台中或使用 `model.set` 设置的值。
-2. **提供商：** 网关每天读取一次提供商的模型列表，在你保存新的提供商密钥后不久也会读取。提供商的 `Operations` 必须包含 `/v1/models`。
+1. **您设置的值：** 您在控制台中或使用 `model.set` 设置的值。
+2. **提供商：** 网关每天读取一次提供商的模型列表，在您保存新的提供商密钥后不久也会读取。提供商的 `Operations` 必须包含 `/v1/models`。
 3. **models.dev：** [models.dev](https://models.dev) 的公开目录包含价格、上下文大小和功能。如果提供商的基础 URL 与某个预设相同，网关就会使用该目录。
 
-网关每天最多下载一次 models.dev 的目录。该请求不包含有关你的安装实例的任何数据。如果无法访问互联网，网关会使用其发布版本中附带的副本。你可以通过 [`MODELS_DEV_URL` 设置](/zh-Hans/guide/gateway/settings)选择镜像或停止下载。每日更新需要高于 0.3.0 的版本。
+网关每天最多下载一次 models.dev 的目录。该请求不包含有关您的安装实例的任何数据。如果无法访问互联网，网关会使用其发布版本中附带的副本。您可以通过 [`MODELS_DEV_URL` 设置](/zh-Hans/guide/gateway/settings)选择镜像或停止下载。每日更新需要高于 0.3.0 的版本。
 
 要立即读取提供商的模型列表，请打开**模型**并选择**同步模型**，或使用 CLI：
 
@@ -157,7 +157,7 @@ delino-gateway rpc model.list
 
 - 同步时，网关使用 Bearer 令牌读取 `<BaseURL>/v1/models`，并要求返回 OpenAI 格式的列表。不支持 Anthropic 和 Gemini 的原生模型列表。
 - 大多数提供商只返回模型 ID。OpenRouter 还会返回价格、上下文大小和功能。对于 models.dev 中收录的提供商，网关会补充这些值。对于其他提供商，请将这些值添加到模型或路由中。
-- 如果你手动启动的同步失败，网关会将该提供商的所有模型标记为已过期，并以 `stale_model` 为由拒绝指向这些模型的路由。请解决问题后重新同步。不在目录中的模型不受影响。如果每日同步失败，则继续使用最近一次的列表。
+- 如果您手动启动的同步失败，网关会将该提供商的所有模型标记为已过期，并以 `stale_model` 为由拒绝指向这些模型的路由。请解决问题后重新同步。不在目录中的模型不受影响。如果每日同步失败，则继续使用最近一次的列表。
 - 每日同步绝不会使用带有 `Users` 或 `Keys` 限制的共享提供商密钥。如果某个提供商只有这类密钥，请自行启动同步。
 
 要添加或更正各项值，请选择 **+ 更新模型**，或使用 CLI。价格以每个令牌的美元费用表示，格式为十进制字符串。例如，每百万个令牌 2.50 美元应写为 `0.0000025`。
@@ -173,7 +173,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc model.set --input -
 ```
 
-你还可以设置 `CachedUSD`、`CacheWriteUSD` 和 [`Tiers`](/zh-Hans/guide/gateway/routing#price-tiers)。如果你设置了 `InputUSD`，其他来源的缓存价格将不再适用，因此请同时设置缓存价格。即使后续同步返回了不同的值，你设置的值也会保留。要恢复为下一个来源的值，请在 `Clear` 中指定字段名称：
+您还可以设置 `CachedUSD`、`CacheWriteUSD` 和 [`Tiers`](/zh-Hans/guide/gateway/routing#price-tiers)。如果您设置了 `InputUSD`，其他来源的缓存价格将不再适用，因此请同时设置缓存价格。即使后续同步返回了不同的值，您设置的值也会保留。要恢复为下一个来源的值，请在 `Clear` 中指定字段名称：
 
 ```bash
 printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]}' |
@@ -184,7 +184,7 @@ printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]
 
 ### 审核大幅价格变更 {#price-review}
 
-同步时，模型的首个价格和小幅价格变更会立即生效。如果变更会使价格变为零、涨到原来的 4 倍以上或降到原来的四分之一以下，则会等待你的决定。在此之前，当前价格继续有效。
+同步时，模型的首个价格和小幅价格变更会立即生效。如果变更会使价格变为零、涨到原来的 4 倍以上或降到原来的四分之一以下，则会等待您的决定。在此之前，当前价格继续有效。
 
 在控制台中，打开**模型**。如果有变更等待处理，**待审核的价格变更** 表格会显示每一百万令牌的当前价格和新价格。请将新价格与提供商的价格页面进行比较，然后选择 **接受** 或 **保留当前**。
 
@@ -202,8 +202,8 @@ printf '%s\n' '{
 ```
 
 - 选择 `keep` 后，只有当新价格再次变化时，网关才会重新询问。
-- 如果新价格在你读取后发生了变化，命令会失败并返回错误码 `already_exists`。请重新读取列表。
-- 你自己设置的价格会立即生效，审核也随之结束。
+- 如果新价格在您读取后发生了变化，命令会失败并返回错误码 `already_exists`。请重新读取列表。
+- 您自己设置的价格会立即生效，审核也随之结束。
 
 ### 价格为零 {#zero-prices}
 

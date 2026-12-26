@@ -30,7 +30,7 @@
 | `delino-gateway cloud logout`                                          | 吊销并删除已保存的 Gateway Cloud 登录信息。                                                                 |
 | `delino-gateway cloud rpc <action> [--input <file>]`                   | 在 Gateway Cloud 中执行一个管理操作。                                                                       |
 | `delino-gateway cloud register <name>`                                 | 为 Hybrid 注册一个安装实例。                                                                                |
-| `delino-gateway cloud list`                                            | 列出你的安装实例。                                                                                          |
+| `delino-gateway cloud list`                                            | 列出您的安装实例。                                                                                          |
 | `delino-gateway cloud get <id> [<before-unix>]`                        | 显示安装实例的策略、状态和用量。                                                                            |
 | `delino-gateway cloud publish <id> <expected-version> --input <file>`  | 发布策略。                                                                                                  |
 | `delino-gateway cloud rotate <id>`                                     | 更换安装实例的凭据。                                                                                        |
@@ -74,7 +74,7 @@
 | `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`（默认值）或 `file`。[登录信息的保存位置](#saved-login)。                                   |
 | `NO_COLOR`                      | 设置为任意值即可关闭错误信息的彩色显示。                                                              |
 
-命令不会在终端中提示你输入密码。只有使用 `--save` 时才会保存登录信息。
+命令不会在终端中提示您输入密码。只有使用 `--save` 时才会保存登录信息。
 
 ## 保存登录信息 {#saved-login}
 
@@ -95,7 +95,7 @@ delino-gateway rpc policy.get
 delino-gateway login --token --save --url https://gateway.example.org < <token-file>
 ```
 
-- CLI 将登录信息保存在操作系统的钥匙串中。如果没有可用的钥匙串，CLI 会将令牌以未加密的形式写入配置目录（例如 `~/.config`）下的 `delino-gateway/logins.json`，并通知你。只有当前用户可以读取该文件。
+- CLI 将登录信息保存在操作系统的钥匙串中。如果没有可用的钥匙串，CLI 会将令牌以未加密的形式写入配置目录（例如 `~/.config`）下的 `delino-gateway/logins.json`，并通知您。只有当前用户可以读取该文件。
 - 如果计算机的钥匙串处于锁定状态（例如用于定时任务），请在登录时设置 `DELINO_GATEWAY_LOGIN_STORE=file`。
 - CLI 只会将令牌发送到保存该令牌时指定的 URL。`DELINO_GATEWAY_TOKEN` 的优先级高于已保存的登录信息。
 - `whoami` 检查登录信息，并显示服务器、账号、工作区和到期日期。此命令绝不会显示令牌。
@@ -113,7 +113,7 @@ export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace
 unset password session
 ```
 
-会话在 12 小时后过期。`login` 会选择你的第一个工作区。要列出你的所有工作区，请使用 `delino-gateway rpc identity.list`。对于程序，请使用[服务账号](/zh-Hans/guide/gateway/access#service-accounts)的令牌。
+会话在 12 小时后过期。`login` 会选择您的第一个工作区。要列出您的所有工作区，请使用 `delino-gateway rpc identity.list`。对于程序，请使用[服务账号](/zh-Hans/guide/gateway/access#service-accounts)的令牌。
 
 ## 输出和退出状态
 
@@ -223,17 +223,17 @@ delino-gateway actions alias.set
 
 ### 账号和访问控制
 
-这些操作无需指定工作区。网关会检查你在输入中指定的组织或团队中的角色。
+这些操作无需指定工作区。网关会检查您在输入中指定的组织或团队中的角色。
 
 | 操作                            | 可使用者                               | 输入                                                |
 | ------------------------------- | -------------------------------------- | --------------------------------------------------- |
 | `login`                         | 所有人                                 | `Email`、`Password`                                 |
 | `accept`、`reset`               | 持有一次性令牌的人                     | `Token`、`Password`                                 |
 | `oidc.login`                    | 拥有关联账号的人                       | `Token`                                             |
-| `oidc.link`                     | 你的账号                               | `Token`                                             |
-| `identity.list`、`session.list` | 你的账号                               | 无                                                  |
+| `oidc.link`                     | 您的账号                               | `Token`                                             |
+| `identity.list`、`session.list` | 您的账号                               | 无                                                  |
 | `action.describe`               | 所有已登录的用户                       | `Action`                                            |
-| `session.revoke`                | 你的账号                               | `ID`                                                |
+| `session.revoke`                | 您的账号                               | `ID`                                                |
 | `organization.create`           | 安装实例所有者                         | `Name`                                              |
 | `team.create`                   | 拥有组织的 `manage` 权限               | `Name`、`Organization`                              |
 | `workspace.create`              | 拥有团队的 `manage` 权限               | `Name`、`Team`                                      |

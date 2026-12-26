@@ -1,18 +1,18 @@
 # 安装
 
-只需安装一个可执行文件，其中包含服务器、Web 控制台和命令行工具。你可以使用 Linux 压缩包、容器镜像或源代码进行安装。
+只需安装一个可执行文件，其中包含服务器、Web 控制台和命令行工具。您可以使用 Linux 压缩包、容器镜像或源代码进行安装。
 
-如果你有 Docker 但没有 PostgreSQL 服务器，请改用 [Docker Compose](/zh-Hans/guide/gateway/docker-compose)。它会为你创建数据库并生成安装密钥。
+如果您有 Docker 但没有 PostgreSQL 服务器，请改用 [Docker Compose](/zh-Hans/guide/gateway/docker-compose)。它会为您创建数据库并生成安装密钥。
 
 ## 开始之前
 
-你需要：
+您需要：
 
 - 一台配备 `amd64` 或 `arm64` 处理器的 Linux 主机，或一个能运行 Linux 容器的系统。
 - 一个仅供网关使用的 PostgreSQL 数据库，以及一个能在该数据库中创建表的数据库角色。
 - 用于生成安装密钥的 `openssl`。
 
-你不需要 Delino 账号。
+您不需要 Delino 账号。
 
 ## 使用 Linux 压缩包安装 {#archive}
 
@@ -37,7 +37,7 @@
    delino-gateway version
    ```
 
-压缩包中还包含 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES`。如果你将可执行文件分发给他人，请保留这些文件。
+压缩包中还包含 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES`。如果您将可执行文件分发给他人，请保留这些文件。
 
 ## 使用容器镜像
 
@@ -56,7 +56,7 @@ docker run --rm ghcr.io/delinoio/mono/delino-gateway:v<version> version
 
 ## 从源代码构建 {#build}
 
-如果系统没有对应的发布版本（如 macOS），请使用此方法。你需要 Git、Go 1.26.1 或更高版本、Node.js 24 和 pnpm 10.26.2。
+如果系统没有对应的发布版本（如 macOS），请使用此方法。您需要 Git、Go 1.26.1 或更高版本、Node.js 24 和 pnpm 10.26.2。
 
 ```sh
 git clone https://github.com/delinoio/mono.git

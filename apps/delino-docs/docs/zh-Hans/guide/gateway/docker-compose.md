@@ -1,6 +1,6 @@
 # Docker Compose
 
-`delino-gateway init` 会为单台主机生成一套完整的安装配置，包括 PostgreSQL、网关和随机生成的安装密钥。如果你没有 PostgreSQL 服务器，请使用此命令。
+`delino-gateway init` 会为单台主机生成一套完整的安装配置，包括 PostgreSQL、网关和随机生成的安装密钥。如果您没有 PostgreSQL 服务器，请使用此命令。
 
 ## 开始之前
 
@@ -54,7 +54,7 @@ AI 智能体可以执行前两个步骤，但不得读取 `.env` 文件。密码
 
 **警告：** 请在密钥管理器中保存一份 `.env` 的副本，并与数据库备份分开存放。如果丢失此文件，任何人都将无法再读取已存储的数据。
 
-`init` 绝不会覆盖已有文件。如果安装配置已存在，命令会列出其中的文件。如果 `compose.yaml` 和 `.env` 中只有一个存在，命令会停止执行并提示你恢复另一个文件。如果目录中存在其他 Compose 项目，或 `.gitignore` 没有排除 `.env`，命令也会停止执行。
+`init` 绝不会覆盖已有文件。如果安装配置已存在，命令会列出其中的文件。如果 `compose.yaml` 和 `.env` 中只有一个存在，命令会停止执行并提示您恢复另一个文件。如果目录中存在其他 Compose 项目，或 `.gitignore` 没有排除 `.env`，命令也会停止执行。
 
 ## 选项 {#options}
 
@@ -84,5 +84,5 @@ AI 智能体可以执行前两个步骤，但不得读取 `.env` 文件。密码
 
 - 按照[快速入门](/zh-Hans/guide/gateway/quickstart)配置模拟模型并发送第一个请求。从控制台或 CLI 对应的章节开始。
 - 按照[提供商和密钥](/zh-Hans/guide/gateway/providers)连接真实的提供商。
-- 通过[自有账号池](/zh-Hans/guide/gateway/account-pools)连接你的 AI 订阅。
+- 通过[自有账号池](/zh-Hans/guide/gateway/account-pools)连接您的 AI 订阅。
 - 按照[使用 AI 智能体运维](/zh-Hans/guide/gateway/ai-agents)让智能体管理安装实例。

@@ -1,6 +1,6 @@
 # 故障排查
 
-查找你看到的消息、状态码或错误代码。每个条目都列出了原因和解决方法。
+查找您看到的消息、状态码或错误代码。每个条目都列出了原因和解决方法。
 
 以下两种工具可以解答大多数有关请求被拒绝的问题：
 
@@ -40,14 +40,14 @@
 | `use HTTPS or a local HTTP URL with a loopback IP address`                    | 请使用 `http://127.0.0.1:8080`，而不是 `http://localhost:8080`。对于其他主机，请使用 HTTPS。                                                                                                                                                    |
 | `pipe a password or set DELINO_GATEWAY_PASSWORD to avoid terminal echo`       | 该命令不会提示输入密码。请[通过管道传入密码](/zh-Hans/guide/gateway/cli#session)。                                                                                                                                                              |
 | `sign in again or check the service account token`                            | 会话已在 12 小时后过期、`DELINO_GATEWAY_TOKEN` 为空，或令牌已被吊销。                                                                                                                                                                           |
-| `access denied. Check the workspace and role grants`                          | 你的[角色](/zh-Hans/guide/gateway/access#roles)无权执行该操作，或 `DELINO_GATEWAY_WORKSPACE` 缺失或不正确。启用 Hybrid 时，在本地更改策略的操作也会被拒绝。                                                                                     |
+| `access denied. Check the workspace and role grants`                          | 您的[角色](/zh-Hans/guide/gateway/access#roles)无权执行该操作，或 `DELINO_GATEWAY_WORKSPACE` 缺失或不正确。启用 Hybrid 时，在本地更改策略的操作也会被拒绝。                                                                                     |
 | `check the action name and input fields`                                      | 操作不存在、字段名或值不正确，或 JSON 引用了不存在的对象。字段名以大写字母开头。同一行中的 `message`、`field` 和 `hint` 会说明问题。`field` 是输入中的路径，例如 `/Routes/0/Provider`。`delino-gateway actions <action>` 会显示允许使用的字段。 |
 | `refresh the current state before submitting changes`                         | 对象已存在，或配置在预览后发生了变化。请读取当前状态，然后重试。                                                                                                                                                                                |
 | `input must be one JSON object`                                               | 输入为空、不是 JSON，或是一个列表。                                                                                                                                                                                                             |
 
-在高于 0.4.0 的版本中，如果你可以通过修改输入来解决问题，`invalid_argument` 错误会指明字段和问题。常见原因如下：
+在高于 0.4.0 的版本中，如果您可以通过修改输入来解决问题，`invalid_argument` 错误会指明字段和问题。常见原因如下：
 
-- `provider.set`：基础 URL 对非本地主机使用了 HTTP，或包含查询参数。也可能是提供商已有密钥，而你更改了基础 URL。
+- `provider.set`：基础 URL 对非本地主机使用了 HTTP，或包含查询参数。也可能是提供商已有密钥，而您更改了基础 URL。
 - `provider.delete`：仍有路由或提供商密钥在使用该提供商。
 - `alias.set`：提供商不存在、提供商要求使用密钥但路由未配置密钥、提供商密钥属于其他提供商，或别名混用了模拟路由和真实路由。如果两条路由的提供商、密钥、模型和版本都相同，也会被拒绝。
 - `policy.set`：某个预算窗口未设置 `TimeZone`，或 `Reset` 的格式不是 `HH:MM`。也可能是 `Priorities` 包含队列未定义的优先级类别。
@@ -137,9 +137,9 @@
 | 问题                                               | 原因和解决方法                                                                                                                                               |
 | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 重新加载后再次打开登录页面                         | 会话已过期，或浏览器阻止了 Cookie 或标签页存储。每个浏览器标签页都有独立的会话。接受邀请、重置密码或通过 OIDC 登录后，重新加载页面总会结束该标签页中的会话。 |
-| `No workspace selected.`                           | 你没有任何涵盖工作区的角色。请联系管理员为你分配角色。                                                                                                       |
+| `No workspace selected.`                           | 您没有任何涵盖工作区的角色。请联系管理员为您分配角色。                                                                                                       |
 | `Stale data. Refresh to check for changes.`        | 页面数据已超过一分钟未更新。请选择**刷新**。                                                                                                                 |
-| 看不到其他人能看到的按钮                           | 你的角色没有相应权限。                                                                                                                                       |
+| 看不到其他人能看到的按钮                           | 您的角色没有相应权限。                                                                                                                                       |
 | 测试后**用量**页面为空                             | 模拟请求不计入用量。请查看**请求**。                                                                                                                         |
 | `That provider already exists. Choose a new name.` | 控制台不会替换已有的提供商。请在 CLI 中使用 [`provider.set`](/zh-Hans/guide/gateway/providers)。                                                             |
 
@@ -156,11 +156,11 @@
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | 执行 `account connect` 后显示 `Result: unverified` | 密钥已保存，但尚无法确认提供商是否接受。请稍后查看 `delino-gateway account status`，或添加 `--test` 发送一个真实请求（可能会产生费用）。       |
 | `Result: rejected`，或状态为 `reconnect_needed`    | 提供商拒绝了密钥，或密钥已过期。请创建新密钥，并使用 `delino-gateway account reconnect <name>`。                                               |
-| 命令要求作出声明，且未保存任何内容                 | 请阅读提供商的条款。如果声明对你的账号属实，请添加 `--own-account`。                                                                           |
+| 命令要求作出声明，且未保存任何内容                 | 请阅读提供商的条款。如果声明对您的账号属实，请添加 `--own-account`。                                                                           |
 | 本地页面无法打开                                   | 该页面只能在运行命令的计算机上打开，有效时间为 10 分钟。在远程计算机上，请使用终端或 `--stdin`。                                               |
 | 自有账号未显示金额或已用比例                       | 模型没有价格，或套餐没有费用和 `LimitUSD`。请[填写套餐信息](/zh-Hans/guide/gateway/account-pools#plan)。                                       |
 | 智能体看不到网关的工具                             | 执行 `mcp install` 后请重启客户端。使用 `delino-gateway whoami` 检查登录信息。服务器使用已保存的登录信息，只有在客户端转发时才能获得环境变量。 |
-| `this action needs a server with --allow <level>`  | MCP 服务器的[级别](/zh-Hans/guide/gateway/ai-agents#levels)过低。如果你同意该更改，请以此级别重新运行 `mcp install`。                          |
+| `this action needs a server with --allow <level>`  | MCP 服务器的[级别](/zh-Hans/guide/gateway/ai-agents#levels)过低。如果您同意该更改，请以此级别重新运行 `mcp install`。                          |
 
 ## 获取帮助
 

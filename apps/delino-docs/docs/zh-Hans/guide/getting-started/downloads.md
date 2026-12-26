@@ -6,7 +6,7 @@
 
 本页不涉及 `byoa` 命令，其安装方法请参阅 [BYOA 指南](/zh-Hans/guide/byoa/command-line)。
 
-每个工具都单独发布版本。发布名称由工具名称、`@` 字符和版本号组成，例如 `ownsand-cli@<version>`。GitHub 上的 **Latest** 标签只标记所有工具中最新的一个发布版本，因此请选择你所需工具的发布版本。
+每个工具都单独发布版本。发布名称由工具名称、`@` 字符和版本号组成，例如 `ownsand-cli@<version>`。GitHub 上的 **Latest** 标签只标记所有工具中最新的一个发布版本，因此请选择您所需工具的发布版本。
 
 | 工具             | 发布版本                                                                                   | 许可证                             |
 | ---------------- | ------------------------------------------------------------------------------------------ | ---------------------------------- |
@@ -35,7 +35,7 @@ Delino Gateway 仅适用于 Linux：
 
 ## 下载文件和校验和列表
 
-从同一个发布版本下载适用于你系统的文件和 `SHA256SUMS`，并将两者保存到同一目录。你可以使用浏览器或命令下载。以下示例下载适用于搭载 Apple 芯片的 Mac 的 OwnSand CLI。请将 `<version>` 替换为发布页面上的版本号：
+从同一个发布版本下载适用于您系统的文件和 `SHA256SUMS`，并将两者保存到同一目录。您可以使用浏览器或命令下载。以下示例下载适用于搭载 Apple 芯片的 Mac 的 OwnSand CLI。请将 `<version>` 替换为发布页面上的版本号：
 
 ```sh
 release="https://github.com/delinoio/mono/releases/download/ownsand-cli@<version>"
@@ -67,9 +67,9 @@ sha256sum --check --ignore-missing SHA256SUMS
 shasum -a 256 --check --ignore-missing SHA256SUMS
 ```
 
-命令必须输出你的文件名和 `OK`，例如 `ownsand-darwin-arm64: OK`。如果输出 `FAILED`，请删除该文件并重新下载。
+命令必须输出您的文件名和 `OK`，例如 `ownsand-darwin-arm64: OK`。如果输出 `FAILED`，请删除该文件并重新下载。
 
-在 Windows 上，请在第一行设置你的文件名：
+在 Windows 上，请在第一行设置您的文件名：
 
 ```powershell
 $file = "ownsand-windows-amd64.exe"
@@ -115,7 +115,7 @@ ownsand-agent version
 
 ### macOS 和 Gatekeeper {#gatekeeper}
 
-macOS 版文件均已使用 Apple 开发者 ID 签名并通过 Apple 公证。通过浏览器下载文件时，macOS 会将其标记为下载的文件，Gatekeeper 会在你首次运行时对其进行检查。这些文件可以通过检查，因此无需移除该标记或更改安全设置。首次运行时可能需要连接互联网，因为 macOS 会向 Apple 查询公证记录。
+macOS 版文件均已使用 Apple 开发者 ID 签名并通过 Apple 公证。通过浏览器下载文件时，macOS 会将其标记为下载的文件，Gatekeeper 会在您首次运行时对其进行检查。这些文件可以通过检查，因此无需移除该标记或更改安全设置。首次运行时可能需要连接互联网，因为 macOS 会向 Apple 查询公证记录。
 
 如果 macOS 提示无法检查该文件，请勿选择**仍要打开**。请再次核对校验和，并确保文件来自发布页面。
 

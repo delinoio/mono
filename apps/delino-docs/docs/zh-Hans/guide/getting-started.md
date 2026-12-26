@@ -22,7 +22,7 @@
 
 结算账户需要订阅，费用为每月 10 美元。[账户与计费](/zh-Hans/guide/accounts-billing)介绍了结算账户，[价格与用量](/zh-Hans/guide/accounts-billing/prices)列出了各项价格。
 
-如果你选择了 Delino Gateway 或 BYOA，请直接前往 [Delino Gateway 指南](/zh-Hans/guide/gateway)或 [BYOA 指南](/zh-Hans/guide/byoa)。以下各节适用于 OwnSand 和 SandRun。
+如果您选择了 Delino Gateway 或 BYOA，请直接前往 [Delino Gateway 指南](/zh-Hans/guide/gateway)或 [BYOA 指南](/zh-Hans/guide/byoa)。以下各节适用于 OwnSand 和 SandRun。
 
 ## 登录 {#sign-in}
 
@@ -30,14 +30,14 @@
 2. 如果未打开登录页面，请选择**使用 Delino 登录**。
 3. 登录或创建账户。同一个账户可用于这两个控制台和 [Delino Accounts](https://accounts.delino.io)。
 
-登录后，控制台会显示你所属的组织。登录方式请参阅 [Delino 账户](/zh-Hans/guide/accounts-billing/account)。
+登录后，控制台会显示您所属的组织。登录方式请参阅 [Delino 账户](/zh-Hans/guide/accounts-billing/account)。
 
 ## 创建或加入组织 {#organization}
 
 组织包含设备或运行器，以及组织的成员。OwnSand 和 SandRun 的组织和成员列表相互独立。
 
-- **创建组织：** 选择**创建组织**并输入名称。你将成为该组织的所有者。
-- **加入组织：** 打开管理员发来的邀请链接，接受邀请。你也可以将链接粘贴到控制台的组织列表中。
+- **创建组织：** 选择**创建组织**并输入名称。您将成为该组织的所有者。
+- **加入组织：** 打开管理员发来的邀请链接，接受邀请。您也可以将链接粘贴到控制台的组织列表中。
 
 OwnSand 组织从一开始就需要结算账户。如果没有结算账户，OwnSand 会拒绝新设备、新沙箱和新快照。请按以下步骤准备结算账户：
 

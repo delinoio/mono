@@ -1,6 +1,6 @@
 # 工作区配置
 
-工作区的所有提供商、别名和策略都包含在一份配置文档中。你可以将其导出为 YAML，在应用更改前查看更改内容，也可以回滚到之前的修订版本。某些设置只能在此文档中配置。
+工作区的所有提供商、别名和策略都包含在一份配置文档中。您可以将其导出为 YAML，在应用更改前查看更改内容，也可以回滚到之前的修订版本。某些设置只能在此文档中配置。
 
 文档不包含任何机密信息。提供商密钥和虚拟密钥不在其中。
 
@@ -16,7 +16,7 @@
 
 ## 使用 CLI 更改配置
 
-你需要安装 `jq`。JSON 是有效的 YAML，因此你可以直接编辑 `config.get` 的输出。
+您需要安装 `jq`。JSON 是有效的 YAML，因此您可以直接编辑 `config.get` 的输出。
 
 1. 保存当前配置，然后编辑文件：
 
@@ -90,7 +90,7 @@ Queue:
 | ------------------------------ | --------- | ------------------------------------------------------------------------------------------------------------------- |
 | `Providers`                    | 无        | 按名称组织的[提供商](/zh-Hans/guide/gateway/providers#fields)。                                                     |
 | `Aliases`                      | 无        | 按名称组织的[别名](/zh-Hans/guide/gateway/routing#route-fields)。                                                   |
-| `Pools`                        | 无        | 按名称组织的[自有账号池](/zh-Hans/guide/gateway/account-pools#pool)。你不能添加或更改他人的账号池。                 |
+| `Pools`                        | 无        | 按名称组织的[自有账号池](/zh-Hans/guide/gateway/account-pools#pool)。您不能添加或更改他人的账号池。                 |
 | `DefaultAlias`                 | 无        | 用于[未指定模型的请求](/zh-Hans/guide/gateway/inference-api#model)的别名。                                          |
 | `Policy`                       | 无        | 工作区[策略](/zh-Hans/guide/gateway/policies)。                                                                     |
 | `Keys`, `Customers`            | 无        | 分别按虚拟密钥 ID 和客户 ID 组织的策略。                                                                            |
@@ -105,7 +105,7 @@ Queue:
 | `StoreResults`, `CacheSeconds` | 关闭      | [结果缓存](#cache)。                                                                                                |
 | `ResourceSeconds`              | 0（关闭） | [文件、批处理任务、视频和已存储响应](/zh-Hans/guide/gateway/inference-api#resources)的最长可访问时间。              |
 | `ShadowAlias`, `ShadowPercent` | 关闭      | [影子流量](#shadow)。                                                                                               |
-| `AllowUnknownPrice`            | `false`   | 允许使用未设置价格的路由。在你[结算这些请求](/zh-Hans/guide/gateway/usage#settle)之前，预算无法计入这些请求的费用。 |
+| `AllowUnknownPrice`            | `false`   | 允许使用未设置价格的路由。在您[结算这些请求](/zh-Hans/guide/gateway/usage#settle)之前，预算无法计入这些请求的费用。 |
 
 控制台和 CLI 没有其他方式可以设置 `DefaultAlias`、`Queue`、`Health`、各项时限、缓存和影子流量。请在此文档中设置这些选项。
 
@@ -166,7 +166,7 @@ ShadowAlias: candidate
 ShadowPercent: 5
 ```
 
-**警告：** 影子请求是真实请求。提供商会对这些请求收费，这些请求也会计入虚拟密钥和工作区的限额。第二个提供商会看到你的用户输入的内容。
+**警告：** 影子请求是真实请求。提供商会对这些请求收费，这些请求也会计入虚拟密钥和工作区的限额。第二个提供商会看到您的用户输入的内容。
 
 网关只会复制发送到 `/v1/chat/completions` 的纯文本聊天请求，且请求不能使用工具、图片、网页搜索或已存储的响应。两个别名必须都是真实别名，或者都是模拟别名。
 

@@ -28,7 +28,7 @@ Linux 设备通过 KVM 将每个沙箱作为 Firecracker 微虚拟机运行。�
 
 ## 服务 {#service}
 
-`sudo ownsand-agent service install` 会写入 `/etc/systemd/system/ownsand-agent.service`。服务定义使用你启动的可执行文件的路径，因此请先将代理安装到最终位置。如需查看服务定义而不做任何更改，请运行 `ownsand-agent service print`。
+`sudo ownsand-agent service install` 会写入 `/etc/systemd/system/ownsand-agent.service`。服务定义使用您启动的可执行文件的路径，因此请先将代理安装到最终位置。如需查看服务定义而不做任何更改，请运行 `ownsand-agent service print`。
 
 | 任务               | 命令                                        |
 | ------------------ | ------------------------------------------- |
@@ -64,7 +64,7 @@ sudo systemctl enable --now ownsand-agent
 - 管理一个名为 `inet ownsand` 的 `nftables` 表。该表允许沙箱访问互联网，但禁止沙箱访问本机和专用网络。代理不会更改其他表。
 - 将沙箱的 DNS 查询转发至设备的 `/etc/resolv.conf` 中列出的第一个名称服务器。
 
-代理每隔 30 秒检查一次其管理的表是否存在。如果其他程序删除了该表，代理会重新创建它。如果你自己的防火墙规则会丢弃转发流量，请允许来自 `osb-*` 设备的流量通过。
+代理每隔 30 秒检查一次其管理的表是否存在。如果其他程序删除了该表，代理会重新创建它。如果您自己的防火墙规则会丢弃转发流量，请允许来自 `osb-*` 设备的流量通过。
 
 ## 后续步骤
 

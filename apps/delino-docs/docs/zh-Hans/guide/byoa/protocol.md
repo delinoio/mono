@@ -20,7 +20,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 ## 消息格式
 
-- 每条消息都是一个采用 UTF-8 编码的 JSON 对象，独占一行，以换行符（LF）结尾。你写入 `ClientMessage`，而 `byoa` 写入 `ServerMessage`。
+- 每条消息都是一个采用 UTF-8 编码的 JSON 对象，独占一行，以换行符（LF）结尾。您写入 `ClientMessage`，而 `byoa` 写入 `ServerMessage`。
 - JSON 采用 Protocol Buffers 的标准 JSON 格式：字段名使用小驼峰命名法，枚举值使用完整名称，时间使用 RFC 3339 字符串。
 - 值为空或零的字段会被省略。JSON 中的空格可能会变化，因此请使用 JSON 解析器。
 - 每行最多 4 MiB。如果某行超过此限制，`byoa` 会返回 `ERROR_CODE_INVALID_REQUEST`。
@@ -28,7 +28,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 ## 请求
 
-每个请求都有一个由你指定的 `id`。它在当前连接中必须唯一，长度不得超过 128 字节。每条响应的 `requestId` 都与此值相同。多个请求可以并发执行，响应也可能交错到达。
+每个请求都有一个由您指定的 `id`。它在当前连接中必须唯一，长度不得超过 128 字节。每条响应的 `requestId` 都与此值相同。多个请求可以并发执行，响应也可能交错到达。
 
 每个请求恰好收到一条最终消息：对应的响应或 `error`。只有 `login` 和 `startRun` 会在最终消息之前收到进度消息。
 
@@ -45,11 +45,11 @@ byoa serve --stdio --allow-dir /home/user/project
 - `hello` 必须是第一个请求。`byoa` 会拒绝在此之前收到的所有请求。
 - `runId` 和 `targetId` 的值为 `startRun` 或 `login` 请求的 `id`。
 - 发送 `cancel` 后，目标请求会以 `ERROR_CODE_CANCELLED` 结束，除非它已先行结束。
-- 只有当 `byoa` 无法使用你所发送行中的 ID 时，错误消息才会省略 `requestId`。
+- 只有当 `byoa` 无法使用您所发送行中的 ID 时，错误消息才会省略 `requestId`。
 
 ## 示例
 
-以下各行启动一次运行并允许执行一条命令。`>` 表示你写入的行，`<` 表示 `byoa` 写入的行：
+以下各行启动一次运行并允许执行一条命令。`>` 表示您写入的行，`<` 表示 `byoa` 写入的行：
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
@@ -148,8 +148,8 @@ interface TransportConnection {
 | ---------------------- | -------------------------------- | ------------------------- |
 | `CommandNotFound`      | 找不到 `byoa` 可执行文件。       | **BYOA is not installed** |
 | `StartFailed`          | `byoa` 启动失败。                | **BYOA stopped**          |
-| `UnexpectedExit`       | 连接已结束，但并非由你主动关闭。 | **BYOA stopped**          |
-| `Closed`               | 你的代码调用了 `close`。         | 不显示任何内容            |
+| `UnexpectedExit`       | 连接已结束，但并非由您主动关闭。 | **BYOA stopped**          |
+| `Closed`               | 您的代码调用了 `close`。         | 不显示任何内容            |
 
 ### Node.js 示例
 
@@ -308,5 +308,5 @@ await send({
 
 ## 后续步骤
 
-- [安全与数据](/zh-Hans/guide/byoa/security)介绍了你的代码与 Web 内容之间的边界。
+- [安全与数据](/zh-Hans/guide/byoa/security)介绍了您的代码与 Web 内容之间的边界。
 - [故障排查](/zh-Hans/guide/byoa/troubleshooting)列出了错误代码。

@@ -4,10 +4,10 @@
 
 ## 准备工作
 
-你需要：
+您需要：
 
 - 一台配备 `amd64` 或 `arm64` 处理器、安装了 `systemd`、拥有 root 访问权限且支持硬件虚拟化的 Linux 机器。云虚拟机只有在支持嵌套虚拟化时才能使用。
-- Git、Docker 和 Go 1.26 或更高版本，用于构建基础镜像。你可以在另一台计算机上构建镜像，然后将其复制过来。
+- Git、Docker 和 Go 1.26 或更高版本，用于构建基础镜像。您可以在另一台计算机上构建镜像，然后将其复制过来。
 - 一个 Delino 账号。首次登录时即可创建。
 
 确认机器可以访问 KVM：
@@ -21,12 +21,12 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 ## 1. 创建组织 {#create-an-organization}
 
 1. 登录 [OwnSand 控制台](https://ownsand.delino.io)。
-2. 选择**创建组织**，输入名称，然后选择**创建**。你将成为该组织的所有者。
+2. 选择**创建组织**，输入名称，然后选择**创建**。您将成为该组织的所有者。
 3. 打开**设置**，复制**组织 ID**。稍后会用到它。
 
 ## 2. 关联计费账户 {#link-billing}
 
-新组织在关联计费账户之前处于受限状态。在受限状态下，你无法创建注册令牌或沙箱。
+新组织在关联计费账户之前处于受限状态。在受限状态下，您无法创建注册令牌或沙箱。
 
 1. 准备一个订阅有效且有可用额度的[计费账户](/zh-Hans/guide/accounts-billing)。
 2. 在 OwnSand 控制台中，打开**设置**，然后打开**计费与用量**。
@@ -109,9 +109,9 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 ## 7. 在沙箱中运行命令 {#run-a-command}
 
-在你自己的计算机上执行以下步骤。这些命令使用 `bash`。
+在您自己的计算机上执行以下步骤。这些命令使用 `bash`。
 
-1. 下载适用于你的系统的 [OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)，将其命名为 `ownsand` 并放入 `PATH` 中的目录。具体步骤请参阅[命令行工具](/zh-Hans/guide/ownsand/cli#install)页面。
+1. 下载适用于您的系统的 [OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)，将其命名为 `ownsand` 并放入 `PATH` 中的目录。具体步骤请参阅[命令行工具](/zh-Hans/guide/ownsand/cli#install)页面。
 2. 在控制台中，打开 **API 密钥**，选择**创建 API 密钥**，输入名称，然后选择**创建密钥**。复制密钥。控制台只会显示一次密钥。
 3. 为 CLI 设置密钥和组织 ID：
 
@@ -152,6 +152,6 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 ## 后续步骤
 
-- [更大的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)：创建包含软件包管理器和你所需工具的沙箱。
+- [更大的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)：创建包含软件包管理器和您所需工具的沙箱。
 - [沙箱](/zh-Hans/guide/ownsand/sandboxes)：了解所有创建选项和时间限制。
 - [组织与访问权限](/zh-Hans/guide/ownsand/organizations)：邀请团队成员。

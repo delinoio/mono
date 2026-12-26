@@ -124,7 +124,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | 第一个请求的结果不确定             | 409 `uncertain`                                                                                           |
 | 请求内容不同                       | 409 `idempotency_conflict`                                                                                |
 
-除发生冲突的情况外，第二个响应的 `X-Request-ID` 为第一个请求的 ID。网关会在请求结束后保留该密钥 24 小时。对于结果不确定的请求，网关会一直保留该密钥，直到你[结算该请求](/zh-Hans/guide/gateway/usage#settle)。该密钥也适用于被提供商拒绝的调用，因此再次尝试时请使用新密钥。
+除发生冲突的情况外，第二个响应的 `X-Request-ID` 为第一个请求的 ID。网关会在请求结束后保留该密钥 24 小时。对于结果不确定的请求，网关会一直保留该密钥，直到您[结算该请求](/zh-Hans/guide/gateway/usage#settle)。该密钥也适用于被提供商拒绝的调用，因此再次尝试时请使用新密钥。
 
 ## 文件、批处理任务、视频和已存储的响应 {#resources}
 
@@ -135,7 +135,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 - 网关无法恢复提供商已删除的对象。工作区配置中的 `ResourceSeconds` 可以缩短可访问时间。
 - 列表仅显示属于该虚拟密钥的对象。即使页面为空，仍可能出现 `"has_more": true`。此时请使用该页的 `last_id` 继续查询。
 - 使用提供商的向量存储、对话或容器的请求会被拒绝，并返回状态码 404。
-- 网关无法取消 OpenRouter 上的视频任务。`video.cancel` 只会记录你的请求，提供商仍可能收费。
+- 网关无法取消 OpenRouter 上的视频任务。`video.cancel` 只会记录您的请求，提供商仍可能收费。
 
 ## 限制 {#limits}
 

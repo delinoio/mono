@@ -62,13 +62,13 @@
 
 应用自带 `byoa` 可执行文件，因此用户无需自行安装。Tauri 将这类程序称为边车程序（sidecar）。其文件名必须以 Rust 编译目标名称结尾。
 
-1. 查看你的 Rust 编译目标：
+1. 查看您的 Rust 编译目标：
 
    ```sh
    rustc --print host-tuple
    ```
 
-2. 下载适用于你所在平台的文件。以下示例适用于搭载 Apple 芯片的 Mac：
+2. 下载适用于您所在平台的文件。以下示例适用于搭载 Apple 芯片的 Mac：
 
    ```sh
    mkdir -p src-tauri/binaries
@@ -79,7 +79,7 @@
 
    如果使用其他平台，请使用[对应平台的文件和编译目标](/zh-Hans/guide/byoa/distribution#files)。
 
-3. 在 `src-tauri/tauri.conf.json` 中，设置你自己的 `identifier`，并将 `externalBin` 添加到 `bundle` 对象中：
+3. 在 `src-tauri/tauri.conf.json` 中，设置您自己的 `identifier`，并将 `externalBin` 添加到 `bundle` 对象中：
 
    ```json
    {
@@ -228,7 +228,7 @@ function Prompt({ agent }: { agent: AgentId }) {
 6. 当智能体要更改文件时，权限请求中会显示文件路径和更改内容。选择 **Allow once**。具体选项由智能体提供。
 7. 状态变为 **Finished**。文件位于 `~/byoa-demo` 中。
 
-**警告：** 本次运行会使用所选智能体的套餐或 API 密钥。该目录不是沙箱，智能体会以你的权限执行操作。
+**警告：** 本次运行会使用所选智能体的套餐或 API 密钥。该目录不是沙箱，智能体会以您的权限执行操作。
 
 如果窗口中显示 **BYOA is not installed** 或 **BYOA stopped**，请参阅[故障排查](/zh-Hans/guide/byoa/troubleshooting)。
 

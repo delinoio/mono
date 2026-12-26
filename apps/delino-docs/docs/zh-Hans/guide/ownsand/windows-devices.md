@@ -12,7 +12,7 @@ Windows 设备使用 Hyper-V 运行 Linux 沙箱和 Windows 沙箱。
 | 权限    | 所有代理命令都需要在具有管理员权限的命令提示符下运行。服务以 `SYSTEM` 身份运行        |
 | 网络    | 允许出站连接到[防火墙表](/zh-Hans/guide/ownsand/networking#firewall)中列出的主机      |
 
-要启用 Hyper-V，请以管理员身份打开 PowerShell，运行适用于你的 Windows 版本的命令，然后重启计算机。
+要启用 Hyper-V，请以管理员身份打开 PowerShell，运行适用于您的 Windows 版本的命令，然后重启计算机。
 
 在 Windows 11 上：
 
@@ -88,9 +88,9 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
 
 ## 添加 Windows 基础镜像 {#windows-base-image}
 
-代理使用 x64 版 Windows 安装 ISO 构建镜像。你需要自行提供 ISO。你的组织负责遵守 Windows 的许可条款。Delino 不提供 ISO 或产品密钥。
+代理使用 x64 版 Windows 安装 ISO 构建镜像。您需要自行提供 ISO。您的组织负责遵守 Windows 的许可条款。Delino 不提供 ISO 或产品密钥。
 
-1. 在安装了 Git 和 Go 1.26 或更高版本的计算机上，使用与你的代理版本对应的源代码构建客户机辅助程序。在 `bash` shell 中运行：
+1. 在安装了 Git 和 Go 1.26 或更高版本的计算机上，使用与您的代理版本对应的源代码构建客户机辅助程序。在 `bash` shell 中运行：
 
    ```bash
    git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source
