@@ -1725,7 +1725,7 @@ test("repository deployables use the documented targets", () => {
   const result = plan(status(...all), packages);
   assert.deepEqual(
     result.servers.map((d) => d.target),
-    ["fly", "fly", "fly", "vps", "fly", "fly"],
+    ["fly", "fly", "vps", "fly", "fly"],
   );
   assert.deepEqual(
     result.servers.map((d) => [
