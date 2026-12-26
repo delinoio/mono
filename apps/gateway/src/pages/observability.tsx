@@ -148,6 +148,20 @@ enum UsageBasis {
   Estimated = "estimated",
 }
 
+function recordCost(r: Values) {
+  return typeof r.MicroUSD === "number" ? r.MicroUSD : 0;
+}
+
+// A record nests its counts under Usage. Input and Output already include the
+// Cached and Reasoning subsets, so their sum matches usage.get.
+function recordTokens(r: Values) {
+  const usage = asRecord(r.Usage);
+  return (
+    (typeof usage.Input === "number" ? usage.Input : 0) +
+    (typeof usage.Output === "number" ? usage.Output : 0)
+  );
+}
+
 export function UsagePage({
   requestedTab,
   setTab,
@@ -160,7 +174,13 @@ export function UsagePage({
   const [to, setTo] = useState("");
   const [provider, setProvider] = useState("");
   const [groupBy, setGroupBy] = useState<UsageDimension>("model");
-  const [report, setReport] = useState<Values | null>(null);
+  // The result of the last Apply. Its groups are keyed by the dimension of that
+  // request, so they describe no other Group by selection.
+  const [report, setReport] = useState<{
+    groupBy: UsageDimension;
+    totals: Values;
+    records: Values[];
+  } | null>(null);
   const [records, setRecords] = useState<Values[]>(() => asArray<Values>(data));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -205,8 +225,13 @@ export function UsagePage({
         ),
         execute(session, "usage.list", base),
       ]);
-      setReport(asRecord(repRes.data));
-      setRecords(asArray<Values>(listRes.data));
+      const applied = asArray<Values>(listRes.data);
+      setReport({
+        groupBy: nextGroupBy,
+        totals: asRecord(repRes.data),
+        records: applied,
+      });
+      setRecords(applied);
     } catch (err) {
       setError(friendly(err));
     } finally {
@@ -214,27 +239,25 @@ export function UsagePage({
     }
   }
 
-  // Derive local grouped breakdown from records when usage.get has not been queried yet.
-  const localGroups = new Map<
-    string,
-    { key: string; requests: number; tokens: number; microUsd: number }
-  >();
   let totalMicroUsd = 0;
   let totalTokens = 0;
   let unsettledCount = 0;
   for (const r of records) {
-    const cost = typeof r.MicroUSD === "number" ? r.MicroUSD : 0;
-    // A record nests its counts under Usage. Input and Output already include
-    // the Cached and Reasoning subsets, so their sum matches usage.get.
-    const usage = asRecord(r.Usage);
-    const tok =
-      (typeof usage.Input === "number" ? usage.Input : 0) +
-      (typeof usage.Output === "number" ? usage.Output : 0);
-    totalMicroUsd += cost;
-    totalTokens += tok;
+    totalMicroUsd += recordCost(r);
+    totalTokens += recordTokens(r);
     if (r.Basis === UsageBasis.Unknown || r.Basis === UsageBasis.Estimated) {
       unsettledCount++;
     }
+  }
+
+  // Group locally when no report is keyed by the selected dimension. After
+  // Apply, use the records that it returned, so that the rows keep its filters
+  // even when a page refresh replaces the loaded records.
+  const localGroups = new Map<
+    string,
+    { key: string; requests: number; tokens: number; microUsd: number }
+  >();
+  for (const r of report?.records ?? records) {
     const dimKey = String(r[usageDimensions[groupBy]] || "unknown");
     const cur = localGroups.get(dimKey) ?? {
       key: dimKey,
@@ -243,14 +266,16 @@ export function UsagePage({
       microUsd: 0,
     };
     cur.requests += 1;
-    cur.tokens += tok;
-    cur.microUsd += cost;
+    cur.tokens += recordTokens(r);
+    cur.microUsd += recordCost(r);
     localGroups.set(dimKey, cur);
   }
 
-  const serverGroups = report
-    ? Object.entries(asRecord(report.Groups ?? report.Breakdown)).map(
-        ([k, v]) => {
+  const serverGroups =
+    report?.groupBy === groupBy
+      ? Object.entries(
+          asRecord(report.totals.Groups ?? report.totals.Breakdown),
+        ).map(([k, v]) => {
           const item = asRecord(v);
           return {
             key: k,
@@ -258,24 +283,20 @@ export function UsagePage({
             tokens: typeof item.Tokens === "number" ? item.Tokens : 0,
             microUsd: typeof item.MicroUSD === "number" ? item.MicroUSD : 0,
           };
-        },
-      )
-    : [];
+        })
+      : [];
 
   const breakdownRows = (
     serverGroups.length > 0 ? serverGroups : Array.from(localGroups.values())
   ).sort((a, b) => b.microUsd - a.microUsd || b.requests - a.requests);
 
+  const totals = report?.totals;
   const summarySpend =
-    report && typeof report.MicroUSD === "number"
-      ? report.MicroUSD
-      : totalMicroUsd;
+    typeof totals?.MicroUSD === "number" ? totals.MicroUSD : totalMicroUsd;
   const summaryTokens =
-    report && typeof report.Tokens === "number" ? report.Tokens : totalTokens;
+    typeof totals?.Tokens === "number" ? totals.Tokens : totalTokens;
   const summaryRequests =
-    report && typeof report.Requests === "number"
-      ? report.Requests
-      : records.length;
+    typeof totals?.Requests === "number" ? totals.Requests : records.length;
 
   async function compareStatement(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
