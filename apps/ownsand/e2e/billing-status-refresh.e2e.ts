@@ -605,17 +605,11 @@ describe("sandbox refresh after a billing relink", () => {
 });
 
 /**
- * The accessible name of the usage table: the UTC month the mock API reports,
- * which is the month of the browser clock these tests do not override.
+ * The accessible name of the usage table for any UTC month. The name follows
+ * the month of the shown response, so a name that the test computes once is
+ * wrong for a response that arrives after a month boundary.
  */
-function usageTableName() {
-  const month = new Date().toLocaleDateString("en", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  return `Usage in ${month} (UTC)`;
-}
+const USAGE_TABLE_NAME = /^Usage in [A-Z][a-z]+ \d{4} \(UTC\)$/;
 
 function enableBillingUsageFixture(role: "owner" | "admin") {
   sessionStorage.setItem("ownsand-e2e-billing-usage-role", role);
@@ -658,7 +652,7 @@ describe("billing usage refresh", () => {
       await app.open(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
 
       const billing = screen.getByRole("region", "Billing", { exact: true });
-      const table = billing.getByRole("table", usageTableName());
+      const table = billing.getByRole("table", USAGE_TABLE_NAME);
       const unlink = billing.getByRole("button", "Unlink billing account");
       const retry = billing.getByRole("button", "Try again");
       const oldDetails = ["Acme Robotics billing", "$42.52", "$1.17"];
@@ -776,7 +770,7 @@ describe("billing usage refresh", () => {
 
     const billing = screen.getByRole("region", "Billing", { exact: true });
     await expect(billing.getByText("Acme Robotics billing")).toBeVisible();
-    await expect(billing.getByRole("table", usageTableName())).toBeVisible();
+    await expect(billing.getByRole("table", USAGE_TABLE_NAME)).toBeVisible();
     await expect(
       billing.getByRole("button", "Unlink billing account"),
     ).toBeHidden();
