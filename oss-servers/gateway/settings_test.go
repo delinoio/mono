@@ -144,6 +144,47 @@ func TestSettingsRevisionsAndPolicy(t *testing.T) {
 	}
 }
 
+func TestRevisionHistoryRecordsActor(t *testing.T) {
+	t.Parallel()
+	s := &state{}
+	g := gateway{key: make([]byte, 32)}
+	run := func(actor, action string, params config.Request) any {
+		t.Helper()
+		input, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := g.configure(s, actor, "w", action, input, time.Unix(1000, 0))
+		if err != nil {
+			t.Fatalf("%s by %s: %v", action, actor, err)
+		}
+		return result
+	}
+	confirm := func(actor, action string, params config.Request) {
+		t.Helper()
+		preview := "config.preview"
+		if action == "config.rollback" {
+			preview = action
+		}
+		params.Confirmation = run(actor, preview, params).(config.Preview).Confirmation
+		run(actor, action, params)
+	}
+	// An existing configuration becomes a baseline revision without an applier.
+	settingsCall(t, s, "w", "provider.set", provider{Name: "mock", Mock: true}, true)
+	confirm("first", "config.apply", config.Request{YAML: "Providers: {mock: {Name: mock, Mock: true}}\nTimeoutSeconds: 30"})
+	confirm("second", "config.apply", config.Request{YAML: "Providers: {mock: {Name: mock, Mock: true}}\nTimeoutSeconds: 60"})
+	confirm("third", "config.rollback", config.Request{Version: 2})
+
+	history := run("viewer", "config.history", config.Request{}).([]config.Revision)
+	var actors []string
+	for _, revision := range history {
+		actors = append(actors, revision.Actor)
+	}
+	if want := []string{"", "first", "second", "third"}; !slices.Equal(actors, want) {
+		t.Fatalf("revision actors: got %q, want %q", actors, want)
+	}
+}
+
 func TestSettingsBackupRecovery(t *testing.T) {
 	t.Parallel()
 	s := &state{}

@@ -689,7 +689,7 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 			}
 			return validateSettings(next, sp, ws)
 		}
-		preview, doc, err := sp.Revisions.Execute(ws, action, raw, now, current, check)
+		preview, doc, err := sp.Revisions.Execute(ws, actor, action, raw, now, current, check)
 		if denied != nil {
 			// Revisions report each refused document as an invalid input. Keep the
 			// location and restore the denial.
