@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useTransport } from "@connectrpc/connect-query";
-import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
@@ -14,7 +14,6 @@ import {
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import {
-  type ListSnapshotsResponse,
   type Snapshot,
   SnapshotService,
   type Template,
@@ -48,11 +47,13 @@ import { cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import {
   LIST_SURFACES,
+  cacheRulesOutTemplateSource,
   snapshotListOptions,
   templateListOptions,
   useSnapshots,
   useTemplates,
 } from "../snapshot-lists.ts";
+import { collidingTemplateIdLabels } from "../template-labels.ts";
 import { enumText, type MessageKey } from "../text.ts";
 
 enum SnapshotsView {
@@ -193,33 +194,8 @@ export function SnapshotsPage() {
       : snapshotId;
   };
 
-  // Template names that look the same once the whitespace is collapsed, as in
-  // the rendered row. The API accepts interior runs of spaces, so "Base image"
-  // and "Base  image" are two templates with one visible name. Only rows of
-  // such a group show the template id, so ordinary names keep their wording.
-  const templateNameCounts = new Map<string, number>();
-  const templateNameKey = (name: string) => name.replace(/\s+/g, " ").trim();
-  for (const { name } of templates.rows) {
-    const key = templateNameKey(name);
-    templateNameCounts.set(key, (templateNameCounts.get(key) ?? 0) + 1);
-  }
-  const isNameCollision = (template: Template) =>
-    (templateNameCounts.get(templateNameKey(template.name)) ?? 0) > 1;
-  // A null entry means more than one displayed template has the abbreviation.
-  const templateIdByAbbreviation = new Map<string, string | null>();
-  for (const { templateId } of templates.rows) {
-    const shortId = shortIdText(templateId);
-    templateIdByAbbreviation.set(
-      shortId,
-      templateIdByAbbreviation.has(shortId) ? null : templateId,
-    );
-  }
-  const templateLabel = (templateId: string) => {
-    const shortId = shortIdText(templateId);
-    return templateIdByAbbreviation.get(shortId) === templateId
-      ? shortId
-      : templateId;
-  };
+  // Only templates whose names look the same as another name show their id.
+  const templateIdLabels = collidingTemplateIdLabels(templates.rows);
 
   const terminalSnapshotError = isTerminalError(snapshots.boundary.error);
   const sourceSnapshot = templateFrom
@@ -432,14 +408,13 @@ export function SnapshotsPage() {
               ) : (
                 <ul className="list" aria-label={t("templates.list")}>
                   {templates.rows.map((template) => {
-                    const collides = isNameCollision(template);
-                    const label = templateLabel(template.templateId);
+                    const label = templateIdLabels.get(template.templateId);
                     return (
                       <li key={template.templateId} className="list-row">
                         <div className="list-main">
                           <span className="list-title">{template.name}</span>
                           <span className="muted">
-                            {collides
+                            {label !== undefined
                               ? i18n.rich("templates.rowDetailsWithId", {
                                   snapshot: (
                                     <ShortId id={template.snapshotId} />
@@ -465,7 +440,7 @@ export function SnapshotsPage() {
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
                           aria-label={
-                            collides
+                            label !== undefined
                               ? t("templates.deleteNamedWithId", {
                                   name: template.name,
                                   template: label,
@@ -478,9 +453,7 @@ export function SnapshotsPage() {
                           }
                           onClick={(event) => {
                             setTemplateOpener(event.currentTarget);
-                            setDeletingTemplateLabel(
-                              collides ? label : undefined,
-                            );
+                            setDeletingTemplateLabel(label);
                             setDeletingTemplate(template);
                           }}
                         >
@@ -517,18 +490,21 @@ export function SnapshotsPage() {
         submitDisabled={sourceUnavailable}
         onSubmit={async (opening) => {
           if (!templateFrom || sourceUnavailable) return;
-          // The list cache can change before the dialog rerenders, so read the
-          // source row again at submit time. Only a cached row that is present
-          // and not READY blocks; an omitted row keeps the render-time rule.
-          const cachedSource = queryClient
-            .getQueryData<InfiniteData<ListSnapshotsResponse>>(
-              snapshotListOptions(transport, organizationId, "management")
-                .queryKey,
+          // The list cache can change before the dialog rerenders, so ask it
+          // again at submit time. The dialog stays open with the draft and
+          // records the result, so a refresh that starts before the next
+          // render does not restore the source.
+          if (
+            cacheRulesOutTemplateSource(
+              queryClient,
+              transport,
+              organizationId,
+              templateFrom.snapshotId,
             )
-            ?.pages.flatMap((page) => page.snapshots)
-            .find((row) => row.snapshotId === templateFrom.snapshotId);
-          if (cachedSource && cachedSource.state !== SnapshotState.READY)
+          ) {
+            setTemplateFrom({ ...templateFrom, unavailable: true });
             return;
+          }
           // The API limit counts UTF-8 bytes of the trimmed name, so a native
           // `maxLength` (UTF-16 units, untrimmed) would reject or truncate
           // valid input. Reject an oversized name instead of truncating it.

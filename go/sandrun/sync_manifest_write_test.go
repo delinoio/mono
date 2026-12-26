@@ -342,6 +342,7 @@ func (f *manifestWriteFixture) requireForcedRecovery(t *testing.T) {
 }
 
 func TestSyncKeepsLockAfterUnconfirmedManifestWrite(t *testing.T) {
+	t.Parallel()
 	t.Run("caller canceled after admission", func(t *testing.T) {
 		f := newManifestWriteFixture(t)
 		proxy, baseURL := newManifestWriteProxy(t, f.srv, f.ds.GetWorkspacePath()+manifestSuffix, manifestWriteHold)

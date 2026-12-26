@@ -1,0 +1,38 @@
+{
+  "name": "@apps/gateway",
+  "version": "0.4.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./embed": "./src/embed.ts",
+    "./console.css": "./src/console.css"
+  },
+  "scripts": {
+    "build": "rsbuild build",
+    "dev": "rsbuild dev",
+    "preview": "rsbuild preview",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "delino-i18n check && rstest run",
+    "i18n:check": "delino-i18n check",
+    "i18n:translate": "delino-i18n translate"
+  },
+  "dependencies": {
+    "delino-i18n": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@rsbuild/core": "2.3.10",
+    "@rsbuild/plugin-react": "2.1.1",
+    "@rstest/core": "0.12.6",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "happy-dom": "21.0.4",
+    "typescript": "6.0.3"
+  }
+}

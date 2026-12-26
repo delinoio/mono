@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { setHost, SignInTopBar, Workspace } from "@apps/delino-gateway/embed";
+import { setHost, SignInTopBar, Workspace } from "@apps/gateway/embed";
 import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { QueryClientProvider } from "@tanstack/react-query";

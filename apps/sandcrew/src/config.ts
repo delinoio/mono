@@ -21,11 +21,6 @@ export const ACCOUNTS_URL = "https://accounts.delino.io";
  */
 export const SANDRUN_CONSOLE_URL = "https://sandrun.delino.io";
 
-/** The members page of an organization in the SandRun console. */
-export function sandrunMembersUrl(organizationId: string): string {
-  return `${SANDRUN_CONSOLE_URL}/orgs/${encodeURIComponent(organizationId)}/members`;
-}
-
 /** The runner profiles page of an organization in the SandRun console. */
 export function sandrunProfilesUrl(organizationId: string): string {
   return `${SANDRUN_CONSOLE_URL}/orgs/${encodeURIComponent(organizationId)}/profiles`;

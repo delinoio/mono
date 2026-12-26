@@ -258,6 +258,20 @@ func (h *Hub) currentClaim(ctx context.Context, q db.Querier, orgID string, vend
 	return h.latestClaim(ctx, q, orgID, vendor, vendorRequestID)
 }
 
+// demandDeclined reports whether a user canceled any request of this pending
+// entry (the same demand marker) before it started. It does not rely on the
+// claim creation times: after a backwards clock step the claim of the canceled
+// request can sort behind the claim of an earlier ended request. A declined
+// entry gets no later claim, so any such request is the latest decision.
+func (h *Hub) demandDeclined(ctx context.Context, q db.Querier, orgID string, vendor sandrunv1.AgentVendor, vendorRequestID, marker string) (bool, error) {
+	var declined bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_claims c JOIN requests r ON r.request_id = c.request_id
+		WHERE c.organization_id = $1 AND c.vendor = $2 AND c.vendor_request_id = $3 AND c.demand_marker = $4
+		AND r.start_time IS NULL AND r.end_reason = $5)`, orgID, int16(vendor), vendorRequestID, marker,
+		int16(sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER)).Scan(&declined)
+	return declined, err
+}
+
 // nextSourceKey returns the source key of a new request of a vendor
 // request: the vendor request ID when no request of the source has it, and
 // otherwise `<vendor request ID>#<n>` with n one more than the highest
@@ -355,9 +369,9 @@ func (h *Hub) lockDemandProfile(ctx context.Context, tx pgx.Tx, in integration.I
 //   - When the newest request of the vendor request ended and SandRun still
 //     holds its claim, SandRun releases that claim first; while the vendor
 //     does not confirm the release, SandRun claims nothing.
-//   - When the newest request of the vendor request ended because a user
-//     canceled it in SandRun, the same pending entry (same marker) is not
-//     claimed again.
+//   - When a user canceled a request of the same pending entry (same marker)
+//     in SandRun before it started, the entry is not claimed again (see
+//     demandDeclined).
 //   - Otherwise SandRun claims it with a new worker ID and creates a request
 //     with the oldest profile that names the integration. The source key is
 //     the vendor request ID, with `#<n>` for a later request of the same
@@ -413,7 +427,12 @@ func (h *Hub) admit(ctx, leaseContext context.Context, v Vendor, in integration.
 			return nil
 		}
 	}
-	if c != nil && canceledBeforeStart(req) && c.DemandMarker == d.Marker {
+	declined, err := h.demandDeclined(ctx, h.svc.DB.Pool, in.OrganizationID, in.Vendor, d.VendorRequestID, d.Marker)
+	if err != nil {
+		return fmt.Errorf("read the declined demand: %w", err)
+	}
+	if declined {
+		h.log.LogAttrs(ctx, slog.LevelDebug, "agent_demand_ignored", append(logAttrs, slog.String("cause", "declined"))...)
 		return nil
 	}
 	profileID, err := demandProfileID(ctx, h.svc.DB.Pool, in, h.engine.Profiles().Rules())
@@ -843,16 +862,6 @@ func (h *Hub) probeAdmission(ctx context.Context, p pendingAdmission) admissionO
 	default:
 		return admissionUnresolved
 	}
-}
-
-// canceledBeforeStart reports whether a user canceled the request in SandRun
-// before a runner took its session; then SandRun does not claim the same
-// vendor entry again. The rule reads the request's end, which the
-// cancellation commits, and not a flag that a later release step sets, so
-// it also holds when the claim poller releases the claim after a restart
-// or before the cancellation's own release step.
-func canceledBeforeStart(req *work.Request) bool {
-	return req.StartTime == nil && req.EndReason == sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER
 }
 
 // ClaimOwnership is the vendor's current ownership of a queued claim.

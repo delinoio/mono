@@ -122,7 +122,7 @@ func TestCanceledStartup(t *testing.T) {
 			var workerCalls atomic.Int32
 			stopCalls := 0
 			err = startAndServe(ctx, func() { stopCalls++ }, cfg, tel, http.NotFoundHandler(),
-				listen, func(context.Context) { workerCalls.Add(1) })
+				listen, func(_, _ context.Context) { workerCalls.Add(1) })
 			if err != nil {
 				t.Errorf("canceled startup returned %v, want nil", err)
 			}
@@ -215,7 +215,7 @@ func TestCanceledStartupBeforeWorkerAdmission(t *testing.T) {
 			var workerCalls atomic.Int32
 			stopCalls := 0
 			err = startAndServe(ctx, func() { stopCalls++ }, cfg, tel, http.NotFoundHandler(),
-				listen, func(context.Context) { workerCalls.Add(1) })
+				listen, func(_, _ context.Context) { workerCalls.Add(1) })
 			if err != nil {
 				t.Errorf("canceled startup returned %v, want nil", err)
 			}
@@ -249,7 +249,7 @@ func TestRunAdmittedWorkers(t *testing.T) {
 		startupCtx, cancel := context.WithCancel(t.Context())
 		cancel()
 		calls := 0
-		runAdmittedWorkers(startupCtx, context.Background(), func(context.Context) { calls++ })
+		runAdmittedWorkers(startupCtx, context.Background(), func(_, _ context.Context) { calls++ })
 		if calls != 0 {
 			t.Errorf("worker calls = %d, want 0", calls)
 		}
@@ -260,14 +260,18 @@ func TestRunAdmittedWorkers(t *testing.T) {
 		defer cancel()
 		workersCtx, stopWorkers := context.WithCancel(t.Context())
 		defer stopWorkers()
-		var got context.Context
-		runAdmittedWorkers(startupCtx, workersCtx, func(ctx context.Context) { got = ctx })
+		var gotStartup, got context.Context
+		runAdmittedWorkers(startupCtx, workersCtx, func(startup, ctx context.Context) { gotStartup, got = startup, ctx })
 		if got != workersCtx {
 			t.Errorf("worker context = %v, want the worker context", got)
 		}
 		cancel()
 		if got.Err() != nil {
 			t.Errorf("worker context ended with the startup context: %v", got.Err())
+		}
+		// The workers must see a cancellation that arrives after the admission.
+		if gotStartup.Err() == nil {
+			t.Error("the workers did not get the startup context")
 		}
 	})
 }
@@ -297,7 +301,7 @@ func TestStartAndServeAdmitsAndDrainsWorkers(t *testing.T) {
 	var workerExited atomic.Bool
 	done := make(chan error, 1)
 	go func() {
-		done <- startAndServe(ctx, func() {}, cfg, tel, http.NotFoundHandler(), listen, func(workersCtx context.Context) {
+		done <- startAndServe(ctx, func() {}, cfg, tel, http.NotFoundHandler(), listen, func(_, workersCtx context.Context) {
 			close(started)
 			<-workersCtx.Done()
 			workerExited.Store(true)
@@ -358,7 +362,7 @@ func TestCanceledStartupReportsMetricsBindFailure(t *testing.T) {
 	}
 	var workerCalls atomic.Int32
 	err = startAndServe(ctx, func() {}, cfg, tel, http.NotFoundHandler(),
-		listen, func(context.Context) { workerCalls.Add(1) })
+		listen, func(_, _ context.Context) { workerCalls.Add(1) })
 	if !errors.Is(err, errBind) {
 		t.Errorf("startAndServe error = %v, want %v", err, errBind)
 	}

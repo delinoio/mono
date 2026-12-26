@@ -62,8 +62,8 @@ macOS처럼 릴리스가 제공되지 않는 시스템에서는 이 절차를 �
 git clone https://github.com/delinoio/mono.git
 cd mono
 pnpm install --frozen-lockfile
-pnpm exec turbo run build --filter=@apps/delino-gateway
-go install -tags=gateway_console ./oss/gateway/cmd/delino-gateway
+pnpm exec turbo run build --filter=@apps/gateway
+go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
 Go 실행 파일 디렉터리를 `PATH`에 추가하세요. `go env GOPATH`는 상위 디렉터리를 출력하며, 실행 파일은 그 아래의 `bin`에 있습니다.

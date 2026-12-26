@@ -17,6 +17,7 @@ import (
 )
 
 func TestDownloadCleanupFailureLogsExitCode(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())

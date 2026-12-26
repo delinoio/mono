@@ -56,7 +56,7 @@ async function main() {
       : process.env.ADDR || "127.0.0.1:13800";
 
   return buildAndServe(
-    "./oss/gateway/cmd/delino-gateway",
+    "./cmds/delino-gateway",
     ["serve"],
     ["-tags=gateway_console"],
   );

@@ -72,9 +72,9 @@ func (d *Daily) Name() string { return "daily_jobs" }
 
 // RunOnce runs every job once at now. A failed job is logged and does not
 // stop the others. A pass stops starting jobs once ctx ends, so a shutdown
-// does not dispatch the remaining jobs. A job error that is the context error
-// of the ended ctx is the shutdown and is not logged; any other error is
-// logged, also when it coincides with the shutdown.
+// does not dispatch the remaining jobs. A job error that holds only the
+// context error of the ended ctx is the shutdown and is not logged; any other
+// error is logged, also when it coincides with the shutdown.
 func (d *Daily) RunOnce(ctx context.Context, now time.Time) {
 	for _, j := range d.Jobs {
 		if ctx.Err() != nil {
@@ -85,8 +85,9 @@ func (d *Daily) RunOnce(ctx context.Context, now time.Time) {
 			// A job that stops because ctx ended returns the context error: that
 			// is the shutdown, not a failure, so it stays silent. Any other
 			// error is an independent failure that can coincide with the
-			// shutdown, so it is still logged once.
-			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			// shutdown, also joined with the context error, so it is still
+			// logged once.
+			if ctx.Err() != nil && onlyContextError(err, ctx.Err()) {
 				return
 			}
 			d.Logger.WarnContext(ctx, "daily_job_failed", slog.String("job", j.Name), slog.Any("error", err))
@@ -99,6 +100,28 @@ func (d *Daily) RunOnce(ctx context.Context, now time.Time) {
 			d.Logger.InfoContext(ctx, "daily_job_done", slog.String("job", j.Name), slog.Int64("rows", n))
 		}
 	}
+}
+
+// onlyContextError reports whether every branch of the error tree of err ends
+// in ctxErr. errors.Is alone also matches a joined error that holds an
+// independent failure beside the context error.
+func onlyContextError(err, ctxErr error) bool {
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		if children := wrapped.Unwrap(); len(children) > 0 {
+			for _, child := range children {
+				if !onlyContextError(child, ctxErr) {
+					return false
+				}
+			}
+			return true
+		}
+	case interface{ Unwrap() error }:
+		if child := wrapped.Unwrap(); child != nil {
+			return onlyContextError(child, ctxErr)
+		}
+	}
+	return errors.Is(err, ctxErr)
 }
 
 // Run runs the jobs at once and then every interval until ctx ends.

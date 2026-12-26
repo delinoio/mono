@@ -423,7 +423,7 @@ type Org struct {
 }
 
 // FixtureRPCTimeout bounds each organization fixture helper (NewOrg,
-// NewUnlinkedOrg, Join and AllowBilling) and each device fixture helper
+// NewUnlinkedOrg, Join and allowBilling) and each device fixture helper
 // (EnrollDevice, EnrollDeviceT, SessionCredential and SessionCredentialT) as a
 // whole. The Env clients have no HTTP timeout and the billing update has no
 // statement timeout, so without the bound a stalled control plane or a held
@@ -440,7 +440,7 @@ func (e *Env) fixtureContext(t testing.TB) (context.Context, context.CancelFunc)
 }
 
 // NewOrg creates an organization owned by owner in good billing standing
-// (see AllowBilling), invites an admin and a member and creates an API key.
+// (see allowBilling), invites an admin and a member and creates an API key.
 // The whole setup is bounded by FixtureRPCTimeout.
 func (e *Env) NewOrg(owner string) *Org {
 	e.T.Helper()
@@ -451,10 +451,10 @@ func (e *Env) NewOrg(owner string) *Org {
 	return org
 }
 
-// TestBillingAccountID is the billing account that AllowBilling links.
+// TestBillingAccountID is the billing account that allowBilling links.
 const TestBillingAccountID = "01900000-0000-7000-8000-00000000b111"
 
-// AllowBilling links the organization to TestBillingAccountID in the status
+// allowBilling links the organization to TestBillingAccountID in the status
 // cache with the status ALLOWED, without delino-accounts, so the tests that
 // do not test billing run as an organization in good standing.
 //
@@ -463,16 +463,6 @@ const TestBillingAccountID = "01900000-0000-7000-8000-00000000b111"
 // without logging billing_status_stale warnings. Billing tests that need a
 // real sync time link through a fake delino-accounts instead; remove this
 // when every test environment links through one.
-//
-// The update is bounded by FixtureRPCTimeout, so a held row lock fails the
-// test instead of blocking it.
-func (e *Env) AllowBilling(orgID string) {
-	e.T.Helper()
-	ctx, cancel := e.fixtureContext(e.T)
-	defer cancel()
-	e.allowBilling(ctx, orgID)
-}
-
 func (e *Env) allowBilling(ctx context.Context, orgID string) {
 	e.T.Helper()
 	if _, err := e.DB.Pool.Exec(ctx, `UPDATE organization_billing SET billing_account_id = $2, phase = $3, reason = $4,

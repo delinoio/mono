@@ -22,6 +22,7 @@ func realTempDir(t *testing.T) string {
 }
 
 func TestResolveExistingPrefixPOSIX(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	root := realTempDir(t)
 	for _, dir := range []string{"real/sub", "exists"} {
@@ -81,6 +82,7 @@ func TestResolveExistingPrefixPOSIX(t *testing.T) {
 // same destination waits for a paused first one even though the first one
 // reserved while its parent directories were missing and then created them.
 func TestDownloadSameMissingParentWaits(t *testing.T) {
+	t.Parallel()
 	f := newReservationFixture(t)
 	f.writeGuest(t, "first.txt", "first")
 	f.writeGuest(t, "second.txt", "second")
@@ -127,6 +129,7 @@ func TestDownloadSameMissingParentWaits(t *testing.T) {
 // destination share a reservation when the parent is missing, including a
 // spelling that goes through a directory symbolic link and "..".
 func TestDownloadAliasedMissingParentWaits(t *testing.T) {
+	t.Parallel()
 	f := newReservationFixture(t)
 	f.writeGuest(t, "first.txt", "first")
 	f.writeGuest(t, "second.txt", "second")
@@ -175,6 +178,7 @@ func TestDownloadAliasedMissingParentWaits(t *testing.T) {
 // below the destination of a paused download waits when the destination is
 // spelled through a symbolic link and its parent was missing.
 func TestDownloadAliasedAncestorWaitsWithMissingParent(t *testing.T) {
+	t.Parallel()
 	f := newReservationFixture(t)
 	f.writeGuest(t, "tree/file.txt", "tree")
 	f.writeGuest(t, "leaf.txt", "leaf")
@@ -215,6 +219,7 @@ func TestDownloadAliasedAncestorWaitsWithMissingParent(t *testing.T) {
 // yet, and that independent destinations with missing parents stay
 // concurrent.
 func TestDownloadNestedMissingParentsWait(t *testing.T) {
+	t.Parallel()
 	f := newReservationFixture(t)
 	f.writeGuest(t, "sub/inner.txt", "inner")
 	f.writeGuest(t, "leaf.txt", "leaf")

@@ -23,8 +23,8 @@ export const workspaceRoots = ["apps", "packages", "protos/delino", "servers"];
 // contract). Gateway also has workspace checks for the full source tree.
 // plan.test.mjs checks that they declare no scripts.
 export const releaseOnlyPackageDirs = [
-  "oss/gateway/cmd/delino-gateway",
   "oss/byoa/cmd/byoa",
+  "cmds/delino-gateway",
   "cmds/ownsand",
   "cmds/ownsand-agent",
   "cmds/sandrun",
@@ -42,7 +42,6 @@ export const taskPackageDirs = ["cmds/sandcrew-bridge", "oss/gateway/dev"];
 export const workspacePackageDirs = [
   ...releaseOnlyPackageDirs,
   ...taskPackageDirs,
-  "oss/gateway/console",
   "oss/byoa/tauri",
   "oss/byoa/react",
   "oss/delidev/firebase",
@@ -50,7 +49,12 @@ export const workspacePackageDirs = [
 
 // Directories with the source of the self-hosted Gateway. The release-only
 // `delino-gateway` package ships all of them in one executable.
-export const gatewaySourceDirs = ["oss/gateway", "protos/delino/gateway"];
+export const gatewaySourceDirs = [
+  "apps/gateway",
+  "cmds/delino-gateway",
+  "oss/gateway",
+  "protos/delino/gateway",
+];
 
 // Whether a path belongs to the self-hosted Gateway.
 export function isGatewaySource(path) {

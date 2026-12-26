@@ -75,6 +75,7 @@ func (c *collected) on(ev ExecEvent) error {
 }
 
 func TestExecCallbackResume(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	rejected := errors.New("output rejected")
 	for _, tc := range []struct {
@@ -134,6 +135,7 @@ func (s execAttachScript) AttachDevSessionExec(_ context.Context, req *connect.R
 }
 
 func TestExecCallbackResumeAttach(t *testing.T) {
+	t.Parallel()
 	rejected := errors.New("output rejected")
 	stdout := &sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Stdout{
 		Stdout: &sandrunv1.DevSessionExecOutput{Offset: 1, Data: []byte("bcdef")},
@@ -258,6 +260,7 @@ func TestExecCallbackResumeAttach(t *testing.T) {
 }
 
 func TestExecTruncationCallbackResume(t *testing.T) {
+	t.Parallel()
 	rejected := errors.New("truncation rejected")
 	explicit := &sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_OutputTruncated{
 		OutputTruncated: &sandrunv1.DevSessionExecOutputTruncated{StdoutOffset: 7, StderrOffset: 9},
@@ -330,6 +333,7 @@ func TestExecTruncationCallbackResume(t *testing.T) {
 }
 
 func TestExecContextAtDispatch(t *testing.T) {
+	t.Parallel()
 	const execID = "exec"
 	rejected := errors.New("output rejected")
 	stdout := func(offset int64) *sandrunv1.DevSessionExecEvent {
@@ -476,6 +480,7 @@ func TestExecContextAtDispatch(t *testing.T) {
 }
 
 func TestExecInferredGapCancellation(t *testing.T) {
+	t.Parallel()
 	const execID = "exec"
 	rejected := errors.New("gap rejected")
 	started := ExecEvent{Kind: ExecEventStarted, ExecID: execID}
@@ -627,6 +632,7 @@ func requireExecCallbackError(t *testing.T, err, rejected error, stdout, stderr 
 }
 
 func TestExecAttachAfterStreamRotation(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -666,6 +672,7 @@ func TestExecAttachAfterStreamRotation(t *testing.T) {
 }
 
 func TestExecNotFoundAfterStreamRotation(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -694,6 +701,7 @@ func TestExecNotFoundAfterStreamRotation(t *testing.T) {
 }
 
 func TestExecReportsLostOutput(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -748,6 +756,7 @@ func TestExecReportsLostOutput(t *testing.T) {
 }
 
 func TestExecTimeoutValidation(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -811,6 +820,7 @@ func TestExecTimeoutValidation(t *testing.T) {
 }
 
 func TestExecErrors(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)

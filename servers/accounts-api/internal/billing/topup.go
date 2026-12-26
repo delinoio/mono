@@ -24,9 +24,10 @@ const (
 	// webhook. After it, the top-up fails as timed out; a webhook that
 	// arrives later still adds the credit.
 	TopUpTimeout = time.Hour
-	// providerCallTimeout bounds one Polar call of a top-up. The call can
-	// continue if the caller disconnects or the worker shuts down.
-	providerCallTimeout = 20 * time.Second
+	// providerCallTimeout bounds the Polar calls of one top-up. The calls can
+	// continue if the caller disconnects or the worker shuts down. The client
+	// must not end the charge earlier, so both use the same limit.
+	providerCallTimeout = polar.ChargeTimeout
 	// topUpOutcomeTimeout bounds the transaction that records the outcome
 	// of one Polar call. It starts after the call returned, so a call that
 	// used its whole budget (a timeout) still leaves this time for the

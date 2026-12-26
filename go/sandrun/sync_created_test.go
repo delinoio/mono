@@ -187,6 +187,7 @@ func digestOf(contents string) string {
 }
 
 func TestSyncRemovesFileCreatedBeforeFailedManifestWrite(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	f.setLocal(t, createdNew, "created by the failed sync")
 	f.failManifestWrite()
@@ -212,7 +213,7 @@ func TestSyncRemovesFileCreatedBeforeFailedManifestWrite(t *testing.T) {
 	f.requireNoWork(t, retry)
 }
 
-func TestSyncKeepsGuestFilesWithoutSyncOwnership(t *testing.T) {
+func TestSyncKeepsGuestFilesWithoutSyncOwnership(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
 	t.Run("failed apply created nothing", func(t *testing.T) {
 		f := newCreatedFixture(t)
 		f.setLocal(t, createdNew, "from the failed sync")
@@ -298,6 +299,7 @@ func TestSyncKeepsGuestFilesWithoutSyncOwnership(t *testing.T) {
 }
 
 func TestSyncKeepsSelectedFileCreatedBeforeFailedManifestWrite(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	f.setLocal(t, createdNew, "first")
 	f.failManifestWrite()
@@ -329,6 +331,7 @@ func TestSyncKeepsSelectedFileCreatedBeforeFailedManifestWrite(t *testing.T) {
 }
 
 func TestSyncTracksChangedContentOfFileCreatedBeforeFailedManifestWrite(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	f.setLocal(t, createdNew, "first")
 	f.failManifestWrite()
@@ -353,6 +356,7 @@ func TestSyncTracksChangedContentOfFileCreatedBeforeFailedManifestWrite(t *testi
 }
 
 func TestSyncCreatedRecordSurvivesSecondPublicationFailure(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	f.setLocal(t, createdNew, "created by the failed sync")
 	f.failManifestWrite()
@@ -378,6 +382,7 @@ func TestSyncCreatedRecordSurvivesSecondPublicationFailure(t *testing.T) {
 }
 
 func TestSyncRepeatsRecoveryAfterSecondPublicationFailure(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	f.setLocal(t, createdNew, "created by the failed sync")
 	f.failManifestWrite()
@@ -401,6 +406,7 @@ func TestSyncRepeatsRecoveryAfterSecondPublicationFailure(t *testing.T) {
 }
 
 func TestSyncStopsBeforeApplyWhenCreatedRecordCannotBeWritten(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	f.setLocal(t, createdNew, "must not reach the guest")
 	f.srv.BeforeExec = func(req *sandrunv1.ExecDevSessionRequest) {
@@ -423,6 +429,7 @@ func TestSyncStopsBeforeApplyWhenCreatedRecordCannotBeWritten(t *testing.T) {
 }
 
 func TestSyncCreatedRecordAfterWorkspaceRecovery(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	if err := os.RemoveAll(f.ws); err != nil {
 		t.Fatal(err)
@@ -453,6 +460,7 @@ func TestSyncCreatedRecordAfterWorkspaceRecovery(t *testing.T) {
 }
 
 func TestSyncRejectsInvalidCreatedRecord(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	if err := os.WriteFile(f.ws+createdFilesSuffix, []byte("new.txt\x00not-a-digest\x00"), 0o644); err != nil {
 		t.Fatal(err)
@@ -469,6 +477,7 @@ func TestSyncRejectsInvalidCreatedRecord(t *testing.T) {
 }
 
 func TestSyncWithoutCreatedRecordKeepsLegacyBehavior(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	// A workspace from an earlier SDK has a manifest and no record.
 	f.requireNoRecoveryData(t)
@@ -487,6 +496,7 @@ func TestSyncWithoutCreatedRecordKeepsLegacyBehavior(t *testing.T) {
 }
 
 func TestCreatedRecordEncoding(t *testing.T) {
+	t.Parallel()
 	a, b := digestOf("a"), digestOf("b")
 	record := createdRecord{}
 	record.add("dir/new.txt", b)
@@ -538,6 +548,7 @@ const (
 // that holds only sh, xargs and a fixture hash utility, so the result does not
 // depend on the hash utilities of the host.
 func TestInspectScriptStates(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	ws := t.TempDir()
 	write := func(rel, contents string) {
@@ -663,7 +674,8 @@ func runInspectScript(t *testing.T, ws string, entries []string, tool inspectHas
 // eligible for normal recovery. A case-insensitive guest also leaves a
 // differently spelled path alone, and a Linux guest keeps spellings distinct.
 // The fake guest keeps the created file at its exact path on every host.
-func TestSyncKeepsCreatedFileAtOrBelowSkippedRoot(t *testing.T) { //nolint:paralleltest // Not parallel: the fixture sets environment variables.
+func TestSyncKeepsCreatedFileAtOrBelowSkippedRoot(t *testing.T) {
+	t.Parallel()
 	const linux, macos = sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS
 	for _, tc := range []struct {
 		name string
@@ -733,6 +745,7 @@ func TestSyncKeepsCreatedFileAtOrBelowSkippedRoot(t *testing.T) { //nolint:paral
 // record. When the local tree drops the directory again, the digest decides
 // whether the sync owns the child: the pending list alone does not.
 func TestSyncAbandonedReplacementDirectoryKeepsGuestEdits(t *testing.T) {
+	t.Parallel()
 	const (
 		dir   = "made"
 		child = "made/child.txt"

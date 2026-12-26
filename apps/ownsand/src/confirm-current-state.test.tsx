@@ -16,6 +16,10 @@ import {
   type ListMembersResponse,
   MemberService,
 } from "@delino/ownsand-protos/v1/member_pb";
+import {
+  type GetOrganizationResponse,
+  OrganizationService,
+} from "@delino/ownsand-protos/v1/organization_pb";
 import { type InfiniteData, QueryClient } from "@tanstack/react-query";
 import {
   act,
@@ -415,5 +419,98 @@ describe("ownership transfer confirmation", () => {
       await act(async () => calls.TransferOwnership![0]!.settle());
     },
     4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
+
+describe("leave confirmation", () => {
+  const organizationId = MOCK_IDS.northwind;
+  const queryKey = createConnectQueryKey({
+    schema: OrganizationService.method.getOrganization,
+    input: { organizationId },
+    cardinality: "finite",
+  });
+
+  async function openConfirmation() {
+    const { transport, calls, seen } = holdingTransport(["RemoveMember"]);
+    const queryClient = newQueryClient();
+    renderConsole(`/orgs/${organizationId}/members`, {
+      transport,
+      queryClient,
+    });
+    await act(async () => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Leave organization" }, WAIT),
+      );
+    });
+    const dialog = await screen.findByRole("alertdialog", {}, WAIT);
+    const confirm = within(dialog).getByRole("button", {
+      name: "Leave organization",
+    });
+    return { queryClient, calls, seen, confirm };
+  }
+
+  function setCallerRole(queryClient: QueryClient, callerRole: Role) {
+    queryClient.setQueryData<GetOrganizationResponse>(
+      cachedList(queryClient, queryKey).queryKey as typeof queryKey,
+      (data) =>
+        data && {
+          ...data,
+          organization: { ...data.organization!, callerRole },
+        },
+    );
+  }
+
+  test(
+    "sends no request after the caller became the owner",
+    async () => {
+      const { queryClient, seen, confirm } = await openConfirmation();
+
+      await act(async () => {
+        setCallerRole(queryClient, Role.OWNER);
+        // React still shows the old confirmation when this click arrives.
+        expect(confirm.isConnected).toBe(true);
+        fireEvent.click(confirm);
+      });
+      await settle(60);
+
+      expect(seen.RemoveMember).toBeUndefined();
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
+
+      // Restored eligibility needs a new confirmation.
+      await act(async () => setCallerRole(queryClient, Role.ADMIN));
+      const opener = await screen.findByRole(
+        "button",
+        { name: "Leave organization" },
+        WAIT,
+      );
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(seen.RemoveMember).toBeUndefined();
+      await act(async () => {
+        fireEvent.click(opener);
+      });
+      expect(await screen.findByRole("alertdialog", {}, WAIT)).toBeTruthy();
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "sends one request while the caller stays eligible",
+    async () => {
+      const { queryClient, calls, confirm } = await openConfirmation();
+
+      await act(async () => {
+        setCallerRole(queryClient, Role.MEMBER);
+        fireEvent.click(confirm);
+      });
+
+      await waitFor(() => expect(calls.RemoveMember).toHaveLength(1), WAIT);
+      expect(calls.RemoveMember![0]!.input).toMatchObject({ organizationId });
+      await act(async () => calls.RemoveMember![0]!.settle());
+      expect(calls.RemoveMember).toHaveLength(1);
+    },
+    3 * WAIT.timeout + TEST_SETUP_MS,
   );
 });

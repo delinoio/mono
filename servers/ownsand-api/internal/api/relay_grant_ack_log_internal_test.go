@@ -52,6 +52,8 @@ func TestRelayGrantAckLogDuration(t *testing.T) {
 	plane := &DataPlane{
 		S:      &Service{Hub: deviceHub, Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Now: time.Now},
 		Grants: registry,
+		// An acknowledgement of an unknown grant adds a revocation.
+		revocations: map[string]revocation{},
 	}
 	g, _, err := registry.Reserve(grants.Request{
 		AuthorizationID: "auth", OrgID: "org", SandboxID: "sandbox", DeviceID: deviceID, ChannelGen: channel.Generation,

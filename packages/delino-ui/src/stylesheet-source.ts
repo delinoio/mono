@@ -12,9 +12,8 @@ export const css = readFileSync(
 );
 
 // Splits CSS text into alternating unquoted and quoted segments (also used by
-// `declaration-source.ts`). A quoted
-// segment includes its quotes and honors backslash escapes. An unterminated
-// string runs to the end of the text.
+// `declaration-source.ts`). A quoted segment includes its quotes and honors
+// backslash escapes. An unterminated string runs to the end of the text.
 export function splitStrings(
   text: string,
 ): { text: string; quoted: boolean }[] {
@@ -267,8 +266,9 @@ export function block(selector: string): string {
 }
 
 // Splits a declaration list at the semicolons that are not inside quoted
-// strings or parentheses, so `url(a;b)` and `content: ";"` stay whole.
-function splitDeclarations(body: string): string[] {
+// strings or parentheses, so `url(a;b)` and `content: ";"` stay whole (also
+// used by `declaration-source.ts`).
+export function splitDeclarations(body: string): string[] {
   const declarations: string[] = [];
   let depth = 0;
   let start = 0;

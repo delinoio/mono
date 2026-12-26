@@ -182,6 +182,7 @@ func members(names ...string) []poolMember {
 }
 
 func TestOwnedAccountServesOnlyItsOwner(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("a")})
@@ -252,6 +253,7 @@ func TestOwnedAccountServesOnlyItsOwner(t *testing.T) {
 }
 
 func TestOwnerLeavesOrRecovers(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("a")})
@@ -291,6 +293,7 @@ func TestOwnerLeavesOrRecovers(t *testing.T) {
 }
 
 func TestOwnedCredentialChanges(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	set := func(actor string, extra map[string]any) error {
 		in := map[string]any{"Name": "a", "Provider": "plan", "Secret": "secret"}
@@ -350,6 +353,7 @@ func TestOwnedCredentialChanges(t *testing.T) {
 }
 
 func TestPoolOwnershipOnEveryConfigurationPath(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.account(p.alice, "a2")
@@ -483,6 +487,7 @@ func TestPoolOwnershipOnEveryConfigurationPath(t *testing.T) {
 }
 
 func TestHybridPools(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a", "plan-messages")
 	p.account(p.bob, "b")
@@ -525,6 +530,7 @@ func TestHybridPools(t *testing.T) {
 // A key with several providers needs no pool. The publication cannot see the
 // real providers and owners of the keys, so the installation checks them.
 func TestHybridKeyWithSeveralProviders(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.must(p.alice, "credential.set", map[string]any{"Name": "shared", "Provider": "plan", "Secret": "s", "Endpoints": []string{"plan-messages"}})
 	p.must(p.alice, "credential.set", map[string]any{"Name": "single", "Provider": "plan", "Secret": "s"})
@@ -566,6 +572,7 @@ func TestHybridKeyWithSeveralProviders(t *testing.T) {
 }
 
 func TestPoolRouteValidation(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("a")})
@@ -630,6 +637,7 @@ func TestPoolRouteValidation(t *testing.T) {
 // A new account serves every alias of the pool without a route of its own, also
 // when its vendor names the model differently.
 func TestPoolExpansion(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a", "plan-messages")
 	p.must(p.alice, "pool.set", pool{Name: "mine", Strategy: ordered, Members: members("a"), Models: map[string][]string{"m": {"m", "vendor/m"}}})
@@ -677,6 +685,7 @@ func TestPoolExpansion(t *testing.T) {
 
 // One provider of an account can be excluded while another serves the request.
 func TestPoolSelectsAnEligibleProvider(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.must(p.alice, "provider.set", provider{Name: "plan-2", BaseURL: planBase + "/2", RequiresKey: true, Operations: []string{chatOp}})
 	p.sync("plan-2", "m")
@@ -734,6 +743,7 @@ func TestPoolSelectsAnEligibleProvider(t *testing.T) {
 // The providers of an account have their own budgets and limits. The admission
 // uses the next provider of the same account before another account.
 func TestPoolAdmitsAnotherProviderOfAnAccount(t *testing.T) {
+	t.Parallel()
 	for name, limits := range map[string]ledger.Limits{
 		"budget":      {Budget: 1},
 		"window":      {Windows: []ledger.Window{{Period: ledger.Daily, Reset: "00:00", TimeZone: "UTC", Action: ledger.Block}}},
@@ -778,6 +788,7 @@ func TestPoolAdmitsAnotherProviderOfAnAccount(t *testing.T) {
 }
 
 func TestPoolAndOrdinaryRoutesKeepTheirOrder(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.must(p.alice, "credential.set", map[string]any{"Name": "shared", "Provider": "paid", "Secret": "s"})
 	p.account(p.alice, "a")
@@ -881,6 +892,7 @@ func TestPoolAndOrdinaryRoutesKeepTheirOrder(t *testing.T) {
 // A lower tier ends the affinity to a higher one only if it can take the
 // request.
 func TestSessionKeepsAHigherTierBehindALimit(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		limits  ledger.Limits
 		running bool
@@ -937,6 +949,7 @@ func TestSessionKeepsAHigherTierBehindALimit(t *testing.T) {
 }
 
 func TestPoolStrategiesTiersAndSessions(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	for _, name := range []string{"a", "b", "c"} {
 		p.account(p.alice, name)
@@ -1027,6 +1040,7 @@ func TestPoolStrategiesTiersAndSessions(t *testing.T) {
 
 // Two providers of one account share the cooldown and the quota counters.
 func TestAccountStateSpansProviders(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a", "plan-messages")
 	p.account(p.bob, "b")
@@ -1060,6 +1074,7 @@ func TestAccountStateSpansProviders(t *testing.T) {
 }
 
 func TestOwnedAccountsInBackgroundWork(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a", "plan-messages")
 	k := p.s.space(p.ws).Credentials["a"]
@@ -1095,6 +1110,7 @@ func TestOwnedAccountsInBackgroundWork(t *testing.T) {
 
 // A retired ID must not hide the ID that replaces it at the same provider.
 func TestPoolSkipsARetiredModelID(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.sync("plan", "m-1", "m-2")
 	p.account(p.alice, "a")
@@ -1115,6 +1131,7 @@ func TestPoolSkipsARetiredModelID(t *testing.T) {
 }
 
 func TestRetirementImpactOfPools(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("a")})
@@ -1128,6 +1145,7 @@ func TestRetirementImpactOfPools(t *testing.T) {
 }
 
 func TestSimulateExplainsThePool(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.account(p.alice, "b")
@@ -1147,6 +1165,7 @@ func TestSimulateExplainsThePool(t *testing.T) {
 }
 
 func TestPoolShadow(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("a")})

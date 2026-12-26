@@ -108,7 +108,6 @@ type Server struct {
 	faults   map[string][]error
 	calls    map[string]int
 	lastCred atomic.Int32
-	nextID   atomic.Int64
 
 	orgs            []*sandrunv1.Organization
 	members         map[string][]*sandrunv1.Member

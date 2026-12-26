@@ -20,6 +20,7 @@ import (
 // expiry yet. It covers the first stream and a reconnect whose backoff crosses
 // the deadline.
 func TestWatchQueueChecksDeadlineBeforeOpen(t *testing.T) {
+	t.Parallel()
 	handlerErr := errors.New("handler stopped")
 	snapshot := &sandrunv1.WatchQueueResponse{
 		Event: &sandrunv1.WatchQueueResponse_SnapshotComplete{SnapshotComplete: &sandrunv1.WatchQueueSnapshotComplete{}},

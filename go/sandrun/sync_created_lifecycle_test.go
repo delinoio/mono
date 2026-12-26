@@ -18,8 +18,7 @@ import (
 )
 
 // Not parallel: these tests replace entries of the package-level posixScripts
-// map, which every guest command reads, like failApply does. The package is
-// outside the paralleltest scope of the repository lint configuration.
+// map, which every guest command reads, like failApply does.
 
 const (
 	lockWarningText   = "the guest could not release the sync lock; the next sync may need force"

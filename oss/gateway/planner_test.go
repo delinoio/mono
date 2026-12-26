@@ -36,6 +36,7 @@ func plannerFixture() (*state, keys.Access, native.Request, time.Time) {
 }
 
 func TestPlanAlignedQuotesAndFallback(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	d, err := plan(s, a, q, nil, "", "id", "", nil, now)
 	if err != nil || len(d.Plan.Routes) != 2 || d.Plan.Routes[0].Model != "small" || d.Quotes[0].Input != 2 || d.Quotes[1].Input != 8 || d.Prices[1].BytesPerToken != 1 || d.Quotes[0].Expected != 1028 || d.Quotes[0].Maximum != 2004 {
@@ -55,6 +56,7 @@ func TestPlanAlignedQuotesAndFallback(t *testing.T) {
 }
 
 func TestPlanInheritedLimitsAndPriority(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	cfg := &s.space("w").Config
 	a.EphemeralID = "child"
@@ -101,6 +103,7 @@ func TestPlanInheritedLimitsAndPriority(t *testing.T) {
 }
 
 func TestPlanCredentialAndCapability(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	sp := s.space("w")
 	sp.Credentials["blue"] = credential{Name: "blue", Provider: "p", Account: "acct", Value: secrets.Credential{Ciphertext: []byte{1}}, Keys: []string{"parent"}}
@@ -138,6 +141,7 @@ func TestPlanCredentialAndCapability(t *testing.T) {
 }
 
 func TestPlanModelAndOperation(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	sp := s.space("w")
 	sp.Config.DefaultAlias = "coding"
@@ -178,6 +182,7 @@ func TestPlanModelAndOperation(t *testing.T) {
 }
 
 func TestSimulationNeverDispatches(t *testing.T) {
+	t.Parallel()
 	s, _, _, now := plannerFixture()
 	session, err := s.Identity.Bootstrap("user@example.net", "example test password", now)
 	if err != nil {
@@ -217,6 +222,7 @@ func TestSimulationNeverDispatches(t *testing.T) {
 }
 
 func TestPlanSelectionRule(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	cfg := &s.space("w").Config
 	alias := cfg.Aliases["coding"]
@@ -235,6 +241,7 @@ func TestPlanSelectionRule(t *testing.T) {
 }
 
 func TestPlanUnknownPriceAndDelegation(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	cfg := &s.space("w").Config
 	cfg.Aliases["coding"] = alias{Name: "coding", Routes: []route{{Provider: "p", Model: "unknown", Context: 5000}}}
@@ -260,6 +267,7 @@ func TestPlanUnknownPriceAndDelegation(t *testing.T) {
 }
 
 func TestPlanGeminiBatchEmbedReservation(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	q.Operation = "/v1beta/models/{model}:batchEmbedContents"
 	q.MaxTokens = 0
@@ -275,6 +283,7 @@ func TestPlanGeminiBatchEmbedReservation(t *testing.T) {
 }
 
 func TestPlanGeminiBatchEmbedSelectionRule(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	cfg := &s.space("w").Config
 	alias := cfg.Aliases["coding"]
@@ -297,6 +306,7 @@ func TestPlanGeminiBatchEmbedSelectionRule(t *testing.T) {
 }
 
 func TestPlanGeminiBatchEmbedContextPerItem(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	q.Operation = "/v1beta/models/{model}:batchEmbedContents"
 	q.MaxTokens = 0
@@ -323,6 +333,7 @@ func TestPlanGeminiBatchEmbedContextPerItem(t *testing.T) {
 }
 
 func TestSelectionTextGeminiCountTokens(t *testing.T) {
+	t.Parallel()
 	flat := `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
 	wrapped := `{"generateContentRequest":{"model":"models/code","contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`
 	if got := selectionText([]byte(wrapped)); got != "hello" || got != selectionText([]byte(flat)) {

@@ -41,6 +41,9 @@
     "test": {
       "cache": false,
       "passThroughEnv": ["ACCOUNTS_TEST_DATABASE_URL"]
+    },
+    "test:launcher": {
+      "cache": false
     }
   }
 }

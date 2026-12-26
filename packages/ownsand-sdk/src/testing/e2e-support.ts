@@ -365,6 +365,38 @@ async function runBody<T>(
   }
 }
 
+/** Counts the API requests of a client by URL path. */
+export class RequestCounter {
+  readonly #paths: string[] = [];
+  readonly #send: typeof globalThis.fetch;
+
+  /** `send` makes the request after it is counted. */
+  constructor(send?: typeof globalThis.fetch) {
+    this.#send = send ?? ((input, init) => globalThis.fetch(input, init));
+  }
+
+  readonly fetch: typeof globalThis.fetch = (input, init) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    this.#paths.push(new URL(url).pathname);
+    return this.#send(input, init);
+  };
+
+  /** Forgets the requests counted so far. */
+  reset(): void {
+    this.#paths.length = 0;
+  }
+
+  /** The number of requests whose path starts with the prefix. */
+  count(prefix: string): number {
+    return this.#paths.filter((path) => path.startsWith(prefix)).length;
+  }
+}
+
 export const CLEANUP_STEP_TIMEOUT_MS = 15_000;
 
 /** Pause between two lookups of a sandbox whose create has not committed. */
@@ -399,6 +431,12 @@ export interface CreateWithinBudgetOptions<S> {
     onRequest: (request: CreateSandboxRequest) => void,
   ): Promise<S>;
   /**
+   * Whether a create request reached the transport of the client, for example
+   * as counted by a `RequestCounter`. `onRequest` runs before the client reads
+   * its credential, so the captured request alone does not prove a send.
+   */
+  createSent(): boolean;
+  /**
    * Reads the sandbox that the original create request committed. It rejects
    * with a `not_found` Connect error while the create has not committed.
    */
@@ -427,7 +465,8 @@ export interface CreateWithinBudgetOptions<S> {
  * ends, and deletes only a sandbox that the lookup confirms. A lookup that
  * stays `not_found` is reported as an unresolved allocation. The original
  * create error is always the one that is thrown. A create that fails before
- * it sends a request, or with a definite rejection, runs no recovery.
+ * it sends a request (for example on a local credential failure), or with a
+ * definite rejection, runs no recovery.
  */
 export async function createSandboxWithinBudget<S>(
   options: CreateWithinBudgetOptions<S>,
@@ -443,9 +482,16 @@ export async function createSandboxWithinBudget<S>(
       { bodyDeadline: options.bodyDeadline, clock, stepTimeoutMs: 0 },
     );
   } catch (failure) {
-    const sent = request;
-    if (sent !== undefined && isUncertainCreate(failure)) {
-      for (const error of await recoverCreatedSandbox(sent, options, clock)) {
+    const captured = request;
+    // A retry can fail on the credential after an earlier attempt was sent, so
+    // the error alone cannot tell that nothing was sent.
+    if (
+      captured !== undefined &&
+      options.createSent() &&
+      isUncertainCreate(failure)
+    ) {
+      const errors = await recoverCreatedSandbox(captured, options, clock);
+      for (const error of errors) {
         try {
           options.onCleanupError?.(error);
         } catch {
@@ -528,7 +574,7 @@ enum SnapshotCreationState {
   Uncertain = "uncertain",
   /** The create ended with a definite rejection, so no snapshot exists. */
   Rejected = "rejected",
-  /** The reply carried the snapshot ID before the phase aborted. */
+  /** A reply carried the snapshot ID, also one that arrived after an abort. */
   Recorded = "recorded",
 }
 
@@ -548,53 +594,80 @@ export interface SnapshotCleanupOptions {
   ): Promise<{ snapshots: ListedSnapshot[]; nextPageToken: string }>;
   /** Deletes one snapshot. */
   remove(snapshotId: string, signal: AbortSignal): Promise<unknown>;
+  /** The longest wait for a late create reply; the default suits one step. */
+  replyWaitMs?: number;
+  /** Time source; defaults to the system clock. */
+  clock?: Clock;
 }
+
+/** Ends well inside the allowance of a cleanup step, so it can still delete. */
+const LATE_REPLY_WAIT_MS = 5_000;
 
 /**
  * Accounts for the snapshot of a lifecycle fixture, also when the create
- * reply is lost. `creation` goes to `waitForSnapshotReady`; `cleanup` is one
- * cleanup step.
+ * reply is lost or late. `creation` goes to `waitForSnapshotReady`; `cleanup`
+ * is one cleanup step.
  *
- * With a recorded ID, the step deletes that snapshot and nothing else. With
- * no ID but a create request that may have committed (the phase aborted, the
- * reply was lost, or the call ended with a transient code), the step lists
- * the snapshots of the fixture sandbox, which the fixture created for the
- * test alone, and deletes the ones that belong to it. It needs no reply
- * received after the abort. If that list is empty, the create may still
- * commit later, so the step reports the snapshot as unresolved. The step
- * does nothing when no request started or the server rejected it with a
- * definite code. The list and the deletes share the one allowance of the
- * step, and an error of the step never replaces the failure of the body.
+ * `creation` records the ID of every successful reply, also of one that the
+ * aborted phase no longer waits for. With a recorded ID, the step deletes
+ * that snapshot and nothing else. With no ID but a create request that may
+ * have committed (the phase aborted, the reply was lost, or the call ended
+ * with a transient code), the step lists the snapshots of the fixture
+ * sandbox, which the fixture created for the test alone, and deletes the ones
+ * that belong to it. If that list is empty, the create may still commit
+ * later, so the step waits up to `replyWaitMs` for the reply and deletes the
+ * snapshot that it names, or else reports the snapshot as unresolved. The
+ * step does nothing when no request started or the server rejected it with a
+ * definite code. The list, the wait and the deletes share the one allowance
+ * of the step, and an error of the step never replaces the failure of the
+ * body.
  */
 export function trackSnapshotCleanup(options: SnapshotCleanupOptions): {
   creation: (
     request: (signal: AbortSignal) => Promise<{ snapshotId: string }>,
   ) => NonNullable<WaitForSnapshotReadyOptions["creation"]>;
-  /** The ID that the reply carried before the phase aborted, or "". */
+  /** The ID that a create reply carried, or "". */
   snapshotId: () => string;
   cleanup: CleanupStep;
 } {
+  const { clock = systemClock, replyWaitMs = LATE_REPLY_WAIT_MS } = options;
   let state = SnapshotCreationState.NotStarted;
   let recordedId = "";
+  // Settles when the create call settles, and never rejects.
+  let settled: Promise<unknown> = Promise.resolve();
+  // A function, so that the type checker does not narrow the state across
+  // the awaits of the cleanup, during which a late reply can change it.
+  const currentState = (): SnapshotCreationState => state;
+  const recordId = (snapshotId: string) => {
+    recordedId = snapshotId;
+    state = SnapshotCreationState.Recorded;
+  };
   return {
     creation: (request) => ({
-      request: async (signal) => {
+      request: (signal) => {
         state = SnapshotCreationState.Uncertain;
-        try {
-          return await request(signal);
-        } catch (error) {
-          if (!isUncertainCreate(error)) state = SnapshotCreationState.Rejected;
-          throw error;
-        }
+        const reply = (async () => {
+          try {
+            const response = await request(signal);
+            // Record here: the phase drops a reply that arrives after its
+            // abort.
+            recordId(response.snapshotId);
+            return response;
+          } catch (error) {
+            if (!isUncertainCreate(error)) {
+              state = SnapshotCreationState.Rejected;
+            }
+            throw error;
+          }
+        })();
+        settled = reply.catch(() => {});
+        return reply;
       },
-      recordId: (snapshotId) => {
-        recordedId = snapshotId;
-        state = SnapshotCreationState.Recorded;
-      },
+      recordId,
     }),
     snapshotId: () => recordedId,
     cleanup: async (signal) => {
-      switch (state) {
+      switch (currentState()) {
         case SnapshotCreationState.NotStarted:
         case SnapshotCreationState.Rejected:
           return;
@@ -602,18 +675,41 @@ export function trackSnapshotCleanup(options: SnapshotCleanupOptions): {
           await options.remove(recordedId, signal);
           return;
         case SnapshotCreationState.Uncertain:
-          await removeListedSnapshots(options, signal);
+          break;
+      }
+      if (await removeListedSnapshots(options, signal)) return;
+      const stop = new AbortController();
+      try {
+        await Promise.race([
+          settled,
+          clock.sleep(replyWaitMs, AbortSignal.any([signal, stop.signal])),
+        ]);
+      } finally {
+        stop.abort();
+      }
+      switch (currentState()) {
+        case SnapshotCreationState.Recorded:
+          await options.remove(recordedId, signal);
           return;
+        case SnapshotCreationState.Rejected:
+          return;
+        default:
+          throw new Error(
+            "snapshot creation unresolved: no snapshot of the fixture sandbox was listed, so one may still appear",
+          );
       }
     },
   };
 }
 
-/** Deletes every snapshot of the fixture sandbox, or reports none found. */
+/**
+ * Deletes every snapshot of the fixture sandbox. Returns `false` if the list
+ * holds none.
+ */
 async function removeListedSnapshots(
   options: SnapshotCleanupOptions,
   signal: AbortSignal,
-): Promise<void> {
+): Promise<boolean> {
   const owned: string[] = [];
   let pageToken = "";
   do {
@@ -627,11 +723,7 @@ async function removeListedSnapshots(
     }
     pageToken = page.nextPageToken;
   } while (pageToken !== "");
-  if (owned.length === 0) {
-    throw new Error(
-      "snapshot creation unresolved: no snapshot of the fixture sandbox was listed, so one may still appear",
-    );
-  }
+  if (owned.length === 0) return false;
   const errors: unknown[] = [];
   for (const snapshotId of owned) {
     try {
@@ -645,6 +737,7 @@ async function removeListedSnapshots(
   if (errors.length > 1) {
     throw new AggregateError(errors, "several snapshot deletes failed");
   }
+  return true;
 }
 
 /** Billing statuses match the path segments of the Go harness endpoint. */

@@ -18,6 +18,7 @@ import (
 )
 
 func TestReplacementPaths(t *testing.T) {
+	t.Parallel()
 	changed := []localFile{{rel: "Foo/x/y"}, {rel: "other"}, {rel: "same/new"}, {rel: "sameness"}}
 	for _, tc := range []struct {
 		name     string
@@ -54,6 +55,7 @@ func TestReplacementPaths(t *testing.T) {
 }
 
 func TestReplacementPathsNormalizationAlias(t *testing.T) {
+	t.Parallel()
 	const former = "café"
 	const incoming = "café"
 	changed := []localFile{{rel: incoming + "/new"}}
@@ -64,6 +66,7 @@ func TestReplacementPathsNormalizationAlias(t *testing.T) {
 }
 
 func TestStalePending(t *testing.T) {
+	t.Parallel()
 	file := manifestEntry{Mode: modeFile}
 	local := &localList{
 		files:   []localFile{{rel: "keep", entry: file}, {rel: "dir/child", entry: file}, {rel: "sub/inner", entry: file}},
@@ -97,6 +100,7 @@ func TestStalePending(t *testing.T) {
 // from a tracked, local or skipped path stays out of the stale list on guests
 // whose file systems fold case, and still counts as stale on Linux.
 func TestStalePendingCaseAliases(t *testing.T) {
+	t.Parallel()
 	file := manifestEntry{Mode: modeFile}
 	local := &localList{
 		files:   []localFile{{rel: "Local/Keep.txt", entry: file}},
@@ -144,6 +148,7 @@ func TestStalePendingCaseAliases(t *testing.T) {
 // delete it. A Linux guest keeps the two spellings apart and removes the
 // stale one.
 func TestSyncPendingCaseAliasOfTrackedFile(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	const tracked = "Readme.txt"
 	const alias = "readme.txt"
@@ -203,6 +208,7 @@ func TestSyncPendingCaseAliasOfTrackedFile(t *testing.T) {
 }
 
 func TestPlanSyncStalePendingPaths(t *testing.T) {
+	t.Parallel()
 	file := manifestEntry{Mode: modeFile, Size: 4}
 	local := &localList{files: []localFile{{rel: "a", entry: file}}}
 	old := manifest{Files: map[string]manifestEntry{"a": file}}
@@ -228,6 +234,7 @@ func TestPlanSyncStalePendingPaths(t *testing.T) {
 }
 
 func TestSyncRestoresFileAfterFailedDirectoryReplacement(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, guestOS := range []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS} {
 		t.Run(guestOS.String(), func(t *testing.T) {

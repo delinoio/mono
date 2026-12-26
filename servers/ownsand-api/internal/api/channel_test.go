@@ -2084,6 +2084,8 @@ func (g *gateLease) Held() bool {
 	return g.held
 }
 
+func (g *gateLease) ConfirmHolder(context.Context) (bool, error) { return g.Held(), nil }
+
 func (g *gateLease) WhileHeld(fn func(*lease.Period)) bool {
 	if g.entered != nil {
 		g.parked.Add(1)
@@ -2118,6 +2120,8 @@ func (g *gateLease) lose() {
 type alwaysHeld struct{}
 
 func (alwaysHeld) Held() bool { return true }
+
+func (alwaysHeld) ConfirmHolder(context.Context) (bool, error) { return true, nil }
 
 func (alwaysHeld) WhileHeld(fn func(*lease.Period)) bool {
 	fn(nil)

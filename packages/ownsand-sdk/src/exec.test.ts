@@ -2071,10 +2071,36 @@ describe("exec over the relay", () => {
     );
     expect(result.kind).toBe(ExecResultKind.Exited);
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(5);
-    // The recovery window starts at 500 ms and doubles up to 5 s.
+    // The recovery back-off starts at 250 ms and doubles up to 5 s.
     expect(attemptTimes).toHaveLength(5);
     const gaps = attemptTimes.slice(1).map((at, i) => at - attemptTimes[i]);
-    expect(gaps).toEqual([500, 1000, 2000, 4000]);
+    expect(gaps).toEqual([250, 500, 1000, 2000]);
+  });
+
+  test("backs off an AuthorizeRelay retry from 250 ms up to 5 s", async () => {
+    const h = setup();
+    const attemptTimes: number[] = [];
+    h.api.unary(DataPathService, "AuthorizeRelay", (_req, call) => {
+      attemptTimes.push(h.clock.now());
+      if (call.index < 6) {
+        throw ownsandError(Code.Unavailable, "sandbox unreachable");
+      }
+      return { grantId: "g", expiresIn: { seconds: 900n } };
+    });
+    h.api.stream(RelayService, "Exec", async function* () {
+      yield execMsg(ev.accepted());
+      yield execMsg(ev.started());
+      yield execMsg(ev.exited(0));
+    });
+    const result = await h.clock.run(
+      h.client
+        .sandbox(SANDBOX)
+        .exec({ command: ["x"] })
+        .wait(),
+    );
+    expect(result.kind).toBe(ExecResultKind.Exited);
+    const gaps = attemptTimes.slice(1).map((at, i) => at - attemptTimes[i]!);
+    expect(gaps).toEqual([250, 500, 1000, 2000, 4000, 5000]);
   });
 
   test("keeps retrying while the sandbox is UNREACHABLE during a control plane deployment, then gives up after 60 seconds", async () => {
@@ -2143,11 +2169,11 @@ describe("exec over the relay", () => {
     expect(error.rawMessage).toBe(
       `sandbox unreachable (attempt ${denyTimes.length})`,
     );
-    // Back-off: 500 ms doubling to a 5 s cap. The last attempt is the one
+    // Back-off: 250 ms doubling to a 5 s cap. The last attempt is the one
     // after which less than one more back-off (5 s) fits in the 60 s window,
     // so the retry stops there and rethrows that attempt's Unavailable error.
     expect(denyTimes).toEqual([
-      500, 1000, 2000, 4000, 8000, 13_000, 18_000, 23_000, 28_000, 33_000,
+      250, 500, 1000, 2000, 4000, 8000, 13_000, 18_000, 23_000, 28_000, 33_000,
       38_000, 43_000, 48_000, 53_000, 58_000,
     ]);
     expect(h2.clock.now()).toBe(58_000);
@@ -2207,7 +2233,7 @@ describe("exec over the relay", () => {
     [
       "a missing end-of-stream message",
       true,
-      { delayMs: 500, authorizationCount: 2, grantId: "grant-2" },
+      { delayMs: 250, authorizationCount: 2, grantId: "grant-2" },
     ],
     [
       "a clean end-of-stream message",

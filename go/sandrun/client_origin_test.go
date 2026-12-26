@@ -9,6 +9,7 @@ import (
 )
 
 func TestNewRejectsPortWithoutHostname(t *testing.T) {
+	t.Parallel()
 	const want = "sandrun: invalid base URL: want an http or https origin"
 	for _, base := range []string{
 		"http://:18400",
@@ -34,6 +35,7 @@ func TestNewRejectsPortWithoutHostname(t *testing.T) {
 }
 
 func TestNewRejectsSlashOnlyPaths(t *testing.T) {
+	t.Parallel()
 	const want = "sandrun: invalid base URL: want an origin without path, query, fragment or user info"
 	for _, base := range []string{
 		"https://example.test//",
@@ -56,6 +58,7 @@ func TestNewRejectsSlashOnlyPaths(t *testing.T) {
 }
 
 func TestNewRejectsOutOfRangePorts(t *testing.T) {
+	t.Parallel()
 	const want = "sandrun: invalid base URL: want a port between 0 and 65535"
 	for _, base := range []string{
 		"https://127.0.0.1:65536",
@@ -86,6 +89,7 @@ func TestNewRejectsOutOfRangePorts(t *testing.T) {
 }
 
 func TestNewAcceptsOriginsWithHostname(t *testing.T) {
+	t.Parallel()
 	for _, base := range []string{
 		"http://127.0.0.1:18400",
 		"http://[::1]:18400",

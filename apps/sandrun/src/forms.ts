@@ -272,6 +272,34 @@ export function parseProfileResourceDraft(draft: string): number | null {
 
 const DURATION_DRAFT = /^(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
 
+/** Returns the length of `digits` without its trailing zeros. */
+function significantDigitsLength(digits: string): number {
+  // Scan by hand: a regular expression for trailing zeros can take quadratic
+  // time on a long draft.
+  let length = digits.length;
+  while (length > 0 && digits[length - 1] === "0") length -= 1;
+  return length;
+}
+
+/**
+ * Returns a canonical spelling of the exact value of a non-negative decimal
+ * draft, so that two spellings of one value compare equal, or undefined for
+ * other text.
+ */
+function exactDecimal(draft: string): string | undefined {
+  const match = DURATION_DRAFT.exec(draft);
+  if (match === null) return undefined;
+  const [, whole = "", fraction = "", exponentText = "0"] = match;
+  const digits = whole + fraction;
+  const end = significantDigitsLength(digits);
+  let start = 0;
+  while (start < end && digits[start] === "0") start += 1;
+  if (start === end) return "0";
+  const exponent =
+    Number(exponentText) - fraction.length + (digits.length - end);
+  return `${digits.slice(start, end)}e${exponent}`;
+}
+
 /** Returns how often `factor` divides the positive integer `n`. */
 function multiplicity(n: number, factor: number): number {
   let count = 0;
@@ -306,12 +334,7 @@ export function parseProfileDurationDraft(
   if (match === null || !Number.isFinite(value)) return value;
   const [, whole = "", fraction = "", exponentText = "0"] = match;
   const digits = whole + fraction;
-  let significantLength = digits.length;
-  // Scan by hand: a regular expression for trailing zeros can take quadratic
-  // time on a long draft.
-  while (significantLength > 0 && digits[significantLength - 1] === "0") {
-    significantLength -= 1;
-  }
+  const significantLength = significantDigitsLength(digits);
   // The draft is zero.
   if (significantLength === 0) return value;
   const scale =
@@ -338,8 +361,10 @@ export function parseProfileDurationDraft(
 
 /**
  * Converts a native number field draft of a profile duration like
- * parseProfileDurationDraft, except that a draft which reads back as the saved
- * value returns the saved value itself. The form shows a saved duration in
+ * parseProfileDurationDraft, except that a draft with the exact decimal value
+ * of the text that the form shows for the saved value returns the saved value
+ * itself. A different decimal that Number rounds to the saved value is checked
+ * like a new draft. The form shows a saved duration in
  * minutes or hours (see formFromProfile), and a millisecond count such as 1 ms
  * has no terminating decimal in minutes, so retyping the displayed text would
  * otherwise become a fractional millisecond draft and change the update mask.
@@ -350,7 +375,16 @@ export function parseProfileDurationFieldDraft(
   unitMs: number,
   saved: number | null,
 ): number | null {
-  if (saved !== null && draft !== "" && Number(draft) === saved) return saved;
+  // The Number comparison skips the exact one for most edits and rejects
+  // text such as "", which has no value.
+  if (
+    saved !== null &&
+    draft !== "" &&
+    Number(draft) === saved &&
+    exactDecimal(draft) === exactDecimal(String(saved))
+  ) {
+    return saved;
+  }
   return parseProfileDurationDraft(draft, unitMs);
 }
 

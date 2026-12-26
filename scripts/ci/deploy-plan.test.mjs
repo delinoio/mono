@@ -1803,7 +1803,7 @@ test("repository deployables use the documented targets", () => {
       ],
       [
         "delino-gateway",
-        "oss/gateway/cmd/delino-gateway",
+        "cmds/delino-gateway",
         "delino-gateway",
         ["linux-amd64", "linux-arm64"],
         [],
@@ -2078,7 +2078,7 @@ test("a github-release deployable must be under cmds/ or a listed oss command", 
         plan(status(["tool", "1.0.0"]), [
           pkg(dir, { name: "tool", deploy: githubRelease("tool") }),
         ]),
-      /deploy\.target github-release is allowed only under cmds\/ or in oss\/gateway\/cmd\/delino-gateway or oss\/byoa\/cmd\/byoa/,
+      /deploy\.target github-release is allowed only under cmds\/ or in oss\/byoa\/cmd\/byoa/,
     );
   }
 });
@@ -3483,7 +3483,7 @@ test("only a Gateway version bump selects image publication", (t) => {
   for (const [name, type, version] of [
     ["delino-gateway", "patch", "1.2.3"],
     ["delino-gateway", "none", ""],
-    ["@apps/delino-gateway", "patch", ""],
+    ["@apps/gateway", "patch", ""],
     ["sandrun-cli", "patch", ""],
   ]) {
     writeFileSync(input, JSON.stringify(status([name, "1.2.3", type])));
@@ -3498,7 +3498,7 @@ test("only a Gateway version bump selects image publication", (t) => {
 
 test("the Gateway release plan must match its packager", () => {
   const gateway = readWorkspacePackages(root).find(
-    (p) => p.dir === "oss/gateway/cmd/delino-gateway",
+    (p) => p.dir === "cmds/delino-gateway",
   );
   for (const changes of [
     { platforms: ["linux-amd64"] },

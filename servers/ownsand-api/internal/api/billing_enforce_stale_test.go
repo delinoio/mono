@@ -126,7 +126,7 @@ func newStaleFixtureWith(t *testing.T, victimCount int, extra ...testenv.Option)
 		o.DB = &db.DB{Pool: pool}
 	}}, extra...)...)
 	ctx := context.Background()
-	// Link through the fake delino-accounts, not with env.AllowBilling. The
+	// Link through the fake delino-accounts, not with env.allowBilling. The
 	// link presence scan of a control plane that holds the lease asks
 	// delino-accounts for every cached link and removes a link that it does
 	// not know. A link that exists only in the database is removed when a

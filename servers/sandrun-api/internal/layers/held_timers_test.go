@@ -48,11 +48,10 @@ func (e waitEvent) String() string {
 // Recording never blocks, so a driver cannot stall on a test that stopped
 // reading.
 type heldTimers struct {
-	mu       sync.Mutex
-	events   []waitEvent
-	notify   chan struct{}
-	held     []*heldTimer
-	statuses int
+	mu     sync.Mutex
+	events []waitEvent
+	notify chan struct{}
+	held   []*heldTimer
 }
 
 func newHeldTimers() *heldTimers {
@@ -91,9 +90,6 @@ func (t *heldTimer) deliver() {
 func (h *heldTimers) record(ev waitEvent) {
 	h.mu.Lock()
 	h.events = append(h.events, ev)
-	if ev.kind == waitStatus {
-		h.statuses++
-	}
 	h.mu.Unlock()
 	select {
 	case h.notify <- struct{}{}:
@@ -115,13 +111,6 @@ func (h *heldTimers) factory() work.WaitTimerFactory {
 
 // status records the entry of a status handler.
 func (h *heldTimers) status() { h.record(waitEvent{kind: waitStatus}) }
-
-// statusCount returns the number of status handler entries so far.
-func (h *heldTimers) statusCount() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.statuses
-}
 
 // releaseAll expires every timer that exists now, so that a failed test never
 // leaves a driver parked on a timer that nobody delivers.

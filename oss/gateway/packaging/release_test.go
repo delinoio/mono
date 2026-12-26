@@ -9,8 +9,31 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
+
+// The release builds from an archive of `sources`, so a repository package
+// outside that list breaks only the release build.
+func TestSourcesCoverCommandImports(t *testing.T) {
+	const module = "github.com/delinoio/mono/"
+	for _, arch := range platforms {
+		t.Run(arch, func(t *testing.T) {
+			t.Parallel()
+			out, err := command("", arch, "go", "list", "-mod=readonly", "-tags=timetzdata", "-deps", module+"cmds/delino-gateway")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for pkg := range strings.FieldsSeq(string(out)) {
+				dir, ok := strings.CutPrefix(pkg, module)
+				if ok && !slices.ContainsFunc(sources, func(s string) bool { return strings.HasPrefix(dir+"/", s+"/") }) {
+					t.Errorf("the release archive has no %s", dir)
+				}
+			}
+		})
+	}
+}
 
 func TestArchive(t *testing.T) {
 	dir := t.TempDir()

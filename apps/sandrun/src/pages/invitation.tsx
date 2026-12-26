@@ -13,6 +13,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { TopBar } from "../components/shell.tsx";
 import { ErrorNotice, PageHeader } from "../components/ui.tsx";
 import {
+  mayHaveAccepted,
   secretFromFragment,
   secretFromInput,
   takeSecretFromAddress,
@@ -127,6 +128,10 @@ export function InvitationPage({
         replace: true,
       });
     } catch (error) {
+      // A call can fail after the server stored the membership, so the cached
+      // organization list cannot be trusted. The refresh does not delay the
+      // error.
+      if (mayHaveAccepted(error)) void refreshOrganizations(queryClient);
       if (isCurrentAttempt()) setAcceptError(error);
     } finally {
       pending.current.delete(secret);
@@ -173,7 +178,16 @@ export function InvitationPage({
               autoFocus
               autoComplete="off"
             />
-            {acceptError ? <ErrorNotice error={acceptError} /> : null}
+            {acceptError ? (
+              <>
+                <ErrorNotice error={acceptError} />
+                {mayHaveAccepted(acceptError) ? (
+                  <p>
+                    <Link to="/">{t("common.goToOrganizations")}</Link>
+                  </p>
+                ) : null}
+              </>
+            ) : null}
             <div className="actions">
               <Button
                 type="submit"

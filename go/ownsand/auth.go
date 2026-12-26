@@ -165,8 +165,16 @@ type redactingConn struct {
 	logged atomic.Bool
 }
 
+// Send logs a failure to send the request: the Connect client then closes the
+// stream without a Receive call, and CloseResponse would otherwise record the
+// stream as successful. Connect returns io.EOF when the server ended the stream
+// early. That is not an outcome, because Receive reports the server's status.
 func (r *redactingConn) Send(m any) error {
-	return r.client.redact(r.StreamingClientConn.Send(m), r.token)
+	err := r.StreamingClientConn.Send(m)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.logOnce(err)
+	}
+	return r.client.redact(err, r.token)
 }
 
 func (r *redactingConn) Receive(m any) error {
@@ -185,8 +193,8 @@ func (r *redactingConn) Receive(m any) error {
 // without another Receive call: the relay Exec, AttachExec and ReadFile loops
 // return at the terminal event and close the stream, so Receive never sees
 // the end of the stream. The record has no error because the stream did not
-// fail before the caller stopped it. A stream that already logged an error or
-// the end of the stream in Receive logs nothing more.
+// fail before the caller stopped it. A stream that already logged a failure of
+// Send, or an error or the end of the stream in Receive, logs nothing more.
 func (r *redactingConn) CloseResponse() error {
 	err := r.StreamingClientConn.CloseResponse()
 	r.logOnce(nil)

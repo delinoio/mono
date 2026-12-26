@@ -176,6 +176,7 @@ func TestSyncCreatedRecordKeepsGuestReplacementOfCaseOnlyRename(t *testing.T) { 
 // TestSyncCreatedRecordKeepsDistinctCaseOnLinuxGuest checks that a
 // case-sensitive guest keeps entries that differ by case distinct.
 func TestSyncCreatedRecordKeepsDistinctCaseOnLinuxGuest(t *testing.T) {
+	t.Parallel()
 	f := newCreatedFixture(t)
 	f.setLocal(t, "a.txt", "first version")
 	f.failManifestWrite()

@@ -458,6 +458,11 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 		hasNextPage   bool
 		listError     connect.Code
 		snapshotError connect.Code
+		// snapshotHTTP401 answers GetSnapshot with a plain HTTP 401, as an
+		// intermediary does, instead of a Connect error.
+		snapshotHTTP401 bool
+		// wantLogRPC is the RPC of the lookup log; empty means ListTemplates.
+		wantLogRPC    string
 		wantGuest     ownsandv1.GuestOs
 		wantError     connect.Code
 		invalidations int
@@ -473,7 +478,7 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 		},
 		{
 			name: "snapshot unavailable", hasTemplate: true,
-			snapshotError: connect.CodeUnavailable, wantError: connect.CodeUnavailable,
+			snapshotError: connect.CodeUnavailable, wantError: connect.CodeUnavailable, wantLogRPC: "GetSnapshot",
 			counts: map[string]int64{"ListTemplates/ok": 1, "GetSnapshot/unavailable": 1},
 		},
 		{
@@ -492,7 +497,12 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 		},
 		{
 			name: "key rejected by snapshot", hasTemplate: true, snapshotError: connect.CodeUnauthenticated,
-			wantError: connect.CodeUnauthenticated, invalidations: 1,
+			wantError: connect.CodeUnauthenticated, invalidations: 1, wantLogRPC: "GetSnapshot",
+			counts: map[string]int64{"ListTemplates/ok": 1, "GetSnapshot/unauthenticated": 1},
+		},
+		{
+			name: "intermediary 401 on snapshot", hasTemplate: true, snapshotHTTP401: true,
+			wantError: connect.CodeUnauthenticated, wantLogRPC: "GetSnapshot",
 			counts: map[string]int64{"ListTemplates/ok": 1, "GetSnapshot/unauthenticated": 1},
 		},
 	}
@@ -523,7 +533,7 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 					return connect.NewResponse(res), nil
 				}))
 			getProcedure := ownsandv1connect.SnapshotServiceGetSnapshotProcedure
-			mux.Handle(getProcedure, connect.NewUnaryHandler(getProcedure,
+			getSnapshot := connect.NewUnaryHandler(getProcedure,
 				func(_ context.Context, req *connect.Request[ownsandv1.GetSnapshotRequest]) (*connect.Response[ownsandv1.GetSnapshotResponse], error) {
 					snapshots.Add(1)
 					if req.Msg.GetSnapshotId() != snapshotID {
@@ -533,7 +543,14 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 						return nil, connect.NewError(test.snapshotError, errors.New("snapshot failed"))
 					}
 					return connect.NewResponse(&ownsandv1.GetSnapshotResponse{Snapshot: &ownsandv1.Snapshot{GuestOs: linux}}), nil
-				}))
+				})
+			if test.snapshotHTTP401 {
+				mux.HandleFunc(getProcedure, func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(http.StatusUnauthorized)
+				})
+			} else {
+				mux.Handle(getProcedure, getSnapshot)
+			}
 			server := httptest.NewUnstartedServer(mux)
 			server.Config.Protocols = new(http.Protocols)
 			server.Config.Protocols.SetUnencryptedHTTP2(true)
@@ -573,8 +590,12 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 				t.Fatalf("metrics = %v, want %v", got, test.counts)
 			}
 			log := logs.String()
+			wantLogRPC := test.wantLogRPC
+			if wantLogRPC == "" {
+				wantLogRPC = "ListTemplates"
+			}
 			if strings.Count(log, "\n") != 1 || !strings.Contains(log, `"msg":"ownsand_call"`) ||
-				!strings.Contains(log, `"rpc":"ListTemplates","code":"`+ownsandclient.Code(err)+`"`) ||
+				!strings.Contains(log, `"rpc":"`+wantLogRPC+`","code":"`+ownsandclient.Code(err)+`"`) ||
 				!strings.Contains(log, `"ownsand_template_id":"`+templateID+`"`) || strings.Contains(log, key) {
 				t.Fatalf("lookup log: %s", log)
 			}

@@ -66,6 +66,9 @@ type Fake struct {
 	// DeleteTruncateBody makes the FailDelete answer announce a longer body than
 	// it sends, so the client cannot read the body to the end.
 	DeleteTruncateBody bool
+	// UnreturnedRunners adds to the total_count of every runner listing, so
+	// the listing reports more runners than its pages hold.
+	UnreturnedRunners int
 	// FailJIT makes generate-jitconfig answer this status once.
 	FailJIT int
 	// FailInstallationToken makes token issuance answer this status (0: normal).
@@ -603,7 +606,7 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			}
 		}
 		slices.SortFunc(list, func(a, b githubapi.Runner) int { return cmp.Compare(a.ID, b.ID) })
-		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list), "runners": pageOf(r, list)})
+		writeJSON(w, http.StatusOK, map[string]any{"total_count": len(list) + f.UnreturnedRunners, "runners": pageOf(r, list)})
 	case "get_runner":
 		id, _ := strconv.ParseInt(rest[1], 10, 64)
 		x := f.runners[id]

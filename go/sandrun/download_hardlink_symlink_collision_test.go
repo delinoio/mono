@@ -58,6 +58,7 @@ func laterAliasEntries(name string) map[string]*tar.Header {
 // silently replace a staged hard link to a symbolic link under another
 // spelling of its local path.
 func TestDownloadHardLinkedSymlinkAliasCollision(t *testing.T) {
+	t.Parallel()
 	needRootHardLinkedSymlinks(t)
 	const first, second = "dir//l", "dir/./l"
 	for kind, later := range laterAliasEntries(second) {
@@ -71,6 +72,7 @@ func TestDownloadHardLinkedSymlinkAliasCollision(t *testing.T) {
 }
 
 func TestDownloadHardLinkedSymlinkCaseCollision(t *testing.T) {
+	t.Parallel()
 	needRootHardLinkedSymlinks(t)
 	const first, second = "dir/L", "dir/l"
 	if caseSensitiveDir(t, t.TempDir()) {
@@ -87,6 +89,7 @@ func TestDownloadHardLinkedSymlinkCaseCollision(t *testing.T) {
 }
 
 func TestDownloadHardLinkedSymlinkDistinctAndIdenticalNames(t *testing.T) {
+	t.Parallel()
 	needRootHardLinkedSymlinks(t)
 	t.Run("distinct", func(t *testing.T) {
 		dest, result, err := downloadCaseArchive(t, t.TempDir(), false, hardLinkedSymlinkEntries("dir//l",

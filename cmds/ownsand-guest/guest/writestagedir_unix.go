@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -28,7 +29,14 @@ func (m *writeManager) pinStagingDir(e *writeEntry, parent string) error {
 	if err != nil {
 		return err
 	}
-	e.stageDir = dir
+	// The record keeps the identity, so that a restarted helper can find the
+	// directory after it moved.
+	if id, err := identityOfFile(dir); err != nil {
+		m.logger.Warn("identify write staging directory failed", "write_id", e.id, "error", sanitizedError(err))
+	} else {
+		e.directory = &id
+	}
+	e.setStagingPin(dir, m.reservationName)
 	return nil
 }
 
@@ -40,6 +48,104 @@ func linkStaging(seed string, dir *os.File, staging string) error {
 		return &os.LinkError{Op: "link", Old: seed, New: staging, Err: err}
 	}
 	return nil
+}
+
+// setStagingPin keeps dir as the pinned destination directory of e. A
+// reservation below that directory moves with it; see reservationBelow.
+func (e *writeEntry) setStagingPin(dir *os.File, workspaceName string) {
+	e.stageDir = dir
+	e.pinnedReservationPath = e.reservationBelow(workspaceName)
+}
+
+// reservationBelow returns the path of the reservation of e relative to the
+// destination directory, or an empty string when the reservation is not in the
+// workspace with workspaceName in that directory.
+func (e *writeEntry) reservationBelow(workspaceName string) string {
+	r := e.reservation
+	if r == nil || r.Workspace == nil {
+		return ""
+	}
+	parent, _ := splitTarget(e.tmp)
+	_, name := splitTarget(r.Dir)
+	if r.Dir != siblingPath(siblingPath(parent, workspaceName), name) {
+		return ""
+	}
+	return workspaceName + "/" + name
+}
+
+const pinnedDirectoryAccess = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+
+// pinnedReservation reaches a reservation directory below the pinned
+// destination directory through open handles.
+type pinnedReservation struct {
+	// workspace holds the reservation directory dir under name.
+	workspace, dir int
+	name           string
+}
+
+// openPinnedReservation opens the reservation of e below the pinned
+// destination directory. It returns nil when the reservation is not there or
+// another directory has its place.
+func (e *writeEntry) openPinnedReservation() (reservationDirectory, error) {
+	workspaceName, name, _ := strings.Cut(e.pinnedReservationPath, "/")
+	workspace, err := unix.Openat(int(e.stageDir.Fd()), workspaceName, pinnedDirectoryAccess, 0)
+	if isAbsentError(err) || errors.Is(err, unix.ELOOP) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	dir, err := unix.Openat(workspace, name, pinnedDirectoryAccess, 0)
+	if err == nil {
+		var info unix.Stat_t
+		if err = unix.Fstat(dir, &info); err == nil && matchesWriteIdentity(&info, e.reservation.Identity) {
+			return &pinnedReservation{workspace: workspace, dir: dir, name: name}, nil
+		}
+		unix.Close(dir)
+	}
+	unix.Close(workspace)
+	if isAbsentError(err) || errors.Is(err, unix.ELOOP) {
+		return nil, nil
+	}
+	return nil, err
+}
+
+func (p *pinnedReservation) matches(name string, identity fileIdentity) (bool, error) {
+	current, err := identityAt(p.dir, name)
+	if isAbsentError(err) {
+		return false, nil
+	}
+	return err == nil && current == identity, err
+}
+
+func (p *pinnedReservation) remove(name string) error {
+	if err := unix.Unlinkat(p.dir, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	return nil
+}
+
+func (p *pinnedReservation) entryNames() ([]string, error) {
+	fd, err := unix.Openat(p.dir, ".", pinnedDirectoryAccess, 0)
+	if err != nil {
+		return nil, err
+	}
+	dir := os.NewFile(uintptr(fd), "write-reservation")
+	defer dir.Close()
+	return dir.Readdirnames(-1)
+}
+
+func (p *pinnedReservation) removeSelf() error {
+	err := unix.Unlinkat(p.workspace, p.name, unix.AT_REMOVEDIR)
+	if err != nil && !errors.Is(err, unix.ENOENT) {
+		return err
+	}
+	return nil
+}
+
+func (p *pinnedReservation) close() {
+	unix.Close(p.dir)
+	unix.Close(p.workspace)
 }
 
 func openStagingParent(path string) (*os.File, error) {
@@ -247,7 +353,7 @@ func (m *writeManager) removeFallbackStaging(e *writeEntry) error {
 			return err
 		}
 		root.Close()
-		if err := removeRetiredStaging(workspace, *e.identity); err != nil {
+		if err := removeRetiredStaging(pathReservation(workspace), *e.identity); err != nil {
 			return err
 		}
 	}

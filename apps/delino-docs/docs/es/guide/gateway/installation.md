@@ -62,8 +62,8 @@ Usa este procedimiento para un sistema que no disponga de una versión publicada
 git clone https://github.com/delinoio/mono.git
 cd mono
 pnpm install --frozen-lockfile
-pnpm exec turbo run build --filter=@apps/delino-gateway
-go install -tags=gateway_console ./oss/gateway/cmd/delino-gateway
+pnpm exec turbo run build --filter=@apps/gateway
+go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
 Añade el directorio de ejecutables de Go a tu `PATH`. El comando `go env GOPATH` muestra el directorio superior; los ejecutables se encuentran en `bin`.

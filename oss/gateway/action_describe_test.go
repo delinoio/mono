@@ -98,6 +98,7 @@ func resolveSchema(t *testing.T, document any) *jsonschema.Resolved {
 
 // Each management action needs one correct entry in actionDocs.
 func TestActionRegistry(t *testing.T) {
+	t.Parallel()
 	for name := range actionDocs {
 		if commands[name] == 0 {
 			t.Errorf("%s is not an action of management.proto", name)
@@ -165,7 +166,7 @@ func TestActionRegistry(t *testing.T) {
 
 // A handler that decodes a different type would ignore a published field, or
 // reject it as unknown. A value of the wrong type proves that it reads the field.
-func TestHandlersDecodePublishedFields(t *testing.T) {
+func TestHandlersDecodePublishedFields(t *testing.T) { //nolint:paralleltest // Not parallel: the fixture sets environment variables.
 	f := newDescribeState(t)
 	wrong := func(property any) string {
 		p := property.(map[string]any)
@@ -211,7 +212,7 @@ func TestHandlersDecodePublishedFields(t *testing.T) {
 	}
 }
 
-func TestDescribe(t *testing.T) {
+func TestDescribe(t *testing.T) { //nolint:paralleltest // Not parallel: the fixture sets environment variables.
 	f := newDescribeState(t)
 	all := f.must(t, "action.describe", `{}`).([]actionInfo)
 	if len(all) != len(commands) || !slices.IsSortedFunc(all, func(a, b actionInfo) int { return strings.Compare(a.Name, b.Name) }) {
@@ -242,7 +243,7 @@ func TestDescribe(t *testing.T) {
 // A Go collection without a value is null in JSON. A policy uses null for no
 // restriction and an empty list to deny everything, so clients must be able to
 // send null and to send the settings that config.get returned.
-func TestSchemasAcceptNullCollections(t *testing.T) {
+func TestSchemasAcceptNullCollections(t *testing.T) { //nolint:paralleltest // Not parallel: the fixture sets environment variables.
 	f := newDescribeState(t)
 	input := func(action string) *jsonschema.Resolved { return resolveSchema(t, actionDocs[action].schema()) }
 	validate := func(s *jsonschema.Resolved, raw string) error {
@@ -291,6 +292,7 @@ func TestSchemasAcceptNullCollections(t *testing.T) {
 }
 
 func TestDescribeAvailability(t *testing.T) {
+	t.Parallel()
 	check := func(g *gateway, want map[string]bool) {
 		t.Helper()
 		for action, available := range want {
@@ -323,7 +325,7 @@ func TestDescribeAvailability(t *testing.T) {
 	}
 }
 
-func TestInputProblems(t *testing.T) {
+func TestInputProblems(t *testing.T) { //nolint:paralleltest // Not parallel: the fixture sets environment variables.
 	f := newDescribeState(t)
 	const describe = "Call action.describe with "
 	route := func(fields string) string { return `{"Name":"a","Routes":[` + fields + `]}` }
@@ -432,7 +434,7 @@ func TestInputProblems(t *testing.T) {
 
 // A caller without the view permission learns that a change conflicts, but not
 // the name of the setting.
-func TestSettingsConflictHidesNames(t *testing.T) {
+func TestSettingsConflictHidesNames(t *testing.T) { //nolint:paralleltest // Not parallel: the fixture sets environment variables.
 	f := newDescribeState(t)
 	f.must(t, "credential.revoke", `{"Name":"cred"}`)
 	f.must(t, "provider.set", `{"Name":"real","BaseURL":"https://real.example.test"}`)
@@ -456,6 +458,7 @@ func TestSettingsConflictHidesNames(t *testing.T) {
 }
 
 func TestManagementFailureDetails(t *testing.T) {
+	t.Parallel()
 	g, person, token := operationTestDB(t)
 	ws := person.Workspace
 	call := func(bearer, workspace, action, input string) *v1.Failure {
@@ -521,6 +524,7 @@ func TestManagementFailureDetails(t *testing.T) {
 }
 
 func TestManagedDenialExplainsDeployment(t *testing.T) {
+	t.Parallel()
 	approved := func(string) bool { return false }
 	for _, tc := range []struct{ action, ws, input, field, message string }{
 		{"backup.restore", "w", "{}", "", "This action is not available on this deployment."},

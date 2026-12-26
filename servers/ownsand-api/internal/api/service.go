@@ -199,15 +199,18 @@ type Service struct {
 	// undispatchedResumes holds the automatic resume attempts whose marker
 	// write failed before dispatch (see enqueueBillingResume).
 	undispatchedResumes undispatchedResumes
-	// undispatchedCallerPauses holds the caller pause attempts that never
-	// reached dispatch and whose marker clean-up failed (see
-	// releaseUndispatchedCallerPause).
-	undispatchedCallerPauses undispatchedCallerPauses
+	// unownedCallerPauses holds the caller pause attempts that took no
+	// ownership and whose marker clean-up failed (see
+	// releaseUndispatchedCallerPause and settleCallerPause).
+	unownedCallerPauses unownedCallerPauses
 }
 
 // LeaseHolder reports whether this instance holds the instance lease.
 type LeaseHolder interface {
 	Held() bool
+	// ConfirmHolder reports whether the instance holds the lease and the
+	// database still confirms it. It does database I/O.
+	ConfirmHolder(ctx context.Context) (bool, error)
 	// WhileHeld runs fn only while the instance holds the lease, with the
 	// ownership lock held. It passes the current lease period and reports
 	// whether fn ran. The transition that clears ownership takes the same

@@ -62,8 +62,8 @@ Use this procedure for a system without a release, such as macOS. You need Git, 
 git clone https://github.com/delinoio/mono.git
 cd mono
 pnpm install --frozen-lockfile
-pnpm exec turbo run build --filter=@apps/delino-gateway
-go install -tags=gateway_console ./oss/gateway/cmd/delino-gateway
+pnpm exec turbo run build --filter=@apps/gateway
+go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
 Put the Go directory for executables on your `PATH`. `go env GOPATH` prints its parent directory; the executables are in `bin`.

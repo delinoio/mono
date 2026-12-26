@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: Apache-2.0
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { afterEach, rs, test } from "@rstest/core";
+import {
+  type Action,
+  type Directory,
+  type ManagementError,
+  type Session,
+  canAccess,
+  canOperate,
+  changedModel,
+  confirmationAction,
+  pages,
+  display,
+  execute,
+  inputFor,
+  operations,
+  presetProvider,
+  rememberSession,
+  restoreSession,
+} from "./operations";
+
+afterEach(() => {
+  rs.restoreAllMocks();
+});
+
+/** The located problem of a failure. */
+interface Detail {
+  message?: string;
+  field?: string;
+}
+
+interface Init extends RequestInit {
+  headers: Record<string, string>;
+  body: string;
+}
+
+/** The console always passes a URL, plain headers and a text body. */
+function mockFetch(reply: (url: string, init: Init) => Promise<Response>) {
+  rs.spyOn(globalThis, "fetch").mockImplementation((url, init) =>
+    reply(String(url), init as Init),
+  );
+}
+
+function form(action: Action, data: Record<string, string>) {
+  const fields = new FormData();
+  for (const [key, value] of Object.entries(data)) fields.set(key, value);
+  return inputFor(operations[action], fields);
+}
+test("a model edit sends only what the person changed", () => {
+  const initial = {
+    Provider: "p",
+    ID: "m",
+    "InputUSD?": "0.1",
+    "OutputUSD?": "0.2",
+    "Context?": "4096",
+    "Features?": "tools, images",
+  };
+  const fields = new FormData();
+  for (const [key, value] of Object.entries({
+    ...initial,
+    "OutputUSD?": "0.3",
+    "Context?": "",
+    "Replacement?": "next",
+  }))
+    fields.set(key, value);
+  assert.deepEqual(
+    changedModel(inputFor(operations["model.set"], fields), initial, fields),
+    {
+      Provider: "p",
+      ID: "m",
+      OutputUSD: "0.3",
+      Replacement: "next",
+      Clear: ["Context"],
+    },
+  );
+});
+test("a preset keeps its documented headers only for its own endpoint", () => {
+  const initial = {
+    BaseURL: "https://plan.example.org",
+    Connection: JSON.stringify({ Auth: "bearer", ForwardUserAgent: true }),
+  };
+  const params = { Name: "p", BaseURL: initial.BaseURL };
+  assert.deepEqual(presetProvider(params, initial), {
+    ...params,
+    Auth: "bearer",
+    ForwardUserAgent: true,
+  });
+  const other = { Name: "p", BaseURL: "https://other.example.org" };
+  assert.deepEqual(presetProvider(other, initial), other);
+});
+test("mock defaults and alias order remain usable", () => {
+  const steps = operations.mock.fields[1][3]!;
+  const mock = form("mock", { Name: "mock", "Steps?": steps });
+  assert.equal(mock.Mock, true);
+  assert.equal(mock.CreateOnly, true);
+  assert.deepEqual(
+    form("provider.set", { Name: "team", BaseURL: "https://example.org" }),
+    { Name: "team", BaseURL: "https://example.org", CreateOnly: true },
+  );
+  assert.equal(
+    JSON.parse((mock.Steps as { Body: string }[])[0].Body).choices[0].message
+      .content,
+    "Hello!",
+  );
+  const fallback = { Provider: "mock", Model: "second" };
+  assert.deepEqual(
+    form("alias.set", {
+      Name: "coding",
+      Provider: "mock",
+      Model: "first",
+      Context: "8192",
+      "Free?": "on",
+      "Fallbacks?": JSON.stringify([fallback]),
+    }),
+    {
+      Name: "coding",
+      Routes: [
+        { Provider: "mock", Model: "first", Context: 8192, Free: true },
+        fallback,
+      ],
+    },
+  );
+});
+test("omitted grants inherit, invalid limits and ambiguous credentials fail locally", () => {
+  assert.deepEqual(
+    form("key.issue", { Name: "ci", "Providers?": "a, b", "MicroUSD?": "300" }),
+    { Name: "ci", Providers: ["a", "b"], MicroUSD: 300 },
+  );
+  for (const invalid of ["-1", "1.2", "9007199254740993"])
+    assert.throws(() =>
+      form("key.issue", { Name: "ci", "MicroUSD?": invalid }),
+    );
+  assert.throws(() =>
+    form("credential.set", {
+      Name: "a",
+      Provider: "b",
+      "Secret?": "secret",
+      "Ref?": "ref",
+    }),
+  );
+  assert.throws(() =>
+    form("playground", { Token: "key", Models: "test", Text: "x" }),
+  );
+  assert.throws(() => form("key.revoke", { KeyID: "id" }));
+});
+test("one-time disclosure never exposes provider secrets", () => {
+  const data = {
+    Token: "one-time",
+    nested: [{ Secret: "provider", Password: "value" }],
+  };
+  assert.doesNotMatch(display(data), /one-time|provider|value/);
+  assert.match(display(data, true), /one-time/);
+  assert.doesNotMatch(display(data, true), /provider|value/);
+});
+test("bearer actions use same-origin Connect without browser credentials or caching", async () => {
+  const session = { Workspace: "w", Token: "session" };
+  mockFetch(async (url, init) => {
+    assert.equal(url, "/delino.gateway.v1.ManagementService/Execute");
+    assert.equal(init.method, "POST");
+    assert.equal(init.headers.Authorization, "Bearer session");
+    assert.equal(init.headers["Connect-Protocol-Version"], "1");
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.cache, "no-store");
+    assert.equal(init.redirect, "error");
+    assert.deepEqual(JSON.parse(init.body), {
+      action: "request.get",
+      workspace: "w",
+      inputJson: '{"ID":"id"}',
+    });
+    return Response.json({ requestId: "r", resultJson: '{"ID":"id"}' });
+  });
+  assert.deepEqual(await execute(session, "request.get", { ID: "id" }), {
+    id: "r",
+    data: { ID: "id" },
+  });
+});
+test("local login restores only the session ID and asks for current grants", async () => {
+  const tab = new Map<string, string>();
+  const browser = {
+    sessionStorage: {
+      setItem: (key: string, value: string) => void tab.set(key, value),
+      getItem: (key: string) => tab.get(key) ?? null,
+      removeItem: (key: string) => void tab.delete(key),
+    } as Storage,
+  };
+  const requests: string[][] = [];
+  mockFetch(async (_, init) => {
+    assert.equal(init.credentials, "same-origin");
+    assert.equal(init.headers.Authorization, undefined);
+    assert.equal(init.cache, "no-store");
+    requests.push([
+      JSON.parse(init.body).action,
+      init.headers["X-Delino-Gateway-Console"],
+    ]);
+    return Response.json({
+      resultJson: '{"ID":"tab-id","Workspace":"workspace","Actor":"user"}',
+    });
+  });
+  const { data } = await execute<Session>({}, "login");
+  rememberSession(browser, data);
+  assert.deepEqual([...tab.values()], ["tab-id"]);
+  const restored = restoreSession(browser);
+  assert.deepEqual(restored, { ID: "tab-id" });
+  await execute(restored, "identity.list");
+  rememberSession(browser, null);
+  assert.equal(restoreSession(browser), null);
+  await execute(restored, "session.revoke", { ID: restored.ID });
+  assert.deepEqual(requests, [
+    ["login", "login"],
+    ["identity.list", "tab-id"],
+    ["session.revoke", "tab-id"],
+  ]);
+  rememberSession(browser, { ID: "other", Token: "bearer" });
+  assert.equal(tab.size, 0);
+});
+
+test("blocked tab storage leaves sign-in usable without persistence", () => {
+  const browser = {
+    get sessionStorage(): Storage {
+      throw Error("blocked");
+    },
+  };
+  rememberSession(browser, { ID: "tab-id" });
+  assert.equal(restoreSession(browser), null);
+  rememberSession(browser, null);
+});
+
+test("denials preserve correlation and never echo diagnostic payloads", async () => {
+  mockFetch(async () =>
+    Response.json(
+      { code: "permission_denied", message: "private content" },
+      { status: 403, headers: { "X-Request-ID": "r-1" } },
+    ),
+  );
+  await assert.rejects(execute({}, "key.list"), (err: ManagementError) => {
+    assert.equal(err.code, "permission_denied");
+    assert.match(err.message, /Access denied.*r-1/);
+    assert.doesNotMatch(err.message, /private content/);
+    return true;
+  });
+});
+
+test("located problems name the field without the untyped message", async () => {
+  let code: string;
+  let debug: Detail | undefined;
+  mockFetch(async () =>
+    Response.json(
+      {
+        code,
+        message: "private content",
+        details: [{ type: "delino.gateway.v1.Failure", value: "", debug }],
+      },
+      { status: 400, headers: { "X-Request-ID": "r-2" } },
+    ),
+  );
+  for (const [failure, detail, expected] of [
+    [
+      "invalid_argument",
+      { message: "This field is unknown.", field: "/Routes/0/Modle" },
+      /^This field is unknown\. \(\/Routes\/0\/Modle\).*r-2/,
+    ],
+    [
+      "invalid_argument",
+      { message: "The input must be one JSON object." },
+      /^The input must be one JSON object\..*r-2/,
+    ],
+    ["invalid_argument", undefined, /^Check your input and try again\..*r-2/],
+    [
+      "permission_denied",
+      {
+        message: "Gateway Cloud manages this setting for the installation.",
+      },
+      /^Gateway Cloud manages this setting for the installation\..*r-2/,
+    ],
+    [
+      "permission_denied",
+      {
+        message: "This deployment does not support webhooks.",
+        field: "/Rules/0/Destination",
+      },
+      /^This deployment does not support webhooks\. \(\/Rules\/0\/Destination\).*r-2/,
+    ],
+    ["permission_denied", { field: "/Name" }, /^Access denied\. Ask .*r-2/],
+  ] as [string, Detail | undefined, RegExp][]) {
+    code = failure;
+    debug = detail;
+    await assert.rejects(execute({}, "alias.set"), (err: ManagementError) => {
+      assert.match(err.message, expected);
+      assert.doesNotMatch(err.message, /private content/);
+      return true;
+    });
+  }
+});
+
+test("a located denial or conflict explains itself", async () => {
+  let code: string;
+  let debug: Detail;
+  mockFetch(async () =>
+    Response.json(
+      { code, message: "private content", details: [{ debug }] },
+      { status: 400 },
+    ),
+  );
+  for (const [action, failure, detail, expected] of [
+    [
+      "account.connect",
+      "permission_denied",
+      { message: "This pool belongs to another person.", field: "/Pool" },
+      "This pool belongs to another person. (/Pool)",
+    ],
+    [
+      "account.connect",
+      "already_exists",
+      { message: "The base URL is different.", field: "/Service" },
+      "The base URL is different. (/Service)",
+    ],
+    [
+      "provider.set",
+      "already_exists",
+      { message: "The name exists.", field: "/Name" },
+      "That provider already exists. Choose a new name.",
+    ],
+    [
+      "model.resolve",
+      "already_exists",
+      {},
+      "This price changed again. Review the new proposal before you decide.",
+    ],
+    [
+      "key.rotate",
+      "already_exists",
+      {},
+      "Request failed. Check its status before retrying.",
+    ],
+  ] as [Action, string, Detail, string][]) {
+    code = failure;
+    debug = detail;
+    await assert.rejects(execute({}, action), { message: expected });
+  }
+});
+
+test("personal and scope actions are independent of workspace selection", () => {
+  const directory: Directory = {
+    Actor: "a",
+    Users: [{ ID: "a" }],
+    Workspaces: [],
+    Teams: [{ ID: "team" }],
+    Organizations: [{ ID: "org" }],
+    Permissions: { team: ["manage", "manage_roles"], org: ["view"] },
+  };
+  for (const action of [
+    "session.list",
+    "session.revoke",
+    "oidc.link",
+    "workspace.create",
+    "invite",
+  ] as const)
+    assert.equal(canAccess(action, directory), true);
+  for (const action of [
+    "organization.create",
+    "team.create",
+    "recover",
+    "team.transfer",
+  ] as const)
+    assert.equal(canAccess(action, directory), false);
+  directory.Permissions = { org: ["manage", "manage_roles"] };
+  assert.equal(canAccess("team.create", directory), true);
+  assert.equal(canAccess("workspace.create", directory), false);
+  assert.equal(canAccess("session.list", { ...directory, Users: [] }), false);
+  assert.equal(
+    canAccess("recover", { ...directory, InstallationOwner: true }),
+    true,
+  );
+});
+
+test("the console reaches every v1 action with its required grant", () => {
+  const proto = readFileSync(
+    new URL(
+      "../../../protos/delino/gateway/v1/management.proto",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const grants = new Map(
+    Array.from(
+      proto.matchAll(/name: "([^"]+)"\s+grant: GRANT_(\w+)/g),
+      ([, action, grant]) => [action, grant.toLowerCase()],
+    ),
+  );
+  assert.ok(grants.size >= 80);
+  const covered = new Set([
+    "login",
+    "oidc.login",
+    "accept",
+    "reset",
+    // Agents and the CLI use it. The console has its own form definitions.
+    "action.describe",
+    confirmationAction("config.preview", {}),
+  ]);
+  for (const [page, [method, , , buttons = []]] of Object.entries(pages)) {
+    covered.add(method);
+    for (const button of buttons) {
+      const op = operations[button];
+      assert.ok(op, button);
+      const method = op.action || button;
+      covered.add(method);
+      if (page !== "Access")
+        assert.equal(op.permission || "manage", grants.get(method), button);
+    }
+  }
+  assert.deepEqual(covered, new Set(grants.keys()));
+});
+
+test("sensitive operations check both grants and preview changes once", () => {
+  for (const action of ["backup.restore", "config.rollback"] as const) {
+    assert.equal(canOperate(action, ["manage_keys"]), false);
+    assert.equal(canOperate(action, ["manage_keys", "manage"]), true);
+    assert.equal(confirmationAction(action, {}), action);
+    assert.equal(
+      confirmationAction(action, { Confirmation: "reviewed" }),
+      null,
+    );
+  }
+  assert.equal(canOperate("key.issue", ["manage"]), false);
+  assert.equal(canOperate("key.issue", ["use", "manage"]), true);
+  assert.equal(canOperate("model.sync", ["view"]), false);
+  const person = { Actor: "u", Users: [{ ID: "u" }] };
+  for (const op of ["hybrid.status", "hybrid.replay"] as const) {
+    assert.equal(canAccess(op, person), false);
+    assert.equal(canAccess(op, { ...person, InstallationOwner: true }), true);
+  }
+});
+
+test("reconciliation preserves zero amounts and requires confirmation", () => {
+  const fields = {
+    Account: "p/acct",
+    "Provider?": "p",
+    From: "2026-01-01T00:00:00Z",
+    To: "2026-01-02T00:00:00Z",
+    Currency: "USD",
+    MicroUSD: "0",
+  };
+  assert.throws(() => form("billing.set", fields));
+  const query = form("billing.get", fields);
+  assert.equal(query.From, "2026-01-01T00:00:00.000Z");
+  assert.deepEqual(form("billing.set", { ...fields, Confirm: "on" }), {
+    ...query,
+    MicroUSD: 0,
+  });
+  assert.deepEqual(
+    form("usage.reconcile", { ID: "r", ChargeUSD: "0.0000009", Confirm: "on" }),
+    { ID: "r", ChargeUSD: "0.0000009" },
+  );
+  assert.throws(() => form("run.confirm", { RunID: "run" }));
+  assert.deepEqual(form("key.update", { KeyID: "k", "Tokens?": "0" }), {
+    KeyID: "k",
+    Tokens: 0,
+  });
+});

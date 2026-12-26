@@ -19,6 +19,7 @@ var tieredPrice = metering.Price{
 }
 
 func TestSettlementCacheAndTierRates(t *testing.T) {
+	t.Parallel()
 	f := newSettlement(t)
 	f.p = tieredPrice
 	res := native.Result{Status: 200, Body: []byte(`{"usage":{"input_tokens":100,"cache_read_input_tokens":800,"cache_creation_input_tokens":400,"output_tokens":10}}`)}
@@ -33,6 +34,7 @@ func TestSettlementCacheAndTierRates(t *testing.T) {
 }
 
 func TestReconcileReplacesEstimatedCacheWrites(t *testing.T) {
+	t.Parallel()
 	f := newSettlement(t)
 	f.quote.Input, f.quote.CacheWrite = 50, 50
 	if err := f.finish(native.Result{Status: 504, Code: "timeout", Uncertain: true}); err != nil {
@@ -47,6 +49,7 @@ func TestReconcileReplacesEstimatedCacheWrites(t *testing.T) {
 }
 
 func TestPlanUsesCatalogCacheAndTierRates(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	alias := s.space("w").Config.Aliases["coding"]
 	alias.Routes = []route{{Provider: "p", Model: "m", Context: 10_000, Price: metering.Price{BytesPerToken: 1}}}
@@ -71,6 +74,7 @@ func TestPlanUsesCatalogCacheAndTierRates(t *testing.T) {
 }
 
 func TestCacheAndTierRatesInSettings(t *testing.T) {
+	t.Parallel()
 	var s state
 	now := time.Now().UTC()
 	settingsCall(t, &s, "w", "provider.set", map[string]any{"Name": "p", "BaseURL": "https://api.example.org"}, true)

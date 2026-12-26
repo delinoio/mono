@@ -79,6 +79,7 @@ import {
   type RevokeInvitationRequest,
 } from "@delino/sandrun-protos/v1/member_pb";
 import {
+  type GetOrganizationResponse,
   GetOrganizationResponseSchema,
   ListOrganizationsResponseSchema,
   type Organization,
@@ -370,6 +371,37 @@ async function confirmAfterRosterChange(
         );
         break;
     }
+    fireEvent.click(confirm);
+  });
+  await settle();
+}
+
+/**
+ * Changes the cached caller role and clicks a confirmation in one synchronous
+ * step, so the click runs the callback of the render with the former role.
+ */
+async function confirmAfterCallerRoleChange(
+  queryClient: QueryClient,
+  role: Role,
+  confirm: HTMLElement,
+) {
+  const [query, ...others] = queryClient.getQueryCache().findAll({
+    predicate: (candidate) =>
+      (candidate.queryKey[1] as { methodName?: string } | undefined)
+        ?.methodName === "GetOrganization",
+  });
+  if (!query || others.length > 0) {
+    throw new Error("expected exactly one cached organization");
+  }
+  await act(async () => {
+    queryClient.setQueryData<GetOrganizationResponse>(
+      query.queryKey,
+      (former) =>
+        former?.organization && {
+          ...former,
+          organization: { ...former.organization, callerRole: role },
+        },
+    );
     fireEvent.click(confirm);
   });
   await settle();
@@ -1023,6 +1055,7 @@ describe("leave organization confirmation", () => {
       calls,
       invalidate,
       path,
+      queryClient,
       setUserId: (userId: Auth["userId"]) => rerender(view(userId)),
       async refreshRole(nextRole: Role) {
         role = nextRole;
@@ -1167,6 +1200,55 @@ describe("leave organization confirmation", () => {
       await waitFor(() => expect(window.location.pathname).toBe("/"));
     },
   );
+
+  test.each([
+    { role: Role.ADMIN, organizationId: MOCK_IDS.globex },
+    { role: Role.MEMBER, organizationId: MOCK_IDS.northwind },
+  ])(
+    "sends no leave request when the cached caller role of $role becomes owner before the click renders",
+    async ({ organizationId }) => {
+      const { calls, invalidate, path, queryClient } = renderMembers(
+        organizationId,
+        MOCK_USER,
+      );
+      await click(await screen.findByRole("button", { name: leaveLabel }));
+      const dialog = await screen.findByRole("alertdialog");
+      const historyLength = window.history.length;
+
+      await confirmAfterCallerRoleChange(
+        queryClient,
+        Role.OWNER,
+        within(dialog).getByRole("button", { name: leaveLabel }),
+      );
+
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(calls).toHaveLength(0);
+      expect(invalidate).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe(path);
+      expect(window.history.length).toBe(historyLength);
+    },
+  );
+
+  test("sends one leave request when the cached caller role stays eligible before the click renders", async () => {
+    const { calls, queryClient } = renderMembers(MOCK_IDS.globex, MOCK_USER);
+    await click(await screen.findByRole("button", { name: leaveLabel }));
+    const dialog = await screen.findByRole("alertdialog");
+
+    await confirmAfterCallerRoleChange(
+      queryClient,
+      Role.MEMBER,
+      within(dialog).getByRole("button", { name: leaveLabel }),
+    );
+
+    expect(calls.map(({ input }) => input)).toEqual([
+      expect.objectContaining({
+        organizationId: MOCK_IDS.globex,
+        userId: MOCK_USER,
+      }),
+    ]);
+    await act(async () => calls[0].settle());
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+  });
 });
 
 describe("member removal confirmation", () => {
@@ -1296,6 +1378,26 @@ describe("member removal confirmation", () => {
       expect(remove).not.toHaveBeenCalled();
       await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
       expect(remove).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    { name: "becomes member", role: Role.MEMBER, requests: 0 },
+    { name: "stays admin", role: Role.ADMIN, requests: 1 },
+  ])(
+    "sends $requests removal requests when the cached caller role $name before the click renders",
+    async ({ role, requests }) => {
+      const { queryClient, remove } = await openRemoval();
+      const dialog = screen.getByRole("alertdialog");
+
+      await confirmAfterCallerRoleChange(
+        queryClient,
+        role,
+        within(dialog).getByRole("button", { name: "Remove member" }),
+      );
+
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(remove).toHaveBeenCalledTimes(requests);
     },
   );
 
@@ -6381,6 +6483,58 @@ describe("runner profiles", () => {
     await waitFor(() =>
       expect(screen.queryByText(/^windows-dev · /)).toBeNull(),
     );
+  });
+
+  test("rejects duration drafts that only round to the saved values", async () => {
+    const mock = createMockTransport();
+    let saves = 0;
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        if (
+          method.name === RunnerProfileService.method.updateRunnerProfile.name
+        ) {
+          saves += 1;
+        }
+        return mock.unary(method, ...args);
+      },
+    };
+    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, { transport });
+    const label = await screen.findByLabelText("runs-on label of linux-build");
+    await click(
+      within(label.closest("li")!).getByRole("button", { name: "Edit" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Edit linux-build",
+    });
+    const form = within(dialog);
+    const submit = form.getByRole("button", { name: "Save changes" });
+    const name = form.getByRole("textbox", { name: "Name" });
+
+    for (const nextName of ["linux-build", "renamed-build"]) {
+      await type(name, nextName);
+      for (const field of [
+        "Idle TTL (minutes)",
+        "Maximum TTL (hours)",
+        "Maximum queue wait (minutes)",
+      ]) {
+        const input = form.getByLabelText<HTMLInputElement>(field);
+        const saved = input.value;
+        const draft = `${saved}${saved.includes(".") ? "" : "."}00000000000000000001`;
+        expect(Number(draft)).toBe(Number(saved));
+
+        await type(input, draft);
+        await click(submit);
+
+        expect(input.getAttribute("aria-invalid")).toBe("true");
+        expect(
+          form.getByText("Enter a duration in whole milliseconds."),
+        ).toBeTruthy();
+        expect(screen.getByRole("dialog")).toBe(dialog);
+        expect(saves).toBe(0);
+        await type(input, saved);
+      }
+    }
   });
 
   test.each(["create", "edit"] as const)(
@@ -12650,6 +12804,39 @@ describe("invitations", () => {
       expect(await screen.findByRole("link", { name: /Contoso/ })).toBeTruthy();
     },
   );
+
+  test("offers a refreshed organization list after a failed acceptance that joined", async () => {
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (method.name === MemberService.method.acceptInvitation.name) {
+          // The server joined the caller and the reply was lost.
+          throw new ConnectError("Reply lost", Code.Internal);
+        }
+        return response;
+      },
+    };
+    renderConsole("/", { transport, staleTime: Infinity });
+    await screen.findByRole("list", { name: "Your organizations" });
+    expect(screen.queryByRole("link", { name: /Contoso/ })).toBeNull();
+    await act(async () => {
+      window.history.pushState(null, "", "/invitations/accept");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await type(invitationInput(), MOCK_INVITATION_SECRET);
+    await click(screen.getByRole("button", { name: "Join organization" }));
+
+    expect(
+      await screen.findByText("Something went wrong. Try again."),
+    ).toBeTruthy();
+    expect(screen.queryByText(invitationRecoveryNotice)).toBeNull();
+    expect(invitationInput().value).toBe(MOCK_INVITATION_SECRET);
+    await click(screen.getByRole("link", { name: "Go to your organizations" }));
+    expect(window.location.pathname).toBe("/");
+    expect(await screen.findByRole("link", { name: /Contoso/ })).toBeTruthy();
+  });
 
   test("restores the form when a replacement link opens after recovery", async () => {
     const { transport, release, requested } = holdInvitationAccept(null);

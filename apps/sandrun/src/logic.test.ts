@@ -483,6 +483,7 @@ describe("runner profile form", () => {
     [1, 3_600_000],
     [1000, 3_600_000],
     [1500, 3_600_000],
+    [1001, 60_000],
   ])(
     "restores the displayed text of a saved %i ms duration in %i ms units",
     (savedMs, unitMs) => {
@@ -514,6 +515,10 @@ describe("runner profile form", () => {
     ["1", 60_000, null],
     ["1", 60_000, 2],
     ["0.0000166", 60_000, 1 / 60_000],
+    // Distinct decimals that Number rounds to the saved value.
+    ["1.0000000000000001", 60_000, 1],
+    ["1.00000000000000000001", 3_600_000, 1],
+    ["0.0166833333333333350000001", 60_000, 1001 / 60_000],
   ])(
     "parses the changed duration draft %j like a new draft",
     (draft, unitMs, saved) => {

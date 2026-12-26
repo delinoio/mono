@@ -31,6 +31,7 @@ import {
 } from "./test-support.tsx";
 
 const DUPLICATE_ID = "0192f3c4-0000-7000-8000-0000000000d1";
+const LITERAL_ID = "0192f3c4-0000-7000-8000-0000000000d2";
 const WAIT = { timeout: 10_000 };
 const BUILD_BOX_ID_TEXT = `build-box-1 (${MOCK_IDS.buildBox})`;
 const DUPLICATE_ID_TEXT = `build-box-1 (${DUPLICATE_ID})`;
@@ -61,6 +62,19 @@ describe("deviceSelectLabels", () => {
     ]);
   });
 
+  test("separates a literal name that equals a generated label", () => {
+    const labels = deviceSelectLabels([
+      { deviceId: "id-1", label: "worker" },
+      { deviceId: "id-2", label: "worker" },
+      { deviceId: "id-3", label: "worker (id-1)" },
+    ]);
+    expect([...labels]).toEqual([
+      ["id-1", "worker (id-1) (id-1)"],
+      ["id-2", "worker (id-2)"],
+      ["id-3", "worker (id-1) (id-3)"],
+    ]);
+  });
+
   test("keeps labels that differ in the state text", () => {
     const labels = deviceSelectLabels([
       { deviceId: "id-1", label: "build-box-1 (Online)" },
@@ -77,9 +91,14 @@ describe("deviceSelectLabels", () => {
  * A control plane that lists a second device named like the seeded build box.
  * With `splitPages`, the second device is on a later page that the test
  * releases with `releaseLaterPage`. `state` is the state of the second device.
+ * `literalName` adds a third device with that name.
  */
 function duplicateNameFixture(
-  options: { splitPages?: boolean; state?: DeviceState } = {},
+  options: {
+    splitPages?: boolean;
+    state?: DeviceState;
+    literalName?: string;
+  } = {},
 ) {
   const mock = createMockTransport();
   let releaseLaterPage!: () => void;
@@ -116,6 +135,13 @@ function duplicateNameFixture(
       duplicate.deviceId = DUPLICATE_ID;
       duplicate.state = options.state ?? buildBox.state;
       const firstPage = devices.filter((d) => d.deviceId !== DUPLICATE_ID);
+      const extra = [duplicate];
+      if (options.literalName !== undefined) {
+        const literal = clone(DeviceSchema, buildBox);
+        literal.deviceId = LITERAL_ID;
+        literal.name = options.literalName;
+        extra.push(literal);
+      }
       return {
         ...response,
         message: {
@@ -123,8 +149,8 @@ function duplicateNameFixture(
           devices: options.splitPages
             ? pageToken === ""
               ? firstPage
-              : [duplicate]
-            : [...firstPage, duplicate],
+              : extra
+            : [...firstPage, ...extra],
           nextPageToken:
             options.splitPages && pageToken === "" ? "device-page-2" : "",
         },
@@ -228,6 +254,54 @@ describe("sandbox filter device options", () => {
       expect((await openOptions(filter)).map((o) => o.textContent)).toContain(
         DUPLICATE_ID_TEXT,
       );
+    },
+    TEST_BUDGET_MS,
+  );
+
+  test(
+    "tell a literal name that equals a generated label apart",
+    async () => {
+      const fixture = duplicateNameFixture({ literalName: BUILD_BOX_ID_TEXT });
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, {
+        transport: fixture.transport,
+        queryClient,
+      });
+      const filter = await screen.findByRole(
+        "combobox",
+        { name: "Device" },
+        WAIT,
+      );
+      const options = [
+        [`${BUILD_BOX_ID_TEXT} (${MOCK_IDS.buildBox})`, MOCK_IDS.buildBox],
+        [DUPLICATE_ID_TEXT, DUPLICATE_ID],
+        [`${BUILD_BOX_ID_TEXT} (${LITERAL_ID})`, LITERAL_ID],
+      ] as const;
+      await openUntil(filter, options[2][0]);
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+        "All devices",
+        options[0][0],
+        "studio-mac",
+        options[1][0],
+        options[2][0],
+      ]);
+
+      for (const [index, [name, id]] of options.entries()) {
+        // The list is already open for the first choice.
+        if (index > 0) await openOptions(filter);
+        await chooseOption(name);
+        expect(filter.textContent).toBe(name);
+        await waitFor(
+          () => expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(id),
+          WAIT,
+        );
+      }
+
+      await act(() => queryClient.refetchQueries());
+      expect(filter.textContent).toBe(options[2][0]);
+      expect(fixture.sandboxRequests.at(-1)?.deviceId).toBe(LITERAL_ID);
     },
     TEST_BUDGET_MS,
   );

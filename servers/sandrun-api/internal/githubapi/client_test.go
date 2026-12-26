@@ -1026,3 +1026,71 @@ func TestRenamedOrganizationResolvesByInstallation(t *testing.T) {
 		t.Fatalf("list after the delete = %v, %v, want none", runners, err)
 	}
 }
+
+func TestListRunnersRequiresTheReportedCount(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		// body returns the listing response of a page (1-based).
+		body    func(page int) string
+		want    int
+		wantErr bool
+	}{
+		{name: "short page below the count", body: func(int) string { return `{"total_count":2,"runners":[{"id":1}]}` }, wantErr: true},
+		{name: "empty page below the count", body: func(int) string { return `{"total_count":1,"runners":[]}` }, wantErr: true},
+		{name: "short second page below the count", body: func(page int) string {
+			if page == 1 {
+				return runnerPage(102, 100)
+			}
+			return runnerPage(102, 1)
+		}, wantErr: true},
+		{name: "no count", body: func(int) string { return `{"runners":[]}` }, wantErr: true},
+		{name: "complete short page", body: func(int) string { return `{"total_count":1,"runners":[{"id":1}]}` }, want: 1},
+		{name: "complete empty listing", body: func(int) string { return `{"total_count":0,"runners":[]}` }},
+		{name: "complete short second page", body: func(page int) string {
+			if page == 1 {
+				return runnerPage(101, 100)
+			}
+			return runnerPage(101, 1)
+		}, want: 101},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/access_tokens") {
+					w.WriteHeader(http.StatusCreated)
+					_, _ = fmt.Fprint(w, `{"token":"installation-token","expires_at":"2099-01-01T00:00:00Z"}`)
+					return
+				}
+				page, err := strconv.Atoi(r.URL.Query().Get("page"))
+				if err != nil {
+					t.Errorf("page query %q: %v", r.URL.RawQuery, err)
+				}
+				_, _ = fmt.Fprint(w, tt.body(page))
+			}))
+			t.Cleanup(upstream.Close)
+			f := githubfake.New(nil)
+			t.Cleanup(f.Server.Close)
+			cfg := f.Config()
+			cfg.APIOrigin = upstream.URL
+			c := githubapi.New(cfg, upstream.Client(), slog.New(slog.DiscardHandler), nil)
+
+			runners, err := c.ListRunners(t.Context(), 1, "acme")
+			if tt.wantErr {
+				if err == nil || runners != nil {
+					t.Fatalf("list = %d runners, %v, want an error and no runners", len(runners), err)
+				}
+				return
+			}
+			if err != nil || len(runners) != tt.want {
+				t.Fatalf("list = %d runners, %v, want %d", len(runners), err, tt.want)
+			}
+		})
+	}
+}
+
+// runnerPage returns a runner listing response with the reported count and
+// the number of entries.
+func runnerPage(totalCount, entries int) string {
+	return fmt.Sprintf(`{"total_count":%d,"runners":[%s]}`, totalCount, strings.TrimSuffix(strings.Repeat(`{"id":1},`, entries), ","))
+}

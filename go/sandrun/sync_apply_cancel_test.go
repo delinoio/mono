@@ -31,6 +31,7 @@ func isApplyRequest(req *sandrunv1.ExecDevSessionRequest) bool {
 // the apply exec is dispatched. Sync must release the lock and the inputs
 // instead of attaching to an exec that never started.
 func TestSyncCancelInApplyingCallbackStopsBeforeApply(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -110,6 +111,7 @@ func TestSyncCancelInApplyingCallbackStopsBeforeApply(t *testing.T) {
 // behavior: when the SDK cannot learn the outcome of the exec, it keeps the
 // lock, because the guest can still change the workspace.
 func TestSyncCancelAfterApplyDispatchKeepsLock(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, tc := range []struct {
 		name string

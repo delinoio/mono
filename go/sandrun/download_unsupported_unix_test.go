@@ -20,6 +20,7 @@ import (
 // dangling symbolic link to keep reporting not_found. Neither download starts
 // a read, and each removes the guest archive once.
 func TestDownloadDistinguishesUnsupportedTypeFromMissingPath(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())

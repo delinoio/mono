@@ -144,6 +144,7 @@ func (p *accountPool) credential(t *testing.T, name string) keyInfo {
 }
 
 func TestAccountFailover(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		answer answer
@@ -159,6 +160,7 @@ func TestAccountFailover(t *testing.T) {
 		{"throttled", answer{status: 429, header: "120"}, routing.BlockThrottled, 2 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			p := newAccountPool(t, "first", "second")
 			p.answer("first", tc.answer)
 			w, attempts := p.chat(t)
@@ -199,6 +201,7 @@ func TestAccountFailover(t *testing.T) {
 // A second model on the same account cannot rescue a refused credential, but
 // it can still serve a request after a plain rate limit.
 func TestFallbackAvoidsRefusedCredential(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		answer answer
 		want   []string
@@ -233,6 +236,7 @@ func waits(got, want string) bool {
 }
 
 func TestAllAccountsFail(t *testing.T) {
+	t.Parallel()
 	quota := answer{status: 429, body: `{"error":{"type":"insufficient_quota"}}`}
 	for _, tc := range []struct {
 		name          string
@@ -251,6 +255,7 @@ func TestAllAccountsFail(t *testing.T) {
 		{"invalid request", answer{status: 429, header: "30"}, answer{status: 400}, 400, "upstream_failure", "", "false"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			p := newAccountPool(t, "first", "second")
 			p.answer("first", tc.first)
 			p.answer("second", tc.second)
@@ -272,6 +277,7 @@ func TestAllAccountsFail(t *testing.T) {
 }
 
 func TestBlockedPoolReportsRecovery(t *testing.T) {
+	t.Parallel()
 	p := newAccountPool(t, "first", "second")
 	p.answer("first", answer{status: 402})
 	p.answer("second", answer{status: 429, header: "40"})
@@ -300,6 +306,7 @@ func TestBlockedPoolReportsRecovery(t *testing.T) {
 
 // After the block ends, concurrent requests must share one trial.
 func TestExhaustedAccountGetsOneTrial(t *testing.T) {
+	t.Parallel()
 	p := newAccountPool(t, "first", "second")
 	p.answer("first", answer{status: 402})
 	p.chat(t)
@@ -347,6 +354,7 @@ func TestExhaustedAccountGetsOneTrial(t *testing.T) {
 
 // A response is stored at one account. Its continuation must fail there.
 func TestFailoverKeepsAccountBinding(t *testing.T) {
+	t.Parallel()
 	p := newAccountPool(t, "first", "second")
 	p.update(t, func(s *state) error {
 		a, err := s.Keys.Authenticate(p.token, "", time.Now())
@@ -369,6 +377,7 @@ func TestFailoverKeepsAccountBinding(t *testing.T) {
 }
 
 func TestMockFailover(t *testing.T) {
+	t.Parallel()
 	g, person, token := operationTestDB(t)
 	g.idempotencyTTL = time.Hour
 	if err := g.db.Update(t.Context(), func(s *state) error {
@@ -404,6 +413,7 @@ func TestMockFailover(t *testing.T) {
 }
 
 func TestProviderOutcome(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		result native.Result
 		want   routing.Outcome
@@ -432,6 +442,7 @@ func TestProviderOutcome(t *testing.T) {
 }
 
 func TestFailoverRequiresCertainOutcome(t *testing.T) {
+	t.Parallel()
 	for _, r := range []native.Result{
 		{Status: 502, Retryable: true, Uncertain: true}, {Status: 200, Retryable: true, Committed: true}, {Status: 401, OtherCredential: true, Committed: true}, {Status: 400},
 	} {
@@ -445,6 +456,7 @@ func TestFailoverRequiresCertainOutcome(t *testing.T) {
 }
 
 func TestProbeKeepsKeyOnPermissionDenial(t *testing.T) {
+	t.Parallel()
 	for status, want := range map[int]routing.Outcome{401: routing.Unauthorized, 402: routing.Exhausted, 403: "", 429: routing.Throttled, 500: routing.Failure} {
 		up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
 		probe := healthProbe{candidate: routing.Candidate{Model: "m"}, provider: provider{BaseURL: up.URL}}

@@ -6,6 +6,10 @@ import {
   type MessageInitShape,
 } from "@bufbuild/protobuf";
 import {
+  configureTextEncoding,
+  getTextEncoding,
+} from "@bufbuild/protobuf/wire";
+import {
   type Duration,
   DurationSchema,
   type Timestamp,
@@ -152,8 +156,6 @@ import { getVerifiedCodexGuestOses } from "../verified-codex-guest-oses.ts";
 export const MOCK_USER = "mock-user-owner";
 /** A seeded invitation secret that joins the Contoso organization. */
 export const MOCK_INVITATION_SECRET = "sri_mock_contoso_invitation";
-/** The GitHub numeric installation ID that the mock GitHub callback uses. */
-export const MOCK_GITHUB_INSTALLATION_ID = 51_000_001n;
 /** The origin of the mock OpenAI webhook URLs. */
 export const MOCK_API_ORIGIN = "https://sandrun.api.delino.io";
 
@@ -1008,6 +1010,8 @@ function requestPageBoundary(token: string): QueuePosition {
   const [, priorityText, seconds, nanos, requestId] = match;
   const priority = Number(priorityText) as Priority;
   if (PrioritySchema.value[priority] === undefined) throw invalidPageToken();
+  // Like the production parser, take only canonical lowercase UUID text.
+  if (!ID_CURSOR_PATTERN.test(requestId)) throw invalidPageToken();
   return {
     priority,
     queuedAt: pageTokenTimestamp(seconds, nanos),
@@ -1598,6 +1602,7 @@ export function createMockTransport(
     return states;
   };
 
+  keepLeadingByteOrderMark();
   return createRouterTransport((router) => {
     router.service(OrganizationService, {
       createOrganization(req) {
@@ -3318,6 +3323,23 @@ export function createMockTransport(
   });
 }
 
+// Workaround: Protobuf-ES decodes binary strings with a default `TextDecoder`,
+// which drops a leading U+FEFF. The router transport of the mock decodes each
+// request that way, so a handler would not see the string that the API receives
+// and stores. Scope: every Protobuf string that is decoded after a mock
+// transport is created, which only mock builds and tests do. Remove this when
+// Protobuf-ES keeps a leading U+FEFF.
+function keepLeadingByteOrderMark(): void {
+  const options = { ignoreBOM: true };
+  const decoder = new TextDecoder("utf-8", options);
+  const strictDecoder = new TextDecoder("utf-8", { ...options, fatal: true });
+  configureTextEncoding({
+    ...getTextEncoding(),
+    decodeUtf8: (bytes, strict) =>
+      (strict ? strictDecoder : decoder).decode(bytes),
+  });
+}
+
 // Mirrors the production service: a Cursor pool name is interpolated into a
 // quoted selector, so it must not contain a double quote. `api.ValidateName`
 // then rejects a blank name (Unicode `White_Space` trimming, as Go
@@ -3354,10 +3376,12 @@ function requireValidCursorPoolName(settings: {
 }
 
 // Mirrors the production service, which passes the Devin outpost name to
-// `api.ValidateName`: a blank name is rejected (trimming only detects a blank
-// name) and so is a nonblank name with a C0 or C1 control character. The check
-// runs on the raw name so a surrounding control character cannot disappear
-// before validation. The mock leaves the length and UTF-8 rules unchecked.
+// `api.ValidateName`: a blank name is rejected and so is a nonblank name with a
+// C0 or C1 control character. Unicode `White_Space` trimming, as Go
+// `strings.TrimSpace` does, only detects a blank name; `String.trim` would also
+// remove U+FEFF, which the API keeps. The control-character check runs on the
+// raw name so a surrounding control character cannot disappear before
+// validation. The mock leaves the length and UTF-8 rules unchecked.
 function requireValidDevinOutpostName(settings: {
   case: string | undefined;
   value?: unknown;
@@ -3365,7 +3389,7 @@ function requireValidDevinOutpostName(settings: {
   if (settings.case !== "devin") return;
   const outpostName =
     (settings.value as { outpostName?: string }).outpostName ?? "";
-  if (outpostName.trim() === "")
+  if (trimDisplayName(outpostName) === "")
     throw new ConnectError(
       "invalid settings.devin.outpost_name: is required",
       Code.InvalidArgument,

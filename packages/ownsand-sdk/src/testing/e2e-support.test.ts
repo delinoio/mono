@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rs, test } from "@rstest/core";
+import { OwnSandClient } from "../client.ts";
+import type { Credential } from "../connection.ts";
+import { OwnSandCredentialError } from "../errors.ts";
 import {
   CLEANUP_STEP_TIMEOUT_MS,
   type CleanupStep,
+  createSandboxWithinBudget,
   type ListedSnapshot,
+  RequestCounter,
   runCleanup,
   type SnapshotStatus,
   trackSnapshotCleanup,
   waitForSnapshotReady,
   withCleanup,
 } from "./e2e-support.ts";
-import { SnapshotState } from "@delino/ownsand-protos/v1/common_pb";
+import { BaseImage, SnapshotState } from "@delino/ownsand-protos/v1/common_pb";
+import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
+import { API_KEY, type Harness, ORG, SANDBOX, setup } from "./harness.ts";
 import { VirtualClock } from "./virtual-clock.ts";
 
 describe("runCleanup", () => {
@@ -315,7 +322,10 @@ describe("trackSnapshotCleanup", () => {
 
   /** Runs the lifecycle of the fixture with a scripted create request. */
   async function runLifecycle(options: {
-    request: (signal: AbortSignal) => Promise<{ snapshotId: string }>;
+    request: (
+      signal: AbortSignal,
+      clock: VirtualClock,
+    ) => Promise<{ snapshotId: string }>;
     pages: Record<
       string,
       { snapshots: ListedSnapshot[]; nextPageToken: string }
@@ -333,6 +343,7 @@ describe("trackSnapshotCleanup", () => {
     const ran: string[] = [];
     const snapshot = trackSnapshotCleanup({
       sandboxId: SANDBOX,
+      clock,
       list: async (pageToken) => {
         listed.push(pageToken);
         if (options.listError !== undefined) throw options.listError;
@@ -354,7 +365,9 @@ describe("trackSnapshotCleanup", () => {
             signal,
             timeoutMs: 60_000,
             pollMs: 200,
-            creation: snapshot.creation(options.request),
+            creation: snapshot.creation((signal) =>
+              options.request(signal, clock),
+            ),
           },
         );
       },
@@ -400,14 +413,45 @@ describe("trackSnapshotCleanup", () => {
         },
       },
       afterBody: async () => {
-        // A reply that arrives after the abort changes nothing.
+        // A reply that arrives after the cleanup changes nothing.
         lost.resolve({ snapshotId: "late reply" });
         await new Promise((resolve) => setTimeout(resolve, 0));
       },
     });
     expect(result.outcome).toEqual(new Error("fixture body deadline exceeded"));
     expect(result.removed).toEqual(["committed"]);
-    expect(result.snapshot.snapshotId()).toBe("");
+    expect(result.reported).toEqual([]);
+    expect(result.ran).toEqual(["deleteSandbox", "close"]);
+  });
+
+  test("deletes the snapshot of a create that succeeds after an empty lookup", async () => {
+    const result = await runLifecycle({
+      // The reply ignores the abort and arrives while the cleanup step runs.
+      request: async (_signal, clock) => {
+        await clock.sleep(3_000);
+        return { snapshotId: "late" };
+      },
+      pages: {},
+    });
+    expect(result.outcome).toEqual(new Error("fixture body deadline exceeded"));
+    expect(result.listed).toEqual([""]);
+    expect(result.removed).toEqual(["late"]);
+    expect(result.reported).toEqual([]);
+    expect(result.ran).toEqual(["deleteSandbox", "close"]);
+  });
+
+  test("deletes the snapshot of a reply that arrives between the abort and the cleanup", async () => {
+    const result = await runLifecycle({
+      request: (signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener("abort", () =>
+            resolve({ snapshotId: "late" }),
+          );
+        }),
+      pages: {},
+    });
+    expect(result.outcome).toEqual(new Error("fixture body deadline exceeded"));
+    expect(result.removed).toEqual(["late"]);
     expect(result.reported).toEqual([]);
     expect(result.ran).toEqual(["deleteSandbox", "close"]);
   });
@@ -523,5 +567,125 @@ describe("trackSnapshotCleanup", () => {
     expect(result.listed).toEqual([]);
     expect(result.removed).toEqual([]);
     expect(result.reported).toEqual([]);
+  });
+});
+
+/** Runs the fixture create of a relay-only client with the given credential. */
+function fixtureCreate(h: Harness, credential: Credential) {
+  const requests = new RequestCounter(h.api.fetch);
+  const client = new OwnSandClient({
+    origin: h.api.origin,
+    fetch: requests.fetch,
+    clock: h.clock,
+    env: {},
+    organizationId: ORG,
+    webrtc: false,
+    ...credential,
+  });
+  const lookup = rs.fn(async () => ({ sandboxId: SANDBOX }));
+  const remove = rs.fn(async (_sandboxId: string) => {});
+  const onRequest = rs.fn();
+  const reported: unknown[] = [];
+  const run = () =>
+    h.clock.run(
+      createSandboxWithinBudget({
+        create: (signal, capture) =>
+          client.createSandbox({
+            source: { baseImage: BaseImage.LINUX },
+            resources: { vcpuCount: 1, memoryMib: 512, diskGib: 1 },
+            idleTtl: 30 * 60_000,
+            signal,
+            onCreateRequest: (request) => {
+              onRequest(request);
+              capture(request);
+            },
+          }),
+        createSent: () =>
+          requests.count(`/${SandboxService.typeName}/CreateSandbox`) > 0,
+        lookup,
+        remove,
+        lookupBudgetMs: CLEANUP_STEP_TIMEOUT_MS,
+        deleteBudgetMs: CLEANUP_STEP_TIMEOUT_MS,
+        clock: h.clock,
+        onCleanupError: (error) => reported.push(error),
+      }).then(
+        () => {
+          throw new Error("the create succeeded");
+        },
+        (error: unknown) => error,
+      ),
+    );
+  return { run, lookup, remove, onRequest, reported };
+}
+
+describe("createSandboxWithinBudget", () => {
+  test.each<[string, Credential]>([
+    [
+      "a throwing access token callback",
+      {
+        accessToken: () => {
+          throw new Error("token source unavailable");
+        },
+      },
+    ],
+    ["an API key that no bearer header holds", { apiKey: "osk\ninvalid" }],
+  ])(
+    "runs no recovery when %s fails the create before it is sent",
+    async (_name, credential) => {
+      const h = setup();
+      const fixture = fixtureCreate(h, credential);
+
+      const failure = await fixture.run();
+
+      expect(fixture.onRequest).toHaveBeenCalledOnce();
+      expect(failure).toBeInstanceOf(ConnectError);
+      expect((failure as ConnectError).cause).toBeInstanceOf(
+        OwnSandCredentialError,
+      );
+      expect(h.api.calls).toHaveLength(0);
+      expect(fixture.lookup).not.toHaveBeenCalled();
+      expect(fixture.remove).not.toHaveBeenCalled();
+      expect(fixture.reported).toEqual([]);
+    },
+  );
+
+  test("recovers a create that was sent and lost", async () => {
+    const h = setup();
+    h.api.unary(SandboxService, "CreateSandbox", () => {
+      throw new ConnectError("lost", Code.Unavailable);
+    });
+    const fixture = fixtureCreate(h, { apiKey: API_KEY });
+
+    const failure = await fixture.run();
+
+    expect(failure).toBeInstanceOf(ConnectError);
+    expect((failure as ConnectError).code).toBe(Code.Unavailable);
+    expect(fixture.lookup).toHaveBeenCalledOnce();
+    expect(fixture.remove).toHaveBeenCalledOnce();
+    expect(fixture.remove.mock.calls[0]?.[0]).toBe(SANDBOX);
+    expect(fixture.reported).toEqual([]);
+  });
+
+  test("recovers a sent create whose retry fails on the credential", async () => {
+    const h = setup();
+    h.api.unary(SandboxService, "CreateSandbox", () => {
+      throw new ConnectError("lost", Code.Unavailable);
+    });
+    let calls = 0;
+    const fixture = fixtureCreate(h, {
+      accessToken: () => {
+        if (calls++ > 0) throw new Error("token source unavailable");
+        return API_KEY;
+      },
+    });
+
+    const failure = await fixture.run();
+
+    expect((failure as ConnectError).cause).toBeInstanceOf(
+      OwnSandCredentialError,
+    );
+    expect(h.api.calls).toHaveLength(1);
+    expect(fixture.lookup).toHaveBeenCalledOnce();
+    expect(fixture.remove).toHaveBeenCalledOnce();
   });
 });

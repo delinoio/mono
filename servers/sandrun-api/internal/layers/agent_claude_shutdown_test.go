@@ -198,7 +198,16 @@ func runSupervisedShutdown(ctx context.Context, s supervisedShutdown) supervised
 	select {
 	case <-out.measuring:
 	case err := <-exited:
-		return result(fmt.Sprintf("case %q: the child exited before it measured the shutdown: %v\n%s", s.caseName, err, out.String()), false)
+		// A child can print the marker and exit before this goroutine runs
+		// again, and select picks any ready case. cmd.Wait returns after it
+		// copied the output, so a missing marker here was never printed.
+		select {
+		case <-out.measuring:
+			// The exit is classified below. The buffer holds it again.
+			exited <- err
+		default:
+			return result(fmt.Sprintf("case %q: the child exited before it measured the shutdown: %v\n%s", s.caseName, err, out.String()), false)
+		}
 	case <-startup.C:
 		kill()
 		return result(fmt.Sprintf("case %q: the child did not start measuring the shutdown within %v and was killed\n%s", s.caseName, s.startup, out.String()), true)

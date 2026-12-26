@@ -27,9 +27,7 @@ test("the self-hosted Gateway uses its own Portless route", () => {
 
 test("Gateway development and tests require the console bundle", () => {
   for (const task of ["dev", "dev:gateway", "test"]) {
-    assert.deepEqual(turbo.tasks[task].dependsOn, [
-      "@apps/delino-gateway#build",
-    ]);
+    assert.deepEqual(turbo.tasks[task].dependsOn, ["@apps/gateway#build"]);
   }
 });
 
@@ -79,7 +77,7 @@ test(
       join(dir, "go"),
       `#!/bin/sh
 set -eu
-test "$1 $2 $3 $5" = "build -tags=gateway_console -o ./oss/gateway/cmd/delino-gateway"
+test "$1 $2 $3 $5" = "build -tags=gateway_console -o ./cmds/delino-gateway"
 test -f "$5/main.go"
 cat > "$4" <<'SH'
 #!/bin/sh

@@ -1,0 +1,71 @@
+# @apps/gateway
+
+## 0.4.0
+
+### Minor Changes
+
+- 9d441a2: Review large price changes on the Models page of the console. **Price changes to review** compares the current and the new price. Accept the new price or keep the current one.
+- 9d441a2: Add the Accounts page to the console. It shows what is left in each plan window of your own subscriptions, the next reset and the value of your use compared with the fee. Connect a subscription, replace a rejected key and edit a pool on the same page. An alias route can name an account pool instead of a provider.
+
+### Patch Changes
+
+- 9d441a2: Show `Error` on Provider keys for a key whose latest attempt failed, and do not count it as active. A key in cooldown also shows the cause: too many requests, a rejected key or a used-up quota.
+
+## 0.3.1
+
+### Patch Changes
+
+- 11de8f5: Name the field that a management action rejects. The error details contain a message, the path of the field and a hint, for example for an unknown field or a route to a provider that does not exist. The CLI, the console and the Gateway Cloud console show them. The error codes do not change.
+- b85f59b: Pool several of your own upstream accounts. `account.connect` registers a service, its key and the pool membership in one step, and an alias route with `Pool` uses every account of the pool that offers the model. An owned account serves only the virtual keys of its owner. `pool.set`, `pool.delete` and `pool.list` manage the pools, with tiers and the strategies `reset_soonest`, `balanced` and `ordered`.
+- 5b3445b: Show the usage windows, renewal date, fee and list value of your own subscriptions with `account.usage`. The gateway reads the documented usage APIs of OpenCode Go and MiniMax M Plan and estimates other plans from the recorded use. The `reset_soonest` strategy uses the windows, and the alert kinds `pool`, `credential` and `renewal` watch accounts and pools.
+
+## 0.3.0
+
+### Minor Changes
+
+- abc556b: Add prices, limits and capabilities from models.dev to curated providers every day, and refresh each provider's own model index automatically. A price that drops to zero or changes by more than a factor of 4 waits for a decision in `model.review` and `model.resolve`. Set `MODELS_DEV_URL` to a mirror or to `off` to stop the download.
+
+### Patch Changes
+
+- 4400eaa: Add setup presets for OpenCode Go, MiniMax M Plan, Kimi Code, Synthetic, StepFun Step Plan and Ollama Cloud. Presets name their billing kind and key page. Hosted workspaces can register every curated remote provider, including base URLs with a path.
+- 857a7b0: Price cache writes and context tiers separately, and keep manual model values when a provider sync reports different ones. `model.set` accepts `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear`.
+
+## 0.2.0
+
+### Minor Changes
+
+- 89fea0e: Let a hosted service embed the workspace pages with its own sign-in, API origin and permitted actions. The self-hosted console does not change.
+
+## 0.1.3
+
+### Patch Changes
+
+- 5beb016: Show the recorded token counts in the console Usage breakdown before filters are applied, instead of zero.
+- 0638872: Count a key rotation with an unconfirmed delivery as scheduled on the Virtual keys page, in the Scheduled rotations total, the row badge and the next rotation time.
+- 5d429af: Group the console Usage breakdown by customer and run before filters are applied, instead of listing model groups under those labels.
+- b6d6ba0: Keep the request and agent run detail panels on the latest selection when replies arrive out of order, and update them after the page refreshes, for example after **Stop run** or **Settle charge**.
+- 502fe4a: Keep the alias settings that the console form does not show, such as local-only, strategy, routing rules and route weights, when you edit an alias.
+- d6ac739: Mark an alias that failed in a Playground comparison as failed on its card, with the response status and error code.
+- 38dde24: Name a stale service with an open incident in the console Active incidents tile instead of showing "All clear".
+- 88e7b5d: Show stale and unknown services as such in the Overview workspace health card instead of reporting all models healthy.
+- 59fdbb3: Show every content and tool guard rule that applies on the Policies page of the console, for the workspace and for each virtual key. The page no longer renders guard rule patterns.
+- 80473bb: Show the real scope, kind, threshold, budget period and spend of each entry in the console Budget alerts list.
+- 7b29d5d: Show the complete workspace configuration in the console YAML card, so previewing it without edits reports no changes.
+- 0e3376c: Show the configured queue depth and deadline on the Policies page instead of `Default`.
+- 9d2f04d: Show a virtual key with an empty model or provider list as granting nothing on the Virtual keys page, instead of as All aliases.
+- 76f8ec8: Show the key cooldown on the Configuration page in seconds instead of nanoseconds.
+- 2ecdce5: Show the reported tool calls of an agent run in the run trace on the Agent runs page, with the outcome, blocking rule, duration and reporting run of each call.
+- 2eb92f0: Head the dialog of a confirmed restore or rollback "Result" instead of the preview title.
+
+## 0.1.2
+
+### Patch Changes
+
+- 2da0cdd: Keep the Gateway console on the current page and tab after a reload. Use the browser's Back and Forward buttons to return to previous views.
+- b8ed6b2: Prefill provider endpoints, key requirements and allowed API paths from the Gateway catalog. Show providers with setup defaults first and identify entries that require manual configuration.
+
+## 0.1.1
+
+### Patch Changes
+
+- a201758: Build the React and TypeScript Gateway console with Rsbuild for local development and Linux release archives. Source builds need the console build and the `gateway_console` Go tag to include the web UI.

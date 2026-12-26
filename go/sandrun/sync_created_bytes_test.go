@@ -74,7 +74,8 @@ func requireFinalProgress(t *testing.T, got []TransferProgress, sent int64, appl
 	}
 }
 
-func TestSyncCountsInspectListUploads(t *testing.T) { //nolint:paralleltest // Not parallel: the fixture sets environment variables.
+func TestSyncCountsInspectListUploads(t *testing.T) {
+	t.Parallel()
 	t.Run("new file existence check", func(t *testing.T) {
 		f := newCreatedFixture(t)
 		rec := f.recordTempLists()

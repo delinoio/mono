@@ -48,7 +48,7 @@ docker run --rm --network none -u "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
   "ghcr.io/delinoio/mono/delino-gateway:v$version" init delino-gateway
 ```
 
-See the [command reference](cmd/delino-gateway/README.md#create-a-docker-compose-installation) for the options and the [operator guide](OPERATIONS.md#docker-compose-installation) for upgrades and backups.
+See the [command reference](../../cmds/delino-gateway/README.md#create-a-docker-compose-installation) for the options and the [operator guide](OPERATIONS.md#docker-compose-installation) for upgrades and backups.
 
 ## Start a local installation
 
@@ -56,11 +56,11 @@ To set up the database and the key yourself, use the `delino-gateway` executable
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm exec turbo run build --filter=@apps/delino-gateway
-go install -tags=gateway_console ./oss/gateway/cmd/delino-gateway
+pnpm exec turbo run build --filter=@apps/gateway
+go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
-The executable runs without Node.js. For the API and CLI alone, `go install ./oss/gateway/cmd/delino-gateway` skips the console. In that build, use the CLI to sign in and skip the browser step below.
+The executable runs without Node.js. For the API and CLI alone, `go install ./cmds/delino-gateway` skips the console. In that build, use the CLI to sign in and skip the browser step below.
 
 1. Set `DATABASE_URL` to your PostgreSQL connection URL. Generate a random 32-byte installation key once, for example with `openssl rand -base64 32`. Save it in a secret manager and inject it as `MASTER_KEY` on every gateway replica. Losing the key makes the stored state unreadable.
 2. Run the following commands on the gateway host in Bash. Disable shell tracing. Use a password of 12 to 1024 bytes. Bootstrap creates an owner, organization, team and workspace once. The example discards the initial session output to avoid printing a credential.
@@ -145,22 +145,22 @@ delino-gateway setup claude-code --model coding --issue-key --dry-run
 delino-gateway setup claude-code --model coding --issue-key
 ```
 
-The command edits only your user-level configuration and keeps the other settings and a backup. It stores the key in a separate private file. To restore the previous settings, run `delino-gateway setup claude-code --undo`. Check [what each client needs](OPERATIONS.md#coding-agents) and the [options](cmd/delino-gateway/README.md#connect-a-coding-agent), for example for Gateway Cloud.
+The command edits only your user-level configuration and keeps the other settings and a backup. It stores the key in a separate private file. To restore the previous settings, run `delino-gateway setup claude-code --undo`. Check [what each client needs](OPERATIONS.md#coding-agents) and the [options](../../cmds/delino-gateway/README.md#connect-a-coding-agent), for example for Gateway Cloud.
 
 ## Let an AI agent operate the gateway
 
-`delino-gateway mcp install claude-code` registers an MCP server that shows an AI agent your accounts, usage and problems. Add `--allow manage` to let it connect accounts and issue client keys with your approval. The agent never sees a provider key. See [the command reference](cmd/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway).
+`delino-gateway mcp install claude-code` registers an MCP server that shows an AI agent your accounts, usage and problems. Add `--allow manage` to let it connect accounts and issue client keys with your approval. The agent never sees a provider key. See [the command reference](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway).
 
 ## Contributing
 
-See the [CLI guide](cmd/delino-gateway/README.md) and [Linux release instructions](packaging/README.md).
+See the [CLI guide](../../cmds/delino-gateway/README.md) and [Linux release instructions](packaging/README.md).
 
 For the source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run the gateway and workspace tests before submitting changes.
 
 ```sh
 pnpm install --frozen-lockfile
-go test ./oss/gateway/... ./protos/delino/gateway/...
-pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway --filter=@delino-gateway/gateway --filter=@delino/gateway-protos
+go test ./apps/gateway ./cmds/delino-gateway/... ./oss/gateway/... ./protos/delino/gateway/...
+pnpm exec turbo run build lint typecheck test --filter=@apps/gateway --filter=@delino-gateway/gateway --filter=@delino/gateway-protos
 pnpm check:changed
 ```
 

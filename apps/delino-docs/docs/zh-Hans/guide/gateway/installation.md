@@ -62,8 +62,8 @@ docker run --rm ghcr.io/delinoio/mono/delino-gateway:v<version> version
 git clone https://github.com/delinoio/mono.git
 cd mono
 pnpm install --frozen-lockfile
-pnpm exec turbo run build --filter=@apps/delino-gateway
-go install -tags=gateway_console ./oss/gateway/cmd/delino-gateway
+pnpm exec turbo run build --filter=@apps/gateway
+go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
 将 Go 的可执行文件目录添加到 `PATH`。`go env GOPATH` 会输出该目录的父目录；可执行文件位于其下的 `bin` 目录中。

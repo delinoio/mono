@@ -249,11 +249,3 @@ func isNetError(err error) bool {
 	var ne netErr
 	return errors.As(err, &ne)
 }
-
-// sessionEndReason returns the SessionEndReason of err, if any.
-func sessionEndReason(err error) ownsandv1.SessionEndReason {
-	if d := errorDetail(err); d != nil {
-		return d.GetSessionEndReason()
-	}
-	return ownsandv1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED
-}

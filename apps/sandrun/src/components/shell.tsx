@@ -27,7 +27,10 @@ import {
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
-import { useQuery as useReactQuery } from "@tanstack/react-query";
+import {
+  useQuery as useReactQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext } from "react";
 import { useAuth } from "../auth.tsx";
 import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL, suiteAppUrls } from "../config.ts";
@@ -49,12 +52,20 @@ import {
   Loading,
   RefreshFailedNotice,
   showsFullError,
+  usableQueryData,
 } from "./ui.tsx";
 
 interface OrgContextValue {
   organizationId: string;
   name: string;
   role: Role;
+  /**
+   * Reads the caller's role that the query cache holds now, which can be newer
+   * than `role` of the current render. A confirmation callback uses it to
+   * check the caller again just before it sends a request. Returns `undefined`
+   * when the cache has no usable organization.
+   */
+  currentRole: () => Role | undefined;
   organization: Organization;
   /** The Logto user ID of the signed-in user. */
   userId: string | undefined;
@@ -356,6 +367,7 @@ export function OrgShell({
   const auth = useAuth();
   const { t } = useI18n();
   const transport = useTransport();
+  const queryClient = useQueryClient();
   const method = OrganizationService.method.getOrganization;
   const input = { organizationId: organizationId.toLowerCase() };
   const queryOptions = createQueryOptions(method, input, { transport });
@@ -438,6 +450,12 @@ export function OrgShell({
           organizationId: organization.organizationId,
           name: organization.name,
           role,
+          currentRole: () =>
+            usableQueryData(
+              queryClient.getQueryState<GetOrganizationResponse>(
+                queryOptions.queryKey,
+              ),
+            )?.organization?.callerRole,
           organization,
           userId: auth.userId,
         }}

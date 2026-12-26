@@ -252,6 +252,7 @@
   "sandboxes.labels.list": "Rótulos",
   "sandboxes.source.baseImage": "Imagem base {image}",
   "sandboxes.source.template": "Modelo: {name}",
+  "sandboxes.source.templateWithId": "Modelo {template}: {name}",
   "sandboxes.source.snapshot": "Snapshot {id} · {time}",
   "sandboxes.createDialog.title": "Criar um sandbox",
   "sandboxes.createDialog.description": "Escolha a origem, os recursos e os limites de tempo. O TTL de inatividade e o TTL máximo começam em 60 minutos e 24 horas; altere-os se precisar.",

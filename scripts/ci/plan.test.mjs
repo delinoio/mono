@@ -19,7 +19,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import {
   ASCII_CONTROL_NAME,
-  entryPath,
   tryNamedEntry,
   writeNamedEntry,
 } from "./fixture-named-entry.mjs";
@@ -1210,7 +1209,7 @@ test("sources of single workspace packages with tasks select workspace checks", 
       const f = fixture(t);
       f.write(`${dir}/src/index.ts`);
       const selected =
-        !releaseOnlyPackageDirs.includes(dir) || dir.startsWith("oss/gateway/");
+        !releaseOnlyPackageDirs.includes(dir) || dir === "cmds/delino-gateway";
       const result = plan(f.cwd, f.base, f.commit());
       assert.equal(result.workspace, selected);
     });
@@ -1238,13 +1237,13 @@ test("task single workspace packages declare tasks and select workspace checks",
   }
   // Embedded assets and schemas select the Go checks as well as workspace tests.
   for (const path of [
-    "oss/gateway/cmd/delino-gateway/main.go",
+    "cmds/delino-gateway/main.go",
     "oss/gateway/catalog/providers.csv",
     "protos/delino/gateway/v1/hybrid_pb.ts",
     "internal/atomicfile/atomicfile.go",
     "internal/logto/logto.go",
-    "oss/gateway/console/src/main.tsx",
-    "oss/gateway/console/rsbuild.config.ts",
+    "apps/gateway/src/main.tsx",
+    "apps/gateway/rsbuild.config.ts",
     "protos/delino/gateway/v1/management.proto",
     "cmds/sandcrew-bridge/main.go",
     "cmds/sandcrew-bridge/internal/pins/pins.json",
@@ -1317,7 +1316,9 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "servers/accounts-api/internal/db/migrations/00001_billing_accounts.sql",
     "servers/gateway-api/internal/db/migrations/00001_hybrid.sql",
     "oss/delidev/internal/store/migrations/00001_devices.sql",
+    "servers/sandcrew-api/internal/db/migrations/00001_initial.sql",
     "servers/sandrun-api/internal/db/migrations/00001_core.sql",
+    "servers/ownsand-api/Dockerfile",
     "go/ownsand/relaybinding/testdata/request-digest-vectors.json",
     "servers/ownsand-api/scripts/dev.mjs",
     ".golangci.yml",

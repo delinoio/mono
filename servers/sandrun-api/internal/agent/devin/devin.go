@@ -31,8 +31,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -498,7 +500,8 @@ func operatorMessage(req *work.Request) string {
 // and stores the confirmed message on the claim, so that a retry after a failed
 // release shows no second message. An uncertain reply (no status or a 3xx
 // answer) may have delivered the message, so SandRun stores that attempt on the
-// claim too, and a retry after a failed release does not send it again. When
+// claim too, and a retry after a failed release does not send it again. This
+// includes a call that the caller canceled after it got a connection. When
 // either write fails, the Vendor remembers the request in memory and later
 // attempts skip the message and write again. A 429 or 5xx answer to the message keeps the
 // claim held for a retry until the release grace has passed since the request
@@ -553,7 +556,7 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 		// because a failing database must not hold the claim.
 		if outcome, ok := v.unstored.get(req.ID); ok {
 			v.recordMessage(ctx, cl, req, outcome)
-		} else if err := c.Do(ctx, "operator_message", http.MethodPost, base+"/operator-message", nil, map[string]string{"message": operatorMessage(req)}, nil); err != nil {
+		} else if mayHaveSent, err := postOperatorMessage(ctx, c, base, req); err != nil {
 			st := vendorhttp.Status(err)
 			transient := st == http.StatusTooManyRequests || st >= 500
 			graceElapsed := req.EndTime == nil || v.hub.Service().NowUTC().Sub(*req.EndTime) >= v.opts.ReleaseGrace
@@ -565,11 +568,16 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 				v.log.WarnContext(ctx, "devin_operator_message_given_up", slog.String("request_id", req.ID), slog.Int("status", st), slog.Duration("release_grace", v.opts.ReleaseGrace), slog.Any("error", err))
 			}
 			v.log.WarnContext(ctx, "devin_operator_message_failed", slog.String("request_id", req.ID), slog.Any("error", err))
-			// A canceled caller context proves nothing about the vendor: the call
-			// may not have left, and the release below fails too, so a later
-			// attempt still sends the message.
-			if !transient && (st == 0 || (st >= 300 && st < 400)) && ctx.Err() == nil {
-				v.recordMessage(ctx, cl, req, messageUncertain)
+			// A canceled caller context does not show whether Devin got the
+			// message. A call that never got a connection sent nothing, so the
+			// release below fails and a later attempt still sends the message.
+			// A call that got one may have delivered it, so the attempt is
+			// stored although the context has ended.
+			canceledBeforeSend := ctx.Err() != nil && st == 0 && !mayHaveSent
+			if !transient && (st == 0 || (st >= 300 && st < 400)) && !canceledBeforeSend {
+				writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), uncertainMarkTimeout)
+				v.recordMessage(writeCtx, cl, req, messageUncertain)
+				cancel()
 			}
 		} else {
 			v.recordMessage(ctx, cl, req, messageConfirmed)
@@ -608,6 +616,22 @@ func sendsOperatorMessage(req *work.Request) bool {
 // operator message that it accepts, so two instances must not release a claim
 // that sends one at the same time.
 func (v *Vendor) ReleaseNeedsExclusion(req *work.Request) bool { return sendsOperatorMessage(req) }
+
+// uncertainMarkTimeout bounds the write of an uncertain operator message,
+// which outlives a canceled caller context.
+const uncertainMarkTimeout = 5 * time.Second
+
+// postOperatorMessage shows the operator message of req. mayHaveSent reports
+// that the call got a connection, so Devin may have received the message even
+// when no reply arrived.
+func postOperatorMessage(ctx context.Context, c *vendorhttp.Client, base string, req *work.Request) (mayHaveSent bool, err error) {
+	var connected atomic.Bool
+	traced := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})
+	err = c.Do(traced, "operator_message", http.MethodPost, base+"/operator-message", nil, map[string]string{"message": operatorMessage(req)}, nil)
+	return connected.Load(), err
+}
 
 // recordMessage records a confirmed or uncertain operator message on the
 // claim. When the write fails, it remembers the request in memory, so that a

@@ -33,6 +33,7 @@ func needHardLinkedSymlinks(t *testing.T) {
 }
 
 func TestExtractPreservesHardLinkToSymlink(t *testing.T) {
+	t.Parallel()
 	needHardLinkedSymlinks(t)
 	dir := t.TempDir()
 	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
@@ -74,6 +75,7 @@ func TestExtractPreservesHardLinkToSymlink(t *testing.T) {
 // rules apply to the new name of a hard-linked symbolic link: the same target
 // text resolves from another directory.
 func TestExtractRejectsHardLinkToSymlinkOutside(t *testing.T) {
+	t.Parallel()
 	needHardLinkedSymlinks(t)
 	dir := t.TempDir()
 	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
@@ -92,6 +94,7 @@ func TestExtractRejectsHardLinkToSymlinkOutside(t *testing.T) {
 // fallback stays limited to regular files: copying would store the referent
 // of the symbolic link instead of the link.
 func TestExtractRejectsHardLinkToSymlinkWithoutLinkSupport(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: func(*os.Root, string, string) error {
 		return errors.ErrUnsupported
@@ -119,6 +122,7 @@ func TestExtractRejectsHardLinkToSymlinkWithoutLinkSupport(t *testing.T) {
 // regular file replaced is a regular-file target again, with the copy
 // fallback.
 func TestExtractHardLinkAfterSymlinkReplacedByFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: func(*os.Root, string, string) error {
 		return errors.ErrUnsupported

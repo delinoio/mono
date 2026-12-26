@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { source as consoleSource } from "@apps/delino-gateway/embed";
+import { source as consoleSource } from "@apps/gateway/embed";
 import { create } from "@bufbuild/protobuf";
 import {
   Code,
