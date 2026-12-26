@@ -160,6 +160,7 @@ import {
 } from "./api.ts";
 import { Console } from "./App.tsx";
 import type { InitialLanguage } from "delino-i18n/react";
+import { formatTime } from "./format.ts";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { ErrorNotice } from "./components/ui.tsx";
@@ -10086,15 +10087,66 @@ describe("work", () => {
   });
 
   test("dev sessions show only metadata and delete actions by role", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`);
+    // Commands, output and file contents have their own RPCs, so the route
+    // keeps them out only while it calls no dev session RPC but the listing.
+    const mock = createMockTransport();
+    const devSessionCalls = new Set<string>();
+    const record = (method: { name: string; parent: { typeName: string } }) => {
+      if (method.parent.typeName === DevSessionService.typeName)
+        devSessionCalls.add(method.name);
+    };
+    const transport: Transport = {
+      unary(method, ...args) {
+        record(method);
+        return mock.unary(method, ...args);
+      },
+      stream(method, ...args) {
+        record(method);
+        return mock.stream(method, ...args);
+      },
+    };
+    const { devSessions } = await createClient(
+      DevSessionService,
+      mock,
+    ).listDevSessions({ organizationId: MOCK_IDS.acme });
+
+    renderConsole(`/orgs/${MOCK_IDS.acme}/dev-sessions`, { transport });
     const table = await screen.findByRole("table", { name: "Dev sessions" });
-    expect(table.textContent).toContain("msvc build");
+    // Compare every cell of every row, so no other content fits in the table.
+    const id = MOCK_IDS.queuedDev;
+    await waitFor(() =>
+      expect(
+        within(table)
+          .getAllByRole("row")
+          .slice(1)
+          .map((row) =>
+            within(row)
+              .getAllByRole("cell")
+              .map((cell) => cell.textContent?.trim()),
+          ),
+      ).toEqual([
+        [
+          `msvc build ${id.slice(0, 8)}…${id.slice(-4)}`,
+          "Mina Kim (you)",
+          "windows-dev",
+          "Windows",
+          "Queued",
+          "—",
+          formatTime(devSessions[0]?.queuedAt, "en"),
+          "Delete",
+        ],
+      ]),
+    );
     expect(
       within(table).getAllByRole("button", { name: "Delete" }).length,
     ).toBe(1);
     expect(document.body.textContent).toContain(
       "shows no commands, output or files",
     );
+    await settle();
+    expect([...devSessionCalls]).toEqual([
+      DevSessionService.method.listDevSessions.name,
+    ]);
   });
 
   test("a member sees Delete only on their own active dev session, not on another member's", async () => {
