@@ -329,7 +329,7 @@ export function BillingSection() {
           <div className="actions">
             <Button
               variant={ButtonVariant.Secondary}
-              disabled={!billingAccountId || unlink.isPending || status.isError}
+              disabled={!billingAccountId || unlink.isPending}
               onClick={() => {
                 if (!billingAccountId) return;
                 const name =
