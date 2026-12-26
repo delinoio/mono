@@ -231,7 +231,7 @@ function fixture(
 function startLauncher(f, args) {
   const { child, done, reap, signalGroup } = startProcessGroup(
     process.execPath,
-    [f.launcher, ...args],
+    [...(f.nodeArgs ?? []), f.launcher, ...args],
     { cwd: f.packageDir, env: f.env },
   );
   child.stdin.end();
@@ -1266,6 +1266,88 @@ test(
     const result = await launcher.exit("the launcher");
     assert.equal(result.code, 130, result.stderr);
     assert.equal(existsSync(`${f.out}.start`), false);
+  },
+);
+
+// Signals the launcher's process group around the creation of the process that
+// becomes the development command, after the launcher's last earlier check.
+const boundarySignalPreload = `
+import { ChildProcess } from "node:child_process";
+const { BOUNDARY, BOUNDARY_SIGNAL } = process.env;
+const spawn = ChildProcess.prototype.spawn;
+ChildProcess.prototype.spawn = function (options) {
+  const command = options.args.includes("dev-command.mjs");
+  if (command && BOUNDARY === "before") process.kill(0, BOUNDARY_SIGNAL);
+  const result = spawn.call(this, options);
+  if (command && BOUNDARY === "after") process.kill(0, BOUNDARY_SIGNAL);
+  return result;
+};
+`;
+
+test(
+  "a group signal at the command start boundary prevents the start",
+  posixOnly,
+  async (t) => {
+    for (const config of [null, ProjectConfigFile.Yaml]) {
+      for (const boundary of ["before", "after"]) {
+        for (const [signal, status] of [
+          ["SIGINT", 130],
+          ["SIGTERM", 143],
+          ["SIGHUP", 129],
+          ["SIGQUIT", 131],
+        ]) {
+          const name = `${signal} ${boundary} the spawn, ${config ?? "direct"}`;
+          await t.test(name, async (t) => {
+            const f = fixture(t, {
+              config,
+              env: { BOUNDARY: boundary, BOUNDARY_SIGNAL: signal },
+            });
+            const preload = join(f.root, "boundary-signal.mjs");
+            writeFileSync(preload, boundarySignalPreload);
+            // The command would keep running if the launcher started it.
+            const result = await startLauncher(
+              { ...f, nodeArgs: ["--import", preload] },
+              ["--path=/api", ...commandArgs(0, "wait")],
+            ).exit(`the launcher to exit after ${name}`);
+            assert.equal(result.code, status, result.stderr);
+            assert.equal(existsSync(`${f.out}.start`), false);
+          });
+        }
+      }
+    }
+  },
+);
+
+test(
+  "the start gate keeps the command's arguments, environment and descriptors",
+  posixOnly,
+  async (t) => {
+    const f = fixture(t, {
+      // Names that are not shell identifiers, as package managers set them.
+      env: { "npm_config_dotted.name-part": "kept" },
+    });
+    const args = ["two words", "$HOME", "'quoted'", ""];
+    const printed = await startLauncher(f, [
+      "--path=/api",
+      "--",
+      process.execPath,
+      "-e",
+      'console.log(JSON.stringify([process.argv.slice(1), process.env["npm_config_dotted.name-part"]]))',
+      "--",
+      ...args,
+    ]).exit("the command that prints its input");
+    assert.equal(printed.code, 0, printed.stderr);
+    assert.deepEqual(JSON.parse(printed.stdout), [args, "kept"]);
+
+    // The gate's pipe does not stay open in the command.
+    const descriptor = await startLauncher(f, [
+      "--path=/api",
+      "--",
+      "/bin/sh",
+      "-c",
+      "if (: <&3) 2>/dev/null; then exit 9; fi",
+    ]).exit("the command that checks descriptor 3");
+    assert.equal(descriptor.code, 0, descriptor.stderr);
   },
 );
 
