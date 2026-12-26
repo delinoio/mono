@@ -478,7 +478,7 @@ importers:
         version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
       '@delino/byoa-react':
         specifier: workspace:*
-        version: link:../../oss/byoa/react
+        version: link:../../packages/byoa-react
       '@delino/sandcrew-protos':
         specifier: workspace:*
         version: link:../../protos/delino/sandcrew
@@ -650,14 +650,39 @@ importers:
 
   cmds/sandrun: {}
 
-  oss/byoa/react:
+  oss/delidev/firebase:
+    dependencies:
+      firebase-admin:
+        specifier: 14.6.0
+        version: 14.6.0
+      firebase-functions:
+        specifier: 7.4.1
+        version: 7.4.1(firebase-admin@14.6.0)
+    devDependencies:
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(happy-dom@21.0.4)
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  oss/gateway/dev:
+    devDependencies:
+      portless:
+        specifier: 0.18.1
+        version: 0.18.1
+
+  packages/byoa-react:
     dependencies:
       '@bufbuild/protobuf':
         specifier: 2.16.0
         version: 2.16.0
       '@delino/byoa-protocol':
         specifier: workspace:*
-        version: link:../../../protos/delino/byoa
+        version: link:../../protos/delino/byoa
     devDependencies:
       '@rsbuild/core':
         specifier: 2.3.10
@@ -696,14 +721,14 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
-  oss/byoa/tauri:
+  packages/byoa-tauri:
     dependencies:
       '@bufbuild/protobuf':
         specifier: 2.16.0
         version: 2.16.0
       '@delino/byoa-protocol':
         specifier: workspace:*
-        version: link:../../../protos/delino/byoa
+        version: link:../../protos/delino/byoa
     devDependencies:
       '@rstest/core':
         specifier: 0.12.6
@@ -717,31 +742,6 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
-
-  oss/delidev/firebase:
-    dependencies:
-      firebase-admin:
-        specifier: 14.6.0
-        version: 14.6.0
-      firebase-functions:
-        specifier: 7.4.1
-        version: 7.4.1(firebase-admin@14.6.0)
-    devDependencies:
-      '@rstest/core':
-        specifier: 0.12.6
-        version: 0.12.6(happy-dom@21.0.4)
-      '@types/node':
-        specifier: 24.19.4
-        version: 24.19.4
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  oss/gateway/dev:
-    devDependencies:
-      portless:
-        specifier: 0.18.1
-        version: 0.18.1
 
   packages/delino-auth:
     devDependencies:

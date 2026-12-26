@@ -2814,8 +2814,8 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     "internal/procgroup/procgroup_test.go",
     "protos/delino/ownsand/v1/ownsand.pb.go",
     "cmds/byoa/main_test.go",
-    "oss/byoa/react/src/index.ts",
-    "oss/byoa/tauri/src/index.ts",
+    "packages/byoa-react/src/index.ts",
+    "packages/byoa-tauri/src/index.ts",
     "pnpm-lock.yaml",
   ]) {
     assert.equal(isDelidevBuildInput(path), false, path);

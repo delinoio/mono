@@ -23,7 +23,9 @@ A `planned` path changes to an actual path in the change that creates it.
 - `protos/delino/byoa/`: the protocol schemas in `v1/`, the committed Go bindings and the npm package `@delino/byoa-protocol`.
 - `go/byoa/`: the public Go packages that run the agents and serve the protocol.
 - `cmds/byoa/`: the Go command.
-- `oss/byoa/`: the Rust crate `tauri-plugin-byoa` and the npm packages `@delino/byoa-tauri` and `@delino/byoa-react`.
+- `packages/byoa-react/`: the npm package `@delino/byoa-react`.
+- `packages/byoa-tauri/`: the npm package `@delino/byoa-tauri`.
+- `oss/byoa/`: the Rust crate `tauri-plugin-byoa`.
 
 | Component ID    | Artifact                | Kind        | Responsibility                                                                         | Status |
 | --------------- | ----------------------- | ----------- | -------------------------------------------------------------------------------------- | ------ |

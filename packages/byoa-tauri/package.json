@@ -1,34 +1,30 @@
 {
-  "name": "@delino/byoa-react",
+  "name": "@delino/byoa-tauri",
   "version": "0.1.0",
-  "description": "React hooks and components to set up and run your users' coding agents",
+  "description": "Connects a Tauri application to the byoa command",
   "license": "Apache-2.0",
   "homepage": "https://github.com/delinoio/mono/tree/main/cmds/byoa",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/delinoio/mono.git",
-    "directory": "oss/byoa/react"
+    "directory": "packages/byoa-tauri"
   },
   "type": "module",
-  "sideEffects": [
-    "*.css"
-  ],
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./src/index.ts",
       "browser": "./src/index.ts",
       "node": "./dist/index.js",
       "default": "./src/index.ts"
-    },
-    "./styles.css": "./src/styles.css"
+    }
   },
   "files": [
     "dist",
     "NOTICE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node -e \"fs.copyFileSync('src/styles.css', 'dist/styles.css')\"",
-    "playground": "rsbuild dev",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "rstest run"
   },
@@ -37,20 +33,12 @@
     "@delino/byoa-protocol": "workspace:*"
   },
   "peerDependencies": {
-    "react": "^19.0.0"
+    "@tauri-apps/api": "3.0.0-alpha.3 || 3.0.0-alpha.4"
   },
   "devDependencies": {
-    "@rsbuild/core": "2.3.10",
-    "@rsbuild/plugin-react": "2.1.1",
     "@rstest/core": "0.12.6",
-    "@testing-library/dom": "10.4.2",
-    "@testing-library/react": "16.3.3",
-    "@types/node": "24.19.4",
-    "@types/react": "19.3.4",
-    "@types/react-dom": "19.3.0",
+    "@tauri-apps/api": "3.0.0-alpha.4",
     "happy-dom": "21.0.4",
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
     "typescript": "6.0.3"
   },
   "deploy": {
@@ -62,8 +50,7 @@
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
-      },
-      "./styles.css": "./dist/styles.css"
+      }
     }
   }
 }

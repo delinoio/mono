@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the component `byoa-react` of [`byoa`](project-byoa.md): the npm package `@delino/byoa-react` at `oss/byoa/react/` (Apache-2.0).
+This contract owns the component `byoa-react` of [`byoa`](project-byoa.md): the npm package `@delino/byoa-react` at `packages/byoa-react/` (Apache-2.0).
 
 ## Runtime and Language
 

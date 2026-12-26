@@ -134,7 +134,7 @@ const e2eInputs = new Set([
 // `packages/ownsand-sdk/` is not an app dependency and stays out.
 export const e2eWorkspacePackages = [
   "apps/gateway/",
-  "oss/byoa/react/",
+  "packages/byoa-react/",
   "packages/delino-auth/",
   "packages/delino-i18n/",
   "packages/delino-ui/",
@@ -459,9 +459,7 @@ export function isDelidevBuildInput(path) {
     (/^(?:go\/byoa|internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
       !path.endsWith("_test.go")) ||
     (/^(?:apps\/delidev|cmds\/byoa|oss\/byoa)\//.test(path) &&
-      !/\.md$|\.test\.mjs$|_test\.go$/.test(path) &&
-      // The npm packages are not part of the app.
-      !/^oss\/byoa\/(?:react|tauri)\//.test(path))
+      !/\.md$|\.test\.mjs$|_test\.go$/.test(path))
   );
 }
 

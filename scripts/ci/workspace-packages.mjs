@@ -42,8 +42,6 @@ export const taskPackageDirs = ["cmds/sandcrew-bridge", "oss/gateway/dev"];
 export const workspacePackageDirs = [
   ...releaseOnlyPackageDirs,
   ...taskPackageDirs,
-  "oss/byoa/tauri",
-  "oss/byoa/react",
   "oss/delidev/firebase",
 ];
 
