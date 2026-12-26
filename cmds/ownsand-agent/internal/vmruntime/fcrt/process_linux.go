@@ -88,6 +88,10 @@ var errRecordUninterpretable = errors.New("fcrt: launch record cannot be interpr
 type procHandle interface {
 	// kill sends SIGKILL; it reports errProcessGone for an ended process.
 	kill() error
+	// unreaped checks, without a signal, that the process was not reaped
+	// yet, so that it still holds its PID. It reports errProcessGone for a
+	// reaped process.
+	unreaped() error
 	// waitExit waits up to d for the process to end and reports whether it
 	// did.
 	waitExit(d time.Duration) bool
@@ -197,8 +201,13 @@ func (p linuxProcs) open(pid int) (procHandle, error) {
 // pidfd is a process file descriptor (Linux 5.3 and later).
 type pidfd int
 
-func (f pidfd) kill() error {
-	err := unix.PidfdSendSignal(int(f), unix.SIGKILL, nil, 0)
+func (f pidfd) kill() error { return f.send(unix.SIGKILL) }
+
+// unreaped sends signal 0, which only checks that the process exists.
+func (f pidfd) unreaped() error { return f.send(0) }
+
+func (f pidfd) send(sig unix.Signal) error {
+	err := unix.PidfdSendSignal(int(f), sig, nil, 0)
 	if errors.Is(err, unix.ESRCH) {
 		return errProcessGone
 	}
@@ -381,11 +390,18 @@ func verifyLaunch(host procHost, vmDir, sandboxID string) (*ownedProcess, launch
 		return nil, skipProcessChanged, verifyIOError(fmt.Errorf("open process handle: %w", err))
 	}
 	// The PID may have been reused between the check and the open: the
-	// handle then refers to the new process. Check again, now that the
-	// handle pins the process the PID names.
+	// handle then refers to the new process. Check again after the open.
 	if reason, err := matches(); reason != "" {
 		handle.close()
 		return nil, reason, err
+	}
+	// The second check reads by PID, not through the handle. It describes
+	// the process of the handle only if that process still holds the PID
+	// after the reads. Without this proof, the exit of the handle's process
+	// says nothing about the process that the check described.
+	if err := handle.unreaped(); err != nil {
+		handle.close()
+		return nil, skipProcessChanged, verifyIOError(fmt.Errorf("confirm the process of the handle: %w", err))
 	}
 	return &ownedProcess{sandboxID: sandboxID, pid: rec.PID, handle: handle}, "", nil
 }

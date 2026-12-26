@@ -106,6 +106,15 @@ func (h *fakeHandle) kill() error {
 	return nil
 }
 
+func (h *fakeHandle) unreaped() error {
+	h.host.mu.Lock()
+	defer h.host.mu.Unlock()
+	if !h.proc.alive {
+		return errProcessGone
+	}
+	return nil
+}
+
 func (h *fakeHandle) waitExit(time.Duration) bool {
 	h.host.mu.Lock()
 	defer h.host.mu.Unlock()
@@ -127,6 +136,9 @@ type fakeHost struct {
 	// onOpen runs inside open, before the handle is bound; it simulates a
 	// PID reuse between the check and the open.
 	onOpen func(pid int)
+	// handleProc, when set, is the process that an opened handle refers to,
+	// while lookups by PID still show the process in procs.
+	handleProc *fakeProc
 	// openErr and cmdlineErr make open and cmdline fail the way an
 	// exhausted descriptor table or an unreadable /proc entry does.
 	openErr    error
@@ -200,6 +212,9 @@ func (h *fakeHost) open(pid int) (procHandle, error) {
 	p, err := h.live(pid)
 	if err != nil {
 		return nil, err
+	}
+	if h.handleProc != nil {
+		p = h.handleProc
 	}
 	return &fakeHandle{host: h, pid: pid, proc: p}, nil
 }
@@ -1212,5 +1227,84 @@ func TestStartProcessRecordsLaunchAndStopKillsChild(t *testing.T) {
 	}
 	if v.cmd != nil {
 		t.Fatal("stopped child still referenced")
+	}
+}
+
+// A handle whose process is not the one that the PID lookups describe is no
+// proof of an exit: the exit of that process must not let Delete or a reset
+// treat the VM as ended. An exit of the handle's process is visible through
+// the handle, while the lookups still show the recorded process.
+func TestMismatchedProcessHandleIsNotVerified(t *testing.T) {
+	const id = "sb1"
+	f := newFixture(t)
+	dir, recorded := f.orphan(id, 10)
+	f.host.handleProc = &fakeProc{start: 7777, alive: false}
+
+	p, reason, err := verifyLaunch(f.host, dir, id)
+	if p != nil || reason != skipProcessChanged || !errors.Is(err, errVerifyIO) {
+		t.Fatalf("verifyLaunch() = %v, %q, %v; want no process, %q and %v", p, reason, err, skipProcessChanged, errVerifyIO)
+	}
+	if err := f.r.Delete(context.Background(), id); !errors.Is(err, errVerifyIO) {
+		t.Fatalf("Delete() = %v, want %v", err, errVerifyIO)
+	}
+	if err := stopForReset(f.vms, f.host, f.r.stopTimeout, quiet()); !errors.Is(err, errVerifyIO) {
+		t.Fatalf("stopForReset() = %v, want %v", err, errVerifyIO)
+	}
+	if !f.exists(filepath.Join(dir, launchRecordFile)) {
+		t.Error("the launch record was removed")
+	}
+	if got := f.host.signalled(); len(got) != 0 {
+		t.Errorf("signalled %v, want none", got)
+	}
+	if !recorded.alive {
+		t.Error("the recorded process ended")
+	}
+
+	// A later attempt with a matching handle cleans up.
+	f.host.handleProc = nil
+	if err := f.r.Delete(context.Background(), id); err != nil {
+		t.Fatalf("Delete() after a matching verification = %v", err)
+	}
+	if f.exists(dir) {
+		t.Error("the VM directory was kept")
+	}
+}
+
+// The kernel reports a process of a pidfd as existing until it is reaped, and
+// as gone afterwards.
+func TestPidfdReportsReapedProcess(t *testing.T) {
+	cmd := exec.Command("sleep", "60")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	reaped := false
+	reap := func() {
+		if !reaped {
+			reaped = true
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}
+	defer reap()
+	handle, err := newLinuxProcs().open(cmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer handle.close()
+	if err := handle.unreaped(); err != nil {
+		t.Fatalf("unreaped() of a running process = %v", err)
+	}
+	if err := handle.kill(); err != nil {
+		t.Fatal(err)
+	}
+	if !handle.waitExit(10 * time.Second) {
+		t.Fatal("the process did not exit")
+	}
+	if err := handle.unreaped(); err != nil {
+		t.Fatalf("unreaped() of an exited, unreaped process = %v", err)
+	}
+	reap()
+	if err := handle.unreaped(); !errors.Is(err, errProcessGone) {
+		t.Fatalf("unreaped() of a reaped process = %v, want %v", err, errProcessGone)
 	}
 }
