@@ -292,6 +292,9 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	if d.Request.Output < 0 {
 		return d, errInvalid
 	}
+	if q.Workload != nil {
+		d.Request.TokenQuota = routing.SeparateTokenQuota
+	}
 	alias := routing.Alias{Workspace: ws, Name: name, Strategy: a.Strategy, LocalOnly: a.LocalOnly}
 	prices := map[routeIndex]metering.Price{}
 	quotes := map[routeIndex]metering.Quote{}
@@ -363,7 +366,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		if reason == "" {
 			remaining := s.Routing.Quota(c, now).Tokens
 			// The provider counts batch tokens apart from this quota.
-			if q.Workload != nil {
+			if d.Request.TokenQuota == routing.SeparateTokenQuota {
 				remaining = nil
 			}
 			switch {

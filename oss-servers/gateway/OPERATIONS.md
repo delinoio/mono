@@ -346,7 +346,7 @@ The provider runs the model that each line of a batch input file names, so the g
 - Upload it with the `batch` purpose. Every line must be a request with `url` and `body`, and every `body.model` must be the same provider model ID. Other files are refused as `invalid_request`.
 - Create the batch without `model`. The gateway checks the file's model against the grants of the key and needs token rates for it, from a route or the model catalog of the file's provider. `AllowUnknownPrice` does not apply. Files that you uploaded before the gateway checked batch input must be uploaded again.
 - Uploads, creates and status reads still use the routes of `DefaultAlias`. The key must be able to use that alias and the model in the file.
-- The create reserves the estimate of the whole file against every limit, including token limits, and holds no concurrency while the batch runs. The request has `Unsettled` set to true.
+- The create reserves the estimate of the whole file against every limit, including token limits, and holds no concurrency while the batch runs. The request has `Unsettled` set to true. The remaining tokens that the provider reports for its rate limit do not stop a batch, because the provider counts batch tokens apart. The remaining requests still apply.
 - Read the batch, or list batches, through the gateway after it ends. The first such read records the usage that the provider reports for the key and the file's model, at your rates when the batch was created. A provider batch discount is not applied. The gateway does not poll in the background.
 - A final batch that completed no request releases the reservation. If a final batch reports no usage otherwise, or nobody reads it while you have access, [reconcile the request](#incident-response).
 

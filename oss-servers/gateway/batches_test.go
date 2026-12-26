@@ -29,6 +29,7 @@ type batchVendor struct {
 	files    int
 	batches  int
 	statuses map[string]string // upstream batch ID to the fields of its status
+	headers  map[string]string // added to every response
 }
 
 func (v *batchVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +38,9 @@ func (v *batchVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer v.mu.Unlock()
 	v.calls = append(v.calls, r.Method+" "+r.URL.Path+" "+string(body))
 	w.Header().Set("Content-Type", "application/json")
+	for name, value := range v.headers {
+		w.Header().Set(name, value)
+	}
 	batch := func(id string) string {
 		fields := v.statuses[id]
 		if fields == "" {
@@ -379,4 +383,20 @@ func TestBatchEndWithoutUsage(t *testing.T) {
 			t.Error("pending batches", s.Batches)
 		}
 	})
+}
+
+// The provider counts batch tokens apart from its rate limit, so an empty token
+// counter must not stop a batch. The request counter still does.
+func TestBatchProviderQuota(t *testing.T) {
+	t.Parallel()
+	f := newBatchFixture(t)
+	first, second := f.id(f.upload(batchLines("granted-model"))), f.id(f.upload(batchLines("granted-model")))
+	// The response of this create reports the counters of the batch route.
+	f.vendor.headers = map[string]string{"X-Ratelimit-Remaining-Tokens": "0", "X-Ratelimit-Reset-Tokens": "1h", "X-Ratelimit-Remaining-Requests": "1", "X-Ratelimit-Reset-Requests": "1h"}
+	f.id(f.create(first))
+	f.vendor.headers = map[string]string{"X-Ratelimit-Remaining-Requests": "0", "X-Ratelimit-Reset-Requests": "1h"}
+	f.id(f.create(second))
+	if w := f.create(second); w.Code != http.StatusTooManyRequests || f.vendor.count("POST /v1/batches") != 2 {
+		t.Fatal("exhausted request quota", w.Code, w.Header().Get("X-Delino-Gateway-Code"), f.vendor.count("POST /v1/batches"))
+	}
 }

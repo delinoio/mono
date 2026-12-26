@@ -154,12 +154,10 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 			slog.Info("resource grant lapsed before dispatch", "request_id", op.id)
 			return err
 		}
-		tokens := d.decision.Admission.Candidates[d.index].Tokens
-		if d.request.Workload != nil {
-			// The provider counts batch tokens apart from its rate limit quota.
-			tokens = 0
+		if d.decision.Request.TokenQuota == routing.SeparateTokenQuota {
+			return s.Routing.ConsumeRequest(c, now)
 		}
-		return s.Routing.Consume(c, tokens, now)
+		return s.Routing.Consume(c, d.decision.Admission.Candidates[d.index].Tokens, now)
 	})
 	if err != nil {
 		return err

@@ -38,7 +38,7 @@ func (g *gateway) settle(ctx context.Context, id string, a keys.Access, req rout
 		for _, prior := range append(slices.Clone(tried), c) {
 			// A marker for a refused credential names no route.
 			if prior.Model != "" {
-				recovery = routing.Sooner(recovery, s.Routing.Recovery(prior, 0, now))
+				recovery = routing.Sooner(recovery, s.Routing.RecoveryFor(req, prior, 0, now))
 			}
 		}
 		return nil

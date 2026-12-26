@@ -244,6 +244,15 @@ func throttleWait(h http.Header, now time.Time) time.Duration {
 // be selected again for a request of the given size. It is zero when no such
 // limit applies, or when the provider rejected the credential itself.
 func (s *State) Recovery(c Candidate, tokens int64, now time.Time) time.Time {
+	return s.recovery(c, tokens, SharedTokenQuota, now)
+}
+
+// RecoveryFor is Recovery for the kind of token quota that req uses.
+func (s *State) RecoveryFor(req Request, c Candidate, tokens int64, now time.Time) time.Time {
+	return s.recovery(c, tokens, req.TokenQuota, now)
+}
+
+func (s *State) recovery(c Candidate, tokens int64, quota TokenQuota, now time.Time) time.Time {
 	var at time.Time
 	if until := s.Cooldown(c, now); until != nil {
 		b := s.Block(c, now)
@@ -252,7 +261,7 @@ func (s *State) Recovery(c Candidate, tokens int64, now time.Time) time.Time {
 		}
 		at = *until
 	}
-	q := s.Quota(c, now)
+	q := s.quotaFor(c, quota, now)
 	if q.Requests != nil && *q.Requests <= 0 && q.RequestsReset.After(at) {
 		at = q.RequestsReset
 	}
@@ -273,7 +282,7 @@ func (s *State) RetryAt(req Request, c Candidate, p Policy, now time.Time) time.
 			return time.Time{}
 		}
 	}
-	return s.Recovery(c, req.Input+req.Output, now)
+	return s.RecoveryFor(req, c, req.Input+req.Output, now)
 }
 
 // RetryAt reports the soonest recovery among the denied candidates.
