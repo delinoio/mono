@@ -11,7 +11,6 @@ import {
 import { Select, SelectOption } from "delino-ui/select";
 import { TextField } from "delino-ui/text-field";
 import {
-  AgentVendor,
   GuestOs,
   NetworkMode,
   Priority,
@@ -22,11 +21,7 @@ import {
   RunnerProfileService,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { useMemo, useRef, useState } from "react";
-import {
-  invalidateOrganizationDevSessions,
-  resetWorkLists,
-  useAgentIntegrations,
-} from "../api.ts";
+import { invalidateOrganizationDevSessions, resetWorkLists } from "../api.ts";
 import { SetupEmpty, SetupStep } from "../components/setup.tsx";
 import { useOrg } from "../components/shell.tsx";
 import {
@@ -35,16 +30,13 @@ import {
   CopyValue,
   Empty,
   FormDialog,
-  Loading,
   PageHeader,
   QueryBoundary,
   StateBadge,
-  showsFullError,
   usableQueryData,
 } from "../components/ui.tsx";
 import {
   clearedTtlComparisonError,
-  CODEX_GUEST_OS_UNAVAILABLE,
   emptyProfileForm,
   formFromProfile,
   HOUR_MS,
@@ -60,13 +52,7 @@ import {
   profileUpdateMask,
   SourceKind,
 } from "../forms.ts";
-import {
-  enumLabel,
-  formatDuration,
-  guestOsName,
-  labels,
-  vendorName,
-} from "../format.ts";
+import { enumLabel, formatDuration, guestOsName, labels } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
 import {
@@ -75,15 +61,10 @@ import {
   useRunnerProfiles,
 } from "../runner-profiles.ts";
 import { useOpenerFocus } from "../use-opener-focus.ts";
-import { getVerifiedCodexGuestOses } from "../verified-codex-guest-oses.ts";
 
 const ALL_WORKLOADS = "all";
 
-const KINDS = [
-  WorkloadKind.GITHUB_JOB,
-  WorkloadKind.AGENT_SESSION,
-  WorkloadKind.DEV_SESSION,
-];
+const KINDS = [WorkloadKind.GITHUB_JOB, WorkloadKind.DEV_SESSION];
 // Windows stays out of the choices: OwnSand Windows guests need NONE
 // networking and SandRun requires OUTBOUND, so the API rejects Windows
 // profiles. A saved Windows profile still opens in the dialog and must move
@@ -130,29 +111,6 @@ export function ProfilesPage() {
   const queryClient = useQueryClient();
   const admin = can(role, Permission.ManageRunnerProfiles);
   const list = useRunnerProfiles(organizationId);
-  const agentIntegrations = useAgentIntegrations(organizationId);
-  const {
-    integrations,
-    hasTokenCycle,
-    query: integrationQuery,
-  } = agentIntegrations;
-  const integrationsUnavailable =
-    hasTokenCycle || showsFullError(integrationQuery);
-  const integrationNames = useMemo(
-    () =>
-      new Map(
-        integrationsUnavailable
-          ? []
-          : integrations.map((i) => [
-              i.agentIntegrationId,
-              t("profiles.integrationName", {
-                name: i.name,
-                vendor: vendorName(i.vendor, t),
-              }),
-            ]),
-      ),
-    [integrations, integrationsUnavailable, t],
-  );
   const transport = useTransport();
   const remove = useMutation(RunnerProfileService.method.deleteRunnerProfile, {
     transport,
@@ -217,14 +175,6 @@ export function ProfilesPage() {
           ) : undefined
         }
       />
-      {integrationQuery.error ? (
-        <QueryBoundary
-          query={integrationQuery}
-          loading={t("profiles.loadingIntegrations")}
-        >
-          {() => null}
-        </QueryBoundary>
-      ) : null}
       <QueryBoundary
         query={list}
         loading={t("profiles.loading")}
@@ -349,15 +299,6 @@ export function ProfilesPage() {
                             />
                           </span>
                         ) : null}
-                        {p.workloadKind === WorkloadKind.AGENT_SESSION ? (
-                          <span className="muted profile-integration">
-                            {t("profiles.item.integration", {
-                              name:
-                                integrationNames.get(p.agentIntegrationId) ??
-                                p.agentIntegrationId,
-                            })}
-                          </span>
-                        ) : null}
                         {p.workloadKind === WorkloadKind.DEV_SESSION ? (
                           <span className="muted">
                             {rich("profiles.item.workspace", {
@@ -410,7 +351,6 @@ export function ProfilesPage() {
       {editOpen && editing !== undefined ? (
         <ProfileDialog
           profile={editing === "new" ? undefined : editing}
-          agentIntegrations={agentIntegrations}
           canSubmitProfile={canSubmitProfile}
           onClose={() => setEditing(undefined)}
         />
@@ -440,12 +380,10 @@ export function ProfilesPage() {
 /** The create and edit dialog of a runner profile. */
 function ProfileDialog({
   profile,
-  agentIntegrations,
   canSubmitProfile,
   onClose,
 }: {
   profile: RunnerProfile | undefined;
-  agentIntegrations: ReturnType<typeof useAgentIntegrations>;
   canSubmitProfile: (profile: RunnerProfile) => boolean;
   onClose: () => void;
 }) {
@@ -461,8 +399,6 @@ function ProfileDialog({
   const [values, setValues] = useState<ProfileFormValues>(initial);
   const [errors, setErrors] = useState<ProfileErrors>({});
   const warmCountDraft = useRef<NumberInputDraft>(null);
-  const { integrations, hasNextPage, hasTokenCycle, isLoadingMore, query } =
-    agentIntegrations;
   const transport = useTransport();
   const createProfile = useMutation(
     RunnerProfileService.method.createRunnerProfile,
@@ -524,43 +460,6 @@ function ProfileDialog({
     set("guestOs", guestOs);
     setErrors((e) => ({ ...e, workspacePath: undefined }));
   };
-  const integrationsUnavailable = hasTokenCycle || showsFullError(query);
-  const integrationVendor = (id: string) =>
-    integrationsUnavailable
-      ? undefined
-      : integrations.find((i) => i.agentIntegrationId === id)?.vendor;
-  const vendor = integrationVendor(values.agentIntegrationId);
-  const agentSession = values.workloadKind === WorkloadKind.AGENT_SESSION;
-  const codexGuestOses = getVerifiedCodexGuestOses();
-  const guestOsOptions =
-    agentSession && vendor === AgentVendor.OPENAI_CODEX
-      ? codexGuestOses
-      : GUEST_OSES;
-  const guestOsUnavailable = guestOsOptions.length === 0;
-  const setAgentSelection = (
-    workloadKind: WorkloadKind,
-    integrationId: string,
-  ) => {
-    setValues((current) => ({
-      ...current,
-      workloadKind,
-      agentIntegrationId: integrationId,
-      guestOs:
-        workloadKind === WorkloadKind.AGENT_SESSION &&
-        integrationVendor(integrationId) === AgentVendor.OPENAI_CODEX &&
-        !codexGuestOses.includes(current.guestOs)
-          ? GuestOs.UNSPECIFIED
-          : current.guestOs,
-    }));
-    setErrors((current) => ({
-      ...current,
-      workloadKind: undefined,
-      agentIntegrationId: undefined,
-      guestOs: undefined,
-      sourceKind: undefined,
-      maxQueueWaitMinutes: undefined,
-    }));
-  };
   const creating = profile === undefined;
   // Translate at render so the errors follow the selected language.
   const errorText = localizeProfileErrors(errors, i18n);
@@ -583,20 +482,13 @@ function ProfileDialog({
       submitLabel={
         creating ? t("profiles.dialog.createSubmit") : t("common.saveChanges")
       }
-      submitDisabled={
-        agentSession &&
-        (query.isPending ||
-          integrationsUnavailable ||
-          (values.agentIntegrationId !== "" && vendor === undefined) ||
-          guestOsUnavailable)
-      }
       onSubmit={async (opening) => {
         if (!can(role, Permission.ManageRunnerProfiles)) return;
         if (profile !== undefined && !canSubmitProfile(profile)) return;
         const submitted = warmCountDraft.current?.isInvalid()
           ? { ...values, warmCount: null }
           : values;
-        const found = profileErrors(submitted, vendor);
+        const found = profileErrors(submitted);
         if (Object.keys(found).length > 0) {
           setErrors(found);
           return;
@@ -637,11 +529,7 @@ function ProfileDialog({
           label={t("profiles.dialog.workloadKind")}
           value={String(values.workloadKind)}
           onValueChange={(v) =>
-            v &&
-            setAgentSelection(
-              Number(v) as WorkloadKind,
-              values.agentIntegrationId,
-            )
+            v && set("workloadKind", Number(v) as WorkloadKind)
           }
           disabled={!creating}
         >
@@ -654,80 +542,20 @@ function ProfileDialog({
         <Select
           label={t("common.column.guestOs")}
           value={
-            guestOsOptions.includes(values.guestOs)
-              ? String(values.guestOs)
-              : null
+            GUEST_OSES.includes(values.guestOs) ? String(values.guestOs) : null
           }
-          placeholder={
-            guestOsUnavailable
-              ? t("profiles.dialog.guestOsUnavailable")
-              : t("profiles.dialog.guestOsPlaceholder")
-          }
+          placeholder={t("profiles.dialog.guestOsPlaceholder")}
+          description={t("profiles.dialog.guestOsWindowsNotice")}
           onValueChange={(v) => v && setGuestOs(Number(v) as GuestOs)}
-          disabled={guestOsUnavailable}
-          description={
-            guestOsUnavailable
-              ? t(CODEX_GUEST_OS_UNAVAILABLE)
-              : t("profiles.dialog.guestOsWindowsNotice")
-          }
           error={errorText.guestOs}
         >
-          {guestOsOptions.map((g) => (
+          {GUEST_OSES.map((g) => (
             <SelectOption key={g} value={String(g)}>
               {guestOsName(g, t)}
             </SelectOption>
           ))}
         </Select>
       </div>
-      {agentSession ? (
-        <QueryBoundary
-          query={query}
-          loading={t("profiles.loadingIntegrations")}
-        >
-          {() => (
-            <>
-              {isLoadingMore ? (
-                <Loading label={t("profiles.loadingIntegrations")} />
-              ) : null}
-              {!creating &&
-              values.agentIntegrationId !== "" &&
-              vendor === undefined &&
-              !hasNextPage &&
-              !query.isFetching &&
-              query.error === null ? (
-                <div className="notice notice-error" role="alert">
-                  <p>{t("profiles.dialog.savedIntegrationMissing")}</p>
-                </div>
-              ) : null}
-              <Select
-                label={t("profiles.dialog.agentIntegration")}
-                value={
-                  values.agentIntegrationId === ""
-                    ? null
-                    : values.agentIntegrationId
-                }
-                onValueChange={(v) =>
-                  v && setAgentSelection(values.workloadKind, v)
-                }
-                error={errorText.agentIntegrationId}
-                disabled={!creating || hasTokenCycle}
-              >
-                {integrations.map((i) => (
-                  <SelectOption
-                    key={i.agentIntegrationId}
-                    value={i.agentIntegrationId}
-                  >
-                    {t("profiles.integrationName", {
-                      name: i.name,
-                      vendor: vendorName(i.vendor, t),
-                    })}
-                  </SelectOption>
-                ))}
-              </Select>
-            </>
-          )}
-        </QueryBoundary>
-      ) : null}
       {values.workloadKind === WorkloadKind.DEV_SESSION ? (
         <TextField
           label={t("profiles.dialog.workspacePath")}

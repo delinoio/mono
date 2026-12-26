@@ -60,7 +60,7 @@ func TestCancelRequestExpectedStartAttempts(t *testing.T) {
 func TestListRequestsFilters(t *testing.T) {
 	const (
 		job     = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
-		agent   = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
+		dev     = sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION
 		normal  = sandrunv1.Priority_PRIORITY_NORMAL
 		queued  = sandrunv1.RequestState_REQUEST_STATE_QUEUED
 		start   = sandrunv1.RequestState_REQUEST_STATE_STARTING
@@ -76,10 +76,10 @@ func TestListRequestsFilters(t *testing.T) {
 	for _, r := range []*sandrunv1.Request{
 		{RequestId: "other-org", OrganizationId: other, RunnerProfileId: firstListProfile, Kind: job, State: ended},
 		{RequestId: "second-job", OrganizationId: org, RunnerProfileId: secondListProfile, Kind: job, State: running, Priority: normal, QueuedAt: earlier},
-		{RequestId: "first-agent", OrganizationId: org, RunnerProfileId: firstListProfile, Kind: agent, State: start, Priority: normal, QueuedAt: later},
-		{RequestId: "second-agent", OrganizationId: org, RunnerProfileId: secondListProfile, Kind: agent, State: queued, Priority: normal, QueuedAt: later},
+		{RequestId: "first-dev", OrganizationId: org, RunnerProfileId: firstListProfile, Kind: dev, State: start, Priority: normal, QueuedAt: later},
+		{RequestId: "second-dev", OrganizationId: org, RunnerProfileId: secondListProfile, Kind: dev, State: queued, Priority: normal, QueuedAt: later},
 		{RequestId: "first-job", OrganizationId: org, RunnerProfileId: firstListProfile, Kind: job, State: ended, EndedAt: later},
-		{RequestId: "unspecified", OrganizationId: org, RunnerProfileId: secondListProfile, Kind: agent},
+		{RequestId: "unspecified", OrganizationId: org, RunnerProfileId: secondListProfile, Kind: dev},
 	} {
 		s.AddRequest(r)
 	}
@@ -89,8 +89,8 @@ func TestListRequestsFilters(t *testing.T) {
 		req  *sandrunv1.ListRequestsRequest
 		want []string
 	}{
-		{"default open states", &sandrunv1.ListRequestsRequest{}, []string{"second-job", "first-agent", "second-agent"}},
-		{"profile", &sandrunv1.ListRequestsRequest{RunnerProfileId: strings.ToUpper(firstListProfile), IncludeEnded: true}, []string{"first-agent", "first-job"}},
+		{"default open states", &sandrunv1.ListRequestsRequest{}, []string{"second-job", "first-dev", "second-dev"}},
+		{"profile", &sandrunv1.ListRequestsRequest{RunnerProfileId: strings.ToUpper(firstListProfile), IncludeEnded: true}, []string{"first-dev", "first-job"}},
 		{"kind", &sandrunv1.ListRequestsRequest{Kind: job, IncludeEnded: true}, []string{"second-job", "first-job"}},
 		{"ended", &sandrunv1.ListRequestsRequest{States: []sandrunv1.RequestState{ended}}, []string{"first-job"}},
 		{"ended with include_ended", &sandrunv1.ListRequestsRequest{States: []sandrunv1.RequestState{ended}, IncludeEnded: true}, []string{"first-job"}},

@@ -6,11 +6,6 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import {
-  type AgentIntegration,
-  AgentIntegrationService,
-  ListAgentIntegrationsRequestSchema,
-} from "@delino/sandrun-protos/v1/agent_integration_pb";
-import {
   type ApiKey,
   ApiKeyService,
   ListApiKeysRequestSchema,
@@ -115,10 +110,6 @@ export interface SandRunIterators {
     request: PageRequest<typeof ListGitHubInstallationsRequestSchema>,
     options?: CallOptions,
   ): AsyncGenerator<GitHubInstallation, void, undefined>;
-  agentIntegrations(
-    request: PageRequest<typeof ListAgentIntegrationsRequestSchema>,
-    options?: CallOptions,
-  ): AsyncGenerator<AgentIntegration, void, undefined>;
   runnerProfiles(
     request: PageRequest<typeof ListRunnerProfilesRequestSchema>,
     options?: CallOptions,
@@ -155,7 +146,6 @@ export interface SandRunServices {
   readonly members: Client<typeof MemberService>;
   readonly ownSandLink: Client<typeof OwnSandLinkService>;
   readonly gitHub: Client<typeof GitHubService>;
-  readonly agentIntegrations: Client<typeof AgentIntegrationService>;
   readonly runnerProfiles: Client<typeof RunnerProfileService>;
   readonly work: Client<typeof WorkService>;
   readonly apiKeys: Client<typeof ApiKeyService>;
@@ -170,7 +160,6 @@ export function createSandRunServices(transport: Transport): SandRunServices {
     members: createClient(MemberService, transport),
     ownSandLink: createClient(OwnSandLinkService, transport),
     gitHub: createClient(GitHubService, transport),
-    agentIntegrations: createClient(AgentIntegrationService, transport),
     runnerProfiles: createClient(RunnerProfileService, transport),
     work: createClient(WorkService, transport),
     apiKeys: createClient(ApiKeyService, transport),
@@ -215,14 +204,6 @@ export function createSandRunIterators(
         (r, o) => s.gitHub.listGitHubInstallations(r, o),
         request,
         (res) => res.installations,
-        options,
-      ),
-    agentIntegrations: (request, options) =>
-      paginate(
-        ListAgentIntegrationsRequestSchema,
-        (r, o) => s.agentIntegrations.listAgentIntegrations(r, o),
-        request,
-        (res) => res.integrations,
         options,
       ),
     runnerProfiles: (request, options) =>
@@ -296,7 +277,6 @@ export class SandRunClient implements SandRunServices {
   readonly members: Client<typeof MemberService>;
   readonly ownSandLink: Client<typeof OwnSandLinkService>;
   readonly gitHub: Client<typeof GitHubService>;
-  readonly agentIntegrations: Client<typeof AgentIntegrationService>;
   readonly runnerProfiles: Client<typeof RunnerProfileService>;
   readonly work: Client<typeof WorkService>;
   readonly apiKeys: Client<typeof ApiKeyService>;
@@ -324,7 +304,6 @@ export class SandRunClient implements SandRunServices {
     this.members = services.members;
     this.ownSandLink = services.ownSandLink;
     this.gitHub = services.gitHub;
-    this.agentIntegrations = services.agentIntegrations;
     this.runnerProfiles = services.runnerProfiles;
     this.work = services.work;
     this.apiKeys = services.apiKeys;

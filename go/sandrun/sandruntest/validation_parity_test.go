@@ -130,6 +130,7 @@ func TestCreateRunnerProfileRequiredEnums(t *testing.T) {
 		guestOS sandrunv1.GuestOs
 		wantErr string
 	}{
+		{"retired workload kind", sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, linux, "invalid workload_kind: must be GITHUB_JOB or DEV_SESSION"},
 		{"undefined workload kind", 99, linux, "invalid workload_kind: must be a defined WorkloadKind value"},
 		{"negative workload kind", -1, linux, "invalid workload_kind: must be a defined WorkloadKind value"},
 		{"undefined guest OS", dev, 99, "invalid guest_os: must be a defined GuestOs value"},
@@ -153,7 +154,6 @@ func TestCreateRunnerProfileDefaultPriority(t *testing.T) {
 	const (
 		job     = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB
 		dev     = sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION
-		agent   = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION
 		high    = sandrunv1.Priority_PRIORITY_HIGH
 		normal  = sandrunv1.Priority_PRIORITY_NORMAL
 		low     = sandrunv1.Priority_PRIORITY_LOW
@@ -191,7 +191,6 @@ func TestCreateRunnerProfileDefaultPriority(t *testing.T) {
 	}{
 		{"github-job-default", job, unset, high},
 		{"dev-session-default", dev, unset, normal},
-		{"agent-session-default", agent, unset, normal},
 		{"explicit-low-github-job", job, low, low},
 		{"explicit-high-dev-session", dev, high, high},
 		{"explicit-normal-github-job", job, normal, normal},

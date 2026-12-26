@@ -28,7 +28,6 @@ void bootstrap({
     const mock = await import("./mock/mock-api.ts");
     return {
       transport: mock.createMockTransport({
-        agentIntegrationPageSize: 200,
         runnerProfileCount: 201,
       }),
       queryClient: mock.createMockQueryClient(),

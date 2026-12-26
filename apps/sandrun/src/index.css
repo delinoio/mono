@@ -424,7 +424,7 @@ h2 {
 
 .integration-summary-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   margin-bottom: 20px;
 }
@@ -541,11 +541,9 @@ h2 {
   overflow-wrap: anywhere;
 }
 
-.agent-integration-title,
 .api-key-title,
 .github-installation-title,
 .profile-workspace-path,
-.profile-integration,
 .profile-title {
   overflow-wrap: anywhere;
 }

@@ -40,17 +40,8 @@ import {
   type ListApiKeysRequest,
   ListApiKeysResponseSchema,
 } from "@delino/sandrun-protos/v1/api_key_pb";
-import {
-  AgentIntegrationService,
-  DeleteAgentIntegrationRequestSchema,
-  ListAgentIntegrationsRequestSchema,
-  type ListAgentIntegrationsResponse,
-  ListAgentIntegrationsResponseSchema,
-  UpdateAgentIntegrationRequestSchema,
-} from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { AuditAction, AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import {
-  AgentVendor,
   ApiKeyState,
   GitHubInstallationState,
   GuestOs,
@@ -60,6 +51,7 @@ import {
   RequestState,
   Role,
   RunnerState,
+  WorkloadKind,
 } from "@delino/sandrun-protos/v1/common_pb";
 import {
   DevSessionService,
@@ -80,7 +72,6 @@ import {
 } from "@delino/sandrun-protos/v1/member_pb";
 import {
   type GetOrganizationResponse,
-  GetOrganizationResponseSchema,
   ListOrganizationsResponseSchema,
   type Organization,
   OrganizationService,
@@ -94,7 +85,6 @@ import {
 } from "@delino/sandrun-protos/v1/ownsand_link_pb";
 import {
   type CreateRunnerProfileRequest,
-  CreateRunnerProfileRequestSchema,
   type ListRunnerProfilesRequest,
   type ListRunnerProfilesResponse,
   RunnerProfileService,
@@ -137,7 +127,6 @@ import {
 } from "../e2e/organization-creation-fixture.ts";
 import { omitOrganizationResponse } from "../e2e/organization-response-fixture.ts";
 import { ACME_UUID_SPELLINGS } from "../e2e/organization-switcher-fixture.ts";
-import { pagedProfileIntegrations } from "../e2e/profile-integration-fixture.ts";
 import { requestCancellationFixture } from "../e2e/request-cancellation-fixture.ts";
 import { runnerGroupFixture } from "../e2e/runner-group-transport.ts";
 import {
@@ -175,17 +164,6 @@ import {
 import { organizationPages } from "./mock/organization-pages.ts";
 import { externalNavigation } from "./navigation.ts";
 import { refreshRunnerProfiles } from "./runner-profiles.ts";
-import { getVerifiedCodexGuestOses } from "./verified-codex-guest-oses.ts";
-import * as actualCodexGuestOses from "./verified-codex-guest-oses.ts" with {
-  rstest: "importActual",
-};
-
-rs.mock(import("./verified-codex-guest-oses.ts"), () => ({
-  getVerifiedCodexGuestOses: rs.fn(
-    actualCodexGuestOses.getVerifiedCodexGuestOses,
-  ),
-}));
-
 /**
  * The query clients that the current test created. React Query keeps an
  * unused query or mutation for its `gcTime` (5 minutes by default) behind a
@@ -350,8 +328,6 @@ const UNMOUNTED_ON_DISMISSAL: ReadonlySet<string> = new Set([
   "Create a runner profile",
   editProfile.title,
   "Change the runner group",
-  "Create an agent integration",
-  "Edit claude-team",
 ]);
 
 async function type(element: HTMLElement, value: string) {
@@ -3708,7 +3684,6 @@ describe("integrations", () => {
         ),
       ).toBeTruthy();
       expect(screen.getByText("acme-robotics · Active")).toBeTruthy();
-      expect(screen.getByText("claude-team · Claude Code")).toBeTruthy();
       expect(mutations).toEqual([]);
 
       await refreshRole(Role.ADMIN);
@@ -3747,935 +3722,6 @@ describe("integrations", () => {
     await click(form.getByRole("button", { name: opening.action }));
     expect(mutations).toEqual(["SetOwnSandLink"]);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  test("translates visible agent integration errors when the language changes", async () => {
-    const initial = await loadInitialLanguage(["en-US"]);
-    let i18n: I18nState | undefined;
-    const { transport, calls } = gatedTransport("CreateAgentIntegration");
-    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
-      transport,
-      i18n: { initial, onState: (state) => (i18n = state) },
-    });
-    await click(
-      await screen.findByRole("button", { name: "Create agent integration" }),
-    );
-    const form = within(
-      await screen.findByRole("dialog", {
-        name: "Create an agent integration",
-      }),
-    );
-    await click(form.getByRole("combobox", { name: "Vendor" }));
-    await click(await screen.findByRole("option", { name: "Cursor" }));
-    // A blank name, pool name and credential: one error with a limit, one with
-    // no value and one that names a credential.
-    await click(form.getByRole("button", { name: "Create integration" }));
-    expect(form.getByText("Enter a name of 1 to 64 characters.")).toBeTruthy();
-    expect(
-      form.getByText("Enter the Cursor self-hosted pool name."),
-    ).toBeTruthy();
-    expect(form.getByText("Enter the service account API key.")).toBeTruthy();
-
-    await act(async () => {
-      await i18n!.setLanguage("ko");
-    });
-    await settle();
-
-    // The dialog stays open with its draft and shows the Korean errors.
-    const korean = within(
-      await screen.findByRole("dialog", { name: "에이전트 연동 만들기" }),
-    );
-    expect(korean.getByText("이름은 1~64자로 입력하세요.")).toBeTruthy();
-    expect(
-      korean.getByText("Cursor 자체 호스팅 풀 이름을 입력하세요."),
-    ).toBeTruthy();
-    expect(korean.getByText("서비스 계정 API 키를 입력하세요.")).toBeTruthy();
-    expect(
-      korean.getByRole("combobox", { name: "공급업체" }).textContent,
-    ).toContain("Cursor");
-    expect(
-      screen.queryByText("Enter a name of 1 to 64 characters."),
-    ).toBeNull();
-    expect(
-      screen.queryByText("Enter the Cursor self-hosted pool name."),
-    ).toBeNull();
-    expect(screen.queryByText("Enter the service account API key.")).toBeNull();
-    expect(calls).toHaveLength(0);
-  });
-
-  describe("stale agent integration dialogs", () => {
-    const stale = [
-      {
-        action: "Edit",
-        title: "Edit claude-team",
-        role: "dialog",
-        submit: "Save changes",
-        mutation: "UpdateAgentIntegration",
-      },
-      {
-        action: "Delete",
-        title: "Delete claude-team?",
-        role: "alertdialog",
-        submit: "Delete integration",
-        mutation: "DeleteAgentIntegration",
-      },
-    ] as const;
-    const claudeRow = "claude-team · Claude Code";
-
-    /** Renders the integrations page over a list that tests can change. */
-    function renderChangingIntegrationList(
-      mockOptions: MockTransportOptions = {},
-    ) {
-      const mock = createMockTransport(mockOptions);
-      const mutations: string[] = [];
-      const hidden = new Set<string>();
-      let continuationGate: Promise<void> | undefined;
-      const transport: Transport = {
-        ...mock,
-        async unary(method, signal, timeout, header, input, context) {
-          if (
-            method.name === "UpdateAgentIntegration" ||
-            method.name === "DeleteAgentIntegration"
-          ) {
-            mutations.push(method.name);
-          }
-          const request = create(method.input, input);
-          const isContinuation =
-            isMessage(request, ListAgentIntegrationsRequestSchema) &&
-            request.pageToken !== "";
-          if (isContinuation) await continuationGate;
-          const response = await mock.unary(
-            method,
-            signal,
-            timeout,
-            header,
-            input,
-            context,
-          );
-          if (
-            isMessage(response.message, ListAgentIntegrationsResponseSchema)
-          ) {
-            response.message.integrations =
-              response.message.integrations.filter(
-                ({ agentIntegrationId }) => !hidden.has(agentIntegrationId),
-              );
-          }
-          return response;
-        },
-      };
-      const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
-        transport,
-      });
-      return {
-        queryClient,
-        mutations,
-        hide: (id: string) => hidden.add(id),
-        holdContinuation() {
-          let release = () => {};
-          continuationGate = new Promise((resolve) => {
-            release = resolve;
-          });
-          return () => {
-            release();
-            continuationGate = undefined;
-          };
-        },
-      };
-    }
-
-    function cachedIntegrationList(queryClient: QueryClient) {
-      const [query, ...others] = queryClient.getQueryCache().findAll({
-        predicate: (candidate) =>
-          (candidate.queryKey[1] as { methodName?: string } | undefined)
-            ?.methodName === "ListAgentIntegrations",
-      });
-      if (!query || others.length > 0) {
-        throw new Error("expected exactly one cached integration list");
-      }
-      return query;
-    }
-
-    async function openStaleDialog(opening: (typeof stale)[number]) {
-      const row = (await screen.findByText(claudeRow)).closest("li")!;
-      await click(within(row).getByRole("button", { name: opening.action }));
-      const dialog = await screen.findByRole(opening.role, {
-        name: opening.title,
-      });
-      if (opening.action === "Edit") {
-        await type(within(dialog).getByLabelText("Name"), "claude-renamed");
-      }
-      return dialog;
-    }
-
-    test.each(stale)(
-      "closes the $action dialog when a complete refresh omits the integration",
-      async (opening) => {
-        const { queryClient, mutations, hide } =
-          renderChangingIntegrationList();
-        const dialog = await openStaleDialog(opening);
-
-        hide(MOCK_IDS.claudeIntegration);
-        await refetch(queryClient);
-
-        await waitFor(() => expect(dialog.isConnected).toBe(false));
-        expect(screen.queryByRole(opening.role)).toBeNull();
-        expect(screen.queryByText(claudeRow)).toBeNull();
-        expect(screen.getByText("codex-prod · OpenAI Codex")).toBeTruthy();
-        expect(mutations).toEqual([]);
-      },
-    );
-
-    test.each(stale)(
-      "sends no $action mutation when the cache omits the integration before React renders",
-      async (opening) => {
-        const { queryClient, mutations } = renderChangingIntegrationList();
-        const dialog = await openStaleDialog(opening);
-        const submit = within(dialog).getByRole("button", {
-          name: opening.submit,
-        });
-        const query = cachedIntegrationList(queryClient);
-
-        await act(async () => {
-          queryClient.setQueryData<InfiniteData<ListAgentIntegrationsResponse>>(
-            query.queryKey,
-            (former) =>
-              former && {
-                ...former,
-                pages: former.pages.map((page) => ({
-                  ...page,
-                  integrations: page.integrations.filter(
-                    ({ agentIntegrationId }) =>
-                      agentIntegrationId !== MOCK_IDS.claudeIntegration,
-                  ),
-                })),
-              },
-          );
-          fireEvent.click(submit);
-        });
-        await settle();
-
-        expect(mutations).toEqual([]);
-        await waitFor(() => expect(dialog.isConnected).toBe(false));
-      },
-    );
-
-    test.each(stale)(
-      "keeps the $action dialog open and usable while a partial page cannot prove absence",
-      async (opening) => {
-        const { queryClient, mutations, holdContinuation } =
-          renderChangingIntegrationList({ agentIntegrationPageSize: 1 });
-        const dialog = await openStaleDialog(opening);
-        const release = holdContinuation();
-        try {
-          const query = cachedIntegrationList(queryClient);
-          await act(async () => {
-            // Leave only the first page, which names a continuation token.
-            queryClient.setQueryData<
-              InfiniteData<ListAgentIntegrationsResponse>
-            >(
-              query.queryKey,
-              (former) =>
-                former && {
-                  pages: former.pages.slice(0, 1),
-                  pageParams: former.pageParams.slice(0, 1),
-                },
-            );
-          });
-          await settle();
-          expect(screen.queryByText(claudeRow)).toBeNull();
-          expect(dialog.isConnected).toBe(true);
-
-          await click(
-            within(dialog).getByRole("button", { name: opening.submit }),
-          );
-          expect(mutations).toEqual([opening.mutation]);
-        } finally {
-          await act(async () => release());
-        }
-      },
-    );
-  });
-
-  function renderCreateIntegrationFixture({ holdFirstPage = false } = {}) {
-    const { transport, calls } = gatedTransport("CreateAgentIntegration");
-    const listRequested = rs.fn();
-    let releaseFirstPage = () => {};
-    const firstPage = new Promise<void>((resolve) => {
-      releaseFirstPage = resolve;
-    });
-    renderConsole(`/orgs/${MOCK_IDS.globex}/integrations`, {
-      staleTime: 10_000,
-      transport: {
-        ...transport,
-        async unary(method, ...args) {
-          const response = await transport.unary(method, ...args);
-          const request = create(method.input, args[3]);
-          if (
-            isMessage(request, ListAgentIntegrationsRequestSchema) &&
-            request.pageSize === MAX_PAGE_SIZE
-          ) {
-            listRequested(request);
-            if (holdFirstPage && listRequested.mock.calls.length === 1) {
-              // Hold the response after the mock has captured the empty page.
-              await firstPage;
-            }
-          }
-          return response;
-        },
-      },
-    });
-    return { calls, listRequested, releaseFirstPage };
-  }
-
-  async function submitFirstIntegration() {
-    await click(
-      await screen.findByRole("button", { name: "Create agent integration" }),
-    );
-    const form = within(
-      screen.getByRole("dialog", { name: "Create an agent integration" }),
-    );
-    await type(
-      form.getByRole("textbox", { name: "Name" }),
-      "first-integration",
-    );
-    await type(form.getByLabelText("Environment key"), "fixture-key");
-    await click(form.getByRole("button", { name: "Create integration" }));
-    return form;
-  }
-
-  const firstIntegrationPage = expect.objectContaining({
-    organizationId: MOCK_IDS.globex,
-    pageSize: MAX_PAGE_SIZE,
-    pageToken: "",
-  });
-
-  test("restarts an uncached first integration page after creating an integration", async () => {
-    const { calls, listRequested, releaseFirstPage } =
-      renderCreateIntegrationFixture({ holdFirstPage: true });
-    try {
-      await waitFor(() => expect(listRequested).toHaveBeenCalledTimes(1));
-      await submitFirstIntegration();
-      expect(calls).toHaveLength(1);
-      await act(async () => calls[0].settle());
-
-      await screen.findByText("first-integration · Claude Code");
-      expect(listRequested.mock.calls).toEqual([
-        [firstIntegrationPage],
-        [firstIntegrationPage],
-      ]);
-    } finally {
-      await act(async () => releaseFirstPage());
-    }
-    expect(screen.getByText("first-integration · Claude Code")).toBeTruthy();
-    expect(window.location.pathname).toBe(
-      `/orgs/${MOCK_IDS.globex}/integrations`,
-    );
-  });
-
-  test("refreshes the cached integration page shared with the profile form", async () => {
-    const { calls, listRequested } = renderCreateIntegrationFixture();
-    await screen.findByText("No agent integrations");
-    await submitFirstIntegration();
-    expect(calls).toHaveLength(1);
-    await act(async () => calls[0].settle());
-
-    await screen.findByText("first-integration · Claude Code");
-    expect(listRequested.mock.calls).toEqual([
-      [firstIntegrationPage],
-      [firstIntegrationPage],
-    ]);
-
-    await click(screen.getByRole("link", { name: "Runner profiles" }));
-    await click(screen.getByRole("button", { name: "Create runner profile" }));
-    const form = within(
-      screen.getByRole("dialog", { name: "Create a runner profile" }),
-    );
-    await click(form.getByRole("combobox", { name: "Workload kind" }));
-    await click(await screen.findByRole("option", { name: "Agent session" }));
-    await click(form.getByRole("combobox", { name: "Agent integration" }));
-    await screen.findByRole("option", {
-      name: "first-integration (Claude Code)",
-    });
-    expect(listRequested).toHaveBeenCalledTimes(2);
-  });
-
-  test("keeps the pending first integration page when creation fails", async () => {
-    const { calls, listRequested, releaseFirstPage } =
-      renderCreateIntegrationFixture({ holdFirstPage: true });
-    try {
-      await waitFor(() => expect(listRequested).toHaveBeenCalledTimes(1));
-      const form = await submitFirstIntegration();
-      expect(calls).toHaveLength(1);
-      await act(async () =>
-        calls[0].settle(
-          new ConnectError("Integration rejected", Code.InvalidArgument),
-        ),
-      );
-
-      await form.findByText("Integration rejected");
-    } finally {
-      await act(async () => releaseFirstPage());
-    }
-    await screen.findByText("No agent integrations");
-    expect(listRequested.mock.calls).toEqual([[firstIntegrationPage]]);
-  });
-
-  test("retries the failed cursor and scopes loaded integrations to the active organization", async () => {
-    const mock = createMockTransport({ agentIntegrationPageSize: 1 });
-    const requests: Array<[string, number, string]> = [];
-    let failContinuation = true;
-    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
-      transport: {
-        ...mock,
-        async unary(method, signal, timeout, header, input, context) {
-          const request = create(method.input, input);
-          if (isMessage(request, ListAgentIntegrationsRequestSchema)) {
-            requests.push([
-              request.organizationId,
-              request.pageSize,
-              request.pageToken,
-            ]);
-            if (request.pageToken !== "" && failContinuation) {
-              failContinuation = false;
-              throw new ConnectError("Continuation failed", Code.Internal);
-            }
-          }
-          return mock.unary(method, signal, timeout, header, input, context);
-        },
-      },
-    });
-
-    const retry = await screen.findByRole("button", { name: "Try again" });
-    const list = screen.getByRole("list", { name: "Agent integrations" });
-    expect(list.children).toHaveLength(1);
-    expect(screen.queryByText("claude-team · Claude Code")).toBeNull();
-    await click(retry);
-    expect(await screen.findByText("claude-team · Claude Code")).toBeTruthy();
-    expect(list.children).toHaveLength(2);
-    expect(within(list).getAllByText("codex-prod · OpenAI Codex")).toHaveLength(
-      1,
-    );
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-
-    await click(screen.getByRole("combobox", { name: "Organization" }));
-    await click(await screen.findByRole("option", { name: /Northwind Labs/ }));
-    expect(
-      await screen.findByText(`${"W".repeat(64)} · Claude Code`),
-    ).toBeTruthy();
-    expect(screen.queryByText("claude-team · Claude Code")).toBeNull();
-    expect(requests).toEqual([
-      [MOCK_IDS.acme, MAX_PAGE_SIZE, ""],
-      [MOCK_IDS.acme, MAX_PAGE_SIZE, "1"],
-      [MOCK_IDS.acme, MAX_PAGE_SIZE, "1"],
-      [MOCK_IDS.northwind, MAX_PAGE_SIZE, ""],
-    ]);
-  });
-
-  test("renders an unrecognized vendor without Edit and keeps Delete", async () => {
-    const mock = createMockTransport();
-    const update = rs.fn();
-    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
-      transport: {
-        ...mock,
-        async unary(method, signal, timeout, header, input, context) {
-          const request = create(method.input, input);
-          if (isMessage(request, UpdateAgentIntegrationRequestSchema)) {
-            update(request.agentIntegrationId);
-          }
-          const result = await mock.unary(
-            method,
-            signal,
-            timeout,
-            header,
-            input,
-            context,
-          );
-          if (
-            isMessage(result.message, ListAgentIntegrationsResponseSchema) &&
-            result.message.integrations.length > 0
-          ) {
-            // Simulate a vendor that a newer server knows and this console does not.
-            result.message.integrations[0].vendor = 5 as AgentVendor;
-          }
-          return result;
-        },
-      },
-    });
-    const unknown = (await screen.findByText(/ · Unknown$/)).closest("li")!;
-    const row = within(unknown);
-    expect(row.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(row.getByRole("button", { name: "Delete" })).toBeTruthy();
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  test.each([Role.ADMIN, Role.MEMBER])(
-    "applies the caller role %s to actions for a later-page integration",
-    async (role) => {
-      const mock = createMockTransport({ agentIntegrationPageSize: 1 });
-      const update = rs.fn();
-      const remove = rs.fn();
-      renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
-        transport: {
-          ...mock,
-          async unary(method, signal, timeout, header, input, context) {
-            const request = create(method.input, input);
-            if (isMessage(request, UpdateAgentIntegrationRequestSchema)) {
-              update(request.organizationId, request.agentIntegrationId);
-            }
-            if (isMessage(request, DeleteAgentIntegrationRequestSchema)) {
-              remove(request.organizationId, request.agentIntegrationId);
-            }
-            const result = await mock.unary(
-              method,
-              signal,
-              timeout,
-              header,
-              input,
-              context,
-            );
-            if (
-              isMessage(result.message, GetOrganizationResponseSchema) &&
-              result.message.organization
-            ) {
-              result.message.organization.callerRole = role;
-            }
-            return result;
-          },
-        },
-      });
-      const label = await screen.findByText("claude-team · Claude Code");
-      const row = within(label.closest("li")!);
-      if (role === Role.MEMBER) {
-        expect(row.queryByRole("button", { name: "Edit" })).toBeNull();
-        expect(row.queryByRole("button", { name: "Delete" })).toBeNull();
-        expect(
-          screen.queryByRole("button", { name: "Create agent integration" }),
-        ).toBeNull();
-        return;
-      }
-
-      await click(row.getByRole("button", { name: "Edit" }));
-      const edit = within(
-        await screen.findByRole("dialog", { name: "Edit claude-team" }),
-      );
-      await type(
-        edit.getByRole("textbox", { name: "Name" }),
-        "claude-team-renamed",
-      );
-      await click(edit.getByRole("button", { name: "Save changes" }));
-      const renamed = await screen.findByText(
-        "claude-team-renamed · Claude Code",
-      );
-      expect(update).toHaveBeenCalledExactlyOnceWith(
-        MOCK_IDS.acme,
-        MOCK_IDS.claudeIntegration,
-      );
-
-      await click(
-        within(renamed.closest("li")!).getByRole("button", { name: "Delete" }),
-      );
-      const confirmation = within(
-        await screen.findByRole("alertdialog", {
-          name: "Delete claude-team-renamed?",
-        }),
-      );
-      await click(
-        confirmation.getByRole("button", { name: "Delete integration" }),
-      );
-      expect(remove).toHaveBeenCalledExactlyOnceWith(
-        MOCK_IDS.acme,
-        MOCK_IDS.claudeIntegration,
-      );
-    },
-  );
-
-  async function editClaudeIntegration() {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`);
-    const list = within(
-      await screen.findByRole("list", { name: "Agent integrations" }),
-    );
-    const row = list.getByText("claude-team · Claude Code").closest("li")!;
-    await click(within(row).getByRole("button", { name: "Edit" }));
-    const dialog = screen.getByRole("dialog", { name: "Edit claude-team" });
-    const form = within(dialog);
-    const name = form.getByRole("textbox", { name: "Name" });
-    const save = () =>
-      click(form.getByRole("button", { name: "Save changes" }));
-    return { list, dialog, form, name, save };
-  }
-
-  test("keeps the edit dialog open when the name already exists", async () => {
-    const { list, dialog, form, name, save } = await editClaudeIntegration();
-    await type(name, "codex-prod");
-    await save();
-
-    expect(
-      await form.findByText("an agent integration with this name exists"),
-    ).toBeTruthy();
-    expect(screen.getByRole("dialog", { name: "Edit claude-team" })).toBe(
-      dialog,
-    );
-    expect(list.getAllByText(/^codex-prod · /)).toHaveLength(1);
-    expect(list.getAllByText(/^claude-team · /)).toHaveLength(1);
-  });
-
-  test("renames an integration to an unused name", async () => {
-    const { list, name, save } = await editClaudeIntegration();
-    await type(name, "claude-renamed");
-    await save();
-
-    expect(await list.findByText("claude-renamed · Claude Code")).toBeTruthy();
-    expect(list.queryByText("claude-team · Claude Code")).toBeNull();
-    expect(screen.queryByRole("dialog")).toBeNull();
-  });
-
-  test("closes the edit dialog when the integration name is unchanged", async () => {
-    const { list, save } = await editClaudeIntegration();
-    await save();
-
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(list.getByText("claude-team · Claude Code")).toBeTruthy();
-  });
-
-  async function openCodexIntegrationEdit() {
-    const row = (await screen.findByText("codex-prod · OpenAI Codex")).closest(
-      "li",
-    )!;
-    await click(within(row).getByRole("button", { name: "Edit" }));
-    return screen.findByRole("dialog", { name: "Edit codex-prod" });
-  }
-
-  test.each([
-    { scenario: "credential-only", rename: false },
-    { scenario: "mixed", rename: true },
-  ])(
-    "requires every submitted credential again after a failed $scenario edit",
-    async ({ rename }) => {
-      const { transport, calls } = gatedTransport("UpdateAgentIntegration");
-      renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
-      const dialog = await openCodexIntegrationEdit();
-      const form = within(dialog);
-      const submit = form.getByRole<HTMLButtonElement>("button", {
-        name: "Save changes",
-      });
-      const environmentKey =
-        form.getByLabelText<HTMLInputElement>("Environment key");
-      const webhookSecret =
-        form.getByLabelText<HTMLInputElement>("Webhook secret");
-      const apiKey = form.getByLabelText<HTMLInputElement>(
-        "OpenAI API key (api.agents.read)",
-      );
-      if (rename) {
-        await type(
-          form.getByRole("textbox", { name: "Name" }),
-          "codex-renamed",
-        );
-      }
-      await type(environmentKey, "synthetic-first-environment");
-      await type(webhookSecret, "synthetic-first-webhook");
-      await click(submit);
-      expect(calls).toHaveLength(1);
-      expect(environmentKey.value).toBe("");
-      expect(webhookSecret.value).toBe("");
-      await act(async () =>
-        calls[0].settle(new ConnectError("Update failed", Code.Unavailable)),
-      );
-      expect(
-        await form.findByText(
-          "SandRun is not available right now. Try again in a moment.",
-        ),
-      ).toBeTruthy();
-      expect(environmentKey.getAttribute("aria-invalid")).toBe("true");
-      expect(webhookSecret.getAttribute("aria-invalid")).toBe("true");
-      expect(apiKey.getAttribute("aria-invalid")).not.toBe("true");
-
-      await click(submit);
-      expect(calls).toHaveLength(1);
-      expect(dialog.isConnected).toBe(true);
-      expect(
-        form.getAllByText("Enter the new value again before saving."),
-      ).toHaveLength(2);
-
-      await type(environmentKey, "synthetic-retry-environment");
-      await click(submit);
-      expect(calls).toHaveLength(1);
-      expect(environmentKey.getAttribute("aria-invalid")).not.toBe("true");
-      expect(webhookSecret.getAttribute("aria-invalid")).toBe("true");
-      await type(webhookSecret, "synthetic-retry-webhook");
-      await click(submit);
-      expect(calls).toHaveLength(2);
-      expect(calls[1].input).toMatchObject({
-        name: rename ? "codex-renamed" : "codex-prod",
-        updateMask: {
-          paths: rename ? ["name", "credentials"] : ["credentials"],
-        },
-        credentials: {
-          case: "openaiCodexCredentials",
-          value: {
-            environmentKey: "synthetic-retry-environment",
-            webhookSecret: "synthetic-retry-webhook",
-          },
-        },
-      });
-      await act(async () => calls[1].settle());
-      await waitFor(() => expect(dialog.isConnected).toBe(false));
-    },
-  );
-
-  test("ignores a failed replacement from a dismissed integration edit", async () => {
-    const { transport, calls } = gatedTransport("UpdateAgentIntegration");
-    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
-    const first = await openCodexIntegrationEdit();
-    await type(
-      within(first).getByLabelText("Environment key"),
-      "synthetic-dismissed-key",
-    );
-    await click(within(first).getByRole("button", { name: "Save changes" }));
-    expect(calls).toHaveLength(1);
-    await act(async () => fireEvent.keyDown(first, { key: "Escape" }));
-    await waitFor(() => expect(first.isConnected).toBe(false));
-
-    const second = await openCodexIntegrationEdit();
-    const form = within(second);
-    await act(async () =>
-      calls[0].settle(new ConnectError("Update failed", Code.Unavailable)),
-    );
-    expect(form.queryByRole("alert")).toBeNull();
-    expect(
-      form.queryByText("Enter the new value again before saving."),
-    ).toBeNull();
-    await click(form.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(second.isConnected).toBe(false));
-    expect(calls).toHaveLength(1);
-  });
-
-  test("shows the OpenAI webhook URL and the credential state without values", async () => {
-    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`);
-    const url = await screen.findByLabelText("webhook URL of codex-prod");
-    expect(url.textContent).toBe(
-      `https://sandrun.api.delino.io/webhooks/openai/${MOCK_IDS.codexIntegration}`,
-    );
-    expect(screen.getAllByText(/Webhook secret: Set at/).length).toBe(1);
-  });
-
-  test("creates a Claude Code integration with a password credential field", async () => {
-    const { transport, calls } = gatedTransport("CreateAgentIntegration");
-    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
-      transport,
-    });
-    await click(
-      await screen.findByRole("button", { name: "Create agent integration" }),
-    );
-    await settle(60);
-    const dialog = screen.getByRole("dialog", {
-      name: "Create an agent integration",
-    });
-    expect(document.activeElement).toBe(
-      within(dialog).getByRole("textbox", { name: "Name" }),
-    );
-    // Claude Code is the default vendor: one environment key.
-    expect(dialog.querySelectorAll('input[type="password"]').length).toBe(1);
-    await type(
-      within(dialog).getByRole("textbox", { name: "Name" }),
-      "claude-2",
-    );
-    const credential = dialog.querySelector<HTMLInputElement>(
-      'input[type="password"]',
-    )!;
-    const submit = within(dialog).getByRole("button", {
-      name: "Create integration",
-    });
-    await type(credential, "fixture-create-environment-key");
-    await click(submit);
-    expect(credential.value).toBe("");
-    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-    await act(async () =>
-      calls[0].settle(
-        new ConnectError("Create failed", Code.FailedPrecondition),
-      ),
-    );
-    expect(await within(dialog).findByText("Create failed")).toBeTruthy();
-    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-
-    await type(credential, "fixture-create-environment-key");
-    await click(submit);
-    await act(async () => calls[1].settle());
-    expect(await screen.findByText(/claude-2/)).toBeTruthy();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-  });
-
-  test("keeps a replacement credential out of the cache through failure and retry", async () => {
-    const { transport, calls } = gatedTransport("UpdateAgentIntegration");
-    const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
-      transport,
-    });
-    const row = (await screen.findByText("claude-team · Claude Code")).closest(
-      "li",
-    )!;
-    await click(within(row).getByRole("button", { name: "Edit" }));
-    const form = within(
-      screen.getByRole("dialog", { name: "Edit claude-team" }),
-    );
-    const credential = form.getByLabelText<HTMLInputElement>("Environment key");
-    const submit = form.getByRole("button", { name: "Save changes" });
-    await type(form.getByRole("textbox", { name: "Name" }), "claude-replaced");
-    await type(credential, "fixture-replacement-environment-key");
-    await click(submit);
-    expect(credential.value).toBe("");
-    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-    await act(async () =>
-      calls[0].settle(
-        new ConnectError("Replace failed", Code.FailedPrecondition),
-      ),
-    );
-    expect(await form.findByText("Replace failed")).toBeTruthy();
-    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-
-    await type(credential, "fixture-replacement-environment-key");
-    await click(submit);
-    await act(async () => calls[1].settle());
-    expect(
-      await screen.findByText("claude-replaced · Claude Code"),
-    ).toBeTruthy();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
-  });
-
-  test.each([
-    {
-      fromVendor: "Cursor",
-      fromLabel: "Cursor self-hosted pool name",
-      toVendor: "Devin",
-      toLabel: "Devin outpost name",
-      vendor: AgentVendor.DEVIN,
-      setting: "fixture-outpost",
-      settings: { case: "devin", value: { outpostName: "fixture-outpost" } },
-      credentialLabels: ["API token", "Outpost token"],
-    },
-    {
-      fromVendor: "Devin",
-      fromLabel: "Devin outpost name",
-      toVendor: "Cursor",
-      toLabel: "Cursor self-hosted pool name",
-      vendor: AgentVendor.CURSOR,
-      setting: "fixture-pool",
-      settings: { case: "cursor", value: { poolName: "fixture-pool" } },
-      credentialLabels: ["Service account API key"],
-    },
-  ])(
-    "requires a new setting after switching from $fromVendor to $toVendor",
-    async ({
-      fromVendor,
-      fromLabel,
-      toVendor,
-      toLabel,
-      vendor,
-      setting,
-      settings,
-      credentialLabels,
-    }) => {
-      const { transport, calls } = gatedTransport("CreateAgentIntegration");
-      renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
-      await click(
-        await screen.findByRole("button", { name: "Create agent integration" }),
-      );
-      const form = within(
-        await screen.findByRole("dialog", {
-          name: "Create an agent integration",
-        }),
-      );
-      const name = form.getByRole<HTMLInputElement>("textbox", {
-        name: "Name",
-      });
-      const select = form.getByRole("combobox", { name: "Vendor" });
-      const submit = form.getByRole("button", { name: "Create integration" });
-      await type(name, "fixture-integration");
-      await click(select);
-      await click(await screen.findByRole("option", { name: fromVendor }));
-      await type(form.getByLabelText(fromLabel), "fixture-previous-setting");
-      await click(select);
-      await click(await screen.findByRole("option", { name: toVendor }));
-
-      const settingInput = form.getByLabelText<HTMLInputElement>(toLabel);
-      expect(settingInput.value).toBe("");
-      expect(name.value).toBe("fixture-integration");
-      for (const label of credentialLabels) {
-        await type(form.getByLabelText(label), "synthetic-credential");
-      }
-      await click(submit);
-      expect(form.getByText(`Enter the ${toLabel}.`)).toBeTruthy();
-      expect(calls).toHaveLength(0);
-
-      await type(settingInput, setting);
-      await click(submit);
-      expect(calls.map(({ input }) => input)).toEqual([
-        expect.objectContaining({
-          organizationId: MOCK_IDS.acme,
-          name: "fixture-integration",
-          vendor,
-          settings,
-        }),
-      ]);
-      await act(async () => calls[0].settle());
-      expect(
-        await screen.findByText(`fixture-integration · ${toVendor}`),
-      ).toBeTruthy();
-    },
-  );
-
-  test("creates a Devin integration with two masked credentials", async () => {
-    const { transport, calls } = gatedTransport("CreateAgentIntegration");
-    const name = "devin-fixture";
-    const outpostName = "fixture-outpost";
-    const apiToken = "fixture-api-token";
-    const outpostToken = "fixture-outpost-token";
-    renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, { transport });
-    await click(
-      await screen.findByRole("button", { name: "Create agent integration" }),
-    );
-    const form = within(
-      await screen.findByRole("dialog", {
-        name: "Create an agent integration",
-      }),
-    );
-    await click(form.getByRole("combobox", { name: "Vendor" }));
-    await click(await screen.findByRole("option", { name: "Devin" }));
-
-    const apiTokenInput = form.getByLabelText<HTMLInputElement>("API token");
-    const outpostTokenInput =
-      form.getByLabelText<HTMLInputElement>("Outpost token");
-    expect(apiTokenInput.type).toBe("password");
-    expect(outpostTokenInput.type).toBe("password");
-    await type(form.getByRole("textbox", { name: "Name" }), name);
-    await type(
-      form.getByRole("textbox", { name: "Devin outpost name" }),
-      outpostName,
-    );
-    await type(apiTokenInput, apiToken);
-    await type(outpostTokenInput, outpostToken);
-    await click(form.getByRole("button", { name: "Create integration" }));
-    expect(calls).toHaveLength(1);
-    await act(async () => calls[0].settle());
-
-    const list = within(
-      await screen.findByRole("list", { name: "Agent integrations" }),
-    );
-    expect(await list.findByText(`${name} · Devin`)).toBeTruthy();
-    expect(calls.map(({ input }) => input)).toEqual([
-      expect.objectContaining({
-        organizationId: MOCK_IDS.acme,
-        vendor: AgentVendor.DEVIN,
-        name,
-        settings: { case: "devin", value: { outpostName } },
-        credentials: {
-          case: "devinCredentials",
-          value: { apiToken, outpostToken },
-        },
-      }),
-    ]);
-    expect(document.body.textContent).not.toContain(apiToken);
-    expect(document.body.textContent).not.toContain(outpostToken);
   });
 
   test("Connect GitHub opens the installation URL from the control plane", async () => {
@@ -6058,9 +5104,6 @@ describe("runner profiles", () => {
     await profileCell("msvc build", "windows-dev-renamed");
   });
 
-  const missingIntegration =
-    "You cannot save this profile because its agent integration is missing.";
-
   async function selectProfileOption(
     form: HTMLElement,
     name: string,
@@ -6070,20 +5113,6 @@ describe("runner profiles", () => {
     await click(await screen.findByRole("option", { name: option }));
   }
 
-  function renderPagedIntegrationProfiles(
-    mode: "codex" | "claude" | "missing",
-  ) {
-    const fixture = pagedProfileIntegrations(
-      createMockTransport({ agentIntegrationPageSize: 1 }),
-      mode,
-    );
-    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
-      staleTime: 10_000,
-      transport: fixture.transport,
-    });
-    return fixture;
-  }
-
   async function editProfile(name: string) {
     const row = (await screen.findByText(new RegExp(`^${name} · `))).closest(
       "li",
@@ -6091,293 +5120,6 @@ describe("runner profiles", () => {
     await click(within(row).getByRole("button", { name: "Edit" }));
     return screen.getByRole("dialog", { name: `Edit ${name}` });
   }
-
-  async function submitProfileForm(dialog: HTMLElement) {
-    await act(async () => fireEvent.submit(dialog.querySelector("form")!));
-  }
-
-  test("blocks edits until the Codex integration loads, then enforces the queue wait", async () => {
-    await rs.mocked(getVerifiedCodexGuestOses).withImplementation(
-      () => [GuestOs.LINUX],
-      async () => {
-        const { updates, pageTokens, continuations } =
-          renderPagedIntegrationProfiles("codex");
-        const dialog = await editProfile("codex-linux");
-        const form = within(dialog);
-        const name = form.getByRole("textbox", { name: "Name" });
-        const wait = form.getByLabelText("Maximum queue wait (minutes)");
-        const save = form.getByRole("button", { name: "Save changes" });
-        await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
-        await type(name, "codex-renamed");
-        await type(wait, "6");
-        expect(save).toHaveProperty("disabled", true);
-        expect(form.queryByText(missingIntegration)).toBeNull();
-        await submitProfileForm(dialog);
-        expect(updates).toHaveLength(0);
-
-        await act(async () =>
-          continuations.release(continuations.active()[0]!.id),
-        );
-        await waitFor(() => expect(save).toHaveProperty("disabled", false));
-        expect(name).toHaveProperty("value", "codex-renamed");
-        expect(wait).toHaveProperty("value", "6");
-        await click(save);
-        expect(
-          form.getByText("OpenAI waits at most 5 minutes for an executor."),
-        ).toBeTruthy();
-        expect(updates).toHaveLength(0);
-
-        await type(wait, "5");
-        await click(save);
-        await screen.findByText("codex-renamed · Agent session · Linux");
-        expect(updates).toMatchObject([
-          {
-            runnerProfileId: MOCK_IDS.codexProfile,
-            profile: {
-              name: "codex-renamed",
-              maxQueueWait: durationFromMs(300_000),
-            },
-            updateMask: { paths: ["name"] },
-          },
-        ]);
-      },
-    );
-  });
-
-  test("retains a Claude Code edit through a failed continuation and validates it after retry", async () => {
-    const { updates, pageTokens, continuations } =
-      renderPagedIntegrationProfiles("claude");
-    const dialog = await editProfile("claude-linux");
-    const form = within(dialog);
-    const save = form.getByRole("button", { name: "Save changes" });
-    await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
-    // An invalid name is the retained edit that validation rejects later.
-    await type(form.getByRole("textbox", { name: "Name" }), "Claude Renamed");
-    expect(save).toHaveProperty("disabled", true);
-    await submitProfileForm(dialog);
-    expect(updates).toHaveLength(0);
-
-    await act(async () =>
-      continuations.release(continuations.active()[0]!.id, true),
-    );
-    const retry = await form.findByRole("button", { name: "Try again" });
-    expect(save).toHaveProperty("disabled", true);
-    expect(form.queryByText(missingIntegration)).toBeNull();
-    await submitProfileForm(dialog);
-    expect(updates).toHaveLength(0);
-
-    await click(retry);
-    await waitFor(() => expect(pageTokens).toEqual(["", "1", "1"]));
-    expect(save).toHaveProperty("disabled", true);
-    expect(form.queryByText(missingIntegration)).toBeNull();
-    await act(async () => continuations.release(continuations.active()[0]!.id));
-    await waitFor(() => expect(save).toHaveProperty("disabled", false));
-    expect(
-      (form.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value,
-    ).toBe("Claude Renamed");
-    await click(save);
-    expect(form.getByText(/^Use 1 to 40 lowercase letters/)).toBeTruthy();
-    expect(updates).toHaveLength(0);
-
-    await type(form.getByRole("textbox", { name: "Name" }), "claude-renamed");
-    await click(save);
-    await screen.findByText("claude-renamed · Agent session · Linux");
-    expect(updates).toHaveLength(1);
-  });
-
-  test.each(["claude-linux", "linux-build"])(
-    "saves %s while an unrelated integration page is pending",
-    async (name) => {
-      const { updates, pageTokens, continuations } =
-        renderPagedIntegrationProfiles("codex");
-      const dialog = await editProfile(name);
-      const form = within(dialog);
-      const edited = `${name}-renamed`;
-      await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
-      await type(form.getByRole("textbox", { name: "Name" }), edited);
-      await click(form.getByRole("button", { name: "Save changes" }));
-      await screen.findByText(new RegExp(`^${edited} · `));
-      expect(updates).toHaveLength(1);
-      await act(async () =>
-        continuations.release(continuations.active()[0]!.id),
-      );
-    },
-  );
-
-  test("explains a missing saved integration only after a successful final page", async () => {
-    const { updates, pageTokens, continuations } =
-      renderPagedIntegrationProfiles("missing");
-    const dialog = await editProfile("claude-linux");
-    const form = within(dialog);
-    const name = form.getByRole("textbox", { name: "Name" });
-    await type(name, "claude-renamed");
-    await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
-    expect(form.queryByText(missingIntegration)).toBeNull();
-
-    await act(async () => continuations.release(continuations.active()[0]!.id));
-    expect(await form.findByRole("alert")).toHaveProperty(
-      "textContent",
-      missingIntegration,
-    );
-    expect(name).toHaveProperty("value", "claude-renamed");
-    expect(form.getByRole("button", { name: "Save changes" })).toHaveProperty(
-      "disabled",
-      true,
-    );
-    await submitProfileForm(dialog);
-    expect(updates).toHaveLength(0);
-  });
-
-  test.each(["create", "edit"] as const)(
-    "blocks the %s request when no Codex guest OS is verified",
-    async (mode) => {
-      const mock = createMockTransport();
-      const saveProfile = rs.fn();
-      renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
-        transport: {
-          ...mock,
-          unary(method, ...args) {
-            if (
-              method.name ===
-                RunnerProfileService.method.createRunnerProfile.name ||
-              method.name ===
-                RunnerProfileService.method.updateRunnerProfile.name
-            ) {
-              saveProfile();
-            }
-            return mock.unary(method, ...args);
-          },
-        },
-      });
-      const creating = mode === "create";
-      if (creating) {
-        await click(
-          await screen.findByRole("button", { name: "Create runner profile" }),
-        );
-      } else {
-        const row = (
-          await screen.findByText("codex-linux · Agent session · Linux")
-        ).closest("li")!;
-        await click(within(row).getByRole("button", { name: "Edit" }));
-      }
-      const dialog = await screen.findByRole("dialog", {
-        name: creating ? "Create a runner profile" : "Edit codex-linux",
-      });
-      const form = within(dialog);
-      const name = form.getByRole("textbox", { name: "Name" });
-      await type(name, "codex-check");
-      if (creating) {
-        await selectProfileOption(dialog, "Workload kind", "Agent session");
-        await selectProfileOption(
-          dialog,
-          "Agent integration",
-          "codex-prod (OpenAI Codex)",
-        );
-        const wait = form.getByLabelText("Maximum queue wait (minutes)");
-        await type(wait, "5");
-        fireEvent.blur(wait);
-      }
-      expect(
-        await form.findByText(
-          /SandRun has not verified a guest OS for OpenAI Codex/,
-        ),
-      ).toBeTruthy();
-      const guestOs = form.getByRole("combobox", { name: "Guest OS" });
-      expect(guestOs).toHaveProperty("disabled", true);
-      await click(guestOs);
-      expect(
-        screen.queryAllByRole("option", { name: /^(Linux|macOS|Windows)$/ }),
-      ).toHaveLength(0);
-      expect(
-        form.getByRole("button", {
-          name: creating ? "Create profile" : "Save changes",
-        }),
-      ).toHaveProperty("disabled", true);
-      await act(async () => {
-        fireEvent.submit(name.closest("form")!);
-      });
-      expect(saveProfile).not.toHaveBeenCalled();
-    },
-  );
-
-  test("clears a stale OS and enforces the queue wait when only Linux is verified", async () => {
-    await rs.mocked(getVerifiedCodexGuestOses).withImplementation(
-      () => [GuestOs.LINUX],
-      async () => {
-        const mock = createMockTransport();
-        const createProfile = rs.fn();
-        renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
-          transport: {
-            ...mock,
-            unary(method, ...args) {
-              const request = create(method.input, args[3]);
-              if (isMessage(request, CreateRunnerProfileRequestSchema)) {
-                createProfile(request.profile);
-              }
-              return mock.unary(method, ...args);
-            },
-          },
-        });
-        await click(
-          await screen.findByRole("button", { name: "Create runner profile" }),
-        );
-        const dialog = await screen.findByRole("dialog", {
-          name: "Create a runner profile",
-        });
-        const form = within(dialog);
-        await type(
-          form.getByRole("textbox", { name: "Name" }),
-          "codex-verified-check",
-        );
-        await selectProfileOption(dialog, "Guest OS", "macOS");
-        await selectProfileOption(dialog, "Workload kind", "Agent session");
-        await selectProfileOption(
-          dialog,
-          "Agent integration",
-          "codex-prod (OpenAI Codex)",
-        );
-        const wait = form.getByLabelText("Maximum queue wait (minutes)");
-        await type(wait, "5");
-        fireEvent.blur(wait);
-        const submit = form.getByRole("button", { name: "Create profile" });
-        await click(submit);
-        expect(form.getByText("Select a guest OS.")).toBeTruthy();
-        expect(createProfile).not.toHaveBeenCalled();
-
-        const guestOs = form.getByRole("combobox", { name: "Guest OS" });
-        expect(guestOs.textContent).toContain("Select a guest OS");
-        await click(guestOs);
-        const options = screen.getAllByRole("option", {
-          name: /^(Linux|macOS|Windows)$/,
-        });
-        expect(options.map((option) => option.textContent)).toEqual(["Linux"]);
-        await click(options[0]!);
-        await type(wait, "6");
-        fireEvent.blur(wait);
-        await click(submit);
-        expect(
-          form.getByText("OpenAI waits at most 5 minutes for an executor."),
-        ).toBeTruthy();
-        expect(createProfile).not.toHaveBeenCalled();
-
-        await type(wait, "5");
-        fireEvent.blur(wait);
-        await click(submit);
-        expect(
-          await screen.findByText(
-            "codex-verified-check · Agent session · Linux",
-          ),
-        ).toBeTruthy();
-        expect(createProfile).toHaveBeenCalledExactlyOnceWith(
-          expect.objectContaining({
-            guestOs: GuestOs.LINUX,
-            source: { case: "baseImage", value: GuestOs.LINUX },
-            maxQueueWait: durationFromMs(300_000),
-          }),
-        );
-      },
-    );
-  });
 
   test("translates visible profile errors when the language changes", async () => {
     const initial = await loadInitialLanguage(["en-US"]);
@@ -6427,61 +5169,6 @@ describe("runner profiles", () => {
     expect(
       screen.queryByText("Enter a whole number of vCPUs from 1 to 1,024."),
     ).toBeNull();
-  });
-
-  test("resolves a later-page integration's name, vendor and ID", async () => {
-    const mock = createMockTransport({ agentIntegrationPageSize: 1 });
-    const createProfile = rs.fn();
-    renderConsole(`/orgs/${MOCK_IDS.acme}/profiles`, {
-      transport: {
-        ...mock,
-        async unary(method, signal, timeout, header, input, context) {
-          const request = create(method.input, input);
-          if (isMessage(request, CreateRunnerProfileRequestSchema)) {
-            createProfile(
-              request.organizationId,
-              request.profile?.agentIntegrationId,
-            );
-          }
-          return mock.unary(method, signal, timeout, header, input, context);
-        },
-      },
-    });
-    expect(
-      await screen.findByText("Integration: claude-team (Claude Code)"),
-    ).toBeTruthy();
-    await click(screen.getByRole("button", { name: "Create runner profile" }));
-    const form = within(
-      await screen.findByRole("dialog", { name: "Create a runner profile" }),
-    );
-    await type(form.getByRole("textbox", { name: "Name" }), "claude-later");
-    await click(form.getByRole("combobox", { name: "Workload kind" }));
-    await click(await screen.findByRole("option", { name: "Agent session" }));
-    await click(form.getByRole("combobox", { name: "Agent integration" }));
-    await click(
-      await screen.findByRole("option", { name: "claude-team (Claude Code)" }),
-    );
-    await click(form.getByRole("combobox", { name: "Guest OS" }));
-    await click(await screen.findByRole("option", { name: "Linux" }));
-    await click(form.getByRole("button", { name: "Create profile" }));
-    expect(
-      await screen.findByText("claude-later · Agent session · Linux"),
-    ).toBeTruthy();
-    expect(createProfile).toHaveBeenCalledExactlyOnceWith(
-      MOCK_IDS.acme,
-      MOCK_IDS.claudeIntegration,
-    );
-
-    const profile = screen
-      .getByText("claude-later · Agent session · Linux")
-      .closest("li")!;
-    await click(within(profile).getByRole("button", { name: "Edit" }));
-    const edit = within(
-      await screen.findByRole("dialog", { name: "Edit claude-later" }),
-    );
-    expect(
-      edit.getByRole("combobox", { name: "Agent integration" }),
-    ).toHaveProperty("disabled", true);
   });
 
   test("offers only Linux and macOS and explains why Windows is missing", async () => {
@@ -7284,6 +5971,28 @@ describe("runner profiles", () => {
     },
   );
 
+  test("rejects retired profile fields without creating a runner profile", async () => {
+    const profiles = createClient(RunnerProfileService, createMockTransport());
+    const org = { organizationId: MOCK_IDS.acme };
+    const { profile } = await profiles.getRunnerProfile({
+      ...org,
+      runnerProfileId: MOCK_IDS.linuxProfile,
+    });
+    const before = await profiles.listRunnerProfiles(org);
+    for (const fields of [
+      { workloadKind: WorkloadKind.AGENT_SESSION },
+      { agentIntegrationId: MOCK_IDS.linuxProfile },
+    ]) {
+      await expect(
+        profiles.createRunnerProfile({
+          ...org,
+          profile: { ...profile!, name: "retired", ...fields },
+        }),
+      ).rejects.toMatchObject({ code: Code.InvalidArgument });
+    }
+    expect(await profiles.listRunnerProfiles(org)).toEqual(before);
+  });
+
   test("rejects malformed template sources and stores valid IDs in lowercase", async () => {
     const transport = createMockTransport();
     const profiles = createClient(RunnerProfileService, transport);
@@ -7532,7 +6241,7 @@ describe("runner profiles", () => {
       profiles.updateRunnerProfile({
         ...organization,
         runnerProfileId: MOCK_IDS.linuxProfile,
-        profile: { name: "codex-linux" },
+        profile: { name: "linux-check" },
         updateMask: { paths: ["name"] },
       }),
     ).rejects.toMatchObject({
@@ -7580,7 +6289,7 @@ describe("runner profiles", () => {
     });
     await type(
       within(dialog).getByRole("textbox", { name: "Name" }),
-      "codex-linux",
+      "linux-check",
     );
     await click(within(dialog).getByRole("button", { name: "Save changes" }));
 
@@ -8048,7 +6757,6 @@ describe("overview", () => {
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((r) => r.children[2]!.textContent)).toEqual([
       "GitHub job",
-      "Agent session",
       "Dev session",
     ]);
     expect(await screen.findByText("build-box")).toBeTruthy();
@@ -8313,7 +7021,10 @@ describe("setup guidance", () => {
     "offers Link OwnSand on %s when a work-source query fails",
     async (route) => {
       renderConsole(globexPath + route, {
-        transport: failingTransport("ListAgentIntegrations", Code.Unavailable),
+        transport: failingTransport(
+          "ListGitHubInstallations",
+          Code.Unavailable,
+        ),
       });
       const action = await linkOwnSandAction(route);
       expect(action.getAttribute("href")).toBe(`${globexPath}/integrations`);
@@ -8405,7 +7116,7 @@ describe("setup guidance", () => {
     [
       OwnSandLinkState.ACTIVE,
       false,
-      "Connect GitHub or create an agent integration",
+      "Connect GitHub for Actions",
       "integrations",
     ],
     [OwnSandLinkState.ACTIVE, true, "Create a runner profile", "profiles"],
@@ -8413,7 +7124,6 @@ describe("setup guidance", () => {
     "shows the next action with link state %s and GitHub connected: %s",
     async (linkState, hasGitHub, actionName, destination) => {
       const emptyLists: Parameters<typeof linkedSetupTransport>[1] = [
-        "ListAgentIntegrations",
         "ListRunnerProfiles",
       ];
       if (!hasGitHub) emptyLists.push("ListGitHubInstallations");
@@ -8424,7 +7134,6 @@ describe("setup guidance", () => {
       );
       const client = renderConsole(acmePath, { transport });
       const setupMethods: DescMethodUnary[] = [
-        AgentIntegrationService.method.listAgentIntegrations,
         RunnerProfileService.method.listRunnerProfiles,
       ];
       for (const method of setupMethods) {
@@ -8464,7 +7173,6 @@ describe("setup guidance", () => {
 
   test.each([
     { firstState: GitHubInstallationState.SUSPENDED },
-    { firstState: GitHubInstallationState.DELETED, existingProfile: true },
     { continuation: GitHubInstallationState.DELETED },
   ])("offers Integrations for inactive installations (%j)", async (options) => {
     const transport = setupWithGitHubInstallations(
@@ -8472,7 +7180,7 @@ describe("setup guidance", () => {
       options,
     );
     renderConsole(acmePath, { transport });
-    const actionName = "Connect GitHub or create an agent integration";
+    const actionName = "Connect GitHub for Actions";
     const checklist = await screen.findByRole("region", {
       name: "Set up SandRun",
     });
@@ -8497,42 +7205,29 @@ describe("setup guidance", () => {
     expect(action.getAttribute("href")).toBe(`${acmePath}/profiles`);
   });
 
-  test.each([false, true])(
-    "handles a failed GitHub continuation with an agent integration: %s",
-    async (existingAgentIntegration) => {
-      const transport = setupWithGitHubInstallations(createMockTransport(), {
-        continuation: "fail",
-        existingAgentIntegration,
-      });
-      const client = renderConsole(acmePath, { transport });
-      const methodKey = createConnectQueryKey({
-        schema: GitHubService.method.listGitHubInstallations,
-        cardinality: undefined,
-      });
-      await waitFor(() => {
-        const query = client
-          .getQueryCache()
-          .find({ queryKey: methodKey, exact: false });
-        expect(query?.state.status).toBe("error");
-        expect(query?.state.data).toBeUndefined();
-      });
+  test("hides setup when the GitHub continuation fails", async () => {
+    const transport = setupWithGitHubInstallations(createMockTransport(), {
+      continuation: "fail",
+    });
+    const client = renderConsole(acmePath, { transport });
+    const methodKey = createConnectQueryKey({
+      schema: GitHubService.method.listGitHubInstallations,
+      cardinality: undefined,
+    });
+    await waitFor(() => {
+      const query = client
+        .getQueryCache()
+        .find({ queryKey: methodKey, exact: false });
+      expect(query?.state.status).toBe("error");
+      expect(query?.state.data).toBeUndefined();
+    });
 
-      if (existingAgentIntegration) {
-        const action = await screen.findByRole("link", {
-          name: "Create a runner profile",
-        });
-        expect(action.getAttribute("href")).toBe(`${acmePath}/profiles`);
-      } else {
-        expect(
-          screen.queryByRole("region", { name: "Set up SandRun" }),
-        ).toBeNull();
-        await click(screen.getByRole("link", { name: "Runners" }));
-        expect(
-          await screen.findByText(/Runners start to handle waiting requests/),
-        ).toBeTruthy();
-      }
-    },
-  );
+    expect(screen.queryByRole("region", { name: "Set up SandRun" })).toBeNull();
+    await click(screen.getByRole("link", { name: "Runners" }));
+    expect(
+      await screen.findByText(/Runners start to handle waiting requests/),
+    ).toBeTruthy();
+  });
 
   /** Fails one method from the moment a test calls `fail`. */
   function failingAfterLoad(base: Transport, methodName: string) {
@@ -8555,7 +7250,6 @@ describe("setup guidance", () => {
   }
 
   const createProfile = "Create a runner profile";
-  const connectWorkSource = "Connect GitHub or create an agent integration";
 
   test.each([
     {
@@ -8567,11 +7261,6 @@ describe("setup guidance", () => {
       failed: "ListGitHubInstallations",
       options: { firstState: GitHubInstallationState.ACTIVE },
       step: createProfile,
-    },
-    {
-      failed: "ListAgentIntegrations",
-      options: { firstState: GitHubInstallationState.SUSPENDED },
-      step: connectWorkSource,
     },
   ])(
     "hides $step after a terminal $failed refresh and restores it after recovery",
@@ -8614,10 +7303,6 @@ describe("setup guidance", () => {
       failed: "ListGitHubInstallations",
       options: { firstState: GitHubInstallationState.ACTIVE },
     },
-    {
-      failed: "ListAgentIntegrations",
-      options: { firstState: GitHubInstallationState.ACTIVE },
-    },
   ])(
     "keeps $failed guidance after a transient refresh error",
     async ({ failed, options }) => {
@@ -8645,40 +7330,9 @@ describe("setup guidance", () => {
     },
   );
 
-  test.each(["ListGitHubInstallations", "ListAgentIntegrations"])(
-    "keeps the work source that another lookup confirms after a terminal %s refresh",
-    async (failed) => {
-      const existingAgentIntegration = failed === "ListGitHubInstallations";
-      const { transport, fail } = failingAfterLoad(
-        setupWithGitHubInstallations(createMockTransport(), {
-          firstState: existingAgentIntegration
-            ? GitHubInstallationState.SUSPENDED
-            : GitHubInstallationState.ACTIVE,
-          existingAgentIntegration,
-        }),
-        failed,
-      );
-      const client = renderConsole(acmePath, { transport });
-      await screen.findByRole("link", { name: createProfile });
-
-      fail(Code.PermissionDenied);
-      await refetch(client);
-
-      const checklist = await screen.findByRole("region", {
-        name: "Set up SandRun",
-      });
-      expect(
-        within(checklist)
-          .getByRole("link", { name: createProfile })
-          .getAttribute("href"),
-      ).toBe(`${acmePath}/profiles`);
-    },
-  );
-
-  test("offers a work source when both lists are empty and profiles fail", async () => {
+  test("offers a work source when GitHub is disconnected and profiles fail", async () => {
     const mock = linkedSetupTransport(createMockTransport(), [
       "ListGitHubInstallations",
-      "ListAgentIntegrations",
     ]);
     renderConsole(acmePath, {
       transport: failingTransport("ListRunnerProfiles", Code.Unavailable, mock),
@@ -8688,41 +7342,14 @@ describe("setup guidance", () => {
       name: "Set up SandRun",
     });
     const action = within(checklist).getByRole("link", {
-      name: "Connect GitHub or create an agent integration",
+      name: "Connect GitHub for Actions",
     });
     expect(action.getAttribute("href")).toBe(`${acmePath}/integrations`);
-  });
-
-  test("offers a runner profile when GitHub is connected and agent integrations fail", async () => {
-    const mock = linkedSetupTransport(createMockTransport(), [
-      "ListRunnerProfiles",
-    ]);
-    renderConsole(acmePath, {
-      transport: failingTransport(
-        "ListAgentIntegrations",
-        Code.Unavailable,
-        mock,
-      ),
-    });
-
-    const checklist = await screen.findByRole("region", {
-      name: "Set up SandRun",
-    });
-    const action = within(checklist).getByRole("link", {
-      name: "Create a runner profile",
-    });
-    expect(action.getAttribute("href")).toBe(`${acmePath}/profiles`);
   });
 });
 
 describe("complete list refresh with a repeated token", () => {
-  test.each([
-    { route: "members", method: MemberService.method.listMembers },
-    {
-      route: "integrations",
-      method: AgentIntegrationService.method.listAgentIntegrations,
-    },
-  ])(
+  test.each([{ route: "members", method: MemberService.method.listMembers }])(
     "keeps the cached $route after a refresh cycle",
     async ({ route, method }) => {
       const organizationId = MOCK_IDS.acme;
@@ -8750,17 +7377,6 @@ describe("complete list refresh with a repeated token", () => {
             const { name, nextPageToken } = page(pageToken);
             return {
               members: [{ displayName: name, userId: pageToken || "first" }],
-              nextPageToken,
-            };
-          },
-        });
-        router.service(AgentIntegrationService, {
-          listAgentIntegrations({ pageToken }) {
-            const { name, nextPageToken } = page(pageToken);
-            return {
-              integrations: [
-                { name, agentIntegrationId: pageToken || "first" },
-              ],
               nextPageToken,
             };
           },
@@ -9199,7 +7815,7 @@ describe("work", () => {
     const table = await screen.findByRole("table", { name: "Requests" });
     expect(
       screen.getByText(
-        "Each request is one GitHub Actions job, agent session or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+        "Each request is one GitHub Actions job or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
       ),
     ).toBeTruthy();
     const requestIds = (table: HTMLElement) =>
@@ -9210,7 +7826,6 @@ describe("work", () => {
     const active = [
       MOCK_IDS.runningJob,
       MOCK_IDS.queuedJob,
-      MOCK_IDS.queuedAgent,
       MOCK_IDS.queuedDev,
     ];
     expect(requestIds(table)).toEqual(active);
@@ -9323,7 +7938,7 @@ describe("work", () => {
       clock.mockReturnValue(time + 1);
       await client.cancelRequest({
         organizationId,
-        requestId: MOCK_IDS.queuedAgent,
+        requestId: MOCK_IDS.queuedDev,
       });
     } finally {
       clock.mockRestore();
@@ -9332,7 +7947,6 @@ describe("work", () => {
     const expected = [
       MOCK_IDS.runningJob,
       MOCK_IDS.queuedDev,
-      MOCK_IDS.queuedAgent,
       MOCK_IDS.queuedJob,
       MOCK_IDS.endedJob,
     ];
@@ -9393,7 +8007,7 @@ describe("work", () => {
     await waitFor(() =>
       expect(table.queryByRole("row", { name: jobName })).toBeNull(),
     );
-    for (const name of [/sess_codex_4711/, /Dev session/]) {
+    for (const name of [/windows-dev/]) {
       const row = table.getByRole("row", { name });
       expect(within(row).getByRole("button", { name: "Cancel" })).toBeTruthy();
     }
@@ -9520,7 +8134,7 @@ describe("work", () => {
       renderConsole(requestPage, { transport: fixture.transport });
       const first = await submitCancellation();
       await click(first.getByRole("button", { name: "Cancel" }));
-      const next = await openCancellation(/sess_codex_4711/);
+      const next = await openCancellation(/windows-dev/);
 
       await act(async () => {
         fixture.completeCancellation("running");
@@ -9533,7 +8147,7 @@ describe("work", () => {
       await click(next.getByRole("button", { name: "Cancel request" }));
       expect(fixture.state.cancellations).toEqual([
         MOCK_IDS.queuedJob,
-        MOCK_IDS.queuedAgent,
+        MOCK_IDS.queuedDev,
       ]);
     });
 
@@ -10767,14 +9381,6 @@ describe("display name validation", () => {
       limit: 64,
     },
     {
-      path: `/orgs/${MOCK_IDS.globex}/integrations`,
-      button: "Create agent integration",
-      submit: "Create integration",
-      label: "Name",
-      method: "CreateAgentIntegration",
-      limit: 64,
-    },
-    {
       path: "/",
       button: "Create organization",
       submit: "Create",
@@ -10799,13 +9405,6 @@ describe("display name validation", () => {
           name: fixture.label,
         });
         const submit = form.getByRole("button", { name: fixture.submit });
-        if (fixture.method === "CreateAgentIntegration") {
-          await type(
-            dialog.querySelector<HTMLInputElement>('input[type="password"]')!,
-            "synthetic-agent-key",
-          );
-        }
-
         await expectControlCharacterError(form, input, submit);
         expect(calls).toHaveLength(0);
 
@@ -10842,13 +9441,6 @@ describe("display name validation", () => {
         name: fixture.label,
       });
       const submit = form.getByRole("button", { name: fixture.submit });
-      if (fixture.method === "CreateAgentIntegration") {
-        await type(
-          dialog.querySelector<HTMLInputElement>('input[type="password"]')!,
-          "synthetic-agent-key",
-        );
-      }
-
       await expectControlCharacterError(form, input, submit);
       expect(calls).toHaveLength(0);
 
@@ -10866,124 +9458,6 @@ describe("display name validation", () => {
       await waitFor(() => expect(dialog.isConnected).toBe(false));
     });
   }
-
-  test("integration edits trim U+0085 at the name edges", async () => {
-    const { transport, calls } = gatedTransport("UpdateAgentIntegration");
-    const organizationId = MOCK_IDS.globex;
-    await createClient(
-      AgentIntegrationService,
-      transport,
-    ).createAgentIntegration({
-      organizationId,
-      vendor: AgentVendor.CURSOR,
-      name: "before",
-      settings: { case: "cursor", value: { poolName: "before-pool" } },
-      credentials: {
-        case: "cursorCredentials",
-        value: { serviceAccountApiKey: "synthetic-cursor-key" },
-      },
-    });
-    renderConsole(`/orgs/${organizationId}/integrations`, { transport });
-    await click(await screen.findByRole("button", { name: "Edit" }));
-    const dialog = within(
-      await screen.findByRole("dialog", { name: "Edit before" }),
-    );
-    const input = dialog.getByRole<HTMLInputElement>("textbox", {
-      name: "Name",
-    });
-    await type(input, "\u0085 renamed\u0085");
-    await click(dialog.getByRole("button", { name: "Save changes" }));
-    expect(calls.map(({ input }) => input)).toEqual([
-      expect.objectContaining({
-        name: "renamed",
-        updateMask: expect.objectContaining({ paths: ["name"] }),
-      }),
-    ]);
-    await act(async () => calls[0].settle());
-    expect(await screen.findByText("renamed · Cursor")).toBeTruthy();
-  });
-
-  test.each(["a", "🧪"])(
-    "integration edits apply the trimmed name limit to %s",
-    async (character) => {
-      const { transport, calls } = gatedTransport("UpdateAgentIntegration");
-      const organizationId = MOCK_IDS.globex;
-      await createClient(
-        AgentIntegrationService,
-        transport,
-      ).createAgentIntegration({
-        organizationId,
-        vendor: AgentVendor.CURSOR,
-        name: "before",
-        settings: { case: "cursor", value: { poolName: "before-pool" } },
-        credentials: {
-          case: "cursorCredentials",
-          value: { serviceAccountApiKey: "synthetic-cursor-key" },
-        },
-      });
-      renderConsole(`/orgs/${organizationId}/integrations`, { transport });
-      await click(await screen.findByRole("button", { name: "Edit" }));
-      const dialog = within(
-        await screen.findByRole("dialog", { name: "Edit before" }),
-      );
-      const input = dialog.getByRole<HTMLInputElement>("textbox", {
-        name: "Name",
-      });
-      const submit = dialog.getByRole("button", { name: "Save changes" });
-
-      await expectControlCharacterError(dialog, input, submit);
-      expect(calls).toHaveLength(0);
-
-      const tooLong = ` ${character.repeat(65)} `;
-      await type(input, tooLong);
-      await click(submit);
-      expect(input.value).toBe(tooLong);
-      expect(input.getAttribute("aria-invalid")).toBe("true");
-      expect(
-        dialog.getByText("Enter a name of 1 to 64 characters."),
-      ).toBeTruthy();
-      expect(calls).toHaveLength(0);
-
-      const name = character.repeat(64);
-      await type(input, ` ${name} `);
-      await click(submit);
-      expect(calls.map(({ input }) => input)).toEqual([
-        expect.objectContaining({
-          name,
-          updateMask: expect.objectContaining({ paths: ["name"] }),
-        }),
-      ]);
-      await act(async () => calls[0].settle());
-
-      const renamed = await screen.findByText(`${name} · Cursor`);
-      await click(
-        within(renamed.closest("li")!).getByRole("button", { name: "Edit" }),
-      );
-      const prefilled = within(
-        await screen.findByRole("dialog", { name: `Edit ${name}` }),
-      );
-      expect(
-        prefilled.getByRole<HTMLInputElement>("textbox", { name: "Name" })
-          .value,
-      ).toBe(name);
-      await type(
-        prefilled.getByRole("textbox", {
-          name: "Cursor self-hosted pool name",
-        }),
-        "after-pool",
-      );
-      await click(prefilled.getByRole("button", { name: "Save changes" }));
-      expect(calls[1]?.input).toEqual(
-        expect.objectContaining({
-          updateMask: expect.objectContaining({ paths: ["settings"] }),
-        }),
-      );
-      await act(async () => calls[1].settle());
-      expect(
-        await screen.findByText("Cursor self-hosted pool name: after-pool"),
-      ).toBeTruthy();
-    },
-  );
 });
 
 describe("form dialog openings", () => {
@@ -11672,11 +10146,6 @@ describe("failed query refreshes", () => {
       `/orgs/${MOCK_IDS.acme}/integrations`,
       "ListGitHubInstallations",
       "acme-robotics · Active",
-    ],
-    [
-      `/orgs/${MOCK_IDS.acme}/integrations`,
-      "ListAgentIntegrations",
-      "codex-prod · OpenAI Codex",
     ],
   ] as const) {
     test(`keeps ${method} content after a transient error and replaces it after a terminal error`, async () => {
@@ -14205,12 +12674,12 @@ describe("integrations tab URL sync", () => {
       screen.getByRole("heading", { name: "OwnSand link", level: 2 }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("heading", { name: "Agent integrations", level: 2 }),
+      screen.getByRole("heading", { name: "GitHub", level: 2 }),
     ).toBeTruthy();
 
     // Clicking the invalid-link banner's Go to integrations restores OwnSand.
-    await click(within(tabs).getByRole("radio", { name: "Coding agents" }));
-    expect(window.location.search).toBe("?tab=agents");
+    await click(within(tabs).getByRole("radio", { name: "GitHub" }));
+    expect(window.location.search).toBe("?tab=github");
     expect(
       screen.queryByRole("heading", { name: "OwnSand link", level: 2 }),
     ).toBeNull();

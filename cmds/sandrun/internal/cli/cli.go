@@ -544,10 +544,6 @@ func init() {
 			"install-url": (*app).githubInstallURL, "list": (*app).githubList, "runner-groups": (*app).githubRunnerGroups,
 			"set-runner-group": (*app).githubSetRunnerGroup, "unlink": (*app).githubUnlink,
 		},
-		"integration": {
-			"create": (*app).integrationCreate, "list": (*app).integrationList, "get": (*app).integrationGet,
-			"update": (*app).integrationUpdate, "delete": (*app).integrationDelete,
-		},
 		"profile": {
 			"create": (*app).profileCreate, "list": (*app).profileList, "get": (*app).profileGet,
 			"update": (*app).profileUpdate, "delete": (*app).profileDelete,

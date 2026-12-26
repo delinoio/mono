@@ -1361,23 +1361,6 @@ describe("display name validation", () => {
       label: "Name",
       submit: "Create key",
     },
-    {
-      method: "CreateAgentIntegration",
-      path: `/orgs/${GLOBEX}/integrations`,
-      button: "Create agent integration",
-      dialog: "Create an agent integration",
-      label: "Name",
-      submit: "Create integration",
-    },
-    {
-      method: "UpdateAgentIntegration",
-      path: `/orgs/${ACME}/integrations`,
-      button: "Edit",
-      row: "claude-team · Claude Code",
-      dialog: "Edit claude-team",
-      label: "Name",
-      submit: "Save changes",
-    },
   ]) {
     test(`${scenario.method} blocks a control character and sends a trimmed correction`, async ({
       app,
@@ -1394,17 +1377,9 @@ describe("display name validation", () => {
         return null;
       }, DISPLAY_NAME_FIXTURE);
       await app.open(scenario.path);
-
-      const actions = scenario.row
-        ? screen.getByRole("listitem").filter({ hasText: scenario.row })
-        : screen;
+      const actions = screen;
       await actions.getByRole("button", scenario.button).tap();
       const dialog = screen.getByRole("dialog", scenario.dialog);
-      if (scenario.method === "CreateAgentIntegration") {
-        await dialog
-          .getByLabel("Environment key", { exact: true })
-          .fill("fixture-key");
-      }
       const input = dialog.getByLabel(scenario.label, { exact: true });
       const submit = dialog.getByRole("button", scenario.submit, {
         exact: true,
@@ -2122,11 +2097,7 @@ describe("overview", () => {
         (cell) => cell.textContent,
       ),
     );
-    expect(waitingKinds).toEqual([
-      "GitHub job",
-      "Agent session",
-      "Dev session",
-    ]);
+    expect(waitingKinds).toEqual(["GitHub job", "Dev session"]);
     await expect(screen.getByRole("table", "Devices")).toContainText(
       "build-box",
     );
@@ -2162,7 +2133,7 @@ describe("overview", () => {
     await screen.getByRole("link", "Overview").tap();
     await expect(browser).toHaveURL(path);
     await expect(status).toContainText("Live");
-    await expect(queue).toContainText("Agent session");
+    await expect(queue).toContainText("Dev session");
     await expect(queue).not.toContainText("GitHub job");
     await app.screenshot("organization-uppercase-uuid-live-queue");
   });
@@ -2298,15 +2269,14 @@ describe("setup with an invalid OwnSand link", () => {
 
 describe("setup with inactive GitHub installations", () => {
   const organizationPath = `/orgs/${ACME}`;
-  const workSource = "Connect GitHub or create an agent integration";
+  const workSource = "Connect GitHub for Actions";
   const runnerProfile = "Create a runner profile";
 
   for (const [mode, nextAction, destination] of [
     ["inactive-github", workSource, "integrations"],
-    ["inactive-github-with-profile", workSource, "integrations"],
+    ["inactive-github-with-profile", undefined, undefined],
     ["active-github-continuation", runnerProfile, "profiles"],
     ["failed-github-continuation", undefined, undefined],
-    ["failed-github-continuation-with-agent", runnerProfile, "profiles"],
   ] as const) {
     test(`shows shared setup guidance for ${mode}`, async ({
       app,
@@ -2376,7 +2346,6 @@ describe("setup with inactive GitHub installations", () => {
 describe("setup after a lookup fails to refresh", () => {
   const lookups = [
     { method: "ListGitHubInstallations", name: "github" },
-    { method: "ListAgentIntegrations", name: "agents" },
     { method: "ListRunnerProfiles", name: "profiles" },
   ] as const;
   const failures = [
@@ -2389,20 +2358,14 @@ describe("setup after a lookup fails to refresh", () => {
       for (const failure of failures) {
         const action =
           mode === SetupGitHubRefresh.Empty
-            ? "Connect GitHub or create an agent integration"
+            ? "Connect GitHub for Actions"
             : "Create a runner profile";
-        // A terminal error makes its lookup unknown. The guidance stays only
-        // when another lookup still confirms the work source and the profile
-        // lookup is known. A transient error keeps the last result.
         const hidden =
           failure.name === "terminal" &&
           // The work-source step in Empty mode does not depend on profiles.
           ((lookup.method === "ListRunnerProfiles" &&
             mode !== SetupGitHubRefresh.Empty) ||
-            (lookup.method === "ListGitHubInstallations" &&
-              mode !== SetupGitHubRefresh.Agent) ||
-            (lookup.method === "ListAgentIntegrations" &&
-              mode !== SetupGitHubRefresh.Active));
+            lookup.method === "ListGitHubInstallations");
         test(`${hidden ? "hides" : "keeps"} guidance after a ${failure.name} ${lookup.name} refresh error for ${mode}`, async ({
           app,
           browser,
@@ -3903,16 +3866,11 @@ describe("requests", () => {
           (code) => code.getAttribute("title"),
         ),
       );
-    await expect(requests).toContainText("sess_codex_4711");
+    await expect(requests).toContainText("windows-dev");
     await expect(requests).toContainText("build (ubuntu)");
     await expect
       .poll(requestIds)
-      .toEqual([
-        MOCK_IDS.runningJob,
-        MOCK_IDS.queuedJob,
-        MOCK_IDS.queuedAgent,
-        MOCK_IDS.queuedDev,
-      ]);
+      .toEqual([MOCK_IDS.runningJob, MOCK_IDS.queuedJob, MOCK_IDS.queuedDev]);
 
     await screen.getByRole("combobox", "Kind").tap();
     await screen.getByRole("option", "GitHub job").tap();
@@ -3941,7 +3899,7 @@ describe("requests", () => {
 
     await expect(
       screen.getByText(
-        "Each request is one GitHub Actions job, agent session or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+        "Each request is one GitHub Actions job or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -3965,7 +3923,6 @@ describe("requests", () => {
     const activeSources = [
       "acme-robotics/firmware · build (ubuntu)",
       "acme-robotics/firmware · test (ubuntu)",
-      "sess_codex_4711",
       "—",
     ];
     await expect(table).toContainText("build (ubuntu)");
@@ -4276,7 +4233,7 @@ describe("request cancellation", () => {
     const job = table
       .getByRole("row")
       .filter({ hasText: "acme-robotics/firmware · test (ubuntu)" });
-    const agent = table.getByRole("row").filter({ hasText: "sess_codex_4711" });
+    const dev = table.getByRole("row").filter({ hasText: "windows-dev" });
     const cancel = job.getByRole("button", "Cancel", { exact: true });
     const dialog = screen.getByRole("alertdialog", "Cancel this request?");
     const confirm = dialog.getByRole("button", "Cancel request");
@@ -4295,7 +4252,7 @@ describe("request cancellation", () => {
     await expect.poll(cancellations).toEqual([MOCK_IDS.queuedJob]);
     return {
       job,
-      agent,
+      dev,
       cancel,
       dialog,
       confirm,
@@ -4379,7 +4336,7 @@ describe("request cancellation", () => {
       browser,
       screen,
     }) => {
-      const { job, agent, notice } = await openRequests({
+      const { job, dev, notice } = await openRequests({
         app,
         browser,
         screen,
@@ -4409,7 +4366,7 @@ describe("request cancellation", () => {
 
       await stateFilter.tap();
       await screen.getByRole("option", "Queued", { exact: true }).tap();
-      await expect(agent).toBeVisible();
+      await expect(dev).toBeVisible();
       await expect(job).toHaveCount(0);
       await app.screenshot(`request-cancellation-queued-after-${outcome}`);
     });
@@ -4460,12 +4417,12 @@ describe("request cancellation", () => {
     browser,
     screen,
   }) => {
-    const { job, agent, dialog, confirm, notice, cancellations, refreshCalls } =
+    const { job, dev, dialog, confirm, notice, cancellations, refreshCalls } =
       await openRequests({ app, browser, screen });
     await browser.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await waitForDialogExit(browser);
-    await agent.getByRole("button", "Cancel", { exact: true }).tap();
+    await dev.getByRole("button", "Cancel", { exact: true }).tap();
     await expect(dialog).toBeVisible();
     await browser.evaluate(() => {
       const fixture = window.sandrunRequestCancellationFixture!;
@@ -4483,10 +4440,10 @@ describe("request cancellation", () => {
 
     await confirm.tap();
     await expect(dialog).toHaveCount(0);
-    await expect(agent).toHaveCount(0);
+    await expect(dev).toHaveCount(0);
     expect(await cancellations()).toEqual([
       MOCK_IDS.queuedJob,
-      MOCK_IDS.queuedAgent,
+      MOCK_IDS.queuedDev,
     ]);
   });
 
@@ -4616,18 +4573,7 @@ describe("integrations", () => {
       await expect(
         screen.getByRole("heading", "Integrations", { level: 1 }),
       ).toBeVisible();
-      // The opener of an agent integration form is gone, so the heading takes
-      // the focus.
-      if (
-        opening.mutation === "CreateAgentIntegration" ||
-        opening.mutation === "UpdateAgentIntegration"
-      ) {
-        await expect(
-          screen.getByRole("heading", "Integrations", { level: 1 }),
-        ).toBeFocused();
-      }
       await expect(screen.getByText("acme-robotics · Active")).toBeVisible();
-      await expect(screen.getByText("claude-team · Claude Code")).toBeVisible();
       await app.screenshot(`integration-member-${opening.mutation}`);
 
       await refreshRole(Role.ADMIN);
@@ -4651,201 +4597,6 @@ describe("integrations", () => {
       ).toEqual([]);
     });
   }
-
-  test("offers a newly created integration in the runner profile form", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${GLOBEX}/integrations`);
-    await expect(screen.getByText("No agent integrations")).toBeVisible();
-
-    await screen.getByRole("button", "Create agent integration").tap();
-    const integration = screen.getByRole(
-      "dialog",
-      "Create an agent integration",
-    );
-    await integration.getByLabel("Name").tap();
-    await browser.keyboard.type("first-integration");
-    await integration.getByLabel("Environment key", { exact: true }).tap();
-    await browser.keyboard.type("fixture-key");
-    await integration.getByRole("button", "Create integration").tap();
-    await expect(
-      screen.getByText("first-integration · Claude Code"),
-    ).toBeVisible();
-    await waitForDialogExit(browser);
-
-    await screen.getByRole("link", "Runner profiles").tap();
-    await screen.getByRole("button", "Create runner profile").tap();
-    const profile = screen.getByRole("dialog", "Create a runner profile");
-    await profile.getByRole("combobox", "Workload kind").tap();
-    await screen.getByRole("option", "Agent session").tap();
-    await profile.getByRole("combobox", "Agent integration").tap();
-    await expect(
-      screen.getByRole("option", "first-integration (Claude Code)"),
-    ).toBeVisible();
-  });
-
-  test("fits agent integration titles and actions on narrow screens", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const longName = "W".repeat(64);
-    const list = screen.getByRole("list", "Agent integrations");
-    const measureTitle = async (name: string) => {
-      const titleText = `${name} · Claude Code`;
-      await expect(list.getByText(titleText, { exact: true })).toBeVisible();
-      return browser.evaluate(
-        ({ name, titleText }) => {
-          const list = document.querySelector(
-            'ul[aria-label="Agent integrations"]',
-          );
-          const title = Array.from(
-            list?.querySelectorAll(".list-title") ?? [],
-          ).find((title) => title.textContent === titleText);
-          const column = title?.closest(".list-main");
-          const row = title?.closest("li");
-          if (!list || !title?.firstChild || !column || !row) {
-            throw new Error(`Missing agent integration row for ${name}`);
-          }
-
-          const range = document.createRange();
-          range.setStart(title.firstChild, 0);
-          range.setEnd(title.firstChild, name.length);
-          const nameLines = range.getClientRects().length;
-          range.selectNodeContents(title);
-          const fragments = Array.from(range.getClientRects());
-          const actions = Array.from(row.querySelectorAll("button"), (button) =>
-            button.getBoundingClientRect(),
-          );
-          const bounds = [
-            list.getBoundingClientRect(),
-            column.getBoundingClientRect(),
-          ];
-
-          return {
-            nameLines,
-            titleLines: new Set(fragments.map((rect) => rect.top)).size,
-            titleFits: fragments.every((rect) =>
-              bounds.every(
-                (box) =>
-                  rect.width > 0 &&
-                  rect.height > 0 &&
-                  rect.left >= box.left &&
-                  rect.right <= box.right &&
-                  rect.top >= box.top &&
-                  rect.bottom <= box.bottom,
-              ),
-            ),
-            clearsActions: fragments.every((rect) =>
-              actions.every(
-                (action) =>
-                  rect.right <= action.left ||
-                  rect.left >= action.right ||
-                  rect.bottom <= action.top ||
-                  rect.top >= action.bottom,
-              ),
-            ),
-            actionCount: actions.length,
-            // The list clips its overflow, so a button that extends past the
-            // row or the list can be cut off even when its center is reachable.
-            actionsFit: actions.every((rect) =>
-              [row.getBoundingClientRect(), list.getBoundingClientRect()].every(
-                (box) =>
-                  rect.width > 0 &&
-                  rect.height > 0 &&
-                  rect.left >= box.left &&
-                  rect.right <= box.right &&
-                  rect.top >= box.top &&
-                  rect.bottom <= box.bottom,
-              ),
-            ),
-            documentFits:
-              document.documentElement.scrollWidth ===
-              document.documentElement.clientWidth,
-          };
-        },
-        { name, titleText },
-      );
-    };
-
-    await browser.setViewport({ width: 1024, height: 844 });
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await expect(screen.getByRole("link", "Acme Robotics Owner")).toBeVisible();
-    await app.open(`/orgs/${ACME}/integrations`);
-    const shortRow = list
-      .getByRole("listitem")
-      .filter({ hasText: "claude-team · Claude Code" });
-    await expect(shortRow.getByRole("button", "Edit")).toBeVisible();
-    await expect(shortRow.getByRole("button", "Delete")).toBeVisible();
-    const short = await measureTitle("claude-team");
-    expect(short.titleLines).toBe(1);
-    expect(short.titleFits).toBe(true);
-
-    for (const [organizationId, role] of [
-      [ACME, "owner"],
-      [GLOBEX, "admin"],
-    ]) {
-      await browser.setViewport({ width: 1024, height: 844 });
-      await app.open(`/orgs/${organizationId}/integrations`);
-      await screen.getByRole("button", "Create agent integration").tap();
-      const create = screen.getByRole("dialog", "Create an agent integration");
-      await create.getByLabel("Name", { exact: true }).fill(longName);
-      await create
-        .getByLabel("Environment key", { exact: true })
-        .fill("fixture-key");
-      await create.getByRole("button", "Create integration").tap();
-      await expect(create).toBeHidden();
-      await waitForDialogExit(browser);
-
-      await browser.setViewport({ width: 320, height: 844 });
-      const layout = await measureTitle(longName);
-      expect(layout.nameLines, `${role}: name wraps`).toBeGreaterThan(1);
-      expect(layout.titleFits, `${role}: title fits`).toBe(true);
-      expect(layout.clearsActions, `${role}: title clears actions`).toBe(true);
-      expect(layout.actionCount, `${role}: Edit and Delete`).toBe(2);
-      expect(layout.actionsFit, `${role}: actions fit`).toBe(true);
-      expect(layout.documentFits, `${role}: document fits`).toBe(true);
-
-      const row = list
-        .getByRole("listitem")
-        .filter({ hasText: `${longName} · Claude Code` });
-      const edit = screen.getByRole("dialog", `Edit ${longName}`);
-      await row.getByRole("button", "Edit", { exact: true }).tap();
-      await expect(edit.getByLabel("Name", { exact: true })).toHaveValue(
-        longName,
-      );
-      await browser.keyboard.press("Escape");
-      await expect(edit).toBeHidden();
-      await waitForDialogExit(browser);
-
-      const remove = screen.getByRole("alertdialog", `Delete ${longName}?`);
-      await row.getByRole("button", "Delete", { exact: true }).tap();
-      await expect(remove).toBeVisible();
-      await browser.keyboard.press("Escape");
-      await expect(remove).toBeHidden();
-    }
-
-    await app.open(`/orgs/${NORTHWIND}/integrations`);
-    const member = await measureTitle(longName);
-    expect(member.nameLines, "member: name wraps").toBeGreaterThan(1);
-    expect(member.titleFits, "member: title fits").toBe(true);
-    expect(member.actionCount, "member: no actions").toBe(0);
-    expect(member.documentFits, "member: document fits").toBe(true);
-    const memberRow = list
-      .getByRole("listitem")
-      .filter({ hasText: `${longName} · Claude Code` });
-    await expect(
-      memberRow.getByRole("button", "Edit", { exact: true }),
-    ).toHaveCount(0);
-    await expect(
-      memberRow.getByRole("button", "Delete", { exact: true }),
-    ).toHaveCount(0);
-  });
 
   test("removes and audits the OwnSand link only after confirmation", async ({
     app,
@@ -4890,179 +4641,6 @@ describe("integrations", () => {
       }),
     ).toBeVisible();
     await app.screenshot("ownsand-link-removal-audit");
-  });
-
-  test("opens management actions for an integration on the next page", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/integrations`);
-    const integration = screen
-      .getByRole("list", "Agent integrations")
-      .getByRole("listitem")
-      .filter({ hasText: "claude-team · Claude Code" });
-
-    await integration.getByRole("button", "Edit").tap();
-    await expect(screen.getByRole("dialog", "Edit claude-team")).toBeVisible();
-    await browser.keyboard.press("Escape");
-    await waitForDialogExit(browser);
-
-    await integration.getByRole("button", "Delete").tap();
-    await expect(
-      screen.getByRole("alertdialog", "Delete claude-team?"),
-    ).toBeVisible();
-  });
-
-  test("keeps the integration edit dialog open after a duplicate rename", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/integrations`);
-    await screen
-      .getByRole("listitem")
-      .filter({ hasText: "claude-team" })
-      .getByRole("button", "Edit")
-      .tap();
-    await screen.getByLabel("Name").tap();
-    await browser.keyboard.press("ControlOrMeta+A");
-    await browser.keyboard.type("codex-prod");
-    await screen.getByRole("button", "Save changes").tap();
-
-    await expect(screen.getByRole("dialog", "Edit claude-team")).toBeVisible();
-    await expect(
-      screen.getByText("an agent integration with this name exists"),
-    ).toBeVisible();
-    await expect(screen.getByText("codex-prod · OpenAI Codex")).toBeVisible();
-    await expect(screen.getByText("claude-team · Claude Code")).toBeVisible();
-  });
-
-  test("renames an integration without replacing its credentials", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/integrations`);
-    const integrations = screen.getByRole("list", "Agent integrations");
-    await integrations
-      .getByRole("listitem")
-      .filter({ hasText: "claude-team · Claude Code" })
-      .getByRole("button", "Edit")
-      .tap();
-    const dialog = screen.getByRole("dialog", "Edit claude-team");
-    await dialog.getByLabel("Name").tap();
-    await browser.keyboard.press("ControlOrMeta+A");
-    await browser.keyboard.type("claude-renamed");
-    await dialog.getByRole("button", "Save changes").tap();
-
-    await expect(dialog).toBeHidden();
-    await expect(
-      integrations
-        .getByRole("listitem")
-        .filter({ hasText: "claude-renamed · Claude Code" }),
-    ).toContainText("Environment key: Set at");
-  });
-
-  test("clears Cursor settings, credentials, and errors through a vendor without settings", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/integrations`);
-    await screen.getByRole("button", "Create agent integration").tap();
-    const dialog = screen.getByRole("dialog", "Create an agent integration");
-    const name = dialog.getByLabel("Name", { exact: true });
-    const vendor = dialog.getByRole("combobox", "Vendor");
-    const pool = dialog.getByLabel("Cursor self-hosted pool name");
-    const key = dialog.getByLabel("Service account API key");
-    const submit = dialog.getByRole("button", "Create integration");
-
-    await name.tap();
-    await browser.keyboard.type("vendor-switch-fixture");
-    await vendor.tap();
-    await screen.getByRole("option", "Cursor").tap();
-    await pool.tap();
-    await browser.keyboard.type("fixture-pool");
-    await key.tap();
-    await browser.keyboard.type("synthetic-cursor-key");
-    await vendor.tap();
-    await screen.getByRole("option", "OpenAI Codex").tap();
-    await expect(pool).toBeHidden();
-    await submit.tap();
-    const codexError = dialog.getByText("Enter the webhook secret.");
-    await expect(codexError).toBeVisible();
-
-    await vendor.tap();
-    await screen.getByRole("option", "Cursor").tap();
-    await expect(codexError).toBeHidden();
-    await expect(name).toHaveValue("vendor-switch-fixture");
-    await expect(pool).toHaveValue("");
-    await submit.tap();
-    await expect(
-      dialog.getByText("Enter the Cursor self-hosted pool name."),
-    ).toBeVisible();
-    await expect(
-      dialog.getByText("Enter the service account API key."),
-    ).toBeVisible();
-  });
-
-  test("creates and updates a Cursor integration with a full Unicode name, pool, and credential", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${GLOBEX}/integrations`);
-    await screen.getByRole("button", "Create agent integration").tap();
-    await screen.getByRole("combobox", "Vendor").tap();
-    await screen.getByRole("option", "Cursor").tap();
-    await screen.getByLabel("Name").tap();
-    const initialName = "🧪".repeat(64);
-    await browser.keyboard.type(` ${initialName} `);
-    await screen.getByLabel("Cursor self-hosted pool name").tap();
-    await browser.keyboard.type("pool-before");
-    await screen.getByLabel("Service account API key").tap();
-    await browser.keyboard.type("synthetic-cursor-before");
-    await screen.getByRole("button", "Create integration").tap();
-    await waitForDialogExit(browser);
-
-    const initialRow = screen
-      .getByRole("listitem")
-      .filter({ hasText: initialName });
-    await initialRow.getByRole("button", "Edit").tap();
-    await screen.getByLabel("Name").tap();
-    await browser.keyboard.press("ControlOrMeta+A");
-    const updatedName = "🧫".repeat(64);
-    await browser.keyboard.type(` ${updatedName} `);
-    await screen.getByLabel("Cursor self-hosted pool name").tap();
-    await browser.keyboard.press("ControlOrMeta+A");
-    await browser.keyboard.type("pool-after");
-    await screen.getByLabel("Service account API key").tap();
-    await browser.keyboard.type("synthetic-cursor-after");
-    await screen.getByRole("button", "Save changes").tap();
-
-    const row = screen.getByRole("listitem").filter({ hasText: updatedName });
-    await expect(row).toContainText("Cursor self-hosted pool name: pool-after");
-    await expect(row).toContainText("Service account API key: Set at");
-    await waitForDialogExit(browser);
-
-    // Globex starts with no integrations, so this event belongs to the one created here.
-    await screen.getByRole("link", "Audit events").tap();
-    await expect(browser).toHaveURL(`/orgs/${GLOBEX}/audit`);
-    const audit = screen.getByRole("table", "Audit events");
-    await expect(
-      audit.getByRole("cell", "Agent integration credentials replaced"),
-    ).toBeVisible();
   });
 
   test("links OwnSand and shows only when the key was set", async ({
@@ -5204,12 +4782,12 @@ describe("integrations", () => {
     await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Overview", { exact: true }).tap();
-    await expect(queue).toContainText("Agent session");
+    await expect(queue).toContainText("Dev session");
     await expect(queue).not.toContainText("GitHub job");
     await expect(active).toBeHidden();
 
     await requestsLink.tap();
-    await expect(requests).toContainText("sess_codex_4711");
+    await expect(requests).toContainText("windows-dev");
     await expect(running).toBeHidden();
     await expect(queued).toBeHidden();
     await requestHistory.tap();
@@ -6270,7 +5848,7 @@ describe("runner profiles", () => {
     {
       organizationId: NORTHWIND,
       mode: "without-work-sources",
-      nextAction: "Connect GitHub or create an agent integration",
+      nextAction: "Connect GitHub for Actions",
       scenario: "member without a work source",
     },
   ] as const) {
@@ -6378,50 +5956,6 @@ describe("runner profiles", () => {
     });
   });
 
-  for (const mode of ["create", "edit"] as const) {
-    test(`blocks ${mode} when no OpenAI Codex guest OS is verified`, async ({
-      app,
-      screen,
-    }) => {
-      await app.open("/");
-      await screen.getByRole("button", "Sign in with Delino").tap();
-      await app.open(`/orgs/${ACME}/profiles`);
-      if (mode === "create") {
-        await screen.getByRole("button", "Create runner profile").tap();
-        await screen.getByRole("combobox", "Workload kind").tap();
-        await screen.getByRole("option", "Agent session").tap();
-        await screen.getByRole("combobox", "Agent integration").tap();
-        await screen.getByRole("option", "codex-prod (OpenAI Codex)").tap();
-      } else {
-        await screen
-          .getByRole("listitem")
-          .filter({ hasText: "codex-linux ·" })
-          .getByRole("button", "Edit")
-          .tap();
-      }
-
-      const dialog = screen.getByRole(
-        "dialog",
-        mode === "create" ? "Create a runner profile" : "Edit codex-linux",
-      );
-      await expect(
-        dialog.getByText(
-          "SandRun has not verified a guest OS for OpenAI Codex yet, so you cannot save this profile.",
-        ),
-      ).toBeVisible();
-      await expect(dialog.getByRole("combobox", "Guest OS")).toHaveAttribute(
-        "disabled",
-        "",
-      );
-      await expect(
-        dialog.getByRole(
-          "button",
-          mode === "create" ? "Create profile" : "Save changes",
-        ),
-      ).toHaveAttribute("disabled", "");
-    });
-  }
-
   test("uses a later profile across pages and refreshes after profile changes", async ({
     app,
     browser,
@@ -6459,11 +5993,11 @@ describe("runner profiles", () => {
     await waitForDialogExit(browser);
 
     // The rows of All profiles: the seeded Requests hold two renamed-profile
-    // rows next to a codex-linux and a windows-dev row, and the added Runners
-    // hold two renamed-profile runners next to a codex-linux one. The header
+    // rows next to a windows-dev row, and the added Runners
+    // hold two renamed-profile runners next to a linux-check one. The header
     // row counts as one row.
     for (const [page, all] of [
-      ["Requests", 5],
+      ["Requests", 4],
       ["Runners", 4],
     ] as const) {
       await screen.getByRole("link", page).tap();
@@ -6473,8 +6007,8 @@ describe("runner profiles", () => {
       });
       await expect(renamed).toHaveCount(2);
       await expect(
-        table.getByRole("cell", "codex-linux", { exact: true }),
-      ).toHaveCount(1);
+        table.getByRole("cell", "linux-check", { exact: true }),
+      ).toHaveCount(page === "Requests" ? 0 : 1);
       await expect(table.getByRole("row")).toHaveCount(all);
 
       const filter = screen.getByRole("combobox", "Runner profile");
@@ -6484,7 +6018,7 @@ describe("runner profiles", () => {
       await expect(table.getByRole("row")).toHaveCount(3);
       await expect(renamed).toHaveCount(2);
       await expect(
-        table.getByRole("cell", "codex-linux", { exact: true }),
+        table.getByRole("cell", "linux-check", { exact: true }),
       ).toHaveCount(0);
       await expect(
         table.getByRole("cell", "windows-dev", { exact: true }),
@@ -6581,7 +6115,7 @@ describe("runner profiles", () => {
     const dialog = screen.getByRole("dialog", "Edit linux-build");
     await dialog.getByLabel("Name").tap();
     await browser.keyboard.press("ControlOrMeta+A");
-    await browser.keyboard.type("codex-linux");
+    await browser.keyboard.type("linux-check");
     await dialog.getByRole("button", "Save changes").tap();
 
     await expect(dialog).toBeVisible();
@@ -6983,173 +6517,19 @@ describe("runner profiles", () => {
   }
 });
 
-describe("runner profiles", () => {
-  test("creates an agent-session profile with an integration on the next page", async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${ACME}/profiles`);
-    await expect(
-      screen.getByText("Integration: claude-team (Claude Code)"),
-    ).toBeVisible();
-    await screen.getByRole("button", "Create runner profile").tap();
-    await expect(screen.getByLabel("Name")).toBeFocused();
-    await browser.keyboard.type("claude-later");
-    await screen.getByRole("combobox", "Workload kind").tap();
-    await screen.getByRole("option", "Agent session").tap();
-    await screen.getByRole("combobox", "Agent integration").tap();
-    await screen.getByRole("option", "claude-team (Claude Code)").tap();
-
-    await screen.getByRole("combobox", "Guest OS").tap();
-    await screen.getByRole("option", "Linux").tap();
-    await screen.getByRole("button", "Create profile").tap();
-    await expect(
-      screen.getByRole("listitem").filter({ hasText: "claude-later" }),
-    ).toContainText("Integration: claude-team (Claude Code)");
-  });
-});
-
-function measureProfileIntegration(integrationName: string) {
-  const list = document.querySelector('ul[aria-label="Runner profiles"]');
-  const note = Array.from(
-    list?.querySelectorAll(".profile-integration") ?? [],
-  ).find((element) => element.textContent?.includes(integrationName));
-  const column = note?.closest(".list-main");
-  const row = note?.closest("li");
-  if (!list || !note || !column || !row) {
-    throw new Error("Missing runner profile integration " + integrationName);
-  }
-
-  const range = document.createRange();
-  range.selectNodeContents(note);
-  const fragments = Array.from(range.getClientRects()).filter(
-    (rect) => rect.width > 0 && rect.height > 0,
-  );
-  const fits = (bounds: DOMRect) =>
-    fragments.every(
-      (rect) =>
-        rect.left >= bounds.left &&
-        rect.right <= bounds.right &&
-        rect.top >= bounds.top &&
-        rect.bottom <= bounds.bottom,
-    );
-  const actions = Array.from(row.querySelectorAll("button"), (button) =>
-    button.getBoundingClientRect(),
-  );
-  const listBounds = list.getBoundingClientRect();
-  const root = document.documentElement;
-
-  return {
-    lines: new Set(fragments.map((rect) => rect.top)).size,
-    fitsTextColumn: fits(column.getBoundingClientRect()),
-    fitsList: fits(listBounds),
-    actionCount: actions.length,
-    actionsFit: actions.every(
-      (action) =>
-        action.width > 0 &&
-        action.right <= listBounds.right &&
-        action.left >= listBounds.left,
-    ),
-    clearsActions: fragments.every((rect) =>
-      actions.every(
-        (action) =>
-          rect.right <= action.left ||
-          rect.left >= action.right ||
-          rect.bottom <= action.top ||
-          rect.top >= action.bottom,
-      ),
-    ),
-    documentFits: root.scrollWidth === root.clientWidth,
-  };
-}
-
-describe("runner profile integration names", () => {
-  test("wrap a 64-character agent integration name inside the profile row", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const integrationName = "W".repeat(64);
-    await browser.setViewport({ width: 1024, height: 844 });
-    await app.open("/");
-    await screen.getByRole("button", "Sign in with Delino").tap();
-    await app.open(`/orgs/${GLOBEX}/integrations`);
-    await screen.getByRole("button", "Create agent integration").tap();
-    const integration = screen.getByRole(
-      "dialog",
-      "Create an agent integration",
-    );
-    await integration.getByLabel("Name", { exact: true }).fill(integrationName);
-    await integration
-      .getByLabel("Environment key", { exact: true })
-      .fill("fixture-key");
-    await integration.getByRole("button", "Create integration").tap();
-    await expect(integration).toBeHidden();
-    await waitForDialogExit(browser);
-
-    await screen.getByRole("link", "Runner profiles").tap();
-    await screen.getByRole("button", "Create runner profile").tap();
-    const profile = screen.getByRole("dialog", "Create a runner profile");
-    await profile.getByLabel("Name", { exact: true }).fill("agent-wide-name");
-    await profile.getByRole("combobox", "Workload kind").tap();
-    await screen.getByRole("option", "Agent session").tap();
-    await profile.getByRole("combobox", "Agent integration").tap();
-    await screen.getByRole("option", `${integrationName} (Claude Code)`).tap();
-    await profile.getByRole("combobox", "Guest OS").tap();
-    await screen.getByRole("option", "Linux").tap();
-    await profile.getByRole("button", "Create profile").tap();
-    await expect(profile).toBeHidden();
-    await waitForDialogExit(browser);
-
-    const row = screen
-      .getByRole("list", "Runner profiles")
-      .getByRole("listitem")
-      .filter({ hasText: "agent-wide-name ·" });
-    await expect(row).toContainText(`Integration: ${integrationName}`);
-
-    const wide = await browser.evaluate(
-      measureProfileIntegration,
-      integrationName,
-    );
-    expect(wide.fitsTextColumn, "1024px: integration fits column").toBe(true);
-    expect(wide.documentFits, "1024px: document fits").toBe(true);
-    await app.screenshot("runner-profile-integration-1024");
-
-    await browser.setViewport({ width: 320, height: 844 });
-    await expect(row.getByRole("button", "Copy ID")).toBeVisible();
-    await expect(row.getByRole("button", "Edit")).toBeVisible();
-    await expect(row.getByRole("button", "Delete")).toBeVisible();
-    const narrow = await browser.evaluate(
-      measureProfileIntegration,
-      integrationName,
-    );
-    expect(narrow.lines, "320px: integration wraps").toBeGreaterThan(1);
-    expect(narrow.fitsTextColumn, "320px: integration fits column").toBe(true);
-    expect(narrow.fitsList, "320px: integration fits list").toBe(true);
-    expect(narrow.actionCount).toBe(3);
-    expect(narrow.actionsFit, "320px: actions fit").toBe(true);
-    expect(narrow.clearsActions, "320px: integration clears actions").toBe(
-      true,
-    );
-    expect(narrow.documentFits, "320px: document fits").toBe(true);
-    await browser.evaluate(() => {
-      document
-        .querySelector(".profile-integration")
-        ?.scrollIntoView({ block: "center" });
-      return null;
-    });
-    await app.screenshot("runner-profile-integration-320");
-
-    // The row actions stay reachable.
-    const edit = screen.getByRole("dialog", "Edit agent-wide-name");
-    await row.getByRole("button", "Edit").tap();
-    await expect(edit).toBeVisible();
-    await browser.keyboard.press("Escape");
-    await expect(edit).toBeHidden();
-  });
+test("runner profiles offer only GitHub jobs and dev sessions", async ({
+  app,
+  screen,
+}) => {
+  await app.open("/");
+  await screen.getByRole("button", "Sign in with Delino").tap();
+  await app.open(`/orgs/${ACME}/profiles`);
+  await screen.getByRole("button", "Create runner profile").tap();
+  const dialog = screen.getByRole("dialog", "Create a runner profile");
+  await dialog.getByRole("combobox", "Workload kind").tap();
+  await expect(screen.getByRole("option", "GitHub job")).toBeVisible();
+  await expect(screen.getByRole("option", "Dev session")).toBeVisible();
+  await expect(screen.getByRole("option", "Agent session")).toHaveCount(0);
 });
 
 function measureApiKeyTitle(keyName: string) {
@@ -8242,7 +7622,7 @@ describe("entry URL cleanup", () => {
   }
 });
 
-describe("focus after closing the profile and integration forms", () => {
+describe("focus after closing the profile forms", () => {
   /** Focuses a button inside `scope`, as Tab would. */
   async function focusButton(
     browser: WebFixtures["browser"],
@@ -8266,12 +7646,6 @@ describe("focus after closing the profile and integration forms", () => {
       list: "Runner profiles",
       create: "Create runner profile",
       title: "Create a runner profile",
-    },
-    {
-      path: "integrations",
-      list: "Agent integrations",
-      create: "Create agent integration",
-      title: "Create an agent integration",
     },
   ]) {
     test(`returns focus to the ${form.path} form opener`, async ({

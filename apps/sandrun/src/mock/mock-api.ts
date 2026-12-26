@@ -24,14 +24,6 @@ import {
   type Transport,
 } from "@connectrpc/connect";
 import {
-  AgentCredential,
-  type AgentIntegration,
-  AgentIntegrationSchema,
-  AgentIntegrationService,
-  type CreateAgentIntegrationRequest,
-  UpdateAgentIntegrationRequestSchema,
-} from "@delino/sandrun-protos/v1/agent_integration_pb";
-import {
   type ApiKey,
   ApiKeySchema,
   ApiKeyService,
@@ -44,8 +36,6 @@ import {
   AuditTargetKind,
 } from "@delino/sandrun-protos/v1/audit_pb";
 import {
-  AgentVendor,
-  AgentVendorSchema,
   ApiKeyState,
   DeviceState,
   GitHubInstallationState,
@@ -130,11 +120,9 @@ import {
   MAX_QUEUE_WAIT_MS,
   MAX_TTL_MS,
   MAX_VCPU_COUNT,
-  OPENAI_MAX_QUEUE_WAIT_MS,
   workspacePathIssue,
 } from "../forms.ts";
 import {
-  AGENT_INTEGRATION_NAME_LIMIT,
   API_KEY_NAME_LIMIT,
   DisplayNameError,
   ORGANIZATION_NAME_LIMIT,
@@ -144,7 +132,6 @@ import {
 import { compareQueueOrder, type QueuePosition } from "../queue.ts";
 import { can, Permission } from "../roles.ts";
 import { uuidV7 } from "../uuid.ts";
-import { getVerifiedCodexGuestOses } from "../verified-codex-guest-oses.ts";
 
 /**
  * An in-browser fake of the SandRun control plane for the development server
@@ -173,19 +160,15 @@ export const MOCK_IDS = {
   ownsandAcmeLink: "0193b000-0000-7000-8000-0000000000a1",
   ownsandNorthwindLink: "0193b000-0000-7000-8000-0000000000a2",
   linuxProfile: "0193b000-0000-7000-8000-0000000000b1",
-  codexProfile: "0193b000-0000-7000-8000-0000000000b2",
+  linuxDevProfile: "0193b000-0000-7000-8000-0000000000b2",
   devProfile: "0193b000-0000-7000-8000-0000000000b3",
-  claudeProfile: "0193b000-0000-7000-8000-0000000000b4",
   /**
    * The last profile of a list longer than three profiles. Its ID sorts after
    * every generated UUID v7, so it stays on the last page of the ID cursor.
    */
   lastProfile: "ffffffff-ffff-7fff-8fff-ffffffffffff",
-  codexIntegration: "0193b000-0000-7000-8000-0000000000c1",
-  claudeIntegration: "0193b002-0000-7000-8000-0000000000c2",
   installation: "0193b000-0000-7000-8000-0000000000d1",
   queuedJob: "0193b000-0000-7000-8000-0000000000e1",
-  queuedAgent: "0193b000-0000-7000-8000-0000000000e2",
   queuedDev: "0193b000-0000-7000-8000-0000000000e3",
   runningJob: "0193b000-0000-7000-8000-0000000000e4",
   endedJob: "0193b000-0000-7000-8000-0000000000e5",
@@ -236,8 +219,6 @@ const API_KEY_DISPLAY_PREFIX_LENGTH = "sandrun_".length + 4;
 const TIMESTAMP_MIN_SECONDS = -62_135_596_800n;
 const TIMESTAMP_MAX_SECONDS = 253_402_300_799n;
 const TIMESTAMP_MAX_NANOS = 999_999_999;
-// `maxSettingLength` of the production integration service.
-const MAX_CURSOR_POOL_NAME_CHARS = 200;
 
 /**
  * Derive a deterministic GitHub account ID for a linked installation. The
@@ -262,7 +243,6 @@ interface OrgState {
   invitations: (Invitation & { secret: string })[];
   link: OwnSandLink | undefined;
   installations: GitHubInstallation[];
-  integrations: AgentIntegration[];
   profiles: RunnerProfile[];
   requests: Request[];
   runners: Runner[];
@@ -326,7 +306,6 @@ function emptyOrg(organizationId: string, name: string): OrgState {
     invitations: [],
     link: undefined,
     installations: [],
-    integrations: [],
     profiles: [],
     requests: [],
     runners: [],
@@ -383,7 +362,6 @@ function seedMoreGitHubInstallations(
 function seed(
   userId: string,
   runnerProfileCount: number,
-  agentIntegrationPageSize: number | undefined,
   fillAcmeRoster: boolean,
   acmeDevWorkspacePath: string,
 ) {
@@ -438,66 +416,6 @@ function seed(
     }),
   );
   seedMoreGitHubInstallations(acme, "acme-robotics", 42_000_000n);
-  acme.integrations.push(
-    create(AgentIntegrationSchema, {
-      agentIntegrationId: MOCK_IDS.codexIntegration,
-      organizationId: MOCK_IDS.acme,
-      vendor: AgentVendor.OPENAI_CODEX,
-      name: "codex-prod",
-      settings: { case: "openaiCodex", value: {} },
-      credentials: [
-        {
-          credential: AgentCredential.ENVIRONMENT_KEY,
-          credentialSet: true,
-          credentialSetAt: ts(-8 * 86400),
-        },
-        {
-          credential: AgentCredential.WEBHOOK_SECRET,
-          credentialSet: true,
-          credentialSetAt: ts(-8 * 86400),
-        },
-        {
-          credential: AgentCredential.API_KEY,
-          credentialSet: true,
-          credentialSetAt: ts(-8 * 86400),
-        },
-      ],
-      webhookUrl: `${MOCK_API_ORIGIN}/webhooks/openai/${MOCK_IDS.codexIntegration}`,
-      createTime: ts(-8 * 86400),
-      updateTime: ts(-8 * 86400),
-    }),
-  );
-  // Put claude-team on the second page of the console's integration list.
-  const firstIntegrationPageSize = agentIntegrationPageSize ?? 1;
-  for (let index = 2; index <= firstIntegrationPageSize; index += 1) {
-    acme.integrations.push(
-      create(AgentIntegrationSchema, {
-        agentIntegrationId: `0193b001-0000-7000-8000-${index.toString(16).padStart(12, "0")}`,
-        organizationId: MOCK_IDS.acme,
-        vendor: AgentVendor.CURSOR,
-        name: `cursor-pool-${index}`,
-        settings: { case: "cursor", value: { poolName: `pool-${index}` } },
-      }),
-    );
-  }
-  acme.integrations.push(
-    create(AgentIntegrationSchema, {
-      agentIntegrationId: MOCK_IDS.claudeIntegration,
-      organizationId: MOCK_IDS.acme,
-      vendor: AgentVendor.CLAUDE_CODE,
-      name: "claude-team",
-      settings: { case: "claudeCode", value: {} },
-      credentials: [
-        {
-          credential: AgentCredential.ENVIRONMENT_KEY,
-          credentialSet: true,
-          credentialSetAt: ts(-6 * 86400),
-        },
-      ],
-      createTime: ts(-6 * 86400),
-      updateTime: ts(-6 * 86400),
-    }),
-  );
   const linuxBuild = profile(MOCK_IDS.acme, {
     runnerProfileId: MOCK_IDS.linuxProfile,
     name: "linux-build",
@@ -509,14 +427,13 @@ function seed(
   });
   acme.profiles.push(
     profile(MOCK_IDS.acme, {
-      runnerProfileId: MOCK_IDS.codexProfile,
-      name: "codex-linux",
-      workloadKind: WorkloadKind.AGENT_SESSION,
-      agentIntegrationId: MOCK_IDS.codexIntegration,
+      runnerProfileId: MOCK_IDS.linuxDevProfile,
+      name: "linux-check",
+      workloadKind: WorkloadKind.DEV_SESSION,
+      workspacePath: "/work",
       guestOs: GuestOs.LINUX,
       source: { case: "baseImage", value: GuestOs.LINUX },
       priority: Priority.NORMAL,
-      maxQueueWait: dur(300),
     }),
     profile(MOCK_IDS.acme, {
       runnerProfileId: MOCK_IDS.devProfile,
@@ -531,19 +448,6 @@ function seed(
       priority: Priority.NORMAL,
     }),
   );
-  if (agentIntegrationPageSize !== undefined) {
-    acme.profiles.push(
-      profile(MOCK_IDS.acme, {
-        runnerProfileId: MOCK_IDS.claudeProfile,
-        name: "claude-linux",
-        workloadKind: WorkloadKind.AGENT_SESSION,
-        agentIntegrationId: MOCK_IDS.claudeIntegration,
-        guestOs: GuestOs.LINUX,
-        source: { case: "baseImage", value: GuestOs.LINUX },
-        priority: Priority.NORMAL,
-      }),
-    );
-  }
   // Lists are served in ascending profile ID order, so the insertion order of
   // the generated profiles does not matter.
   acme.profiles.unshift(linuxBuild);
@@ -580,16 +484,6 @@ function seed(
         jobName: "test (ubuntu)",
         githubJobId: 31_000_001n,
       },
-    }),
-    create(RequestSchema, {
-      requestId: MOCK_IDS.queuedAgent,
-      organizationId: MOCK_IDS.acme,
-      runnerProfileId: MOCK_IDS.codexProfile,
-      kind: WorkloadKind.AGENT_SESSION,
-      sourceKey: "sess_codex_4711",
-      state: RequestState.QUEUED,
-      priority: Priority.NORMAL,
-      queuedAt: ts(-600),
     }),
     create(RequestSchema, {
       requestId: MOCK_IDS.queuedDev,
@@ -862,15 +756,6 @@ function seed(
     }),
   );
   seedMoreGitHubInstallations(northwind, "northwind", 43_000_000n);
-  northwind.integrations.push(
-    create(AgentIntegrationSchema, {
-      agentIntegrationId: "0193b000-0000-7000-8000-0000000000c3",
-      organizationId: MOCK_IDS.northwind,
-      vendor: AgentVendor.CLAUDE_CODE,
-      name: "W".repeat(64),
-      settings: { case: "claudeCode", value: {} },
-    }),
-  );
   orgs.set(MOCK_IDS.northwind, northwind);
 
   const contoso = emptyOrg(MOCK_IDS.contoso, "Contoso");
@@ -1210,8 +1095,6 @@ export interface MockTransportOptions {
    * members on one page. Default: true.
    */
   fillAcmeRoster?: boolean;
-  /** Caps integration pages and seeds a profile that uses the second page. */
-  agentIntegrationPageSize?: number;
   /** Adds work fixtures to seeded organizations without changing the defaults. */
   workFixtures?: readonly {
     organizationId: string;
@@ -1276,7 +1159,6 @@ export function createMockTransport(
   const { orgs, devicePools } = seed(
     userId,
     options.runnerProfileCount ?? 3,
-    options.agentIntegrationPageSize,
     options.fillAcmeRoster ?? true,
     options.acmeDevWorkspacePath ?? "C:\\work",
   );
@@ -1442,12 +1324,6 @@ export function createMockTransport(
       throw new ConnectError("runner profile not found", Code.NotFound);
     return p;
   };
-  const findIntegration = (org: OrgState, id: string) => {
-    const i = org.integrations.find((x) => x.agentIntegrationId === id);
-    if (i === undefined)
-      throw new ConnectError("agent integration not found", Code.NotFound);
-    return i;
-  };
   const findInstallation = (org: OrgState, id: string) => {
     const i = org.installations.find((x) => x.installationId === id);
     if (i === undefined)
@@ -1538,81 +1414,6 @@ export function createMockTransport(
     r.endReason = reason;
     r.endedAt = ts();
     publish(org, { event: { case: "runner", value: r } });
-  };
-  const credentialStates = (
-    vendor: AgentVendor,
-    req: Pick<CreateAgentIntegrationRequest, "credentials">,
-    previous?: AgentIntegration["credentials"],
-  ): AgentIntegration["credentials"] => {
-    const c = req.credentials;
-    if (c.case === undefined) {
-      throw new ConnectError("credentials are required", Code.InvalidArgument);
-    }
-    if (c.case !== VENDOR_CREDENTIAL_CASE[vendor]) {
-      throw new ConnectError(
-        "credentials do not match the vendor",
-        Code.InvalidArgument,
-      );
-    }
-    const supplied: [AgentCredential, string][] = [];
-    switch (c.case) {
-      case "claudeCodeCredentials":
-        supplied.push([
-          AgentCredential.ENVIRONMENT_KEY,
-          c.value.environmentKey,
-        ]);
-        break;
-      case "cursorCredentials":
-        supplied.push([
-          AgentCredential.SERVICE_ACCOUNT_API_KEY,
-          c.value.serviceAccountApiKey,
-        ]);
-        break;
-      case "openaiCodexCredentials":
-        supplied.push(
-          [AgentCredential.ENVIRONMENT_KEY, c.value.environmentKey],
-          [AgentCredential.WEBHOOK_SECRET, c.value.webhookSecret],
-          [AgentCredential.API_KEY, c.value.apiKey],
-        );
-        break;
-      case "devinCredentials":
-        supplied.push(
-          [AgentCredential.API_TOKEN, c.value.apiToken],
-          [AgentCredential.OUTPOST_TOKEN, c.value.outpostToken],
-        );
-        break;
-    }
-    if (previous !== undefined && supplied.every(([, value]) => value === "")) {
-      throw new ConnectError(
-        "invalid credentials: set at least one credential to replace",
-        Code.InvalidArgument,
-      );
-    }
-    const states: AgentIntegration["credentials"] = supplied.map(
-      ([credential, value]) => {
-        const old = previous?.find((p) => p.credential === credential);
-        if (value !== "") {
-          return {
-            $typeName: "delino.sandrun.v1.AgentCredentialState",
-            credential,
-            credentialSet: true,
-            credentialSetAt: ts(),
-          };
-        }
-        if (old === undefined || !old.credentialSet) {
-          throw new ConnectError(
-            "every credential of the vendor is required",
-            Code.InvalidArgument,
-          );
-        }
-        return old;
-      },
-    );
-    // Like the control plane, check the value after the required credentials.
-    if (c.case === "openaiCodexCredentials") {
-      requireValidWebhookSecret(c.value.webhookSecret);
-    }
-    return states;
   };
 
   keepLeadingByteOrderMark();
@@ -2129,9 +1930,7 @@ export function createMockTransport(
                 org,
                 r,
                 RequestState.FAILED,
-                runnerDeleted && r.kind === WorkloadKind.AGENT_SESSION
-                  ? RequestEndReason.RUNNER_LOST
-                  : RequestEndReason.INTEGRATION_REMOVED,
+                RequestEndReason.INTEGRATION_REMOVED,
               );
             }
           }
@@ -2335,195 +2134,6 @@ export function createMockTransport(
       },
     });
 
-    router.service(AgentIntegrationService, {
-      createAgentIntegration(req) {
-        const { org, role } = membership(req.organizationId);
-        requireAdmin(role);
-        const name = trimDisplayName(req.name);
-        requireValidDisplayName(name, AGENT_INTEGRATION_NAME_LIMIT);
-        if (org.integrations.some((i) => i.name === name))
-          throw new ConnectError(
-            "an agent integration with this name exists",
-            Code.AlreadyExists,
-          );
-        if (req.vendor === AgentVendor.UNSPECIFIED)
-          throw new ConnectError("vendor is required", Code.InvalidArgument);
-        // Mirror the production service: settings must be present and match
-        // the vendor (an explicit empty Claude Code member is valid).
-        if (
-          req.settings.case === undefined ||
-          req.settings.case !== VENDOR_SETTINGS_CASE[req.vendor]
-        )
-          throw new ConnectError(
-            `invalid settings: must be the settings of ${AgentVendor[req.vendor]}`,
-            Code.InvalidArgument,
-          );
-        requireValidCursorPoolName(req.settings);
-        requireValidDevinOutpostName(req.settings);
-        const id = uuidV7();
-        const integration = create(AgentIntegrationSchema, {
-          agentIntegrationId: id,
-          organizationId: org.organization.organizationId,
-          vendor: req.vendor,
-          name,
-          settings: req.settings,
-          credentials: credentialStates(req.vendor, req),
-          webhookUrl:
-            req.vendor === AgentVendor.OPENAI_CODEX
-              ? `${MOCK_API_ORIGIN}/webhooks/openai/${id}`
-              : "",
-          createTime: ts(),
-          updateTime: ts(),
-        });
-        org.integrations.push(integration);
-        audit(
-          org,
-          AuditAction.AGENT_INTEGRATION_CREATED,
-          AuditTargetKind.AGENT_INTEGRATION,
-          id,
-        );
-        return { integration };
-      },
-      getAgentIntegration(req) {
-        const { org } = membership(req.organizationId);
-        return { integration: findIntegration(org, req.agentIntegrationId) };
-      },
-      listAgentIntegrations(req) {
-        const { org } = membership(req.organizationId);
-        const p = page(org.integrations, {
-          pageToken: req.pageToken,
-          pageSize:
-            req.pageSize === 200
-              ? (options.agentIntegrationPageSize ?? req.pageSize)
-              : req.pageSize,
-        });
-        return { integrations: p.items, nextPageToken: p.nextPageToken };
-      },
-      updateAgentIntegration(req) {
-        const { org, role } = membership(req.organizationId);
-        requireAdmin(role);
-        const paths = req.updateMask?.paths;
-        if (!paths?.length) {
-          throw new ConnectError(
-            "invalid update_mask: must name at least one path",
-            Code.InvalidArgument,
-          );
-        }
-        const i = findIntegration(org, req.agentIntegrationId);
-        let updateName = false;
-        let updateSettings = false;
-        let replaceCredentials = false;
-        for (const path of paths) {
-          switch (path) {
-            case "name":
-              updateName = true;
-              break;
-            case "settings":
-              updateSettings = true;
-              break;
-            case "credentials":
-              replaceCredentials = true;
-              break;
-            default: {
-              const field = UpdateAgentIntegrationRequestSchema.fields.find(
-                (field) => field.name === path,
-              );
-              const group = field?.oneof?.localName;
-              if (
-                field === undefined ||
-                (group !== "settings" && group !== "credentials")
-              ) {
-                throw new ConnectError(
-                  `invalid update_mask: unknown path ${JSON.stringify(path)}`,
-                  Code.InvalidArgument,
-                );
-              }
-              if (req[group].case !== field.localName) {
-                throw new ConnectError(
-                  `invalid update_mask: path ${JSON.stringify(path)} must match the request ${group}`,
-                  Code.InvalidArgument,
-                );
-              }
-              if (group === "settings") updateSettings = true;
-              else replaceCredentials = true;
-            }
-          }
-        }
-        let name = i.name;
-        if (updateName) {
-          name = trimDisplayName(req.name);
-          requireValidDisplayName(name, AGENT_INTEGRATION_NAME_LIMIT);
-          if (
-            org.integrations.some((other) => other !== i && other.name === name)
-          )
-            throw new ConnectError(
-              "an agent integration with this name exists",
-              Code.AlreadyExists,
-            );
-        }
-        if (
-          updateSettings &&
-          (req.settings.case === undefined ||
-            req.settings.case !== VENDOR_SETTINGS_CASE[i.vendor])
-        ) {
-          throw new ConnectError(
-            `invalid settings: must be the settings of ${AgentVendor[i.vendor]}`,
-            Code.InvalidArgument,
-          );
-        }
-        if (updateSettings) {
-          requireValidCursorPoolName(req.settings);
-          requireValidDevinOutpostName(req.settings);
-        }
-        const settings = updateSettings ? req.settings : i.settings;
-        const credentials = replaceCredentials
-          ? credentialStates(i.vendor, req, i.credentials)
-          : i.credentials;
-
-        Object.assign(i, { name, settings, credentials });
-        if (replaceCredentials) {
-          audit(
-            org,
-            AuditAction.AGENT_INTEGRATION_CREDENTIALS_REPLACED,
-            AuditTargetKind.AGENT_INTEGRATION,
-            i.agentIntegrationId,
-          );
-        }
-        i.updateTime = ts();
-        if (updateName || updateSettings) {
-          audit(
-            org,
-            AuditAction.AGENT_INTEGRATION_UPDATED,
-            AuditTargetKind.AGENT_INTEGRATION,
-            i.agentIntegrationId,
-          );
-        }
-        return { integration: i };
-      },
-      deleteAgentIntegration(req) {
-        const { org, role } = membership(req.organizationId);
-        requireAdmin(role);
-        const i = findIntegration(org, req.agentIntegrationId);
-        if (
-          org.profiles.some(
-            (p) => p.agentIntegrationId === i.agentIntegrationId,
-          )
-        )
-          throw new ConnectError(
-            "a runner profile names this integration; delete the profile first",
-            Code.FailedPrecondition,
-          );
-        org.integrations = org.integrations.filter((x) => x !== i);
-        audit(
-          org,
-          AuditAction.AGENT_INTEGRATION_DELETED,
-          AuditTargetKind.AGENT_INTEGRATION,
-          i.agentIntegrationId,
-        );
-        return {};
-      },
-    });
-
     router.service(RunnerProfileService, {
       createRunnerProfile(req) {
         const { org, role } = membership(req.organizationId);
@@ -2537,17 +2147,12 @@ export function createMockTransport(
               ? Priority.HIGH
               : Priority.NORMAL
             : input.priority;
-        const source = validateProfile(
-          { ...input, priority },
-          (id) => findIntegration(org, id).vendor,
-        );
+        const source = validateProfile({ ...input, priority });
         if (org.profiles.some((p) => p.name === input.name))
           throw new ConnectError(
             "a runner profile with this name exists",
             Code.AlreadyExists,
           );
-        if (input.workloadKind === WorkloadKind.AGENT_SESSION)
-          findIntegration(org, input.agentIntegrationId);
         const p = profile(org.organization.organizationId, {
           ...input,
           source,
@@ -2601,12 +2206,9 @@ export function createMockTransport(
         // Mirrors applyUpdate of sandrun-api: the guest OS that the update
         // would leave is checked before the mask is applied.
         checkGuestOs(paths.includes("guest_os") ? input.guestOs : p.guestOs);
-        if (
-          paths.includes("workload_kind") ||
-          paths.includes("agent_integration_id")
-        )
+        if (paths.includes("workload_kind"))
           throw new ConnectError(
-            "workload_kind and agent_integration_id cannot change",
+            "workload_kind cannot change",
             Code.InvalidArgument,
           );
         const next = create(RunnerProfileSchema, { ...p });
@@ -2687,10 +2289,7 @@ export function createMockTransport(
           );
         if (updateBaseImage || updateTemplate || paths.includes("source"))
           next.source = input.source;
-        next.source = validateProfile(
-          next,
-          (id) => findIntegration(org, id).vendor,
-        );
+        next.source = validateProfile(next);
         if (
           org.profiles.some(
             (other) =>
@@ -2898,13 +2497,6 @@ export function createMockTransport(
               request,
               RequestState.ENDED,
               RequestEndReason.SESSION_DELETED,
-            );
-          } else if (request.kind === WorkloadKind.AGENT_SESSION) {
-            endRequest(
-              org,
-              request,
-              RequestState.FAILED,
-              RequestEndReason.RUNNER_LOST,
             );
           }
         }
@@ -3353,106 +2945,6 @@ function keepLeadingByteOrderMark(): void {
   });
 }
 
-// Mirrors the production service: a Cursor pool name is interpolated into a
-// quoted selector, so it must not contain a double quote. `api.ValidateName`
-// then rejects a blank name (Unicode `White_Space` trimming, as Go
-// `strings.TrimSpace` does, only detects a blank name), limits the
-// length in Unicode code points, not UTF-16 code units, and rejects a C0 or C1
-// control character. The control-character check runs on the raw name so a
-// surrounding control character cannot disappear before validation.
-function requireValidCursorPoolName(settings: {
-  case: string | undefined;
-  value?: unknown;
-}): void {
-  if (settings.case !== "cursor") return;
-  const poolName = (settings.value as { poolName?: string }).poolName ?? "";
-  if (poolName.includes('"'))
-    throw new ConnectError(
-      "invalid settings.cursor.pool_name: must not contain a double quote",
-      Code.InvalidArgument,
-    );
-  if (trimDisplayName(poolName) === "")
-    throw new ConnectError(
-      "invalid settings.cursor.pool_name: is required",
-      Code.InvalidArgument,
-    );
-  if ([...poolName].length > MAX_CURSOR_POOL_NAME_CHARS)
-    throw new ConnectError(
-      `invalid settings.cursor.pool_name: must be at most ${MAX_CURSOR_POOL_NAME_CHARS} characters`,
-      Code.InvalidArgument,
-    );
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(poolName))
-    throw new ConnectError(
-      "invalid settings.cursor.pool_name: must not contain control characters",
-      Code.InvalidArgument,
-    );
-}
-
-// Mirrors the production service, which passes the Devin outpost name to
-// `api.ValidateName`: a blank name is rejected and so is a nonblank name with a
-// C0 or C1 control character. Unicode `White_Space` trimming, as Go
-// `strings.TrimSpace` does, only detects a blank name; `String.trim` would also
-// remove U+FEFF, which the API keeps. The control-character check runs on the
-// raw name so a surrounding control character cannot disappear before
-// validation. The mock leaves the length and UTF-8 rules unchecked.
-function requireValidDevinOutpostName(settings: {
-  case: string | undefined;
-  value?: unknown;
-}): void {
-  if (settings.case !== "devin") return;
-  const outpostName =
-    (settings.value as { outpostName?: string }).outpostName ?? "";
-  if (trimDisplayName(outpostName) === "")
-    throw new ConnectError(
-      "invalid settings.devin.outpost_name: is required",
-      Code.InvalidArgument,
-    );
-  if (/[\u0000-\u001f\u007f-\u009f]/.test(outpostName))
-    throw new ConnectError(
-      "invalid settings.devin.outpost_name: must not contain control characters",
-      Code.InvalidArgument,
-    );
-}
-
-// Standard base64 with padding and zero trailing bits, and at least one byte.
-const STRICT_BASE64 =
-  /^(?=.)(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/;
-
-// Mirrors `webhook.StandardWebhookKey` of the control plane: the value after
-// `whsec_` must be standard base64. A secret without the prefix is used as its
-// bytes, and an omitted (empty) secret keeps the stored credential.
-function requireValidWebhookSecret(secret: string): void {
-  const prefix = "whsec_";
-  if (!secret.startsWith(prefix)) return;
-  if (!STRICT_BASE64.test(secret.slice(prefix.length)))
-    throw new ConnectError(
-      "invalid openai_codex_credentials.webhook_secret: whsec_ must be followed by a non-empty standard base64 value",
-      Code.InvalidArgument,
-    );
-}
-
-const VENDOR_SETTINGS_CASE: Record<
-  AgentVendor,
-  AgentIntegration["settings"]["case"]
-> = {
-  [AgentVendor.UNSPECIFIED]: undefined,
-  [AgentVendor.CLAUDE_CODE]: "claudeCode",
-  [AgentVendor.CURSOR]: "cursor",
-  [AgentVendor.OPENAI_CODEX]: "openaiCodex",
-  [AgentVendor.DEVIN]: "devin",
-};
-
-const VENDOR_CREDENTIAL_CASE: Record<
-  AgentVendor,
-  CreateAgentIntegrationRequest["credentials"]["case"]
-> = {
-  [AgentVendor.UNSPECIFIED]: undefined,
-  [AgentVendor.CLAUDE_CODE]: "claudeCodeCredentials",
-  [AgentVendor.CURSOR]: "cursorCredentials",
-  [AgentVendor.OPENAI_CODEX]: "openaiCodexCredentials",
-  [AgentVendor.DEVIN]: "devinCredentials",
-};
-
 /** The message of sandrun-api for a WINDOWS runner profile. */
 export const WINDOWS_PROFILE_MESSAGE =
   "invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source.";
@@ -3468,34 +2960,7 @@ function checkGuestOs(guestOs: GuestOs): void {
     throw new ConnectError(WINDOWS_PROFILE_MESSAGE, Code.InvalidArgument);
 }
 
-/**
- * The guest OSes that an AGENT_SESSION profile of a vendor may use. It mirrors
- * Rules.AgentGuestOSes of sandrun-api; the OpenAI Codex list is the verified
- * list that the forms read too.
- */
-function agentGuestOses(vendor: AgentVendor): readonly GuestOs[] {
-  switch (vendor) {
-    case AgentVendor.CLAUDE_CODE:
-      return [GuestOs.LINUX, GuestOs.MACOS];
-    case AgentVendor.CURSOR:
-    case AgentVendor.DEVIN:
-      return [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS];
-    case AgentVendor.OPENAI_CODEX:
-      return getVerifiedCodexGuestOses();
-    default:
-      return [];
-  }
-}
-
-/**
- * The runner profile rules of the control plane contract. vendorOf returns
- * the vendor of the stored integration of an AGENT_SESSION profile; it throws
- * when the integration does not exist.
- */
-function validateProfile(
-  p: RunnerProfile,
-  vendorOf: (agentIntegrationId: string) => AgentVendor,
-): RunnerProfile["source"] {
+function validateProfile(p: RunnerProfile): RunnerProfile["source"] {
   function fail(message: string): never {
     throw new ConnectError(message, Code.InvalidArgument);
   }
@@ -3522,26 +2987,15 @@ function validateProfile(
   checkGuestOs(p.guestOs);
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p.name) || p.name.length > 40)
     fail("name must be lowercase kebab-case with 1 to 40 characters");
+  if (p.agentIntegrationId)
+    fail("invalid agent_integration_id: must be absent");
   if (p.workloadKind === WorkloadKind.UNSPECIFIED)
     fail("workload_kind is required");
-  if (WorkloadKindSchema.value[p.workloadKind] === undefined)
-    fail(
-      "invalid workload_kind: must be GITHUB_JOB, AGENT_SESSION or DEV_SESSION",
-    );
   if (
-    p.workloadKind === WorkloadKind.AGENT_SESSION &&
-    p.agentIntegrationId === ""
+    p.workloadKind !== WorkloadKind.GITHUB_JOB &&
+    p.workloadKind !== WorkloadKind.DEV_SESSION
   )
-    fail("agent_integration_id is required for AGENT_SESSION");
-  // Mirrors Rules.Validate: only an AGENT_SESSION profile carries an agent
-  // integration.
-  if (
-    p.workloadKind !== WorkloadKind.AGENT_SESSION &&
-    p.agentIntegrationId !== ""
-  )
-    fail(
-      `invalid agent_integration_id: must be absent for ${WorkloadKindSchema.value[p.workloadKind]?.name}`,
-    );
+    fail("invalid workload_kind: must be GITHUB_JOB or DEV_SESSION");
   if (p.workloadKind === WorkloadKind.DEV_SESSION && p.workspacePath === "")
     fail("workspace_path is required for DEV_SESSION");
   if (p.workloadKind !== WorkloadKind.DEV_SESSION && p.workspacePath !== "")
@@ -3549,25 +3003,6 @@ function validateProfile(
   if (p.guestOs === GuestOs.UNSPECIFIED) fail("guest_os is required");
   if (GuestOsSchema.value[p.guestOs] === undefined)
     fail("invalid guest_os: must be LINUX, MACOS or WINDOWS");
-  let vendor: AgentVendor | undefined;
-  if (p.workloadKind === WorkloadKind.AGENT_SESSION) {
-    // Mirrors Rules.Validate: an AGENT_SESSION profile may use only a guest OS
-    // of the vendor of its integration.
-    vendor = vendorOf(p.agentIntegrationId);
-    if (!agentGuestOses(vendor).includes(p.guestOs)) {
-      const guestName = GuestOsSchema.value[p.guestOs]?.name;
-      if (vendor === AgentVendor.OPENAI_CODEX) {
-        fail(
-          getVerifiedCodexGuestOses().length === 0
-            ? "invalid guest_os: no guest OS is verified for OPENAI_CODEX yet"
-            : `invalid guest_os: ${guestName} is not verified for OPENAI_CODEX`,
-        );
-      }
-      fail(
-        `invalid guest_os: ${AgentVendorSchema.value[vendor]?.name} does not support ${guestName}`,
-      );
-    }
-  }
   if (
     p.workloadKind === WorkloadKind.DEV_SESSION &&
     workspacePathIssue(p.guestOs, p.workspacePath) !== undefined
@@ -3622,13 +3057,6 @@ function validateProfile(
   }
 
   const maxQueueWait = durationMilliseconds("max_queue_wait", p.maxQueueWait);
-  // Mirrors Rules.Validate: an OPENAI_CODEX profile has a shorter queue wait
-  // ceiling than the general 24 hours.
-  if (
-    vendor === AgentVendor.OPENAI_CODEX &&
-    maxQueueWait > BigInt(OPENAI_MAX_QUEUE_WAIT_MS)
-  )
-    fail("max_queue_wait must be at most 5 minutes");
   if (maxQueueWait > BigInt(MAX_QUEUE_WAIT_MS))
     fail("max_queue_wait must be at most 24 hours");
   if (p.warmCount < 0 || p.warmCount > 10) fail("warm_count must be 0 to 10");

@@ -68,11 +68,7 @@ import { useQueueWaitClock } from "../use-queue-wait-clock.ts";
 
 const ALL = "all";
 
-const KINDS = [
-  WorkloadKind.GITHUB_JOB,
-  WorkloadKind.AGENT_SESSION,
-  WorkloadKind.DEV_SESSION,
-];
+const KINDS = [WorkloadKind.GITHUB_JOB, WorkloadKind.DEV_SESSION];
 
 const STATES = [
   RequestState.QUEUED,
