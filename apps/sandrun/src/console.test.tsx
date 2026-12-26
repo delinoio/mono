@@ -79,6 +79,7 @@ import {
   type RevokeInvitationRequest,
 } from "@delino/sandrun-protos/v1/member_pb";
 import {
+  type GetOrganizationResponse,
   GetOrganizationResponseSchema,
   ListOrganizationsResponseSchema,
   type Organization,
@@ -370,6 +371,37 @@ async function confirmAfterRosterChange(
         );
         break;
     }
+    fireEvent.click(confirm);
+  });
+  await settle();
+}
+
+/**
+ * Changes the cached caller role and clicks a confirmation in one synchronous
+ * step, so the click runs the callback of the render with the former role.
+ */
+async function confirmAfterCallerRoleChange(
+  queryClient: QueryClient,
+  role: Role,
+  confirm: HTMLElement,
+) {
+  const [query, ...others] = queryClient.getQueryCache().findAll({
+    predicate: (candidate) =>
+      (candidate.queryKey[1] as { methodName?: string } | undefined)
+        ?.methodName === "GetOrganization",
+  });
+  if (!query || others.length > 0) {
+    throw new Error("expected exactly one cached organization");
+  }
+  await act(async () => {
+    queryClient.setQueryData<GetOrganizationResponse>(
+      query.queryKey,
+      (former) =>
+        former?.organization && {
+          ...former,
+          organization: { ...former.organization, callerRole: role },
+        },
+    );
     fireEvent.click(confirm);
   });
   await settle();
@@ -1023,6 +1055,7 @@ describe("leave organization confirmation", () => {
       calls,
       invalidate,
       path,
+      queryClient,
       setUserId: (userId: Auth["userId"]) => rerender(view(userId)),
       async refreshRole(nextRole: Role) {
         role = nextRole;
@@ -1167,6 +1200,55 @@ describe("leave organization confirmation", () => {
       await waitFor(() => expect(window.location.pathname).toBe("/"));
     },
   );
+
+  test.each([
+    { role: Role.ADMIN, organizationId: MOCK_IDS.globex },
+    { role: Role.MEMBER, organizationId: MOCK_IDS.northwind },
+  ])(
+    "sends no leave request when the cached caller role of $role becomes owner before the click renders",
+    async ({ organizationId }) => {
+      const { calls, invalidate, path, queryClient } = renderMembers(
+        organizationId,
+        MOCK_USER,
+      );
+      await click(await screen.findByRole("button", { name: leaveLabel }));
+      const dialog = await screen.findByRole("alertdialog");
+      const historyLength = window.history.length;
+
+      await confirmAfterCallerRoleChange(
+        queryClient,
+        Role.OWNER,
+        within(dialog).getByRole("button", { name: leaveLabel }),
+      );
+
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(calls).toHaveLength(0);
+      expect(invalidate).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe(path);
+      expect(window.history.length).toBe(historyLength);
+    },
+  );
+
+  test("sends one leave request when the cached caller role stays eligible before the click renders", async () => {
+    const { calls, queryClient } = renderMembers(MOCK_IDS.globex, MOCK_USER);
+    await click(await screen.findByRole("button", { name: leaveLabel }));
+    const dialog = await screen.findByRole("alertdialog");
+
+    await confirmAfterCallerRoleChange(
+      queryClient,
+      Role.MEMBER,
+      within(dialog).getByRole("button", { name: leaveLabel }),
+    );
+
+    expect(calls.map(({ input }) => input)).toEqual([
+      expect.objectContaining({
+        organizationId: MOCK_IDS.globex,
+        userId: MOCK_USER,
+      }),
+    ]);
+    await act(async () => calls[0].settle());
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+  });
 });
 
 describe("member removal confirmation", () => {
@@ -1296,6 +1378,26 @@ describe("member removal confirmation", () => {
       expect(remove).not.toHaveBeenCalled();
       await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
       expect(remove).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    { name: "becomes member", role: Role.MEMBER, requests: 0 },
+    { name: "stays admin", role: Role.ADMIN, requests: 1 },
+  ])(
+    "sends $requests removal requests when the cached caller role $name before the click renders",
+    async ({ role, requests }) => {
+      const { queryClient, remove } = await openRemoval();
+      const dialog = screen.getByRole("alertdialog");
+
+      await confirmAfterCallerRoleChange(
+        queryClient,
+        role,
+        within(dialog).getByRole("button", { name: "Remove member" }),
+      );
+
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(remove).toHaveBeenCalledTimes(requests);
     },
   );
 
