@@ -389,6 +389,7 @@ test("each launcher uses its documented Infisical folder", () => {
     "apps/gateway-cloud#dev",
     "apps/ownsand#dev",
     "apps/sandcrew#dev",
+    "apps/sandflow#dev",
     "apps/sandrun#dev",
     "oss-servers/gateway/dev#dev",
     "oss-servers/gateway/dev#dev:gateway",
@@ -396,6 +397,7 @@ test("each launcher uses its documented Infisical folder", () => {
     "servers/gateway-api#dev",
     "servers/ownsand-api#dev",
     "servers/sandcrew-api#dev",
+    "servers/sandflow-api#dev",
     "servers/sandrun-api#dev",
   ]);
 });

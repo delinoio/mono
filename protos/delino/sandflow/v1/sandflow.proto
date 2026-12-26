@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package delino.sandflow.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/delinoio/mono/protos/delino/sandflow/v1;sandflowv1";
+
+service WorkflowService {
+  rpc ListRunnerProfiles(ListRunnerProfilesRequest) returns (ListRunnerProfilesResponse);
+  rpc SaveWorkflow(SaveWorkflowRequest) returns (SaveWorkflowResponse);
+  rpc ListWorkflows(ListWorkflowsRequest) returns (ListWorkflowsResponse);
+  rpc StartRun(StartRunRequest) returns (StartRunResponse);
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  rpc GetRun(GetRunRequest) returns (GetRunResponse);
+  rpc Intervene(InterveneRequest) returns (InterveneResponse);
+  rpc SaveMemory(SaveMemoryRequest) returns (SaveMemoryResponse);
+  rpc ListMemory(ListMemoryRequest) returns (ListMemoryResponse);
+}
+
+enum Mode {
+  MODE_UNSPECIFIED = 0;
+  MODE_TYPESCRIPT = 1;
+  MODE_GOAL = 2;
+}
+
+enum Vendor {
+  VENDOR_UNSPECIFIED = 0;
+  VENDOR_CLAUDE_CODE = 1;
+  VENDOR_OPENAI_CODEX = 2;
+}
+
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_RUNNING = 1;
+  STATUS_WAITING = 2;
+  STATUS_PAUSED = 3;
+  STATUS_SUCCEEDED = 4;
+  STATUS_CANCELLED = 5;
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_AGENT = 1;
+  KIND_COMMAND = 2;
+  KIND_SLEEP = 3;
+  KIND_EVENT = 4;
+  KIND_APPROVAL = 5;
+  KIND_MANAGER = 6;
+  KIND_SCRIPT = 7;
+}
+
+enum Action {
+  ACTION_UNSPECIFIED = 0;
+  ACTION_RETRY = 1;
+  ACTION_APPROVE = 2;
+  ACTION_REJECT = 3;
+  ACTION_EVENT = 4;
+  ACTION_CANCEL = 5;
+  // Supply the result of a paused command or agent step.
+  ACTION_RESOLVE = 6;
+}
+
+message Workflow {
+  string workflow_id = 1;
+  string name = 2;
+  Mode mode = 3;
+  string source = 4;
+  string constraints = 5;
+  string organization_id = 6;
+  string runner_profile_id = 7;
+  Vendor vendor = 8;
+  uint32 interval_seconds = 9;
+  string event_name = 10;
+  uint32 revision = 11;
+  bool allow_delegation = 12;
+}
+
+message Run {
+  string run_id = 1;
+  string workflow_id = 2;
+  Status status = 3;
+  repeated Step steps = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp updated_at = 6;
+  google.protobuf.Timestamp wake_at = 7;
+  string output_json = 8;
+  string error = 9;
+  // Pinned at start, even when the workflow changes later.
+  string organization_id = 10;
+}
+
+message Step {
+  string step_id = 1;
+  string name = 2;
+  string parent_id = 3;
+  string group_id = 4;
+  Kind kind = 5;
+  Status status = 6;
+  string payload_json = 7;
+  repeated Attempt attempts = 8;
+  string result_json = 9;
+  string error = 10;
+  google.protobuf.Timestamp wake_at = 11;
+}
+
+message Attempt {
+  string attempt_id = 1;
+  string device_id = 2;
+  string session_id = 3;
+  string error = 4;
+  google.protobuf.Timestamp started_at = 5;
+  google.protobuf.Timestamp ended_at = 6;
+  string output_json = 7;
+  bool manual = 8;
+}
+
+message Memory {
+  string markdown = 1;
+  uint32 revision = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+message SaveWorkflowRequest {
+  Workflow workflow = 1;
+}
+message SaveWorkflowResponse {
+  Workflow workflow = 1;
+}
+message ListWorkflowsRequest {
+  string page_token = 1;
+}
+message ListWorkflowsResponse {
+  repeated Workflow workflows = 1;
+  string next_page_token = 2;
+}
+message StartRunRequest {
+  string workflow_id = 1;
+  string input_json = 2;
+  string event_name = 3;
+  string request_id = 4;
+}
+message StartRunResponse {
+  Run run = 1;
+}
+message GetRunRequest {
+  string run_id = 1;
+}
+message GetRunResponse {
+  Run run = 1;
+}
+message ListRunsRequest {
+  string workflow_id = 1;
+  string page_token = 2;
+}
+message ListRunsResponse {
+  repeated Run runs = 1;
+  string next_page_token = 2;
+}
+message InterveneRequest {
+  string run_id = 1;
+  Action action = 2;
+  string step_id = 3;
+  string value_json = 4;
+}
+message InterveneResponse {
+  Run run = 1;
+}
+message SaveMemoryRequest {
+  string workflow_id = 1;
+  string markdown = 2;
+  uint32 revision = 3;
+}
+message SaveMemoryResponse {
+  Memory memory = 1;
+}
+message ListMemoryRequest {
+  string workflow_id = 1;
+  string query = 2;
+  string page_token = 3;
+}
+message ListMemoryResponse {
+  repeated Memory memories = 1;
+  string next_page_token = 2;
+}
+
+message Organization {
+  string organization_id = 1;
+  string name = 2;
+}
+
+message RunnerProfile {
+  string runner_profile_id = 1;
+  string name = 2;
+}
+
+message ListRunnerProfilesRequest {
+  // Omit to list organizations. Supply an ID to list its Linux dev profiles.
+  string organization_id = 1;
+  string page_token = 2;
+}
+
+message ListRunnerProfilesResponse {
+  repeated Organization organizations = 1;
+  repeated RunnerProfile profiles = 2;
+  string next_page_token = 3;
+}

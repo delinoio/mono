@@ -1,0 +1,388 @@
+// SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
+import { useInfiniteQuery, useMutation } from "@connectrpc/connect-query";
+import {
+  Mode,
+  Vendor,
+  WorkflowSchema,
+  WorkflowService,
+  type Workflow,
+} from "@delino/sandflow-protos/v1/sandflow_pb";
+import { Button, ButtonVariant } from "delino-ui/button";
+import { useEffect, useState } from "react";
+import { suiteLink } from "./config.ts";
+import { useI18n } from "./i18n.ts";
+import { MemoryPanel } from "./Memory.tsx";
+import { Runs } from "./Runs.tsx";
+import { More, pagination, Problem, useRefresh } from "./ui.tsx";
+
+const methods = WorkflowService.method;
+enum View {
+  Runs = "runs",
+  Edit = "edit",
+  Memory = "memory",
+}
+
+export function Workflows() {
+  const { t } = useI18n();
+  const list = useInfiniteQuery(
+    methods.listWorkflows,
+    { pageToken: "" },
+    pagination,
+  );
+  const [selected, select] = useState<Workflow>();
+  const [creating, setCreating] = useState(false);
+  const [view, setView] = useState(View.Runs);
+  function open(workflow?: Workflow) {
+    select(workflow);
+    setCreating(!workflow);
+    setView(workflow ? View.Runs : View.Edit);
+  }
+  const items = list.data?.pages.flatMap((p) => p.workflows) ?? [];
+  const first = items[0];
+  useEffect(() => {
+    if (!selected && !creating && first) select(first);
+  }, [selected, creating, first]);
+  const active = creating
+    ? undefined
+    : selected
+      ? (items.find(
+          (item) =>
+            item.workflowId === selected.workflowId &&
+            item.revision >= selected.revision,
+        ) ?? selected)
+      : items[0];
+  return (
+    <main className="workspace">
+      <nav aria-label={t("workflows")} className="library">
+        <div className="row spread">
+          <h2>{t("workflows")}</h2>
+          <Button variant={ButtonVariant.Secondary} onClick={() => open()}>
+            + {t("new")}
+          </Button>
+        </div>
+        <Problem error={list.error} />
+        {list.error && (
+          <button type="button" onClick={() => void list.refetch()}>
+            {t("retry")}
+          </button>
+        )}
+        <div className="choices">
+          {items.map((w) => (
+            <button
+              key={w.workflowId}
+              type="button"
+              aria-current={active?.workflowId === w.workflowId}
+              onClick={() => open(w)}
+            >
+              <strong>{w.name}</strong>
+              <small>
+                {w.mode === Mode.TYPESCRIPT ? "TypeScript" : t("goal")} ·{" "}
+                {w.intervalSeconds
+                  ? t("schedule")
+                  : w.eventName
+                    ? t("event")
+                    : t("manual")}
+              </small>
+            </button>
+          ))}
+          <More list={list} />
+        </div>
+      </nav>
+      <section key={active?.workflowId} className="main">
+        {active ? (
+          <>
+            <h1>{active.name}</h1>
+            <div className="tabs">
+              {Object.values(View).map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  aria-pressed={view === item}
+                  onClick={() => setView(item)}
+                >
+                  {t(item)}
+                </button>
+              ))}
+            </div>
+            {view === View.Edit && <Editor initial={active} saved={open} />}
+            {view === View.Memory && (
+              <MemoryPanel workflowId={active.workflowId} />
+            )}
+            {view === View.Runs && <Runs workflow={active} />}
+          </>
+        ) : creating || list.isSuccess ? (
+          <>
+            <h1>{t("newWorkflow")}</h1>
+            <Editor saved={open} />
+          </>
+        ) : list.isPending ? (
+          <p role="status">{t("loading")}</p>
+        ) : null}
+      </section>
+    </main>
+  );
+}
+
+const sample = `export default async function workflow(input: unknown) {
+  const report = await command('List files', ['ls', '-la'])
+  const approved = await approval('Review results', 'Analyze the file list?')
+  if (!approved) return report
+  return await agent('Analyze', 'Summarize these files: ' + JSON.stringify(report))
+}`;
+
+function Editor({
+  initial,
+  saved,
+}: {
+  initial?: Workflow;
+  saved(workflow: Workflow): void;
+}) {
+  const { t } = useI18n();
+  const refresh = useRefresh();
+  const [draft, setDraft] = useState(
+    () =>
+      initial ??
+      create(WorkflowSchema, { mode: Mode.GOAL, vendor: Vendor.OPENAI_CODEX }),
+  );
+  const [alternative, setAlternative] = useState(
+    draft.mode === Mode.GOAL ? sample : "",
+  );
+  const update = (change: Partial<Workflow>) =>
+    setDraft({ ...draft, ...change });
+  const goal = draft.mode === Mode.GOAL;
+  const save = useMutation(methods.saveWorkflow, { onSuccess: refresh });
+  return (
+    <form
+      className="stack"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!save.isPending)
+          save.mutate(
+            {
+              workflow: {
+                ...draft,
+                constraints: goal ? draft.constraints : "",
+                allowDelegation: goal && draft.allowDelegation,
+              },
+            },
+            {
+              onSuccess: ({ workflow }) => {
+                if (workflow) saved(workflow);
+              },
+            },
+          );
+      }}
+    >
+      <fieldset className="stack" disabled={save.isPending}>
+        <div className="columns">
+          <label>
+            {t("name")}
+            <input
+              autoFocus
+              value={draft.name}
+              maxLength={200}
+              required
+              onChange={(e) => update({ name: e.target.value })}
+            />
+          </label>
+          <label>
+            {t("mode")}
+            <select
+              value={draft.mode}
+              onChange={(e) => {
+                setAlternative(draft.source);
+                update({
+                  mode: Number(e.target.value),
+                  source: alternative,
+                  allowDelegation: false,
+                });
+              }}
+            >
+              <option value={Mode.GOAL}>{t("goal")}</option>
+              <option value={Mode.TYPESCRIPT}>TypeScript</option>
+            </select>
+          </label>
+        </div>
+        <label>
+          {goal ? t("goal") : "TypeScript"}
+          <textarea
+            rows={goal ? 5 : 11}
+            spellCheck={goal}
+            className={goal ? "" : "code"}
+            required
+            value={draft.source}
+            onChange={(e) => update({ source: e.target.value })}
+          />
+        </label>
+        {goal ? (
+          <>
+            <label>
+              {t("constraints")}
+              <textarea
+                rows={3}
+                value={draft.constraints}
+                onChange={(e) => update({ constraints: e.target.value })}
+              />
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={draft.allowDelegation}
+                onChange={(e) => update({ allowDelegation: e.target.checked })}
+              />
+              {t("delegate")}
+            </label>
+          </>
+        ) : (
+          <details>
+            <summary>{t("sdk")}</summary>
+            <p>{t("replay")}</p>
+            <pre>{`agent(name, prompt, options?)
+command(name, argv, options?)
+approval(name, prompt, options?)
+sleep(ms, options?)
+waitForEvent(name, options?)
+
+options = { retries: 1, group: 'parallel', parent: 1 }`}</pre>
+          </details>
+        )}
+        <hr />
+        <h2>{t("runtime")}</h2>
+        <div className="columns">
+          <ContextPicker
+            value={draft.organizationId}
+            onChange={(organizationId) =>
+              update({ organizationId, runnerProfileId: "" })
+            }
+          />
+          <ContextPicker
+            organizationId={draft.organizationId}
+            value={draft.runnerProfileId}
+            onChange={(runnerProfileId) => update({ runnerProfileId })}
+          />
+          <label>
+            {t("vendor")}
+            <select
+              value={draft.vendor}
+              onChange={(e) => update({ vendor: Number(e.target.value) })}
+            >
+              <option value={Vendor.OPENAI_CODEX}>OpenAI Codex</option>
+              <option value={Vendor.CLAUDE_CODE}>Claude Code</option>
+            </select>
+          </label>
+        </div>
+        <small>
+          {t("profileHint")}{" "}
+          <a href={suiteLink("sandrun")} target="_blank" rel="noreferrer">
+            SandRun ↗
+          </a>{" "}
+          ·{" "}
+          <a href={suiteLink("sandcrew")} target="_blank" rel="noreferrer">
+            SandCrew ↗
+          </a>
+        </small>
+        <hr />
+        <h2>{t("triggers")}</h2>
+        <div className="columns">
+          <label>
+            {t("interval")}
+            <input
+              type="number"
+              min={60}
+              max={31536000}
+              placeholder={t("off")}
+              value={draft.intervalSeconds || ""}
+              onChange={(e) =>
+                update({ intervalSeconds: Number(e.target.value) })
+              }
+            />
+          </label>
+          <label>
+            {t("eventName")}
+            <input
+              value={draft.eventName}
+              maxLength={200}
+              placeholder={t("off")}
+              onChange={(e) => update({ eventName: e.target.value })}
+            />
+          </label>
+        </div>
+        <small>{t("triggerHint")}</small>
+      </fieldset>
+      <Problem error={save.error} />
+      <div>
+        <Button
+          type="submit"
+          disabled={save.isPending || !draft.runnerProfileId}
+        >
+          {t("save")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function ContextPicker({
+  organizationId,
+  value,
+  onChange,
+}: {
+  organizationId?: string;
+  value: string;
+  onChange(id: string): void;
+}) {
+  const { t } = useI18n();
+  const disabled = organizationId === "";
+  const list = useInfiniteQuery(
+    methods.listRunnerProfiles,
+    { organizationId, pageToken: "" },
+    {
+      ...pagination,
+      enabled: !disabled,
+    },
+  );
+  const options = disabled
+    ? []
+    : (list.data?.pages.flatMap((page) =>
+        organizationId
+          ? page.profiles.map((p) => [p.runnerProfileId, p.name])
+          : page.organizations.map((o) => [o.organizationId, o.name]),
+      ) ?? []);
+  return (
+    <div className="stack compact">
+      <label>
+        {t(organizationId === undefined ? "organization" : "profile")}
+        <select
+          disabled={disabled}
+          value={value}
+          required
+          onChange={(e) => onChange(e.target.value)}
+        >
+          <option value="">
+            {t(!disabled && list.isLoading ? "loading" : "select")}
+          </option>
+          {value && !options.some(([id]) => id === value) && (
+            <option value={value}>{value}</option>
+          )}
+          {options.map(([id, name]) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!disabled && (
+        <>
+          <Problem error={list.error} />
+          <More list={list} />
+          {list.isError && (
+            <button type="button" onClick={() => void list.refetch()}>
+              {t("retry")}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
