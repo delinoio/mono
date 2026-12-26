@@ -1,5 +1,37 @@
 # @apps/gateway-cloud
 
+## 0.3.1
+
+### Patch Changes
+
+- d25d327: Show a lease as expired when the browser timer for its expiry fires early.
+- 50078e8: On the Policies page, show only the policy of the selected virtual key when you change the selection quickly.
+- c42fb87: Make the console text easier to read in every language.
+- 88e03b8: Refresh the revision history on the Configuration page after you apply a configuration or roll back.
+- e534c57: Show only the error when the console cannot load the revision history or your sessions, not a message that none exist.
+- b86d038: Show the console in Korean, Japanese, Simplified Chinese, Spanish, French, German or Brazilian Portuguese. The console starts in the language of the browser. Select another language in the top bar.
+- Updated dependencies [8f9ada9]
+- Updated dependencies [350f74d]
+- Updated dependencies [f146801]
+- Updated dependencies [52f0aab]
+- Updated dependencies [a5d347b]
+- Updated dependencies [8b0d814]
+- Updated dependencies [1743a24]
+- Updated dependencies [20ff96b]
+- Updated dependencies [0954341]
+- Updated dependencies [e6885d5]
+- Updated dependencies [50078e8]
+- Updated dependencies [cc8825f]
+- Updated dependencies [c42fb87]
+- Updated dependencies [f28f1a9]
+- Updated dependencies [88e03b8]
+- Updated dependencies [6e38963]
+- Updated dependencies [43f3814]
+- Updated dependencies [e534c57]
+- Updated dependencies [f323b2f]
+  - @apps/gateway@0.4.1
+  - delino-i18n@0.1.5
+
 ## 0.3.0
 
 ### Minor Changes

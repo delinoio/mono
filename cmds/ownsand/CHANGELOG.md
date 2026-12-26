@@ -1,5 +1,13 @@
 # ownsand-cli
 
+## 0.2.1
+
+### Patch Changes
+
+- 0be5a3c: On Linux and macOS, stop waiting for a slow read of the stored sign-in when the command is canceled, when its deadline expires, or after 30 seconds.
+- 16ae173: The debug log now records a relay `exec` or file read as failed, with its Connect code, when the request cannot be sent, for example because the command is canceled or a deadline passes during the send. Before, the log recorded the call as successful.
+- e68317e: Keep a second Ctrl-C that arrives before the CLI handled the first one, so that it still ends a command that does not return.
+
 ## 0.2.0
 
 ### Minor Changes

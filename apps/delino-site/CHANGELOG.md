@@ -1,5 +1,12 @@
 # @apps/delino-site
 
+## 0.2.3
+
+### Patch Changes
+
+- a230027: Rewrite stiff sentences on the home page in every language so that they read naturally.
+- ef0cd1d: Move focus to the visible Search button when you dismiss Search that the shortcut opened from a page without a focused control. Focus no longer stays on the page body.
+
 ## 0.2.2
 
 ### Patch Changes
