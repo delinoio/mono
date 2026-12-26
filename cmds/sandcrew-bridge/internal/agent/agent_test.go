@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
+	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
 )
 
 type countingHandler struct {

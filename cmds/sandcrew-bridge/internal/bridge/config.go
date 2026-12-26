@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/credwatch"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
@@ -21,6 +20,7 @@ import (
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/pins"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/vendor"
 	"github.com/delinoio/mono/go/uuidv7"
+	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strconv"
 
+	"github.com/delinoio/mono/oss/byoa/acp/wire"
 	"github.com/delinoio/mono/oss/byoa/agent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 	"google.golang.org/protobuf/proto"
@@ -236,15 +237,26 @@ func (s *session) permission(message agent.Incoming) {
 	})
 }
 
+// Approval selects an ACP option with the same policy as agent.Execution.
+// An explicit empty option ID remains distinct from a missing option.
+func Approval(options []wire.PermissionOption) (string, bool) {
+	choices := make([]*byoav1.PermissionOption, len(options))
+	for i, option := range options {
+		choices[i] = &byoav1.PermissionOption{OptionId: option.OptionID, Kind: optionKind(option.Kind)}
+	}
+	grant := agent.Approval(choices)
+	return grant.GetOptionId(), grant != nil
+}
+
 func optionKind(kind string) byoav1.PermissionOptionKind {
 	switch kind {
-	case "allow_once":
+	case wire.PermissionAllowOnce:
 		return byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE
-	case "allow_always":
+	case wire.PermissionAllowAlways:
 		return byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS
-	case "reject_once":
+	case wire.PermissionRejectOnce:
 		return byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE
-	case "reject_always":
+	case wire.PermissionRejectAlways:
 		return byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ALWAYS
 	default:
 		return byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_UNSPECIFIED

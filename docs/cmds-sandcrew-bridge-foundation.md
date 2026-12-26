@@ -168,6 +168,7 @@ The bridge keeps its files in `<workspace>/.sandcrew/`, where `<workspace>` is t
 
 ## Dependencies and Integrations
 
+- The [BYOA ACP client](cmds-byoa-foundation.md#go-clients-of-acp) connects to the pinned adapter over stdio. It opens the session and handles prompts, cancellation and configuration. The bridge uses BYOA to choose an automatic answer, records it in the transcript and keeps requests without a grant open for the user. SandCrew owns process cleanup, credential delivery, event normalization and replay.
 - Upstream: the vendor agents and ACP adapters at their pinned versions, and the runtimes they need.
 - Downstream: [`sandcrew-api`](servers-sandcrew-api-foundation.md), through SandRun dev session RPCs.
 - Schema: [`protos/delino/sandcrew/v1/`](protos-sandcrew-api-contract.md). The bridge must not import code from `servers/`.

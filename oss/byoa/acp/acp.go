@@ -13,12 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/delinoio/mono/oss/byoa/acp/wire"
 	"github.com/delinoio/mono/oss/byoa/agent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
-
-// protocolVersion is the ACP major version of the driver.
-const protocolVersion = 1
 
 // authRequired is the ACP error code for a missing login.
 const authRequired = -32000
@@ -142,15 +140,11 @@ func (d *Driver) start(askEnvironment func(string) ([]string, error)) func(conte
 			c.handle(message)
 		})
 		close(ready)
-		params := map[string]any{
-			"protocolVersion": protocolVersion,
-			// The agent uses its own tools for files and commands.
-			"clientCapabilities": map[string]any{
-				"fs": map[string]bool{"readTextFile": false, "writeTextFile": false}, "terminal": false,
-			},
-			"clientInfo": map[string]string{"name": "byoa", "title": "BYOA by Delino", "version": agent.Version},
+		params := wire.InitializeRequest{
+			ProtocolVersion: wire.ProtocolVersion,
+			ClientInfo:      &wire.Implementation{Name: "byoa", Title: "BYOA by Delino", Version: agent.Version},
 		}
-		if err := c.Call(ctx, "initialize", params, &c.initialized); err != nil {
+		if err := c.Call(ctx, wire.MethodInitialize, params, &c.initialized); err != nil {
 			go c.Stop(agent.StopStartFailed)
 			return nil, agent.Failure("initialize", err)
 		}
@@ -218,9 +212,9 @@ func (c *client) handle(message agent.Incoming) {
 	s := c.sessions[target.SessionID]
 	c.mu.Unlock()
 	switch {
-	case message.Method == "session/update" && s != nil:
+	case message.Method == wire.MethodSessionUpdate && s != nil:
 		s.update(message.Params)
-	case message.Method == "session/request_permission" && message.ID != nil:
+	case message.Method == wire.MethodRequestPermission && message.ID != nil:
 		if s == nil {
 			c.Reply(message.ID, cancelledOutcome())
 			return
@@ -322,13 +316,9 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	callContext, cancelCall := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelCall()
 	// Send the prompt here, so that a cancellation cannot arrive before it.
-	wait := c.Send("session/prompt", map[string]any{
-		"sessionId": sessionID, "prompt": []any{map[string]any{"type": "text", "text": request.Prompt}},
-	})
+	wait := c.Send(wire.MethodSessionPrompt, wire.TextPrompt(sessionID, request.Prompt))
 	go func() {
-		var response struct {
-			StopReason string `json:"stopReason"`
-		}
+		var response wire.PromptResponse
 		err := wait(callContext, &response)
 		finished <- promptResult{reason: response.StopReason, err: err}
 	}()
@@ -341,7 +331,7 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	case <-ctx.Done():
 	}
 	// An agent that does not read its input must not delay the time limit.
-	go func() { _ = c.Notify("session/cancel", map[string]string{"sessionId": sessionID}) }()
+	go func() { _ = c.Notify(wire.MethodSessionCancel, wire.CancelNotification{SessionID: sessionID}) }()
 	timer := time.NewTimer(agent.CancelTimeout)
 	defer timer.Stop()
 	select {
@@ -429,8 +419,8 @@ func (d *Driver) open(ctx context.Context, c *client, request agent.RunRequest) 
 		if !found || !option.offers(wanted) {
 			return state.SessionID, "", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "%s does not have this model", d.profile.name)
 		}
-		if err := c.Call(ctx, "session/set_config_option", map[string]any{
-			"sessionId": state.SessionID, "configId": option.ID, "value": wanted,
+		if err := c.Call(ctx, wire.MethodSessionSetConfig, wire.SetConfigOptionRequest{
+			SessionID: state.SessionID, ConfigID: option.ID, Value: wanted,
 		}, nil); err != nil {
 			return state.SessionID, "", err
 		}
@@ -440,8 +430,8 @@ func (d *Driver) open(ctx context.Context, c *client, request agent.RunRequest) 
 		// The settings of the user can start a session in a mode that acts
 		// without a request. An automatic run also uses this mode, because
 		// Execution answers its requests.
-		if err := c.Call(ctx, "session/set_mode", map[string]any{
-			"sessionId": state.SessionID, "modeId": d.profile.askMode,
+		if err := c.Call(ctx, wire.MethodSessionSetMode, wire.SetModeRequest{
+			SessionID: state.SessionID, ModeID: d.profile.askMode,
 		}, nil); err != nil {
 			return state.SessionID, "", err
 		}

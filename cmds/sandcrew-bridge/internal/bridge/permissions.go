@@ -7,8 +7,9 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
+	byoa "github.com/delinoio/mono/oss/byoa/acp"
+	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
@@ -76,19 +77,6 @@ func permissionResponse(requestID string, outcome acp.PermissionOutcome, autoApp
 	return &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_PermissionResponse{PermissionResponse: response}}
 }
 
-// allowOption returns the first ALLOW_ONCE option, otherwise the first
-// ALLOW_ALWAYS option.
-func allowOption(options []acp.PermissionOption) (string, bool) {
-	for _, kind := range []string{acp.PermissionAllowOnce, acp.PermissionAllowAlways} {
-		for _, option := range options {
-			if option.Kind == kind {
-				return option.OptionID, true
-			}
-		}
-	}
-	return "", false
-}
-
 // permissionTurnKey is the context key of the turn that was active when the
 // agent sent a permission request.
 type permissionTurnKey struct{}
@@ -149,7 +137,7 @@ func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermi
 		return acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}, nil
 	}
 	if b.permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
-		if optionID, ok := allowOption(request.Options); ok {
+		if optionID, ok := byoa.Approval(request.Options); ok {
 			outcome := acp.PermissionOutcome{Outcome: acp.OutcomeSelected, OptionID: optionID}
 			// A request that the bridge dropped (see publish) never reached
 			// the consumer, so a response for its ID would have no request.

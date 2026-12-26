@@ -20,13 +20,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
 	"github.com/delinoio/mono/internal/procgroup"
+	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
 )
-
-// ErrMalformedConfigOptionsReply means the reply did not confirm an option list.
-var ErrMalformedConfigOptionsReply = errors.New("agent: session/set_config_option requires a valid configOptions array")
 
 // Handler receives what the agent sends during a session.
 type Handler interface {
@@ -356,41 +353,11 @@ func (a *ACPAgent) watchConn() {
 
 // Start implements Agent.
 func (a *ACPAgent) Start(ctx context.Context, cwd string) (Info, error) {
-	var initResp acp.InitializeResponse
-	clientInfo := a.info
-	if err := a.call(ctx, acp.MethodInitialize, acp.InitializeRequest{
-		ProtocolVersion: acp.ProtocolVersion,
-		ClientCapabilities: acp.ClientCapabilities{
-			FS:       acp.FileSystemCapability{},
-			Terminal: false,
-		},
-		ClientInfo: &clientInfo,
-	}, &initResp); err != nil {
-		return Info{}, fmt.Errorf("agent: initialize: %w", err)
-	}
-	if initResp.ProtocolVersion != acp.ProtocolVersion {
-		return Info{}, fmt.Errorf("agent: initialize: unsupported ACP protocol version %d", initResp.ProtocolVersion)
-	}
-	if a.authMethodID != "" {
-		offered := false
-		for _, method := range initResp.AuthMethods {
-			offered = offered || method.ID == a.authMethodID
-		}
-		if !offered {
-			return Info{}, fmt.Errorf("agent: the agent does not offer the %s authentication method", a.authMethodID)
-		}
-		if err := a.call(ctx, acp.MethodAuthenticate, acp.AuthenticateRequest{MethodID: a.authMethodID}, nil); err != nil {
-			return Info{}, fmt.Errorf("agent: authenticate: %w", err)
-		}
-	}
-	var newResp acp.NewSessionResponse
-	sequence, err := a.conn.CallWithSequence(ctx, acp.MethodSessionNew, acp.NewSessionRequest{CWD: cwd, MCPServers: []any{}}, &newResp)
+	start, err := a.conn.StartSession(ctx, a.info, a.authMethodID, cwd)
 	if err != nil {
-		return Info{}, fmt.Errorf("agent: session/new: %w", a.wrapClosed(err))
+		return Info{}, a.wrapClosed(err)
 	}
-	if newResp.SessionID == "" {
-		return Info{}, errors.New("agent: session/new returned no session ID")
-	}
+	initResp, newResp := start.Initialized, start.Session
 	a.mu.Lock()
 	a.sessionID = newResp.SessionID
 	a.mu.Unlock()
@@ -400,7 +367,7 @@ func (a *ACPAgent) Start(ctx context.Context, cwd string) (Info, error) {
 		ResumeSession: initResp.AgentCapabilities.SessionCapabilities.SupportsResume(),
 		Modes:         newResp.Modes,
 		ConfigOptions: newResp.ConfigOptions,
-		Sequence:      sequence,
+		Sequence:      start.Sequence,
 	}
 	if initResp.AgentInfo != nil {
 		info.AgentName = initResp.AgentInfo.Name
@@ -416,22 +383,10 @@ func (a *ACPAgent) Prompt(ctx context.Context, text string, sent func(written bo
 	a.promptDone = done
 	sessionID := a.sessionID
 	a.mu.Unlock()
-	req := acp.PromptRequest{
-		SessionID: sessionID,
-		Prompt:    []acp.ContentBlock{{Type: "text", Text: text}},
-	}
+	req := acp.TextPrompt(sessionID, text)
 	go func() {
 		defer close(done)
-		var resp acp.PromptResponse
-		if err := a.conn.CallSent(ctx, acp.MethodSessionPrompt, req, &resp, sent); err != nil {
-			complete("", err)
-			return
-		}
-		if resp.StopReason == "" {
-			complete("", errors.New("agent: session/prompt result has no stop reason"))
-			return
-		}
-		complete(resp.StopReason, nil)
+		complete(a.conn.Prompt(ctx, req, sent))
 	}()
 }
 
@@ -442,25 +397,13 @@ func (a *ACPAgent) Cancel(ctx context.Context) error {
 
 // SetMode implements Agent.
 func (a *ACPAgent) SetMode(ctx context.Context, modeID string) error {
-	return a.call(ctx, acp.MethodSessionSetMode, acp.SetModeRequest{SessionID: a.session(), ModeID: modeID}, nil)
+	return a.wrapClosed(a.conn.Call(ctx, acp.MethodSessionSetMode, acp.SetModeRequest{SessionID: a.session(), ModeID: modeID}, nil))
 }
 
 // SetConfigOption implements Agent.
 func (a *ACPAgent) SetConfigOption(ctx context.Context, configID string, value any) ([]json.RawMessage, acp.Sequence, error) {
-	req := acp.SetConfigOptionRequest{SessionID: a.session(), ConfigID: configID, Value: value}
-	if _, ok := value.(bool); ok {
-		req.Type = "boolean"
-	}
-	var raw json.RawMessage
-	sequence, err := a.conn.CallWithSequence(ctx, acp.MethodSessionSetConfig, req, &raw)
-	if err != nil {
-		return nil, 0, a.wrapClosed(err)
-	}
-	var resp acp.SetConfigOptionResponse
-	if err := json.Unmarshal(raw, &resp); err != nil || resp.ConfigOptions == nil {
-		return nil, 0, ErrMalformedConfigOptionsReply
-	}
-	return resp.ConfigOptions, sequence, nil
+	options, seq, err := a.conn.SetConfigOption(ctx, a.session(), configID, value)
+	return options, seq, a.wrapClosed(err)
 }
 
 // InputClosed implements Agent.
@@ -518,10 +461,6 @@ func (a *ACPAgent) forActiveSession(method, sessionID string) bool {
 	a.logger.Warn("dropping an ACP message for another session",
 		"error_kind", "ACP_SESSION_MISMATCH", "method", method, "session_id_missing", sessionID == "")
 	return false
-}
-
-func (a *ACPAgent) call(ctx context.Context, method string, params, result any) error {
-	return a.wrapClosed(a.conn.Call(ctx, method, params, result))
 }
 
 // wrapClosed names the ended agent process in a closed-connection error.

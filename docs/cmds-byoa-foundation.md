@@ -8,6 +8,7 @@ This contract owns the component `byoa-command` of [`byoa`](project-byoa.md) at 
 - `oss/byoa/serve/`: the server of the [protocol](protos-byoa-contract.md) and the policy of the host application.
 - `oss/byoa/agent/`: the `Driver` interface, `Execution`, the search for programs, processes, the shared connection pool and JSON-RPC.
 - `oss/byoa/codex/`, `oss/byoa/claude/` and `oss/byoa/acp/`: the drivers.
+- `oss/byoa/acp/wire/`: ACP messages and a JSON-RPC client for programs that own the agent process.
 - `oss/byoa/internal/fakeagent/`: the fake agents of the tests.
 
 ## Runtime and Language
@@ -75,6 +76,15 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 - The ACP driver offers no file system and no terminal to the agent.
 - Only Codex and Claude Code report `ERROR_CODE_USAGE_LIMIT_REACHED`. The other agents do not separate this case, and the run ends with `ERROR_CODE_AGENT_FAILED`.
 - OpenCode always reports `LOGIN_STATE_LOGGED_IN`, because it has models that need no login.
+
+### Go clients of ACP
+
+The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the same request types for initialization, prompts, cancellation, modes and configuration. The driver uses its shared process pool. A program that already owns the process can use `wire.NewConn` with its streams and a handler. The program must close the streams when it stops the process.
+
+- `StartSession` checks the ACP version, authenticates with the requested method if specified and advertised, and opens a session without client tools. An unavailable method fails the start.
+- `Prompt` reports when it wrote the request so the caller can order a cancellation after it. The response must have a stop reason.
+- The connection assigns sequence numbers to incoming messages. The caller can order updates against the replies to `StartSession` and `SetConfigOption`.
+- `acp.Approval` uses the same `agent.Approval` choice as `Execution`. It reports separately whether the agent offered an allow option, so the caller can handle a request without one.
 
 ### Login
 

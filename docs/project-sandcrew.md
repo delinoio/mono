@@ -53,6 +53,7 @@ SandRun  : queue, scheduling, CI jobs, vendor agent sessions, dev sessions (know
 SandCrew : ACP sessions, transcripts, chat UI
 ```
 
+- SandCrew uses the [BYOA Go packages](cmds-byoa-foundation.md) for the ACP client in the guest, the choice of an automatic permission answer and the diffs in a restart transcript. The control plane embeds the bridge with these packages. Only the guest starts agents.
 - SandCrew uses SandRun only through the public SandRun Connect RPC API, in the same way that SandRun uses OwnSand only through the public OwnSand API. SandCrew never calls OwnSand, never gets an OwnSand credential and never imports code from `servers/sandrun-api/` or `servers/ownsand-api/`.
 - SandCrew runs each agent session in one SandRun `DEV_SESSION`. SandCrew sessions use the same SandRun queue and the same devices as CI jobs and other sessions. SandRun gets no ACP, transcript or chat behavior.
 - A SandRun capability that SandCrew needs is added to the SandRun contracts as a general dev session capability. The capabilities that SandCrew needs are delegated authentication with the scope `sandrun:act-for-user`, [dev session pause and resume](servers-sandrun-api-foundation.md#dev-session-pause-and-resume) and [dev sessions without a maximum lifetime](servers-sandrun-api-foundation.md#runner-profiles).
