@@ -122,21 +122,77 @@ func openSyncRoot(dir string) (*os.Root, error) {
 }
 
 // listLocalFiles selects tracked and unignored files with Git, skips submodules
-// and hashes the selected files under root.
+// and hashes the selected files under root. Git and the file reads use the
+// directory that root holds open, and the list is an error when the path of
+// root names another directory afterwards.
 func listLocalFiles(ctx context.Context, root *os.Root) (*localList, error) {
-	dir := root.Name()
-	inside, err := runGit(ctx, dir, "rev-parse", "--is-inside-work-tree")
+	// A root that cannot open its directory gets no Git binding. The scan still
+	// runs to report the file or caller error, and it cannot succeed.
+	dir, openErr := root.Open(".")
+	if openErr == nil {
+		defer dir.Close()
+	}
+	list, err := selectLocalFiles(ctx, root, dir)
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+	rootErr := checkSyncRoot(root)
+	var changed *syncFileChangedError
+	switch {
+	case errors.As(rootErr, &changed):
+		return nil, rootErr
+	case err != nil:
+		return nil, err
+	case openErr != nil:
+		return nil, openErr
+	case rootErr != nil:
+		return nil, rootErr
+	}
+	return list, nil
+}
+
+// errSyncRootChanged reports that the path of the local directory no longer
+// names the directory that the sync opened.
+func errSyncRootChanged() error {
+	return &syncFileChangedError{rel: "the local directory", reason: syncRootChanged}
+}
+
+// checkSyncRoot reports a change when the path of root names no directory or
+// another directory than the one that root holds open.
+func checkSyncRoot(root *os.Root) error {
+	opened, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	named, err := os.Stat(root.Name())
+	if err != nil || !os.SameFile(opened, named) {
+		return errSyncRootChanged()
+	}
+	return nil
+}
+
+// selectLocalFiles is listLocalFiles without the check of the root path. dir is
+// the open directory of root, or nil when it could not be opened.
+func selectLocalFiles(ctx context.Context, root *os.Root, dir *os.File) (*localList, error) {
+	git := func(args ...string) ([]byte, error) {
+		return runGit(ctx, dir, root.Name(), args...)
+	}
+	inside, err := git("rev-parse", "--is-inside-work-tree")
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
+	}
+	var changed *syncFileChangedError
+	if errors.As(err, &changed) {
+		return nil, err
 	}
 	if err != nil || strings.TrimSpace(string(inside)) != "true" {
 		return nil, localError(connect.CodeFailedPrecondition, ErrNotGitWorkTree)
 	}
-	listed, err := runGit(ctx, dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	listed, err := git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if err != nil {
 		return nil, err
 	}
-	staged, err := runGit(ctx, dir, "ls-files", "-z", "--stage")
+	staged, err := git("ls-files", "-z", "--stage")
 	if err != nil {
 		return nil, err
 	}
@@ -160,7 +216,7 @@ func listLocalFiles(ctx context.Context, root *os.Root) (*localList, error) {
 	}
 	symlinkPlaceholders := false
 	if hasIndexedSymlink {
-		value, err := runGit(ctx, dir, "config", "--type=bool", "--default", "true", "--get", "core.symlinks")
+		value, err := git("config", "--type=bool", "--default", "true", "--get", "core.symlinks")
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -323,6 +379,7 @@ const (
 	syncFileIdentityChanged syncFileChange = "syncFileIdentityChanged"
 	syncFileNotRegular      syncFileChange = "syncFileNotRegular"
 	syncFileOutsideRoot     syncFileChange = "syncFileOutsideRoot"
+	syncRootChanged         syncFileChange = "syncRootChanged"
 )
 
 type syncFileChangedError struct {
@@ -488,14 +545,34 @@ func hashLocalFile(ctx context.Context, src io.Reader) (int64, string, error) {
 	return size, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func runGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.quotepath=off"}, args...)...)
+// gitOutputFunc checks the output of a Git command from gitDirCommand.
+type gitOutputFunc func([]byte) ([]byte, error)
+
+func plainGitOutput(out []byte) ([]byte, error) { return out, nil }
+
+// runGit runs Git in the directory that dir holds open, which was opened from
+// dirPath. A nil dir runs Git in dirPath.
+func runGit(ctx context.Context, dir *os.File, dirPath string, args ...string) ([]byte, error) {
+	gitArgs := append([]string{"-c", "core.quotepath=off"}, args...)
+	cmd, output := exec.CommandContext(ctx, "git", append([]string{"-C", dirPath}, gitArgs...)...), gitOutputFunc(plainGitOutput)
+	if dir != nil {
+		var err error
+		if cmd, output, err = gitDirCommand(ctx, dir, dirPath, gitArgs); err != nil {
+			return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: git %s: %w", args[0], err))
+		}
+	}
 	cmd.Env = gitEnvironment(os.Environ())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	raw, err := cmd.Output()
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
+	}
+	// A failed command without output never entered a directory, so its own
+	// error is the more useful one.
+	out, outputErr := output(raw)
+	if outputErr != nil && (err == nil || len(raw) > 0) {
+		return nil, outputErr
 	}
 	if err != nil {
 		msg := strings.TrimSpace(stderr.String())
