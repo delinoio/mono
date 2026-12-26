@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
+	"github.com/delinoio/mono/servers/accounts-api/internal/stableid"
 )
 
 // Stable identifiers of services and meters
@@ -24,23 +25,6 @@ func ServiceKey(s accountsv1.ServiceId) (string, bool) {
 		return "", false
 	}
 	return strings.ToLower(strings.TrimPrefix(name, "SERVICE_ID_")), true
-}
-
-// ServiceFromKey returns the service of a stable identifier.
-func ServiceFromKey(key string) (accountsv1.ServiceId, bool) {
-	// Reject anything outside a-z, 0-9 and "_" before the lookup:
-	// strings.ToUpper is Unicode-aware and folds characters such as U+017F
-	// (long s) to ASCII letters. config.serviceFromKey applies the same
-	// rule; the packages keep separate copies because config cannot import
-	// billing.
-	if !stableKey(key) {
-		return accountsv1.ServiceId_SERVICE_ID_UNSPECIFIED, false
-	}
-	v, ok := accountsv1.ServiceId_value["SERVICE_ID_"+strings.ToUpper(key)]
-	if !ok || v == 0 {
-		return accountsv1.ServiceId_SERVICE_ID_UNSPECIFIED, false
-	}
-	return accountsv1.ServiceId(v), true
 }
 
 // MeterKey returns the stable identifier of a meter (`<service>.<meter>` in
@@ -74,21 +58,6 @@ func MeterKey(m accountsv1.Meter) (key string, service accountsv1.ServiceId, ok 
 	return svc + "." + strings.ToLower(strings.TrimPrefix(rest, best)), service, true
 }
 
-// stableKey reports whether key is non-empty and holds only the bytes a-z,
-// 0-9 and "_" that stable identifiers use.
-func stableKey(key string) bool {
-	if key == "" {
-		return false
-	}
-	for i := 0; i < len(key); i++ {
-		c := key[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
-			return false
-		}
-	}
-	return true
-}
-
 // MeterFromKey returns the meter of a stable identifier. Only the canonical
 // key of a meter (see MeterKey) is accepted.
 func MeterFromKey(key string) (accountsv1.Meter, bool) {
@@ -96,7 +65,7 @@ func MeterFromKey(key string) (accountsv1.Meter, bool) {
 	// Exactly one ".", and both parts hold only a-z, 0-9 and "_": the
 	// Unicode-aware strings.ToUpper below would otherwise fold characters
 	// such as U+017F (long s) to ASCII letters.
-	if !ok || strings.Contains(meter, ".") || !stableKey(service) || !stableKey(meter) {
+	if !ok || strings.Contains(meter, ".") || !stableid.Valid(service) || !stableid.Valid(meter) {
 		return accountsv1.Meter_METER_UNSPECIFIED, false
 	}
 	v, ok := accountsv1.Meter_value["METER_"+strings.ToUpper(service)+"_"+strings.ToUpper(meter)]

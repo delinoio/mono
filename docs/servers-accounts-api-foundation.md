@@ -13,6 +13,7 @@ This contract owns the `accounts-api` component of [`accounts`](project-accounts
 - `servers/accounts-api/internal/directory/`: Logto Management API client that reads user profiles, and its fake for tests.
 - `servers/accounts-api/internal/email/`: email sender abstraction, the Resend sender, the fake for tests and the email templates.
 - `servers/accounts-api/internal/billing/`: the credit ledger, the subscription, manual and automatic top-ups, the Polar webhook handler, usage reports and their attribution, the billing status of linked organizations, billing notifications and the background worker.
+- `servers/accounts-api/internal/stableid/`: parsing of the [stable identifiers](protos-accounts-api-contract.md) that the configuration and the billing code share.
 - `servers/accounts-api/internal/polar/`: the minimal Polar API client and the webhook signature verification; `polar/polartest/` is a fake Polar API for tests. Its answers follow the behavior of the Polar sandbox: a second cancellation gets `403 AlreadyCanceledSubscription`, a second charge of an order gets `412 OrderNotDraft`, and an invoice exists only after a request generated it. An explicit `Fail` or `Respond` rule takes precedence.
 - `servers/accounts-api/internal/metrics/`: the OpenTelemetry metrics and the internal metrics listener. The shared `servers/internal/telemetry` package sets up the OpenTelemetry SDK.
 - `servers/accounts-api/internal/db/`: Postgres pool, embedded goose migrations in `internal/db/migrations/` and the test database helper `internal/db/dbtest/`.
