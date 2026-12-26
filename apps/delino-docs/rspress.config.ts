@@ -57,7 +57,7 @@ const catalogs = registry.locales.map(({ lang, label }) => ({
 
 const THEME_PREFIX = "theme.";
 
-// Workaround: Rspress 2.1.3 passes the top-level `description` (the English
+// Workaround: Rspress 2.1.6 passes the top-level `description` (the English
 // source text) to the `llms.txt` generator of every language, so a localized
 // index would open with the English description. This renderer reproduces the
 // default Rspress `llms.txt` format (H1 title, `>` description, `##` route
