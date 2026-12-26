@@ -207,19 +207,35 @@ func (f pidfd) kill() error {
 
 // waitExit polls the descriptor, which becomes readable when the process
 // ends.
-func (f pidfd) waitExit(d time.Duration) bool {
+func (f pidfd) waitExit(d time.Duration) bool { return f.waitExitWith(unix.Poll, d) }
+
+// pollFunc is the signature of unix.Poll, which tests replace.
+type pollFunc func(fds []unix.PollFd, timeoutMillis int) (int, error)
+
+// waitExitWith is waitExit with an injectable poll. It reports false only
+// after a poll that started at or after the deadline saw no exit: a timeout
+// of poll alone does not prove that the whole wait passed.
+func (f pidfd) waitExitWith(poll pollFunc, d time.Duration) bool {
 	deadline := time.Now().Add(d)
 	for {
-		left := time.Until(deadline)
-		if left < 0 {
-			left = 0
+		left := max(time.Until(deadline), 0)
+		// poll takes whole milliseconds. Round up, so that the last fraction
+		// of a millisecond is waited for and not polled away.
+		millis := left / time.Millisecond
+		if left%time.Millisecond != 0 {
+			millis++
 		}
 		fds := []unix.PollFd{{Fd: int32(f), Events: unix.POLLIN}}
-		n, err := unix.Poll(fds, int(left.Milliseconds()))
-		if errors.Is(err, unix.EINTR) {
-			continue
+		n, err := poll(fds, int(millis))
+		switch {
+		case errors.Is(err, unix.EINTR):
+		case err != nil:
+			return false
+		case n > 0:
+			return true
+		case left == 0:
+			return false
 		}
-		return err == nil && n > 0
 	}
 }
 
