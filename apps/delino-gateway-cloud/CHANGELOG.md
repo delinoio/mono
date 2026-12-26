@@ -1,5 +1,19 @@
 # @apps/delino-gateway-cloud
 
+## 0.3.0
+
+### Minor Changes
+
+- 9d441a2: Offer the Accounts page and the review of large price changes in the Gateway Cloud console.
+
+### Patch Changes
+
+- 9d441a2: Show `Error` on Provider keys for a key whose latest attempt failed, and do not count it as active. A key in cooldown also shows the cause: too many requests, a rejected key or a used-up quota.
+- Updated dependencies [9d441a2]
+- Updated dependencies [9d441a2]
+- Updated dependencies [9d441a2]
+  - @apps/delino-gateway@0.4.0
+
 ## 0.2.2
 
 ### Patch Changes

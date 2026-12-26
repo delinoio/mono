@@ -1,5 +1,11 @@
 # @servers/gateway-api
 
+## 0.7.0
+
+### Minor Changes
+
+- e9c67d3: Return a public text for AI agents at `GET /llms.txt`. It explains how to send requests and how to operate the gateway, and links the documentation.
+
 ## 0.6.0
 
 ### Minor Changes

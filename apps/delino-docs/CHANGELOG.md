@@ -1,5 +1,11 @@
 # @apps/delino-docs
 
+## 0.5.0
+
+### Minor Changes
+
+- d29027d: Document how to pool your own AI subscriptions and how to operate Delino Gateway with an AI agent. The Gateway guides also describe the setup of Claude Code, Codex and OpenCode, the model catalog with price reviews, the errors that name the incorrect field, and what these functions do in Gateway Cloud.
+
 ## 0.4.0
 
 ### Minor Changes

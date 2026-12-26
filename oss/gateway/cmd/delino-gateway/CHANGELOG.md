@@ -1,5 +1,19 @@
 # delino-gateway
 
+## 0.6.0
+
+### Minor Changes
+
+- cbc092e: Connect your own AI subscriptions with `delino-gateway account connect`. The command takes the key from standard input, a hidden prompt, a one-time local page or the OpenRouter sign-in, checks it and shows what is missing. `account list`, `status`, `reconnect` and `remove` manage the accounts.
+- e9c67d3: Return a public text for AI agents at `GET /llms.txt`. It explains how to send requests and how to operate the gateway, and links the documentation.
+- e9c67d3: Let an AI agent operate a gateway. `delino-gateway mcp` is an MCP server for an installation or Gateway Cloud with the levels `read`, `configure` and `manage`. It finds out why requests fail, connects accounts without showing the key to the agent, and asks for approval before it removes or grants something. `mcp install` and `skill install` set up Claude Code, Codex or OpenCode.
+- 9d441a2: Review large price changes on the Models page of the console. **Price changes to review** compares the current and the new price. Accept the new price or keep the current one.
+- 9d441a2: Add the Accounts page to the console. It shows what is left in each plan window of your own subscriptions, the next reset and the value of your use compared with the fee. Connect a subscription, replace a rejected key and edit a pool on the same page. An alias route can name an account pool instead of a provider.
+
+### Patch Changes
+
+- 9d441a2: Show `Error` on Provider keys for a key whose latest attempt failed, and do not count it as active. A key in cooldown also shows the cause: too many requests, a rejected key or a used-up quota.
+
 ## 0.5.0
 
 ### Minor Changes
