@@ -60,6 +60,14 @@ const apiVersion = "2026-10"
 // maxResponseBytes bounds Polar responses.
 const maxResponseBytes = 1 << 20
 
+// requestTimeout bounds one request of the default HTTP client.
+const requestTimeout = 15 * time.Second
+
+// ChargeTimeout bounds one FinalizeOrder request of the default HTTP client. A
+// charge moves money, so a caller must give it the same budget: a shorter
+// client timeout discards an answer that the caller still waits for.
+const ChargeTimeout = 20 * time.Second
+
 // Config configures the client.
 type Config struct {
 	// BaseURL is the API base URL, normally Environment.BaseURL(); tests use
@@ -67,7 +75,10 @@ type Config struct {
 	BaseURL string
 	// AccessToken is the organization access token. Secret: never log it.
 	AccessToken string
-	Client      *http.Client
+	// Client sends every request, charges included, with its own timeout. The
+	// default bounds a charge by ChargeTimeout and other requests by 15
+	// seconds.
+	Client *http.Client
 }
 
 // Client calls the Polar Billing API.
@@ -75,6 +86,8 @@ type Client struct {
 	baseURL string
 	token   string
 	http    *http.Client
+	// chargeHTTP sends the FinalizeOrder requests.
+	chargeHTTP *http.Client
 
 	// invoiceWait and invoicePoll bound the wait for a generated invoice.
 	// They are fields so that tests can shorten them.
@@ -84,10 +97,13 @@ type Client struct {
 
 // New returns a client.
 func New(cfg Config) *Client {
+	client, chargeClient := cfg.Client, cfg.Client
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: 15 * time.Second}
+		client = &http.Client{Timeout: requestTimeout}
+		chargeClient = &http.Client{Timeout: ChargeTimeout}
 	}
-	return &Client{baseURL: strings.TrimRight(cfg.BaseURL, "/"), token: cfg.AccessToken, http: cfg.Client,
+	return &Client{baseURL: strings.TrimRight(cfg.BaseURL, "/"), token: cfg.AccessToken,
+		http: client, chargeHTTP: chargeClient,
 		invoiceWait: 10 * time.Second, invoicePoll: time.Second}
 }
 
@@ -254,6 +270,11 @@ type errorEnvelope struct {
 
 // do sends one request and decodes a 2xx answer into out.
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
+	return c.send(ctx, c.http, method, path, body, out)
+}
+
+// send is do with the HTTP client of the caller.
+func (c *Client) send(ctx context.Context, client *http.Client, method, path string, body any, out any) error {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -274,7 +295,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	}
 	trace := &sendTrace{}
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace.clientTrace()))
-	resp, err := c.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		if trace.provedUnsent() {
 			// Every attempt of this call failed to connect and no request
@@ -533,7 +554,7 @@ func (c *Client) GetOrder(ctx context.Context, id string) (Order, error) {
 // with the status 402, and the order stays a draft.
 func (c *Client) FinalizeOrder(ctx context.Context, id string) (Order, error) {
 	var out Order
-	if err := c.do(ctx, http.MethodPost, "/v1/orders/"+url.PathEscape(id)+"/finalize", map[string]any{}, &out); err != nil {
+	if err := c.send(ctx, c.chargeHTTP, http.MethodPost, "/v1/orders/"+url.PathEscape(id)+"/finalize", map[string]any{}, &out); err != nil {
 		return Order{}, err
 	}
 	if out.ID != id || (out.Status != OrderStatusPaid && out.Status != OrderStatusPending) {
