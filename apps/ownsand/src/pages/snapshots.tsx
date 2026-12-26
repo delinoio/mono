@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useTransport } from "@connectrpc/connect-query";
-import { type InfiniteData, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
@@ -14,7 +14,6 @@ import {
   SnapshotState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import {
-  type ListSnapshotsResponse,
   type Snapshot,
   SnapshotService,
   type Template,
@@ -48,6 +47,7 @@ import { cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import {
   LIST_SURFACES,
+  cacheRulesOutTemplateSource,
   snapshotListOptions,
   templateListOptions,
   useSnapshots,
@@ -490,18 +490,21 @@ export function SnapshotsPage() {
         submitDisabled={sourceUnavailable}
         onSubmit={async (opening) => {
           if (!templateFrom || sourceUnavailable) return;
-          // The list cache can change before the dialog rerenders, so read the
-          // source row again at submit time. Only a cached row that is present
-          // and not READY blocks; an omitted row keeps the render-time rule.
-          const cachedSource = queryClient
-            .getQueryData<InfiniteData<ListSnapshotsResponse>>(
-              snapshotListOptions(transport, organizationId, "management")
-                .queryKey,
+          // The list cache can change before the dialog rerenders, so ask it
+          // again at submit time. The dialog stays open with the draft and
+          // records the result, so a refresh that starts before the next
+          // render does not restore the source.
+          if (
+            cacheRulesOutTemplateSource(
+              queryClient,
+              transport,
+              organizationId,
+              templateFrom.snapshotId,
             )
-            ?.pages.flatMap((page) => page.snapshots)
-            .find((row) => row.snapshotId === templateFrom.snapshotId);
-          if (cachedSource && cachedSource.state !== SnapshotState.READY)
+          ) {
+            setTemplateFrom({ ...templateFrom, unavailable: true });
             return;
+          }
           // The API limit counts UTF-8 bytes of the trimmed name, so a native
           // `maxLength` (UTF-16 units, untrimmed) would reject or truncate
           // valid input. Reject an oversized name instead of truncating it.

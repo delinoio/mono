@@ -6,8 +6,16 @@ import {
   createInfiniteQueryOptions,
   useTransport,
 } from "@connectrpc/connect-query";
-import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { SnapshotState } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  type ListSnapshotsResponse,
+  SnapshotService,
+} from "@delino/ownsand-protos/v1/snapshot_pb";
+import {
+  type InfiniteData,
+  type QueryClient,
+  useInfiniteQuery,
+} from "@tanstack/react-query";
 import { useMemo } from "react";
 import { POLL_INTERVAL_MS, snapshotSettling } from "./api.ts";
 import { isTerminalError, showsFullError } from "./components/ui.tsx";
@@ -101,6 +109,36 @@ export function useSnapshots(
     isRefreshPaused: query.fetchStatus === "paused",
     fetchNextPage: query.fetchNextPage,
   };
+}
+
+/**
+ * Whether the cached management list rules out `snapshotId` as a template
+ * source. The cache changes before React renders the change, so a submit
+ * handler asks here instead of relying on the last render. A cached row decides
+ * by its state. A missing row decides only after a successful read of every
+ * page with no refresh in flight.
+ */
+export function cacheRulesOutTemplateSource(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+  snapshotId: string,
+): boolean {
+  const query = queryClient.getQueryState<InfiniteData<ListSnapshotsResponse>>(
+    snapshotListOptions(transport, organizationId, "management").queryKey,
+  );
+  const pages = query?.data?.pages ?? [];
+  const row = uniqueRows(
+    pages.map((page) => page.snapshots),
+    (snapshot) => snapshot.snapshotId,
+  ).find((snapshot) => snapshot.snapshotId === snapshotId);
+  if (row) return row.state !== SnapshotState.READY;
+  // A last page with a token, new or repeated, leaves the list incomplete.
+  return (
+    query?.status === "success" &&
+    query.fetchStatus === "idle" &&
+    pages.at(-1)?.nextPageToken === ""
+  );
 }
 
 export function templateListOptions(
