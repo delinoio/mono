@@ -20,19 +20,79 @@ func earliest(a, b time.Time) time.Time {
 	return a
 }
 
+// identity names one provider resource. State holds at most one record for
+// each identity, because only proxy adds records and it looks the identity up
+// first.
+type identity struct {
+	account  string
+	kind     Kind
+	upstream string
+}
+
+// An index of all records costs about as much to build as ten scans of them.
+// One Response call scans for up to this many identities before it builds one,
+// so that a small result, such as one stream event, does not pay for it.
+const maxRecordScans = 8
+
+// stateRewriter rewrites the provider results of one Response call, which runs
+// in one state transaction. Its lookup data is not part of State, so it is never
+// stored and cannot become stale in a later transaction.
+type stateRewriter struct {
+	*State
+	// handles holds the record handle of each identity that this call found or
+	// granted. It holds every identity when indexed is true.
+	handles map[identity]string
+	indexed bool
+	scans   int
+}
+
+func (s *stateRewriter) remember(of identity, id string) {
+	if s.handles == nil {
+		s.handles = make(map[identity]string)
+	}
+	s.handles[of] = id
+}
+
+func (s *stateRewriter) find(want identity) (string, Record, bool) {
+	if id, ok := s.handles[want]; ok {
+		// Read the record from State: it can change or be deleted after the
+		// first lookup.
+		r, ok := s.Records[id]
+		return id, r, ok
+	}
+	if s.indexed {
+		return "", Record{}, false
+	}
+	if s.scans < maxRecordScans {
+		s.scans++
+		for id, r := range s.Records {
+			if r.Account == want.account && r.Kind == want.kind && r.Upstream == want.upstream {
+				s.remember(want, id)
+				return id, r, true
+			}
+		}
+		return "", Record{}, false
+	}
+	s.handles = make(map[identity]string, len(s.Records))
+	for id, r := range s.Records {
+		s.handles[identity{r.Account, r.Kind, r.Upstream}] = id
+	}
+	s.indexed = true
+	return s.find(want)
+}
+
 // The provider account alone never authorizes a result, including list items.
 // New grants originate only from creation and trusted derived output fields.
-func (s *State) proxy(g Grant, account string, k Kind, upstream string, create bool, now time.Time) (string, error) {
+func (s *stateRewriter) proxy(g Grant, account string, k Kind, upstream string, create bool, now time.Time) (string, error) {
 	if !safeID.MatchString(upstream) {
 		return "", ErrInvalid
 	}
-	for id, r := range s.Records {
-		if r.Account == account && r.Kind == k && r.Upstream == upstream {
-			if !r.allowed(g, now) {
-				return "", ErrUnavailable
-			}
-			return id, nil
+	want := identity{account, k, upstream}
+	if id, r, ok := s.find(want); ok {
+		if !r.allowed(g, now) {
+			return "", ErrUnavailable
 		}
+		return id, nil
 	}
 	if !create {
 		return "", ErrUnavailable
@@ -42,6 +102,7 @@ func (s *State) proxy(g Grant, account string, k Kind, upstream string, create b
 	}
 	id := newID(k, now)
 	s.Records[id] = Record{Workspace: g.Workspace, Key: g.Key, Account: account, Kind: k, Upstream: upstream, Expires: g.Expires}
+	s.remember(want, id)
 	return id, nil
 }
 
@@ -66,7 +127,7 @@ func videoLinks(data map[string]any, base, id string) error {
 	return nil
 }
 
-func (s *State) item(g Grant, q Request, account string, data map[string]any, now time.Time) error {
+func (s *stateRewriter) item(g Grant, q Request, account string, data map[string]any, now time.Time) error {
 	upstream, _ := data["id"].(string)
 	create := q.id == "" && q.method == http.MethodPost
 	id, err := s.proxy(g, account, q.kind, upstream, create, now)
@@ -153,7 +214,7 @@ func (s *State) item(g Grant, q Request, account string, data map[string]any, no
 	})
 }
 
-func (s *State) list(g Grant, q Request, account string, data map[string]any, now time.Time) error {
+func (s *stateRewriter) list(g Grant, q Request, account string, data map[string]any, now time.Time) error {
 	rows, ok := data["data"].([]any)
 	if !ok {
 		return ErrInvalid
@@ -202,7 +263,7 @@ func (s *State) list(g Grant, q Request, account string, data map[string]any, no
 	return nil
 }
 
-func (s *State) rewrite(g Grant, q Request, account string, body []byte, now time.Time) ([]byte, error) {
+func (s *stateRewriter) rewrite(g Grant, q Request, account string, body []byte, now time.Time) ([]byte, error) {
 	data, err := decode(body)
 	if err != nil {
 		return nil, err
@@ -277,10 +338,11 @@ func (s *State) Response(g Grant, q Request, account string, body []byte, now ti
 	if q.binary {
 		return body, nil
 	}
+	rewriter := &stateRewriter{State: s}
 	if q.kind != Response || bytes.HasPrefix(bytes.TrimSpace(body), []byte("{")) {
-		return s.rewrite(g, q, account, body, now)
+		return rewriter.rewrite(g, q, account, body, now)
 	}
-	return s.rewriteStream(g, q, account, body, now)
+	return rewriter.rewriteStream(g, q, account, body, now)
 }
 
 // rewriteStream rewrites each complete SSE event in body. One event can split
@@ -288,7 +350,7 @@ func (s *State) Response(g Grant, q Request, account string, body []byte, now ti
 // them before rewriting, as the guard does, and emit the result as one data
 // field in place of the first one. Other fields, comments and line endings
 // stay unchanged.
-func (s *State) rewriteStream(g Grant, q Request, account string, body []byte, now time.Time) ([]byte, error) {
+func (s *stateRewriter) rewriteStream(g Grant, q Request, account string, body []byte, now time.Time) ([]byte, error) {
 	lines := bytes.Split(body, []byte("\n"))
 	out := make([][]byte, 0, len(lines))
 	start := 0
@@ -311,7 +373,7 @@ func (s *State) rewriteStream(g Grant, q Request, account string, body []byte, n
 
 // rewriteEvent rewrites the lines of one SSE event without its blank
 // delimiter line.
-func (s *State) rewriteEvent(g Grant, q Request, account string, event [][]byte, now time.Time) ([][]byte, error) {
+func (s *stateRewriter) rewriteEvent(g Grant, q Request, account string, event [][]byte, now time.Time) ([][]byte, error) {
 	var data []int
 	var parts [][]byte
 	for i, raw := range event {
