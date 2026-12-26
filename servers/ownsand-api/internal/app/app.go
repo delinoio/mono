@@ -90,11 +90,11 @@ type Options struct {
 	// RelayClock overrides the clock of agent relay connections (tests).
 	RelayClock relay.Clock
 
-	// UsageClient is the delino-accounts UsageService client: it reports
+	// UsageClient is the Delino Accounts UsageService client: it reports
 	// metered usage, polls billing statuses and changes billing links. When
 	// it is nil, usage is still metered and sealed into the outbox, the
 	// reporter and the status poll stay idle, and the billing RPCs that need
-	// delino-accounts fail with unavailable.
+	// Delino Accounts fail with unavailable.
 	UsageClient accountsv1connect.UsageServiceClient
 	// BillingUnlinkContext controls immediate post-commit unlinks. A nil
 	// context gives those attempts only their own timeout.

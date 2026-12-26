@@ -30,7 +30,7 @@ const MaxReportBatch = 500
 // shutdown.
 const shutdownFlushTimeout = 10 * time.Second
 
-// ErrReportingDisabled is returned by Report when no delino-accounts client
+// ErrReportingDisabled is returned by Report when no Delino Accounts client
 // is configured.
 var ErrReportingDisabled = errors.New("billing: usage reporting is not configured")
 
@@ -88,7 +88,7 @@ type Options struct {
 	// again. Each lease acquisition starts a new epoch. When it is nil, the
 	// epoch is constant and Held alone decides.
 	Ownership func() (epoch uint64, held bool)
-	// Client reports usage to delino-accounts. When it is nil, usage is
+	// Client reports usage to Delino Accounts. When it is nil, usage is
 	// still metered and sealed into the outbox, and the reporter stays idle
 	// until a later process has a client.
 	Client accountsv1connect.UsageServiceClient
@@ -180,7 +180,7 @@ func (m *Metering) Add(orgID string, meter ownsandv1.BillingMeter, at time.Time,
 // Pending returns the number of in-memory counters that wait for a flush.
 func (m *Metering) Pending() int { return m.rec.Pending() }
 
-// ReportingEnabled reports whether a delino-accounts client is configured.
+// ReportingEnabled reports whether a Delino Accounts client is configured.
 func (m *Metering) ReportingEnabled() bool { return m.client != nil }
 
 // Run runs the metering workers until ctx ends and then writes the
@@ -584,7 +584,7 @@ func (m *Metering) Seal(ctx context.Context) (int, error) {
 }
 
 // Report sends the due unreported outbox rows of the OwnSand meters to
-// delino-accounts in batches of at most MaxReportBatch until none is due, a
+// Delino Accounts in batches of at most MaxReportBatch until none is due, a
 // batch fails or this pass no longer holds the lease. A failed batch is
 // retried with exponential back-off. The pass captures the lease epoch when it
 // starts and checks it immediately before each batch RPC: a pass whose epoch

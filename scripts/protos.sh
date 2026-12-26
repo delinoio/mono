@@ -44,7 +44,7 @@ readonly protos_dir="$root/protos"
 # - delino/ownsand: @delino/ownsand-protos
 #   (docs/protos-ownsand-api-contract.md).
 # - delino/accounts: @delino/accounts-protos
-#   (docs/protos-delino-accounts-api-contract.md).
+#   (docs/protos-accounts-api-contract.md).
 # - delino/gateway: @delino/gateway-protos (docs/protos-delino-gateway-contract.md).
 # - delino/sandrun: @delino/sandrun-protos (docs/protos-sandrun-api-contract.md).
 # - delino/sandcrew: @delino/sandcrew-protos

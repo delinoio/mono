@@ -220,7 +220,7 @@ export enum MockBillingState {
   Suspended = "suspended",
 }
 
-/** A delino-accounts billing account as the mock API knows it. */
+/** A Delino Accounts billing account as the mock API knows it. */
 export interface MockBillingAccount {
   billingAccountId: string;
   name: string;
@@ -234,7 +234,7 @@ export interface MockBillingAccount {
 
 /**
  * The sort and continuation key of ListLinkableBillingAccounts. Like
- * delino-accounts, it orders by creation time and then by account ID. The
+ * Delino Accounts, it orders by creation time and then by account ID. The
  * time has a fixed width, so the string order is the tuple order.
  */
 function billingAccountPageKey(account: MockBillingAccount): string {

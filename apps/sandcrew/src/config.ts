@@ -12,7 +12,7 @@ export const API_RESOURCE = "https://sandcrew.api.delino.io";
  */
 export const REQUIRED_API_SCOPE = "sandcrew:use";
 
-/** Account settings live in delino-accounts. */
+/** Account settings live in Delino Accounts. */
 export const ACCOUNTS_URL = "https://accounts.delino.io";
 
 /**

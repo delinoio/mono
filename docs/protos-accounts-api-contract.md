@@ -1,8 +1,8 @@
-# protos-delino-accounts API contract
+# protos-accounts API contract
 
 ## Scope
 
-This contract owns the Connect RPC schemas of [`delino-accounts`](project-delino-accounts.md):
+This contract owns the Connect RPC schemas of [`accounts`](project-accounts.md):
 
 - `protos/delino/accounts/v1/`: `.proto` files of the protobuf package `delino.accounts.v1`.
 - The generated Go bindings, committed next to the schemas: message code in the Go package `github.com/delinoio/mono/protos/delino/accounts/v1` (package name `accountsv1`) and Connect handlers and clients in its `accountsv1connect` subpackage.
@@ -27,12 +27,12 @@ The schemas are the single source of truth for the API of [`accounts-api`](serve
 
 - Language: Protocol Buffers (proto3), compiled for Connect RPC.
 - Go bindings: committed to the repository in the root Go module `github.com/delinoio/mono`. Go consumers import them directly and do not run code generation. `servers/accounts-api/` and `servers/ownsand-api/` (both FSL-1.1-ALv2) may import these Apache-2.0 bindings.
-- TypeScript bindings: generated with `protoc-gen-es` and committed next to the schemas as `protos/delino/accounts/v1/<file>_pb.ts`, which the shared formatter excludes. The workspace package `@delino/accounts-protos` (ES modules, Apache-2.0, `private`) in `protos/delino/accounts/` exports them as `@delino/accounts-protos/v1/<file>_pb` with the conditional `exports` of the OwnSand binding package: the `types`, `browser` and `default` conditions resolve to the TypeScript source, so bundlers and the type checker read the source, and the `node` condition resolves to the compiled `dist/v1/<file>_pb.js`, so plain Node.js 24 loads the bindings (including modules with enums) after `pnpm exec turbo run build --filter=./protos/delino/accounts`. The package has the same package layout, scripts and `publishConfig.exports` as the [OwnSand binding package](protos-ownsand-api-contract.md#runtime-and-language). The [web app](apps-delino-accounts-foundation.md) depends on it with `workspace:*` and does not generate code. The package pins `@bufbuild/protoc-gen-es` at the same exact version as the OwnSand binding package and keeps it equal to its `@bufbuild/protobuf` runtime version.
+- TypeScript bindings: generated with `protoc-gen-es` and committed next to the schemas as `protos/delino/accounts/v1/<file>_pb.ts`, which the shared formatter excludes. The workspace package `@delino/accounts-protos` (ES modules, Apache-2.0, `private`) in `protos/delino/accounts/` exports them as `@delino/accounts-protos/v1/<file>_pb` with the conditional `exports` of the OwnSand binding package: the `types`, `browser` and `default` conditions resolve to the TypeScript source, so bundlers and the type checker read the source, and the `node` condition resolves to the compiled `dist/v1/<file>_pb.js`, so plain Node.js 24 loads the bindings (including modules with enums) after `pnpm exec turbo run build --filter=./protos/delino/accounts`. The package has the same package layout, scripts and `publishConfig.exports` as the [OwnSand binding package](protos-ownsand-api-contract.md#runtime-and-language). The [web app](apps-accounts-foundation.md) depends on it with `workspace:*` and does not generate code. The package pins `@bufbuild/protoc-gen-es` at the same exact version as the OwnSand binding package and keeps it equal to its `@bufbuild/protobuf` runtime version.
 - Code generation tools: the buf CLI, `protoc-gen-go` and `protoc-gen-connect-go` at the versions that the [OwnSand protos contract](protos-ownsand-api-contract.md#runtime-and-language) records.
 
 ## Users and Operators
 
-- Signed-in Delino users, through the [web app](apps-delino-accounts-foundation.md): `BillingAccountService`, `CreditService` and `BillingUsageService`.
+- Signed-in Delino users, through the [web app](apps-accounts-foundation.md): `BillingAccountService`, `CreditService` and `BillingUsageService`.
 - Delino services, server-to-server with a Logto machine-to-machine access token: `UsageService`. The first consumer is [`ownsand-api`](servers-ownsand-api-foundation.md#billing).
 
 ## Interfaces and Contracts
@@ -227,18 +227,18 @@ The schemas define no logging. Components log RPC names, identifiers, enum value
 ## Dependencies and Integrations
 
 - Upstream: the generation tools and runtimes that the [OwnSand protos contract](protos-ownsand-api-contract.md#dependencies-and-integrations) records.
-- Downstream: [`accounts-api`](servers-accounts-api-foundation.md), [`delino-accounts-web`](apps-delino-accounts-foundation.md) (through `@delino/accounts-protos`) and [`ownsand-api`](servers-ownsand-api-foundation.md#billing).
+- Downstream: [`accounts-api`](servers-accounts-api-foundation.md), [`accounts-web`](apps-accounts-foundation.md) (through `@delino/accounts-protos`) and [`ownsand-api`](servers-ownsand-api-foundation.md#billing).
 
 ## Change Triggers
 
-- Update the [API server contract](servers-accounts-api-foundation.md), the [web app contract](apps-delino-accounts-foundation.md) and the contracts of the consuming services when an RPC, message or enum that they use changes.
+- Update the [API server contract](servers-accounts-api-foundation.md), the [web app contract](apps-accounts-foundation.md) and the contracts of the consuming services when an RPC, message or enum that they use changes.
 - Update the [OwnSand project index](project-ownsand.md#billing) and this contract together when an OwnSand meter changes.
-- Update [project-delino-accounts.md](project-delino-accounts.md) when the package version or the protos path changes.
+- Update [project-accounts.md](project-accounts.md) when the package version or the protos path changes.
 - Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
 ## References
 
-- [project-delino-accounts.md](project-delino-accounts.md)
+- [project-accounts.md](project-accounts.md)
 - [servers-accounts-api-foundation.md](servers-accounts-api-foundation.md)
 - [protos-ownsand-api-contract.md](protos-ownsand-api-contract.md)
 - [repository-defaults.md](repository-defaults.md)

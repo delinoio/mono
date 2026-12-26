@@ -30,7 +30,7 @@ import (
 // mark of a sandbox stays for the rest of its life until a caller pauses it
 // or it ends, because a pause command that billing sent can finish on the
 // agent after the API stopped waiting for it. They run against a fake agent
-// and a fake delino-accounts, with a short command wait, not against a real
+// and a fake Delino Accounts, with a short command wait, not against a real
 // device.
 
 // lateFixture is a marker fixture whose command wait is short and whose

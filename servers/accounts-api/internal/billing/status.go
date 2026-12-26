@@ -16,7 +16,7 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 )
 
-// Billing status rules (docs/protos-delino-accounts-api-contract.md, Billing
+// Billing status rules (docs/protos-accounts-api-contract.md, Billing
 // status):
 //
 //   - A billing account is in good standing while its subscription is ACTIVE

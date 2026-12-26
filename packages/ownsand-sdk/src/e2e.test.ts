@@ -43,7 +43,7 @@ const apiKey = env.OWNSAND_E2E_API_KEY ?? "";
 const org = env.OWNSAND_E2E_ORG ?? "";
 const enabled = apiUrl !== "" && apiKey !== "" && org !== "";
 // The billing control endpoint of the end-to-end suite. It changes the
-// billing status of the organization through the fake delino-accounts.
+// billing status of the organization through the fake Delino Accounts.
 const billingUrl = env.OWNSAND_E2E_BILLING_URL ?? "";
 
 const TEST_TIMEOUT_MS = 180_000;

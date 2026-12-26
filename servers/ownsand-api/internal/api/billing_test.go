@@ -43,7 +43,7 @@ const (
 // RetryPendingUnlinks call sends it first.
 func manualUnlinkRetry(o *app.Options) { o.ManualBillingUnlinkRetry = true }
 
-// billingEnv starts a control plane with a fake delino-accounts on the
+// billingEnv starts a control plane with a fake Delino Accounts on the
 // test clock. Tests drive the status polls and enforcement passes.
 func billingEnv(t *testing.T) (*testenv.Env, *accountstest.Server) {
 	t.Helper()
@@ -429,7 +429,7 @@ func TestBillingPhasesOfLinkedOrganization(t *testing.T) {
 		t.Fatal("a blocked organization's sandbox was paused")
 	}
 
-	// SUSPENDED: 3 days of non-payment, which delino-accounts reports.
+	// SUSPENDED: 3 days of non-payment, which Delino Accounts reports.
 	fake.SetAccountStatus(billingAccountA, accountsv1.BillingStatus_BILLING_STATUS_SUSPENDED, blockedAt)
 	pollBilling(t, env)
 	enforceBilling(t, env)
@@ -700,12 +700,12 @@ func TestBillingFailOpen(t *testing.T) {
 		t.Fatalf("suspended: %v", err)
 	}
 
-	// delino-accounts becomes unreachable; at 1 hour the cache is still
+	// Delino Accounts becomes unreachable; at 1 hour the cache is still
 	// enforced, after it the gates fail open.
 	fake.Fail(accountstest.MethodListBillingStatusChanges, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 	env.Clock.Advance(time.Hour)
-	if err := billingStage(t.Context(), billingFixtureTimeout, "poll while delino-accounts is down", env.App.Billing.Poll); err == nil {
-		t.Fatal("the poll succeeded while delino-accounts is down")
+	if err := billingStage(t.Context(), billingFixtureTimeout, "poll while Delino Accounts is down", env.App.Billing.Poll); err == nil {
+		t.Fatal("the poll succeeded while Delino Accounts is down")
 	} else if errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
@@ -744,7 +744,7 @@ func TestBillingFailOpen(t *testing.T) {
 
 // TestBillingOwnershipTransferAndDeletionUnlink checks that an ownership
 // transfer and an organization deletion remove the billing link at once,
-// and that an unlink that delino-accounts could not take is retried before
+// and that an unlink that Delino Accounts could not take is retried before
 // the new owner's link.
 func TestBillingOwnershipTransferAndDeletionUnlink(t *testing.T) {
 	t.Parallel()
@@ -782,7 +782,7 @@ func TestBillingOwnershipTransferAndDeletionUnlink(t *testing.T) {
 	fake.AddAccount(billingAccountB, "New owner", map[string]accountsv1.BillingAccountRole{org.Admin: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
 	linkB := &ownsandv1.LinkBillingAccountRequest{OrganizationId: org.ID, BillingAccountId: billingAccountB}
 	if _, err := newOwner.Billing.LinkBillingAccount(ctx, connect.NewRequest(linkB)); testenv.Code(err) != connect.CodeUnavailable {
-		t.Fatalf("link with a pending unlink while delino-accounts is down: %v", err)
+		t.Fatalf("link with a pending unlink while Delino Accounts is down: %v", err)
 	}
 	fake.Fail(accountstest.MethodUnlinkOrganization, nil)
 	resp, err := newOwner.Billing.LinkBillingAccount(ctx, connect.NewRequest(linkB))
@@ -796,7 +796,7 @@ func TestBillingOwnershipTransferAndDeletionUnlink(t *testing.T) {
 		t.Fatalf("pending unlinks after the link = %d, %v", pending, err)
 	}
 
-	// Deletion removes the link: at once when delino-accounts answers ...
+	// Deletion removes the link: at once when Delino Accounts answers ...
 	org2 := linkedOrg(t, env, fake, "erin", billingAccountC)
 	if _, err := org2.OwnerClient.Organization.DeleteOrganization(ctx, connect.NewRequest(&ownsandv1.DeleteOrganizationRequest{OrganizationId: org2.ID})); err != nil {
 		t.Fatal(err)
@@ -819,7 +819,7 @@ func TestBillingOwnershipTransferAndDeletionUnlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, ok := fake.Link(org3.ID); ok {
-		t.Fatal("the retried unlink did not reach delino-accounts")
+		t.Fatal("the retried unlink did not reach Delino Accounts")
 	}
 }
 
@@ -863,12 +863,12 @@ func TestBillingLinkableAccountsTokenBoundToUser(t *testing.T) {
 }
 
 // TestBillingLinkableAccountsLongPageToken checks that ListLinkableBillingAccounts
-// passes a continuation token that is longer than 1 KiB to delino-accounts
-// unchanged. delino-accounts accepts a user ID of up to 256 bytes, and its
+// passes a continuation token that is longer than 1 KiB to Delino Accounts
+// unchanged. Delino Accounts accepts a user ID of up to 256 bytes, and its
 // token carries the user ID as JSON, where each of the characters <, > and &
 // takes six bytes; so the token of a permitted user can reach about 2.7 KiB.
 // The control plane bounds the token it forwards (2732 characters) and
-// rejects a longer one itself, before the call to delino-accounts.
+// rejects a longer one itself, before the call to Delino Accounts.
 func TestBillingLinkableAccountsLongPageToken(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
@@ -906,11 +906,11 @@ func TestBillingLinkableAccountsLongPageToken(t *testing.T) {
 		t.Fatalf("second page = %v, %v", rest, err)
 	}
 	if got := fake.LastPageToken(accountstest.MethodListManageableBillingAccounts); got != token {
-		t.Fatalf("delino-accounts received a changed token: got %d characters, want the %d issued", len(got), len(token))
+		t.Fatalf("Delino Accounts received a changed token: got %d characters, want the %d issued", len(got), len(token))
 	}
 
 	// Controls. A malformed token of exactly the bound still reaches
-	// delino-accounts, which rejects it; one character more fails in the
+	// Delino Accounts, which rejects it; one character more fails in the
 	// control plane without a call. Both are invalid arguments.
 	calls := fake.Calls(accountstest.MethodListManageableBillingAccounts)
 	if _, err := list(strings.Repeat("A", 2732)); testenv.Code(err) != connect.CodeInvalidArgument {
@@ -1039,7 +1039,7 @@ func TestBillingRPCs(t *testing.T) {
 		}
 	}
 
-	// delino-accounts is down: the RPCs that need it are unavailable, the
+	// Delino Accounts is down: the RPCs that need it are unavailable, the
 	// status still answers from the cache.
 	down := connect.NewError(connect.CodeInternal, errors.New("boom"))
 	fake.Fail(accountstest.MethodGetOrganizationBilling, down)
@@ -1079,7 +1079,7 @@ func TestBillingRPCs(t *testing.T) {
 	if b := billingStatus(t, c, org.ID); b.GetPhase() != billing.PhaseBlocked || !b.GetBlockedSince().AsTime().Equal(unlinkAt) || !b.GetSuspendTime().AsTime().Equal(wantSuspend) {
 		t.Fatalf("status after the repeated unlink = %v, want blocked since %v and suspend time %v", b, unlinkAt, wantSuspend)
 	}
-	if fake.Calls(accountstest.MethodUnlinkOrganization) != 3 { // one failed, one accepted; the repeated unlink confirms with delino-accounts again
+	if fake.Calls(accountstest.MethodUnlinkOrganization) != 3 { // one failed, one accepted; the repeated unlink confirms with Delino Accounts again
 		t.Fatalf("UnlinkOrganization calls = %d", fake.Calls(accountstest.MethodUnlinkOrganization))
 	}
 }
@@ -1144,7 +1144,7 @@ func TestBillingLegacyWriterOrganization(t *testing.T) {
 	}
 
 	// A non-owner cannot link, and the owner can with the normal gates:
-	// delino-accounts checks the billing account role.
+	// Delino Accounts checks the billing account role.
 	fake.AddAccount(billingAccountA, "Legacy account", map[string]accountsv1.BillingAccountRole{owner: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER, admin: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
 	link := &ownsandv1.LinkBillingAccountRequest{OrganizationId: orgID, BillingAccountId: billingAccountA}
 	if _, err := env.User(admin).Billing.LinkBillingAccount(ctx, connect.NewRequest(link)); testenv.Code(err) != connect.CodePermissionDenied {
@@ -1163,7 +1163,7 @@ func TestBillingLegacyWriterOrganization(t *testing.T) {
 }
 
 // linkAttemptFixture is an unlinked organization whose owner administers
-// billingAccountA, on a fake delino-accounts that the test can make lose
+// billingAccountA, on a fake Delino Accounts that the test can make lose
 // responses of the link call.
 type linkAttemptFixture struct {
 	// testCtx is the context of the test that created the fixture.
@@ -1198,7 +1198,7 @@ func (f *linkAttemptFixture) unlink(c *testenv.Clients) error {
 	})
 }
 
-// loseLinkResponse makes delino-accounts commit every later link and fail
+// loseLinkResponse makes Delino Accounts commit every later link and fail
 // the response, and returns the error that the owner's link call gets.
 func (f *linkAttemptFixture) loseLinkResponse(t *testing.T) {
 	t.Helper()
@@ -1237,7 +1237,7 @@ func (f *linkAttemptFixture) wantRows(t *testing.T, attempts, all int) {
 func (f *linkAttemptFixture) wantRemoteLink(t *testing.T, want bool) {
 	t.Helper()
 	if _, _, ok := f.fake.Link(f.org.ID); ok != want {
-		t.Fatalf("delino-accounts link = %v, want %v", ok, want)
+		t.Fatalf("Delino Accounts link = %v, want %v", ok, want)
 	}
 }
 
@@ -1256,7 +1256,7 @@ func (f *linkAttemptFixture) restart() *billing.Statuses {
 }
 
 // TestBillingLinkLostResponseIsReconciled checks that a link whose response
-// delino-accounts lost stays recorded across a restart, that the lease
+// Delino Accounts lost stays recorded across a restart, that the lease
 // holder removes the unconfirmed remote link, and that a retry then links.
 func TestBillingLinkLostResponseIsReconciled(t *testing.T) {
 	t.Parallel()
@@ -1327,7 +1327,7 @@ func TestBillingLinkLostResponseRetryRecovers(t *testing.T) {
 }
 
 // TestBillingLinkLostResponseThenRejectedRetry checks that a retry that
-// delino-accounts rejects leaves neither a local link nor the unconfirmed
+// Delino Accounts rejects leaves neither a local link nor the unconfirmed
 // remote link of the earlier attempt.
 func TestBillingLinkLostResponseThenRejectedRetry(t *testing.T) {
 	t.Parallel()
@@ -1346,7 +1346,7 @@ func TestBillingLinkLostResponseThenRejectedRetry(t *testing.T) {
 
 // TestBillingUnlinkRemovesUnconfirmedLink checks that an explicit unlink
 // removes the remote link of an attempt that has no cached account ID, and
-// stays idempotent: a repeated unlink confirms with delino-accounts again,
+// stays idempotent: a repeated unlink confirms with Delino Accounts again,
 // even though no record is left.
 func TestBillingUnlinkRemovesUnconfirmedLink(t *testing.T) {
 	t.Parallel()
@@ -1368,7 +1368,7 @@ func TestBillingUnlinkRemovesUnconfirmedLink(t *testing.T) {
 		t.Fatalf("UnlinkOrganization calls = %d, want %d", n, before+1)
 	}
 	// A second unlink has no record to work off, but still confirms with
-	// delino-accounts.
+	// Delino Accounts.
 	if err := f.unlink(f.org.OwnerClient); err != nil {
 		t.Fatal(err)
 	}
@@ -1384,7 +1384,7 @@ func TestBillingUnlinkRemovesUnconfirmedLink(t *testing.T) {
 	f2.wantRemoteLink(t, true)
 	f2.fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 	if err := f2.unlink(f2.org.OwnerClient); testenv.Code(err) != connect.CodeUnavailable {
-		t.Fatalf("unlink while delino-accounts is down: %v", err)
+		t.Fatalf("unlink while Delino Accounts is down: %v", err)
 	}
 	f2.wantRows(t, 0, 1)
 	f2.wantRemoteLink(t, true)
@@ -1424,7 +1424,7 @@ func TestBillingTransferAndDeletionRemoveUnconfirmedLink(t *testing.T) {
 	g.wantRemoteLink(t, false)
 	g.wantRows(t, 0, 0)
 
-	// A deletion while delino-accounts is down keeps the record, which the
+	// A deletion while Delino Accounts is down keeps the record, which the
 	// lease holder works off later; the organization row is gone.
 	h := newLinkAttemptFixture(t, "olga")
 	h.loseLinkResponse(t)
@@ -1581,7 +1581,7 @@ func TestBillingLinkGatewayRejectionKeepsAttempt(t *testing.T) {
 }
 
 // TestBillingLinkDefinitiveFailureLeavesNothing checks that a link that
-// delino-accounts rejects leaves no record and sends no unlink.
+// Delino Accounts rejects leaves no record and sends no unlink.
 func TestBillingLinkDefinitiveFailureLeavesNothing(t *testing.T) {
 	t.Parallel()
 	f := newLinkAttemptFixture(t, "quin")
@@ -1914,11 +1914,11 @@ func TestBillingLinkBoundsCallToRemainingWindow(t *testing.T) {
 }
 
 // linkUpstreamOnly links the organization to billingAccountA on
-// delino-accounts without any local trace: no cached link and no record, as a
+// Delino Accounts without any local trace: no cached link and no record, as a
 // link that an earlier release lost.
 func (f *linkAttemptFixture) linkUpstreamOnly(t *testing.T) {
 	t.Helper()
-	if err := billingStage(t.Context(), billingFixtureTimeout, "link on delino-accounts only", func(ctx context.Context) error {
+	if err := billingStage(t.Context(), billingFixtureTimeout, "link on Delino Accounts only", func(ctx context.Context) error {
 		_, err := f.fake.Client().LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{
 			Service: billing.ServiceID, OrganizationId: f.org.ID, BillingAccountId: billingAccountA, UserId: f.org.Owner, OrganizationName: "untraced"}))
 		return err
@@ -1931,8 +1931,8 @@ func (f *linkAttemptFixture) linkUpstreamOnly(t *testing.T) {
 }
 
 // TestBillingUnlinkRemovesUntracedLink checks that an owner's unlink removes
-// a link that delino-accounts holds although OwnSand has neither a cached
-// link nor a record, fails while delino-accounts cannot confirm, is
+// a link that Delino Accounts holds although OwnSand has neither a cached
+// link nor a record, fails while Delino Accounts cannot confirm, is
 // repeatable, lets the owner link another billing account afterwards, and
 // that a caller without the owner role triggers no upstream unlink.
 func TestBillingUnlinkRemovesUntracedLink(t *testing.T) {
@@ -1954,11 +1954,11 @@ func TestBillingUnlinkRemovesUntracedLink(t *testing.T) {
 	}
 	f.wantRemoteLink(t, true)
 
-	// While delino-accounts cannot confirm, the RPC fails and nothing stays
+	// While Delino Accounts cannot confirm, the RPC fails and nothing stays
 	// recorded locally.
 	f.fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 	if err := f.unlink(f.org.OwnerClient); testenv.Code(err) != connect.CodeUnavailable {
-		t.Fatalf("unlink while delino-accounts is down: %v", err)
+		t.Fatalf("unlink while Delino Accounts is down: %v", err)
 	}
 	f.wantRemoteLink(t, true)
 	f.wantRows(t, 0, 0)
@@ -1997,7 +1997,7 @@ func TestBillingTransferAndDeletionRemoveUntracedLink(t *testing.T) {
 	f.wantRemoteLink(t, false)
 	f.wantRows(t, 0, 0)
 
-	// Transfer while delino-accounts is down: the row has no billing account,
+	// Transfer while Delino Accounts is down: the row has no billing account,
 	// survives a restart and blocks the new owner's link until it is sent.
 	g := newLinkAttemptFixture(t, "tara")
 	g.fake.AddAccount(billingAccountB, "New owner", map[string]accountsv1.BillingAccountRole{g.org.Admin: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
@@ -2015,7 +2015,7 @@ func TestBillingTransferAndDeletionRemoveUntracedLink(t *testing.T) {
 	newOwner := g.env.User(g.org.Admin)
 	linkB := connect.NewRequest(&ownsandv1.LinkBillingAccountRequest{OrganizationId: g.org.ID, BillingAccountId: billingAccountB})
 	if _, err := newOwner.Billing.LinkBillingAccount(ctx, linkB); testenv.Code(err) != connect.CodeUnavailable {
-		t.Fatalf("link with a pending unlink while delino-accounts is down: %v", err)
+		t.Fatalf("link with a pending unlink while Delino Accounts is down: %v", err)
 	}
 	g.fake.Fail(accountstest.MethodUnlinkOrganization, nil)
 	g.env.Clock.Advance(time.Hour)
@@ -2036,7 +2036,7 @@ func TestBillingTransferAndDeletionRemoveUntracedLink(t *testing.T) {
 		t.Fatalf("the new owner's link after a retry pass = %q, %v", account, ok)
 	}
 
-	// Deletion while delino-accounts is down: the row outlives the
+	// Deletion while Delino Accounts is down: the row outlives the
 	// organization and the lease holder removes the untraced link.
 	h := newLinkAttemptFixture(t, "ursa")
 	h.linkUpstreamOnly(t)

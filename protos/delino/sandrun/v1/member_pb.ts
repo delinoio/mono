@@ -42,7 +42,7 @@ export type Member = Message<"delino.sandrun.v1.Member"> & {
   role: Role;
 
   /**
-   * Display name from the delino-accounts API. Empty when unavailable.
+   * Display name from the Delino Accounts API. Empty when unavailable.
    *
    * @generated from field: string display_name = 4;
    */

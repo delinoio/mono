@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the languages and the language selection behavior of the web console of the self-hosted [Gateway](apps-delino-gateway-contract.md) (`apps/gateway/`) and of every app under `apps/`: `delino-site`, `delino-docs`, `delino-accounts` (`apps/accounts/`), `ownsand-console` (`apps/ownsand/`), `sandrun-console` (`apps/sandrun/`), `sandcrew-console` (`apps/sandcrew/`) and `delidev` (`apps/delidev/`). The [Gateway Cloud console](apps-delino-gateway-cloud-foundation.md) uses the registry and the catalogs of the self-hosted Gateway console together with its own catalogs. The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
+This contract owns the languages and the language selection behavior of the web console of the self-hosted [Gateway](apps-delino-gateway-contract.md) (`apps/gateway/`) and of every app under `apps/`: `delino-site`, `delino-docs`, `accounts` (`apps/accounts/`), `ownsand-console` (`apps/ownsand/`), `sandrun-console` (`apps/sandrun/`), `sandcrew-console` (`apps/sandcrew/`) and `delidev` (`apps/delidev/`). The [Gateway Cloud console](apps-delino-gateway-cloud-foundation.md) uses the registry and the catalogs of the self-hosted Gateway console together with its own catalogs. The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
 
 ## Languages
 
@@ -24,7 +24,7 @@ The `theme.*` catalog entries originate from the pinned Rspress theme and keep i
 
 ### React apps
 
-`delino-accounts`, `ownsand-console`, `sandrun-console`, `sandcrew-console`, `delidev` and both Gateway consoles keep their routes unchanged in every language, because sign-in redirect URIs, invitation links and deep links are path-based. Before the first render, the app selects the language stored under the `localStorage` key `delino.language`, otherwise the best match for the browser languages, otherwise English (see `matchLanguage` in the package contract). The app shell shows a language menu that lists each registered language by its native label, on signed-in and signed-out pages. `delidev` has the menu in its settings, because its title bar has no room for it on a phone. A selection applies immediately, without a page reload, and is kept in the browser. The source catalog is part of the main bundle; each target catalog is a separate chunk that loads only when selected.
+`accounts`, `ownsand-console`, `sandrun-console`, `sandcrew-console`, `delidev` and both Gateway consoles keep their routes unchanged in every language, because sign-in redirect URIs, invitation links and deep links are path-based. Before the first render, the app selects the language stored under the `localStorage` key `delino.language`, otherwise the best match for the browser languages, otherwise English (see `matchLanguage` in the package contract). The app shell shows a language menu that lists each registered language by its native label, on signed-in and signed-out pages. `delidev` has the menu in its settings, because its title bar has no room for it on a phone. A selection applies immediately, without a page reload, and is kept in the browser. The source catalog is part of the main bundle; each target catalog is a separate chunk that loads only when selected.
 
 ## Translation workflow
 
@@ -50,7 +50,7 @@ To change text, edit the source catalog or the English page, run `pnpm i18n:tran
 - [delino-i18n package foundation](packages-delino-i18n-foundation.md)
 - [delino-site foundation](apps-delino-site-foundation.md)
 - [delino-docs foundation](apps-delino-docs-foundation.md)
-- [delino-accounts web app foundation](apps-delino-accounts-foundation.md)
+- [accounts web app foundation](apps-accounts-foundation.md)
 - [ownsand-console foundation](apps-ownsand-console-foundation.md)
 - [sandrun-console foundation](apps-sandrun-console-foundation.md)
 - [sandcrew-console foundation](apps-sandcrew-console-foundation.md)

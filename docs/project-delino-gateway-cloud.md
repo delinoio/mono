@@ -26,7 +26,7 @@ Only a verified Logto user can provision hosted workspaces and delegate access t
 
 A manager can issue a virtual key for programs. It grants inference in one workspace, subject to current owner permissions, key restrictions, expiry and revocation. The server retains only the digest of the bearer credential. The key grants no management access. The self-hosted command runs independently of this service.
 
-This preview uses customer-paid provider accounts. The service tracks provider costs in micro-USD for workspace budgets. It charges no Delino fees and needs no billing link. Account settings and billing belong to [Delino Accounts](project-delino-accounts.md).
+This preview uses customer-paid provider accounts. The service tracks provider costs in micro-USD for workspace budgets. It charges no Delino fees and needs no billing link. Account settings and billing belong to [Delino Accounts](project-accounts.md).
 
 Customers can also keep inference on a self-hosted installation. Its owner registers it with Cloud after Logto authentication. An installation-specific token authorizes only policy fetch and signed event submission for that ID. An independent signing key authenticates status and aggregate usage. Neither credential grants management or inference access. Keep provider secrets and inference data local.
 
