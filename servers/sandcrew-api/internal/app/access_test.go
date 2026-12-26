@@ -340,6 +340,28 @@ func TestSecrets(t *testing.T) {
 	if again := call(t, c.SetSessionSecret, set("A", "")).Secret; again.SessionSecretId != first.SessionSecretId {
 		t.Fatal(again)
 	}
+	// An add never replaces the stored value of an existing name.
+	add := func(name string) *pb.SetSessionSecretRequest {
+		r := set(name, "other")
+		r.WriteMode = pb.SessionSecretWriteMode_SESSION_SECRET_WRITE_MODE_CREATE
+		return r
+	}
+	stored := func() string {
+		return scalar[string](e, "SELECT encode(ciphertext,'hex')||' '||value_set_at FROM session_secrets WHERE session_secret_id=$1", first.SessionSecretId)
+	}
+	before := stored()
+	fails(t, connect.CodeAlreadyExists, c.SetSessionSecret, add("A"))
+	if stored() != before {
+		t.Fatal("an add changed an existing secret")
+	}
+	// Names are case-sensitive and scoped to the user.
+	lower := call(t, c.SetSessionSecret, add("a")).Secret
+	call(t, c.DeleteSessionSecret, &pb.DeleteSessionSecretRequest{OrganizationId: e.org, SessionSecretId: lower.SessionSecretId})
+	other := call(t, e.as(alice).creds.SetSessionSecret, add("A")).Secret
+	call(t, e.as(alice).creds.DeleteSessionSecret, &pb.DeleteSessionSecretRequest{OrganizationId: e.org, SessionSecretId: other.SessionSecretId})
+	unknown := set("A", "v")
+	unknown.WriteMode = 99
+	fails(t, connect.CodeInvalidArgument, c.SetSessionSecret, unknown)
 	e.exec(`INSERT INTO session_secrets(session_secret_id,organization_id,owner_user_id,name,ciphertext,key_id)
  SELECT gen_random_uuid(),$1,$2,'S'||n,'x','k1' FROM generate_series(1,99) n`, e.org, carol)
 	fails(t, connect.CodeResourceExhausted, c.SetSessionSecret, set("B", "v"))
