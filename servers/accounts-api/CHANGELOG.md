@@ -1,5 +1,13 @@
 # @servers/accounts-api
 
+## 0.3.2
+
+### Patch Changes
+
+- 27cf91b: Build with Go 1.26.12, which fixes GO-2026-7037, GO-2026-7039, GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052 in the standard library.
+- c9cfd6d: Update `golang.org/x/net` to v0.64.0 (GO-2026-7051, GO-2026-7052).
+
 ## 0.3.1
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @apps/delino-docs
 
+## 0.5.3
+
+### Patch Changes
+
+- 20dcd52: Name pnpm 10.34.5 in the Gateway source build requirements.
+
 ## 0.5.2
 
 ### Patch Changes

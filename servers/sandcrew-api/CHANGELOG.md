@@ -1,5 +1,19 @@
 # @servers/sandcrew-api
 
+## 0.1.3
+
+### Patch Changes
+
+- 27cf91b: Build with Go 1.26.12, which fixes GO-2026-7037, GO-2026-7039, GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052 in the standard library.
+- c9cfd6d: Update `golang.org/x/net` to v0.64.0 (GO-2026-7051, GO-2026-7052).
+- d097c70: Install Node.js 24.24.0 in guests, which fixes CVE-2026-143941,
+  CVE-2026-143942, CVE-2026-143943, CVE-2026-143948 and the other issues of the
+  Node.js 24.24.0 security release.
+- ad30cbe: Update the ACP adapter lockfiles to `cross-spawn` 7.1.1 (GHSA-ghv9-86vm-4v8m,
+  GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f) and `hono` 4.13.26
+  (GHSA-fchq-xxfc-3c5m).
+
 ## 0.1.2
 
 ### Patch Changes

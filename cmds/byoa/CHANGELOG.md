@@ -1,5 +1,12 @@
 # byoa
 
+## 0.2.2
+
+### Patch Changes
+
+- 27cf91b: Build with Go 1.26.12, which fixes GO-2026-7037, GO-2026-7039, GO-2026-7049,
+  GO-2026-7051 and GO-2026-7052 in the standard library.
+
 ## 0.2.1
 
 ### Patch Changes
