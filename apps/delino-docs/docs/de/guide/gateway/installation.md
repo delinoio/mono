@@ -63,7 +63,7 @@ git clone https://github.com/delinoio/mono.git
 cd mono
 pnpm install --frozen-lockfile
 pnpm exec turbo run build --filter=@apps/delino-gateway
-go install -tags=gateway_console ./oss/gateway/cmd/delino-gateway
+go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
 Fügen Sie das Go-Verzeichnis für ausführbare Dateien zu Ihrem `PATH` hinzu. `go env GOPATH` gibt das übergeordnete Verzeichnis aus. Die ausführbaren Dateien befinden sich in `bin`.

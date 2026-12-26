@@ -79,7 +79,7 @@ test(
       join(dir, "go"),
       `#!/bin/sh
 set -eu
-test "$1 $2 $3 $5" = "build -tags=gateway_console -o ./oss/gateway/cmd/delino-gateway"
+test "$1 $2 $3 $5" = "build -tags=gateway_console -o ./cmds/delino-gateway"
 test -f "$5/main.go"
 cat > "$4" <<'SH'
 #!/bin/sh

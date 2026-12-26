@@ -2,7 +2,7 @@
 
 ## Scope
 
-The distribution lives in `oss/gateway/packaging/`. The release-only workspace package `delino-gateway` in `oss/gateway/cmd/delino-gateway/` owns the version and release metadata.
+The distribution lives in `oss/gateway/packaging/`. The release-only workspace package `delino-gateway` in `cmds/delino-gateway/` owns the version and release metadata.
 
 ## Runtime and Language
 

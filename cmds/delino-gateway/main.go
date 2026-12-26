@@ -20,10 +20,10 @@ import (
 	"syscall"
 	"unicode/utf8"
 
+	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
+	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
 	gateway "github.com/delinoio/mono/oss/gateway"
 	console "github.com/delinoio/mono/oss/gateway/console"
-	"github.com/delinoio/mono/oss/gateway/internal/connect"
-	"github.com/delinoio/mono/oss/gateway/internal/login"
 	"github.com/delinoio/mono/oss/gateway/store"
 )
 

@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/delinoio/mono/oss/gateway/internal/login"
+	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"google.golang.org/protobuf/proto"

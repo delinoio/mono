@@ -3820,7 +3820,7 @@ test("build accepts the byoa command outside cmds/", { skip }, (t) => {
 const gateway = {
   ...cli,
   name: "delino-gateway",
-  dir: "oss/gateway/cmd/delino-gateway",
+  dir: "cmds/delino-gateway",
   binary: "delino-gateway",
   version: "1.2.3",
   platforms: ["linux-amd64", "linux-arm64"],

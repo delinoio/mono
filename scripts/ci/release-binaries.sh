@@ -94,7 +94,7 @@ require_binaries() {
   if ! jq -es 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
       type == "object"
       and (.name | type == "string" and test("^[a-z0-9][a-z0-9._-]*$"))
-      and (.dir | type == "string" and test("^(cmds/[a-z0-9][a-z0-9-]*|oss/gateway/cmd/delino-gateway|oss/byoa/cmd/byoa)$"))
+      and (.dir | type == "string" and test("^(cmds/[a-z0-9][a-z0-9-]*|oss/byoa/cmd/byoa)$"))
       and (.version | type == "string" and test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))
       and (.binary | type == "string" and test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"))
       and (.platforms | type == "array" and length > 0 and all(.[]; type == "string" and test("^(linux|darwin|windows)-(amd64|arm64)$")))
@@ -300,7 +300,7 @@ build() {
   fi
   echo "## Binary builds ($mode)" >> "$summary"
   while IFS=$'\t' read -r -u 3 name version dir binary; do
-    if [[ "$dir" == oss/gateway/cmd/delino-gateway ]]; then
+    if [[ "$dir" == cmds/delino-gateway ]]; then
       if [[ "$mode" == cross ]]; then
         # Package the console and target-specific notices once. The image
         # publisher loads these exact smoke-tested images without building.
@@ -546,11 +546,11 @@ assemble_pass() {
     inventory_dirs=("release/$name")
     notices=(GO-LICENSE THIRD-PARTY-LICENSES.txt)
     # Each Gateway archive carries its own Go and console notices.
-    if [[ "$dir" == oss/gateway/cmd/delino-gateway ]]; then
+    if [[ "$dir" == cmds/delino-gateway ]]; then
       notices=()
     fi
     while IFS= read -r -u 4 platform; do
-      if [[ "$dir" == oss/gateway/cmd/delino-gateway ]]; then
+      if [[ "$dir" == cmds/delino-gateway ]]; then
         asset="$binary-v$version-$platform.tar.gz"
       else
         asset="$(asset_name "$binary" "$platform")"
@@ -645,7 +645,7 @@ assemble_pass() {
     for file in "${executables[@]}"; do
       asset="${file##*/}"
       take "$artifacts/$file" "$output/$asset"
-      if [[ "$dir" != oss/gateway/cmd/delino-gateway ]]; then
+      if [[ "$dir" != cmds/delino-gateway ]]; then
         chmod -- 755 "$output/$asset"
       fi
     done

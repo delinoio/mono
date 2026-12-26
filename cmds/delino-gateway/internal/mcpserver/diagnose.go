@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/delinoio/mono/oss/gateway/internal/connect"
+	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 )
 
 type severity string
