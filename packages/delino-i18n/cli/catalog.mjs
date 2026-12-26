@@ -136,12 +136,17 @@ function frontmatter(text) {
 // then uppercasing approximates Unicode case folding (`ß`, `ẞ` and `SS` match
 // each other), as micromark and commonmark.js do. Other Unicode whitespace
 // stays part of the label.
+//
+// The dotless `ı` is the one character for which the approximation merges two
+// letters that Unicode case folding keeps distinct: it uppercases to `I`, so
+// it is left out of the case conversion.
 function referenceLabel(label) {
   return label
     .replace(/[\t\n\r ]+/gu, " ")
     .replace(/^ | $/gu, "")
-    .toLowerCase()
-    .toUpperCase();
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase())
+    .join("\u0131");
 }
 
 // `definitionStarts` holds the offsets of the lines that the block scan found
