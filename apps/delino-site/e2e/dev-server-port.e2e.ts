@@ -141,40 +141,13 @@ const runDevServer = (args: string[]): Promise<DevServerResult> =>
     });
   });
 
-// Rsbuild checks the configured port and, because `strictPort` limits it to
-// one retry, the next port. It reports `Port <n> is occupied` when the next
-// port is free and `Failed to find an available port after 2 attempts` when
-// that port is busy too (for example held by a parallel test process, as the
-// ephemeral ports of this fixture are close to those of other servers). Both
-// messages mean that the server refused to move to another port, so a
-// conflict is accepted with either of them. `after 2 attempts` pins the
-// strict limit: without `strictPort` Rsbuild reports 21 attempts or starts
-// on another port.
-const portConflictMessages = (port: number): string[] => [
-  `Port ${port} is occupied`,
-  `Failed to find an available port after 2 attempts, starting from ${port}`,
-];
-
-// A message matches only when the port is a whole number: the second message
-// ends right after the port, so a plain substring check would accept
-// `starting from 40000` for port 4000. The first message has the ` is occupied`
-// delimiter and is already exact, but shares the same check.
-const includesWholePort = (output: string, message: string): boolean => {
-  let from = output.indexOf(message);
-  while (from !== -1) {
-    const next = output.charAt(from + message.length);
-    if (!/\d/.test(next)) {
-      return true;
-    }
-    from = output.indexOf(message, from + 1);
-  }
-  return false;
-};
-
+// Under `strictPort`, Rsbuild 2.3.10 (the version that `@rspress/core` 2.1.6
+// uses here) throws `Port <n> is occupied` on the first `EADDRINUSE` and does
+// not try the next port. The message is the same whether the next port is free
+// or busy. The ` is occupied` suffix also delimits the port number, so the
+// message for port 40000 does not match port 4000.
 const reportsPortConflict = (output: string, port: number): boolean =>
-  portConflictMessages(port).some((message) =>
-    includesWholePort(output, message),
-  );
+  output.includes(`Port ${port} is occupied`);
 
 describe("development server port", () => {
   test("exits on a conflict at the fixed port instead of moving to another port", async () => {
@@ -230,22 +203,7 @@ describe("port conflict message", () => {
     ).toBe(true);
   });
 
-  test("accepts the message for an occupied next port", () => {
-    expect(
-      reportsPortConflict(
-        "Error: [rsbuild:server] Failed to find an available port after 2 attempts, starting from 4000.",
-        4000,
-      ),
-    ).toBe(true);
-  });
-
   test("rejects a longer port that starts with the expected port", () => {
-    expect(
-      reportsPortConflict(
-        "Error: [rsbuild:server] Failed to find an available port after 2 attempts, starting from 40000.",
-        4000,
-      ),
-    ).toBe(false);
     expect(
       reportsPortConflict(
         "Error: [rsbuild:server] Port 40000 is occupied, please choose another one.",
