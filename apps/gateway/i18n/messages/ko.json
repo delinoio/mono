@@ -434,6 +434,8 @@
   "models.checkingRetirements": "지원 종료 확인 중…",
   "models.noRetirementsInThisWindow": "이 기간에 지원 종료 없음",
   "models.noConfiguredModelsAreScheduled": "{days}일 이내에 지원 종료될 예정인 구성 모델이 없어요.",
+  "models.noProviderModelsAreScheduled": "{days}일 이내에 지원 종료될 예정인 {provider} 구성 모델이 없습니다.",
+  "models.showingOnlyProvider": "{provider}만 표시합니다. 제공업체 필터는 카탈로그 탭에서 변경할 수 있습니다.",
   "models.catalogSyncStatus": "카탈로그 동기화 상태",
   "models.inspectLastSyncAttemptAnd": "제공업체별 마지막 동기화 시도와 데이터 최신성을 확인해요.",
   "models.checkProvider": "제공업체 확인",

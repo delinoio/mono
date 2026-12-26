@@ -434,6 +434,8 @@
   "models.checkingRetirements": "Comprobando retiradas…",
   "models.noRetirementsInThisWindow": "No hay retiradas en este plazo",
   "models.noConfiguredModelsAreScheduled": "No está prevista la retirada de ningún modelo configurado en un plazo de {days} días.",
+  "models.noProviderModelsAreScheduled": "No está prevista la retirada de ningún modelo configurado de {provider} en un plazo de {days} días.",
+  "models.showingOnlyProvider": "Solo se muestra {provider}. Puede cambiar el filtro de proveedor en la pestaña Catálogo.",
   "models.catalogSyncStatus": "Estado de sincronización del catálogo",
   "models.inspectLastSyncAttemptAnd": "Compruebe el último intento de sincronización y la vigencia de los datos de cada proveedor.",
   "models.checkProvider": "Comprobar proveedor",
