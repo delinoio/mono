@@ -252,10 +252,12 @@ func (s *Server) transferStatus(ctx context.Context, _ *mcp.CallToolRequest, in 
 	// awaitTransfer also wakes when the caller ends. Unlike sync and download,
 	// whose tool deadline hands the started transfer back as a snapshot, a
 	// status poll has no transfer to hand off: report the caller's end, even
-	// with a zero wait and over a failed transfer's stored error. The transfer
-	// stays pollable with a fresh context. Server shutdown keeps precedence:
-	// awaitTransfer already reported it.
-	if callerErr := ctx.Err(); callerErr != nil && s.ctx.Err() == nil {
+	// with a zero wait and over a failed transfer's stored error. callerEnded
+	// also rejects an outcome that is ready at or after the caller deadline
+	// while the context does not report it yet. The transfer stays pollable
+	// with a fresh context. Server shutdown keeps precedence: awaitTransfer
+	// already reported it.
+	if callerErr := callerEnded(ctx, time.Now()); callerErr != nil && s.ctx.Err() == nil {
 		return nil, transferResult{}, toolError(callerErr)
 	}
 	return nil, r, err
