@@ -14,7 +14,7 @@ Operators, authorized workspaces and SDK clients.
 
 ## Interfaces and Contracts
 
-Enforce workspace and logical key membership before admission. A request reserves all applicable windows before dispatch. Hold concurrency through stream completion. Recheck grants at dispatch and on every fallback. Treat ambiguous attempts as unresolved and never replay after commitment. Keep original paths and native envelopes for OpenAI, Anthropic, Gemini, media and specialist APIs. Use an outbound Connect connection for Hybrid. Reject expired policy and report only status and aggregate usage.
+Enforce workspace and logical key membership before admission. Reject a request without a valid credential before it takes the installation state write lock. Check the credential again under that lock before the gateway reserves capacity or changes state. A request reserves all applicable windows before dispatch. Hold concurrency through stream completion. Recheck grants at dispatch and on every fallback. Treat ambiguous attempts as unresolved and never replay after commitment. Keep original paths and native envelopes for OpenAI, Anthropic, Gemini, media and specialist APIs. Use an outbound Connect connection for Hybrid. Reject expired policy and report only status and aggregate usage.
 
 Fall back in the same request after a definite provider refusal or outage: 401, 402, 403, 429, 5xx or a failed connection. Never retry 400, 404, 422 or another 4xx, an uncertain outcome or a committed response. After 401, 402, 403 or a 429 with verified evidence of exhaustion or of a model outside the plan, never send the request to the same credential again. Settle and record each attempt. Keep resource and account bindings, grants, reservations and Mock isolation on every fallback.
 

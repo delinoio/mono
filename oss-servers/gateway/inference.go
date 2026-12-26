@@ -293,6 +293,16 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	var skipped time.Time
 	admission, release := g.admissionContext(ctx)
 	defer release()
+	// Reject a bad credential before the request can take the installation row
+	// lock that all authenticated mutations share. This read takes no lock and
+	// authorizes nothing: admission checks the credential again under the lock.
+	if err := g.db.View(admission, func(s *state) error {
+		_, err := g.authorize(s, r, time.Now().UTC())
+		return err
+	}); err != nil {
+		reject(w, r, op.id, err)
+		return
+	}
 	for {
 		// A fallback belongs to a request that already reached a provider, so
 		// only the first admission ends when the server drains.
