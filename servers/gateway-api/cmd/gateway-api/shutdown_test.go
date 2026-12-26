@@ -102,7 +102,7 @@ func TestShutdownFinishesRequestsInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	control, err := openControl(ctx, database, key)
+	control, err := openControl(ctx, database, key, limits{installations: defaultMaxInstallations, receipts: defaultMaxReceipts})
 	if err != nil {
 		t.Fatal(err)
 	}
