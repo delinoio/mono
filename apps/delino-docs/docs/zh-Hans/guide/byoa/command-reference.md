@@ -1,6 +1,6 @@
 # 命令参考
 
-本页列出了 `byoa` 0.2.2 的命令、选项、退出码和环境变量。常见任务请参阅[命令行](/zh-Hans/guide/byoa/command-line)。
+本页列出了 `byoa` 0.2.3 的命令、选项、退出码和环境变量。常见任务请参阅[命令行](/zh-Hans/guide/byoa/command-line)。
 
 `byoa <command> --help` 会显示命令的选项。选项可以放在参数之前或之后。`--flag value` 和 `--flag=value` 等效。`--` 之后的所有内容都视为参数。
 
@@ -94,7 +94,7 @@ byoa serve --stdio [flags]
 byoa version
 ```
 
-仅输出版本号，例如 `0.2.2`。`byoa --version` 的效果相同。
+仅输出版本号，例如 `0.2.3`。`byoa --version` 的效果相同。
 
 ## 退出码 {#exit-codes}
 

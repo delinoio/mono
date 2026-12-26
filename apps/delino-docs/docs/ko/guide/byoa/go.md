@@ -13,10 +13,10 @@ Go 프로그램에서는 `byoa` 명령어 없이 에이전트를 직접 실행�
 
 ## 설치
 
-이 모듈에는 Go에서 사용할 수 있는 버전 태그가 없으므로 릴리스에 해당하는 커밋을 사용하세요. 다음은 `byoa@0.2.2`의 커밋입니다.
+이 모듈에는 Go에서 사용할 수 있는 버전 태그가 없으므로 릴리스에 해당하는 커밋을 사용하세요. 다음은 `byoa@0.2.3`의 커밋입니다.
 
 ```sh
-go get github.com/delinoio/mono/go/byoa/claude@4adbb3572a93fb4ec5d3690fa0311386b5da5909
+go get github.com/delinoio/mono/go/byoa/claude@b9e69c225a85f36918a15b7ad3760285eee2fc46
 ```
 
 Go 1.26.1 이상이 필요합니다. 이후 커밋에서 패키지가 예고 없이 변경될 수 있으므로 업데이트하기 전에 변경 사항을 확인하세요.

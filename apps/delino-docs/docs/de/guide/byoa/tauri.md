@@ -27,12 +27,12 @@ Die Crate ist nicht auf crates.io verfügbar. Verwenden Sie in `src-tauri/Cargo.
 tauri = "=3.0.0-alpha.7"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.2" }
+tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.3" }
 ```
 
 - Beim ersten Build wird das gesamte Repository `delinoio/mono` heruntergeladen, aber Cargo kompiliert nur das Plugin und seine Abhängigkeiten.
 - `Cargo.lock` hält den genauen Commit fest. Nehmen Sie diese Datei in die Versionsverwaltung auf.
-- Um einen Commit anstelle eines Tags zu verwenden, ersetzen Sie `tag` durch `rev = "4adbb3572a93fb4ec5d3690fa0311386b5da5909"`. Dies ist der Commit von `byoa@0.2.2`.
+- Um einen Commit anstelle eines Tags zu verwenden, ersetzen Sie `tag` durch `rev = "b9e69c225a85f36918a15b7ad3760285eee2fc46"`. Dies ist der Commit von `byoa@0.2.3`.
 - Die Version der Crate ist `0.0.0`. Am Tag erkennen Sie, welches Release Sie verwenden.
 
 Installieren Sie das npm-Paket für die Webinhalte:

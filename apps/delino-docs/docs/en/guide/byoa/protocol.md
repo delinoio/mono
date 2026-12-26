@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` serves an application on stdin and stdout. Use the protocol directly when you do not use Tauri, for example in Electron, in an editor extension or in a program written in another language.
 
-The protocol version is `1.0`. The package name of the messages is `delino.byoa.v1`. The [message definitions](https://github.com/delinoio/mono/tree/byoa%400.2.2/protos/delino/byoa/v1) are Protocol Buffers files.
+The protocol version is `1.0`. The package name of the messages is `delino.byoa.v1`. The [message definitions](https://github.com/delinoio/mono/tree/byoa%400.2.3/protos/delino/byoa/v1) are Protocol Buffers files.
 
 ## Start the server
 
@@ -53,7 +53,7 @@ These lines start a run and allow one command. `>` marks a line that you write, 
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
-< {"requestId":"1","hello":{"protocolVersion":{"major":1},"byoaVersion":"0.2.2"}}
+< {"requestId":"1","hello":{"protocolVersion":{"major":1},"byoaVersion":"0.2.3"}}
 > {"id":"2","startRun":{"agent":"AGENT_CLAUDE_CODE","prompt":"Run the tests","workingDirectory":"/home/user/project","permissionMode":"PERMISSION_MODE_ASK"}}
 < {"requestId":"2","runEvent":{"sequence":1,"time":"2026-12-25T03:34:19.862807Z","started":{"sessionId":"3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10","model":"claude-sonnet"}}}
 < {"requestId":"2","runEvent":{"sequence":2,"time":"2026-12-25T03:34:19.863Z","messageChunk":{"textId":"m1#0","text":"I will run the tests."}}}
@@ -156,7 +156,7 @@ interface TransportConnection {
 Install the packages. `@bufbuild/protobuf` must have the same version as in the BYOA packages:
 
 ```sh
-npm install --save-exact @delino/byoa-protocol@0.1.1 @bufbuild/protobuf@2.16.0
+npm install --save-exact @delino/byoa-protocol@0.1.2 @bufbuild/protobuf@2.16.0
 ```
 
 This file, `transport.ts`, starts `byoa` as a child process:

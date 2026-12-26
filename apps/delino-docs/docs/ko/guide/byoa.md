@@ -43,7 +43,7 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 
 ## 현재 제한 사항
 
-- BYOA의 현재 버전은 `0.2.2`입니다.
+- BYOA의 현재 버전은 `0.2.3`입니다.
 - 모바일 애플리케이션은 `byoa`를 시작할 수 없으므로 플러그인을 사용할 수 없습니다.
 - BYOA는 에이전트를 설치하거나 업데이트하지 않습니다. React 컴포넌트는 사용자에게 설치 명령을 표시합니다.
 - BYOA에는 API 키 입력란이 없습니다. 이미 API 키를 사용하는 에이전트는 정상적으로 작동하며, BYOA는 API 키 사용 여부를 표시합니다.

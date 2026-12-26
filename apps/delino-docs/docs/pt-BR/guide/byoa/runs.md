@@ -129,7 +129,7 @@ O BYOA nunca repete uma execução que falhou, pois o agente já pode ter altera
 
 - O `byoa` trunca a saída e as alterações de uma chamada de ferramenta quando a chamada ultrapassa 3 MiB. Nesse caso, o campo `truncated` é verdadeiro.
 - O prompt e a respectiva solicitação devem caber em uma única mensagem de 4 MiB.
-- O ID de sessão e o nome do modelo têm no máximo 256 caracteres cada. Eles contêm apenas letras, dígitos e `. _ : / @ + [ ] -` e começam com uma letra ou um dígito.
+- O ID de sessão tem no máximo 1024 caracteres, e o nome do modelo, 256. Eles contêm apenas letras, dígitos e `. _ : / @ + [ ] -` e começam com uma letra ou um dígito.
 
 ## Próximos passos
 

@@ -53,7 +53,7 @@
    tauri = "=3.0.0-alpha.7"
    tauri-runtime-wry = "=3.0.0-alpha.7"
    tauri-plugin-opener = "=3.0.0-alpha.3"
-   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.2" }
+   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.3" }
    ```
 
    该插件尚未发布到 crates.io，因此 Cargo 会从 Git 获取它。
@@ -73,7 +73,7 @@
    ```sh
    mkdir -p src-tauri/binaries
    curl -fL -o src-tauri/binaries/my-app-byoa-aarch64-apple-darwin \
-     https://github.com/delinoio/mono/releases/download/byoa%400.2.2/byoa-darwin-arm64
+     https://github.com/delinoio/mono/releases/download/byoa%400.2.3/byoa-darwin-arm64
    chmod +x src-tauri/binaries/my-app-byoa-aarch64-apple-darwin
    ```
 

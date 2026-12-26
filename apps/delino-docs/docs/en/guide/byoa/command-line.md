@@ -4,7 +4,7 @@ The `byoa` command shows, logs in to and runs the coding agents on your machine.
 
 ## Install
 
-Download the executable for your platform from the [release `byoa@0.2.2`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.2). There is no package for Homebrew, npm or any other package manager.
+Download the executable for your platform from the [release `byoa@0.2.3`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.3). There is no package for Homebrew, npm or any other package manager.
 
 | Platform             | File                     |
 | -------------------- | ------------------------ |
@@ -20,8 +20,8 @@ On macOS or Linux:
 1. Download the file and `SHA256SUMS`. This example is for Linux on `amd64`:
 
    ```sh
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.2/byoa-linux-amd64
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.2/SHA256SUMS
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.3/byoa-linux-amd64
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.3/SHA256SUMS
    ```
 
 2. Check the download. On Linux:
@@ -51,7 +51,7 @@ On macOS or Linux:
    byoa version
    ```
 
-   The command prints `0.2.2`.
+   The command prints `0.2.3`.
 
 On Windows, rename the file to `byoa.exe` and move it to a directory in your `PATH`. The macOS files are signed and notarized. The Windows files are not signed, so Windows can show a warning before the first start.
 

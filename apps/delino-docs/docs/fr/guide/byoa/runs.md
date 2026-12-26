@@ -129,7 +129,7 @@ BYOA ne relance jamais une exécution qui a échoué, car l’agent peut avoir d
 
 - `byoa` tronque la sortie et les modifications d’un appel d’outil lorsque la taille de cet appel dépasse 3 Mio. Le champ `truncated` vaut alors true.
 - Une invite et la requête qui la contient doivent tenir dans un seul message de 4 Mio.
-- Un ID de session et un nom de modèle comportent chacun au maximum 256 caractères. Ils ne contiennent que des lettres, des chiffres et les caractères `. _ : / @ + [ ] -`, et commencent par une lettre ou un chiffre.
+- Un ID de session comporte au maximum 1024 caractères et un nom de modèle au maximum 256. Ils ne contiennent que des lettres, des chiffres et les caractères `. _ : / @ + [ ] -`, et commencent par une lettre ou un chiffre.
 
 ## Étapes suivantes
 

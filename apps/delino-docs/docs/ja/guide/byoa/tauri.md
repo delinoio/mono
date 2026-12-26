@@ -27,12 +27,12 @@ Rust プラグイン `tauri-plugin-byoa` は、ウィンドウごとに `byoa` �
 tauri = "=3.0.0-alpha.7"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.2" }
+tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.3" }
 ```
 
 - 初回ビルド時には `delinoio/mono` リポジトリ全体がダウンロードされますが、Cargo がコンパイルするのはプラグインとその依存関係だけです。
 - `Cargo.lock` には正確なコミットが記録されます。このファイルをコミットしてください。
-- タグの代わりにコミットを使用するには、`tag` を `rev = "4adbb3572a93fb4ec5d3690fa0311386b5da5909"` に置き換えます。これは `byoa@0.2.2` のコミットです。
+- タグの代わりにコミットを使用するには、`tag` を `rev = "b9e69c225a85f36918a15b7ad3760285eee2fc46"` に置き換えます。これは `byoa@0.2.3` のコミットです。
 - クレートのバージョンは `0.0.0` です。使用しているリリースはタグで確認できます。
 
 Web コンテンツ用の npm パッケージをインストールします。
