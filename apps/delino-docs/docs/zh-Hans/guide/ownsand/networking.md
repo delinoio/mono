@@ -54,15 +54,15 @@ CLI 和 SDK 使用两种连接：
 
 设备只需要出站连接：
 
-| 目标                                      | 端口     | 用途                              |
-| ----------------------------------------- | -------- | --------------------------------- |
-| `ownsand-relay.api.delino.io`             | TCP 443  | 设备控制和中继。必需              |
-| `ownsand-relay.api.delino.io`             | UDP 3478 | STUN，用于直连                    |
-| 任意                                      | UDP      | 与使用沙箱的计算机直连            |
-| `releases.delino.io`                      | TCP 443  | 获取代理程序的发布版本列表        |
-| `github.com` 和 `*.githubusercontent.com` | TCP 443  | 下载代理程序更新                  |
-| `*.r2.cloudflarestorage.com`              | TCP 443  | 导出和下载快照                    |
-| Apple 服务器                              | TCP 443  | 未指定 `--ipsw` 时构建 macOS 镜像 |
+| 目标                                      | 端口     | 用途                                                               |
+| ----------------------------------------- | -------- | ------------------------------------------------------------------ |
+| `ownsand-relay.api.delino.io`             | TCP 443  | 设备控制和中继。必需                                               |
+| `ownsand-relay.api.delino.io`             | UDP 3478 | STUN，用于直连                                                     |
+| 任意                                      | UDP      | 与使用沙箱的计算机直连                                             |
+| `releases.delino.io`                      | TCP 443  | 获取代理程序的发布版本列表，以及 `image install` 使用的 Linux 镜像 |
+| `github.com` 和 `*.githubusercontent.com` | TCP 443  | 下载代理程序更新                                                   |
+| `*.r2.cloudflarestorage.com`              | TCP 443  | 导出和下载快照                                                     |
+| Apple 服务器                              | TCP 443  | 未指定 `--ipsw` 时构建 macOS 镜像                                  |
 
 使用沙箱的计算机需要以下连接：
 

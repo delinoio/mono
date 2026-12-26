@@ -1,14 +1,14 @@
 # ベースイメージ
 
-ベースイメージは、新しいサンドボックスの起動元となるディスクです。各デバイスには、Linux、macOS、Windows のベースイメージをそれぞれ 1 つまで保持できます。イメージは自分でビルドし、デバイス上に保存します。Delino はイメージを提供しておらず、OwnSand がデバイス間でベースイメージをコピーすることもありません。
+ベースイメージは、新しいサンドボックスの起動元となるディスクです。各デバイスには、Linux、macOS、Windows のベースイメージをそれぞれ 1 つまで保持できます。Delino は署名済みの Linux イメージを提供しており、`ownsand-agent image install` でダウンロードできます。macOS と Windows のイメージは自分でビルドします。イメージはデバイス上に保存され、OwnSand がデバイス間でベースイメージをコピーすることもありません。
 
 ## 利用可能なイメージ
 
-| イメージ | デバイス              | 入手方法                                                                            | サンドボックスの最小ディスクサイズ |
-| -------- | --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------- |
-| Linux    | Linux、macOS、Windows | ソースリポジトリ内のビルドスクリプト、または独自のディスクイメージ                  | イメージのサイズ                   |
-| macOS    | macOS                 | [`ownsand-agent image build`](/ja/guide/ownsand/macos-devices#macos-base-image)     | デフォルトで 64 GiB                |
-| Windows  | Windows (x64)         | [`ownsand-agent image build`](/ja/guide/ownsand/windows-devices#windows-base-image) | デフォルトで 32 GiB                |
+| イメージ | デバイス              | 入手方法                                                                                          | サンドボックスの最小ディスクサイズ |
+| -------- | --------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Linux    | Linux、macOS、Windows | `ownsand-agent image install`、ソースリポジトリ内のビルドスクリプト、または独自のディスクイメージ | イメージのサイズ                   |
+| macOS    | macOS                 | [`ownsand-agent image build`](/ja/guide/ownsand/macos-devices#macos-base-image)                   | デフォルトで 64 GiB                |
+| Windows  | Windows (x64)         | [`ownsand-agent image build`](/ja/guide/ownsand/windows-devices#windows-base-image)               | デフォルトで 32 GiB                |
 
 サンドボックスを作成すると、OwnSand は指定したサイズのディスクにイメージをコピーし、サンドボックス内のファイルシステムはこのサイズまで拡張されます。サンドボックスのディスクをイメージより小さくすることはできません。
 

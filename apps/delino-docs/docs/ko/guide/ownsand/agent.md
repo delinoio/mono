@@ -4,17 +4,19 @@
 
 ## 명령어
 
-| 명령어                          | 용도                                                                 |
-| ------------------------------- | -------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | 일회용 등록 토큰으로 기기를 조직에 추가합니다                        |
-| `ownsand-agent run`             | 에이전트를 실행합니다. 서비스에서 이 명령어를 사용합니다             |
-| `ownsand-agent status`          | 등록, 연결, 검사, 샌드박스, 스냅샷, 업데이트 상태를 표시합니다       |
-| `ownsand-agent image build`     | macOS 또는 Windows 기본 이미지를 빌드합니다                          |
-| `ownsand-agent reset --yes`     | 모든 로컬 데이터와 기기 키를 삭제합니다                              |
-| `ownsand-agent service print`   | 아무것도 변경하지 않고 서비스 정의를 출력합니다                      |
-| `ownsand-agent service install` | 서비스 정의를 설치합니다                                             |
-| `ownsand-agent service migrate` | Windows 전용: 이전 에이전트 버전의 서비스를 현재 형식으로 변경합니다 |
-| `ownsand-agent version`         | 버전을 출력합니다                                                    |
+| 명령어                          | 용도                                                                          |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| `ownsand-agent enroll`          | 일회용 등록 토큰으로 기기를 조직에 추가합니다                                 |
+| `ownsand-agent run`             | 에이전트를 실행합니다. 서비스에서 이 명령어를 사용합니다                      |
+| `ownsand-agent status`          | 등록, 연결, 검사, 샌드박스, 스냅샷, 업데이트 상태를 표시합니다                |
+| `ownsand-agent impact`          | 제거의 영향을 받는 샌드박스와 로컬 데이터를 JSON으로 나열합니다               |
+| `ownsand-agent image install`   | 서명된 Linux 이미지를 내려받습니다. 완전한 이미지가 이미 있으면 그대로 둡니다 |
+| `ownsand-agent image build`     | macOS 또는 Windows 기본 이미지를 빌드합니다                                   |
+| `ownsand-agent reset --yes`     | 모든 로컬 데이터와 기기 키를 삭제합니다                                       |
+| `ownsand-agent service print`   | 아무것도 변경하지 않고 서비스 정의를 출력합니다                               |
+| `ownsand-agent service install` | 서비스 정의를 설치합니다                                                      |
+| `ownsand-agent service migrate` | Windows 전용: 이전 에이전트 버전의 서비스를 현재 형식으로 변경합니다          |
+| `ownsand-agent version`         | 버전을 출력합니다                                                             |
 
 모든 명령어에서 `--state-dir <directory>`와 `--no-color`를 사용할 수 있습니다. `NO_COLOR` 변수로도 색상 표시를 끌 수 있습니다.
 

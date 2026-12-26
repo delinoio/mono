@@ -54,15 +54,15 @@ Si falla la conexión directa, utilizan el servicio de retransmisión. Este serv
 
 El dispositivo solo necesita conexiones salientes:
 
-| Destino                                  | Puerto   | Uso                                                              |
-| ---------------------------------------- | -------- | ---------------------------------------------------------------- |
-| `ownsand-relay.api.delino.io`            | TCP 443  | Control del dispositivo y servicio de retransmisión. Obligatorio |
-| `ownsand-relay.api.delino.io`            | UDP 3478 | STUN para conexiones directas                                    |
-| Cualquiera                               | UDP      | Conexiones directas con los equipos que utilizan los sandboxes   |
-| `releases.delino.io`                     | TCP 443  | Lista de versiones del agente                                    |
-| `github.com` y `*.githubusercontent.com` | TCP 443  | Descarga de actualizaciones del agente                           |
-| `*.r2.cloudflarestorage.com`             | TCP 443  | Exportación y descarga de instantáneas                           |
-| Servidores de Apple                      | TCP 443  | Creación de imágenes de macOS sin `--ipsw`                       |
+| Destino                                  | Puerto   | Uso                                                                     |
+| ---------------------------------------- | -------- | ----------------------------------------------------------------------- |
+| `ownsand-relay.api.delino.io`            | TCP 443  | Control del dispositivo y servicio de retransmisión. Obligatorio        |
+| `ownsand-relay.api.delino.io`            | UDP 3478 | STUN para conexiones directas                                           |
+| Cualquiera                               | UDP      | Conexiones directas con los equipos que utilizan los sandboxes          |
+| `releases.delino.io`                     | TCP 443  | Lista de versiones del agente y la imagen de Linux para `image install` |
+| `github.com` y `*.githubusercontent.com` | TCP 443  | Descarga de actualizaciones del agente                                  |
+| `*.r2.cloudflarestorage.com`             | TCP 443  | Exportación y descarga de instantáneas                                  |
+| Servidores de Apple                      | TCP 443  | Creación de imágenes de macOS sin `--ipsw`                              |
 
 Un equipo que utiliza sandboxes necesita las siguientes conexiones:
 

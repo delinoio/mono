@@ -13,7 +13,7 @@ OwnSand stellt keine Rechner bereit. Sie müssen mindestens ein Linux-, macOS- o
 - Eine **Organisation** umfasst Geräte, Sandboxes, Mitglieder und API-Schlüssel. Zwischen Organisationen wird nichts geteilt.
 - Ein **Gerät** ist ein Rechner, auf dem der OwnSand-Geräteagent läuft. Es gehört zu genau einer Organisation.
 - Die **Steuerungsebene** ist der Dienst, den Delino hostet. Sie wählt für jede Sandbox ein Gerät aus und prüft die Zugriffsberechtigungen. Sie führt selbst keine Sandboxes aus.
-- Ein **Basis-Image** ist die Festplatte, von der eine neue Sandbox startet. Sie erstellen es selbst, und es bleibt auf dem Gerät.
+- Ein **Basis-Image** ist die Festplatte, von der eine neue Sandbox startet. Sie installieren oder erstellen es, und es bleibt auf dem Gerät.
 - Eine **Sandbox** ist eine virtuelle Maschine auf einem Gerät. Sie verbleibt auf diesem Gerät, bis sie beendet wird.
 - Ein **Snapshot** sichert den Inhalt der Festplatte einer Sandbox. Eine **Vorlage** gibt einem Snapshot einen Namen, damit Sie daraus Sandboxes erstellen können.
 
@@ -37,7 +37,7 @@ Beim Erstellen einer Sandbox legen Sie deren Zeitlimits fest. Die **Leerlauf-TTL
 
 ## Einschränkungen dieser Version
 
-- Delino stellt keine Basis-Images bereit. Sie erstellen diese selbst.
+- Delino stellt nur ein Linux-Basis-Image bereit. Die Basis-Images für macOS und Windows erstellen Sie selbst.
 - Eine Sandbox akzeptiert keine eingehenden Verbindungen aus dem Netzwerk. Sie können sie nur über Befehle und Dateien nutzen.
 - Befehle erhalten keine Standardeingabe, daher funktionieren interaktive Programme nicht.
 - Wenn Sie den Geräteagenten stoppen oder neu starten, werden alle Sandboxes auf dem Gerät beendet, auch pausierte Sandboxes.

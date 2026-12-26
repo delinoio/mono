@@ -9,6 +9,8 @@ Cette page répertorie les commandes, les paramètres, les fichiers et les codes
 | `ownsand-agent enroll`          | Ajouter l’appareil à une organisation à l’aide d’un jeton d’inscription à usage unique                       |
 | `ownsand-agent run`             | Exécuter l’agent. Le service utilise cette commande                                                          |
 | `ownsand-agent status`          | Afficher l’inscription, la connexion, les vérifications, les bacs à sable, les instantanés et la mise à jour |
+| `ownsand-agent impact`          | Lister au format JSON les bacs à sable et les données locales concernés par une suppression                  |
+| `ownsand-agent image install`   | Télécharger l’image Linux signée ou conserver une image complète déjà présente                               |
 | `ownsand-agent image build`     | Créer l’image de base macOS ou Windows                                                                       |
 | `ownsand-agent reset --yes`     | Supprimer toutes les données locales et la clé de l’appareil                                                 |
 | `ownsand-agent service print`   | Afficher la définition du service sans rien modifier                                                         |

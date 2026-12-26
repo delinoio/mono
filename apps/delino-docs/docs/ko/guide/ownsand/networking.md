@@ -54,15 +54,15 @@ CLI와 SDK는 두 가지 연결을 사용합니다.
 
 기기에는 아웃바운드 연결만 필요합니다.
 
-| 대상                                      | 포트     | 용도                                     |
-| ----------------------------------------- | -------- | ---------------------------------------- |
-| `ownsand-relay.api.delino.io`             | TCP 443  | 기기 제어 및 릴레이. 필수                |
-| `ownsand-relay.api.delino.io`             | UDP 3478 | 직접 연결을 위한 STUN                    |
-| 모든 대상                                 | UDP      | 샌드박스를 사용하는 컴퓨터와의 직접 연결 |
-| `releases.delino.io`                      | TCP 443  | 에이전트 릴리스 목록                     |
-| `github.com` 및 `*.githubusercontent.com` | TCP 443  | 에이전트 업데이트 다운로드               |
-| `*.r2.cloudflarestorage.com`              | TCP 443  | 스냅샷 내보내기 및 다운로드              |
-| Apple 서버                                | TCP 443  | `--ipsw` 없이 macOS 이미지 빌드          |
+| 대상                                      | 포트     | 용도                                                  |
+| ----------------------------------------- | -------- | ----------------------------------------------------- |
+| `ownsand-relay.api.delino.io`             | TCP 443  | 기기 제어 및 릴레이. 필수                             |
+| `ownsand-relay.api.delino.io`             | UDP 3478 | 직접 연결을 위한 STUN                                 |
+| 모든 대상                                 | UDP      | 샌드박스를 사용하는 컴퓨터와의 직접 연결              |
+| `releases.delino.io`                      | TCP 443  | 에이전트 릴리스 목록과 `image install`용 Linux 이미지 |
+| `github.com` 및 `*.githubusercontent.com` | TCP 443  | 에이전트 업데이트 다운로드                            |
+| `*.r2.cloudflarestorage.com`              | TCP 443  | 스냅샷 내보내기 및 다운로드                           |
+| Apple 서버                                | TCP 443  | `--ipsw` 없이 macOS 이미지 빌드                       |
 
 샌드박스를 사용하는 컴퓨터에는 다음 연결이 필요합니다.
 

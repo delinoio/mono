@@ -13,7 +13,7 @@ O OwnSand não fornece computadores. Você precisa adicionar pelo menos um dispo
 - Uma **organização** reúne dispositivos, sandboxes, membros e chaves de API. Nada é compartilhado entre organizações.
 - Um **dispositivo** é uma máquina que executa o agente de dispositivo do OwnSand. Ele pertence a uma única organização.
 - O **plano de controle** é o serviço hospedado pela Delino. Ele seleciona um dispositivo para cada sandbox e verifica as permissões de acesso. Não executa sandboxes.
-- Uma **imagem base** é o disco a partir do qual um novo sandbox é iniciado. Você cria a imagem, e ela permanece no dispositivo.
+- Uma **imagem base** é o disco a partir do qual um novo sandbox é iniciado. Você instala ou cria a imagem, e ela permanece no dispositivo.
 - Um **sandbox** é uma máquina virtual em um único dispositivo. Ele permanece nesse dispositivo até ser encerrado.
 - Um **snapshot** salva o disco de um sandbox. Um **modelo** dá um nome a um snapshot para que você possa criar sandboxes a partir dele.
 
@@ -37,7 +37,7 @@ Você define os limites de tempo de um sandbox ao criá-lo. O **TTL de inativida
 
 ## Limitações desta versão
 
-- A Delino não fornece imagens base. Você precisa criá-las.
+- A Delino fornece apenas uma imagem base do Linux. Você precisa criar as imagens base do macOS e do Windows.
 - Um sandbox não aceita conexões de entrada pela rede. Você só pode usá-lo com comandos e arquivos.
 - Os comandos não recebem entrada padrão, portanto, programas interativos não funcionam.
 - Parar ou reiniciar o agente de dispositivo encerra todos os sandboxes do dispositivo, inclusive os pausados.

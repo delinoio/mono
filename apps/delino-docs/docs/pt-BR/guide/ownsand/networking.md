@@ -54,15 +54,15 @@ Se a conexão direta falhar, a CLI e o SDK usarão o relay. O relay encaminha os
 
 Um dispositivo precisa apenas de conexões de saída:
 
-| Destino                                  | Porta    | Uso                                                        |
-| ---------------------------------------- | -------- | ---------------------------------------------------------- |
-| `ownsand-relay.api.delino.io`            | TCP 443  | Controle do dispositivo e relay. Obrigatória               |
-| `ownsand-relay.api.delino.io`            | UDP 3478 | STUN, para conexões diretas                                |
-| Qualquer destino                         | UDP      | Conexões diretas com os computadores que usam os sandboxes |
-| `releases.delino.io`                     | TCP 443  | Lista de versões do agente                                 |
-| `github.com` e `*.githubusercontent.com` | TCP 443  | Download de atualizações do agente                         |
-| `*.r2.cloudflarestorage.com`             | TCP 443  | Exportação e download de snapshots                         |
-| Servidores da Apple                      | TCP 443  | Criação de imagens do macOS sem `--ipsw`                   |
+| Destino                                  | Porta    | Uso                                                              |
+| ---------------------------------------- | -------- | ---------------------------------------------------------------- |
+| `ownsand-relay.api.delino.io`            | TCP 443  | Controle do dispositivo e relay. Obrigatória                     |
+| `ownsand-relay.api.delino.io`            | UDP 3478 | STUN, para conexões diretas                                      |
+| Qualquer destino                         | UDP      | Conexões diretas com os computadores que usam os sandboxes       |
+| `releases.delino.io`                     | TCP 443  | Lista de versões do agente e a imagem Linux para `image install` |
+| `github.com` e `*.githubusercontent.com` | TCP 443  | Download de atualizações do agente                               |
+| `*.r2.cloudflarestorage.com`             | TCP 443  | Exportação e download de snapshots                               |
+| Servidores da Apple                      | TCP 443  | Criação de imagens do macOS sem `--ipsw`                         |
 
 Um computador que usa sandboxes precisa das seguintes conexões:
 

@@ -1,14 +1,14 @@
 # Base images
 
-A base image is the disk that a new sandbox starts from. Each device has at most one Linux, one macOS and one Windows base image. You build them, and they stay on the device. Delino does not provide images, and OwnSand does not copy a base image from one device to another.
+A base image is the disk that a new sandbox starts from. Each device has at most one Linux, one macOS and one Windows base image. Delino provides a signed Linux image that `ownsand-agent image install` downloads. You build the macOS and Windows images. Images stay on the device, and OwnSand does not copy a base image from one device to another.
 
 ## Available images
 
-| Image   | Devices               | How you get it                                                                   | Smallest sandbox disk |
-| ------- | --------------------- | -------------------------------------------------------------------------------- | --------------------- |
-| Linux   | Linux, macOS, Windows | A build script in the source repository, or your own disk image                  | Size of the image     |
-| macOS   | macOS                 | [`ownsand-agent image build`](/guide/ownsand/macos-devices#macos-base-image)     | 64 GiB by default     |
-| Windows | Windows (x64)         | [`ownsand-agent image build`](/guide/ownsand/windows-devices#windows-base-image) | 32 GiB by default     |
+| Image   | Devices               | How you get it                                                                                 | Smallest sandbox disk |
+| ------- | --------------------- | ---------------------------------------------------------------------------------------------- | --------------------- |
+| Linux   | Linux, macOS, Windows | `ownsand-agent image install`, a build script in the source repository, or your own disk image | Size of the image     |
+| macOS   | macOS                 | [`ownsand-agent image build`](/guide/ownsand/macos-devices#macos-base-image)                   | 64 GiB by default     |
+| Windows | Windows (x64)         | [`ownsand-agent image build`](/guide/ownsand/windows-devices#windows-base-image)               | 32 GiB by default     |
 
 When you create a sandbox, OwnSand copies the image to a disk of the size you request, and the file system in the sandbox grows to that size. A sandbox's disk cannot be smaller than the image.
 

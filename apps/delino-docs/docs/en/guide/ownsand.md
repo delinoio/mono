@@ -13,7 +13,7 @@ OwnSand does not provide computers. You need to add at least one Linux, macOS or
 - An **organization** holds devices, sandboxes, members and API keys. Nothing is shared between organizations.
 - A **device** is a machine that runs the OwnSand device agent. It belongs to one organization.
 - The **control plane** is the service that Delino hosts. It selects a device for each sandbox and checks access. It does not run sandboxes.
-- A **base image** is the disk that a new sandbox starts from. You build it, and it stays on the device.
+- A **base image** is the disk that a new sandbox starts from. You install or build it, and it stays on the device.
 - A **sandbox** is a virtual machine on one device. It stays on that device until it ends.
 - A **snapshot** saves a sandbox's disk. A **template** gives a snapshot a name so that you can create sandboxes from it.
 
@@ -37,7 +37,7 @@ You set a sandbox's time limits when you create it. The **idle TTL** ends a sand
 
 ## Limits of this version
 
-- Delino does not provide base images. You build them yourself.
+- Delino provides only a Linux base image. You build the macOS and Windows base images yourself.
 - A sandbox does not accept connections from the network. You can use it only through commands and files.
 - A command gets no standard input, so interactive programs do not work.
 - Stopping or restarting the device agent ends every sandbox on the device, even a paused one.

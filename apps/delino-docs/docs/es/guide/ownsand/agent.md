@@ -9,6 +9,8 @@ Esta página enumera los comandos, los ajustes, los archivos y los códigos de s
 | `ownsand-agent enroll`          | Añadir el dispositivo a una organización con un token de registro de un solo uso                         |
 | `ownsand-agent run`             | Ejecutar el agente. El servicio usa este comando                                                         |
 | `ownsand-agent status`          | Mostrar el registro, la conexión, las comprobaciones, los sandboxes, las instantáneas y la actualización |
+| `ownsand-agent impact`          | Listar en JSON los sandboxes y los datos locales afectados por una eliminación                           |
+| `ownsand-agent image install`   | Descargar la imagen de Linux firmada o conservar una imagen completa que ya exista                       |
 | `ownsand-agent image build`     | Crear la imagen base de macOS o Windows                                                                  |
 | `ownsand-agent reset --yes`     | Eliminar todos los datos locales y la clave del dispositivo                                              |
 | `ownsand-agent service print`   | Mostrar la definición del servicio sin cambiar nada                                                      |
