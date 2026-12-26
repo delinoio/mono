@@ -1057,6 +1057,58 @@ func TestLeaseRunSkipsAcquisitionAfterCancellation(t *testing.T) {
 	}
 }
 
+// TestLeaseRunAfterCanceledStartup checks a startup cancellation that arrives
+// after the caller admitted the lease worker and before the first call: the
+// worker context is still live, and no acquisition may start. A live startup
+// context acquires, and its later cancellation does not stop the renewals.
+func TestLeaseRunAfterCanceledStartup(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		canceled bool
+	}{
+		{name: "canceled before the first call", canceled: true},
+		{name: "live startup"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			l, _ := newTestLease()
+			l.DB = dbtest.New(t)
+			l.renewEvery = time.Millisecond
+			var calls atomic.Int32
+			l.renew = func(context.Context) (bool, error) {
+				calls.Add(1)
+				return false, nil
+			}
+			startup, cancelStartup := context.WithCancel(t.Context())
+			defer cancelStartup()
+			if tc.canceled {
+				cancelStartup()
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); l.RunAfterStartup(startup, ctx) }()
+			t.Cleanup(func() { cancel(); <-done })
+
+			if tc.canceled {
+				// Absence has no event to wait for. This window covers many
+				// renewal intervals of a worker that ignores the startup.
+				time.Sleep(100 * time.Millisecond)
+				if got := calls.Load(); got != 0 {
+					t.Fatalf("%d acquisition calls after a canceled startup, want 0", got)
+				}
+			} else {
+				eventually(t, "the first acquisition", func() bool { return calls.Load() > 0 })
+				cancelStartup()
+				seen := calls.Load()
+				eventually(t, "a call after the startup cancellation", func() bool { return calls.Load() > seen+1 })
+			}
+			cancel()
+			awaitLeaseEvent(t, done, "Run to return")
+		})
+	}
+}
+
 // waitForHeld waits for the first lease acquisition of the worker whose Run
 // ends by closing done. The wait has its own deadline, independent of the
 // worker context, and it also fails at once when the worker exits first, so a

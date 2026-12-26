@@ -172,7 +172,7 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 		return err
 	}
 
-	err = startAndServe(ctx, stop, cfg, tel, a.Handler(), listenTCP, a.Run)
+	err = startAndServe(ctx, stop, cfg, tel, a.Handler(), listenTCP, a.RunAfterStartup)
 	return err
 }
 
@@ -244,7 +244,7 @@ func listenCanceled(ctx context.Context, err error) bool {
 }
 
 func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *telemetry.Telemetry, handler http.Handler,
-	listen listenFunc, runWorkers func(context.Context)) error {
+	listen listenFunc, runWorkers func(startupCtx, workersCtx context.Context)) error {
 	logger := tel.Logger
 	if ctx.Err() != nil {
 		stop()
@@ -329,15 +329,16 @@ func startAndServe(ctx context.Context, stop func(), cfg config.Config, tel *tel
 // runAdmittedWorkers is the second worker admission check. The worker context
 // is detached from the startup context on purpose: the lease keeps renewing
 // while the HTTP server drains, and only stopAndWait ends it. So the worker
-// cannot see a startup cancellation itself. This check runs in the worker
-// goroutine, immediately before runWorkers can start the first lease
-// acquisition, and skips the workers when startup is already canceled.
-// runServers then closes the listeners on its own cancellation path.
-func runAdmittedWorkers(startupCtx, workersCtx context.Context, runWorkers func(context.Context)) {
+// context does not show a startup cancellation. This check runs in the worker
+// goroutine and skips the workers when startup is already canceled. The
+// workers also get the startup context, because a cancellation can arrive
+// after this check: they check it again immediately before the first lease
+// acquisition. runServers closes the listeners on its own cancellation path.
+func runAdmittedWorkers(startupCtx, workersCtx context.Context, runWorkers func(startupCtx, workersCtx context.Context)) {
 	if startupCtx.Err() != nil {
 		return
 	}
-	runWorkers(workersCtx)
+	runWorkers(startupCtx, workersCtx)
 }
 
 // runServers shuts down public HTTP when the configured metrics listener

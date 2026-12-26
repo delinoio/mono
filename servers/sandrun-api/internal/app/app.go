@@ -259,3 +259,9 @@ func (a *App) Handler() http.Handler { return a.handler }
 func (a *App) Run(ctx context.Context) {
 	a.Lease.Run(ctx)
 }
+
+// RunAfterStartup is Run for a process that can still be starting: it makes no
+// first lease acquisition when startup is canceled before it.
+func (a *App) RunAfterStartup(startup, ctx context.Context) {
+	a.Lease.RunAfterStartup(startup, ctx)
+}
