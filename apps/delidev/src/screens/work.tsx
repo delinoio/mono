@@ -71,6 +71,17 @@ const sandboxes: MessageKey[] = [
   "labels.sandboxState.failed",
   "labels.sandboxState.unreachable",
 ];
+// Product names, which are not translated.
+const hostOsNames: Record<number, string> = {
+  [HostOs.LINUX]: "Linux",
+  [HostOs.MACOS]: "macOS",
+  [HostOs.WINDOWS]: "Windows",
+};
+const guestOsNames: Record<number, string> = {
+  [GuestOs.LINUX]: "Linux",
+  [GuestOs.MACOS]: "macOS",
+  [GuestOs.WINDOWS]: "Windows",
+};
 
 function requestStateTone(state: RequestState): BadgeVariant {
   if (state === RequestState.FAILED || state === RequestState.EXPIRED) {
@@ -422,7 +433,9 @@ export function Environments({
               <li key={d.deviceId} className="list-row">
                 <div className="list-main">
                   <span className="list-title">{d.name || d.deviceId}</span>
-                  <span className="list-sub">{HostOs[d.hostOs]}</span>
+                  <span className="list-sub">
+                    {hostOsNames[d.hostOs] ?? t("enum.unknown")}
+                  </span>
                 </div>
                 <div className="list-end">
                   <Badge variant={deviceStateTone(d.state)}>
@@ -450,7 +463,7 @@ export function Environments({
                   <span className="list-title mono">{g.sandboxId}</span>
                   <span className="list-sub">
                     {[
-                      GuestOs[g.guestOs],
+                      guestOsNames[g.guestOs] ?? t("enum.unknown"),
                       hosts.data?.find((d) => d.deviceId === g.deviceId)
                         ?.name || g.deviceId,
                     ].join(" · ")}
