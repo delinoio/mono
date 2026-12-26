@@ -1,6 +1,6 @@
 # BYOA by Delino
 
-BYOA ("Bring Your Own Agent") runs an installed coding agent with the login of its user. An application uses it to offer Codex, Claude Code, Grok, Antigravity or OpenCode without its own agent or API key.
+BYOA ("Bring Your Own Agent") runs an installed coding agent with its user's login. An application uses it to offer Codex, Claude Code, Grok, Antigravity or OpenCode without an agent or API key of its own.
 
 BYOA is not an agent. It finds the installed program, starts it, converts its messages to one protocol and shows its permission requests.
 
@@ -24,17 +24,17 @@ byoa login grok
 byoa run --agent claude-code "Explain this repository"
 ```
 
-`byoa run` asks before an action that needs permission. Without a terminal it rejects the action. `--auto-approve` lets the agent act without asking.
+`byoa run` asks before any action that needs permission. Without a terminal, it rejects the action. `--auto-approve` lets the agent act without asking.
 
 `byoa run` prints the session ID. Continue the conversation with `--session <ID>` in the same directory.
 
 ## Use it in an application
 
-As the application developer, you install `byoa` and the agents for your application, for example `byoa` in the application bundle and the agent from your setup screen. The users of your application do not have to install them. In a Tauri application, set the paths with `command_path` and `agent_path`.
+As the application developer, you install `byoa` and the agents for your application, for example by shipping `byoa` in the application bundle and installing the agent from your setup screen. Your users do not have to install them. In a Tauri application, set the paths with `command_path` and `agent_path`.
 
 - `byoa serve --stdio` serves the [protocol](../../docs/protos-byoa-contract.md) on stdin and stdout.
 - [`tauri-plugin-byoa`](../../docs/crates-tauri-plugin-byoa-foundation.md) and `@delino/byoa-tauri` connect a Tauri application to the command.
-- [`@delino/byoa-react`](../../docs/packages-byoa-react-foundation.md) has the list of agents with their setup and login, and the view of a run with its permission requests.
+- [`@delino/byoa-react`](../../docs/packages-byoa-react-foundation.md) provides the list of agents with their setup and login, and a view of each run with its permission requests.
 - The Go packages `agent`, `codex`, `claude` and `acp` run the agents in a Go program.
 
 Download `byoa` for Linux, macOS or Windows from the [GitHub Releases](https://github.com/delinoio/mono/releases) named `byoa@<version>`, and check the file with `SHA256SUMS`. You can also build the command from a checkout of the repository:
@@ -46,9 +46,9 @@ go build -o byoa ./oss/byoa/cmd/byoa
 ## Security
 
 - An agent works with your permissions. The working directory is not a sandbox.
-- With permission requests, the agent decides what needs permission. Each agent runs some actions without asking, for example reading files or commands that your own configuration allows.
-- An agent also loads the configuration of the project in the working directory. Open only projects that you trust.
+- When permission requests are on, the agent decides what needs permission. Each agent runs some actions without asking, for example reading files or running commands that your own configuration allows.
+- An agent also loads the project's configuration from the working directory. Open only projects that you trust.
 
-BYOA is not affiliated with OpenAI, Anthropic, xAI, Google or the OpenCode project. If you ship an application that runs one of these agents, read the terms of its vendor. For Claude Code, see [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance).
+BYOA is not affiliated with OpenAI, Anthropic, xAI, Google or the OpenCode project. If you ship an application that runs one of these agents, read its vendor's terms. For Claude Code, see [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance).
 
 License: [Apache-2.0](LICENSE).
