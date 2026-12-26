@@ -89,9 +89,9 @@ type writeEntry struct {
 	// the staging name through it, so a renamed destination directory does
 	// not leave the link behind. See pinStagingDir.
 	stageDir *os.File
-	// reservationWorkspace is the name of the workspace in stageDir that holds
-	// the reservation. It is empty when the reservation is elsewhere.
-	reservationWorkspace string
+	// pinnedReservationPath is the path of the reservation relative to
+	// stageDir. It is empty when the reservation is elsewhere.
+	pinnedReservationPath string
 	// modeFile keeps the original Unix object accessible after a failed
 	// finish, even if its mode denies read and write access.
 	modeFile   *os.File
@@ -113,6 +113,9 @@ type writeEntry struct {
 	identity *fileIdentity
 	// reservation pins the identity until the staging name is retired.
 	reservation *writeReservation
+	// directory is the identity of the pinned destination directory. It is
+	// nil when no directory was pinned.
+	directory *fileIdentity
 	// recordPath is the canonical or retained temporary record location.
 	recordPath string
 	// recordOnly skips staging removal when no separate staging name needs cleanup.
@@ -126,6 +129,7 @@ type writeEntry struct {
 	completionUnknown bool
 	// recovered marks a write of an earlier helper process: it has a staging
 	// file but no open file and no written ranges, so it can only expire.
+	// Cleanup searches for its destination directory if that moved.
 	recovered bool
 }
 

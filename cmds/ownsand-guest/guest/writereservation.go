@@ -136,15 +136,16 @@ func (m *writeManager) createStagingIn(e *writeEntry, parent, workspacePath stri
 		return err
 	}
 	e.identity = &identity
-	// Commit the file identity before creating the staging name. Linking
-	// fails if a file already exists there and leaves that file untouched.
-	if err := saveWriteRecord(e, true); err != nil {
-		m.logger.Warn("save write intent failed", "write_id", e.id, "error", sanitizedError(err))
-		return err
-	}
 	// Pin before linking, so that the link is never outside the handle that
 	// cleanup uses when the destination directory moves.
 	if err := m.pinStagingDir(e, parent); err != nil {
+		return err
+	}
+	// Commit the file identity and the pinned directory before creating the
+	// staging name. Linking fails if a file already exists there and leaves
+	// that file untouched.
+	if err := saveWriteRecord(e, true); err != nil {
+		m.logger.Warn("save write intent failed", "write_id", e.id, "error", sanitizedError(err))
 		return err
 	}
 	if err := stageLink(e.reservation.file(), e.stageDir, e.tmp); err != nil {
@@ -239,7 +240,7 @@ func (p pathReservation) close() {}
 // through the pin and not through its recorded path.
 func (e *writeEntry) openReservation() (reservationDirectory, error) {
 	r := e.reservation
-	if e.stageDir != nil && e.reservationWorkspace != "" {
+	if e.stageDir != nil && e.pinnedReservationPath != "" {
 		return e.openPinnedReservation()
 	}
 	owned, err := checkWriteIdentity(r.Dir, r.Identity)

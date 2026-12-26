@@ -31,7 +31,9 @@ import (
 // next helper process loads the records and retries cleanup.
 //
 // A recovered write can only expire. Its in-memory written ranges were lost,
-// so a chunk or finish for its write_id fails with not_found.
+// so a chunk or finish for its write_id fails with not_found. On Unix, the
+// record also holds the identity of the pinned destination directory, so that
+// cleanup finds that directory after a rename.
 
 const (
 	writeRecordVersionUnixNano  = 1
@@ -48,6 +50,7 @@ type writeRecord struct {
 	TmpPath        string            `json:"tmp_path"`
 	Identity       *fileIdentity     `json:"identity,omitempty"`
 	Reservation    *writeReservation `json:"reservation,omitempty"`
+	Directory      *fileIdentity     `json:"directory,omitempty"`
 	LastNano       *int64            `json:"last_chunk_unix_nano,omitempty"`
 	LastSeconds    *int64            `json:"last_chunk_unix_seconds,omitempty"`
 	LastNanosecond *int              `json:"last_chunk_nanosecond,omitempty"`
@@ -110,7 +113,7 @@ func saveWriteRecord(e *writeEntry, durable bool) error {
 		return nil
 	}
 	rec := writeRecord{
-		WriteID: e.id, TmpPath: e.tmp, Identity: e.identity, Reservation: e.reservation,
+		WriteID: e.id, TmpPath: e.tmp, Identity: e.identity, Reservation: e.reservation, Directory: e.directory,
 		Version: writeRecordVersionReserved,
 	}
 	if e.reservation.Workspace != nil {
@@ -350,6 +353,7 @@ func (m *writeManager) loadRecords() error {
 			tmp:         rec.TmpPath,
 			identity:    rec.Identity,
 			reservation: rec.Reservation,
+			directory:   rec.Directory,
 			lastChunk:   last,
 			recordPath:  path,
 			recovered:   true,
@@ -358,7 +362,8 @@ func (m *writeManager) loadRecords() error {
 			// The helper had not published any staging name.
 			e.recordOnly = true
 		} else if _, err := lstatStaging(rec.TmpPath); isAbsentError(err) {
-			e.recordOnly = true
+			// The link can be in a destination directory that moved.
+			e.recordOnly = !m.stagingMayHaveMoved(e)
 		} else if err != nil {
 			// A transient error does not show that staging is gone.
 			m.logger.Warn("write record: staging file lookup failed, keeping the record", "write_id", e.id, "error", sanitizedError(err))
@@ -573,6 +578,11 @@ func (m *writeManager) cleanup(e *writeEntry) error {
 // removeStaging removes the staging file of e. A file at the staging path
 // that is not the file the helper created (somebody replaced it) is kept.
 func (m *writeManager) removeStaging(e *writeEntry) error {
+	if e.recovered && e.stageDir == nil {
+		if err := m.locateMovedStaging(e); err != nil {
+			return err
+		}
+	}
 	if e.reservation != nil {
 		owned, err := e.ownsStaging()
 		if err != nil || !owned {

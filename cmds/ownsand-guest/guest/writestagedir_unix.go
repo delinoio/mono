@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
@@ -28,6 +29,13 @@ func (m *writeManager) pinStagingDir(e *writeEntry, parent string) error {
 	if err != nil {
 		return err
 	}
+	// The record keeps the identity, so that a restarted helper can find the
+	// directory after it moved.
+	if id, err := identityOfFile(dir); err != nil {
+		m.logger.Warn("identify write staging directory failed", "write_id", e.id, "error", sanitizedError(err))
+	} else {
+		e.directory = &id
+	}
 	e.setStagingPin(dir, m.reservationName)
 	return nil
 }
@@ -42,19 +50,27 @@ func linkStaging(seed string, dir *os.File, staging string) error {
 	return nil
 }
 
-// setStagingPin keeps dir as the pinned destination directory of e. It records
-// whether the reservation of e lies below that directory, in the workspace
-// with workspaceName: that reservation moves with the directory.
+// setStagingPin keeps dir as the pinned destination directory of e. A
+// reservation below that directory moves with it; see reservationBelow.
 func (e *writeEntry) setStagingPin(dir *os.File, workspaceName string) {
 	e.stageDir = dir
-	e.reservationWorkspace = ""
-	if r := e.reservation; r != nil && r.Workspace != nil {
-		parent, _ := splitTarget(e.tmp)
-		_, name := splitTarget(r.Dir)
-		if r.Dir == siblingPath(siblingPath(parent, workspaceName), name) {
-			e.reservationWorkspace = workspaceName
-		}
+	e.pinnedReservationPath = e.reservationBelow(workspaceName)
+}
+
+// reservationBelow returns the path of the reservation of e relative to the
+// destination directory, or an empty string when the reservation is not in the
+// workspace with workspaceName in that directory.
+func (e *writeEntry) reservationBelow(workspaceName string) string {
+	r := e.reservation
+	if r == nil || r.Workspace == nil {
+		return ""
 	}
+	parent, _ := splitTarget(e.tmp)
+	_, name := splitTarget(r.Dir)
+	if r.Dir != siblingPath(siblingPath(parent, workspaceName), name) {
+		return ""
+	}
+	return workspaceName + "/" + name
 }
 
 const pinnedDirectoryAccess = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
@@ -62,6 +78,7 @@ const pinnedDirectoryAccess = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW
 // pinnedReservation reaches a reservation directory below the pinned
 // destination directory through open handles.
 type pinnedReservation struct {
+	// workspace holds the reservation directory dir under name.
 	workspace, dir int
 	name           string
 }
@@ -70,14 +87,14 @@ type pinnedReservation struct {
 // destination directory. It returns nil when the reservation is not there or
 // another directory has its place.
 func (e *writeEntry) openPinnedReservation() (reservationDirectory, error) {
-	workspace, err := unix.Openat(int(e.stageDir.Fd()), e.reservationWorkspace, pinnedDirectoryAccess, 0)
+	workspaceName, name, _ := strings.Cut(e.pinnedReservationPath, "/")
+	workspace, err := unix.Openat(int(e.stageDir.Fd()), workspaceName, pinnedDirectoryAccess, 0)
 	if isAbsentError(err) || errors.Is(err, unix.ELOOP) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	_, name := splitTarget(e.reservation.Dir)
 	dir, err := unix.Openat(workspace, name, pinnedDirectoryAccess, 0)
 	if err == nil {
 		var info unix.Stat_t

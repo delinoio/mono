@@ -71,9 +71,9 @@ func (e *writeEntry) openPrivateReservation(parent int) (int, error) {
 	switch {
 	case e.reservation.Workspace == nil:
 		private, err = unix.Openat(parent, reservation, access, 0)
-	case e.stageDir != nil && e.reservationWorkspace != "" && parent == int(e.stageDir.Fd()):
+	case e.stageDir != nil && e.pinnedReservationPath != "" && parent == int(e.stageDir.Fd()):
 		// The workspace moves with the pinned directory.
-		private, err = unix.Openat(parent, e.reservationWorkspace+"/"+reservation, access, 0)
+		private, err = unix.Openat(parent, e.pinnedReservationPath, access, 0)
 	default:
 		private, err = unix.Open(e.reservation.Dir, access, 0)
 	}
