@@ -94,7 +94,7 @@ function ownProcessGroup() {
 
   // A terminal-style signal must reach the command and its descendants while
   // the owner stays in the group to handle teardown.
-  for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"])
+  for (const signal of ["SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM"])
     process.on(signal, () => {});
 
   process.once("disconnect", stop);
