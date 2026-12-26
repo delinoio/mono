@@ -68,7 +68,7 @@ Logto rotates the refresh token on each use. When a spent refresh token returns,
 - A command that is canceled during the token request returns at once. The request still finishes, for at most 30 seconds, and the process waits up to 10 seconds for it before it exits.
 - When another command signed out or signed in again, a running command does not use its old tokens, even when they are still valid. It therefore reads the stored sign-in again each time it needs an access token. It reports the change and tells the user what to do.
 
-`delino logout` takes the same lock, deletes the stored sign-in and then revokes it. When Logto does not confirm the revocation, the command prints a warning and succeeds. When the keychain does not delete the entry of the refresh token, the command still sends the revocation. It then fails and tells the user to delete the entry. An access token stays valid until it expires.
+`delino logout` takes the same lock, deletes the stored sign-in and then revokes it. When Logto does not confirm the revocation, the command prints a warning and succeeds. An interrupt before the deletion keeps the stored sign-in. An interrupt during the revocation prints the same warning and exits with `130`. When the keychain does not delete the entry of the refresh token, the command still sends the revocation. It then fails and tells the user to delete the entry. An access token stays valid until it expires.
 
 ## Storage
 

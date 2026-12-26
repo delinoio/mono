@@ -97,6 +97,9 @@ var (
 	errNoKeychain  = errors.New("cannot read the OS keychain; unlock it, or sign in again with " + EnvLoginStore + "=file")
 )
 
+// NotRevoked describes a logout without a confirmed revocation.
+const NotRevoked = "the sign-in is deleted from this computer, but the sign-in service did not confirm the revocation"
+
 // Options configure a Client.
 type Options struct {
 	// LookupEnv reads environment variables; nil means os.LookupEnv.
@@ -384,10 +387,23 @@ func (c *Client) Status(ctx context.Context) (Session, error) {
 	return r.session(st), nil
 }
 
+// IncompleteLogoutError reports that Logout deleted the credential file, but
+// that a part of the sign-in stays.
+type IncompleteLogoutError struct {
+	// Left describes that part.
+	Left string
+	// Cause is the context error when the caller ended Logout.
+	Cause error
+}
+
+func (e *IncompleteLogoutError) Error() string { return e.Left }
+func (e *IncompleteLogoutError) Unwrap() error { return e.Cause }
+
 // Logout deletes the stored sign-in and then revokes it. It succeeds when
-// there is none. revoked is false when Logto did not confirm the revocation;
-// the credential file is gone in both cases. An error reports a keychain entry
-// that Logout could not delete; the revocation runs before it returns.
+// there is none. revoked is false when Logto did not confirm the revocation.
+// The sign-in stays when ctx ends before the deletion. After the deletion,
+// Logout returns an IncompleteLogoutError when ctx ends before Logto confirms
+// the revocation or when the keychain does not delete the entry.
 func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	st, err := c.store()
 	if err != nil {
@@ -402,12 +418,13 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	}
 	defer unlock()
 	r, loadErr := load(ctx, st)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return false, ctxErr
-	}
 	var token string
 	if loadErr == nil {
 		token, _ = r.refreshToken()
+	}
+	// The keychain can wait for a person, who can cancel meanwhile.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return false, ctxErr
 	}
 	// Delete the file first: a failure of the keychain must not keep a usable
 	// sign-in on this computer.
@@ -417,10 +434,7 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	if errors.Is(loadErr, credstore.ErrNotFound) {
 		return true, nil
 	}
-	if loadErr != nil {
-		return false, nil
-	}
-	entryLeft := r.KeychainEntry != "" && deleteKeychain(r.KeychainEntry) != nil
+	entryLeft := loadErr == nil && r.KeychainEntry != "" && deleteKeychain(r.KeychainEntry) != nil
 	// Revoke also when the entry stays: without the file, a later logout does
 	// not find the token again.
 	if token != "" {
@@ -428,13 +442,19 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 		defer cancel()
 		revoked = r.config(c.opts.HTTPClient).Revoke(call, token) == nil
 	}
+	var ended error
+	if !revoked {
+		ended = ctx.Err()
+	}
 	switch {
-	case !entryLeft:
+	case !entryLeft && ended == nil:
 		return revoked, nil
+	case !entryLeft:
+		return false, &IncompleteLogoutError{Left: NotRevoked, Cause: ended}
 	case revoked:
-		return true, errors.New("signed out, but the OS keychain still holds an unused entry of the service " + keychainService + "; unlock the keychain and delete it")
+		return true, &IncompleteLogoutError{Left: "signed out, but the OS keychain still holds an unused entry of the service " + keychainService + "; unlock the keychain and delete it"}
 	default:
-		return false, errors.New("the credential file is deleted, but the sign-in service did not confirm the revocation and the OS keychain still holds the refresh token in an entry of the service " + keychainService + "; unlock the keychain and delete it")
+		return false, &IncompleteLogoutError{Left: "the credential file is deleted, but the sign-in service did not confirm the revocation and the OS keychain still holds the refresh token in an entry of the service " + keychainService + "; unlock the keychain and delete it", Cause: ended}
 	}
 }
 

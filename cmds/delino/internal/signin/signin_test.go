@@ -361,6 +361,21 @@ func TestLogoutRevokesWhenTheKeychainKeepsTheEntry(t *testing.T) {
 	}
 }
 
+func TestCanceledLogoutKeepsTheSignInUntilTheDeletion(t *testing.T) {
+	keyring.MockInit()
+	f := newFixture(t)
+	delete(f.env, signin.EnvLoginStore)
+	f.login(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	signin.OnKeychainGet(t, cancel)
+	if _, err := f.client().Logout(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error %v, want canceled", err)
+	}
+	if revoked, err := f.client().Logout(t.Context()); err != nil || !revoked || !f.logto.Revoked() {
+		t.Fatalf("the next logout: revoked %v, %v", revoked, err)
+	}
+}
+
 func TestLoginFallsBackToTheFile(t *testing.T) {
 	keyring.MockInitWithError(errors.New("no keychain"))
 	t.Cleanup(keyring.MockInit)

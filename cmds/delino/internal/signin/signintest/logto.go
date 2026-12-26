@@ -39,6 +39,7 @@ type Logto struct {
 	current   string
 	revoked   bool
 	noRevoke  bool
+	onRevoke  func()
 	issued    int
 	hold      func(resource string)
 	refreshes map[string]int
@@ -76,6 +77,9 @@ func (l *Logto) Revoked() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.revo
 
 // FailRevocation makes later revocation requests fail.
 func (l *Logto) FailRevocation(fail bool) { l.mu.Lock(); defer l.mu.Unlock(); l.noRevoke = fail }
+
+// OnRevocation runs f in every revocation request before the tenant answers.
+func (l *Logto) OnRevocation(f func()) { l.mu.Lock(); defer l.mu.Unlock(); l.onRevoke = f }
 
 // Requested returns the resources and the scope of the last device
 // authorization.
@@ -151,6 +155,9 @@ func (l *Logto) serve(w http.ResponseWriter, r *http.Request) {
 		l.resources, l.scope = r.Form["resource"], r.Form.Get("scope")
 		fmt.Fprint(w, `{"device_code":"dev-secret","user_code":"ABCD-EFGH","verification_uri":"https://login.example/device","expires_in":60,"interval":0}`)
 	case r.URL.Path == "/oidc/token/revocation":
+		if l.onRevoke != nil {
+			l.onRevoke()
+		}
 		if l.noRevoke {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return

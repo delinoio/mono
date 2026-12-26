@@ -132,6 +132,37 @@ func TestLoginWithoutConfiguration(t *testing.T) {
 	}
 }
 
+// The file is gone when an interrupt ends the revocation, so the command must
+// report both.
+func TestInterruptedLogout(t *testing.T) {
+	l := signintest.NewLogto(t)
+	env := l.Env(t.TempDir())
+	env[term.EnvNoColor] = "1"
+	l.SignIn(t, env[signin.EnvConfigDir], nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	l.OnRevocation(cancel)
+	l.FailRevocation(true)
+	r := run(ctx, env, "logout")
+	if r.code != ExitInterrupted || r.stderr != "warning: "+signin.NotRevoked+"\nerror: interrupted\n" {
+		t.Fatalf("%+v", r)
+	}
+	if r := run(t.Context(), env, "whoami"); r.code != ExitError {
+		t.Fatalf("whoami: %+v", r)
+	}
+}
+
+// Without an interrupt, an unconfirmed revocation stays a warning.
+func TestLogoutWithoutConfirmedRevocation(t *testing.T) {
+	l := signintest.NewLogto(t)
+	env := l.Env(t.TempDir())
+	env[term.EnvNoColor] = "1"
+	l.SignIn(t, env[signin.EnvConfigDir], nil)
+	l.FailRevocation(true)
+	if r := run(t.Context(), env, "logout"); r.code != ExitOK || r.stderr != "warning: "+signin.NotRevoked+"\nSigned out.\n" {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestInterruptedLogin(t *testing.T) {
 	l := signintest.NewLogto(t)
 	l.SetPending(1 << 30)

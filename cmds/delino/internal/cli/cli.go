@@ -267,11 +267,16 @@ func (a *app) login(ctx context.Context) error {
 
 func (a *app) logout(ctx context.Context) error {
 	revoked, err := a.signin.Logout(ctx)
+	var incomplete *signin.IncompleteLogoutError
+	if errors.As(err, &incomplete) && incomplete.Cause != nil {
+		// The error of an interrupt does not tell what the logout left.
+		a.warnf("%s", incomplete.Left)
+	}
 	if err != nil {
 		return err
 	}
 	if !revoked {
-		a.warnf("the sign-in is deleted from this computer, but the sign-in service did not confirm the revocation")
+		a.warnf("%s", signin.NotRevoked)
 	}
 	fmt.Fprintln(a.env.Stderr, "Signed out.")
 	return nil
