@@ -32,7 +32,7 @@ On Policies, the guardrail card shows the guard settings of each `Inherited` ent
 
 On Providers, **Use preset** opens an editable draft with the canonical ID as its name, the API base URL, the provider key requirement and allowed API paths from `catalog.search`. For manual entries, prefill only the name. Leave self-hosted status to the operator and register credentials separately. Selecting an entry must never save it.
 
-On Provider keys, a key with an active `CooldownUntil` shows `Cooldown` and the reason from `Block`. Otherwise a key whose latest attempt failed (`Verified` is false and `LastAttempt` is set) shows `Error`. An owned account with neither state and the `AccountStatus` `reconnect_needed` shows `Reconnect needed`, as on Accounts. Every other key shows `Active`, also one without an attempt. **Active credentials** counts only the `Active` keys.
+On Provider keys, a key with an active `CooldownUntil` shows `Cooldown` and the reason from `Block`. Otherwise a key whose latest attempt failed (`Verified` is false and `LastAttempt` is set) shows `Error`. An owned account with neither state and the `AccountStatus` `reconnect_needed` shows `Reconnect needed`, as on Accounts. Every other key shows `Active`, also one without an attempt. **Active credentials** counts only the `Active` keys. When the provider filter selects a provider that no longer has a key, for example after a revoke, the filter returns to **All providers**.
 
 On Accounts, show the pools and accounts of `account.usage`:
 

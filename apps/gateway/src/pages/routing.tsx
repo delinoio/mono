@@ -521,6 +521,11 @@ export function ProviderKeysPage({
   const providers = Array.from(
     new Set(rows.map((r) => String(r.Provider ?? "")).filter(Boolean)),
   ).sort();
+  // A revoke can remove the last key of the selected provider. Without its
+  // option, the select would show "All providers" while the table stays
+  // filtered, so the filter goes away with the option.
+  if (providerFilter !== "all" && !providers.includes(providerFilter))
+    setProviderFilter("all");
   const quotaGroups = new Set(
     rows.map((r) => String(r.QuotaGroup ?? "")).filter(Boolean),
   );
