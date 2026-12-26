@@ -3109,16 +3109,6 @@ func TestDeleteAfterChannelLossStillCancelsCreate(t *testing.T) {
 	}
 }
 
-func TestShutdownCancelsRunningCreate(t *testing.T) {
-	h, gate, _, _ := startGated(t)
-	h.stop()
-	select {
-	case <-gate.canceled:
-	case <-time.After(10 * time.Second):
-		t.Fatal("agent shutdown did not cancel the create")
-	}
-}
-
 // TestShutdownWaitsForRunningCommandWorker pins that Run returns only after
 // the worker of a create command ended: after the runtime reports the cancel,
 // the worker still saves the failed create record, and the caller of Run may
