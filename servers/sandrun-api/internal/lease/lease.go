@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package lease holds the instance lease in Postgres. Only the instance that
-// holds the lease runs the background components of sandrun-api (the
-// dispatcher, the vendor watchers, the Claude Code orchestrators, the
-// reconcilers and the daily jobs); RPCs and webhooks run on every instance.
+// holds the lease runs the dispatcher, reconcilers and daily jobs. RPCs and
+// webhooks run on every instance.
 // The holder renews the lease every 10 seconds; it expires 30 seconds after
 // the last renewal, so a crashed holder loses it. A holder that cannot
 // confirm a renewal stops owning the lease at its last confirmed local
@@ -38,10 +37,8 @@ const (
 	// RenewalDrainGrace bounds how long a renewal call in flight can
 	// continue after the context of Run ends, before Run releases the lease.
 	RenewalDrainGrace = 2 * time.Second
-	// ComponentDrainTimeout allows 55 seconds for the Claude Code
-	// orchestrator and its spawn hooks, plus one second to propagate the
-	// stop signal through the supervisor, within the container stop budget.
-	// The last ReleaseReserve of that second belongs to the release.
+	// ComponentDrainTimeout covers component shutdown and lease release.
+	// ReleaseReserve protects the last part of the window for the release.
 	ComponentDrainTimeout = 56 * time.Second
 	// ReleaseReserve is the end of the shared shutdown window that Run keeps
 	// for the deletion of its row. The waits for the components end this much

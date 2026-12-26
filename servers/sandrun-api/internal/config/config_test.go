@@ -80,8 +80,8 @@ func TestDefaults(t *testing.T) {
 	if cfg.SecretKeys == nil || cfg.SecretKeys.PrimaryKeyID() != "k1" {
 		t.Fatal("secret keys not parsed")
 	}
-	if cfg.OwnSandAPIOrigin != "https://ownsand.api.delino.io" || cfg.PublicOrigin != "https://sandrun.api.delino.io" {
-		t.Fatalf("origins = %q %q", cfg.OwnSandAPIOrigin, cfg.PublicOrigin)
+	if cfg.OwnSandAPIOrigin != "https://ownsand.api.delino.io" {
+		t.Fatalf("origin = %q", cfg.OwnSandAPIOrigin)
 	}
 }
 
@@ -170,7 +170,6 @@ func TestOverrides(t *testing.T) {
 	env[EnvMetricsAddr] = "0.0.0.0:9400"
 	env[EnvSecretKeys] = "new:" + testKey(t) + ",old:" + testKey(t)
 	env[EnvOwnSandAPIOrigin] = "http://127.0.0.1:18300/"
-	env[EnvPublicOrigin] = "http://[::1]:18400/"
 	cfg, err := Load(lookup(env))
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +180,8 @@ func TestOverrides(t *testing.T) {
 	if cfg.LogtoAudience != "https://sandrun.example" || len(cfg.CORSOrigins) != 2 || cfg.MetricsAddr != "0.0.0.0:9400" {
 		t.Fatalf("cfg = %+v", cfg)
 	}
-	if cfg.OwnSandAPIOrigin != "http://127.0.0.1:18300" || cfg.PublicOrigin != "http://[::1]:18400" {
-		t.Fatalf("origins = %q %q", cfg.OwnSandAPIOrigin, cfg.PublicOrigin)
+	if cfg.OwnSandAPIOrigin != "http://127.0.0.1:18300" {
+		t.Fatalf("origin = %q", cfg.OwnSandAPIOrigin)
 	}
 	if cfg.ClientAddressMode != ClientAddressVerifiedProxy {
 		t.Fatalf("mode = %q", cfg.ClientAddressMode)
@@ -259,7 +258,6 @@ func TestLoadAcceptsValidEndpointPorts(t *testing.T) {
 			origin := "http://127.0.0.1" + tc.port
 			endpoint := "https://example.test" + tc.port
 			env := baseEnv(t)
-			env[EnvPublicOrigin] = origin + "/"
 			env[EnvOwnSandAPIOrigin] = origin + "/"
 			env[EnvLogtoIssuer] = endpoint + "/oidc"
 			env[EnvLogtoJWKSURL] = endpoint + "/keys/jwks.json"
@@ -268,26 +266,13 @@ func TestLoadAcceptsValidEndpointPorts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.PublicOrigin != origin || cfg.OwnSandAPIOrigin != origin {
-				t.Errorf("origins = %q and %q, want %q", cfg.PublicOrigin, cfg.OwnSandAPIOrigin, origin)
+			if cfg.OwnSandAPIOrigin != origin {
+				t.Errorf("origin = %q, want %q", cfg.OwnSandAPIOrigin, origin)
 			}
 			if cfg.LogtoIssuer != env[EnvLogtoIssuer] || cfg.LogtoJWKSURL != env[EnvLogtoJWKSURL] {
 				t.Errorf("Logto URLs = %q and %q, want %q and %q", cfg.LogtoIssuer, cfg.LogtoJWKSURL, env[EnvLogtoIssuer], env[EnvLogtoJWKSURL])
 			}
 		})
-	}
-}
-
-func TestLoadNormalizesPublicOrigin(t *testing.T) {
-	env := baseEnv(t)
-	env[EnvPublicOrigin] = "https://SandRun.example:443/"
-
-	cfg, err := Load(lookup(env))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.PublicOrigin != "https://SandRun.example:443" {
-		t.Errorf("PublicOrigin = %q, want https://SandRun.example:443", cfg.PublicOrigin)
 	}
 }
 
@@ -474,15 +459,8 @@ func TestInvalid(t *testing.T) {
 		{EnvOwnSandAPIOrigin, "ftp://x", EnvOwnSandAPIOrigin},
 		{EnvOwnSandAPIOrigin, "http://:18300", EnvOwnSandAPIOrigin},
 		{EnvOwnSandAPIOrigin, "https://example.test:65536", EnvOwnSandAPIOrigin},
-		{EnvPublicOrigin, "https://sand\u00a0run.example", EnvPublicOrigin},
-		{EnvPublicOrigin, "https://sand%C2%A0run.example", EnvPublicOrigin},
 		{EnvOwnSandAPIOrigin, "https://github\u00a0.example.test", EnvOwnSandAPIOrigin},
 		{EnvOwnSandAPIOrigin, "https://github%C2%A0.example.test", EnvOwnSandAPIOrigin},
-		{EnvPublicOrigin, "https://sandrun.example?", EnvPublicOrigin},
-		{EnvPublicOrigin, "https://u@sandrun.example", EnvPublicOrigin},
-		{EnvPublicOrigin, "http://:18400/", EnvPublicOrigin},
-		{EnvPublicOrigin, "https://example.test:65536", EnvPublicOrigin},
-		{EnvPublicOrigin, "https://example.test:999999999999999999999999", EnvPublicOrigin},
 		{EnvSecretKeys, "k1", EnvSecretKeys},
 		{EnvSecretKeys, "k1:" + secretKey[:20], EnvSecretKeys},
 		{EnvSecretKeys, "k1:" + secretKey + ",k1:" + secretKey, EnvSecretKeys},

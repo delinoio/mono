@@ -4,7 +4,6 @@ package profile
 
 import (
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -19,11 +18,10 @@ import (
 
 // Rules of the Runner profiles table of the contract.
 const (
-	maxNameLength     = 40
-	MaxQueueWait      = 24 * time.Hour
-	MaxCodexQueueWait = 5 * time.Minute
-	MaxWarmCount      = 10
-	maxWorkspacePath  = 1024
+	maxNameLength    = 40
+	MaxQueueWait     = 24 * time.Hour
+	MaxWarmCount     = 10
+	maxWorkspacePath = 1024
 	// workspaceSiblingSuffix is the length in bytes of the longest sibling
 	// suffix that sync and download append to the workspace path,
 	// `.sandrun-sync-<uuid>.replace-alias`.
@@ -71,32 +69,8 @@ const (
 
 var namePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
-// VerifiedCodexGuestOSes are the guest OSes on which `codex exec-server`
-// was verified on real devices. OpenAI documents no host OS for it, and
-// the contract lets SandRun accept only verified guest OSes. Interim rule
-// (recorded in the contract): the Codex adapter exists and installs and
-// starts the executor on Linux and macOS guests, but it was verified only
-// against fakes, so no guest OS is verified yet and an AGENT_SESSION
-// profile of an OPENAI_CODEX integration is rejected for every guest OS.
-//
-// How an acceptance run adds a verified guest OS: run a build of sandrun-api
-// whose layers accept the guest OS under test (layers.Options.
-// CodexGuestOSes, which the in-process tests also use, or a local change
-// of this list), and run the full Codex session lifecycle on a real
-// device of that guest OS. When it passes, add the guest OS here (only
-// CodexCandidateGuestOSes can pass) and record it with the run in the
-// OpenAI Codex section of the contract, in the same change.
-var VerifiedCodexGuestOSes = []sandrunv1.GuestOs{}
-
-// CodexCandidateGuestOSes are the guest OSes for which the Codex adapter
-// has install and start scripts (POSIX shell). Windows has none: the
-// adapter fails the preparation of a Windows guest.
-var CodexCandidateGuestOSes = []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS}
-
 // Rules are the validation inputs that a deployment or a test can change.
 type Rules struct {
-	// CodexGuestOSes are the guest OSes that OPENAI_CODEX profiles may use.
-	CodexGuestOSes []sandrunv1.GuestOs
 	// WindowsGuests accepts WINDOWS runner profiles and lets them route work.
 	//
 	// Workaround: OwnSand creates Windows guests only with NONE networking,
@@ -141,35 +115,7 @@ func (r Rules) UnsupportedGuestOSes() []sandrunv1.GuestOs {
 }
 
 // DefaultRules returns the production rules.
-func DefaultRules() Rules { return Rules{CodexGuestOSes: VerifiedCodexGuestOSes} }
-
-// AgentGuestOSes returns the guest OSes that an AGENT_SESSION profile of a
-// vendor may use (the Agent integrations table of the contract), with the
-// production rules.
-//
-// Cursor and Devin workers run on Linux, macOS and Windows. Devin has no
-// worker binary for macOS on x64 and Windows on arm64; a profile cannot
-// select those, because the OwnSand guest architecture is the device
-// architecture, OwnSand runs macOS guests on Apple silicon only and builds
-// Windows images with an amd64 guest helper only. The Devin Prepare step
-// still checks the guest architecture and fails clearly.
-func AgentGuestOSes(vendor sandrunv1.AgentVendor) []sandrunv1.GuestOs {
-	return DefaultRules().AgentGuestOSes(vendor)
-}
-
-// AgentGuestOSes returns the guest OSes of a vendor under the rules.
-func (r Rules) AgentGuestOSes(vendor sandrunv1.AgentVendor) []sandrunv1.GuestOs {
-	all := []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS, sandrunv1.GuestOs_GUEST_OS_WINDOWS}
-	switch vendor {
-	case sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE:
-		return []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS}
-	case sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN:
-		return all
-	case sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX:
-		return r.CodexGuestOSes
-	}
-	return nil
-}
+func DefaultRules() Rules { return Rules{} }
 
 // DefaultPriority is the priority of a new profile without one.
 func DefaultPriority(kind sandrunv1.WorkloadKind) sandrunv1.Priority {
@@ -280,15 +226,12 @@ func isWindowsDeviceName(segment string) bool {
 func isLetter(c byte) bool { return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' }
 
 // Validate checks every field of p against the Runner profiles table.
-// vendor is the vendor of the profile's agent integration (UNSPECIFIED for
-// the other kinds). It does not check the OwnSand template, which needs an
-// OwnSand call (Profiles.checkTemplate). It uses the production rules.
-func Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
-	return DefaultRules().Validate(p, vendor)
+func Validate(p *Profile) error {
+	return DefaultRules().Validate(p)
 }
 
 // Validate checks p under the rules.
-func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
+func (rules Rules) Validate(p *Profile) error {
 	if err := rules.CheckGuestOS(p.GuestOS); err != nil {
 		return err
 	}
@@ -296,30 +239,14 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 		return api.ErrInvalidf("invalid name: must be lowercase kebab-case, 1 to %d characters", maxNameLength)
 	}
 	switch p.Kind {
-	case sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION:
+	case sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION:
 	default:
-		return api.ErrInvalidf("invalid workload_kind: must be GITHUB_JOB, AGENT_SESSION or DEV_SESSION")
+		return api.ErrInvalidf("invalid workload_kind: must be GITHUB_JOB or DEV_SESSION")
 	}
 	switch p.GuestOS {
 	case sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS, sandrunv1.GuestOs_GUEST_OS_WINDOWS:
 	default:
 		return api.ErrInvalidf("invalid guest_os: must be LINUX, MACOS or WINDOWS")
-	}
-	if p.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION {
-		if p.AgentIntegrationID == "" {
-			return api.ErrInvalidf("invalid agent_integration_id: is required for AGENT_SESSION")
-		}
-		if !slices.Contains(rules.AgentGuestOSes(vendor), p.GuestOS) {
-			if vendor == sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX {
-				if len(rules.CodexGuestOSes) == 0 {
-					return api.ErrInvalidf("invalid guest_os: no guest OS is verified for OPENAI_CODEX yet")
-				}
-				return api.ErrInvalidf("invalid guest_os: %s is not verified for OPENAI_CODEX", p.GuestOS)
-			}
-			return api.ErrInvalidf("invalid guest_os: %s does not support %s", vendor, p.GuestOS)
-		}
-	} else if p.AgentIntegrationID != "" {
-		return api.ErrInvalidf("invalid agent_integration_id: must be absent for %s", p.Kind)
 	}
 	if p.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
 		if !ValidWorkspacePath(p.GuestOS, p.WorkspacePath) {
@@ -381,9 +308,6 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 		return api.ErrInvalidf("invalid priority: must be HIGH, NORMAL or LOW")
 	}
 	maxWait := MaxQueueWait
-	if vendor == sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX {
-		maxWait = MaxCodexQueueWait
-	}
 	if p.MaxQueueWait <= 0 || p.MaxQueueWait > maxWait {
 		return api.ErrInvalidf("invalid max_queue_wait: must be greater than zero and at most %s", maxWait)
 	}

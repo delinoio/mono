@@ -59,7 +59,6 @@ func ownsandReasonLabel(reason ownsandv1.SandboxEndReason) string {
 // (lifecycle step 6).
 func (e *Engine) sandboxEnded(ctx context.Context, runnerID string, reason ownsandv1.SandboxEndReason) {
 	var ended *Request
-	var release bool
 	var orgID string
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		r, err := e.lockRunner(ctx, tx, runnerID)
@@ -81,9 +80,7 @@ func (e *Engine) sandboxEnded(ctx context.Context, runnerID string, reason ownsa
 			return err
 		}
 		if req != nil && !out.KeepRequest {
-			var previousState sandrunv1.RequestState
-			ended, previousState, err = e.endRequestTx(ctx, tx, req.ID, out.Request)
-			release = r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION && r.State == runWaiting && previousState == reqStarting
+			ended, _, err = e.endRequestTx(ctx, tx, req.ID, out.Request)
 		}
 		return err
 	})
@@ -94,9 +91,6 @@ func (e *Engine) sandboxEnded(ctx context.Context, runnerID string, reason ownsa
 	if ended != nil {
 		e.svc.Logger.InfoContext(ctx, "runner_sandbox_ended", slog.String("runner_id", runnerID), slog.String("request_id", ended.ID),
 			slog.String("ownsand_end_reason", ownsandReasonLabel(reason)))
-		if release {
-			e.releaseClaim(ctx, ended)
-		}
 	}
 	if orgID != "" {
 		e.Kick(orgID)
@@ -140,7 +134,7 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 			if err == nil {
 				res, err := client.AttachExec(ctx, r.SandboxID, execID, ownsand.AttachParams{OnEvent: onEvent})
 				switch {
-				case pending && cursorExecUnavailable(res, err):
+				case pending && programExecUnavailable(res, err):
 					retire = true
 				case pending && ownsand.IsBillingError(err) && e.pendingSandboxGone(ctx, client, r):
 					// Billing enforcement rejects the attach before OwnSand
@@ -161,7 +155,7 @@ func (e *Engine) followProgram(ctx context.Context, r *Runner) {
 				}
 			}
 		}
-		if retire && e.startFailed(ctx, r, "cursor_exec_unavailable") == nil {
+		if retire && e.startFailed(ctx, r, "program_exec_unavailable") == nil {
 			// The initial driver may have committed the start while this
 			// attach was returning not_found. Follow the saved exec if so.
 			current, err := e.GetRunner(ctx, e.svc.DB.Pool, r.OrganizationID, r.ID)

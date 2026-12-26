@@ -32,13 +32,13 @@ enum WorkloadKind {
   WORKLOAD_KIND_UNSPECIFIED = 0;
   // One queued GitHub Actions job.
   WORKLOAD_KIND_GITHUB_JOB = 1;
-  // One coding-agent session that a vendor asks to run.
+  // Historical requests and runners only. New profiles reject this value.
   WORKLOAD_KIND_AGENT_SESSION = 2;
   // One dev session that a SandRun user asks for.
   WORKLOAD_KIND_DEV_SESSION = 3;
 }
 
-// Coding-agent vendor of an agent integration.
+// Retained for the retired AgentIntegrationService wire format.
 enum AgentVendor {
   AGENT_VENDOR_UNSPECIFIED = 0;
   AGENT_VENDOR_CLAUDE_CODE = 1;

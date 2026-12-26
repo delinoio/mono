@@ -92,7 +92,7 @@ func TestStartFailureWriteRejectedPacing(t *testing.T) { //nolint:paralleltest /
 			run: stepStartWait, wantFailure: 1, wantWait: poll,
 		},
 		{
-			// A Cursor start whose outcome is unknown keeps its exec and records
+			// A program start whose outcome is unknown keeps its exec and records
 			// no failure: the recovery path is unchanged and waits for nothing.
 			name: "uncertain pending start", state: runWarm, sandbox: running,
 			adapters: []Adapter{pacingAdapter{startErr: ErrStartUnconfirmed}},

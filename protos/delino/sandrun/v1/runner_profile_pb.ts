@@ -54,8 +54,7 @@ export type RunnerProfile = Message<"delino.sandrun.v1.RunnerProfile"> & {
   workloadKind: WorkloadKind;
 
   /**
-   * Required for AGENT_SESSION, absent otherwise. Cannot change after
-   * creation.
+   * Retired. Must be absent on new profiles.
    *
    * @generated from field: string agent_integration_id = 5;
    */
@@ -117,7 +116,7 @@ export type RunnerProfile = Message<"delino.sandrun.v1.RunnerProfile"> & {
 
   /**
    * Greater than zero and at most 7 days (OwnSand rules). Required for
-   * GITHUB_JOB and AGENT_SESSION. Optional for DEV_SESSION: absent means that
+   * GITHUB_JOB. Optional for DEV_SESSION: absent means that
    * the sandboxes of the profile have no maximum lifetime, and a masked update
    * without a value removes the maximum lifetime. Must also
    * be whole milliseconds, although OwnSand accepts fractions of a

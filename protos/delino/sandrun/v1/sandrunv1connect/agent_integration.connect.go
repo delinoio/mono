@@ -54,6 +54,8 @@ const (
 
 // AgentIntegrationServiceClient is a client for the delino.sandrun.v1.AgentIntegrationService
 // service.
+//
+// Deprecated: do not use.
 type AgentIntegrationServiceClient interface {
 	// Create an integration with a vendor, name, settings and credentials.
 	CreateAgentIntegration(context.Context, *connect.Request[v1.CreateAgentIntegrationRequest]) (*connect.Response[v1.CreateAgentIntegrationResponse], error)
@@ -77,6 +79,8 @@ type AgentIntegrationServiceClient interface {
 //
 // The URL supplied here should be the base URL for the Connect or gRPC server (for example,
 // http://api.acme.com or https://acme.com/grpc).
+//
+// Deprecated: do not use.
 func NewAgentIntegrationServiceClient(httpClient connect.HTTPClient, baseURL string, opts ...connect.ClientOption) AgentIntegrationServiceClient {
 	baseURL = strings.TrimRight(baseURL, "/")
 	agentIntegrationServiceMethods := v1.File_delino_sandrun_v1_agent_integration_proto.Services().ByName("AgentIntegrationService").Methods()
@@ -150,6 +154,8 @@ func (c *agentIntegrationServiceClient) DeleteAgentIntegration(ctx context.Conte
 
 // AgentIntegrationServiceHandler is an implementation of the
 // delino.sandrun.v1.AgentIntegrationService service.
+//
+// Deprecated: do not use.
 type AgentIntegrationServiceHandler interface {
 	// Create an integration with a vendor, name, settings and credentials.
 	CreateAgentIntegration(context.Context, *connect.Request[v1.CreateAgentIntegrationRequest]) (*connect.Response[v1.CreateAgentIntegrationResponse], error)
@@ -171,6 +177,8 @@ type AgentIntegrationServiceHandler interface {
 //
 // By default, handlers support the Connect, gRPC, and gRPC-Web protocols with the binary Protobuf
 // and JSON codecs. They also support gzip compression.
+//
+// Deprecated: do not use.
 func NewAgentIntegrationServiceHandler(svc AgentIntegrationServiceHandler, opts ...connect.HandlerOption) (string, http.Handler) {
 	agentIntegrationServiceMethods := v1.File_delino_sandrun_v1_agent_integration_proto.Services().ByName("AgentIntegrationService").Methods()
 	agentIntegrationServiceCreateAgentIntegrationHandler := connect.NewUnaryHandler(

@@ -38,8 +38,7 @@ type RunnerProfile struct {
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	// Cannot change after creation.
 	WorkloadKind WorkloadKind `protobuf:"varint,4,opt,name=workload_kind,json=workloadKind,proto3,enum=delino.sandrun.v1.WorkloadKind" json:"workload_kind,omitempty"`
-	// Required for AGENT_SESSION, absent otherwise. Cannot change after
-	// creation.
+	// Retired. Must be absent on new profiles.
 	AgentIntegrationId string `protobuf:"bytes,5,opt,name=agent_integration_id,json=agentIntegrationId,proto3" json:"agent_integration_id,omitempty"`
 	// Required for DEV_SESSION, absent otherwise. An absolute guest path in the
 	// syntax of guest_os.
@@ -62,7 +61,7 @@ type RunnerProfile struct {
 	// invalid_argument, and 1.001s meets this precision rule.
 	IdleTtl *durationpb.Duration `protobuf:"bytes,12,opt,name=idle_ttl,json=idleTtl,proto3" json:"idle_ttl,omitempty"`
 	// Greater than zero and at most 7 days (OwnSand rules). Required for
-	// GITHUB_JOB and AGENT_SESSION. Optional for DEV_SESSION: absent means that
+	// GITHUB_JOB. Optional for DEV_SESSION: absent means that
 	// the sandboxes of the profile have no maximum lifetime, and a masked update
 	// without a value removes the maximum lifetime. Must also
 	// be whole milliseconds, although OwnSand accepts fractions of a

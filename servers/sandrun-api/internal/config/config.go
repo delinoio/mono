@@ -42,7 +42,6 @@ const (
 	EnvSecretKeys                   = "SANDRUN_SECRET_KEYS"
 	EnvMetricsAddr                  = "METRICS_ADDR"
 	EnvOwnSandAPIOrigin             = "OWNSAND_API_ORIGIN"
-	EnvPublicOrigin                 = "PUBLIC_ORIGIN"
 
 	// The SandRun GitHub App. Set all six or none: without them the GitHub
 	// layer is off (see GitHubApp).
@@ -69,9 +68,6 @@ const (
 	DefaultCORSOrigin = "https://sandrun.delino.io"
 	// DefaultOwnSandAPIOrigin is the production origin of ownsand-api.
 	DefaultOwnSandAPIOrigin = "https://ownsand.api.delino.io"
-	// DefaultPublicOrigin is the public origin of sandrun-api, which the
-	// webhook URLs that SandRun shows to admins use.
-	DefaultPublicOrigin = "https://sandrun.api.delino.io"
 	// DefaultGitHubAPIOrigin is the GitHub REST API of github.com.
 	DefaultGitHubAPIOrigin = "https://api.github.com"
 	// DefaultGitHubWebOrigin is github.com, which serves the app
@@ -175,8 +171,6 @@ type Config struct {
 	// OwnSandAPIOrigin is the origin of the OwnSand API that SandRun calls with
 	// the OwnSand API key of each organization.
 	OwnSandAPIOrigin string
-	// PublicOrigin is the public origin of this server, for webhook URLs.
-	PublicOrigin string
 
 	// GitHub is the SandRun GitHub App, or nil when no GITHUB_APP_* variable
 	// is set (the GitHub layer is then off).
@@ -214,7 +208,6 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		CORSOrigins:   []string{DefaultCORSOrigin},
 
 		OwnSandAPIOrigin: DefaultOwnSandAPIOrigin,
-		PublicOrigin:     DefaultPublicOrigin,
 	}
 	get := func(name string) string {
 		value, _ := lookup(name)
@@ -323,11 +316,6 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if v := get(EnvOwnSandAPIOrigin); v != "" {
 		if cfg.OwnSandAPIOrigin, err = parseOrigin(EnvOwnSandAPIOrigin, v, "https://ownsand.api.delino.io"); err != nil {
-			return Config{}, err
-		}
-	}
-	if v := get(EnvPublicOrigin); v != "" {
-		if cfg.PublicOrigin, err = parseOrigin(EnvPublicOrigin, v, "https://sandrun.api.delino.io"); err != nil {
 			return Config{}, err
 		}
 	}
