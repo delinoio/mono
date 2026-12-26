@@ -8,6 +8,7 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
 - `apps/delidev/tauri.mjs`: the Tauri CLI entry point.
 - `apps/delidev/mobile-icons.mjs`: the helper that applies the tracked DeliDev icons to the generated Android and iOS projects and makes the iOS marketing icon opaque.
 - `apps/delidev/byoa-sidecar.mjs`: the build of the [`byoa` sidecar](#byoa-sidecar) and its license file.
+- `apps/delidev/third-party-licenses.mjs` and `apps/delidev/license-texts/`: the generator of the [third-party license files](#third-party-licenses) and the license texts that it adds for packages without a license file.
 - `apps/delidev/cef-notices.mjs`: the Debian, macOS and Windows CEF notice staging hook.
 - `apps/delidev/notice-destinations.mjs`: the Windows notice destinations and the check that no caller resource mapping conflicts with them.
 - `apps/delidev/rsbuild.config.ts`, `apps/delidev/index.html`, `apps/delidev/src/` and `apps/delidev/public/`: the `delidev-frontend` web frontend.
@@ -80,6 +81,26 @@ Desktop bundles contain the [`byoa` command](cmds-byoa-foundation.md) as a Tauri
 - `src/byoa.rs` gives the plugin the path of the sidecar. The sidecar is in the directory of the app executable. The exception is a Debian or RPM package with embedded CEF: the app executable is in `/usr/share/DeliDev` and the sidecar is in `/usr/bin`. When the sidecar is missing, the plugin reports `CommandNotFound`. It never starts another `byoa` from `PATH`.
 - The bundles contain the licenses of `byoa`, the Go toolchain and the linked Go modules as the resource `licenses/byoa/LICENSES.txt`. A caller `--config` that clears `bundle.resources` or replaces it with a list removes this file, so do not distribute such a bundle.
 - The policy permits no run yet. The frontend can list the agents and start a login. The frontend does not use the plugin yet. The change that adds the first run selects the permitted directories in `src/byoa.rs`.
+
+### Third-party licenses
+
+Every bundle contains the license texts of the code that the app consists of. The build generates these files as resources, next to the licenses of the [`byoa` sidecar](#byoa-sidecar):
+
+| Resource                              | Content                                                                                                                                    |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `licenses/rust/LICENSES.txt`          | The crates that the app links for the target. `tauri android build` lists the crates of all four Android targets.                          |
+| `licenses/rust/STANDARD-LIBRARY.html` | The license file of the Rust standard library from the toolchain, without changes.                                                         |
+| `licenses/npm/LICENSES.txt`           | The npm packages whose files the production build of the frontend read. The list also contains packages of which no code is in the output. |
+
+- `tauri build`, `tauri bundle`, `tauri android build` and `tauri ios build` generate the Rust files in the ignored directory `src-tauri/licenses/` and pass `bundle.resources` to the CLI as the first `--config` override. `tauri dev` does not. The frontend build writes `dist/third-party-licenses.txt`. The iOS build runs the frontend build twice, because the pinned CLI copies the resources before `beforeBuildCommand`.
+- The crate list comes from `cargo tree` with the lockfile. It leaves out the packages of this repository. It also leaves out build dependencies and procedural macros, because they run only on the build machine.
+- Each entry has the name, version, declared license, authors, repository and license texts of a package. A file contains each different text once.
+- An entry of an MPL-2.0 crate has the address of its source code on crates.io, as section 3.2 of the license requires. The build fails when an MPL-2.0 package does not come from crates.io, because then the generator does not know the address of its source code. The repository patches no crate.
+- An npm package that `patches/` changes is marked as modified.
+- When a package has no license file, the build uses the license file of its repository from `license-texts/`, if a maintainer reviewed the package, or else the standard text of Apache-2.0 or MPL-2.0, if the package offers that license. The entry names the source of the text. In all other cases, the build fails. To fix it, copy the license file of the repository to `license-texts/` without changes and add it to `upstreamTexts`. Never write a copyright notice yourself.
+- A caller `--config` that clears `bundle.resources` or replaces it with a list removes these files, so do not distribute such a bundle.
+- Each `delidev-*` CI job checks that its bundle contains the files. The Linux job checks only the Debian package.
+- The files do not contain the Java and Kotlin libraries of the Android host project and the system libraries that the AppImage tool copies into the AppImage. Add the Android libraries before the first Google Play release.
 
 ### Product analytics and error reports
 
@@ -269,7 +290,7 @@ Check these points with the first release:
 - Cargo: `tauri`, `tauri-build`, `tauri-plugin-byoa` from this repository, `tauri-plugin-updater` and `tauri-runtime-cef` (desktop targets), `rustix` (macOS), `tauri-runtime-wry` (mobile targets), `serde`, `serde_json`, `tracing` and `tracing-subscriber`, and the crates of the [service connections](apps-delidev-services-contract.md#dependencies-and-integrations), in `apps/delidev/src-tauri/Cargo.toml`. Root `Cargo.lock` records the resolved versions.
 - The Go command `oss/byoa/cmd/byoa`, built from the same revision as the app.
 - CEF binary distribution, downloaded by the `cef` crate build script from the CEF build server on the first build.
-- Tauri crates and packages use `Apache-2.0 OR MIT`. CEF uses a BSD license; the bundles ship its license files. Check bundle notices in the distribution checks of the first release.
+- Tauri crates and packages use `Apache-2.0 OR MIT`. CEF uses a BSD license; the bundles ship its license files. The bundles also ship the [license files](#third-party-licenses) of the Rust crates, the Rust standard library and the npm packages.
 
 ## Change Triggers
 
