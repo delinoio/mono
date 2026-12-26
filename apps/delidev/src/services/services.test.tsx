@@ -248,7 +248,7 @@ describe("Cloudflare", () => {
   test("an unknown zone offers no change in another one", async () => {
     const { cloudflare, backend } = dns();
     renderApp(backend, anyDashHref("c", cloudflare.id, "cache", "gone"));
-    expect(await screen.findByText(/does not exist any more/)).toBeTruthy();
+    expect(await screen.findByText(/no longer exists/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
   });
 
@@ -258,9 +258,9 @@ describe("Cloudflare", () => {
     renderApp(backend, anyDashHref("c", cloudflare.id, "dns", "z1", "r1"));
     const detail = await screen.findByRole("region", { name: "DNS record" });
     expect(
-      await within(detail).findByText(/did not answer in time/),
+      await within(detail).findByText(/did not respond in time/),
     ).toBeTruthy();
-    expect(within(detail).queryByText(/does not exist/)).toBeNull();
+    expect(within(detail).queryByText(/no longer exists/)).toBeNull();
   });
 
   test("read access cannot change records", async () => {
@@ -604,7 +604,7 @@ describe("Firebase", () => {
     expect(
       await within(detail).findByRole("link", { name: "Fix the access" }),
     ).toBeTruthy();
-    expect(within(detail).queryByText(/does not exist/)).toBeNull();
+    expect(within(detail).queryByText(/no longer exists/)).toBeNull();
   });
 
   test("finds the project of a link on a later page", async () => {
