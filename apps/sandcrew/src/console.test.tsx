@@ -4512,7 +4512,9 @@ describe("chat view", () => {
       const reply = holdResponse();
       const catchUp = holdResponse();
       const watchUpdate = holdResponse();
-      const lookup = holdResponse();
+      // The catch-up lookup and the lookup after the late resume reply.
+      const catchUpLookup = holdResponse();
+      const nextLookup = holdResponse();
       const target = {
         organizationId: ACME,
         sessionId: MOCK_IDS.pausedSession,
@@ -4532,14 +4534,20 @@ describe("chat view", () => {
         state: SessionState.RUNNING,
       };
       let reads = 0;
+      // The state that each held lookup answered, by read number.
+      const answers = new Map<number, SessionState>();
       const fixture = createRouterTransport((router) =>
         router.service(SessionService, {
           async getSession() {
-            // The first read is the chat load. Every later read is a lookup
-            // that the test holds, so that it resolves with an older state.
-            if (++reads === 1) return { session: paused };
-            await lookup.promise;
-            return { session: streamUpdate && reads > 2 ? running : paused };
+            // The first read is the chat load. The test holds every later
+            // read. The request fixes its answer on arrival, so the catch-up
+            // lookup stays older than a lookup that starts after it.
+            const read = ++reads;
+            if (read === 1) return { session: paused };
+            const session = streamUpdate && read > 2 ? running : paused!;
+            await (read === 2 ? catchUpLookup : nextLookup).promise;
+            answers.set(read, session.state);
+            return { session };
           },
           async resumeSession() {
             await reply.promise;
@@ -4620,10 +4628,27 @@ describe("chat view", () => {
           await screen.findByText(/waiting in the SandRun queue to resume/);
           expect(state()).toBe(SessionState.RESUME_QUEUED);
         }
-        await act(async () => lookup.resolve());
+        if (streamUpdate) {
+          await act(async () => nextLookup.resolve());
+          await settled();
+          expect(state()).toBe(SessionState.RUNNING);
+        }
+        // The older lookup completes last, so it could overwrite the rest.
+        await act(async () => catchUpLookup.resolve());
+        await waitFor(() => expect(answers.has(2)).toBe(true));
         await settled();
         await settle();
         expect(reads).toBe(streamUpdate ? 3 : 2);
+        expect(answers).toEqual(
+          new Map(
+            streamUpdate
+              ? [
+                  [2, SessionState.PAUSED],
+                  [3, SessionState.RUNNING],
+                ]
+              : [[2, SessionState.PAUSED]],
+          ),
+        );
         if (streamUpdate) {
           expect(state()).toBe(SessionState.RUNNING);
           expect(
@@ -4640,7 +4665,8 @@ describe("chat view", () => {
         reply.resolve();
         catchUp.resolve();
         watchUpdate.resolve();
-        lookup.resolve();
+        catchUpLookup.resolve();
+        nextLookup.resolve();
       }
     },
   );
