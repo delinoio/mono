@@ -199,15 +199,20 @@ function stopWindowsProcessTree(pid, operations) {
 // Signal the group and wait until no member runs. Resolves true when the
 // termination is verified. Resolves false when the group is still running or
 // could not be probed after SIGKILL and the bounded verification phase, so the
-// caller must keep every file the group may still use. On Windows, `group` is
-// the root of a process tree, and the result is true only when taskkill
-// succeeds.
+// caller must keep every file the group may still use. A signal that cannot be
+// delivered does not reject. On Windows, `group` is the root of a process tree,
+// and the result is true only when taskkill succeeds.
 export async function stopProcessGroup(group, signal, overrides = {}) {
   const operations = { ...systemOperations, ...overrides };
   if (operations.platform() === "win32") {
     return stopWindowsProcessTree(group, operations);
   }
-  if (!signalProcessGroup(group, signal, operations)) return true;
+  try {
+    if (!signalProcessGroup(group, signal, operations)) return true;
+  } catch {
+    // Only ESRCH shows that the group is gone. After another error (for example
+    // EPERM) it may still run, so escalate and verify as usual.
+  }
   const forceAt = operations.now() + ESCALATION_DELAY_MS;
   const giveUpAt = forceAt + VERIFICATION_DELAY_MS;
   let killed = signal === "SIGKILL";
