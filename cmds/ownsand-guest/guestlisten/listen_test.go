@@ -40,7 +40,7 @@ func TestParse(t *testing.T) {
 	}
 	for _, port := range []string{"0", "x", "4294967295", "4294967296"} {
 		spec := "vsock://:" + port
-		want := fmt.Sprintf("guestlisten: invalid vsock port %q", port)
+		want := "guestlisten: invalid vsock port"
 		if got, err := Parse(spec); got != (Spec{}) || err == nil || err.Error() != want {
 			t.Errorf("Parse(%q) = %+v, %v, want empty spec and %q", spec, got, err, want)
 		}

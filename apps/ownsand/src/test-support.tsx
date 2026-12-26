@@ -131,17 +131,11 @@ export function renderConsole(
 }
 
 /**
- * The English accessible name of the billing usage table for the UTC month
- * that contains `nowMs`; the mock API reports that month as `monthStart`.
+ * Matches the English accessible name of the billing usage table for any UTC
+ * month. The name follows the month of the shown response, so a name that a
+ * test computes from the host clock is wrong after a month boundary.
  */
-export function usageTableName(nowMs: number = Date.now()): string {
-  const month = new Date(nowMs).toLocaleDateString("en", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  return `Usage in ${month} (UTC)`;
-}
+export const USAGE_TABLE_NAME = /^Usage in [A-Z][a-z]+ \d{4} \(UTC\)$/;
 
 /** Lets pending promises and timers run inside `act`. */
 export async function settle(ms = 30) {

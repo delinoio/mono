@@ -47,8 +47,13 @@ type session struct {
 }
 
 type signalingResult struct {
-	answer     *ownsandv1.SignalingAnswer
+	answer *ownsandv1.SignalingAnswer
+	// receivedAt is the process clock reading of the receipt. It decides
+	// whether the answer met the signaling deadline.
 	receivedAt time.Time
+	// observedAt is the service clock reading of the same receipt. The
+	// retention of the session record starts there.
+	observedAt time.Time
 }
 
 type signalingKey struct {
@@ -344,12 +349,12 @@ func (p *DataPlane) channelClosed(c *hub.Conn) {
 func (p *DataPlane) ReceiveSignalingAnswer(conn *hub.Conn, answer *ownsandv1.SignalingAnswer) {
 	p.signalingMu.Lock()
 	defer p.signalingMu.Unlock()
-	receivedAt := time.Now()
+	receivedAt, observedAt := time.Now(), p.S.Now()
 	if conn.Context().Err() != nil {
 		return
 	}
 	key := signalingKey{sessionID: answer.GetSessionId(), generation: conn.Generation}
-	p.signals.Deliver(key, signalingResult{answer: answer, receivedAt: receivedAt})
+	p.signals.Deliver(key, signalingResult{answer: answer, receivedAt: receivedAt, observedAt: observedAt})
 	if hook := p.afterSignalingReceipt.Load(); hook != nil {
 		(*hook)(answer.GetSessionId(), receivedAt)
 	}
@@ -368,6 +373,12 @@ func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *own
 			// logs the result alone.
 			if elapsed, ok := p.Grants.Ack(a.GetGrantId(), a.GetResult(), a.GetReplacedGrantId()); ok {
 				attrs = append(attrs, slog.Int64("duration_ms", elapsed.Milliseconds()))
+				// Ack settles the grant, so its outcome is published. An
+				// accepted grant that ends as a limit rejection found no slot
+				// for itself beside its predecessor.
+				if a.GetResult() == ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED && g.Outcome() == grants.OutcomeRejectedLimit {
+					attrs = append(attrs, slog.Bool("principal_limit_reached", true))
+				}
 			}
 		}
 		p.S.Logger.InfoContext(ctx, "relay_grant_ack", attrs...)
@@ -733,9 +744,10 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 	_, alive := h.sessions[sess.id]
 	channelLive := conn.Context().Err() == nil && h.S.Hub.Get(conn.DeviceID) == conn
 	if alive && channelLive {
-		// The agent starts the advertised duration before it answers.
+		// The agent starts the advertised duration before it answers, so
+		// count it from the receipt, not from this later decision.
 		// Keep the monotonic reading for this local deadline.
-		sess.retainUntil = h.S.Now().Add(remaining)
+		sess.retainUntil = result.observedAt.Add(remaining)
 	}
 	h.mu.Unlock()
 	if !alive {

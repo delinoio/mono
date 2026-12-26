@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
 import { BadgeTone } from "./format";
+import { t } from "./i18n";
 import { display } from "./operations";
 
 export function Badge({
@@ -192,7 +193,7 @@ export function SearchInput({
 
 export function RawJsonDetails({
   value,
-  summary = "Raw JSON",
+  summary = t("common.rawJson"),
 }: {
   value: unknown;
   summary?: string;

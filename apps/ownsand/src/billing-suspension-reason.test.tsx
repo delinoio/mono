@@ -1,15 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import type { Transport } from "@connectrpc/connect";
-import type { GetBillingStatusResponse } from "@delino/ownsand-protos/v1/billing_pb";
-import { cleanup, screen, within } from "@testing-library/react";
+import { createConnectQueryKey } from "@connectrpc/connect-query";
+import {
+  BillingPhase,
+  BillingService,
+  type GetBillingStatusResponse,
+} from "@delino/ownsand-protos/v1/billing_pb";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
 import {
   MOCK_IDS,
   MockBillingState,
   createMockTransport,
 } from "./mock/mock-api.ts";
-import { TEST_SETUP_MS, renderConsole } from "./test-support.tsx";
+import {
+  TEST_SETUP_MS,
+  holdingTransport,
+  onFixtureTeardown,
+  renderConsole,
+  settle,
+} from "./test-support.tsx";
 
 const WAIT = { timeout: 10_000 };
 const PATH = `/orgs/${MOCK_IDS.acme}/sandboxes`;
@@ -128,16 +139,44 @@ describe("billing banner reason of a suspended organization", () => {
   test(
     "an allowed organization shows no banner",
     async () => {
-      renderConsole(PATH, {
-        transport: createMockTransport({
+      // The page heading does not depend on the billing status, and the
+      // banner is also absent while the status is pending. Hold the response
+      // so that the last assertion can only see the answered state.
+      const held = holdingTransport(
+        ["GetBillingStatus"],
+        undefined,
+        createMockTransport({
           billing: { [MOCK_IDS.acme]: MockBillingState.AllowedLinked },
         }),
+      );
+      onFixtureTeardown(held.releaseAll);
+      const { queryClient } = renderConsole(PATH, {
+        transport: held.transport,
       });
       await screen.findByRole("heading", { name: "Sandboxes", level: 1 }, WAIT);
+      await waitFor(
+        () => expect(held.calls.GetBillingStatus).toHaveLength(1),
+        WAIT,
+      );
+
+      await act(async () => held.calls.GetBillingStatus![0]!.settle());
+      await waitFor(() => {
+        const status = queryClient.getQueryCache().find({
+          queryKey: createConnectQueryKey({
+            schema: BillingService.method.getBillingStatus,
+            cardinality: "finite",
+          }),
+          exact: false,
+        })?.state.data as GetBillingStatusResponse | undefined;
+        expect(status?.billing?.phase).toBe(BillingPhase.ALLOWED);
+      }, WAIT);
+      // React Query notifies its observers on a timer after it stores data.
+      await settle();
+
       expect(
         screen.queryByRole("region", { name: /This organization is/ }),
       ).toBeNull();
     },
-    TEST_SETUP_MS + 10_000,
+    TEST_SETUP_MS + 30_000,
   );
 });

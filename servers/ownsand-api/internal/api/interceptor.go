@@ -360,7 +360,11 @@ func (a *Authenticator) apiKey(ctx context.Context, token, client string) (auth.
 			return auth.Principal{}, errRateLimited(retry)
 		}
 		if client != "" {
-			s.Limits.PerClient.Allow(client, 1)
+			// Concurrent failures can pass the Peek above and then use up
+			// the bucket, so this take can be denied too.
+			if ok, retry := s.Limits.PerClient.Allow(client, 1); !ok {
+				return auth.Principal{}, errRateLimited(retry)
+			}
 		}
 		return auth.Principal{}, errUnauthenticated("invalid API key")
 	}

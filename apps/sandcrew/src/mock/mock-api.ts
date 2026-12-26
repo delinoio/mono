@@ -111,6 +111,8 @@ export const SESSION_SECRET_LIMITS = {
   maxEnvironmentBytes: 192 * 1024,
 } as const;
 const utf8 = new TextEncoder();
+const UUID_V7 =
+  /^[\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i;
 /** Another member of the seeded organizations. */
 export const MOCK_OTHER_USER = "mock-user-member";
 
@@ -540,6 +542,9 @@ export function createMockTransport(
 
   const pushSubscriptions = new Map<string, PushSubscription>();
   const sessions = new Map<string, SessionRecord>();
+  // The created session of each `client_request_id` in an organization (the
+  // mock has one user), with the request that created it.
+  const creations = new Map<string, { request: string; sessionId: string }>();
   let nextSessionListOrder = 0;
   const sessionListeners = new Set<
     Listener<{ organizationId: string; response: WatchSessionsResponse }>
@@ -1970,6 +1975,45 @@ export function createMockTransport(
     }
   };
 
+  // Like the control plane, a repeated `client_request_id` with an equal
+  // request returns the first session and creates nothing, also when `create`
+  // would reject the request now. A different request with that ID fails. A
+  // rejected creation records nothing.
+  const createOnce = (
+    organizationId: string,
+    clientRequestId: string,
+    request: unknown[],
+    create: () => SessionRecord,
+  ): SessionRecord => {
+    orgFor(organizationId);
+    if (!UUID_V7.test(clientRequestId)) {
+      throw new ConnectError(
+        "invalid client_request_id: must be a UUID v7",
+        Code.InvalidArgument,
+      );
+    }
+    const key = `${organizationId}/${clientRequestId.toLowerCase()}`;
+    const fingerprint = JSON.stringify(request);
+    const previous = creations.get(key);
+    // A deleted session releases its ID, as the control plane deletes the row.
+    const first = previous && sessions.get(previous.sessionId);
+    if (first !== undefined) {
+      if (previous?.request !== fingerprint) {
+        throw new ConnectError(
+          "invalid client_request_id: it was used for a different request",
+          Code.InvalidArgument,
+        );
+      }
+      return first;
+    }
+    const record = create();
+    creations.set(key, {
+      request: fingerprint,
+      sessionId: record.session.sessionId,
+    });
+    return record;
+  };
+
   const createSessionRecord = (
     organizationId: string,
     init: {
@@ -2640,57 +2684,80 @@ export function createMockTransport(
             Code.InvalidArgument,
           );
         }
-        const secretIds = new Set(
-          availableSecrets(req.organizationId).map(
-            (secret) => secret.sessionSecretId,
-          ),
-        );
-        if (req.sessionSecretIds.some((id) => !secretIds.has(id))) {
-          throw new ConnectError("secret not found", Code.NotFound);
-        }
         // Count each selected secret once, as the control plane does.
         const selectedIds = new Set(req.sessionSecretIds);
-        const environmentBytes = availableSecretRows(req.organizationId)
-          .filter((row) => selectedIds.has(row.secret.sessionSecretId))
-          .reduce((sum, row) => sum + row.encodedBytes, 0);
-        if (environmentBytes > SESSION_SECRET_LIMITS.maxEnvironmentBytes) {
-          throw new ConnectError(
-            "the selected secrets are larger than 192 KiB together",
-            Code.InvalidArgument,
-          );
-        }
-        requirePromptFits(req.firstMessage);
-        const record = createSessionRecord(req.organizationId, {
-          vendor: req.vendor,
-          runnerProfileId: req.runnerProfileId,
-          label: req.label,
-          firstMessage: req.firstMessage,
-          modeId: req.modeId,
-          configOptions: req.configOptions,
-        });
+        const request = [
+          req.vendor,
+          req.runnerProfileId,
+          req.label,
+          req.firstMessage,
+          [...selectedIds].sort(),
+          req.modeId,
+          req.configOptions.map((o) => [o.configOptionId, o.valueId]),
+        ];
+        const record = createOnce(
+          req.organizationId,
+          req.clientRequestId,
+          request,
+          () => {
+            const secretIds = new Set(
+              availableSecrets(req.organizationId).map(
+                (secret) => secret.sessionSecretId,
+              ),
+            );
+            if (req.sessionSecretIds.some((id) => !secretIds.has(id))) {
+              throw new ConnectError("secret not found", Code.NotFound);
+            }
+            const environmentBytes = availableSecretRows(req.organizationId)
+              .filter((row) => selectedIds.has(row.secret.sessionSecretId))
+              .reduce((sum, row) => sum + row.encodedBytes, 0);
+            if (environmentBytes > SESSION_SECRET_LIMITS.maxEnvironmentBytes) {
+              throw new ConnectError(
+                "the selected secrets are larger than 192 KiB together",
+                Code.InvalidArgument,
+              );
+            }
+            requirePromptFits(req.firstMessage);
+            return createSessionRecord(req.organizationId, {
+              vendor: req.vendor,
+              runnerProfileId: req.runnerProfileId,
+              label: req.label,
+              firstMessage: req.firstMessage,
+              modeId: req.modeId,
+              configOptions: req.configOptions,
+            });
+          },
+        );
         return { session: record.session };
       },
       async restartSessionFromTranscript(req) {
         await respond();
         requireText(req.firstMessage, "first_message");
-        const previous = ownSession(req.organizationId, req.sessionId);
-        if (previous.session.state !== SessionState.ENDED) {
-          throw new ConnectError(
-            "the session has not ended",
-            Code.FailedPrecondition,
-          );
-        }
-        requirePromptFits(
-          restartPromptText(req.firstMessage),
-          PREVIOUS_TRANSCRIPT_PATH,
+        const record = createOnce(
+          req.organizationId,
+          req.clientRequestId,
+          [req.sessionId, req.firstMessage],
+          () => {
+            const previous = ownSession(req.organizationId, req.sessionId);
+            if (previous.session.state !== SessionState.ENDED) {
+              throw new ConnectError(
+                "the session has not ended",
+                Code.FailedPrecondition,
+              );
+            }
+            requirePromptFits(
+              restartPromptText(req.firstMessage),
+              PREVIOUS_TRANSCRIPT_PATH,
+            );
+            return createSessionRecord(req.organizationId, {
+              vendor: previous.session.vendor,
+              runnerProfileId: previous.session.runnerProfileId,
+              label: previous.session.label,
+              firstMessage: req.firstMessage,
+              previousSessionId: previous.session.sessionId,
+            });
+          },
         );
-        const record = createSessionRecord(req.organizationId, {
-          vendor: previous.session.vendor,
-          runnerProfileId: previous.session.runnerProfileId,
-          label: previous.session.label,
-          firstMessage: req.firstMessage,
-          previousSessionId: previous.session.sessionId,
-        });
         return { session: record.session };
       },
       async getSession(req, { signal }) {

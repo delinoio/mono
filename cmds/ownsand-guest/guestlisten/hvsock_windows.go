@@ -3,6 +3,7 @@
 package guestlisten
 
 import (
+	"errors"
 	"fmt"
 	"net"
 
@@ -20,7 +21,8 @@ func init() { listenHvsock = listenHvsockWindows }
 func listenHvsockWindows(address string) (net.Listener, error) {
 	service, err := guid.FromString(address)
 	if err != nil {
-		return nil, fmt.Errorf("guestlisten: invalid Hyper-V socket service ID %q: %w", address, err)
+		// Omit the address and the parser's error, which repeats it.
+		return nil, errors.New("guestlisten: invalid Hyper-V socket service ID")
 	}
 	l, err := winio.ListenHvsock(&winio.HvsockAddr{VMID: winio.HvsockGUIDWildcard(), ServiceID: service})
 	if err != nil {

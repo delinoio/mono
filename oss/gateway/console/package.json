@@ -14,9 +14,12 @@
     "preview": "rsbuild preview",
     "lint": "tsc --noEmit -p tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test *.test.js && rstest run"
+    "test": "delino-i18n check && rstest run",
+    "i18n:check": "delino-i18n check",
+    "i18n:translate": "delino-i18n translate"
   },
   "dependencies": {
+    "delino-i18n": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

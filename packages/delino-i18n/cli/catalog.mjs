@@ -17,6 +17,7 @@ import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
   ANGLE_AUTOLINK,
+  HTML_TAG,
   LINK_WHITESPACE,
   definitionPrefixAt,
   readReferenceDefinition,
@@ -57,19 +58,67 @@ async function optionalMapping(path) {
     throw new Error(`${path}: expected a JSON object.`);
   return value;
 }
-async function optionalState(path) {
-  const state = await optionalMapping(path);
-  for (const [lang, entries] of Object.entries(state)) {
-    if (containerKind(entries) !== "mapping")
-      throw new Error(`${path}: state for ${lang} must be a JSON object.`);
-    for (const [id, fingerprint] of Object.entries(entries)) {
-      if (typeof fingerprint !== "string")
-        throw new Error(
-          `${path}: fingerprint for ${lang}/${id} must be a string.`,
-        );
-    }
+function assertStateEntries(path, lang, entries) {
+  if (containerKind(entries) !== "mapping")
+    throw new Error(`${path}: state for ${lang} must be a JSON object.`);
+  for (const [id, fingerprint] of Object.entries(entries)) {
+    if (typeof fingerprint !== "string")
+      throw new Error(
+        `${path}: fingerprint for ${lang}/${id} must be a string.`,
+      );
   }
-  return state;
+}
+
+const STATE_FILE = "i18n/state.json";
+const STATE_DIRECTORY = "i18n/state";
+
+/**
+ * Reads the fingerprints of one app. An app keeps them in `i18n/state.json`,
+ * or in one `i18n/state/<lang>.json` per language when that directory exists.
+ * A large catalog needs the second layout, because one file for every language
+ * would exceed the repository limit for files without Git LFS.
+ */
+async function loadState(root) {
+  const file = join(root, STATE_FILE);
+  const directory = join(root, STATE_DIRECTORY);
+  const exists = (path) =>
+    lstat(path).then(
+      () => true,
+      (error) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      },
+    );
+  if (!(await exists(directory))) {
+    const state = await optionalMapping(file);
+    for (const [lang, entries] of Object.entries(state))
+      assertStateEntries(file, lang, entries);
+    return { state, splitState: false };
+  }
+  if (await exists(file))
+    throw new Error(
+      `Keep the translation state in ${STATE_FILE} or in ${STATE_DIRECTORY}/, not in both.`,
+    );
+  const state = {};
+  for (const name of await files(directory)) {
+    // Skip what an interrupted write can leave beside the state files.
+    if (name.endsWith(".tmp")) continue;
+    const lang = /^([^/]+)\.json$/u.exec(name)?.[1];
+    if (lang === undefined)
+      throw new Error(`Unexpected file in ${STATE_DIRECTORY}/: ${name}`);
+    const path = join(directory, name);
+    const entries = await json(path);
+    assertStateEntries(path, lang, entries);
+    state[lang] = entries;
+  }
+  return { state, splitState: true };
+}
+
+/** Saves the fingerprints after a change to those of `lang`. */
+async function saveState({ root, state, splitState }, lang) {
+  if (splitState)
+    await writeJson(join(root, STATE_DIRECTORY, `${lang}.json`), state[lang]);
+  else await writeJson(join(root, STATE_FILE), state);
 }
 export async function writeJson(path, data) {
   await mkdir(dirname(path), { recursive: true });
@@ -136,12 +185,17 @@ function frontmatter(text) {
 // then uppercasing approximates Unicode case folding (`ß`, `ẞ` and `SS` match
 // each other), as micromark and commonmark.js do. Other Unicode whitespace
 // stays part of the label.
+//
+// The dotless `ı` is the one character for which the approximation merges two
+// letters that Unicode case folding keeps distinct: it uppercases to `I`, so
+// it is left out of the case conversion.
 function referenceLabel(label) {
   return label
     .replace(/[\t\n\r ]+/gu, " ")
     .replace(/^ | $/gu, "")
-    .toLowerCase()
-    .toUpperCase();
+    .split("\u0131")
+    .map((part) => part.toLowerCase().toUpperCase())
+    .join("\u0131");
 }
 
 // `definitionStarts` holds the offsets of the lines that the block scan found
@@ -204,7 +258,8 @@ function deactivateLinkOpeners(openers) {
 // consume, which an inline link skips where it continues on the next line. Text between those block ranges (for example container markers) is
 // one segment per gap, so it never pairs with the blocks around it. An HTML
 // block or comment is not Markdown: its text holds no links, definitions or
-// autolinks, whatever it looks like.
+// autolinks, whatever it looks like. Neither does an inline HTML tag, whose
+// attribute values can hold link-like text.
 function markdownLinkNodes(
   text,
   { continuations, blocks, rawHtml, definitionStarts, prefixes },
@@ -234,9 +289,17 @@ function markdownLinkNodes(
   });
   const labelUses = new Map();
   const tokens = new RegExp(
-    `\\\\[!-/:-@[-\`{-~]|${ANGLE_AUTOLINK.source}|!?\\[|\\]`,
+    `\\\\[!-/:-@[-\`{-~]|${ANGLE_AUTOLINK.source}|<|!?\\[|\\]`,
     "gu",
   );
+  // A tag can continue on a line that starts with container markers (`> `),
+  // which are not part of it, so tags are matched with the markers blanked.
+  const inlineText = maskRanges(
+    text,
+    [...prefixes].map(([start, end]) => ({ start, end })),
+    " ",
+  );
+  const htmlTag = new RegExp(HTML_TAG.source, "uy");
   let openers = [];
   let next = 0;
   let blockIndex = 0;
@@ -265,7 +328,13 @@ function markdownLinkNodes(
       openers = [];
     }
     const [token] = match;
-    if (token === "[" || token === "![") {
+    if (token === "<") {
+      htmlTag.lastIndex = match.index;
+      const tag = htmlTag.exec(inlineText);
+      // Like a link label, a tag never spans two Markdown blocks.
+      if (tag && inBlock && htmlTag.lastIndex <= blocks[blockIndex].end)
+        tokens.lastIndex = htmlTag.lastIndex;
+    } else if (token === "[" || token === "![") {
       openers.push({ token, start: match.index, end: tokens.lastIndex });
     } else if (token.startsWith("<")) {
       nodes.push({
@@ -366,7 +435,10 @@ function* inlineDocumentLinks(text, scan) {
     if (
       ((type === "definition" && !imageOnly) ||
         (type === "inline" && kind === "link")) &&
-      /^\/(?!\/)/u.test(destination)
+      // Classify the destination that a renderer reads: the written text can
+      // spell the first slash as `\/`, `&#47;` or `&sol;`, and a written `/`
+      // can start a `//` URL.
+      /^\/(?!\/)/u.test(markdownDestinationText(destination))
     )
       yield { start, end, destination, syntax: DestinationSyntax.Markdown };
   }
@@ -480,6 +552,20 @@ function decodeYamlDoubleQuoted(written) {
   }
 }
 
+// Whether a flow entry starts at `index`: after `[`, `{`, `,` or `?`, with only
+// whitespace and comments between them. A line start is not enough, because a
+// plain scalar of a flow collection can continue on the next line. `comments`
+// maps the end of each comment before `index` to its start.
+function startsFlowEntry(yamlText, index, comments) {
+  let cursor = index - 1;
+  while (cursor >= 0) {
+    if (comments.has(cursor)) cursor = comments.get(cursor) - 1;
+    else if (/\s/u.test(yamlText[cursor])) cursor--;
+    else break;
+  }
+  return /[[{,?]/u.test(yamlText[cursor] ?? "");
+}
+
 // The text before a block-context scalar on its line: indentation, any
 // sequence or explicit-key markers (`- `, `? `), an optional mapping key (plain
 // or quoted) with its colon, and any anchors or tags. A quote that follows
@@ -504,6 +590,24 @@ function yamlQuoteStartsScalar(yamlText, index, inFlow) {
   return cursor < 0 || /[[{,:]/u.test(yamlText[cursor]);
 }
 
+// Whether the `[`, `{`, `]` or `}` at `index` opens or closes a flow
+// collection. Inside a flow collection each unquoted one does, because a plain
+// scalar cannot hold them there, whatever precedes it (`[a]`, `['a']`). In
+// block context one opens a collection only where a node starts; elsewhere it
+// is literal text of a plain scalar (`description: see [x]`).
+function isYamlFlowIndicator(yamlText, index, inFlow) {
+  const char = yamlText[index];
+  if (inFlow) return "[{]}".includes(char);
+  if (char !== "[" && char !== "{") return false;
+  const lineStart = yamlText.lastIndexOf("\n", index - 1) + 1;
+  const prefix = yamlText.slice(lineStart, index);
+  return (
+    YAML_BLOCK_SCALAR_PREFIX.test(prefix) ||
+    // The value line of an explicit key (`: [a]`).
+    /^[ \t]*(?:[-?:][ \t]+)+$/u.test(prefix)
+  );
+}
+
 // Finds absolute `link` values in the YAML frontmatter slice. It reads block
 // and flow mappings, quoted keys and quoted values, and skips quoted strings,
 // comments and block scalar bodies so that prose containing `link:` is not a
@@ -516,15 +620,28 @@ const FRONTMATTER_LINK_KEY = /(?:"link"|'link'|link)[ \t]*:/uy;
 function* frontmatterLinkValues(yamlText) {
   let flowDepth = 0;
   let index = 0;
+  const comments = new Map();
   while (index < yamlText.length) {
     const char = yamlText[index];
     const boundary = index === 0 || /[\s,[{]/u.test(yamlText[index - 1]);
     if (char === "#" && boundary) {
       const lineEnd = yamlText.indexOf("\n", index);
+      comments.set(lineEnd, index);
       index = lineEnd === -1 ? yamlText.length : lineEnd;
       continue;
     }
-    if (!boundary) {
+    if (isYamlFlowIndicator(yamlText, index, flowDepth > 0)) {
+      flowDepth += char === "[" || char === "{" ? 1 : -1;
+      index++;
+      continue;
+    }
+    // A JSON-like flow entry can join its value to the quoted key
+    // (`{"a":"]"}`), and a bracket in that value closes nothing.
+    const adjacentQuote =
+      flowDepth > 0 &&
+      (char === '"' || char === "'") &&
+      /["'\]}]:$/u.test(yamlText.slice(index - 2, index));
+    if (!boundary && !adjacentQuote) {
       index++;
       continue;
     }
@@ -532,7 +649,12 @@ function* frontmatterLinkValues(yamlText) {
     const key = FRONTMATTER_LINK_KEY.exec(yamlText);
     const quotedKey = key?.[0].startsWith('"') || key?.[0].startsWith("'");
     const afterKey = yamlText[index + (key?.[0].length ?? 0)] ?? "";
-    if (key && (quotedKey || /^[ \t\r\n]?$/u.test(afterKey))) {
+    // YAML needs no space after the colon only behind a quoted key that starts a
+    // flow entry (`{"link":/guide}`). Elsewhere `"link":/guide` is text, for
+    // example inside a plain scalar that continues on the next line.
+    const adjacent =
+      quotedKey && flowDepth > 0 && startsFlowEntry(yamlText, index, comments);
+    if (key && (adjacent || /^[ \t\r\n]?$/u.test(afterKey))) {
       let cursor = index + key[0].length;
       cursor += yamlText.slice(cursor).match(/^[ \t]*/u)[0].length;
       const valueCursor = cursor;
@@ -546,6 +668,11 @@ function* frontmatterLinkValues(yamlText) {
       const quote = yamlText[cursor];
       if (flowDepth === 0 && blockScalarEnd(yamlText, cursor) !== -1) {
         // A block scalar value is not a route; the loop skips its body.
+        index = cursor;
+        continue;
+      }
+      if (quote === "[" || quote === "{") {
+        // A collection is not a route. The loop reads its brackets and fields.
         index = cursor;
         continue;
       }
@@ -609,7 +736,11 @@ function* frontmatterLinkValues(yamlText) {
                 ? DestinationSyntax.YamlDoubleQuoted
                 : DestinationSyntax.YamlLiteral,
         };
-      index = Math.max(end, index + key[0].length);
+      // Continue after the closing quote of a quoted value, so that the loop
+      // never reads it as the start of another scalar.
+      const closed =
+        (quote === '"' || quote === "'") && yamlText[end] === quote;
+      index = Math.max(closed ? end + 1 : end, index + key[0].length);
       continue;
     }
     if (
@@ -635,8 +766,6 @@ function* frontmatterLinkValues(yamlText) {
         continue;
       }
     }
-    if (char === "[" || char === "{") flowDepth++;
-    else if ((char === "]" || char === "}") && flowDepth > 0) flowDepth--;
     index++;
   }
 }
@@ -897,11 +1026,11 @@ function replaceRanges(text, ranges, replacement) {
   return parts.join("");
 }
 
-// Replaces each range with NUL characters of the same length, so offsets in
-// the result still match the input.
-function maskRanges(text, ranges) {
+// Replaces each range with `filler` characters (NUL by default) of the same
+// length, so offsets in the result still match the input.
+function maskRanges(text, ranges, filler = "\u0000") {
   return replaceRanges(text, ranges, (index) =>
-    "\u0000".repeat(ranges[index].end - ranges[index].start),
+    filler.repeat(ranges[index].end - ranges[index].start),
   );
 }
 
@@ -1382,7 +1511,7 @@ export async function loadProject(root) {
     for (const unit of units.filter((unit) => unit.markdown))
       validateDocumentLinks(unit.originalText, routes, unit.path);
   }
-  const state = await optionalState(join(root, "i18n/state.json"));
+  const { state, splitState } = await loadState(root);
   return {
     root,
     sourceLang,
@@ -1390,6 +1519,7 @@ export async function loadProject(root) {
     locales,
     units,
     state,
+    splitState,
     preservedRoutes,
     routes,
     validateRoutes: Boolean(registry.sourceOnly),
@@ -1431,7 +1561,11 @@ export async function inspect(project, lang) {
   for (const lang of Object.keys(project.state)) {
     if (!registered.has(lang))
       obsolete.push(
-        `${lang}: obsolete translation state in i18n/state.json. Remove this locale entry explicitly.`,
+        `${lang}: obsolete translation state in ${
+          project.splitState
+            ? `${STATE_DIRECTORY}/${lang}.json. Remove this file`
+            : `${STATE_FILE}. Remove this locale entry`
+        } explicitly.`,
       );
   }
   const issues = [...obsolete];
@@ -1655,7 +1789,7 @@ async function generateProject(project, translate, lang, concurrency) {
           join(project.root, `i18n/messages/${locale.lang}.json`),
           messages,
         );
-        await writeJson(join(project.root, "i18n/state.json"), project.state);
+        await saveState(project, locale.lang);
         count += batch.length;
         console.log(
           JSON.stringify({

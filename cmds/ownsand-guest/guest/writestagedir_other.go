@@ -12,7 +12,12 @@ import (
 // pinStagingDir does nothing on this platform. An open directory handle
 // would block the rename of the destination directory, which the helper does
 // not control, so cleanup keeps using the staging path.
-func (m *writeManager) pinStagingDir(*writeEntry, string) {}
+func (m *writeManager) pinStagingDir(*writeEntry, string) error { return nil }
+
+// linkStaging creates the staging name as a hard link to seed, by path.
+func linkStaging(seed string, _ *os.File, staging string) error {
+	return os.Link(seed, staging)
+}
 
 // removePinnedStaging is unreachable here because no directory is pinned.
 func (m *writeManager) removePinnedStaging(*writeEntry) error { return errors.ErrUnsupported }

@@ -5,6 +5,8 @@ package guestclient
 import (
 	"context"
 	"errors"
+	"net"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -154,6 +156,110 @@ func TestWaitReadyReportsFailedAttemptWhenCancellationAndRetryTimerAreReady(t *t
 			if reply != nil || !errors.Is(err, context.Canceled) || !errors.Is(err, rpcErr) || calls != 1 {
 				t.Fatalf("WaitReady returned reply %v and error %v after %d calls, want caller cancellation and RPC error after 1 call",
 					reply, err, calls)
+			}
+		})
+	}
+}
+
+func TestWaitReadyKeepsProbeErrorWhenCallerEndsRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// retry ends the second probe and returns its error.
+		retry func(ctx context.Context, cancel context.CancelFunc) error
+		want  error
+		// wantRetryError reports that the second probe completed with its own
+		// diagnostic, which replaces the first one.
+		wantRetryError bool
+	}{
+		{
+			name: "canceled before the retry reaches the guest",
+			retry: func(ctx context.Context, cancel context.CancelFunc) error {
+				cancel()
+				return connect.NewError(connect.CodeCanceled, ctx.Err())
+			},
+			want: context.Canceled,
+		},
+		{
+			name: "deadline elapsed during the retry",
+			retry: func(ctx context.Context, _ context.CancelFunc) error {
+				<-ctx.Done()
+				return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
+			},
+			want: context.DeadlineExceeded,
+		},
+		{
+			name: "retry completes with its own diagnostic",
+			retry: func(_ context.Context, cancel context.CancelFunc) error {
+				cancel()
+				return connect.NewError(connect.CodeInternal, errors.New("guest disk is missing"))
+			},
+			want:           context.Canceled,
+			wantRetryError: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				client := New(nil)
+				defer client.Close()
+				firstErr := connect.NewError(connect.CodeUnavailable, errors.New("guest is starting"))
+				var retryErr error
+				calls := 0
+				client.svc = readinessService{check: func(context.Context) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+					calls++
+					if calls == 1 {
+						return nil, firstErr
+					}
+					retryErr = tc.retry(ctx, cancel)
+					return nil, retryErr
+				}}
+
+				reply, err := client.WaitReady(ctx, time.Millisecond)
+				if reply != nil || !errors.Is(err, tc.want) || calls != 2 {
+					t.Fatalf("WaitReady returned reply %v and error %v after %d calls, want %v after 2 calls",
+						reply, err, calls, tc.want)
+				}
+				wantProbe := error(firstErr)
+				if tc.wantRetryError {
+					wantProbe = retryErr
+				}
+				if !errors.Is(err, wantProbe) {
+					t.Fatalf("WaitReady error = %v, want it to include the probe error %v", err, wantProbe)
+				}
+			})
+		})
+	}
+}
+
+// TestWaitReadyKeepsProbeErrorWhenCancellationInterruptsDial runs the real
+// Connect transport, which wraps the cancellation of a retry in its own error.
+func TestWaitReadyKeepsProbeErrorWhenCancellationInterruptsDial(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		cause error
+	}{
+		{name: "canceled"},
+		{name: "canceled with a cause", cause: errors.New("sandbox deleted")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			probeErr := errors.New("guest socket is not listening")
+			var dials atomic.Int32
+			client := New(func(dialCtx context.Context) (net.Conn, error) {
+				if dials.Add(1) == 1 {
+					return nil, probeErr
+				}
+				cancel(tc.cause)
+				<-dialCtx.Done()
+				return nil, context.Cause(dialCtx)
+			})
+			defer client.Close()
+
+			reply, err := client.WaitReady(ctx, time.Millisecond)
+			if reply != nil || !errors.Is(err, context.Canceled) || !errors.Is(err, probeErr) {
+				t.Fatalf("WaitReady returned reply %v and error %v, want caller cancellation and the dial error", reply, err)
 			}
 		})
 	}

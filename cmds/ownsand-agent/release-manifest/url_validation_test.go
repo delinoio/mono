@@ -157,3 +157,64 @@ func TestSignRefusesHostlessArtifactURL(t *testing.T) {
 		t.Fatalf("verify signature for manifest with valid artifact URL: %v", err)
 	}
 }
+
+// The manifest is published, so add-release, sign and verify refuse an artifact
+// URL with user information. No diagnostic repeats the URL, also when another
+// check refuses it, and add-release leaves an existing output as it was.
+func TestReleaseManifestRefusesUserInformation(t *testing.T) {
+	const secret = "inert-placeholder"
+	manifestWith := func(url string) []byte {
+		return []byte(`{"schema":1,"sequence":1,"releases":[{"version":"1.2.2","default":true,"artifacts":[{"platform":"linux-amd64","url":"` + url + `","sha256":"` + strings.Repeat("a", 64) + `"}]}],"revoked_versions":[]}`)
+	}
+	urls := []string{
+		"https://" + secret + "@example.test/a",
+		"https://user:" + secret + "@example.test/a",
+		"https://:" + secret + "@example.test/a?download=1",
+		"https://@example.test/a",
+		"https://user:" + secret + "@/a",
+		"https://user:" + secret + " @example.test/a",
+		"https://user:" + secret + "@example.test:65536/a",
+		"http://user:" + secret + "@example.test/a",
+	}
+	for _, u := range urls {
+		f := newFixture(t)
+		art := f.artifacts(t, "a", "x", PlatformLinuxAmd64)
+		out := filepath.Join(f.dir, "out.json")
+		if err := os.WriteFile(out, []byte("previous"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		requireRefused := func(command string, err error) {
+			t.Helper()
+			switch {
+			case err == nil:
+				t.Errorf("%s accepted %q", command, u)
+			case strings.Contains(err.Error(), secret):
+				t.Errorf("%s repeated the user information of %q: %v", command, u, err)
+			}
+		}
+		requireRefused("add-release --url-prefix", f.run(t, "add-release", "--version", "1.2.3", "--binary", "ownsand-agent",
+			"--platforms", "linux-amd64", "--artifacts", art, "--url-prefix", u, "--out", out))
+		requireRefused("add-release --url-prefix with a query", f.run(t, "add-release", "--version", "1.2.3", "--binary", "ownsand-agent",
+			"--platforms", "linux-amd64", "--artifacts", art, "--url-prefix", u+"#x", "--out", out))
+
+		manifestPath := filepath.Join(f.dir, "m.json")
+		if err := os.WriteFile(manifestPath, manifestWith(u), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		sigPath := manifestPath + ".sig"
+		requireRefused("sign", f.run(t, "sign", "--manifest", manifestPath, "--out", sigPath))
+		if _, err := os.Stat(sigPath); !os.IsNotExist(err) {
+			t.Errorf("stat signature after refusing %q = %v, want file to be absent", u, err)
+		}
+		// A validly signed current manifest does not carry the entry forward.
+		f.writeSignedCurrent(t, manifestPath, manifestWith(u))
+		requireRefused("add-release --current", f.run(t, "add-release", "--current", manifestPath, "--current-signature", sigPath,
+			"--version", "1.2.3", "--binary", "ownsand-agent", "--platforms", "linux-amd64", "--artifacts", art,
+			"--url-prefix", "https://example.test/releases", "--out", out))
+		requireRefused("verify", f.run(t, "verify", "--manifest", manifestPath, "--signature", sigPath))
+
+		if b, err := os.ReadFile(out); err != nil || string(b) != "previous" {
+			t.Errorf("output after refusing %q = %q, %v; want the previous content", u, b, err)
+		}
+	}
+}

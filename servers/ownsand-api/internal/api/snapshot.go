@@ -296,11 +296,12 @@ func (s *Service) applySnapshotResultOnce(ctx context.Context, info commandInfo,
 	}
 	var missing bool
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		applied, err := applySnapshotEntryTx(ctx, tx, info.snapshotID, entry)
+		applied, err := s.applySnapshotEntryTx(ctx, tx, info.snapshotID, entry)
 		if err != nil || applied {
 			return err
 		}
-		// The guarded update also skips rows that another writer settled.
+		// The guarded update also skips rows that another writer settled
+		// and results with an unrecognized state.
 		return tx.QueryRow(ctx, "SELECT NOT EXISTS (SELECT 1 FROM snapshots WHERE snapshot_id = $1)", info.snapshotID).Scan(&missing)
 	})
 	return missing, err

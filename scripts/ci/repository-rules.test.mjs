@@ -23,6 +23,7 @@ import {
   LfsThresholdBytes,
   main,
   markdownAnchors,
+  markdownLinks,
   RootInstructionBudgetBytes,
   RuleKind,
   verifyRepositoryRules,
@@ -393,6 +394,35 @@ test("docs must be catalogued, well named and register every component", (t) => 
   ]);
 });
 
+test("catalog membership follows the document that a link reaches", (t) => {
+  const problemsOf = (target) =>
+    rulesOf(
+      fixture(t, {
+        "docs/README.md": `# Docs\n\n## Catalog\n\n- [Demo](${target})\n`,
+      }),
+    ).sort();
+  for (const target of [
+    "project-demo.md",
+    "./project-demo.md",
+    "../docs/project-demo.md",
+    "/docs/project-demo.md",
+    "project%2Ddemo.md#demo",
+  ]) {
+    assert.deepEqual(problemsOf(target), [], target);
+  }
+  const unlisted = `${RuleKind.DocsCatalog} docs/project-demo.md`;
+  assert.deepEqual(problemsOf("#catalog"), [unlisted]);
+  // A file of the same name in another directory is not the document.
+  assert.deepEqual(problemsOf("../project-demo.md"), [
+    unlisted,
+    `${RuleKind.MarkdownLink} docs/README.md`,
+  ]);
+  assert.deepEqual(problemsOf("bad%ZZ.md"), [
+    unlisted,
+    `${RuleKind.MarkdownLink} docs/README.md`,
+  ]);
+});
+
 test("app and server package names match their workspace paths", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":
@@ -474,6 +504,64 @@ test("Markdown links must resolve to a file and heading", (t) => {
   ]);
 });
 
+test("Markdown link targets come from every link syntax outside code", () => {
+  for (const [markdown, expected] of [
+    ["[a](<b.md#c>) [d](<my file.md> 'T')", ["b.md#c", "my file.md"]],
+    ["[web](<https://example.com>) [r]: x", []],
+    ["[g](guide(v2).md) (see [h](a(b(c))d))", ["guide(v2).md", "a(b(c))d"]],
+    ['[t](x.md "T") [u](y.md (T)) [v]( z.md )', ["x.md", "y.md", "z.md"]],
+    // Code holds no link.
+    ["~~~md\n[e](no.md)\n~~~\n[p](p.md)\n", ["p.md"]],
+    ["```md\n[e](no.md)\n```\n[p](p.md)\n", ["p.md"]],
+    ["> ~~~\n> [e](no.md)\n> [r]: no.md\n> ~~~\n", []],
+    ["text\n\n    [e](no.md)\n    [r]: no.md\n", []],
+    ["`[a](no.md)` ``[b](no.md) ` `` ``` [c](no.md) ```", []],
+    ["\\`[a](a.md)`", ["a.md"]],
+    // A setext heading holds its links once.
+    ["[a](a.md)\n---\n", ["a.md"]],
+    // Reference definitions, also with several lines and in containers.
+    ["[c][r].\n\n[r]: a.md\n", ["a.md"]],
+    [
+      "[r]: <my a.md> 'T'\n[s]:\n  b.md\n  \"T\"\n[t]: c.md\n",
+      ["my a.md", "b.md", "c.md"],
+    ],
+    ["## H\n[r]: a.md\n", ["a.md"]],
+    ["> [r]: a.md\n[s]: b.md\n\n- [t]: c.md\n", ["a.md", "b.md", "c.md"]],
+    ["[r]: https://example.com\n[//]: # (comment)\n", ["#"]],
+    // Not definitions: inside a paragraph, a footnote and trailing text.
+    ["text\n[r]: a.md\n", []],
+    ["[^1]: note\n", []],
+    ["[r]: a b\n", []],
+  ]) {
+    assert.deepEqual(markdownLinks(markdown), expected, markdown);
+  }
+});
+
+test("relative reference links must resolve", (t) => {
+  const source =
+    "Read [the missing contract][contract].\n\n[contract]: missing-contract.md\n";
+  const messages = (files) =>
+    verifyRepositoryRules(fixture(t, files)).map((problem) => problem.message);
+  const missing = ["link target missing-contract.md does not exist"];
+  assert.deepEqual(messages({ "AGENTS.md": source }), missing);
+  assert.deepEqual(
+    messages({ "AGENTS.md": source, "missing-contract.md": "# Contract\n" }),
+    [],
+  );
+  assert.deepEqual(
+    messages({ "AGENTS.md": "[inline](missing-contract.md)\n" }),
+    missing,
+  );
+  // The full destination is checked, not the part before a parenthesis.
+  assert.deepEqual(
+    messages({
+      "AGENTS.md": "[g](guide(v2).md)\n",
+      "guide(v2": "truncated\n",
+    }),
+    ["link target guide(v2).md does not exist"],
+  );
+});
+
 test("headings inside backtick and tilde code fences are not anchors", () => {
   for (const [markdown, expected] of [
     ["~~~md\n## In\n~~~\n## Out\n", ["out"]],
@@ -552,6 +640,32 @@ test("root-relative Markdown links resolve from the repository root", (t) => {
   );
 });
 
+test("relative Markdown links can end at the repository root", (t) => {
+  const links = [
+    "../",
+    "..",
+    "../docs/..",
+    "../docs/",
+    "../missing-directory/",
+    "../../",
+  ]
+    .map((target) => `[link](${target})`)
+    .join(" ");
+  const root = fixture(t, {
+    "README.md": "# Demo\n",
+    "docs/project-demo.md": `${baseFiles["docs/project-demo.md"]}\n${links}\n`,
+    // From a document at the root, `.` and `./` end there.
+    "AGENTS.md": "[a](.) [b](./)\n",
+  });
+  assert.deepEqual(
+    verifyRepositoryRules(root).map((problem) => problem.message),
+    [
+      "link target ../missing-directory/ does not exist",
+      "link target ../../ does not exist",
+    ],
+  );
+});
+
 test("colliding Markdown headings keep unique anchors", (t) => {
   const orders = [
     [
@@ -577,6 +691,28 @@ test("colliding Markdown headings keep unique anchors", (t) => {
       [`${RuleKind.MarkdownLink} link target #missing has no such heading`],
     );
   }
+});
+
+test("explicit HTML anchors accept both quotes and any letter case", (t) => {
+  const messages = (target) =>
+    verifyRepositoryRules(
+      fixture(t, {
+        "AGENTS.md": "[o](docs/project-demo.md#overview)\n",
+        "docs/project-demo.md": `${baseFiles["docs/project-demo.md"]}\n${target}\n`,
+      }),
+    ).map((problem) => problem.message);
+  for (const target of [
+    "<a name='overview'></a>",
+    '<A NAME="overview"></A>',
+    '<a name="overview"></a>',
+    "<a Id='overview'></a>",
+    "## Overview",
+  ]) {
+    assert.deepEqual(messages(target), [], target);
+  }
+  assert.deepEqual(messages("<a name='other'></a>"), [
+    "link target docs/project-demo.md#overview has no such heading",
+  ]);
 });
 
 test("Markdown headings with links are slugged from their text", () => {
@@ -637,6 +773,29 @@ test("setext headings define anchors", () => {
     ["    text\n---\n", []],
     ["<div>\ntext\n---\n</div>\n", []],
     ["## text\n---\n", ["text"]],
+  ]) {
+    assert.deepEqual([...markdownAnchors(markdown)], expected, markdown);
+  }
+});
+
+test("ATX headings indented by up to three spaces define anchors", () => {
+  for (const [markdown, expected] of [
+    [" ## Operating Limits\n", ["operating-limits"]],
+    ["  ## Operating Limits\n", ["operating-limits"]],
+    ["   ## Operating Limits ##\r\n", ["operating-limits"]],
+    ["text\n   # A\n", ["a"]],
+    ["## A\n   ## A\n", ["a", "a-1"]],
+    // Four spaces make indented code or continue a paragraph.
+    ["    ## A\n", []],
+    ["text\n    ## A\n", []],
+    // The content of a list item or blockquote is not a heading here.
+    ["- item\n\n  ## A\n", []],
+    ["1. item\n   ## A\n", []],
+    ["> q\n  > ## A\n", []],
+    // Neither is a comment in front matter.
+    ["---\ntitle: a\n  # A\n---\n", []],
+    ["<div>\n  ## A\n</div>\n", []],
+    ["~~~\n  ## A\n~~~\n", []],
   ]) {
     assert.deepEqual([...markdownAnchors(markdown)], expected, markdown);
   }
@@ -745,6 +904,67 @@ test("invocation policies are read with LF and CRLF line endings", (t) => {
       `line ending ${JSON.stringify(ending)}`,
     );
   }
+});
+
+test("an invocation policy counts only at its required location", (t) => {
+  const claude = "---\nname: demo\ndisable-model-invocation: true\n---\n";
+  const codex = "policy:\n  allow_implicit_invocation: false\n";
+  const implicit = "---\nname: demo\n---\n";
+  const skills = {
+    // Valid explicit-only declarations.
+    comment: [
+      claude,
+      `# c\npolicy: # c\n  # c\n  allow_implicit_invocation: false # c\n`,
+    ],
+    flow: [claude, "policy: {allow_implicit_invocation: false}\n"],
+    "after-sibling": [
+      claude,
+      "interface:\n  display_name: Demo\npolicy:\n  other: |\n    text\n  allow_implicit_invocation: false\n",
+    ],
+    // A skill that agents may start, with the same names elsewhere.
+    "implicit-misplaced": [
+      "---\nname: demo\nmetadata:\n  disable-model-invocation: true\n---\n",
+      "other:\n  allow_implicit_invocation: false\n",
+    ],
+    // The Codex setting is not under `policy`.
+    "codex-other": [claude, "other:\n  allow_implicit_invocation: false\n"],
+    "codex-top-level": [claude, "allow_implicit_invocation: false\n"],
+    "codex-deeper": [
+      claude,
+      "policy:\n  other:\n    allow_implicit_invocation: false\n",
+    ],
+    "codex-nested-flow": [
+      claude,
+      "policy: {other: {allow_implicit_invocation: false}}\n",
+    ],
+    "codex-after-policy": [
+      claude,
+      "policy:\n  other: 1\nmore:\n  allow_implicit_invocation: false\n",
+    ],
+    // The Claude setting is not top-level.
+    "claude-nested": [
+      "---\nname: demo\nmetadata:\n  disable-model-invocation: true\n---\n",
+      codex,
+    ],
+    "claude-missing": [implicit, codex],
+  };
+  const files = {};
+  for (const [name, [skill, openai]] of Object.entries(skills)) {
+    files[`.agents/skills/${name}/SKILL.md`] = skill;
+    files[`.agents/skills/${name}/agents/openai.yaml`] = openai;
+  }
+  assert.deepEqual(
+    rulesOf(fixture(t, files)),
+    [
+      "claude-missing",
+      "claude-nested",
+      "codex-after-policy",
+      "codex-deeper",
+      "codex-nested-flow",
+      "codex-other",
+      "codex-top-level",
+    ].map((name) => `${RuleKind.SkillInvocationPolicy} .agents/skills/${name}`),
+  );
 });
 
 test("SPDX headers match the license zone", (t) => {
@@ -923,6 +1143,26 @@ test("SQL money columns with a string type are reported", (t) => {
     `${RuleKind.MoneyField} servers/api/schema.sql:5`,
     `${RuleKind.MoneyField} servers/api/schema.sql:6`,
   ]);
+});
+
+test("every SQL money column is checked, whatever the line layout", (t) => {
+  const root = fixture(t, {
+    "servers/api/schema.sql":
+      "CREATE TABLE wallet (balance_usd_micros BIGINT, fee_usd NUMERIC, tax_usd_micros INT);\nCREATE TABLE ok (a_usd_micros BIGINT, b_usd_micros int8);\nCREATE TABLE split (\n  c_usd\n    NUMERIC,\n  d_usd_micros DOUBLE\n    PRECISION\n);\n",
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n",
+  });
+  assert.deepEqual(
+    verifyRepositoryRules(root).map(
+      ({ path, message }) => `${path} ${message.split(":")[0]}`,
+    ),
+    [
+      "servers/api/schema.sql:1 fee_usd",
+      "servers/api/schema.sql:1 tax_usd_micros",
+      "servers/api/schema.sql:4 c_usd",
+      "servers/api/schema.sql:6 d_usd_micros",
+    ],
+  );
 });
 
 test("only the legacy server migrations may have a goose down section", (t) => {

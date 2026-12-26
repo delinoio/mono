@@ -377,11 +377,12 @@ func (m *Manager) deleteVM(ctx context.Context, id string, cleanupTracked bool) 
 // acknowledgement dropped, or that is ending or terminal, must not commit a
 // new revision: that would recreate its deleted record file. A sandbox whose
 // saved pause or resume record is withheld must not either: a new revision
-// would supersede the withheld one and publish that record. The caller holds
-// m.mu.
+// would supersede the withheld one and publish that record. A record that is
+// withheld because the save of an earlier report failed is reportable, so that
+// the report is retried. The caller holds m.mu.
 func (m *Manager) idleReportableLocked(sb *sandbox) bool {
 	return m.sandboxes[sb.rec.SandboxID] == sb && !sb.ending && sb.snapshotPausedVM == nil && sb.rec.Live() &&
-		sb.reportedRecordLocked() == &sb.rec
+		(sb.reportedRecordLocked() == &sb.rec || sb.withheld.cause == withholdFailedIdleSave)
 }
 
 // reportIdle publishes the moved idle deadline of sb with a new revision. Tick

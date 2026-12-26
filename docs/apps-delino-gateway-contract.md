@@ -6,7 +6,7 @@ The web console lives in `oss/gateway/console/`.
 
 ## Runtime and Language
 
-The private workspace package `@apps/delino-gateway` uses React and strict TypeScript. Rsbuild compiles the entry point in `src/main.tsx` with the React plugin. The Go handler serves the document at `/` and the JavaScript bundle, stylesheet and runtime license notices under `/console/`. The executable requires no external asset host, Pages deployment or Node.js runtime.
+The private workspace package `@apps/delino-gateway` uses React and strict TypeScript. Rsbuild compiles the entry point in `src/main.tsx` with the React plugin. The Go handler serves the document at `/`, the JavaScript bundle, stylesheet and runtime license notices under `/console/`, and one text catalog for each language besides English under `/console/messages/`. The executable requires no external asset host, Pages deployment or Node.js runtime.
 
 The development and distribution builds use the `gateway_console` build tag. Missing generated assets must fail compilation. A Go-only build without that tag provides the CLI and API and returns an installation notice with HTTP 503 at `/`. Never serve directory listings, source maps or package metadata.
 
@@ -23,6 +23,8 @@ Use hashbang routes for console pages and tabs, such as `#!/provider-keys` and `
 On Overview, the Workspace health card reports that all models are healthy only when every `status.get` row is `healthy`. A `degraded` row shows the degraded and healthy counts. Without a degraded row, a `stale` or `unknown` row shows the stale, unknown and healthy counts in a non-success tone: warning when any row is stale, otherwise neutral. An empty result shows that no probe data exists yet.
 
 Keep Access available without a workspace. Use the signed-in account and current organization and team grants from `identity.list` for personal and scope actions.
+
+On Policies, the virtual key scope shows only the reply for the selected key. A new selection removes the policy of the previous key, and a late reply or error for an earlier selection changes nothing.
 
 On Policies, the guardrail card shows the guard settings of each `Inherited` entry and of `Direct` in the `policy.get` response. Show each layer separately, because allowlists of different layers intersect. Show each content rule's ID and action and every tool list entry. Show an empty allowlist as a denial of all tool calls. Show the empty state only when no layer sets a rule or restricts tools. Never render guard rule patterns on this page, including its raw JSON view, because a pattern can contain the text that it matches.
 
@@ -41,13 +43,13 @@ On Accounts, show the pools and accounts of `account.usage`:
 
 On Models, **Price changes to review** lists the open proposals of `model.review` above the catalog and appears only when there is one. Show each further rate that the proposal changes, such as a cache or tier rate. A decision sends the proposal that the row shows. If another proposal replaced it, load the reviews again and ask again.
 
-On Configuration, **Declarative workspace YAML** shows every key that `config.get` returns, because `config.preview` and `config.apply` treat the submitted YAML as the complete next configuration. Copy YAML and Preview changes use exactly the shown text, so previewing it without edits reports no changes. Quote every string that YAML could read as another value. Mask only string values under secret-like keys, so that alias, provider and priority names survive. The **Timeouts & Probes** card shows `Health.KeyCooldown`, which `config.get` returns in nanoseconds, in seconds. The shown YAML keeps the nanosecond value.
+On Configuration, **Declarative workspace YAML** shows every key that `config.get` returns, because `config.preview` and `config.apply` treat the submitted YAML as the complete next configuration. Copy YAML and Preview changes use exactly the shown text, so previewing it without edits reports no changes. Quote every string that YAML could read as another value. Mask only string values under secret-like keys, so that alias, provider and priority names survive. The **Timeouts & Probes** card shows `Health.KeyCooldown`, which `config.get` returns in nanoseconds, in seconds. The shown YAML keeps the nanosecond value. **Revision history** loads `config.history` when its tab first opens and again after the page data refreshes, so that a confirmed apply or rollback appears without leaving the page. It keeps the shown list until the reply arrives and ignores a superseded reply.
 
 `alias.set` replaces the whole alias. When the operator edits an alias, send its stored settings that the form does not show, including `LocalOnly`, `Strategy`, `Rules` and the other route fields. Route settings move with their route. Turning on the free flag removes the hidden nonzero price overrides of that route. Do not submit an edit that leaves a routing rule without a route for its model. A route names a provider or an account pool. The form for a pool route hides the provider key and drops the stored fields that such a route cannot have. The alias list shows the name of the pool in place of the provider.
 
 On Policies, the **Queue & priority** card shows the queue depth (`Queue.Depth`) and the maximum wait (`Queue.MaxWaitSeconds`) that `policy.get` returns, in both the workspace and the virtual key scope. A zero or missing value shows `Default`.
 
-On Virtual keys, a `key.list` rotation with the status `scheduled` or `unconfirmed` is pending. Count it in **Scheduled rotations**, use its time for **Next:** and show `Scheduled · <time>` in its row unless the key is revoked.
+On Virtual keys, a `key.list` rotation with the status `scheduled` or `unconfirmed` is pending. Count it in **Scheduled rotations**, use the earliest such instant for **Next:**, whatever its UTC offset or fraction width, and show `Scheduled · <time>` in its row unless the key is revoked.
 
 On Usage, group the breakdown by the selected **Group by** dimension. Before **Apply**, group the loaded records by their value for that dimension and put records without a value under `unknown`. The table title, key column and counts name the same dimension.
 
@@ -55,7 +57,7 @@ Send `CreateOnly: true` on both provider creation forms. The gateway checks the 
 
 On Agent runs, the trace of the selected run lists every tool call that `run.get` returns in `Tools`. Show the tool name, outcome, duration, time, request link and the run that reported the call. Show the rule of a call that has one and use the danger style for a blocked call. Never show tool arguments or results. A trace without tool calls has no tool section.
 
-Keep the navigation and forms in sync with every v1 management action. Offer Hybrid controls to the installation owner on Access. Require both workspace management and credential management for restore and rollback. Keep confirmations bound to the exact preview input. Head the result of a confirmed apply, rollback or restore **Result**, so that it does not read as a preview. Show model comparisons and Playground results side by side. When a Playground result has a status other than 200, mark its card as failed and show the status and code.
+Keep the navigation and forms in sync with every v1 management action. Offer Hybrid controls to the installation owner on Access. On the Hybrid tab, list every held delivery that `hybrid.status` names in `HeldIDs`, each with its own retry control; `Held` is only their count. Require both workspace management and credential management for restore and rollback. Keep confirmations bound to the exact preview input. Head the result of a confirmed apply, rollback or restore **Result**, so that it does not read as a preview. Show model comparisons and Playground results side by side. When a Playground result has a status other than 200, mark its card as failed and show the status and code.
 
 ### Hosted use
 
@@ -65,9 +67,17 @@ With a host, the console sends each request to the host's origin with only a bea
 
 The self-hosted build sets no host. Its pages and same-origin requests stay as this contract describes them.
 
+## Localization
+
+The console follows the [localization contract](repository-localization-contract.md#react-apps) for the languages, the selection and the translation workflow. The language menu is in the top bar, also on the sign-in card. It lists each language by its native name. If a catalog cannot load, the current language stays and the menu names the language that failed. A message that is already on the screen, such as the reason of a failed request, stays in its language until the next action.
+
+Keep every user-visible text of the console in the source catalog `i18n/messages/en.json`, not in components. `src/i18n.ts` returns the texts. Page names in routes, `Page` values, action names, field names, permissions, roles and values from the gateway are identifiers. They stay in English. Text that the gateway returns is shown as received. Format numbers, dates and amounts with `Intl` for the selected language. Amounts stay in US dollars.
+
+A [host](#hosted-use) wraps the pages in `ConsoleLanguage` with its own language state, whose catalogs include the catalogs of the console. Without it, the pages are in English and show no language menu.
+
 ## Storage
 
-For local password login, store only the session ID in the tab's session storage. The browser sends the matching HttpOnly cookie to the management endpoint. On reload or history restoration, fetch the current directory and permissions with `identity.list`. Clear the ID on sign-out, self-revocation or authentication failure. If tab storage is unavailable, keep the ID in memory for the current page.
+The browser keeps the selected language under the `localStorage` keys of the localization contract. For local password login, store only the session ID in the tab's session storage. The browser sends the matching HttpOnly cookie to the management endpoint. On reload or history restoration, fetch the current directory and permissions with `identity.list`. Clear the ID on sign-out, self-revocation or authentication failure. If tab storage is unavailable, keep the ID in memory for the current page.
 
 Keep bearer tokens and temporary secrets in memory only. Never cache authenticated responses.
 
@@ -81,13 +91,13 @@ Display sanitized errors. Omit request payloads and key material from telemetry.
 
 ## Build and Test
 
-Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway` and `pnpm test` from the root. Node tests check the operation definitions against the management schema. Rstest and Testing Library exercise React flows in Happy DOM. The Gateway workspace test builds the console first and checks the bundled handler. Run `go test ./oss/gateway/console` for the API-only build. Check focus, Escape, keyboard and screen reader behavior.
+Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway` and `pnpm test` from the root. The `test` script runs `delino-i18n check` and Rstest. The tests check the operation definitions against the management schema and exercise React flows with Testing Library in Happy DOM. The Gateway workspace test builds the console first and checks the bundled handler. Run `go test ./oss/gateway/console` for the API-only build. Check focus, Escape, keyboard and screen reader behavior.
 
 For live edits, run `PORTLESS=0 pnpm dev` with the [Gateway settings](servers-delino-gateway-contract.md#build-and-test) and the default development address. Open `http://127.0.0.1:13801`. The Rsbuild development and preview servers proxy the management call to `http://127.0.0.1:13800`. To run just the frontend against that listener, use `pnpm --filter @apps/delino-gateway dev` or, after a build, `pnpm --filter @apps/delino-gateway preview`.
 
 ## Dependencies and Integrations
 
-React, React DOM, TypeScript, Rsbuild, Go embed and the management protocol.
+React, React DOM, `delino-i18n`, TypeScript, Rsbuild, Go embed and the management protocol.
 
 ## Change Triggers
 

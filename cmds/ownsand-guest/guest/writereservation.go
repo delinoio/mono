@@ -37,9 +37,10 @@ func (r *writeReservation) file() string {
 	return siblingPath(r.Dir, writeSeedName)
 }
 
-// stageLink exposes the reserved object at the staging path. Tests interrupt
-// or fail this operation to exercise the initialization boundary.
-var stageLink = os.Link
+// stageLink exposes the reserved object at the staging path, in the pinned
+// destination directory on platforms that pin one. Tests interrupt or fail this
+// operation to exercise the initialization boundary.
+var stageLink = linkStaging
 
 // reservationIdentityOfFile lets tests interrupt the metadata lookup just
 // after mkdir and before the reservation identity can be recorded.
@@ -141,12 +142,16 @@ func (m *writeManager) createStagingIn(e *writeEntry, parent, workspacePath stri
 		m.logger.Warn("save write intent failed", "write_id", e.id, "error", sanitizedError(err))
 		return err
 	}
-	if err := stageLink(e.reservation.file(), e.tmp); err != nil {
+	// Pin before linking, so that the link is never outside the handle that
+	// cleanup uses when the destination directory moves.
+	if err := m.pinStagingDir(e, parent); err != nil {
+		return err
+	}
+	if err := stageLink(e.reservation.file(), e.stageDir, e.tmp); err != nil {
 		return err
 	}
 
 	linked = true
-	m.pinStagingDir(e, parent)
 	err = seed.Close()
 	seed = nil
 	if err != nil {

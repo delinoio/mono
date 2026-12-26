@@ -557,7 +557,7 @@ func TestProcessPauseAcceptsExitedWorkers(t *testing.T) {
 	}
 	waitState(t, "worker that exited during confirmation", child, "")
 	// A listing with no members of a discovered group satisfies confirmation.
-	if err := target.waitWorkersStopped(context.Background(), []int{-1}); err != nil {
+	if _, err := target.waitWorkersStopped(context.Background(), []int{-1}); err != nil {
 		t.Fatalf("confirm an empty process group: %v", err)
 	}
 }
@@ -762,7 +762,7 @@ func TestWaitWorkersStoppedEnforcesAbsoluteDeadline(t *testing.T) {
 				Context:  context.Background(),
 				deadline: time.Now().Add(-time.Second),
 			}
-			err := target.waitWorkersStopped(expired, []int{group})
+			_, err := target.waitWorkersStopped(expired, []int{group})
 			if !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("waitWorkersStopped after the deadline = %v, want context.DeadlineExceeded", err)
 			}
@@ -781,7 +781,7 @@ func TestWaitWorkersStoppedEnforcesAbsoluteDeadline(t *testing.T) {
 		target.listProcesses = func(context.Context) ([]process, error) { return nil, nil }
 		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 		defer cancel()
-		if err := target.waitWorkersStopped(ctx, []int{-1}); err != nil {
+		if _, err := target.waitWorkersStopped(ctx, []int{-1}); err != nil {
 			t.Fatalf("waitWorkersStopped inside the deadline = %v, want nil", err)
 		}
 	})

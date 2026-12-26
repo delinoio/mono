@@ -117,7 +117,7 @@ async function start() {
 
 describe("sandbox Delete confirmation across a read failure", () => {
   test(
-    "a full error closes the confirmation, so a successful Retry does not reopen it",
+    "a full error closes the confirmation, so a later successful read does not reopen it",
     async () => {
       const { state, open, refetch } = await start();
       await open();
@@ -127,10 +127,9 @@ describe("sandbox Delete confirmation across a read failure", () => {
       await screen.findByRole("alert", undefined, WAIT);
       expect(screen.queryByRole("alertdialog")).toBeNull();
 
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       state.failWith = null;
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-      });
+      await refetch();
       await screen.findByRole("button", { name: "Delete" }, WAIT);
       expect(screen.queryByRole("alertdialog")).toBeNull();
       expect(state.deletes).toBe(0);

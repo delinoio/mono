@@ -11,6 +11,7 @@ import {
   isZeroTime,
   redactValue,
 } from "./format";
+import { plural, t } from "./i18n";
 import { display, type Values } from "./operations";
 import { Badge, RawJsonDetails } from "./ui";
 
@@ -49,13 +50,36 @@ export interface RunTrace {
   Usage?: unknown;
 }
 
-export function runState(run: RunRecord): { label: string; tone: BadgeTone } {
+export enum RunPhase {
+  Running = "running",
+  Blocked = "blocked",
+  Confirmed = "confirmed",
+}
+
+export function runState(run: RunRecord): {
+  phase: RunPhase;
+  label: string;
+  tone: BadgeTone;
+} {
   const confirmed = !isZeroTime(run.ConfirmedAt);
   const blocked = !isZeroTime(run.StoppedAt);
   if (confirmed)
-    return { label: "Termination confirmed", tone: BadgeTone.Success };
-  if (blocked) return { label: "Gateway blocked", tone: BadgeTone.Danger };
-  return { label: "Running", tone: BadgeTone.Accent };
+    return {
+      phase: RunPhase.Confirmed,
+      label: t("run.confirmed"),
+      tone: BadgeTone.Success,
+    };
+  if (blocked)
+    return {
+      phase: RunPhase.Blocked,
+      label: t("run.blocked"),
+      tone: BadgeTone.Danger,
+    };
+  return {
+    phase: RunPhase.Running,
+    label: t("run.running"),
+    tone: BadgeTone.Accent,
+  };
 }
 
 export function RunTree({ runs }: { runs: RunRecord[] }) {
@@ -108,7 +132,7 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
             item.Alias ||
             (item.Provider
               ? `${item.Provider} / ${item.ID}`
-              : `Item ${index + 1}`),
+              : t("result.itemNumber", { number: index + 1 })),
         );
         const text =
           typeof item.Output === "string"
@@ -132,7 +156,7 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
               <dl className="kv-compact">
                 {item.Context != null && (
                   <div className="kv-row">
-                    <dt>Context</dt>
+                    <dt>{t("common.context")}</dt>
                     <dd className="cell-numeric">
                       {formatNumber(item.Context)}
                     </dd>
@@ -140,7 +164,7 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
                 )}
                 {item.InputUSD != null && (
                   <div className="kv-row">
-                    <dt>Input / 1M</dt>
+                    <dt>{t("common.input1m")}</dt>
                     <dd className="cell-numeric">
                       {formatPerMillionUSD(item.InputUSD)}
                     </dd>
@@ -148,7 +172,7 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
                 )}
                 {item.OutputUSD != null && (
                   <div className="kv-row">
-                    <dt>Output / 1M</dt>
+                    <dt>{t("common.output1m")}</dt>
                     <dd className="cell-numeric">
                       {formatPerMillionUSD(item.OutputUSD)}
                     </dd>
@@ -156,7 +180,7 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
                 )}
                 {Array.isArray(item.Features) && item.Features.length > 0 && (
                   <div className="kv-row">
-                    <dt>Features</dt>
+                    <dt>{t("result.features")}</dt>
                     <dd className="pill-list">
                       {(item.Features as unknown[]).map((f, i) => (
                         <Badge key={i}>{String(f)}</Badge>
@@ -166,14 +190,14 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
                 )}
                 {item.Stale !== undefined && (
                   <div className="kv-row">
-                    <dt>Freshness</dt>
+                    <dt>{t("common.freshness")}</dt>
                     <dd>
                       <Badge
                         tone={
                           item.Stale ? BadgeTone.Warning : BadgeTone.Success
                         }
                       >
-                        {item.Stale ? "Stale" : "Fresh"}
+                        {item.Stale ? t("common.stale") : t("common.fresh")}
                       </Badge>
                     </dd>
                   </div>
@@ -184,7 +208,7 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
                 <div className="row">
                   {failed && (
                     <Badge tone={BadgeTone.Danger}>
-                      {["Failed", item.Status, item.Code]
+                      {[t("common.failed"), item.Status, item.Code]
                         .filter(Boolean)
                         .join(" · ")}
                     </Badge>
@@ -193,7 +217,11 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
                     <Badge mono>{formatDuration(item.DurationMS)}</Badge>
                   )}
                   {typeof item.Tokens === "number" && (
-                    <Badge mono>{formatNumber(item.Tokens)} tok</Badge>
+                    <Badge mono>
+                      {t("result.tokens", {
+                        tokens: formatNumber(item.Tokens),
+                      })}
+                    </Badge>
                   )}
                   {typeof item.MicroUSD === "number" && (
                     <Badge tone={BadgeTone.Accent} mono>
@@ -226,9 +254,9 @@ export function ResultContent({ method, data, oneTime, inspect }: Props) {
     const trace = data as RunTrace;
     return (
       <>
-        <h3>Run tree</h3>
+        <h3>{t("common.runTree")}</h3>
         <RunTree runs={trace.Runs} />
-        <h3>Timeline</h3>
+        <h3>{t("common.timeline")}</h3>
         <div className="timeline-list">
           {trace.Timeline?.map((item, index) => (
             <article className="timeline-item" key={index}>
@@ -252,7 +280,7 @@ export function ResultContent({ method, data, oneTime, inspect }: Props) {
             </article>
           ))}
         </div>
-        <h3>Tool calls and usage</h3>
+        <h3>{t("result.toolCallsAndUsage")}</h3>
         <pre className="code-block">
           {display({ Tools: trace.Tools, Usage: trace.Usage })}
         </pre>
@@ -272,17 +300,19 @@ export function ResultContent({ method, data, oneTime, inspect }: Props) {
       <div className="section-stack">
         {warnings.length > 0 && (
           <div className="notice notice-warning">
-            {warnings.length} warning or unsupported option
-            {warnings.length === 1 ? "" : "s"} detected. Review before applying.
+            {plural(
+              "result.warningOrUnsupportedOptionsDetectedCount",
+              warnings.length,
+            )}
           </div>
         )}
         <dl className="kv-grid">
           <div className="kv-item">
-            <dt>Proposed routes</dt>
+            <dt>{t("result.proposedRoutes")}</dt>
             <dd>{routes.length}</dd>
           </div>
           <div className="kv-item">
-            <dt>Warnings / conflicts</dt>
+            <dt>{t("result.warningsConflicts")}</dt>
             <dd>{warnings.length}</dd>
           </div>
         </dl>
@@ -297,8 +327,7 @@ export function ResultContent({ method, data, oneTime, inspect }: Props) {
     <>
       {oneTime && (
         <p className="notice notice-warning">
-          Store this token securely. You cannot retrieve it after closing this
-          dialog.
+          {t("result.storeThisTokenSecurelyYou")}
         </p>
       )}
       {token && (
@@ -310,12 +339,14 @@ export function ResultContent({ method, data, oneTime, inspect }: Props) {
               className="small"
               onClick={() => copyValue(token)}
             >
-              {copyState === CopyState.Copied ? "Copied" : "Copy"}
+              {copyState === CopyState.Copied
+                ? t("common.copied")
+                : t("common.copy")}
             </button>
           </div>
           {copyState === CopyState.Failed && (
             <p className="notice" role="alert">
-              Could not copy automatically. Select and copy the token manually.
+              {t("result.couldNotCopyAutomaticallySelect")}
             </p>
           )}
         </>

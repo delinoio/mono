@@ -62,6 +62,9 @@ type Config struct {
 	// setClock changes the system clock; nil means setSystemClock. Tests
 	// replace it so that they never change the host clock.
 	setClock func(time.Time) error
+	// execKillGrace replaces KillGrace. Tests shorten it; zero means
+	// KillGrace.
+	execKillGrace time.Duration
 	// KeepaliveInterval defaults to DefaultKeepaliveInterval.
 	KeepaliveInterval time.Duration
 	// SweepInterval is how often expired operations are removed; it
@@ -99,7 +102,8 @@ var _ ownsandv1connect.GuestServiceHandler = (*Server)(nil)
 // that a second helper never deletes the snapshots of a running one. Then it
 // clears read snapshots of an earlier process and registers the unfinished
 // writes that an earlier process recorded, so that the sweep removes their
-// staging files. The caller must call Close to release the lock.
+// staging files. On Linux it also resumes the timeouts of the commands that an
+// earlier process left running. The caller must call Close to release the lock.
 func New(cfg Config) (*Server, error) {
 	if cfg.StateDir == "" {
 		return nil, errors.New("guest: state directory is required")
@@ -139,11 +143,18 @@ func New(cfg Config) (*Server, error) {
 		lock.release()
 		return nil, err
 	}
+	execs := newExecManager(cfg.Now, cfg.Logger)
+	execs.records = openExecRecords(cfg.StateDir, cfg.Logger)
+	if cfg.execKillGrace > 0 {
+		execs.killGrace = cfg.execKillGrace
+	}
+	// Enforce the timeouts of the commands that an earlier helper left.
+	execs.recoverTimeouts()
 	return &Server{
 		cfg:    cfg,
 		logger: cfg.Logger,
 		now:    cfg.Now,
-		execs:  newExecManager(cfg.Now, cfg.Logger),
+		execs:  execs,
 		reads:  reads,
 		writes: writes,
 		lock:   lock,

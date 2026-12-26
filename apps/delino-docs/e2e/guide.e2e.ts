@@ -19,6 +19,13 @@ interface ColorKit {
   over(foreground: Rgba, background: Rgba): Rgba;
   stops(image: string): Rgba[];
   ratio(foreground: Rgba, background: Rgba): number;
+  effectiveOpacity(element: Element): number;
+  renderedRatio(
+    foreground: Rgba,
+    surface: Rgba,
+    page: Rgba,
+    opacity: number,
+  ): number;
 }
 
 describe("guide", () => {
@@ -2428,7 +2435,40 @@ describe("brand colors", () => {
           (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
         );
       };
-      const kit: ColorKit = { parse, resolve, over, stops, ratio };
+      // Every element composites its whole subtree as a group, so a faded
+      // ancestor fades the element even when its own opacity stays 1.
+      const effectiveOpacity = (element: Element) => {
+        let opacity = 1;
+        for (
+          let node: Element | null = element;
+          node;
+          node = node.parentElement
+        ) {
+          opacity *= Number(getComputedStyle(node).opacity);
+        }
+        return opacity;
+      };
+      // Contrast as painted: group opacity fades the foreground and the
+      // surface under it toward the opaque page behind the faded group. The
+      // surface must be opaque.
+      const renderedRatio = (
+        foreground: Rgba,
+        surface: Rgba,
+        page: Rgba,
+        opacity: number,
+      ) => {
+        const fade = (color: Rgba) => over({ ...color, a: opacity }, page);
+        return ratio(fade(over(foreground, surface)), fade(surface));
+      };
+      const kit: ColorKit = {
+        parse,
+        resolve,
+        over,
+        stops,
+        ratio,
+        effectiveOpacity,
+        renderedRatio,
+      };
       (window as unknown as { colorKit: ColorKit }).colorKit = kit;
       return true;
     };
@@ -2505,6 +2545,28 @@ describe("brand colors", () => {
     await browser.evaluate(installColorKit());
   };
 
+  // Fades the wrapper of each matched element, or restores it with an empty
+  // value. The element keeps its own computed colors, so only a check that
+  // applies ancestor opacity can see the change.
+  const setWrapperOpacity = (
+    browser: WebFixtures["browser"],
+    selector: string,
+    opacity: string,
+  ) =>
+    browser.evaluate(
+      ({ selector, opacity }) => {
+        const elements = document.querySelectorAll(selector);
+        if (elements.length === 0) {
+          throw new Error(`Nothing matches ${selector}`);
+        }
+        for (const element of elements) {
+          element.parentElement!.style.opacity = opacity;
+        }
+        return true;
+      },
+      { selector, opacity },
+    );
+
   for (const colorScheme of ["light", "dark"] as const) {
     for (const { platform, label, shortcut } of [
       { platform: "MacIntel", label: "⌘K", shortcut: "Meta+k" },
@@ -2541,26 +2603,39 @@ describe("brand colors", () => {
             const { colorKit: kit } = window as unknown as {
               colorKit: ColorKit;
             };
-            const { color, backgroundColor, opacity } =
-              getComputedStyle(element);
-            const surface = kit.over(
-              kit.parse(backgroundColor),
-              kit.resolve("--rp-c-bg"),
-            );
+            const { color, backgroundColor } = getComputedStyle(element);
+            const page = kit.resolve("--rp-c-bg");
+            const surface = kit.over(kit.parse(backgroundColor), page);
+            const opacity = kit.effectiveOpacity(element);
             return {
-              opacity: Number(opacity),
-              contrast: kit.ratio(kit.over(kit.parse(color), surface), surface),
+              color,
+              backgroundColor,
+              opacity,
+              contrast: kit.renderedRatio(
+                kit.parse(color),
+                surface,
+                page,
+                opacity,
+              ),
             };
           }, selector);
         await expect.poll(async () => (await readStyle()).opacity).toBe(1);
-        const { contrast } = await readStyle();
+        const stock = await readStyle();
         expect(
-          contrast,
+          stock.contrast,
           `${label} in ${colorScheme} mode`,
         ).toBeGreaterThanOrEqual(4.5);
         await app.screenshot(
           `search-shortcut-${label === "⌘K" ? "cmd" : "ctrl"}-${colorScheme}`,
         );
+
+        await setWrapperOpacity(browser, selector, "0.01");
+        const faded = await readStyle();
+        expect(faded.color).toBe(stock.color);
+        expect(faded.backgroundColor).toBe(stock.backgroundColor);
+        expect(faded.contrast).toBeLessThan(4.5);
+        await setWrapperOpacity(browser, selector, "");
+        await expect.poll(async () => (await readStyle()).opacity).toBe(1);
 
         await browser.keyboard.press(shortcut);
         await expect(
@@ -2582,18 +2657,20 @@ describe("brand colors", () => {
           }
           const foreground = getComputedStyle(title).color;
           const background = getComputedStyle(link).backgroundColor;
-          const surface = kit.over(
-            kit.parse(background),
-            kit.resolve("--rp-c-bg"),
-          );
+          const page = kit.resolve("--rp-c-bg");
+          const surface = kit.over(kit.parse(background), page);
+          const opacity = kit.effectiveOpacity(title);
           return {
             title: title.textContent?.trim(),
             current: Boolean(link.closest(".rp-suggest-item--current")),
             foreground,
             background,
-            contrast: kit.ratio(
-              kit.over(kit.parse(foreground), surface),
+            opacity,
+            contrast: kit.renderedRatio(
+              kit.parse(foreground),
               surface,
+              page,
+              opacity,
             ),
           };
         },
@@ -2618,12 +2695,15 @@ describe("brand colors", () => {
         .getByRole("combobox", "Search", { exact: true })
         .fill("hardware");
       const readResults = () => browser.evaluate(readSearchResults());
+      // The panel fades in, so wait for the results to be fully painted too.
       await expect
         .poll(async () => {
-          const titles = (await readResults()).map((result) => result.title);
+          const results = await readResults();
+          const titles = results.map((result) => result.title);
           return (
             titles.includes("Introduction") &&
-            titles.includes("Getting started")
+            titles.includes("Getting started") &&
+            results.every((result) => result.opacity === 1)
           );
         })
         .toBe(true);
@@ -2650,6 +2730,15 @@ describe("brand colors", () => {
         for (const result of results) {
           expect(result.contrast).toBeGreaterThanOrEqual(4.5);
         }
+      }
+
+      await setWrapperOpacity(browser, ".rp-suggest-item__title", "0.01");
+      const faded = await readResults();
+      expect(faded).toHaveLength(after.length);
+      for (const [index, result] of faded.entries()) {
+        expect(result.foreground).toBe(after[index]?.foreground);
+        expect(result.background).toBe(after[index]?.background);
+        expect(result.contrast).toBeLessThan(4.5);
       }
     });
   }
@@ -2686,9 +2775,10 @@ describe("brand colors", () => {
       const text = kit.parse(getComputedStyle(link).color);
       const hover = kit.parse(getComputedStyle(title).backgroundColor);
       const expected = kit.resolve("--rp-c-overview-group-bg-hover");
+      const opacity = kit.effectiveOpacity(link);
       const ratioOverSurface = (surface: string) => {
-        const background = kit.over(hover, kit.resolve(surface));
-        return kit.ratio(kit.over(text, background), background);
+        const page = kit.resolve(surface);
+        return kit.renderedRatio(text, kit.over(hover, page), page, opacity);
       };
       const key = ({ r, g, b, a }: Rgba) =>
         [r, g, b, a].map((value) => value.toFixed(3)).join(",");
@@ -2696,6 +2786,8 @@ describe("brand colors", () => {
         // True once the title background transition reached its end value.
         settled: link.matches(":hover") && key(hover) === key(expected),
         textMatchesBrand: key(text) === key(kit.resolve("--rp-c-brand")),
+        text: key(text),
+        hover: key(hover),
         ratioOverBg: ratioOverSurface("--rp-c-bg"),
         ratioOverBgSoft: ratioOverSurface("--rp-c-bg-soft"),
       };
@@ -2719,17 +2811,7 @@ describe("brand colors", () => {
         const backing = stops.some((stop) => stop.a < 1)
           ? kit.parse(style.backgroundColor)
           : null;
-        // Every ancestor composites its whole subtree, so a faded wrapper
-        // fades the button even when the button's own opacity stays 1. This
-        // uses the same traversal as the wordmark reader.
-        let effectiveOpacity = 1;
-        for (
-          let node: Element | null = button;
-          node;
-          node = node.parentElement
-        ) {
-          effectiveOpacity *= Number(getComputedStyle(node).opacity);
-        }
+        const effectiveOpacity = kit.effectiveOpacity(button);
 
         return {
           label,
@@ -3073,16 +3155,8 @@ describe("brand colors", () => {
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
         const stops = kit.stops(getComputedStyle(element).backgroundImage);
         // The rendered alpha of a gradient stop also depends on the element's
-        // own opacity and on the opacity of every ancestor, because each of
-        // them composites the whole subtree.
-        let opacity = 1;
-        for (
-          let node: Element | null = element;
-          node;
-          node = node.parentElement
-        ) {
-          opacity *= Number(getComputedStyle(node).opacity);
-        }
+        // own opacity and on the opacity of every ancestor.
+        const opacity = kit.effectiveOpacity(element);
         const renderedStops = stops.map((stop) => ({
           ...stop,
           a: stop.a * opacity,
@@ -3132,6 +3206,7 @@ describe("brand colors", () => {
       }
       const text = kit.parse(style.color);
       const border = kit.parse(style.borderTopColor);
+      const opacity = kit.effectiveOpacity(link);
       const join = ({ r, g, b }: Rgba) => [r, g, b].join(",");
       return {
         hovered: link.matches(":hover"),
@@ -3143,8 +3218,8 @@ describe("brand colors", () => {
         borderWidth: parseFloat(style.borderTopWidth),
         borderStyle: style.borderTopStyle,
         brandDark: join(kit.resolve("--rp-c-brand-dark")),
-        textRatio: kit.ratio(kit.over(text, background), background),
-        borderRatio: kit.ratio(kit.over(border, background), background),
+        textRatio: kit.renderedRatio(text, background, background, opacity),
+        borderRatio: kit.renderedRatio(border, background, background, opacity),
       };
     };
 
@@ -3476,6 +3551,15 @@ describe("brand colors", () => {
       expect(stock.textRatio).toBeGreaterThanOrEqual(4.5);
       expect(stock.borderRatio).toBeGreaterThanOrEqual(3);
 
+      await setWrapperOpacity(browser, ".rp-not-found__home-link", "0.01");
+      const faded = await readSettledNotFoundLink(browser);
+      expectNotFoundLinkBorderPainted(faded);
+      expect(faded.color).toBe(brand);
+      expect(faded.borderColor).toBe(brand);
+      expect(faded.textRatio).toBeLessThan(4.5);
+      expect(faded.borderRatio).toBeLessThan(3);
+      await setWrapperOpacity(browser, ".rp-not-found__home-link", "");
+
       // A zero-width border keeps the stock border color and contrast, so the
       // painted-border check must reject it. The later overrides reset the
       // width, which restores the stock border.
@@ -3529,6 +3613,15 @@ describe("brand colors", () => {
       expect(hovered.textMatchesBrand).toBe(true);
       expect(hovered.ratioOverBg).toBeGreaterThanOrEqual(4.5);
       expect(hovered.ratioOverBgSoft).toBeGreaterThanOrEqual(4.5);
+
+      const link = ".rp-overview-group__item__title__link";
+      await setWrapperOpacity(browser, link, "0.01");
+      const faded = await browser.evaluate(readOverviewHover());
+      expect(faded.text).toBe(hovered.text);
+      expect(faded.hover).toBe(hovered.hover);
+      expect(faded.ratioOverBg).toBeLessThan(4.5);
+      expect(faded.ratioOverBgSoft).toBeLessThan(4.5);
+      await setWrapperOpacity(browser, link, "");
 
       await browser.evaluate(() => {
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };

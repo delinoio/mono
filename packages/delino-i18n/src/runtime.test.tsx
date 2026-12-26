@@ -1466,6 +1466,57 @@ describe("createI18n", () => {
     expect(reads[0]!()).toEqual({ lang: "fr", generation: 5 });
   });
 
+  it.each([
+    ["record", "pt-BR", "pt-br"],
+    ["record", "PT-BR", "pt-br"],
+    ["record", "pt-br", "pt-br"],
+    ["legacy value", "pt-BR", "pt-br"],
+    ["record", "pt-PT", "en"],
+  ])(
+    "restores a saved %s %s as %s after the registry casing changes",
+    async (form, saved, expected) => {
+      const persisted: Array<[string, number, unknown]> = [];
+      const loaded: string[] = [];
+      const { loadInitialLanguage } = createI18n({
+        registry: {
+          sourceLang: "en",
+          locales: [
+            { lang: "en", label: "English" },
+            { lang: "pt-br", label: "Português (Brasil)" },
+          ],
+        },
+        source,
+        storageKey: "test.language",
+        load: async (lang) => {
+          loaded.push(lang);
+          return { greeting: "Olá {name}" };
+        },
+        persistEffectiveLanguage: async (lang, generation, latest) => {
+          persisted.push([lang, generation, latest()]);
+        },
+      });
+      if (form === "record")
+        localStorage.setItem(
+          "test.language.selection",
+          JSON.stringify({ lang: saved, generation: 7 }),
+        );
+      else {
+        localStorage.setItem("test.language", saved);
+        localStorage.setItem("test.language.generation", "7");
+      }
+
+      const initial = await loadInitialLanguage(["en-US"]);
+      // An unregistered saved language falls back to the browser languages.
+      const generation = expected === "en" ? 0 : 7;
+      expect(initial.lang).toBe(expected);
+      expect(loaded).toEqual(expected === "en" ? [] : [expected]);
+      expect(document.documentElement.lang).toBe(expected);
+      expect(persisted).toEqual([
+        [expected, generation, { lang: expected, generation }],
+      ]);
+    },
+  );
+
   it("persists the generation observed before the catalog loads", async () => {
     const persisted: Array<[string, number]> = [];
     let release: (() => void) | undefined;

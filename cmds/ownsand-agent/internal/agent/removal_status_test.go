@@ -16,6 +16,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/testcp"
+	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
@@ -154,4 +155,74 @@ func TestInterruptedRemovalRenewsStatusWhileConfirmationRetries(t *testing.T) {
 			requireNoStatusFile(t, st)
 		})
 	}
+}
+
+// A restarted agent that continues an interrupted removal runs no statusLoop,
+// and an attempt whose local clean-up fails ends the process. Each attempt
+// writes status.json, so a device that stays enrolled across the service
+// manager's restarts reports a fresh status.
+func TestInterruptedRemovalRenewsStatusAcrossFailedCleanups(t *testing.T) {
+	cp := testcp.New(t)
+	st, id := enrollDevice(t, cp)
+
+	// A failed create that keeps its VM gives the removal a sandbox whose
+	// deletion fails.
+	var rt *retainedCreateRuntime
+	seed := newAgent(t, cp, st, id, func(o *Options) {
+		rt = &retainedCreateRuntime{Runtime: o.Runtime, failDeletes: 4}
+		o.Runtime = rt
+	})
+	sandboxID, _ := uuidv7.NewString()
+	seed.Sandboxes.SetLimits(limits)
+	if _, err := seed.Sandboxes.Create(t.Context(), createCommand(sandboxID).GetCreateSandbox()); err == nil {
+		t.Fatal("create succeeded, want the injected failure")
+	}
+	seed.shutdown()
+
+	lastConnected := time.Now().Add(-2 * time.Hour).UTC()
+	previous := time.Now().Add(-time.Hour)
+	if err := st.SaveStatus(Status{DeviceID: id.DeviceID, LastConnected: lastConnected, UpdatedAt: previous}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateAgent(func(s *store.AgentState) error {
+		s.Removal = store.RemovalRecord{NoticeReceived: true}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cp.MarkRemoved(id.DeviceID)
+
+	restart := func(o *Options) { o.Runtime = rt }
+	failed := 0
+	for ; ; failed++ {
+		h := startAgent(t, cp, st, id, newAgent(t, cp, st, id, restart))
+		var err error
+		select {
+		case err = <-h.errc:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the removal attempt did not return")
+		}
+		if errors.Is(err, ErrRemoved) {
+			break
+		}
+		if err == nil || failed > 10 {
+			t.Fatalf("removal attempt %d = %v, want a failed clean-up", failed+1, err)
+		}
+		if state := loadAgentState(t, st, "after a failed clean-up"); !state.Removal.NoticeReceived || state.Removal.CleanupDone {
+			t.Fatalf("removal record after a failed clean-up: %+v", state.Removal)
+		}
+		var s Status
+		if err := st.LoadStatus(&s); err != nil {
+			t.Fatal(err)
+		}
+		if s.DeviceID != id.DeviceID || !s.UpdatedAt.After(previous) || !s.LastConnected.Equal(lastConnected) {
+			t.Fatalf("status after failed attempt %d = %+v, want one newer than %v", failed+1, s, previous)
+		}
+		previous = s.UpdatedAt
+	}
+	if failed < 2 {
+		t.Fatalf("failed clean-up attempts = %d, want successive failures", failed)
+	}
+	requireEmptyStateDir(t, st)
+	requireNoStatusFile(t, st)
 }

@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   Code,
   ConnectError,
@@ -33,7 +40,7 @@ import {
   TEST_SETUP_MS,
   holdingTransport,
   renderConsole,
-  usageTableName,
+  USAGE_TABLE_NAME,
 } from "./test-support.tsx";
 
 /** The longest wait for one condition; a loaded CI runner needs more than one second. */
@@ -42,6 +49,10 @@ const UNLINK_ERROR_WAIT_MS = 3_000;
 
 const ADMIN = "user-admin-jun";
 const SETTINGS = `/orgs/${MOCK_IDS.acme}/settings?tab=billing`;
+/** The UTC month boundary that the account change crosses. */
+const JANUARY_MS = Date.UTC(2027, 0, 1);
+/** Long enough that the console's rollover timer does not fire in a test. */
+const BEFORE_JANUARY_MS = JANUARY_MS - 3_600_000;
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -51,6 +62,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   toast.dismiss();
+  rs.useRealTimers();
 });
 
 /**
@@ -226,6 +238,10 @@ describe("the unlink action without usage", () => {
   test(
     "relinking hides stale usage and preserves the captured unlink target",
     async () => {
+      // Read the first account before a UTC month boundary and the second
+      // one after it. Only the clock is synthetic; the timers stay real.
+      rs.useFakeTimers({ toFake: ["Date"] });
+      rs.setSystemTime(BEFORE_JANUARY_MS);
       const mock = createMockTransport();
       const client = createClient(BillingService, mock);
       const organizationId = MOCK_IDS.acme;
@@ -276,18 +292,19 @@ describe("the unlink action without usage", () => {
       renderConsole(SETTINGS, { transport, queryClient });
       const section = await billing();
       const content = within(section);
-      const table = { name: usageTableName() };
+      const previousTable = { name: "Usage in December 2026 (UTC)" };
+      const currentTable = { name: "Usage in January 2027 (UTC)" };
       await content.findByText("Acme Robotics billing", undefined, WAIT);
       expect(content.getByText("$42.52")).toBeTruthy();
       expect(content.getByText("$1.17")).toBeTruthy();
-      expect(content.getByRole("table", table)).toBeTruthy();
+      expect(content.getByRole("table", previousTable)).toBeTruthy();
 
       // The dialog's captured name is outside the usage section.
       const expectPreviousUsageHidden = () => {
         expect(content.queryByText("Acme Robotics billing")).toBeNull();
         expect(content.queryByText("$42.52")).toBeNull();
         expect(content.queryByText("$1.17")).toBeNull();
-        expect(content.queryByRole("table", table)).toBeNull();
+        expect(content.queryByRole("table", previousTable)).toBeNull();
       };
       const unlink = () =>
         content.getByRole("button", { name: "Unlink billing account" });
@@ -367,13 +384,17 @@ describe("the unlink action without usage", () => {
       });
       await click(within(newOpening).getByRole("button", { name: "Cancel" }));
       failUsage = false;
+      rs.setSystemTime(JANUARY_MS + 5_000);
       await click(await content.findByRole("button", retry));
       await content.findByText("Research lab credits", undefined, WAIT);
       expect(content.getByText("-$1.23 (debt)")).toBeTruthy();
       expect(content.getByText("$2.50", { selector: "dd" })).toBeTruthy();
       expect(
-        within(content.getByRole("table", table)).getByText("9,999 calls"),
+        within(content.getByRole("table", currentTable)).getByText(
+          "9,999 calls",
+        ),
       ).toBeTruthy();
+      expectPreviousUsageHidden();
       expect(content.queryByRole("button", retry)).toBeNull();
 
       await click(unlink());
@@ -445,7 +466,7 @@ describe("the unlink action without usage", () => {
     );
     await content.findByRole("button", { name: "Try again" });
     expect(content.getByText("Acme Robotics billing")).toBeTruthy();
-    expect(content.getByRole("table", { name: usageTableName() })).toBeTruthy();
+    expect(content.getByRole("table", { name: USAGE_TABLE_NAME })).toBeTruthy();
   });
 
   test("an admin sees usage when status omits the account ID", async () => {
@@ -458,7 +479,7 @@ describe("the unlink action without usage", () => {
     renderConsole(SETTINGS, { transport });
     const content = within(await billing());
     await content.findByText("Acme Robotics billing");
-    expect(content.getByRole("table", { name: usageTableName() })).toBeTruthy();
+    expect(content.getByRole("table", { name: USAGE_TABLE_NAME })).toBeTruthy();
   });
 
   test("an unlinked organization skips usage", async () => {

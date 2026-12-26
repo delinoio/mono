@@ -94,7 +94,7 @@ function ownProcessGroup() {
 
   // A terminal-style signal must reach the command and its descendants while
   // the owner stays in the group to handle teardown.
-  for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"])
+  for (const signal of ["SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM"])
     process.on(signal, () => {});
 
   process.once("disconnect", stop);
@@ -163,13 +163,15 @@ async function capture(stream) {
 
 // Match the native spawn environment conversion: skip undefined values and
 // stringify every other value, so the owner receives only JSON-safe strings.
+// `Object.fromEntries` defines own properties. An assignment to `__proto__`
+// calls the inherited accessor instead, which drops the variable.
 function normalizeEnv(env) {
   if (env === undefined || env === null) return env;
-  const normalized = {};
-  for (const key of Object.keys(env)) {
-    if (env[key] !== undefined) normalized[key] = `${env[key]}`;
-  }
-  return normalized;
+  return Object.fromEntries(
+    Object.keys(env)
+      .filter((key) => env[key] !== undefined)
+      .map((key) => [key, `${env[key]}`]),
+  );
 }
 
 // The command PID and direct signal target belong to the command. Group
@@ -237,16 +239,19 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
   // teardown handlers never run and the command or its descendants would keep
   // running in the owner's group. Kill that group once, with no wait, so
   // cleanup is bounded. A process group ID cannot be reused while any member of
-  // the group is alive. The command is such a member until it reports an exit.
-  // After that the group may be empty and its ID may belong to an unrelated
-  // group, so signal it only if the process table still lists a live member.
+  // the group is alive. A command that reported its start is such a member
+  // until it reports an exit. Before the start report the owner can have
+  // spawned the command or not, and after the exit report the group may be
+  // empty. An empty group's ID may belong to an unrelated group, so in both
+  // cases signal it only if the process table still lists a live member.
   // Decide once: never signal from a later event or repeated reap() calls.
   let ownerGroupChecked = false;
   function killOrphanedGroup() {
-    if (ownerGroupChecked || child.pid === undefined) return;
+    if (ownerGroupChecked) return;
     if (!Number.isInteger(owner.pid) || owner.pid <= 1) return;
     ownerGroupChecked = true;
-    if (commandExited && !hasLiveGroupMember(owner.pid)) return;
+    const commandPinsGroup = child.pid !== undefined && !commandExited;
+    if (!commandPinsGroup && !hasLiveGroupMember(owner.pid)) return;
     try {
       // The owner is detached, so its process group ID equals its PID.
       process.kill(-owner.pid, "SIGKILL");

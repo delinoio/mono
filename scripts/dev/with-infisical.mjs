@@ -42,8 +42,16 @@
 // example during the fetch) prevents the start. A signal sent only to the
 // launcher's process ID does not reach the command; signal the process group.
 //
+// Start gate (POSIX): a group signal that arrives after the last check but
+// before the command exists reaches the launcher only, and Node.js runs its
+// listener later. The launcher therefore starts a shell that waits on file
+// descriptor 3, handles the signals that it received, and then releases the
+// shell, which replaces itself with the command (`exec`). A group signal ends
+// the waiting shell, or reaches the command once, in the same process.
+//
 // Child processes use explicit argument arrays and `shell: false`, so the
-// command must be an executable on PATH. On Windows a `node_modules/.bin`
+// command must be an executable on PATH. The gate shell receives the command
+// as separate arguments and never parses them. On Windows a `node_modules/.bin`
 // shim is a `.cmd` file that `shell: false` cannot start; package scripts
 // therefore run JavaScript tools as `node <package bin file>`.
 //
@@ -127,6 +135,32 @@ const StopSignal = Object.freeze({
   HangUp: "SIGHUP",
 });
 const signalExitCode = (signal) => 128 + constants.signals[signal];
+
+// The program of the start gate. It reports on descriptor 3 that it is ready,
+// waits for one line there, closes the descriptor and replaces itself with the
+// command. A closed descriptor without a line prevents the start.
+// Workaround: Bash ignores SIGQUIT itself, so the trap ends the waiting gate
+// with the SIGQUIT status. Resetting it restores the default for the command.
+// Applies to a `/bin/bash` or Bash-based `/bin/sh` gate. Remove it only with
+// the shell gate.
+const StartGateScript = [
+  `trap 'exit ${signalExitCode(StopSignal.Quit)}' QUIT`,
+  "printf . >&3",
+  "IFS= read -r release <&3 || exit 1",
+  "trap - QUIT",
+  "exec 3<&-",
+  'exec "$@"',
+].join("; ");
+// `$0` of the gate, which prefixes the shell's own messages.
+const StartGateName = "dev-env-start";
+
+// The shell of the start gate and its options. Bash keeps environment names
+// that are not shell identifiers, which dash drops. `-p` ignores `BASH_ENV`
+// and imported functions, and `--norc` ignores the file that Bash reads when
+// its standard input is a socket.
+function startGateShell() {
+  return existsSync("/bin/bash") ? ["/bin/bash", "--norc", "-p"] : ["/bin/sh"];
+}
 
 // Exit status for invalid launcher arguments, as for other usage errors.
 const UsageExitCode = 2;
@@ -517,22 +551,57 @@ function fetchVariables(folder) {
   });
 }
 
-// Runs the development command in the launcher's process group with
-// inherited standard streams and resolves with its exit status.
-function runCommand(command, env) {
+// Resolves with the exit status of a started child, or rejects when the child
+// does not start.
+function completion(child) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(command[0], command.slice(1), {
-      env,
-      stdio: "inherit",
-      shell: false,
-    });
     child.once("error", (error) => {
       reject(error);
     });
-    child.once("close", (code, signal) => {
+    child.once("exit", (code, signal) => {
       resolvePromise(exitStatus(code, signal));
     });
   });
+}
+
+// Runs the development command in the launcher's process group with
+// inherited standard streams and resolves with its exit status. A stop signal
+// received before the command starts prevents the start.
+async function runCommand(command, env) {
+  if (process.platform === "win32") {
+    return completion(
+      spawn(command[0], command.slice(1), {
+        env,
+        stdio: "inherit",
+        shell: false,
+      }),
+    );
+  }
+  const [shell, ...options] = startGateShell();
+  const child = spawn(
+    shell,
+    [...options, "-c", StartGateScript, StartGateName, ...command],
+    { env, stdio: ["inherit", "inherit", "inherit", "pipe"], shell: false },
+  );
+  const status = completion(child);
+  // The pipe is missing when the shell cannot start; `status` then rejects.
+  const gate = child.stdio?.[3];
+  // A signal can end the gate before it reads the release.
+  gate?.on("error", () => {});
+  await Promise.race([
+    new Promise((resolvePromise) => gate?.once("data", resolvePromise)),
+    status,
+  ]);
+  // The signals that the gate did not receive arrived before it existed. Their
+  // listeners have run after one more event loop turn.
+  await new Promise((resolvePromise) => setImmediate(resolvePromise));
+  if (received) {
+    gate?.destroy();
+    await status;
+    return signalExitCode(received);
+  }
+  gate?.end("\n");
+  return status;
 }
 
 async function main() {

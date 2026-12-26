@@ -15,9 +15,11 @@ import {
   execute,
   getHost,
   pageDefinition,
+  pageLabel,
   type Page,
   type Values,
 } from "../operations";
+import { type MessageKey, plural, t } from "../i18n";
 import { Badge, KpiCard } from "../ui";
 import type { PageContext } from "./types";
 
@@ -37,13 +39,13 @@ enum ServiceHealth {
   Unknown = "unknown",
 }
 
-const setupSteps: { page: Page; fallbackHint: string }[] = [
-  { page: "Providers", fallbackHint: "Register model endpoints" },
-  { page: "Provider keys", fallbackHint: "Add upstream credentials" },
-  { page: "Aliases", fallbackHint: "Map model names" },
-  { page: "Policies", fallbackHint: "Set routing limits" },
-  { page: "Virtual keys", fallbackHint: "Issue client tokens" },
-  { page: "Requests", fallbackHint: "Inspect live traffic" },
+const setupSteps: { page: Page; fallbackHint: MessageKey }[] = [
+  { page: "Providers", fallbackHint: "overview.hintProviders" },
+  { page: "Provider keys", fallbackHint: "overview.hintProviderKeys" },
+  { page: "Aliases", fallbackHint: "overview.hintAliases" },
+  { page: "Policies", fallbackHint: "overview.hintPolicies" },
+  { page: "Virtual keys", fallbackHint: "overview.hintVirtualKeys" },
+  { page: "Requests", fallbackHint: "overview.hintRequests" },
 ];
 
 export function OverviewPage({
@@ -88,7 +90,10 @@ export function OverviewPage({
     return () => controller.abort();
   }, [session, permissions]);
 
-  function stepStatus(page: Page): { done: boolean; hint: string } {
+  function stepStatus({ page, fallbackHint }: (typeof setupSteps)[number]): {
+    done: boolean;
+    hint: string;
+  } {
     if (page === "Providers" && summary.providers) {
       const total = summary.providers.length;
       const mocks = summary.providers.filter((p) => Boolean(p.Mock)).length;
@@ -97,8 +102,8 @@ export function OverviewPage({
           done: true,
           hint:
             mocks > 0
-              ? `${total} configured · ${mocks} mock`
-              : `${total} configured`,
+              ? t("overview.configuredMock", { total, mocks })
+              : t("overview.configured", { total }),
         };
       }
     }
@@ -107,7 +112,7 @@ export function OverviewPage({
       if (total > 0)
         return {
           done: true,
-          hint: `${total} active credential${total === 1 ? "" : "s"}`,
+          hint: plural("overview.activeCredentialsCount", total),
         };
     }
     if (page === "Aliases" && summary.aliases) {
@@ -115,7 +120,7 @@ export function OverviewPage({
       if (total > 0)
         return {
           done: true,
-          hint: `${total} model route${total === 1 ? "" : "s"}`,
+          hint: plural("overview.modelRoutesCount", total),
         };
     }
     if (page === "Virtual keys" && summary.keys) {
@@ -125,7 +130,7 @@ export function OverviewPage({
       if (active > 0)
         return {
           done: true,
-          hint: `${active} active key${active === 1 ? "" : "s"}`,
+          hint: plural("overview.activeKeysCount", active),
         };
     }
     if (
@@ -135,12 +140,14 @@ export function OverviewPage({
     ) {
       return {
         done: true,
-        hint: `${formatNumber(usage.Requests)} recorded`,
+        hint: t("overview.recorded", {
+          requests: formatNumber(usage.Requests),
+        }),
       };
     }
     return {
       done: false,
-      hint: setupSteps.find((s) => s.page === page)?.fallbackHint ?? "",
+      hint: t(fallbackHint),
     };
   }
 
@@ -155,9 +162,9 @@ export function OverviewPage({
   const unknownCount =
     statuses.length - healthyCount - degradedCount - staleCount;
   const unconfirmedSummary = [
-    staleCount > 0 && `${staleCount} ${ServiceHealth.Stale}`,
-    unknownCount > 0 && `${unknownCount} ${ServiceHealth.Unknown}`,
-    `${healthyCount} ${ServiceHealth.Healthy}`,
+    staleCount > 0 && t("overview.staleCount", { count: staleCount }),
+    unknownCount > 0 && t("overview.unknownCount", { count: unknownCount }),
+    t("overview.healthyCount", { count: healthyCount }),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -169,7 +176,7 @@ export function OverviewPage({
 
   const stepStatuses = setupSteps
     .filter((step) => pageDefinition(step.page))
-    .map((step) => ({ step, info: stepStatus(step.page) }));
+    .map((step) => ({ step, info: stepStatus(step) }));
   const readyCount = stepStatuses.filter((item) => item.info.done).length;
 
   return (
@@ -177,10 +184,10 @@ export function OverviewPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Overview
+            {t("overview.overview")}
           </h1>
           <p id="description">
-            Workspace totals, setup readiness, and SDK connection details.
+            {t("overview.workspaceTotalsSetupReadinessAnd")}
           </p>
         </div>
         {pageDefinition("Requests") &&
@@ -191,7 +198,7 @@ export function OverviewPage({
                 className="primary"
                 onClick={() => navigate("Requests", { tab: "playground" })}
               >
-                Open Playground
+                {t("common.openPlayground")}
               </button>
             </div>
           )}
@@ -199,33 +206,33 @@ export function OverviewPage({
 
       <div className="kpi-grid">
         <KpiCard
-          label="Requests"
+          label={t("common.requests")}
           value={
             typeof usage.Requests === "number"
               ? formatNumber(usage.Requests)
-              : "Unknown"
+              : t("overview.unknown")
           }
-          caption="Workspace total"
+          caption={t("overview.workspaceTotal")}
           icon="M2 12h4l3-7 4 14 3-7h6"
         />
         <KpiCard
-          label="Tokens"
+          label={t("common.tokens")}
           value={
             typeof usage.Tokens === "number"
               ? formatNumber(usage.Tokens)
-              : "Unknown"
+              : t("overview.unknown")
           }
-          caption="Input & output tokens"
+          caption={t("overview.inputAndOutputTokens")}
           icon="M12 3 3 7.5 12 12l9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"
         />
         <KpiCard
-          label="Spend in USD"
+          label={t("overview.spendInUsd")}
           value={
             typeof usage.MicroUSD === "number"
               ? formatMicroUSD(usage.MicroUSD)
-              : "Unknown"
+              : t("overview.unknown")
           }
-          caption="Tracked usage"
+          caption={t("overview.trackedUsage")}
           icon="M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 3 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"
         />
       </div>
@@ -234,16 +241,15 @@ export function OverviewPage({
         <article className="surface-card">
           <div className="card-header-compact">
             <div>
-              <h2>Connect an application</h2>
+              <h2>{t("overview.connectAnApplication")}</h2>
               <p className="card-subtitle">
-                Configure providers, credentials, and aliases to route traffic
-                safely.
+                {t("overview.configureProvidersCredentialsAndAliases")}
               </p>
             </div>
             <Badge
               tone={readyCount > 0 ? BadgeTone.Success : BadgeTone.Neutral}
             >
-              {readyCount} / {stepStatuses.length} ready
+              {t("overview.ready", { readyCount, count: stepStatuses.length })}
             </Badge>
           </div>
           <ol className="setup-grid">
@@ -266,7 +272,9 @@ export function OverviewPage({
                       {info.done ? "✓" : index + 1}
                     </span>
                     <span className="setup-tile-copy">
-                      <span className="setup-tile-title">{step.page}</span>
+                      <span className="setup-tile-title">
+                        {pageLabel(step.page)}
+                      </span>
                       <span className="setup-tile-hint">{info.hint}</span>
                     </span>
                   </span>
@@ -285,11 +293,8 @@ export function OverviewPage({
 
         <div className="section-stack">
           <article className="surface-card">
-            <h2>OpenAI-compatible endpoint</h2>
-            <p className="card-subtitle">
-              Point any OpenAI SDK to this URL with a virtual key and model
-              alias.
-            </p>
+            <h2>{t("overview.openaiCompatibleEndpoint")}</h2>
+            <p className="card-subtitle">{t("overview.pointAnyOpenaiSdkTo")}</p>
             <div className="endpoint-row">
               <pre className="endpoint-box">{endpoint}</pre>
               <button
@@ -297,13 +302,14 @@ export function OverviewPage({
                 className="small"
                 onClick={() => copy(endpoint)}
               >
-                {copyState === CopyState.Copied ? "Copied" : "Copy"}
+                {copyState === CopyState.Copied
+                  ? t("common.copied")
+                  : t("common.copy")}
               </button>
             </div>
             {copyState === CopyState.Failed && (
               <p className="notice" role="alert">
-                Could not copy automatically. Select and copy the endpoint
-                manually.
+                {t("overview.couldNotCopyAutomaticallySelect")}
               </p>
             )}
             <pre className="code-block">
@@ -314,21 +320,26 @@ export function OverviewPage({
           {showHealth && (
             <article className="surface-card">
               <div className="card-header-compact">
-                <h2>Workspace health</h2>
+                <h2>{t("overview.workspaceHealth")}</h2>
                 <button
                   type="button"
                   className="text-link"
                   onClick={() => navigate("Health")}
                 >
-                  View Health →
+                  {t("overview.viewHealth")}
                 </button>
               </div>
               <div className="health-summary-row">
                 {statuses.length === 0 ? (
-                  <Badge tone={BadgeTone.Neutral}>No probe data yet</Badge>
+                  <Badge tone={BadgeTone.Neutral}>
+                    {t("overview.noProbeDataYet")}
+                  </Badge>
                 ) : degradedCount > 0 ? (
                   <Badge tone={BadgeTone.Warning} dot>
-                    {degradedCount} degraded · {healthyCount} healthy
+                    {t("overview.degradedHealthy", {
+                      degradedCount,
+                      healthyCount,
+                    })}
                   </Badge>
                 ) : healthyCount < statuses.length ? (
                   <Badge
@@ -343,16 +354,18 @@ export function OverviewPage({
                   </Badge>
                 ) : (
                   <Badge tone={BadgeTone.Success} dot>
-                    All {statuses.length} models healthy
+                    {t("overview.allModelsHealthy", { count: statuses.length })}
                   </Badge>
                 )}
                 {latestUpdate ? (
                   <span className="caption">
-                    Last probe {formatRelativeTime(latestUpdate)}
+                    {t("overview.lastProbe", {
+                      latestUpdate: formatRelativeTime(latestUpdate),
+                    })}
                   </span>
                 ) : (
                   <span className="caption">
-                    Send traffic or configure monitoring probes
+                    {t("overview.sendTrafficOrConfigureMonitoring")}
                   </span>
                 )}
               </div>

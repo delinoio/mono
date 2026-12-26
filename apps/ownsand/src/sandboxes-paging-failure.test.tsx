@@ -205,33 +205,20 @@ describe("sandboxes page when a Show more request fails", () => {
     test(
       `hides the list and Show more after ${Code[code]}`,
       async () => {
-        const state = await showMoreThatFails(code);
+        await showMoreThatFails(code);
         await screen.findByText(message, {}, WAIT);
         expect(rows()).toHaveLength(0);
         expect(notices()).toHaveLength(1);
         expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
 
-        if (code === Code.PermissionDenied) {
-          // The full error offers a list refresh starting at the first page.
-          await act(async () => {
-            fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-          });
-          await waitFor(() => expect(rows()).toHaveLength(50), WAIT);
-          const failedToken = state.tokens[1];
-          expect(failedToken).toBeTruthy();
-          expect(state.tokens).toEqual(["", failedToken, ""]);
-        } else {
-          expect(
-            screen.queryByRole("button", { name: "Try again" }),
-          ).toBeNull();
-        }
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
         if (code === Code.Unauthenticated) {
           expect(
             screen.getByRole("button", { name: "Sign in with Delino" }),
           ).toBeTruthy();
         }
       },
-      (code === Code.PermissionDenied ? 3 : 2) * WAIT.timeout + TEST_SETUP_MS,
+      2 * WAIT.timeout + TEST_SETUP_MS,
     );
   }
 });
@@ -302,9 +289,11 @@ describe("sandboxes page when a list refresh fails", () => {
         );
         expect(rows()).toHaveLength(0);
         expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        // The error offers no retry; a later refetch starts at the first page.
         state.failFirst = false;
         await act(async () => {
-          fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+          await invalidateServices(queryClient, SandboxService);
         });
         await screen.findByRole("button", { name: "Show more" }, WAIT);
         expect(rows()).toHaveLength(50);

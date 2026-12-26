@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -615,6 +616,13 @@ func (h *handler) read(ctx context.Context, req *ownsandv1.ReadFileRequest) (Out
 	}
 	if err := h.checkSandbox(req.GetSandboxId()); err != nil {
 		return Outcome{}, err
+	}
+	// Spellings of one UUID name one read and its snapshot. The record, the
+	// digest and the guest helper use the ID as text, so use the lowercase
+	// text that the control plane forwards on the relay.
+	if id := strings.ToLower(req.GetReadId()); id != req.GetReadId() {
+		req = proto.Clone(req).(*ownsandv1.ReadFileRequest)
+		req.ReadId = id
 	}
 	if err := h.checkGrant([]ownsandv1.RelayOperationKind{ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE}, req.GetReadId()); err != nil {
 		return Outcome{}, err

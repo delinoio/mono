@@ -1113,6 +1113,8 @@ store_env_snapshot() {
   if [[ ! -d "$dir" ]] && ! (umask 077 && mkdir -- "$dir"); then
     fail "could not create the env snapshot directory $dir; nothing was changed."
   fi
+  # A directory that already exists can have a wider mode than a new one.
+  chmod 0700 -- "$dir" || fail "could not restrict the access to $dir; nothing was changed."
   if [[ -n "$payload" ]]; then
     if ! (umask 077 && printf '%s' "$payload" | base64 --decode > "$staged"); then
       rm -f -- "$staged"

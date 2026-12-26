@@ -79,10 +79,28 @@ func recreateStateSubdir(path string) error {
 }
 
 func restrictStateDir(parent int, name, path string) error {
-	if err := chmodStateDirectory(parent, name); err != nil {
+	if err := chmodStateDirectory(parent, name, path); err != nil {
 		return fmt.Errorf("store: restrict state directory %s: %w", path, err)
 	}
 	return nil
+}
+
+// stateDirOwnerUID returns the owner of a state directory entry. Tests replace
+// it to simulate another owner, because only root can create one.
+var stateDirOwnerUID = func(info *unix.Stat_t, _ string) uint32 { return info.Uid }
+
+// checkStateDirOwner rejects a state directory that another account owns. The
+// owner can change the mode again and then rename, delete or create entries, so
+// mode 0700 does not make such a directory private. Root can set the mode of any
+// directory, so the check must not rely on chmod failing.
+func checkStateDirOwner(info *unix.Stat_t, path string) error {
+	owner := stateDirOwnerUID(info, path)
+	agent := uint32(os.Geteuid())
+	if owner == agent {
+		return nil
+	}
+	return &StatePathError{Path: path, Reason: StatePathUntrustedOwner,
+		ownerDescription: fmt.Sprintf("user ID %d and the agent runs as user ID %d", owner, agent)}
 }
 
 // prepareResetDir validates the state root before reset locks or deletes it.
