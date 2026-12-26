@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
   changesetPackages,
   CoverageProblem,
@@ -185,4 +191,74 @@ test("the byoa release covers the Go code of BYOA only", () => {
   ]) {
     assert.deepEqual(problems(path), []);
   }
+});
+
+// Commits `base`, then `head` on top (a null value deletes the file), and runs
+// the command line over the two commits.
+function runCoverage(t, base, head, args = []) {
+  const root = mkdtempSync(join(tmpdir(), "change-coverage-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = isolateGitEnvironment({ ...process.env });
+  const git = (...gitArgs) =>
+    execFileSync("git", gitArgs, { cwd: root, env, encoding: "utf8" });
+  git("init", "-q");
+  git("config", "user.name", "test");
+  git("config", "user.email", "test@example.invalid");
+  for (const files of [base, head]) {
+    for (const [path, content] of Object.entries(files)) {
+      if (content === null) {
+        rmSync(join(root, path));
+        continue;
+      }
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), content);
+    }
+    git("add", "-A");
+    git("commit", "-qm", "fixture");
+  }
+  const script = fileURLToPath(
+    new URL("./change-coverage.mjs", import.meta.url),
+  );
+  try {
+    execFileSync(
+      process.execPath,
+      [script, "--base", "HEAD~1", "--head", "HEAD", ...args],
+      { cwd: root, env, encoding: "utf8", stdio: "pipe" },
+    );
+    return [];
+  } catch (error) {
+    return [...error.stderr.matchAll(/kind=(\S+) package=(\S+)/g)].map(
+      ([, kind, name]) => `${kind} ${name}`,
+    );
+  }
+}
+
+test("only a test file that the head has counts as test coverage", (t) => {
+  const base = {
+    "apps/demo/package.json": '{"name":"@apps/demo","deploy":{}}\n',
+    "apps/demo/x.ts": "1\n",
+    "apps/demo/x.test.ts": "1\n",
+  };
+  const source = {
+    "apps/demo/x.ts": "2\n",
+    ".changeset/x.md": '---\n"@apps/demo": patch\n---\n\nFix.\n',
+  };
+  const deletion = { ...source, "apps/demo/x.test.ts": null };
+  assert.deepEqual(runCoverage(t, base, deletion), [
+    `${CoverageProblem.MissingTest} @apps/demo`,
+  ]);
+  for (const path of ["apps/demo/x.test.ts", "apps/demo/y.test.ts"]) {
+    assert.deepEqual(runCoverage(t, base, { ...source, [path]: "2\n" }), []);
+  }
+  assert.deepEqual(runCoverage(t, base, deletion, ["--allow-untested"]), []);
+  // `--allow-untested` keeps the changeset rule.
+  assert.deepEqual(
+    runCoverage(
+      t,
+      base,
+      { "apps/demo/x.ts": "2\n", "apps/demo/x.test.ts": null },
+      ["--allow-untested"],
+    ),
+    [`${CoverageProblem.MissingChangeset} @apps/demo`],
+  );
 });
