@@ -36,6 +36,8 @@ The URL alias is the only model selector of a native Gemini request. A body may 
 
 Guard rules apply to the content, not to its JSON spelling, also in tool call arguments that protocols encode as a JSON document inside a string. A `\u` or `\/` escape in such a document does not change what a rule masks or blocks, in complete payloads and in assembled stream fragments.
 
+Gemini accepts the lowerCamelCase and the snake_case spelling of a field. Give both spellings of a Gemini built-in tool and of its executed code one tool policy identity, so that a name or type list entry in either spelling applies to both. Forward the spelling of the caller unchanged.
+
 Derive the session of a request from `X-Delino-Gateway-Session`, otherwise from the identifiers that Claude Code, OpenCode and Codex document or publish in their source. Never treat a plain user identifier as a session. Accept at most 512 bytes, hash the value with the workspace, logical key and alias, and never log or store it. Prefer the route that served the session last, then the same account for the model that the request needs. Move the session after a successful fallback and drop it after 24 idle hours. Affinity never overrides eligibility.
 
 Do not forward client session headers. Send a conversation ID only to a provider with a `SessionHeader`, as a pseudonym keyed with the installation key, workspace, logical key and account. It must not disclose a session name or content. If the request has no session, derive the ID from its first user message. This derived ID serves only the header and never selects a route. Never send an identifier header to a provider that does not document it.

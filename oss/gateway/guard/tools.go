@@ -5,6 +5,7 @@ package guard
 import (
 	"slices"
 	"strings"
+	"unicode"
 )
 
 func text(obj map[string]any, field string) string {
@@ -12,23 +13,32 @@ func text(obj map[string]any, field string) string {
 	return value
 }
 
-func (g *inspector) tool(name, kind string) error {
+// tool checks one tool against every policy. Aliases are further spellings of
+// the same name and type, so that a policy entry in any spelling applies.
+func (g *inspector) tool(name, kind string, aliases ...string) error {
 	if !identifier.MatchString(name) || !identifier.MatchString(kind) {
 		return ErrPayload
 	}
-	if _, err := g.filter(name, true); err != nil {
-		return err
+	names := append([]string{name}, aliases...)
+	kinds := append([]string{kind}, aliases...)
+	for _, spelling := range names {
+		if _, err := g.filter(spelling, true); err != nil {
+			return err
+		}
+	}
+	listed := func(list, spellings []string) bool {
+		return slices.ContainsFunc(spellings, func(v string) bool { return slices.Contains(list, v) })
 	}
 	for _, p := range g.policies {
 		var rule string
 		switch {
-		case slices.Contains(p.DenyNames, name):
+		case listed(p.DenyNames, names):
 			rule = "tool.deny_name"
-		case slices.Contains(p.DenyTypes, kind):
+		case listed(p.DenyTypes, kinds):
 			rule = "tool.deny_type"
-		case p.AllowNames != nil && !slices.Contains(p.AllowNames, name):
+		case p.AllowNames != nil && !listed(p.AllowNames, names):
 			rule = "tool.allow_name"
-		case p.AllowTypes != nil && !slices.Contains(p.AllowTypes, kind):
+		case p.AllowTypes != nil && !listed(p.AllowTypes, kinds):
 			rule = "tool.allow_type"
 		default:
 			continue
@@ -37,6 +47,31 @@ func (g *inspector) tool(name, kind string) error {
 		return ErrBlocked
 	}
 	return nil
+}
+
+// geminiTool checks a built-in tool that Gemini names by a field. Gemini reads
+// protobuf JSON, which accepts the lowerCamelCase name and the original
+// snake_case name of a field. Both are one tool, reported in lowerCamelCase.
+func (g *inspector) geminiTool(field string) error {
+	var camel, snake strings.Builder
+	upper := false
+	for _, r := range field {
+		if r == '_' {
+			upper = true
+			continue
+		}
+		if upper {
+			r = unicode.ToUpper(r)
+			upper = false
+		}
+		camel.WriteRune(r)
+		if unicode.IsUpper(r) {
+			snake.WriteByte('_')
+		}
+		snake.WriteRune(unicode.ToLower(r))
+	}
+	name := camel.String()
+	return g.tool(name, name, snake.String())
 }
 
 func (g *inspector) definition(obj map[string]any) error {
@@ -60,7 +95,7 @@ func (g *inspector) definition(obj map[string]any) error {
 			if key == "functionDeclarations" || key == "function_declarations" {
 				continue
 			}
-			if err := g.tool(key, key); err != nil {
+			if err := g.geminiTool(key); err != nil {
 				return err
 			}
 		}
@@ -90,7 +125,7 @@ func (g *inspector) checkTools(obj map[string]any) error {
 			return err
 		}
 	case "executable_code":
-		if err := g.tool("codeExecution", "codeExecution"); err != nil {
+		if err := g.geminiTool("codeExecution"); err != nil {
 			return err
 		}
 	default:
@@ -146,8 +181,8 @@ func (g *inspector) checkTools(obj map[string]any) error {
 			if err := g.definition(tool); err != nil {
 				return err
 			}
-		case "executableCode":
-			if err := g.tool("codeExecution", "codeExecution"); err != nil {
+		case "executableCode", "executable_code":
+			if err := g.geminiTool("codeExecution"); err != nil {
 				return err
 			}
 		}
