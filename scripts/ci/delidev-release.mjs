@@ -163,7 +163,7 @@ function onlyFile(directory, extension) {
 }
 
 // Runs `task` with a private directory for key files and always removes it.
-async function withWorkDirectory(env, task) {
+export async function withWorkDirectory(env, task) {
   const work = mkdtempSync(join(env.RUNNER_TEMP ?? tmpdir(), "delidev-"));
   try {
     return await task(work);
@@ -241,7 +241,10 @@ export function stage(platform, out, { env, root }) {
 // Imports a certificate into a temporary keychain and passes the name of its
 // identity to `task`. `codesign` and `xcodebuild` find an identity only in a
 // keychain of the search list, so the keychain is first in it during the task.
-async function withIdentity({ certificate, password, kind, work }, task) {
+export async function withIdentity(
+  { certificate, password, kind, work },
+  task,
+) {
   const keychain = join(work, "release.keychain-db");
   const keychainPassword = randomBytes(32).toString("hex");
   const searchList = run("security", ["list-keychains", "-d", "user"])
@@ -329,7 +332,7 @@ export function signApp(app, { identity, keychain, entitlements, runner }) {
   runner("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app], { stdio: "inherit" });
 }
 
-function notarize(file, credentials) {
+export function notarize(file, credentials) {
   const options = [
     "--key",
     credentials.keyFile,
