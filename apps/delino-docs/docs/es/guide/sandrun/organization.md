@@ -1,6 +1,6 @@
 # Organización
 
-Una organización de SandRun tiene sus propios miembros, claves, ajustes e historial. Puedes gestionarlos en la [consola de SandRun](https://sandrun.delino.io).
+Una organización de SandRun tiene sus propios miembros, claves, ajustes e historial. Puede gestionarlos en la [consola de SandRun](https://sandrun.delino.io).
 
 ## Roles
 
@@ -9,6 +9,7 @@ Una organización de SandRun tiene sus propios miembros, claves, ajustes e histo
 | Ver miembros, perfiles, integraciones, solicitudes, ejecutores, dispositivos y eventos de auditoría | Sí          | Sí            | Sí               |
 | Crear sesiones de desarrollo y claves de API personales                                             | Sí          | Sí            | Sí               |
 | Ejecutar comandos y copiar archivos en una sesión de desarrollo                                     | Propias     | Propias       | Propias          |
+| Pausar y reanudar una sesión de desarrollo                                                          | Propias     | Propias       | Propias          |
 | Eliminar una sesión de desarrollo                                                                   | Todas       | Todas         | Solo las propias |
 | Cancelar solicitudes y eliminar ejecutores                                                          | Sí          | Sí            | No               |
 | Modificar perfiles de ejecutor                                                                      | Sí          | Sí            | No               |
@@ -23,43 +24,43 @@ Nadie puede leer una credencial guardada. La consola solo muestra cuándo se con
 
 ## Invitar a un miembro
 
-1. Abre **Miembros** y selecciona **Invitar a alguien**.
-2. Selecciona el **Rol**: **Administrador** o **Miembro**. Selecciona **Crear enlace**.
-3. Copia el enlace y envíaselo a la persona. La consola solo muestra el enlace una vez.
+1. Abra **Miembros** y seleccione **Invitar a alguien**.
+2. Seleccione el **Rol**: **Administrador** o **Miembro**. Seleccione **Crear enlace**.
+3. Copie el enlace y envíeselo a la persona. La consola solo muestra el enlace una vez.
 
 El enlace es válido para una sola persona y caduca a los 7 días. La persona abre el enlace, inicia sesión con una cuenta de Delino y selecciona **Unirse a la organización**. SandRun no envía ningún correo electrónico.
 
-Para cancelar una invitación, selecciona **Revocar** en la lista de invitaciones pendientes. SandRun también revoca las invitaciones pendientes que creó una persona cuando esa persona abandona la organización o deja de ser administrador o propietario.
+Para cancelar una invitación, seleccione **Revocar** en la lista de invitaciones pendientes. SandRun también revoca las invitaciones pendientes que creó una persona cuando esa persona abandona la organización o deja de ser administrador o propietario.
 
 ## Cambiar un rol o eliminar a un miembro
 
-En la página **Miembros**, selecciona un rol en la fila del miembro o selecciona **Eliminar**. Para salir de la organización, selecciona **Salir de la organización**.
+En la página **Miembros**, seleccione un rol en la fila del miembro o seleccione **Eliminar**. Para salir de la organización, seleccione **Salir de la organización**.
 
 Cuando una persona abandona la organización o se la elimina, SandRun realiza de inmediato las siguientes acciones:
 
 - Revoca las claves de API personales y las invitaciones pendientes de esa persona en esta organización.
 - Finaliza las sesiones de desarrollo de esa persona y elimina sus entornos aislados.
 
-Los perfiles de ejecutor, las integraciones y el resto del trabajo no se ven afectados. Si la persona conocía la clave de API de OwnSand o alguna credencial de un proveedor, sustitúyela.
+Los perfiles de ejecutor, las integraciones y el resto del trabajo no se ven afectados. Si la persona conocía la clave de API de OwnSand o alguna credencial de un proveedor, sustitúyala.
 
 El propietario no puede abandonar la organización ni ser eliminado. Primero debe transferir la propiedad.
 
 ## Claves de API personales
 
-Una clave de API personal permite que un programa, como la [CLI](/es/guide/sandrun/cli) o el [servidor MCP](/es/guide/sandrun/mcp), utilice sesiones de desarrollo en tu nombre. Solo funciona para las sesiones de desarrollo de una organización. No permite leer ni modificar otros datos.
+Una clave de API personal permite que un programa, como la [CLI](/es/guide/sandrun/cli) o el [servidor MCP](/es/guide/sandrun/mcp), utilice sesiones de desarrollo en su nombre. Solo funciona para las sesiones de desarrollo de una organización. No permite leer ni modificar otros datos.
 
-1. Abre **Claves de API** y selecciona **Crear clave de API**.
-2. Introduce un nombre de hasta 64 caracteres, por ejemplo, el nombre del equipo.
-3. En **Caduca después de**, selecciona 30 días, 90 días, 365 días o **Nunca**. El valor predeterminado es 90 días.
-4. Selecciona **Crear clave** y copia la clave. La consola solo la muestra una vez.
+1. Abra **Claves de API** y seleccione **Crear clave de API**.
+2. Introduzca un nombre de hasta 64 caracteres, por ejemplo, el nombre del equipo.
+3. En **Caduca después de**, seleccione 30 días, 90 días, 365 días o **Nunca**. El valor predeterminado es 90 días.
+4. Seleccione **Crear clave** y copie la clave. La consola solo la muestra una vez.
 
-Solo puedes ver tus propias claves. Un administrador no puede ver ni revocar las claves de otros miembros, pero al eliminar a un miembro se revocan todas sus claves. La lista muestra cuándo se utilizó cada clave por última vez.
+Solo puede ver sus propias claves. Un administrador no puede ver ni revocar las claves de otros miembros, pero al eliminar a un miembro se revocan todas sus claves. La lista muestra cuándo se utilizó cada clave por última vez.
 
-Para sustituir una clave, crea una nueva, haz que tus programas la usen y, a continuación, selecciona **Revocar** en la clave anterior. Los programas no pueden utilizar una clave revocada.
+Para sustituir una clave, cree una nueva, haga que sus programas la usen y, a continuación, seleccione **Revocar** en la clave anterior. Los programas no pueden utilizar una clave revocada.
 
 ## Limitar las sesiones de desarrollo de cada usuario
 
-De forma predeterminada, un miembro puede crear un número ilimitado de sesiones de desarrollo. Para establecer un límite, abre **Configuración**, introduce un número en **Límite por usuario** y selecciona **Guardar límite**. El límite incluye las sesiones en cola, en proceso de inicio o en ejecución. Reducir el límite no finaliza las sesiones existentes. Para eliminar el límite, borra el contenido del campo y guarda los cambios.
+De forma predeterminada, un miembro puede crear un número ilimitado de sesiones de desarrollo. Para establecer un límite, abra **Configuración**, introduzca un número en **Límite por usuario** y seleccione **Guardar límite**. El límite incluye todas las sesiones que no han finalizado, también las que están en cola o en pausa. Reducir el límite no finaliza las sesiones existentes. Para eliminar el límite, borre el contenido del campo y guarde los cambios.
 
 ## Eventos de auditoría
 
@@ -80,19 +81,19 @@ SandRun no registra los comandos ni las transferencias de archivos de las sesion
 ## Transferir la propiedad
 
 1. El nuevo propietario debe ser miembro de la organización.
-2. Abre **Configuración**, selecciona a la persona en **Nuevo propietario** y selecciona **Transferir**.
+2. Abra **Configuración**, seleccione a la persona en **Nuevo propietario** y seleccione **Transferir**.
 
-Pasas a ser administrador. Solo el nuevo propietario puede devolverte la propiedad.
+Usted pasa a ser administrador. Solo el nuevo propietario puede devolverle la propiedad.
 
 ## Eliminar la organización
 
 **Advertencia:** Esta acción no se puede deshacer. SandRun cancela todas las solicitudes en espera, elimina todos los ejecutores y elimina todos los miembros, claves, integraciones y perfiles.
 
-1. Abre **Configuración** y selecciona **Eliminar organización**.
-2. En cada organización de GitHub, desinstala la aplicación de GitHub de SandRun. SandRun no puede desinstalarla.
-3. Revoca la clave de API de OwnSand en la consola de OwnSand y las credenciales de los proveedores en sus respectivas plataformas.
+1. Abra **Configuración** y seleccione **Eliminar organización**.
+2. En cada organización de GitHub, desinstale la aplicación de GitHub de SandRun. SandRun no puede desinstalarla.
+3. Revoque la clave de API de OwnSand en la consola de OwnSand y las credenciales de los proveedores en sus respectivas plataformas.
 
-Si un dispositivo está sin conexión o un proveedor no responde, la eliminación puede fallar porque SandRun debe eliminar primero los entornos aislados y devolver las sesiones al proveedor. Vuelve a intentarlo más tarde.
+Si un dispositivo está sin conexión o un proveedor no responde, la eliminación puede fallar porque SandRun debe eliminar primero los entornos aislados y devolver las sesiones al proveedor. Vuelva a intentarlo más tarde.
 
 La organización de OwnSand, sus dispositivos y sus plantillas no se ven afectados.
 

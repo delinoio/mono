@@ -1,5 +1,11 @@
 # @delino/ownsand-protos
 
+## 0.4.0
+
+### Minor Changes
+
+- c594c56: Add `AgentVersionPolicy.revision`, an ordering token that the control plane increments when it changes the agent version policy, so the console keeps a newer policy with the same update time when a delayed save response arrives.
+
 ## 0.3.0
 
 ### Minor Changes

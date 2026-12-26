@@ -2,7 +2,7 @@
 
 Une session de développement est un bac à sable réservé à un seul utilisateur. Vous y copiez vos fichiers de travail, lancez des compilations et des tests sur un autre système, puis téléchargez les résultats. Vous pouvez par exemple tester une compilation pour macOS depuis un ordinateur sous Linux.
 
-Les sessions de développement s’utilisent avec la [CLI](/fr/guide/sandrun/cli), le [serveur MCP](/fr/guide/sandrun/mcp) pour les agents de programmation ou le [SDK Go](/fr/guide/sandrun/go-sdk). Dans la console, vous pouvez consulter la liste des sessions et les supprimer, mais pas voir leurs commandes, leur sortie ni leurs fichiers.
+Les sessions de développement s’utilisent avec la [CLI](/fr/guide/sandrun/cli), le [serveur MCP](/fr/guide/sandrun/mcp) pour les agents de programmation ou le [SDK Go](/fr/guide/sandrun/go-sdk). Dans la console, vous pouvez consulter la liste des sessions, les mettre en pause, les reprendre et les supprimer, mais pas voir leurs commandes, leur sortie ni leurs fichiers.
 
 ## Avant de commencer
 
@@ -27,15 +27,19 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 
 Une session peut se trouver dans les états suivants :
 
-| État       | Signification                                                                                                |
-| ---------- | ------------------------------------------------------------------------------------------------------------ |
-| `queued`   | La session attend que des ressources se libèrent sur un appareil.                                            |
-| `starting` | SandRun est en train de préparer le bac à sable.                                                             |
-| `running`  | Vous pouvez exécuter des commandes et copier des fichiers.                                                   |
-| `ended`    | Vous avez supprimé la session ou elle a atteint une limite de durée.                                         |
-| `canceled` | La session a été supprimée avant son démarrage, ou son profil ou la liaison OwnSand a été supprimé.          |
-| `expired`  | La session a dépassé le délai d’attente maximal dans la file.                                                |
-| `failed`   | Le bac à sable n’a pas pu démarrer, aucun appareil ne peut exécuter le profil ou le bac à sable a été perdu. |
+| État            | Signification                                                                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `queued`        | La session attend que des ressources se libèrent sur un appareil.                                                                                            |
+| `starting`      | SandRun est en train de préparer le bac à sable.                                                                                                             |
+| `running`       | Vous pouvez exécuter des commandes et copier des fichiers.                                                                                                   |
+| `pausing`       | SandRun met la session en pause.                                                                                                                             |
+| `paused`        | La session est en pause. Elle conserve ses fichiers et ses processus, mais vous ne pouvez ni exécuter de commandes ni copier de fichiers.                    |
+| `resume-queued` | Vous avez repris la session, qui attend que son appareil puisse la poursuivre.                                                                               |
+| `resuming`      | La session reprend.                                                                                                                                          |
+| `ended`         | Vous avez supprimé la session ou elle a atteint une limite de durée.                                                                                         |
+| `canceled`      | La session a été supprimée avant son démarrage, ou son profil ou la liaison OwnSand a été supprimé.                                                          |
+| `expired`       | La session a dépassé le délai d’attente maximal dans la file.                                                                                                |
+| `failed`        | Le bac à sable n’a pas pu démarrer, aucun appareil ne peut exécuter le profil, une session en pause n’a pas pu être restaurée ou le bac à sable a été perdu. |
 
 `sandrun session get <session-id>` affiche l’état sous la forme `REQUEST_STATE_RUNNING`. Pour une session terminée, `end_reason` en indique la cause. La page [File d’attente et exécuteurs](/fr/guide/sandrun/queue) explique toutes les causes possibles.
 
@@ -122,6 +126,27 @@ Le premier chemin se trouve sur le système invité : il peut s’agir d’un ch
 
 Les limites sont de 500 Mio par fichier et de 2 Gio au total. Pour télécharger davantage de données, compressez ou fractionnez les fichiers dans la session.
 
+## Mettre la session en pause et la reprendre
+
+```sh
+sandrun session pause <session-id>
+```
+
+La pause conserve les fichiers et les commandes en cours d’exécution de la session. Les commandes se poursuivent lorsque vous reprenez la session :
+
+```sh
+sandrun session resume <session-id>
+sandrun session wait --timeout 10m <session-id>
+```
+
+Dans la console, sélectionnez **Mettre en pause** ou **Reprendre** sur la page **Sessions de développement**. Seul le propriétaire d’une session peut la mettre en pause et la reprendre.
+
+- Les deux commandes se terminent immédiatement. Vous pouvez reprendre la session lorsque son état est `paused`.
+- Une session reprise attend dans la file avec la priorité et le temps d’attente maximal en file de son profil. Elle ne peut se poursuivre que sur l’appareil qui contient son bac à sable.
+- Si le temps d’attente maximal en file s’écoule avant, la session repasse à l’état `paused` et vous pouvez exécuter de nouveau `resume`. Comme `wait` ne se termine pas tant que la session est à l’état `paused`, définissez `--timeout`.
+- Le **TTL d’inactivité** ne s’écoule pas pendant la pause, contrairement au **TTL maximal**.
+- Une session en pause compte toujours dans la limite de sessions par utilisateur. Avec les paramètres par défaut de l’agent de l’appareil, elle conserve aussi ses vCPU et sa mémoire sur l’appareil et est perdue si l’appareil ou l’agent redémarre. Consultez [Mettre en pause et reprendre dans OwnSand](/fr/guide/ownsand/sandboxes#pause).
+
 ## Supprimer la session
 
 ```sh
@@ -133,15 +158,16 @@ Cela supprime tous les fichiers de la session et arrête toutes les commandes en
 Si vous ne supprimez pas la session, OwnSand la supprime lorsqu’elle atteint l’une des limites du profil :
 
 - le **TTL d’inactivité**, si aucune commande ne s’exécute et que personne ne copie de fichiers pendant cette durée
-- le **TTL maximal** à compter de la création du bac à sable, même si une commande est en cours d’exécution
+- le **TTL maximal** à compter de la création du bac à sable, même si une commande est en cours d’exécution ou si la session est en pause. Un profil peut ne pas avoir de TTL maximal.
 
-La fermeture du terminal ne met pas fin à la session. Pour afficher vos sessions, exécutez `sandrun session list`. Vous ne pouvez ni suspendre une session ni prolonger ses limites de durée.
+La fermeture du terminal ne met pas fin à la session. Pour afficher vos sessions, exécutez `sandrun session list`. Vous ne pouvez pas prolonger les limites de durée d’une session.
 
 ## Qui peut utiliser une session
 
 | Action                                                     | Propriétaire de la session | Propriétaire et administrateur de l’organisation | Autres membres |
 | ---------------------------------------------------------- | -------------------------- | ------------------------------------------------ | -------------- |
 | Exécuter des commandes, copier et télécharger des fichiers | Oui                        | Non                                              | Non            |
+| Mettre la session en pause et la reprendre                 | Oui                        | Non                                              | Non            |
 | Voir la session, son libellé, son état et son propriétaire | Oui                        | Oui                                              | Oui            |
 | Supprimer la session                                       | Oui                        | Oui                                              | Non            |
 

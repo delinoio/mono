@@ -2,7 +2,7 @@
 
 Mit dem Befehl `sandrun` können Sie Entwicklungssitzungen über ein Terminal oder ein Skript nutzen. Er enthält auch den [MCP-Server](/de/guide/sandrun/mcp) für Coding-Agenten.
 
-Diese Seite beschreibt Version `0.0.3`.
+Diese Seite beschreibt Version `0.1`.
 
 ## Installation und Aktualisierung
 
@@ -87,6 +87,8 @@ Sie können globale Optionen vor oder nach dem Befehl angeben. Geben Sie sie bei
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | Führt einen Befehl aus.                                                                         |
 | `sandrun session attach [flags] <session-id> <exec-id>`              | Zeigt die Ausgabe und das Ergebnis eines mit `exec` gestarteten Befehls an.                     |
 | `sandrun session download <session-id> <guest-path> <local-path>`    | Kopiert eine Datei oder ein Verzeichnis auf Ihren Computer.                                     |
+| `sandrun session pause <session-id>`                                 | Pausiert eine Sitzung.                                                                          |
+| `sandrun session resume <session-id>`                                | Stellt eine pausierte Sitzung in die Warteschlange, um sie fortzusetzen.                        |
 | `sandrun session delete <session-id>`                                | Löscht eine Sitzung oder bricht sie ab, solange sie noch wartet.                                |
 
 | Befehl   | Option                    | Standardwert   | Wirkung                                                         |

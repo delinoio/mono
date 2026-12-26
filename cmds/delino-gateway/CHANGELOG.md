@@ -1,5 +1,30 @@
 # delino-gateway
 
+## 0.6.1
+
+### Patch Changes
+
+- 8f9ada9: Keep the console text in one catalog and show the names of the usage dimensions consistently.
+- 350f74d: Count usage records with an unknown basis as unsettled in the console Usage Requests caption instead of showing "All settled".
+- f1635b2: Text output of `delino-gateway` now shows control and format characters in nested values and keys as escape sequences. `--json` output does not change.
+- 2989ce3: Guard policies now group streamed fragments by the numeric value of their index, so that `1` and `1.0` name the same tool call. A guarded stream with an invalid index fails.
+- ab147d3: Apply guard rules to tool call arguments that write characters as `\u` or `\/` JSON escapes. A `mask` rule now masks such content and a `block` rule now blocks the call.
+- 6cc105b: Apply tool name and type policies to Anthropic `mcp_tool_use` blocks. A denied or unlisted MCP tool name now blocks the request or response. These blocks have the tool type `mcp`.
+- aa33a1d: Guard rules now check a streamed audio transcript as one assembled text, so a match that spans two frames is found.
+- 50078e8: On the Policies page, show only the policy of the selected virtual key when you change the selection quickly.
+- e70909e: Fix errors on Windows when several `delino-gateway` commands use a saved login at the same time. A command could fail with "cannot read the saved logins", and a refreshed login could fail to save.
+- cc8825f: List held Hybrid deliveries on the Access page of the console, each with its own **Retry delivery** button.
+- 36db01d: Apply tool policies to both spellings of a Gemini built-in tool, such as `googleSearch` and `google_search`, and to `executable_code` parts.
+- c42fb87: Make the console text easier to read in every language.
+- 3845e85: Keep a Realtime session open while either side sends frames. `IdleSeconds` no longer ends a session because the client is silent while the provider still streams.
+- 88e03b8: Refresh the revision history on the Configuration page after you apply a configuration or roll back.
+- 6e38963: Remove a revoked session from the Active sessions list on the console Access page without a manual refresh.
+- 48ad03b: Report an image, speech or transcription event stream that closes before its final event as an uncertain attempt, not as a completed one.
+- c27377f: Make the command help, some messages, the agent skill and `llms.txt` easier to read.
+- 43f3814: Show the earliest scheduled key rotation as the next one on the console Virtual keys page, also when the times have different UTC offsets or fraction widths.
+- e534c57: Show only the error when the console cannot load the revision history or your sessions, not a message that none exist.
+- f323b2f: Show the console in Korean, Japanese, Simplified Chinese, Spanish, French, German or Brazilian Portuguese. The console starts in the language of the browser. Select another language in the top bar.
+
 ## 0.6.0
 
 ### Minor Changes

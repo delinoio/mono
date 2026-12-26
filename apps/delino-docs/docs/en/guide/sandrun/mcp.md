@@ -146,7 +146,7 @@ If you use this workflow often, describe it in the project's instructions file, 
 
 ## When the agent stops
 
-Dev sessions do not depend on the MCP server. If the agent or its server stops, the session continues until somebody deletes it or a time limit ends it. In a new conversation, the agent can find it with `list_sessions`.
+Dev sessions do not depend on the MCP server. If the agent or its server stops, the session continues until somebody deletes it or a time limit ends it. In a new conversation, the agent can find it with `list_sessions`. The MCP server has no tools to pause or resume a session. Use the [CLI](/guide/sandrun/cli) or the console.
 
 A `sync` or `download` that is still active stops with the server. The next `sync` sends the missing files.
 

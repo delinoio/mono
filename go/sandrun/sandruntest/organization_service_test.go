@@ -3,6 +3,7 @@
 package sandruntest
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"testing"
@@ -105,6 +106,36 @@ func TestRemoveMemberOwnerLeaveRule(t *testing.T) {
 	}
 	if got := listIDs(); !slices.Equal(got, []string{DefaultUserID}) {
 		t.Fatalf("members after non-owner removal = %v", got)
+	}
+}
+
+func TestRemoveMemberKeepsOwner(t *testing.T) {
+	t.Parallel()
+
+	s := New()
+	t.Cleanup(s.Close)
+	orgID := s.AddOrganization("owner-removal").GetOrganizationId()
+	if !s.AddMember(orgID, "admin-2", sandrunv1.Role_ROLE_ADMIN) {
+		t.Fatal("add admin: got false, want true")
+	}
+	s.UserID = "admin-2"
+	members := sandrunv1connect.NewMemberServiceClient(http.DefaultClient, s.URL)
+
+	_, err := members.RemoveMember(t.Context(), listTestRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: orgID, UserId: DefaultUserID}))
+	if connect.CodeOf(err) != connect.CodePermissionDenied || err.Error() != "permission_denied: the owner cannot be removed" {
+		t.Fatalf("owner removal by an admin: got %v, want permission_denied owner error", err)
+	}
+	res, err := members.ListMembers(t.Context(), listTestRequest(&sandrunv1.ListMembersRequest{OrganizationId: orgID}))
+	if err != nil {
+		t.Fatalf("list members: %v", err)
+	}
+	roles := map[string]sandrunv1.Role{}
+	for _, m := range res.Msg.GetMembers() {
+		roles[m.GetUserId()] = m.GetRole()
+	}
+	want := map[string]sandrunv1.Role{DefaultUserID: sandrunv1.Role_ROLE_OWNER, "admin-2": sandrunv1.Role_ROLE_ADMIN}
+	if !maps.Equal(roles, want) {
+		t.Errorf("members after rejected owner removal = %v, want %v", roles, want)
 	}
 }
 

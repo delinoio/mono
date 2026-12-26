@@ -2,7 +2,7 @@
 
 `sandrun` 명령어로 터미널이나 스크립트에서 개발 세션을 사용합니다. 코딩 에이전트용 [MCP 서버](/ko/guide/sandrun/mcp)도 들어 있습니다.
 
-이 페이지에서는 버전 `0.0.3`을 설명합니다.
+이 페이지에서는 버전 `0.1`을 설명합니다.
 
 ## 설치와 업데이트
 
@@ -87,6 +87,8 @@ API 키를 사용할 때는 키를 만든 조직을 지정하세요. 다른 조�
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | 명령어를 실행합니다.                                                  |
 | `sandrun session attach [flags] <session-id> <exec-id>`              | `exec`로 시작한 명령어의 출력과 결과를 표시합니다.                    |
 | `sandrun session download <session-id> <guest-path> <local-path>`    | 파일이나 디렉터리를 내 컴퓨터로 복사합니다.                           |
+| `sandrun session pause <session-id>`                                 | 세션을 일시 중지합니다.                                               |
+| `sandrun session resume <session-id>`                                | 일시 중지된 세션을 대기열에 넣어 다시 실행합니다.                     |
 | `sandrun session delete <session-id>`                                | 세션을 삭제하거나 대기 중인 세션을 취소합니다.                        |
 
 | 명령어   | 플래그                    | 기본값     | 효과                                                  |

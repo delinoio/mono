@@ -222,25 +222,14 @@ func (b *Bridge) readStart() (*sandcrewv1.BridgeStartConfig, error) {
 	return &start, nil
 }
 
-// startErrorMessage describes a failed agent start. Before the first prompt
-// the agent has seen no user content, so its JSON-RPC error message (for
-// example an authentication failure) is included, shortened.
+// startErrorMessage describes a failed agent start without any text of the
+// agent. An error reply, and a reply that the bridge cannot use, can repeat the
+// credential or a session secret that the adapter holds, and the message
+// reaches the log, the event log and stdout.
 func startErrorMessage(err error) string {
 	var rpcErr *acp.RPCError
-	if errors.As(err, &rpcErr) {
-		message := rpcErr.Message
-		remaining := 200
-		for end := range message {
-			if remaining == 0 {
-				message = message[:end]
-				break
-			}
-			remaining--
-		}
-		return fmt.Sprintf("the agent did not start its session: JSON-RPC error %d: %s", rpcErr.Code, message)
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
+	if !errors.As(err, &rpcErr) && errors.Is(err, context.DeadlineExceeded) {
 		return "the agent did not start its session in time"
 	}
-	return "the agent did not start its session: " + err.Error()
+	return "the agent did not start its session: " + rpcSummary(err)
 }

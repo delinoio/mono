@@ -1,18 +1,18 @@
 # Go SDK
 
-通过 Go 包 `github.com/delinoio/mono/go/sandrun`，你可以在 Go 程序中使用[开发会话](/zh-Hans/guide/sandrun/dev-sessions)。它提供与 CLI 相同的功能：创建会话、等待、复制文件、运行命令和下载结果。
+通过 Go 包 `github.com/delinoio/mono/go/sandrun`，您可以在 Go 程序中使用[开发会话](/zh-Hans/guide/sandrun/dev-sessions)。它提供与 CLI 相同的功能：创建会话、等待、复制文件、运行命令和下载结果。
 
 此版本的 SandRun 不提供 npm 包。
 
 ## 安装
 
-你需要 Go 1.26.1 或更高版本。
+您需要 Go 1.26.1 或更高版本。
 
 ```sh
 go get github.com/delinoio/mono/go/sandrun
 ```
 
-该包没有版本标签。`go get` 会选择最新的提交，并将其确切版本写入你的 `go.mod`，例如 `v0.0.0-20261225032732-2846e2f89c48`。在你再次运行 `go get` 之前，构建所用的版本不会改变。较新的提交可能包含不兼容的更改，因此请在更新后测试你的程序。
+该包没有版本标签。`go get` 会选择最新的提交，并将其确切版本写入您的 `go.mod`，例如 `v0.0.0-20261225032732-2846e2f89c48`。在您再次运行 `go get` 之前，构建所用的版本不会改变。较新的提交可能包含不兼容的更改，因此请在更新后测试您的程序。
 
 `Sync` 还要求运行程序的计算机上安装了 `git`。
 
@@ -130,7 +130,7 @@ func run(ctx context.Context) error {
 | `sandrun.New(Options)`                                  | 创建客户端。请设置 `APIKey`。`Logger` 接受用于记录调试消息的 `slog` 日志记录器。                 |
 | `client.DevSessions()`                                  | 返回自动生成的客户端，提供开发会话的所有调用方法，例如 `CreateDevSession` 和 `DeleteDevSession`  |
 | `client.AllDevSessionProfiles`、`client.AllDevSessions` | 遍历列表的所有分页                                                                               |
-| `client.WaitDevSession`                                 | 等待会话开始运行或结束。默认每 2 秒查询一次，除非你设置了 `Interval`。请在上下文中设置截止时间。 |
+| `client.WaitDevSession`                                 | 等待会话开始运行或结束。默认每 2 秒查询一次，除非您设置了 `Interval`。请在上下文中设置截止时间。 |
 | `client.Sync`                                           | 将 Git 工作树复制到工作区                                                                        |
 | `client.Exec`                                           | 运行命令，将输出发送给 `OnEvent` 并返回结果                                                      |
 | `client.AttachExec`                                     | 从指定位置继续读取命令的输出                                                                     |

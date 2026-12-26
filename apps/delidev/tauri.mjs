@@ -29,6 +29,7 @@ import {
   WINDOWS_NOTICE_TARGETS,
 } from "./notice-destinations.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
+import { buildThirdPartyLicenses } from "./third-party-licenses.mjs";
 
 const args = process.argv.slice(2);
 const commandIndex = args.findIndex((arg) => !arg.startsWith("-"));
@@ -104,11 +105,14 @@ function isHelpRequest() {
   return [...leadingOptions, ...tauriOptions].some(isHelpOrVersionOption);
 }
 
+function mobileSubcommand() {
+  return command === "android" || command === "ios"
+    ? tauriOptions.find((option) => !option.startsWith("-"))
+    : undefined;
+}
+
 function isMobileInit() {
-  return (
-    (command === "android" || command === "ios") &&
-    tauriOptions.find((option) => !option.startsWith("-")) === "init"
-  );
+  return mobileSubcommand() === "init";
 }
 
 function afterTauriCommand(mobileHostExisted, iconInstallPending) {
@@ -632,6 +636,15 @@ async function runNoticeBuild({
   }
 }
 
+// Passes a configuration of the wrapper to the CLI. The first override has the
+// lowest precedence, so the caller's own overrides still apply.
+function addFirstOverride(word, config, resolved) {
+  if (!config) return;
+  const override = ["--config", JSON.stringify(config)];
+  args.splice(args.indexOf(word, commandIndex) + 1, 0, ...override);
+  if (resolved) resolved.configIndex += override.length;
+}
+
 // Whether the host project that a mobile init targets exists before init runs.
 const mobileHostExisted =
   (command === "android" || command === "ios") &&
@@ -651,14 +664,32 @@ const mobileIconInstallPending =
 try {
   const resolved = resolveBundleConfig();
   if (["dev", "build", "bundle"].includes(command) && !isHelpRequest()) {
-    const sidecar = buildByoaSidecar(requestedTarget(tauriOptions));
-    if (sidecar) {
-      // The first override has the lowest precedence, so the caller's own
-      // overrides still apply.
-      const override = ["--config", JSON.stringify(sidecar)];
-      args.splice(commandIndex + 1, 0, ...override);
-      if (resolved) resolved.configIndex += override.length;
+    addFirstOverride(
+      command,
+      buildByoaSidecar(requestedTarget(tauriOptions)),
+      resolved,
+    );
+  }
+  // Only these commands build an app for distribution.
+  const buildCommand = mobileSubcommand() ?? command;
+  if (["build", "bundle"].includes(buildCommand) && !isHelpRequest()) {
+    addFirstOverride(
+      buildCommand,
+      buildThirdPartyLicenses(command, requestedTarget(tauriOptions)),
+      resolved,
+    );
+  }
+  if (resolved?.formats.includes("appimage")) {
+    if (resolved.config.bundle.useLocalToolsDir) {
+      throw new Error(
+        "Cannot add the licenses of the system libraries to an AppImage with bundle.useLocalToolsDir",
+      );
     }
+    // The AppImage script of the pinned bundler starts this program to make the
+    // image. It adds the licenses of the libraries that the script copied.
+    process.env.APPIMAGETOOL = fileURLToPath(
+      new URL("./appimage-licenses.mjs", import.meta.url),
+    );
   }
   if (resolved?.stageNotices) {
     await runNoticeBuild(resolved);

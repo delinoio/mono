@@ -160,6 +160,9 @@ func TestCodexAuthJSONExitFlushesTheLastCredentialChange(t *testing.T) {
 		want         []uint64
 		// flushed reports that the exit publishes the last revision of want.
 		flushed bool
+		// stopped stops the watcher before the exit write also when the
+		// exit publishes nothing, so only the exit check can see the write.
+		stopped bool
 	}{
 		{
 			name: "change at exit",
@@ -168,6 +171,36 @@ func TestCodexAuthJSONExitFlushesTheLastCredentialChange(t *testing.T) {
 			},
 			want:    []uint64{1},
 			flushed: true,
+		},
+		{
+			name: "empty file of an interrupted rewrite",
+			before: func(t *testing.T, _ *harness, authFile string) {
+				writeAuth(t, authFile, "")
+			},
+			want:    nil,
+			stopped: true,
+		},
+		{
+			name: "incomplete JSON object",
+			before: func(t *testing.T, _ *harness, authFile string) {
+				writeAuth(t, authFile, `{"tokens":"exit-flush-secret-tw`)
+			},
+			want:    nil,
+			stopped: true,
+		},
+		{
+			name: "announced revision then an interrupted rewrite",
+			beforePrompt: func(t *testing.T, h *harness, idle int, authFile string) {
+				writeAuth(t, authFile, refreshed)
+				h.waitFor(idle, "credential_update 1", func(e *sandcrewv1.BridgeEvent) bool {
+					return e.GetCredentialUpdate().GetRevision() == 1
+				})
+			},
+			before: func(t *testing.T, _ *harness, authFile string) {
+				writeAuth(t, authFile, "")
+			},
+			want:    []uint64{1},
+			stopped: true,
 		},
 		{
 			name: "unchanged content",
@@ -238,7 +271,7 @@ func TestCodexAuthJSONExitFlushesTheLastCredentialChange(t *testing.T) {
 			stopWatching := stoppableCredentialWatcher(t, h)
 			if tt.before != nil {
 				h.agent.beforeExit = func() {
-					if tt.flushed {
+					if tt.flushed || tt.stopped {
 						stopWatching()
 					}
 					tt.before(t, h, authFile)

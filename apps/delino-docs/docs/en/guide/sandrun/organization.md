@@ -9,6 +9,7 @@ An organization in SandRun has its own members, keys, settings and history. You 
 | See members, profiles, integrations, requests, runners, devices and audit events | Yes   | Yes   | Yes      |
 | Create dev sessions and personal API keys                                        | Yes   | Yes   | Yes      |
 | Run commands and copy files in a dev session                                     | Own   | Own   | Own      |
+| Pause and resume a dev session                                                   | Own   | Own   | Own      |
 | Delete a dev session                                                             | All   | All   | Own only |
 | Cancel requests and delete runners                                               | Yes   | Yes   | No       |
 | Change runner profiles                                                           | Yes   | Yes   | No       |
@@ -59,7 +60,7 @@ To replace a key, create a new key, switch your programs to it, and then select 
 
 ## Limit the dev sessions of each user
 
-By default, a member can create any number of dev sessions. To set a limit, open **Settings**, enter a number in **Limit per user** and select **Save limit**. The limit counts sessions that are queued, starting or running. Lowering it does not end existing sessions. To remove the limit, clear the field and save.
+By default, a member can create any number of dev sessions. To set a limit, open **Settings**, enter a number in **Limit per user** and select **Save limit**. The limit counts all sessions that have not ended, including queued and paused ones. Lowering it does not end existing sessions. To remove the limit, clear the field and save.
 
 ## Audit events
 

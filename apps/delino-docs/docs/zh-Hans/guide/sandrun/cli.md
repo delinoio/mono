@@ -1,12 +1,12 @@
 # CLI 参考
 
-通过 `sandrun` 命令，你可以在终端或脚本中使用开发会话。该命令还包含供编程智能体使用的 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。
+通过 `sandrun` 命令，您可以在终端或脚本中使用开发会话。该命令还包含供编程智能体使用的 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。
 
-本页介绍的是 `0.0.3` 版本。
+本页介绍的是 `0.1` 版本。
 
 ## 安装和更新
 
-从 [SandRun CLI 发布页面](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)下载适用于你系统的文件：
+从 [SandRun CLI 发布页面](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)下载适用于您系统的文件：
 
 | 系统    | 文件                                                     |
 | ------- | -------------------------------------------------------- |
@@ -81,12 +81,14 @@ CLI 按以下顺序使用第一个可用的值：
 | `sandrun session profiles`                                           | 列出可用于开发会话的运行器配置。              |
 | `sandrun session create [flags] <profile-name>`                      | 创建会话并输出会话信息。                      |
 | `sandrun session wait [flags] <session-id>`                          | 等待会话开始运行或结束。                      |
-| `sandrun session list [flags]`                                       | 列出你尚未结束的会话。                        |
+| `sandrun session list [flags]`                                       | 列出您尚未结束的会话。                        |
 | `sandrun session get <session-id>`                                   | 输出单个会话的信息。                          |
 | `sandrun session sync [flags] <session-id> [<local-dir>]`            | 将 Git 工作树复制到工作区。默认使用当前目录。 |
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | 运行命令。                                    |
 | `sandrun session attach [flags] <session-id> <exec-id>`              | 显示由 `exec` 启动的命令的输出和执行结果。    |
-| `sandrun session download <session-id> <guest-path> <local-path>`    | 将文件或目录复制到你的计算机。                |
+| `sandrun session download <session-id> <guest-path> <local-path>`    | 将文件或目录复制到您的计算机。                |
+| `sandrun session pause <session-id>`                                 | 暂停会话。                                    |
+| `sandrun session resume <session-id>`                                | 将已暂停的会话加入队列以继续运行。            |
 | `sandrun session delete <session-id>`                                | 删除会话，如果会话仍在等待，则将其取消。      |
 
 | 命令     | 标志                      | 默认值 | 作用                           |
@@ -135,7 +137,7 @@ CLI 按以下顺序使用第一个可用的值：
 | `0`    | 成功                                     |
 | `1`    | 操作失败，或等待结束时会话未处于运行状态 |
 | `2`    | 命令行不正确                             |
-| `130`  | 你中断了 `exec` 或 `attach`              |
+| `130`  | 您中断了 `exec` 或 `attach`              |
 
 在文本格式下，`session exec` 和 `session attach` 使用所执行命令的退出码或以下退出码之一退出：
 

@@ -91,6 +91,7 @@ function fixture(
 const { join } = require("node:path");
 exports.run = (args) => {
   if (process.env.DELIDEV_TEST_CLI_FAIL) throw new Error("stock CLI failed");
+  if (process.env.APPIMAGETOOL) console.error(process.env.APPIMAGETOOL);
   // The pinned CLI's mobile init writes the Tauri template artwork into a new
   // host project and leaves an existing one alone.
   // Like the real CLI, help and version flags before \`--\` print and exit
@@ -147,6 +148,7 @@ exports.run = (args) => {
 const { copyFileSync, existsSync, mkdirSync, readFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const args = process.argv.slice(2);
+if (process.env.APPIMAGETOOL) console.error(process.env.APPIMAGETOOL);
 const patch = JSON.parse(args[args.lastIndexOf("--config") + 1]);
 const hook = patch.build.beforeBundleCommand;
 if (process.env.DELIDEV_TEST_RUN_HOOK) {
@@ -189,6 +191,17 @@ console.log(JSON.stringify(result));
   if (!process.env.DELIDEV_TEST_SIDECAR) return;
   console.error("sidecar target: " + target);
   return JSON.parse(process.env.DELIDEV_TEST_SIDECAR);
+}
+`,
+  );
+  // The real module needs Cargo. DELIDEV_TEST_LICENSES works like the variable
+  // of the sidecar.
+  writeFileSync(
+    join(root, "third-party-licenses.mjs"),
+    `export function buildThirdPartyLicenses(platform, target) {
+  if (!process.env.DELIDEV_TEST_LICENSES) return;
+  console.error("licenses: " + platform + " " + target);
+  return JSON.parse(process.env.DELIDEV_TEST_LICENSES);
 }
 `,
   );
@@ -311,6 +324,110 @@ test("adds the byoa sidecar below the caller's overrides", unixOnly, (t) => {
     assert.deepEqual(result.args, args);
     assert.equal(result.stderr, "");
   }
+});
+
+test(
+  "adds the third-party licenses to every distributed build",
+  unixOnly,
+  (t) => {
+    const licenses = '{"bundle":{"resources":{"a":"licenses/a"}}}';
+    const sidecar = '{"bundle":{"externalBin":["binaries/delidev-byoa"]}}';
+    const { invoke } = fixture(t, "darwin");
+    const run = (...args) => {
+      const result = invoke(args, {
+        DELIDEV_TEST_LICENSES: licenses,
+        DELIDEV_TEST_SIDECAR: sidecar,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return { ...result, args: JSON.parse(result.stdout).args };
+    };
+
+    for (const [log, command, ...rest] of [
+      ["build undefined", "build", "--no-bundle"],
+      [
+        "bundle x86_64-apple-darwin",
+        "bundle",
+        "-tx86_64-apple-darwin",
+        "-bdmg",
+      ],
+    ]) {
+      const { args, stderr } = run(command, ...rest);
+      assert.deepEqual(args, [
+        command,
+        "--config",
+        licenses,
+        "--config",
+        sidecar,
+        ...rest,
+      ]);
+      assert.match(stderr, new RegExp(`^licenses: ${log}$`, "m"));
+    }
+
+    // The notice patch keeps its place after the caller's overrides.
+    const { args } = run("build", "--config", embedCef, "--bundles", "app");
+    assert.deepEqual(args.slice(5, 7), ["--config", embedCef]);
+    assert.match(args[8], /cef-notices\.mjs/);
+    assert.deepEqual(args.slice(9), ["--bundles", "app"]);
+
+    for (const platform of ["android", "ios"]) {
+      const { args, stderr } = run(platform, "-v", "build", "--ci");
+      assert.deepEqual(args, [
+        platform,
+        "-v",
+        "build",
+        "--config",
+        licenses,
+        "--ci",
+      ]);
+      assert.equal(stderr.trim(), `licenses: ${platform} undefined`);
+    }
+
+    for (const args of [
+      ["dev"],
+      ["build", "--help"],
+      ["android", "build", "-h"],
+      ["ios", "dev"],
+      ["info"],
+    ]) {
+      assert.doesNotMatch(run(...args).stderr, /licenses:/);
+    }
+  },
+);
+
+test("adds the licenses of the system libraries to an AppImage", (t) => {
+  const { invoke } = fixture(t, "linux");
+  const run = (...args) => {
+    const result = invoke(args, { APPIMAGETOOL: undefined });
+    return { status: result.status, stderr: result.stderr.trim() };
+  };
+  const noCef = '{"bundle":{"cef":{"embed":false}}}';
+  for (const config of [embedCef, noCef]) {
+    for (const bundles of ["appimage", "deb,appimage"]) {
+      const { status, stderr } = run(
+        "bundle",
+        "--config",
+        config,
+        "--bundles",
+        bundles,
+      );
+      assert.equal(status, 0, stderr);
+      assert.match(stderr, /[\\/]appimage-licenses\.mjs$/);
+    }
+    assert.equal(
+      run("bundle", "--config", config, "--bundles", "deb,rpm").stderr,
+      "",
+    );
+  }
+  // The bundler then keeps its script in another directory.
+  const { status, stderr } = run(
+    "bundle",
+    "--config",
+    '{"bundle":{"useLocalToolsDir":true}}',
+    "--bundles",
+    "appimage",
+  );
+  assert.equal(status, 1);
+  assert.match(stderr, /useLocalToolsDir/);
 });
 
 test("passes leading help and version flags directly to the stock CLI", (t) => {

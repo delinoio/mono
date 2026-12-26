@@ -42,7 +42,7 @@ Alle Aufgaben durchlaufen die folgenden Schritte:
 - GitHub Actions-Jobs erfordern eine GitHub-Organisation auf github.com. SandRun unterstützt weder Repositorys persönlicher Konten noch GitHub Enterprise Server.
 - Agentensitzungen erfordern einen Tarif des Anbieters, der selbst gehostete Runner umfasst. OpenAI Codex-Sitzungen sind nicht verfügbar. Die Konsole führt OpenAI Codex als Anbieter auf, Sie können dafür jedoch kein Runner-Profil speichern.
 - Die CLI verwendet einen persönlichen API-Schlüssel, der nur für Entwicklungssitzungen funktioniert. Verwenden Sie für alle anderen Aufgaben die Konsole. Siehe [CLI-Referenz](/de/guide/sandrun/cli).
-- Entwicklungssitzungen bieten weder ein interaktives Terminal noch eine Standardeingabe. Sie können die Sitzungen nicht pausieren und keine Ports weiterleiten.
+- Entwicklungssitzungen bieten weder ein interaktives Terminal noch eine Standardeingabe. Sie können auch keine Ports weiterleiten.
 - SandRun unterbricht keine laufenden Aufgaben, um Platz für Aufgaben mit höherer Priorität zu schaffen.
 - SandRun sendet keine Benachrichtigungen und bietet keinen öffentlichen Webhook.
 

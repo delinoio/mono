@@ -27,15 +27,19 @@ Uma solicitação grande pode esperar por muito tempo enquanto as pequenas usam 
 
 ## Estados de uma solicitação
 
-| Estado          | Significado                                                                                                                          |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| **Na fila**     | A solicitação está aguardando um executor. Um job do GitHub permanece nesse estado até que o GitHub o atribua a um executor.         |
-| **Iniciando**   | Uma sessão de agente ou de desenvolvimento já tem um sandbox, e o SandRun está preparando o ambiente.                                |
-| **Em execução** | O job ou a sessão está em execução.                                                                                                  |
-| **Encerrada**   | A tarefa foi encerrada. O SandRun não mostra se um job do GitHub foi concluído com êxito.                                            |
-| **Cancelada**   | A solicitação foi encerrada antes de ser iniciada por ação de um usuário ou da origem da tarefa ou pela remoção de uma configuração. |
-| **Expirada**    | A solicitação ultrapassou o tempo máximo de espera na fila.                                                                          |
-| **Falhou**      | Não foi possível iniciar o executor ou ele foi perdido.                                                                              |
+| Estado                  | Significado                                                                                                                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Na fila**             | A solicitação está aguardando um executor. Um job do GitHub permanece nesse estado até que o GitHub o atribua a um executor.                                                                 |
+| **Iniciando**           | Uma sessão de agente ou de desenvolvimento já tem um sandbox, e o SandRun está preparando o ambiente.                                                                                        |
+| **Em execução**         | O job ou a sessão está em execução.                                                                                                                                                          |
+| **Pausando**            | O SandRun está pausando uma sessão de desenvolvimento.                                                                                                                                       |
+| **Em pausa**            | O proprietário pausou a sessão de desenvolvimento. Ela não está na fila.                                                                                                                     |
+| **Aguardando retomada** | O proprietário retomou a sessão de desenvolvimento, que aguarda na fila o dispositivo em que está o sandbox dela.                                                                            |
+| **Retomando**           | A sessão de desenvolvimento está sendo retomada.                                                                                                                                             |
+| **Encerrada**           | A tarefa foi encerrada. O SandRun não mostra se um job do GitHub foi concluído com êxito.                                                                                                    |
+| **Cancelada**           | A solicitação foi encerrada antes de ser iniciada por ação de um usuário ou da origem da tarefa ou pela remoção de uma configuração.                                                         |
+| **Expirada**            | A solicitação ultrapassou o tempo máximo de espera na fila. Uma sessão de desenvolvimento retomada não expira. Quando o tempo máximo de espera na fila termina, ela volta para **Em pausa**. |
+| **Falhou**              | Não foi possível iniciar o executor ou ele foi perdido.                                                                                                                                      |
 
 ## Motivos de encerramento de uma solicitação
 
@@ -52,6 +56,7 @@ Uma solicitação grande pode esperar por muito tempo enquanto as pequenas usam 
 | **Integração removida**                     | Alguém removeu o vínculo com o OwnSand ou a instalação do GitHub, ou o GitHub suspendeu o aplicativo.                            | Restabeleça a conexão e reinicie a tarefa.                                                                    |
 | **Sessão excluída**                         | Alguém excluiu a sessão de desenvolvimento ou o executor dela.                                                                   | —                                                                                                             |
 | **Tempo de vida da sessão expirado**        | A sessão de desenvolvimento atingiu o TTL de inatividade ou o TTL máximo.                                                        | Aumente os limites de tempo do perfil.                                                                        |
+| **Falha na restauração**                    | O OwnSand não conseguiu restaurar a sessão de desenvolvimento em pausa.                                                          | Crie uma nova sessão.                                                                                         |
 | **Membro removido**                         | O proprietário da sessão de desenvolvimento saiu da organização.                                                                 | —                                                                                                             |
 
 Quando um executor não consegue iniciar, o SandRun exclui o sandbox e recoloca a solicitação na posição original da fila. Após a terceira tentativa malsucedida, a solicitação é encerrada.
@@ -71,15 +76,15 @@ Quando um executor não consegue iniciar, o SandRun exclui o sandbox e recoloca 
 
 Motivos de encerramento de um executor:
 
-| Motivo do encerramento              | Causa                                                                                                                                                                                                                     |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Trabalho concluído**              | O job ou a sessão foi encerrado.                                                                                                                                                                                          |
-| **Excedente**                       | O pool tinha mais executores em espera do que jobs em espera, por exemplo, após o cancelamento de um fluxo de trabalho.                                                                                                   |
-| **Executor pré-aquecido recolhido** | O SandRun precisava da capacidade de um executor pré-aquecido.                                                                                                                                                            |
-| **Excluído pelo usuário**           | Um proprietário ou administrador excluiu o executor, ou um usuário excluiu a sessão de desenvolvimento.                                                                                                                   |
-| **Falha na inicialização**          | Não foi possível iniciar o sandbox ou o programa do executor.                                                                                                                                                             |
-| **Sandbox encerrado**               | O OwnSand encerrou o sandbox. O texto entre parênteses indica o motivo no OwnSand: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (o sandbox não está mais no dispositivo) ou `CREATE_FAILED`. |
-| **Limpeza**                         | O SandRun removeu o executor porque o perfil, a integração, o vínculo ou a solicitação correspondente não existe mais.                                                                                                    |
+| Motivo do encerramento              | Causa                                                                                                                                                                                                                                       |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Trabalho concluído**              | O job ou a sessão foi encerrado.                                                                                                                                                                                                            |
+| **Excedente**                       | O pool tinha mais executores em espera do que jobs em espera, por exemplo, após o cancelamento de um fluxo de trabalho.                                                                                                                     |
+| **Executor pré-aquecido recolhido** | O SandRun precisava da capacidade de um executor pré-aquecido.                                                                                                                                                                              |
+| **Excluído pelo usuário**           | Um proprietário ou administrador excluiu o executor, ou um usuário excluiu a sessão de desenvolvimento.                                                                                                                                     |
+| **Falha na inicialização**          | Não foi possível iniciar o sandbox ou o programa do executor.                                                                                                                                                                               |
+| **Sandbox encerrado**               | O OwnSand encerrou o sandbox. O texto entre parênteses indica o motivo no OwnSand: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (o sandbox não está mais no dispositivo), `CREATE_FAILED` ou `RESTORE_FAILED`. |
+| **Limpeza**                         | O SandRun removeu o executor porque o perfil, a integração, o vínculo ou a solicitação correspondente não existe mais.                                                                                                                      |
 
 ## Cancelar uma solicitação
 

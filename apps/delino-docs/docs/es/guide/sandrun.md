@@ -38,11 +38,11 @@ Todos los tipos de trabajo siguen estos pasos:
 
 ## Limitaciones actuales
 
-- Los ejecutores no pueden usar Windows. La consola muestra Windows como sistema invitado, pero no puedes guardar un perfil con ese sistema.
+- Los ejecutores no pueden usar Windows. La consola muestra Windows como sistema invitado, pero usted no puede guardar un perfil con ese sistema.
 - Los trabajos de GitHub Actions necesitan una organización de GitHub en github.com. SandRun no admite repositorios de cuentas personales ni GitHub Enterprise Server.
-- Las sesiones de agentes requieren un plan del proveedor que incluya ejecutores autohospedados. Las sesiones de OpenAI Codex no están disponibles. La consola muestra OpenAI Codex como proveedor, pero no puedes guardar un perfil de ejecutor para él.
-- La CLI funciona con una clave de API personal y este tipo de clave solo sirve para las sesiones de desarrollo. Usa la consola para todas las demás tareas. Consulta la [referencia de la CLI](/es/guide/sandrun/cli).
-- Las sesiones de desarrollo no tienen terminal interactivo ni entrada estándar. No puedes pausarlas ni redirigir puertos.
+- Las sesiones de agentes requieren un plan del proveedor que incluya ejecutores autohospedados. Las sesiones de OpenAI Codex no están disponibles. La consola muestra OpenAI Codex como proveedor, pero usted no puede guardar un perfil de ejecutor para él.
+- La CLI funciona con una clave de API personal y este tipo de clave solo sirve para las sesiones de desarrollo. Use la consola para todas las demás tareas. Consulte la [referencia de la CLI](/es/guide/sandrun/cli).
+- Las sesiones de desarrollo no tienen terminal interactivo ni entrada estándar. Tampoco puede redirigir puertos.
 - SandRun no detiene los trabajos en ejecución para dar paso a otros con mayor prioridad.
 - SandRun no envía notificaciones ni ofrece un webhook público.
 
@@ -52,19 +52,19 @@ SandRun no cobra por su uso en esta versión. OwnSand aplica sus [tarifas de uso
 
 ## Buscar una página
 
-| Tarea                                                               | Página                                                     |
-| ------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Configurar SandRun y ejecutar un primer comando                     | [Inicio rápido](/es/guide/sandrun/quickstart)              |
-| Conectar o cambiar la organización de OwnSand                       | [Vínculo con OwnSand](/es/guide/sandrun/ownsand-link)      |
-| Crear una imagen con las herramientas que necesitas para tu trabajo | [Imágenes de ejecutores](/es/guide/sandrun/images)         |
-| Configurar recursos, límites de tiempo y prioridades                | [Perfiles de ejecutor](/es/guide/sandrun/profiles)         |
-| Ejecutar trabajos de CI                                             | [GitHub Actions](/es/guide/sandrun/github-actions)         |
-| Ejecutar Claude Code, Cursor o Devin                                | [Sesiones de agentes](/es/guide/sandrun/agent-sessions)    |
-| Compilar y probar en otro sistema desde tu equipo                   | [Sesiones de desarrollo](/es/guide/sandrun/dev-sessions)   |
-| Permitir que un agente de programación use sesiones de desarrollo   | [Servidor MCP](/es/guide/sandrun/mcp)                      |
-| Entender por qué un trabajo sigue en espera o ha terminado          | [Cola y ejecutores](/es/guide/sandrun/queue)               |
-| Gestionar miembros, claves y configuración                          | [Organización](/es/guide/sandrun/organization)             |
-| Consultar comandos y opciones                                       | [Referencia de la CLI](/es/guide/sandrun/cli)              |
-| Usar sesiones de desarrollo desde un programa en Go                 | [SDK de Go](/es/guide/sandrun/go-sdk)                      |
-| Revisar qué datos almacena SandRun y quién puede leerlos            | [Seguridad y datos](/es/guide/sandrun/security)            |
-| Resolver un problema                                                | [Solución de problemas](/es/guide/sandrun/troubleshooting) |
+| Tarea                                                              | Página                                                     |
+| ------------------------------------------------------------------ | ---------------------------------------------------------- |
+| Configurar SandRun y ejecutar un primer comando                    | [Inicio rápido](/es/guide/sandrun/quickstart)              |
+| Conectar o cambiar la organización de OwnSand                      | [Vínculo con OwnSand](/es/guide/sandrun/ownsand-link)      |
+| Crear una imagen con las herramientas que necesita para su trabajo | [Imágenes de ejecutores](/es/guide/sandrun/images)         |
+| Configurar recursos, límites de tiempo y prioridades               | [Perfiles de ejecutor](/es/guide/sandrun/profiles)         |
+| Ejecutar trabajos de CI                                            | [GitHub Actions](/es/guide/sandrun/github-actions)         |
+| Ejecutar Claude Code, Cursor o Devin                               | [Sesiones de agentes](/es/guide/sandrun/agent-sessions)    |
+| Compilar y probar en otro sistema desde su equipo                  | [Sesiones de desarrollo](/es/guide/sandrun/dev-sessions)   |
+| Permitir que un agente de programación use sesiones de desarrollo  | [Servidor MCP](/es/guide/sandrun/mcp)                      |
+| Entender por qué un trabajo sigue en espera o ha terminado         | [Cola y ejecutores](/es/guide/sandrun/queue)               |
+| Gestionar miembros, claves y configuración                         | [Organización](/es/guide/sandrun/organization)             |
+| Consultar comandos y opciones                                      | [Referencia de la CLI](/es/guide/sandrun/cli)              |
+| Usar sesiones de desarrollo desde un programa en Go                | [SDK de Go](/es/guide/sandrun/go-sdk)                      |
+| Revisar qué datos almacena SandRun y quién puede leerlos           | [Seguridad y datos](/es/guide/sandrun/security)            |
+| Resolver un problema                                               | [Solución de problemas](/es/guide/sandrun/troubleshooting) |

@@ -19,7 +19,7 @@ DeliDev is a collection of tools for developers. Each tool is one feature of the
 - `apps/delidev/`: workspace package `@apps/delidev`, the Rsbuild React frontend and the Tauri CLI scripts.
 - `apps/delidev/src-tauri/`: Rust crate `delidev` (library `delidev_lib`), the Tauri app shell. It is a member of the root Cargo workspace.
 - `oss/delidev/`: the push relay in Go, with its command, and the functions that forward Firebase alerts. Anyone can host the relay. `relay/` is the package that a server imports, `cmd/delidev-relay/` is the command, `firebase/` is the workspace package `@delino/delidev-firebase` and `packaging/` owns the distribution files and release instructions.
-- `protos/delino/delidev/`: the `delino.delidev.v1` schema of the push relay and its committed Go bindings.
+- `protos/delino/delidev/`: the `delino.delidev.v1` schema of the push relay, its committed Go bindings and the TypeScript workspace package `@delino/delidev-protos`.
 - `servers/delidev-api/`: workspace package `@servers/delidev-api`, the server that Delino hosts. It runs the relay from `oss/delidev/` and owns every feature that only the hosted service has.
 
 Create each planned path in the change that starts its implementation.

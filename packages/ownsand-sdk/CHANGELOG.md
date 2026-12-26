@@ -1,5 +1,17 @@
 # ownsand-sdk
 
+## 0.1.3
+
+### Patch Changes
+
+- c89796e: Reject `Sandbox.pause()`, `resume()`, `delete()` and `snapshot()` with the caller's abort reason when the signal aborts before the SDK uses a successful reply, instead of returning the late result. A canceled call keeps the cached sandbox record. An acknowledged delete still closes the handle.
+- 89a3fdb: Do not count an empty response chunk as relay byte activity, so a silent relay stream of a custom `fetch` ends at its 90-second idle limit.
+- 177ef10: Start the retry back-off at 250 ms, as the SDK contract requires, instead of 500 ms.
+- 60334c4: Do not wait for the source cancellation when a consumer cancels a response body.
+- ce64eff: Redact the credential from the structured details of returned Connect errors, not only from the error message.
+- Updated dependencies [c594c56]
+  - @delino/ownsand-protos@0.4.0
+
 ## 0.1.2
 
 ### Patch Changes

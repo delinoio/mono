@@ -27,15 +27,19 @@ A large request can wait for a long time while small requests use the free capac
 
 ## States of a request
 
-| State        | Meaning                                                                                                       |
-| ------------ | ------------------------------------------------------------------------------------------------------------- |
-| **Queued**   | The request is waiting for a runner. A GitHub job stays in this state until GitHub gives the job to a runner. |
-| **Starting** | An agent session or a dev session has a sandbox, and SandRun is preparing it.                                 |
-| **Running**  | The job or session is running.                                                                                |
-| **Ended**    | The work ended. SandRun does not show whether a GitHub job succeeded.                                         |
-| **Canceled** | The request ended before it started, because of a user, the source of the work or a removed setting.          |
-| **Expired**  | The request waited longer than its maximum queue wait.                                                        |
-| **Failed**   | The runner could not start, or it was lost.                                                                   |
+| State                 | Meaning                                                                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Queued**            | The request is waiting for a runner. A GitHub job stays in this state until GitHub gives the job to a runner.                                           |
+| **Starting**          | An agent session or a dev session has a sandbox, and SandRun is preparing it.                                                                           |
+| **Running**           | The job or session is running.                                                                                                                          |
+| **Pausing**           | SandRun is pausing a dev session.                                                                                                                       |
+| **Paused**            | The owner paused the dev session. It is not in the queue.                                                                                               |
+| **Waiting to resume** | The owner resumed the dev session, and it is waiting in the queue for the device that holds its sandbox.                                                |
+| **Resuming**          | The dev session is continuing.                                                                                                                          |
+| **Ended**             | The work ended. SandRun does not show whether a GitHub job succeeded.                                                                                   |
+| **Canceled**          | The request ended before it started, because of a user, the source of the work or a removed setting.                                                    |
+| **Expired**           | The request waited longer than its maximum queue wait. A resumed dev session does not expire. When its maximum queue wait ends, it is **Paused** again. |
+| **Failed**            | The runner could not start, or it was lost.                                                                                                             |
 
 ## End reasons of a request
 
@@ -52,6 +56,7 @@ A large request can wait for a long time while small requests use the free capac
 | **Integration removed**        | Someone removed the OwnSand link or the GitHub installation, or GitHub suspended the app.                            | Connect it again, and restart the work.                                                                  |
 | **Session deleted**            | Someone deleted the dev session or its runner.                                                                       | —                                                                                                        |
 | **Session TTL ended**          | The dev session reached its idle or maximum TTL.                                                                     | Increase the time limits of the profile.                                                                 |
+| **Restore failed**             | OwnSand could not restore the paused dev session.                                                                    | Create a new session.                                                                                    |
 | **Member removed**             | The owner of the dev session left the organization.                                                                  | —                                                                                                        |
 
 When a runner fails to start, SandRun deletes the sandbox and puts the request back in the queue at its old position. After the third failed attempt, the request ends.
@@ -71,15 +76,15 @@ When a runner fails to start, SandRun deletes the sandbox and puts the request b
 
 End reasons of a runner:
 
-| End reason          | Cause                                                                                                                                                                                                          |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Work done**       | The job or session ended.                                                                                                                                                                                      |
-| **Surplus**         | The pool had more waiting runners than waiting jobs, for example after you canceled a workflow.                                                                                                                |
-| **Warm reclaimed**  | SandRun needed the capacity of a warm runner.                                                                                                                                                                  |
-| **Deleted by user** | An owner or admin deleted the runner, or a user deleted the dev session.                                                                                                                                       |
-| **Start failed**    | The sandbox or the runner program could not start.                                                                                                                                                             |
-| **Sandbox ended**   | OwnSand ended the sandbox. The text in parentheses is the OwnSand reason: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (the device no longer has the sandbox) or `CREATE_FAILED`. |
-| **Clean up**        | SandRun removed the runner because its profile, integration, link or request no longer exists.                                                                                                                 |
+| End reason          | Cause                                                                                                                                                                                                                            |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Work done**       | The job or session ended.                                                                                                                                                                                                        |
+| **Surplus**         | The pool had more waiting runners than waiting jobs, for example after you canceled a workflow.                                                                                                                                  |
+| **Warm reclaimed**  | SandRun needed the capacity of a warm runner.                                                                                                                                                                                    |
+| **Deleted by user** | An owner or admin deleted the runner, or a user deleted the dev session.                                                                                                                                                         |
+| **Start failed**    | The sandbox or the runner program could not start.                                                                                                                                                                               |
+| **Sandbox ended**   | OwnSand ended the sandbox. The text in parentheses is the OwnSand reason: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (the device no longer has the sandbox), `CREATE_FAILED` or `RESTORE_FAILED`. |
+| **Clean up**        | SandRun removed the runner because its profile, integration, link or request no longer exists.                                                                                                                                   |
 
 ## Cancel a request
 

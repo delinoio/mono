@@ -186,9 +186,10 @@ func TestLeaseRunShutdownWhileAcquisitionLogBlocks(t *testing.T) {
 			free := sync.OnceFunc(func() { close(h.release) })
 			var acquired atomic.Int32
 			a := &Lease{DB: database, InstanceID: "a", Logger: slog.New(h),
-				OnAcquire:             func(context.Context) { acquired.Add(1) },
-				OnDrain:               closedDrain,
-				componentDrainTimeout: 100 * time.Millisecond}
+				OnAcquire: func(context.Context) { acquired.Add(1) },
+				OnDrain:   closedDrain,
+				// Long enough for the delete to complete in the release reserve.
+				componentDrainTimeout: 2 * time.Second}
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
 			go func() { defer close(done); a.Run(ctx) }()
@@ -259,8 +260,9 @@ func TestLeaseRunDrainTimeoutDoesNotWaitForBlockedLog(t *testing.T) {
 			// The components never report that they stopped.
 			never := make(chan struct{})
 			a := &Lease{DB: database, InstanceID: "a", Logger: slog.New(slog.NewJSONHandler(w, nil)),
-				OnDrain:               func() <-chan struct{} { return never },
-				componentDrainTimeout: 200 * time.Millisecond, renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
+				OnDrain: func() <-chan struct{} { return never },
+				// Long enough for the delete to complete in the release reserve.
+				componentDrainTimeout: 2 * time.Second, renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
 			go func() { defer close(done); a.Run(ctx) }()
