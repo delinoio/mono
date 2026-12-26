@@ -1,6 +1,6 @@
 # Command reference
 
-This page lists the commands, flags, exit codes and environment variables of `byoa` 0.1.0. For the usual tasks, see [Command line](/guide/byoa/command-line).
+This page lists the commands, flags, exit codes and environment variables of `byoa` 0.2.0. For the usual tasks, see [Command line](/guide/byoa/command-line).
 
 `byoa <command> --help` prints the flags of a command. Flags can be before or after the arguments. `--flag value` and `--flag=value` mean the same. After `--`, everything is an argument.
 
@@ -94,7 +94,7 @@ Serves the [protocol](/guide/byoa/protocol) to an application on stdin and stdou
 byoa version
 ```
 
-Prints only the version, for example `0.1.0`. `byoa --version` does the same.
+Prints only the version, for example `0.2.0`. `byoa --version` does the same.
 
 ## Exit codes {#exit-codes}
 

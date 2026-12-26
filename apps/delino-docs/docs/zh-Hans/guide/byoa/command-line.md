@@ -4,7 +4,7 @@
 
 ## 安装
 
-从[发行版 `byoa@0.1.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0) 下载适用于您所在平台的可执行文件。目前不提供适用于 Homebrew、npm 或其他包管理器的安装包。
+从[发行版 `byoa@0.2.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0) 下载适用于您所在平台的可执行文件。目前不提供适用于 Homebrew、npm 或其他包管理器的安装包。
 
 | 平台              | 文件                     |
 | ----------------- | ------------------------ |
@@ -20,8 +20,8 @@
 1. 下载可执行文件和 `SHA256SUMS`。以下示例适用于 `amd64` 架构的 Linux：
 
    ```sh
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.1.0/byoa-linux-amd64
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.1.0/SHA256SUMS
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/byoa-linux-amd64
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/SHA256SUMS
    ```
 
 2. 校验下载的文件。在 Linux 上：
@@ -51,7 +51,7 @@
    byoa version
    ```
 
-   该命令会输出 `0.1.0`。
+   该命令会输出 `0.2.0`。
 
 在 Windows 上，将文件重命名为 `byoa.exe`，然后移至 `PATH` 中的某个目录。macOS 版文件已经过签名和公证。Windows 版文件未签名，因此 Windows 可能会在首次启动前显示警告。
 

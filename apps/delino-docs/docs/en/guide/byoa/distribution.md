@@ -4,7 +4,7 @@ Your users do not need to know about `byoa`. Include the executable in your appl
 
 ## Files for each platform {#files}
 
-Download the files from the [release `byoa@0.1.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0). Tauri needs one executable for each Rust target that you build. Its name is the name of the sidecar, a hyphen and the target.
+Download the files from the [release `byoa@0.2.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0). Tauri needs one executable for each Rust target that you build. Its name is the name of the sidecar, a hyphen and the target.
 
 | File of the release      | Rust target                 | Name in `src-tauri/binaries/`             |
 | ------------------------ | --------------------------- | ----------------------------------------- |
@@ -25,7 +25,7 @@ This script downloads the executable for one platform, checks it and puts it in 
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=0.1.0
+version=0.2.0
 name=my-app-byoa
 target=${1:-$(rustc --print host-tuple)}
 

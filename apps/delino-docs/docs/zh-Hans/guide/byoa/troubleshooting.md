@@ -124,8 +124,8 @@ BYOA 不会自动重新运行。再次启动运行之前，请检查您的文件
 
 ## 构建失败
 
-- **Cargo 无法为 `tauri` 选择版本。** 插件要求 `tauri` 的版本必须恰好为 `3.0.0-alpha.6`。请在 `Cargo.toml` 中设置此版本。不支持 Tauri 2。
-- **npm 报告 `@tauri-apps/api` 存在版本冲突。** 安装 `@tauri-apps/api@3.0.0-alpha.3`。`latest` 版本适用于 Tauri 2。
+- **Cargo 无法为 `tauri` 选择版本。** 插件要求 `tauri` 的版本必须恰好为 `3.0.0-alpha.7`。请在 `Cargo.toml` 中设置此版本。不支持 Tauri 2。
+- **npm 报告 `@tauri-apps/api` 存在版本冲突。** 安装 `@tauri-apps/api@3.0.0-alpha.4`。`latest` 版本适用于 Tauri 2。
 - **构建时报告 `binaries/` 中的资源路径不存在。** 获取与您的构建目标对应的 `byoa` 文件。文件名必须以构建目标名称结尾。
 - **Rust 报告不支持的语言版次或版本。** 将 Rust 更新到 1.95 或更高版本。
 - **TypeScript 找不到 `@delino/byoa-react`。** 将 `moduleResolution` 设置为 `bundler` 或 `nodenext`。

@@ -4,19 +4,19 @@ Go 程序可以直接运行智能体，无需使用 `byoa` 命令。这些包位
 
 | 包                                               | 内容                                                       |
 | ------------------------------------------------ | ---------------------------------------------------------- |
-| `github.com/delinoio/mono/oss/byoa/agent`        | `Driver` 接口、表示单次运行的 `Execution` 类型以及错误类型 |
-| `github.com/delinoio/mono/oss/byoa/codex`        | Codex 驱动程序                                             |
-| `github.com/delinoio/mono/oss/byoa/claude`       | Claude Code 驱动程序                                       |
-| `github.com/delinoio/mono/oss/byoa/acp`          | Grok Build、Antigravity CLI 和 OpenCode 驱动程序           |
-| `github.com/delinoio/mono/oss/byoa/serve`        | 协议服务器及其策略                                         |
+| `github.com/delinoio/mono/go/byoa/agent`         | `Driver` 接口、表示单次运行的 `Execution` 类型以及错误类型 |
+| `github.com/delinoio/mono/go/byoa/codex`         | Codex 驱动程序                                             |
+| `github.com/delinoio/mono/go/byoa/claude`        | Claude Code 驱动程序                                       |
+| `github.com/delinoio/mono/go/byoa/acp`           | Grok Build、Antigravity CLI 和 OpenCode 驱动程序           |
+| `github.com/delinoio/mono/go/byoa/serve`         | 协议服务器及其策略                                         |
 | `github.com/delinoio/mono/protos/delino/byoa/v1` | 消息，包名为 `byoav1`                                      |
 
 ## 安装
 
-该模块没有 Go 可用的版本标签。请使用发布版本对应的提交。以下是 `byoa@0.1.0` 对应的提交：
+该模块没有 Go 可用的版本标签。请使用发布版本对应的提交。以下是 `byoa@0.2.0` 对应的提交：
 
 ```sh
-go get github.com/delinoio/mono/oss/byoa/claude@581f3c9ea380c28d94bb4d3b737602476c54aa40
+go get github.com/delinoio/mono/go/byoa/claude@6151ba44bf61d237d93e243b624d126a8fdd4923
 ```
 
 需要 Go 1.26.1 或更高版本。这些包可能会在后续提交中发生变更，恕不另行通知，因此请在更新前查看变更内容。
@@ -35,8 +35,8 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
-	"github.com/delinoio/mono/oss/byoa/claude"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/claude"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 

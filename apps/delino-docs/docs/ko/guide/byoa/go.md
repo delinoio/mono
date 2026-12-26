@@ -4,19 +4,19 @@ Go 프로그램에서는 `byoa` 명령어 없이 에이전트를 직접 실행�
 
 | 패키지                                           | 내용                                                                  |
 | ------------------------------------------------ | --------------------------------------------------------------------- |
-| `github.com/delinoio/mono/oss/byoa/agent`        | `Driver` 인터페이스, 단일 실행을 나타내는 `Execution` 타입, 오류 타입 |
-| `github.com/delinoio/mono/oss/byoa/codex`        | Codex 드라이버                                                        |
-| `github.com/delinoio/mono/oss/byoa/claude`       | Claude Code 드라이버                                                  |
-| `github.com/delinoio/mono/oss/byoa/acp`          | Grok Build, Antigravity CLI, OpenCode 드라이버                        |
-| `github.com/delinoio/mono/oss/byoa/serve`        | 프로토콜 서버 및 서버 정책                                            |
+| `github.com/delinoio/mono/go/byoa/agent`         | `Driver` 인터페이스, 단일 실행을 나타내는 `Execution` 타입, 오류 타입 |
+| `github.com/delinoio/mono/go/byoa/codex`         | Codex 드라이버                                                        |
+| `github.com/delinoio/mono/go/byoa/claude`        | Claude Code 드라이버                                                  |
+| `github.com/delinoio/mono/go/byoa/acp`           | Grok Build, Antigravity CLI, OpenCode 드라이버                        |
+| `github.com/delinoio/mono/go/byoa/serve`         | 프로토콜 서버 및 서버 정책                                            |
 | `github.com/delinoio/mono/protos/delino/byoa/v1` | 메시지 정의(패키지 이름은 `byoav1`)                                   |
 
 ## 설치
 
-이 모듈에는 Go에서 사용할 수 있는 버전 태그가 없으므로 릴리스에 해당하는 커밋을 사용하세요. 다음은 `byoa@0.1.0`의 커밋입니다.
+이 모듈에는 Go에서 사용할 수 있는 버전 태그가 없으므로 릴리스에 해당하는 커밋을 사용하세요. 다음은 `byoa@0.2.0`의 커밋입니다.
 
 ```sh
-go get github.com/delinoio/mono/oss/byoa/claude@581f3c9ea380c28d94bb4d3b737602476c54aa40
+go get github.com/delinoio/mono/go/byoa/claude@6151ba44bf61d237d93e243b624d126a8fdd4923
 ```
 
 Go 1.26.1 이상이 필요합니다. 이후 커밋에서 패키지가 예고 없이 변경될 수 있으므로 업데이트하기 전에 변경 사항을 확인하세요.
@@ -35,8 +35,8 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
-	"github.com/delinoio/mono/oss/byoa/claude"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/claude"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 

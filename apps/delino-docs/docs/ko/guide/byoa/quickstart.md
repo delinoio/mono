@@ -9,7 +9,7 @@
 
 이 페이지의 셸 명령어는 macOS와 Linux용입니다. Windows에서도 패키지, 버전, 파일 내용은 동일합니다.
 
-플러그인은 Tauri `3.0.0-alpha.6`만 지원합니다. 이 페이지에 명시된 버전을 정확히 사용하세요. 다른 버전을 사용하면 Cargo가 의존성을 해결할 수 없습니다.
+플러그인은 Tauri `3.0.0-alpha.7`만 지원합니다. 이 페이지에 명시된 버전을 정확히 사용하세요. 다른 버전을 사용하면 Cargo가 의존성을 해결할 수 없습니다.
 
 ## 1. 애플리케이션 만들기
 
@@ -24,7 +24,7 @@
 2. Tauri를 추가합니다.
 
    ```sh
-   npm install --save-dev --save-exact @tauri-apps/cli@3.0.0-alpha.6
+   npm install --save-dev --save-exact @tauri-apps/cli@3.0.0-alpha.7
    npx tauri init --ci --app-name my-app --window-title "My app" \
      --frontend-dist ../dist --dev-url http://localhost:5173 \
      --before-dev-command "npm run dev" --before-build-command "npm run build"
@@ -37,7 +37,7 @@
 1. npm 패키지를 설치합니다.
 
    ```sh
-   npm install --save-exact @tauri-apps/api@3.0.0-alpha.3 @tauri-apps/plugin-opener@3.0.0-alpha.3
+   npm install --save-exact @tauri-apps/api@3.0.0-alpha.4 @tauri-apps/plugin-opener@3.0.0-alpha.3
    npm install @delino/byoa-react @delino/byoa-tauri
    ```
 
@@ -45,15 +45,15 @@
 
    ```toml
    [build-dependencies]
-   tauri-build = "=3.0.0-alpha.4"
+   tauri-build = "=3.0.0-alpha.5"
 
    [dependencies]
    serde = { version = "1", features = ["derive"] }
    serde_json = "1"
-   tauri = "=3.0.0-alpha.6"
-   tauri-runtime-wry = "=3.0.0-alpha.6"
+   tauri = "=3.0.0-alpha.7"
+   tauri-runtime-wry = "=3.0.0-alpha.7"
    tauri-plugin-opener = "=3.0.0-alpha.3"
-   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.0" }
+   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.0" }
    ```
 
    플러그인은 crates.io에 등록되어 있지 않으므로 Cargo가 Git에서 가져옵니다.
@@ -73,7 +73,7 @@
    ```sh
    mkdir -p src-tauri/binaries
    curl -fL -o src-tauri/binaries/my-app-byoa-aarch64-apple-darwin \
-     https://github.com/delinoio/mono/releases/download/byoa%400.1.0/byoa-darwin-arm64
+     https://github.com/delinoio/mono/releases/download/byoa%400.2.0/byoa-darwin-arm64
    chmod +x src-tauri/binaries/my-app-byoa-aarch64-apple-darwin
    ```
 

@@ -124,8 +124,8 @@ BYOA no repite la ejecución. Revise sus archivos antes de volver a iniciarla, y
 
 ## La compilación falla
 
-- **Cargo no puede seleccionar una versión de `tauri`.** El plugin requiere exactamente la versión `3.0.0-alpha.6` de `tauri`. Especifique esta versión en `Cargo.toml`. Tauri 2 no funciona.
-- **npm informa de un conflicto con `@tauri-apps/api`.** Instale `@tauri-apps/api@3.0.0-alpha.3`. La versión `latest` es para Tauri 2.
+- **Cargo no puede seleccionar una versión de `tauri`.** El plugin requiere exactamente la versión `3.0.0-alpha.7` de `tauri`. Especifique esta versión en `Cargo.toml`. Tauri 2 no funciona.
+- **npm informa de un conflicto con `@tauri-apps/api`.** Instale `@tauri-apps/api@3.0.0-alpha.4`. La versión `latest` es para Tauri 2.
 - **La compilación indica que una ruta de recursos en `binaries/` no existe.** Obtenga el archivo `byoa` para la plataforma de destino de la compilación. Su nombre debe terminar con el identificador de la plataforma de destino.
 - **Rust indica que la edición o la versión no es compatible.** Actualice Rust a la versión 1.95 o posterior.
 - **TypeScript no encuentra `@delino/byoa-react`.** Establezca `moduleResolution` en `bundler` o `nodenext`.

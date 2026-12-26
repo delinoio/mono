@@ -4,7 +4,7 @@
 
 ## インストール
 
-[リリース `byoa@0.1.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0) から、お使いのプラットフォーム用の実行ファイルをダウンロードします。Homebrew、npm、その他のパッケージマネージャー向けのパッケージはありません。
+[リリース `byoa@0.2.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0) から、お使いのプラットフォーム用の実行ファイルをダウンロードします。Homebrew、npm、その他のパッケージマネージャー向けのパッケージはありません。
 
 | プラットフォーム      | ファイル                 |
 | --------------------- | ------------------------ |
@@ -20,8 +20,8 @@ macOS または Linux の場合：
 1. 実行ファイルと `SHA256SUMS` をダウンロードします。以下は `amd64` 版 Linux の例です。
 
    ```sh
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.1.0/byoa-linux-amd64
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.1.0/SHA256SUMS
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/byoa-linux-amd64
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/SHA256SUMS
    ```
 
 2. ダウンロードしたファイルを検証します。Linux の場合：
@@ -51,7 +51,7 @@ macOS または Linux の場合：
    byoa version
    ```
 
-   コマンドを実行すると、`0.1.0` が表示されます。
+   コマンドを実行すると、`0.2.0` が表示されます。
 
 Windows では、ファイル名を `byoa.exe` に変更し、`PATH` に含まれるディレクトリに移動します。macOS 版のファイルは署名および公証済みです。Windows 版のファイルには署名がないため、初回起動前に Windows が警告を表示することがあります。
 

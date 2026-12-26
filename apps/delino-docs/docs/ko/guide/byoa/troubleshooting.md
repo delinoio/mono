@@ -124,8 +124,8 @@ BYOA는 실행을 자동으로 재시도하지 않습니다. 에이전트가 일
 
 ## 빌드 실패
 
-- **Cargo가 `tauri` 버전을 선택하지 못합니다.** 플러그인에는 정확히 `tauri` `3.0.0-alpha.6` 버전이 필요합니다. `Cargo.toml`에 이 버전을 지정하세요. Tauri 2는 작동하지 않습니다.
-- **npm이 `@tauri-apps/api`의 버전 충돌을 보고합니다.** `@tauri-apps/api@3.0.0-alpha.3`을 설치하세요. `latest` 버전은 Tauri 2용입니다.
+- **Cargo가 `tauri` 버전을 선택하지 못합니다.** 플러그인에는 정확히 `tauri` `3.0.0-alpha.7` 버전이 필요합니다. `Cargo.toml`에 이 버전을 지정하세요. Tauri 2는 작동하지 않습니다.
+- **npm이 `@tauri-apps/api`의 버전 충돌을 보고합니다.** `@tauri-apps/api@3.0.0-alpha.4`을 설치하세요. `latest` 버전은 Tauri 2용입니다.
 - **빌드 중 `binaries/`의 리소스 경로가 존재하지 않는다는 오류가 발생합니다.** 빌드 대상에 맞는 `byoa` 파일을 받으세요. 파일 이름은 대상 이름으로 끝나야 합니다.
 - **Rust가 지원되지 않는 에디션 또는 버전이라는 오류를 표시합니다.** Rust를 1.95 이상으로 업데이트하세요.
 - **TypeScript가 `@delino/byoa-react`를 찾지 못합니다.** `moduleResolution`을 `bundler` 또는 `nodenext`로 설정하세요.
