@@ -188,7 +188,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 				if dec.Plan.Routes[0].Key != "" {
 					n++
 				}
-				choice.Scopes = choice.Scopes[:len(choice.Scopes)-n]
+				choice.Scopes, choice.Upstream = choice.Scopes[:len(choice.Scopes)-n], nil
 				if _, err := s.Ledger.Admit(hit, now); err != nil {
 					return err
 				}

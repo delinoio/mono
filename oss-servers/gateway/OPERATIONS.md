@@ -399,6 +399,8 @@ Read `X-Request-ID`, `X-Delino-Gateway-Code`, `X-Delino-Gateway-Retryable` and a
 
 The gateway tries the other permitted routes of the alias in the same request after a connection failure, 401, 402, 403, 429 or 5xx from the provider. After 401, 402, 403 or an exhausted 429, it never uses the same credential again for that request. After another 429 or a 5xx, it can use a different model on the same credential. It does not retry other 4xx errors. A request that refers to a stored response, file, batch or video stays on the account that owns it.
 
+The `RPM` and `TPM` limits of a provider and of a credential count each attempt that the gateway starts to send, for one minute. This includes an attempt that fails before a fallback, with its estimated tokens. Limits of a workspace, customer or key count a request once, also when it uses more than one route. An attempt that stops before the gateway sends it, for example because a secret cannot be read, does not count against the provider or the credential that a fallback leaves.
+
 If every permitted route fails, the response has the status that helps the client most: a rate limit, then an outage, then an exhausted account, then a denial, then a rejected credential. For a rate limit or an exhausted account, `Retry-After` gives the seconds until the first route recovers. A request also answers 429 `rate_limit` with `Retry-After`, without a provider call, while every route that permits it waits for such a limit. The code `credential_exhausted` means that the provider account has no balance, quota or subscription. `budget_exhausted` is a limit that you set in the gateway.
 
 ## Workspace configuration and migration

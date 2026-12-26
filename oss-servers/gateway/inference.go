@@ -154,7 +154,10 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 			slog.Info("resource grant lapsed before dispatch", "request_id", op.id)
 			return err
 		}
-		return s.Routing.Consume(c, d.decision.Admission.Candidates[d.index].Tokens, now)
+		if err := s.Routing.Consume(c, d.decision.Admission.Candidates[d.index].Tokens, now); err != nil {
+			return err
+		}
+		return s.Ledger.MarkDispatched(op.id)
 	})
 	if err != nil {
 		return err
