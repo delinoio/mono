@@ -59,9 +59,6 @@ const (
 const (
 	// DefaultAddr is the development HTTP port of the control plane (h2c).
 	DefaultAddr = "127.0.0.1:18400"
-	// DevelopmentMetricsAddr is the development metrics port. The server
-	// default is empty (listener off); the development launcher sets it.
-	DevelopmentMetricsAddr = "127.0.0.1:19400"
 	// DefaultAudience is the Logto API resource indicator of SandRun.
 	DefaultAudience = "https://sandrun.api.delino.io"
 	// DefaultCORSOrigin is the production console origin.

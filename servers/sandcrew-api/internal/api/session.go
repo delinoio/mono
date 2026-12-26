@@ -415,5 +415,5 @@ func (s *Service) readError(ctx context.Context, id string, err error) error {
 		return sessions.ErrGone
 	}
 	s.Log.WarnContext(ctx, "transcript_read_failed", "session_id", id)
-	return connect.NewError(connect.CodeUnavailable, errors.New("The transcript cannot be read now. Try again in a moment."))
+	return connect.NewError(connect.CodeUnavailable, errors.New("The transcript cannot be read right now. Try again in a moment."))
 }

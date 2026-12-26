@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
 type Request struct {
@@ -23,8 +25,17 @@ type Request struct {
 	Body                                                           []byte
 	Stream, Tools, Structured, Images, Reasoning                   bool
 	MaxTokens                                                      int64
+	// AudioOutput reports that the request can make the model answer with
+	// audio, which no content policy can inspect.
+	AudioOutput bool
 	// session is the conversation that the body names. Read it with Session.
 	session string
+	// BatchInput is the work that an uploaded batch input file asks the
+	// provider to run. Parse sets it for an upload with the batch purpose.
+	BatchInput *metering.Batch
+	// Workload is the input of the batch that this request creates. The caller
+	// takes it from the authorized input file, because the body names no model.
+	Workload *metering.Batch
 }
 
 var ErrInvalid = errors.New("invalid or unsupported request")
@@ -176,6 +187,10 @@ func Parse(r *http.Request, body []byte) (Request, error) {
 			return Request{}, ErrInvalid
 		}
 		if _, err := q.multipart(params["boundary"], ""); err != nil {
+			var refused BatchInputError
+			if errors.As(err, &refused) {
+				return Request{}, refused
+			}
 			return Request{}, ErrInvalid
 		}
 	} else if ct == "application/json" && q.Path != "/v1/files" && q.Path != "/v1/audio/transcriptions" {
@@ -226,6 +241,8 @@ func (q *Request) multipart(boundary, model string) ([]byte, error) {
 		"/v1/images/edits":         " image image[] mask " + fieldsByPath["/v1/images/edits"] + " ",
 	}[q.Path]
 	seenModel, file := false, false
+	var purpose string
+	var input []byte
 	seen := map[string]bool{}
 	for {
 		part, err := reader.NextRawPart()
@@ -276,13 +293,33 @@ func (q *Request) multipart(boundary, model string) ([]byte, error) {
 			case "file", "image", "image[]":
 				file = true
 			}
-			if _, err = io.Copy(out, part); err != nil {
-				return nil, err
+			if q.Path != "/v1/files" {
+				if _, err = io.Copy(out, part); err != nil {
+					return nil, err
+				}
+				break
+			}
+			// The purpose can follow the file, so keep both until the end.
+			b, err := io.ReadAll(part)
+			if err != nil {
+				return nil, ErrInvalid
+			}
+			switch part.FormName() {
+			case "purpose":
+				purpose = string(b)
+			case "file":
+				input = b
 			}
 		}
 	}
 	if !file {
 		return nil, ErrInvalid
+	}
+	if purpose == batchPurpose {
+		var err error
+		if q.BatchInput, err = readBatchInput(input); err != nil {
+			return nil, err
+		}
 	}
 	q.Images = q.Path == "/v1/images/edits"
 	if model != "" && !seenModel && q.Path != "/v1/files" {
@@ -332,6 +369,7 @@ func (q *Request) inspect() error {
 	if raw, ok := fields["generateContentRequest"]; ok && json.Unmarshal(raw, &nested) != nil {
 		return ErrInvalid
 	}
+	q.AudioOutput = present(fields["audio"]) || !silentModalities(fields["modalities"])
 	for _, settings := range []map[string]json.RawMessage{fields, nested} {
 		for _, name := range []string{"generationConfig", "generation_config"} {
 			if raw, ok := settings[name]; ok {
@@ -339,6 +377,9 @@ func (q *Request) inspect() error {
 				if json.Unmarshal(raw, &conf) != nil {
 					return ErrInvalid
 				}
+				// Gemini reads both spellings of its field names.
+				q.AudioOutput = q.AudioOutput || present(conf["speechConfig"]) || present(conf["speech_config"]) ||
+					!silentModalities(conf["responseModalities"]) || !silentModalities(conf["response_modalities"])
 				for _, capName := range []string{"maxOutputTokens", "max_output_tokens"} {
 					if cap, ok := conf[capName]; ok {
 						if q.MaxTokens != 0 || json.Unmarshal(cap, &q.MaxTokens) != nil || q.MaxTokens <= 0 {
@@ -349,6 +390,8 @@ func (q *Request) inspect() error {
 			}
 		}
 	}
+	// countTokens returns only a count, so it never answers with audio.
+	q.AudioOutput = q.AudioOutput && !q.geminiCountTokens()
 	if fields["stream_options"] != nil && !q.Stream {
 		return ErrInvalid
 	}
@@ -371,6 +414,38 @@ func (q *Request) inspect() error {
 		return ErrInvalid
 	}
 	return q.features(v)
+}
+
+func present(raw json.RawMessage) bool {
+	return len(raw) > 0 && string(raw) != "null"
+}
+
+// silentModalities reports whether an output modality list asks for text and
+// images only. Gemini also accepts the enum numbers 1 (TEXT) and 2 (IMAGE). Any
+// other value can produce audio, so the content policy of a caller applies.
+func silentModalities(raw json.RawMessage) bool {
+	if !present(raw) {
+		return true
+	}
+	var list []any
+	if json.Unmarshal(raw, &list) != nil {
+		return false
+	}
+	for _, value := range list {
+		switch v := value.(type) {
+		case string:
+			if !strings.EqualFold(v, "text") && !strings.EqualFold(v, "image") {
+				return false
+			}
+		case float64:
+			if v != 1 && v != 2 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (q *Request) features(v any) error {

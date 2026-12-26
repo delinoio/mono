@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -184,6 +185,111 @@ func TestPartialLastLineIsTerminated(t *testing.T) {
 	last, err := Decode([]byte(lines[2]))
 	if err != nil || last.GetSequence() != 2 || last.GetLogEndOffset() != uint64(len(data)) {
 		t.Fatalf("last event %v %v, log size %d", last, err, len(data))
+	}
+}
+
+// stdoutWriters returns the number of live stdout writer goroutines.
+func stdoutWriters() int {
+	stacks := make([]byte, 1<<20)
+	stacks = stacks[:runtime.Stack(stacks, true)]
+	return bytes.Count(stacks, []byte("(*Log).writeStdoutLines("))
+}
+
+// waitForStdoutWriters fails the test when more than want writer goroutines
+// stay alive: a goroutine that was told to end needs a moment to do so.
+func waitForStdoutWriters(t *testing.T, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for stdoutWriters() > want {
+		if time.Now().After(deadline) {
+			t.Errorf("%d stdout writer goroutines stay alive, want at most %d", stdoutWriters(), want)
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// unwritableFile fails every write with err.
+type unwritableFile struct {
+	flakyFile
+	err error
+}
+
+func (f *unwritableFile) Write([]byte) (int, error) { return 0, f.err }
+
+// countingWriter counts writes, including writes of no bytes.
+type countingWriter struct {
+	mu     sync.Mutex
+	writes int
+}
+
+func (w *countingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.writes++
+	return len(p), nil
+}
+
+func (w *countingWriter) count() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.writes
+}
+
+// The two tests below count the writer goroutines of the whole process, so
+// they do not run in parallel with other tests.
+
+func TestFailedTerminationLeavesNoStdoutWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	if err := os.WriteFile(path, []byte(`{"sequence":"1","inpu`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeErr := errors.New("no space left")
+	stdout := &countingWriter{}
+	before := stdoutWriters()
+
+	log, err := Open(path, Options{
+		Stdout:   stdout,
+		OpenFile: func(string) (File, error) { return &unwritableFile{err: writeErr}, nil },
+	})
+	if log != nil || !errors.Is(err, writeErr) {
+		t.Fatalf("Open() = %v, %v, want no log and the write error", log, err)
+	}
+	waitForStdoutWriters(t, before)
+	if got := stdout.count(); got != 0 {
+		t.Errorf("stdout saw %d writes, want none", got)
+	}
+}
+
+func TestTerminatedLogEndsItsStdoutWriterOnClose(t *testing.T) {
+	const partial = `{"sequence":"1","inpu`
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	if err := os.WriteFile(path, []byte(partial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout bytes.Buffer
+	before := stdoutWriters()
+
+	log, err := Open(path, Options{Stdout: &stdout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closeLog := closeOnCleanup(t, log)
+	if err := log.Append(accepted("a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := closeLog(); err != nil {
+		t.Fatal(err)
+	}
+	waitForStdoutWriters(t, before)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the event line reaches stdout, not the terminator of the partial
+	// line.
+	if string(data) != partial+"\n"+stdout.String() || strings.Count(stdout.String(), "\n") != 1 {
+		t.Fatalf("log %q, stdout %q", data, stdout.String())
 	}
 }
 

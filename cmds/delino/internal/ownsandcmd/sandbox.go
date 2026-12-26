@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"unicode/utf8"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
 	ownsand "github.com/delinoio/mono/go/ownsand"
 	"github.com/delinoio/mono/go/ownsand/validate"
@@ -47,16 +48,16 @@ func (f *multiFlag) Set(v string) error {
 func sandboxRows(ss []*ownsandv1.Sandbox) [][]string {
 	var rows [][]string
 	for _, s := range ss {
-		state := enumName(s.GetState())
+		state := protoview.EnumName(s.GetState())
 		if s.LastKnownState != nil {
-			state += " (" + enumName(s.GetLastKnownState()) + ")"
+			state += " (" + protoview.EnumName(s.GetLastKnownState()) + ")"
 		}
 		if s.EndReason != nil {
-			state += " (" + enumName(s.GetEndReason()) + ")"
+			state += " (" + protoview.EnumName(s.GetEndReason()) + ")"
 		}
 		r := s.GetResources()
-		rows = append(rows, []string{s.GetSandboxId(), state, enumName(s.GetGuestOs()), s.GetDeviceId(),
-			fmt.Sprintf("%d vCPU %d MiB %d GiB", r.GetVcpuCount(), r.GetMemoryMib(), r.GetDiskGib()), ts(s.GetCreateTime())})
+		rows = append(rows, []string{s.GetSandboxId(), state, protoview.EnumName(s.GetGuestOs()), s.GetDeviceId(),
+			fmt.Sprintf("%d vCPU %d MiB %d GiB", r.GetVcpuCount(), r.GetMemoryMib(), r.GetDiskGib()), protoview.Time(s.GetCreateTime())})
 	}
 	return rows
 }
@@ -176,7 +177,7 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 		return err
 	}
 	if info.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_FAILED {
-		return &exitError{code: ExitError, msg: fmt.Sprintf("sandbox %s failed (%s)", sb.ID(), enumName(info.GetEndReason()))}
+		return &exitError{code: ExitError, msg: fmt.Sprintf("sandbox %s failed (%s)", sb.ID(), protoview.EnumName(info.GetEndReason()))}
 	}
 	return nil
 }
@@ -513,9 +514,9 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 	}
 	switch res.Kind {
 	case ownsand.ExecResultSandboxEnded:
-		a.errorf("the sandbox ended before the command finished (%s)", enumName(res.EndReason))
+		a.errorf("the sandbox ended before the command finished (%s)", protoview.EnumName(res.EndReason))
 	case ownsand.ExecResultFailed:
-		a.errorf("the command could not start (%s): %s", enumName(res.FailureReason), res.FailureMessage)
+		a.errorf("the command could not start (%s): %s", protoview.EnumName(res.FailureReason), res.FailureMessage)
 	default:
 		if res.TimedOut {
 			a.errorf("the exec timeout stopped the command")
@@ -692,16 +693,16 @@ func (a *app) jsonEvent(ev ownsand.ExecEvent) execJSONEvent {
 }
 
 func (a *app) jsonResult(res *ownsand.ExecResult) execJSONEvent {
-	out := execJSONEvent{Event: res.Kind.String(), ExecID: res.ExecID, Transport: enumName(res.Transport)}
+	out := execJSONEvent{Event: res.Kind.String(), ExecID: res.ExecID, Transport: protoview.EnumName(res.Transport)}
 	switch res.Kind {
 	case ownsand.ExecResultExited:
 		out.ExitCode, out.Signal = res.ExitCode, res.Signal
 		t := res.TimedOut
 		out.TimedOut = &t
 	case ownsand.ExecResultFailed:
-		out.Reason, out.Message = enumName(res.FailureReason), res.FailureMessage
+		out.Reason, out.Message = protoview.EnumName(res.FailureReason), res.FailureMessage
 	case ownsand.ExecResultSandboxEnded:
-		out.Reason = enumName(res.EndReason)
+		out.Reason = protoview.EnumName(res.EndReason)
 	}
 	return out
 }

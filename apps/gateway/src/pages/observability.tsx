@@ -148,6 +148,20 @@ enum UsageBasis {
   Estimated = "estimated",
 }
 
+function recordCost(r: Values) {
+  return typeof r.MicroUSD === "number" ? r.MicroUSD : 0;
+}
+
+// A record nests its counts under Usage. Input and Output already include the
+// Cached and Reasoning subsets, so their sum matches usage.get.
+function recordTokens(r: Values) {
+  const usage = asRecord(r.Usage);
+  return (
+    (typeof usage.Input === "number" ? usage.Input : 0) +
+    (typeof usage.Output === "number" ? usage.Output : 0)
+  );
+}
+
 export function UsagePage({
   requestedTab,
   setTab,
@@ -160,7 +174,13 @@ export function UsagePage({
   const [to, setTo] = useState("");
   const [provider, setProvider] = useState("");
   const [groupBy, setGroupBy] = useState<UsageDimension>("model");
-  const [report, setReport] = useState<Values | null>(null);
+  // The result of the last Apply. Its groups are keyed by the dimension of that
+  // request, so they describe no other Group by selection.
+  const [report, setReport] = useState<{
+    groupBy: UsageDimension;
+    totals: Values;
+    records: Values[];
+  } | null>(null);
   const [records, setRecords] = useState<Values[]>(() => asArray<Values>(data));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -205,8 +225,13 @@ export function UsagePage({
         ),
         execute(session, "usage.list", base),
       ]);
-      setReport(asRecord(repRes.data));
-      setRecords(asArray<Values>(listRes.data));
+      const applied = asArray<Values>(listRes.data);
+      setReport({
+        groupBy: nextGroupBy,
+        totals: asRecord(repRes.data),
+        records: applied,
+      });
+      setRecords(applied);
     } catch (err) {
       setError(friendly(err));
     } finally {
@@ -214,27 +239,25 @@ export function UsagePage({
     }
   }
 
-  // Derive local grouped breakdown from records when usage.get has not been queried yet.
-  const localGroups = new Map<
-    string,
-    { key: string; requests: number; tokens: number; microUsd: number }
-  >();
   let totalMicroUsd = 0;
   let totalTokens = 0;
   let unsettledCount = 0;
   for (const r of records) {
-    const cost = typeof r.MicroUSD === "number" ? r.MicroUSD : 0;
-    // A record nests its counts under Usage. Input and Output already include
-    // the Cached and Reasoning subsets, so their sum matches usage.get.
-    const usage = asRecord(r.Usage);
-    const tok =
-      (typeof usage.Input === "number" ? usage.Input : 0) +
-      (typeof usage.Output === "number" ? usage.Output : 0);
-    totalMicroUsd += cost;
-    totalTokens += tok;
+    totalMicroUsd += recordCost(r);
+    totalTokens += recordTokens(r);
     if (r.Basis === UsageBasis.Unknown || r.Basis === UsageBasis.Estimated) {
       unsettledCount++;
     }
+  }
+
+  // Group locally when no report is keyed by the selected dimension. After
+  // Apply, use the records that it returned, so that the rows keep its filters
+  // even when a page refresh replaces the loaded records.
+  const localGroups = new Map<
+    string,
+    { key: string; requests: number; tokens: number; microUsd: number }
+  >();
+  for (const r of report?.records ?? records) {
     const dimKey = String(r[usageDimensions[groupBy]] || "unknown");
     const cur = localGroups.get(dimKey) ?? {
       key: dimKey,
@@ -243,14 +266,16 @@ export function UsagePage({
       microUsd: 0,
     };
     cur.requests += 1;
-    cur.tokens += tok;
-    cur.microUsd += cost;
+    cur.tokens += recordTokens(r);
+    cur.microUsd += recordCost(r);
     localGroups.set(dimKey, cur);
   }
 
-  const serverGroups = report
-    ? Object.entries(asRecord(report.Groups ?? report.Breakdown)).map(
-        ([k, v]) => {
+  const serverGroups =
+    report?.groupBy === groupBy
+      ? Object.entries(
+          asRecord(report.totals.Groups ?? report.totals.Breakdown),
+        ).map(([k, v]) => {
           const item = asRecord(v);
           return {
             key: k,
@@ -258,24 +283,20 @@ export function UsagePage({
             tokens: typeof item.Tokens === "number" ? item.Tokens : 0,
             microUsd: typeof item.MicroUSD === "number" ? item.MicroUSD : 0,
           };
-        },
-      )
-    : [];
+        })
+      : [];
 
   const breakdownRows = (
     serverGroups.length > 0 ? serverGroups : Array.from(localGroups.values())
   ).sort((a, b) => b.microUsd - a.microUsd || b.requests - a.requests);
 
+  const totals = report?.totals;
   const summarySpend =
-    report && typeof report.MicroUSD === "number"
-      ? report.MicroUSD
-      : totalMicroUsd;
+    typeof totals?.MicroUSD === "number" ? totals.MicroUSD : totalMicroUsd;
   const summaryTokens =
-    report && typeof report.Tokens === "number" ? report.Tokens : totalTokens;
+    typeof totals?.Tokens === "number" ? totals.Tokens : totalTokens;
   const summaryRequests =
-    report && typeof report.Requests === "number"
-      ? report.Requests
-      : records.length;
+    typeof totals?.Requests === "number" ? totals.Requests : records.length;
 
   async function compareStatement(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1777,11 +1798,17 @@ export function HealthPage({
   open,
 }: PageContext) {
   const [monitorData, setMonitorData] = useState<Values | null>(null);
+  // The reason of the last failed monitor.get. A later failure keeps the data
+  // of an earlier reply.
+  const [monitorError, setMonitorError] = useState("");
   const [budgetAlerts, setBudgetAlerts] = useState<Values[] | null>(null);
   const [auditLogs, setAuditLogs] = useState<Values[] | null>(null);
   const [auditFilter, setAuditFilter] = useState("");
   const [subBusy, setSubBusy] = useState(false);
-  const [subError, setSubError] = useState("");
+  // Each sub-tab keeps the error of its own load, because a load can fail
+  // after the operator has left the sub-tab that started it.
+  const [budgetError, setBudgetError] = useState("");
+  const [auditError, setAuditError] = useState("");
 
   const services = asArray<Values>(data);
   const canManage = canOperate("monitor.configure", permissions);
@@ -1789,12 +1816,22 @@ export function HealthPage({
 
   const deliveries = asArray<Values>(monitorData?.Deliveries);
   const heldDeliveries = deliveries.filter((d) => Boolean(d.Held));
+  // Only a current reply can show that there are no rules or deliveries.
+  const monitorLoaded = monitorData !== null && !monitorError;
+  const heldUnknown = !monitorLoaded && heldDeliveries.length === 0;
   const { tabs, active: tab } = pageTabs(requestedTab, [
     { id: "services", label: t("monitoring.serviceHealth") },
     {
       id: "monitoring",
       label: t("monitoring.alertRulesAndWebhooks"),
-      badge: heldDeliveries.length > 0 ? heldDeliveries.length : undefined,
+      // After a failure, a missing badge would read as no held deliveries.
+      badge:
+        heldDeliveries.length > 0
+          ? heldDeliveries.length
+          : monitorError
+            ? "—"
+            : undefined,
+      badgeTone: monitorError ? BadgeTone.Warning : undefined,
     },
     { id: "budgets", label: t("monitoring.budgetAlerts") },
     ...(canAudit
@@ -1802,16 +1839,21 @@ export function HealthPage({
       : []),
   ]);
 
-  // Best-effort load monitoring summary for held webhook badge
+  const subError =
+    tab === "budgets" ? budgetError : tab === "audit" ? auditError : "";
+
+  // An auxiliary load: a failure does not block the other sub-tabs.
   useEffect(() => {
     if (!session.Workspace || !permissions.includes("view")) return;
     const controller = new AbortController();
     execute(session, "monitor.get", {}, controller.signal)
       .then((res) => {
-        if (!controller.signal.aborted) setMonitorData(asRecord(res.data));
+        if (controller.signal.aborted) return;
+        setMonitorData(asRecord(res.data));
+        setMonitorError("");
       })
-      .catch(() => {
-        // Optional auxiliary fetch.
+      .catch((err) => {
+        if (!controller.signal.aborted) setMonitorError(friendly(err));
       });
     return () => controller.abort();
   }, [session, permissions]);
@@ -1819,18 +1861,18 @@ export function HealthPage({
   useEffect(() => {
     if (tab === "budgets" && budgetAlerts === null) {
       setSubBusy(true);
-      setSubError("");
+      setBudgetError("");
       execute(session, "budget.alerts", {})
         .then((res) => setBudgetAlerts(asArray<Values>(res.data)))
-        .catch((err) => setSubError(friendly(err)))
+        .catch((err) => setBudgetError(friendly(err)))
         .finally(() => setSubBusy(false));
     }
     if (tab === "audit" && auditLogs === null && canAudit) {
       setSubBusy(true);
-      setSubError("");
+      setAuditError("");
       execute(session, "audit.list", {})
         .then((res) => setAuditLogs(asArray<Values>(res.data)))
-        .catch((err) => setSubError(friendly(err)))
+        .catch((err) => setAuditError(friendly(err)))
         .finally(() => setSubBusy(false));
     }
   }, [tab]);
@@ -1930,11 +1972,15 @@ export function HealthPage({
             />
             <KpiCard
               label={t("monitoring.heldWebhooks")}
-              value={formatNumber(heldDeliveries.length)}
+              value={heldUnknown ? "—" : formatNumber(heldDeliveries.length)}
               caption={
-                heldDeliveries.length > 0
-                  ? t("monitoring.readyForReplay")
-                  : t("monitoring.noFailedDeliveries")
+                monitorError
+                  ? t("monitoring.detailsNotLoaded")
+                  : !monitorLoaded
+                    ? t("monitoring.loadingDetails")
+                    : heldDeliveries.length > 0
+                      ? t("monitoring.readyForReplay")
+                      : t("monitoring.noFailedDeliveries")
               }
             />
           </div>
@@ -2057,10 +2103,25 @@ export function HealthPage({
 
       {tab === "monitoring" && (
         <div className="section-stack">
+          {monitorError ? (
+            <p className="notice" role="alert">
+              {t("monitoring.couldNotLoadDetails", { reason: monitorError })}
+            </p>
+          ) : (
+            !monitorLoaded && (
+              <p className="caption" role="status">
+                {t("monitoring.loadingDetails")}
+              </p>
+            )
+          )}
           <article className="surface-card">
             <div className="card-header">
               <div>
-                <h2>{t("monitoring.alertRules", { count: rules.length })}</h2>
+                <h2>
+                  {monitorLoaded || rules.length > 0
+                    ? t("monitoring.alertRules", { count: rules.length })
+                    : t("monitoring.alertRulesHeading")}
+                </h2>
                 <p className="card-subtitle">
                   {t("monitoring.anomalyIncidentBudgetAndRetirement")}
                 </p>
@@ -2076,9 +2137,11 @@ export function HealthPage({
               )}
             </div>
             {rules.length === 0 ? (
-              <p className="caption">
-                {t("monitoring.noMonitoringAlertRulesConfigured")}
-              </p>
+              monitorLoaded && (
+                <p className="caption">
+                  {t("monitoring.noMonitoringAlertRulesConfigured")}
+                </p>
+              )
             ) : (
               <div className="scroll" tabIndex={0}>
                 <table>
@@ -2140,9 +2203,11 @@ export function HealthPage({
             <div className="card-header">
               <div>
                 <h2>
-                  {t("monitoring.webhookDeliveries", {
-                    count: deliveries.length,
-                  })}
+                  {monitorLoaded || deliveries.length > 0
+                    ? t("monitoring.webhookDeliveries", {
+                        count: deliveries.length,
+                      })
+                    : t("monitoring.webhookDeliveriesHeading")}
                 </h2>
                 <p className="card-subtitle">
                   {t("monitoring.heldDeliveriesPreserveTheirOriginal")}
@@ -2159,9 +2224,11 @@ export function HealthPage({
               )}
             </div>
             {deliveries.length === 0 ? (
-              <p className="caption">
-                {t("monitoring.noWebhookDeliveriesRecorded")}
-              </p>
+              monitorLoaded && (
+                <p className="caption">
+                  {t("monitoring.noWebhookDeliveriesRecorded")}
+                </p>
+              )
             ) : (
               <div className="scroll" tabIndex={0}>
                 <table>

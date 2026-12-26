@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
 var (
@@ -58,6 +60,9 @@ type Record struct {
 	Status                            VideoStatus
 	CancellationRequested             bool
 	OutputFile, ErrorFile             string
+	// Input is set for a file that was uploaded as batch input. A batch can
+	// only start from such a file, because it names the model to authorize.
+	Input *metering.Batch `json:",omitempty"`
 }
 
 type State struct {
@@ -70,11 +75,14 @@ type Request struct {
 	Path, Query, Account string
 	Body                 []byte
 	Managed              bool
-	method, id           string
-	workspace, key       string
-	kind                 Kind
-	refs, cursors        []string
-	binary               bool
+	// Input holds the batch input facts of an upload, or of the file from
+	// which a batch is created.
+	Input          *metering.Batch
+	method, id     string
+	workspace, key string
+	kind           Kind
+	refs, cursors  []string
+	binary         bool
 }
 
 func newID(k Kind, now time.Time) string {
@@ -262,6 +270,43 @@ func walkRefsIn(v any, parent string, visit func(Kind, string) (string, error)) 
 	return nil
 }
 
+// authorizeResponses rejects the Responses API references to a provider
+// conversation or container. The gateway records neither object, so no grant
+// can cover one. Only client requests are checked, not walkRefs, because
+// provider responses echo both fields.
+func authorizeResponses(data map[string]any) error {
+	switch conversation := data["conversation"].(type) {
+	case string:
+		if conversation != "" {
+			return ErrUnavailable
+		}
+	case map[string]any:
+		if id, _ := conversation["id"].(string); id != "" {
+			return ErrUnavailable
+		}
+	}
+	// Input items such as additional_tools and tool_search_output also
+	// declare tools.
+	declarations := []any{data["tools"]}
+	input, _ := data["input"].([]any)
+	for _, raw := range input {
+		if item, ok := raw.(map[string]any); ok {
+			declarations = append(declarations, item["tools"])
+		}
+	}
+	for _, raw := range declarations {
+		tools, _ := raw.([]any)
+		for _, raw := range tools {
+			tool, _ := raw.(map[string]any)
+			// An object container, such as {"type":"auto"}, creates a new one.
+			if _, named := tool["container"].(string); named && tool["type"] == "code_interpreter" {
+				return ErrUnavailable
+			}
+		}
+	}
+	return nil
+}
+
 // Prepare authorizes each path, pagination cursor and nested reference.
 // The returned Account, when present, is a required routing constraint.
 func (s *State) Prepare(g Grant, method, path, query string, body []byte, now time.Time) (Request, error) {
@@ -339,8 +384,19 @@ func (s *State) Prepare(g Grant, method, path, query string, body []byte, now ti
 	if q.kind == Video && data["callback_url"] != nil {
 		return Request{}, ErrInvalid
 	}
-	if q.kind == Batch && q.id == "" && data["input_file_id"] == nil {
-		return Request{}, ErrInvalid
+	if q.kind == Batch && q.id == "" {
+		if data["input_file_id"] == nil {
+			return Request{}, ErrInvalid
+		}
+		// walkRefs below authorizes this reference. A caller cannot use the
+		// facts of a file without it.
+		file, _ := data["input_file_id"].(string)
+		q.Input = s.Records[file].Input
+	}
+	if path == string(Response) || path == "/v1/responses/input_tokens" {
+		if err := authorizeResponses(data); err != nil {
+			return Request{}, err
+		}
 	}
 	if err := walkRefs(data, func(k Kind, id string) (string, error) {
 		if k == Video && s.Records[id].Status != Completed {
@@ -357,6 +413,19 @@ func (s *State) Prepare(g Grant, method, path, query string, body []byte, now ti
 		}
 	}
 	return q, nil
+}
+
+// CreatesBatch reports whether q starts a batch.
+func (q Request) CreatesBatch() bool {
+	return q.kind == Batch && q.id == "" && q.method == http.MethodPost
+}
+
+// ReadsBatch reports whether q reports or cancels existing batches.
+func (q Request) ReadsBatch() bool { return q.kind == Batch && !q.CreatesBatch() }
+
+// UploadsBatchInput reports whether q uploads a file with the batch purpose.
+func (q Request) UploadsBatchInput() bool {
+	return q.kind == File && q.id == "" && q.method == http.MethodPost && q.Input != nil
 }
 
 // Revalidate rechecks every grant that Prepare resolved for q, immediately

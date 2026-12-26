@@ -208,3 +208,26 @@ func TestDirectoryWithoutWorkspace(t *testing.T) {
 	}
 	run(t, s, admin.Actor, "workspace.create", input{Team: team, Name: "First"}, nil)
 }
+
+// A caller derives without the lock on the State, so the credential that it
+// compared with can be gone when it applies the result.
+func TestPreparedPasswordNeedsTheSameCredential(t *testing.T) {
+	s, session := setup(t)
+	raw, err := json.Marshal(input{Email: email, Password: password})
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := s.PreparePassword("login", raw, now)
+	work.Derive()
+	if _, err := s.ExecutePrepared("", "login", raw, work, now); err != nil {
+		t.Fatal(err)
+	}
+	ticket := run(t, s, session.Actor, "recover", input{User: session.Actor}, nil).(Ticket)
+	run(t, s, "", "reset", input{Token: ticket.Token, Password: "another password for tests"}, nil)
+	if _, err := s.ExecutePrepared("", "login", raw, work, now); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatal("signed in with a replaced password", err)
+	}
+	if s.PreparePassword("reset", []byte(`{"Token":"`+ticket.Token+`"}`), now) != nil {
+		t.Fatal("derived for a spent ticket")
+	}
+}

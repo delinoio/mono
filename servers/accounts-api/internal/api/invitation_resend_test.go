@@ -162,7 +162,7 @@ func TestInvitationResendRecovery(t *testing.T) {
 				}
 			} else {
 				wantCode(t, err, connect.CodeUnavailable)
-				if !strings.Contains(err.Error(), "could not be confirmed") ||
+				if !strings.Contains(err.Error(), "could not confirm") ||
 					strings.Contains(err.Error(), "remains pending") != tc.wantPending {
 					t.Errorf("unexpected CreateInvitation message: %v", err)
 				}

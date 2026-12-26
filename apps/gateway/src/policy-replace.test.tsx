@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, rs, test } from "@rstest/core";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { Console } from "./console";
+import { rememberSession, type Values } from "./operations";
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", window.location.href.split("#")[0]);
+  window.sessionStorage.clear();
+  rs.restoreAllMocks();
+});
+
+const guard = {
+  Rules: [{ ID: "r1", Pattern: "secret-[0-9]+", Action: "mask" }],
+  AllowNames: null,
+  DenyNames: null,
+  AllowTypes: null,
+  DenyTypes: null,
+};
+
+function record(extra: Values = {}): Values {
+  return {
+    Key: "",
+    Customer: "",
+    Access: {
+      Providers: null,
+      Models: ["model-a"],
+      Regions: ["eu"],
+      CIDRs: ["192.0.2.0/24"],
+      MaxRetentionDays: 7,
+      LocalOnly: true,
+    },
+    Limits: {
+      RPM: 120,
+      TPM: 9000,
+      Concurrency: 8,
+      Requests: 0,
+      Tokens: 0,
+      Budget: 5000000,
+      Windows: null,
+    },
+    Guard: guard,
+    Priorities: ["fast"],
+    TrustedCustomer: true,
+    ...extra,
+  };
+}
+
+/** Serves `policy.get` from the stored records and records each `policy.set`. */
+async function openForm(stored: { workspace: Values; keys?: Values }) {
+  const sent: Values[] = [];
+  const reads: string[] = [];
+  const results: Values = {
+    "identity.list": {
+      Actor: "owner",
+      InstallationOwner: true,
+      Users: [{ ID: "owner", Email: "owner@example.org" }],
+      Organizations: [],
+      Teams: [],
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Services: [],
+      Bindings: [],
+      Permissions: { w: ["manage_keys", "manage", "view"] },
+    },
+    "key.list": [],
+    "policy.set": {},
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action, inputJson } = JSON.parse(String(options?.body));
+    const input = JSON.parse(inputJson || "{}") as Values;
+    let result = results[action] ?? null;
+    if (action === "policy.set") sent.push(input);
+    if (action === "policy.get") {
+      const key = String(input.Key ?? "");
+      reads.push(key);
+      const direct = key ? (stored.keys?.[key] as Values | undefined) : {};
+      if (!direct) {
+        return Response.json({ code: "permission_denied" }, { status: 403 });
+      }
+      result = { Direct: direct, Inherited: [stored.workspace], Effective: {} };
+    }
+    return Response.json({ resultJson: JSON.stringify(result) });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/policies");
+  render(<Console />);
+  await screen.findByText("Effective limits");
+  fireEvent.click(screen.getByRole("button", { name: "Replace policy" }));
+  const dialog = within(screen.getByRole("dialog"));
+  await dialog.findByLabelText("Requests / min (RPM)");
+
+  const field = (label: string) =>
+    dialog.getByLabelText(label) as HTMLInputElement;
+  return {
+    dialog,
+    sent,
+    reads,
+    field,
+    type(label: string, value: string) {
+      fireEvent.change(field(label), { target: { value } });
+    },
+    async enterKey(key: string) {
+      const input = field(
+        "Virtual key ID (optional — blank for workspace policy)",
+      );
+      fireEvent.change(input, { target: { value: key } });
+      fireEvent.focusOut(input);
+    },
+    async submit() {
+      fireEvent.click(field("Replace the selected policy"));
+      fireEvent.click(dialog.getByRole("button", { name: "Replace policy" }));
+      await waitFor(() => expect(sent.length).toBe(1));
+      return sent[0];
+    },
+  };
+}
+
+test("a changed limit keeps every other stored field of a key policy", async () => {
+  const stored = record({ Key: "key-a" });
+  const form = await openForm({
+    workspace: record(),
+    keys: { "key-a": stored },
+  });
+  await form.enterKey("key-a");
+  await waitFor(() =>
+    expect(form.field("Requests / min (RPM)").value).toBe("120"),
+  );
+  expect(form.field("Budget (micro-USD)").value).toBe("5000000");
+  expect(form.field("Token cap (optional)").value).toBe("");
+  // The stored patterns can contain the text that they match.
+  expect(screen.getByRole("dialog").textContent).not.toContain("secret-");
+  expect(form.field("Content and tool rules (JSON)").value).toBe("");
+
+  form.type("Requests / min (RPM)", "90");
+  expect(await form.submit()).toEqual({
+    ...stored,
+    Limits: { ...(stored.Limits as Values), RPM: 90 },
+  });
+});
+
+test("a blank key changes only the edited field of the workspace policy", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  form.type("Concurrency", "3");
+  const { Key, Customer, ...rest } = stored;
+  expect(await form.submit()).toEqual({
+    ...rest,
+    Limits: { ...(stored.Limits as Values), Concurrency: 3 },
+  });
+});
+
+test("an empty stored list stays empty and a cleared input removes a restriction", async () => {
+  const access = { ...(record().Access as Values), Models: [] };
+  const stored = record({ Access: { ...access, Providers: ["p1"] } });
+  const form = await openForm({ workspace: stored });
+  expect(
+    form.field("Allowed models, comma-separated (optional)").placeholder,
+  ).toBe("Grants nothing");
+
+  form.type("Allowed providers, comma-separated (optional)", "");
+  form.type("Budget (micro-USD)", "");
+  const params = await form.submit();
+  // An omitted field adds no restriction, and an empty list denies all.
+  const { Providers, ...kept } = { ...access, Providers: null };
+  expect(params.Access).toEqual(kept);
+  const { Budget, ...limits } = stored.Limits as Values;
+  expect(params.Limits).toEqual(limits);
+});
+
+test("advanced JSON and new guard rules replace only what was edited", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  fireEvent.click(form.dialog.getByRole("button", { name: "Advanced JSON" }));
+  form.type("Limits (JSON)", '{"RPM":1}');
+  form.type("Content and tool rules (JSON)", "{}");
+  const params = await form.submit();
+  expect(params.Limits).toEqual({ RPM: 1 });
+  expect(params.Guard).toEqual({});
+  expect(params.Access).toEqual(stored.Access);
+  expect(params.TrustedCustomer).toBe(true);
+  expect(params.Priorities).toEqual(["fast"]);
+});
+
+test("a submission keeps a value that changed while the form was open", async () => {
+  const stored = record();
+  const form = await openForm({ workspace: stored });
+  stored.TrustedCustomer = false;
+  form.type("Requests / min (RPM)", "90");
+  expect((await form.submit()).TrustedCustomer).toBe(false);
+});
+
+test("a submission needs the confirmation", async () => {
+  const form = await openForm({ workspace: record() });
+  form.type("Requests / min (RPM)", "90");
+  const reads = form.reads.length;
+  fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  expect(
+    await form.dialog.findByText("Check “Replace the selected policy”."),
+  ).toBeTruthy();
+  expect(form.reads.length).toBe(reads);
+  expect(form.sent).toEqual([]);
+});
+
+test("a policy that cannot be read cannot be replaced", async () => {
+  const form = await openForm({ workspace: record(), keys: {} });
+  await form.enterKey("unknown");
+  expect((await form.dialog.findByRole("alert")).textContent).toContain(
+    "Access denied",
+  );
+  expect(form.dialog.queryByLabelText("Requests / min (RPM)")).toBeNull();
+  const button = form.dialog.getByRole("button", { name: "Replace policy" });
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.submit(screen.getByRole("dialog").querySelector("form")!);
+  expect(form.sent).toEqual([]);
+});

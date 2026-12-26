@@ -2921,7 +2921,7 @@ describe("template creation", () => {
     await name.fill("node-24-toolchain");
     await submit.tap();
     await expect(
-      form.getByText("a template with this name exists"),
+      form.getByText("a template with this name already exists"),
     ).toBeVisible();
     await expect(name).toHaveValue("node-24-toolchain");
 

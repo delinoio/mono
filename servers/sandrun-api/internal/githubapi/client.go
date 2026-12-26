@@ -4,8 +4,8 @@
 // GitHub App. It sends REST requests with net/http and signs the RS256 app JWT
 // with go-jose. The client reads installation state and caches access tokens
 // until shortly before they expire. It handles organization runner groups, JIT
-// configurations, runner lookup and removal, user installation lookup with OAuth,
-// and app webhook deliveries with redelivery.
+// configurations, runner lookup and removal, user installation and organization
+// administrator checks with OAuth, and app webhook deliveries with redelivery.
 // It also verifies webhook signatures.
 //
 // Every GitHub API error is logged with its operation and HTTP status. Tokens,
@@ -682,6 +682,29 @@ func (c *Client) UserInstallations(ctx context.Context, userToken string) ([]Ins
 		}
 	}
 	return nil, errListIncomplete("list_user_installations", len(all))
+}
+
+// CheckOrganizationAdmin returns nil only when GitHub accepts the user access
+// token on GET /orgs/{org}/actions/runners, which GitHub documents for users
+// with admin access to the organization. A user access token has no more than
+// the permissions of both the user and the app, and the "Self-hosted runners"
+// permission of the app covers this read. GitHub does not document the status
+// of a refusal, so the caller classifies the *Error.
+func (c *Client) CheckOrganizationAdmin(ctx context.Context, userToken, org string) error {
+	const op = "check_organization_admin"
+	var out struct {
+		TotalCount *int `json:"total_count"`
+	}
+	if _, err := c.do(ctx, request{op: op, method: http.MethodGet, url: c.api(orgPath(org) + "/runners?per_page=1"),
+		auth: userToken, ok: []int{http.StatusOK}, out: &out}); err != nil {
+		return err
+	}
+	// Only a runner listing is a positive answer.
+	if out.TotalCount == nil {
+		c.logger.WarnContext(ctx, "github_api_error", slog.String("op", op), slog.Int("status", http.StatusOK), slog.String("error", "invalid response body"))
+		return errors.New("github check_organization_admin: the response has no total_count")
+	}
+	return nil
 }
 
 // InstallURL returns the installation page of the app with the state.

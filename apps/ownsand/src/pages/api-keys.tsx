@@ -169,7 +169,9 @@ export function ApiKeysPage() {
         loading={t("apiKeys.loading")}
       >
         {() =>
-          visibleKeys.length === 0 && !pages.isIncomplete ? (
+          // The empty state means that the organization has no key at all,
+          // not that the filter hides every row.
+          apiKeys.length === 0 && !pages.isIncomplete ? (
             <Empty title={t("apiKeys.empty")} />
           ) : (
             <>

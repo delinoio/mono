@@ -45,16 +45,9 @@ func (s Store) readWithLockUntil(ctx context.Context, retryDeadline time.Time, r
 	return s.read(read)
 }
 
-// The caller holds the store lock. Another program can still hold an
-// incompatible handle, so retry sharing violations for a bounded interval.
-func readFile(path string) ([]byte, error) {
-	return readFileWithRetry(path, os.ReadFile)
-}
-
-func readFileWithRetry(path string, read func(string) ([]byte, error)) ([]byte, error) {
-	return readFileRetry(context.Background(), time.Time{}, path, read)
-}
-
+// readFileRetry reads path with read. The caller holds the store lock. Another
+// program can still hold an incompatible handle, so it retries sharing
+// violations for a bounded interval.
 func readFileRetry(ctx context.Context, deadline time.Time, path string, read func(string) ([]byte, error)) ([]byte, error) {
 	retryUntil := time.Now().Add(replaceRetryTimeout)
 	if !deadline.IsZero() && deadline.Before(retryUntil) {

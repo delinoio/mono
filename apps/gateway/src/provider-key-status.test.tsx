@@ -151,3 +151,28 @@ test("Rotate asks the owner to confirm an own account", async () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   }
 });
+
+test("an exhausted counter shows 0 and a missing counter shows nothing", async () => {
+  const quota = (Name: string, Quota: Values, extra: Values = {}) => ({
+    ...key(Name, true, attempted),
+    Quota,
+    ...extra,
+  });
+  await openKeys([
+    quota("tokens-out", { Requests: null, Tokens: 0 }),
+    quota("both-out", { Requests: 0, Tokens: 0 }),
+    quota("requests-only", { Requests: 5, Tokens: null }),
+    quota("unprobed", { Requests: null, Tokens: null }),
+    quota("few-tokens", { Requests: null, Tokens: 7 }),
+    quota("cooling", { Requests: null, Tokens: 0 }, { CooldownUntil: later }),
+  ]);
+  const cell = (name: string) =>
+    within(screen.getByText(name).closest("tr")!).getAllByRole("cell")[3]
+      .textContent;
+  expect(cell("tokens-out")).toBe("0 tok left");
+  expect(cell("both-out")).toBe("0 req · 0 tok left");
+  expect(cell("requests-only")).toBe("5 req left");
+  expect(cell("unprobed")).toBe("Unknown (no recent probe)");
+  expect(cell("few-tokens")).toBe("7 tok left");
+  expect(cell("cooling")).toMatch(/^Until /);
+});

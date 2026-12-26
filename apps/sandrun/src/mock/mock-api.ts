@@ -1858,7 +1858,7 @@ export function createMockTransport(
             other.link?.ownsandOrganizationId === ownsandOrganizationId
           )
             throw new ConnectError(
-              "another SandRun organization links this OwnSand organization",
+              "this OwnSand organization is already linked to another SandRun organization",
               Code.AlreadyExists,
             );
         }
@@ -1978,7 +1978,7 @@ export function createMockTransport(
           );
         if (new TextEncoder().encode(req.code).length > MAX_CALLBACK_CODE_BYTES)
           throw new ConnectError(
-            "invalid code: must be the code of the GitHub callback",
+            "invalid code: must be the code from the GitHub callback",
             Code.InvalidArgument,
           );
         // The development server and the e2e suite can use the fixed
@@ -2148,7 +2148,7 @@ export function createMockTransport(
         const source = validateProfile({ ...input, priority });
         if (org.profiles.some((p) => p.name === input.name))
           throw new ConnectError(
-            "a runner profile with this name exists",
+            "a runner profile with this name already exists",
             Code.AlreadyExists,
           );
         const p = profile(org.organization.organizationId, {
@@ -2296,7 +2296,7 @@ export function createMockTransport(
           )
         )
           throw new ConnectError(
-            "a runner profile with this name exists",
+            "a runner profile with this name already exists",
             Code.AlreadyExists,
           );
         if (next.workloadKind === WorkloadKind.GITHUB_JOB)

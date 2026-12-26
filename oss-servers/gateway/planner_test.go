@@ -216,6 +216,15 @@ func TestSimulationNeverDispatches(t *testing.T) {
 	if err != nil || out.(routePreview).Denial != "guard_denied" {
 		t.Fatal(out, err)
 	}
+	// A content rule cannot inspect audio output, also when no text matches.
+	s.Spaces[ws].Config.Policy.Guard.Rules = []guard.Rule{{ID: "deny", Pattern: "absent", Action: guard.Block}}
+	s.Spaces[ws].Config.Policy.Limits.Budget = 0
+	s.Spaces[ws].Config.AllowUnknownPrice = true
+	audio, _ := json.Marshal(map[string]any{"Key": key.(keys.Issued).KeyID, "Model": "coding", "Body": map[string]any{"model": "coding", "modalities": []string{"text", "audio"}, "messages": []map[string]string{{"role": "user", "content": "hello"}}}})
+	out, err = g.simulate(s, ws, "simulate", audio, now)
+	if err != nil || out.(routePreview).Denial != "guard_denied" {
+		t.Fatal(out, err)
+	}
 	if _, err := g.simulate(s, "w", "estimate", in, now); !errors.Is(err, errDenied) {
 		t.Fatal("cross workspace", err)
 	}

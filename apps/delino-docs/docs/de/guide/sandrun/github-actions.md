@@ -6,7 +6,7 @@ SandRun führt GitHub Actions-Jobs auf Ihren Geräten aus. Wenn GitHub einen Job
 
 Sie benötigen:
 
-- Eine GitHub-Organisation auf github.com und ein Konto, mit dem Sie GitHub Apps in dieser Organisation installieren können. Persönliche Konten und GitHub Enterprise Server werden nicht unterstützt.
+- Eine GitHub-Organisation auf github.com und ein GitHub-Konto mit Administratorzugriff auf diese Organisation, zum Beispiel das eines Organisationsinhabers. SandRun verbindet die Organisation nur für ein solches Konto. Persönliche Konten und GitHub Enterprise Server werden nicht unterstützt.
 - Die Rolle des Inhabers oder Administrators in der SandRun-Organisation und eine aktive [OwnSand-Verknüpfung](/de/guide/sandrun/ownsand-link).
 - Ein Image, das die [Anforderungen für GitHub Actions-Jobs](/de/guide/sandrun/images) erfüllt. Das BusyBox-Basis-Image erfüllt diese Anforderungen nicht.
 
@@ -22,11 +22,11 @@ Der Link, der sich über **GitHub verbinden** öffnet, funktioniert nur einmal u
 
 Die App hat folgende Berechtigungen:
 
-| Berechtigung                                     | Verwendung                                                                                  |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| Organisation, selbst gehostete Runner: Schreiben | Runner erstellen und entfernen sowie Runner-Gruppen auflisten                               |
-| Repository, Actions: Lesen                       | Ein Ereignis empfangen, wenn ein Job in die Warteschlange gestellt wird, startet oder endet |
-| Repository, Metadaten: Lesen                     | GitHub verlangt diese Berechtigung für jede App                                             |
+| Berechtigung                                     | Verwendung                                                                                                    |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| Organisation, selbst gehostete Runner: Schreiben | Runner erstellen und entfernen, Runner-Gruppen auflisten und beim Verbinden Ihren Administratorzugriff prüfen |
+| Repository, Actions: Lesen                       | Ein Ereignis empfangen, wenn ein Job in die Warteschlange gestellt wird, startet oder endet                   |
+| Repository, Metadaten: Lesen                     | GitHub verlangt diese Berechtigung für jede App                                                               |
 
 Die App kann Ihren Code nicht lesen. Ein Job erhält wie auf jedem anderen Runner über sein eigenes `GITHUB_TOKEN` Zugriff auf das Repository.
 

@@ -1,5 +1,14 @@
 # byoa
 
+## 0.2.3
+
+### Patch Changes
+
+- 9646fc9: Continue a session whose ID has 257 to 1024 bytes. `byoa` reported such an ID, but `start_run` and `run --session` rejected it as malformed.
+- f76a9b0: Reword the messages for a failed turn and a failed logout. `codex failed the turn` and `claude failed the turn` are now `codex could not complete the turn` and `claude could not complete the turn`.
+- 9646fc9: Do not show an unchanged line as removed and added again in the diff of a text replacement.
+- c80ead8: Allow trusted services to start scoped sessions for one user and enforce read-only sessions from the first turn.
+
 ## 0.2.2
 
 ### Patch Changes

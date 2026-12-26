@@ -9,6 +9,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"log/slog"
+	"net/http"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -77,9 +79,10 @@ func (h *Handler) CreateGitHubInstallUrl(ctx context.Context, req *connect.Reque
 // LinkGitHubInstallation consumes the state, exchanges the code for a
 // GitHub user access token, checks with GET /user/installations that the
 // user can access the configured app's installation on an organization
-// account, and selects the Default runner group. It checks the current app
-// installation state before storing the link. The user access token is
-// discarded after the authorization check.
+// account, checks that the user administers that organization, and selects
+// the Default runner group. It checks the current app installation state
+// before storing the link. The user access token is discarded after the
+// authorization checks.
 func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Request[sandrunv1.LinkGitHubInstallationRequest]) (*connect.Response[sandrunv1.LinkGitHubInstallationResponse], error) {
 	l := h.l
 	s := l.svc
@@ -96,9 +99,9 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 	case ghID <= 0:
 		return nil, api.ErrInvalidf("invalid github_installation_id: must be positive")
 	case m.GetCode() == "" || len(m.GetCode()) > maxCodeLength:
-		return nil, api.ErrInvalidf("invalid code: must be the code of the GitHub callback")
+		return nil, api.ErrInvalidf("invalid code: must be the code from the GitHub callback")
 	case m.GetState() == "" || len(m.GetState()) > maxStateLength:
-		return nil, api.ErrInvalidf("invalid state: must be the state of the GitHub callback")
+		return nil, api.ErrInvalidf("invalid state: must be the state from the GitHub callback")
 	}
 	// Count every attempt against the same per-user limit as OwnSand link validation.
 	if ok, retry := s.Limits.PerUser.Allow("github-link:"+c.UserID, 1); !ok {
@@ -148,6 +151,11 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 	if found.SuspendedAt != nil {
 		return nil, api.ErrPrecondition("the installation is suspended in GitHub; unsuspend it first")
 	}
+	// GitHub also lists an installation for a user who has only read access to
+	// it, so visibility does not show authority over the organization.
+	if err := l.checkOrganizationAdmin(ctx, c, token, ghID, found.Account.Login); err != nil {
+		return nil, err
+	}
 	groups, err := l.gh.RunnerGroups(ctx, ghID, found.Account.Login)
 	if err != nil {
 		return nil, l.gitHubUnavailable(ctx, "list runner groups")
@@ -192,6 +200,11 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 		if current.Suspended {
 			return api.ErrPrecondition("the installation is suspended in GitHub; unsuspend it first")
 		}
+		// The administrator check named the organization by its login. After a
+		// rename, that login can belong to another organization.
+		if !strings.EqualFold(current.Login, found.Account.Login) {
+			return api.ErrPrecondition("the GitHub organization was renamed during the link; start the installation again")
+		}
 		now := s.NowUTC()
 		out, err = scanInstallation(tx.QueryRow(ctx, `INSERT INTO github_installations (installation_id, organization_id, github_installation_id, github_account_login,
 			github_account_id, state, github_runner_group_id, runner_group_name, linked_by_user_id, create_time, update_time)
@@ -223,6 +236,25 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 		slog.Int64("github_installation_id", ghID), slog.Int64("github_runner_group_id", group.ID))
 	s.WorkChanged(c.OrganizationID)
 	return connect.NewResponse(&sandrunv1.LinkGitHubInstallationResponse{Installation: out.proto()}), nil
+}
+
+// checkOrganizationAdmin allows the link only when GitHub confirms that the
+// user of the token has admin access to the organization.
+func (l *Layer) checkOrganizationAdmin(ctx context.Context, caller api.Caller, userToken string, ghID int64, login string) error {
+	err := l.gh.CheckOrganizationAdmin(ctx, userToken, login)
+	if err == nil {
+		return nil
+	}
+	// A rate limit can answer 403, and it says nothing about the user.
+	status := githubapi.StatusOf(err)
+	refused := (status == http.StatusForbidden || status == http.StatusNotFound) &&
+		!githubapi.IsRateLimited(err) && !githubapi.IsUnclassifiedForbidden(err)
+	if !refused {
+		return l.gitHubUnavailable(ctx, "check organization admin")
+	}
+	l.svc.Logger.WarnContext(ctx, "github_installation_link_refused", slog.String("organization_id", caller.OrganizationID),
+		slog.String("user_id", caller.UserID), slog.Int64("github_installation_id", ghID), slog.Int("status", status))
+	return api.ErrPermission("the GitHub user does not have admin access to the GitHub organization of this installation")
 }
 
 func (l *Layer) consumeInstallState(ctx context.Context, caller api.Caller, stateHash []byte) error {

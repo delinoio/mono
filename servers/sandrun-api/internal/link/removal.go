@@ -260,7 +260,7 @@ func (l *Links) CheckRemoval(ctx context.Context, tx pgx.Tx, claim RemovalClaim)
 		if claim.HasLink() {
 			l.svc.Logger.WarnContext(ctx, "ownsand_link_removal_claim_lost", slog.String("organization_id", claim.orgID))
 		}
-		return api.ErrPrecondition("the OwnSand link changed meanwhile; try again")
+		return api.ErrPrecondition("the OwnSand link changed in the meantime; try again")
 	}
 	var owned bool
 	err = tx.QueryRow(ctx, `SELECT COALESCE(removal_token = $2 AND removal_expires_at > clock_timestamp(), false)

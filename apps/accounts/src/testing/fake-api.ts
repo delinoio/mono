@@ -1028,7 +1028,7 @@ export function createFakeApi({
           )
         ) {
           throw new ConnectError(
-            "a pending invitation for this email address exists",
+            "a pending invitation for this email address already exists",
             Code.AlreadyExists,
           );
         }

@@ -122,6 +122,8 @@ The gateway records every management operation, including read operations and re
 
 The gateway keeps the entries for 365 days. Use the [`AUDIT_TTL` setting](/guide/gateway/settings) to change this period.
 
+The gateway keeps at most 1,000 entries of calls without a signed-in actor, such as failed sign-ins, and at most 1,000 entries of refused calls by signed-in actors. When a limit is reached, it removes the oldest entry of that kind. Without a workspace, `audit.list` also returns the total number of refused calls for each action and outcome, in entries with `Count`.
+
 ## Next steps
 
 - [Virtual keys](/guide/gateway/virtual-keys) gives applications access to models.

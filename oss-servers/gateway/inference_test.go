@@ -236,6 +236,14 @@ func TestDispatchRevalidatesResourceGrants(t *testing.T) {
 	if err := g.prepare(ctx, r, op, &d); !errors.Is(err, resources.ErrUnavailable) {
 		t.Fatal("dispatch permitted after the grant was removed", err)
 	}
+	if err := g.db.View(ctx, func(s *state) error {
+		if hold, ok := s.Ledger.Active[op.id]; !ok || hold.Dispatched {
+			t.Errorf("an attempt that sent nothing counts as dispatched: %+v", hold)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if res := g.dispatch(ctx, httptest.NewRecorder(), r, op, &d); res.Committed || res.Retryable || requests.Load() != 1 {
 		t.Fatalf("removed reference reached the provider: %+v %d", res, requests.Load())
 	}

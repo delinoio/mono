@@ -438,7 +438,7 @@ func (ps *Profiles) checkTemplate(ctx context.Context, p *Profile) error {
 		}
 	}
 	if guest != OwnSandGuestOS(p.GuestOS) {
-		return api.ErrInvalidf("invalid source.ownsand_template_id: the template's guest OS is not guest_os")
+		return api.ErrInvalidf("invalid source.ownsand_template_id: the template's guest OS does not match guest_os")
 	}
 	return nil
 }
@@ -549,7 +549,7 @@ func insert(ctx context.Context, tx pgx.Tx, p *Profile) error {
 		nullable(int16(p.BaseImage)), nullable(p.TemplateID), p.Resources.VCPUCount, p.Resources.MemoryMiB, p.Resources.DiskGiB, int16(p.NetworkMode),
 		p.IdleTTL.Milliseconds(), maxTTL, int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.CreateTime, p.UpdateTime, noMaxTTL).Scan(&p.CreateTime, &p.UpdateTime)
 	if db.IsUniqueViolation(err) {
-		return api.ErrAlreadyExists("a runner profile with this name exists")
+		return api.ErrAlreadyExists("a runner profile with this name already exists")
 	}
 	return err
 }
@@ -652,7 +652,7 @@ func (h *Handler) UpdateRunnerProfile(ctx context.Context, req *connect.Request[
 			break
 		}
 		if attempt == maxUpdateAttempts {
-			return nil, api.ErrPrecondition("the runner profile changed meanwhile; try again")
+			return nil, api.ErrPrecondition("the runner profile changed in the meantime; try again")
 		}
 	}
 	if err != nil {
@@ -729,7 +729,7 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 			p.Resources.VCPUCount, p.Resources.MemoryMiB, p.Resources.DiskGiB, int16(p.NetworkMode), p.IdleTTL.Milliseconds(), maxTTL,
 			int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.UpdateTime, noMaxTTL).Scan(&p.UpdateTime)
 		if db.IsUniqueViolation(err) {
-			return api.ErrAlreadyExists("a runner profile with this name exists")
+			return api.ErrAlreadyExists("a runner profile with this name already exists")
 		}
 		if err != nil {
 			return err

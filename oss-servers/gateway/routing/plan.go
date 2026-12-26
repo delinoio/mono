@@ -73,6 +73,18 @@ type Rule struct {
 }
 
 // Text is transient input used only for rule matching.
+// TokenQuota says which provider quota counts the tokens of a request.
+type TokenQuota uint8
+
+const (
+	// SharedTokenQuota is the token counter that the rate limit headers report.
+	SharedTokenQuota TokenQuota = iota
+	// SeparateTokenQuota is for work such as a batch, whose tokens the
+	// provider counts apart from that counter. Its request counter still
+	// applies.
+	SeparateTokenQuota
+)
+
 type Request struct {
 	Workspace, Key, User, Session string
 	Model, IP, Task, ID, Account  string
@@ -80,6 +92,7 @@ type Request struct {
 	Features                      []string
 	Input, Output                 int64
 	Complexity                    int
+	TokenQuota                    TokenQuota
 }
 
 type Denial struct {
@@ -312,7 +325,7 @@ func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []str
 	if now.Before(s.KeyBlockedUntil[c.keyID()]) {
 		reasons = append(reasons, reasonKeyBlocked)
 	}
-	if s.Quota(c, now).exhausted(req.Input + req.Output) {
+	if s.quotaFor(c, req.TokenQuota, now).exhausted(req.Input + req.Output) {
 		reasons = append(reasons, reasonQuota)
 	}
 	return reasons
@@ -357,7 +370,7 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 		if c.Weight > 0 {
 			weighted[tier{c.Priority, c.KeyPriority}] = true
 		}
-		options = append(options, rank{c: c, health: s.Health(c), quota: s.Quota(c, now)})
+		options = append(options, rank{c: c, health: s.Health(c), quota: s.quotaFor(c, req.TokenQuota, now)})
 	}
 	if len(options) == 0 {
 		return plan, ErrNoRoute

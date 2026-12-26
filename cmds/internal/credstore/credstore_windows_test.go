@@ -209,7 +209,7 @@ func assertUserOnlyDACL(t *testing.T, path string) {
 func TestReadFileRetriesSharingViolation(t *testing.T) {
 	s := savedStore(t)
 	attempts := 0
-	got, err := readFileWithRetry(s.Path(), func(path string) ([]byte, error) {
+	got, err := readFileRetry(context.Background(), time.Time{}, s.Path(), func(path string) ([]byte, error) {
 		attempts++
 		if attempts == 1 {
 			return nil, &os.PathError{Op: "open", Path: path, Err: windows.ERROR_SHARING_VIOLATION}

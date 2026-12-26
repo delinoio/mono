@@ -409,7 +409,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		sreq = scheduler.Request{
 			VCPUCount: m.GetResources().GetVcpuCount(), MemoryMiB: m.GetResources().GetMemoryMib(), DiskGiB: m.GetResources().GetDiskGib(),
 			NetworkMode: network, BaseImage: m.GetSource().GetBaseImage(),
-			NoMaxTTL: m.GetMaxTtl() == nil,
+			NoMaxTTL: m.GetMaxTtl() == nil, AllowTestRuntime: h.AllowTestRuntimePlacement,
 			DeviceID: m.GetPlacement().GetDeviceId(), HostOS: m.GetPlacement().GetHostOs(), Arch: m.GetPlacement().GetArch(),
 		}
 		lineage := ""

@@ -359,25 +359,31 @@ data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"45
 
 func TestMaskChecksStreamedToolArgumentsAssembled(t *testing.T) {
 	// The pattern matches single fragments but not the assembled arguments.
-	whole := Policy{Rules: []Rule{{ID: "whole", Pattern: "^123456$", Action: Mask}}}
+	whole := Policy{Rules: []Rule{{ID: "whole", Pattern: "^123$", Action: Mask}}}
 	for _, raw := range []string{
 		`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{\"note\":\""}}]}}]}
 
-data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"123456"}}]}}]}
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"123"}}]}}]}
+
+data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"456"}}]}}]}
 
 data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"}"}}]}}]}
 
 `,
 		`data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"account\":"}}
 
-data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"123456"}}
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"123"}}
+
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"456"}}
 
 data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"}"}}
 
 `,
 		`data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"account\":"}
 
-data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"123456"}
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"123"}
+
+data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"456"}
 
 data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"}"}
 
@@ -429,5 +435,51 @@ func TestStreamInvalidIndex(t *testing.T) {
 				t.Errorf("%s %s: %s %v", name, form, out, err)
 			}
 		}
+	}
+}
+
+// The decoder refuses duplicate keys and deep nesting, but such arguments are
+// still JSON documents, so a mask must not release them.
+func TestMaskBlocksRefusedToolArgumentDocuments(t *testing.T) {
+	acct := Policy{Rules: []Rule{{ID: "acct", Pattern: `a":"`, Action: Mask}}}
+	blocked := []Event{{Rule: "acct", Outcome: "blocked"}}
+	body := func(arguments string) []byte {
+		quoted, err := json.Marshal(arguments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []byte(`{"messages":[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"run","arguments":` + string(quoted) + `}}]}]}`)
+	}
+	for _, arguments := range []string{
+		`{"a":"x","b":"y","a":"z"}`,
+		`{"a":"x","b":"y","c":"z"}`,
+		strings.Repeat("[", 200) + `{"a":"x"}` + strings.Repeat("]", 200),
+	} {
+		out, events, err := Request(body(arguments), acct)
+		if !errors.Is(err, ErrBlocked) || out != nil || !slices.Equal(events, blocked) {
+			t.Fatalf("%s => %s %v %v", arguments, out, events, err)
+		}
+	}
+	raw := frames(t, func(s string) any {
+		return map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "function": map[string]any{"arguments": s}}}}}}}
+	}, `{"a":"x","b":"y",`, `"a":"z"}`)
+	if out, events, err := Response(raw, acct); !errors.Is(err, ErrBlocked) || out != nil || !slices.Equal(events, blocked) {
+		t.Fatalf("%s %v %v", out, events, err)
+	}
+
+	number := Policy{Rules: []Rule{{ID: "number", Pattern: "123", Action: Mask}}}
+	for arguments, masked := range map[string]string{
+		`{"note":"id 123"}`: `{"note":"id [REDACTED]"}`,
+		`id 123`:            `id [REDACTED]`,
+	} {
+		out, events, err := Request(body(arguments), number)
+		quoted, _ := json.Marshal(masked)
+		if err != nil || !slices.Equal(events, []Event{{Rule: "number", Outcome: "masked"}}) || !bytes.Contains(out, quoted) {
+			t.Fatalf("%s => %s %v %v", arguments, out, events, err)
+		}
+	}
+	// A duplicate key outside arguments still fails the request.
+	if out, _, err := Request([]byte(`{"model":"m","model":"n"}`), acct); !errors.Is(err, ErrPayload) || out != nil {
+		t.Fatal(out, err)
 	}
 }

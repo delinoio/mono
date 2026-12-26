@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import {
   Code,
   ConnectError,
@@ -92,6 +99,7 @@ afterEach(() => {
   cleanup();
   // The toaster is module state outside the rendered tree.
   toast.dismiss();
+  rs.useRealTimers();
 });
 
 /**
@@ -141,6 +149,38 @@ const itemsOf = (name: string) =>
 async function waitForRows(name: string, count: number) {
   await waitFor(() => expect(itemsOf(name)).toHaveLength(count), WAIT);
   return itemsOf(name);
+}
+
+/** Selects a segment of a list filter, named with its row count. */
+async function selectSegment(name: string) {
+  const segment = await screen.findByRole("radio", { name }, WAIT);
+  await act(async () => {
+    fireEvent.click(segment);
+  });
+  expect(segment.getAttribute("aria-checked")).toBe("true");
+}
+
+/**
+ * Makes the first page of the method announce a later page that fails with
+ * `unavailable`, so the loaded rows are an incomplete list.
+ */
+function withFailingLaterPage(method: string, mock: Transport): Transport {
+  return {
+    ...mock,
+    async unary(m, signal, timeout, header, input, contextValues) {
+      const call = () =>
+        mock.unary(m, signal, timeout, header, input, contextValues);
+      if (m.name !== method) return call();
+      if ((input as { pageToken: string }).pageToken !== "") {
+        throw new ConnectError("the page failed", Code.Unavailable);
+      }
+      const response = await call();
+      return {
+        ...response,
+        message: { ...response.message, nextPageToken: "page-2" },
+      };
+    },
+  };
 }
 
 describe("snapshot source lists", () => {
@@ -1125,6 +1165,107 @@ describe("enrollment tokens list", () => {
   );
 
   test(
+    "shows no empty state when the Active filter hides only a used token",
+    async () => {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, {
+        transport: createMockTransport(),
+      });
+      const [row] = await waitForRows("Enrollment tokens", 1);
+      expect(row!.textContent).toContain("ose_91c2");
+
+      await selectSegment("Active (0)");
+      expect(screen.queryByText("No enrollment tokens")).toBeNull();
+      expect(
+        screen.queryByRole("list", { name: "Enrollment tokens" }),
+      ).toBeNull();
+
+      await selectSegment("All tokens (1)");
+      expect(itemsOf("Enrollment tokens")[0]!.textContent).toContain(
+        "ose_91c2",
+      );
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "shows no empty state when the Active filter hides used, revoked and expired tokens",
+    async () => {
+      const mock = createMockTransport();
+      const client = createClient(DeviceService, mock);
+      const createToken = () =>
+        client.createEnrollmentToken({
+          organizationId: MOCK_IDS.acme,
+          ttl: { seconds: 3600n },
+        });
+      const { token: revoked } = await createToken();
+      await client.revokeEnrollmentToken({
+        organizationId: MOCK_IDS.acme,
+        enrollmentTokenId: revoked!.enrollmentTokenId,
+      });
+      await createToken();
+      // The mock derives EXPIRED from the clock when it lists the tokens.
+      rs.useFakeTimers({ toFake: ["Date"] });
+      rs.setSystemTime(Date.now() + 2 * 3600 * 1000);
+
+      renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, {
+        transport: mock,
+      });
+      const rows = await waitForRows("Enrollment tokens", 3);
+      expect(rows[1]!.textContent).toContain("Revoked");
+      expect(rows[2]!.textContent).toContain("Expired");
+
+      await selectSegment("Active (0)");
+      expect(screen.queryByText("No enrollment tokens")).toBeNull();
+      expect(
+        screen.queryByRole("list", { name: "Enrollment tokens" }),
+      ).toBeNull();
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "lists only unused tokens under the Active filter",
+    async () => {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, {
+        transport: createMockTransport({ extraEnrollmentTokens: 1 }),
+      });
+      await waitForRows("Enrollment tokens", 2);
+
+      await selectSegment("Active (1)");
+      const [row, ...others] = itemsOf("Enrollment tokens");
+      expect(others).toHaveLength(0);
+      expect(row!.textContent).toContain("Not used");
+      expect(row!.textContent).not.toContain("ose_91c2");
+      expect(
+        within(row!).getByRole("button", { name: /^Revoke/ }),
+      ).toBeTruthy();
+
+      await selectSegment("All tokens (2)");
+      expect(itemsOf("Enrollment tokens")).toHaveLength(2);
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "shows the incomplete-list notice under the Active filter without an unused token",
+    async () => {
+      renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, {
+        transport: withFailingLaterPage(
+          "ListEnrollmentTokens",
+          createMockTransport(),
+        ),
+      });
+      const incomplete = "Some enrollment tokens are not shown yet.";
+      expect(await screen.findByText(incomplete, {}, WAIT)).toBeTruthy();
+
+      await selectSegment("Active (0)");
+      expect(screen.getByText(incomplete)).toBeTruthy();
+      expect(screen.queryByText("No enrollment tokens")).toBeNull();
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
     "lists every page and revokes a new token that sorts after the first page",
     async () => {
       const { transport: paged, state } = pagedTransport(
@@ -1420,6 +1561,82 @@ describe("API keys list", () => {
       });
       expect(await screen.findByText("No API keys", {}, WAIT)).toBeTruthy();
       expect(screen.queryByRole("list", { name: "API keys" })).toBeNull();
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  /** Creates a key and revokes it, so the organization holds one revoked key. */
+  async function addRevokedKey(mock: Transport, organizationId: string) {
+    const client = createClient(ApiKeyService, mock);
+    const { apiKey } = await client.createApiKey({
+      organizationId,
+      name: "old-key",
+    });
+    await client.revokeApiKey({ organizationId, apiKeyId: apiKey!.apiKeyId });
+  }
+
+  /** A mock with an organization whose only API key is revoked. */
+  async function withOnlyRevokedKey() {
+    const mock = createMockTransport();
+    const { organization } = await createClient(
+      OrganizationService,
+      mock,
+    ).createOrganization({ name: "Initech" });
+    const { organizationId } = organization!;
+    await addRevokedKey(mock, organizationId);
+    return { mock, organizationId };
+  }
+
+  test(
+    "shows no empty state when the Active filter hides only revoked keys",
+    async () => {
+      const { mock, organizationId } = await withOnlyRevokedKey();
+      renderConsole(`/orgs/${organizationId}/api-keys`, { transport: mock });
+      const [row] = await waitForRows("API keys", 1);
+      expect(row!.textContent).toContain("Revoked");
+
+      await selectSegment("Active (0)");
+      expect(screen.queryByText("No API keys")).toBeNull();
+      expect(screen.queryByRole("list", { name: "API keys" })).toBeNull();
+
+      await selectSegment("All keys (1)");
+      expect(itemsOf("API keys")[0]!.textContent).toContain("old-key");
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "lists only active keys under the Active filter",
+    async () => {
+      const mock = createMockTransport();
+      await addRevokedKey(mock, MOCK_IDS.acme);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport: mock });
+      await waitForRows("API keys", 2);
+
+      await selectSegment("Active (1)");
+      const [row, ...others] = itemsOf("API keys");
+      expect(others).toHaveLength(0);
+      expect(row!.textContent).toContain("ci-runner");
+      expect(
+        within(row!).getByRole("button", { name: /^Revoke/ }),
+      ).toBeTruthy();
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "shows the incomplete-list notice under the Active filter without an active key",
+    async () => {
+      const { mock, organizationId } = await withOnlyRevokedKey();
+      renderConsole(`/orgs/${organizationId}/api-keys`, {
+        transport: withFailingLaterPage("ListApiKeys", mock),
+      });
+      const incomplete = "Some API keys are not shown yet.";
+      expect(await screen.findByText(incomplete, {}, WAIT)).toBeTruthy();
+
+      await selectSegment("Active (0)");
+      expect(screen.getByText(incomplete)).toBeTruthy();
+      expect(screen.queryByText("No API keys")).toBeNull();
     },
     WAIT.timeout + TEST_SETUP_MS,
   );

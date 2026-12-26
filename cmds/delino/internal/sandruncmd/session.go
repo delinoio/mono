@@ -11,12 +11,13 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/go/sandrun"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
 
 func sessionRow(s *sandrunv1.DevSession) []string {
-	return []string{s.GetDevSessionId(), s.GetRunnerProfileName(), enumName(s.GetGuestOs()), enumName(s.GetState()), s.GetLabel(), ts(s.GetQueuedAt())}
+	return []string{s.GetDevSessionId(), s.GetRunnerProfileName(), protoview.EnumName(s.GetGuestOs()), protoview.EnumName(s.GetState()), s.GetLabel(), protoview.Time(s.GetQueuedAt())}
 }
 
 var sessionHeaders = []string{"id", "profile", "os", "state", "label", "queued"}
@@ -37,7 +38,7 @@ func (a *app) sessionProfiles(ctx context.Context, name string, args []string) e
 	rows := make([][]string, 0, len(items))
 	for _, p := range items {
 		r := p.GetResources()
-		rows = append(rows, []string{p.GetName(), enumName(p.GetGuestOs()), fmt.Sprintf("%d vCPU, %d MiB, %d GiB", r.GetVcpuCount(), r.GetMemoryMib(), r.GetDiskGib()),
+		rows = append(rows, []string{p.GetName(), protoview.EnumName(p.GetGuestOs()), fmt.Sprintf("%d vCPU, %d MiB, %d GiB", r.GetVcpuCount(), r.GetMemoryMib(), r.GetDiskGib()),
 			p.GetWorkspacePath(), dur(p.GetIdleTtl()), maxTTLText(p.GetMaxTtl()), dur(p.GetMaxQueueWait())})
 	}
 	return a.printList(&sandrunv1.ListDevSessionProfilesResponse{Profiles: items}, []string{"name", "os", "resources", "workspace", "idle ttl", "max ttl", "max queue wait"}, rows)
@@ -142,9 +143,9 @@ func (a *app) waitAndPrint(ctx context.Context, c *sandrun.Client, org, id strin
 	case s.GetState() == sandrunv1.RequestState_REQUEST_STATE_RUNNING:
 		return nil
 	case sandrun.IsTerminalState(s.GetState()):
-		return &exitError{code: ExitError, msg: fmt.Sprintf("the dev session ended: %s (%s)", enumName(s.GetState()), enumName(s.GetEndReason()))}
+		return &exitError{code: ExitError, msg: fmt.Sprintf("the dev session ended: %s (%s)", protoview.EnumName(s.GetState()), protoview.EnumName(s.GetEndReason()))}
 	}
-	return &exitError{code: ExitError, msg: fmt.Sprintf("the dev session is still %s after %s", enumName(s.GetState()), d)}
+	return &exitError{code: ExitError, msg: fmt.Sprintf("the dev session is still %s after %s", protoview.EnumName(s.GetState()), d)}
 }
 
 func (a *app) sessionWait(ctx context.Context, name string, args []string) error {

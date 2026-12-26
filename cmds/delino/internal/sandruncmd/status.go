@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
 	"github.com/delinoio/mono/go/sandrun"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -52,7 +53,7 @@ func (a *app) status(ctx context.Context, name string, args []string) error {
 	}
 	byState := map[string]int{}
 	for _, r := range runners {
-		byState[enumName(r.GetState())]++
+		byState[protoview.EnumName(r.GetState())]++
 	}
 	if a.fmt == FormatJSON {
 		q, err := protoList(queued)
@@ -105,7 +106,7 @@ func (a *app) status(ctx context.Context, name string, args []string) error {
 	drows := make([][]string, 0, len(devices))
 	for _, d := range devices {
 		al := d.GetAllocation()
-		drows = append(drows, []string{d.GetName(), enumName(d.GetState()), d.GetHostOs() + "/" + d.GetArch(),
+		drows = append(drows, []string{d.GetName(), protoview.EnumName(d.GetState()), d.GetHostOs() + "/" + d.GetArch(),
 			fmt.Sprintf("%d/%d", al.GetVcpuCount(), d.GetEffectiveVcpuLimit()),
 			fmt.Sprintf("%d/%d", al.GetMemoryMib(), d.GetLimits().GetMemoryMib()),
 			fmt.Sprintf("%d/%d", al.GetDiskGib(), d.GetLimits().GetDiskGib())})
@@ -122,7 +123,7 @@ func (a *app) status(ctx context.Context, name string, args []string) error {
 func protoList[M proto.Message](items []M) ([]any, error) {
 	out := make([]any, 0, len(items))
 	for _, it := range items {
-		b, err := jsonOpts.Marshal(it)
+		b, err := protoview.JSON.Marshal(it)
 		if err != nil {
 			return nil, err
 		}

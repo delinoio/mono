@@ -389,3 +389,53 @@ func TestCachedRequestDebit(t *testing.T) {
 		t.Fatal(events)
 	}
 }
+
+// A completed event stream can omit usage. The admission estimate is not
+// metering evidence, so the hold stays until an operator reconciles it.
+func TestSettlementStreamWithoutUsage(t *testing.T) {
+	t.Parallel()
+	sse := http.Header{"Content-Type": {"text/event-stream; charset=utf-8"}}
+	for _, test := range []struct {
+		name   string
+		result native.Result
+		free   bool
+		held   bool
+		used   int64
+		status string
+	}{
+		{name: "missing", result: native.Result{Status: 200, Header: sse}, held: true, status: "completed"},
+		{name: "unusable", result: native.Result{Status: 200, Header: sse, Body: []byte(`{"usage":null}`)}, held: true, status: "completed"},
+		{name: "reported", result: native.Result{Status: 200, Header: sse, Body: []byte(`{"usage":{"prompt_tokens":2,"completion_tokens":3}}`)}, used: 8, status: "completed"},
+		{name: "interrupted", result: native.Result{Status: 502, Code: "uncertain", Uncertain: true, Committed: true, Header: sse}, held: true, status: "uncertain"},
+		{name: "free", result: native.Result{Status: 200, Header: sse}, free: true, status: "completed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := newSettlement(t)
+			if test.free {
+				f.p = metering.Price{Free: true}
+			}
+			if err := f.finish(test.result); err != nil {
+				t.Fatal(err)
+			}
+			tr := f.s.Requests["request"]
+			a := f.s.Ledger.Accounts["ws"]
+			if tr.Status != test.status || tr.Unsettled != test.held || a.Running != 0 || a.Used != test.used {
+				t.Fatal(tr, a)
+			}
+			if !test.held {
+				return
+			}
+			r := f.s.Usage.Records["ws"]["request"]
+			if r.Basis != metering.Unknown || r.MicroUSD != 0 || a.Reserved != 5 || a.PendingTokens != 3 || len(f.s.Hybrid.Windows) != 0 {
+				t.Fatal(r, a)
+			}
+			input := json.RawMessage(`{"ID":"request","ChargeUSD":"0.000009","Input":4,"Output":2}`)
+			if _, err := f.g.reconcile(&f.s, "ws", input, f.now); err != nil {
+				t.Fatal(err)
+			}
+			if a.Reserved != 0 || a.Used != 9 || a.Tokens != 6 || f.s.Usage.Records["ws"]["request"].Basis != metering.Reported {
+				t.Fatal(a)
+			}
+		})
+	}
+}

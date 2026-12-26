@@ -150,8 +150,11 @@ type Scope struct {
 
 type Candidate struct {
 	// Keep attribution with the active reservation across reroutes and crashes.
-	Account                  string `json:",omitempty"`
-	Scopes                   []Scope
+	Account string `json:",omitempty"`
+	Scopes  []Scope
+	// Upstream names the Scopes that limit the provider and the credential.
+	// Their rate limits count each dispatched attempt, also after a reroute.
+	Upstream                 []string `json:",omitempty"`
 	Cost, Tokens             int64
 	UnknownPrice, Unverified bool
 }
@@ -159,7 +162,7 @@ type Candidate struct {
 // Keep policy snapshots independent of mutable configuration. A rotation or
 // an edit while work is waiting must not change a previously booked charge.
 func (c Candidate) snapshot() Candidate {
-	c.Scopes = slices.Clone(c.Scopes)
+	c.Scopes, c.Upstream = slices.Clone(c.Scopes), slices.Clone(c.Upstream)
 	for i := range c.Scopes {
 		limits := &c.Scopes[i].Limits
 		limits.Windows = slices.Clone(limits.Windows)

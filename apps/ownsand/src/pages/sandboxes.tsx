@@ -92,8 +92,8 @@ import {
   hasRepeatedContinuation,
   refetchUnlessRetryableOrRepeated,
   rejectedContinuationError,
+  rejectedContinuationOf,
   repeatedContinuationError,
-  useRejectedContinuation,
 } from "../pagination.ts";
 import { can, Permission } from "../roles.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
@@ -334,7 +334,7 @@ export function SandboxesPage() {
   // A rejected `page_token` fails the same way on every retry, so Show more
   // gives way to a restart from the first page. The loaded rows stay until the
   // restart succeeds.
-  const rejection = useRejectedContinuation(list);
+  const rejection = rejectedContinuationOf(list);
   const restartRejectedList = () => list.refetch({ cancelRefetch: false });
   // A successful response can repeat a token that the chain already used. The
   // query then offers no next page, so the list keeps its rows, hides **Show

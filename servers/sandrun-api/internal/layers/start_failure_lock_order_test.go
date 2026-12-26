@@ -36,10 +36,8 @@ import (
 const (
 	profileForUpdateSQL   = "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR UPDATE"
 	profileSweepFragment  = "FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR SHARE"
-	deletionRunnerSweep   = "SELECT runner_id::text FROM runners WHERE organization_id = $1 AND runner_profile_id = $2"
 	deletionQueuedSweep   = "SELECT request_id::text FROM requests WHERE organization_id = $1 AND ($2 = '' OR runner_profile_id::text = $2)"
 	bindAttemptSQL        = "UPDATE requests SET start_attempts = start_attempts + 1 WHERE request_id = $1"
-	lockRequestSQL        = "SELECT " + work.RequestColumns + " FROM requests WHERE request_id = $1 FOR UPDATE"
 	startFailureWaitLimit = 15 * time.Second
 )
 
@@ -163,15 +161,6 @@ func requireProfileDeleted(t *testing.T, env *testenv.Env, profileID string) {
 	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runner_profiles WHERE runner_profile_id = $1", profileID).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("runner profile rows = %d, %v; want the profile deleted", n, err)
 	}
-}
-
-func countRunners(t *testing.T, env *testenv.Env, orgID string) int {
-	t.Helper()
-	var n int
-	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM runners WHERE organization_id = $1", orgID).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	return n
 }
 
 // startDeletion runs DeleteRunnerProfile on its own goroutine and reports the

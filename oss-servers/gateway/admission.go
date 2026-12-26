@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -49,6 +50,16 @@ type dispatch struct {
 	target     native.Target
 	replay     privacy.Result
 	queued     bool
+}
+
+// guardRequest applies the content and tool policies to a request.
+func guardRequest(q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
+	if q.AudioOutput {
+		if events, err := guard.AudioOutput(policies...); err != nil {
+			return nil, events, err
+		}
+	}
+	return guard.Request(q.Body, policies...)
 }
 
 func (g *gateway) authorize(s *state, r *http.Request, now time.Time) (keys.Access, error) {
@@ -100,6 +111,17 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		if err != nil {
 			return err
 		}
+		if d.resource.CreatesBatch() {
+			// The provider runs the model that the input file names, so plan
+			// for that model. A file without these facts is not proven to be
+			// batch input, for example one from before the gateway read them.
+			if d.resource.Input == nil {
+				slog.Info("batch input unverified", "request_id", op.id)
+				return errInvalid
+			}
+			q.Workload = d.resource.Input
+		}
+		d.resource.Input = cmp.Or(q.BatchInput, d.resource.Input)
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 		dec, err := plan(s, a, q, r.Header, ip, op.id, d.resource.Account, op.tried, now)
 		if err != nil {
@@ -115,14 +137,16 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 				return errDenied
 			}
 			if len(q.Body) > 0 {
-				q.Body, d.events, err = guard.Request(q.Body, dec.Guards...)
+				q.Body, d.events, err = guardRequest(q, dec.Guards)
 				if err != nil {
 					return err
 				}
+				input := d.resource.Input
 				d.resource, err = s.Resources.Prepare(d.grant, q.Method, q.Path, q.Query, q.Body, now)
 				if err != nil {
 					return err
 				}
+				d.resource.Input = input
 
 			}
 		}
@@ -188,7 +212,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 				if dec.Plan.Routes[0].Key != "" {
 					n++
 				}
-				choice.Scopes = choice.Scopes[:len(choice.Scopes)-n]
+				choice.Scopes, choice.Upstream = choice.Scopes[:len(choice.Scopes)-n], nil
 				if _, err := s.Ledger.Admit(hit, now); err != nil {
 					return err
 				}

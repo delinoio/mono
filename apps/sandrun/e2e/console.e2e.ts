@@ -6120,7 +6120,7 @@ describe("runner profiles", () => {
 
     await expect(dialog).toBeVisible();
     await expect(
-      dialog.getByText("a runner profile with this name exists"),
+      dialog.getByText("a runner profile with this name already exists"),
     ).toBeVisible();
     await expect(profile.getByLabel("runs-on label of linux-build")).toHaveText(
       "sandrun-linux-build",

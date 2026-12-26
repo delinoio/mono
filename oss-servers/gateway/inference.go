@@ -154,7 +154,14 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 			slog.Info("resource grant lapsed before dispatch", "request_id", op.id)
 			return err
 		}
-		return s.Routing.Consume(c, d.decision.Admission.Candidates[d.index].Tokens, now)
+		if d.decision.Request.TokenQuota == routing.SeparateTokenQuota {
+			if err := s.Routing.ConsumeRequest(c, now); err != nil {
+				return err
+			}
+		} else if err := s.Routing.Consume(c, d.decision.Admission.Candidates[d.index].Tokens, now); err != nil {
+			return err
+		}
+		return s.Ledger.MarkDispatched(op.id)
 	})
 	if err != nil {
 		return err
@@ -263,6 +270,10 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	}
 	op.original, err = native.Parse(r, body)
 	if err != nil {
+		var refused native.BatchInputError
+		if errors.As(err, &refused) {
+			slog.Info("batch input refused", "request_id", op.id, "line", refused.Line, "reason", refused.Reason)
+		}
 		reject(w, r, op.id, err)
 		return
 	}
@@ -293,6 +304,16 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	var skipped time.Time
 	admission, release := g.admissionContext(ctx)
 	defer release()
+	// Reject a bad credential before the request can take the installation row
+	// lock that all authenticated mutations share. This read takes no lock and
+	// authorizes nothing: admission checks the credential again under the lock.
+	if err := g.db.View(admission, func(s *state) error {
+		_, err := g.authorize(s, r, time.Now().UTC())
+		return err
+	}); err != nil {
+		reject(w, r, op.id, err)
+		return
+	}
 	for {
 		// A fallback belongs to a request that already reached a provider, so
 		// only the first admission ends when the server drains.
@@ -341,6 +362,9 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 			native.Error(w, r, 503, "settlement_pending", op.id, false)
 		}
 		return
+	}
+	if d.resource.CreatesBatch() || d.resource.ReadsBatch() {
+		g.settleBatches(ctx, d.access.Workspace, result.Body)
 	}
 	slog.Info("request finished", "request_id", op.id, "status", result.Status, "attempts", attempts, "mock", d.candidate.Mock)
 	if !result.Committed {

@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/go/sandrun"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
@@ -14,7 +15,7 @@ import (
 // Requests and runners.
 
 func requestRow(r *sandrunv1.Request) []string {
-	return []string{r.GetRequestId(), enumName(r.GetKind()), enumName(r.GetState()), enumName(r.GetPriority()), r.GetRunnerProfileId(), ts(r.GetQueuedAt())}
+	return []string{r.GetRequestId(), protoview.EnumName(r.GetKind()), protoview.EnumName(r.GetState()), protoview.EnumName(r.GetPriority()), r.GetRunnerProfileId(), protoview.Time(r.GetQueuedAt())}
 }
 
 var requestHeaders = []string{"id", "kind", "state", "priority", "profile", "queued"}
@@ -95,7 +96,7 @@ func (a *app) requestCancel(ctx context.Context, name string, args []string) err
 }
 
 func runnerRow(r *sandrunv1.Runner) []string {
-	return []string{r.GetRunnerId(), enumName(r.GetKind()), enumName(r.GetState()), enumName(r.GetGuestOs()), r.GetRequestId(), r.GetOwnsandDeviceId()}
+	return []string{r.GetRunnerId(), protoview.EnumName(r.GetKind()), protoview.EnumName(r.GetState()), protoview.EnumName(r.GetGuestOs()), r.GetRequestId(), r.GetOwnsandDeviceId()}
 }
 
 var runnerHeaders = []string{"id", "kind", "state", "os", "request", "device"}
