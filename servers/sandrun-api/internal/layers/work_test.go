@@ -1319,7 +1319,7 @@ func TestWorkServiceRequestQueueFiltersAndTokens(t *testing.T) {
 	}
 	seedListRequest(t, env, otherOrg.ID, profileID, 3, kind, priority, queuedAt)
 	seedListRequest(t, env, org.ID, otherProfileID, 5, kind, priority, queuedAt)
-	seedListRequest(t, env, org.ID, profileID, 7, sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, priority, queuedAt)
+	seedListRequest(t, env, org.ID, profileID, 7, sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, priority, queuedAt)
 
 	// Controls in the same organization, profile and kind but in other states.
 	// They share the queue position of the QUEUED rows (same priority and
@@ -3213,7 +3213,7 @@ func TestWatchQueueSnapshotReplay(t *testing.T) {
 				 create_request, create_time, update_time, end_time)
 				SELECT gen_random_uuid(), $1, gen_random_uuid(), $2, $3, $4, gen_random_uuid(), '',
 				 now(), now(), now() FROM generate_series(1, 3)`,
-				w.org.ID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION),
+				w.org.ID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION),
 				int16(sandrunv1.GuestOs_GUEST_OS_LINUX), int16(sandrunv1.RunnerState_RUNNER_STATE_DELETED)); err != nil {
 				t.Fatal(err)
 			}
@@ -3319,7 +3319,7 @@ func seedWatchRequests(t *testing.T, q db.Querier, orgID, prefix string, state s
 		 queue_time, queue_deadline, create_time, update_time, end_time)
 		SELECT gen_random_uuid(), $1, gen_random_uuid(), $2, 99, $3 || '-' || n, $4, $5,
 		 now(), now() + interval '1 hour', now(), now(), CASE WHEN $4::smallint = $6 THEN now() END
-		FROM generate_series(1, $7) AS n`, orgID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION),
+		FROM generate_series(1, $7) AS n`, orgID, int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION),
 		prefix, int16(state), int16(sandrunv1.Priority_PRIORITY_NORMAL), int16(sandrunv1.RequestState_REQUEST_STATE_ENDED), count); err != nil {
 		t.Fatal(err)
 	}
@@ -3868,9 +3868,7 @@ func TestRequestReadsDecorateInOneSnapshot(t *testing.T) {
 			})
 			// Retention deletes the request and, by cascade, its job.
 			tag, err := writer.Exec(ctx, `DELETE FROM requests
-				WHERE end_time < now() - interval '30 days'
-				  AND NOT EXISTS (SELECT 1 FROM agent_claims
-					WHERE agent_claims.request_id = requests.request_id AND agent_claims.state = 1)`)
+WHERE end_time < now() - interval '30 days'`)
 			if err != nil {
 				t.Fatal(err)
 			}

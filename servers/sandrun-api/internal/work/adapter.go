@@ -5,7 +5,6 @@ package work
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -14,16 +13,13 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/profile"
 )
 
 // Adapter is the per-workload part of the queue and the runner lifecycle.
 // The engine owns the queue order, the dispatch, the sandbox lifecycle, the
 // retries and the state changes; an adapter decides what the contract leaves
-// to the workload kind and vendor. Register one adapter per workload kind
-// with Engine.RegisterAdapter (a later layer for GITHUB_JOB, one for
-// AGENT_SESSION that dispatches by vendor, and the dev session layer for
-// DEV_SESSION). A request of a kind without an adapter stays QUEUED until
+// to the workload kind. Register one adapter per kind with Engine.RegisterAdapter.
+// A request of a kind without an adapter stays QUEUED until
 // its maximum queue wait.
 //
 // A layer that receives demand creates requests with Engine.CreateRequest
@@ -35,7 +31,7 @@ type Adapter interface {
 	Kind() sandrunv1.WorkloadKind
 
 	// BindsAtDispatch reports whether the dispatcher binds one runner to one
-	// request when it dispatches it (AGENT_SESSION, DEV_SESSION). Such a
+	// request when it dispatches it (DEV_SESSION). Such a
 	// request is STARTING from the assignment until its runner is BUSY.
 	// When false (GITHUB_JOB), the dispatcher starts runners for a runner
 	// pool (Request.PoolKey and Runner.PoolKey, for example the GitHub
@@ -46,8 +42,7 @@ type Adapter interface {
 
 	// Prepare runs in PREPARING (lifecycle step 2) when the sandbox is
 	// RUNNING: check the runner program and install it when it is missing,
-	// or (DEV_SESSION) create the workspace. An error other than
-	// ErrPreparationExpired is a start failure.
+	// or create the dev session workspace. An error is a start failure.
 	Prepare(ctx context.Context, g *Guest) error
 
 	// Start runs in lifecycle step 3 when the runner has its request (or,
@@ -71,16 +66,7 @@ type Adapter interface {
 	// RunnerDeleted reports how the request of a runner ends when a user, a
 	// membership end or a clean-up deletes the runner.
 	RunnerDeleted(req *Request, cause DeleteCause) (end RequestEnd, keep bool)
-
-	// ReleaseClaim runs after SandRun ended a request before a runner took its
-	// session (cancellation, maximum queue wait, failures, clean-up), for
-	// example to release a Cursor or Devin claim. Errors are logged.
-	ReleaseClaim(ctx context.Context, req *Request) error
 }
-
-// ErrPreparationExpired tells the driver to expire a bound request before
-// guest preparation and clean up its sandbox.
-var ErrPreparationExpired = errors.New("the work order expired before runner preparation")
 
 // RegistrationRemover is an optional interface of an Adapter whose runners
 // have a registration outside OwnSand (GITHUB_JOB: the GitHub runner
@@ -101,15 +87,6 @@ type RegistrationRemover interface {
 // confirms cancellation.
 type DispatchChecker interface {
 	CheckDispatch(ctx context.Context, req *Request) (bool, error)
-}
-
-// RemoteDispatchChecker is an optional interface of an Adapter with a
-// DispatchChecker whose check can wait for a remote service. When
-// ChecksRemotely reports true, a dispatcher pass leaves the expiry of the
-// adapter's overdue requests to the expiry loop, because the source check that
-// precedes an expiry must not delay the pass of any organization.
-type RemoteDispatchChecker interface {
-	ChecksRemotely() bool
 }
 
 // WarmPooler is an optional interface of an Adapter without
@@ -196,16 +173,8 @@ const (
 
 // Guest is the sandbox of a runner during Prepare and Start.
 type Guest struct {
-	Client  ownsandclient.Client
-	Runner  *Runner
-	Request *Request // nil for a runner without a request
-	// Profile is the runner's profile, or nil when it was deleted.
-	Profile *profile.Profile
-	// SandboxMaxTTL is the stored creation-time TTL for an agent session
-	// at Start, or zero if it could not be read.
-	SandboxMaxTTL time.Duration
-	// ProgramExecID is the reserved program exec ID of a Claude Code, Cursor,
-	// OpenAI Codex or Devin start, which the engine reserves before Start.
+	Client        ownsandclient.Client
+	Runner        *Runner
 	ProgramExecID string
 	// ReserveProgramExec is set for an adapter that reserves the exec ID
 	// itself right before it sends the exec (GITHUB_JOB). It stores the ID
@@ -235,8 +204,7 @@ func (g *Guest) Exec(ctx context.Context, p ownsand.ExecParams) (*ownsand.ExecRe
 
 // BaseAdapter has the default behavior of the lifecycle: a program exit
 // ends the request with ENDED COMPLETED, an unexpected sandbox end fails the
-// runner and the request (RUNNER_LOST), a deletion fails the request and no
-// claim exists. Adapters embed it and replace what they need.
+// runner and the request (RUNNER_LOST), and a deletion fails the request.
 type BaseAdapter struct{}
 
 func (BaseAdapter) ProgramExited(*Request, *ownsand.ExecResult) (RequestEnd, bool) {
@@ -256,5 +224,3 @@ func (BaseAdapter) RunnerDeleted(_ *Request, cause DeleteCause) (RequestEnd, boo
 	}
 	return RequestEnd{State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST}, false
 }
-
-func (BaseAdapter) ReleaseClaim(context.Context, *Request) error { return nil }

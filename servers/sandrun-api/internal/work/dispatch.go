@@ -29,16 +29,15 @@ import (
 // organization when Kick names it and a pass for every organization with
 // queued requests or warm runner profiles at least every PassInterval. A pass
 // runs beside the passes of other organizations (see passScheduler), so one
-// that waits for a remote service, for example the claim check of a vendor,
+// that waits for a remote service,
 // does not delay them.
 //
 // A separate loop ends the QUEUED requests whose maximum queue wait ended, and
 // returns the RESUME_QUEUED dev sessions whose wait ended to PAUSED, on
-// its own PassInterval ticker, and a pass does not wait for that work. Expiry
-// asks the source whether it lost the claim before it records the expiry, and
-// that check can take as long as a vendor call. The loop runs the expiry of each
+// its own PassInterval ticker, and a pass does not wait for that work.
+// The loop runs the expiry of each
 // organization in its own goroutine (see maxExpiryOrganizations), so a stalled
-// check delays neither a pass nor the expiry of another organization. The
+// transaction delays neither a pass nor the expiry of another organization. The
 // dispatcher waits for its passes and this work before it returns.
 func (e *Engine) RunDispatcher(ctx context.Context) error {
 	expiryCtx, stopExpiry := context.WithCancel(ctx)
@@ -214,11 +213,8 @@ func (e *Engine) passAll(ctx context.Context, passes *passScheduler) {
 }
 
 // Pass runs one dispatcher pass for an organization: it ends the requests
-// whose maximum queue wait ended and whose workload kind needs no source check,
-// dispatches the uncovered requests in queue order and creates warm runners
-// when no request is uncovered. It leaves the overdue requests of the kinds
-// with a remote source check (RemoteDispatchChecker) to the expiry loop and neither
-// dispatches them nor counts them as demand.
+// whose maximum queue wait ended,
+// dispatches uncovered requests in queue order and creates warm runners.
 func (e *Engine) Pass(ctx context.Context, orgID string) {
 	if err := e.pass(ctx, orgID); err != nil && ctx.Err() == nil {
 		e.svc.Logger.WarnContext(ctx, "dispatcher_pass_failed", slog.String("organization_id", orgID), slog.Any("error", err))
@@ -226,9 +222,7 @@ func (e *Engine) Pass(ctx context.Context, orgID string) {
 }
 
 func (e *Engine) pass(ctx context.Context, orgID string) error {
-	// Expire the overdue requests whose expiry needs no source check. The
-	// expiry loop ends the others, because their check can stall on a vendor.
-	if err := e.expireOrganization(ctx, orgID, false); err != nil {
+	if err := e.expire(ctx, orgID); err != nil {
 		return err
 	}
 	// End the work of profiles that no longer pass the rules before any
@@ -429,7 +423,6 @@ func (e *Engine) failIneligible(ctx context.Context, orgID string) error {
 				slog.String("organization_id", orgID), slog.String("runner_profile_id", profileID), slog.String("profile_name", name),
 				slog.String("request_id", r.ID), slog.String("guest_os", sandrunv1.GuestOs_GUEST_OS_WINDOWS.String()),
 				slog.String("detail", "the profile's guest OS is not supported, so the request ended without an OwnSand create"))
-			e.releaseClaim(ctx, r)
 		}
 	}
 	return nil
@@ -486,18 +479,8 @@ func (e *Engine) fillPoolWarm(ctx context.Context, client ownsandclient.Client, 
 	return createOK
 }
 
-// expire ends the QUEUED requests whose maximum queue wait ended, each after
-// the source check of its workload kind.
+// expire ends overdue requests and returns overdue resume attempts to PAUSED.
 func (e *Engine) expire(ctx context.Context, orgID string) error {
-	return e.expireOrganization(ctx, orgID, true)
-}
-
-// expireOrganization is expire for the dispatcher pass when withSourceCheck is
-// false: it leaves the requests of the kinds whose source check calls a vendor
-// (RemoteDispatchChecker) to the expiry loop, so that the pass never waits for
-// a vendor call. It also returns the RESUME_QUEUED dev sessions whose maximum
-// queue wait ended to PAUSED.
-func (e *Engine) expireOrganization(ctx context.Context, orgID string, withSourceCheck bool) error {
 	rows, err := e.queryWorkIDs(ctx, `SELECT request_id::text FROM requests
 		WHERE organization_id = $1 AND ((state = $2 AND queue_deadline <= $3) OR (state = $4 AND resume_queue_deadline <= $3))`,
 		orgID, int16(reqQueued), e.svc.NowUTC(), int16(reqResumeQueued))
@@ -522,12 +505,6 @@ func (e *Engine) expireOrganization(ctx context.Context, orgID string, withSourc
 		if req.State != reqQueued {
 			continue
 		}
-		if remote, ok := e.adapters[req.Kind].(RemoteDispatchChecker); ok && remote.ChecksRemotely() && !withSourceCheck {
-			continue
-		}
-		// Give the source a chance to confirm loss before recording expiry.
-		// An uncertain check still leaves the queue deadline in force.
-		e.checkDispatch(ctx, e.adapters[req.Kind], req)
 		err = e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 			r, err := e.LockRequest(ctx, tx, id)
 			if err != nil {
@@ -544,7 +521,6 @@ func (e *Engine) expireOrganization(ctx context.Context, orgID string, withSourc
 }
 
 // expireQueuedTx ends a locked request if it is still queued at its deadline.
-// The leased claim poller releases any held claim after the expiry commits.
 func (e *Engine) expireQueuedTx(ctx context.Context, tx pgx.Tx, req *Request) (bool, error) {
 	if req.State != reqQueued || e.svc.NowUTC().Before(req.QueueDeadline) {
 		return false, nil
@@ -1116,7 +1092,6 @@ func rejected(err error, code connect.Code) bool {
 // capacity rejection it removes the runner. For a no-device rejection it
 // records the failure, backs off warm fill, or ends demand that is still queued.
 func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
-	var ended *Request
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// Take the profile lock before the runner lock, as profile deletion
 		// does, for both outcomes: a no-capacity reply also updates the
@@ -1215,15 +1190,12 @@ func (e *Engine) dropRunner(ctx context.Context, r *Runner, noDevice bool) {
 		if err != nil || expired {
 			return err
 		}
-		ended, _, err = e.endRequestTx(ctx, tx, requestID, RequestEnd{State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_NO_ELIGIBLE_DEVICE})
+		_, _, err = e.endRequestTx(ctx, tx, requestID, RequestEnd{State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_NO_ELIGIBLE_DEVICE})
 		return err
 	})
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "dispatch_drop_runner_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 		return
-	}
-	if ended != nil {
-		e.releaseClaim(ctx, ended)
 	}
 }
 

@@ -47,7 +47,7 @@ Use la [consola](https://sandrun.delino.io) para estas tareas:
 | `org create`, `org list`, `org delete` | **Organizaciones** y **Configuración**             |
 | `org-settings`                         | **Configuración**                                  |
 | `member`                               | **Miembros**                                       |
-| `ownsand`, `github`, `integration`     | **Integraciones**                                  |
+| `ownsand`, `github`                    | **Integraciones**                                  |
 | `profile`                              | **Perfiles de ejecutor**                           |
 | `request`, `runner`, `status`          | **Solicitudes**, **Ejecutores**, **Vista general** |
 | `api-key`                              | **Claves de API**                                  |

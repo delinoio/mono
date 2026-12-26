@@ -4,7 +4,6 @@ package profile
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -28,33 +27,26 @@ func devProfile() *Profile {
 	}
 }
 
-func agentProfile(guest sandrunv1.GuestOs) *Profile {
-	p := devProfile()
-	p.Kind, p.WorkspacePath, p.AgentIntegrationID, p.GuestOS, p.BaseImage = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION, "", "01900000-0000-7000-8000-000000000001", guest, guest
-	return p
-}
-
 func TestValidateAcceptsValidProfiles(t *testing.T) {
-	if err := Validate(devProfile(), 0); err != nil {
+	if err := Validate(devProfile()); err != nil {
 		t.Fatal(err)
 	}
 	gh := devProfile()
 	gh.Kind, gh.WorkspacePath, gh.GuestOS, gh.BaseImage, gh.WarmCount = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, "", macos, macos, 10
 	gh.MaxQueueWait = 24 * time.Hour
-	if err := Validate(gh, 0); err != nil {
+	if err := Validate(gh); err != nil {
 		t.Fatal(err)
 	}
 	tmpl := devProfile()
 	tmpl.BaseImage, tmpl.TemplateID = 0, "01900000-0000-7000-8000-000000000002"
-	if err := Validate(tmpl, 0); err != nil {
+	if err := Validate(tmpl); err != nil {
 		t.Fatal(err)
 	}
 	if gh.GitHubLabel() != "sandrun-linux-dev" || devProfile().GitHubLabel() != "" {
 		t.Fatal("github label")
 	}
 	if DefaultPriority(sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB) != sandrunv1.Priority_PRIORITY_HIGH ||
-		DefaultPriority(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION) != sandrunv1.Priority_PRIORITY_NORMAL ||
-		DefaultPriority(sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION) != sandrunv1.Priority_PRIORITY_NORMAL {
+		DefaultPriority(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION) != sandrunv1.Priority_PRIORITY_NORMAL {
 		t.Fatal("default priorities")
 	}
 }
@@ -84,7 +76,7 @@ func TestValidateResourceLimits(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := devProfile()
 			tc.mutate(&p.Resources)
-			if err := Validate(p, 0); connect.CodeOf(err) != connect.CodeInvalidArgument || err.Error() != "invalid_argument: "+tc.want {
+			if err := Validate(p); connect.CodeOf(err) != connect.CodeInvalidArgument || err.Error() != "invalid_argument: "+tc.want {
 				t.Fatalf("Validate() = %v, want invalid_argument: %s", err, tc.want)
 			}
 		})
@@ -92,11 +84,11 @@ func TestValidateResourceLimits(t *testing.T) {
 
 	p := devProfile()
 	p.Resources = Resources{VCPUCount: 1, MemoryMiB: 1, DiskGiB: 1}
-	if err := Validate(p, 0); err != nil {
+	if err := Validate(p); err != nil {
 		t.Fatalf("Validate() at the resource minima: %v", err)
 	}
 	p.Resources = Resources{VCPUCount: 1024, MemoryMiB: 16777216, DiskGiB: 1048576}
-	if err := Validate(p, 0); err != nil {
+	if err := Validate(p); err != nil {
 		t.Fatalf("Validate() at the resource limits: %v", err)
 	}
 }
@@ -105,41 +97,33 @@ func TestValidateResourceLimits(t *testing.T) {
 // that truncates a duration to whole seconds fails.
 func TestValidateDurationBoundaries(t *testing.T) {
 	const (
-		waitErr      = "invalid_argument: invalid max_queue_wait: must be greater than zero and at most 24h0m0s"
-		codexWaitErr = "invalid_argument: invalid max_queue_wait: must be greater than zero and at most 5m0s"
-		ttlErr       = "invalid_argument: invalid ttl: invalid max_ttl: must be at most 7 days"
+		waitErr = "invalid_argument: invalid max_queue_wait: must be greater than zero and at most 24h0m0s"
+		ttlErr  = "invalid_argument: invalid ttl: invalid max_ttl: must be at most 7 days"
 	)
-	codexRules := Rules{CodexGuestOSes: []sandrunv1.GuestOs{linux}}
 	for _, tc := range []struct {
 		name   string
-		codex  bool
 		mutate func(*Profile)
 		// wantErr is empty for an accepted row.
 		wantErr string
 	}{
-		{"1ms queue wait", false, func(p *Profile) { p.MaxQueueWait = time.Millisecond }, ""},
-		{"queue wait 1ms over a day", false, func(p *Profile) { p.MaxQueueWait = 24*time.Hour + time.Millisecond }, waitErr},
-		{"Codex queue wait 1ms over 5 minutes", true, func(p *Profile) { p.MaxQueueWait = 5*time.Minute + time.Millisecond }, codexWaitErr},
-		{"max ttl of 7 days", false, func(p *Profile) { p.MaxTTL = 7 * 24 * time.Hour }, ""},
-		{"max ttl 1ms over 7 days", false, func(p *Profile) { p.MaxTTL = 7*24*time.Hour + time.Millisecond }, ttlErr},
-		{"no max ttl", false, func(p *Profile) { p.MaxTTL = 0 }, ""},
-		{"idle ttl of 7 days without max ttl", false, func(p *Profile) { p.IdleTTL, p.MaxTTL = 7*24*time.Hour, 0 }, ""},
-		{"idle ttl 1ms over 7 days without max ttl", false, func(p *Profile) { p.IdleTTL, p.MaxTTL = 7*24*time.Hour+time.Millisecond, 0 },
+		{"1ms queue wait", func(p *Profile) { p.MaxQueueWait = time.Millisecond }, ""},
+		{"queue wait 1ms over a day", func(p *Profile) { p.MaxQueueWait = 24*time.Hour + time.Millisecond }, waitErr},
+		{"max ttl of 7 days", func(p *Profile) { p.MaxTTL = 7 * 24 * time.Hour }, ""},
+		{"max ttl 1ms over 7 days", func(p *Profile) { p.MaxTTL = 7*24*time.Hour + time.Millisecond }, ttlErr},
+		{"no max ttl", func(p *Profile) { p.MaxTTL = 0 }, ""},
+		{"idle ttl of 7 days without max ttl", func(p *Profile) { p.IdleTTL, p.MaxTTL = 7*24*time.Hour, 0 }, ""},
+		{"idle ttl 1ms over 7 days without max ttl", func(p *Profile) { p.IdleTTL, p.MaxTTL = 7*24*time.Hour+time.Millisecond, 0 },
 			"invalid_argument: invalid ttl: invalid idle_ttl: must be at most 7 days without max_ttl"},
-		{"no idle ttl without max ttl", false, func(p *Profile) { p.IdleTTL, p.MaxTTL = 0, 0 },
+		{"no idle ttl without max ttl", func(p *Profile) { p.IdleTTL, p.MaxTTL = 0, 0 },
 			"invalid_argument: invalid ttl: invalid idle_ttl: must be greater than zero"},
-		{"agent session without max ttl", true, func(p *Profile) { p.MaxTTL = 0 }, "invalid_argument: invalid max_ttl: is required"},
-		{"GitHub job without max ttl", false, func(p *Profile) {
+		{"GitHub job without max ttl", func(p *Profile) {
 			p.Kind, p.WorkspacePath, p.MaxTTL = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, "", 0
 		}, "invalid_argument: invalid max_ttl: is required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p, rules, vendor := devProfile(), DefaultRules(), sandrunv1.AgentVendor_AGENT_VENDOR_UNSPECIFIED
-			if tc.codex {
-				p, rules, vendor = agentProfile(linux), codexRules, sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
-			}
+			p := devProfile()
 			tc.mutate(p)
-			err := rules.Validate(p, vendor)
+			err := Validate(p)
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatalf("Validate() = %v, want nil", err)
@@ -162,7 +146,6 @@ func TestValidateRejects(t *testing.T) {
 		"41 characters":         func(p *Profile) { p.Name = strings.Repeat("a", 41) },
 		"no kind":               func(p *Profile) { p.Kind = 0 },
 		"no guest os":           func(p *Profile) { p.GuestOS = 0 },
-		"integration on dev":    func(p *Profile) { p.AgentIntegrationID = "01900000-0000-7000-8000-000000000001" },
 		"no workspace":          func(p *Profile) { p.WorkspacePath = "" },
 		"relative workspace":    func(p *Profile) { p.WorkspacePath = "work" },
 		"windows workspace":     func(p *Profile) { p.WorkspacePath = `C:\work` },
@@ -186,7 +169,7 @@ func TestValidateRejects(t *testing.T) {
 	} {
 		p := devProfile()
 		mutate(p)
-		if err := Validate(p, 0); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		if err := Validate(p); connect.CodeOf(err) != connect.CodeInvalidArgument {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -195,70 +178,12 @@ func TestValidateRejects(t *testing.T) {
 	// invalid field.
 	ghWorkspace := devProfile()
 	ghWorkspace.Kind, ghWorkspace.WorkspacePath, ghWorkspace.GuestOS, ghWorkspace.BaseImage = sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, "", macos, macos
-	if err := Validate(ghWorkspace, 0); err != nil {
+	if err := Validate(ghWorkspace); err != nil {
 		t.Fatalf("valid GITHUB_JOB profile: %v", err)
 	}
 	ghWorkspace.WorkspacePath = "/w"
-	if err := Validate(ghWorkspace, 0); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "invalid workspace_path: must be absent for") {
+	if err := Validate(ghWorkspace); connect.CodeOf(err) != connect.CodeInvalidArgument || !strings.Contains(err.Error(), "invalid workspace_path: must be absent for") {
 		t.Errorf("workspace on GITHUB_JOB: %v", err)
-	}
-	ag := agentProfile(linux)
-	ag.AgentIntegrationID = ""
-	if err := Validate(ag, sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR); connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Errorf("agent without integration: %v", err)
-	}
-}
-
-func TestAgentGuestOSes(t *testing.T) {
-	const (
-		codexNoGuestOS = "invalid_argument: invalid guest_os: no guest OS is verified for OPENAI_CODEX yet"
-		// Codex profiles accept at most five minutes of queue wait. The
-		// shared dev profile waits ten minutes, so a Codex row that kept it
-		// could fail on the queue wait instead of the guest OS.
-		codexQueueWait = 5 * time.Minute
-	)
-	for _, tc := range []struct {
-		vendor sandrunv1.AgentVendor
-		guest  sandrunv1.GuestOs
-		ok     bool
-		// wantErr is the exact error of a rejected row.
-		wantErr string
-	}{
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, linux, true, ""},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, macos, true, ""},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, windows, false, "invalid_argument: invalid guest_os: " + sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE.String() + " does not support " + windows.String()},
-		// Cursor and Devin support Linux, macOS and Windows workers.
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, linux, true, ""},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, macos, true, ""},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, windows, true, ""},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, linux, true, ""},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, macos, true, ""},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, windows, true, ""},
-		// Interim rule: no guest OS is verified for Codex yet, although the
-		// adapter has scripts for the candidates.
-		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, linux, false, codexNoGuestOS},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, macos, false, codexNoGuestOS},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, windows, false, codexNoGuestOS},
-	} {
-		p := agentProfile(tc.guest)
-		p.BaseImage, p.TemplateID = 0, "01900000-0000-7000-8000-000000000002"
-		if tc.vendor == sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX {
-			p.MaxQueueWait = codexQueueWait
-		}
-		// The vendor table lists the guest OSes of the adapters. The
-		// production rules also reject WINDOWS (see TestWindowsGuestRejected).
-		// The Codex rows use an empty verified set, so the guest OS is the
-		// only defect that can reject them.
-		err := Rules{WindowsGuests: true, CodexGuestOSes: nil}.Validate(p, tc.vendor)
-		if tc.ok {
-			if err != nil {
-				t.Errorf("%v on %v: %v", tc.vendor, tc.guest, err)
-			}
-			continue
-		}
-		if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || err.Error() != tc.wantErr {
-			t.Errorf("%v on %v: %v, want %s", tc.vendor, tc.guest, err, tc.wantErr)
-		}
 	}
 }
 
@@ -275,11 +200,11 @@ func TestWindowsGuestRejected(t *testing.T) {
 	} {
 		p := devProfile()
 		mutate(p)
-		err := Validate(p, 0)
+		err := Validate(p)
 		if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "OUTBOUND") {
 			t.Errorf("%s: %v", name, err)
 		}
-		if err := (Rules{WindowsGuests: true}).Validate(p, 0); err != nil {
+		if err := (Rules{WindowsGuests: true}).Validate(p); err != nil {
 			t.Errorf("%s with Windows guests enabled: %v", name, err)
 		}
 	}
@@ -293,29 +218,6 @@ func TestWindowsGuestRejected(t *testing.T) {
 	}
 	if got := (Rules{WindowsGuests: true}).UnsupportedGuestOSes(); len(got) != 0 {
 		t.Errorf("unsupported with Windows guests = %v", got)
-	}
-}
-
-func TestCodexQueueWait(t *testing.T) {
-	rules := Rules{CodexGuestOSes: []sandrunv1.GuestOs{linux}}
-	p := agentProfile(linux)
-	p.MaxQueueWait = 5 * time.Minute
-	if err := rules.Validate(p, sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX); err != nil {
-		t.Fatal(err)
-	}
-	// Use a valid 5-minute wait so only the guest OS can cause the rejection.
-	unverified := agentProfile(macos)
-	unverified.MaxQueueWait = 5 * time.Minute
-	err := rules.Validate(unverified, sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX)
-	if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || !strings.Contains(err.Error(), "is not verified for OPENAI_CODEX") {
-		t.Fatalf("a guest OS outside the rules: %v", err)
-	}
-	p.MaxQueueWait = 5*time.Minute + time.Second
-	if err := rules.Validate(p, sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX); connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("over 5 minutes: %v", err)
-	}
-	if err := rules.Validate(p, sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR); err != nil {
-		t.Fatalf("other vendors allow more: %v", err)
 	}
 }
 
@@ -555,7 +457,7 @@ func TestValidateMacOSWorkspacePathLimit(t *testing.T) {
 	} {
 		p := devProfile()
 		p.GuestOS, p.BaseImage, p.WorkspacePath = tc.guest, tc.guest, tc.path
-		err := Validate(p, 0)
+		err := Validate(p)
 		if tc.ok {
 			if err != nil {
 				t.Errorf("%s: %v", tc.name, err)
@@ -595,7 +497,7 @@ func TestValidateMacOSWorkspaceParentLimit(t *testing.T) {
 	} {
 		p := devProfile()
 		p.GuestOS, p.BaseImage, p.WorkspacePath = tc.guest, tc.guest, tc.path
-		err := Validate(p, 0)
+		err := Validate(p)
 		if tc.ok {
 			if err != nil {
 				t.Errorf("%s: %v", tc.name, err)
@@ -632,7 +534,7 @@ func TestValidateLinuxWorkspaceParentLimit(t *testing.T) {
 	} {
 		p := devProfile()
 		p.GuestOS, p.BaseImage, p.WorkspacePath = tc.guest, tc.guest, tc.path
-		err := Validate(p, 0)
+		err := Validate(p)
 		if tc.ok {
 			if err != nil {
 				t.Errorf("%s: %v", tc.name, err)
@@ -649,37 +551,27 @@ func TestValidateLinuxWorkspaceParentLimit(t *testing.T) {
 	// rejects Windows profiles unless the rules enable Windows guests.
 	p := devProfile()
 	p.GuestOS, p.BaseImage, p.WorkspacePath = macos, macos, "/"+strings.Repeat("é", 150)+"/work"
-	if err := Validate(p, 0); err != nil {
+	if err := Validate(p); err != nil {
 		t.Errorf("macOS 300 byte parent: %v", err)
-	}
-}
-
-// TestCodexVerifiedSubset: a verified Codex guest OS must be one for which
-// the adapter has scripts.
-func TestCodexVerifiedSubset(t *testing.T) {
-	for _, g := range VerifiedCodexGuestOSes {
-		if !slices.Contains(CodexCandidateGuestOSes, g) {
-			t.Errorf("%v is verified but has no Codex scripts", g)
-		}
 	}
 }
 
 func TestWindowsGuestCheckedBeforeOtherFields(t *testing.T) {
 	const want = "WINDOWS runner profiles are not supported yet"
 	for name, mutate := range map[string]func(*Profile){
-		"invalid name":        func(p *Profile) { p.Name = "Not Kebab" },
-		"invalid kind":        func(p *Profile) { p.Kind = sandrunv1.WorkloadKind_WORKLOAD_KIND_UNSPECIFIED },
-		"missing integration": func(p *Profile) { p.Kind = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION },
+		"invalid name":     func(p *Profile) { p.Name = "Not Kebab" },
+		"invalid kind":     func(p *Profile) { p.Kind = sandrunv1.WorkloadKind_WORKLOAD_KIND_UNSPECIFIED },
+		"retired workload": func(p *Profile) { p.Kind = sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION },
 	} {
 		p := devProfile()
 		p.GuestOS, p.BaseImage, p.WorkspacePath = windows, windows, `C:\work`
 		mutate(p)
-		err := Validate(p, 0)
+		err := Validate(p)
 		if connect.CodeOf(err) != connect.CodeInvalidArgument || err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", name, err)
 		}
 		// The same defect surfaces once the rules accept the guest OS.
-		if err := (Rules{WindowsGuests: true}).Validate(p, 0); err == nil || strings.Contains(err.Error(), want) {
+		if err := (Rules{WindowsGuests: true}).Validate(p); err == nil || strings.Contains(err.Error(), want) {
 			t.Errorf("%s with Windows guests enabled: %v", name, err)
 		}
 	}

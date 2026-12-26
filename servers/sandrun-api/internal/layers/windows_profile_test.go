@@ -10,15 +10,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
@@ -243,51 +240,4 @@ type createAttempt struct {
 	profileID string
 	baseImage ownsandv1.BaseImage
 	mode      ownsandv1.NetworkMode
-}
-
-// Agent admission skips a saved WINDOWS profile: with no other profile the
-// vendor demand is not admitted, and with another profile the demand goes to
-// that profile even though the WINDOWS profile is older.
-func TestLegacyWindowsProfileSkippedByAgentAdmission(t *testing.T) {
-	t.Parallel()
-	fake := cursorfake.New(t, cursorKey, "sandrun-pool")
-	w := startCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, agent.Timing{}, fake)
-	eventually(t, "the Cursor stream", func() bool { return fake.Streams() == 1 })
-	if _, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE runner_profiles SET guest_os = $2, base_image = $2 WHERE runner_profile_id = $1",
-		w.profileID, int16(sandrunv1.GuestOs_GUEST_OS_WINDOWS)); err != nil {
-		t.Fatal(err)
-	}
-
-	const unadmitted = "cursor-windows-only"
-	fake.AddRequest(unadmitted, true)
-	// Wait until the engine has processed this demand and ignored it for lack
-	// of an eligible profile, so the checks below see the settled outcome and
-	// not a state that is only early.
-	eventually(t, "the agent_demand_ignored record (cause no_profile) of vendor request "+unadmitted, func() bool {
-		return len(decodedLogRecords(t, w.env.Logs.String(), "agent_demand_ignored", "cause", "no_profile", "vendor_request_id", unadmitted)) > 0
-	})
-	// The fake keeps every claim attempt, so a claim that SandRun made and
-	// released between two samples of the tables still fails the test.
-	if _, claims, _ := fake.WatchCalls(); slices.Contains(claims, unadmitted) {
-		t.Fatalf("the Cursor fake received claim attempts %v, want none for %s", claims, unadmitted)
-	}
-	var requests, claims int
-	if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM requests WHERE organization_id = $1),
-		(SELECT count(*) FROM agent_claims WHERE organization_id = $1)`, w.org.ID).Scan(&requests, &claims); err != nil {
-		t.Fatal(err)
-	}
-	if requests != 0 || claims != 0 {
-		t.Fatalf("WINDOWS-only demand left %d requests and %d agent claims, want none", requests, claims)
-	}
-	if _, held := fake.Claim(unadmitted); held {
-		t.Fatalf("the Cursor fake still holds a claim of %s", unadmitted)
-	}
-
-	linuxID := w.createProfile(t, agentProfileProto("cursor-linux", w.integrationID, sandrunv1.GuestOs_GUEST_OS_LINUX, time.Hour))
-	const admitted = "cursor-with-linux"
-	fake.AddRequest(admitted, true)
-	req := w.requestBySource(t, admitted)
-	if req.GetRunnerProfileId() != linuxID {
-		t.Fatalf("demand went to profile %s, want the Linux profile %s", req.GetRunnerProfileId(), linuxID)
-	}
 }

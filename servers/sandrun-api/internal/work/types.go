@@ -41,10 +41,6 @@ const (
 	SourceUnspecified Source = iota
 	SourceDevSession
 	SourceGitHub
-	SourceClaudeCode
-	SourceCursor
-	SourceOpenAICodex
-	SourceDevin
 )
 
 // Request is a stored request.
@@ -112,9 +108,9 @@ type Runner struct {
 	EndTime       *time.Time
 	UpdateTime    time.Time
 	ChangeSeq     int64
-	// A Cursor program may have started before its outcome was recorded.
+	// A GitHub runner program may have started before its outcome was recorded.
 	pendingProgramExecID string
-	legacyCursorStart    bool
+	legacyProgramStart   bool
 	// A pool runner can have a queued sponsor before GitHub assigns work.
 	sponsorRequestID string
 	// A pending surplus removal, or a GitHub registration that is already
@@ -248,7 +244,7 @@ func scanRunner(row scanner) (*Runner, error) {
 	var kind, guest, state, reason int16
 	var device *int16
 	if err := row.Scan(&r.ID, &r.OrganizationID, &r.ProfileID, &kind, &guest, &state, &reason, &r.RequestID, &r.PoolKey, &r.IdempotencyKey,
-		&r.SandboxID, &r.DeviceID, &r.OwnSandEndReason, &r.WorkspacePath, &r.ProgramExecID, &r.pendingProgramExecID, &r.legacyCursorStart,
+		&r.SandboxID, &r.DeviceID, &r.OwnSandEndReason, &r.WorkspacePath, &r.ProgramExecID, &r.pendingProgramExecID, &r.legacyProgramStart,
 		&r.CreateTime, &r.ReadyTime, &r.EndTime, &r.UpdateTime, &r.ChangeSeq, &r.warmProfileRevision, &r.warmLinkRevision, &r.sponsorRequestID, &r.removalPending,
 		&r.createUncertain, &r.createBillingFailures, &r.createBillingRetryAfter, &r.staleGroup, &r.staleLabel, &device); err != nil {
 		return nil, err

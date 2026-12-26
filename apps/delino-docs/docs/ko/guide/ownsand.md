@@ -4,7 +4,7 @@ OwnSand는 팀이 소유한 기기를 프라이빗 샌드박스 클라우드로 
 
 ## 사용 대상
 
-잠시 쓰고 버릴 격리된 머신을 자체 하드웨어에서 실행하려면 OwnSand를 사용하세요. 테스트 환경, 코딩 에이전트, 신뢰할 수 없는 코드를 실행하는 작업 등에 알맞습니다. [SandRun](/ko/guide/sandrun)은 OwnSand로 GitHub Actions 작업과 에이전트 세션을 실행합니다.
+잠시 쓰고 버릴 격리된 머신을 자체 하드웨어에서 실행하려면 OwnSand를 사용하세요. 테스트 환경, 코딩 에이전트, 신뢰할 수 없는 코드를 실행하는 작업 등에 알맞습니다. [SandRun](/ko/guide/sandrun)은 OwnSand로 GitHub Actions 작업과 개발 세션을 실행합니다.
 
 OwnSand는 컴퓨터를 제공하지 않습니다. 샌드박스를 생성하려면 먼저 Linux, macOS 또는 Windows 기기를 하나 이상 추가해야 합니다.
 

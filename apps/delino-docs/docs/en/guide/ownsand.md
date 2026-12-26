@@ -4,7 +4,7 @@ OwnSand turns the devices that your team owns into a private sandbox cloud. Peop
 
 ## Who it is for
 
-Use OwnSand when you need short-lived, isolated machines on your own hardware, for example for test environments, coding agents or jobs that run untrusted code. [SandRun](/guide/sandrun) uses OwnSand to run GitHub Actions jobs and agent sessions.
+Use OwnSand when you need short-lived, isolated machines on your own hardware, for example for test environments, coding agents or jobs that run untrusted code. [SandRun](/guide/sandrun) uses OwnSand to run GitHub Actions jobs and dev sessions.
 
 OwnSand does not provide computers. You need to add at least one Linux, macOS or Windows device before you can create a sandbox.
 

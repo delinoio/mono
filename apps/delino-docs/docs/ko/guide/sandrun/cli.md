@@ -47,7 +47,7 @@ error: logto: the tenant endpoint and the application ID are required (SANDRUN_L
 | `org create`, `org list`, `org delete` | **조직**, **설정**           |
 | `org-settings`                         | **설정**                     |
 | `member`                               | **멤버**                     |
-| `ownsand`, `github`, `integration`     | **연동**                     |
+| `ownsand`, `github`                    | **연동**                     |
 | `profile`                              | **러너 프로필**              |
 | `request`, `runner`, `status`          | **요청**, **러너**, **개요** |
 | `api-key`                              | **API 키**                   |

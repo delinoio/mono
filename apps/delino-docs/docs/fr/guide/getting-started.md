@@ -4,12 +4,12 @@ Choisissez le produit adapté à votre tâche, préparez votre compte et votre m
 
 ## Choisir un produit
 
-| Tâche                                                                                                     | Produit                                                                 |
-| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Envoyer des requêtes à des modèles via un point de terminaison unique                                     | [Delino Gateway](/fr/guide/gateway)                                     |
-| Créer des bacs à sable isolés sur vos appareils                                                           | [OwnSand](/fr/guide/ownsand)                                            |
-| Exécuter des tâches de CI, des agents de programmation ou des sessions de développement sur des appareils | [OwnSand](/fr/guide/ownsand) d’abord, puis [SandRun](/fr/guide/sandrun) |
-| Ajouter un agent de programmation à une application de bureau                                             | [BYOA](/fr/guide/byoa)                                                  |
+| Tâche                                                                        | Produit                                                                 |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Envoyer des requêtes à des modèles via un point de terminaison unique        | [Delino Gateway](/fr/guide/gateway)                                     |
+| Créer des bacs à sable isolés sur vos appareils                              | [OwnSand](/fr/guide/ownsand)                                            |
+| Exécuter des tâches de CI ou des sessions de développement sur des appareils | [OwnSand](/fr/guide/ownsand) d’abord, puis [SandRun](/fr/guide/sandrun) |
+| Ajouter un agent de programmation à une application de bureau                | [BYOA](/fr/guide/byoa)                                                  |
 
 ## Vérifier les prérequis
 

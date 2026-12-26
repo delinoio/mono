@@ -2,13 +2,6 @@
 
 // Command sandrun-api serves the SandRun control plane. The owning contract is
 // docs/servers-sandrun-api-foundation.md.
-//
-// The same binary is the spawn-runner hook of the Claude Code
-// orchestrators that the lease holder runs: started under the name
-// spawn-runner (the hooks directory links it) or as
-// `sandrun-api spawn-runner`, it sends the orchestrator's spawn request to
-// the parent process over the hook socket and exits with the code of the
-// spawn-runner contract (package agent/claude).
 package main
 
 import (
@@ -21,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -30,7 +22,6 @@ import (
 	"github.com/pressly/goose/v3"
 
 	"github.com/delinoio/mono/servers/internal/telemetry"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
@@ -60,9 +51,6 @@ const (
 )
 
 func main() {
-	if hookMode(os.Args) {
-		os.Exit(claude.RunHook(os.Getenv, os.Args[0], os.Stderr))
-	}
 	if len(os.Args) > 1 && os.Args[1] == ownsandRollbackCommand {
 		os.Exit(runOwnSandRollback(os.Args[2:]))
 	}
@@ -77,11 +65,6 @@ func main() {
 	if err := run(ctx, stop, quiescedV9Upgrade); err != nil {
 		os.Exit(1)
 	}
-}
-
-// hookMode reports whether the process is the spawn-runner hook.
-func hookMode(args []string) bool {
-	return len(args) > 0 && (filepath.Base(args[0]) == claude.HookName || len(args) > 1 && args[1] == claude.HookName)
 }
 
 func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (err error) {
@@ -164,7 +147,6 @@ func run(ctx context.Context, stop context.CancelFunc, quiescedV9Upgrade bool) (
 		Extensions: layers.Extensions(layers.Options{
 			OwnSand:        ownsandclient.SDKFactory{BaseURL: cfg.OwnSandAPIOrigin, Logger: logger},
 			OwnSandRemoval: link.RemovalOptions{ReclaimLegacy: cfg.ReclaimLegacyOwnSandRemovals},
-			PublicOrigin:   cfg.PublicOrigin,
 			GitHub:         gh,
 		}, &layers.Layers{}),
 	})

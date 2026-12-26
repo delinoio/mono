@@ -16,7 +16,6 @@
 | `the installation is on a personal account; ...`                                                | GitHub 조직에 앱을 설치하세요.                                                                              |
 | `the installation is linked to another SandRun organization`                                    | 먼저 다른 SandRun 조직에서 연결을 해제하세요.                                                               |
 | `invalid source.ownsand_template_id: the linked OwnSand organization has no such template`      | 템플릿 ID가 올바르지 않거나 템플릿이 다른 OwnSand 조직에 있습니다. 스냅샷 ID가 아닌 템플릿 ID를 입력하세요. |
-| `a runner profile names this agent integration; delete the profile first`                       | 먼저 이 연동의 러너 프로필을 삭제하세요.                                                                    |
 
 ## 요청이 대기열에 계속 남아 있는 경우
 
@@ -40,8 +39,8 @@
 
 SandRun이 세 번 시도했습니다. 콘솔은 자세한 원인을 보여 주지 않습니다. OwnSand에서 같은 소스로 샌드박스를 만들고 다음을 확인하세요.
 
-1. 이미지에 [이 작업 유형에 필요한 도구](/ko/guide/sandrun/images)가 모두 있는지 확인하세요. BusyBox만 있는 Linux 기본 이미지에서는 GitHub Actions 작업이나 에이전트 세션을 실행할 수 없습니다.
-2. 샌드박스가 인터넷에 연결할 수 있고 `github.com`, `claude.ai`, `cursor.com` 또는 `cli.devin.ai`에서 다운로드할 수 있는지 확인하세요.
+1. 이미지에 [이 작업 유형에 필요한 도구](/ko/guide/sandrun/images)가 모두 있는지 확인하세요.
+2. 샌드박스가 인터넷에 연결할 수 있고 `github.com`에서 다운로드할 수 있는지 확인하세요.
 3. 프로필의 디스크 크기가 템플릿의 디스크 크기 이상이고 러너 프로그램을 위한 여유 공간이 있는지 확인하세요.
 4. 개발 세션이라면 작업 공간 경로가 기존 파일의 경로가 아닌지 확인하세요.
 5. OwnSand 템플릿이라면 템플릿이 아직 있는지 확인하세요.
@@ -56,17 +55,6 @@ SandRun이 세 번 시도했습니다. 콘솔은 자세한 원인을 보여 주�
 | 작업이 중단되고 GitHub가 러너를 잃었다고 알림                                           | 러너의 종료 사유를 확인하세요. `MAX_TTL_EXPIRED`이면 최대 TTL을 늘리세요. 다른 사유이면 기기를 확인하세요.                                                                                                          |
 | 단계가 `command not found` 오류로 실패함                                                | 이미지에 도구가 없습니다. [템플릿](/ko/guide/sandrun/images)에 추가하거나 작업에서 설치하세요.                                                                                                                      |
 | 프로필을 저장할 수 없음: `a previous runner profile still holds this GitHub label; ...` | 이 이름을 쓰던 이전 프로필의 러너가 아직 작업 중입니다. 러너가 종료될 때까지 기다린 후 다시 시도하세요.                                                                                                             |
-
-## 에이전트 세션
-
-| 문제                                                             | 원인 및 해결 방법                                                                                                                                                                   |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 세션의 요청이 표시되지 않음                                      | 연동에 러너 프로필이 없거나, OwnSand 연결이 활성 상태가 아니거나, 자격 증명이 유효하지 않거나, 풀 또는 Outpost 이름이 올바르지 않습니다. 모두 확인하고 자격 증명을 다시 입력하세요. |
-| `invalid guest_os: no guest OS is verified for OPENAI_CODEX yet` | 이 버전에서는 OpenAI Codex를 사용할 수 없습니다.                                                                                                                                    |
-| Claude Code 요청이 **만료됨** 상태로 종료됨                      | 15분 안에 준비된 러너가 없었습니다. 용량을 늘리거나, 우선순위를 높이거나, 대기 샌드박스 수를 설정하세요.                                                                            |
-| 세션이 시작되지만 저장소를 복제할 수 없음                        | 이미지에 비공개 저장소용 Git 자격 증명이 없습니다. [에이전트 세션](/ko/guide/sandrun/agent-sessions)에서 사용하는 공급업체의 섹션을 참조하세요.                                     |
-| 세션 중 **러너 소실**                                            | 샌드박스가 시간 제한에 도달했거나 에이전트 프로그램이 중지되었습니다. 러너의 종료 사유를 확인하세요.                                                                                |
-| 연동을 삭제할 수 없음                                            | 러너 프로필이 아직 연동을 사용하고 있거나, 아직 활성 상태인 세션이 있습니다.                                                                                                        |
 
 ## CLI와 개발 세션
 

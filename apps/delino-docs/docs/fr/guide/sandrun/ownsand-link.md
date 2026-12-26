@@ -54,7 +54,7 @@ Vous ne pouvez pas changer l’organisation OwnSand associée à une liaison de 
 
 SandRun supprime les bacs à sable avant de supprimer la liaison. Si un appareil est hors ligne, la suppression de la liaison peut échouer et un message peut indiquer que la suppression des bacs à sable est en attente. Réessayez lorsque l’appareil est de nouveau en ligne.
 
-Vos profils d’exécuteur, vos installations GitHub et vos intégrations d’agents sont conservés. Les profils qui utilisent un modèle conservent l’identifiant du modèle de l’ancienne organisation OwnSand. Modifiez donc ces profils avant d’utiliser une nouvelle liaison.
+Vos profils d’exécuteur et vos installations GitHub sont conservés. Les profils qui utilisent un modèle conservent l’identifiant du modèle de l’ancienne organisation OwnSand. Modifiez donc ces profils avant d’utiliser une nouvelle liaison.
 
 ## Comment SandRun utilise les appareils
 

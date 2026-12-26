@@ -82,6 +82,9 @@ describe("home", () => {
     );
 
     expect(titles).toEqual(["Delino Gateway", "OwnSand", "SandRun"]);
+    await expect(browser.locator("body")).toContainText(
+      "Run GitHub Actions jobs and dev sessions from one queue.",
+    );
   });
 
   test(

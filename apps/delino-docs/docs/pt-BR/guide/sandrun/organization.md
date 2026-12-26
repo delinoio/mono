@@ -13,7 +13,7 @@ Uma organização no SandRun tem seus próprios membros, chaves, configurações
 | Excluir uma sessão de desenvolvimento                                                           | Todas        | Todas         | Só as próprias |
 | Cancelar solicitações e excluir executores                                                      | Sim          | Sim           | Não            |
 | Alterar perfis de executor                                                                      | Sim          | Sim           | Não            |
-| Alterar o vínculo com o OwnSand, as instalações do GitHub e as integrações de agentes           | Sim          | Sim           | Não            |
+| Alterar o vínculo com o OwnSand e as instalações do GitHub                                      | Sim          | Sim           | Não            |
 | Convidar e remover membros e alterar funções                                                    | Sim          | Sim           | Não            |
 | Alterar o limite de sessões de desenvolvimento                                                  | Sim          | Sim           | Não            |
 | Transferir a propriedade e excluir a organização                                                | Sim          | Não           | Não            |
@@ -41,7 +41,7 @@ Quando uma pessoa sai ou é removida, o SandRun executa imediatamente as seguint
 - Revoga as chaves de API pessoais e os convites pendentes da pessoa nessa organização.
 - Encerra as sessões de desenvolvimento da pessoa e exclui seus sandboxes.
 
-Os perfis de executor, as integrações e os demais trabalhos não são afetados. Se a pessoa conhecia a chave de API do OwnSand ou uma credencial de fornecedor, substitua a chave ou a credencial.
+Os perfis de executor, as integrações e os demais trabalhos não são afetados. Se a pessoa conhecia a chave de API do OwnSand, substitua-a.
 
 O proprietário não pode sair nem ser removido. Transfira a propriedade primeiro.
 
@@ -70,7 +70,7 @@ O SandRun registra as seguintes ações:
 
 - criação e exclusão da organização, transferência de propriedade e alterações nas configurações
 - convites, entrada de novos membros, alterações de funções e remoções
-- alterações no vínculo com o OwnSand, nas instalações do GitHub, nas integrações de agentes e nas respectivas credenciais
+- alterações no vínculo com o OwnSand, nas instalações do GitHub e nas respectivas credenciais
 - alterações nos perfis de executor
 - solicitações canceladas e executores excluídos por usuários
 - criação e revogação de chaves de API pessoais
@@ -91,9 +91,9 @@ Você se torna administrador. Somente o novo proprietário pode devolver a propr
 
 1. Abra **Configurações** e selecione **Excluir organização**.
 2. Em cada organização do GitHub, desinstale o GitHub App do SandRun. O SandRun não pode desinstalá-lo.
-3. Revogue a chave de API do OwnSand no console do OwnSand e as credenciais dos fornecedores nas respectivas plataformas.
+3. Revogue a chave de API do OwnSand no console do OwnSand.
 
-Se um dispositivo estiver offline ou um fornecedor não responder, a exclusão poderá falhar, pois o SandRun precisa primeiro excluir os sandboxes e devolver as sessões ao fornecedor. Tente novamente mais tarde.
+Se um dispositivo estiver offline, a exclusão do sandbox poderá falhar. Tente novamente mais tarde.
 
 A organização do OwnSand, seus dispositivos e seus modelos não são afetados.
 

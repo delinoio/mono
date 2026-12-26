@@ -23,7 +23,7 @@ features:
     details: Transforme seus dispositivos Linux, macOS e Windows em uma nuvem privada de sandboxes. Adicione dispositivos e crie sandboxes.
     link: /pt-BR/guide/ownsand
   - title: SandRun
-    details: Execute jobs do GitHub Actions, sessões de agentes de programação e sessões de desenvolvimento nos dispositivos da sua organização do OwnSand.
+    details: Execute jobs do GitHub Actions e sessões de desenvolvimento nos dispositivos da sua organização do OwnSand.
     link: /pt-BR/guide/sandrun
   - title: BYOA
     details: Adicione um agente de programação ao seu aplicativo Tauri. Os usuários executam o agente com a própria conta e o próprio plano.

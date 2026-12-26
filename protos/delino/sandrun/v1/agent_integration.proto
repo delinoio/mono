@@ -10,9 +10,10 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/delinoio/mono/protos/delino/sandrun/v1;sandrunv1";
 
-// AgentIntegrationService manages the vendor accounts and pools that agent
-// session runner profiles use.
+// Retired. SandRun no longer registers these RPCs. Keep the v1 wire definitions for compatibility.
 service AgentIntegrationService {
+  option deprecated = true;
+
   // Create an integration with a vendor, name, settings and credentials.
   rpc CreateAgentIntegration(CreateAgentIntegrationRequest) returns (CreateAgentIntegrationResponse);
   // Read one integration without credentials.

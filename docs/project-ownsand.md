@@ -197,7 +197,7 @@ The cross-component suite in `servers/ownsand-api/e2e/` (package `e2e`, licensed
 ## References
 
 - [servers-ownsand-api-foundation.md](servers-ownsand-api-foundation.md)
-- [project-sandrun.md](project-sandrun.md): a consumer of the public API that runs GitHub Actions jobs and coding-agent sessions on OwnSand devices.
+- [project-sandrun.md](project-sandrun.md): a consumer of the public API that runs GitHub Actions jobs and dev sessions on OwnSand devices.
 - [project-sandcrew.md](project-sandcrew.md): a coding-agent session product on SandRun dev sessions that needs the long-lived sandbox capabilities.
 - [repository-defaults.md](repository-defaults.md)
 - [repository-auth-contract.md](repository-auth-contract.md)

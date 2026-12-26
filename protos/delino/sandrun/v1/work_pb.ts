@@ -86,7 +86,7 @@ export type Request = Message<"delino.sandrun.v1.Request"> & {
   kind: WorkloadKind;
 
   /**
-   * The GitHub job ID or vendor request key as text, for display. Empty for
+   * The GitHub job ID or historical vendor request key as text, for display. Empty for
    * DEV_SESSION.
    *
    * @generated from field: string source_key = 5;

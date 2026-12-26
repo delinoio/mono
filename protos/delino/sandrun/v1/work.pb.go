@@ -109,7 +109,7 @@ type Request struct {
 	OrganizationId  string                 `protobuf:"bytes,2,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
 	RunnerProfileId string                 `protobuf:"bytes,3,opt,name=runner_profile_id,json=runnerProfileId,proto3" json:"runner_profile_id,omitempty"`
 	Kind            WorkloadKind           `protobuf:"varint,4,opt,name=kind,proto3,enum=delino.sandrun.v1.WorkloadKind" json:"kind,omitempty"`
-	// The GitHub job ID or vendor request key as text, for display. Empty for
+	// The GitHub job ID or historical vendor request key as text, for display. Empty for
 	// DEV_SESSION.
 	SourceKey string                 `protobuf:"bytes,5,opt,name=source_key,json=sourceKey,proto3" json:"source_key,omitempty"`
 	State     RequestState           `protobuf:"varint,6,opt,name=state,proto3,enum=delino.sandrun.v1.RequestState" json:"state,omitempty"`

@@ -33,6 +33,11 @@ describe("guide sections", () => {
       );
       await expect(link("accounts-billing/prices")).toHaveText(prices);
       await expect(browser.locator(".rp-doc h1")).toContainText(prices);
+
+      await link("sandrun").click();
+      await expect(link("sandrun/github-actions")).toBeVisible();
+      await expect(link("sandrun/dev-sessions")).toBeVisible();
+      await expect(link("sandrun/agent-sessions")).toHaveCount(0);
     });
   }
 

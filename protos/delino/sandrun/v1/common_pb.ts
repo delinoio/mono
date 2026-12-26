@@ -133,7 +133,7 @@ export enum WorkloadKind {
   GITHUB_JOB = 1,
 
   /**
-   * One coding-agent session that a vendor asks to run.
+   * Historical requests and runners only. New profiles reject this value.
    *
    * @generated from enum value: WORKLOAD_KIND_AGENT_SESSION = 2;
    */
@@ -154,7 +154,7 @@ export const WorkloadKindSchema: GenEnum<WorkloadKind> = /*@__PURE__*/
   enumDesc(file_delino_sandrun_v1_common, 2);
 
 /**
- * Coding-agent vendor of an agent integration.
+ * Retained for the retired AgentIntegrationService wire format.
  *
  * @generated from enum delino.sandrun.v1.AgentVendor
  */

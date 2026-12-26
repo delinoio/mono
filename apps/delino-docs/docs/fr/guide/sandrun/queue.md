@@ -1,6 +1,6 @@
 # File d’attente et exécuteurs
 
-SandRun dispose d’une file d’attente par organisation. Les tâches GitHub, les sessions d’agent et les sessions de développement partagent cette file. Cette page explique l’ordre de traitement dans la file d’attente, les états des demandes et des exécuteurs, et les raisons pour lesquelles ils prennent fin.
+SandRun dispose d’une file d’attente par organisation. Les tâches GitHub et les sessions de développement partagent cette file. Cette page explique l’ordre de traitement dans la file d’attente, les états des demandes et des exécuteurs, et les raisons pour lesquelles ils prennent fin.
 
 ## Où consulter les travaux
 
@@ -30,7 +30,7 @@ Une demande exigeante en ressources peut attendre longtemps si des demandes moin
 | État                      | Signification                                                                                                                                                                                            |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **En file d’attente**     | La demande attend un exécuteur. Une tâche GitHub reste dans cet état jusqu’à ce que GitHub l’attribue à un exécuteur.                                                                                    |
-| **Démarrage en cours**    | Une session d’agent ou de développement dispose d’un bac à sable que SandRun prépare.                                                                                                                    |
+| **Démarrage en cours**    | Une session de développement dispose d’un bac à sable que SandRun prépare.                                                                                                                               |
 | **En cours d’exécution**  | La tâche ou la session est en cours d’exécution.                                                                                                                                                         |
 | **Mise en pause**         | SandRun met une session de développement en pause.                                                                                                                                                       |
 | **En pause**              | Le propriétaire a mis la session de développement en pause. Elle n’est pas dans la file d’attente.                                                                                                       |
@@ -43,21 +43,21 @@ Une demande exigeante en ressources peut attendre longtemps si des demandes moin
 
 ## Motifs de fin d’une demande
 
-| Motif de fin                           | Cause                                                                                                                                                    | Mesure à prendre                                                                                                          |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| **Terminée**                           | La tâche ou la session s’est terminée normalement.                                                                                                       | —                                                                                                                         |
-| **Annulée par la source**              | GitHub ou le fournisseur a annulé le travail avant son démarrage.                                                                                        | —                                                                                                                         |
-| **Annulée par l’utilisateur**          | Un propriétaire, un administrateur ou le propriétaire de la session de développement l’a annulée.                                                        | —                                                                                                                         |
-| **Délai maximal d’attente atteint**    | Aucun appareil n’a disposé de suffisamment de ressources libres à temps.                                                                                 | Augmentez le temps d’attente maximal en file ou la priorité, ou ajoutez des ressources.                                   |
-| **Aucun appareil éligible**            | Aucun appareil ne peut exécuter le profil, même lorsqu’il est inactif.                                                                                   | Comparez le système invité, l’image et les ressources du profil aux caractéristiques de vos appareils et à leurs limites. |
-| **Échec du démarrage de l’exécuteur**  | Trois tentatives de démarrage d’un exécuteur ont échoué.                                                                                                 | Testez l’image. Consultez [Images d’exécuteur](/fr/guide/sandrun/images).                                                 |
-| **Exécuteur perdu**                    | Le bac à sable s’est arrêté ou le programme de l’agent s’est arrêté sur une erreur. Cela inclut les sessions d’agent qui atteignent une limite de durée. | Consultez le **Motif de fin** de l’exécuteur. S’il s’agit d’une limite de durée, augmentez la durée de vie maximale.      |
-| **Profil supprimé**                    | Quelqu’un a supprimé le profil d’exécuteur.                                                                                                              | Recréez le profil et relancez le travail.                                                                                 |
-| **Intégration retirée**                | Quelqu’un a supprimé la liaison avec OwnSand ou l’installation GitHub, ou GitHub a suspendu l’application.                                               | Rétablissez la connexion et relancez le travail.                                                                          |
-| **Session supprimée**                  | Quelqu’un a supprimé la session de développement ou son exécuteur.                                                                                       | —                                                                                                                         |
-| **Durée de vie de la session écoulée** | La session de développement a atteint sa durée d’inactivité autorisée ou sa durée de vie maximale.                                                       | Augmentez les limites de durée du profil.                                                                                 |
-| **Échec de la restauration**           | OwnSand n’a pas pu restaurer la session de développement en pause.                                                                                       | Créez une nouvelle session.                                                                                               |
-| **Membre retiré**                      | Le propriétaire de la session de développement a quitté l’organisation.                                                                                  | —                                                                                                                         |
+| Motif de fin                           | Cause                                                                                                      | Mesure à prendre                                                                                                          |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **Terminée**                           | La tâche ou la session s’est terminée normalement.                                                         | —                                                                                                                         |
+| **Annulée par la source**              | GitHub a annulé le travail avant son démarrage.                                                            | —                                                                                                                         |
+| **Annulée par l’utilisateur**          | Un propriétaire, un administrateur ou le propriétaire de la session de développement l’a annulée.          | —                                                                                                                         |
+| **Délai maximal d’attente atteint**    | Aucun appareil n’a disposé de suffisamment de ressources libres à temps.                                   | Augmentez le temps d’attente maximal en file ou la priorité, ou ajoutez des ressources.                                   |
+| **Aucun appareil éligible**            | Aucun appareil ne peut exécuter le profil, même lorsqu’il est inactif.                                     | Comparez le système invité, l’image et les ressources du profil aux caractéristiques de vos appareils et à leurs limites. |
+| **Échec du démarrage de l’exécuteur**  | Trois tentatives de démarrage d’un exécuteur ont échoué.                                                   | Testez l’image. Consultez [Images d’exécuteur](/fr/guide/sandrun/images).                                                 |
+| **Exécuteur perdu**                    | Le bac à sable s’est arrêté de manière inattendue.                                                         | Consultez le **Motif de fin** de l’exécuteur. S’il s’agit d’une limite de durée, augmentez la durée de vie maximale.      |
+| **Profil supprimé**                    | Quelqu’un a supprimé le profil d’exécuteur.                                                                | Recréez le profil et relancez le travail.                                                                                 |
+| **Intégration retirée**                | Quelqu’un a supprimé la liaison avec OwnSand ou l’installation GitHub, ou GitHub a suspendu l’application. | Rétablissez la connexion et relancez le travail.                                                                          |
+| **Session supprimée**                  | Quelqu’un a supprimé la session de développement ou son exécuteur.                                         | —                                                                                                                         |
+| **Durée de vie de la session écoulée** | La session de développement a atteint sa durée d’inactivité autorisée ou sa durée de vie maximale.         | Augmentez les limites de durée du profil.                                                                                 |
+| **Échec de la restauration**           | OwnSand n’a pas pu restaurer la session de développement en pause.                                         | Créez une nouvelle session.                                                                                               |
+| **Membre retiré**                      | Le propriétaire de la session de développement a quitté l’organisation.                                    | —                                                                                                                         |
 
 Lorsqu’un exécuteur ne démarre pas, SandRun supprime le bac à sable et replace la demande à sa position initiale dans la file d’attente. Après la troisième tentative infructueuse, la demande prend fin.
 
@@ -91,10 +91,9 @@ Motifs de fin d’un exécuteur :
 Les propriétaires et les administrateurs peuvent annuler une demande à l’état **En file d’attente**. Ouvrez **Demandes**, sélectionnez **Annuler** sur la ligne de la demande, puis confirmez avec **Annuler la demande**.
 
 - **Tâche GitHub :** la tâche reste dans la file d’attente de GitHub jusqu’à ce que GitHub y mette fin au bout de 24 heures. Annulez également le workflow dans GitHub.
-- **Session d’agent :** SandRun rend la session au fournisseur et ne reprend pas la même demande.
 - **Session de développement :** la session prend fin. Son propriétaire peut également la supprimer avec `sandrun session delete`.
 
-Vous ne pouvez pas annuler une demande qui a déjà démarré. À la place, annulez la tâche dans GitHub, arrêtez la session auprès du fournisseur, supprimez la session de développement ou supprimez l’exécuteur.
+Vous ne pouvez pas annuler une demande qui a déjà démarré. À la place, annulez la tâche dans GitHub, supprimez la session de développement ou supprimez l’exécuteur.
 
 ## Supprimer un exécuteur
 
