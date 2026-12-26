@@ -70,6 +70,33 @@ const changesetInputs = new Set([
   "scripts/ci/native-version.mjs",
   "scripts/ci/workspace-node.mjs",
   "scripts/ci/workspace-packages.mjs",
+  // `deploy-plan.mjs --check` reads the app identifier of a native app.
+  "apps/delidev/src-tauri/tauri.conf.json",
+]);
+
+// Files that select fixed tooling tests in addition to what the rules of
+// `planFixtures` select, because those tests read them.
+const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
+const fixtureTestInputs = new Map([
+  [".github/workflows/nightly-tests.yml", ["scripts/ci/ci-workflows.test.mjs"]],
+  [
+    ".github/workflows/ci-e2e.yml",
+    ["scripts/ci/e2e-summary-cache-outcome.test.mjs"],
+  ],
+  [".github/workflows/ci-delidev.yml", ["scripts/ci/delidev-release.test.mjs"]],
+  [
+    "apps/delidev/src-tauri/tauri.conf.json",
+    [
+      "scripts/ci/delidev-release.test.mjs",
+      "scripts/ci/deploy-plan.test.mjs",
+      "scripts/ci/native-version.test.mjs",
+    ],
+  ],
+  // The Node.js version guard test runs these entry points.
+  ["scripts/ci/imported-skills.mjs", [workspaceNodeTest]],
+  ["servers/accounts-api/scripts/dev.mjs", [workspaceNodeTest]],
+  ["servers/ownsand-api/scripts/dev.mjs", [workspaceNodeTest]],
+  ["servers/sandrun-api/scripts/dev.mjs", [workspaceNodeTest]],
 ]);
 
 // Publish only fixed test paths. A shared or unknown tooling input selects
@@ -77,6 +104,7 @@ const changesetInputs = new Set([
 function planFixtures(paths) {
   const tests = new Set();
   for (const path of paths) {
+    for (const test of fixtureTestInputs.get(path) ?? []) tests.add(test);
     if (
       path.startsWith(".agents/skills/") ||
       path === "skills-lock.json" ||
@@ -125,12 +153,13 @@ const e2eInputs = new Set([
   "turbo.json",
 ]);
 
-// The app e2e suites render sources from these workspace dependencies in a
-// browser. A change inside one of these packages
-// changes the app behavior without touching an `apps/<app>/` path. Keep this
-// list equal to the directories of the workspace dependencies of the apps;
-// plan.test.mjs cross-checks it against `apps/*/package.json`, because the
-// planner runs without installing dependencies and cannot derive it itself.
+// The app e2e suites render sources from these workspace dependencies, direct
+// and transitive, in a browser. A change inside one of these packages changes
+// the app behavior without touching an `apps/<app>/` path. Keep this list equal
+// to the directories of the workspace dependencies of the apps and of those
+// dependencies; plan.test.mjs cross-checks it against the package manifests,
+// because the planner runs without installing dependencies and cannot derive it
+// itself.
 // `packages/ownsand-sdk/` is not an app dependency and stays out.
 export const e2eWorkspacePackages = [
   "apps/gateway/",
@@ -140,6 +169,7 @@ export const e2eWorkspacePackages = [
   "packages/delino-ui/",
   "packages/sandrun-sdk/",
   "protos/delino/accounts/",
+  "protos/delino/byoa/",
   "protos/delino/gateway/",
   "protos/delino/ownsand/",
   "protos/delino/sandcrew/",
@@ -238,6 +268,22 @@ const workspaceTaskInputs = new Set([
   "turbo.json",
 ]);
 
+// Files outside every workspace package that the tasks of a package read.
+const workspaceExternalInputs = new Set([
+  // The Gateway test runs `oss/gateway/packaging/dependencies.test.mjs`, which
+  // imports the repository rules and their modules.
+  "scripts/ci/native-version.mjs",
+  "scripts/ci/repository-rules.mjs",
+  "scripts/ci/source-comments.mjs",
+  "scripts/ci/workspace-packages.mjs",
+  // The `servers/sandcrew-api` build copies these license files and collects
+  // the third-party notices with these scripts.
+  "LICENSE-APACHE",
+  "NOTICE",
+  "scripts/ci/nested-license-files.sh",
+  "scripts/ci/server-notices.sh",
+]);
+
 // Any path inside a workspace package (under a workspace root or a single
 // package directory with tasks), or a root input of its tasks, selects the
 // `workspace-packages` and `workspace-servers` jobs. Together they run the
@@ -256,6 +302,7 @@ export function isWorkspaceInput(path) {
     isPnpmPatchInput(path) ||
     path === workspaceNodeHelper ||
     path === relayDigestVectors ||
+    workspaceExternalInputs.has(path) ||
     isWorkspaceManifest(path) ||
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
     workspacePackageDirs.some(
@@ -448,6 +495,11 @@ const delidevBuildInputs = new Set([
   "go.mod",
   "go.sum",
   "rust-toolchain",
+  // The Node.js version of the builds, and the script of the workflow that
+  // stages the bundles, with the module that it imports.
+  ".nvmrc",
+  "scripts/ci/delidev-release.mjs",
+  "scripts/ci/workspace-node.mjs",
 ]);
 
 export function isDelidevBuildInput(path) {
@@ -463,7 +515,9 @@ export function isDelidevBuildInput(path) {
 
 // The dependency license check: the manifests and lockfiles that select the
 // dependencies of the npm workspace, the root Go module and the Cargo workspace,
-// and the check with its policy, its Apache-2.0 reference text and its workflow.
+// the toolchain files of its workflow, and the check with its policy, its
+// Apache-2.0 reference text, its workflow and every module that it imports
+// (plan.test.mjs cross-checks the imports).
 const licenseInputs = new Set([
   ".github/workflows/ci-licenses.yml",
   "LICENSE-APACHE",
@@ -474,6 +528,17 @@ const licenseInputs = new Set([
   "pnpm-workspace.yaml",
   "scripts/ci/dependency-licenses.json",
   "scripts/ci/dependency-licenses.mjs",
+  ".nvmrc",
+  "rust-toolchain",
+  // The check imports `scripts/dev/check-changed.mjs`, which loads the planner.
+  "scripts/dev/check-changed.mjs",
+  "scripts/ci/comparison.mjs",
+  "scripts/ci/empty-comparison.mjs",
+  "scripts/ci/flaky-test.mjs",
+  "scripts/ci/format-changed.mjs",
+  "scripts/ci/plan.mjs",
+  "scripts/ci/workspace-node.mjs",
+  "scripts/ci/workspace-packages.mjs",
 ]);
 
 export function isLicenseInput(path) {
