@@ -84,6 +84,7 @@
 - [Project index](project-ownsand.md)
 - [Control plane foundation](servers-ownsand-api-foundation.md)
 - [Device agent and guest helper foundation](cmds-ownsand-agent-foundation.md)
+- [Local device management](cmds-ownsand-local-management.md)
 - [Signed Linux images](cmds-ownsand-linux-image.md)
 - [Command-line interface foundation](cmds-ownsand-cli-foundation.md)
 - [Web console foundation](apps-ownsand-console-foundation.md)
