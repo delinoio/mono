@@ -13,6 +13,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/imagebuild"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/linuximage"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
 )
 
@@ -95,5 +96,19 @@ func imageBuild(cfg config.Config, f imageBuildFlags, stdout, stderr io.Writer, 
 		return exitError
 	}
 	fmt.Fprintln(stdout, c.ok("Built"), "the", guestOS.String(), "base image")
+	return exitOK
+}
+
+func installLinuxImage(cfg config.Config, stdout, stderr io.Writer, c colors) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := linuximage.Ensure(ctx, cfg, newLogger(cfg)); err != nil {
+		fmt.Fprintln(stderr, c.bad("Linux image install failed:"), err)
+		return exitError
+	}
+	if _, err := fmt.Fprintln(stdout, c.ok("Linux base image ready")); err != nil {
+		fmt.Fprintln(stderr, "ownsand-agent: write image status:", err)
+		return exitError
+	}
 	return exitOK
 }
