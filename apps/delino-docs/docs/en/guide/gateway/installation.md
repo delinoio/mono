@@ -56,7 +56,7 @@ Always specify a version. To change it, follow the [upgrade procedure](/guide/ga
 
 ## Build from source {#build}
 
-Use this procedure for a system without a release, such as macOS. You need Git, Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2.
+Use this procedure for a system without a release, such as macOS. You need Git, Go 1.26.1 or later, Node.js 24 and pnpm 10.34.5.
 
 ```sh
 git clone https://github.com/delinoio/mono.git

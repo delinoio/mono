@@ -56,7 +56,7 @@ docker run --rm ghcr.io/delinoio/mono/delino-gateway:v<version> version
 
 ## ソースコードからビルドする {#build}
 
-macOS など、リリースが提供されていないシステムでは、この手順を使用してください。Git、Go 1.26.1 以降、Node.js 24、pnpm 10.26.2 が必要です。
+macOS など、リリースが提供されていないシステムでは、この手順を使用してください。Git、Go 1.26.1 以降、Node.js 24、pnpm 10.34.5 が必要です。
 
 ```sh
 git clone https://github.com/delinoio/mono.git
