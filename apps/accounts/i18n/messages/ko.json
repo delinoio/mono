@@ -220,6 +220,7 @@
   "invitations.dialog.roleViewer": "뷰어: 잔액, 사용량, 설정 조회",
   "invitations.dialog.roleAdmin": "관리자: 결제와 멤버 관리",
   "invitations.sent": "{email} 주소로 초대를 보냈습니다.",
+  "invitations.unconfirmed": "초대를 보냈는지 확인하지 못했습니다. 대기 중인 초대 목록에 이 주소가 있으면 초대를 취소한 후 다시 초대하세요.",
   "organizations.title": "연결된 조직",
   "organizations.description": "이 결제 계정에서 아래 조직의 요금을 결제합니다. 조직을 연결하거나 연결을 해제하려면 OwnSand 콘솔 등 해당 조직의 서비스를 이용하세요.",
   "organizations.loading": "연결된 조직을 불러오는 중",
