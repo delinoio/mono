@@ -314,7 +314,7 @@ var actionDocs = map[string]actionDoc{
 		Example:     `{"From":"2030-01-01T00:00:00Z","To":"2030-02-01T00:00:00Z"}`},
 
 	// Monitoring
-	"monitor.get": {ReadOnly: true, Description: "Show the alert rules, the public status fields, the pending or held webhook deliveries and the recorded alerts of rules without a webhook."},
+	"monitor.get": {ReadOnly: true, Description: "Show the alert rules, the public status fields, the pending or held webhook deliveries, the number of discarded held deliveries and the recorded alerts of rules without a webhook."},
 	"status.get":  {ReadOnly: true, Description: "Show the health, availability and incidents of each provider model."},
 	"monitor.configure": {Input: monitor.Config{},
 		Description: "Replace all alert rules and all public status entries of the workspace. A rule without Destination records its alerts for monitor.get. Gateway Cloud supports only such rules and no public status entries.",

@@ -573,6 +573,8 @@ The gateway queries the [Costs API](https://platform.openai.com/docs/api-referen
 
 Register `WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. Use an HTTPS URL and at least 32 bytes of secret material. In `monitor.configure`, supply `Rules` with a unique `Name`, `Kind`, `Destination`, `Threshold` and `MaxAttempts` (1–20). Use `budget` for a positive percentage up to 100, `retirement` for days remaining or `incident` for consecutive failures. Days and failure counts must be positive integers.
 
+An `incident` rule with a `Destination` raises one webhook event for each open incident of a provider and model. Later failed requests in the same incident raise no new event, also after the gateway removes the delivery record. A failure after a recovery starts a new incident.
+
 `monitor.configure` replaces the complete configuration. Read it first with `monitor.get`, and include the existing `Rules` and `Publish` entries that you want to keep. The examples below contain only the new rules.
 
 To record alerts without a webhook, omit `Destination` and `MaxAttempts`. The gateway makes no outbound call for such a rule. Read its alerts with `monitor.get` in `Alerts`, each with the `Event` and the `Recorded` time. The gateway keeps an alert for 30 days and at most the 1,000 newest alerts per workspace.
@@ -595,7 +597,11 @@ printf '%s\n' '{"Rules":[{"Name":"pool half down","Kind":"pool","Threshold":50},
 
 For `anomaly`, set a multiplier greater than 1, `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Compare the current UTC hour with populated matching hours in the previous four weeks. Inspect `monitor.get` before replaying held deliveries with `monitor.replay` and `ID`. Verify `X-Delino-Gateway-Signature` against the HMAC-SHA256 of the raw body and deduplicate by `X-Delino-Gateway-Event-ID`. A replay keeps the original ID.
 
+The gateway keeps a held delivery for 30 days from the time it held the delivery. Then it discards the record, and you can no longer replay it. `monitor.get` shows in `Discarded` how many held deliveries of the workspace the gateway discarded. A replay ends the hold. If the delivery is held again, a new 30-day period starts. For a delivery that an earlier version held, the period starts at the first cleanup after the upgrade.
+
 Use `status.get` to check private status. Only add approved public labels in `Publish`. Each entry needs `Provider, Model, Label` and a `Fields` selection from `health`, `availability`, `incidents` and `updated`. Never include internal names or endpoint details in labels.
+
+The public status page combines the entries of all workspaces and names no workspace, so each `Label` must be different in the whole installation. `monitor.configure` rejects a label that another workspace publishes. If an earlier version saved the same label in two or more workspaces, the workspaces keep their entries and the page numbers the later ones, for example `Assistant` and `Assistant (2)`. To remove the number, use a different label in one of the workspaces.
 
 ### Hybrid installations
 

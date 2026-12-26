@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"regexp"
 	"slices"
@@ -108,8 +109,12 @@ type Workspace struct {
 	History    map[string]map[int64]*Stats
 	Services   map[string]*Service
 	Deliveries []Delivery
-	Alerts     []Alert `json:",omitempty"`
-	Active     map[string]bool
+	// Discarded counts the held deliveries that retention removed.
+	Discarded int `json:",omitempty"`
+	// Announced lists the open incidents that already have a webhook event.
+	Announced []Announcement `json:",omitempty"`
+	Alerts    []Alert        `json:",omitempty"`
+	Active    map[string]bool
 	// Ends records the end of the bounded window that an active latch belongs
 	// to. Purge drops such a latch after the window leaves history retention.
 	Ends      map[string]time.Time `json:",omitempty"`
@@ -237,8 +242,9 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		return struct {
 			Config     Config
 			Deliveries []Delivery
+			Discarded  int
 			Alerts     []Alert
-		}{w.Config, deliveries, append([]Alert{}, w.Alerts...)}, nil
+		}{w.Config, deliveries, w.Discarded, append([]Alert{}, w.Alerts...)}, nil
 	case "status.get":
 		return s.workspace(workspace).status(now), nil
 	case "monitor.configure":
@@ -247,6 +253,9 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 			return nil, err
 		}
 		if err := cfg.Validate(workspace); err != nil {
+			return nil, err
+		}
+		if err := s.checkLabels(workspace, cfg.Publish); err != nil {
 			return nil, err
 		}
 		w := s.workspace(workspace)
@@ -263,6 +272,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 			d := &s.Workspaces[workspace].Deliveries[i]
 			if d.Event.ID == req.ID && d.Held {
 				d.Held = false
+				d.HeldAt = time.Time{}
 				d.Attempts = 0
 				d.Next = now
 				return d.Event, nil
@@ -403,7 +413,8 @@ func (s *State) notify(workspace string, kind Kind, scope string, evaluate func(
 	}
 }
 
-// latchRetention is how long history and the latch of an ended window stay.
+// latchRetention is how long history, the latch of an ended window,
+// acknowledged and held deliveries and recorded alerts stay.
 const latchRetention = 30 * 24 * time.Hour
 
 func (w *Workspace) purge(now time.Time) {
@@ -435,11 +446,31 @@ func (w *Workspace) purge(now time.Time) {
 		}
 	}
 	kept := w.Deliveries[:0]
+	discarded, workspace := 0, ""
 	for _, d := range w.Deliveries {
-		if d.Acknowledged.IsZero() || !d.Acknowledged.Before(cutoff) {
+		// State from an older version has deliveries without an announcement.
+		// Record it before the delivery can leave.
+		w.announce(d.Event)
+		// State from an older version has held deliveries without a hold time.
+		// Their retention starts now, so an upgrade discards none at once.
+		if d.Held && d.HeldAt.IsZero() {
+			d.HeldAt = now
+		}
+		switch {
+		case !d.Acknowledged.IsZero() && d.Acknowledged.Before(cutoff):
+		case d.Held && d.HeldAt.Before(cutoff):
+			discarded++
+			workspace = d.Event.Workspace
+		default:
+			// A pending delivery stays until it is acknowledged or held.
 			kept = append(kept, d)
 		}
 	}
 	w.Deliveries = kept
+	if discarded > 0 {
+		w.Discarded += discarded
+		slog.Warn("held webhook deliveries discarded", "workspace_id", workspace, "count", discarded, "total", w.Discarded)
+	}
+	w.purgeAnnouncements()
 	w.purgeAlerts(cutoff)
 }

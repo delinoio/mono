@@ -9,14 +9,17 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/oss-servers/gateway/schema"
 	"go.opentelemetry.io/otel"
 )
 
@@ -331,5 +334,301 @@ func TestWindowLatchRetention(t *testing.T) {
 	w.purge(end.Add(31 * 24 * time.Hour))
 	if len(w.Active) != 0 || len(w.Ends) != 0 {
 		t.Fatal("kept an expired window latch", w.Active, w.Ends)
+	}
+}
+
+// incidentIDs returns the event IDs of the incident deliveries for a scope.
+func incidentIDs(s *State, scope string) []string {
+	var ids []string
+	for _, d := range s.Workspaces["tenant"].Deliveries {
+		if d.Event.Scope == scope {
+			ids = append(ids, d.Event.ID)
+		}
+	}
+	return ids
+}
+
+// deliverAll acknowledges every due delivery and returns the sent events.
+func deliverAll(s *State, at time.Time) []Event {
+	var events []Event
+	for {
+		j, ok := s.Claim(at)
+		if !ok {
+			return events
+		}
+		events = append(events, j.Event)
+		s.Finish(j, true, at)
+	}
+}
+
+func openIncident(t *testing.T) (*State, Sample) {
+	t.Helper()
+	s := setup(t, Rule{Name: "down", Kind: Incident, Threshold: 2})
+	v := Sample{Workspace: "tenant", Provider: "upstream", Model: "m", Failed: true}
+	s.Observe(v, now)
+	s.Observe(v, now.Add(time.Second))
+	return s, v
+}
+
+func TestOpenIncidentAnnouncedOnce(t *testing.T) {
+	s, v := openIncident(t)
+	acknowledged := now.Add(3 * time.Minute)
+	first := deliverAll(s, acknowledged)
+	if len(first) != 1 {
+		t.Fatal("missing incident", first)
+	}
+	later := []time.Duration{30 * 24 * time.Hour, 30*24*time.Hour + time.Hour}
+	for hour := time.Hour; hour <= 31*24*time.Hour; hour += time.Hour {
+		later = append(later, hour)
+	}
+	slices.Sort(later)
+	for _, after := range later {
+		at := acknowledged.Add(after)
+		s.Observe(v, at)
+		// The state is durable JSON between two passes.
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s = &State{}
+		if err := json.Unmarshal(raw, s); err != nil {
+			t.Fatal(err)
+		}
+		if sent := deliverAll(s, at); len(sent) != 0 {
+			t.Fatal("announced the open incident again after", after, sent)
+		}
+	}
+	if ids := incidentIDs(s, "upstream/m"); len(ids) != 0 {
+		t.Fatal("kept or recreated the acknowledged delivery", ids)
+	}
+
+	// Another model has its own incident.
+	other := v
+	other.Model = "n"
+	at := acknowledged.Add(32 * 24 * time.Hour)
+	s.Observe(other, at)
+	s.Observe(other, at)
+	s.Observe(v, at)
+	if sent := deliverAll(s, at); len(sent) != 1 || sent[0].Scope != "upstream/n" {
+		t.Fatal("separate scope", sent)
+	}
+
+	// A failure after a recovery is a new incident.
+	v.Failed = false
+	s.Observe(v, at.Add(time.Minute))
+	v.Failed = true
+	reopened := at.Add(2 * time.Hour)
+	for i := range 3 {
+		s.Observe(v, reopened.Add(time.Duration(i)*time.Second))
+	}
+	sent := deliverAll(s, reopened.Add(time.Minute))
+	if len(sent) != 1 || sent[0].Scope != "upstream/m" || !sent[0].Start.Equal(reopened) || sent[0].ID == first[0].ID {
+		t.Fatal("reopened incident", sent)
+	}
+	// Only the open incidents of m and n stay announced.
+	s.Claim(reopened.Add(2 * time.Hour))
+	if got := s.Workspaces["tenant"].Announced; len(got) != 2 {
+		t.Fatal("kept the announcement of a recovered incident", got)
+	}
+}
+
+func TestAnnouncementBackfill(t *testing.T) {
+	s, v := openIncident(t)
+	acknowledged := now.Add(time.Minute)
+	if len(deliverAll(s, acknowledged)) != 1 {
+		t.Fatal("missing incident")
+	}
+	// State from an older version has no announcements.
+	s.Workspaces["tenant"].Announced = nil
+	at := acknowledged.Add(31 * 24 * time.Hour)
+	s.Observe(v, at)
+	if sent := deliverAll(s, at); len(sent) != 0 {
+		t.Fatal("announced an older incident again", sent)
+	}
+}
+
+func TestPendingDeliveryKeepsID(t *testing.T) {
+	s, v := openIncident(t)
+	ids := incidentIDs(s, "upstream/m")
+	at := now.Add(31 * 24 * time.Hour)
+	s.Observe(v, at)
+	sent := deliverAll(s, at)
+	if len(sent) != 1 || len(ids) != 1 || sent[0].ID != ids[0] {
+		t.Fatal("lost or replaced the pending delivery", ids, sent)
+	}
+}
+
+// view is the delivery part of the monitor.get result.
+func view(t *testing.T, s *State) (deliveries []Delivery, discarded int) {
+	t.Helper()
+	result, err := s.Execute("tenant", "monitor.get", nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Deliveries []Delivery
+		Discarded  int
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Deliveries, out.Discarded
+}
+
+func failAll(s *State, at time.Time) {
+	for {
+		j, ok := s.Claim(at)
+		if !ok {
+			return
+		}
+		s.Finish(j, false, at)
+	}
+}
+
+func TestHeldDeliveryRetention(t *testing.T) {
+	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80})
+	s.Notify("tenant", Budget, "acknowledged", 90, now)
+	deliverAll(s, now)
+	s.Notify("tenant", Budget, "replayed", 90, now)
+	s.Notify("tenant", Budget, "expired", 90, now)
+	failAll(s, now)
+	held := now.Add(time.Second)
+	failAll(s, held)
+	s.Notify("tenant", Budget, "pending", 90, held)
+	deliveries, discarded := view(t, s)
+	if len(deliveries) != 4 || discarded != 0 || !deliveries[1].Held || !deliveries[1].HeldAt.Equal(held) {
+		t.Fatal("hold", deliveries, discarded)
+	}
+
+	// The retention ends for the acknowledged record only.
+	w := s.Workspaces["tenant"]
+	w.purge(held.Add(latchRetention))
+	if deliveries, discarded = view(t, s); len(deliveries) != 3 || discarded != 0 {
+		t.Fatal("retained records", deliveries, discarded)
+	}
+
+	// A record in the retention period can be replayed. A replay ends the hold.
+	payload := []byte(fmt.Sprintf(`{"ID":%q}`, deliveries[0].Event.ID))
+	if _, err := s.Execute("tenant", "monitor.replay", payload, held.Add(latchRetention)); err != nil {
+		t.Fatal(err)
+	}
+	if !w.Deliveries[0].HeldAt.IsZero() {
+		t.Fatal("kept the hold time after a replay")
+	}
+
+	// The pending records stay, however old they are.
+	later := held.Add(latchRetention + 2*time.Hour)
+	w.purge(later)
+	deliveries, discarded = view(t, s)
+	if len(deliveries) != 2 || discarded != 1 || deliveries[0].Event.Scope != "replayed" || deliveries[1].Event.Scope != "pending" {
+		t.Fatal("discard", deliveries, discarded)
+	}
+	w.purge(later.Add(365 * 24 * time.Hour))
+	if deliveries, discarded = view(t, s); len(deliveries) != 2 || discarded != 1 {
+		t.Fatal("discarded a pending delivery", deliveries, discarded)
+	}
+}
+
+func TestHeldDeliveryWithoutHoldTime(t *testing.T) {
+	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80})
+	s.Notify("tenant", Budget, "old", 90, now)
+	w := s.Workspaces["tenant"]
+	// An older version set Held without a hold time.
+	w.Deliveries[0].Held = true
+	upgraded := now.Add(90 * 24 * time.Hour)
+	w.purge(upgraded)
+	if len(w.Deliveries) != 1 || !w.Deliveries[0].HeldAt.Equal(upgraded) || w.Discarded != 0 {
+		t.Fatal("upgrade", w.Deliveries, w.Discarded)
+	}
+	w.purge(upgraded.Add(latchRetention + time.Hour))
+	if len(w.Deliveries) != 0 || w.Discarded != 1 {
+		t.Fatal("kept an expired held delivery", w.Deliveries, w.Discarded)
+	}
+}
+
+func TestDiscardedIncidentNotAnnouncedAgain(t *testing.T) {
+	s, v := openIncident(t)
+	failAll(s, now.Add(time.Minute))
+	failAll(s, now.Add(2*time.Minute))
+	if deliveries, _ := view(t, s); len(deliveries) != 1 || !deliveries[0].Held {
+		t.Fatal("not held", deliveries)
+	}
+	at := now.Add(31 * 24 * time.Hour)
+	s.Observe(v, at)
+	if deliveries, discarded := view(t, s); len(deliveries) != 0 || discarded != 1 {
+		t.Fatal("announced the incident again after the discard", deliveries, discarded)
+	}
+}
+
+func TestPublicLabelsAcrossWorkspaces(t *testing.T) {
+	s := setup(t)
+	configure := func(workspace string, labels ...string) error {
+		var cfg Config
+		for _, label := range labels {
+			cfg.Publish = append(cfg.Publish, Publication{Provider: "p", Model: label, Label: label, Fields: []PublicField{PublicHealth}})
+		}
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.Execute(workspace, "monitor.configure", raw, now)
+		return err
+	}
+	published := func() string {
+		var labels []string
+		for _, row := range s.Public(now) {
+			labels = append(labels, row.Label)
+		}
+		return strings.Join(labels, ",")
+	}
+
+	// setup publishes "Assistant" for the workspace "tenant".
+	err := configure("second", "Search", "Assistant")
+	var rejected *schema.Error
+	if !errors.As(err, &rejected) || rejected.Field != "/Publish/1/Label" || strings.Contains(rejected.Message+rejected.Hint, "tenant") {
+		t.Fatal("shared label", err)
+	}
+	if published() != "Assistant" {
+		t.Fatal("a rejected configuration changed the page", published())
+	}
+	if err := configure("second", "Search"); err != nil {
+		t.Fatal(err)
+	}
+	if published() != "Assistant,Search" {
+		t.Fatal("unique labels", published())
+	}
+
+	// An earlier version saved one label in several workspaces.
+	for _, id := range []string{"b-workspace", "a-workspace"} {
+		w := s.workspace(id)
+		w.Config.Publish = []Publication{{Provider: "p", Model: id, Label: "Assistant", Fields: []PublicField{PublicHealth}}}
+		w.Services[serviceID("p", id)] = &Service{Updated: now, Failures: map[string]int{"a-workspace": 0, "b-workspace": 1}[id]}
+	}
+	for range 20 {
+		if got := published(); got != "Assistant,Assistant (2),Assistant (3),Search" {
+			t.Fatal("shared labels", got)
+		}
+		rows := s.Public(now)
+		if rows[0].Health != "healthy" || rows[1].Health != "degraded" || rows[2].Health != "unknown" {
+			t.Fatal("unstable attribution", rows)
+		}
+	}
+	// A shared label does not block other changes of its owners.
+	if err := configure("b-workspace", "Assistant", "Images"); err != nil {
+		t.Fatal(err)
+	}
+	if err := configure("b-workspace", "Assistant", "Search"); err == nil {
+		t.Fatal("accepted a new shared label")
+	}
+	// A removed label cannot return while another workspace publishes it.
+	if err := configure("b-workspace", "Images"); err != nil {
+		t.Fatal(err)
+	}
+	if err := configure("b-workspace", "Assistant"); err == nil {
+		t.Fatal("accepted a shared label again")
 	}
 }
