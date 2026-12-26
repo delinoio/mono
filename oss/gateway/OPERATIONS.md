@@ -471,6 +471,7 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 - `TimeoutSeconds` defaults to 120 for the request. A route can specify its own timeout within that deadline. `FirstSeconds` and `IdleSeconds` default to zero (disabled). Set positive `ResourceSeconds` to shorten resource access. Upstream expiry still applies.
 - Response caching is off by default. Enable `StoreResults` only with permission, positive `CacheSeconds` and an explicit model version. Limit retention to eligible non-streaming chat and embedding results. Use `cache.invalidate` to remove cached results.
 - Shadow is off by default. Authorize a specific `ShadowAlias` and `ShadowPercent` from 1 to 100 for eligible chat calls. These extra calls can incur charges. Use `shadow.compare` with optional RFC 3339 `From` and `To` values. For an intentional comparison, `playground` needs a virtual `Token`, `Models` (1–16 aliases), `Text` and `Confirm: true`. Each real call can cost money.
+- In a Realtime session, `IdleSeconds` ends the session only when neither side sends a frame for that long, and `FirstSeconds` limits the wait for the first frame of the provider. These deadlines and the request timeout end an established session with `timeout` and an uncertain outcome.
 
 ### Token prices
 
