@@ -55,7 +55,7 @@ Vendored source, imported skills and bundled fonts retain their original license
 ### Requirements
 
 - Node.js 24.8.0 or newer. If you use nvm, run `nvm install` and `nvm use` from the repository root to select the release pinned in `.nvmrc`.
-- pnpm 10.26.2
+- pnpm 10.34.5
 - The Go toolchain that the root `go.mod` selects (Go 1.26.1 or later)
 - Git 2.32 or newer. The tooling tests that `pnpm test` runs isolate their fixture repositories with `GIT_CONFIG_GLOBAL`, which older Git ignores. See [Installation](docs/repository-workflow-contract.md#installation).
 

@@ -52,7 +52,7 @@ See the [command reference](../../cmds/delino-gateway/README.md#create-a-docker-
 
 ## Start a local installation
 
-To set up the database and the key yourself, use the `delino-gateway` executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with the web console, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run these commands at the repository root and put the Go installation directory for executables on your `PATH`.
+To set up the database and the key yourself, use the `delino-gateway` executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with the web console, use Go 1.26.1 or later, Node.js 24 and pnpm 10.34.5. Run these commands at the repository root and put the Go installation directory for executables on your `PATH`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -155,7 +155,7 @@ The command edits only your user-level configuration and keeps the other setting
 
 See the [CLI guide](../../cmds/delino-gateway/README.md) and [Linux release instructions](packaging/README.md).
 
-To work from a source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run the gateway and workspace tests before submitting changes.
+To work from a source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.34.5. Run the gateway and workspace tests before submitting changes.
 
 ```sh
 pnpm install --frozen-lockfile

@@ -2,7 +2,7 @@
 
 Select `delino-gateway` in a changeset. [Deploy](../../../docs/repository-workflow-contract.md#binary-releases) publishes the archives to GitHub Releases and the tested images to GHCR. The following commands reproduce the build locally without publishing.
 
-Use a clean checkout, Git, tar, Node.js 24, pnpm 10.26.2, the Go toolchain selected by the module and a Docker builder that can run Linux amd64 and arm64 images. Run these commands at the repository root. Pick a new output directory and an unused local version tag.
+Use a clean checkout, Git, tar, Node.js 24, pnpm 10.34.5, the Go toolchain selected by the module and a Docker builder that can run Linux amd64 and arm64 images. Run these commands at the repository root. Pick a new output directory and an unused local version tag.
 
 ```sh
 version=v0.1.0-rc.1
