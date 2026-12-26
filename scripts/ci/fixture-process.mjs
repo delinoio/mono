@@ -237,16 +237,19 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
   // teardown handlers never run and the command or its descendants would keep
   // running in the owner's group. Kill that group once, with no wait, so
   // cleanup is bounded. A process group ID cannot be reused while any member of
-  // the group is alive. The command is such a member until it reports an exit.
-  // After that the group may be empty and its ID may belong to an unrelated
-  // group, so signal it only if the process table still lists a live member.
+  // the group is alive. A command that reported its start is such a member
+  // until it reports an exit. Before the start report the owner can have
+  // spawned the command or not, and after the exit report the group may be
+  // empty. An empty group's ID may belong to an unrelated group, so in both
+  // cases signal it only if the process table still lists a live member.
   // Decide once: never signal from a later event or repeated reap() calls.
   let ownerGroupChecked = false;
   function killOrphanedGroup() {
-    if (ownerGroupChecked || child.pid === undefined) return;
+    if (ownerGroupChecked) return;
     if (!Number.isInteger(owner.pid) || owner.pid <= 1) return;
     ownerGroupChecked = true;
-    if (commandExited && !hasLiveGroupMember(owner.pid)) return;
+    const commandPinsGroup = child.pid !== undefined && !commandExited;
+    if (!commandPinsGroup && !hasLiveGroupMember(owner.pid)) return;
     try {
       // The owner is detached, so its process group ID equals its PID.
       process.kill(-owner.pid, "SIGKILL");
