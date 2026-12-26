@@ -17,8 +17,11 @@ Run TypeScript and natural-language workflows with a shared history of steps, at
 
 ## Domain Contract Documents
 
+- [protos-sandflow-api-contract](protos-sandflow-api-contract.md)
+- [servers-sandflow-api-foundation](servers-sandflow-api-foundation.md)
 - [servers-sandflow-engine](servers-sandflow-engine.md)
 - [servers-sandflow-executor](servers-sandflow-executor.md)
+- [apps-sandflow-console](apps-sandflow-console.md)
 - [packages-sandflow-sdk](packages-sandflow-sdk.md)
 
 ## Cross-Domain Invariants

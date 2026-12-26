@@ -590,5 +590,8 @@
   "devices.kpi.online": "オンラインデバイス",
   "devices.kpi.offline": "オフラインデバイス",
   "devices.kpi.vcpus": "使用中の vCPU",
-  "devices.kpi.memory": "使用中のメモリ"
+  "devices.kpi.memory": "使用中のメモリ",
+  "browser.open": "ブラウザで開く",
+  "browser.continue": "ここで続ける",
+  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。"
 }

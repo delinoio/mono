@@ -27,9 +27,13 @@ Every service uses [Delino Accounts](project-accounts.md) for account management
 
 ## Browser sign-in sessions
 
-The five hosted apps use [delino-auth](packages-delino-auth-foundation.md) to start Logto sign-in on ordinary entry routes after session restoration finds no session. Callback pages, invitation handoffs and SandRun's GitHub setup keep their own recovery flows. Mock builds and builds without a Logto registration keep their existing entry screens.
+The hosted apps use [delino-auth](packages-delino-auth-foundation.md) to start Logto sign-in on ordinary entry routes after session restoration finds no session. Callback pages, invitation handoffs and SandRun's GitHub setup keep their own recovery flows. Mock builds and builds without a Logto registration keep their existing entry screens.
 
-Delino Accounts, Gateway Cloud, OwnSand, SandRun and SandCrew use the same Logto browser storage. The SDK falls back to the legacy sign-in session key when the current key for that application is absent. When the SDK consumes the sign-in session, it clears both keys for that application so revisiting the callback uses the app's idle route. Remove the browser SDK patch when the pinned SDK clears both keys or drops the legacy fallback.
+Delino Accounts, Gateway Cloud, OwnSand, SandRun, SandCrew and SandFlow use the same Logto browser storage. The SDK falls back to the legacy sign-in session key when the current key for that application is absent. When the SDK consumes the sign-in session, it clears both keys for that application so revisiting the callback uses the app's idle route. Remove the browser SDK patch when the pinned SDK clears both keys or drops the legacy fallback.
+
+SandFlow requests `sandflow:use` for `https://sandflow.api.delino.io`. Lino Desktop requests `lino:use` for `https://lino.api.delino.io`. Each uses its own Logto application. Their backends use the grants below for background work and never forward user access tokens to another API.
+
+The [Lino mobile share page](servers-lino-api-foundation.md#mobile-sharing) uses a separate Logto single-page application. It signs in on demand with authorization code and PKCE and requests `lino:share` for the Lino API. The API requires the configured share client ID and this scope together. It returns only the signed-in subject from `GetHome` and only the saved ID from `SaveMemory`. All other procedures are denied, even if the token also has `lino:use`.
 
 ## Token validation
 

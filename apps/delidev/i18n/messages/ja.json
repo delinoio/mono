@@ -76,6 +76,7 @@
   "chat.composer.stop": "停止",
   "chat.composer.send": "送信",
   "chat.options.permissions": "権限",
+  "sessions.kpi.needsInput": "入力待ち",
   "enum.workloadKind.githubJob": "GitHub ジョブ",
   "enum.workloadKind.agentSession": "エージェントセッション",
   "enum.workloadKind.devSession": "開発セッション",
@@ -123,5 +124,18 @@
   "inbox.intro": "入力が必要なエージェントセッションを確認できます。",
   "inbox.empty": "入力が必要なセッションはありません。",
   "console.open": "{product} をブラウザーで開く",
-  "auth.verify": "ブラウザーでこのコードを確認してください。"
+  "auth.verify": "ブラウザーでこのコードを確認してください。",
+  "nav.group.workspace": "ワークスペース",
+  "nav.group.preferences": "環境設定",
+  "shell.organization": "組織",
+  "sessions.kpi.active": "アクティブなセッション",
+  "sessions.kpi.paused": "一時停止中のセッション",
+  "sessions.kpi.ended": "終了したセッション",
+  "requests.kpi.queued": "キュー待ちのリクエスト",
+  "requests.kpi.running": "実行中のリクエスト",
+  "requests.kpi.failed": "失敗したリクエスト",
+  "requests.kpi.ended": "終了したリクエスト",
+  "devices.kpi.online": "オンラインデバイス",
+  "sandboxes.kpi.running": "実行中のサンドボックス",
+  "sandboxes.kpi.paused": "一時停止中のサンドボックス"
 }

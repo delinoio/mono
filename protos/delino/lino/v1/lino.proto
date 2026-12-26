@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package delino.lino.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/delinoio/mono/protos/delino/lino/v1;linov1";
+
+// All operations apply only to the caller's private assistant.
+service LinoService {
+  rpc GetHome(GetHomeRequest) returns (GetHomeResponse);
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+  rpc UpdateTask(UpdateTaskRequest) returns (UpdateTaskResponse);
+  rpc MarkRead(MarkReadRequest) returns (MarkReadResponse);
+  rpc UpdateSettings(UpdateSettingsRequest) returns (UpdateSettingsResponse);
+  rpc ConfigureExecution(ConfigureExecutionRequest) returns (ConfigureExecutionResponse);
+  rpc SaveMemory(SaveMemoryRequest) returns (SaveMemoryResponse);
+  rpc GetMemory(GetMemoryRequest) returns (GetMemoryResponse);
+  rpc ListMemories(ListMemoriesRequest) returns (ListMemoriesResponse);
+  rpc UpdateMemory(UpdateMemoryRequest) returns (UpdateMemoryResponse);
+  rpc DeleteMemory(DeleteMemoryRequest) returns (DeleteMemoryResponse);
+}
+
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  ROLE_USER = 1;
+  ROLE_LINO = 2;
+}
+
+enum TaskStatus {
+  TASK_STATUS_UNSPECIFIED = 0;
+  TASK_STATUS_ACTIVE = 1;
+  TASK_STATUS_PAUSED = 2;
+  TASK_STATUS_STOPPED = 3;
+  TASK_STATUS_COMPLETED = 4;
+}
+
+enum TaskAction {
+  TASK_ACTION_UNSPECIFIED = 0;
+  TASK_ACTION_PAUSE = 1;
+  TASK_ACTION_RESUME = 2;
+  TASK_ACTION_STOP = 3;
+  TASK_ACTION_EDIT = 4;
+}
+
+enum Vendor {
+  VENDOR_UNSPECIFIED = 0;
+  VENDOR_CODEX = 1;
+  VENDOR_CLAUDE = 2;
+}
+
+message Message {
+  string message_id = 1;
+  Role role = 2;
+  string text = 3;
+  repeated string memory_ids = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+message TaskRecord {
+  google.protobuf.Timestamp at = 1;
+  string event = 2;
+  string detail = 3;
+  string session_id = 4;
+}
+
+message Task {
+  string task_id = 1;
+  string condition = 2;
+  TaskStatus status = 3;
+  string last_result = 4;
+  string blocked_reason = 5;
+  string session_id = 6;
+  repeated string memory_ids = 7;
+  google.protobuf.Timestamp last_check = 8;
+  google.protobuf.Timestamp last_success = 9;
+  google.protobuf.Timestamp next_check = 10;
+  google.protobuf.Timestamp deadline = 11;
+  google.protobuf.Timestamp created_at = 12;
+  int32 check_count = 13;
+  repeated TaskRecord history = 14;
+}
+
+message Briefing {
+  string briefing_id = 1;
+  string task_id = 2;
+  string text = 3;
+  string evidence = 4;
+  bool urgent = 5;
+  bool read = 6;
+  google.protobuf.Timestamp created_at = 7;
+  repeated string memory_ids = 8;
+}
+
+message Settings {
+  bool proactive = 1;
+  repeated string topics = 2;
+  int32 max_concurrent = 3;
+  int32 daily_model_turns = 4;
+  int32 daily_research_turns = 5;
+  int32 quiet_start = 6;
+  int32 quiet_end = 7;
+  string time_zone = 8;
+}
+
+message Execution {
+  string organization_id = 1;
+  string runner_profile_id = 2;
+  Vendor vendor = 3;
+}
+
+message Memory {
+  string memory_id = 1;
+  string title = 2;
+  string original = 3;
+  string user_note = 4;
+  string inference = 5;
+  string source_url = 6;
+  string name = 7;
+  string mime_type = 8;
+  string match = 9;
+  int64 size = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+  repeated string related_ids = 13;
+  bool generated = 14;
+  // Device-derived text, separate from the user's own note.
+  string extracted_text = 15;
+}
+
+message GetHomeRequest {}
+message GetHomeResponse {
+  repeated Message messages = 1;
+  repeated Task tasks = 2;
+  repeated Briefing briefings = 3;
+  Settings settings = 4;
+  Execution execution = 5;
+  string user_id = 6;
+  // Pending includes turns with a SandCrew session.
+  int32 pending_count = 7;
+  int32 running_count = 8;
+  // Daily counts reset at midnight UTC.
+  int32 model_turns = 9;
+  int32 research_turns = 10;
+  string blocked_reason = 11;
+}
+
+message SendMessageRequest {
+  string request_id = 1;
+  string text = 2;
+  repeated string memory_ids = 3;
+}
+message SendMessageResponse {
+  Message message = 1;
+}
+
+message UpdateTaskRequest {
+  string task_id = 1;
+  TaskAction action = 2;
+  string condition = 3;
+}
+message UpdateTaskResponse {
+  Task task = 1;
+}
+
+message MarkReadRequest {
+  string briefing_id = 1;
+}
+message MarkReadResponse {}
+
+message UpdateSettingsRequest {
+  Settings settings = 1;
+}
+message UpdateSettingsResponse {
+  Settings settings = 1;
+}
+
+message ConfigureExecutionRequest {
+  string organization_id = 1;
+  string runner_profile_id = 2;
+  Vendor vendor = 3;
+}
+message ConfigureExecutionResponse {
+  Execution execution = 1;
+}
+
+message SaveMemoryRequest {
+  string request_id = 1;
+  string title = 2;
+  string text = 3;
+  string url = 4;
+  string name = 5;
+  string mime_type = 6;
+  // The original file, at most 16 MiB. Never log.
+  bytes content = 7;
+  // Optional device-derived text for searching, at most 8 KiB. Never log.
+  string extracted_text = 8;
+}
+message SaveMemoryResponse {
+  Memory memory = 1;
+}
+
+message GetMemoryRequest {
+  string memory_id = 1;
+}
+message GetMemoryResponse {
+  Memory memory = 1;
+  // Original bytes. Never log.
+  bytes content = 2;
+}
+
+message ListMemoriesRequest {
+  string query = 1;
+}
+message ListMemoriesResponse {
+  repeated Memory memories = 1;
+}
+
+message UpdateMemoryRequest {
+  string memory_id = 1;
+  string title = 2;
+  string text = 3;
+  repeated string related_ids = 4;
+}
+message UpdateMemoryResponse {
+  Memory memory = 1;
+}
+
+message DeleteMemoryRequest {
+  string memory_id = 1;
+}
+message DeleteMemoryResponse {}

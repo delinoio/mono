@@ -6,7 +6,8 @@
 // order of the theme and Rspress styles does not change.
 import "./index.css";
 import "./search-button.css";
-import { forwardRef, type ComponentProps } from "react";
+import { escapeInAppBrowser } from "delino-ui/in-app-browser";
+import { forwardRef, useEffect, type ComponentProps } from "react";
 import {
   useFrontmatter,
   useI18n,
@@ -17,6 +18,7 @@ import {
   withSiteOrigin,
 } from "@rspress/core/runtime";
 import {
+  Layout as BaseLayout,
   HomeFeature as BaseHomeFeature,
   HomeLayout as BaseHomeLayout,
   Link as BaseLink,
@@ -34,6 +36,22 @@ import { localizeCrossSiteHref } from "./cross-site-link";
 export * from "@rspress/core/theme-original";
 export { SwitchAppearance } from "./switch-appearance";
 export { NavHamburger } from "./nav-hamburger";
+
+export function Layout(props: ComponentProps<typeof BaseLayout>) {
+  const lang = useLang();
+  const t = useI18n<Record<string, string>>();
+  useEffect(() => {
+    void escapeInAppBrowser({
+      lang,
+      messages: {
+        "browser.open": t("browser.open"),
+        "browser.continue": t("browser.continue"),
+        "browser.help": t("browser.help"),
+      },
+    });
+  }, [lang, t]);
+  return <BaseLayout {...props} />;
+}
 
 // Rspress 2.1.3 renders the mobile search icon in a click-only div.
 // Keep its desktop button and use a native button for mobile. Remove this

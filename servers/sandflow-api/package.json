@@ -1,0 +1,24 @@
+{
+  "name": "@servers/sandflow-api",
+  "version": "0.0.0",
+  "private": true,
+  "license": "FSL-1.1-ALv2",
+  "deploy": {
+    "target": "vps",
+    "service": "sandflow-api",
+    "hostname": "sandflow.api.delino.io",
+    "port": 8080,
+    "upstreamProtocol": "h2c",
+    "needs": [
+      "@servers/sandrun-api",
+      "@servers/sandcrew-api"
+    ]
+  },
+  "scripts": {
+    "build": "go build -buildvcs=false -o dist/sandflow-api ./cmd/sandflow-api",
+    "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/sandflow-api -- node scripts/dev.mjs",
+    "lint": "go vet ./...",
+    "test": "go test -count=1 ./... && pnpm run test:launcher",
+    "test:launcher": "node --test scripts/dev.test.mjs"
+  }
+}

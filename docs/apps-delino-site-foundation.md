@@ -24,6 +24,8 @@ This contract owns the `delino-site` marketing site at `apps/delino-site/`:
 
 ## Interfaces and Contracts
 
+The browser runs the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers) on the first client render. The prompt uses the page language. Static HTML and Markdown generation do not run the script.
+
 - Production origin: `https://delino.io`. Rspress `base` is `/`.
 - Content languages: English (`lang: "en"`) is the source language. The other languages of the [localization contract](repository-localization-contract.md) use the `/<lang>/` route prefix. See [Localization](#localization).
 
@@ -64,6 +66,10 @@ The site follows the Rspress rules of the [localization contract](repository-loc
 - The full menu screen applies at widths up to 768 CSS pixels. The compact popup applies at widths above 768 and up to 1280 CSS pixels.
 - Compact navigation places each menu after its trigger in keyboard order. The medium popup is a sibling of its trigger. Hover and trigger activation open it. A touch tap on the trigger toggles it, so a second tap closes it and makes its links inert, while a mouse click after hover keeps it open. A canceled touch leaves no state behind, so the next Enter or Space activation on the trigger opens or closes it normally. It stays open while focus is inside. Escape closes it from any focus position and returns focus to the trigger only when focus was inside the popup; when hover opened it while focus stays on a page link, focus stays on that link. Activating a language or other link in the popup with a plain click or Enter closes it, and after Enter focus moves to the trigger of the destination page, so the next Tab reaches the control after the trigger. A link activation that opens another tab or window leaves the popup open: a click with the Control, Meta, Shift or Alt key held, a click with a non-primary button, or a link with a `target` other than the current browsing context. A closed popup adds no Escape listener. The medium popup is at most as tall as the viewport under the sticky header and scrolls inside, so every language choice stays reachable in short viewports. The small menu uses Rspress's screen and scroll lock. Choosing a language in the small menu with Enter closes it through the route change and moves focus to the header button, so the next Tab continues from there; a link activation that opens another tab or window leaves focus and the menu as they are.
 - The site keeps its `nav.darkMode` label in the app catalog. The Rspress theme override uses classes and components from the pinned version. Remove it when the default theme provides a named toggle button with visible focus and puts the medium popup after its trigger.
+
+### Logo
+
+Every language uses the 96 px Delino logo for the favicon and navbar and the 512 px logo for the home page hero and Apple touch icon. The site serves both PNGs from its own origin.
 
 ### Brand colors
 

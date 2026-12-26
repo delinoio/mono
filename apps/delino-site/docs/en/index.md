@@ -13,7 +13,7 @@ hero:
       text: GitHub
       link: https://github.com/delinoio
   image:
-    src: /icon.svg
+    src: /delino-logo.png
     alt: Delino logo
 features:
   - title: Delino Gateway

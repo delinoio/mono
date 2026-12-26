@@ -115,7 +115,7 @@ test("the repository has one version for each native app", () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
   assert.deepEqual(
     check(root).map(({ name }) => name),
-    ["@apps/delidev"],
+    ["@apps/delidev", "@apps/lino"],
   );
 });
 

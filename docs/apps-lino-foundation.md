@@ -1,0 +1,63 @@
+# Lino Desktop interface
+
+## Scope
+
+This contract owns the Lino Desktop frontend in `apps/lino/`, including the `@apps/lino` workspace package, language catalogs, Rsbuild configuration and React source. The [native shell](apps-lino-desktop.md) owns `src-tauri/`. [Computer setup](apps-lino-onboarding.md) owns `src/onboarding/`.
+
+## Runtime and Language
+
+TypeScript and React 19 run inside Tauri. Rsbuild bundles the frontend into the app, so it needs no separate site. The interface uses Delino UI colors, system fonts, light and dark schemes, and the shared language selection and catalog rules. Navigation stays accessible in a narrow window.
+
+## Users and Operators
+
+A person signs in with Delino, chooses how this computer will help and talks to one assistant. The computer can run work for the selected organization, display conversations, or do both.
+
+## Interfaces and Contracts
+
+- The native Logto device flow opens a browser and shows a verification code. Cancel ends the attempt. A plain web browser has no native session or access to commands. A signed-out person can still change the language.
+- The Chat view receives text, pasted or dropped files, links and references to saved material. Save keeps the original without asking for work. Sending a link alone saves it. A user can ask a question with attachments or refer to previous memories. A failed save or send keeps its UUID v7 for retry of the same input.
+- Memories lets the user look up clues, inspect the source, distinguish a user note from an inference, download the original through a save dialog, change a note or title, unlink related material and confirm deletion. Refresh reloads the active search and open original, including changes from another device. Fields with unsaved edits keep their local values. Each original file can be at most 16 MiB. macOS users can opt in per submission to recognize text from shared PNG, JPEG and PDF files. The native shell reads only the selected bytes and the service gets recognized text separately. Failure asks for a retry or a save without recognition. The client can accept a title from a plain URI list comment without fetching remote content.
+- Tasks displays the condition, previous result, last success, gaps, next check and history. Users can edit the condition, pause, resume or stop tracking. Stopping keeps memories.
+- Briefing shows findings and evidence and lets the user mark them read. The settings control research, topics, quiet hours, concurrency and daily budgets. Polling and manual refresh keep unsaved fields and update the rest, including previously saved edits. Saving applies the edits to the latest settings shown. The app keeps the confirmed settings if the next refresh fails. The desktop sends a generic system notification for each unread urgent finding. While delivery is pending, refreshes suppress duplicates. A failed notification retries on the next successful refresh if the finding is still urgent and unread. Successful delivery stores a marker per owner and briefing on this computer to suppress duplicates on restart. Reading a finding grants no permission to act.
+- My computer explains the installation and access boundaries before setup, shows progress, provides recovery, and keeps pausing new work separate from stopping an individual task. Removal requires a new confirmation after a review of affected local data. Removing Lino from My computer keeps OwnSand and its work by default. Account and billing links open Delino Accounts.
+- Refresh assistant data while signed in. A failed refresh keeps the last successful view and offers a retry. Signing out, or losing the session, discards the in-memory query cache and drafts for that session.
+
+### Share from a phone
+
+On browsers that register an installed [Web Share Target](https://developer.chrome.com/docs/capabilities/web-apis/web-share-target), open `https://lino.api.delino.io/share/` and install Lino. Send text, a link or files to Lino from another app. The [Lino API](servers-lino-api-foundation.md) serves the small standalone client from `servers/lino-api/internal/share/assets/` so the browser can call Connect on the same origin. It uses browser modules and no third-party scripts. It has no desktop privileges.
+
+A service worker scoped to `/share/` intercepts the multipart POST to `/share/receive`. It accepts at most 24 files, 16 MiB each and 32 MiB in total. It stores an encrypted draft in the browser's Cache API for the sign-in redirect. Only the receiving tab retains the decryption key after it clears the initial URL fragment. Never put the original or a credential in a query parameter. Expire drafts after 15 minutes, remove expired encrypted entries on the next visit, and discard them after cancellation or successful save. A browser that bypasses the worker may send the POST to the host. The server rejects it without processing or retaining its body.
+
+The Logto SPA uses authorization code with PKCE, a one-time state and the redirect URI `https://lino.api.delino.io/share/`. Request `openid` and `lino:share` for `https://lino.api.delino.io`. Keep the access token in memory. Get the account ID from the authenticated Lino API. Save only on explicit confirmation of the contents and account. Bind retries to that owner and reuse one UUID v7 per original. A partial failure can leave confirmed originals saved. Retrying finishes the remaining saves. The share target never starts work, executes content or fetches a shared link.
+
+## Storage
+
+The service keeps conversation state and originals under the signed-in owner. The webview keeps draft files in memory until sent, discarded or signed out. Language selection uses `delino.language`. Computer settings follow the setup contract.
+
+## Security
+
+The session handle selects the signed-in session in the native process. Only that process attaches Logto bearer tokens to allowed Connect procedures. Treat chat, assistant output and memory data as plain text. Open external HTTPS links only on user action. Never evaluate content, grant access to the host, or run attachments. Require confirmation for destructive operations. All dialogs close with Escape.
+
+## Logging
+
+Log failures by operation and machine-readable code. Exclude request bodies, messages, addresses, filenames, credentials and other personal data.
+
+## Build and Test
+
+Use `pnpm --filter @apps/lino dev` for the webview frontend and `pnpm --filter @apps/lino tauri dev` for the native app. The development origin matches the shell's dev URL. Run the package's `typecheck`, `test` and `build` scripts. Unit tests use Rstest and Happy DOM. Run `pnpm --filter @servers/lino-api test:launcher` for the phone share client. On a supported phone, install the share target, send a file and a link, check the owner after sign-in and test cancellation before saving. Validate the native browser sign-in, tray, file picker, installation and removal on each supported platform before distribution.
+
+## Dependencies and Integrations
+
+The app uses the generated Lino, OwnSand, SandRun and SandCrew Connect bindings, React Query, the Tauri API, Delino UI and Delino i18n. The app uses English source text and all registered translations.
+
+## Change Triggers
+
+Update the native contract and IPC bindings together. Keep the Lino API and frontend contracts consistent when a procedure, role or permission changes.
+
+## References
+
+- [Lino](project-lino.md)
+- [Lino API](servers-lino-api-foundation.md)
+- [Repository defaults](repository-defaults.md)
+- [Authentication](repository-auth-contract.md)
+- [Localization](repository-localization-contract.md)

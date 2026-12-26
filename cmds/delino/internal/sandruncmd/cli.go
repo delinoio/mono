@@ -232,7 +232,7 @@ func (a *app) warningLine(format string, args ...any) []byte {
 
 func (a *app) registerGlobals(fs *flag.FlagSet) {
 	fs.StringVar(&a.g.apiURL, "api-url", a.g.apiURL, "API origin (env "+EnvAPIURL+")")
-	fs.StringVar(&a.g.org, "org", a.g.org, "organization ID (env "+EnvOrganization+"; default: the organization of 'delino sandrun org use')")
+	fs.StringVar(&a.g.org, "org", a.g.org, "organization ID (env "+EnvOrganization+"; default: the organization saved by 'delino sandrun org use')")
 	fs.StringVar(&a.g.output, "output", a.g.output, "output format: text or json")
 	fs.Var(&noColorFlag{target: &a.g.noColor}, "no-color", "disable ANSI color (env "+EnvNoColor+")")
 	fs.BoolVar(&a.g.verbose, "verbose", a.g.verbose, "write structured debug logs to standard error")
@@ -574,15 +574,15 @@ Commands:
 	fmt.Fprint(w, `
 Global flags:
   --api-url URL        API origin (env SANDRUN_API_URL, default https://sandrun.api.delino.io)
-  --org ID             organization (env SANDRUN_ORG, default: 'delino sandrun org use')
+  --org ID             organization (env SANDRUN_ORG, default: saved by 'delino sandrun org use')
   --output text|json   output format (default text)
   --no-color           disable ANSI color (env NO_COLOR)
   --verbose            write structured debug logs to standard error
 
 Authentication: SANDRUN_API_KEY selects a personal API key, which works only
 for 'delino sandrun session' and 'delino sandrun mcp'; otherwise the CLI uses
-the sign-in of 'delino login'. Credentials are read from standard input or from the
-file of a --*-file flag, never from command-line arguments.
+the sign-in from 'delino login'. Credentials are read from standard input or from the
+file named by a --*-file flag, never from command-line arguments.
 `)
 	return w.Err
 }

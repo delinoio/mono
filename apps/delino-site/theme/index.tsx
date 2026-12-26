@@ -6,7 +6,8 @@
 // order of the theme and Rspress styles does not change.
 import "./index.css";
 import "./nav-focus.css";
-import { forwardRef, type ComponentProps } from "react";
+import { escapeInAppBrowser } from "delino-ui/in-app-browser";
+import { forwardRef, useEffect, type ComponentProps } from "react";
 import {
   useFrontmatter,
   useI18n,
@@ -18,6 +19,7 @@ import {
 } from "@rspress/core/runtime";
 import {
   HomeBackground,
+  Layout as BaseLayout,
   HomeFeature as BaseHomeFeature,
   HomeFooter,
   type HomeLayout as BaseHomeLayout,
@@ -32,6 +34,22 @@ export * from "@rspress/core/theme-original";
 export { HomeHero };
 export { NavHamburger } from "./nav-hamburger";
 export { SwitchAppearance } from "./switch-appearance";
+
+export function Layout(props: ComponentProps<typeof BaseLayout>) {
+  const lang = useLang();
+  const t = useI18n<Record<string, string>>();
+  useEffect(() => {
+    void escapeInAppBrowser({
+      lang,
+      messages: {
+        "browser.open": t("browser.open"),
+        "browser.continue": t("browser.continue"),
+        "browser.help": t("browser.help"),
+      },
+    });
+  }, [lang, t]);
+  return <BaseLayout {...props} />;
+}
 
 // Rspress emits the synthetic 404 page only as HTML. Remove this override
 // when the default hint stops advertising Markdown for that page.

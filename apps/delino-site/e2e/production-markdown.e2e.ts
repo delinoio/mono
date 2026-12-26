@@ -530,6 +530,32 @@ async function checkHomeOutline(outDir: string) {
   }
 }
 
+async function checkLogos(outDir: string) {
+  for (const name of ["delino-logo-96.png", "delino-logo.png"]) {
+    assert.deepEqual(
+      await readFile(join(outDir, name)),
+      await readFile(join(appDirectory, "../../assets", name)),
+      name,
+    );
+  }
+  for (const lang of languages) {
+    const file = homeRoute(lang) + ".html";
+    const html = await readFile(join(outDir, file), "utf8");
+    assert.match(
+      html,
+      /<link\b[^>]*rel="icon"[^>]*href="\/delino-logo-96\.png"/,
+      file,
+    );
+    assert.match(
+      html,
+      /<link\b[^>]*rel="apple-touch-icon"[^>]*href="\/delino-logo\.png"/,
+      file,
+    );
+    assert.match(html, /<img\b[^>]*src="\/delino-logo-96\.png"/, file);
+    assert.match(html, /<img\b[^>]*src="\/delino-logo\.png"/, file);
+  }
+}
+
 async function checkMarkdownDiscovery(outDir: string) {
   await checkNotFoundPages(outDir);
 
@@ -791,6 +817,7 @@ describe("production Markdown discovery", () => {
           timeout: 60_000,
         },
       );
+      await checkLogos(outDir);
       await checkMarkdownDiscovery(outDir);
       await checkMarkdownPreambles(outDir, ["index.md"]);
       await checkSitemap(outDir);

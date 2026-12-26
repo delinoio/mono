@@ -586,7 +586,7 @@ func deviceRows(ds []*ownsandv1.Device) [][]string {
 func (a *app) deviceList(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	page := addPageFlags(fs)
-	state := fs.String("state", "", "state filter: online, offline or removed")
+	state := fs.String("state", "", "only devices in this state: online, offline or removed")
 	if _, err := a.positional(fs, args); err != nil {
 		return err
 	}
@@ -935,8 +935,8 @@ func (a *app) snapshotGet(ctx context.Context, name string, args []string) error
 func (a *app) snapshotList(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	page := addPageFlags(fs)
-	sandbox := fs.String("sandbox", "", "source sandbox filter")
-	device := fs.String("device", "", "device filter")
+	sandbox := fs.String("sandbox", "", "only snapshots of this sandbox")
+	device := fs.String("device", "", "only snapshots on this device")
 	if _, err := a.positional(fs, args); err != nil {
 		return err
 	}

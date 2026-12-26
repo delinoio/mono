@@ -1725,7 +1725,7 @@ test("repository deployables use the documented targets", () => {
   const result = plan(status(...all), packages);
   assert.deepEqual(
     result.servers.map((d) => d.target),
-    ["fly", "fly", "vps", "fly", "fly"],
+    ["fly", "fly", "vps", "fly", "fly", "vps", "vps"],
   );
   assert.deepEqual(
     result.servers.map((d) => [
@@ -1778,6 +1778,22 @@ test("repository deployables use the documented targets", () => {
         "h2c",
         "none",
       ],
+      [
+        "@servers/lino-api",
+        "lino-api",
+        "lino.api.delino.io",
+        "8080",
+        "h2c",
+        "none",
+      ],
+      [
+        "@servers/sandflow-api",
+        "sandflow-api",
+        "sandflow.api.delino.io",
+        "8080",
+        "h2c",
+        "none",
+      ],
     ],
   );
   // The billing rollout deploys accounts-api before ownsand-api.
@@ -1799,6 +1815,16 @@ test("repository deployables use the documented targets", () => {
     ["@servers/sandrun-api"],
   );
   assert.deepEqual(
+    packages.find((p) => p.manifest.name === "@servers/lino-api").manifest
+      .deploy.needs,
+    ["@servers/sandcrew-api"],
+  );
+  assert.deepEqual(
+    packages.find((p) => p.manifest.name === "@servers/sandflow-api").manifest
+      .deploy.needs,
+    ["@servers/sandrun-api", "@servers/sandcrew-api"],
+  );
+  assert.deepEqual(
     result.staticSites.map((d) => [d.name, d.project, d.output]),
     [
       ["@apps/accounts", "delino-accounts", "apps/accounts/dist"],
@@ -1807,6 +1833,7 @@ test("repository deployables use the documented targets", () => {
       ["@apps/gateway-cloud", "gateway-console", "apps/gateway-cloud/dist"],
       ["@apps/ownsand", "ownsand-console", "apps/ownsand/dist"],
       ["@apps/sandcrew", "sandcrew-console", "apps/sandcrew/dist"],
+      ["@apps/sandflow", "sandflow-console", "apps/sandflow/dist"],
       ["@apps/sandrun", "sandrun-console", "apps/sandrun/dist"],
     ],
   );

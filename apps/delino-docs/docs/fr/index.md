@@ -13,7 +13,7 @@ hero:
       text: delino.io
       link: https://delino.io
   image:
-    src: /icon.svg
+    src: /delino-logo.png
     alt: Logo de Delino
 features:
   - title: Delino Gateway

@@ -141,6 +141,8 @@ const tsPackages = [
   "sandrun",
   "sandcrew",
   "byoa",
+  "sandflow",
+  "lino",
 ];
 
 function listingParent(t, symlinked) {

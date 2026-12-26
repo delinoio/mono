@@ -7,7 +7,7 @@
 - **ゲスト OS の OwnSand ベースイメージ：** デバイスにインストールしたイメージです。
 - **OwnSand テンプレート：** ツールをインストールしたサンドボックスのディスクを保存したものです。
 
-OwnSand 用にビルドする Linux ベースイメージには、BusyBox しか含まれていません。開発セッションのテストには十分ですが、GitHub Actions ジョブ、通常のビルドには不十分です。まず、Debian や Ubuntu などの[より大きな Linux イメージを用意](/ja/guide/ownsand/larger-linux-image)してください。次に、テンプレートを使ってツールを追加します。
+OwnSand 用にビルドする Linux ベースイメージには、BusyBox しか含まれていません。開発セッションのテストには十分ですが、GitHub Actions ジョブや通常のビルドには不十分です。まず、Debian や Ubuntu などの[より大きな Linux イメージを用意](/ja/guide/ownsand/larger-linux-image)してください。次に、テンプレートを使ってツールを追加します。
 
 ## 作業の種類ごとの要件
 

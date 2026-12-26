@@ -1,0 +1,42 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "dev": {
+      "passThroughEnv": [
+        "ADDR",
+        "DATABASE_URL",
+        "RUN_MIGRATIONS",
+        "LOGTO_ISSUER",
+        "LOGTO_JWKS_URL",
+        "LOGTO_TOKEN_ENDPOINT",
+        "SHARE_LOGTO_APP_ID",
+        "SANDCREW_M2M_CLIENT_ID",
+        "SANDCREW_M2M_CLIENT_SECRET",
+        "SANDCREW_API_ORIGIN",
+        "OTEL_*",
+        "PYROSCOPE_*",
+        "SENTRY_*",
+        "TMPDIR",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR"
+      ]
+    },
+    "build": {
+      "cache": false,
+      "passThroughEnv": ["CGO_ENABLED", "GOOS", "GOARCH", "TMPDIR"]
+    },
+    "lint": { "cache": false },
+    "test:launcher": { "cache": false, "passThroughEnv": ["TMPDIR"] },
+    "test": {
+      "cache": false,
+      "passThroughEnv": ["LINO_TEST_DATABASE_URL", "TMPDIR"]
+    }
+  }
+}

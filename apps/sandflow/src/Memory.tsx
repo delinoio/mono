@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useMutation, useInfiniteQuery } from "@connectrpc/connect-query";
+import { Button, ButtonVariant } from "delino-ui/button";
+import {
+  WorkflowService,
+  type Memory,
+} from "@delino/sandflow-protos/v1/sandflow_pb";
+import { useState } from "react";
+import { useI18n } from "./i18n.ts";
+import { DateTime, More, pagination, Problem, useRefresh } from "./ui.tsx";
+
+const methods = WorkflowService.method;
+
+export function MemoryPanel({ workflowId }: { workflowId: string }) {
+  const { t, lang } = useI18n();
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const current = useInfiniteQuery(
+    methods.listMemory,
+    { workflowId, pageToken: "" },
+    pagination,
+  );
+  const matches = useInfiniteQuery(
+    methods.listMemory,
+    { workflowId, query: search, pageToken: "" },
+    { ...pagination, enabled: !!search },
+  );
+  const revisions = search ? matches : current;
+  const [draft, edit] = useState<Pick<Memory, "markdown" | "revision">>();
+  const latest = current.data?.pages[0]?.memories[0];
+  const history =
+    revisions.data?.pages
+      .flatMap((p) => p.memories)
+      .filter((m) => m.markdown) ?? [];
+  const text = draft?.markdown ?? latest?.markdown ?? "";
+  const revision = draft?.revision ?? latest?.revision ?? 0;
+  const refresh = useRefresh();
+  const save = useMutation(methods.saveMemory, { onSuccess: refresh });
+  function submit(markdown: string) {
+    if (!save.isPending)
+      save.mutate(
+        { workflowId, revision, markdown },
+        { onSuccess: () => edit(undefined) },
+      );
+  }
+  return (
+    <div className="stack">
+      <small>{t("memoryHint")}</small>
+      <Problem error={save.error ?? current.error} />
+      {current.data && (
+        <>
+          <label>
+            Markdown
+            <textarea
+              autoFocus
+              rows={9}
+              value={text}
+              disabled={save.isPending}
+              onChange={(e) => edit({ revision, markdown: e.target.value })}
+            />
+          </label>
+          {draft && revision !== (latest?.revision ?? 0) && (
+            <p role="alert">{t("changed")}</p>
+          )}
+          <div className="row">
+            <Button
+              disabled={!draft || save.isPending || !text.trim()}
+              onClick={() => submit(text)}
+            >
+              {t("save")}
+            </Button>
+            {draft && (
+              <Button
+                variant={ButtonVariant.Secondary}
+                disabled={save.isPending}
+                onClick={() => edit(undefined)}
+              >
+                {t("discard")}
+              </Button>
+            )}
+            {latest?.markdown && (
+              <Button
+                variant={ButtonVariant.Danger}
+                disabled={save.isPending}
+                onClick={() => {
+                  if (window.confirm(t("deleteConfirm"))) submit("");
+                }}
+              >
+                {t("delete")}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+      <hr />
+      <h2>{t("history")}</h2>
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          setSearch(query.trim());
+        }}
+      >
+        <input
+          className="grow"
+          type="search"
+          value={query}
+          maxLength={512}
+          aria-label={t("search")}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            if (!e.target.value) setSearch("");
+          }}
+        />
+        <Button type="submit" variant={ButtonVariant.Secondary}>
+          {t("search")}
+        </Button>
+      </form>
+      {search && <Problem error={matches.error} />}
+      {revisions.isPending ? (
+        <p role="status">{t("loading")}</p>
+      ) : history.length ? (
+        history.map((m) => (
+          <details key={m.revision}>
+            <summary>
+              #{m.revision.toLocaleString(lang)} ·{" "}
+              <DateTime value={m.createdAt} />
+            </summary>
+            <pre>{m.markdown}</pre>
+          </details>
+        ))
+      ) : (
+        <small>{t("empty")}</small>
+      )}
+      <More list={revisions} />
+    </div>
+  );
+}

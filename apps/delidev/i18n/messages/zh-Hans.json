@@ -76,6 +76,7 @@
   "chat.composer.stop": "停止",
   "chat.composer.send": "发送",
   "chat.options.permissions": "权限",
+  "sessions.kpi.needsInput": "等待输入",
   "enum.workloadKind.githubJob": "GitHub 作业",
   "enum.workloadKind.agentSession": "智能体会话",
   "enum.workloadKind.devSession": "开发会话",
@@ -123,5 +124,18 @@
   "inbox.intro": "查看需要您回复的智能体会话。",
   "inbox.empty": "没有需要您回复的会话。",
   "console.open": "在浏览器中打开 {product}",
-  "auth.verify": "请在浏览器中确认此代码。"
+  "auth.verify": "请在浏览器中确认此代码。",
+  "nav.group.workspace": "工作区",
+  "nav.group.preferences": "偏好设置",
+  "shell.organization": "组织",
+  "sessions.kpi.active": "活动会话",
+  "sessions.kpi.paused": "已暂停会话",
+  "sessions.kpi.ended": "已结束会话",
+  "requests.kpi.queued": "排队中的请求",
+  "requests.kpi.running": "运行中的请求",
+  "requests.kpi.failed": "失败的请求",
+  "requests.kpi.ended": "已结束的请求",
+  "devices.kpi.online": "在线设备",
+  "sandboxes.kpi.running": "运行中的沙箱",
+  "sandboxes.kpi.paused": "已暂停的沙箱"
 }

@@ -85,6 +85,7 @@
 - [Control plane foundation](servers-ownsand-api-foundation.md)
 - [Device agent and guest helper foundation](cmds-ownsand-agent-foundation.md)
 - [Local device management](cmds-ownsand-local-management.md)
+- [Independent service installers](cmds-ownsand-packaging.md)
 - [Signed Linux images](cmds-ownsand-linux-image.md)
 - [Command-line interface foundation](cmds-ownsand-cli-foundation.md)
 - [Web console foundation](apps-ownsand-console-foundation.md)
@@ -111,9 +112,23 @@
 ### sandflow
 
 - [Project index](project-sandflow.md)
+- [protos-sandflow-api-contract](protos-sandflow-api-contract.md)
+- [servers-sandflow-api-foundation](servers-sandflow-api-foundation.md)
 - [servers-sandflow-engine](servers-sandflow-engine.md)
 - [servers-sandflow-executor](servers-sandflow-executor.md)
+- [apps-sandflow-console](apps-sandflow-console.md)
 - [packages-sandflow-sdk](packages-sandflow-sdk.md)
+
+### lino
+
+- [Project index](project-lino.md)
+- [protos-lino-api-contract](protos-lino-api-contract.md)
+- [servers-lino-api-foundation](servers-lino-api-foundation.md)
+- [servers-lino-assistant](servers-lino-assistant.md)
+- [servers-lino-memory](servers-lino-memory.md)
+- [apps-lino-foundation](apps-lino-foundation.md)
+- [apps-lino-desktop](apps-lino-desktop.md)
+- [apps-lino-onboarding](apps-lino-onboarding.md)
 
 ### byoa
 

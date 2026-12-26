@@ -1192,5 +1192,8 @@
   "field.configuration": "Configuração",
   "field.backupPassword": "Senha do backup",
   "field.encryptedArchive": "Arquivo criptografado",
-  "field.sourceWorkspaceIdForAn": "ID do workspace de origem para um destino vazio"
+  "field.sourceWorkspaceIdForAn": "ID do workspace de origem para um destino vazio",
+  "browser.open": "Abrir no navegador",
+  "browser.continue": "Continuar aqui",
+  "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo."
 }

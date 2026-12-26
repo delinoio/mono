@@ -16,6 +16,8 @@ People with a Delino account who route model requests through Gateway Cloud or m
 
 ## Interfaces and Contracts
 
+Before automatic sign-in, run the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers). Sign-in callbacks stay in the original browser.
+
 The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
 
 Offer only the management actions in `src/actions.ts`. The API must permit each of them. Agent runs, Health, Configuration, invitations, member roles, service accounts and local sessions are unavailable. The top bar shows `Cloud` and links to [Delino Accounts](https://accounts.delino.io).

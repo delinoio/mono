@@ -73,7 +73,7 @@ export interface Messages {
 export const defaultMessages: Messages = {
   setupTitle: "Choose an agent",
   loading: "Looking for your agents",
-  noAgents: "This version of BYOA supports no agent.",
+  noAgents: "This version of BYOA does not support any agents.",
   checkAgain: "Check again",
   setUp: "Set up",
   update: "Update",
@@ -138,7 +138,7 @@ export const defaultMessages: Messages = {
       case ErrorCode.LOGIN_FAILED:
         return `${agent} did not complete the login. Try again.`;
       case ErrorCode.LOGIN_IN_PROGRESS:
-        return "Another window already logs in. Complete that login first.";
+        return "Another window is already logging in. Complete that login first.";
       default:
         return `${agent} did not respond. Check again, then retry.`;
     }
@@ -152,7 +152,7 @@ export const defaultMessages: Messages = {
 
   reasoning: "Reasoning",
   output: "Output",
-  truncated: "This was too long and is not complete.",
+  truncated: "This was too long, so only part of it is shown.",
   toolAction: (kind) => {
     switch (kind) {
       case ToolKind.READ:

@@ -1,0 +1,57 @@
+# Lino Desktop computer setup
+
+## Scope
+
+The setup controller in `apps/lino/src/onboarding/` connects the signed-in user's computer to the independent OwnSand service. It prepares the execution settings that the Lino service uses when the desktop is closed.
+
+## Runtime and Language
+
+The React frontend calls the generated TypeScript Connect clients over the native unary transport. The native shell owns authentication, installation and local service access. Setup runs only on a user action. Refresh reads device status without changing it.
+
+## Users and Operators
+
+A signed-in user chooses chat, execution, or both. An OwnSand owner or administrator can register a device and change its limits. Only the owner can link a billing account. A computer without a supported hypervisor and a computer registered to another organization can use chat.
+
+## Interfaces and Contracts
+
+- Chat needs no local OwnSand installation. It leaves an existing service and its running jobs alone.
+- Read all OwnSand memberships. When the user has none, create a personal organization. A single owner-only organization needs no selection. Require a choice for multiple organizations or a shared organization. Accept an OwnSand invitation only on request. Warn that other OwnSand members can use the sandboxes. A conflicting local registration or pending enrollment never authorizes a replacement. An existing Lino execution link identifies the device pool for an additional computer.
+- Read `GetBillingStatus`. If unlinked, offer the owner's linkable billing accounts and link only the selected account. Block setup until OwnSand allows use. Send the user to [Delino Accounts](https://accounts.delino.io) for subscriptions and credit.
+- Install or repair the independent package when needed. Reuse a registration in the selected organization. Resume an interrupted enrollment with the original token. If that token is missing or explicitly rejected, ask for one replacement for the same organization and device key. Provision the Linux image through the native shell. For fresh devices with zero limits, apply the agreed limits. Preserve existing limits unless the user changes them. The default is two vCPUs, 4096 MiB of memory and 32 GiB of disk.
+- Wait for the device to report the Linux image. Create a short-lived test sandbox with a UUID v7 idempotency key and placement restricted to this device. Confirm that it reaches `RUNNING` and delete it. A lost create response uses the matching request lookup. A maximum lifetime bounds any remaining test sandbox.
+- Find a SandRun organization linked to this OwnSand organization. For first setup, create a private SandRun organization and link it with a dedicated OwnSand key. Use `create_only` to protect an existing link. Never reuse an unlinked shared organization. Provision the Linux `lino-assistant` dev session profile with outbound networking and no maximum lifetime. Preserve unrelated profiles and settings. Check that SandCrew allows the profile. Send the user to SandCrew settings if there is no user vendor credential. Send only the organization ID, profile ID and vendor to `ConfigureExecution`.
+- Show removal impact before passing the service's confirmation value to uninstall. Cancel leaves the service in place. Pausing changes admission of new work only.
+
+## Storage
+
+The app stores non-secret mode, limits and device selection per Logto subject on this computer. These preferences have no authority. A new session rechecks local service state. SandRun stores the encrypted OwnSand key. SandCrew owns model credentials. Before requesting local enrollment, the app records the selected organization for this user. If the reply is lost, setup binds that intent to the device reported for the same organization on retry. It clears the marker after checking or initializing the limits. The native shell manages pending enrollment credentials.
+
+## Security
+
+The native transport binds each request to a signed-in session, an allowed procedure and a fixed API origin. Only short-lived setup operations receive the values returned by token or key creation. Never persist them in the webview. Recheck organization and device identity before local changes. Changing sessions invalidates in-flight work.
+
+## Logging
+
+Show fixed failure codes in the UI. Do not log raw RPC errors, device contents, invitations, enrollment tokens, API keys or vendor credentials.
+
+## Build and Test
+
+Run the Lino app type check and frontend tests. Cover chat-only use, billing, organization isolation, retry, registration reuse, resource limits, test cleanup and execution settings with in-process Connect services. Native acceptance also needs a supported Mac and Windows host, a subscribed account and signed artifacts.
+
+## Dependencies and Integrations
+
+Setup uses the existing OwnSand, SandRun, SandCrew and Lino Connect bindings. The API resources require `ownsand:use`, `sandrun:use`, `sandcrew:use` and `lino:use` respectively.
+
+## Change Triggers
+
+Keep the desktop transport allowlist, the frontend, the service packages and the relevant public API contracts in sync with setup changes.
+
+## References
+
+- [Lino](project-lino.md)
+- [Repository defaults](repository-defaults.md)
+- [Authentication](repository-auth-contract.md)
+- [Billing](repository-billing-contract.md)
+- [OwnSand](protos-ownsand-api-contract.md)
+- [SandRun](protos-sandrun-api-contract.md)
+- [SandCrew](protos-sandcrew-api-contract.md)

@@ -43,6 +43,9 @@ async function fixture(t, crates = []) {
     writeFileSync(file, content, options);
     return file;
   };
+  // The fixtures use CommonJS commands even when the test temporary
+  // directory is inside a workspace that defaults to ES modules.
+  write("bin/package.json", JSON.stringify({ type: "commonjs" }));
   const tool = (name, script) =>
     write(`bin/${name}`, `#!${process.execPath}\n${script}`, { mode: 0o755 });
 
@@ -365,5 +368,27 @@ test(
       );
       assert.ok(text.includes(original.trim()));
     }
+  },
+);
+
+test(
+  "keeps the native package and notices of each app separate",
+  unixOnly,
+  async (t) => {
+    const { workspace, commands, buildThirdPartyLicenses, npmLicenses } =
+      await fixture(t);
+    const directory = join(workspace, "apps", "lino");
+    buildThirdPartyLicenses("build", "aarch64-apple-darwin", {
+      product: "Lino",
+      crate: "lino",
+      directory,
+    });
+    assert.match(commands()[0], /--package=lino /);
+    const rust = readFileSync(
+      join(directory, "src-tauri", "licenses", "rust.txt"),
+      "utf8",
+    );
+    assert.match(rust, /^Lino contains the Rust crates/);
+    assert.match(npmLicenses([], "Lino"), /^The user interface of Lino /);
   },
 );

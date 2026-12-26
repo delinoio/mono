@@ -334,6 +334,7 @@ func runAddRelease(args []string, logger *slog.Logger) error {
 	binary := fs.String("binary", "", "executable name")
 	platformList := fs.String("platforms", "", "comma-separated <GOOS>-<GOARCH> list")
 	artifacts := fs.String("artifacts", "", "directory with the executables")
+	installers := fs.Bool("installers", false, "include signed macOS and Windows installers")
 	urlPrefix := fs.String("url-prefix", "", "download URL of the release assets")
 	out := fs.String("out", "", "new manifest")
 	if err := parseFlags(fs, args, "version", "binary", "platforms", "artifacts", "url-prefix", "out"); err != nil {
@@ -382,6 +383,7 @@ func runAddRelease(args []string, logger *slog.Logger) error {
 		Binary:      *binary,
 		Platforms:   ps,
 		ArtifactDir: *artifacts,
+		Installers:  *installers,
 		URLPrefix:   *urlPrefix,
 	})
 	if err != nil {

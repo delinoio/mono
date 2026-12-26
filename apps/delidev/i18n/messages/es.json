@@ -76,6 +76,7 @@
   "chat.composer.stop": "Detener",
   "chat.composer.send": "Enviar",
   "chat.options.permissions": "Permisos",
+  "sessions.kpi.needsInput": "Requiere respuesta",
   "enum.workloadKind.githubJob": "Trabajo de GitHub",
   "enum.workloadKind.agentSession": "Sesión de agente",
   "enum.workloadKind.devSession": "Sesión de desarrollo",
@@ -123,5 +124,18 @@
   "inbox.intro": "Consulte las sesiones de agentes que necesitan su respuesta.",
   "inbox.empty": "Ninguna sesión necesita su respuesta.",
   "console.open": "Abrir {product} en el navegador",
-  "auth.verify": "Confirme este código en su navegador."
+  "auth.verify": "Confirme este código en su navegador.",
+  "nav.group.workspace": "Espacio de trabajo",
+  "nav.group.preferences": "Preferencias",
+  "shell.organization": "Organización",
+  "sessions.kpi.active": "Sesiones activas",
+  "sessions.kpi.paused": "Sesiones en pausa",
+  "sessions.kpi.ended": "Sesiones finalizadas",
+  "requests.kpi.queued": "Solicitudes en cola",
+  "requests.kpi.running": "Solicitudes en ejecución",
+  "requests.kpi.failed": "Solicitudes fallidas",
+  "requests.kpi.ended": "Solicitudes finalizadas",
+  "devices.kpi.online": "Dispositivos en línea",
+  "sandboxes.kpi.running": "Sandboxes en ejecución",
+  "sandboxes.kpi.paused": "Sandboxes en pausa"
 }

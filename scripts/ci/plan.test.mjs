@@ -368,7 +368,13 @@ test("files that tooling tests read select those tests", async (t) => {
       "scripts/ci/imported-skills.mjs",
       ["scripts/ci/imported-skills.test.mjs", workspaceNode],
     ],
+    [
+      "apps/lino/src-tauri/tauri.conf.json",
+      ["scripts/ci/native-version.test.mjs"],
+    ],
     ["servers/accounts-api/scripts/dev.mjs", [workspaceNode]],
+    ["servers/lino-api/scripts/dev.mjs", [workspaceNode]],
+    ["servers/sandflow-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/ownsand-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/sandrun-api/scripts/dev.mjs", [workspaceNode]],
   ]) {

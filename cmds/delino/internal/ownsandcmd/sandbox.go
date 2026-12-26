@@ -35,7 +35,7 @@ func (f *multiFlag) String() string { return "" }
 func (f *multiFlag) Set(v string) error {
 	k, val, ok := strings.Cut(v, "=")
 	if !ok || k == "" {
-		return fmt.Errorf("--%s wants key=value", f.name)
+		return fmt.Errorf("--%s must be key=value", f.name)
 	}
 	if f.m == nil {
 		f.m = map[string]string{}
@@ -72,8 +72,8 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	memory := fs.Int64("memory", 0, "memory in MiB (required)")
 	disk := fs.Int64("disk", 0, "disk in GiB (required)")
 	device := fs.String("device", "", "device ID")
-	hostOS := fs.String("os", "", "host OS filter: linux, macos or windows")
-	arch := fs.String("arch", "", "architecture filter: amd64 or arm64")
+	hostOS := fs.String("os", "", "use only a device with this host OS: linux, macos or windows")
+	arch := fs.String("arch", "", "use only a device with this architecture: amd64 or arm64")
 	network := fs.String("network", "", "network mode: outbound (default) or none; Windows sources (--image windows, or a Windows-backed --snapshot or --template) require an explicit --network none")
 	wait := fs.Bool("wait", true, "wait until the sandbox is running, paused, failed or deleted")
 	labels := &multiFlag{name: "label"}
@@ -255,8 +255,8 @@ func (a *app) sandboxResume(ctx context.Context, name string, args []string) err
 func (a *app) sandboxList(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	page := addPageFlags(fs)
-	device := fs.String("device", "", "device filter")
-	state := fs.String("state", "", "state filter")
+	device := fs.String("device", "", "only sandboxes on this device")
+	state := fs.String("state", "", "only sandboxes in this state")
 	ended := fs.Bool("include-ended", false, "include deleted and failed sandboxes")
 	if _, err := a.positional(fs, args); err != nil {
 		return err

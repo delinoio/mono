@@ -1,0 +1,125 @@
+#!/bin/bash
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# The package carries the agent as a script resource so Installer cannot
+# replace a self-updated executable before the version checks.
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+umask 077
+
+fail() { echo "OwnSand: $*" >&2; exit 1; }
+[[ "$3" == / && "$(uname -m)" == arm64 ]] || fail "Use the startup volume of an Apple silicon Mac."
+src="$(cd "$(dirname "$0")" && pwd)"
+helpers=/Library/PrivilegedHelperTools
+label=io.delino.ownsand-agent
+plist="/Library/LaunchDaemons/$label.plist"
+agent="$helpers/$label"
+state="/Library/Application Support/ownsand-agent"
+owner="$(stat -f %u /dev/console)"
+[[ "$owner" =~ ^[0-9]+$ && "$owner" -ge 501 ]] || fail "Log in to the Mac and try again."
+version="$("$src/ownsand-agent" version)"
+check_version() {
+  [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Cannot verify the installed OwnSand version."
+  local -a package current
+  local i
+  IFS=. read -r -a package <<< "$version"
+  IFS=. read -r -a current <<< "$1"
+  for i in 0 1 2; do
+    if (( 10#${package[i]} > 10#${current[i]} )); then return 0; fi
+    (( 10#${package[i]} == 10#${current[i]} )) || fail "Download OwnSand $1 or later to repair this installation."
+  done
+}
+check_version "$version"
+[[ ! -L "$helpers" ]] || fail "Invalid privileged helper directory."
+[[ -d "$helpers" ]] || install -d -o root -g wheel -m 755 "$helpers"
+work="$(mktemp -d "$helpers/.ownsand.XXXXXXXX")"
+trap 'rm -rf "$work"' EXIT
+old="$agent"
+# The package keeps the last launch definition in the protected helper
+# directory. A missing job must not redirect an adopted CLI installation
+# to a new state directory.
+backup="$helpers/$label.plist"
+definition="$plist"
+if [[ ! -e "$definition" && ! -L "$definition" && -f "$backup" ]]; then
+  definition="$backup"
+fi
+if [[ -e "$definition" || -L "$definition" ]]; then
+  [[ -f "$definition" && ! -L "$definition" && "$(stat -f %u "$definition")" == 0 ]] || fail "Invalid service definition."
+  [[ "$(plutil -extract Label raw "$definition")" == "$label" ]] || fail "Unexpected service label."
+  [[ "$(plutil -extract ProgramArguments.1 raw "$definition")" == run ]] || fail "Unexpected service command."
+  [[ "$(plutil -extract ProgramArguments.2 raw "$definition")" == --service-manager && "$(plutil -extract ProgramArguments.3 raw "$definition")" == launchd ]] || fail "Unexpected service arguments."
+  if plutil -extract ProgramArguments.4 raw "$definition" >/dev/null 2>&1; then fail "Unexpected service arguments."; fi
+  old="$(plutil -extract ProgramArguments.0 raw "$definition")"
+  if plutil -extract EnvironmentVariables.OWNSAND_AGENT_STATE_DIR raw "$definition" > "$work/state" 2>/dev/null; then
+    state="$(cat "$work/state")"
+  fi
+  # Preserve the CLI's environment, including the configured state directory.
+  cp "$definition" "$work/daemon"
+else
+  env -i PATH="$PATH" "$src/ownsand-agent" service print > "$work/daemon"
+fi
+# macOS plutil can insert at an array index even with -replace. Replace
+# the validated array as a unit until all supported versions replace an
+# existing indexed item without shifting the remaining arguments.
+plutil -replace ProgramArguments -json "[\"$agent\",\"run\",\"--service-manager\",\"launchd\"]" "$work/daemon"
+[[ "$state" == /* && "$state" != / && ! -L "$state" ]] || fail "Invalid agent state directory."
+if [[ -d "$state" ]]; then
+  [[ "$(stat -f %u "$state")" == 0 && "$(stat -f %Lp "$state")" == 700 ]] || fail "Expected private, root-owned agent state."
+else
+  install -d -o root -g wheel -m 700 "$state"
+fi
+check_installed() {
+  if [[ -f "$state/package-version" ]]; then check_version "$(cat "$state/package-version")"; fi
+  if [[ -f "$state/status.json" ]]; then check_version "$(plutil -extract agent_version raw "$state/status.json")"; fi
+  if [[ -f "$state/agent.json" ]] && pending="$(plutil -extract pending_update.target_version raw "$state/agent.json" 2>/dev/null)"; then
+    check_version "$pending"
+  fi
+  local -a binaries=("$agent")
+  if [[ "$old" != "$agent" ]]; then binaries+=("$old"); fi
+  for binary in "${binaries[@]}"; do
+    [[ -f "$binary" ]] || continue
+    # Never run an operator-chosen path as root. Inspect a private copy
+    # only after checking the signer against this package's agent.
+    cp "$binary" "$work/current"
+    team="$(codesign -dv --verbose=4 "$src/ownsand-agent" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+    [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || fail "Missing OwnSand signing team."
+    if codesign --verify --strict -R="anchor apple generic and identifier \"$label\" and certificate leaf[subject.OU] = \"$team\"" "$work/current"; then
+      chmod 700 "$work/current"
+      check_version "$("$work/current" version)"
+    elif [[ ! -s "$state/status.json" && ! -s "$state/package-version" ]]; then
+      fail "Cannot establish the installed version. Check the service before repair."
+    fi
+    rm "$work/current"
+  done
+}
+check_installed
+install -m 755 "$src/ownsand-agent" "$work/agent"
+install -m 755 "$src/uninstall" "$work/uninstall"
+chmod 644 "$work/daemon"
+install -m 600 "$work/daemon" "$work/backup"
+# Reopening the same package must not restart VMs on a healthy service.
+if [[ -s "$state/desktop-owner" && -s "$state/package-version" ]] &&
+  cmp -s "$work/agent" "$agent" && cmp -s "$work/daemon" "$plist" &&
+  cmp -s "$work/uninstall" "$helpers/io.delino.ownsand-uninstall" &&
+  cmp -s "$work/backup" "$backup" && [[ -S /var/run/ownsand-agent.sock ]] &&
+  launchctl print "system/$label" 2>/dev/null | grep 'state = running' >/dev/null; then
+  exit 0
+fi
+if launchctl print "system/$label" >/dev/null 2>&1; then
+  launchctl bootout "system/$label"
+  # An update may have been published while setup was preparing the files.
+  trap 'launchctl bootstrap system "$plist" || true; rm -rf "$work"' EXIT
+  check_installed
+fi
+if [[ ! -e "$state/desktop-owner" ]]; then
+  printf '%s\n' "$owner" > "$work/owner"
+  install -m 600 "$work/owner" "$state/desktop-owner"
+fi
+printf '%s\n' "$version" > "$work/version"
+install -m 600 "$work/version" "$state/package-version"
+mv -f "$work/agent" "$agent"
+mv -f "$work/uninstall" "$helpers/io.delino.ownsand-uninstall"
+mv -f "$work/backup" "$backup"
+mv -f "$work/daemon" "$plist"
+launchctl enable "system/$label"
+launchctl bootstrap system "$plist"
+trap 'rm -rf "$work"' EXIT
