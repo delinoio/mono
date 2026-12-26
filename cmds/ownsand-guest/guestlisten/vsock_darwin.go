@@ -34,3 +34,7 @@ func acceptNonblockOS(fd int) (int, unix.Sockaddr, error) {
 	}
 	return nfd, sa, nil
 }
+
+// admitVsockPeer admits every peer on a macOS guest. The listener restricts
+// peers on Linux guests only.
+var admitVsockPeer = func(uint32) bool { return true }

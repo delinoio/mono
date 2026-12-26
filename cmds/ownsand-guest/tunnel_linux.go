@@ -153,6 +153,7 @@ func startTunnelWith(spec tunnelSpec, deps tunnelDeps, logger *slog.Logger) (<-c
 		tapFile.Close()
 		return nil, fmt.Errorf("tunnel: listen: %w", err)
 	}
+	reportRejectedPeers(l, logger)
 	if err := deps.writeResolver(resolverPath, []byte("nameserver "+spec.gateway.String()+"\n")); err != nil {
 		l.Close()
 		tapFile.Close()

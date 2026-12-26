@@ -86,12 +86,79 @@ func requireVsockLoopback(t *testing.T) {
 	}
 }
 
+// A guest-local process reaches the helper only through the loopback
+// transport. The listener closes that connection before it can reach the
+// service.
+func TestVsockLoopbackPeerIsRejected(t *testing.T) {
+	requireVsockLoopback(t)
+
+	l, err := listenVsock(vsockPortAny)
+	if err != nil {
+		t.Fatalf("listenVsock: %v", err)
+	}
+	defer l.Close()
+	rejected := make(chan uint32, 1)
+	ReportRejectedPeers(l, func(cid uint32) { rejected <- cid })
+	accepted := make(chan error, 1)
+	go func() {
+		c, err := l.Accept()
+		if err == nil {
+			_ = c.Close()
+		}
+		accepted <- err
+	}()
+
+	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatalf("open vsock loopback client socket: %v", err)
+	}
+	defer unix.Close(fd)
+	port := l.Addr().(*VsockAddr).Port
+	if err := unix.Connect(fd, &unix.SockaddrVM{CID: unix.VMADDR_CID_LOCAL, Port: port}); err != nil {
+		t.Fatalf("connect vsock loopback client to VMADDR_CID_LOCAL port %d: %v", port, err)
+	}
+	select {
+	case cid := <-rejected:
+		if cid != unix.VMADDR_CID_LOCAL {
+			t.Errorf("rejected peer CID = %d, want %d", cid, unix.VMADDR_CID_LOCAL)
+		}
+	case err := <-accepted:
+		t.Fatalf("Accept returned for a loopback peer: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for the rejection of the loopback peer")
+	}
+	timeout := unix.NsecToTimeval((5 * time.Second).Nanoseconds())
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &timeout); err != nil {
+		t.Fatalf("set the client receive timeout: %v", err)
+	}
+	if n, err := unix.Read(fd, make([]byte, 1)); n > 0 || errors.Is(err, unix.EAGAIN) {
+		t.Fatalf("read of the rejected client = %d, %v; want a closed connection", n, err)
+	}
+
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-accepted:
+		if err == nil {
+			t.Fatal("Accept returned a connection after Close")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timeout waiting for Accept to end after Close")
+	}
+}
+
 // TestVsockLoopback needs the vsock loopback transport (CID 1) of the host
 // kernel; it skips when the host has none. A stream carries no message
 // boundaries, so the payload is read to its full length and one case delivers
 // it in two writes.
 func TestVsockLoopback(t *testing.T) {
 	requireVsockLoopback(t)
+	// The test carries data over the loopback transport, whose peer the
+	// listener rejects in a guest.
+	admit := admitVsockPeer
+	admitVsockPeer = func(cid uint32) bool { return cid == unix.VMADDR_CID_LOCAL }
+	t.Cleanup(func() { admitVsockPeer = admit })
 
 	cases := []struct {
 		name   string
