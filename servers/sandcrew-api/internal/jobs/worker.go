@@ -46,6 +46,8 @@ type worker struct {
 	flushing                                       sync.Mutex
 	stopCollector                                  context.CancelFunc
 	collecting                                     chan struct{}
+	// collected is the DevRevision of the session when the collector started.
+	collected int64
 }
 
 func signal(c chan struct{}) {
@@ -180,24 +182,37 @@ func maxTime(a, b time.Time) time.Time {
 
 // collect keeps one collector while the dev session runs. A collector goes on
 // while the sandbox is PAUSING, because events can still arrive.
+//
+// Only a new attach ends the catch up after a resume. A collector that started
+// before the server read the resume can be attached already, with a stream that
+// stays open, so another collector replaces it.
 func (w *worker) collect(ctx context.Context, cur *sessions.Session) {
 	if cur != nil {
 		switch cur.DevState {
 		case sandrunv1.RequestState_REQUEST_STATE_RUNNING:
 			if w.collecting != nil {
-				return
+				if !cur.Runtime.CatchingUp || cur.Runtime.DevRevision == w.collected {
+					return
+				}
+				w.r.Log.InfoContext(ctx, "collector_replaced", append(cur.Attrs(), "reason", "RESUMED")...)
+				w.stop()
 			}
 			c := &collector.Collector{Svc: w.r.Sessions, ID: w.id, LagInterval: w.r.Intervals.Lag,
 				Flush: func() { signal(w.flush) }, Poll: func() { signal(w.poll) }}
 			run, stop := context.WithCancel(ctx)
 			done := make(chan struct{})
-			w.stopCollector, w.collecting = stop, done
+			w.stopCollector, w.collecting, w.collected = stop, done, cur.Runtime.DevRevision
 			go func() { defer close(done); c.Run(run) }()
 			return
 		case sandrunv1.RequestState_REQUEST_STATE_PAUSING:
 			return
 		}
 	}
+	w.stop()
+}
+
+// stop ends the collector and waits for it.
+func (w *worker) stop() {
 	if w.collecting != nil {
 		w.stopCollector()
 		<-w.collecting
