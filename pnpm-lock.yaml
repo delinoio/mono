@@ -226,9 +226,9 @@ importers:
 
   apps/delino-gateway-cloud:
     dependencies:
-      '@apps/delino-gateway':
+      '@apps/gateway':
         specifier: workspace:*
-        version: link:../../oss/gateway/console
+        version: link:../gateway
       '@bufbuild/protobuf':
         specifier: 2.16.0
         version: 2.16.0
@@ -333,6 +333,49 @@ importers:
       portless:
         specifier: 0.18.1
         version: 0.18.1
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  apps/gateway:
+    dependencies:
+      delino-i18n:
+        specifier: workspace:*
+        version: link:../../packages/delino-i18n
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@rsbuild/core':
+        specifier: 2.3.10
+        version: 2.3.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(happy-dom@21.0.4)
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      '@types/react':
+        specifier: 19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.4)
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -690,49 +733,6 @@ importers:
       '@types/node':
         specifier: 24.19.4
         version: 24.19.4
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  oss/gateway/console:
-    dependencies:
-      delino-i18n:
-        specifier: workspace:*
-        version: link:../../../packages/delino-i18n
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-    devDependencies:
-      '@rsbuild/core':
-        specifier: 2.3.10
-        version: 2.3.10
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
-      '@rstest/core':
-        specifier: 0.12.6
-        version: 0.12.6(happy-dom@21.0.4)
-      '@testing-library/dom':
-        specifier: 10.4.2
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 24.19.4
-        version: 24.19.4
-      '@types/react':
-        specifier: 19.3.4
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.4)
-      happy-dom:
-        specifier: 21.0.4
-        version: 21.0.4
       typescript:
         specifier: 6.0.3
         version: 6.0.3

@@ -148,13 +148,13 @@ Use slog, metrics and traces with request IDs and outcome codes. Exclude bodies,
 
 ## Build and Test
 
-Run `go test -race ./cmds/delino-gateway/... ./oss/gateway/... ./protos/delino/gateway/...` from the root. Set `DELINO_GATEWAY_TEST_DATABASE_URL` to a disposable PostgreSQL database for the integration tests. Exercise replica races against an isolated PostgreSQL database. Keep live accounts separate from mock and Hybrid peer checks.
+Run `go test -race ./apps/gateway ./cmds/delino-gateway/... ./oss/gateway/... ./protos/delino/gateway/...` from the root. Set `DELINO_GATEWAY_TEST_DATABASE_URL` to a disposable PostgreSQL database for the integration tests. Exercise replica races against an isolated PostgreSQL database. Keep live accounts separate from mock and Hybrid peer checks.
 
 Use `pnpm dev` to start the Gateway with the workspace or `pnpm exec turbo run dev:gateway` to start it alone. Both tasks use the [shared development launcher](repository-environment-contract.md#local-development-injection). If the repository root contains `.infisical.yaml`, the launcher loads the [installation settings](../oss/gateway/OPERATIONS.md#installation-and-environment) from `/gateway` in the Infisical `dev` environment. An export failure stops either task. Without the file, both tasks use the shell environment.
 
 If `DATABASE_URL` or `MASTER_KEY` is missing or blank after this step, the workspace task skips the Gateway and the standalone task fails. Both tasks report build and server failures to Turbo.
 
-Both tasks use [Portless](repository-environment-contract.md#frontend-development-urls) for the API and console at `https://gateway.oss.localhost`. With `PORTLESS=0` or direct `dev:app`, the listener defaults to `127.0.0.1:13800`. The standalone executable keeps its installation default. Turbo builds the [console bundle](apps-delino-gateway-contract.md#build-and-test) before launching the Gateway. If you call `dev:app` directly, run `pnpm --filter @apps/delino-gateway build` first.
+Both tasks use [Portless](repository-environment-contract.md#frontend-development-urls) for the API and console at `https://gateway.oss.localhost`. With `PORTLESS=0` or direct `dev:app`, the listener defaults to `127.0.0.1:13800`. The standalone executable keeps its installation default. Turbo builds the [console bundle](apps-delino-gateway-contract.md#build-and-test) before launching the Gateway. If you call `dev:app` directly, run `pnpm --filter @apps/gateway build` first.
 
 Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./oss/gateway/catalog` to refresh the inventory and the models.dev snapshot at candidate time and review changes against the source catalogs. Tests must use a local server instead of models.dev. Use pinned OpenAI, Anthropic and Gemini clients against two local replicas for native request and response checks. Follow the [SDK rehearsal](../oss/gateway/acceptance/README.md) and [packaging checks](../oss/gateway/packaging/README.md) on a clean revision.
 

@@ -34,7 +34,7 @@ const shellEnv = {
 // task declares none, so Turbo's strict mode removes every shell variable.
 const expectedPassThroughEnv = {
   // Turbo reports the pass-through list sorted.
-  "@apps/delino-gateway#dev": null,
+  "@apps/gateway#dev": null,
   "@delino-gateway/gateway#dev": [
     "ADDR",
     "AUDIT_TTL",
@@ -438,8 +438,8 @@ test("workspace glob comments preserve the app configs and dev tasks", async (t)
         "apps/delidev",
         "apps/delino-accounts",
         "apps/delino-docs",
-        "oss/gateway/console",
         "apps/delino-site",
+        "apps/gateway",
         "apps/ownsand",
         "apps/sandrun",
       ]) {

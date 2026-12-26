@@ -9,7 +9,7 @@ import {
   formatNumber,
   formatRelativeTime,
   useCopyState,
-} from "@apps/delino-gateway/embed";
+} from "@apps/gateway/embed";
 import { createClient } from "@connectrpc/connect";
 import {
   useInfiniteQuery,
