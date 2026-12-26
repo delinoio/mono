@@ -57,7 +57,7 @@ var noticeText = ttemplate.Must(ttemplate.New("text").Parse(`Billing account "{{
 Manage billing:
 {{.Link}}
 
-You receive this email as an owner or admin of the billing account.
+You are receiving this email because you are an owner or admin of the billing account.
 `))
 
 var noticeHTML = template.Must(template.New("html").Parse(`<!doctype html>
@@ -66,7 +66,7 @@ var noticeHTML = template.Must(template.New("html").Parse(`<!doctype html>
 <p>Billing account <strong>{{.Name}}</strong></p>
 {{range .Lines}}<p>{{.}}</p>
 {{end}}<p><a href="{{.Link}}">Manage billing</a></p>
-<p>You receive this email as an owner or admin of the billing account.</p>
+<p>You are receiving this email because you are an owner or admin of the billing account.</p>
 </body>
 </html>
 `))

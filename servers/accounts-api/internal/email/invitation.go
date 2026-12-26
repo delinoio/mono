@@ -41,12 +41,12 @@ type invitationData struct {
 	Expires string
 }
 
-var invitationText = ttemplate.Must(ttemplate.New("text").Parse(`You are invited to the Delino billing account "{{.Name}}" as {{.Role}}.
+var invitationText = ttemplate.Must(ttemplate.New("text").Parse(`You are invited to join the Delino billing account "{{.Name}}" with the {{.Role}} role.
 
 Accept the invitation:
 {{.Link}}
 
-The invitation expires on {{.Expires}}. Sign in with the email address that received this message to accept it.
+The invitation expires on {{.Expires}}. To accept it, sign in with the email address that received this message.
 
 If you did not expect this invitation, you can ignore this email.
 `))
@@ -54,9 +54,9 @@ If you did not expect this invitation, you can ignore this email.
 var invitationHTML = template.Must(template.New("html").Parse(`<!doctype html>
 <html lang="en">
 <body style="font-family: sans-serif; line-height: 1.5;">
-<p>You are invited to the Delino billing account <strong>{{.Name}}</strong> as {{.Role}}.</p>
+<p>You are invited to join the Delino billing account <strong>{{.Name}}</strong> with the {{.Role}} role.</p>
 <p><a href="{{.Link}}">Accept the invitation</a></p>
-<p>The invitation expires on {{.Expires}}. Sign in with the email address that received this message to accept it.</p>
+<p>The invitation expires on {{.Expires}}. To accept it, sign in with the email address that received this message.</p>
 <p>If you did not expect this invitation, you can ignore this email.</p>
 </body>
 </html>
