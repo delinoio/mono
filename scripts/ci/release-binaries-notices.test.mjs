@@ -20,26 +20,10 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { skip } from "./fixture-release-binaries.mjs";
+
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = join(root, "scripts/ci/release-binaries.sh");
-const bashVersion = spawnSync(
-  "bash",
-  ["-c", 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'],
-  { encoding: "utf8" },
-)
-  .stdout?.trim()
-  .split(" ")
-  .map(Number) ?? [0, 0];
-const hasJq = spawnSync("sh", ["-c", "command -v jq"]).status === 0;
-function skipReason() {
-  if (process.platform === "win32") return "the release scripts run on Linux";
-  if (!hasJq) return "jq is not installed";
-  if (bashVersion[0] < 4 || (bashVersion[0] === 4 && bashVersion[1] < 4)) {
-    return `the release scripts need Bash 4.4 or newer, found ${bashVersion.join(".")}`;
-  }
-  return false;
-}
-const skip = skipReason();
 
 function binary(name, dir, platforms, cgoPlatforms) {
   return {
