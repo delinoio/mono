@@ -1,5 +1,16 @@
 # @servers/sandrun-api
 
+## 0.5.0
+
+### Minor Changes
+
+- 633a42e: Retire vendor-initiated agent sessions. Before upgrading, drain external sessions and remove their profiles and integrations using the previous release. SandCrew continues to use dev sessions and GitHub Actions continues to use self-hosted runners.
+
+### Patch Changes
+
+- a6225e5: Deploy Accounts, Gateway Cloud, SandRun and SandCrew on Fly.io in Ashburn while keeping OwnSand and its relay on the existing server. Preserve existing public API domains.
+- 18ca7a3: Release the instance lease inside the shared shutdown deadline. Before, a database delete that waited could extend the lease worker shutdown, and delay the HTTP drain, by up to five seconds.
+
 ## 0.4.1
 
 ### Patch Changes

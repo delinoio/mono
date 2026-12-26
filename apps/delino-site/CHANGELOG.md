@@ -1,5 +1,12 @@
 # @apps/delino-site
 
+## 0.2.4
+
+### Patch Changes
+
+- 570a6bb: Address users formally ("usted") in the Spanish consoles, app and website.
+- 633a42e: Update the SandRun guides for GitHub Actions runners and dev sessions. Remove instructions for retired vendor integrations.
+
 ## 0.2.3
 
 ### Patch Changes

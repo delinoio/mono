@@ -1,5 +1,11 @@
 # byoa
 
+## 0.2.1
+
+### Patch Changes
+
+- 4e92a5e: Do not write an ACP request or notification that reaches the writer after the connection closed. The call now reports the closed connection.
+
 ## 0.2.0
 
 ### Minor Changes

@@ -1,5 +1,12 @@
 # @servers/gateway-api
 
+## 0.7.2
+
+### Patch Changes
+
+- f4b196e: Apply tool policies to the `web_search_options` field of Chat Completions requests. The gateway checks it as a tool with the name and type `web_search`, so a policy that does not allow this tool now rejects the request before the provider call.
+- a6225e5: Deploy Accounts, Gateway Cloud, SandRun and SandCrew on Fly.io in Ashburn while keeping OwnSand and its relay on the existing server. Preserve existing public API domains.
+
 ## 0.7.1
 
 ### Patch Changes

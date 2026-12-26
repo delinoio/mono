@@ -1,5 +1,13 @@
 # @servers/accounts-api
 
+## 0.3.1
+
+### Patch Changes
+
+- a6225e5: Deploy Accounts, Gateway Cloud, SandRun and SandCrew on Fly.io in Ashburn while keeping OwnSand and its relay on the existing server. Preserve existing public API domains.
+- 1242be1: Read stable service identifiers with one shared lookup in the configuration and the billing code. No behavior changes.
+- 8bc41a0: Move the billing code for refunds, disputes, and pending adjustments to its own file. The behavior does not change.
+
 ## 0.3.0
 
 ### Minor Changes

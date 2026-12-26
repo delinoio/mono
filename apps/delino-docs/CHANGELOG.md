@@ -1,5 +1,16 @@
 # @apps/delino-docs
 
+## 0.5.2
+
+### Patch Changes
+
+- 8a3f856: Update the BYOA guides for `byoa@0.2.0`: the release downloads, the Tauri versions, the Go import path and the npm package version.
+- 71682ca: Describe the `delino` command in the OwnSand and SandRun guides and on the download page.
+- 7cc015b: Address readers formally in the Spanish and Simplified Chinese SandRun guides.
+- a78cf43: Update the Gateway source link in the guides after the move to `oss-servers/`.
+- d9b4844: Describe pausing and resuming a dev session and runner profiles without a maximum TTL in the SandRun guides, and update the CLI reference to version 0.1.
+- 633a42e: Update the SandRun guides for GitHub Actions runners and dev sessions. Remove instructions for retired vendor integrations.
+
 ## 0.5.1
 
 ### Patch Changes
