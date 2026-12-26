@@ -29,7 +29,16 @@ import { PageHeader } from "delino-ui/page-header";
 import { Select, SelectOption } from "delino-ui/select";
 import { StatCard, StatGrid, StatTone } from "delino-ui/stat-card";
 import { Textarea } from "delino-ui/textarea";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { pages, uuidV7 } from "../api.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { hrefOf, Link, navigate } from "../router.tsx";
@@ -480,6 +489,7 @@ export function Chat({
     [organizationId, sessionId],
   );
   const [message, setMessage] = useState("");
+  const composerRef = useRef<HTMLFormElement>(null);
   const ids = useRequestIds();
   const client = useQueryClient();
   const metadata = useRpc(SessionService.method.getSession, target, {
@@ -585,6 +595,7 @@ export function Chat({
           events={events.data}
           pending={action.isPending}
           active={active}
+          composerRef={composerRef}
           answer={(permissionRequestId, optionId) =>
             action.mutate({ permissionRequestId, optionId })
           }
@@ -593,6 +604,7 @@ export function Chat({
       {action.isError ? <Failure error={action.error} /> : null}
       {active ? (
         <form
+          ref={composerRef}
           className="composer"
           onSubmit={(e) => {
             e.preventDefault();
@@ -636,25 +648,56 @@ function optionVariant(kind: PermissionOptionKind): ButtonVariant {
   return ButtonVariant.Secondary;
 }
 
+// Keep following while the end of the transcript stays near the unobstructed viewport edge.
+const FOLLOW_SLACK_PX = 32;
+// Account for the sticky composer bottom offset (12px) and chat-page gap (16px).
+const COMPOSER_CLEARANCE_PX = 28;
+
 function Transcript({
   events,
   pending,
   active,
+  composerRef,
   answer,
 }: {
   events: TranscriptEvent[];
   pending: boolean;
   active: boolean;
+  composerRef: RefObject<HTMLFormElement | null>;
   answer: (id: string, option: string) => void;
 }) {
   const { t } = useI18n();
-  const list = useRef<HTMLOListElement>(null);
-  useEffect(() => {
-    const el = list.current;
-    if (el && typeof el.scrollIntoView === "function") {
-      el.lastElementChild?.scrollIntoView({ block: "nearest" });
+  const end = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const composerOffset = useCallback(() => {
+    const composer = composerRef.current;
+    if (!composer) return 0;
+    return composer.getBoundingClientRect().height + COMPOSER_CLEARANCE_PX;
+  }, [composerRef]);
+  const followEnd = useCallback(() => {
+    const marker = end.current;
+    if (!following.current || !marker) return;
+    marker.style.scrollMarginBlockEnd = `${composerOffset()}px`;
+    if (typeof marker.scrollIntoView === "function") {
+      marker.scrollIntoView({ block: "end" });
     }
-  }, [events.length]);
+  }, [composerOffset]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const marker = end.current;
+      if (!marker) return;
+      following.current =
+        marker.getBoundingClientRect().top <=
+        window.innerHeight - composerOffset() + FOLLOW_SLACK_PX;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [composerOffset]);
+
+  useLayoutEffect(() => {
+    followEnd();
+  }, [events.length, followEnd]);
 
   const answered = new Set(
     events.flatMap(({ event }) =>
@@ -781,9 +824,10 @@ function Transcript({
   }
   flush();
   return rows.length ? (
-    <ol className="chat-stream" ref={list}>
-      {rows}
-    </ol>
+    <div className="chat-transcript">
+      <ol className="chat-stream">{rows}</ol>
+      <div ref={end} aria-hidden="true" />
+    </div>
   ) : (
     <EmptyState title={t("chat.transcript.empty")} />
   );

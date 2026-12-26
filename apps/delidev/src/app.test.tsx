@@ -353,3 +353,118 @@ test("switches organizations from the unified top bar switcher", async () => {
   expect(await screen.findByText("Platform deploy")).toBeTruthy();
   expect(window.location.hash).toBe("#/sessions/org-2");
 });
+
+test("stops auto-scrolling the chat transcript while the user scrolled up", async () => {
+  const backend = signedIn({
+    GetSession: () => ({
+      session: {
+        sessionId: "s",
+        label: "Long output",
+        state: "SESSION_STATE_RUNNING",
+      },
+    }),
+    SendMessage: () => ({}),
+    ListSessionEvents: (body) => {
+      const after = body.afterSequence;
+      if (after === "1") {
+        return {
+          events: [
+            {
+              sequence: "2",
+              agentMessageChunk: { content: { text: "\nSecond chunk" } },
+            },
+          ],
+        };
+      }
+      if (after === "2") {
+        return {
+          events: [
+            {
+              sequence: "3",
+              agentMessageChunk: { content: { text: "\nThird chunk" } },
+            },
+          ],
+        };
+      }
+      if (after === "3") {
+        return {
+          events: [
+            {
+              sequence: "4",
+              agentMessageChunk: { content: { text: "\nFourth chunk" } },
+            },
+          ],
+        };
+      }
+      return {
+        events: [
+          {
+            sequence: "1",
+            agentMessageChunk: { content: { text: "First chunk" } },
+          },
+        ],
+        nextSequence: "1",
+      };
+    },
+  });
+  const scrollCalls: Array<ScrollIntoViewOptions | boolean | undefined> = [];
+  const originalScrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (arg) {
+    scrollCalls.push(arg);
+  };
+  try {
+    const view = renderApp(backend, "#/sessions/org/s");
+    expect(await screen.findByText(/First chunk/)).toBeTruthy();
+    expect(await screen.findByText(/Second chunk/)).toBeTruthy();
+    const initialCalls = scrollCalls.length;
+    expect(initialCalls).toBeGreaterThan(0);
+
+    const transcript = view.container.querySelector(".chat-transcript");
+    const marker = transcript?.lastElementChild as HTMLElement | null;
+    expect(marker).toBeTruthy();
+
+    // Simulate scrolling up so the transcript end is below the viewport.
+    marker!.getBoundingClientRect = () =>
+      ({
+        top: window.innerHeight + 240,
+        bottom: window.innerHeight + 240,
+        left: 0,
+        right: 0,
+        width: 0,
+        height: 0,
+        x: 0,
+        y: window.innerHeight + 240,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    fireEvent.scroll(window);
+
+    // Trigger an event refetch and verify auto-scroll does not fire.
+    const field = screen.getByLabelText("Message") as HTMLTextAreaElement;
+    fireEvent.input(field, { target: { value: "Check" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/Third chunk/)).toBeTruthy();
+    expect(scrollCalls.length).toBe(initialCalls);
+
+    // Scroll back near the bottom and verify auto-scroll resumes on the next update.
+    marker!.getBoundingClientRect = () =>
+      ({
+        top: window.innerHeight - 200,
+        bottom: window.innerHeight - 200,
+        left: 0,
+        right: 0,
+        width: 0,
+        height: 0,
+        x: 0,
+        y: window.innerHeight - 200,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    fireEvent.scroll(window);
+
+    fireEvent.input(field, { target: { value: "Follow again" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(/Fourth chunk/)).toBeTruthy();
+    expect(scrollCalls.length).toBe(initialCalls + 1);
+  } finally {
+    Element.prototype.scrollIntoView = originalScrollIntoView;
+  }
+});

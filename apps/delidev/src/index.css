@@ -594,6 +594,10 @@ code {
   font-size: 14px;
 }
 
+.chat-transcript {
+  min-width: 0;
+}
+
 .chat-stream {
   display: flex;
   flex-direction: column;
