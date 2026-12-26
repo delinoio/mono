@@ -27,4 +27,16 @@ describe("mock ownership transfer to the caller", () => {
     );
     expect(error.code).toBe(Code.PermissionDenied);
   });
+
+  // The control plane authorizes before it validates the target as well.
+  test("authorizes the owner before it validates the target", async () => {
+    const transport = createMockTransport({ userId: ADMIN });
+    const error = await errorOf(
+      createClient(OrganizationService, transport).transferOwnership({
+        organizationId,
+        userId: "",
+      }),
+    );
+    expect(error.code).toBe(Code.PermissionDenied);
+  });
 });
