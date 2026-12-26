@@ -121,8 +121,9 @@ func IsConnectionKind(kind ownsandv1.DataFrameKind) bool {
 
 // PayloadKind returns the kind that the payload of f names, or UNSPECIFIED
 // when no payload is set, the payload is a typed nil wrapper (a nil
-// pointer held in the oneof interface, which decoding never produces but a
-// hand-built frame can), or the payload is unknown to this schema version.
+// pointer held in the oneof interface) or a wrapper that holds a nil
+// message (decoding produces neither, but a hand-built frame can), or the
+// payload is unknown to this schema version.
 func PayloadKind(f *ownsandv1.DataFrame) ownsandv1.DataFrameKind {
 	payload := f.GetPayload()
 	if payload == nil {
@@ -131,6 +132,13 @@ func PayloadKind(f *ownsandv1.DataFrame) ownsandv1.DataFrameKind {
 	// Every oneof wrapper is a pointer to a struct, so a typed nil is a nil
 	// pointer value; the type switch below would otherwise match it.
 	if v := reflect.ValueOf(payload); v.Kind() == reflect.Pointer && v.IsNil() {
+		return ownsandv1.DataFrameKind_DATA_FRAME_KIND_UNSPECIFIED
+	}
+	// A wrapper can also hold a nil message. Marshaling would turn it into a
+	// present, empty message, so it must count as absent before encoding.
+	m := f.ProtoReflect()
+	field := m.WhichOneof(m.Descriptor().Oneofs().ByName("payload"))
+	if field == nil || !m.Get(field).Message().IsValid() {
 		return ownsandv1.DataFrameKind_DATA_FRAME_KIND_UNSPECIFIED
 	}
 	switch payload.(type) {
@@ -169,7 +177,7 @@ func PayloadKind(f *ownsandv1.DataFrame) ownsandv1.DataFrameKind {
 }
 
 // NewFrame returns a DataFrame with kind and payload set from payload, which
-// must be one of the DataFrame payload message types (for example
+// must be a non-nil message of one of the DataFrame payload types (for example
 // *ownsandv1.ExecEvent or *ownsandv1.RelayWindowUpdate).
 func NewFrame(streamID uint64, sandboxID string, payload proto.Message) (*ownsandv1.DataFrame, error) {
 	f := &ownsandv1.DataFrame{StreamId: streamID, SandboxId: sandboxID}
@@ -208,11 +216,15 @@ func NewFrame(streamID uint64, sandboxID string, payload proto.Message) (*ownsan
 		return nil, fmt.Errorf("%w: %T is not a DataFrame payload", ErrMalformedFrame, payload)
 	}
 	f.Kind = PayloadKind(f)
+	if f.Kind == ownsandv1.DataFrameKind_DATA_FRAME_KIND_UNSPECIFIED {
+		return nil, fmt.Errorf("%w: %T payload is nil", ErrMalformedFrame, payload)
+	}
 	return f, nil
 }
 
 // MustNewFrame is NewFrame for payload types that are known at compile
-// time. It panics on a type that is not a DataFrame payload.
+// time. It panics on a type that is not a DataFrame payload and on a nil
+// message.
 func MustNewFrame(streamID uint64, sandboxID string, payload proto.Message) *ownsandv1.DataFrame {
 	f, err := NewFrame(streamID, sandboxID, payload)
 	if err != nil {
