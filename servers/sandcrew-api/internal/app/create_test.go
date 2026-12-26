@@ -170,7 +170,10 @@ func TestLostReplyIsAdopted(t *testing.T) {
 			e.settle()
 			e.start()
 			if by == "job" {
-				e.eventually("the adoption", func() bool { return e.count("sessions") == 4 })
+				// The recovery counts its result after it commits the session.
+				e.eventually("the adoption", func() bool {
+					return e.count("sessions") == 4 && e.metric("session_creation_recoveries", "ADOPTED") == 1
+				})
 			}
 			s := call(t, e.as(alice).CreateSession, req).Session
 			if again := call(t, e.as(alice).CreateSession, req).Session; again.SessionId != s.SessionId || e.guest(s.SessionId).Label() != "sandcrew "+s.SessionId {
@@ -256,9 +259,12 @@ func TestCommitRejected(t *testing.T) {
 	e.exec("CREATE TRIGGER reject BEFORE INSERT ON sessions FOR EACH ROW EXECUTE FUNCTION reject()")
 	req := e.creation("hello")
 	fails(t, connect.CodeInternal, e.as(alice).CreateSession, req)
-	e.eventually("the cleanup", func() bool { return e.count("session_creation_intents") == 0 })
+	// The cleanup counts its result after it deletes the intent, so wait for both.
+	e.eventually("the cleanup", func() bool {
+		return e.count("session_creation_intents") == 0 && e.metric("session_creation_recoveries", "CLEANED_UP") == 1
+	})
 	g := e.fake.Guests()
-	if len(g) != 1 || g[0].State() != sandrunv1.RequestState_REQUEST_STATE_ENDED || deletes.Load() != 3 || e.metric("session_creation_recoveries", "CLEANED_UP") != 1 {
+	if len(g) != 1 || g[0].State() != sandrunv1.RequestState_REQUEST_STATE_ENDED || deletes.Load() != 3 {
 		t.Fatal(len(g), deletes.Load())
 	}
 	e.exec("DROP TRIGGER reject ON sessions")
@@ -298,7 +304,10 @@ func TestIntentWithoutAttempt(t *testing.T) {
 			}
 			e.start()
 			if by == "job" {
-				e.eventually("the deletion", func() bool { return e.count("session_creation_intents") == 0 })
+				// The recovery counts its result after it deletes the intent.
+				e.eventually("the deletion", func() bool {
+					return e.count("session_creation_intents") == 0 && e.metric("session_creation_recoveries", "NOT_CREATED") == 1
+				})
 				if len(e.fake.Calls("CreateDevSession")) != before || e.count("sessions") != 0 {
 					t.Fatal("the job created something")
 				}
