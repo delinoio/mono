@@ -693,8 +693,11 @@ func TestClaudeOrchestratorRestart(t *testing.T) {
 	w.orch.FailStarts(1)
 	first.Crash()
 	eventually(t, "a restarted orchestrator", func() bool { return len(w.orch.Procs()) == 2 && len(w.orch.Running()) == 1 })
-	logs := w.env.Logs.String()
-	if strings.Count(logs, `"msg":"claude_orchestrator_restart"`) < 2 || strings.Contains(logs, `"msg":"vendor_watch_reconnect"`) {
+	// The restart record is logged from its own goroutine.
+	eventually(t, "two orchestrator restart records", func() bool {
+		return strings.Count(w.env.Logs.String(), `"msg":"claude_orchestrator_restart"`) >= 2
+	})
+	if strings.Contains(w.env.Logs.String(), `"msg":"vendor_watch_reconnect"`) {
 		t.Fatalf("restarts are not logged as orchestrator restarts")
 	}
 
@@ -1269,9 +1272,9 @@ while :; do sleep 0.05; done
 					info, err := os.Stat(socket)
 					return err == nil && info.Mode()&os.ModeSocket != 0
 				})
-				if !strings.Contains(w.env.Logs.String(), "exit status 17") {
-					t.Fatal("the restart did not report the orchestrator exit status")
-				}
+				eventually(t, "the restart record with the orchestrator exit status", func() bool {
+					return strings.Contains(w.env.Logs.String(), "exit status 17")
+				})
 			} else {
 				if _, err := w.env.User(w.org.Admin).Profile.DeleteRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{
 					OrganizationId: w.org.ID, RunnerProfileId: profileID,
@@ -1430,4 +1433,143 @@ exit 17
 			})
 		})
 	}
+}
+
+// stallingWriter blocks the write of a record that contains stallMarker until
+// release closes. slog.JSONHandler holds its mutex during Write, so every other
+// record of the handler waits too, as with a stdout pipe that nothing reads.
+type stallingWriter struct {
+	testenv.SafeBuffer
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *stallingWriter) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(stallMarker)) {
+		w.once.Do(func() { close(w.entered) })
+		<-w.release
+	}
+	return w.SafeBuffer.Write(p)
+}
+
+// newHookedClaudeWorld is a Claude Code world that reports each accepted hook
+// connection to accepted.
+func newHookedClaudeWorld(t *testing.T, accepted func(), opts ...testenv.Option) *claudeWorld {
+	t.Helper()
+	orch := claudefake.New(t)
+	w := newAgentWorld(t, layers.Options{Claude: claude.Options{Start: orch.Start, HookPath: claudeHookPath, StopTimeout: time.Second,
+		OnHookAccepted: func(net.Addr) { accepted() }}}, opts...)
+	cw := &claudeWorld{agentWorld: w, orch: orch}
+	cw.integrationID = w.createIntegration(t, &sandrunv1.CreateAgentIntegrationRequest{
+		Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
+		Settings:    &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
+		Credentials: &sandrunv1.CreateAgentIntegrationRequest_ClaudeCodeCredentials{ClaudeCodeCredentials: &sandrunv1.ClaudeCodeCredentials{EnvironmentKey: claudeEnvKey}},
+	})
+	cw.profileID = w.createProfile(t, agentProfileProto("claude-agents", cw.integrationID, sandrunv1.GuestOs_GUEST_OS_LINUX, time.Hour))
+	cw.proc(t)
+	return cw
+}
+
+// spawnInBackground runs one spawn hook and closes the returned channel when
+// the hook exits.
+func spawnInBackground(t *testing.T, p *claudefake.Proc, orderID string) <-chan struct{} {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if _, _, err := p.SpawnErr(claudefake.Spawn{OrderID: orderID, SessionID: "session_" + orderID, WorkOrder: claudeWorkOrder}); err != nil {
+			t.Error(err)
+		}
+	}()
+	return done
+}
+
+// TestClaudeRestartWithStalledLogHandler checks that an orchestrator output
+// line that blocks the writer of the JSON handler, and with it every record of
+// that handler, does not hold the restarts after crashes, also while a spawn
+// hook waits for the sink.
+func TestClaudeRestartWithStalledLogHandler(t *testing.T) {
+	t.Parallel()
+	sink := &stallingWriter{entered: make(chan struct{}), release: make(chan struct{})}
+	accepted := make(chan struct{}, 1)
+	w := newHookedClaudeWorld(t, func() { accepted <- struct{}{} }, testenv.Option(func(o *app.Options) {
+		o.Logger = slog.New(slog.NewJSONHandler(sink, nil))
+	}))
+	// Release before the environment shuts down, whatever happens.
+	releaseSink := sync.OnceFunc(func() { close(sink.release) })
+	defer releaseSink()
+
+	p := w.proc(t)
+	if _, err := p.Spec.Stdout.Write([]byte(stallMarker + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sink.entered:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the orchestrator output did not reach the stalled sink")
+	}
+	// Storing the request writes records, so this hook waits for the sink.
+	hook := spawnInBackground(t, p, "stalled")
+	select {
+	case <-accepted:
+	case <-time.After(15 * time.Second):
+		t.Fatal("sandrun-api did not accept the hook")
+	}
+	// The second crash also covers the start record of a replacement.
+	for started := 2; started <= 3; started++ {
+		w.proc(t).Crash()
+		eventually(t, "a replacement orchestrator", func() bool { return len(w.orch.Procs()) == started && len(w.orch.Running()) == 1 })
+	}
+
+	releaseSink()
+	<-hook
+	eventually(t, "the queued records", func() bool {
+		logs := sink.String()
+		return strings.Contains(logs, stallMarker) &&
+			strings.Count(logs, `"msg":"claude_orchestrator_restart"`) == 2 &&
+			strings.Count(logs, `"msg":"claude_orchestrator_started"`) == 3
+	})
+}
+
+// TestClaudeStopJoinsHooksOfCrashedOrchestrator checks that a hook that still
+// runs does not hold the restart after a crash, and that the watcher that stops
+// later does not return before that hook ended.
+func TestClaudeStopJoinsHooksOfCrashedOrchestrator(t *testing.T) {
+	t.Parallel()
+	accepted, release := make(chan struct{}), make(chan struct{})
+	releaseHook := sync.OnceFunc(func() { close(release) })
+	w := newHookedClaudeWorld(t, func() {
+		close(accepted)
+		<-release
+	})
+	defer releaseHook()
+
+	p := w.proc(t)
+	hook := spawnInBackground(t, p, "held")
+	select {
+	case <-accepted:
+	case <-time.After(15 * time.Second):
+		t.Fatal("sandrun-api did not accept the hook")
+	}
+	p.Crash()
+	eventually(t, "a replacement orchestrator", func() bool { return len(w.orch.Procs()) == 2 && len(w.orch.Running()) == 1 })
+
+	replacement := w.proc(t)
+	if _, err := w.env.User(w.org.Admin).Profile.DeleteRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{
+		OrganizationId: w.org.ID, RunnerProfileId: w.profileID})); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the replacement stops", replacement.Exited)
+	// Absence has no event to wait for. A watcher that does not wait for the
+	// hook returns within this window.
+	time.Sleep(200 * time.Millisecond)
+	if strings.Contains(w.env.Logs.String(), `"msg":"vendor_watch_stopped"`) {
+		t.Fatal("the watcher returned while a hook of the crashed orchestrator ran")
+	}
+	releaseHook()
+	<-hook
+	eventually(t, "the stopped watcher", func() bool {
+		return strings.Contains(w.env.Logs.String(), `"msg":"vendor_watch_stopped"`)
+	})
 }

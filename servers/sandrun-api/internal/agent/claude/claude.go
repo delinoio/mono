@@ -150,6 +150,8 @@ type Vendor struct {
 	hub  *agent.Hub
 	opts Options
 	log  *slog.Logger
+	// restartLog logs the records on the restart path without blocking it.
+	restartLog detachedLog
 }
 
 var (
@@ -180,6 +182,7 @@ func Register(hub *agent.Hub, opts Options) *Vendor {
 		opts.Start = ExecStart
 	}
 	v := &Vendor{hub: hub, opts: opts, log: hub.Service().Logger}
+	v.restartLog.report = v.log
 	hub.AddVendor(v)
 	return v
 }
@@ -220,15 +223,21 @@ func orchestratorEnv(key, socket string) []string {
 	return append(env, "SELF_HOSTED_RUNNER_ENVIRONMENT_SECRET="+key, SocketEnv+"="+socket, "DISABLE_AUTOUPDATER=1")
 }
 
+// Watch runs the orchestrators of one integration. It returns only after the
+// hooks of every orchestrator ended.
 func (v *Vendor) Watch(ctx context.Context, w *agent.Watch) {
-	w.Run(ctx, func() error { return v.watchSession(ctx, w) })
+	var hookServers sync.WaitGroup
+	defer hookServers.Wait()
+	w.Run(ctx, func() error { return v.watchSession(ctx, w, &hookServers) })
 }
 
 // watchSession runs one orchestrator of the integration until ctx ends (it then
 // stops the orchestrator with SIGTERM, waits for its drain and returns
 // ctx.Err()) or until the orchestrator exits (an error: the Hub restarts
-// it with backoff and calls Restarted).
-func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
+// it with backoff and calls Restarted). The hook server is counted in hookServers;
+// after an exit of the orchestrator, watchSession returns while accepted hooks
+// can still run.
+func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch, hookServers *sync.WaitGroup) error {
 	key, err := w.Credential(ctx, sandrunv1.AgentCredential_AGENT_CREDENTIAL_ENVIRONMENT_KEY)
 	if err != nil {
 		return fmt.Errorf("read the environment key: %w", err)
@@ -268,18 +277,26 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 	drainCtx := context.WithoutCancel(ctx)
 	serveCtx, stopServing := context.WithCancel(drainCtx)
 	hooksCtx, cancelHooks := context.WithCancel(drainCtx)
-	defer cancelHooks()
 	var stopTimer func() bool
-	var serving sync.WaitGroup
-	serving.Add(1)
+	served := make(chan struct{})
+	hookServers.Add(1)
 	go func() {
-		defer serving.Done()
+		defer hookServers.Done()
+		defer close(served)
+		defer cancelHooks()
 		v.serve(serveCtx, hooksCtx, w, ln)
 	}()
+	restarting := false
 	defer func() {
 		stopServing()
 		_ = ln.Close()
-		serving.Wait()
+		// A restart does not wait for the accepted hooks: a hook writes
+		// records synchronously and can wait for a blocked log sink. Each
+		// hook keeps its own deadline, and Watch waits for all of them.
+		if restarting {
+			return
+		}
+		<-served
 		if stopTimer != nil {
 			stopTimer()
 		}
@@ -301,7 +318,8 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 		out.flush()
 		return fmt.Errorf("start the orchestrator: %w", err)
 	}
-	w.Logger.InfoContext(ctx, "claude_orchestrator_started", slog.Int("expected_spawn_seconds", int(v.opts.ExpectedSpawn/time.Second)))
+	// The select below observes the exit, so this record must not wait.
+	v.restartLog.logger(w.Logger).InfoContext(ctx, "claude_orchestrator_started", slog.Int("expected_spawn_seconds", int(v.opts.ExpectedSpawn/time.Second)))
 	exited := make(chan error, 1)
 	go func() {
 		err := p.Wait()
@@ -319,6 +337,7 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 			if err == nil {
 				err = errors.New("exit code 0")
 			}
+			restarting = true
 			return fmt.Errorf("the orchestrator exited: %w", err)
 		}
 	case <-ctx.Done():
@@ -340,10 +359,11 @@ func (v *Vendor) watchSession(ctx context.Context, w *agent.Watch) error {
 	return ctx.Err()
 }
 
-// Restarted counts a restart of a crashed orchestrator.
+// Restarted counts a restart of a crashed orchestrator. The watcher starts its
+// backoff after this call, so the record must not wait for the log sink.
 func (v *Vendor) Restarted(ctx context.Context, log *slog.Logger, backoff time.Duration, err error) {
 	v.hub.Engine().Metrics().ClaudeOrchestratorRestart()
-	log.WarnContext(ctx, "claude_orchestrator_restart", slog.Duration("backoff", backoff), slog.Any("error", err))
+	v.restartLog.logger(log).WarnContext(ctx, "claude_orchestrator_restart", slog.Duration("backoff", backoff), slog.Any("error", err))
 }
 
 type hookListener interface {
