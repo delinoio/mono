@@ -338,7 +338,10 @@ func TestSequenceGap(t *testing.T) {
 	last := e.sequence(s.SessionId)
 	m.g.Emit(m.x, sandrunfake.LogOnly, says("only in the log"))
 	m.emit(says("both"))
-	e.eventually("both events", func() bool { return e.sequence(s.SessionId) == last+2 })
+	// The recovery counts itself after it stored the events.
+	e.eventually("both events and the recovery", func() bool {
+		return e.sequence(s.SessionId) == last+2 && e.metric("collector_recoveries", "SEQUENCE_GAP") > 0
+	})
 	if e.metric("collector_recoveries", "SEQUENCE_GAP") != 1 || len(e.events(alice, s.SessionId)) != last+2 {
 		t.Fatal("recovery")
 	}
