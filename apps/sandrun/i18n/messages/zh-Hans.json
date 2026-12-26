@@ -388,7 +388,7 @@
   "members.invitations.secretDialog.label": "邀请链接",
   "settings.title": "设置",
   "settings.devSessionLimit.title": "每位用户的开发会话数",
-  "settings.devSessionLimit.description": "每位用户同时处于排队、启动中或运行中状态的开发会话总数上限。留空表示不限制。调低上限不会结束任何现有开发会话。",
+  "settings.devSessionLimit.description": "每位用户可同时拥有的开发会话数量上限，包括排队中和已暂停的会话。留空表示不限制。调低上限不会结束任何现有开发会话。",
   "settings.devSessionLimit.label": "每位用户的上限",
   "settings.devSessionLimit.save": "保存上限",
   "settings.devSessionLimit.invalid": "请输入 1 至 {max} 的整数，或清空此字段以取消限制。",

@@ -388,7 +388,7 @@
   "members.invitations.secretDialog.label": "Link de convite",
   "settings.title": "Configurações",
   "settings.devSessionLimit.title": "Sessões de desenvolvimento por usuário",
-  "settings.devSessionLimit.description": "Número máximo de sessões de desenvolvimento que um usuário pode ter na fila, em inicialização ou em execução ao mesmo tempo. Deixe o campo em branco para não definir um limite. Reduzir o limite não encerra nenhuma sessão existente.",
+  "settings.devSessionLimit.description": "Número máximo de sessões de desenvolvimento que um usuário pode ter ao mesmo tempo, incluindo as que estão na fila ou em pausa. Deixe o campo em branco para não definir um limite. Reduzir o limite não encerra nenhuma sessão existente.",
   "settings.devSessionLimit.label": "Limite por usuário",
   "settings.devSessionLimit.save": "Salvar limite",
   "settings.devSessionLimit.invalid": "Digite um número inteiro de 1 a {max} ou limpe o campo para remover o limite.",

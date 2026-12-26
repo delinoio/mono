@@ -393,7 +393,7 @@
   "members.invitations.secretDialog.label": "Invitation link",
   "settings.title": "Settings",
   "settings.devSessionLimit.title": "Dev sessions per user",
-  "settings.devSessionLimit.description": "The maximum number of dev sessions one user can have queued, starting or running at the same time. Leave it empty for no limit. Lowering the limit does not end any existing dev sessions.",
+  "settings.devSessionLimit.description": "The maximum number of dev sessions one user can have at the same time, including queued and paused ones. Leave it empty for no limit. Lowering the limit does not end any existing dev sessions.",
   "settings.devSessionLimit.label": "Limit per user",
   "settings.devSessionLimit.save": "Save limit",
   "settings.devSessionLimit.invalid": "Enter a whole number from 1 to {max}, or clear the field for no limit.",
