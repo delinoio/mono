@@ -141,6 +141,13 @@ const dimensionCounts = {
   run: "usage.acrossRun",
 } as const satisfies Record<UsageDimension, string>;
 
+// The usage record bases (metering.Basis) that the Requests caption counts.
+// The ledger holds a request with an unknown basis until it is reconciled.
+enum UsageBasis {
+  Unknown = "unknown",
+  Estimated = "estimated",
+}
+
 export function UsagePage({
   requestedTab,
   setTab,
@@ -225,7 +232,7 @@ export function UsagePage({
       (typeof usage.Output === "number" ? usage.Output : 0);
     totalMicroUsd += cost;
     totalTokens += tok;
-    if (r.Unsettled || String(r.Basis ?? "").toLowerCase() === "estimated") {
+    if (r.Basis === UsageBasis.Unknown || r.Basis === UsageBasis.Estimated) {
       unsettledCount++;
     }
     const dimKey = String(r[usageDimensions[groupBy]] || "unknown");
