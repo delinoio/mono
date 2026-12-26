@@ -52,7 +52,7 @@ const lists = [
   {
     action: "session.list",
     route: "access/sessions",
-    empty: "No active sessions returned.",
+    empty: "No active sessions.",
     rows: [{ ID: "session-other" }],
     row: "session-other",
   },

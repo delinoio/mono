@@ -214,7 +214,7 @@ test("the page shows what is left in each account", async () => {
   screen.getByText("Owner only");
 
   expect(row("go-1").textContent).toMatch(
-    /5-hour38% left · resets 3h 40mWeekly71% left · resets \w+MonthlyUse unknown · resets Jan \dActive\$61.50 used of \$10 paid$/,
+    /5-hour38% left · resets 3h 40mWeekly71% left · resets \w+MonthlyUsage unknown · resets Jan \dActive\$61.50 used of \$10 paid$/,
   );
   const bars = within(row("go-1")).getAllByRole("meter");
   expect(bars.map((bar) => bar.getAttribute("aria-label"))).toEqual([
@@ -264,7 +264,7 @@ test("an account explains why it needs its person", async () => {
     ],
   });
   await screen.findByText(
-    /^Confirm again that this is your account, or ask for access to this workspace\. No other account of this pool/,
+    /^Confirm again that this is your account, or ask for access to this workspace\. No other account in this pool/,
   );
   within(row("expired")).getByText(/^This key expired\. No other account/);
   within(
@@ -297,7 +297,7 @@ test("a manager sees only the status of another person's account", async () => {
   });
   await screen.findByText("OpenCode Go · bob@example.org");
   within(row("bob-1")).getByText("Reconnect needed");
-  within(row("bob-1")).getByText("Only the owner sees the plan and the usage.");
+  within(row("bob-1")).getByText("Only the owner can see the plan and usage.");
   expect(row("bob-1").textContent).not.toMatch(/used|Idle/);
   expect(screen.queryByRole("button", { name: /Reconnect|Edit pool/ })).toBe(
     null,
@@ -315,7 +315,7 @@ test("the first use and missing permissions have their own text", async () => {
   cleanup();
 
   openAccounts(none, ["view"]);
-  await screen.findByText(/^You need the permission to manage keys/);
+  await screen.findByText(/^You need permission to manage keys/);
   expect(screen.queryByRole("button", { name: "+ Connect account" })).toBe(
     null,
   );
@@ -397,7 +397,9 @@ test("connecting an account sends the key once and clears its input", async () =
   enter("Key", "private-key");
   const form = secret.closest("form")!;
   fireEvent.submit(form);
-  screen.getByText("An account with this name exists. Choose a new name.");
+  screen.getByText(
+    "An account with this name already exists. Choose a new name.",
+  );
   expect(sent(calls, "account.connect")).toEqual([]);
 
   enter("Account name", "go-2");
