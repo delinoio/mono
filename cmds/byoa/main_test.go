@@ -184,8 +184,11 @@ func TestRunStopsWhileItReadsThePrompt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer open.Close()
+	// The read of the prompt still runs when the test ends. On Windows, Close
+	// of the reader waits for that read, so close the writer first: its end of
+	// input ends the read. Deferred calls run in reverse order.
 	defer stdin.Close()
+	defer open.Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if code := (&app{stdin: stdin, stdout: io.Discard, stderr: io.Discard}).run(ctx, []string{"run", "-"}); code != exitInterrupted {
