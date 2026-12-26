@@ -79,7 +79,7 @@ func TestShutdownFinishesRequestsInFlight(t *testing.T) {
 	done, stopped := make(chan error, 1), make(chan struct{})
 	go func() {
 		defer close(stopped)
-		done <- run(signalled, config{addr: addr, database: database, key: key, issuer: "https://auth.example.org/oidc", providers: map[string]bool{}})
+		done <- run(signalled, config{addr: addr, database: database, key: key, issuer: "https://auth.example.org/oidc", providers: map[string]bool{}, limits: limits{installations: defaultMaxInstallations, receipts: defaultMaxReceipts}})
 	}()
 	t.Cleanup(func() {
 		signal()
