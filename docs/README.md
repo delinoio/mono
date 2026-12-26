@@ -22,6 +22,11 @@
 
 ## Project catalog
 
+### delino-cli
+
+- [Project index](project-delino-cli.md)
+- [Command and sign-in foundation](cmds-delino-cli-foundation.md)
+
 ### delino-gateway
 
 - [Project index](project-delino-gateway.md)
