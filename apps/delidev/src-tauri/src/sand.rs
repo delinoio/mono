@@ -78,6 +78,23 @@ struct Config {
     app_id: String,
 }
 impl Config {
+    fn from_build() -> Option<Self> {
+        // The mobile CLI wrapper forwards the pair under Tauri's prefix.
+        // Use the original names for desktop and direct Cargo builds.
+        if cfg!(mobile)
+            && let (Some(endpoint), Some(app_id)) = (
+                option_env!("TAURI_DELIDEV_LOGTO_ENDPOINT"),
+                option_env!("TAURI_DELIDEV_LOGTO_APP_ID"),
+            )
+        {
+            return Self::new(endpoint, app_id);
+        }
+        Self::new(
+            option_env!("DELIDEV_LOGTO_ENDPOINT")?,
+            option_env!("DELIDEV_LOGTO_APP_ID")?,
+        )
+    }
+
     fn new(endpoint: &str, app_id: &str) -> Option<Self> {
         let tenant = Url::parse(endpoint).ok()?;
         (tenant.scheme() == "https"
@@ -142,10 +159,7 @@ pub struct Sand {
 impl Sand {
     pub fn new(http: Result<HttpClient>) -> Self {
         Self {
-            config: Config::new(
-                option_env!("DELIDEV_LOGTO_ENDPOINT").unwrap_or_default(),
-                option_env!("DELIDEV_LOGTO_APP_ID").unwrap_or_default(),
-            ),
+            config: Config::from_build(),
             http,
             session: Mutex::default(),
             attempt: Mutex::default(),

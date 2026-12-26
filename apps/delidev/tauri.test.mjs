@@ -91,6 +91,12 @@ function fixture(
 const { join } = require("node:path");
 exports.run = (args) => {
   if (process.env.DELIDEV_TEST_CLI_FAIL) throw new Error("stock CLI failed");
+  if (process.env.DELIDEV_TEST_LOGTO) {
+    console.log(JSON.stringify(Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.startsWith("TAURI_DELIDEV_LOGTO_")),
+    )));
+    return;
+  }
   if (process.env.APPIMAGETOOL) console.error(process.env.APPIMAGETOOL);
   // The pinned CLI's mobile init writes the Tauri template artwork into a new
   // host project and leaves an existing one alone.
@@ -2721,6 +2727,26 @@ test("removes Windows notice staging after taskkill succeeds", (t) => {
   assert.equal(result.status, 130, result.stderr);
   assert.deepEqual(retained, []);
   assert.doesNotMatch(result.stderr, /Could not verify/);
+});
+
+test("forwards only the public Logto settings to mobile builds", (t) => {
+  const { invoke } = fixture(t);
+  const env = {
+    DELIDEV_TEST_LOGTO: "1",
+    DELIDEV_LOGTO_ENDPOINT: "https://tenant.test",
+    DELIDEV_LOGTO_APP_ID: "native",
+    DELIDEV_LOGTO_EXTRA: "unrelated",
+  };
+  for (const platform of ["ios", "android"]) {
+    for (const command of ["dev", "build", "open"]) {
+      const result = invoke([platform, command], env);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), {
+        TAURI_DELIDEV_LOGTO_ENDPOINT: env.DELIDEV_LOGTO_ENDPOINT,
+        TAURI_DELIDEV_LOGTO_APP_ID: env.DELIDEV_LOGTO_APP_ID,
+      });
+    }
+  }
 });
 
 function mobileIconFixture(t) {

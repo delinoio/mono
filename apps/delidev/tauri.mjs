@@ -662,6 +662,13 @@ const mobileIconInstallPending =
   );
 
 try {
+  // The pinned CLI forwards TAURI_* to Xcode and Gradle but drops DELIDEV_*.
+  // Remove these aliases when mobile builds inherit the original settings.
+  if (["build", "dev", "open"].includes(mobileSubcommand())) {
+    for (const key of ["DELIDEV_LOGTO_ENDPOINT", "DELIDEV_LOGTO_APP_ID"]) {
+      process.env[`TAURI_${key}`] = process.env[key] ?? "";
+    }
+  }
   const resolved = resolveBundleConfig();
   if (["dev", "build", "bundle"].includes(command) && !isHelpRequest()) {
     addFirstOverride(

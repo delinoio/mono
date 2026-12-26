@@ -69,7 +69,9 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
 
 ### Sign-in
 
-Register a [Logto native application with device flow](https://docs.logto.io/quick-starts/device-flow). Set the public build variables `DELIDEV_LOGTO_ENDPOINT` (tenant HTTPS origin) and `DELIDEV_LOGTO_APP_ID` (application ID). The native build workflow reads the shared `LOGTO_ENDPOINT` repository variable and the native `DELIDEV_LOGTO_APP_ID`. A build without a registration explains that sign-in is unavailable and still offers `sand_console` for the selected service.
+DeliDev uses the `DeliDev Native` [Logto native application with device flow](https://docs.logto.io/quick-starts/device-flow) in the self-hosted [Logto console](https://logto.delino.io). Set the public build variables `DELIDEV_LOGTO_ENDPOINT` (tenant HTTPS origin, `https://auth.delino.io` for Delino) and `DELIDEV_LOGTO_APP_ID` (native application ID). The native build workflow reads the shared `LOGTO_ENDPOINT` repository variable and the native `DELIDEV_LOGTO_APP_ID`. A build without a registration explains that sign-in is unavailable and still offers `sand_console` for the selected service.
+
+For iOS and Android, the Tauri wrapper passes these two settings to Xcode and Gradle as `TAURI_DELIDEV_LOGTO_ENDPOINT` and `TAURI_DELIDEV_LOGTO_APP_ID`. The pinned CLI filters out the original names. The Rust shell reads the pair at compile time, so changing either setting requires a new build.
 
 - `sand_status` returns the configuration state and an opaque local session ID. `sand_sign_in` sends the user code to the UI and opens the tenant verification URL in the system browser. It polls for authorization with the device code. Only one attempt can finish.
 - Request `openid`, `offline_access` and the scopes `sandcrew:use`, `sandrun:use` and `ownsand:use` for `https://sandcrew.api.delino.io`, `https://sandrun.api.delino.io` and `https://ownsand.api.delino.io` respectively. Serialize refreshes across resources and use the latest refresh token. Keep credentials in Rust process memory only.
