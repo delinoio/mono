@@ -1356,59 +1356,56 @@ function withoutSqlComments(text) {
   );
 }
 
+// A SQL column declaration whose name contains `usd`. It runs over the whole
+// file, so line breaks and several declarations on one line do not hide a column.
+const SqlMoneyColumnPattern =
+  /\b(\w*usd\w*)\s+(bigint|int8|integer|int4|int|smallint|numeric|decimal|real|double\s+precision|float\d*|money|text|varchar|character|char)\b/gi;
+
 // Money is integer micro-USD: protobuf fields and SQL columns whose name
 // contains `usd` must be 64-bit integers named `<name>_usd_micros`.
 export function checkMoneyFields(repo) {
   const problems = [];
+  const report = (path, line, name) =>
+    problems.push(
+      problem(
+        RuleKind.MoneyField,
+        `${path}:${line}`,
+        `${name}: store money as a signed 64-bit integer named <name>_usd_micros; never use floating point`,
+      ),
+    );
   for (const path of repo.files) {
-    if (!path.endsWith(".proto") && !path.endsWith(".sql")) continue;
-    const text = repo.read(path);
-    // A SQL comment declares no column, but its prose can look like one.
-    const lines = (
-      path.endsWith(".sql") ? withoutSqlComments(text) : text
-    ).split("\n");
+    if (path.endsWith(".sql")) {
+      // A SQL comment declares no column, but its prose can look like one.
+      const text = withoutSqlComments(repo.read(path));
+      let line = 1;
+      let counted = 0;
+      for (const column of text.matchAll(SqlMoneyColumnPattern)) {
+        line += text.slice(counted, column.index).split("\n").length - 1;
+        counted = column.index;
+        const [, name, type] = column;
+        if (!/^(bigint|int8)$/i.test(type) || !/_usd_micros$/i.test(name))
+          report(path, line, name);
+      }
+      continue;
+    }
+    if (!path.endsWith(".proto")) continue;
+    const lines = repo.read(path).split("\n");
     lines.forEach((line, index) => {
-      let name = null;
-      let valid = false;
-      if (path.endsWith(".proto")) {
-        const field =
-          /^\s*(?:repeated\s+|optional\s+)?([\w.]+)\s+(\w*usd\w*)\s*=\s*\d+/i.exec(
-            line,
-          );
-        if (field) {
-          name = field[2];
-          // Keep the Gateway v1 name for existing Hybrid clients until v1
-          // retires. The type, field number and precision stay fixed.
-          const hybridUsage =
-            path === "oss/gateway/proto/v1/hybrid.proto" &&
-            line.trim() === "int64 micro_usd = 5;" &&
-            lines
-              .slice(0, index)
-              .findLast((text) => /^(message |})/.test(text)) ===
-              "message HybridUsage {";
-          valid =
-            field[1] === "int64" && (/_usd_micros$/.test(name) || hybridUsage);
-        }
-      } else {
-        const column =
-          /\b(\w*usd\w*)\s+(bigint|int8|integer|int4|int|smallint|numeric|decimal|real|double precision|float\d*|money|text|varchar|character|char)\b/i.exec(
-            line,
-          );
-        if (column) {
-          name = column[1];
-          valid =
-            /^(bigint|int8)$/i.test(column[2]) && /_usd_micros$/i.test(name);
-        }
-      }
-      if (name !== null && !valid) {
-        problems.push(
-          problem(
-            RuleKind.MoneyField,
-            `${path}:${index + 1}`,
-            `${name}: store money as a signed 64-bit integer named <name>_usd_micros; never use floating point`,
-          ),
+      const field =
+        /^\s*(?:repeated\s+|optional\s+)?([\w.]+)\s+(\w*usd\w*)\s*=\s*\d+/i.exec(
+          line,
         );
-      }
+      if (!field) return;
+      const [, type, name] = field;
+      // Keep the Gateway v1 name for existing Hybrid clients until v1
+      // retires. The type, field number and precision stay fixed.
+      const hybridUsage =
+        path === "oss/gateway/proto/v1/hybrid.proto" &&
+        line.trim() === "int64 micro_usd = 5;" &&
+        lines.slice(0, index).findLast((text) => /^(message |})/.test(text)) ===
+          "message HybridUsage {";
+      if (type !== "int64" || !(/_usd_micros$/.test(name) || hybridUsage))
+        report(path, index + 1, name);
     });
   }
   return problems;

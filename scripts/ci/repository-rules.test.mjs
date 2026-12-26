@@ -925,6 +925,26 @@ test("SQL money columns with a string type are reported", (t) => {
   ]);
 });
 
+test("every SQL money column is checked, whatever the line layout", (t) => {
+  const root = fixture(t, {
+    "servers/api/schema.sql":
+      "CREATE TABLE wallet (balance_usd_micros BIGINT, fee_usd NUMERIC, tax_usd_micros INT);\nCREATE TABLE ok (a_usd_micros BIGINT, b_usd_micros int8);\nCREATE TABLE split (\n  c_usd\n    NUMERIC,\n  d_usd_micros DOUBLE\n    PRECISION\n);\n",
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n",
+  });
+  assert.deepEqual(
+    verifyRepositoryRules(root).map(
+      ({ path, message }) => `${path} ${message.split(":")[0]}`,
+    ),
+    [
+      "servers/api/schema.sql:1 fee_usd",
+      "servers/api/schema.sql:1 tax_usd_micros",
+      "servers/api/schema.sql:4 c_usd",
+      "servers/api/schema.sql:6 d_usd_micros",
+    ],
+  );
+});
+
 test("only the legacy server migrations may have a goose down section", (t) => {
   const migrations = "servers/sandrun-api/internal/db/migrations";
   const withDown = "-- +goose Up\nSELECT 1;\n\n-- +goose Down\nSELECT 2;\n";
