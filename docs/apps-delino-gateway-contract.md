@@ -67,6 +67,10 @@ With a host, the console sends each request to the host's origin with only a bea
 
 The self-hosted build sets no host. Its pages and same-origin requests stay as this contract describes them.
 
+## Localization
+
+Keep every user-visible text of the console in the source catalog `i18n/messages/en.json`, not in components. `src/i18n.ts` returns the texts. Page names in routes, `Page` values, action names, field names, permissions, roles and values from the gateway are identifiers. They stay in English.
+
 ## Storage
 
 For local password login, store only the session ID in the tab's session storage. The browser sends the matching HttpOnly cookie to the management endpoint. On reload or history restoration, fetch the current directory and permissions with `identity.list`. Clear the ID on sign-out, self-revocation or authentication failure. If tab storage is unavailable, keep the ID in memory for the current page.
@@ -83,13 +87,13 @@ Display sanitized errors. Omit request payloads and key material from telemetry.
 
 ## Build and Test
 
-Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway` and `pnpm test` from the root. Node tests check the operation definitions against the management schema. Rstest and Testing Library exercise React flows in Happy DOM. The Gateway workspace test builds the console first and checks the bundled handler. Run `go test ./oss/gateway/console` for the API-only build. Check focus, Escape, keyboard and screen reader behavior.
+Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway` and `pnpm test` from the root. The `test` script runs `delino-i18n check` and Rstest. The tests check the operation definitions against the management schema and exercise React flows with Testing Library in Happy DOM. The Gateway workspace test builds the console first and checks the bundled handler. Run `go test ./oss/gateway/console` for the API-only build. Check focus, Escape, keyboard and screen reader behavior.
 
 For live edits, run `PORTLESS=0 pnpm dev` with the [Gateway settings](servers-delino-gateway-contract.md#build-and-test) and the default development address. Open `http://127.0.0.1:13801`. The Rsbuild development and preview servers proxy the management call to `http://127.0.0.1:13800`. To run just the frontend against that listener, use `pnpm --filter @apps/delino-gateway dev` or, after a build, `pnpm --filter @apps/delino-gateway preview`.
 
 ## Dependencies and Integrations
 
-React, React DOM, TypeScript, Rsbuild, Go embed and the management protocol.
+React, React DOM, `delino-i18n`, TypeScript, Rsbuild, Go embed and the management protocol.
 
 ## Change Triggers
 

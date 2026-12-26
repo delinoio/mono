@@ -19,6 +19,7 @@ import {
   supports,
   type Values,
 } from "../operations";
+import { plural, rich, t } from "../i18n";
 import {
   Badge,
   EmptyState,
@@ -64,22 +65,28 @@ export function AccessPage({
 
   const scopeNames = new Map<string, string>();
   for (const o of orgs) scopeNames.set(o.ID, o.Name || o.ID);
-  for (const t of teams) scopeNames.set(t.ID, t.Name || t.ID);
+  for (const team of teams) scopeNames.set(team.ID, team.Name || team.ID);
   for (const w of workspaces) scopeNames.set(w.ID, w.Name || w.ID);
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
     ...(supports("role.bind")
-      ? [{ id: "members" as const, label: "Members & Roles" }]
+      ? [{ id: "members" as const, label: t("access.membersAndRoles") }]
       : []),
-    { id: "scopes", label: "Org & Workspaces" },
+    { id: "scopes", label: t("access.orgAndWorkspaces") },
     ...(supports("service.create")
-      ? [{ id: "services" as const, label: "Service accounts" }]
+      ? [{ id: "services" as const, label: t("access.serviceAccounts") }]
       : []),
     ...(supports("session.list")
-      ? [{ id: "sessions" as const, label: "My sessions" }]
+      ? [{ id: "sessions" as const, label: t("access.mySessions") }]
       : []),
     ...(isOwner && supports("hybrid.status") && supports("hybrid.replay")
-      ? [{ id: "hybrid" as const, label: "Hybrid", badge: "Owner" }]
+      ? [
+          {
+            id: "hybrid" as const,
+            label: t("access.hybrid"),
+            badge: t("common.owner"),
+          },
+        ]
       : []),
   ]);
 
@@ -125,8 +132,14 @@ export function AccessPage({
   });
 
   const allScopeOptions = [
-    ...orgs.map((o) => ({ id: o.ID, label: `Org · ${o.Name || o.ID}` })),
-    ...teams.map((t) => ({ id: t.ID, label: `Team · ${t.Name || t.ID}` })),
+    ...orgs.map((o) => ({
+      id: o.ID,
+      label: t("access.org", { name: o.Name || o.ID }),
+    })),
+    ...teams.map((team) => ({
+      id: team.ID,
+      label: t("access.team", { name: team.Name || team.ID }),
+    })),
   ];
 
   // `Held` is only the count of held deliveries. `HeldIDs` names them.
@@ -137,12 +150,12 @@ export function AccessPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Access
+            {t("access.access")}
           </h1>
           <p id="description">
             {supports("role.bind")
-              ? "Manage organizations, teams, member roles, service accounts, and personal sessions."
-              : "Manage your teams and workspaces."}
+              ? t("access.manageOrganizationsTeamsMemberRoles")
+              : t("access.manageYourTeamsAndWorkspaces")}
           </p>
         </div>
         <div className="page-primary-action">
@@ -151,7 +164,7 @@ export function AccessPage({
               type="button"
               onClick={() => open({ action: "session.revoke" })}
             >
-              Revoke session
+              {t("access.revokeSession")}
             </button>
           )}
           {canAccess("invite", directory) && (
@@ -160,7 +173,7 @@ export function AccessPage({
               className="primary"
               onClick={() => open({ action: "invite" })}
             >
-              + Invite user
+              {t("access.inviteUser")}
             </button>
           )}
         </div>
@@ -168,7 +181,7 @@ export function AccessPage({
 
       {tabs.length > 1 && (
         <SubTabs
-          label="Access views"
+          label={t("access.accessViews")}
           active={tab}
           onChange={setTab}
           tabs={tabs}
@@ -179,23 +192,29 @@ export function AccessPage({
         <>
           <div className="kpi-grid">
             <KpiCard
-              label="Members"
+              label={t("access.members")}
               value={formatNumber(users.length)}
               caption={
                 isOwner
-                  ? "You are installation owner"
-                  : "Visible directory users"
+                  ? t("access.youAreInstallationOwner")
+                  : t("access.visibleDirectoryUsers")
               }
             />
             <KpiCard
-              label="Scopes"
-              value={`${orgs.length} orgs · ${teams.length} teams`}
-              caption={`${workspaces.length} workspace${workspaces.length === 1 ? "" : "s"} accessible`}
+              label={t("access.scopes")}
+              value={t("access.orgsAndTeams", {
+                orgs: orgs.length,
+                teams: teams.length,
+              })}
+              caption={plural(
+                "access.workspacesAccessibleCount",
+                workspaces.length,
+              )}
             />
             <KpiCard
-              label="Service accounts"
+              label={t("access.serviceAccounts")}
               value={formatNumber(services.length)}
-              caption="Scoped automation tokens"
+              caption={t("access.scopedAutomationTokens")}
             />
           </div>
 
@@ -204,18 +223,18 @@ export function AccessPage({
               <div className="row grow">
                 <SearchInput
                   id="filter-members"
-                  label="Filter members"
-                  placeholder="Filter members…"
+                  label={t("access.filterMembers")}
+                  placeholder={t("access.filterMembersPlaceholder")}
                   value={memberFilter}
                   onChange={setMemberFilter}
                 />
                 <select
-                  aria-label="Filter by scope"
+                  aria-label={t("access.filterByScope")}
                   className="toolbar-select"
                   value={scopeFilter}
                   onChange={(e) => setScopeFilter(e.target.value)}
                 >
-                  <option value="all">All scopes</option>
+                  <option value="all">{t("access.allScopes")}</option>
                   {allScopeOptions.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.label}
@@ -224,28 +243,27 @@ export function AccessPage({
                 </select>
               </div>
               <Badge>
-                {filteredUsers.length} member
-                {filteredUsers.length === 1 ? "" : "s"}
+                {plural("access.membersCount", filteredUsers.length)}
               </Badge>
             </div>
             {filteredUsers.length === 0 ? (
               <EmptyState
-                title="No members found"
-                description="Invite a user or clear your filters to view directory accounts."
+                title={t("access.noMembersFound")}
+                description={t("access.inviteAUserOrClear")}
               />
             ) : (
               <div
                 className="scroll"
                 tabIndex={0}
                 role="region"
-                aria-label="Members table"
+                aria-label={t("access.membersTable")}
               >
                 <table>
                   <thead>
                     <tr>
-                      <th>Member</th>
-                      <th>Role bindings</th>
-                      <th className="cell-actions">Actions</th>
+                      <th>{t("access.member")}</th>
+                      <th>{t("access.roleBindings")}</th>
+                      <th className="cell-actions">{t("common.actions")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -267,10 +285,12 @@ export function AccessPage({
                                   <span className="cell-strong">{label}</span>
                                   {isSelf && isOwner && (
                                     <Badge tone={BadgeTone.Accent}>
-                                      Installation owner
+                                      {t("access.installationOwner")}
                                     </Badge>
                                   )}
-                                  {isSelf && !isOwner && <Badge>You</Badge>}
+                                  {isSelf && !isOwner && (
+                                    <Badge>{t("access.you")}</Badge>
+                                  )}
                                 </div>
                                 <span className="caption cell-mono">
                                   {user.ID}
@@ -289,7 +309,7 @@ export function AccessPage({
                                 ))
                               ) : (
                                 <span className="caption">
-                                  No scope bindings
+                                  {t("access.noScopeBindings")}
                                 </span>
                               )}
                             </div>
@@ -307,7 +327,7 @@ export function AccessPage({
                                     })
                                   }
                                 >
-                                  Assign role
+                                  {t("access.assignRole")}
                                 </button>
                               )}
                               {!isSelf &&
@@ -322,7 +342,7 @@ export function AccessPage({
                                       })
                                     }
                                   >
-                                    Transfer
+                                    {t("access.transfer")}
                                   </button>
                                 )}
                               {!isSelf && canAccess("recover", directory) && (
@@ -336,7 +356,7 @@ export function AccessPage({
                                     })
                                   }
                                 >
-                                  Recover
+                                  {t("access.recover")}
                                 </button>
                               )}
                               {!isSelf &&
@@ -354,7 +374,7 @@ export function AccessPage({
                                       })
                                     }
                                   >
-                                    Remove role
+                                    {t("access.removeRole")}
                                   </button>
                                 )}
                               <button
@@ -370,7 +390,7 @@ export function AccessPage({
                                   })
                                 }
                               >
-                                Inspect
+                                {t("common.inspect")}
                               </button>
                             </div>
                           </td>
@@ -394,7 +414,7 @@ export function AccessPage({
                 className="primary small"
                 onClick={() => open({ action: "organization.create" })}
               >
-                + Create organization
+                {t("access.createOrganization")}
               </button>
             )}
             {canAccess("team.create", directory) && (
@@ -403,7 +423,7 @@ export function AccessPage({
                 className="small"
                 onClick={() => open({ action: "team.create" })}
               >
-                + Create team
+                {t("access.createTeam")}
               </button>
             )}
             {canAccess("workspace.create", directory) && (
@@ -412,15 +432,17 @@ export function AccessPage({
                 className="small"
                 onClick={() => open({ action: "workspace.create" })}
               >
-                + Create workspace
+                {t("access.createWorkspace")}
               </button>
             )}
           </div>
 
           <article className="surface-card">
-            <h2>Organizations ({orgs.length})</h2>
+            <h2>{t("access.organizations", { count: orgs.length })}</h2>
             {orgs.length === 0 ? (
-              <p className="caption mt-sm">No organizations visible.</p>
+              <p className="caption mt-sm">
+                {t("access.noOrganizationsVisible")}
+              </p>
             ) : (
               <div className="inset-list mt-md">
                 {orgs.map((org) => {
@@ -452,7 +474,7 @@ export function AccessPage({
                               })
                             }
                           >
-                            + Team
+                            {t("access.teamNew")}
                           </button>
                         )}
                       </div>
@@ -464,9 +486,9 @@ export function AccessPage({
           </article>
 
           <article className="surface-card">
-            <h2>Teams ({teams.length})</h2>
+            <h2>{t("access.teams", { count: teams.length })}</h2>
             {teams.length === 0 ? (
-              <p className="caption mt-sm">No teams visible.</p>
+              <p className="caption mt-sm">{t("access.noTeamsVisible")}</p>
             ) : (
               <div className="inset-list mt-md">
                 {teams.map((team) => {
@@ -498,7 +520,7 @@ export function AccessPage({
                               })
                             }
                           >
-                            + Workspace
+                            {t("access.workspace")}
                           </button>
                         )}
                       </div>
@@ -510,11 +532,10 @@ export function AccessPage({
           </article>
 
           <article className="surface-card">
-            <h2>Workspaces ({workspaces.length})</h2>
+            <h2>{t("access.workspaces", { count: workspaces.length })}</h2>
             {workspaces.length === 0 ? (
               <p className="caption mt-sm">
-                No workspaces assigned yet. Create a workspace under a managed
-                team or request access from a team admin.
+                {t("access.noWorkspacesAssignedYetCreate")}
               </p>
             ) : (
               <div className="inset-list mt-md">
@@ -545,32 +566,34 @@ export function AccessPage({
       {tab === "services" && (
         <article className="table-card">
           <div className="table-toolbar">
-            <h2>Service accounts ({services.length})</h2>
+            <h2>
+              {t("access.serviceAccountsWithCount", { count: services.length })}
+            </h2>
             {canAccess("service.create", directory) && (
               <button
                 type="button"
                 className="primary small"
                 onClick={() => open({ action: "service.create" })}
               >
-                + Create service account
+                {t("access.createServiceAccount")}
               </button>
             )}
           </div>
           {services.length === 0 ? (
             <EmptyState
-              title="No service accounts yet"
-              description="Create a scoped service account for CI/CD or automation instead of sharing personal credentials."
+              title={t("access.noServiceAccountsYet")}
+              description={t("access.createAScopedServiceAccount")}
             />
           ) : (
             <div className="scroll" tabIndex={0}>
               <table>
                 <thead>
                   <tr>
-                    <th>Name</th>
-                    <th>ID</th>
-                    <th>Owner</th>
-                    <th>Permissions</th>
-                    <th className="cell-actions">Actions</th>
+                    <th>{t("common.name")}</th>
+                    <th>{t("access.id")}</th>
+                    <th>{t("common.owner")}</th>
+                    <th>{t("access.permissions")}</th>
+                    <th className="cell-actions">{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -598,7 +621,7 @@ export function AccessPage({
                               })
                             }
                           >
-                            Revoke
+                            {t("common.revoke")}
                           </button>
                         )}
                       </td>
@@ -616,10 +639,11 @@ export function AccessPage({
           <article className="surface-card">
             <div className="entity-card-head">
               <div className="cell-stack">
-                <h2>Personal account</h2>
+                <h2>{t("access.personalAccount")}</h2>
                 <p className="caption">
-                  Signed in as{" "}
-                  <span className="cell-mono">{directory.Actor}</span>
+                  {rich("access.signedInAs", {
+                    actor: <span className="cell-mono">{directory.Actor}</span>,
+                  })}
                 </p>
               </div>
               <div className="row">
@@ -629,7 +653,7 @@ export function AccessPage({
                     className="small"
                     onClick={() => open({ action: "oidc.link" })}
                   >
-                    Link OIDC
+                    {t("access.linkOidc")}
                   </button>
                 )}
                 {canAccess("session.revoke", directory) && (
@@ -643,7 +667,7 @@ export function AccessPage({
                       })
                     }
                   >
-                    Revoke current session
+                    {t("access.revokeCurrentSession")}
                   </button>
                 )}
               </div>
@@ -652,7 +676,7 @@ export function AccessPage({
 
           <article className="surface-card">
             <div className="card-header">
-              <h2>Active sessions</h2>
+              <h2>{t("access.activeSessions")}</h2>
               <button
                 type="button"
                 className="small"
@@ -666,7 +690,9 @@ export function AccessPage({
                     .finally(() => setSessionsBusy(false));
                 }}
               >
-                {sessionsBusy ? "Refreshing…" : "Refresh sessions"}
+                {sessionsBusy
+                  ? t("access.refreshing")
+                  : t("access.refreshSessions")}
               </button>
             </div>
             {sessionsError && (
@@ -685,13 +711,17 @@ export function AccessPage({
                         <div className="row">
                           <span className="cell-mono cell-strong">{id}</span>
                           {isCurrent && (
-                            <Badge tone={BadgeTone.Accent}>Current tab</Badge>
+                            <Badge tone={BadgeTone.Accent}>
+                              {t("access.currentTab")}
+                            </Badge>
                           )}
                         </div>
                         <span className="caption">
                           {s.ExpiresAt
-                            ? `Expires ${formatDateTime(s.ExpiresAt)}`
-                            : "Active 12-hour session"}
+                            ? t("access.expires", {
+                                expiresAt: formatDateTime(s.ExpiresAt),
+                              })
+                            : t("access.active12HourSession")}
                         </span>
                       </div>
                       <button
@@ -704,7 +734,7 @@ export function AccessPage({
                           })
                         }
                       >
-                        Revoke
+                        {t("common.revoke")}
                       </button>
                     </div>
                   );
@@ -715,7 +745,9 @@ export function AccessPage({
               !sessionsBusy &&
               sessions &&
               !sessionsError && (
-                <p className="caption">No active sessions returned.</p>
+                <p className="caption">
+                  {t("access.noActiveSessionsReturned")}
+                </p>
               )
             )}
           </article>
@@ -726,10 +758,9 @@ export function AccessPage({
         <article className="surface-card">
           <div className="card-header">
             <div>
-              <h2>Hybrid installation sync</h2>
+              <h2>{t("access.hybridInstallationSync")}</h2>
               <p className="card-subtitle">
-                Inspect optional Hybrid control-plane connectivity and replay
-                held deliveries.
+                {t("access.inspectOptionalHybridControlPlane")}
               </p>
             </div>
             <div className="row">
@@ -746,14 +777,16 @@ export function AccessPage({
                     .finally(() => setHybridBusy(false));
                 }}
               >
-                {hybridBusy ? "Refreshing…" : "Refresh status"}
+                {hybridBusy
+                  ? t("access.refreshing")
+                  : t("common.refreshStatus")}
               </button>
               <button
                 type="button"
                 className="small"
                 onClick={() => open({ action: "hybrid.replay" })}
               >
-                Retry delivery by ID
+                {t("access.retryDeliveryById")}
               </button>
             </div>
           </div>
@@ -789,7 +822,7 @@ export function AccessPage({
                           })
                         }
                       >
-                        Retry delivery
+                        {t("access.retryDelivery")}
                       </button>
                     </div>
                   ))}
@@ -800,8 +833,7 @@ export function AccessPage({
           ) : (
             !hybridBusy && (
               <p className="caption">
-                Hybrid status unavailable or not configured on this
-                installation.
+                {t("access.hybridStatusUnavailableOrNot")}
               </p>
             )
           )}
@@ -843,9 +875,9 @@ export function ConfigurationPage({
   const yamlPreview = toYamlPreview(redactSecretStrings(asRecord(data)));
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
-    { id: "runtime", label: "Runtime & YAML" },
-    { id: "history", label: "Revisions & Rollback" },
-    { id: "backups", label: "Import & Backups" },
+    { id: "runtime", label: t("config.runtimeAndYaml") },
+    { id: "history", label: t("config.revisionsAndRollback") },
+    { id: "backups", label: t("config.importAndBackups") },
   ]);
 
   // A confirmed apply or rollback refreshes the page data, so load the
@@ -883,11 +915,10 @@ export function ConfigurationPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Configuration
+            {t("config.configuration")}
           </h1>
           <p id="description">
-            Inspect runtime settings, preview declarative YAML diffs, roll back
-            revisions, and manage encrypted backups.
+            {t("config.inspectRuntimeSettingsPreviewDeclarative")}
           </p>
         </div>
         <div className="page-primary-action">
@@ -896,7 +927,7 @@ export function ConfigurationPage({
               type="button"
               onClick={() => open({ action: "backup.create" })}
             >
-              Create backup
+              {t("config.createBackup")}
             </button>
           )}
           {canPreview && (
@@ -905,14 +936,14 @@ export function ConfigurationPage({
               className="primary"
               onClick={() => open({ action: "config.preview" })}
             >
-              Preview YAML
+              {t("config.previewYaml")}
             </button>
           )}
         </div>
       </div>
 
       <SubTabs
-        label="Configuration views"
+        label={t("config.configurationViews")}
         active={tab}
         onChange={setTab}
         tabs={tabs}
@@ -922,24 +953,26 @@ export function ConfigurationPage({
         <>
           <div className="kpi-grid">
             <article className="surface-card">
-              <h2>Routing &amp; Cache</h2>
+              <h2>{t("config.routingAndCache")}</h2>
               <dl className="kv-compact mt-sm">
                 <div className="kv-row">
-                  <dt>Default alias</dt>
+                  <dt>{t("config.defaultAlias")}</dt>
                   <dd>
-                    <Badge mono>{String(cfg.DefaultAlias || "None")}</Badge>
+                    <Badge mono>
+                      {String(cfg.DefaultAlias || t("config.none"))}
+                    </Badge>
                   </dd>
                 </div>
                 <div className="kv-row">
-                  <dt>Shadow traffic</dt>
+                  <dt>{t("config.shadowTraffic")}</dt>
                   <dd className="tabular">
                     {Number(cfg.ShadowPercent) > 0 && cfg.ShadowAlias
                       ? `${cfg.ShadowPercent}% → ${String(cfg.ShadowAlias)}`
-                      : "Disabled"}
+                      : t("common.disabled")}
                   </dd>
                 </div>
                 <div className="kv-row">
-                  <dt>Result cache</dt>
+                  <dt>{t("config.resultCache")}</dt>
                   <dd>
                     <Badge
                       tone={
@@ -947,8 +980,10 @@ export function ConfigurationPage({
                       }
                     >
                       {cfg.StoreResults
-                        ? `${cfg.CacheSeconds ?? 0} s · Enabled`
-                        : "Disabled"}
+                        ? t("config.sEnabled", {
+                            cacheSeconds: String(cfg.CacheSeconds ?? 0),
+                          })
+                        : t("common.disabled")}
                     </Badge>
                   </dd>
                 </div>
@@ -956,44 +991,57 @@ export function ConfigurationPage({
             </article>
 
             <article className="surface-card">
-              <h2>Timeouts &amp; Probes</h2>
+              <h2>{t("config.timeoutsAndProbes")}</h2>
               <dl className="kv-compact mt-sm">
                 <div className="kv-row">
-                  <dt>Request / First / Idle</dt>
+                  <dt>{t("config.requestFirstIdle")}</dt>
                   <dd className="tabular">
-                    {`${cfg.TimeoutSeconds ?? 0}s / ${cfg.FirstSeconds ?? 0}s / ${cfg.IdleSeconds ?? 0}s`}
+                    {t("config.sSS", {
+                      timeoutSeconds: String(cfg.TimeoutSeconds ?? 0),
+                      firstSeconds: String(cfg.FirstSeconds ?? 0),
+                      idleSeconds: String(cfg.IdleSeconds ?? 0),
+                    })}
                   </dd>
                 </div>
                 <div className="kv-row">
-                  <dt>Health threshold</dt>
+                  <dt>{t("config.healthThreshold")}</dt>
                   <dd className="tabular">
-                    {`${health.Failures ?? 0} fail / ${health.Recoveries ?? 0} recover`}
+                    {t("config.failRecover", {
+                      failures: String(health.Failures ?? 0),
+                      recoveries: String(health.Recoveries ?? 0),
+                    })}
                   </dd>
                 </div>
                 <div className="kv-row">
-                  <dt>Key cooldown</dt>
+                  <dt>{t("config.keyCooldown")}</dt>
                   {/* config.get returns this duration in nanoseconds. */}
-                  <dd className="tabular">{`${Number(health.KeyCooldown ?? 0) / 1e9} s`}</dd>
+                  <dd className="tabular">
+                    {t("config.s", {
+                      value: Number(health.KeyCooldown ?? 0) / 1e9,
+                    })}
+                  </dd>
                 </div>
               </dl>
             </article>
 
             <article className="surface-card">
               <div className="card-header-compact">
-                <h2>Workspace inventory</h2>
+                <h2>{t("config.workspaceInventory")}</h2>
                 <button
                   type="button"
                   className="text-link"
                   onClick={() => setTab("history")}
                 >
-                  View history →
+                  {t("config.viewHistory")}
                 </button>
               </div>
               <div className="pill-list mt-md">
-                <Badge>{providersCount} providers</Badge>
-                <Badge>{aliasesCount} aliases</Badge>
-                <Badge>{keyPoliciesCount} key policies</Badge>
-                <Badge>{customerPoliciesCount} customer policies</Badge>
+                <Badge>{t("config.providers", { providersCount })}</Badge>
+                <Badge>{t("config.aliases", { aliasesCount })}</Badge>
+                <Badge>{t("config.keyPolicies", { keyPoliciesCount })}</Badge>
+                <Badge>
+                  {t("config.customerPolicies", { customerPoliciesCount })}
+                </Badge>
               </div>
             </article>
           </div>
@@ -1001,10 +1049,9 @@ export function ConfigurationPage({
           <article className="surface-card">
             <div className="card-header">
               <div>
-                <h2>Declarative workspace YAML</h2>
+                <h2>{t("config.declarativeWorkspaceYaml")}</h2>
                 <p className="card-subtitle">
-                  Use secret references for credentials. Preview validates and
-                  shows a diff before applying.
+                  {t("config.useSecretReferencesForCredentials")}
                 </p>
               </div>
               <div className="row">
@@ -1013,7 +1060,9 @@ export function ConfigurationPage({
                   className="small"
                   onClick={() => copy(yamlPreview)}
                 >
-                  {copyState === CopyState.Copied ? "Copied" : "Copy YAML"}
+                  {copyState === CopyState.Copied
+                    ? t("common.copied")
+                    : t("config.copyYaml")}
                 </button>
                 {canPreview && (
                   <button
@@ -1026,23 +1075,27 @@ export function ConfigurationPage({
                       })
                     }
                   >
-                    Preview changes
+                    {t("config.previewChanges")}
                   </button>
                 )}
               </div>
             </div>
             {copyState === CopyState.Failed && (
               <p className="notice" role="alert">
-                Could not copy automatically. Select and copy the YAML manually.
+                {t("config.couldNotCopyAutomaticallySelect")}
               </p>
             )}
             <pre className="code-block">{yamlPreview}</pre>
             <p className="caption mt-md">
-              Applying revisions, rollbacks, and restores require both workspace{" "}
-              <code>manage</code> and credential <code>manage_keys</code>{" "}
-              permissions.
+              {rich("config.applyPermissions", {
+                manage: <code>manage</code>,
+                manageKeys: <code>manage_keys</code>,
+              })}
             </p>
-            <RawJsonDetails value={cfg} summary="Full workspace JSON" />
+            <RawJsonDetails
+              value={cfg}
+              summary={t("config.fullWorkspaceJson")}
+            />
           </article>
         </>
       )}
@@ -1051,9 +1104,9 @@ export function ConfigurationPage({
         <article className="surface-card">
           <div className="card-header">
             <div>
-              <h2>Revision history</h2>
+              <h2>{t("config.revisionHistory")}</h2>
               <p className="card-subtitle">
-                Preview any previous revision before confirming a rollback.
+                {t("config.previewAnyPreviousRevisionBefore")}
               </p>
             </div>
             {canRollback && (
@@ -1062,7 +1115,7 @@ export function ConfigurationPage({
                 className="small"
                 onClick={() => open({ action: "config.rollback" })}
               >
-                Preview rollback by version
+                {t("config.previewRollbackByVersion")}
               </button>
             )}
           </div>
@@ -1073,17 +1126,17 @@ export function ConfigurationPage({
           )}
           {historyBusy && !history ? (
             <p className="caption" role="status">
-              Loading revision history…
+              {t("config.loadingRevisionHistory")}
             </p>
           ) : history && history.length > 0 ? (
             <div className="scroll" tabIndex={0}>
               <table>
                 <thead>
                   <tr>
-                    <th>Version</th>
-                    <th>Applied at</th>
-                    <th>Actor</th>
-                    <th className="cell-actions">Actions</th>
+                    <th>{t("config.version")}</th>
+                    <th>{t("config.appliedAt")}</th>
+                    <th>{t("common.actor")}</th>
+                    <th className="cell-actions">{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1091,7 +1144,9 @@ export function ConfigurationPage({
                     const ver = String(rev.Version ?? idx);
                     return (
                       <tr key={ver}>
-                        <td className="cell-mono cell-strong">v{ver}</td>
+                        <td className="cell-mono cell-strong">
+                          {t("config.v", { ver })}
+                        </td>
                         <td className="tabular">
                           {formatDateTime(rev.At ?? rev.AppliedAt)}
                         </td>
@@ -1110,7 +1165,7 @@ export function ConfigurationPage({
                                 })
                               }
                             >
-                              Preview rollback
+                              {t("config.previewRollback")}
                             </button>
                           )}
                         </td>
@@ -1125,8 +1180,8 @@ export function ConfigurationPage({
             history &&
             !historyError && (
               <EmptyState
-                title="No revisions recorded yet"
-                description="Preview and apply a YAML configuration to create your first revision."
+                title={t("config.noRevisionsRecordedYet")}
+                description={t("config.previewAndApplyAYaml")}
               />
             )
           )}
@@ -1136,10 +1191,9 @@ export function ConfigurationPage({
       {tab === "backups" && (
         <div className="split-2">
           <article className="surface-card">
-            <h2>Import from LiteLLM</h2>
+            <h2>{t("config.importFromLitellm")}</h2>
             <p className="card-subtitle">
-              Remove embedded secrets first. Review proposed routes, conflicts,
-              and unsupported fields before applying.
+              {t("config.removeEmbeddedSecretsFirstReview")}
             </p>
             <div className="mt-md">
               {canImport ? (
@@ -1148,22 +1202,25 @@ export function ConfigurationPage({
                   className="primary"
                   onClick={() => open({ action: "config.import" })}
                 >
-                  Inspect LiteLLM import
+                  {t("config.inspectLitellmImport")}
                 </button>
               ) : (
                 <p className="caption">
-                  Requires workspace <code>manage</code> permission.
+                  {rich("config.importPermission", {
+                    manage: <code>manage</code>,
+                  })}
                 </p>
               )}
             </div>
           </article>
 
           <article className="surface-card">
-            <h2>Encrypted backup &amp; restore</h2>
+            <h2>{t("config.encryptedBackupAndRestore")}</h2>
             <p className="card-subtitle">
-              Export an encrypted workspace archive or preview a restore before
-              confirming. Restores require both <code>manage</code> and{" "}
-              <code>manage_keys</code>.
+              {rich("config.backupDescription", {
+                manage: <code>manage</code>,
+                manageKeys: <code>manage_keys</code>,
+              })}
             </p>
             <div className="row mt-md">
               {canBackup && (
@@ -1171,7 +1228,7 @@ export function ConfigurationPage({
                   type="button"
                   onClick={() => open({ action: "backup.create" })}
                 >
-                  Create backup
+                  {t("config.createBackup")}
                 </button>
               )}
               {canRestore && (
@@ -1180,7 +1237,7 @@ export function ConfigurationPage({
                   className="primary"
                   onClick={() => open({ action: "backup.restore" })}
                 >
-                  Preview restore
+                  {t("config.previewRestore")}
                 </button>
               )}
             </div>

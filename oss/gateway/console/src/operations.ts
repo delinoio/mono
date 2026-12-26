@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
+import { type MessageKey, t } from "./i18n";
 
 /** A hosted service that embeds the console and supplies its own sign-in. */
 export interface Host {
@@ -76,11 +77,16 @@ type Kind =
   | "password"
   | "url"
   | string[];
-export type Field = [key: string, label: string, kind?: Kind, preset?: string];
+export type Field = [
+  key: string,
+  label: MessageKey,
+  kind?: Kind,
+  preset?: string,
+];
 interface Operation {
-  title: string;
+  title: MessageKey;
   fields: Field[];
-  help?: string;
+  help?: MessageKey;
   action?: "provider.set";
   permission?: "manage" | "manage_keys" | "use" | "view" | "manage_roles";
   build?: (data: Values) => Values;
@@ -88,65 +94,65 @@ interface Operation {
 
 // Only form definitions can set action names or input paths. User-provided
 // JSON is a value, never a property path or a template.
-const name: Field = ["Name", "Name"];
-const key: Field = ["KeyID", "Virtual key ID"];
+const name: Field = ["Name", "common.name"];
+const key: Field = ["KeyID", "field.virtualKeyId"];
 const model: Field[] = [
-  ["Key", "Virtual key ID"],
-  ["Model", "Model alias"],
-  ["Text", "Input", "area"],
+  ["Key", "field.virtualKeyId"],
+  ["Model", "field.modelAlias"],
+  ["Text", "common.input", "area"],
 ];
 const limits: Field[] = [
-  ["Requests?", "Request cap", "number"],
-  ["Tokens?", "Token cap", "number"],
-  ["MicroUSD?", "Budget in micro-USD", "number"],
+  ["Requests?", "field.requestCap", "number"],
+  ["Tokens?", "field.tokenCap", "number"],
+  ["MicroUSD?", "field.budgetInMicroUsd", "number"],
 ];
 const grants: Field[] = [
-  ["Models?", "Models, comma-separated", "list"],
-  ["Providers?", "Providers, comma-separated", "list"],
+  ["Models?", "field.modelsCommaSeparated", "list"],
+  ["Providers?", "field.providersCommaSeparated", "list"],
 ];
 const role: Field[] = [
-  ["Scope", "Team or organization ID"],
-  ["Role", "Role", ["viewer", "member", "admin", "owner"]],
+  ["Scope", "field.teamOrOrganizationId"],
+  ["Role", "field.role", ["viewer", "member", "admin", "owner"]],
 ];
-const overlap: Field = ["OverlapSeconds?", "Overlap in seconds", "number"];
-const run: Field = ["RunID", "Run ID"];
+const overlap: Field = ["OverlapSeconds?", "field.overlapInSeconds", "number"];
+const run: Field = ["RunID", "field.runId"];
 const route: Field[] = [
-  ["Provider", "Provider name"],
-  ["Key?", "Provider key name"],
-  ["Model", "Upstream model"],
-  ["Context", "Context limit in tokens", "number", "8192"],
-  ["Features?", "Features, comma-separated", "list"],
-  ["InputUSD?", "Input USD per token"],
-  ["OutputUSD?", "Output USD per token"],
-  ["Free?", "This model is free", "check"],
+  ["Provider", "field.providerName"],
+  ["Key?", "field.providerKeyName"],
+  ["Model", "field.upstreamModel"],
+  ["Context", "field.contextLimitInTokens", "number", "8192"],
+  ["Features?", "field.featuresCommaSeparated", "list"],
+  ["InputUSD?", "field.inputUsdPerToken"],
+  ["OutputUSD?", "field.outputUsdPerToken"],
+  ["Free?", "field.thisModelIsFree", "check"],
 ];
-const provider: Field = ["Provider", "Provider name"];
+const provider: Field = ["Provider", "field.providerName"];
 const period: Field[] = [
-  ["From?", "From", "date"],
-  ["To?", "Until (exclusive)", "date"],
+  ["From?", "field.from", "date"],
+  ["To?", "field.untilExclusive", "date"],
 ];
 const statement: Field[] = [
-  ["Account", "Account as shown in usage records"],
-  ["Provider?", "Provider name"],
-  ["From", "From", "date"],
-  ["To", "Until (exclusive)", "date"],
-  ["Currency", "Currency", ["USD"]],
+  ["Account", "field.accountAsShownInUsage"],
+  ["Provider?", "field.providerName"],
+  ["From", "field.from", "date"],
+  ["To", "field.untilExclusive", "date"],
+  ["Currency", "field.currency", ["USD"]],
 ];
 const usage: Field[] = [
   ...period,
-  ["Provider?", "Provider name"],
-  ["Account?", "Account"],
-  ["Key?", "Virtual key ID"],
-  ["Customer?", "Customer ID"],
-  ["Model?", "Model"],
-  ["Alias?", "Alias"],
-  ["Run?", "Run ID"],
-  ["Tags?", "Cost tags (JSON object)", "json"],
+  ["Provider?", "field.providerName"],
+  ["Account?", "common.account"],
+  ["Key?", "field.virtualKeyId"],
+  ["Customer?", "field.customerId"],
+  ["Model?", "common.model"],
+  ["Alias?", "field.alias"],
+  ["Run?", "field.runId"],
+  ["Tags?", "field.costTagsJsonObject", "json"],
 ];
 function confirmed(
-  title: string,
+  title: MessageKey,
   fields: Field[],
-  confirmation: string,
+  confirmation: MessageKey,
   permission: Operation["permission"] = "manage",
 ): Operation {
   return {
@@ -156,186 +162,191 @@ function confirmed(
     build: ({ Confirm, ...data }) => data,
   };
 }
-function read(title: string, fields: Field[] = []): Operation {
+function read(title: MessageKey, fields: Field[] = []): Operation {
   return { title, permission: "view", fields };
 }
 
 const definitions = {
   "provider.delete": confirmed(
-    "Delete provider",
+    "action.providerDelete",
     [name],
-    "Remove this provider",
+    "action.providerDeleteConfirm",
     "manage_keys",
   ),
   "credential.revoke": confirmed(
-    "Revoke provider key",
+    "action.credentialRevoke",
     [name],
-    "Revoke the key and remove its routes",
+    "action.credentialRevokeConfirm",
     "manage_keys",
   ),
   "account.connect": {
-    title: "Connect account",
+    title: "action.accountConnect",
     permission: "manage_keys",
     // The dialog has its own form, because the inputs depend on the service.
     fields: [],
   },
-  "pool.list": read("Account pools"),
-  "pool.set": { title: "Edit pool", permission: "manage_keys", fields: [] },
+  "pool.list": read("action.poolList"),
+  "pool.set": {
+    title: "action.poolSet",
+    permission: "manage_keys",
+    fields: [],
+  },
   "pool.delete": confirmed(
-    "Delete pool",
+    "action.poolDelete",
     [name],
-    "Remove this pool and keep its accounts",
+    "action.poolDeleteConfirm",
     "manage_keys",
   ),
   "alias.delete": confirmed(
-    "Delete alias",
+    "action.aliasDelete",
     [name],
-    "Remove this alias from the workspace",
+    "action.aliasDeleteConfirm",
   ),
-  "key.cancel": confirmed(
-    "Cancel rotation",
-    [key],
-    "Cancel the pending replacement",
-  ),
+  "key.cancel": confirmed("action.keyCancel", [key], "action.keyCancelConfirm"),
   "key.update": {
-    title: "Change key limits",
-    fields: [key, ["ExpiresAt?", "Expiration", "date"], ...grants, ...limits],
-    help: "Blank fields keep the current value. Zero removes a numeric cap.",
+    title: "action.keyUpdate",
+    fields: [
+      key,
+      ["ExpiresAt?", "field.expiration", "date"],
+      ...grants,
+      ...limits,
+    ],
+    help: "action.keyUpdateHelp",
   },
   "cache.invalidate": confirmed(
-    "Clear cache",
+    "action.cacheInvalidate",
     [],
-    "Discard all cached workspace results",
+    "action.cacheInvalidateConfirm",
   ),
-  "audit.list": { title: "Audit log", fields: [] },
+  "audit.list": { title: "action.auditList", fields: [] },
   "model.sync": {
-    title: "Sync models",
+    title: "action.modelSync",
     permission: "manage_keys",
-    fields: [provider, ["Key?", "Provider key name"]],
+    fields: [provider, ["Key?", "field.providerKeyName"]],
   },
-  "model.status": read("Sync status", [provider]),
-  "model.compare": read("Compare models", [
-    ["Models", "Models (JSON array of Provider and ID pairs)", "json"],
+  "model.status": read("action.modelStatus", [provider]),
+  "model.compare": read("action.modelCompare", [
+    ["Models", "field.modelsJsonArrayOfProvider", "json"],
   ]),
-  "model.retirements": read("Upcoming retirements", [
-    ["Days", "Days ahead (0–3650)", "number", "30"],
-    ["Provider?", "Provider name"],
+  "model.retirements": read("action.modelRetirements", [
+    ["Days", "field.daysAhead03650", "number", "30"],
+    ["Provider?", "field.providerName"],
   ]),
-  "model.review": read("Price changes to review", [
-    ["Provider?", "Provider name"],
-    ["All?", "Include kept prices", "check"],
+  "model.review": read("action.modelReview", [
+    ["Provider?", "field.providerName"],
+    ["All?", "field.includeKeptPrices", "check"],
   ]),
   "model.resolve": {
-    title: "Decide a price change",
+    title: "action.modelResolve",
     fields: [
       provider,
-      ["ID", "Upstream model ID"],
-      ["Proposal", "Proposal ID"],
-      ["Decision", "Decision", ["accept", "keep"]],
+      ["ID", "field.upstreamModelId"],
+      ["Proposal", "field.proposalId"],
+      ["Decision", "field.decision", ["accept", "keep"]],
     ],
   },
   "model.set": {
-    title: "Update model",
+    title: "action.modelSet",
     fields: [
       provider,
-      ["ID", "Upstream model ID"],
-      ["InputUSD?", "Input USD per token"],
-      ["OutputUSD?", "Output USD per token"],
-      ["Context?", "Context limit", "number"],
-      ["Features?", "Features, comma-separated", "list"],
-      ["RetiresAt?", "Retirement", "date"],
-      ["Replacement?", "Recommended replacement"],
+      ["ID", "field.upstreamModelId"],
+      ["InputUSD?", "field.inputUsdPerToken"],
+      ["OutputUSD?", "field.outputUsdPerToken"],
+      ["Context?", "field.contextLimit", "number"],
+      ["Features?", "field.featuresCommaSeparated", "list"],
+      ["RetiresAt?", "field.retirement", "date"],
+      ["Replacement?", "field.recommendedReplacement"],
     ],
   },
-  "usage.get": read("Group usage", [
-    ["GroupBy?", "Group by (for example, model or tag:project)"],
+  "usage.get": read("action.usageGet", [
+    ["GroupBy?", "field.groupByForExampleModel"],
     ...usage,
   ]),
-  "usage.list": read("Filter usage", usage),
-  "billing.get": read("Compare statement", statement),
+  "usage.list": read("action.usageList", usage),
+  "billing.get": read("action.billingGet", statement),
   "billing.set": confirmed(
-    "Enter statement",
-    [...statement, ["MicroUSD", "Statement amount in micro-USD", "number"]],
-    "Save this amount for the selected period",
+    "action.billingSet",
+    [...statement, ["MicroUSD", "field.statementAmountInMicroUsd", "number"]],
+    "action.billingSetConfirm",
   ),
   "usage.reconcile": confirmed(
-    "Settle a request",
+    "action.usageReconcile",
     [
-      ["ID", "Request ID"],
-      ["ChargeUSD", "Verified charge in USD"],
-      ["Input?", "Input tokens", "number"],
-      ["Output?", "Output tokens", "number"],
+      ["ID", "field.requestId"],
+      ["ChargeUSD", "field.verifiedChargeInUsd"],
+      ["Input?", "field.inputTokens", "number"],
+      ["Output?", "field.outputTokens", "number"],
     ],
-    "I verified the final charge with the provider",
+    "action.usageReconcileConfirm",
   ),
-  "budget.alerts": read("Budget alerts"),
-  "shadow.compare": read("Compare shadow traffic", period),
+  "budget.alerts": read("action.budgetAlerts"),
+  "shadow.compare": read("action.shadowCompare", period),
   "video.cancel": confirmed(
-    "Request video cancellation",
+    "action.videoCancel",
     [
-      ["ID", "Proxy video ID"],
-      ["Key", "Virtual key ID"],
-      ["RunID?", "Run ID"],
+      ["ID", "field.proxyVideoId"],
+      ["Key", "field.virtualKeyId"],
+      ["RunID?", "field.runId"],
     ],
-    "I understand that cancellation is unconfirmed and charges may apply",
+    "action.videoCancelConfirm",
   ),
   "tool.record": {
-    title: "Report tool call",
+    title: "action.toolRecord",
     permission: "use",
     fields: [
       run,
-      ["RequestID", "Request ID"],
-      ["CallID", "Call ID"],
+      ["RequestID", "field.requestId"],
+      ["CallID", "field.callId"],
       name,
-      ["Outcome", "Outcome", ["success", "failed", "blocked"]],
-      ["DurationMS", "Duration in milliseconds", "number"],
-      ["Rule?", "Rule (required if blocked)"],
+      ["Outcome", "field.outcome", ["success", "failed", "blocked"]],
+      ["DurationMS", "field.durationInMilliseconds", "number"],
+      ["Rule?", "field.ruleRequiredIfBlocked"],
     ],
   },
   "run.confirm": confirmed(
-    "Confirm termination",
+    "action.runConfirm",
     [run],
-    "I verified that the external runtime stopped",
+    "action.runConfirmConfirm",
   ),
   "monitor.configure": confirmed(
-    "Replace monitoring rules",
+    "action.monitorConfigure",
     [
-      ["Rules", "Alert rules (JSON array)", "json"],
-      ["Publish", "Public status fields (JSON array)", "json"],
+      ["Rules", "field.alertRulesJsonArray", "json"],
+      ["Publish", "field.publicStatusFieldsJsonArray", "json"],
     ],
-    "Replace alerts and public status settings",
+    "action.monitorConfigureConfirm",
   ),
   "monitor.replay": confirmed(
-    "Retry webhook",
-    [["ID", "Held event ID"]],
-    "Resend with the original event ID",
+    "action.monitorReplay",
+    [["ID", "field.heldEventId"]],
+    "action.monitorReplayConfirm",
   ),
-  "hybrid.status": { title: "Hybrid status", fields: [] },
+  "hybrid.status": { title: "action.hybridStatus", fields: [] },
   "hybrid.replay": confirmed(
-    "Retry Hybrid delivery",
-    [["ID", "Held event ID"]],
-    "Resend with the original event ID",
+    "action.hybridReplay",
+    [["ID", "field.heldEventId"]],
+    "action.hybridReplayConfirm",
   ),
-  "config.history": read("Revision history"),
+  "config.history": read("action.configHistory"),
   "config.rollback": {
-    title: "Preview rollback",
+    title: "action.configRollback",
     permission: "manage_keys",
-    fields: [["Version", "Revision number", "number"]],
+    fields: [["Version", "field.revisionNumber", "number"]],
   },
   "config.import": {
-    title: "Inspect LiteLLM import",
-    help: "Remove embedded secrets first. Review conflicts and use Preview YAML to check the corrected workspace configuration.",
-    fields: [["YAML", "LiteLLM configuration", "area"]],
+    title: "action.configImport",
+    help: "action.configImportHelp",
+    fields: [["YAML", "field.litellmConfiguration", "area"]],
   },
   mock: {
     permission: "manage_keys",
-    title: "Add mock provider",
+    title: "action.mock",
     action: "provider.set",
     fields: [
       name,
       [
         "Steps?",
-        "Scripted steps (JSON array)",
+        "field.scriptedStepsJsonArray",
         "json",
         '[{"Status":200,"Body":"{\\"choices\\":[{\\"message\\":{\\"role\\":\\"assistant\\",\\"content\\":\\"Hello!\\"}}]}"}]',
       ],
@@ -344,259 +355,263 @@ const definitions = {
   },
   "provider.set": {
     permission: "manage_keys",
-    title: "Add provider",
-    help: "Choose a new name. To replace an existing provider, use the CLI with the full configuration.",
+    title: "action.providerSet",
+    help: "action.providerSetHelp",
     build: (data) => ({ ...data, CreateOnly: true }),
     fields: [
       name,
-      ["BaseURL", "Base URL", "url"],
-      ["Local?", "Self-hosted provider", "check"],
-      ["RequiresKey?", "Require a provider key", "check"],
-      ["Operations?", "Allowed API paths, comma-separated", "list"],
+      ["BaseURL", "field.baseUrl", "url"],
+      ["Local?", "field.selfHostedProvider", "check"],
+      ["RequiresKey?", "field.requireAProviderKey", "check"],
+      ["Operations?", "field.allowedApiPathsCommaSeparated", "list"],
     ],
   },
-  "provider.list": read("Providers"),
+  "provider.list": read("action.providerList"),
   "catalog.search": {
-    title: "Find presets",
-    fields: [["Query?", "Search provider names"]],
+    title: "action.catalogSearch",
+    fields: [["Query?", "field.searchProviderNames"]],
     permission: "view",
   },
   "credential.set": {
-    title: "Save provider key",
+    title: "action.credentialSet",
     permission: "manage_keys",
     fields: [
-      ["Provider", "Provider name"],
+      ["Provider", "field.providerName"],
       name,
-      ["Secret?", "New secret", "password"],
-      ["Ref?", "Secret reference"],
-      ["Account?", "Upstream account"],
-      ["QuotaGroup?", "Shared quota group"],
-      ["Users?", "Allowed user IDs, comma-separated", "list"],
-      ["Keys?", "Allowed virtual key IDs, comma-separated", "list"],
-      ["Models?", "Allowed models, comma-separated", "list"],
+      ["Secret?", "field.newSecret", "password"],
+      ["Ref?", "field.secretReference"],
+      ["Account?", "field.upstreamAccount"],
+      ["QuotaGroup?", "field.sharedQuotaGroup"],
+      ["Users?", "field.allowedUserIdsCommaSeparated", "list"],
+      ["Keys?", "field.allowedVirtualKeyIdsComma", "list"],
+      ["Models?", "field.allowedModelsCommaSeparated", "list"],
     ],
-    help: "Enter either a new secret or a registered reference. Use the same name to rotate a key.",
+    help: "action.credentialSetHelp",
     build: (data) => {
       if (Boolean(data.Secret) === Boolean(data.Ref))
-        throw Error("Provide exactly one credential source.");
+        throw Error(t("form.provideExactlyOneCredentialSource"));
       return data;
     },
   },
   "alias.set": {
-    title: "Bind alias",
+    title: "action.aliasSet",
     fields: [
       name,
       ...route,
-      ["Fallbacks?", "Additional routes (JSON array)", "json"],
+      ["Fallbacks?", "field.additionalRoutesJsonArray", "json"],
     ],
     build: ({ Name, Fallbacks = [], ...primary }) => {
       if (!Array.isArray(Fallbacks))
-        throw Error("Enter fallbacks as a JSON array.");
+        throw Error(t("form.enterFallbacksAsAJson"));
       return { Name, Routes: [primary, ...Fallbacks] };
     },
   },
   simulate: {
-    title: "Simulate routing",
+    title: "action.simulate",
     fields: model,
     permission: "use",
-    help: "Inspect route selection without sending an inference request.",
+    help: "action.simulateHelp",
   },
-  estimate: { title: "Estimate cost", fields: model, permission: "use" },
+  estimate: { title: "action.estimate", fields: model, permission: "use" },
   playground: {
-    title: "Compare models",
+    title: "action.playground",
     fields: [
-      ["Token", "Virtual API key", "password"],
-      ["Models", "Model aliases, comma-separated", "list"],
-      ["Text", "Input", "area"],
-      ["Confirm", "I authorize these calls and charges", "check"],
+      ["Token", "field.virtualApiKey", "password"],
+      ["Models", "field.modelAliasesCommaSeparated", "list"],
+      ["Text", "common.input", "area"],
+      ["Confirm", "field.iAuthorizeTheseCallsAnd", "check"],
     ],
     permission: "use",
-    help: "Each selected model receives this input. Real calls incur charges.",
+    help: "action.playgroundHelp",
   },
   "policy.get": {
-    title: "Inspect policy",
-    fields: [["Key?", "Virtual key ID"]],
+    title: "action.policyGet",
+    fields: [["Key?", "field.virtualKeyId"]],
     permission: "view",
   },
   "policy.set": {
-    title: "Replace policy",
-    help: "Leave the key blank to change the workspace policy. Review existing settings before replacing them.",
+    title: "action.policySet",
+    help: "action.policySetHelp",
     fields: [
-      ["Key?", "Virtual key ID"],
+      ["Key?", "field.virtualKeyId"],
       [
         "Limits",
-        "Limits (JSON)",
+        "field.limitsJson",
         "json",
         '{"Budget":1000000,"RPM":60,"Concurrency":5}',
       ],
-      ["Access", "Access rules (JSON)", "json", "{}"],
-      ["Guard", "Content and tool rules (JSON)", "json", "{}"],
-      ["Confirm", "Replace the selected policy", "check"],
+      ["Access", "field.accessRulesJson", "json", "{}"],
+      ["Guard", "field.contentAndToolRulesJson", "json", "{}"],
+      ["Confirm", "field.replaceTheSelectedPolicy", "check"],
     ],
     build: ({ Confirm, ...data }) => data,
   },
   "key.issue": {
-    title: "Issue virtual key",
+    title: "action.keyIssue",
     fields: [
       name,
-      ["Owner?", "Service account ID"],
-      ["ExpiresAt?", "Expiration", "date"],
+      ["Owner?", "field.serviceAccountId"],
+      ["ExpiresAt?", "field.expiration", "date"],
       ...grants,
       ...limits,
     ],
   },
   "key.derive": {
-    title: "Issue ephemeral key",
+    title: "action.keyDerive",
     fields: [
       key,
       name,
-      ["RunID?", "Run ID"],
-      ["ExpiresAt", "Expiration", "date"],
+      ["RunID?", "field.runId"],
+      ["ExpiresAt", "field.expiration", "date"],
       ...grants,
       ...limits,
     ],
   },
   "key.rotate": {
-    title: "Rotate key",
+    title: "action.keyRotate",
     fields: [key, overlap],
-    help: "Without overlap, existing clients lose access immediately.",
+    help: "action.keyRotateHelp",
   },
   "key.schedule": {
-    title: "Schedule rotation",
+    title: "action.keySchedule",
     fields: [
       key,
-      ["At", "Rotation time", "date"],
-      ["Destination", "Registered secret destination"],
+      ["At", "field.rotationTime", "date"],
+      ["Destination", "field.registeredSecretDestination"],
       overlap,
     ],
   },
   "key.revoke": {
-    title: "Revoke key",
+    title: "action.keyRevoke",
     fields: [
       key,
-      ["VersionID?", "Version ID"],
-      ["Confirm", "Revoke access immediately", "check"],
+      ["VersionID?", "field.versionId"],
+      ["Confirm", "field.revokeAccessImmediately", "check"],
     ],
-    help: "Leave the version blank to revoke all versions and child keys.",
+    help: "action.keyRevokeHelp",
     build: ({ Confirm, ...data }) => data,
   },
   "request.get": {
-    title: "Find request",
-    fields: [["ID", "Request ID"]],
+    title: "action.requestGet",
+    fields: [["ID", "field.requestId"]],
     permission: "view",
   },
   "run.start": {
-    title: "Start run",
+    title: "action.runStart",
     fields: [
       key,
-      ["ParentID?", "Parent run ID"],
-      ["Runtime?", "Runtime ID"],
+      ["ParentID?", "field.parentRunId"],
+      ["Runtime?", "field.runtimeId"],
       ...limits,
     ],
     permission: "use",
   },
-  "run.get": { title: "Inspect run", fields: [run], permission: "view" },
+  "run.get": { title: "action.runGet", fields: [run], permission: "view" },
   "run.stop": {
-    title: "Stop run",
+    title: "action.runStop",
     fields: [run],
-    help: "Blocks new calls in this run and its descendants. The runtime must confirm termination separately.",
+    help: "action.runStopHelp",
   },
   "organization.create": {
-    title: "Create organization",
+    title: "action.organizationCreate",
     fields: [name],
     permission: "manage_roles",
   },
   "team.create": {
-    title: "Create team",
-    fields: [name, ["Organization", "Organization ID"]],
+    title: "action.teamCreate",
+    fields: [name, ["Organization", "field.organizationId"]],
     permission: "manage_roles",
   },
   "workspace.create": {
-    title: "Create workspace",
-    fields: [name, ["Team", "Team ID"]],
+    title: "action.workspaceCreate",
+    fields: [name, ["Team", "field.teamId"]],
     permission: "manage_roles",
   },
   invite: {
-    title: "Invite user",
-    fields: [["Email", "Email", "email"], ...role],
+    title: "action.invite",
+    fields: [["Email", "field.email", "email"], ...role],
     permission: "manage_roles",
   },
   "role.bind": {
-    title: "Assign role",
-    fields: [["User", "User ID"], ...role],
+    title: "action.roleBind",
+    fields: [["User", "field.userId"], ...role],
     permission: "manage_roles",
   },
   "role.remove": {
-    title: "Remove role",
+    title: "action.roleRemove",
     fields: [
-      ["User", "User ID"],
-      ["Scope", "Team or organization ID"],
+      ["User", "field.userId"],
+      ["Scope", "field.teamOrOrganizationId"],
     ],
     permission: "manage_roles",
   },
   recover: {
-    title: "Create recovery token",
-    fields: [["User", "User ID"]],
+    title: "action.recover",
+    fields: [["User", "field.userId"]],
     permission: "manage_roles",
   },
   "service.create": {
-    title: "Create service account",
+    title: "action.serviceCreate",
     fields: [
       name,
       ...role,
-      ["Permissions", "Permissions, comma-separated", "list", "view"],
+      ["Permissions", "field.permissionsCommaSeparated", "list", "view"],
     ],
     permission: "manage_roles",
-    help: "Choose permissions granted to this role from view, use, manage and manage_keys. Your account owns this service.",
+    help: "action.serviceCreateHelp",
   },
   "service.revoke": {
-    title: "Revoke service account",
-    fields: [["ID", "Service account ID"]],
+    title: "action.serviceRevoke",
+    fields: [["ID", "field.serviceAccountId"]],
     permission: "manage_roles",
   },
   "team.transfer": {
-    title: "Transfer member",
+    title: "action.teamTransfer",
     fields: [
-      ["User", "User ID"],
-      ["Team", "Destination team ID"],
-      ["Scope", "Source team ID"],
+      ["User", "field.userId"],
+      ["Team", "field.destinationTeamId"],
+      ["Scope", "field.sourceTeamId"],
       role[1],
     ],
     permission: "manage_roles",
   },
   "oidc.link": {
-    title: "Link OIDC",
-    fields: [["Token", "ID token", "password"]],
+    title: "action.oidcLink",
+    fields: [["Token", "field.idToken", "password"]],
     permission: "view",
   },
   "monitor.get": {
-    title: "Monitoring details",
+    title: "action.monitorGet",
     fields: [],
     permission: "view",
   },
-  "session.list": { title: "My sessions", fields: [], permission: "view" },
+  "session.list": {
+    title: "action.sessionList",
+    fields: [],
+    permission: "view",
+  },
   "session.revoke": {
-    title: "Revoke session",
-    fields: [["ID", "Session ID"]],
+    title: "action.sessionRevoke",
+    fields: [["ID", "field.sessionId"]],
     permission: "view",
   },
   "config.preview": {
-    title: "Preview YAML",
-    fields: [["YAML", "Configuration", "area"]],
-    help: "Use references for credentials. Check the diff before applying changes.",
+    title: "action.configPreview",
+    fields: [["YAML", "field.configuration", "area"]],
+    help: "action.configPreviewHelp",
   },
   "backup.create": {
     permission: "manage_keys",
-    title: "Create backup",
-    fields: [["Password", "Backup password", "password"]],
+    title: "action.backupCreate",
+    fields: [["Password", "field.backupPassword", "password"]],
   },
   "backup.restore": {
     permission: "manage_keys",
-    title: "Preview restore",
+    title: "action.backupRestore",
     fields: [
-      ["Password", "Backup password", "password"],
-      ["Archive", "Encrypted archive", "area"],
-      ["SourceWorkspace?", "Source workspace ID for an empty destination"],
+      ["Password", "field.backupPassword", "password"],
+      ["Archive", "field.encryptedArchive", "area"],
+      ["SourceWorkspace?", "field.sourceWorkspaceIdForAn"],
     ],
   },
 } satisfies Record<string, Operation>;
@@ -627,8 +642,7 @@ export function operationFor(action: Action): Operation {
   };
   switch (action) {
     case "provider.set":
-      hosted.help =
-        "Choose a new name and an HTTPS address that this service approves. Every provider needs a provider key.";
+      hosted.help = "action.providerSetHostedHelp";
       hosted.build = (data) => ({
         ...data,
         RequiresKey: true,
@@ -636,7 +650,7 @@ export function operationFor(action: Action): Operation {
       });
       break;
     case "credential.set":
-      hosted.help = "Use the same name to rotate a key.";
+      hosted.help = "action.credentialSetHostedHelp";
   }
   return hosted;
 }
@@ -701,10 +715,10 @@ export function inputFor(op: Operation, form: FormData): Values {
   for (const [field, label, type] of op.fields) {
     const raw = form.get(field);
     if (typeof raw !== "string" && raw !== null)
-      throw Error("Check " + label + ".");
+      throw Error(t("form.check", { label: t(label) }));
     const value = type === "password" ? raw : raw?.trim();
     if (!value && field.endsWith("?")) continue;
-    if (!value) throw Error("Check " + label + ".");
+    if (!value) throw Error(t("form.check", { label: t(label) }));
     const key = field.replace(/\?$/, "");
     switch (type) {
       case "date":
@@ -713,14 +727,14 @@ export function inputFor(op: Operation, form: FormData): Values {
       case "number": {
         const n = Number(value);
         if (!Number.isSafeInteger(n) || n < 0)
-          throw Error("Enter a whole number for " + label + ".");
+          throw Error(t("form.enterAWholeNumberFor", { label: t(label) }));
         data[key] = n;
         break;
       }
       case "list": {
         const parts = value.split(",").map((part) => part.trim());
         if (parts.includes(""))
-          throw Error("Remove empty entries in " + label + ".");
+          throw Error(t("form.removeEmptyEntriesIn", { label: t(label) }));
         data[key] = parts;
         break;
       }
@@ -728,7 +742,7 @@ export function inputFor(op: Operation, form: FormData): Values {
         try {
           data[key] = JSON.parse(value);
         } catch {
-          throw Error("Check the JSON in " + label + ".");
+          throw Error(t("form.checkTheJsonIn", { label: t(label) }));
         }
         break;
       case "check":
@@ -835,7 +849,7 @@ export class ManagementError extends Error {
 export function friendly(error: unknown) {
   return error instanceof ManagementError
     ? error.message
-    : "Could not verify the result. Check your connection and the current state before retrying.";
+    : t("form.couldNotVerifyTheResult");
 }
 
 export async function execute<T = unknown>(
@@ -852,10 +866,7 @@ export async function execute<T = unknown>(
   if (host) {
     const token = await host.token();
     if (!token)
-      throw new ManagementError(
-        "unauthenticated",
-        "Your session ended. Sign in again.",
-      );
+      throw new ManagementError("unauthenticated", t("form.sessionEnded"));
     headers.Authorization = "Bearer " + token;
   } else if (session.Token) headers.Authorization = "Bearer " + session.Token;
   else if (selector) headers["X-Delino-Gateway-Console"] = selector;
@@ -898,20 +909,20 @@ export async function execute<T = unknown>(
     const denied = body.code === "permission_denied";
     const expired = body.code === "unauthenticated";
     const reason = denied
-      ? located || "Access denied. Ask a workspace owner for permission."
+      ? located || t("form.accessDeniedAskAWorkspace")
       : expired
-        ? "Authentication failed. Check your details and sign in again."
+        ? t("form.authenticationFailedCheckYourDetails")
         : body.code === "already_exists" && action === "provider.set"
-          ? "That provider already exists. Choose a new name."
+          ? t("form.thatProviderAlreadyExistsChoose")
           : body.code === "already_exists" && action === "model.resolve"
-            ? "This price changed again. Review the new proposal before you decide."
+            ? t("form.thisPriceChangedAgainReview")
             : body.code === "invalid_argument"
-              ? located || "Check your input and try again."
+              ? located || t("form.checkYourInputAndTry")
               : (body.code === "already_exists" && located) ||
-                "Request failed. Check its status before retrying.";
+                t("form.requestFailedCheckItsStatus");
     throw new ManagementError(
       body.code || "failed",
-      reason + (id ? " Request ID " + id : ""),
+      id ? t("form.reasonWithRequestId", { reason, id }) : reason,
     );
   }
   return { id, data: JSON.parse(body.resultJson || "null") };
@@ -919,7 +930,7 @@ export async function execute<T = unknown>(
 
 type PageDefinition = [
   method: string,
-  description: string,
+  description: MessageKey,
   icon: string,
   buttons?: Action[],
   columns?: string[],
@@ -927,33 +938,33 @@ type PageDefinition = [
 const navigation = {
   Overview: [
     "usage.get",
-    "Workspace totals and setup",
+    "page.overviewDescription",
     "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   ],
   Providers: [
     "provider.list",
-    "Choose a mock provider for testing or connect a real endpoint.",
+    "page.providersDescription",
     "M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1",
     ["mock", "provider.set", "catalog.search", "provider.delete"],
     ["Name", "BaseURL", "Mock", "Local"],
   ],
   "Provider keys": [
     "credential.list",
-    "Register upstream credentials separately from client access.",
+    "page.providerKeysDescription",
     "M5 10h14v11H5zM8 10V7a4 4 0 018 0v3M12 14v3",
     ["credential.set", "credential.revoke"],
     ["Name", "Provider", "Status"],
   ],
   Accounts: [
     "account.usage",
-    "Pool your own subscriptions and see what is left in each one.",
+    "page.accountsDescription",
     "M3 6h18v13H3zM3 10h18M7 15h4",
     ["account.connect", "pool.list", "pool.set", "pool.delete"],
     ["Key", "Status", "Pools"],
   ],
   Models: [
     "model.list",
-    "Check model prices, capabilities and retirement dates.",
+    "page.modelsDescription",
     "M3 6l9-4 9 4-9 4zM3 12l9 4 9-4M3 18l9 4 9-4",
     [
       "model.sync",
@@ -968,7 +979,7 @@ const navigation = {
   ],
   Usage: [
     "usage.list",
-    "Review charges and reconcile provider statements. Times use your local time zone.",
+    "page.usageDescription",
     "M3 3v18h18M7 16v-4m5 4V6m5 10V9",
     [
       "usage.get",
@@ -981,20 +992,20 @@ const navigation = {
   ],
   Aliases: [
     "alias.list",
-    "Change models and fallbacks without changing the name clients send.",
+    "page.aliasesDescription",
     "M3 12h5c4 0 4-7 8-7h5m-3-3 3 3-3 3M8 12c4 0 4 7 8 7h5m-3-3 3 3-3 3",
     ["alias.set", "simulate", "estimate", "alias.delete"],
     ["Name", "Routes"],
   ],
   Policies: [
     "policy.get",
-    "Check workspace and key restrictions before granting access.",
+    "page.policiesDescription",
     "M12 2 3 6v6c0 4 4 8 9 10 5-2 9-6 9-10V6zM8 12l3 3 5-6",
     ["policy.get", "policy.set", "cache.invalidate"],
   ],
   "Virtual keys": [
     "key.list",
-    "Only the issuing dialog shows a client token. Store it securely.",
+    "page.virtualKeysDescription",
     "M10 14a6 6 0 1 1 3 3l-4 4H4v-5zM15 8h1",
     [
       "key.issue",
@@ -1009,21 +1020,21 @@ const navigation = {
   ],
   Requests: [
     "request.list",
-    "Inspect the route, attempts and cost behind a request ID.",
+    "page.requestsDescription",
     "M2 12h5l3-8 4 16 3-8h5",
     ["request.get", "estimate", "playground", "shadow.compare", "video.cancel"],
     ["ID", "Alias", "Model", "Provider", "Status", "Tokens", "MicroUSD"],
   ],
   "Agent runs": [
     "run.list",
-    "Trace nested work and investigate blocked calls.",
+    "page.agentRunsDescription",
     "M9 2h6v6H9zM2 16h6v6H2zM16 16h6v6h-6zM12 8v4M5 16v-4h14v4",
     ["run.start", "run.get", "tool.record", "run.stop", "run.confirm"],
     ["ID", "ParentID", "KeyID", "StartedAt", "StoppedAt"],
   ],
   Health: [
     "status.get",
-    "Check provider availability, recent incidents and freshness.",
+    "page.healthDescription",
     "M3 19V5m0 14h18M7 15l5-6 4 3 5-7",
     [
       "monitor.get",
@@ -1035,7 +1046,7 @@ const navigation = {
   ],
   Access: [
     "identity.list",
-    "Manage teams, workspaces, roles and personal sessions.",
+    "page.accessDescription",
     "M4 21v-2a6 6 0 0112 0v2M6 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M17 4a4 4 0 010 7m1 3q4 2 3 7",
     [
       "invite",
@@ -1057,7 +1068,7 @@ const navigation = {
   ],
   Configuration: [
     "config.get",
-    "Review revisions and encrypted recovery options.",
+    "page.configurationDescription",
     "M4 6h5m5 0h6M4 18h6m5 0h5M4 12h11m4 0h1M9 4v4h4V4zM15 10v4h4v-4zM10 16v4h4v-4z",
     [
       "config.preview",
@@ -1073,11 +1084,34 @@ type SharedPage = keyof typeof navigation;
 export type Page = SharedPage | "Installations";
 export const pages: Record<SharedPage, PageDefinition> = navigation;
 
+const pageLabels = {
+  Overview: "page.overview",
+  Providers: "page.providers",
+  "Provider keys": "page.providerKeys",
+  Accounts: "page.accounts",
+  Models: "page.models",
+  Usage: "page.usage",
+  Aliases: "page.aliases",
+  Policies: "page.policies",
+  "Virtual keys": "page.virtualKeys",
+  Requests: "page.requests",
+  "Agent runs": "page.agentRuns",
+  Health: "page.health",
+  Access: "page.access",
+  Configuration: "page.configuration",
+  Installations: "page.installations",
+} as const satisfies Record<Page, MessageKey>;
+
+/** The name of a page in the selected language. A page keeps its English ID. */
+export function pageLabel(page: Page): string {
+  return t(pageLabels[page]);
+}
+
 // Only a host can manage other installations. The directory request keeps the
 // session and workspace list current. The host loads the page content.
 const installations: PageDefinition = [
   "identity.list",
-  "Manage policy for self-hosted Gateways that connect through Hybrid.",
+  "page.installationsDescription",
   "M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1",
 ];
 

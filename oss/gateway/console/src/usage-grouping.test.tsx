@@ -86,11 +86,12 @@ test("the Usage breakdown groups loaded records by the selected dimension", asyn
       });
   const expectGroups = (dimension: string, expected: string[][]) => {
     fireEvent.change(groupBy, { target: { value: dimension } });
+    const name = dimension[0].toUpperCase() + dimension.slice(1);
     expect(rows()).toEqual(expected);
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
       `Spend by ${dimension}`,
     );
-    expect(screen.getAllByRole("columnheader")[0].textContent).toBe(dimension);
+    expect(screen.getAllByRole("columnheader")[0].textContent).toBe(name);
     expect(screen.getByText(`${expected.length} groups`)).toBeTruthy();
   };
 

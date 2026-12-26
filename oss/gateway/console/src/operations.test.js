@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readFileSync } from "node:fs";
-import test from "node:test";
 import assert from "node:assert/strict";
+import { afterEach, rs, test } from "@rstest/core";
 import {
   canAccess,
   canOperate,
@@ -15,7 +15,11 @@ import {
   presetProvider,
   rememberSession,
   restoreSession,
-} from "./src/operations.ts";
+} from "./operations";
+
+afterEach(() => {
+  rs.restoreAllMocks();
+});
 
 function form(action, data) {
   const fields = new FormData();
@@ -127,9 +131,9 @@ test("one-time disclosure never exposes provider secrets", () => {
   assert.match(display(data, true), /one-time/);
   assert.doesNotMatch(display(data, true), /provider|value/);
 });
-test("bearer actions use same-origin Connect without browser credentials or caching", async (t) => {
+test("bearer actions use same-origin Connect without browser credentials or caching", async () => {
   const session = { Workspace: "w", Token: "session" };
-  t.mock.method(globalThis, "fetch", async (url, init) => {
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
     assert.equal(url, "/delino.gateway.v1.ManagementService/Execute");
     assert.equal(init.method, "POST");
     assert.equal(init.headers.Authorization, "Bearer session");
@@ -149,7 +153,7 @@ test("bearer actions use same-origin Connect without browser credentials or cach
     data: { ID: "id" },
   });
 });
-test("local login restores only the session ID and asks for current grants", async (t) => {
+test("local login restores only the session ID and asks for current grants", async () => {
   const tab = new Map();
   const browser = {
     sessionStorage: {
@@ -159,7 +163,7 @@ test("local login restores only the session ID and asks for current grants", asy
     },
   };
   const requests = [];
-  t.mock.method(globalThis, "fetch", async (_, init) => {
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
     assert.equal(init.credentials, "same-origin");
     assert.equal(init.headers.Authorization, undefined);
     assert.equal(init.cache, "no-store");
@@ -200,8 +204,8 @@ test("blocked tab storage leaves sign-in usable without persistence", () => {
   rememberSession(browser, null);
 });
 
-test("denials preserve correlation and never echo diagnostic payloads", async (t) => {
-  t.mock.method(globalThis, "fetch", async () =>
+test("denials preserve correlation and never echo diagnostic payloads", async () => {
+  rs.spyOn(globalThis, "fetch").mockImplementation(async () =>
     Response.json(
       { code: "permission_denied", message: "private content" },
       { status: 403, headers: { "X-Request-ID": "r-1" } },
@@ -215,9 +219,9 @@ test("denials preserve correlation and never echo diagnostic payloads", async (t
   });
 });
 
-test("located problems name the field without the untyped message", async (t) => {
+test("located problems name the field without the untyped message", async () => {
   let code, debug;
-  t.mock.method(globalThis, "fetch", async () =>
+  rs.spyOn(globalThis, "fetch").mockImplementation(async () =>
     Response.json(
       {
         code,
@@ -266,10 +270,10 @@ test("located problems name the field without the untyped message", async (t) =>
   }
 });
 
-test("a located denial or conflict explains itself", async (t) => {
+test("a located denial or conflict explains itself", async () => {
   let code;
   let debug;
-  t.mock.method(globalThis, "fetch", async () =>
+  rs.spyOn(globalThis, "fetch").mockImplementation(async () =>
     Response.json(
       { code, message: "private content", details: [{ debug }] },
       { status: 400 },
@@ -349,7 +353,7 @@ test("personal and scope actions are independent of workspace selection", () => 
 
 test("the console reaches every v1 action with its required grant", () => {
   const proto = readFileSync(
-    new URL("../proto/v1/management.proto", import.meta.url),
+    new URL("../../proto/v1/management.proto", import.meta.url),
     "utf8",
   );
   const grants = new Map(

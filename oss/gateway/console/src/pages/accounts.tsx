@@ -9,6 +9,7 @@ import {
   type Overview,
   percentLeft,
   type Pool,
+  type PoolStrategy,
   type Preset,
   servicePreset,
   strategyLabels,
@@ -25,16 +26,20 @@ import {
   type Directory,
   type Values,
 } from "../operations";
+import { type MessageKey, plural, t } from "../i18n";
 import { Badge, EmptyState, KpiCard } from "../ui";
 import type { DialogView } from "../dialog";
 import type { PageContext } from "./types";
 
-const statusBadges: Record<AccountStatus, [label: string, tone: BadgeTone]> = {
-  [AccountStatus.Active]: ["Active", BadgeTone.Success],
-  [AccountStatus.Waiting]: ["Waiting for reset", BadgeTone.Warning],
-  [AccountStatus.Reconnect]: ["Reconnect needed", BadgeTone.Danger],
-  [AccountStatus.Exhausted]: ["Exhausted", BadgeTone.Danger],
-  [AccountStatus.Unknown]: ["Unknown", BadgeTone.Neutral],
+const statusBadges: Record<
+  AccountStatus,
+  [label: MessageKey, tone: BadgeTone] | undefined
+> = {
+  [AccountStatus.Active]: ["accounts.statusActive", BadgeTone.Success],
+  [AccountStatus.Waiting]: ["accounts.statusWaiting", BadgeTone.Warning],
+  [AccountStatus.Reconnect]: ["accounts.statusReconnect", BadgeTone.Danger],
+  [AccountStatus.Exhausted]: ["accounts.statusExhausted", BadgeTone.Danger],
+  [AccountStatus.Unknown]: ["accounts.statusUnknown", BadgeTone.Neutral],
 };
 
 const windowOrder = Object.values(WindowKind);
@@ -51,12 +56,22 @@ function availability(accounts: Account[]) {
   const exhausted = count(AccountStatus.Exhausted);
   const rejected = count(AccountStatus.Reconnect);
   const reasons = [
-    waiting && `${waiting} ${waiting === 1 ? "waits" : "wait"} for a reset`,
-    exhausted && `${exhausted} exhausted`,
-    rejected && `${rejected} ${rejected === 1 ? "needs" : "need"} to reconnect`,
+    waiting && plural("accounts.waitForAResetCount", waiting),
+    exhausted && t("accounts.exhausted", { exhausted }),
+    rejected && plural("accounts.needToReconnectCount", rejected),
   ].filter(Boolean);
-  if (accounts.length === 0) return "You have no connected accounts";
-  return reasons.join(" · ") || "All of them can serve requests";
+  if (accounts.length === 0) return t("accounts.youHaveNoConnectedAccounts");
+  return reasons.join(" · ") || t("accounts.allOfThemCanServe");
+}
+
+function windowLabel(kind: WindowKind) {
+  // A window that the console does not know keeps its received name.
+  const label: MessageKey | undefined = windowLabels[kind];
+  return label ? t(label) : kind;
+}
+
+function windowName(kind: WindowKind) {
+  return t("accounts.windowName", { window: windowLabel(kind) });
 }
 
 /** The soonest recovery of an account or reset of a window with allowance. */
@@ -70,15 +85,15 @@ function nextReset(accounts: Account[]) {
         ({ ResetsAt }) => ResetsAt && Date.parse(ResetsAt) === Date.parse(at),
       );
       const label = window
-        ? `${windowLabels[window.Kind]} window`
-        : "provider limit";
+        ? windowName(window.Kind)
+        : t("accounts.providerLimit");
       resets.push({ at, label: `${account.Key} · ${label}` });
     } else if (serves(account)) {
       for (const { Kind, PercentUsed, ResetsAt } of windows) {
         if (ResetsAt && (PercentUsed ?? 0) < 100)
           resets.push({
             at: ResetsAt,
-            label: `${account.Key} · ${windowLabels[Kind]} window`,
+            label: `${account.Key} · ${windowName(Kind)}`,
           });
       }
     }
@@ -91,18 +106,21 @@ function usedVersusPaid(accounts: Account[]) {
     Details?.ListValueUSD && Number(Details.FeeUSD) > 0 ? [Details] : [],
   );
   if (compared.length === 0)
-    return { value: "—", caption: "No account has a known fee and list value" };
+    return { value: "—", caption: t("accounts.noAccountHasAKnown") };
   const used = compared.reduce((sum, d) => sum + Number(d.ListValueUSD), 0);
   const paid = compared.reduce((sum, d) => sum + Number(d.FeeUSD), 0);
   const period = compared.some((details) => details.RenewsAt)
-    ? "this cycle"
-    : "in the last 30 days";
+    ? "accounts.valueThisCycle"
+    : "accounts.valueLast30Days";
   const missing = accounts.length - compared.length;
   return {
     value: `${formatMoney(used)} / ${formatMoney(paid)}`,
-    caption:
-      `${(used / paid).toFixed(1)}× at list price ${period}` +
-      (missing ? ` · ${missing} without a known fee or value` : ""),
+    caption: [
+      t(period, { ratio: (used / paid).toFixed(1) }),
+      missing && t("accounts.withoutFeeOrValue", { count: missing }),
+    ]
+      .filter(Boolean)
+      .join(" · "),
   };
 }
 
@@ -117,21 +135,25 @@ function PlanWindow({
 }) {
   const { PercentUsed: used, ResetsAt } = window;
   const estimated = used != null && window.Source === UsageSource.Estimated;
-  const label = windowLabels[window.Kind] ?? window.Kind;
+  const label = windowLabel(window.Kind);
   const left =
     used == null
-      ? "Use unknown"
-      : `${estimated ? "~" : ""}${percentLeft(used)}% left`;
+      ? t("accounts.useUnknown")
+      : t(
+          estimated ? "accounts.percentLeftEstimated" : "accounts.percentLeft",
+          { percent: percentLeft(used) },
+        );
   return (
     <div className="plan-window">
       <div className="plan-window-head">
         <span className="row">
           {label}
-          {estimated && <Badge>Estimated</Badge>}
+          {estimated && <Badge>{t("accounts.estimated")}</Badge>}
         </span>
         <span className="tabular">
           {left}
-          {ResetsAt && ` · resets ${formatWait(ResetsAt, now)}`}
+          {ResetsAt &&
+            " · " + t("accounts.resets", { time: formatWait(ResetsAt, now) })}
         </span>
       </div>
       {used != null && (
@@ -144,11 +166,11 @@ function PlanWindow({
           min={0}
           max={100}
           value={Math.min(100, used)}
-          aria-label={`${label} window of ${account}`}
-          aria-valuetext={
-            `${estimated ? "About " : ""}${100 - percentLeft(used)}% used, ` +
-            `${percentLeft(used)}% left`
-          }
+          aria-label={t("accounts.windowOf", { window: label, account })}
+          aria-valuetext={t(
+            estimated ? "accounts.meterEstimated" : "accounts.meter",
+            { used: 100 - percentLeft(used), left: percentLeft(used) },
+          )}
         />
       )}
     </div>
@@ -158,14 +180,15 @@ function PlanWindow({
 /** Why an account needs its person. The reason comes from `pool.list`. */
 function reconnectReason(account: Account, reason = "", now: number) {
   const expires = account.Details?.ExpiresAt;
-  if (expires && Date.parse(expires) <= now) return "This key expired.";
+  if (expires && Date.parse(expires) <= now)
+    return t("accounts.thisKeyExpired");
   switch (reason) {
     case "account_owner_unavailable":
-      return "Confirm again that this is your account, or ask for access to this workspace.";
+      return t("accounts.confirmAgainThatThisIs");
     case "credential_unavailable":
-      return "The gateway could not read this key.";
+      return t("accounts.theGatewayCouldNotRead");
   }
-  return "The provider rejected this key.";
+  return t("accounts.theProviderRejectedThisKey");
 }
 
 function AccountRow({
@@ -187,7 +210,7 @@ function AccountRow({
   onReconnect?: () => void;
 }) {
   const { Key, Status, Until, Details, IdleDays } = account;
-  const [label, tone] = statusBadges[Status] ?? [Status, BadgeTone.Neutral];
+  const badge = statusBadges[Status];
   const windows = [...(Details?.Windows ?? [])].sort(
     (a, b) => windowOrder.indexOf(a.Kind) - windowOrder.indexOf(b.Kind),
   );
@@ -195,28 +218,37 @@ function AccountRow({
   const used = Details?.ListValueUSD;
   const fee = Details?.FeeUSD;
 
+  const nextTry =
+    Until && t("accounts.nextTry", { time: formatWait(Until, now) });
+
   let explanation = "";
-  if (!Details) explanation = "Only the owner sees the plan and the usage.";
+  if (!Details) explanation = t("accounts.onlyTheOwnerSeesThe");
   else if (Status === AccountStatus.Reconnect) {
     explanation = reconnectReason(account, reason, now);
     if (peers)
-      explanation += peers.some(serves)
-        ? " Requests use the other accounts."
-        : " No other account of this pool can serve requests now.";
+      explanation +=
+        " " +
+        t(peers.some(serves) ? "accounts.peersServe" : "accounts.noPeerServes");
   } else if (Status === AccountStatus.Exhausted)
-    explanation = `The plan has no allowance left.${Until ? ` Next try: ${formatWait(Until, now)}.` : ""}`;
+    explanation = [t("accounts.noAllowance"), nextTry]
+      .filter(Boolean)
+      .join(" ");
   else if (windows.length === 0)
     explanation =
       Status === AccountStatus.Waiting && Until
-        ? `The provider limits this account. Next try: ${formatWait(Until, now)}.`
-        : "No usage window is known yet.";
+        ? [t("accounts.providerLimits"), nextTry].join(" ")
+        : t("accounts.noUsageWindowIsKnown");
 
   return (
     <li className="account-row">
       <div className="cell-stack">
         <h3 className="entity-name">{Key}</h3>
         <span className="caption">
-          {[service, owner, renews && `renews ${formatRenewal(renews)}`]
+          {[
+            service,
+            owner,
+            renews && t("accounts.renews", { date: formatRenewal(renews) }),
+          ]
             .filter(Boolean)
             .join(" · ")}
         </span>
@@ -234,22 +266,26 @@ function AccountRow({
           ))}
       </div>
       <div className="account-state">
-        <Badge tone={tone}>{label}</Badge>
+        <Badge tone={badge?.[1]}>{badge ? t(badge[0]) : Status}</Badge>
         {Details && Status !== AccountStatus.Reconnect && (
           <>
             {Status === AccountStatus.Unknown ? (
-              <span className="caption">Not used yet</span>
+              <span className="caption">{t("accounts.notUsedYet")}</span>
             ) : used ? (
               <span className="caption tabular">
-                {formatMoney(Number(used))} used
-                {fee && ` of ${formatMoney(Number(fee))} paid`}
+                {fee
+                  ? t("accounts.usedOfPaid", {
+                      used: formatMoney(Number(used)),
+                      paid: formatMoney(Number(fee)),
+                    })
+                  : t("accounts.used", { used: formatMoney(Number(used)) })}
               </span>
             ) : (
-              <span className="caption">No list price for the use</span>
+              <span className="caption">{t("accounts.noListPriceForThe")}</span>
             )}
             {Status !== AccountStatus.Unknown && IdleDays > 0 && (
               <span className="caption">
-                Idle for {IdleDays} day{IdleDays === 1 ? "" : "s"}
+                {plural("accounts.idleForDaysCount", IdleDays)}
               </span>
             )}
           </>
@@ -257,10 +293,10 @@ function AccountRow({
         {Status === AccountStatus.Reconnect && onReconnect && (
           <button
             type="button"
-            aria-label={`Reconnect ${Key}`}
+            aria-label={t("accounts.reconnect", { key: Key })}
             onClick={onReconnect}
           >
-            Reconnect
+            {t("common.reconnect")}
           </button>
         )}
       </div>
@@ -268,9 +304,14 @@ function AccountRow({
   );
 }
 
+function strategyLabel(strategy: PoolStrategy) {
+  const label: MessageKey | undefined = strategyLabels[strategy];
+  return label ? t(label) : strategy;
+}
+
 function ownerName(directory: Directory, id: string) {
   const user = directory.Users?.find((item) => item.ID === id);
-  return user?.Email || user?.Name || "another person";
+  return user?.Email || user?.Name || t("accounts.anotherPerson");
 }
 
 export function AccountsPage({
@@ -372,7 +413,7 @@ export function AccountsPage({
     show({
       action: "account.connect",
       initial: {
-        Title: `Reconnect ${account.Key}`,
+        Title: t("accounts.reconnect", { key: account.Key }),
         Reconnect: account.Key,
         Service: preset.ID,
         ServiceName: preset.Name,
@@ -396,12 +437,12 @@ export function AccountsPage({
         open({
           action: "pool.set",
           initial: {
-            Title: `Edit pool ${name}`,
+            Title: t("accounts.editPool", { name }),
             Pool: JSON.stringify(pool),
             Names: JSON.stringify(own.map((account) => account.Key)),
           },
         });
-      else setEditError("This pool no longer exists. Refresh the page.");
+      else setEditError(t("accounts.thisPoolNoLongerExists"));
     } catch (error) {
       if (!signal.aborted) setEditError(friendly(error));
     } finally {
@@ -442,16 +483,14 @@ export function AccountsPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Accounts
+            {t("common.accounts")}
           </h1>
-          <p id="description">
-            Pool your own subscriptions and see what is left in each one.
-          </p>
+          <p id="description">{t("accounts.poolYourOwnSubscriptionsAnd")}</p>
         </div>
         {canConnect && (
           <div className="page-primary-action">
             <button type="button" className="primary" onClick={connect}>
-              + Connect account
+              {t("accounts.connectAccountNew")}
             </button>
           </div>
         )}
@@ -464,34 +503,37 @@ export function AccountsPage({
       )}
       {extras?.failed && (
         <p className="notice notice-warning" role="status">
-          Some details could not be loaded. Refresh to try again.
+          {t("accounts.someDetailsCouldNotBe")}
         </p>
       )}
 
       {accounts.length === 0 && pools.length === 0 ? (
         <EmptyState
-          title="No accounts yet"
+          title={t("accounts.noAccountsYet")}
           description={
             canConnect
-              ? "Select “Connect account” above to add your first subscription. Only your own virtual keys can use it."
-              : "You need the permission to manage keys before you can connect an account. Ask a workspace owner."
+              ? t("accounts.selectConnectAccountAboveTo")
+              : t("accounts.youNeedThePermissionTo")
           }
         />
       ) : (
         <>
           <div className="kpi-grid">
             <KpiCard
-              label="Available accounts"
-              value={`${own.filter(serves).length} of ${own.length}`}
+              label={t("accounts.availableAccounts")}
+              value={t("accounts.countOf", {
+                count: own.filter(serves).length,
+                total: own.length,
+              })}
               caption={availability(own)}
             />
             <KpiCard
-              label="Next reset"
+              label={t("accounts.nextReset")}
               value={reset ? formatWait(reset.at, now) : "—"}
-              caption={reset?.label ?? "No reset is known"}
+              caption={reset?.label ?? t("accounts.noResetIsKnown")}
             />
             <KpiCard
-              label="Used vs. paid"
+              label={t("accounts.usedVsPaid")}
               value={paid.value}
               caption={paid.caption}
             />
@@ -509,26 +551,26 @@ export function AccountsPage({
                   <div className="row">
                     <h2 className="entity-name">{Name}</h2>
                     <Badge tone={BadgeTone.Accent}>
-                      {strategyLabels[Strategy] ?? Strategy}
+                      {strategyLabel(Strategy)}
                     </Badge>
-                    <Badge>Owner only</Badge>
+                    <Badge>{t("accounts.ownerOnly")}</Badge>
                   </div>
                   {Owner === directory.Actor &&
                     canOperate("pool.set", permissions) && (
                       <button
                         type="button"
-                        aria-label={`Edit pool ${Name}`}
+                        aria-label={t("accounts.editPool", { name: Name })}
                         disabled={editing}
                         onClick={() => void edit(Name)}
                       >
-                        Edit pool
+                        {t("accounts.editPoolValue")}
                       </button>
                     )}
                 </div>
                 {members.length > 0 ? (
                   <ul
                     className="account-list"
-                    aria-label={`Accounts of ${Name}`}
+                    aria-label={t("accounts.accountsOf", { name: Name })}
                   >
                     {rows(
                       members,
@@ -537,7 +579,7 @@ export function AccountsPage({
                   </ul>
                 ) : (
                   <p className="caption">
-                    This pool has no accounts, so its routes serve no requests.
+                    {t("accounts.thisPoolHasNoAccounts")}
                   </p>
                 )}
               </article>
@@ -548,13 +590,16 @@ export function AccountsPage({
             <article className="entity-card account-card">
               <div className="entity-card-head">
                 <div className="entity-card-title-block">
-                  <h2 className="entity-name">Not in a pool</h2>
+                  <h2 className="entity-name">{t("accounts.notInAPool")}</h2>
                   <p className="entity-sub">
-                    These accounts serve only the routes that name them.
+                    {t("accounts.theseAccountsServeOnlyThe")}
                   </p>
                 </div>
               </div>
-              <ul className="account-list" aria-label="Accounts without a pool">
+              <ul
+                className="account-list"
+                aria-label={t("accounts.accountsWithoutAPool")}
+              >
                 {rows(outside)}
               </ul>
             </article>

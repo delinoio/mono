@@ -12,6 +12,7 @@ import {
   formatNumber,
   formatPerMillionUSD,
   formatRelativeTime,
+  healthLabel,
   isZeroTime,
   redactValue,
   statusTone,
@@ -23,6 +24,7 @@ import {
   getHost,
   type Values,
 } from "../operations";
+import { type MessageKey, plural, t } from "../i18n";
 import { ResultContent } from "../result";
 import {
   Badge,
@@ -88,8 +90,11 @@ export function ProvidersPage({
   }
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
-    { id: "configured", label: `Configured (${rows.length})` },
-    { id: "presets", label: "Preset catalog" },
+    {
+      id: "configured",
+      label: t("providers.configured", { count: rows.length }),
+    },
+    { id: "presets", label: t("providers.presetCatalog") },
   ]);
 
   useEffect(() => {
@@ -136,31 +141,30 @@ export function ProvidersPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Providers
+            {t("providers.providers")}
           </h1>
           <p id="description">
-            Register upstream endpoints, browse presets, and inspect live model
-            health.
+            {t("providers.registerUpstreamEndpointsBrowsePresets")}
           </p>
         </div>
         {canManageKeys && (
           <div className="page-primary-action">
             <button type="button" onClick={() => open({ action: "mock" })}>
-              Add mock provider
+              {t("providers.addMockProvider")}
             </button>
             <button
               type="button"
               className="primary"
               onClick={() => open({ action: "provider.set" })}
             >
-              + Add provider
+              {t("providers.addProvider")}
             </button>
           </div>
         )}
       </div>
 
       <SubTabs
-        label="Providers views"
+        label={t("providers.providersViews")}
         active={tab}
         onChange={setTab}
         tabs={tabs}
@@ -170,29 +174,36 @@ export function ProvidersPage({
         <>
           <div className="kpi-grid">
             <KpiCard
-              label="Configured providers"
+              label={t("providers.configuredProviders")}
               value={formatNumber(rows.length)}
-              caption={`${realCount} real · ${localCount} local · ${mockCount} mock`}
+              caption={t("providers.realLocalMock", {
+                realCount,
+                localCount,
+                mockCount,
+              })}
             />
             <KpiCard
-              label="Observed models"
+              label={t("providers.observedModels")}
               value={formatNumber(observedModels)}
-              caption={`${healthyModels} healthy · ${staleOrBad} stale/degraded`}
+              caption={t("providers.healthyStaleDegraded", {
+                healthyModels,
+                staleOrBad,
+              })}
             />
             <KpiCard
-              label="Key-protected"
+              label={t("providers.keyProtected")}
               value={formatNumber(keyProtected)}
-              caption="Require upstream credentials"
+              caption={t("providers.requireUpstreamCredentials")}
             />
           </div>
 
           {rows.length === 0 ? (
             <EmptyState
-              title="No records yet"
+              title={t("common.noRecordsYet")}
               description={
                 canManageKeys
-                  ? "Select “Add mock provider” for a local test or “Add provider” above to connect a real upstream endpoint."
-                  : "Refresh after a workspace administrator adds providers."
+                  ? t("providers.selectAddMockProviderFor")
+                  : t("providers.refreshAfterAWorkspaceAdministrator")
               }
             />
           ) : (
@@ -200,20 +211,20 @@ export function ProvidersPage({
               <div className="toolbar-strip">
                 <SearchInput
                   id="filter-providers"
-                  label="Filter providers"
-                  placeholder="Filter providers…"
+                  label={t("providers.filterProviders")}
+                  placeholder={t("providers.filterProvidersPlaceholder")}
                   value={filter}
                   onChange={setFilter}
                 />
                 <FilterPills
-                  label="Provider type"
+                  label={t("providers.providerType")}
                   value={kind}
                   onChange={setKind}
                   options={[
-                    { value: "all", label: "All" },
-                    { value: "real", label: "Real" },
-                    { value: "local", label: "Local" },
-                    { value: "mock", label: "Mock" },
+                    { value: "all", label: t("common.all") },
+                    { value: "real", label: t("providers.real") },
+                    { value: "local", label: t("providers.local") },
+                    { value: "mock", label: t("providers.mock") },
                   ]}
                 />
               </div>
@@ -234,23 +245,28 @@ export function ProvidersPage({
                           <div className="row">
                             <h2 className="entity-name">{name}</h2>
                             {isMock ? (
-                              <Badge tone={BadgeTone.Accent}>Mock</Badge>
+                              <Badge tone={BadgeTone.Accent}>
+                                {t("providers.mock")}
+                              </Badge>
                             ) : isLocal ? (
                               <Badge tone={BadgeTone.Success} dot>
-                                Local
+                                {t("providers.local")}
                               </Badge>
                             ) : (
-                              <Badge>Real</Badge>
+                              <Badge>{t("providers.real")}</Badge>
                             )}
                             {requiresKey && (
                               <Badge tone={BadgeTone.Accent}>
-                                Key required
+                                {t("providers.keyRequired")}
                               </Badge>
                             )}
                           </div>
                           <p className="cell-mono entity-sub">
                             {isMock
-                              ? `Scripted mock · ${steps.length} step${steps.length === 1 ? "" : "s"}`
+                              ? plural(
+                                  "providers.scriptedMockStepsCount",
+                                  steps.length,
+                                )
                               : String(row.BaseURL || "—")}
                           </p>
                         </div>
@@ -258,10 +274,10 @@ export function ProvidersPage({
                           <button
                             type="button"
                             className="small"
-                            aria-label={`Inspect ${name}`}
+                            aria-label={t("providers.inspect", { name })}
                             onClick={() => open({ row, page: "Providers" })}
                           >
-                            Inspect
+                            {t("common.inspect")}
                           </button>
                           {canOperate("provider.delete", permissions) && (
                             <button
@@ -274,7 +290,7 @@ export function ProvidersPage({
                                 })
                               }
                             >
-                              Delete
+                              {t("providers.delete")}
                             </button>
                           )}
                         </div>
@@ -287,18 +303,26 @@ export function ProvidersPage({
                             const st = String(h.Status ?? "unknown");
                             const rate =
                               typeof h.SuccessRate === "number"
-                                ? `${(h.SuccessRate * 100).toFixed(1)}% success`
-                                : "No samples";
+                                ? t("providers.success", {
+                                    value: (h.SuccessRate * 100).toFixed(1),
+                                  })
+                                : t("providers.noSamples");
                             const latency =
                               typeof h.MeanLatencyMS === "number"
                                 ? formatDuration(h.MeanLatencyMS)
                                 : null;
                             const attempts =
                               typeof h.Attempts === "number" && h.Attempts > 0
-                                ? `${formatNumber(h.Attempts)} calls`
+                                ? t("providers.calls", {
+                                    attempts: formatNumber(h.Attempts),
+                                  })
                                 : null;
                             const observed = !isZeroTime(h.LastObserved)
-                              ? `Last observed ${formatRelativeTime(h.LastObserved)}`
+                              ? t("providers.lastObserved", {
+                                  lastObserved: formatRelativeTime(
+                                    h.LastObserved,
+                                  ),
+                                })
                               : null;
 
                             return (
@@ -308,7 +332,7 @@ export function ProvidersPage({
                                     {modelId}
                                   </span>
                                   <Badge tone={statusTone(st)} dot>
-                                    {st.charAt(0).toUpperCase() + st.slice(1)}
+                                    {healthLabel(st)}
                                   </Badge>
                                 </div>
                                 <span className="caption tabular">
@@ -326,8 +350,8 @@ export function ProvidersPage({
                 })}
                 {matches.length === 0 && (
                   <EmptyState
-                    title="No matching providers"
-                    description="Try clearing your search or switching the provider filter."
+                    title={t("providers.noMatchingProviders")}
+                    description={t("providers.tryClearingYourSearchOr")}
                   />
                 )}
               </div>
@@ -338,10 +362,9 @@ export function ProvidersPage({
         <article className="surface-card">
           <div className="card-header">
             <div>
-              <h2>Provider presets</h2>
+              <h2>{t("providers.providerPresets")}</h2>
               <p className="card-subtitle">
-                Review the endpoint, key requirement, and allowed paths before
-                saving. Add provider keys separately.
+                {t("providers.reviewTheEndpointKeyRequirement")}
               </p>
             </div>
           </div>
@@ -354,13 +377,15 @@ export function ProvidersPage({
           >
             <SearchInput
               id="preset-search"
-              label="Search provider presets"
-              placeholder="Search OpenAI, Anthropic, Bedrock…"
+              label={t("providers.searchProviderPresets")}
+              placeholder={t("providers.searchOpenaiAnthropicBedrock")}
               value={presetQuery}
               onChange={setPresetQuery}
             />
             <button type="submit" className="small" disabled={presetBusy}>
-              {presetBusy ? "Searching…" : "Find presets"}
+              {presetBusy
+                ? t("providers.searching")
+                : t("providers.findPresets")}
             </button>
           </form>
           {presetError && (
@@ -394,7 +419,9 @@ export function ProvidersPage({
                     <div className="entity-card-title-block">
                       <span className="cell-strong">{Name}</span>
                       <span className="cell-mono caption">
-                        {ready ? BaseURL : "Manual configuration required"}
+                        {ready
+                          ? BaseURL
+                          : t("providers.manualConfigurationRequired")}
                       </span>
                     </div>
                     {canManageKeys && (
@@ -405,7 +432,9 @@ export function ProvidersPage({
                           open({ action: "provider.set", initial })
                         }
                       >
-                        {ready ? "Use preset" : "Set up manually"}
+                        {ready
+                          ? t("providers.usePreset")
+                          : t("providers.setUpManually")}
                       </button>
                     )}
                   </div>
@@ -414,7 +443,9 @@ export function ProvidersPage({
             </div>
           ) : (
             !presetBusy && (
-              <p className="caption">No matching provider presets found.</p>
+              <p className="caption">
+                {t("providers.noMatchingProviderPresetsFound")}
+              </p>
             )
           )}
         </article>
@@ -428,10 +459,10 @@ export function ProvidersPage({
    ========================================================================== */
 
 enum KeyState {
-  Active = "Active",
-  Cooldown = "Cooldown",
-  Error = "Error",
-  Reconnect = "Reconnect needed",
+  Active = "active",
+  Cooldown = "cooldown",
+  Error = "error",
+  Reconnect = "reconnect",
 }
 
 const keyTones: Record<KeyState, BadgeTone> = {
@@ -441,11 +472,18 @@ const keyTones: Record<KeyState, BadgeTone> = {
   [KeyState.Reconnect]: BadgeTone.Danger,
 };
 
+const keyLabels: Record<KeyState, MessageKey> = {
+  [KeyState.Active]: "routing.stateActive",
+  [KeyState.Cooldown]: "routing.stateCooldown",
+  [KeyState.Error]: "routing.stateError",
+  [KeyState.Reconnect]: "routing.stateReconnect",
+};
+
 /** Why the gateway does not use a key now, by `Block.Reason`. */
-const blockReasons: Record<string, string | undefined> = {
-  throttled: "Too many requests",
-  unauthorized: "Rejected by the provider",
-  exhausted: "Quota or balance used up",
+const blockReasons: Record<string, MessageKey | undefined> = {
+  throttled: "routing.blockThrottled",
+  unauthorized: "routing.blockUnauthorized",
+  exhausted: "routing.blockExhausted",
 };
 
 function keyState(row: Values, now: number): KeyState {
@@ -507,11 +545,10 @@ export function ProviderKeysPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Provider keys
+            {t("providerKeys.providerKeys")}
           </h1>
           <p id="description">
-            Register upstream credentials separately from client access and
-            monitor quota capacity.
+            {t("providerKeys.registerUpstreamCredentialsSeparatelyFrom")}
           </p>
         </div>
         {canManageKeys && (
@@ -521,7 +558,7 @@ export function ProviderKeysPage({
               className="primary"
               onClick={() => open({ action: "credential.set" })}
             >
-              + Save provider key
+              {t("providerKeys.saveProviderKey")}
             </button>
           </div>
         )}
@@ -529,41 +566,49 @@ export function ProviderKeysPage({
 
       <div className="kpi-grid">
         <KpiCard
-          label="Registered keys"
+          label={t("providerKeys.registeredKeys")}
           value={formatNumber(rows.length)}
-          caption={`Across ${providers.length} provider${providers.length === 1 ? "" : "s"}`}
+          caption={plural(
+            "providerKeys.acrossProvidersCount",
+            providers.length,
+          )}
           icon="M5 10h14v11H5zM8 10V7a4 4 0 018 0v3M12 14v3"
         />
         <KpiCard
-          label="Active credentials"
+          label={t("providerKeys.activeCredentials")}
           value={formatNumber(activeCount)}
           caption={
             [
-              coolingCount > 0 && `${coolingCount} cooling down`,
-              failedCount > 0 && `${failedCount} failed`,
+              coolingCount > 0 &&
+                t("providerKeys.coolingDown", { coolingCount }),
+              failedCount > 0 && t("providerKeys.failed", { failedCount }),
               reconnectCount > 0 &&
-                `${reconnectCount} ${reconnectCount === 1 ? "needs" : "need"} to reconnect`,
+                plural("providerKeys.needToReconnectCount", reconnectCount),
             ]
               .filter(Boolean)
-              .join(" · ") || "None in cooldown"
+              .join(" · ") || t("providerKeys.noneInCooldown")
           }
           icon="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
         />
         <KpiCard
-          label="Quota groups"
+          label={t("providerKeys.quotaGroups")}
           value={formatNumber(quotaGroups.size)}
-          caption="Shared upstream pools"
+          caption={t("providerKeys.sharedUpstreamPools")}
           icon="M3 6l9-4 9 4-9 4zM3 12l9 4 9-4M3 18l9 4 9-4"
         />
       </div>
 
       {rows.length === 0 ? (
         <EmptyState
-          title="No records yet"
+          title={t("common.noRecordsYet")}
           description={
             canManageKeys
-              ? `Select “Save provider key” above to register an upstream secret${getHost() ? "" : " or secret reference"}.`
-              : "Refresh after a workspace administrator adds provider keys."
+              ? t(
+                  getHost()
+                    ? "routing.registerSecret"
+                    : "routing.registerSecretOrReference",
+                )
+              : t("providerKeys.refreshAfterAWorkspaceAdministrator")
           }
         />
       ) : (
@@ -573,18 +618,18 @@ export function ProviderKeysPage({
               <div className="row grow">
                 <SearchInput
                   id="filter-provider-keys"
-                  label="Filter provider keys"
-                  placeholder="Filter provider keys…"
+                  label={t("providerKeys.filterProviderKeys")}
+                  placeholder={t("providerKeys.filterProviderKeysPlaceholder")}
                   value={filter}
                   onChange={setFilter}
                 />
                 <select
-                  aria-label="Filter by provider"
+                  aria-label={t("providerKeys.filterByProvider")}
                   className="toolbar-select"
                   value={providerFilter}
                   onChange={(e) => setProviderFilter(e.target.value)}
                 >
-                  <option value="all">All providers</option>
+                  <option value="all">{t("common.allProviders")}</option>
                   {providers.map((p) => (
                     <option key={p} value={p}>
                       {p}
@@ -592,23 +637,25 @@ export function ProviderKeysPage({
                   ))}
                 </select>
               </div>
-              <Badge>{matches.length} credentials</Badge>
+              <Badge>
+                {t("providerKeys.credentials", { count: matches.length })}
+              </Badge>
             </div>
             <div
               className="scroll"
               tabIndex={0}
               role="region"
-              aria-label="Provider keys table"
+              aria-label={t("providerKeys.providerKeysTable")}
             >
               <table>
                 <thead>
                   <tr>
-                    <th>Key name</th>
-                    <th>Provider</th>
-                    <th>Status</th>
-                    <th>Quota &amp; cooldown</th>
-                    <th>Scope</th>
-                    <th className="cell-actions">Actions</th>
+                    <th>{t("providerKeys.keyName")}</th>
+                    <th>{t("common.provider")}</th>
+                    <th>{t("common.status")}</th>
+                    <th>{t("providerKeys.quotaAndCooldown")}</th>
+                    <th>{t("common.scope")}</th>
+                    <th className="cell-actions">{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -631,8 +678,16 @@ export function ProviderKeysPage({
                     const users = asArray(safe.Users);
 
                     const metaBits = [
-                      safe.Account ? `acct: ${safe.Account}` : null,
-                      safe.QuotaGroup ? `group: ${safe.QuotaGroup}` : null,
+                      safe.Account
+                        ? t("providerKeys.acct", {
+                            account: String(safe.Account),
+                          })
+                        : null,
+                      safe.QuotaGroup
+                        ? t("providerKeys.group", {
+                            quotaGroup: String(safe.QuotaGroup),
+                          })
+                        : null,
                       typeof statusObj.Mask === "string"
                         ? statusObj.Mask
                         : "••••••••",
@@ -655,34 +710,45 @@ export function ProviderKeysPage({
                           <div className="cell-stack">
                             <div>
                               <Badge tone={keyTones[state]} dot>
-                                {state}
+                                {t(keyLabels[state])}
                               </Badge>
                             </div>
-                            {block && <span className="caption">{block}</span>}
+                            {block && (
+                              <span className="caption">{t(block)}</span>
+                            )}
                           </div>
                         </td>
                         <td>
                           {inCooldown ? (
                             <span className="text-warning tabular">
-                              Until {formatDateTime(safe.CooldownUntil)}
+                              {t("providerKeys.until", {
+                                cooldownUntil: formatDateTime(
+                                  safe.CooldownUntil,
+                                ),
+                              })}
                             </span>
                           ) : reqLeft != null || tokLeft != null ? (
                             <span className="tabular">
-                              {[
-                                reqLeft != null
-                                  ? `${formatNumber(reqLeft)} req`
-                                  : null,
-                                tokLeft != null
-                                  ? `${formatCompactTokens(tokLeft)} tok`
-                                  : null,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}{" "}
-                              left
+                              {t("routing.quotaLeft", {
+                                quota: [
+                                  reqLeft != null
+                                    ? t("routing.quotaRequests", {
+                                        requests: formatNumber(reqLeft),
+                                      })
+                                    : null,
+                                  tokLeft != null
+                                    ? t("routing.quotaTokens", {
+                                        tokens: formatCompactTokens(tokLeft),
+                                      })
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · "),
+                              })}
                             </span>
                           ) : (
                             <span className="caption">
-                              Unknown (no recent probe)
+                              {t("providerKeys.unknownNoRecentProbe")}
                             </span>
                           )}
                         </td>
@@ -691,25 +757,31 @@ export function ProviderKeysPage({
                             {models.length === 0 &&
                             keys.length === 0 &&
                             users.length === 0 ? (
-                              <Badge>All models</Badge>
+                              <Badge>{t("providerKeys.allModels")}</Badge>
                             ) : (
                               <>
                                 {models.length > 0 && (
                                   <Badge>
-                                    {models.length} model
-                                    {models.length === 1 ? "" : "s"}
+                                    {plural(
+                                      "providerKeys.modelsCount",
+                                      models.length,
+                                    )}
                                   </Badge>
                                 )}
                                 {keys.length > 0 && (
                                   <Badge>
-                                    {keys.length} key
-                                    {keys.length === 1 ? "" : "s"}
+                                    {plural(
+                                      "providerKeys.keysCount",
+                                      keys.length,
+                                    )}
                                   </Badge>
                                 )}
                                 {users.length > 0 && (
                                   <Badge>
-                                    {users.length} user
-                                    {users.length === 1 ? "" : "s"}
+                                    {plural(
+                                      "providerKeys.usersCount",
+                                      users.length,
+                                    )}
                                   </Badge>
                                 )}
                               </>
@@ -737,18 +809,18 @@ export function ProviderKeysPage({
                                   })
                                 }
                               >
-                                Rotate
+                                {t("common.rotate")}
                               </button>
                             )}
                             <button
                               type="button"
                               className="link"
-                              aria-label={`Inspect ${name}`}
+                              aria-label={t("providerKeys.inspect", { name })}
                               onClick={() =>
                                 open({ row, page: "Provider keys" })
                               }
                             >
-                              Inspect
+                              {t("common.inspect")}
                             </button>
                             {canOperate("credential.revoke", permissions) && (
                               <button
@@ -761,7 +833,7 @@ export function ProviderKeysPage({
                                   })
                                 }
                               >
-                                Revoke
+                                {t("common.revoke")}
                               </button>
                             )}
                           </div>
@@ -774,8 +846,7 @@ export function ProviderKeysPage({
             </div>
           </article>
           <p className="caption">
-            Secrets are never displayed after registration. Use Rotate with the
-            same key name to replace a credential without changing restrictions.
+            {t("providerKeys.secretsAreNeverDisplayedAfter")}
           </p>
         </>
       )}
@@ -892,14 +963,14 @@ export function ModelsPage({
   }
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
-    { id: "catalog", label: `Catalog (${rows.length})` },
+    { id: "catalog", label: t("models.catalog", { count: rows.length }) },
     {
       id: "retirements",
-      label: "Upcoming retirements",
+      label: t("models.upcomingRetirements"),
       badge: retiringSoon.length > 0 ? retiringSoon.length : undefined,
       badgeTone: BadgeTone.Warning,
     },
-    { id: "sync", label: "Sync status" },
+    { id: "sync", label: t("models.syncStatus") },
   ]);
 
   useEffect(() => {
@@ -937,12 +1008,9 @@ export function ModelsPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Models
+            {t("models.models")}
           </h1>
-          <p id="description">
-            Compare model prices, context windows, capabilities, and upcoming
-            retirements.
-          </p>
+          <p id="description">{t("models.compareModelPricesContextWindows")}</p>
         </div>
         <div className="page-primary-action">
           {canOperate("model.sync", permissions) && (
@@ -950,7 +1018,7 @@ export function ModelsPage({
               type="button"
               onClick={() => open({ action: "model.sync" })}
             >
-              Sync models
+              {t("models.syncModels")}
             </button>
           )}
           {canOperate("model.set", permissions) && (
@@ -959,14 +1027,14 @@ export function ModelsPage({
               className="primary"
               onClick={() => open({ action: "model.set" })}
             >
-              + Update model
+              {t("models.updateModel")}
             </button>
           )}
         </div>
       </div>
 
       <SubTabs
-        label="Models views"
+        label={t("models.modelsViews")}
         active={tab}
         onChange={setTab}
         tabs={tabs}
@@ -977,16 +1045,17 @@ export function ModelsPage({
           {retiringSoon.length > 0 && (
             <div className="banner-warning" role="status">
               <span>
-                {retiringSoon.length} model
-                {retiringSoon.length === 1 ? " is" : "s are"} scheduled to
-                retire within 30 days.
+                {plural(
+                  "models.modelsAreScheduledToRetireCount",
+                  retiringSoon.length,
+                )}
               </span>
               <button
                 type="button"
                 className="text-link text-link-warning"
                 onClick={() => setTab("retirements")}
               >
-                Review retirements →
+                {t("models.reviewRetirements")}
               </button>
             </div>
           )}
@@ -1006,11 +1075,11 @@ export function ModelsPage({
 
           {rows.length === 0 ? (
             <EmptyState
-              title="No records yet"
+              title={t("common.noRecordsYet")}
               description={
                 canOperate("model.sync", permissions)
-                  ? "Select “Sync models” to import a provider catalog or “Update model” to enter metadata manually."
-                  : "Refresh after a workspace administrator syncs models."
+                  ? t("models.selectSyncModelsToImport")
+                  : t("models.refreshAfterAWorkspaceAdministrator")
               }
             />
           ) : (
@@ -1019,18 +1088,18 @@ export function ModelsPage({
                 <div className="row grow">
                   <SearchInput
                     id="filter-models"
-                    label="Filter models"
-                    placeholder="Filter models…"
+                    label={t("models.filterModels")}
+                    placeholder={t("models.filterModelsPlaceholder")}
                     value={filter}
                     onChange={setFilter}
                   />
                   <select
-                    aria-label="Filter by provider"
+                    aria-label={t("models.filterByProvider")}
                     className="toolbar-select"
                     value={providerFilter}
                     onChange={(e) => setProviderFilter(e.target.value)}
                   >
-                    <option value="all">All providers</option>
+                    <option value="all">{t("common.allProviders")}</option>
                     {providers.map((p) => (
                       <option key={p} value={p}>
                         {p}
@@ -1042,7 +1111,7 @@ export function ModelsPage({
                   {selected.length > 0 ? (
                     <>
                       <Badge tone={BadgeTone.Accent}>
-                        {selected.length} selected
+                        {t("models.selected", { count: selected.length })}
                       </Badge>
                       <button
                         type="button"
@@ -1051,19 +1120,23 @@ export function ModelsPage({
                         onClick={() => void runCompare()}
                       >
                         {comparing
-                          ? "Comparing…"
-                          : `Compare selected (${selected.length})`}
+                          ? t("common.comparing")
+                          : t("models.compareSelected", {
+                              count: selected.length,
+                            })}
                       </button>
                       <button
                         type="button"
                         className="ghost small"
                         onClick={() => setSelected([])}
                       >
-                        Clear
+                        {t("models.clear")}
                       </button>
                     </>
                   ) : (
-                    <Badge>{matches.length} models</Badge>
+                    <Badge>
+                      {t("models.modelsWithCount", { count: matches.length })}
+                    </Badge>
                   )}
                 </div>
               </div>
@@ -1072,7 +1145,7 @@ export function ModelsPage({
                 className="scroll"
                 tabIndex={0}
                 role="region"
-                aria-label="Models table"
+                aria-label={t("models.modelsTable")}
               >
                 <table>
                   <thead>
@@ -1080,7 +1153,7 @@ export function ModelsPage({
                       <th className="cell-check">
                         <input
                           type="checkbox"
-                          aria-label="Select all visible models"
+                          aria-label={t("models.selectAllVisibleModels")}
                           checked={allMatchesSelected}
                           onChange={(e) =>
                             setSelected(
@@ -1089,13 +1162,13 @@ export function ModelsPage({
                           }
                         />
                       </th>
-                      <th>Model</th>
-                      <th>Provider</th>
-                      <th className="cell-numeric">Context</th>
-                      <th className="cell-numeric">Input / 1M</th>
-                      <th className="cell-numeric">Output / 1M</th>
-                      <th>Freshness</th>
-                      <th className="cell-actions">Actions</th>
+                      <th>{t("common.model")}</th>
+                      <th>{t("common.provider")}</th>
+                      <th className="cell-numeric">{t("common.context")}</th>
+                      <th className="cell-numeric">{t("common.input1m")}</th>
+                      <th className="cell-numeric">{t("common.output1m")}</th>
+                      <th>{t("common.freshness")}</th>
+                      <th className="cell-actions">{t("common.actions")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1116,7 +1189,9 @@ export function ModelsPage({
                           <td className="cell-check">
                             <input
                               type="checkbox"
-                              aria-label={`Select ${id} for comparison`}
+                              aria-label={t("models.selectForComparison", {
+                                id,
+                              })}
                               checked={checked}
                               onChange={() => toggleSelect(k)}
                             />
@@ -1133,7 +1208,11 @@ export function ModelsPage({
                                   ))}
                                   {retires && (
                                     <Badge tone={BadgeTone.Warning}>
-                                      Retires {formatDateShort(row.RetiresAt)}
+                                      {t("models.retires", {
+                                        retiresAt: formatDateShort(
+                                          row.RetiresAt,
+                                        ),
+                                      })}
                                     </Badge>
                                   )}
                                 </div>
@@ -1157,7 +1236,7 @@ export function ModelsPage({
                               }
                               dot
                             >
-                              {stale ? "Stale" : "Fresh"}
+                              {stale ? t("common.stale") : t("common.fresh")}
                             </Badge>
                           </td>
                           <td className="cell-actions">
@@ -1188,16 +1267,16 @@ export function ModelsPage({
                                     })
                                   }
                                 >
-                                  Edit
+                                  {t("common.edit")}
                                 </button>
                               )}
                               <button
                                 type="button"
                                 className="link"
-                                aria-label={`Inspect ${id}`}
+                                aria-label={t("models.inspect", { id })}
                                 onClick={() => open({ row, page: "Models" })}
                               >
-                                Inspect
+                                {t("common.inspect")}
                               </button>
                             </div>
                           </td>
@@ -1216,24 +1295,23 @@ export function ModelsPage({
         <article className="surface-card">
           <div className="card-header">
             <div>
-              <h2>Upcoming retirements</h2>
+              <h2>{t("models.upcomingRetirements")}</h2>
               <p className="card-subtitle">
-                Check scheduled model retirements and affected workspace
-                aliases.
+                {t("models.checkScheduledModelRetirementsAnd")}
               </p>
             </div>
             <div className="row">
               <FilterPills
-                label="Retirement window"
+                label={t("models.retirementWindow")}
                 value={days}
                 onChange={(next) => {
                   setDays(next);
                   void loadRetirements(next);
                 }}
                 options={[
-                  { value: "30", label: "30 days" },
-                  { value: "90", label: "90 days" },
-                  { value: "365", label: "365 days" },
+                  { value: "30", label: t("models.n30Days") },
+                  { value: "90", label: t("models.n90Days") },
+                  { value: "365", label: t("models.n365Days") },
                 ]}
               />
               <button
@@ -1241,7 +1319,7 @@ export function ModelsPage({
                 className="small"
                 onClick={() => open({ action: "model.retirements" })}
               >
-                Custom window
+                {t("models.customWindow")}
               </button>
             </div>
           </div>
@@ -1252,7 +1330,7 @@ export function ModelsPage({
           )}
           {retireBusy ? (
             <p className="caption" role="status">
-              Checking retirements…
+              {t("models.checkingRetirements")}
             </p>
           ) : retirements && retirements.length > 0 ? (
             <div className="inset-list">
@@ -1268,16 +1346,25 @@ export function ModelsPage({
                           {String(model.ID ?? "")}
                         </span>
                         <Badge tone={BadgeTone.Warning}>
-                          Retires {formatDateShort(model.RetiresAt)}
+                          {t("models.retires", {
+                            retiresAt: formatDateShort(model.RetiresAt),
+                          })}
                         </Badge>
                       </div>
                       <span className="caption">
-                        {model.Replacement
-                          ? `Recommended replacement: ${String(model.Replacement)}`
-                          : "No replacement specified"}
-                        {aliases.length > 0
-                          ? ` · Affected aliases: ${aliases.join(", ")}`
-                          : ""}
+                        {[
+                          model.Replacement
+                            ? t("routing.replacement", {
+                                model: String(model.Replacement),
+                              })
+                            : t("routing.noReplacement"),
+                          aliases.length > 0 &&
+                            t("routing.affectedAliases", {
+                              aliases: aliases.join(", "),
+                            }),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </span>
                     </div>
                   </div>
@@ -1286,8 +1373,8 @@ export function ModelsPage({
             </div>
           ) : (
             <EmptyState
-              title="No retirements in this window"
-              description={`No configured models are scheduled to retire within ${days} days.`}
+              title={t("models.noRetirementsInThisWindow")}
+              description={t("models.noConfiguredModelsAreScheduled", { days })}
             />
           )}
         </article>
@@ -1297,9 +1384,9 @@ export function ModelsPage({
         <article className="surface-card">
           <div className="card-header">
             <div>
-              <h2>Catalog sync status</h2>
+              <h2>{t("models.catalogSyncStatus")}</h2>
               <p className="card-subtitle">
-                Inspect last sync attempt and freshness per provider.
+                {t("models.inspectLastSyncAttemptAnd")}
               </p>
             </div>
             <div className="row">
@@ -1308,7 +1395,7 @@ export function ModelsPage({
                 className="small"
                 onClick={() => open({ action: "model.status" })}
               >
-                Check provider
+                {t("models.checkProvider")}
               </button>
               {providers.length > 0 && (
                 <button
@@ -1317,15 +1404,15 @@ export function ModelsPage({
                   disabled={syncBusy}
                   onClick={() => void loadSyncStatus()}
                 >
-                  {syncBusy ? "Checking…" : "Refresh status"}
+                  {syncBusy ? t("models.checking") : t("common.refreshStatus")}
                 </button>
               )}
             </div>
           </div>
           {providers.length === 0 ? (
             <EmptyState
-              title="No synced providers yet"
-              description="Use Check provider or Sync models to populate model inventories."
+              title={t("models.noSyncedProvidersYet")}
+              description={t("models.useCheckProviderOrSync")}
             />
           ) : (
             <div className="inset-list">
@@ -1343,18 +1430,23 @@ export function ModelsPage({
                             tone={failed ? BadgeTone.Danger : BadgeTone.Success}
                             dot
                           >
-                            {failed ? "Last sync failed" : "Synced"}
+                            {failed
+                              ? t("models.lastSyncFailed")
+                              : t("models.synced")}
                           </Badge>
                         ) : (
-                          <Badge>Pending</Badge>
+                          <Badge>{t("models.pending")}</Badge>
                         )}
                       </div>
                       <span className="caption">
                         {typeof entry === "string"
                           ? entry
                           : record
-                            ? `Last success: ${formatDateTime(record.LastSuccess)} · Last attempt: ${formatDateTime(record.LastAttempt)}`
-                            : "Loading status…"}
+                            ? t("models.lastSuccessLastAttempt", {
+                                lastSuccess: formatDateTime(record.LastSuccess),
+                                lastAttempt: formatDateTime(record.LastAttempt),
+                              })
+                            : t("models.loadingStatus")}
                       </span>
                     </div>
                     {canOperate("model.sync", permissions) && (
@@ -1368,7 +1460,7 @@ export function ModelsPage({
                           })
                         }
                       >
-                        Sync now
+                        {t("models.syncNow")}
                       </button>
                     )}
                   </div>
@@ -1400,7 +1492,7 @@ export function AliasesPage({
   // Inline simulator & estimator state
   const [simKey, setSimKey] = useState(initialOptions?.keyId ?? "");
   const [simModel, setSimModel] = useState(initialOptions?.alias ?? "");
-  const [simText, setSimText] = useState("Explain the routing decision.");
+  const [simText, setSimText] = useState(() => t("aliases.sampleInput"));
   const [simBusy, setSimBusy] = useState(false);
   const [simError, setSimError] = useState("");
   const [simResult, setSimResult] = useState<{
@@ -1427,12 +1519,12 @@ export function AliasesPage({
   });
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
-    { id: "aliases", label: `Aliases (${rows.length})` },
+    { id: "aliases", label: t("aliases.aliases", { count: rows.length }) },
     ...(canUse
       ? [
           {
             id: "simulator" as const,
-            label: "Simulator & Cost estimator",
+            label: t("aliases.simulatorAndCostEstimator"),
           },
         ]
       : []),
@@ -1440,7 +1532,7 @@ export function AliasesPage({
 
   async function runSimulator(method: "simulate" | "estimate") {
     if (!simKey.trim() || !simModel.trim() || !simText.trim()) {
-      setSimError("Enter a Virtual key ID, Model alias, and Input text.");
+      setSimError(t("aliases.enterAVirtualKeyId"));
       return;
     }
     setSimBusy(true);
@@ -1471,12 +1563,9 @@ export function AliasesPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Aliases
+            {t("aliases.aliasesValue")}
           </h1>
-          <p id="description">
-            Map client model names to ordered provider routes and fallbacks
-            without changing client code.
-          </p>
+          <p id="description">{t("aliases.mapClientModelNamesTo")}</p>
         </div>
         {canManage && (
           <div className="page-primary-action">
@@ -1485,14 +1574,14 @@ export function AliasesPage({
               className="primary"
               onClick={() => open({ action: "alias.set" })}
             >
-              Bind alias
+              {t("common.bindAlias")}
             </button>
           </div>
         )}
       </div>
 
       <SubTabs
-        label="Aliases views"
+        label={t("aliases.aliasesViews")}
         active={tab}
         onChange={setTab}
         tabs={tabs}
@@ -1501,11 +1590,11 @@ export function AliasesPage({
       {tab === "aliases" ? (
         rows.length === 0 ? (
           <EmptyState
-            title="No records yet"
+            title={t("common.noRecordsYet")}
             description={
               canManage
-                ? "Select “Bind alias” above to map a model name to one or more provider routes."
-                : "Refresh after a workspace administrator configures aliases."
+                ? t("aliases.selectBindAliasAboveTo")
+                : t("aliases.refreshAfterAWorkspaceAdministrator")
             }
           />
         ) : (
@@ -1513,21 +1602,21 @@ export function AliasesPage({
             <div className="toolbar-strip">
               <SearchInput
                 id="filter-aliases"
-                label="Filter aliases"
-                placeholder="Filter aliases…"
+                label={t("aliases.filterAliases")}
+                placeholder={t("aliases.filterAliasesPlaceholder")}
                 value={filter}
                 onChange={setFilter}
               />
-              <Badge>
-                {matches.length} alias{matches.length === 1 ? "" : "es"}
-              </Badge>
+              <Badge>{plural("aliases.aliasesCount", matches.length)}</Badge>
             </div>
 
             <div className="section-stack">
               {matches.map((row) => {
                 const name = String(row.Name ?? "");
                 const routes = asArray<Values>(row.Routes);
-                const strategy = String(row.Strategy || "Priority failover");
+                const strategy = row.Strategy
+                  ? String(row.Strategy)
+                  : t("aliases.priorityFailover");
                 const localOnly = Boolean(row.LocalOnly);
 
                 return (
@@ -1536,12 +1625,14 @@ export function AliasesPage({
                       <div className="row">
                         <h2 className="entity-name mono">{name}</h2>
                         {localOnly ? (
-                          <Badge tone={BadgeTone.Success}>Local only</Badge>
+                          <Badge tone={BadgeTone.Success}>
+                            {t("aliases.localOnly")}
+                          </Badge>
                         ) : (
                           <Badge tone={BadgeTone.Accent}>{strategy}</Badge>
                         )}
                         <Badge>
-                          {routes.length} route{routes.length === 1 ? "" : "s"}
+                          {plural("aliases.routesCount", routes.length)}
                         </Badge>
                       </div>
                       <div className="row">
@@ -1555,7 +1646,7 @@ export function AliasesPage({
                                 setTab("simulator");
                               }}
                             >
-                              Simulate
+                              {t("aliases.simulate")}
                             </button>
                             <button
                               type="button"
@@ -1567,7 +1658,7 @@ export function AliasesPage({
                                 })
                               }
                             >
-                              Estimate
+                              {t("aliases.estimate")}
                             </button>
                           </>
                         )}
@@ -1577,16 +1668,16 @@ export function AliasesPage({
                             className="small"
                             onClick={() => openEditAlias(row)}
                           >
-                            Edit
+                            {t("common.edit")}
                           </button>
                         )}
                         <button
                           type="button"
                           className="small"
-                          aria-label={`Inspect ${name}`}
+                          aria-label={t("aliases.inspect", { name })}
                           onClick={() => open({ row, page: "Aliases" })}
                         >
-                          Inspect
+                          {t("common.inspect")}
                         </button>
                         {canOperate("alias.delete", permissions) && (
                           <button
@@ -1599,7 +1690,7 @@ export function AliasesPage({
                               })
                             }
                           >
-                            Delete
+                            {t("aliases.delete")}
                           </button>
                         )}
                       </div>
@@ -1608,28 +1699,35 @@ export function AliasesPage({
                     <div
                       className="route-chain"
                       role="list"
-                      aria-label={`Routes for ${name}`}
+                      aria-label={t("aliases.routesFor", { name })}
                     >
                       {routes.map((route, idx) => {
                         const weight =
                           typeof route.Weight === "number" && route.Weight > 0
-                            ? `${route.Weight} weight`
+                            ? t("aliases.weight", { weight: route.Weight })
                             : idx === 0
-                              ? "1 · Primary"
-                              : `${idx + 1} · Fallback`;
+                              ? t("common.n1Primary")
+                              : t("aliases.fallback", { number: idx + 1 });
                         const meta = [
                           route.Pool
-                            ? "account pool"
+                            ? t("aliases.accountPool")
                             : route.Key
-                              ? `key: ${String(route.Key)}`
-                              : "no upstream key",
+                              ? t("aliases.key", { key: String(route.Key) })
+                              : t("aliases.noUpstreamKey"),
                           route.Context
-                            ? `${formatCompactTokens(route.Context)} ctx`
+                            ? t("aliases.ctx", {
+                                context: formatCompactTokens(route.Context),
+                              })
                             : null,
                           route.Free
-                            ? "Free"
+                            ? t("aliases.free")
                             : route.InputUSD || route.OutputUSD
-                              ? `${formatPerMillionUSD(route.InputUSD)} / ${formatPerMillionUSD(route.OutputUSD)} per 1M`
+                              ? t("aliases.per1m", {
+                                  inputUSD: formatPerMillionUSD(route.InputUSD),
+                                  outputUSD: formatPerMillionUSD(
+                                    route.OutputUSD,
+                                  ),
+                                })
                               : null,
                         ].filter(Boolean);
 
@@ -1677,14 +1775,13 @@ export function AliasesPage({
       ) : (
         <div className="split-2">
           <article className="surface-card">
-            <h2>Simulate routing &amp; estimate cost</h2>
+            <h2>{t("aliases.simulateRoutingAndEstimateCost")}</h2>
             <p className="card-subtitle">
-              Inspect route selection and estimated spend without sending an
-              upstream inference call.
+              {t("aliases.inspectRouteSelectionAndEstimated")}
             </p>
             <div className="section-stack mt-md">
               <label>
-                <span>Virtual key ID</span>
+                <span>{t("aliases.virtualKeyId")}</span>
                 <input
                   spellCheck={false}
                   placeholder="vk_019b…"
@@ -1693,7 +1790,7 @@ export function AliasesPage({
                 />
               </label>
               <label>
-                <span>Model alias</span>
+                <span>{t("aliases.modelAlias")}</span>
                 <input
                   list="alias-options"
                   spellCheck={false}
@@ -1708,7 +1805,7 @@ export function AliasesPage({
                 </datalist>
               </label>
               <label>
-                <span>Input</span>
+                <span>{t("common.input")}</span>
                 <textarea
                   value={simText}
                   onChange={(e) => setSimText(e.target.value)}
@@ -1726,7 +1823,9 @@ export function AliasesPage({
                   disabled={simBusy}
                   onClick={() => void runSimulator("simulate")}
                 >
-                  {simBusy ? "Running…" : "Simulate routing"}
+                  {simBusy
+                    ? t("aliases.running")
+                    : t("aliases.simulateRouting")}
                 </button>
                 <button
                   type="button"
@@ -1734,7 +1833,7 @@ export function AliasesPage({
                   disabled={simBusy}
                   onClick={() => void runSimulator("estimate")}
                 >
-                  Estimate cost
+                  {t("common.estimateCost")}
                 </button>
               </div>
             </div>
@@ -1742,8 +1841,12 @@ export function AliasesPage({
 
           <article className="surface-card">
             <div className="card-header">
-              <h2>Decision preview</h2>
-              {simResult?.id && <Badge mono>Request ID {simResult.id}</Badge>}
+              <h2>{t("aliases.decisionPreview")}</h2>
+              {simResult?.id && (
+                <Badge mono>
+                  {t("aliases.requestId", { id: simResult.id })}
+                </Badge>
+              )}
             </div>
             {simResult ? (
               <ResultContent
@@ -1753,8 +1856,8 @@ export function AliasesPage({
               />
             ) : (
               <EmptyState
-                title="Ready to simulate"
-                description="Choose a virtual key and alias on the left to inspect routing candidates or estimate request cost."
+                title={t("aliases.readyToSimulate")}
+                description={t("aliases.chooseAVirtualKeyAnd")}
               />
             )}
             {simResult && <RawJsonDetails value={simResult.data} />}
