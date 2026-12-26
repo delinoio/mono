@@ -3,29 +3,20 @@
 package ownsandcmd
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
-	"time"
 	"unicode"
 
 	"golang.org/x/text/width"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
 )
 
 func (a *app) paint(code, s string) string { return term.Paint(a.color, code, s) }
-
-func (a *app) bold(s string) string { return a.paint(term.Bold, s) }
-
-var jsonOpts = protojson.MarshalOptions{UseProtoNames: true}
 
 // writeAll writes b to w in one call and returns the write error. A writer
 // that takes fewer bytes than given without an error did not write the result,
@@ -48,27 +39,10 @@ func writeJSON(w io.Writer, v any) error {
 	return writeAll(w, append(b, '\n'))
 }
 
-// protoValue returns m as a generic JSON value. Numbers stay json.Number so
-// that they keep the exact decimal text of the protobuf JSON mapping: a
-// float64 would print as an exponent (for example 1e+06) in text mode.
-func protoValue(m proto.Message) (map[string]any, error) {
-	b, err := jsonOpts.Marshal(m)
-	if err != nil {
-		return nil, err
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	out := map[string]any{}
-	if err := dec.Decode(&out); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
 // printMessage prints m as JSON, or as key-value lines in text mode.
 func (a *app) printMessage(m proto.Message) error {
 	if a.fmt == FormatJSON {
-		b, err := jsonOpts.Marshal(m)
+		b, err := protoview.JSON.Marshal(m)
 		if err != nil {
 			return err
 		}
@@ -79,94 +53,17 @@ func (a *app) printMessage(m proto.Message) error {
 
 // printFields prints the populated fields of m as "key: value" lines.
 func (a *app) printFields(w io.Writer, m proto.Message) error {
-	v, err := protoValue(m)
+	v, err := protoview.Value(m)
 	if err != nil {
 		return err
 	}
-	var lines [][2]string
-	flatten("", v, &lines)
-	sort.SliceStable(lines, func(i, j int) bool { return lines[i][0] < lines[j][0] })
-	for _, l := range lines {
+	for _, l := range protoview.Fields(v) {
 		line := fmt.Sprintf("%s: %s\n", a.paint(term.Cyan, term.SafeText(l[0])), term.SafeText(l[1]))
 		if err := writeAll(w, []byte(line)); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-func flatten(prefix string, v any, out *[][2]string) {
-	switch t := v.(type) {
-	case map[string]any:
-		for k, x := range t {
-			key := k
-			if prefix != "" {
-				key = prefix + "." + k
-			}
-			flatten(key, x, out)
-		}
-	case []any:
-		parts := make([]string, 0, len(t))
-		simple := true
-		for _, x := range t {
-			switch x.(type) {
-			case map[string]any, []any:
-				simple = false
-			}
-			parts = append(parts, scalarText(x))
-		}
-		if simple {
-			*out = append(*out, [2]string{prefix, strings.Join(parts, ", ")})
-			return
-		}
-		for i, x := range t {
-			flatten(fmt.Sprintf("%s[%d]", prefix, i), x, out)
-		}
-	default:
-		*out = append(*out, [2]string{prefix, scalarText(t)})
-	}
-}
-
-// scalarText formats a JSON scalar of protoValue for text mode. A json.Number
-// prints its literal, so an integer never takes the exponent form.
-func scalarText(v any) string {
-	switch t := v.(type) {
-	case string:
-		return t
-	case json.Number:
-		return t.String()
-	}
-	return fmt.Sprint(v)
-}
-
-// enumName returns the lowercase value name of an enum without its prefix.
-func enumName(e protoreflect.Enum) string {
-	d := e.Descriptor().Values().ByNumber(e.Number())
-	if d == nil {
-		return fmt.Sprint(e.Number())
-	}
-	name := string(d.Name())
-	prefix := strings.ToUpper(camelToSnake(string(e.Descriptor().Name()))) + "_"
-	name = strings.TrimPrefix(name, prefix)
-	return strings.ReplaceAll(strings.ToLower(name), "_", "-")
-}
-
-func camelToSnake(s string) string {
-	var b strings.Builder
-	for i, r := range s {
-		if i > 0 && r >= 'A' && r <= 'Z' {
-			b.WriteByte('_')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-func ts(t *timestamppb.Timestamp) string {
-	if t == nil {
-		return ""
-	}
-	return t.AsTime().UTC().Format(time.RFC3339)
 }
 
 // displayWidth counts terminal cells in escaped text. It follows the
@@ -403,7 +300,7 @@ func (a *app) printList(m proto.Message, next string, headers []string, rows [][
 // mode one object with both on standard output.
 func (a *app) printSecret(meta proto.Message, secretField, secret string) error {
 	if a.fmt == FormatJSON {
-		v, err := protoValue(meta)
+		v, err := protoview.Value(meta)
 		if err != nil {
 			return err
 		}

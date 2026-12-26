@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/go/sandrun"
 )
 
@@ -433,7 +434,7 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 			}
 			obj["timed_out"] = res.TimedOut
 		case sandrun.ExecResultFailed:
-			obj["reason"] = enumName(res.FailureReason)
+			obj["reason"] = protoview.EnumName(res.FailureReason)
 			obj["message"] = res.FailureMessage
 		case sandrun.ExecResultSandboxEnded:
 			obj["reason"] = res.SandboxEndReason
@@ -450,7 +451,7 @@ func (a *app) finishExec(ctx context.Context, session string, w *execWriter, res
 	case sandrun.ExecResultSandboxEnded:
 		a.errorf("the dev session ended before the command finished (%s)", res.SandboxEndReason)
 	case sandrun.ExecResultFailed:
-		a.errorf("the command could not start (%s): %s", enumName(res.FailureReason), res.FailureMessage)
+		a.errorf("the command could not start (%s): %s", protoview.EnumName(res.FailureReason), res.FailureMessage)
 	default:
 		if res.TimedOut {
 			a.errorf("the exec timeout stopped the command")
