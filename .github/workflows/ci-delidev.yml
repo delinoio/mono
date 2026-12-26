@@ -2,8 +2,11 @@ name: DeliDev
 # Builds the unsigned DeliDev app for every release target. `CI.yml` calls it
 # to check a change, and `deploy.yml` calls it with a version to build a
 # release. The jobs have no secrets and sign nothing. They compile the complete
-# app without a build cache, because a restored cache could change a release
-# build.
+# app without a cache of its build output. A release build uses no cache at all,
+# because a restored cache could change it: every cache step requires an empty
+# `version`. Other Linux and Windows builds restore the patched Tauri CLI, which
+# `apps/delidev/tauri-debian-cli.mjs` otherwise compiles in every run, and only
+# runs on `main` save it.
 on:
   workflow_call:
     inputs:
@@ -168,6 +171,27 @@ jobs:
           set -euo pipefail
           toolchain="$(tr -d '[:space:]' < rust-toolchain)"
           rustup toolchain install "$toolchain" --profile minimal
+      - name: Resolve the Tauri CLI cache path and key
+        id: tauri-cli-key
+        if: inputs.version == ''
+        shell: bash
+        # The key names everything that changes the executable. It has no
+        # restore key, so a run never gets a CLI of other sources.
+        env:
+          CACHE_INPUTS_HASH: ${{ hashFiles('apps/delidev/tauri-debian-cli.mjs', 'rust-toolchain') }}
+        run: |
+          set -euo pipefail
+          {
+            echo "key=tauri-cli-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$CACHE_INPUTS_HASH"
+            echo "path=$LOCALAPPDATA/delidev/tauri-cli"
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore the patched Tauri CLI
+        id: tauri-cli-cache
+        if: inputs.version == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tauri-cli-key.outputs.path }}
+          key: ${{ steps.tauri-cli-key.outputs.key }}
       - name: Build the installer
         shell: bash
         run: |
@@ -188,6 +212,12 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+      - name: Save the patched Tauri CLI
+        if: inputs.version == '' && github.ref == 'refs/heads/main' && steps.tauri-cli-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tauri-cli-key.outputs.path }}
+          key: ${{ steps.tauri-cli-key.outputs.key }}
       - name: Record validation result
         if: always()
         shell: bash
@@ -252,6 +282,26 @@ jobs:
           set -euo pipefail
           toolchain="$(tr -d '[:space:]' < rust-toolchain)"
           rustup toolchain install "$toolchain" --profile minimal
+      - name: Resolve the Tauri CLI cache path and key
+        id: tauri-cli-key
+        if: inputs.version == ''
+        # The key names everything that changes the executable. It has no
+        # restore key, so a run never gets a CLI of other sources.
+        env:
+          CACHE_INPUTS_HASH: ${{ hashFiles('apps/delidev/tauri-debian-cli.mjs', 'rust-toolchain') }}
+        run: |
+          set -euo pipefail
+          {
+            echo "key=tauri-cli-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$CACHE_INPUTS_HASH"
+            echo "path=${XDG_CACHE_HOME:-$HOME/.cache}/delidev/tauri-debian-cli"
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore the patched Tauri CLI
+        id: tauri-cli-cache
+        if: inputs.version == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tauri-cli-key.outputs.path }}
+          key: ${{ steps.tauri-cli-key.outputs.key }}
       - name: Build the packages
         run: |
           set -euo pipefail
@@ -271,6 +321,12 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+      - name: Save the patched Tauri CLI
+        if: inputs.version == '' && github.ref == 'refs/heads/main' && steps.tauri-cli-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tauri-cli-key.outputs.path }}
+          key: ${{ steps.tauri-cli-key.outputs.key }}
       - name: Record validation result
         if: always()
         env:

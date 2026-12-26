@@ -658,6 +658,36 @@ test("the builds have no secrets, and the jobs with secrets build nothing", () =
   }
 });
 
+// Read-only text check: a restored cache could change a release build, which is
+// a call with a `version`. So every cache step needs an empty `version` as a
+// conjunct of its condition, and no setup step brings its own cache.
+test("release builds restore and save no cache", () => {
+  const builds = readFileSync(
+    join(root, ".github/workflows/ci-delidev.yml"),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const steps = builds.split(/^ {6}- /m).slice(1);
+  const cacheSteps = steps.filter((step) =>
+    /^ *(?:- )?uses: [^\n]*cache/im.test(step),
+  );
+  for (const step of cacheSteps) {
+    assert.match(step, /uses: actions\/cache\/(?:restore|save)@[0-9a-f]{40} /);
+    const condition = /^ {8}if: (.*)$/m.exec(step)?.[1];
+    assert.ok(condition?.startsWith("inputs.version == ''"), step);
+    assert.doesNotMatch(condition, /\|\|/, step);
+    if (step.includes("actions/cache/save@"))
+      assert.match(condition, /&& github\.ref == 'refs\/heads\/main' &&/, step);
+    else assert.doesNotMatch(step, /restore-keys:/);
+  }
+  assert.equal(cacheSteps.length, 4);
+  for (const step of steps) {
+    if (step.includes("actions/setup-go@"))
+      assert.match(step, /^ +cache: false$/m);
+    if (step.includes("actions/setup-node@"))
+      assert.match(step, /^ +package-manager-cache: false$/m);
+  }
+});
+
 test("every signature exists before the version commit, and uploads follow it", () => {
   for (const name of ["release", "deploy-servers"]) {
     const job = workflowJob(deployWorkflow, name);
