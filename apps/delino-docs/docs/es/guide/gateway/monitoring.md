@@ -4,7 +4,7 @@ La puerta de enlace registra cómo gestionó cada solicitud, el estado de cada m
 
 ## Examinar una solicitud
 
-En la consola, abre **Solicitudes**. La lista tiene los filtros **Todas**, **Fallidas**, **Pendientes de liquidación** y **En caché**. Selecciona una solicitud para ver sus intentos. Para abrir una solicitud desde el registro de una aplicación, selecciona **Buscar por ID** e introduce su `X-Request-ID`.
+En la consola, abre **Solicitudes**. La lista tiene los filtros **Todo**, **Con error**, **Sin liquidar** y **En caché**. Selecciona una solicitud para ver sus intentos. Para abrir una solicitud desde el registro de una aplicación, selecciona **Buscar por ID** e introduce su `X-Request-ID`.
 
 Con la CLI:
 
@@ -13,16 +13,16 @@ printf '%s\n' '{"ID":"<request-id>"}' |
   delino-gateway rpc request.get --input - --json
 ```
 
-| Campo                        | Significado                                                                                       |
-| ---------------------------- | ------------------------------------------------------------------------------------------------- |
-| `Alias`, `Provider`, `Model` | El nombre solicitado y la ruta seleccionada.                                                      |
-| `Status`                     | Consulta la tabla siguiente.                                                                      |
-| `Attempts`                   | Cada intento con su clave de proveedor, estado, código, duración y el siguiente proveedor.        |
-| `Attempts[].Reason`          | Por qué se seleccionó la ruta: `eligible`, `session` o el nombre de una regla de enrutamiento.    |
-| `Events`                     | Reglas de contenido y herramientas que enmascararon o bloquearon algo.                            |
-| `Estimated`, `MicroUSD`      | El coste estimado y el coste liquidado, en micro-USD.                                             |
-| `FirstMS`, `DurationMS`      | Tiempo hasta la primera salida y tiempo total.                                                    |
-| `Hit`, `Shadow`, `Mock`      | La respuesta procede de la caché, la solicitud es una copia en sombra o el proveedor es simulado. |
+| Campo                        | Significado                                                                                                       |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `Alias`, `Provider`, `Model` | El nombre solicitado y la ruta seleccionada.                                                                      |
+| `Status`                     | Consulta la tabla siguiente.                                                                                      |
+| `Attempts`                   | Cada intento con su clave de proveedor, estado, código, duración y el siguiente proveedor.                        |
+| `Attempts[].Reason`          | Por qué se seleccionó la ruta: `eligible`, `session` o el nombre de una regla de enrutamiento.                    |
+| `Events`                     | Reglas de contenido y herramientas que enmascararon o bloquearon algo.                                            |
+| `Estimated`, `MicroUSD`      | El coste estimado y el coste liquidado, en micro-USD.                                                             |
+| `FirstMS`, `DurationMS`      | Tiempo hasta la primera salida y tiempo total.                                                                    |
+| `Hit`, `Shadow`, `Mock`      | Indica si la respuesta procede de la caché, si la solicitud es una copia en sombra o si el proveedor es simulado. |
 
 | Estado                 | Significado                                                                        |
 | ---------------------- | ---------------------------------------------------------------------------------- |
@@ -48,12 +48,12 @@ Abre **Estado**. La pestaña **Estado del servicio** muestra una fila por cada c
 
 Aquí solo se consideran fallos los errores del servidor, las interrupciones de conexión y los tiempos de espera agotados. No se consideran fallos las solicitudes rechazadas ni los problemas con la clave del proveedor.
 
-Esta página describe solicitudes reales. La decisión de dejar de usar una ruta se rige por otras reglas: consulta [Estado y recuperación](/es/guide/gateway/routing#health). **Proveedores** muestra este estado.
+Esta página describe solicitudes reales. La decisión de dejar de usar una ruta se rige por otras reglas. Consulta [Estado y recuperación](/es/guide/gateway/routing#health). **Proveedores** muestra este estado.
 
 ## Enviar alertas a un webhook {#alerts}
 
 1. El operador registra el destino en la [opción de configuración `WEBHOOKS`](/es/guide/gateway/settings#webhooks).
-2. En **Estado**, selecciona **+ Configurar supervisión** e introduce las reglas en formato JSON. Con la CLI:
+2. En **Estado**, selecciona **+ Configurar monitorización** e introduce las reglas en formato JSON. Con la CLI:
 
    ```bash
    printf '%s\n' '{
@@ -71,7 +71,7 @@ Esta operación sustituye todas las reglas y todas las entradas de estado públi
 
 | Tipo         | `Threshold`                                                                                                                                                 |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `budget`     | Porcentaje de un presupuesto, hasta 100. Se aplica a cada presupuesto y periodo presupuestario.                                                             |
+| `budget`     | Porcentaje de un presupuesto, hasta 100. Se aplica a cada presupuesto y a cada ventana presupuestaria.                                                      |
 | `incident`   | Número de fallos consecutivos de un modelo. La regla envía un evento por cada incidencia.                                                                   |
 | `retirement` | Días que faltan para la fecha de retirada de un modelo que usa un alias.                                                                                    |
 | `anomaly`    | Factor superior a 1. Compara la hora actual con la misma hora de las cuatro semanas anteriores.                                                             |
@@ -107,11 +107,11 @@ La puerta de enlace envía una solicitud HTTPS `POST` con un cuerpo en formato J
 }
 ```
 
-- `X-Delino-Gateway-Signature` contiene `sha256=` seguido del HMAC-SHA256 en hexadecimal del cuerpo sin procesar, calculado con el secreto del webhook. Compara la firma antes de usar el cuerpo.
+- `X-Delino-Gateway-Signature` contiene `sha256=` seguido del HMAC-SHA256 en hexadecimal del cuerpo sin procesar, calculado con el secreto del webhook. Verifícalo antes de usar el cuerpo.
 - `X-Delino-Gateway-Event-ID` tiene el mismo valor que `ID`. La puerta de enlace puede enviar un evento más de una vez, así que ignora los ID que ya hayas procesado.
 - Responde con un código de estado entre 200 y 299 en un plazo de 10 segundos. No se siguen las redirecciones.
 
-Si una entrega falla, la puerta de enlace espera 1 segundo, luego 2 segundos, después 4 segundos y así sucesivamente. Tras agotar `MaxAttempts`, retiene el evento. Para volver a enviarlo con el mismo ID, abre **Reglas de alerta y webhooks** en **Estado** y selecciona **Reintentar por ID de evento**, o usa `monitor.replay` con el `ID`.
+Si una entrega falla, la puerta de enlace vuelve a intentarlo al cabo de 1 segundo, luego de 2, después de 4, y así sucesivamente. Tras agotar `MaxAttempts`, retiene el evento. Para volver a enviarlo con el mismo ID, abre **Reglas de alerta y webhooks** en **Estado** y selecciona **Reintentar por ID de evento**, o usa `monitor.replay` con el `ID`.
 
 ### Registrar alertas sin un webhook {#recorded-alerts}
 
@@ -151,8 +151,8 @@ La respuesta contiene la etiqueta y los campos seleccionados. No uses nombres in
 
   La etiqueta `traffic` tiene el valor `live` o `mock`. No hay etiquetas para espacios de trabajo, claves ni modelos.
 
-- Para exportar un segmento de traza por cada solicitud, configura un [punto de conexión OTLP](/es/guide/gateway/settings#telemetry). El segmento contiene el ID de la solicitud y el nombre del servicio es `delino-gateway`.
-- El servidor escribe su registro en la salida de error estándar, con una línea por cada solicitud y cada operación de administración. Las líneas contienen ID de solicitudes y códigos, pero no contenidos ni credenciales.
+- Para exportar un span de traza por cada solicitud, configura un [endpoint OTLP](/es/guide/gateway/settings#telemetry). El span contiene el ID de la solicitud y el nombre del servicio es `delino-gateway`.
+- El servidor escribe su registro en la salida de error estándar, con una línea por cada solicitud y cada operación de administración. Las líneas contienen ID de solicitudes y códigos, pero ni contenido ni credenciales.
 
 `/metrics` no requiere autenticación. No lo expongas en una red pública.
 

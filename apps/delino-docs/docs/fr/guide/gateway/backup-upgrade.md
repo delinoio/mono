@@ -23,7 +23,7 @@ Une sauvegarde de la base de données reflète un état passé. Elle ne tient pa
 2. Démarrez un seul processus de la passerelle avec la même valeur de `MASTER_KEY`. Vérifiez `GET /readyz`.
 3. Révoquez à nouveau les clés, les rôles et les comptes de service que vous aviez révoqués après la sauvegarde.
 4. Comparez les données d’utilisation aux relevés des fournisseurs et ajustez les budgets pour tenir compte des coûts manquants.
-5. Envoyez une requête via un alias de simulation. Rendez ensuite la passerelle accessible.
+5. Envoyez une requête via un alias simulé. Rendez ensuite la passerelle de nouveau accessible.
 
 ## Archiver un espace de travail {#archive}
 
@@ -45,7 +45,7 @@ Le fichier contient l’archive sous forme de texte encodé en Base64. Il ne con
 
 Une restauration nécessite les autorisations `manage` et `manage_keys`. Elle se déroule en deux étapes : un aperçu et une confirmation.
 
-Dans la console, ouvrez l’onglet **Importation et sauvegardes** et sélectionnez **Afficher l’aperçu de la restauration**. Saisissez le mot de passe et l’archive, examinez les modifications, puis sélectionnez **Restaurer la sauvegarde**.
+Dans la console, ouvrez l’onglet **Import et sauvegardes** et sélectionnez **Prévisualiser la restauration**. Saisissez le mot de passe et l’archive, examinez les modifications, puis sélectionnez **Restaurer la sauvegarde**.
 
 Avec la CLI :
 
@@ -68,7 +68,7 @@ Dans le même espace de travail, une restauration a les effets suivants :
 - La configuration de l’archive remplace la configuration actuelle.
 - Les relevés d’utilisation de l’archive s’ajoutent aux relevés actuels.
 - Les rôles, les clés virtuelles, les compteurs budgétaires et les réservations actives restent inchangés.
-- Les routes qui utilisent une clé de fournisseur remplacée ou révoquée après la sauvegarde sont supprimées. Rétablissez leurs associations.
+- Les routes qui utilisent une clé de fournisseur remplacée ou révoquée après la sauvegarde sont supprimées. Associez-les de nouveau.
 - Les [pools](/fr/guide/gateway/account-pools#pool) des autres personnes restent dans leur état actuel. Si le pool d’une autre personne a été supprimé après la sauvegarde, ni ce pool ni les routes qui y mènent ne sont rétablis.
 - La restauration échoue si une clé de fournisseur actuelle appartient à un fournisseur absent de l’archive ou dont l’URL de base est différente dans l’archive. Révoquez d’abord cette clé.
 
@@ -78,10 +78,10 @@ Si une autre personne modifie l’espace de travail entre les deux étapes, la p
 
 Vous pouvez restaurer une archive dans un autre espace de travail, y compris dans une autre installation.
 
-1. Arrêtez le trafic vers l’ancien espace de travail et [régularisez](/fr/guide/gateway/usage#settle) toutes les requêtes dont le statut est incertain. Une archive contenant des réservations en cours ou des requêtes sans prix ne peut pas être déplacée.
+1. Arrêtez le trafic vers l’ancien espace de travail et [régularisez](/fr/guide/gateway/usage#settle) toutes les requêtes dont l’issue est incertaine. Une archive contenant des réservations en cours ou des requêtes sans prix ne peut pas être déplacée.
 2. Créez l’archive.
 3. Créez un espace de travail. Il ne doit contenir aucun fournisseur, alias, clé de fournisseur ni donnée d’utilisation.
-4. Restaurez l’archive dans le nouvel espace de travail. Ajoutez `SourceWorkspace` aux deux étapes en lui attribuant l’ID de l’ancien espace de travail. La console propose le champ **ID de l’espace de travail source pour une destination vide**.
+4. Restaurez l’archive dans le nouvel espace de travail. Ajoutez `SourceWorkspace` aux deux étapes en lui attribuant l’ID de l’ancien espace de travail. La console propose le champ **ID de l’espace source (destination vide)**.
 5. Ajoutez les clés de fournisseur, associez les routes et émettez de nouvelles clés virtuelles. L’archive ne contient pas ces éléments.
 
 La restauration transfère également les coûts régularisés des budgets. Par défaut, elle ne transfère aucun rôle. Pour copier les rôles, utilisez une nouvelle équipe qui ne possède que son espace de travail par défaut et ajoutez `GrantMappings` aux deux étapes :
@@ -106,12 +106,12 @@ La compatibilité entre les préversions n’est pas garantie. Consultez d’abo
 1. Relevez la version actuelle avec `delino-gateway version` et conservez l’ancien exécutable ou l’ancienne image.
 2. Sauvegardez la base de données.
 3. Testez la nouvelle version avec une copie de la base de données sur un hôte distinct.
-4. Arrêtez **tous** les processus de la passerelle. N’exécutez pas simultanément deux versions sur une même base de données.
+4. Arrêtez **tous** les processus de la passerelle. N’exécutez jamais deux versions en même temps sur la même base de données.
 5. Installez la nouvelle version et démarrez-la avec les mêmes paramètres.
-6. Vérifiez `GET /readyz`, connectez-vous à la console et envoyez une requête via un alias de simulation. Envoyez ensuite une requête à un fournisseur réel.
+6. Vérifiez `GET /readyz`, connectez-vous à la console et envoyez une requête via un alias simulé. Envoyez ensuite une requête à un fournisseur réel.
 
 Si la nouvelle version ne fonctionne pas, arrêtez-la et démarrez l’ancienne version. Si la nouvelle version a modifié l’état stocké au point d’empêcher le démarrage de l’ancienne version, restaurez la sauvegarde de la base de données et suivez les instructions de la section [Récupérer l’installation](#disaster).
 
 ## Étapes suivantes
 
-- La section [Sécurité et données](/fr/guide/gateway/security) présente le contenu de l’état.
+- [Sécurité et données](/fr/guide/gateway/security) décrit le contenu de l’état.

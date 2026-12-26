@@ -1,6 +1,6 @@
 # 请求与监控
 
-网关会记录每个请求的处理过程、每个模型的健康状况以及所有管理操作。它可以向你的系统发送告警。这些记录中绝不会存储请求的文本内容。
+网关会记录每个请求的处理过程、每个模型的健康状态以及所有管理操作。它可以向你的系统发送告警。这些记录中绝不会存储请求的文本内容。
 
 ## 查看请求
 
@@ -24,21 +24,21 @@ printf '%s\n' '{"ID":"<request-id>"}' |
 | `FirstMS`, `DurationMS`      | 首次输出耗时和总耗时。                                       |
 | `Hit`, `Shadow`, `Mock`      | 分别表示响应来自缓存、请求是影子副本或提供商是模拟提供商。   |
 
-| 状态                   | 含义                                                        |
-| ---------------------- | ----------------------------------------------------------- |
-| `queued`, `running`    | 请求正在等待可用容量，或正在处理中。                        |
-| `completed`            | 提供商已响应。                                              |
-| `failed`               | 所有允许的尝试均失败。                                      |
-| `denied`               | 网关拒绝了请求。没有提供商收到该请求。                      |
-| `cancelled`, `expired` | 请求未经任何尝试便离开了队列。                              |
-| `uncertain`            | 结果未知。[进行结算](/zh-Hans/guide/gateway/usage#settle)。 |
-| `reconciled`           | 已有人对结果未知的请求进行了结算。                          |
+| 状态                   | 含义                                                      |
+| ---------------------- | --------------------------------------------------------- |
+| `queued`, `running`    | 请求正在等待可用容量，或正在处理中。                      |
+| `completed`            | 提供商已响应。                                            |
+| `failed`               | 所有允许的尝试均失败。                                    |
+| `denied`               | 网关拒绝了请求。没有提供商收到该请求。                    |
+| `cancelled`, `expired` | 请求未经任何尝试便离开了队列。                            |
+| `uncertain`            | 结果未知。[结算它](/zh-Hans/guide/gateway/usage#settle)。 |
+| `reconciled`           | 已有人结算了结果不确定的请求。                            |
 
 被拒绝的请求不会显示各条路由被拒绝的原因。要查看原因，请[模拟](/zh-Hans/guide/gateway/routing#simulate)同一请求。使用未知虚拟密钥或格式无效的请求不会出现在列表中。
 
-## 监控模型的健康状况
+## 监控模型的健康状态
 
-打开**健康状况**。**服务健康状况**选项卡会为过去 30 天内有实际流量的每个提供商和模型组合显示一行，其中包含每天的可用性和故障事件。使用 CLI 时，请调用 `status.get`。
+打开**健康状态**。**服务健康状态**选项卡会为过去 30 天内有实际流量的每个提供商和模型组合显示一行，其中包含每天的可用性和故障事件。使用 CLI 时，请调用 `status.get`。
 
 | 健康状态   | 含义                                   |
 | ---------- | -------------------------------------- |
@@ -48,12 +48,12 @@ printf '%s\n' '{"ID":"<request-id>"}' |
 
 这里只有服务器错误、连接中断和超时才计为失败。请求被拒绝或提供商密钥出现问题均不计为失败。
 
-此页面反映的是实际请求的情况。网关根据其他规则决定是否停用某条路由，详见[健康状况与恢复](/zh-Hans/guide/gateway/routing#health)。**提供商**页面会显示路由的启用或停用状态。
+此页面反映的是实际请求的情况。网关根据其他规则决定是否停用某条路由，详见[健康状态与恢复](/zh-Hans/guide/gateway/routing#health)。**提供商**页面会显示该状态。
 
 ## 向 Webhook 发送告警 {#alerts}
 
 1. 由运维人员在 [`WEBHOOKS` 设置](/zh-Hans/guide/gateway/settings#webhooks)中注册目标地址。
-2. 在**健康状况**中选择**+ 配置监控**，然后以 JSON 格式输入规则。使用 CLI：
+2. 在**健康状态**中选择 **+ 配置监控**，然后以 JSON 格式输入规则。使用 CLI：
 
    ```bash
    printf '%s\n' '{
@@ -71,7 +71,7 @@ printf '%s\n' '{"ID":"<request-id>"}' |
 
 | 类型         | `Threshold`                                                                                       |
 | ------------ | ------------------------------------------------------------------------------------------------- |
-| `budget`     | 预算百分比，最高为 100。适用于每项预算和每个预算时间窗口。                                        |
+| `budget`     | 预算百分比，最高为 100。适用于每项预算和每个预算窗口。                                            |
 | `incident`   | 模型连续失败的次数。此规则会为每起故障发送一个事件。                                              |
 | `retirement` | 距别名所用模型的停用日期还有多少天。                                                              |
 | `anomaly`    | 大于 1 的倍数。将当前小时的数据与过去四周同一时段的数据进行比较。                                 |
@@ -81,7 +81,7 @@ printf '%s\n' '{"ID":"<request-id>"}' |
 
 对于 `anomaly`，还需设置 `Dimension`（`workspace`、`key`、`provider` 或 `model`）和 `Metric`（`requests`、`tokens`、`cost` 或 `error_rate`）。如果没有前几周的数据，此规则不会发送任何告警。
 
-`pool`、`credential` 和 `renewal` 类型用于监控[你的自有账号](/zh-Hans/guide/gateway/account-pools#alerts)，需要使用高于 0.4.0 的版本。
+`pool`、`credential` 和 `renewal` 类型用于监控你的[自有账号](/zh-Hans/guide/gateway/account-pools#alerts)，需要高于 0.4.0 的版本。
 
 ### 接收 Webhook {#receive}
 
@@ -111,11 +111,11 @@ printf '%s\n' '{"ID":"<request-id>"}' |
 - `X-Delino-Gateway-Event-ID` 与 `ID` 相同。网关可能多次发送同一事件，因此请忽略已处理过的 ID。
 - 请在 10 秒内返回 200 至 299 之间的状态码。网关不会跟随重定向。
 
-如果投递失败，网关会先等待 1 秒，再等待 2 秒，然后等待 4 秒，以此类推。达到 `MaxAttempts` 后，网关会暂存该事件。要使用相同的 ID 重新发送事件，请在**健康状况**中打开**告警规则与 Webhook**，然后选择**按事件 ID 重试**，或调用 `monitor.replay` 并传入 `ID`。
+如果投递失败，网关会先等待 1 秒，再等待 2 秒，然后等待 4 秒，以此类推。达到 `MaxAttempts` 后，网关会保留该事件。要使用相同的 ID 重新发送事件，请在**健康状态**中打开**告警规则与 Webhook**，然后选择**按事件 ID 重试**，或调用 `monitor.replay` 并传入 `ID`。
 
 ### 不使用 Webhook 记录告警 {#recorded-alerts}
 
-省略 `Destination` 和 `MaxAttempts`，即可将该规则的告警保留在网关中。此时，网关不会为该规则发起任何出站调用。此功能需要使用 0.3.0 或更高版本。
+省略 `Destination` 和 `MaxAttempts`，即可将该规则的告警保留在网关中。此时，网关不会为该规则发起任何出站调用。此功能需要 0.3.0 或更高版本。
 
 ```bash
 printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
@@ -158,5 +158,5 @@ printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
 
 ## 后续步骤
 
-- [用量与费用](/zh-Hans/guide/gateway/usage)介绍各项金额的含义。
+- [用量和费用](/zh-Hans/guide/gateway/usage)介绍各项金额的含义。
 - [故障排查](/zh-Hans/guide/gateway/troubleshooting)介绍各错误代码的含义。

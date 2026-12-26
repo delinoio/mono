@@ -25,22 +25,22 @@ La puerta de enlace reenvía las solicitudes en el formato nativo del proveedor.
 
 ## Conceptos
 
-| Concepto               | Significado                                                                                                                              |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| **Instalación**        | Una base de datos con su clave de instalación. La utilizan uno o varios procesos de la puerta de enlace.                                 |
-| **Organización**       | El nivel superior de acceso. Contiene equipos.                                                                                           |
-| **Equipo**             | Un grupo de personas con roles. Contiene espacios de trabajo.                                                                            |
-| **Espacio de trabajo** | La unidad de configuración. Los proveedores, los alias, las claves, las políticas y los datos de uso pertenecen a un espacio de trabajo. |
-| **Proveedor**          | Un endpoint de API del proveedor y las rutas de API que permites. Un proveedor simulado no requiere cuenta ni tiene coste.               |
-| **Clave de proveedor** | La credencial de una cuenta del proveedor. Permanece en la puerta de enlace.                                                             |
-| **Alias**              | El nombre del modelo que envían las aplicaciones. Tiene una o varias rutas.                                                              |
-| **Ruta**               | Un proveedor, una clave de proveedor y un modelo del proveedor, con su precio y sus características.                                     |
-| **Grupo**              | Varias cuentas de proveedor de una misma persona. Una ruta puede usar un grupo en lugar de una única clave de proveedor.                 |
-| **Clave virtual**      | El token que usa una aplicación para la inferencia. Funciona en un único espacio de trabajo.                                             |
-| **Política**           | Reglas de acceso, límites y reglas de contenido para un espacio de trabajo, una clave virtual o un cliente.                              |
-| **Ejecución**          | Una ejecución de un agente. Las solicitudes con su ID comparten sus límites y puedes detener la ejecución.                               |
+| Concepto               | Significado                                                                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Instalación**        | Una base de datos con su clave de instalación. La utilizan uno o varios procesos de la puerta de enlace.                                          |
+| **Organización**       | El nivel superior de acceso. Contiene equipos.                                                                                                    |
+| **Equipo**             | Un grupo de personas con roles. Contiene espacios de trabajo.                                                                                     |
+| **Espacio de trabajo** | La unidad de configuración. Los proveedores, los alias, las claves, las políticas y los datos de uso pertenecen cada uno a un espacio de trabajo. |
+| **Proveedor**          | Un endpoint de API externo y las rutas de API que permites. Un proveedor simulado no requiere cuenta ni tiene coste.                              |
+| **Clave de proveedor** | La credencial de una cuenta del proveedor. Permanece en la puerta de enlace.                                                                      |
+| **Alias**              | El nombre del modelo que envían las aplicaciones. Tiene una o varias rutas.                                                                       |
+| **Ruta**               | Un proveedor, una clave de proveedor y un modelo del proveedor, con su precio y sus características.                                              |
+| **Grupo**              | Varias cuentas de proveedor de una misma persona. Una ruta puede usar un grupo en lugar de una única clave de proveedor.                          |
+| **Clave virtual**      | El token que usa una aplicación para la inferencia. Funciona en un único espacio de trabajo.                                                      |
+| **Política**           | Reglas de acceso, límites y reglas de contenido para un espacio de trabajo, una clave virtual o un cliente.                                       |
+| **Ejecución**          | Una ejecución concreta de un agente. Las solicitudes con su ID comparten sus límites, y puedes detenerla.                                         |
 
-Un token de inferencia y un token de gestión son distintos. Una clave virtual no puede cambiar la configuración. Una sesión personal o una cuenta de servicio no pueden enviar solicitudes de inferencia.
+Un token de inferencia y un token de administración son distintos. Una clave virtual no puede cambiar la configuración. Una sesión personal o una cuenta de servicio no puede enviar solicitudes de inferencia.
 
 ## Plataformas compatibles
 
@@ -50,20 +50,20 @@ Un token de inferencia y un token de gestión son distintos. Una clave virtual n
 
 ## Limitaciones actuales
 
-- La instalación almacena su estado en una única fila cifrada de la base de datos. Todas las operaciones de escritura deben esperar a que terminen las anteriores. El tiempo de cada operación aumenta con el volumen de datos conservados. Haz pruebas con tu propia carga y tus plazos de conservación de datos antes de usar la puerta de enlace en producción.
+- La instalación almacena su estado en una única fila cifrada de la base de datos. Las operaciones de escritura se ejecutan de una en una, y cada una tarda más a medida que crecen los datos conservados. Haz pruebas con tu propia carga y tus plazos de conservación de datos antes de usar la puerta de enlace en producción.
 - `GET /v1/models` devuelve la lista de un solo proveedor, no la lista de tus alias.
 - Los proveedores simulados no admiten conexiones Realtime.
-- Tras tres fallos consecutivos, la puerta de enlace deja de usar un modelo. Solo vuelve a usarlo después de una comprobación de estado satisfactoria, y estas comprobaciones están desactivadas de forma predeterminada. Consulta [Estado y recuperación](/es/guide/gateway/routing#health).
+- Tras tres fallos consecutivos, la puerta de enlace deja de usar un modelo. Solo vuelve a usarlo cuando una comprobación de estado se completa correctamente, y estas comprobaciones están desactivadas de forma predeterminada. Consulta [Estado y recuperación](/es/guide/gateway/routing#health).
 - No se garantiza la compatibilidad con versiones anteriores.
 
-## Encuentra la página que necesitas para tu tarea
+## Encuentra la página para tu tarea
 
 Configurar la puerta de enlace:
 
 - [Instalar la puerta de enlace](/es/guide/gateway/installation) o usar [Docker Compose](/es/guide/gateway/docker-compose)
 - [Inicio rápido](/es/guide/gateway/quickstart): desde una base de datos vacía hasta la primera solicitud, sin una cuenta de proveedor
 - [Proveedores y claves](/es/guide/gateway/providers): conectar un proveedor real
-- [Alias y enrutamiento](/es/guide/gateway/routing): precios, rutas alternativas, estado y reglas de enrutamiento
+- [Alias y enrutamiento](/es/guide/gateway/routing): precios, rutas de respaldo, estado y reglas de enrutamiento
 - [Grupos de tus propias cuentas](/es/guide/gateway/account-pools): varias suscripciones con un solo alias
 
 Conceder acceso y establecer límites:
@@ -73,12 +73,12 @@ Conceder acceso y establecer límites:
 - [Usuarios y acceso](/es/guide/gateway/access)
 - [Ejecuciones de agentes](/es/guide/gateway/agent-runs)
 
-Usar y examinar la puerta de enlace:
+Usar y supervisar la puerta de enlace:
 
 - [Conectar una aplicación](/es/guide/gateway/applications) o un agente de programación como Claude Code, Codex u OpenCode
 - [API de inferencia](/es/guide/gateway/inference-api)
 - [Uso y costes](/es/guide/gateway/usage)
-- [Solicitudes y monitorización](/es/guide/gateway/monitoring)
+- [Solicitudes y supervisión](/es/guide/gateway/monitoring)
 
 Administrar la puerta de enlace:
 

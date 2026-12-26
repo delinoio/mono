@@ -9,8 +9,8 @@ Para alterar aliases, você precisa da permissão `manage` no espaço de trabalh
 No console:
 
 1. Abra **Aliases** e selecione **Vincular alias**.
-2. Insira o **Nome do alias** e os valores da primeira rota. Para usar um [pool das suas próprias contas](/pt-BR/guide/gateway/account-pools), selecione **Account pool** em **Route to** e insira o nome do pool.
-3. Para adicionar outra rota, selecione **+ Adicionar rota de contingência**. Use **Mover para cima** e **Mover para baixo** para alterar a ordem.
+2. Insira o **Nome do alias** e os valores da primeira rota. Para usar um [pool das suas próprias contas](/pt-BR/guide/gateway/account-pools), selecione **Pool de contas** em **Rotear para** e insira o nome do pool.
+3. Para adicionar outra rota, selecione **+ Adicionar rota de fallback**. Use **Mover para cima** e **Mover para baixo** para alterar a ordem.
 4. Selecione **Vincular alias**.
 
 Com a CLI:
@@ -69,11 +69,11 @@ Nos caminhos do Gemini, o nome do alias faz parte da URL. Use apenas letras, dí
 
 **Uma rota sem preço conhecido não funciona.** O gateway não pode verificar um orçamento sem um preço, por isso responde com `price_unknown`. Para muitos provedores, o [catálogo de modelos](/pt-BR/guide/gateway/providers#models) fornece os preços. Para os outros, defina os preços ou marque a rota como gratuita. Um administrador pode permitir preços desconhecidos com `AllowUnknownPrice` nas [configurações do espaço de trabalho](/pt-BR/guide/gateway/configuration#settings).
 
-Você é responsável pelas informações de `Free` e da lista de recursos. Confira-as na documentação do provedor.
+O gateway usa os valores que você informar em `Free` e na lista de recursos. Confira-os na documentação do provedor.
 
 ### Preços para entradas grandes {#price-tiers}
 
-Alguns modelos têm preços mais altos acima de determinado tamanho de entrada. `Tiers` descreve esses preços. Neste exemplo, uma solicitação com mais de 200.000 tokens de entrada usa os preços mais altos para todos os seus tokens:
+Alguns modelos custam mais acima de determinado tamanho de entrada. `Tiers` descreve esses preços. Neste exemplo, uma solicitação com mais de 200.000 tokens de entrada usa os preços mais altos para todos os seus tokens:
 
 ```json
 {
@@ -91,10 +91,10 @@ Alguns modelos têm preços mais altos acima de determinado tamanho de entrada. 
 }
 ```
 
-- O tamanho da entrada inclui leituras e gravações em cache. O gateway usa a faixa mais alta cujo limite a solicitação ultrapassa.
+- O tamanho da entrada inclui leituras e gravações em cache. O gateway usa a faixa mais alta que a solicitação ultrapassa.
 - Uma rota pode ter no máximo 16 faixas, com valores crescentes de `AboveInput`.
 - Uma faixa sem `InputUSD` ou `OutputUSD` mantém o preço normal da entrada ou da saída, respectivamente. Uma faixa com preço de entrada, mas sem preço de cache, usa o preço de entrada para o cache.
-- `CacheWriteUSD` define um preço único para todos os tempos de vida do cache. Se seus aplicativos usarem um tempo de vida mais longo com um preço mais alto, insira o preço mais alto.
+- `CacheWriteUSD` é um preço único para todos os tempos de vida do cache. Se seus aplicativos usarem um tempo de vida mais longo com um preço mais alto, insira o preço mais alto.
 - `CacheWriteUSD` e `Tiers` exigem uma versão posterior à 0.3.0.
 
 Os preços de uma rota têm prioridade sobre os preços do catálogo de modelos. Se uma rota definir `InputUSD`, o gateway não usará os preços de cache nem as faixas do catálogo para essa rota.
@@ -140,7 +140,7 @@ A estratégia de um alias é um destes valores de `Strategy`:
 | `latency`           | Menor latência média primeiro. Rotas sem medições ficam por último. |
 | `availability`      | Maior taxa de sucesso primeiro.                                     |
 
-Para enviar aproximadamente 10% das solicitações a um novo modelo, atribua a mesma prioridade a duas rotas e os pesos 90 e 10.
+Para enviar cerca de 10% das solicitações a um novo modelo, atribua a mesma prioridade a duas rotas e os pesos 90 e 10.
 
 Se os limites da primeira rota se esgotarem, por exemplo, o orçamento do provedor, o gateway usará a próxima rota na ordem.
 
@@ -168,7 +168,7 @@ O gateway usa o primeiro destes identificadores:
 
 ### Regras de roteamento {#rules}
 
-Uma regra dá preferência a um modelo do alias quando todas as suas condições são atendidas. As demais rotas continuam disponíveis para contingência.
+Uma regra dá preferência a um modelo do alias quando todas as suas condições são atendidas. As demais rotas continuam disponíveis para fallback.
 
 ```json
 {
@@ -185,7 +185,7 @@ Uma regra dá preferência a um modelo do alias quando todas as suas condições
 }
 ```
 
-- `Task` compara o valor com o cabeçalho `X-Delino-Gateway-Task`.
+- `Task` é comparado com o cabeçalho `X-Delino-Gateway-Task`.
 - `Keywords` corresponde à entrada se ela contiver uma das palavras. Não há distinção entre maiúsculas e minúsculas.
 - `MinComplexity` é o tamanho mínimo da entrada em tokens estimados, com 4 bytes por token.
 
@@ -193,9 +193,9 @@ O gateway avalia as regras na ordem da lista. O formulário do console não most
 
 ### Aliases exclusivamente locais {#local-only}
 
-Com `"LocalOnly": true`, o gateway aceita apenas rotas para provedores marcados como locais e provedores simulados. Ele se recusa a salvar um alias com qualquer outra rota.
+Com `"LocalOnly": true`, o gateway aceita apenas rotas para provedores marcados como locais e provedores simulados. Ele não salva um alias que tenha qualquer outra rota.
 
-## Contingência {#fallback}
+## Fallback {#fallback}
 
 O gateway tenta a próxima rota após estas falhas:
 
@@ -203,14 +203,14 @@ O gateway tenta a próxima rota após estas falhas:
 - O gateway não consegue se conectar ao provedor.
 - O gateway não consegue ler a chave do provedor no armazenamento de segredos.
 
-Após um status 401, 402 ou 403, o gateway não volta a usar a mesma chave do provedor para a solicitação. O mesmo se aplica quando um status 429 indica que a cota da conta se esgotou. Após outro tipo de erro 429 ou um erro do servidor, ele pode usar um modelo diferente com a mesma chave.
+Após um status 401, 402 ou 403, o gateway não volta a usar a mesma chave do provedor para a solicitação. O mesmo se aplica quando um status 429 indica que a cota da conta se esgotou. Após qualquer outro status 429 ou um erro do servidor, ele pode usar um modelo diferente com a mesma chave.
 
 Ele não tenta outra rota nestes casos:
 
 - O provedor recusa a solicitação com outro status, como 400, 404 ou 422. O gateway retorna o status com o código `upstream_failure`.
 - A solicitação faz referência a uma resposta armazenada, a um arquivo, a um lote ou a um vídeo. Ela permanece vinculada à chave do provedor à qual esse objeto pertence.
 - A resposta já começou, mesmo que apenas um comentário de streaming tenha sido enviado.
-- O gateway enviou a solicitação, mas a conexão foi interrompida ou o tempo limite foi atingido. O provedor pode ter realizado o trabalho, portanto, uma segunda solicitação poderia custar o dobro. O código é `uncertain` ou `timeout`. Consulte [Resolver uma solicitação incerta](/pt-BR/guide/gateway/usage#settle).
+- O gateway enviou a solicitação, mas a conexão foi interrompida ou o tempo limite foi atingido. O provedor pode ter realizado o trabalho, portanto, uma segunda solicitação poderia custar o dobro. O código é `uncertain` ou `timeout`. Consulte [Liquidar uma solicitação de custo incerto](/pt-BR/guide/gateway/usage#settle).
 
 Se todas as rotas permitidas falharem, o aplicativo receberá a falha mais útil nesta ordem: um limite de taxa, uma indisponibilidade, uma conta sem saldo ou cota, uma recusa e uma chave de provedor rejeitada. No caso de um limite de taxa ou de uma conta sem cota, `Retry-After` informa quantos segundos faltam até que a primeira rota volte a ficar disponível. Se todas as rotas estiverem apenas aguardando esse prazo, o gateway responderá com o status 429 e `Retry-After`, sem chamar nenhum provedor.
 
@@ -224,7 +224,7 @@ O gateway registra o resultado de cada tentativa real para cada provedor e model
 - Após a recusa de uma chave de provedor ou o esgotamento dos recursos de uma conta, o gateway [bloqueia a chave](#blocked-keys) por algum tempo. O motivo é `key_unavailable`. Esses resultados não contam como falha do modelo.
 - Se o provedor informar a cota restante nos cabeçalhos da resposta, o gateway recusará uma rota sem cota suficiente até o horário de redefinição. O motivo é `quota_exhausted`. Se o gateway não conseguir ler o horário de redefinição, ignorará a cota após um minuto.
 
-**Um modelo não íntegro só se recupera após uma verificação de integridade bem-sucedida.** A passagem do tempo por si só não o recupera e, sem verificações, o modelo permanece indisponível. As verificações ficam desativadas por padrão. Ative-as antes de usar um alias em produção:
+**Um modelo não íntegro só se recupera após uma verificação de integridade bem-sucedida.** Ele não se recupera só com o passar do tempo e, sem verificações, o modelo permanece indisponível. As verificações ficam desativadas por padrão. Ative-as antes de usar um alias em produção:
 
 1. Adicione `/v1/models` a `Operations` do provedor. A verificação lê esse caminho e procura o ID do modelo na lista.
 2. Defina um intervalo de verificação nas [configurações do espaço de trabalho](/pt-BR/guide/gateway/configuration). As durações são expressas em nanossegundos. Este exemplo verifica cada modelo a cada 30 segundos:
@@ -237,7 +237,7 @@ O gateway registra o resultado de cada tentativa real para cada provedor e model
      KeyCooldown: 60000000000
    ```
 
-Uma verificação exige uma lista de modelos no formato da OpenAI, com autenticação Bearer, e nunca usa uma chave de provedor que tenha uma restrição de `Users` ou `Keys`. Se a política do espaço de trabalho restringir `CIDRs`, a lista deverá conter `127.0.0.1`, pois a verificação usa esse endereço. As APIs nativas da Anthropic e do Gemini não têm uma lista desse tipo. Para esses provedores, não adicione `/v1/models`: a recusa da verificação impediria o uso da chave. Em vez disso, defina `Failures` com um número alto, por exemplo, `1000000`.
+Uma verificação exige uma lista de modelos no formato da OpenAI, com autenticação Bearer, e nunca usa uma chave de provedor que tenha uma restrição de `Users` ou `Keys`. Se a política do espaço de trabalho restringir `CIDRs`, a lista deverá conter `127.0.0.1`, pois a verificação usa esse endereço. As APIs nativas da Anthropic e do Gemini não têm uma lista desse tipo. Para esses provedores, não adicione `/v1/models`, porque a recusa da verificação bloquearia a chave. Em vez disso, defina `Failures` com um número alto, por exemplo, `1000000`.
 
 Se um modelo já estiver não íntegro e você não puder usar verificações, registre o mesmo endpoint como um provedor com um novo nome, adicione a chave dele e vincule as rotas a ele.
 
@@ -251,16 +251,16 @@ A resposta de um provedor pode bloquear uma chave de provedor para todas as soli
 | `unauthorized` | 401                                                                                                          | Um minuto.                                                                                                                             |
 | `exhausted`    | 402, ou 403 ou 429 com um código de erro conhecido para falta de saldo, cota esgotada ou assinatura expirada | O tempo indicado em `Retry-After`. Sem essa informação, 10 minutos, com a duração dobrada a cada nova recusa, até o máximo de 6 horas. |
 
-- O gateway usa no máximo 24 horas do tempo informado pelo provedor.
+- Se o provedor informar um tempo maior, o gateway usará no máximo 24 horas.
 - `Health.KeyCooldown` nas [configurações do espaço de trabalho](/pt-BR/guide/gateway/configuration) altera o período de um minuto. O primeiro bloqueio por `exhausted` dura 10 vezes esse valor.
-- Outro tipo de status 403 recusa apenas a solicitação em questão. Ele não bloqueia a chave.
+- Qualquer outro status 403 recusa apenas a solicitação em questão e não bloqueia a chave.
 - Uma solicitação bem-sucedida encerra o bloqueio. Após adicionar saldo ou renovar uma assinatura, [salve a chave do provedor novamente](/pt-BR/guide/gateway/providers#rotate) com o mesmo nome para encerrar o bloqueio imediatamente.
 
 ### Consultar a integridade
 
-Para consultar a integridade, abra **Provedores**. Com a CLI, use `provider.list`: `Status` pode ser `healthy`, `unhealthy`, `stale` (nenhum resultado na última hora) ou `unknown`.
+Para consultar a integridade dos modelos, abra **Provedores**. Com a CLI, use `provider.list`: `Status` pode ser `healthy`, `unhealthy`, `stale` (nenhum resultado na última hora) ou `unknown`.
 
 ## Próximas etapas
 
-- [Políticas e orçamentos](/pt-BR/guide/gateway/policies) restringem quem pode usar as rotas.
-- [Chaves virtuais](/pt-BR/guide/gateway/virtual-keys) concedem acesso aos aplicativos.
+- [Políticas e orçamentos](/pt-BR/guide/gateway/policies) explica como restringir quem pode usar as rotas.
+- [Chaves virtuais](/pt-BR/guide/gateway/virtual-keys) explica como dar acesso aos aplicativos.

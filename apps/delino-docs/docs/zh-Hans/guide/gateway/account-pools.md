@@ -1,6 +1,6 @@
 # 自有账号池
 
-账号池将属于你的多个提供商账号合并在一起，例如两个订阅。一个别名即可使用池中的所有账号。如果某个账号达到限制，网关会改用池中的其他账号继续处理。
+账号池把属于你的多个提供商账号（例如两个订阅）合并在一起。一个别名即可使用池中的所有账号。如果某个账号达到限制，网关会改用池中的其他账号继续处理。
 
 本页的功能需要高于 0.4.0 的版本，适用于你自己的安装实例和 [Gateway Cloud](/zh-Hans/guide/gateway/cloud)。对于 Gateway Cloud，请在 `account` 命令中添加 `--cloud`，并用 `cloud rpc` 代替 `rpc`。
 
@@ -59,9 +59,9 @@ Z.AI 的 GLM Coding Plan 以及阿里云的 Coding Plan 和 Token Plan 没有预
      delino-gateway rpc alias.set --input -
    ```
 
-5. 将[编码智能体连接](/zh-Hans/guide/gateway/applications#coding-agents)到该别名，或[签发虚拟密钥](/zh-Hans/guide/gateway/virtual-keys)。请自己签发密钥：他人为你签发的密钥无法使用你的账号。
+5. 将该别名[用于编码智能体](/zh-Hans/guide/gateway/applications#coding-agents)，或[签发虚拟密钥](/zh-Hans/guide/gateway/virtual-keys)。请自己签发密钥：他人为你签发的密钥无法使用你的账号。
 
-在控制台中，打开 **Accounts**，然后选择 **+ Connect account**。表单中只提供订阅服务。对于其他服务，请使用 CLI。要将别名绑定到账号池，请在[别名表单](/zh-Hans/guide/gateway/routing#bind)的 **Route to** 中选择 **Account pool**。
+在控制台中，打开 **账号**，然后选择 **+ 连接账号**。表单中只提供订阅服务。对于其他服务，请使用 CLI。要将别名绑定到账号池，请在[别名表单](/zh-Hans/guide/gateway/routing#bind)的 **路由目标** 中选择 **账号池**。
 
 ### 检查结果 {#result}
 
@@ -84,13 +84,13 @@ Z.AI 的 GLM Coding Plan 以及阿里云的 Coding Plan 和 Token Plan 没有预
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `DELINO_GATEWAY_PROVIDER_KEY` | 从环境变量读取密钥。                                                                                                             |
 | 终端，或 `--open`             | 显示创建密钥的页面地址，然后读取密钥而不显示它。`--open` 还会打开该页面。                                                        |
-| `--stdin`                     | 从管道读取一个密钥，例如来自机密管理器的密钥。                                                                                   |
+| `--stdin`                     | 从管道读取一个密钥，例如来自密钥管理器的密钥。                                                                                   |
 | `--oauth`                     | 仅适用于 `openrouter`：你在 OpenRouter 批准一个新密钥，无需复制密钥。                                                            |
 | `--local-form`                | 在 `127.0.0.1` 上打开一个页面，供你粘贴密钥。页面地址是随机的，只接受一次提交，并在 10 分钟后关闭。AI 智能体无法看到其中的密钥。 |
 
-在终端或该页面中，你会亲自确认有关账号的声明。使用其他方式时，请添加 `--own-account`。`--no-browser` 只输出地址而不打开它。
+在终端或该页面中，你需要亲自确认有关账号的声明。使用其他方式时，请添加 `--own-account`。`--no-browser` 只输出地址而不打开它。
 
-对于 OpenRouter，你可以为新密钥预设消费上限和有效期：
+对于 OpenRouter，你可以为新密钥建议消费上限和到期日期：
 
 ```bash
 delino-gateway account connect openrouter --name router --pool plans --oauth \
@@ -118,7 +118,7 @@ go-1=<provider-key>
 
 ## 更改账号池 {#pool}
 
-在控制台中，打开 **Accounts**，然后选择 **Edit pool**。使用 CLI 时，`pool.set` 会替换整个账号池：
+在控制台中，打开 **账号**，然后选择 **编辑账号池**。使用 CLI 时，`pool.set` 会替换整个账号池：
 
 ```bash
 printf '%s\n' '{
@@ -135,13 +135,13 @@ printf '%s\n' '{
 
 `Strategy` 为新会话选择同一层级中的账号：
 
-| 策略                    | 控制台标签              | 最先使用的账号                                                                       |
-| ----------------------- | ----------------------- | ------------------------------------------------------------------------------------ |
-| `reset_soonest`（默认） | **Reset soonest first** | 仍有额度且[用量窗口](#usage)最早重置的账号。窗口额度已用尽的账号在其层级中排在最后。 |
-| `balanced`              | **Balanced**            | 最长时间未使用的账号。                                                               |
-| `ordered`               | **Listed order**        | 列表中的第一个账号。                                                                 |
+| 策略                    | 控制台标签         | 最先使用的账号                                                                       |
+| ----------------------- | ------------------ | ------------------------------------------------------------------------------------ |
+| `reset_soonest`（默认） | **最快重置者优先** | 仍有额度且[用量窗口](#usage)最早重置的账号。窗口额度已用尽的账号在其层级中排在最后。 |
+| `balanced`              | **均衡**           | 最长时间未使用的账号。                                                               |
+| `ordered`               | **按列表顺序**     | 列表中的第一个账号。                                                                 |
 
-只要账号仍能响应，现有[会话](/zh-Hans/guide/gateway/routing#sessions)就会一直使用该账号。[故障回退](/zh-Hans/guide/gateway/routing#fallback)和[被阻止的密钥](/zh-Hans/guide/gateway/routing#blocked-keys)与其他路由的处理方式相同。一个账号的所有 API 格式共用其配额和阻止状态。
+只要账号仍能响应，现有[会话](/zh-Hans/guide/gateway/routing#sessions)就会一直使用该账号。[回退](/zh-Hans/guide/gateway/routing#fallback)和[被封禁的密钥](/zh-Hans/guide/gateway/routing#blocked-keys)与其他路由的处理方式相同。一个账号的所有 API 格式共用其配额和封禁状态。
 
 一个账号可以有多个提供商，服务的每个基础 URL 对应一个。网关会使用第一个提供该模型、被虚拟密钥和限制允许且状态正常的提供商。如果该提供商发生故障，同一账号的下一个提供商可以响应该请求。
 
@@ -156,7 +156,7 @@ delino-gateway account list
 delino-gateway account status go-1
 ```
 
-控制台中的 **Accounts** 会显示相同的数据：可用账号、下次重置时间、每个窗口的用量以及与费用的比较。
+控制台中的 **账号** 会显示相同的数据：可用账号、下次重置时间、每个窗口的用量以及与费用的比较。
 
 | 状态                | 含义                                                                          |
 | ------------------- | ----------------------------------------------------------------------------- |
@@ -171,11 +171,11 @@ delino-gateway account status go-1
 用量窗口是套餐在 5 小时、一天、一周或一个月内的限制。
 
 - **官方：** 对于 OpenCode Go 和 MiniMax M Plan，网关会使用你的密钥读取提供商有文档说明的用量 API。在你使用账号期间，每 5 分钟查询一次，其他时间每 30 分钟查询一次。如果报告显示没有剩余额度，网关在重置之前不会使用该账号。
-- **估算：** 对于其他套餐，网关会按标价累计自窗口开始以来的用量，并与 `LimitUSD` 比较。网关无法得知你在其他工具中的用量。估算绝不会阻止账号，只会改变池中的顺序并可能触发告警。如果没有 `LimitUSD`，则无法得知已用比例。
+- **估算：** 对于其他套餐，网关会按标价累计自窗口开始以来的用量，并与 `LimitUSD` 比较。网关无法得知你在其他工具中的用量。估算绝不会导致账号被封禁，只会改变池中的顺序，并可能触发告警。如果没有 `LimitUSD`，则无法得知已用比例。
 
 ### 填写套餐信息 {#plan}
 
-网关需要套餐和续订日期才能比较费用与用量。请在 `account connect` 中添加 `--plan Go --renews 2027-01-15`，或稍后更改套餐。此调用不需要密钥：
+要比较费用与用量，网关需要知道套餐和续订日期。请在 `account connect` 中添加 `--plan Go --renews 2027-01-15`，或稍后更改套餐。此调用不需要密钥：
 
 ```bash
 printf '%s\n' '{
@@ -204,11 +204,11 @@ delino-gateway rpc account.usage --json
 | `Details.ListValueUSD` | 自 `Details.Since` 以来的用量按标价计算的金额。不包括提供商报告的费用。如果没有任何请求有标价，则为 `null`。                                                              |
 | `Details.Ratio`        | `ListValueUSD` 除以套餐费用。                                                                                                                                             |
 | `Details.ModelListAt`  | 提供商最近一次针对当前密钥返回模型列表的时间。如果该密钥尚未获得过列表，则为 `null`。                                                                                     |
-| 账号池的 `DepletedAt`  | 如果你继续以相同速度使用，所有账号的额度都用尽的时间。如果在此之前用量窗口重置或被阻止的账号恢复，或者缺少数据，则为 `null`。如果是过去的时间，则表示额度很可能已经用尽。 |
+| 账号池的 `DepletedAt`  | 如果你继续以相同速度使用，所有账号的额度都用尽的时间。如果在此之前用量窗口重置或被封禁的账号恢复，或者缺少数据，则为 `null`。如果是过去的时间，则表示额度很可能已经用尽。 |
 
 ## 接收告警 {#alerts}
 
-以下规则会在这些情况下记录告警：账号池中有一半账号无法响应、额度预计在 24 小时内用尽、密钥到期前 7 天，以及续订前 3 天：
+以下规则会在账号池中有一半账号无法响应、额度将在 24 小时内用尽、密钥到期前 7 天和续订前 3 天时记录告警：
 
 ```bash
 printf '%s\n' '{"Rules": [
@@ -228,12 +228,12 @@ delino-gateway account reconnect go-1
 delino-gateway account remove go-1
 ```
 
-- `reconnect` 会更换密钥并解除阻止，同时保留账号池和套餐。除 `--batch` 外，[提供密钥的方式](#key-input)相同。在控制台中，请选择 **Reconnect**。
+- `reconnect` 会更换密钥并解除封禁，同时保留账号池和套餐。除 `--batch` 外，[提供密钥的方式](#key-input)相同。在控制台中，请选择 **重新连接**。
 - `remove` 会从网关中删除密钥，并将账号从账号池中移除。该密钥在提供商处仍然有效，因此也请在提供商处将其删除。
 - 恢复密码后，网关会要求你重新确认每个账号。请将 `reconnect` 与 `--own-account` 一起使用。
 
 ## 后续步骤
 
 - [连接编码智能体](/zh-Hans/guide/gateway/applications#coding-agents)介绍如何在 Claude Code、Codex 或 OpenCode 中使用该别名。
-- [使用 AI 智能体运维](/zh-Hans/guide/gateway/ai-agents)让智能体在看不到密钥的情况下连接账号。
+- [使用 AI 智能体运维](/zh-Hans/guide/gateway/ai-agents)介绍如何让智能体在看不到密钥的情况下连接账号。
 - [故障排查](/zh-Hans/guide/gateway/troubleshooting#denied)说明账号或账号池未响应请求的原因。

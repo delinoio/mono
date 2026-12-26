@@ -48,7 +48,7 @@ Claude Code、Codex 或 OpenCode 等 AI 智能体可以替你运维网关。它�
 
 ## 为智能体提供专用登录 {#access}
 
-个人会话在 12 小时后结束，并拥有你的全部权限。请为智能体创建一个[服务账号](/zh-Hans/guide/gateway/access#service-accounts)，设置到期日期，并只授予必要的权限：
+个人会话在 12 小时后结束，并拥有你的全部权限。请为智能体创建一个[服务账号](/zh-Hans/guide/gateway/access#service-accounts)，设置到期日期，并只授予它需要的权限：
 
 ```bash
 expires="$(date -u -d '+90 days' +%Y-%m-%dT%H:%M:%SZ)"
@@ -86,9 +86,9 @@ jq -er '.Token' service.json |
 
 如果客户端可以显示对话框，它会展示更改并征求你的意见。否则，智能体会收到一份预览和一个确认值。该值仅对这一项更改有效，只能使用一次，有效期为 10 分钟。智能体必须先向你展示预览。
 
-要更改策略，智能体需使用工具 `set_policy`，它会向你展示新策略和将被替换的策略。通用工具 `run_action` 会拒绝 `policy.set`。
+更改策略时，智能体使用工具 `set_policy`，它会向你展示新策略和将被替换的策略。通用工具 `run_action` 会拒绝 `policy.set`。
 
-**警告：** 如果没有对话框，网关无法检查智能体是否征求过你的意见。对于会更改内容的工具，请使用客户端的权限提示功能。
+**警告：** 如果没有对话框，网关无法检查智能体是否征求过你的意见。对于会做出更改的工具，请使用客户端的权限提示功能。
 
 以下事项始终由你自己完成：
 
@@ -123,7 +123,7 @@ delino-gateway skill
 
 使用 `--undo` 可移除技能，使用 `--dry-run` 可先查看文件。该命令不会替换同名的其他技能。
 
-如果客户端的技能目录在安装后发生了变化，新的安装会停止并显示旧文件的位置。请先使用 `--undo` 运行 `skill install` 以移除旧文件，然后重新安装技能。
+如果客户端的技能目录在安装后发生了变化，新的安装会停止并显示旧文件。请先使用 `--undo` 运行 `skill install` 以移除旧文件，然后重新安装技能。
 
 ## 使用其他程序 {#api}
 
@@ -133,5 +133,5 @@ delino-gateway skill
 ## 后续步骤
 
 - [自有账号池](/zh-Hans/guide/gateway/account-pools)介绍智能体可以连接的账号。
-- [用户与访问权限](/zh-Hans/guide/gateway/access)介绍服务账号和审计日志。
+- [用户和访问权限](/zh-Hans/guide/gateway/access)介绍服务账号和审计日志。
 - [命令参考](/zh-Hans/guide/gateway/cli)列出所有命令。

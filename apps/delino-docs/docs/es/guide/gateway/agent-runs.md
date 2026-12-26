@@ -1,6 +1,6 @@
 # Ejecuciones de agentes
 
-Una ejecución agrupa las solicitudes de una ejecución de un agente. Puedes limitarla, ver sus solicitudes y llamadas a herramientas en una sola traza y detenerla junto con sus ejecuciones secundarias.
+Una ejecución agrupa las solicitudes que hace un agente al ejecutarse una vez. Puedes limitarla, ver sus solicitudes y llamadas a herramientas en una sola traza y detenerla junto con sus ejecuciones secundarias.
 
 La puerta de enlace no inicia ni detiene el proceso de un agente. Solo controla las solicitudes al modelo de la ejecución.
 
@@ -35,7 +35,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-Una solicitud sin el encabezado no pertenece a la ejecución. Para asegurarte de que un agente solo pueda trabajar dentro de su ejecución, proporciónale una [clave efímera](/es/guide/gateway/virtual-keys#ephemeral) con el `RunID`:
+Una solicitud sin el encabezado no pertenece a la ejecución. Para que un agente solo pueda trabajar dentro de su ejecución, proporciónale una [clave efímera](/es/guide/gateway/virtual-keys#ephemeral) con el `RunID`:
 
 ```bash
 printf '%s\n' "{\"KeyID\":\"<virtual-key-id>\",\"RunID\":\"$run_id\",\"ExpiresAt\":\"2027-01-15T04:00:00Z\"}" |
@@ -46,7 +46,7 @@ Esta clave solo funciona con el encabezado de su ejecución. Sin el encabezado, 
 
 ## Registrar llamadas a herramientas
 
-La puerta de enlace ve las llamadas a herramientas que propone un modelo, pero no su ejecución. El programa que ejecuta las herramientas puede informar del resultado de cada llamada:
+La puerta de enlace ve las llamadas a herramientas que propone un modelo, pero no si llegan a ejecutarse. El programa que ejecuta las herramientas puede informar del resultado de cada llamada:
 
 ```bash
 printf '%s\n' '{
@@ -66,7 +66,7 @@ printf '%s\n' '{
 
 ## Ver la traza
 
-Selecciona una ejecución en **Ejecuciones de agentes**. La traza muestra el árbol de ejecuciones, la cronología de las solicitudes, los intentos y las alternativas utilizadas, así como las llamadas a herramientas registradas. Con la CLI, usa `run.list` y `run.get` con el `RunID`. El resultado también contiene el uso de la ejecución y de sus ejecuciones secundarias.
+Selecciona una ejecución en **Ejecuciones de agentes**. La traza muestra el árbol de ejecuciones, la cronología de las solicitudes, los intentos y las rutas de respaldo, así como las llamadas a herramientas registradas. Con la CLI, usa `run.list` y `run.get` con el `RunID`. El resultado también contiene el uso de la ejecución y de sus ejecuciones secundarias.
 
 ## Detener una ejecución {#stop}
 
@@ -80,10 +80,10 @@ Selecciona una ejecución en **Ejecuciones de agentes**. La traza muestra el ár
 3. Asegúrate de que el proceso del agente haya finalizado. La puerta de enlace no puede comprobarlo.
 4. Selecciona **Confirmar finalización** o usa `run.confirm`. La ejecución mostrará entonces **Finalización confirmada**.
 
-No puedes volver a iniciar una ejecución detenida. Si `NotificationFailures` en el resultado contiene una ejecución, su webhook no está registrado y debes detener el entorno de ejecución manualmente. Una solicitud cancelada puede generar costes de todas formas: consulta [Liquidar una solicitud con coste incierto](/es/guide/gateway/usage#settle).
+No puedes volver a iniciar una ejecución detenida. Si `NotificationFailures` en el resultado contiene una ejecución, su webhook no está registrado y debes detener el entorno de ejecución manualmente. Una solicitud cancelada puede generar costes de todas formas. Consulta [Liquidar una solicitud de coste incierto](/es/guide/gateway/usage#settle).
 
 ## Próximos pasos
 
-- [Uso y costes](/es/guide/gateway/usage) agrupa los costes por ejecución.
+- [Uso y costes](/es/guide/gateway/usage) explica cómo agrupar los costes por ejecución.
 - [Solicitudes y supervisión](/es/guide/gateway/monitoring) describe los webhooks.
-- [Operar con un agente de IA](/es/guide/gateway/ai-agents) permite que un agente administre la propia puerta de enlace.
+- [Operar con un agente de IA](/es/guide/gateway/ai-agents) explica cómo dejar que un agente administre la propia puerta de enlace.

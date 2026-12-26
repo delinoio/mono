@@ -1,6 +1,6 @@
 # Inicio rápido
 
-Este procedimiento inicia una puerta de enlace en tu equipo y envía una solicitud a través de un proveedor simulado. Un proveedor simulado devuelve una respuesta fija, por lo que no necesitas una cuenta de proveedor ni tienes que pagar nada.
+Este procedimiento inicia una puerta de enlace en tu equipo y envía una solicitud a través de un proveedor simulado. Un proveedor simulado devuelve una respuesta fija, así que no necesitas una cuenta de proveedor y no te cuesta nada.
 
 ## Antes de empezar
 
@@ -15,7 +15,7 @@ Este procedimiento inicia una puerta de enlace en tu equipo y envía una solicit
 
   Esta base de datos acepta conexiones sin contraseña. Úsala solo para esta prueba.
 
-Los comandos de esta página están escritos para Bash.
+Los comandos de esta página son para Bash.
 
 ## Iniciar la puerta de enlace
 
@@ -59,9 +59,9 @@ Los comandos de esta página están escritos para Bash.
    | **Este modelo es gratuito**      | Seleccionado |
 
 4. Abre **Claves virtuales** y selecciona **Emitir clave virtual**. Introduce el nombre `local-demo` y selecciona **Emitir clave virtual**.
-5. El cuadro de diálogo **Copia tu token ahora** muestra el token. Cópialo. La puerta de enlace no volverá a mostrarlo.
+5. El cuadro de diálogo **Copie su token ahora** muestra el token. Cópialo, porque la puerta de enlace no volverá a mostrarlo.
 
-En la siguiente sección se realizan los mismos pasos con la herramienta de línea de comandos. Usa uno de los dos métodos.
+En la siguiente sección se siguen los mismos pasos con la herramienta de línea de comandos. Usa solo uno de los dos métodos.
 
 ## Configurar un modelo simulado con la CLI
 
@@ -135,7 +135,7 @@ Con la CLI, muestra la lista de solicitudes:
 delino-gateway rpc request.list
 ```
 
-La solicitud también aparece en las métricas como tráfico simulado. La sección **Uso** permanece vacía porque la puerta de enlace no registra el uso ni el coste de las solicitudes simuladas.
+La solicitud también aparece en las métricas como tráfico simulado. La sección **Consumo** permanece vacía porque la puerta de enlace no registra el uso ni el coste de las solicitudes simuladas.
 
 ## Cambiar el modelo sin modificar la aplicación
 
@@ -150,7 +150,7 @@ La respuesta ahora contiene `"model":"demo-v2"`.
 
 ## Limpieza
 
-1. En la segunda terminal, revoca tus sesiones si quieres impedir que se utilicen antes de que caduquen. En la consola, selecciona **Cerrar sesión**. Las sesiones caducan al cabo de 12 horas.
+1. En la segunda terminal, revoca tus sesiones si quieres cerrarlas antes de que caduquen. En la consola, selecciona **Cerrar sesión**. Las sesiones caducan al cabo de 12 horas.
 2. Elimina las credenciales de la terminal:
 
    ```bash
@@ -167,6 +167,6 @@ La respuesta ahora contiene `"model":"demo-v2"`.
 ## Pasos siguientes
 
 - [Proveedores y claves](/es/guide/gateway/providers) explica cómo conectar un proveedor real.
-- [Conectar una aplicación](/es/guide/gateway/applications) muestra la configuración del SDK.
-- [Conectar un agente de programación](/es/guide/gateway/applications#coding-agents) configura Claude Code, Codex u OpenCode.
+- [Conectar una aplicación](/es/guide/gateway/applications) explica cómo configurar el SDK.
+- [Conectar un agente de programación](/es/guide/gateway/applications#coding-agents) explica cómo configurar Claude Code, Codex u OpenCode.
 - [Políticas y presupuestos](/es/guide/gateway/policies) explica cómo establecer límites antes de gastar dinero.

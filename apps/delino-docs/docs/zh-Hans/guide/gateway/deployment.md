@@ -8,7 +8,7 @@
 - 一个负责终止 TLS 连接的反向代理或负载均衡器。网关本身仅提供 HTTP 服务。
 - 一个用于存储 `MASTER_KEY`、数据库密码和集成令牌的密钥管理器。
 
-## 在网关前端配置 TLS {#tls}
+## 在网关前配置 TLS {#tls}
 
 网关默认监听 `127.0.0.1:8080`，因此同一台主机上的代理可以访问网关。如果代理位于另一台主机上，请设置 `ADDR`，例如设为 `:8080`，并在防火墙中仅允许该代理访问。
 
@@ -19,8 +19,8 @@
 | `/v1/`、`/v1beta/`、`/api/v1/`          | 应用程序                                                                                |
 | `/`、`/console/`                        | 控制台用户                                                                              |
 | `/delino.gateway.v1.ManagementService/` | 控制台、CLI 和服务账号                                                                  |
-| `/status`                               | 如果您[公开状态信息](/zh-Hans/guide/gateway/monitoring#public-status)，则任何人均可访问 |
-| `/llms.txt`                             | AI 智能体。固定的公开文本，不包含有关您的安装实例的数据                                 |
+| `/status`                               | 如果你[公开状态信息](/zh-Hans/guide/gateway/monitoring#public-status)，则任何人均可访问 |
+| `/llms.txt`                             | AI 智能体。固定的公开文本，不包含有关你的安装实例的数据                                 |
 
 请勿对外开放 `/metrics`、`/livez` 和 `/readyz`。这些路径无需身份验证即可访问。
 
@@ -44,7 +44,7 @@ gateway.example.org {
 
 管理 API 和推理 API 可以使用不同的主机名或网络。例如，可以向应用程序开放推理路径，而其他路径仅在办公网络内开放。
 
-网关需要通过出站 HTTPS 连接访问提供商，以及您配置的密钥存储服务、Webhook 和身份提供商。除非您设置了 `MODELS_DEV_URL`，否则网关还会从 `https://models.dev` 读取公开的[模型目录](/zh-Hans/guide/gateway/providers#models)。
+网关需要通过出站 HTTPS 连接访问提供商，以及你配置的密钥存储、Webhook 和身份提供商。除非你设置了 `MODELS_DEV_URL`，否则网关还会从 `https://models.dev` 读取公开的[模型目录](/zh-Hans/guide/gateway/providers#models)。
 
 ## 作为服务运行
 
@@ -85,20 +85,20 @@ WantedBy=multi-user.target
 
 可以使用同一个数据库运行多个网关进程。所有进程共享预算、速率限制、会话和队列。
 
-- 所有进程都应使用相同的版本、`DATABASE_URL`、`MASTER_KEY` 和配置。密钥存储服务和 Webhook 是按进程配置的，因此配置不一致会导致部分请求出错。
+- 所有进程都应使用相同的版本、`DATABASE_URL`、`MASTER_KEY` 和配置。密钥存储和 Webhook 是按进程配置的，因此配置不一致会导致部分请求出错。
 - 负载均衡器无需启用会话亲和性。
 - 从每个进程的 `/metrics` 采集指标。
 
-增加进程数可以提高可用性，但不会提高每秒写入操作数，因为所有进程都写入数据库中的同一行。每个推理请求都会触发多次写入操作，保留的请求、用量记录和审计条目越多，每次写入耗时就越长。如果网关变慢，请缩短 [`REQUEST_TTL`、`USAGE_TTL` 和 `AUDIT_TTL`](/zh-Hans/guide/gateway/settings)，并在接近实际的负载下进行测试。
+增加进程数可以提高可用性，但不会提高每秒写入操作数，因为所有进程都写入数据库中的同一行。每个推理请求都会触发多次写入操作，保留的请求、用量记录和审计条目越多，每次写入耗时就越长。如果网关变慢，请缩短 [`REQUEST_TTL`、`USAGE_TTL` 和 `AUDIT_TTL`](/zh-Hans/guide/gateway/settings)，并在接近实际的负载下测试。
 
-## 检查进程健康状况 {#health}
+## 检查进程健康状态 {#health}
 
 | 端点          | 成功状态码 | 用途                                                                                             |
 | ------------- | ---------- | ------------------------------------------------------------------------------------------------ |
 | `GET /livez`  | 204        | 进程正在运行。用于判断是否需要重启。                                                             |
 | `GET /readyz` | 204        | 网关可以读取数据库，并且在使用 Hybrid 时具有有效的策略。供负载均衡器使用。失败时返回状态码 503。 |
 
-提供商的状态不会影响这些结果。[请求与监控](/zh-Hans/guide/gateway/monitoring)介绍了指标、链路追踪和告警。
+提供商的状态不会影响这些结果。[请求与监控](/zh-Hans/guide/gateway/monitoring)介绍了指标、追踪和告警。
 
 ## 生产环境检查清单
 
@@ -112,12 +112,12 @@ WantedBy=multi-user.target
 
 ## 移除网关 {#removal}
 
-1. 将应用程序切换到其他端点，并撤销虚拟密钥。
-2. 在各提供商处撤销相应的提供商密钥。
+1. 将应用程序切换到其他端点，并吊销虚拟密钥。
+2. 在各提供商处吊销相应的提供商密钥。
 3. 停止网关，并删除可执行文件或容器镜像。
 4. 如果不再需要用量和审计记录，请删除数据库及其备份。然后删除安装密钥。
 
 ## 后续步骤
 
 - [备份与升级](/zh-Hans/guide/gateway/backup-upgrade)
-- [配置参考](/zh-Hans/guide/gateway/settings)
+- [设置参考](/zh-Hans/guide/gateway/settings)

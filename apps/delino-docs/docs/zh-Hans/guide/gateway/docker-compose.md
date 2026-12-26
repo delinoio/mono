@@ -5,7 +5,7 @@
 ## 开始之前
 
 - 安装带有 Compose 2 或更高版本的 Docker，以及 Bash。
-- [安装可执行文件](/zh-Hans/guide/gateway/installation#archive)，或按照下一节的说明使用容器镜像。你需要使用 0.3.0 或更高版本。
+- [安装可执行文件](/zh-Hans/guide/gateway/installation#archive)，或按照下一节的说明使用容器镜像。需要 0.3.0 或更高版本。
 
 ## 创建安装配置 {#create}
 
@@ -31,7 +31,7 @@
    curl --fail --silent --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/readyz
    ```
 
-3. 创建所有者账户，只需执行一次。密码长度必须为 12 至 1024 字节。
+3. 创建所有者账号，只需执行一次。密码长度必须为 12 至 1024 字节。
 
    ```bash
    IFS= read -rs -p 'Owner password: ' password
@@ -54,7 +54,7 @@ AI 智能体可以执行前两个步骤，但不得读取 `.env` 文件。密码
 
 **警告：** 请在密钥管理器中保存一份 `.env` 的副本，并与数据库备份分开存放。如果丢失此文件，任何人都将无法再读取已存储的数据。
 
-`init` 绝不会覆盖已有文件。如果安装配置已存在，命令会列出其中的文件。如果 `compose.yaml` 和 `.env` 中只有一个存在，命令会停止执行并提示你恢复另一个文件。如果目录中存在其他 Compose 项目，或存在未将 `.env` 排除在外的 `.gitignore` 文件，命令也会停止执行。
+`init` 绝不会覆盖已有文件。如果安装配置已存在，命令会列出其中的文件。如果 `compose.yaml` 和 `.env` 中只有一个存在，命令会停止执行并提示你恢复另一个文件。如果目录中存在其他 Compose 项目，或 `.gitignore` 没有排除 `.env`，命令也会停止执行。
 
 ## 选项 {#options}
 
@@ -63,7 +63,7 @@ AI 智能体可以执行前两个步骤，但不得读取 `.env` 文件。密码
 | `--image <ref>` | 已发布的同版本镜像 | 网关镜像。如果使用从源代码自行构建的可执行文件，则必须指定此选项。 |
 | `--port <port>` | `8080`             | `127.0.0.1` 上的端口。                                             |
 | `--dry-run`     | 关闭               | 显示文件名、镜像和地址，不写入任何内容。                           |
-| `--json`        | 关闭               | 以 JSON 格式输出结果。结果中不包含任何机密信息。                   |
+| `--json`        | 关闭               | 以 JSON 格式输出结果。结果中不包含机密信息。                       |
 
 ## 管理安装环境 {#operate}
 
@@ -77,7 +77,7 @@ AI 智能体可以执行前两个步骤，但不得读取 `.env` 文件。密码
   ```
 
 - **升级：** 阅读[升级](/zh-Hans/guide/gateway/backup-upgrade#upgrade)说明并做好备份。然后更改 `gateway` 服务的镜像标签，并运行 `docker compose up -d --wait`。保持 PostgreSQL 的主版本不变。
-- **远程访问：** 网关端口仅接受来自本机的连接。请在网关前端部署 [TLS 端点](/zh-Hans/guide/gateway/deployment#tls)。PostgreSQL 没有对外开放的端口。
+- **远程访问：** 网关端口仅接受来自本机的连接。请在网关前部署 [TLS 端点](/zh-Hans/guide/gateway/deployment#tls)。PostgreSQL 没有对外开放的端口。
 - **移除：** `docker compose down` 会保留数据。`docker compose down --volumes` 会永久删除数据库。
 
 ## 后续步骤
@@ -85,4 +85,4 @@ AI 智能体可以执行前两个步骤，但不得读取 `.env` 文件。密码
 - 按照[快速入门](/zh-Hans/guide/gateway/quickstart)配置模拟模型并发送第一个请求。从控制台或 CLI 对应的章节开始。
 - 按照[提供商和密钥](/zh-Hans/guide/gateway/providers)连接真实的提供商。
 - 通过[自有账号池](/zh-Hans/guide/gateway/account-pools)连接你的 AI 订阅。
-- [使用 AI 智能体运维](/zh-Hans/guide/gateway/ai-agents)让智能体管理安装实例。
+- 按照[使用 AI 智能体运维](/zh-Hans/guide/gateway/ai-agents)让智能体管理安装实例。

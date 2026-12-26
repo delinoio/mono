@@ -1,12 +1,12 @@
 # Quickstart
 
-This procedure starts a gateway on your computer and sends a request through a mock provider. A mock provider returns a fixed response, so you need no provider account and pay nothing.
+This procedure starts a gateway on your computer and sends a request through a mock provider. A mock provider returns a fixed response, so you don't need a provider account and it costs nothing.
 
 ## Before you start
 
 - [Install](/guide/gateway/installation) `delino-gateway`.
 - Install `curl` and `jq`.
-- Prepare an empty PostgreSQL database. For a test, a container is sufficient:
+- Prepare an empty PostgreSQL database. For a test, a container is enough:
 
   ```sh
   docker run -d --name gateway-db -p 127.0.0.1:5432:5432 \
@@ -15,7 +15,7 @@ This procedure starts a gateway on your computer and sends a request through a m
 
   This database accepts connections without a password. Use it only for this test.
 
-The commands on this page are for Bash.
+The commands on this page use Bash.
 
 ## Start the gateway
 
@@ -59,9 +59,9 @@ The commands on this page are for Bash.
    | **This model is free**      | Selected  |
 
 4. Open **Virtual keys**, and select **Issue virtual key**. Enter the name `local-demo`, and select **Issue virtual key**.
-5. The dialog **Copy your token now** shows the token. Copy it. The gateway does not show it again.
+5. The **Copy your token now** dialog shows the token. Copy it, because the gateway does not show it again.
 
-The next section does the same steps with the command-line tool. Use one of the two methods.
+The next section does the same with the command-line tool. Use only one of the two methods.
 
 ## Configure a mock model with the CLI
 
@@ -84,14 +84,14 @@ The next section does the same steps with the command-line tool. Use one of the 
      delino-gateway rpc alias.set --input -
    ```
 
-3. Issue a virtual key, and keep the token in a variable:
+3. Issue a virtual key and keep the token in a variable:
 
    ```bash
    virtual_key="$(printf '%s\n' '{"Name":"local-demo"}' |
      delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
    ```
 
-   If you made the key in the console, use this command instead, and paste the token:
+   If you created the key in the console, use this command instead, and paste the token:
 
    ```bash
    read -rs -p 'Virtual key: ' virtual_key
@@ -123,7 +123,7 @@ The mock provider answers:
 }
 ```
 
-The model in the response is `demo-v1`, although the application sent `coding`.
+The response names the model `demo-v1`, although the application sent `coding`.
 
 ## Examine the request
 
@@ -135,9 +135,9 @@ With the CLI, list the requests:
 delino-gateway rpc request.list
 ```
 
-The request also appears in the metrics as mock traffic. **Usage** stays empty, because the gateway does not record usage or cost for mock requests.
+The request also appears in the metrics as mock traffic. **Usage** stays empty because the gateway does not record usage or cost for mock requests.
 
-## Change the model without a change to the application
+## Change the model without changing the application
 
 Bind the same alias to another model, and send the same request again:
 
@@ -150,7 +150,7 @@ The response now contains `"model":"demo-v2"`.
 
 ## Clean up
 
-1. In the second terminal, revoke your sessions if you want to stop their use before they expire. In the console, select **Sign out**. A session expires after 12 hours.
+1. To end your sessions before they expire, revoke them in the second terminal. In the console, select **Sign out**. A session expires after 12 hours.
 2. Clear the credentials from the terminal:
 
    ```bash

@@ -6,7 +6,7 @@ Beträge werden in Mikro-USD angegeben: 1 USD entspricht 1000000 Mikro-USD. Das 
 
 ## Kosten anzeigen
 
-Öffnen Sie in der Konsole **Nutzung**. Die Registerkarte **Aufschlüsselung** zeigt die Gesamtkosten, die Token und die Anfragen für einen Zeitraum sowie den Anteil jeder Gruppe. Die Registerkarte **Nutzungsdatensätze** zeigt für jede Anfrage eine Zeile. Die Zeitangaben entsprechen Ihrer lokalen Zeitzone.
+Öffnen Sie in der Konsole **Nutzung**. Die Registerkarte **Aufschlüsselung** zeigt die Gesamtkosten, die Tokens und die Anfragen für einen Zeitraum sowie den Anteil jeder Gruppe. Die Registerkarte **Nutzungseinträge** zeigt für jede Anfrage eine Zeile. Die Zeitangaben entsprechen Ihrer lokalen Zeitzone.
 
 In der CLI gibt `usage.get` die Summen und `usage.list` die Datensätze zurück:
 
@@ -39,19 +39,19 @@ Das Gateway verwendet den Preis, der zum Zeitpunkt der Anfrage galt. Eine späte
 | `free`      | Die Route ist kostenlos.                                                                                                      |
 | `unknown`   | Der Preis oder eine Mengenangabe fehlt. `Unpriced` zählt diese Anfragen. Ihre Kosten sind nicht in der Gesamtsumme enthalten. |
 
-Eine Schätzung geht von 4 Byte pro Eingabetoken und höchstens 256 Ausgabetoken aus. Bei einer langen Antwort kann sie daher viel zu niedrig ausfallen. OpenAI-kompatible Streams melden Tokenzahlen nur, wenn sie in der Anfrage angefordert werden. Senden Sie dieses Feld bei jeder Streaming-Chat-Anfrage mit:
+Eine Schätzung geht von 4 Byte pro Eingabetoken und höchstens 256 Ausgabetokens aus. Bei einer langen Antwort kann sie daher viel zu niedrig ausfallen. OpenAI-kompatible Streams melden Tokenzahlen nur, wenn sie in der Anfrage angefordert werden. Senden Sie dieses Feld bei jeder Streaming-Chat-Anfrage mit:
 
 ```json
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-Die Eingabe- und Ausgabezahlen enthalten auch zwischengespeicherte Token und Reasoning-Token. `CacheWrite` zählt die Token, die der Anbieter in seinen Cache geschrieben hat. Wenn weder die Route noch der [Modellkatalog](/de/guide/gateway/providers#models) `CachedUSD` oder `CacheWriteUSD` enthält, verwendet das Gateway für diese Token den normalen Eingabepreis. Ohne `ReasoningUSD` verwendet es den Ausgabepreis.
+Die Eingabe- und Ausgabezahlen enthalten auch zwischengespeicherte Tokens und Reasoning-Tokens. `CacheWrite` zählt die Token, die der Anbieter in seinen Cache geschrieben hat. Wenn weder die Route noch der [Modellkatalog](/de/guide/gateway/providers#models) `CachedUSD` oder `CacheWriteUSD` enthält, verwendet das Gateway für diese Tokens den normalen Eingabepreis. Ohne `ReasoningUSD` verwendet es den Ausgabepreis.
 
 Bei einem Abonnement sind die Kosten der Wert der Nutzung zu Listenpreisen und keine Forderung des Anbieters. [Pools aus eigenen Konten](/de/guide/gateway/account-pools#usage) zeigt, wie Sie diesen Wert mit der Tarifgebühr vergleichen.
 
 ## Eine Anfrage mit ungewissen Kosten abrechnen {#settle}
 
-Eine Anfrage ist nicht abgerechnet, wenn das Gateway ihre endgültigen Kosten nicht kennt. Mögliche Ursachen sind ein Verbindungsabbruch, eine Zeitüberschreitung nach dem Senden der Anfrage, ein abgebrochener Stream, eine blockierte Antwort oder ein gestoppter Gateway-Prozess. Der Status lautet `uncertain`, und die Reservierung für die Anfrage bleibt in allen Budgets bestehen.
+Eine Anfrage ist nicht abgerechnet, wenn das Gateway ihre endgültigen Kosten nicht kennt. Mögliche Ursachen sind ein Verbindungsabbruch, eine Zeitüberschreitung nach dem Senden der Anfrage, ein abgebrochener Stream, eine blockierte Antwort oder ein gestoppter Gateway-Prozess. Der Status lautet `uncertain`, und die Anfrage behält ihre Reservierung in allen Budgets.
 
 1. Öffnen Sie in der Konsole **Anfragen** und wählen Sie den Filter **Nicht abgerechnet** aus. Mit der CLI:
 
@@ -72,9 +72,9 @@ Der Status ändert sich in `reconciled`. Die Kosten werden dem Budgetzeitraum zu
 
 ## Mit einer Anbieterrechnung abgleichen {#statements}
 
-Eine Abrechnung gibt den Betrag an, den ein Anbieter einem Konto für einen bestimmten Zeitraum berechnet hat. Das Gateway zeigt die Differenz zwischen diesem Betrag und seinen eigenen Aufzeichnungen an.
+Eine Abrechnung ist der Betrag, den ein Anbieter einem Konto für einen bestimmten Zeitraum berechnet hat. Das Gateway zeigt die Differenz zwischen diesem Betrag und seinen eigenen Aufzeichnungen an.
 
-1. Ermitteln Sie den Namen des Kontos: Öffnen Sie die Registerkarte **Nutzungsdatensätze** oder verwenden Sie `usage.list`. Der Wert hat das Format `<provider>/<account>`. Wenn für den Anbieterschlüssel kein `Account` angegeben ist, ist der zweite Teil der Name des Schlüssels.
+1. Um den Namen des Kontos zu finden, öffnen Sie die Registerkarte **Nutzungseinträge** oder verwenden Sie `usage.list`. Der Wert hat das Format `<provider>/<account>`. Wenn für den Anbieterschlüssel kein `Account` angegeben ist, ist der zweite Teil der Name des Schlüssels.
 2. Wählen Sie auf der Registerkarte **Rechnungsabgleich** die Option **Abrechnung eingeben** aus. Mit der CLI:
 
    ```bash
@@ -122,7 +122,7 @@ Das Gateway kann die täglichen Kosten eines OpenAI-Projekts abrufen und als Abr
 
 Alle Personen mit der Berechtigung `view` im Arbeitsbereich können die Kosten des gesamten Projekts sehen.
 
-Bei der Abfrage eines einzelnen UTC-Tages gibt `billing.get` auch `Sync` zurück. `Sync.Failed` ist `true`, solange nach dem letzten Versuch kein Abruf erfolgreich war. Die letzte korrekte Abrechnung bleibt dann erhalten. Ein späterer Abruf kann eine Abrechnung ersetzen, die Sie für denselben Tag eingegeben haben.
+Bei der Abfrage eines einzelnen UTC-Tages gibt `billing.get` auch `Sync` zurück. `Sync.Failed` ist `true`, solange seit dem letzten Versuch kein Abruf erfolgreich war. Die letzte korrekte Abrechnung bleibt dann erhalten. Ein späterer Abruf kann eine Abrechnung ersetzen, die Sie für denselben Tag eingegeben haben.
 
 ## Aufbewahrung
 
@@ -130,5 +130,5 @@ Das Gateway bewahrt Nutzungsdatensätze 365 Tage und Anfragedetails 30 Tage lang
 
 ## Nächste Schritte
 
-- [Richtlinien und Budgets](/de/guide/gateway/policies): Anfragen beim Erreichen eines Budgetlimits stoppen.
-- [Anfragen und Überwachung](/de/guide/gateway/monitoring): Eine Benachrichtigung senden, bevor ein Budget aufgebraucht ist.
+- [Richtlinien und Budgets](/de/guide/gateway/policies) erklärt, wie Sie Anfragen beim Erreichen eines Budgets stoppen.
+- [Anfragen und Monitoring](/de/guide/gateway/monitoring) erklärt, wie Sie eine Benachrichtigung senden, bevor ein Budget aufgebraucht ist.

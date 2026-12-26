@@ -32,7 +32,7 @@ Las funciones de esta página requieren una versión posterior a la 0.4.0. Funci
 - Para otro cliente, registra el comando `delino-gateway` con el argumento `mcp`. El servidor usa la entrada y la salida estándar.
 - `--url` y `--workspace` seleccionan otra puerta de enlace u otro espacio de trabajo. La entrada conserva estas opciones.
 
-## Seleccionar lo que puede hacer el agente {#levels}
+## Elegir qué puede hacer el agente {#levels}
 
 `--allow` establece el nivel del servidor. Para cambiarlo, vuelve a ejecutar `mcp install`.
 
@@ -48,7 +48,7 @@ El nivel solo limita el servidor MCP. Los [permisos](/es/guide/gateway/access#ro
 
 ## Dar al agente su propio inicio de sesión {#access}
 
-Una sesión personal termina a las 12 horas y tiene todos tus permisos. Para un agente, crea una [cuenta de servicio](/es/guide/gateway/access#service-accounts) con fecha de caducidad y solo con los permisos necesarios:
+Una sesión personal termina a las 12 horas y tiene todos tus permisos. Para un agente, crea una [cuenta de servicio](/es/guide/gateway/access#service-accounts) con fecha de caducidad y solo con los permisos que necesite:
 
 ```bash
 expires="$(date -u -d '+90 days' +%Y-%m-%dT%H:%M:%SZ)"
@@ -57,7 +57,7 @@ jq -n --arg scope "<workspace-id>" --arg expires "$expires" \
   delino-gateway rpc service.create --input - --json > service.json
 ```
 
-En macOS, usa `date -u -v+90d +%Y-%m-%dT%H:%M:%SZ` en la primera línea. Después, guarda el token en el equipo y con la cuenta de usuario del agente, y elimina el archivo:
+En macOS, usa `date -u -v+90d +%Y-%m-%dT%H:%M:%SZ` en la primera línea. Después, guarda el token en el equipo del agente, con su cuenta de usuario, y elimina el archivo:
 
 ```bash
 jq -er '.Token' service.json |
@@ -77,18 +77,18 @@ jq -er '.Token' service.json |
 
 ## Aprobaciones {#approvals}
 
-El agente necesita tu aprobación antes de hacer algo de esto:
+El agente necesita tu aprobación antes de hacer cualquiera de estas cosas:
 
 - Eliminar algo, por ejemplo, una cuenta.
 - Emitir una clave virtual o conceder acceso.
 - Sustituir una política, las reglas de alerta o la configuración completa.
 - Ejecutar una acción de administración que pertenece al nivel `manage`.
 
-Si el cliente puede mostrar un cuadro de diálogo, te enseña el cambio y te pregunta. Si no puede, el agente recibe una vista previa y un valor de confirmación. El valor es válido una sola vez, durante 10 minutos y únicamente para ese cambio exacto. El agente debe mostrarte antes la vista previa.
+Si el cliente puede mostrar un cuadro de diálogo, te muestra el cambio y te pide aprobación. Si no puede, el agente recibe una vista previa y un valor de confirmación. El valor es válido una sola vez, durante 10 minutos y únicamente para ese cambio exacto. El agente debe mostrarte antes la vista previa.
 
 Para cambiar una política, el agente usa la herramienta `set_policy`, que te muestra la política nueva y la que sustituye. La herramienta general `run_action` rechaza `policy.set`.
 
-**Advertencia:** Sin un cuadro de diálogo, la puerta de enlace no puede comprobar que el agente te haya preguntado. Usa las solicitudes de permiso de tu cliente para las herramientas que cambian algo.
+**Advertencia:** Sin un cuadro de diálogo, la puerta de enlace no puede comprobar que el agente te haya preguntado. Usa las solicitudes de permiso de tu cliente en las herramientas que cambian algo.
 
 Estas tareas siempre te corresponden a ti:
 
@@ -96,7 +96,7 @@ Estas tareas siempre te corresponden a ti:
 - Iniciar sesión, contratar un plan y aceptar condiciones.
 - Decidir sobre límites más altos y sobre solicitudes que tienen coste.
 
-## Cómo la clave queda fuera de la conversación {#keys}
+## Cómo se mantiene la clave fuera de la conversación {#keys}
 
 Cuando un agente conecta una cuenta, la clave pasa de tu navegador a la puerta de enlace. El agente nunca la ve:
 
@@ -106,9 +106,9 @@ Cuando un agente conecta una cuenta, la clave pasa de tu navegador a la puerta d
 
 La página acepta un solo envío y se cierra a los 10 minutos. Solo está disponible en el equipo donde se ejecuta el servidor MCP.
 
-- En OpenRouter, el agente puede iniciar el proceso de inicio de sesión. En ese caso, apruebas una clave nueva y no copias ninguna.
+- En OpenRouter, el agente puede iniciar el proceso de inicio de sesión. En ese caso, apruebas una clave nueva en lugar de copiar una.
 - Cuando el agente configura un agente de programación, la clave virtual se guarda en un archivo privado. El agente solo recibe su ID.
-- El servidor rechaza una entrada que contiene un secreto y oculta los secretos en los resultados.
+- El servidor rechaza las entradas que contienen un secreto y oculta los secretos en los resultados.
 
 No envíes ninguna clave en la conversación. Si lo has hecho, elimina la clave en el proveedor y crea una nueva.
 

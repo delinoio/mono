@@ -2,7 +2,7 @@
 
 Ein KI-Agent wie Claude Code, Codex oder OpenCode kann das Gateway für Sie betreiben. Er findet heraus, warum Anfragen fehlschlagen, zeigt Ihre Konten und Kosten, ändert Aliasse und hilft Ihnen beim Verbinden eines Kontos. Einen Anbieterschlüssel erhält er nie.
 
-Auf dieser Seite geht es um einen Agenten, der das Gateway verwaltet. Um die Modellanfragen eines Agenten über das Gateway zu senden, [verbinden Sie den Coding-Agenten](/de/guide/gateway/applications#coding-agents). Um eine einzelne Ausführung eines Agenten zu begrenzen, verwenden Sie [Agentenausführungen](/de/guide/gateway/agent-runs).
+Auf dieser Seite geht es um einen Agenten, der das Gateway verwaltet. Um die Modellanfragen eines Agenten über das Gateway zu senden, [verbinden Sie den Coding-Agenten](/de/guide/gateway/applications#coding-agents). Um eine einzelne Ausführung eines Agenten zu begrenzen, verwenden Sie [Agentenläufe](/de/guide/gateway/agent-runs).
 
 Die Funktionen auf dieser Seite erfordern eine neuere Version als 0.4.0. Sie funktionieren mit Ihrer eigenen Installation und mit [Gateway Cloud](/de/guide/gateway/cloud).
 
@@ -28,9 +28,9 @@ Die Funktionen auf dieser Seite erfordern eine neuere Version als 0.4.0. Sie fun
 | Codex       | `~/.codex/config.toml`              |
 | OpenCode 2  | `~/.config/opencode/opencode.jsonc` |
 
-- `mcp install` funktioniert unter Linux und macOS. Der Befehl ändert nur seinen eigenen Eintrag, behält eine Sicherung und schreibt kein Token in die Datei. Um den Eintrag zu entfernen, verwenden Sie `--undo`. Die Releases enthalten nur ausführbare Dateien für Linux. [Erstellen Sie den Befehl](/de/guide/gateway/installation#build) unter macOS daher aus dem Quellcode.
+- `mcp install` funktioniert unter Linux und macOS. Der Befehl ändert nur seinen eigenen Eintrag, behält eine Sicherung und schreibt kein Token in die Datei. Um den Eintrag zu entfernen, verwenden Sie `--undo`. Die Releases enthalten nur ausführbare Dateien für Linux. [Kompilieren Sie den Befehl](/de/guide/gateway/installation#build) unter macOS daher aus dem Quellcode.
 - Registrieren Sie für einen anderen Client den Befehl `delino-gateway` mit dem Argument `mcp`. Der Server verwendet die Standardeingabe und die Standardausgabe.
-- `--url` und `--workspace` wählen ein anderes Gateway oder einen anderen Arbeitsbereich. Der Eintrag behält diese Optionen bei.
+- `--url` und `--workspace` wählen ein anderes Gateway oder einen anderen Arbeitsbereich. Der Eintrag speichert diese Optionen.
 
 ## Festlegen, was der Agent tun darf {#levels}
 
@@ -48,7 +48,7 @@ Die Stufe begrenzt nur den MCP-Server. Die [Berechtigungen](/de/guide/gateway/ac
 
 ## Dem Agenten eine eigene Anmeldung geben {#access}
 
-Eine persönliche Sitzung endet nach 12 Stunden und hat alle Ihre Berechtigungen. Erstellen Sie für einen Agenten ein [Dienstkonto](/de/guide/gateway/access#service-accounts) mit einem Ablaufdatum und nur den nötigen Berechtigungen:
+Eine persönliche Sitzung endet nach 12 Stunden und hat alle Ihre Berechtigungen. Erstellen Sie für einen Agenten ein [Dienstkonto](/de/guide/gateway/access#service-accounts) mit einem Ablaufdatum und nur den Berechtigungen, die er braucht:
 
 ```bash
 expires="$(date -u -d '+90 days' +%Y-%m-%dT%H:%M:%SZ)"
@@ -96,7 +96,7 @@ Diese Aufgaben bleiben immer bei Ihnen:
 - Sich anmelden, einen Tarif kaufen und Bedingungen akzeptieren.
 - Über höhere Limits und über kostenpflichtige Anfragen entscheiden.
 
-## Wie ein Schlüssel aus der Unterhaltung herausgehalten wird {#keys}
+## Schlüssel aus der Unterhaltung heraushalten {#keys}
 
 Wenn ein Agent ein Konto verbindet, gelangt der Schlüssel von Ihrem Browser zum Gateway. Der Agent sieht ihn nie:
 
@@ -108,13 +108,13 @@ Die Seite nimmt eine einzige Übermittlung an und schließt sich nach 10 Minuten
 
 - Bei OpenRouter kann der Agent eine Anmeldung starten. Sie genehmigen dann einen neuen Schlüssel und kopieren keinen.
 - Richtet der Agent einen Coding-Agenten ein, wird der virtuelle Schlüssel in einer privaten Datei gespeichert. Der Agent erhält nur dessen ID.
-- Der Server lehnt eine Eingabe mit einem Geheimnis ab und maskiert Geheimnisse in Ergebnissen.
+- Der Server lehnt Eingaben ab, die ein Secret enthalten, und maskiert Secrets in Ergebnissen.
 
 Senden Sie keinen Schlüssel in der Unterhaltung. Falls doch, löschen Sie den Schlüssel beim Anbieter und erstellen Sie einen neuen.
 
 ## Agenten-Skill installieren {#skill}
 
-Der Skill vermittelt einem Agenten die üblichen Abläufe, die Regeln für Geheimnisse und die Aufgaben, für die Sie gebraucht werden. Er hilft auch einem Agenten, der nur die CLI verwendet. Der erste Befehl installiert ihn, der zweite gibt ihn aus:
+Der Skill vermittelt einem Agenten die üblichen Abläufe, die Regeln für Secrets und die Aufgaben, die nur Sie erledigen können. Er hilft auch einem Agenten, der nur die CLI verwendet. Der erste Befehl installiert ihn, der zweite gibt ihn aus:
 
 ```bash
 delino-gateway skill install claude-code

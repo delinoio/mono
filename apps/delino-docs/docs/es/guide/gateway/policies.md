@@ -14,11 +14,11 @@ Para cada solicitud, la puerta de enlace comprueba los siguientes ámbitos:
 4. Los límites de la clave efímera y de la ejecución del agente, si la solicitud las utiliza.
 5. Los límites del proveedor y de la clave de proveedor que utiliza la ruta.
 
-Se aplica la intersección de las listas de acceso: un proveedor debe figurar en todas las listas existentes. Cada ámbito tiene sus propios contadores y cada límite se aplica por separado. Ninguna política puede conceder más acceso del que permite otra.
+Se aplica la intersección de las listas de acceso, así que un proveedor debe figurar en todas las listas existentes. Cada ámbito tiene sus propios contadores y cada límite se aplica por separado. Ninguna política puede conceder más acceso del que permite otra.
 
 ## Consultar la política efectiva
 
-En la consola, abre **Políticas**. Selecciona **Predeterminada del espacio de trabajo** o **Efectiva de la clave virtual**. La página muestra los límites, las reglas de acceso, las reglas de contenido y herramientas y las capas heredadas.
+En la consola, abre **Políticas**. Selecciona **Predeterminada del espacio de trabajo** o **Efectiva de clave virtual**. La página muestra los límites, las reglas de acceso, las reglas de contenido y herramientas y las capas heredadas.
 
 Con la CLI:
 
@@ -31,7 +31,7 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 ## Reemplazar una política
 
-**Advertencia:** Tanto `policy.set` como la consola reemplazan la política completa. Los campos que omitas quedarán sin restricciones. Consulta primero la política actual.
+**Advertencia:** Tanto `policy.set` como la consola reemplazan toda la política. Los campos que omitas quedarán sin restricciones. Consulta primero la política actual.
 
 En la consola, selecciona **Reemplazar política**. El formulario **Guiado** comienza con un presupuesto de 1 USD, 60 solicitudes por minuto y una concurrencia de 5. No incluye ventanas de presupuesto, límites de tokens por minuto ni reglas de red. Si la política actual incluye alguno de estos elementos, utiliza **JSON avanzado** o la CLI.
 
@@ -61,7 +61,7 @@ printf '%s\n' '{
 
 Un valor de cero o un campo omitido indica que no hay límite.
 
-| Campo         | Límite                                                                              | Código de una solicitud rechazada               |
+| Campo         | Límite                                                                              | Código de las solicitudes rechazadas            |
 | ------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------- |
 | `RPM`         | Solicitudes en los últimos 60 segundos.                                             | 429 `rate_limit`                                |
 | `TPM`         | Tokens en los últimos 60 segundos, con una estimación para las solicitudes activas. | 429 `rate_limit`                                |
@@ -90,8 +90,8 @@ Una ventana es un presupuesto que se reinicia en cada período. Un ámbito puede
 
 Antes de enviar una solicitud, la puerta de enlace estima el coste y reserva ese importe. Rechaza la solicitud si la suma del coste consumido, el reservado y el estimado supera el presupuesto. Tras recibir la respuesta, sustituye la reserva por el coste real.
 
-- La estimación calcula la entrada a razón de 4 bytes por token y cuenta hasta 256 tokens de salida. Una respuesta real puede costar más, por lo que el total puede superar el presupuesto en un importe equivalente al coste de las solicitudes activas. En ese caso, se rechazan las siguientes solicitudes.
-- Una solicitud con un resultado incierto mantiene su reserva hasta que [liquides su coste](/es/guide/gateway/usage#settle).
+- La estimación calcula la entrada a razón de 4 bytes por token y cuenta hasta 256 tokens de salida. Una respuesta real puede costar más, por lo que el total puede superar el presupuesto en un importe equivalente al coste de las solicitudes activas. A partir de ahí, se rechazan las solicitudes nuevas.
+- Una solicitud con un resultado incierto mantiene su reserva hasta que [la liquides](/es/guide/gateway/usage#settle).
 - Las solicitudes simuladas no tienen coste, pero cuentan como solicitudes.
 
 Para ver las alertas, abre **Estado** y luego **Alertas de presupuesto**, o utiliza `budget.alerts`. Los tipos de alerta son `threshold`, `overage` y `unknown_price`. Para recibir una notificación, añade una [regla de alerta](/es/guide/gateway/monitoring#alerts).
@@ -144,7 +144,7 @@ printf '%s\n' '{
 Las siguientes limitaciones se aplican a las políticas con reglas de contenido o herramientas:
 
 - La puerta de enlace rechaza las cargas multiparte, la generación de voz, las descargas de archivos y vídeos y las conexiones de Realtime porque no puede examinarlas.
-- La puerta de enlace retiene partes de una transmisión hasta que puede comprobarlas. El primer fragmento de texto puede llegar más tarde.
+- La puerta de enlace retiene partes de una transmisión hasta que puede comprobarlas, por lo que el primer texto puede llegar más tarde.
 - Si una regla bloquea una respuesta, el proveedor ya ha realizado el trabajo. La solicitud pasa al estado `uncertain` y debes [liquidar su coste](/es/guide/gateway/usage#settle).
 
 La puerta de enlace nunca ejecuta herramientas. El programa que ejecuta la herramienta debe realizar su propia comprobación de autorización. El registro de solicitudes guarda el ID de la regla y el resultado, pero no el texto coincidente.
@@ -188,9 +188,9 @@ Si una aplicación presta servicio a varios clientes, puede especificar el clien
      delino-gateway rpc policy.set --input -
    ```
 
-Una clave sin `TrustedCustomer` recibe el estado 403 si envía el encabezado. La puerta de enlace no comprueba que el cliente exista: un cliente sin política no tiene límites propios.
+Una clave sin `TrustedCustomer` recibe el estado 403 si envía el encabezado. La puerta de enlace no comprueba que el cliente exista. Un cliente sin política no tiene límites propios.
 
 ## Próximos pasos
 
-- [Solicitudes y supervisión](/es/guide/gateway/monitoring) permite enviar alertas de presupuesto.
+- [Solicitudes y supervisión](/es/guide/gateway/monitoring) explica cómo enviar alertas de presupuesto.
 - [Solución de problemas](/es/guide/gateway/troubleshooting) explica los motivos de rechazo de las solicitudes.

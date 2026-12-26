@@ -1,6 +1,6 @@
 # Execuções de agentes
 
-Uma execução agrupa as solicitações de uma execução de agente. Você pode definir limites para uma execução, ver suas solicitações e chamadas de ferramentas em um único rastreamento e interrompê-la junto com suas execuções filhas.
+Uma execução agrupa as solicitações que um agente faz ao ser executado uma vez. Você pode definir limites para uma execução, ver suas solicitações e chamadas de ferramentas em um único rastreamento e interrompê-la junto com suas execuções filhas.
 
 O gateway não inicia nem interrompe o processo de um agente. Ele controla apenas as solicitações da execução enviadas ao modelo.
 
@@ -35,7 +35,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-Uma solicitação sem o cabeçalho não pertence à execução. Para garantir que um agente só possa trabalhar na própria execução, forneça a ele uma [chave efêmera](/pt-BR/guide/gateway/virtual-keys#ephemeral) com o `RunID`:
+Uma solicitação sem o cabeçalho não pertence à execução. Para que um agente só possa trabalhar na própria execução, forneça a ele uma [chave efêmera](/pt-BR/guide/gateway/virtual-keys#ephemeral) com o `RunID`:
 
 ```bash
 printf '%s\n' "{\"KeyID\":\"<virtual-key-id>\",\"RunID\":\"$run_id\",\"ExpiresAt\":\"2027-01-15T04:00:00Z\"}" |
@@ -46,7 +46,7 @@ Essa chave só funciona com o cabeçalho da execução correspondente. Sem o cab
 
 ## Registrar chamadas de ferramentas
 
-O gateway vê as chamadas de ferramentas que um modelo propõe, mas não a execução delas. O programa que executa as ferramentas pode informar o resultado de cada chamada:
+O gateway vê as chamadas de ferramentas que um modelo propõe, mas não se elas são de fato executadas. O programa que executa as ferramentas pode informar o resultado de cada chamada:
 
 ```bash
 printf '%s\n' '{
@@ -66,7 +66,7 @@ printf '%s\n' '{
 
 ## Ver o rastreamento
 
-Selecione uma execução em **Execuções de agentes**. O rastreamento mostra a árvore de execuções, a linha do tempo das solicitações, tentativas e alternativas de contingência, além das chamadas de ferramentas informadas. Com a CLI, use `run.list` e `run.get` com o `RunID`. O resultado também contém o uso da execução e de suas execuções filhas.
+Selecione uma execução em **Execuções de agentes**. O rastreamento mostra a árvore de execuções, a linha do tempo das solicitações, tentativas e fallbacks, além das chamadas de ferramentas informadas. Com a CLI, use `run.list` e `run.get` com o `RunID`. O resultado também contém o uso da execução e de suas execuções filhas.
 
 ## Interromper uma execução {#stop}
 
@@ -80,10 +80,10 @@ Selecione uma execução em **Execuções de agentes**. O rastreamento mostra a 
 3. Verifique se o processo do agente foi encerrado. O gateway não pode fazer essa verificação.
 4. Selecione **Confirmar encerramento** ou use `run.confirm`. A execução passa a exibir **Encerramento confirmado**.
 
-Não é possível reiniciar uma execução interrompida. Se `NotificationFailures` no resultado contiver uma execução, o webhook dela não está registrado e você deverá interromper o ambiente de execução por conta própria. Uma solicitação cancelada ainda pode gerar custos: consulte [Acertar o custo de uma solicitação incerta](/pt-BR/guide/gateway/usage#settle).
+Não é possível reiniciar uma execução interrompida. Se `NotificationFailures` no resultado contiver uma execução, o webhook dela não está registrado e você deverá interromper o ambiente de execução por conta própria. Uma solicitação cancelada ainda pode gerar custos. Consulte [Liquidar uma solicitação de custo incerto](/pt-BR/guide/gateway/usage#settle).
 
 ## Próximos passos
 
-- [Uso e custos](/pt-BR/guide/gateway/usage) agrupa os custos por execução.
+- [Uso e custos](/pt-BR/guide/gateway/usage) explica como agrupar os custos por execução.
 - [Solicitações e monitoramento](/pt-BR/guide/gateway/monitoring) descreve os webhooks.
-- [Operar com um agente de IA](/pt-BR/guide/gateway/ai-agents) permite que um agente gerencie o próprio gateway.
+- [Operar com um agente de IA](/pt-BR/guide/gateway/ai-agents) explica como deixar um agente gerenciar o próprio gateway.

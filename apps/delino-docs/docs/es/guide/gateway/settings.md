@@ -12,7 +12,7 @@ Los ajustes de un espacio de trabajo, como los alias y los presupuestos, no son 
 | `MASTER_KEY`                                   | Obligatoria                   | [Clave de instalación](/es/guide/gateway/installation#master-key): 32 bytes aleatorios en Base64.                                                                  |
 | `ADDR`                                         | `127.0.0.1:8080`              | Dirección de escucha. La imagen del contenedor establece `:8080`.                                                                                                  |
 | `REQUEST_TTL`                                  | `720h`                        | Tiempo de retención de los detalles de las solicitudes y las trazas de ejecución.                                                                                  |
-| `USAGE_TTL`                                    | `8760h`                       | Tiempo de retención de los registros de uso, los estados de cuenta y las alertas de presupuesto.                                                                   |
+| `USAGE_TTL`                                    | `8760h`                       | Tiempo de retención de los registros de uso, los extractos y las alertas de presupuesto.                                                                           |
 | `AUDIT_TTL`                                    | `8760h`                       | Tiempo de retención del registro de auditoría.                                                                                                                     |
 | `IDEMPOTENCY_TTL`                              | `24h`                         | Tiempo de retención de una [`Idempotency-Key`](/es/guide/gateway/inference-api#idempotency) una vez finalizada la solicitud.                                       |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | Desactivado                   | [Inicio de sesión con OpenID Connect](/es/guide/gateway/access#oidc). Define ambas variables. El emisor debe usar HTTPS y estar disponible al iniciar el servidor. |
@@ -38,7 +38,7 @@ La puerta de enlace solo exporta trazas y únicamente si se ha definido una de e
 
 ## Almacenes de secretos {#secret-stores}
 
-`SECRET_STORES` registra los secretos que la puerta de enlace puede leer o escribir. La API de gestión solo acepta el nombre de una entrada, nunca una dirección ni una ruta.
+`SECRET_STORES` registra los secretos que la puerta de enlace puede leer o escribir. La API de administración solo acepta el nombre de una entrada, nunca una dirección ni una ruta.
 
 ```json
 [
@@ -96,7 +96,7 @@ La puerta de enlace solo exporta trazas y únicamente si se ha definido una de e
 - `Secret` se usa para firmar los eventos. Debe tener al menos 32 bytes. Créalo con `openssl rand -hex 32`.
 - Esta variable contiene secretos, por lo que debes proporcionarla desde un gestor de secretos.
 
-Un valor incorrecto no impide que el servidor se inicie. El error aparece al guardar una regla de alerta que usa el destino.
+Un valor incorrecto no impide que el servidor se inicie. El error aparece al guardar una regla de alerta que usa ese destino.
 
 ## Ajustes incorrectos
 

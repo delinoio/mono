@@ -42,13 +42,13 @@ O comando `delino-gateway init` cria uma instalação completa para um único ho
 
 4. Abra `http://127.0.0.1:8080` e faça login.
 
-Um agente de IA pode executar as duas primeiras etapas. Ele não deve ler o arquivo `.env`. Uma pessoa deve digitar a senha.
+Um agente de IA pode executar as duas primeiras etapas. Ele não deve ler o arquivo `.env`, e uma pessoa deve digitar a senha.
 
 ## Arquivos {#files}
 
 | Arquivo        | Conteúdo                                                                                             |
 | -------------- | ---------------------------------------------------------------------------------------------------- |
-| `compose.yaml` | PostgreSQL e a imagem do gateway da mesma versão do comando. O gateway escuta em `127.0.0.1`.        |
+| `compose.yaml` | PostgreSQL e a imagem do gateway na mesma versão do comando. O gateway escuta em `127.0.0.1`.        |
 | `.env`         | A chave de instalação aleatória e a senha do banco de dados. Somente seu usuário pode ler o arquivo. |
 | `.gitignore`   | Exclui `.env` do controle de versão do Git.                                                          |
 
@@ -76,7 +76,7 @@ Execute estes comandos no diretório que contém `compose.yaml`.
   docker compose exec -T postgres pg_dump -U delino_gateway -Fc delino_gateway > gateway.dump
   ```
 
-- **Atualização:** Leia [Atualização](/pt-BR/guide/gateway/backup-upgrade#upgrade) e faça um backup. Em seguida, altere a tag da imagem do serviço `gateway` e execute `docker compose up -d --wait`. Mantenha a versão principal do PostgreSQL.
+- **Atualização:** Leia [Atualização](/pt-BR/guide/gateway/backup-upgrade#upgrade) e faça um backup. Em seguida, altere a tag da imagem do serviço `gateway` e execute `docker compose up -d --wait`. Não altere a versão principal do PostgreSQL.
 - **Acesso remoto:** A porta do gateway aceita conexões apenas do próprio host. Coloque um [endpoint TLS](/pt-BR/guide/gateway/deployment#tls) à frente do gateway. O PostgreSQL não tem porta pública.
 - **Remoção:** `docker compose down` mantém os dados. `docker compose down --volumes` exclui permanentemente o banco de dados.
 
@@ -85,4 +85,4 @@ Execute estes comandos no diretório que contém `compose.yaml`.
 - [Início rápido](/pt-BR/guide/gateway/quickstart) mostra como configurar um modelo simulado e enviar a primeira solicitação. Comece pela seção do console ou da CLI.
 - [Provedores e chaves](/pt-BR/guide/gateway/providers) mostra como conectar um provedor real.
 - [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools) mostra como conectar suas assinaturas de IA.
-- [Operar com um agente de IA](/pt-BR/guide/gateway/ai-agents) permite que um agente gerencie a instalação.
+- [Operar com um agente de IA](/pt-BR/guide/gateway/ai-agents) explica como deixar um agente gerenciar a instalação.

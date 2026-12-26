@@ -30,7 +30,7 @@ This preview uses customer-paid provider accounts. The service tracks provider c
 
 Customers can also keep inference on a self-hosted installation. Its owner registers it with Cloud after Logto authentication. An installation-specific token authorizes only policy fetch and signed event submission for that ID. An independent signing key authenticates status and aggregate usage. Neither credential grants management or inference access. Keep provider secrets and inference data local.
 
-The console is in English only, as an exception to the [localization contract](repository-localization-contract.md). It shares its pages with the self-hosted console, which has no message catalog.
+The console offers every language of the [localization contract](repository-localization-contract.md). It shares its pages and their message catalogs with the self-hosted console.
 
 ## Change Policy
 

@@ -6,7 +6,7 @@ Los importes se expresan en micro-USD: 1 USD equivale a 1000000. La puerta de en
 
 ## Consultar el coste
 
-En la consola, abre **Uso**. La pestaña **Desglose** muestra el coste total, los tokens y las solicitudes de un periodo, así como la proporción de cada grupo. La pestaña **Registros de uso** muestra una fila por solicitud. Las horas se muestran en tu zona horaria local.
+En la consola, abre **Consumo**. La pestaña **Desglose** muestra el coste total, los tokens y las solicitudes de un periodo, así como la proporción de cada grupo. La pestaña **Registros de consumo** muestra una fila por solicitud. Las horas se muestran en tu zona horaria local.
 
 En la CLI, `usage.get` devuelve los totales y `usage.list` devuelve los registros:
 
@@ -19,11 +19,11 @@ printf '%s\n' '{
   jq '.Groups | map_values({Requests, Tokens, MicroUSD, Unpriced})'
 ```
 
-`From` es inclusivo y `To` es exclusivo. Necesitas el permiso `view`.
+El periodo incluye `From` y excluye `To`. Necesitas el permiso `view`.
 
 ### Agrupar y filtrar {#group}
 
-`GroupBy` acepta `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` y `tag:<name>`. Por ejemplo, `tag:project` agrupa por la etiqueta `project` de la [cabecera `X-Delino-Gateway-Tags`](/es/guide/gateway/applications#labels). Los registros sin valor se incluyen en el grupo con el nombre vacío. La consola los muestra como `unknown`.
+`GroupBy` acepta `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` y `tag:<name>`. Por ejemplo, `tag:project` agrupa por la etiqueta `project` de la [encabezado `X-Delino-Gateway-Tags`](/es/guide/gateway/applications#labels). Los registros sin valor se incluyen en el grupo con el nombre vacío. La consola los muestra como `unknown`.
 
 Estos filtros funcionan con ambas acciones: `Provider`, `Account`, `ProviderKey`, `Key`, `Customer`, `Model`, `Alias`, `Run`, `Team`, `User` y `Tags`. `Tags` es un objeto y cada registro debe contener todos sus valores.
 
@@ -39,7 +39,7 @@ La puerta de enlace utiliza el precio vigente cuando se ejecutó la solicitud. L
 | `free`      | La ruta es gratuita.                                                                                                    |
 | `unknown`   | Falta el precio o una cantidad. `Unpriced` cuenta estas solicitudes y su coste no se incluye en el total.               |
 
-La estimación utiliza 4 bytes por token de entrada y un máximo de 256 tokens de salida, por lo que puede ser muy inferior al coste real de una respuesta larga. Las transmisiones compatibles con OpenAI solo comunican el recuento de tokens si se pide en la solicitud. Envía este campo en cada solicitud de chat con transmisión en tiempo real:
+La estimación utiliza 4 bytes por token de entrada y un máximo de 256 tokens de salida, por lo que puede ser muy inferior al coste real de una respuesta larga. Las transmisiones compatibles con OpenAI solo comunican el recuento de tokens si se pide en la solicitud. Envía este campo en cada solicitud de chat con transmisión en continuo:
 
 ```json
 { "stream": true, "stream_options": { "include_usage": true } }
@@ -53,7 +53,7 @@ En una suscripción, el coste es el valor del uso a precios de catálogo y no un
 
 Una solicitud queda pendiente de liquidación si la puerta de enlace desconoce su coste final. Puede deberse a una interrupción de la conexión, al agotamiento del tiempo de espera tras enviar la solicitud, a la cancelación de una transmisión, al bloqueo de una respuesta o a la detención de un proceso de la puerta de enlace. El estado es `uncertain` y la solicitud mantiene su reserva en todos los presupuestos.
 
-1. En la consola, abre **Solicitudes** y selecciona el filtro **Pendientes de liquidación**. Con la CLI:
+1. En la consola, abre **Solicitudes** y selecciona el filtro **Sin liquidar**. Con la CLI:
 
    ```bash
    delino-gateway rpc request.list --json |
@@ -61,7 +61,7 @@ Una solicitud queda pendiente de liquidación si la puerta de enlace desconoce s
    ```
 
 2. Busca la solicitud en los registros de uso del proveedor. No des por hecho que una solicitud interrumpida no tiene coste.
-3. En **Uso**, selecciona **Liquidar una solicitud**. Introduce el ID de la solicitud y el cargo verificado en USD. En la CLI, `ChargeUSD` es una cadena decimal e `Input` y `Output` son recuentos de tokens opcionales:
+3. En **Consumo**, selecciona **Liquidar una solicitud**. Introduce el ID de la solicitud y el cargo verificado en USD. En la CLI, `ChargeUSD` es una cadena decimal e `Input` y `Output` son recuentos de tokens opcionales:
 
    ```bash
    printf '%s\n' '{"ID":"<request-id>","ChargeUSD":"0.0042","Input":1200,"Output":300}' |
@@ -74,8 +74,8 @@ El estado cambia a `reconciled`. El coste se contabiliza en el periodo presupues
 
 Un extracto indica el importe que un proveedor cobró a una cuenta en un periodo. La puerta de enlace muestra la diferencia entre este importe y el de sus propios registros.
 
-1. Busca el nombre de la cuenta: abre la pestaña **Registros de uso** o utiliza `usage.list`. El valor tiene el formato `<provider>/<account>`. Si la clave del proveedor no tiene `Account`, la segunda parte es el nombre de la clave.
-2. En la pestaña **Conciliación de facturación**, selecciona **Introducir extracto**. Con la CLI:
+1. Para encontrar el nombre de la cuenta, abre la pestaña **Registros de consumo** o utiliza `usage.list`. El valor tiene el formato `<provider>/<account>`. Si la clave del proveedor no tiene `Account`, la segunda parte es el nombre de la clave.
+2. En la pestaña **Conciliación de facturación**, selecciona **Introducir factura**. Con la CLI:
 
    ```bash
    printf '%s\n' '{
@@ -89,7 +89,7 @@ Un extracto indica el importe que un proveedor cobró a una cuenta en un periodo
      jq '{MicroUSD, DeltaMicroUSD, Unpriced}'
    ```
 
-3. Para volver a ver la comparación, selecciona **Comparar extracto** o utiliza `billing.get` con la misma cuenta, proveedor, periodo y moneda.
+3. Para volver a ver la comparación, selecciona **Comparar factura** o utiliza `billing.get` con la misma cuenta, proveedor, periodo y moneda.
 
 `DeltaMicroUSD` es el importe del extracto menos el importe registrado por la puerta de enlace. Si es positivo, busca solicitudes que no pasaron por la puerta de enlace, solicitudes sin precio y precios incorrectos. La única moneda admitida es `USD`.
 
@@ -130,5 +130,5 @@ La puerta de enlace conserva los registros de uso durante 365 días y los detall
 
 ## Siguientes pasos
 
-- [Políticas y presupuestos](/es/guide/gateway/policies): detén las solicitudes cuando se alcance el límite de un presupuesto.
-- [Solicitudes y supervisión](/es/guide/gateway/monitoring): envía una notificación antes de que se agote un presupuesto.
+- [Políticas y presupuestos](/es/guide/gateway/policies) explica cómo detener las solicitudes al alcanzar un presupuesto.
+- [Solicitudes y supervisión](/es/guide/gateway/monitoring) explica cómo enviar una notificación antes de que se agote un presupuesto.

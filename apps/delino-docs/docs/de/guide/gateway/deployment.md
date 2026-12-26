@@ -1,6 +1,6 @@
 # Bereitstellung
 
-Diese Seite beschreibt die Einrichtung eines Servers für ein Team: TLS, Netzwerk, Dienstverwaltung, Replikate und Prozessüberwachung. Führen Sie zuerst die Schritte unter [Installation](/de/guide/gateway/installation) aus.
+Diese Seite beschreibt, wie Sie einen Server für ein Team einrichten: TLS, Netzwerk, Dienstverwaltung, Replikate und Prozessüberwachung. Führen Sie zuerst die Schritte unter [Installation](/de/guide/gateway/installation) aus.
 
 ## Voraussetzungen
 
@@ -24,7 +24,7 @@ Geben Sie nur diese Pfade frei:
 
 Halten Sie `/metrics`, `/livez` und `/readyz` privat. Sie erfordern keine Authentifizierung.
 
-Dieses Beispiel für Caddy ruft ein Zertifikat ab und gibt die privaten Pfade nicht frei:
+Dieses Beispiel gilt für Caddy. Es bezieht ein Zertifikat und gibt die privaten Pfade nicht frei:
 
 ```text
 gateway.example.org {
@@ -48,7 +48,7 @@ Das Gateway benötigt ausgehende HTTPS-Verbindungen zu den Anbietern sowie zu de
 
 ## Als Dienst ausführen
 
-Dieses Beispiel zeigt eine systemd-Unit. Erstellen Sie einen Systembenutzer `delino-gateway` und schreiben Sie die Einstellungen im Format `NAME=value` zeilenweise in die Datei `/etc/delino-gateway/env` mit den Zugriffsrechten `0600`. Setzen Sie JSON-Werte in einfache Anführungszeichen.
+Dieses Beispiel zeigt eine systemd-Unit. Erstellen Sie einen Systembenutzer `delino-gateway` und schreiben Sie die Einstellungen zeilenweise im Format `NAME=value` in die Datei `/etc/delino-gateway/env` mit den Zugriffsrechten `0600`. Setzen Sie JSON-Werte in einfache Anführungszeichen.
 
 ```ini
 [Unit]
@@ -71,9 +71,9 @@ Bei Containern stellen Sie die Einstellungen über die Secret-Verwaltung Ihrer P
 
 ## Gateway stoppen {#stop}
 
-Nach SIGTERM oder SIGINT lehnt das Gateway neue Verbindungen ab und gibt laufenden Anfragen 15 Sekunden Zeit, um abgeschlossen zu werden. Eine Anfrage, die noch keinen Anbieter erreicht hat, erhält den Status 503.
+Nach SIGTERM oder SIGINT lehnt das Gateway neue Verbindungen ab und gibt laufenden Anfragen 15 Sekunden Zeit, sich zu beenden. Eine Anfrage, die noch keinen Anbieter erreicht hat, erhält den Status 503.
 
-Nach 15 Sekunden bricht das Gateway die verbleibenden Anfragen ab, vermerkt sie als `uncertain` und beendet sich mit dem Status 1. [Klären Sie diese Anfragen](/de/guide/gateway/usage#settle). Wenn alle Anfragen rechtzeitig abgeschlossen wurden, ist der Exit-Status 0.
+Nach 15 Sekunden bricht das Gateway die verbleibenden Anfragen ab, vermerkt sie als `uncertain` und beendet sich mit dem Status 1. [Rechnen Sie diese Anfragen ab](/de/guide/gateway/usage#settle). Wenn alle Anfragen rechtzeitig abgeschlossen wurden, ist der Exit-Status 0.
 
 Geben Sie dem Prozess mindestens 35 Sekunden Zeit, bevor Ihre Dienstverwaltung ihn zwangsweise beendet:
 
@@ -83,9 +83,9 @@ Geben Sie dem Prozess mindestens 35 Sekunden Zeit, bevor Ihre Dienstverwaltung i
 
 ## Mehrere Prozesse ausführen {#replicas}
 
-Sie können mehrere Gateway-Prozesse mit derselben Datenbank ausführen. Alle Prozesse verwenden gemeinsame Budgets, Ratenlimits, Sitzungen und eine gemeinsame Warteschlange.
+Sie können mehrere Gateway-Prozesse mit derselben Datenbank ausführen. Alle Prozesse teilen sich Budgets, Ratenlimits, Sitzungen und die Warteschlange.
 
-- Verwenden Sie für alle Prozesse dieselbe Version, dieselben Werte für `DATABASE_URL` und `MASTER_KEY` und dieselben Einstellungen. Secret-Stores und Webhooks werden für jeden Prozess separat konfiguriert. Abweichungen führen daher nur bei einem Teil der Anfragen zu Fehlern.
+- Verwenden Sie für alle Prozesse dieselbe Version, dieselben Werte für `DATABASE_URL` und `MASTER_KEY` und dieselben Einstellungen. Secret-Stores und Webhooks werden für jeden Prozess separat konfiguriert. Abweichungen führen daher zu Fehlern, die nur einen Teil der Anfragen betreffen.
 - Der Load Balancer benötigt keine Sitzungsaffinität.
 - Rufen Sie `/metrics` für jeden Prozess ab.
 
@@ -95,10 +95,10 @@ Mehr Prozesse verbessern die Verfügbarkeit. Sie erhöhen nicht die Anzahl der S
 
 | Endpunkt      | Erfolg | Verwendung                                                                                                                                                                                              |
 | ------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /livez`  | 204    | Der Prozess läuft. Verwenden Sie diesen Endpunkt, um zu entscheiden, ob ein Neustart erforderlich ist.                                                                                                  |
+| `GET /livez`  | 204    | Der Prozess läuft. Verwenden Sie diesen Endpunkt, um über einen Neustart zu entscheiden.                                                                                                                |
 | `GET /readyz` | 204    | Das Gateway kann seine Datenbank lesen und verfügt bei Verwendung von Hybrid über eine gültige Richtlinie. Verwenden Sie diesen Endpunkt für den Load Balancer. Bei einem Fehler lautet der Status 503. |
 
-Der Zustand der Anbieter hat keinen Einfluss auf diese Ergebnisse. Unter [Anfragen und Überwachung](/de/guide/gateway/monitoring) finden Sie Informationen zu Metriken, Traces und Warnmeldungen.
+Der Zustand der Anbieter hat keinen Einfluss auf diese Ergebnisse. Metriken, Traces und Warnmeldungen beschreibt [Anfragen und Monitoring](/de/guide/gateway/monitoring).
 
 ## Checkliste für den Produktivbetrieb
 

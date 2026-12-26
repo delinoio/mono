@@ -6,7 +6,7 @@ Para emitir, rotar o derivar una clave, necesitas los permisos `manage` y `use` 
 
 ## Emitir una clave
 
-En la consola, abre **Claves virtuales** y selecciona **Emitir clave virtual**. Introduce un nombre y los límites opcionales y selecciona **Emitir clave virtual**.
+En la consola, abre **Claves virtuales** y selecciona **Emitir clave virtual**. Introduce un nombre y, si quieres, los límites, y selecciona **Emitir clave virtual**.
 
 Con la CLI:
 
@@ -21,16 +21,16 @@ printf '%s\n' '{
 
 El resultado contiene `KeyID`, `VersionID` y `Token`. La puerta de enlace solo almacena un resumen criptográfico del token, así que cópialo ahora. El token empieza por `dgv_`.
 
-| Campo       | Etiqueta de la consola              | Significado                                                                       |
-| ----------- | ----------------------------------- | --------------------------------------------------------------------------------- |
-| `Name`      | **Nombre**                          | Un nombre fácil de reconocer.                                                     |
-| `Owner`     | **ID de cuenta de servicio**        | Usuario o cuenta de servicio titular de la clave. Por defecto, tú.                |
-| `ExpiresAt` | **Caducidad**                       | Fin del periodo de validez, en formato RFC 3339. Por defecto, la clave no caduca. |
-| `Models`    | **Modelos separados por comas**     | Modelos permitidos.                                                               |
-| `Providers` | **Proveedores separados por comas** | Proveedores permitidos.                                                           |
-| `Requests`  | **Límite de solicitudes**           | Número máximo de solicitudes durante la vigencia de la clave.                     |
-| `Tokens`    | **Límite de tokens**                | Número máximo de tokens durante la vigencia de la clave.                          |
-| `MicroUSD`  | **Presupuesto en micro-USD**        | Coste máximo durante la vigencia de la clave. 1 USD equivale a 1000000 micro-USD. |
+| Campo       | Etiqueta de la consola               | Significado                                                                       |
+| ----------- | ------------------------------------ | --------------------------------------------------------------------------------- |
+| `Name`      | **Nombre**                           | Un nombre para reconocerla.                                                       |
+| `Owner`     | **ID de cuenta de servicio**         | Usuario o cuenta de servicio titular de la clave. Por defecto, tú.                |
+| `ExpiresAt` | **Caducidad**                        | Fin del periodo de validez, en formato RFC 3339. Por defecto, la clave no caduca. |
+| `Models`    | **Modelos, separados por comas**     | Modelos permitidos.                                                               |
+| `Providers` | **Proveedores, separados por comas** | Proveedores permitidos.                                                           |
+| `Requests`  | **Límite de solicitudes**            | Número máximo de solicitudes durante la vigencia de la clave.                     |
+| `Tokens`    | **Límite de tokens**                 | Número máximo de tokens durante la vigencia de la clave.                          |
+| `MicroUSD`  | **Presupuesto en micro-USD**         | Coste máximo durante la vigencia de la clave. 1 USD equivale a 1000000 micro-USD. |
 
 - `Models` compara el ID del modelo en el proveedor, no el nombre del alias. Una clave que tenga el nombre del alias en esta lista no puede usar el alias.
 - Si omites `Models` o `Providers`, la clave no añade ninguna restricción. Una lista vacía no permite nada.
@@ -49,7 +49,7 @@ printf '%s\n' '{"KeyID":"<key-id>","MicroUSD":80000000}' |
   delino-gateway rpc key.update --input -
 ```
 
-Los campos omitidos conservan su valor. La puerta de enlace comprueba los nuevos valores en la siguiente solicitud. No puedes modificar una clave revocada, caducada o efímera.
+Los campos omitidos conservan su valor. Los nuevos valores se aplican a partir de la siguiente solicitud. No puedes modificar una clave revocada, caducada o efímera.
 
 Para establecer límites de frecuencia, reglas de acceso y reglas de contenido para una sola clave, configura una [política de clave](/es/guide/gateway/policies).
 
@@ -101,7 +101,7 @@ printf '%s\n' '{
 | `failed`      | La entrega ha fallado. El token anterior sigue funcionando, pero el nuevo no.                                       |
 | `cancelled`   | Alguien ha cancelado la rotación o la clave ya no estaba activa.                                                    |
 
-La puerta de enlace nunca envía el mismo token dos veces. Si el estado es `failed`, corrige el problema del almacén y programa una nueva rotación. Si el estado sigue siendo `unconfirmed`, cancela primero la rotación con **Cancelar rotación** o `key.cancel`. El valor del almacén dejará de ser válido: rota la clave y guarda el nuevo token.
+La puerta de enlace nunca envía el mismo token dos veces. Si el estado es `failed`, corrige el problema del almacén y programa una nueva rotación. Si el estado sigue siendo `unconfirmed`, cancela primero la rotación con **Cancelar rotación** o `key.cancel`. El valor del almacén dejará de ser válido, así que rota la clave y guarda el nuevo token.
 
 ## Revocar una clave
 
@@ -111,11 +111,11 @@ En la fila de la clave, selecciona **Revocar**. Con la CLI:
 printf '%s\n' '{"KeyID":"<key-id>"}' | delino-gateway rpc key.revoke --input -
 ```
 
-Todos los tokens de la clave y todas sus claves efímeras dejan de funcionar de inmediato y devuelven el código de estado 401. No puedes deshacer una revocación. La clave permanece en la lista y sus datos de uso siguen disponibles.
+Todos los tokens de la clave y todas sus claves efímeras dejan de funcionar de inmediato y reciben el código de estado 401. No puedes deshacer una revocación. La clave permanece en la lista y sus datos de uso siguen disponibles.
 
 ## Claves efímeras {#ephemeral}
 
-Una clave efímera es una clave hija de una clave virtual. Proporciónasela a una tarea de corta duración en lugar de la clave principal. Su token empieza por `dge_`.
+Una clave efímera es una clave hija de una clave virtual. Úsala para una tarea breve en lugar de la clave principal. Su token empieza por `dge_`.
 
 En la consola, selecciona **Inspeccionar** en la fila de la clave y luego **Emitir clave efímera**. Con la CLI:
 

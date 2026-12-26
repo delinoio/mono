@@ -3,7 +3,7 @@
 O Gateway Cloud é uma versão prévia hospedada do Delino Gateway. Ele tem dois modos:
 
 - **Inferência hospedada:** a Delino executa o gateway. Seus aplicativos enviam solicitações para `https://gateway.api.delino.io`, e você fornece suas próprias chaves de provedor.
-- **Híbrido:** sua própria instalação processa as solicitações. Você publica a política da instalação no Gateway Cloud, e o Gateway Cloud recebe o status e o uso total da instalação.
+- **Hybrid:** sua própria instalação processa as solicitações. Você publica a política dela no Gateway Cloud, que recebe o status e o uso total.
 
 Você paga diretamente aos provedores de modelos. O Gateway Cloud não cobra taxas adicionais durante a prévia e não exige uma conta de faturamento.
 
@@ -12,11 +12,11 @@ Você precisa de uma [conta Delino](/pt-BR/guide/accounts-billing/account).
 ## Usar o console web {#console}
 
 1. Abra o [console do Gateway Cloud](https://gateway.delino.io) e entre com sua conta Delino. Seu espaço de trabalho privado já está pronto no primeiro acesso.
-2. Adicione um provedor, uma chave de provedor e um alias. As páginas são as mesmas do console da sua própria instalação, sem as funções que [não estão disponíveis no Gateway Cloud](#differences).
+2. Adicione um provedor, uma chave de provedor e um alias. As páginas são as mesmas do console da sua própria instalação, exceto pelos recursos que [não estão disponíveis no Gateway Cloud](#differences).
 3. Emita uma chave virtual. A página **Visão geral** mostra a URL base para os SDKs.
-4. Para usar várias das suas próprias assinaturas, abra **Accounts**. **Models** mostra as grandes alterações de preço que aguardam a sua decisão.
+4. Para usar várias das suas próprias assinaturas, abra **Contas**. **Modelos** mostra as grandes alterações de preço que aguardam sua decisão.
 
-Na página **Instalações**, você registra e gerencia as instalações do [modo híbrido](#hybrid). O console está disponível apenas em inglês.
+Na página **Instalações**, você registra e gerencia as instalações do [Hybrid](#hybrid).
 
 As próximas seções descrevem como realizar as mesmas tarefas pela linha de comando.
 
@@ -92,19 +92,19 @@ A CLI não usa `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` nem `DELINO_GA
 
 ### Diferenças em relação à sua própria instalação {#differences}
 
-- Um provedor real deve exigir uma chave, e sua URL base deve estar em uma origem HTTPS aprovada pela Delino. Para outras origens, `provider.set` falha com `permission_denied`. Por padrão, as origens de todas as predefinições com uma URL base pública estão aprovadas. Não é possível usar um provedor na sua própria rede.
-- Forneça a chave do provedor em `Secret`. Não é possível usar referências a repositórios de segredos.
+- Um provedor real deve exigir uma chave, e sua URL base deve ter uma origem HTTPS aprovada pela Delino. Para outras origens, `provider.set` falha com `permission_denied`. Por padrão, as origens de todas as predefinições com uma URL base pública estão aprovadas. Não é possível usar um provedor na sua própria rede.
+- Forneça a chave do provedor em `Secret`. Não é possível usar referências a armazenamentos de segredos.
 - Você pode criar equipes, espaços de trabalho e [tokens de serviço](#service-tokens), mas não pode convidar pessoas nem atribuir funções.
-- As seguintes funções não estão disponíveis: backup e restauração, execuções de agentes, rotação programada de chaves, webhooks, status público, extratos de provedores e login via OIDC.
+- Os seguintes recursos não estão disponíveis: backup e restauração, execuções de agentes, rotação programada de chaves, webhooks, status público, extratos de provedores e login via OIDC.
 - Você pode alterar toda a [configuração do espaço de trabalho](/pt-BR/guide/gateway/configuration) com `config.preview`, `config.apply`, `config.history` e `config.rollback`. Cada provedor dessa configuração deve ser simulado ou usar uma origem aprovada e exigir uma chave. O comando `config.import` remove os demais endpoints e emite um aviso.
-- O valor de `Health.ProbeInterval` deve ser 0 ou, no mínimo, um minuto. Sem verificações de integridade, um [modelo com falha](/pt-BR/guide/gateway/routing#health) não se recupera.
+- O valor de `Health.ProbeInterval` deve ser 0 ou, no mínimo, um minuto. Sem verificações de integridade, um [modelo não íntegro](/pt-BR/guide/gateway/routing#health) não se recupera.
 - Uma regra de monitoramento não pode ter um `Destination`. Consulte os [alertas registrados](/pt-BR/guide/gateway/monitoring#recorded-alerts) com `monitor.get` e a integridade dos provedores com `status.get`.
 
 Os detalhes das solicitações são mantidos por 30 dias. Os registros de uso e as entradas de auditoria são mantidos por 365 dias.
 
 ### Conceder acesso próprio a um programa {#service-tokens}
 
-O token de `cloud login` é válido por pouco tempo. Para um agente de IA ou outro programa, crie um token de serviço para um único espaço de trabalho. Selecione apenas as permissões de que o programa precisa. O token deste exemplo é válido por 30 dias:
+O token de `cloud login` é válido por pouco tempo. Para um agente de IA ou outro programa, crie um token de serviço para um único espaço de trabalho. Inclua apenas as permissões de que o programa precisa. O token deste exemplo é válido por 30 dias:
 
 ```bash
 expires="$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%SZ)"
@@ -120,24 +120,24 @@ O arquivo `service.json` contém o token. Transfira o valor de `Token` para o ge
 - Se o programa tiver sua própria conta de usuário em um computador, ele poderá, como alternativa, [salvar o token](/pt-BR/guide/gateway/cli#saved-login) com `delino-gateway cloud login --token --save`.
 - `Scope` é o ID de uma equipe ou de um espaço de trabalho. O campo `ExpiresAt` é opcional e pode indicar uma data de até 365 dias no futuro.
 - `Permissions` pode conter `view`, `use`, `manage` e `manage_keys`. Um programa que conecta contas ou altera pools precisa de `manage_keys`. Para verificar uma nova conta e mostrar o status dela, ele também precisa de `view`. Para emitir uma chave virtual, ele precisa de `manage` e `use`.
-- O token funciona com `cloud rpc` e com os comandos `account`, `setup` e `mcp` e a opção `--cloud` deles. Ele não permite executar inferências, alterar instalações híbridas nem criar equipes, espaços de trabalho ou outros tokens de serviço.
+- O token funciona com `cloud rpc` e com os comandos `account`, `setup` e `mcp` com a opção `--cloud`. Ele não permite executar inferências, alterar instalações do Hybrid nem criar equipes, espaços de trabalho ou outros tokens de serviço.
 - `identity.list` mostra as contas de serviço ativas em `Services`. Para revogar uma delas, use `service.revoke` com o respectivo `ID`. As chaves virtuais que a conta emitiu para si mesma deixam de funcionar ao mesmo tempo.
 
-## Gerenciar sua instalação com o modo híbrido {#hybrid}
+## Gerenciar sua instalação com o Hybrid {#hybrid}
 
-No modo híbrido, sua instalação continua processando todas as solicitações e mantendo as chaves dos provedores. Ela inicia a conexão com o Gateway Cloud, portanto, você não precisa permitir conexões de entrada.
+Com o Hybrid, sua instalação continua processando todas as solicitações e mantendo as chaves dos provedores. Ela inicia a conexão com o Gateway Cloud, portanto, você não precisa permitir conexões de entrada.
 
 ### Conectar uma instalação
 
 1. Configure os provedores, as chaves dos provedores e as rotas na sua instalação. Mantenha a [sessão de gerenciamento local](/pt-BR/guide/gateway/cli#session) em `DELINO_GATEWAY_TOKEN` e `DELINO_GATEWAY_WORKSPACE` e o token da nuvem em `DELINO_GATEWAY_CLOUD_TOKEN`.
-2. Registre a instalação. O nome serve para que as pessoas identifiquem a instalação.
+2. Registre a instalação. O nome serve apenas para que as pessoas a identifiquem.
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"
    installation="$(printf '%s\n' "$registration" | jq -er '.credentials.installationId')"
    ```
 
-3. Publique a configuração atual como a primeira versão. O documento é um objeto JSON com uma entrada para cada espaço de trabalho. A versão esperada para a primeira publicação é 0.
+3. Publique a configuração atual como a primeira versão. O documento é um objeto JSON com uma entrada para cada espaço de trabalho. Na primeira publicação, a versão esperada é 0.
 
    ```bash
    delino-gateway rpc config.get --json |
@@ -165,7 +165,7 @@ No modo híbrido, sua instalação continua processando todas as solicitações 
    delino-gateway rpc hybrid.status
    ```
 
-   O console mostra os mesmos dados em **Acesso**, na guia **Híbrido**. Somente o proprietário da instalação pode vê-los.
+   O console mostra os mesmos dados em **Acesso**, na aba **Hybrid**. Somente o proprietário da instalação pode vê-los.
 
 ### Alterar a política
 
@@ -182,9 +182,9 @@ No modo híbrido, sua instalação continua processando todas as solicitações 
    delino-gateway cloud publish "$installation" <current-version> --input policy.json
    ```
 
-A instalação verifica a nova versão em poucos segundos e a aplica. Se outra pessoa tiver feito uma publicação nesse intervalo, o comando falhará com `failed_precondition`: consulte a política novamente.
+A instalação verifica a nova versão em poucos segundos e a aplica. Se outra pessoa tiver feito uma publicação nesse intervalo, o comando falhará com `failed_precondition`. Consulte a política novamente.
 
-Enquanto o modo híbrido estiver ativo, a instalação recusará alterações locais nos provedores, nos aliases, nas políticas e na configuração, além de operações de restauração. As chaves de provedor, as chaves virtuais e as funções permanecem locais, e você pode alterá-las.
+Enquanto o Hybrid estiver ativo, a instalação recusará alterações locais nos provedores, nos aliases, nas políticas e na configuração, além de operações de restauração. As chaves de provedor, as chaves virtuais e as funções permanecem locais, e você pode alterá-las.
 
 O Gateway Cloud não pode adicionar nem alterar provedores. Os provedores da política publicada devem ser os mesmos da instalação. Para alterar um provedor:
 
@@ -195,7 +195,7 @@ O Gateway Cloud não pode adicionar nem alterar provedores. Os provedores da pol
 
 ### Perda de conexão
 
-Cada sincronização bem-sucedida prorroga a validade da política por cinco minutos ou pelo período definido em `Validity`, se for menor. Se a conexão cair, a instalação continuará usando a última política até o fim desse prazo. Depois disso, recusará todas as solicitações com o status 403, e `GET /readyz` retornará 503. A instalação voltará a funcionar quando a sincronização for bem-sucedida.
+Cada sincronização bem-sucedida prorroga a validade da política por cinco minutos ou pelo período definido em `Validity`, se for menor. Se a conexão cair, a instalação continuará usando a última política até o fim desse prazo. Depois disso, recusará todas as solicitações com o status 403, e `GET /readyz` retornará 503. A instalação voltará a aceitar solicitações quando uma sincronização for bem-sucedida.
 
 ### Consultar o status e o uso
 
@@ -206,7 +206,7 @@ delino-gateway cloud get "$installation" --json
 
 O resultado contém o último status informado, o horário do informe em `reportedUnix` e o uso por hora, por um período máximo de 168 horas. O status pode estar desatualizado, portanto, verifique o horário. Para consultar o uso anterior a esse período, adicione a hora mais antiga retornada, em segundos Unix, após o ID da instalação.
 
-Se a entrega de um relatório falhar várias vezes, a instalação o reterá. Corrija o problema e use **Tentar entregar novamente por ID** na guia **Híbrido** ou `hybrid.replay` com o `ID` de `HeldIDs`.
+Se a entrega de um relatório falhar várias vezes, a instalação o reterá. Corrija o problema e use **Reenviar entrega por ID** na aba **Hybrid** ou `hybrid.replay` com o `ID` de `HeldIDs`.
 
 ### O que o Gateway Cloud recebe {#hybrid-data}
 
@@ -223,5 +223,5 @@ O Gateway Cloud não recebe prompts, respostas, chaves de provedor, chaves virtu
 
 ## Próximos passos
 
-- [Segurança e dados](/pt-BR/guide/gateway/security) compara o armazenamento em todos os modos.
+- [Segurança e dados](/pt-BR/guide/gateway/security) compara o que cada modo armazena.
 - [Referência de comandos](/pt-BR/guide/gateway/cli) lista os comandos da nuvem.

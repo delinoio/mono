@@ -9,7 +9,7 @@ Para modificar los alias, necesitas el permiso `manage` en el espacio de trabajo
 En la consola:
 
 1. Abre **Alias** y selecciona **Vincular alias**.
-2. Introduce el **Nombre del alias** y los valores de la primera ruta. Para usar un [grupo de tus propias cuentas](/es/guide/gateway/account-pools), selecciona **Account pool** en **Route to** e introduce el nombre del grupo.
+2. Introduce el **Nombre del alias** y los valores de la primera ruta. Para usar un [grupo de tus propias cuentas](/es/guide/gateway/account-pools), selecciona **Grupo de cuentas** en **Enrutar a** e introduce el nombre del grupo.
 3. Para añadir otra ruta, selecciona **+ Añadir ruta de respaldo**. Usa **Subir** y **Bajar** para cambiar el orden.
 4. Selecciona **Vincular alias**.
 
@@ -41,39 +41,39 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` sustituye el alias completo. El formulario de la consola solo muestra una parte de la configuración y conserva los ajustes que no muestra. Si cambias una ruta de un proveedor a un grupo, el formulario elimina los ajustes que una ruta hacia un grupo [no puede tener](/es/guide/gateway/account-pools#pool).
+`alias.set` sustituye todo el alias. El formulario de la consola solo muestra algunos ajustes y conserva los que no muestra. Si cambias una ruta de un proveedor a un grupo, el formulario elimina los ajustes que una ruta hacia un grupo [no puede tener](/es/guide/gateway/account-pools#pool).
 
 En las rutas de Gemini, el nombre del alias forma parte de la URL. Usa únicamente letras, dígitos, `.`, `_` y `-` en estos nombres.
 
 ### Campos de las rutas {#route-fields}
 
-| Campo                                          | Significado                                                                                                                                                                                                    |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Provider`                                     | Nombre del proveedor. Obligatorio, excepto en una ruta con `Pool`.                                                                                                                                             |
-| `Model`                                        | ID del modelo en el proveedor. Obligatorio.                                                                                                                                                                    |
-| `Key`                                          | Nombre de la clave del proveedor. Obligatorio si el proveedor requiere una clave.                                                                                                                              |
-| `Pool`                                         | Nombre de un [grupo de tus propias cuentas](/es/guide/gateway/account-pools#pool). Sustituye a `Provider` y `Key`.                                                                                             |
-| `Context`                                      | Tamaño del contexto en tokens. Para un proveedor real, defínelo aquí o en el catálogo de modelos. Si no hay ningún valor, la puerta de enlace rechaza la ruta con `context_limit`. Una ruta simulada usa 8192. |
-| `Features`                                     | Funciones que admite el modelo: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Si una solicitud necesita una función que no figura en la lista, la puerta de enlace rechaza la ruta.       |
-| `InputUSD`, `OutputUSD`                        | Precio en USD por token.                                                                                                                                                                                       |
-| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Precio de las lecturas de caché, las escrituras en caché y los tokens de razonamiento. De forma predeterminada, se aplica el precio de entrada a la caché y el de salida al razonamiento.                      |
-| `Tiers`                                        | [Precios más altos](#price-tiers) para solicitudes con entradas de gran tamaño.                                                                                                                                |
-| `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Precio por imagen, por segundo de audio y por segundo de vídeo.                                                                                                                                                |
-| `Free`                                         | `true` si la ruta no tiene coste. No se puede combinar con un precio.                                                                                                                                          |
-| `Priority`, `KeyPriority`                      | Orden de las rutas. El número más bajo va primero. El valor predeterminado es 0.                                                                                                                               |
-| `Weight`                                       | Proporción de las solicitudes que corresponde a cada ruta con la misma prioridad.                                                                                                                              |
-| `TimeoutSeconds`                               | Límite de tiempo de un intento en esta ruta. El valor predeterminado es de 120 segundos y también se aplica el límite de tiempo del espacio de trabajo.                                                        |
-| `Region`, `RetentionDays`                      | Datos de la ruta que pueden comprobar las [reglas de acceso](/es/guide/gateway/policies#access). La puerta de enlace no los verifica.                                                                          |
-| `Version`                                      | Nombre de la versión del modelo. La [caché de resultados](/es/guide/gateway/configuration#cache) lo necesita.                                                                                                  |
-| `ExpectedOutput`, `BytesPerToken`              | Valores para la estimación del coste. Los valores predeterminados son 256 tokens de salida y 4 bytes por token.                                                                                                |
+| Campo                                          | Significado                                                                                                                                                                                                           |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Provider`                                     | Nombre del proveedor. Obligatorio, excepto en una ruta con `Pool`.                                                                                                                                                    |
+| `Model`                                        | ID del modelo en el proveedor. Obligatorio.                                                                                                                                                                           |
+| `Key`                                          | Nombre de la clave del proveedor. Obligatorio si el proveedor requiere una clave.                                                                                                                                     |
+| `Pool`                                         | Nombre de un [grupo de tus propias cuentas](/es/guide/gateway/account-pools#pool). Sustituye a `Provider` y `Key`.                                                                                                    |
+| `Context`                                      | Tamaño del contexto en tokens. Para un proveedor real, defínelo aquí o en el catálogo de modelos. Si no hay ningún valor, la puerta de enlace rechaza la ruta con `context_limit`. Una ruta simulada usa 8192.        |
+| `Features`                                     | Características que admite el modelo: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Si una solicitud necesita una característica que no figura en la lista, la puerta de enlace rechaza la ruta. |
+| `InputUSD`, `OutputUSD`                        | Precio en USD por token.                                                                                                                                                                                              |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Precio de las lecturas de caché, las escrituras en caché y los tokens de razonamiento. De forma predeterminada, se aplica el precio de entrada a la caché y el de salida al razonamiento.                             |
+| `Tiers`                                        | [Precios más altos](#price-tiers) para solicitudes con entradas de gran tamaño.                                                                                                                                       |
+| `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Precio por imagen, por segundo de audio y por segundo de vídeo.                                                                                                                                                       |
+| `Free`                                         | `true` si la ruta no tiene coste. No se puede combinar con un precio.                                                                                                                                                 |
+| `Priority`, `KeyPriority`                      | Orden de las rutas. El número más bajo va primero. El valor predeterminado es 0.                                                                                                                                      |
+| `Weight`                                       | Proporción de las solicitudes que corresponde a cada ruta con la misma prioridad.                                                                                                                                     |
+| `TimeoutSeconds`                               | Límite de tiempo de un intento en esta ruta. El valor predeterminado es de 120 segundos y también se aplica el límite de tiempo del espacio de trabajo.                                                               |
+| `Region`, `RetentionDays`                      | Datos de la ruta que pueden comprobar las [reglas de acceso](/es/guide/gateway/policies#access). La puerta de enlace no los verifica.                                                                                 |
+| `Version`                                      | Nombre de la versión del modelo. La [caché de resultados](/es/guide/gateway/configuration#cache) lo necesita.                                                                                                         |
+| `ExpectedOutput`, `BytesPerToken`              | Valores para la estimación del coste. Los valores predeterminados son 256 tokens de salida y 4 bytes por token.                                                                                                       |
 
 **Una ruta sin un precio conocido no funciona.** La puerta de enlace no puede comprobar un presupuesto sin un precio, por lo que responde con `price_unknown`. Para muchos proveedores, el [catálogo de modelos](/es/guide/gateway/providers#models) proporciona los precios. Para los demás, define los precios o marca la ruta como gratuita. Un administrador puede permitir precios desconocidos mediante `AllowUnknownPrice` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration#settings).
 
-Tanto `Free` como la lista de funciones son datos que declaras tú. Compruébalos en la documentación del proveedor.
+La puerta de enlace da por buenos los valores que indiques en `Free` y en la lista de características. Contrástalos con la documentación del proveedor.
 
 ### Precios para entradas de gran tamaño {#price-tiers}
 
-Algunos modelos tienen precios más altos a partir de cierto tamaño de entrada. `Tiers` describe estos precios. En este ejemplo, una solicitud con más de 200 000 tokens de entrada usa los precios más altos para todos sus tokens:
+Algunos modelos cuestan más a partir de cierto tamaño de entrada. `Tiers` describe estos precios. En este ejemplo, una solicitud con más de 200 000 tokens de entrada usa los precios más altos para todos sus tokens:
 
 ```json
 {
@@ -91,10 +91,10 @@ Algunos modelos tienen precios más altos a partir de cierto tamaño de entrada.
 }
 ```
 
-- El tamaño de entrada incluye las lecturas y escrituras de caché. La puerta de enlace usa el tramo más alto cuyo umbral supera la solicitud.
+- El tamaño de entrada incluye las lecturas y escrituras de caché. La puerta de enlace usa el tramo más alto que la solicitud supera.
 - Una ruta puede tener como máximo 16 tramos, con valores crecientes de `AboveInput`.
 - Un tramo sin `InputUSD` u `OutputUSD` conserva el precio habitual para el concepto correspondiente. Un tramo con precio de entrada pero sin precio de caché usa su precio de entrada para la caché.
-- `CacheWriteUSD` establece un único precio para todos los tiempos de vida de la caché. Si tus aplicaciones usan un tiempo de vida más largo con un precio más alto, introduce el precio más alto.
+- `CacheWriteUSD` es un único precio para todas las duraciones de la caché. Si tus aplicaciones usan una duración mayor con un precio más alto, introduce el precio más alto.
 - `CacheWriteUSD` y `Tiers` requieren una versión posterior a la 0.3.0.
 
 Los precios de una ruta tienen prioridad sobre los del catálogo de modelos. Si una ruta define `InputUSD`, la puerta de enlace no usa los precios de caché ni los tramos del catálogo para esa ruta.
@@ -117,13 +117,13 @@ printf '%s\n' '{"Key":"<virtual-key-id>","Model":"coding","Text":"Hello"}' |
 - `Denied` enumera cada ruta rechazada con sus [motivos](/es/guide/gateway/troubleshooting#denied).
 - `Selected` es el índice de la ruta que permiten los límites en ese momento, o `-1`.
 
-Para simular una solicitud completa, envía `Path` y `Body` en lugar de `Text`. Por ejemplo, un cuerpo con `"stream": true` muestra si la ruta admite la transmisión en tiempo real.
+Para simular una solicitud completa, envía `Path` y `Body` en lugar de `Text`. Por ejemplo, un cuerpo con `"stream": true` muestra si la ruta admite la transmisión en continuo.
 
 ## Cómo selecciona una ruta la puerta de enlace {#order}
 
 Para cada solicitud, la puerta de enlace descarta las rutas que la solicitud no puede usar. Después, ordena las demás rutas según estas reglas, en este orden:
 
-1. El modelo de la primera [regla de enrutamiento](#rules) que se cumpla.
+1. El modelo de la primera [regla de enrutamiento](#rules) que coincida.
 2. La clave del proveedor que atendió por última vez la misma [sesión](#sessions).
 3. `Priority` y, después, `KeyPriority`.
 4. La estrategia del alias.
@@ -140,7 +140,7 @@ La estrategia de un alias es uno de estos valores de `Strategy`:
 | `latency`                   | Primero la latencia media más baja. Las rutas sin mediciones van al final. |
 | `availability`              | Primero la tasa de éxito más alta.                                         |
 
-Para enviar aproximadamente el 10 % de las solicitudes a un modelo nuevo, asigna a dos rutas la misma prioridad y los pesos 90 y 10.
+Para enviar alrededor del 10 % de las solicitudes a un modelo nuevo, asigna a dos rutas la misma prioridad y los pesos 90 y 10.
 
 Si se agotan los límites de la primera ruta, por ejemplo, el presupuesto de su proveedor, la puerta de enlace usa la siguiente ruta según el orden establecido.
 
@@ -148,9 +148,9 @@ Una ruta hacia un grupo puede usar varias cuentas. La [estrategia del grupo](/es
 
 ### Sesiones {#sessions}
 
-Una sesión es una conversación de un cliente. La puerta de enlace mantiene la sesión en la clave del proveedor que la atendió por última vez, para que el proveedor pueda reutilizar su caché de prompts. Si esta clave no puede atender una solicitud, la puerta de enlace usa otra ruta permitida y la sesión pasa a la clave que logra atenderla. Una sesión finaliza después de 24 horas sin una solicitud exitosa.
+Una sesión es una conversación de un cliente. La puerta de enlace mantiene la sesión en la clave del proveedor que la atendió por última vez, para que el proveedor pueda reutilizar su caché de prompts. Si esta clave no puede atender una solicitud, la puerta de enlace usa otra ruta permitida y la sesión pasa a la clave que consigue atenderla. Una sesión finaliza después de 24 horas sin ninguna solicitud correcta.
 
-La puerta de enlace usa el primero de estos identificadores:
+La puerta de enlace usa el primero de estos identificadores que encuentre:
 
 | Cliente                          | Identificador                                                                                       |
 | -------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -185,7 +185,7 @@ Una regla da preferencia a un modelo del alias cuando se cumplen todas sus condi
 }
 ```
 
-- `Task` compara el valor con el encabezado `X-Delino-Gateway-Task`.
+- `Task` se compara con el encabezado `X-Delino-Gateway-Task`.
 - `Keywords` se cumple si la entrada contiene alguna de las palabras. No distingue entre mayúsculas y minúsculas.
 - `MinComplexity` es el tamaño mínimo de entrada en tokens estimados, a razón de 4 bytes por token.
 
@@ -193,7 +193,7 @@ La puerta de enlace evalúa las reglas en el orden de la lista. El formulario de
 
 ### Alias exclusivamente locales {#local-only}
 
-Con `"LocalOnly": true`, la puerta de enlace solo acepta rutas a proveedores marcados como locales y a proveedores simulados. Se niega a guardar un alias que incluya cualquier otra ruta.
+Con `"LocalOnly": true`, la puerta de enlace solo acepta rutas a proveedores marcados como locales y a proveedores simulados. No guarda un alias que incluya cualquier otra ruta.
 
 ## Rutas de respaldo {#fallback}
 
@@ -209,10 +209,10 @@ No prueba otra ruta en estos casos:
 
 - El proveedor rechaza la solicitud con otro estado, como 400, 404 o 422. La puerta de enlace devuelve el estado con el código `upstream_failure`.
 - La solicitud hace referencia a una respuesta almacenada, un archivo, un lote o un vídeo. Se mantiene en la clave del proveedor a la que pertenece ese objeto.
-- La respuesta ya ha comenzado, aunque solo se haya enviado un comentario en el flujo de datos.
-- La puerta de enlace envió la solicitud, pero se interrumpió la conexión o se agotó el tiempo de espera. Es posible que el proveedor haya realizado el trabajo, por lo que una segunda solicitud podría duplicar el coste. El código es `uncertain` o `timeout`. Consulta [Resolver una solicitud de resultado incierto](/es/guide/gateway/usage#settle).
+- La respuesta ya ha comenzado, aunque solo se haya enviado un comentario en la transmisión.
+- La puerta de enlace envió la solicitud, pero se interrumpió la conexión o se agotó el tiempo de espera. Es posible que el proveedor haya realizado el trabajo, por lo que una segunda solicitud podría duplicar el coste. El código es `uncertain` o `timeout`. Consulta [Liquidar una solicitud de coste incierto](/es/guide/gateway/usage#settle).
 
-Si fallan todas las rutas permitidas, la aplicación recibe el fallo más útil según este orden: un límite de solicitudes, una interrupción del servicio, una cuenta sin saldo o cuota, una denegación y una clave de proveedor rechazada. En caso de un límite de solicitudes o de una cuenta sin cuota, `Retry-After` indica los segundos que faltan para que la primera ruta vuelva a estar disponible. Si todas las rutas solo están a la espera de que transcurra ese tiempo, la puerta de enlace responde con el estado 429 y `Retry-After`, sin llamar a ningún proveedor.
+Si fallan todas las rutas permitidas, la aplicación recibe el fallo más útil según este orden: un límite de frecuencia, una interrupción del servicio, una cuenta sin saldo o cuota, una denegación y una clave de proveedor rechazada. En caso de un límite de frecuencia o de una cuenta sin cuota, `Retry-After` indica los segundos que faltan para que la primera ruta vuelva a estar disponible. Si todas las rutas solo están a la espera de que transcurra ese tiempo, la puerta de enlace responde con el estado 429 y `Retry-After`, sin llamar a ningún proveedor.
 
 El registro de solicitudes muestra cada intento con su estado, su duración y el siguiente proveedor.
 
@@ -224,7 +224,7 @@ La puerta de enlace registra el resultado de cada intento real para cada proveed
 - Si se rechaza una clave de proveedor o se agotan los recursos de una cuenta, la puerta de enlace [bloquea la clave](#blocked-keys) durante un tiempo. El motivo es `key_unavailable`. Estos resultados no cuentan como fallos del modelo.
 - Si el proveedor comunica su cuota restante en los encabezados de la respuesta, la puerta de enlace rechaza las rutas sin cuota suficiente hasta el momento del restablecimiento. El motivo es `quota_exhausted`. Si la puerta de enlace no puede leer el momento del restablecimiento, ignora la cuota al cabo de un minuto.
 
-**Un modelo en mal estado solo se recupera mediante una comprobación de estado satisfactoria.** El mero paso del tiempo no lo recupera y, sin comprobaciones, el modelo sigue sin estar disponible. Las comprobaciones están desactivadas de forma predeterminada. Actívalas antes de usar un alias en producción:
+**Un modelo en mal estado solo se recupera cuando se completa correctamente una comprobación de estado.** No se recupera con el paso del tiempo y, sin comprobaciones, el modelo sigue sin estar disponible. Las comprobaciones están desactivadas de forma predeterminada. Actívalas antes de usar un alias en producción:
 
 1. Añade `/v1/models` a las `Operations` del proveedor. La comprobación lee esta ruta y busca el ID del modelo en la lista.
 2. Define un intervalo de comprobación en la [configuración del espacio de trabajo](/es/guide/gateway/configuration). Las duraciones se expresan en nanosegundos. En este ejemplo, se comprueba cada modelo cada 30 segundos:
@@ -237,9 +237,9 @@ La puerta de enlace registra el resultado de cada intento real para cada proveed
      KeyCooldown: 60000000000
    ```
 
-Una comprobación requiere una lista de modelos en el formato de OpenAI, con autenticación de tipo bearer, y nunca usa una clave de proveedor que tenga una restricción de `Users` o `Keys`. Si la política del espacio de trabajo restringe los `CIDRs`, la lista debe incluir `127.0.0.1`, ya que la comprobación usa esta dirección. Las API nativas de Anthropic y Gemini no tienen una lista de este tipo. Para estos proveedores, no añadas `/v1/models`: el rechazo de la comprobación impediría el uso de la clave. En su lugar, asigna a `Failures` un número alto, por ejemplo, `1000000`.
+Una comprobación requiere una lista de modelos en el formato de OpenAI, con autenticación de tipo bearer, y nunca usa una clave de proveedor que tenga una restricción de `Users` o `Keys`. Si la política del espacio de trabajo restringe los `CIDRs`, la lista debe incluir `127.0.0.1`, ya que la comprobación usa esta dirección. Las API nativas de Anthropic y Gemini no tienen una lista de este tipo. Para estos proveedores, no añadas `/v1/models`, porque el rechazo de la comprobación bloquearía la clave. En su lugar, asigna a `Failures` un número alto, por ejemplo, `1000000`.
 
-Si un modelo ya está en mal estado y no puedes usar las comprobaciones, registra el mismo punto de conexión como proveedor con un nombre nuevo, añade su clave y vincula las rutas a ese proveedor.
+Si un modelo ya está en mal estado y no puedes usar las comprobaciones, registra el mismo endpoint como proveedor con un nombre nuevo, añade su clave y vincula las rutas a ese proveedor.
 
 ### Claves de proveedor bloqueadas {#blocked-keys}
 
@@ -251,16 +251,16 @@ La respuesta de un proveedor puede provocar el bloqueo de una clave de proveedor
 | `unauthorized` | 401                                                                                                                 | Un minuto.                                                                                                                             |
 | `exhausted`    | 402, o un 403 o 429 con un código de error conocido que indica falta de saldo, cuota agotada o suscripción caducada | El tiempo indicado en `Retry-After`. Si no se indica, 10 minutos, que se duplican tras cada nuevo rechazo, hasta un máximo de 6 horas. |
 
-- La puerta de enlace aplica un máximo de 24 horas al tiempo indicado por el proveedor.
+- Si el proveedor indica un tiempo mayor, la puerta de enlace aplica como máximo 24 horas.
 - `Health.KeyCooldown` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration) permite cambiar la duración de un minuto. El primer bloqueo por `exhausted` dura 10 veces ese valor.
 - Cualquier otro estado 403 solo implica el rechazo de esa solicitud. No bloquea la clave.
-- Una solicitud exitosa pone fin al bloqueo. Después de añadir saldo o renovar una suscripción, [vuelve a guardar la clave del proveedor](/es/guide/gateway/providers#rotate) con el mismo nombre para poner fin al bloqueo de inmediato.
+- Una solicitud correcta pone fin al bloqueo. Después de añadir saldo o renovar una suscripción, [vuelve a guardar la clave del proveedor](/es/guide/gateway/providers#rotate) con el mismo nombre para poner fin al bloqueo de inmediato.
 
 ### Consultar el estado
 
-Para consultar el estado, abre **Proveedores**. Con la CLI, usa `provider.list`: el valor de `Status` es `healthy`, `unhealthy`, `stale` (sin resultados en la última hora) o `unknown`.
+Para consultar el estado de los modelos, abre **Proveedores**. Con la CLI, usa `provider.list`: el valor de `Status` es `healthy`, `unhealthy`, `stale` (sin resultados en la última hora) o `unknown`.
 
 ## Próximos pasos
 
-- [Políticas y presupuestos](/es/guide/gateway/policies) permite restringir quién puede usar las rutas.
-- [Claves virtuales](/es/guide/gateway/virtual-keys) permite dar acceso a las aplicaciones.
+- [Políticas y presupuestos](/es/guide/gateway/policies) explica cómo restringir quién puede usar las rutas.
+- [Claves virtuales](/es/guide/gateway/virtual-keys) explica cómo dar acceso a las aplicaciones.

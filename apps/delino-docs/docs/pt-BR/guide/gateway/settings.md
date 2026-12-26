@@ -23,7 +23,7 @@ As configurações de um espaço de trabalho, como aliases e orçamentos, não s
 | `MODELS_DEV_URL`                               | `https://models.dev/api.json` | Origem do [catálogo de modelos](/pt-BR/guide/gateway/providers#models) diário. Defina a URL HTTPS de um espelho ou `off` para interromper o download.   |
 | `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | Desativada                    | Conexão com o [Gateway Cloud](/pt-BR/guide/gateway/cloud#hybrid). Defina as três variáveis.                                                             |
 
-Os valores de retenção são durações do Go com as unidades `h`, `m` e `s`, como `720h`. Dias não são uma unidade válida. O gateway mantém as solicitações ativas e as que têm liquidação pendente por mais tempo do que esses prazos.
+Os valores de retenção são durações do Go com as unidades `h`, `m` e `s`, como `720h`. Dias não são uma unidade válida. O gateway mantém as solicitações ativas e as não liquidadas por mais tempo do que esses prazos.
 
 `bootstrap` usa apenas `DATABASE_URL` e `MASTER_KEY`.
 
@@ -100,4 +100,4 @@ Um valor incorreto não impede a inicialização do servidor. O erro aparece qua
 
 ## Configurações incorretas
 
-Se uma configuração estiver incorreta, `serve` encerra a execução com a mensagem `gateway failed. Check the installation settings, database and listener`. A mensagem não identifica a configuração. A seção [Solução de problemas](/pt-BR/guide/gateway/troubleshooting#start) mostra como encontrá-la.
+Se uma configuração estiver incorreta, `serve` encerra a execução com a mensagem `gateway failed. Check the installation settings, database and listener`. A mensagem não diz qual configuração está errada. [Solução de problemas](/pt-BR/guide/gateway/troubleshooting#start) mostra como encontrá-la.

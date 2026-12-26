@@ -1,6 +1,6 @@
 # Installation
 
-Installieren Sie eine einzige ausführbare Datei, die den Server, die Webkonsole und das Kommandozeilenwerkzeug enthält. Sie können ein Linux-Archiv, ein Container-Image oder den Quellcode verwenden.
+Installieren Sie eine einzige ausführbare Datei, die den Server, die Webkonsole und das Befehlszeilenwerkzeug enthält. Sie können ein Linux-Archiv, ein Container-Image oder den Quellcode verwenden.
 
 Wenn Sie Docker, aber keinen PostgreSQL-Server haben, verwenden Sie stattdessen [Docker Compose](/de/guide/gateway/docker-compose). Damit werden die Datenbank und der Installationsschlüssel für Sie erstellt.
 
@@ -68,7 +68,7 @@ go install -tags=gateway_console ./cmds/delino-gateway
 
 Fügen Sie das Go-Verzeichnis für ausführbare Dateien zu Ihrem `PATH` hinzu. `go env GOPATH` gibt das übergeordnete Verzeichnis aus. Die ausführbaren Dateien befinden sich in `bin`.
 
-Ohne `-tags=gateway_console` enthält die ausführbare Datei nur die API und das Kommandozeilenwerkzeug. Die Webseite antwortet mit dem Statuscode 503 und dem Text `This Gateway build includes the API and CLI only.` Eine aus dem Quellcode kompilierte ausführbare Datei gibt als Version `dev` an.
+Ohne `-tags=gateway_console` enthält die ausführbare Datei nur die API und das Befehlszeilenwerkzeug. Die Webseite antwortet mit dem Statuscode 503 und dem Text `This Gateway build includes the API and CLI only.` Eine aus dem Quellcode kompilierte ausführbare Datei gibt als Version `dev` an.
 
 ## Installationsschlüssel erstellen {#master-key}
 
@@ -78,13 +78,13 @@ Das Gateway verschlüsselt seinen gespeicherten Zustand mit einem einzigen Schl�
 openssl rand -base64 32
 ```
 
-Speichern Sie den Wert in einem Secrets-Manager und stellen Sie ihn jedem Gateway-Prozess als `MASTER_KEY` zur Verfügung.
+Speichern Sie den Wert in einem Secret-Manager und stellen Sie ihn jedem Gateway-Prozess als `MASTER_KEY` zur Verfügung.
 
 **Warnung:** Wenn Sie den Installationsschlüssel verlieren, kann niemand mehr den gespeicherten Zustand lesen. Das Gateway kann den Schlüssel einer bestehenden Installation nicht ersetzen.
 
 ## Eigentümerkonto erstellen {#bootstrap}
 
-1. Stellen Sie die Datenbank-URL und den Installationsschlüssel aus Ihrem Secrets-Manager als Umgebungsvariablen bereit. So geben Sie die Werte in Bash von Hand ein:
+1. Stellen Sie die Datenbank-URL und den Installationsschlüssel aus Ihrem Secret-Manager als Umgebungsvariablen bereit. So geben Sie die Werte in Bash von Hand ein:
 
    ```bash
    read -rs -p 'Database URL: ' DATABASE_URL
@@ -133,7 +133,7 @@ Der Server schreibt `gateway started` in die Standardfehlerausgabe. Öffnen Sie 
 
 Innerhalb eines Containers bezeichnet `localhost` den Container selbst. Verwenden Sie eine Datenbankadresse, die der Container erreichen kann.
 
-Standardmäßig akzeptiert der Server nur Verbindungen vom selben Host. Lesen Sie den Abschnitt [Bereitstellung](/de/guide/gateway/deployment), bevor Sie Verbindungen von anderen Hosts zulassen.
+Standardmäßig akzeptiert der Server nur Verbindungen vom selben Host. Lesen Sie [Bereitstellung](/de/guide/gateway/deployment), bevor Sie Verbindungen von anderen Hosts zulassen.
 
 ## Nächste Schritte
 

@@ -1,13 +1,13 @@
 # Befehlsreferenz
 
-`delino-gateway` vereint Server und Verwaltungstool in einer ausführbaren Datei. `init` und das Feld `ExpiresAt` von `service.create` sind in Version 0.3.0 enthalten. Diese Funktionen erfordern Version 0.4.0 oder höher: `setup`, `whoami`, `logout`, die Optionen `--save` und `--token`, die Aktionen für Preisprüfungen sowie die Felder `CachedUSD`, `CacheWriteUSD`, `Tiers` und `Clear`. Diese Funktionen erfordern eine neuere Version als 0.4.0: `account`, `mcp`, `skill`, `actions` sowie die Aktionen für Konten und Pools.
+`delino-gateway` ist Server und Verwaltungswerkzeug in einer ausführbaren Datei. `init` und das Feld `ExpiresAt` von `service.create` kamen in Version 0.3.0 hinzu. Diese Funktionen erfordern Version 0.4.0 oder höher: `setup`, `whoami`, `logout`, die Optionen `--save` und `--token`, die Aktionen für Preisprüfungen sowie die Felder `CachedUSD`, `CacheWriteUSD`, `Tiers` und `Clear`. Diese Funktionen erfordern eine neuere Version als 0.4.0: `account`, `mcp`, `skill`, `actions` sowie die Aktionen für Konten und Pools.
 
 ## Befehle
 
 | Befehl                                                                 | Funktion                                                                                                      |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `delino-gateway serve`                                                 | Startet den Server. Liest die [Einstellungen](/de/guide/gateway/settings).                                    |
-| `delino-gateway bootstrap <email>`                                     | Legt einmalig den Eigentümer einer neuen Installation an. Verbindet sich direkt mit der Datenbank.            |
+| `delino-gateway bootstrap <email>`                                     | Legt einmalig den Eigentümer einer neuen Installation an. Der Befehl verbindet sich direkt mit der Datenbank. |
 | `delino-gateway init [<directory>]`                                    | Erstellt eine [Docker-Compose-Installation](/de/guide/gateway/docker-compose).                                |
 | `delino-gateway login <email>`                                         | Meldet Sie an und gibt eine persönliche Sitzung aus.                                                          |
 | `delino-gateway whoami`                                                | Prüft die [gespeicherte Anmeldung](#saved-login) und zeigt das zugehörige Konto und den Arbeitsbereich an.    |
@@ -38,7 +38,7 @@
 | `delino-gateway version`                                               | Gibt die Version aus.                                                                                         |
 | `delino-gateway help`                                                  | Gibt die Liste der Befehle aus.                                                                               |
 
-`-h`, `--help` und `--version` nach einem Befehl geben nur die Hilfe oder die Version aus. Der Befehl wird nicht ausgeführt.
+`-h`, `--help` und `--version` nach einem Befehl geben nur die Hilfe oder die Version aus, und der Befehl wird nicht ausgeführt.
 
 `<client>` ist `claude-code`, `codex` oder `opencode`. Fügen Sie für Gateway Cloud den Befehlen `setup`, `account`, `mcp` und `mcp install` die Option `--cloud` hinzu.
 
@@ -60,19 +60,19 @@ Die Adresse muss HTTPS verwenden. HTTP funktioniert nur mit einer Loopback-IP-Ad
 
 ## Umgebungsvariablen
 
-| Variable                        | Bedeutung                                                                                                                                            |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`            | Adresse des Gateways für `login` und `rpc`.                                                                                                          |
-| `DELINO_GATEWAY_TOKEN`          | Token einer persönlichen Sitzung oder eines Dienstkontos für `rpc` und `actions`. Ohne ihn verwenden sie die [gespeicherte Anmeldung](#saved-login). |
-| `DELINO_GATEWAY_WORKSPACE`      | Arbeitsbereichs-ID für `rpc`.                                                                                                                        |
-| `DELINO_GATEWAY_PASSWORD`       | Passwort für `bootstrap` und `login`. Ist die Variable nicht gesetzt, übergeben Sie das Passwort per Pipe.                                           |
-| `DELINO_GATEWAY_KEY`            | Virtueller Schlüssel für `setup`.                                                                                                                    |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | Anbieterschlüssel für `account connect` und `account reconnect`.                                                                                     |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | Zugriffstoken für die `cloud`-Befehle.                                                                                                               |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Endpunkt für die Anmeldung mit `cloud login`.                                                                                                        |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | Anwendungs-ID für `cloud login`.                                                                                                                     |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (Standard) oder `file`. Speicherort für eine [gespeicherte Anmeldung](#saved-login).                                                      |
-| `NO_COLOR`                      | Jeder beliebige Wert deaktiviert die farbige Darstellung von Fehlermeldungen.                                                                        |
+| Variable                        | Bedeutung                                                                                                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`            | Adresse des Gateways für `login` und `rpc`.                                                                                                                   |
+| `DELINO_GATEWAY_TOKEN`          | Token einer persönlichen Sitzung oder eines Dienstkontos für `rpc` und `actions`. Ohne die Variable verwenden sie die [gespeicherte Anmeldung](#saved-login). |
+| `DELINO_GATEWAY_WORKSPACE`      | Arbeitsbereichs-ID für `rpc`.                                                                                                                                 |
+| `DELINO_GATEWAY_PASSWORD`       | Passwort für `bootstrap` und `login`. Ist die Variable nicht gesetzt, übergeben Sie das Passwort per Pipe.                                                    |
+| `DELINO_GATEWAY_KEY`            | Virtueller Schlüssel für `setup`.                                                                                                                             |
+| `DELINO_GATEWAY_PROVIDER_KEY`   | Anbieterschlüssel für `account connect` und `account reconnect`.                                                                                              |
+| `DELINO_GATEWAY_CLOUD_TOKEN`    | Zugriffstoken für die `cloud`-Befehle.                                                                                                                        |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Endpunkt für die Anmeldung mit `cloud login`.                                                                                                                 |
+| `DELINO_GATEWAY_LOGTO_APP_ID`   | Anwendungs-ID für `cloud login`.                                                                                                                              |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (Standard) oder `file`. Speicherort für eine [gespeicherte Anmeldung](#saved-login).                                                               |
+| `NO_COLOR`                      | Jeder beliebige Wert deaktiviert die farbige Darstellung von Fehlermeldungen.                                                                                 |
 
 Der Befehl fragt im Terminal nie nach einem Passwort. Er speichert eine Anmeldung nur mit `--save`.
 
@@ -100,7 +100,7 @@ delino-gateway login --token --save --url https://gateway.example.org < <token-f
 - Die CLI sendet das Token nur an die URL, für die Sie es gespeichert haben. `DELINO_GATEWAY_TOKEN` hat Vorrang vor einer gespeicherten Anmeldung.
 - `whoami` prüft die Anmeldung und zeigt den Server, das Konto, den Arbeitsbereich und das Ablaufdatum an. Ein Token wird nie angezeigt.
 - `logout` beendet die Sitzung auf dem Server und löscht die gespeicherte Anmeldung. Das Token eines Dienstkontos wird dabei nicht widerrufen.
-- `cloud login`, `cloud whoami` und `cloud logout` erfüllen dieselben Funktionen für [Gateway Cloud](/de/guide/gateway/cloud#sign-in).
+- `cloud login`, `cloud whoami` und `cloud logout` tun dasselbe für [Gateway Cloud](/de/guide/gateway/cloud#sign-in).
 
 ## Sitzung im Terminal beibehalten {#session}
 
@@ -119,7 +119,7 @@ Die Sitzung läuft nach 12 Stunden ab. `login` wählt Ihren ersten Arbeitsbereic
 
 - Ergebnisse werden in die Standardausgabe geschrieben, Fehler in die Standardfehlerausgabe.
 - Ohne `--json` beginnt die Ausgabe mit der `Request ID` des Vorgangs und zeigt ein Feld pro Zeile an. Bei einer leeren Liste wird `No results.` ausgegeben.
-- Ist eine Eingabe falsch, enthält der Fehler eine `message`, das `field` und oft einen `hint`. Das Feld ist ein Pfad in der Eingabe, zum Beispiel `/Routes/0/Provider`.
+- Ist eine Eingabe falsch, enthält der Fehler eine `message`, das `field` und oft einen `hint`. `field` ist ein Pfad in der Eingabe, zum Beispiel `/Routes/0/Provider`.
 - Der Exit-Status ist bei Erfolg 0 und bei jedem Fehler 1.
 - Für jeden Aufruf gilt ein Zeitlimit von zwei Minuten. Der Befehl wiederholt einen Aufruf nie.
 
@@ -127,18 +127,18 @@ Wenn die Verbindung während einer Änderung abbricht, prüfen Sie den aktuellen
 
 ## Verwaltungsaktionen {#actions}
 
-Senden Sie die Felder als einzelnes JSON-Objekt. Die Feldnamen beginnen mit einem Großbuchstaben. Eine Listenaktion gibt alle Einträge des Arbeitsbereichs zurück. Es gibt keine Seitennummerierung.
+Senden Sie die Felder als einzelnes JSON-Objekt. Die Feldnamen beginnen mit einem Großbuchstaben. Eine Listenaktion gibt alle Einträge des Arbeitsbereichs ohne Paginierung zurück.
 
 Die Spalte **Berechtigung** gibt die erforderliche [Berechtigung](/de/guide/gateway/access#roles) im Arbeitsbereich an.
 
-Das Gateway beschreibt seine Aktionen selbst. Beide Befehle verwenden Ihre [gespeicherte Anmeldung](#saved-login) oder `DELINO_GATEWAY_TOKEN`. Der erste Befehl listet alle Aktionen mit ihrer Berechtigung auf, der zweite zeigt das Eingabeschema und ein Beispiel einer Aktion:
+Das Gateway kann seine Aktionen selbst beschreiben. Beide Befehle verwenden Ihre [gespeicherte Anmeldung](#saved-login) oder `DELINO_GATEWAY_TOKEN`. Der erste Befehl listet alle Aktionen mit ihrer Berechtigung auf, der zweite zeigt das Eingabeschema und ein Beispiel einer Aktion:
 
 ```bash
 delino-gateway actions
 delino-gateway actions alias.set
 ```
 
-Mit `--json` zeigt die Beschreibung auch, welche Felder ein Geheimnis enthalten und ob eine Aktion verfügbar und destruktiv ist.
+Mit `--json` zeigt die Beschreibung auch, welche Felder ein Secret enthalten und ob eine Aktion verfügbar und destruktiv ist.
 
 ### Anbieter und Modelle
 
@@ -185,7 +185,7 @@ Mit `--json` zeigt die Beschreibung auch, welche Felder ein Geheimnis enthalten 
 | `backup.create`        | `manage_keys`              | `Password`                                                                                                           |
 | `backup.restore`       | `manage` und `manage_keys` | `Password`, `Archive`, `Confirmation`, `SourceWorkspace`, `GrantMappings`                                            |
 
-### Virtuelle Schlüssel und Ausführungen
+### Virtuelle Schlüssel und Läufe
 
 | Aktion                    | Berechtigung       | Eingabe                                                                               |
 | ------------------------- | ------------------ | ------------------------------------------------------------------------------------- |
@@ -271,7 +271,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 | `invalid_argument`    | `invalid_input`           | Unbekannte Aktion, unbekanntes Feld oder unzulässiger Wert.                                 |
 | `unauthenticated`     | `authentication_required` | Das Token fehlt, ist falsch oder abgelaufen.                                                |
 | `permission_denied`   | `permission_denied`       | Die Rolle erlaubt die Aktion nicht oder das Objekt gehört zu einem anderen Geltungsbereich. |
-| `already_exists`      | `conflict`                | Das Objekt existiert bereits oder sein Zustand lässt die Änderung nicht zu.                 |
+| `already_exists`      | `conflict`                | Das Objekt existiert bereits, oder sein Zustand lässt die Änderung nicht zu.                |
 | `failed_precondition` | `preview_required`        | Die Bestätigung stimmt nicht mit dem aktuellen Zustand überein.                             |
 | `not_found`           | `resource_unavailable`    | Das Objekt existiert nicht.                                                                 |
 | `unavailable`         | `provider_unavailable`    | Die Modellliste des Anbieters konnte nicht gelesen werden.                                  |

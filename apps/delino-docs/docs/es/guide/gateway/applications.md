@@ -10,9 +10,9 @@ Una aplicación necesita tres valores: la dirección de la puerta de enlace, una
 | Anthropic                | `https://gateway.example.org`    | Clave virtual como clave de API | Nombre del alias |
 | Google Gen AI            | `https://gateway.example.org`    | Clave virtual como clave de API | Nombre del alias |
 
-El formato de la solicitud debe ser el formato nativo del proveedor al que apunta el alias. La puerta de enlace no convierte formatos. Para el SDK de Anthropic, usa un alias con rutas a un proveedor que admita `/v1/messages`. Para el SDK de Google, usa un alias con rutas a un proveedor que admita las operaciones de Gemini.
+La solicitud debe usar el formato nativo del proveedor al que apunta el alias. La puerta de enlace no convierte formatos. Para el SDK de Anthropic, usa un alias con rutas a un proveedor que admita `/v1/messages`. Para el SDK de Google, usa un alias con rutas a un proveedor que admita las operaciones de Gemini.
 
-Guarda la clave virtual en tu gestor de secretos y proporciónala como variable de entorno. No la incluyas en el código de una aplicación web o móvil.
+Guarda la clave virtual en tu gestor de secretos y proporciónala como variable de entorno. No la incluyas en el código de una aplicación de navegador o móvil.
 
 ## SDK de OpenAI
 
@@ -121,10 +121,10 @@ El comando solo cambia los ajustes de tu usuario y conserva los demás ajustes y
 | `--issue-key`        | Emite una clave virtual con tu inicio de sesión. Si repites el comando, conserva la clave emitida. Necesita los permisos `manage` y `use`.      |
 | `--cloud`            | Usa [Gateway Cloud](/es/guide/gateway/cloud) y su inicio de sesión.                                                                             |
 | `--url <url>`        | Dirección de la puerta de enlace. Con `--issue-key`, el valor predeterminado es el servidor de tu inicio de sesión guardado.                    |
-| `--dry-run`          | Muestra los cambios. El comando no escribe ningún archivo ni emite ninguna clave.                                                               |
-| `--undo`             | Restaura los ajustes anteriores. Un ajuste que hayas cambiado después se conserva.                                                              |
+| `--dry-run`          | Muestra los cambios sin escribir ningún archivo ni emitir ninguna clave.                                                                        |
+| `--undo`             | Restaura los ajustes anteriores. Los ajustes que hayas cambiado después se conservan.                                                           |
 
-Para volver atrás:
+Para deshacer los cambios:
 
 ```bash
 delino-gateway setup claude-code --undo
@@ -143,7 +143,7 @@ Para que el agente también administre la puerta de enlace, consulta [Operar con
 Usa la función de transmisión en continuo del SDK. Se deben cumplir dos condiciones:
 
 - El proveedor debe admitir la operación.
-- La ruta debe tener la [funcionalidad](/es/guide/gateway/routing#route-fields) `streaming`. Sin ella, la solicitud recibe el estado 422 con el código `no_eligible_route`.
+- La ruta debe tener la [característica](/es/guide/gateway/routing#route-fields) `streaming`. Sin ella, la solicitud recibe el estado 422 con el código `no_eligible_route`.
 
 La misma regla se aplica a `tools`, `structured_outputs`, `images` y `reasoning`.
 
@@ -151,7 +151,7 @@ Si se interrumpe la conexión durante una transmisión, la puerta de enlace no l
 
 ## Reintentos {#retries}
 
-Muchos SDK vuelven a enviar las solicitudes fallidas. La puerta de enlace ya prueba las demás rutas, por lo que los reintentos adicionales pueden multiplicar la carga y el coste. Desactiva los reintentos automáticos del SDK, como en los ejemplos, y decide en función de la respuesta:
+Muchos SDK vuelven a enviar las solicitudes fallidas. La puerta de enlace ya prueba las demás rutas, por lo que los reintentos adicionales pueden multiplicar la carga y el coste. Desactiva los reintentos automáticos del SDK, como en los ejemplos, y usa la respuesta para decidir:
 
 - Lee `X-Delino-Gateway-Retryable`. Si su valor es `true`, puedes volver a enviar la solicitud. Si la respuesta incluye un encabezado `Retry-After`, espera el tiempo indicado.
 - Si el valor es `false`, no vuelvas a enviar la solicitud. Si recibes el código `uncertain`, es posible que el proveedor ya haya realizado el trabajo.
@@ -160,7 +160,7 @@ Si necesitas asegurarte de que una solicitud se ejecute una sola vez, envía un 
 
 ## Guardar el ID de la solicitud
 
-Cada respuesta incluye un encabezado `X-Request-ID`. Guárdalo en el registro de tu aplicación. Permite identificar la solicitud en **Solicitudes** en la consola y en `request.get`.
+Cada respuesta incluye un encabezado `X-Request-ID`. Guárdalo en el registro de tu aplicación. Con él puedes localizar la solicitud en **Solicitudes**, en la consola, y en `request.get`.
 
 ```python
 raw = client.chat.completions.with_raw_response.create(
@@ -190,11 +190,11 @@ El Playground envía una misma entrada a un máximo de 16 alias y muestra las re
 
 1. Abre **Solicitudes** y, a continuación, la pestaña **Playground**.
 2. Pega el token de una clave virtual. Introduce los alias y la entrada.
-3. Selecciona **Autorizo estas llamadas y los cargos correspondientes** y, a continuación, **Comparar modelos**.
+3. Selecciona **Autorizo estas llamadas y cargos** y, a continuación, **Comparar modelos**.
 
 **Advertencia:** El Playground envía solicitudes reales. El proveedor cobra por ellas.
 
 ## Próximos pasos
 
 - La [API de inferencia](/es/guide/gateway/inference-api) enumera las operaciones, los encabezados y los códigos de error.
-- La sección [Solución de problemas](/es/guide/gateway/troubleshooting) te ayuda a resolver los problemas con las solicitudes rechazadas.
+- [Solución de problemas](/es/guide/gateway/troubleshooting) te ayuda con las solicitudes rechazadas.

@@ -1,6 +1,6 @@
 # Docker Compose
 
-`delino-gateway init` は、1 台のホストにインストールするために必要なものをすべて用意します。これには PostgreSQL、ゲートウェイ、ランダムに生成されたインストールキーが含まれます。PostgreSQL サーバーがない場合に使用してください。
+`delino-gateway init` は、1 台のホストで動く完全なインストール環境のファイルを作成します。PostgreSQL、ゲートウェイ、ランダムに生成したインストールキーが含まれます。PostgreSQL サーバーがない場合に使用してください。
 
 ## 始める前に
 
@@ -16,7 +16,7 @@
    cd delino-gateway
    ```
 
-   macOS を使用している場合など、実行ファイルがない場合は、コンテナイメージから同じコマンドを実行します。
+   macOS など、実行ファイルがない環境では、コンテナイメージから同じコマンドを実行します。
 
    ```bash
    docker run --rm --network none -u "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
@@ -31,7 +31,7 @@
    curl --fail --silent --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/readyz
    ```
 
-3. オーナーを作成します。この操作は一度だけ行います。パスワードは 12～1024 バイトである必要があります。
+3. オーナーを 1 回だけ作成します。パスワードは 12～1024 バイトである必要があります。
 
    ```bash
    IFS= read -rs -p 'Owner password: ' password

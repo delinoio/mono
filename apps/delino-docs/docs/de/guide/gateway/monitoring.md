@@ -1,10 +1,10 @@
 # Anfragen und Monitoring
 
-Das Gateway protokolliert, wie es jede Anfrage verarbeitet hat, den Zustand jedes Modells und alle Verwaltungsvorgänge. Es kann Warnmeldungen an Ihre Systeme senden. In diesen Protokollen speichert es niemals den Text einer Anfrage.
+Das Gateway zeichnet auf, wie es jede Anfrage verarbeitet hat, in welchem Zustand jedes Modell ist und welche Verwaltungsvorgänge es gab. Es kann Warnmeldungen an Ihre Systeme senden. Den Text einer Anfrage speichert es in diesen Aufzeichnungen nie.
 
 ## Eine Anfrage untersuchen
 
-Öffnen Sie in der Konsole **Anfragen**. Die Liste bietet die Filter **Alle**, **Fehlgeschlagen**, **Nicht abgerechnet** und **Im Cache**. Wählen Sie eine Anfrage aus, um die einzelnen Versuche anzuzeigen. Um eine Anfrage aus dem Protokoll einer Anwendung zu öffnen, wählen Sie **Nach ID suchen** und geben Sie die zugehörige `X-Request-ID` ein.
+Öffnen Sie in der Konsole **Anfragen**. Die Liste bietet die Filter **Alle**, **Fehlgeschlagen**, **Nicht abgerechnet** und **Aus Cache**. Wählen Sie eine Anfrage aus, um die einzelnen Versuche anzuzeigen. Um eine Anfrage aus dem Protokoll einer Anwendung zu öffnen, wählen Sie **Nach ID suchen** und geben Sie die zugehörige `X-Request-ID` ein.
 
 Mit der CLI:
 
@@ -13,28 +13,28 @@ printf '%s\n' '{"ID":"<request-id>"}' |
   delino-gateway rpc request.get --input - --json
 ```
 
-| Feld                         | Bedeutung                                                                                            |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `Alias`, `Provider`, `Model` | Der angeforderte Name und die ausgewählte Route.                                                     |
-| `Status`                     | Siehe nächste Tabelle.                                                                               |
-| `Attempts`                   | Jeder Versuch mit Anbieterschlüssel, Status, Code, Dauer und nächstem Anbieter.                      |
-| `Attempts[].Reason`          | Grund für die Auswahl der Route: `eligible`, `session` oder der Name einer Routingregel.             |
-| `Events`                     | Inhalts- und Toolregeln, die etwas maskiert oder blockiert haben.                                    |
-| `Estimated`, `MicroUSD`      | Die geschätzten und die abgerechneten Kosten in Mikro-US-Dollar.                                     |
-| `FirstMS`, `DurationMS`      | Zeit bis zur ersten Ausgabe und Gesamtdauer.                                                         |
-| `Hit`, `Shadow`, `Mock`      | Die Antwort stammt aus dem Cache, die Anfrage ist eine Schattenkopie oder der Anbieter ist ein Mock. |
+| Feld                         | Bedeutung                                                                                           |
+| ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| `Alias`, `Provider`, `Model` | Der angeforderte Name und die ausgewählte Route.                                                    |
+| `Status`                     | Siehe nächste Tabelle.                                                                              |
+| `Attempts`                   | Jeder Versuch mit Anbieterschlüssel, Status, Code, Dauer und nächstem Anbieter.                     |
+| `Attempts[].Reason`          | Grund für die Auswahl der Route: `eligible`, `session` oder der Name einer Routingregel.            |
+| `Events`                     | Inhalts- und Toolregeln, die etwas maskiert oder blockiert haben.                                   |
+| `Estimated`, `MicroUSD`      | Die geschätzten und die abgerechneten Kosten in Mikro-US-Dollar.                                    |
+| `FirstMS`, `DurationMS`      | Zeit bis zur ersten Ausgabe und Gesamtdauer.                                                        |
+| `Hit`, `Shadow`, `Mock`      | Ob die Antwort aus dem Cache stammt, die Anfrage eine Schattenkopie oder der Anbieter ein Mock ist. |
 
-| Status                 | Bedeutung                                                                        |
-| ---------------------- | -------------------------------------------------------------------------------- |
-| `queued`, `running`    | Die Anfrage wartet auf freie Kapazität oder wird verarbeitet.                    |
-| `completed`            | Der Anbieter hat geantwortet.                                                    |
-| `failed`               | Alle zulässigen Versuche sind fehlgeschlagen.                                    |
-| `denied`               | Das Gateway hat die Anfrage abgelehnt. Kein Anbieter hat sie erhalten.           |
-| `cancelled`, `expired` | Die Anfrage hat die Warteschlange ohne einen Versuch verlassen.                  |
-| `uncertain`            | Das Ergebnis ist unbekannt. [Anfrage abrechnen](/de/guide/gateway/usage#settle). |
-| `reconciled`           | Jemand hat eine Anfrage mit unbekanntem Ergebnis abgerechnet.                    |
+| Status                 | Bedeutung                                                                                 |
+| ---------------------- | ----------------------------------------------------------------------------------------- |
+| `queued`, `running`    | Die Anfrage wartet auf freie Kapazität oder wird verarbeitet.                             |
+| `completed`            | Der Anbieter hat geantwortet.                                                             |
+| `failed`               | Alle zulässigen Versuche sind fehlgeschlagen.                                             |
+| `denied`               | Das Gateway hat die Anfrage abgelehnt. Kein Anbieter hat sie erhalten.                    |
+| `cancelled`, `expired` | Die Anfrage hat die Warteschlange ohne einen Versuch verlassen.                           |
+| `uncertain`            | Das Ergebnis ist unbekannt. [Rechnen Sie die Anfrage ab](/de/guide/gateway/usage#settle). |
+| `reconciled`           | Jemand hat eine Anfrage mit unbekanntem Ergebnis abgerechnet.                             |
 
-Bei einer abgelehnten Anfrage wird der Grund für die Ablehnung der einzelnen Routen nicht angezeigt. [Simulieren](/de/guide/gateway/routing#simulate) Sie dieselbe Anfrage, um ihn zu sehen. Eine Anfrage mit einem unbekannten virtuellen Schlüssel oder einem ungültigen Format erscheint nicht in der Liste.
+Eine abgelehnte Anfrage zeigt nicht an, warum die einzelnen Routen abgelehnt wurden. [Simulieren](/de/guide/gateway/routing#simulate) Sie dieselbe Anfrage, um die Gründe zu sehen. Eine Anfrage mit einem unbekannten virtuellen Schlüssel oder einem ungültigen Format erscheint nicht in der Liste.
 
 ## Den Zustand der Modelle überwachen
 
@@ -48,7 +48,7 @@ Bei einer abgelehnten Anfrage wird der Grund für die Ablehnung der einzelnen Ro
 
 Nur Serverfehler, Verbindungsabbrüche und Zeitüberschreitungen zählen hier als Fehler. Eine abgelehnte Anfrage oder ein Problem mit dem Anbieterschlüssel zählt nicht als Fehler.
 
-Diese Seite beschreibt echte Anfragen. Für die Entscheidung, eine Route nicht mehr zu verwenden, gelten andere Regeln: siehe [Zustand und Wiederherstellung](/de/guide/gateway/routing#health). Unter **Anbieter** sehen Sie diesen Zustand.
+Diese Seite beschreibt echte Anfragen. Für die Entscheidung, eine Route nicht mehr zu verwenden, gelten andere Regeln. Siehe [Zustand und Wiederherstellung](/de/guide/gateway/routing#health). Diesen Zustand sehen Sie unter **Anbieter**.
 
 ## Warnmeldungen an einen Webhook senden {#alerts}
 
@@ -71,7 +71,7 @@ Dieser Vorgang ersetzt alle Regeln und alle öffentlichen Statuseinträge. Lesen
 
 | Art          | `Threshold`                                                                                                                                          |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `budget`     | Prozentsatz eines Budgets, höchstens 100. Er gilt für jedes Budget und jedes Budgetzeitfenster.                                                      |
+| `budget`     | Prozentsatz eines Budgets, höchstens 100. Er gilt für jedes Budget und jedes Budgetfenster.                                                          |
 | `incident`   | Anzahl aufeinanderfolgender Fehler eines Modells. Die Regel sendet für jeden Vorfall ein Ereignis.                                                   |
 | `retirement` | Anzahl der Tage bis zur Außerbetriebnahme eines Modells, das ein Alias verwendet.                                                                    |
 | `anomaly`    | Faktor größer als 1. Vergleicht die aktuelle Stunde mit derselben Stunde der vier Vorwochen.                                                         |
@@ -107,11 +107,11 @@ Das Gateway sendet eine HTTPS-`POST`-Anfrage mit einem JSON-Body:
 }
 ```
 
-- `X-Delino-Gateway-Signature` besteht aus `sha256=` und dem hexadezimalen HMAC-SHA256 des unveränderten Bodys, berechnet mit dem geheimen Schlüssel des Webhooks. Prüfen Sie die Signatur durch einen Vergleich, bevor Sie den Body verwenden.
+- `X-Delino-Gateway-Signature` besteht aus `sha256=` und dem hexadezimalen HMAC-SHA256 des unveränderten Bodys, berechnet mit dem Secret des Webhooks. Prüfen Sie die Signatur, bevor Sie den Body verwenden.
 - `X-Delino-Gateway-Event-ID` entspricht `ID`. Das Gateway kann ein Ereignis mehrmals senden. Ignorieren Sie daher IDs, die Sie bereits verarbeitet haben.
 - Antworten Sie innerhalb von 10 Sekunden mit einem Statuscode von 200 bis 299. Das Gateway folgt keinen Weiterleitungen.
 
-Wenn eine Zustellung fehlschlägt, wartet das Gateway 1 Sekunde, dann 2 Sekunden, dann 4 Sekunden und so weiter. Nach `MaxAttempts` Versuchen hält es das Ereignis zurück. Um es mit derselben ID erneut zu senden, öffnen Sie unter **Zustand** den Bereich **Warnregeln & Webhooks** und wählen Sie **Erneut versuchen per Ereignis-ID** oder verwenden Sie `monitor.replay` mit der `ID`.
+Wenn eine Zustellung fehlschlägt, versucht es das Gateway nach 1 Sekunde erneut, dann nach 2 Sekunden, dann nach 4 Sekunden und so weiter. Nach `MaxAttempts` Versuchen hält es das Ereignis zurück. Um es mit derselben ID erneut zu senden, öffnen Sie unter **Zustand** den Bereich **Alarmregeln & Webhooks** und wählen Sie **Per Ereignis-ID wiederholen** oder verwenden Sie `monitor.replay` mit der `ID`.
 
 ### Warnmeldungen ohne Webhook aufzeichnen {#recorded-alerts}
 
@@ -122,7 +122,7 @@ printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
   delino-gateway rpc monitor.configure --input -
 ```
 
-Lesen Sie die Warnmeldungen im Feld `Alerts` von `monitor.get` aus. Das Gateway speichert Warnmeldungen 30 Tage lang, jedoch höchstens die 1.000 neuesten Warnmeldungen eines Arbeitsbereichs. Die Konsole zeigt sie nicht an.
+Lesen Sie die Warnmeldungen im Feld `Alerts` von `monitor.get` aus. Das Gateway bewahrt eine Warnmeldung 30 Tage lang auf und speichert pro Arbeitsbereich höchstens die 1.000 neuesten. Die Konsole zeigt sie nicht an.
 
 ## Einen Status veröffentlichen {#public-status}
 
@@ -141,7 +141,7 @@ Die Antwort enthält die Bezeichnung und die ausgewählten Felder. Verwenden Sie
 
 ## Metriken und Traces erfassen {#metrics}
 
-- `GET /metrics` gibt Zähler im Prometheus-Format zurück. Sie zählen ab dem Start des jeweiligen Gateway-Prozesses. Rufen Sie sie daher für jeden Prozess einzeln ab.
+- `GET /metrics` gibt Zähler im Prometheus-Format zurück. Sie zählen ab dem Start eines einzelnen Gateway-Prozesses, rufen Sie sie daher für jeden Prozess ab.
 
   | Metrik                                          | Bedeutung                                   |
   | ----------------------------------------------- | ------------------------------------------- |
@@ -154,7 +154,7 @@ Die Antwort enthält die Bezeichnung und die ausgewählten Felder. Verwenden Sie
 - Um für jede Anfrage einen Trace-Span zu exportieren, legen Sie einen [OTLP-Endpunkt](/de/guide/gateway/settings#telemetry) fest. Der Span enthält die Anfrage-ID und der Dienstname lautet `delino-gateway`.
 - Der Server schreibt sein Protokoll in die Standardfehlerausgabe, mit einer Zeile für jede Anfrage und jeden Verwaltungsvorgang. Die Zeilen enthalten Anfrage-IDs und Codes, aber keine Inhalte oder Zugangsdaten.
 
-`/metrics` erfordert keine Authentifizierung. Machen Sie diesen Endpunkt nicht in einem öffentlichen Netzwerk zugänglich.
+`/metrics` erfordert keine Authentifizierung. Machen Sie den Endpunkt nicht in einem öffentlichen Netzwerk zugänglich.
 
 ## Nächste Schritte
 
