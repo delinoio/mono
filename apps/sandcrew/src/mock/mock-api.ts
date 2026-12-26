@@ -3072,17 +3072,16 @@ export function createMockTransport(
               Code.FailedPrecondition,
             );
           }
-          // Evaluate the active turn at delivery: a cancel accepted during
-          // startup or resume runs after the inputs before it, like a mode
-          // change. acceptInput short-circuits a replayed clientMessageId,
-          // so this runs once per fresh request.
-          submitInput(record, () => {
+          // Evaluate the active turn at delivery: a cancel accepted before
+          // the agent is ready or during resume runs after the inputs before
+          // it, like a mode change. acceptInput short-circuits a replayed
+          // clientMessageId, so this runs once per fresh request.
+          const cancel = () => {
             const turn = record.activeTurn;
             if (turn !== undefined) {
               // Like the bridge, CancelTurn drops the prompts that wait
               // behind the turn, so none of them starts when the turn ends.
-              // Inputs still pending were accepted after this cancel and
-              // stay queued behind it.
+              // Inputs still pending stay queued.
               record.pendingPrompts.length = 0;
               endTurn(record, turn, StopReason.CANCELLED);
               return;
@@ -3094,7 +3093,22 @@ export function createMockTransport(
                 reason: InputRejectionReason.NO_ACTIVE_TURN,
               },
             });
-          });
+          };
+          // A message accepted before ready keeps the startup hold until the
+          // first turn ends. A cancel accepted while that turn runs must not
+          // wait behind such a message: it ends the turn now and, like the
+          // bridge, drops the pending prompts.
+          if (
+            record.inputHold === InputHold.STARTUP &&
+            record.activeTurn !== undefined
+          ) {
+            record.pendingInputs = record.pendingInputs.filter(
+              (input) => !input.startsTurn,
+            );
+            cancel();
+          } else {
+            submitInput(record, cancel);
+          }
         });
       },
       async setSessionMode(req, { signal }) {

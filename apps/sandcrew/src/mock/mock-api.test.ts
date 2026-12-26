@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, createClient } from "@connectrpc/connect";
-import { PermissionOutcome } from "@delino/sandcrew-protos/v1/bridge_pb";
+import {
+  AgentActivity,
+  PermissionOutcome,
+  StopReason,
+} from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   AgentVendor,
   PermissionMode,
+  SessionState,
 } from "@delino/sandcrew-protos/v1/common_pb";
 import {
   SessionService,
@@ -196,4 +201,84 @@ test("enforces read-only sessions before the first prompt", async () => {
       );
     })
     .toEqual([PermissionOutcome.CANCELLED]);
+});
+
+test("cancels the running first turn ahead of a message accepted before ready", async () => {
+  rs.useFakeTimers();
+  try {
+    const client = createClient(
+      SessionService,
+      createMockTransport({ agentStepMs: 200 }),
+    );
+    // Each call needs the fake clock to move before it settles.
+    const call = async <T>(response: Promise<T>) => {
+      await rs.advanceTimersByTimeAsync(0);
+      return response;
+    };
+    const { session } = await call(
+      client.createSession({
+        organizationId: MOCK_IDS.acme,
+        runnerProfileId: MOCK_IDS.linuxProfile,
+        vendor: AgentVendor.CLAUDE_CODE,
+        firstMessage: "Probe first message",
+        clientRequestId: uuidV7(),
+      }),
+    );
+    const target = {
+      organizationId: MOCK_IDS.acme,
+      sessionId: session!.sessionId,
+    };
+    const send = (text: string) =>
+      call(client.sendMessage({ ...target, clientMessageId: uuidV7(), text }));
+    const transcript = async () => {
+      const { events } = await call(client.listSessionEvents(target));
+      return events.flatMap(({ event }) => {
+        switch (event.case) {
+          case "userMessageChunk":
+          case "agentMessageChunk":
+            return event.value.content?.block.case === "text"
+              ? [`${event.case}:${event.value.content.block.value}`]
+              : [];
+          case "sessionState":
+            return [`state:${AgentActivity[event.value.state]}`];
+          case "turnEnded":
+            return [`ended:${StopReason[event.value.stopReason]}`];
+          default:
+            return [];
+        }
+      });
+    };
+    const state = async () =>
+      (await call(client.getSession(target))).session?.state;
+
+    await rs.advanceTimersByTimeAsync(250);
+    expect(await state()).toBe(SessionState.STARTING);
+    await send("Probe second message");
+    // The agent is ready at 400 ms and replies at 600 ms.
+    await rs.advanceTimersByTimeAsync(250);
+    await call(client.cancelTurn({ ...target, clientMessageId: uuidV7() }));
+    await rs.advanceTimersByTimeAsync(500);
+    const cancelled = [
+      "userMessageChunk:Probe first message",
+      "state:WORKING",
+      "ended:CANCELLED",
+      "state:IDLE",
+    ];
+    expect(await transcript()).toEqual(cancelled);
+    expect(await state()).toBe(SessionState.WAITING_FOR_INPUT);
+
+    await send("Probe third message");
+    await rs.advanceTimersByTimeAsync(300);
+    expect(await transcript()).toEqual([
+      ...cancelled,
+      "userMessageChunk:Probe third message",
+      "state:WORKING",
+      "agentMessageChunk:I read your message: Probe third message",
+      "ended:END_TURN",
+      "state:IDLE",
+    ]);
+    expect(await state()).toBe(SessionState.WAITING_FOR_INPUT);
+  } finally {
+    rs.useRealTimers();
+  }
 });
