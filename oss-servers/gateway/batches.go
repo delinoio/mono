@@ -57,8 +57,15 @@ func (s *state) pendingBatch(request string) (string, metering.Record, bool) {
 type batchReport struct {
 	ID     string
 	Status batchStatus
-	Counts *struct{ Completed *int64 } `json:"request_counts"`
+	Counts *struct{ Total, Completed *int64 } `json:"request_counts"`
 	body   []byte
+}
+
+// ranAll reports whether the provider says that every request of the batch
+// completed.
+func (r batchReport) ranAll() bool {
+	c := r.Counts
+	return c != nil && c.Total != nil && c.Completed != nil && *c.Total > 0 && *c.Completed >= *c.Total
 }
 
 // endedBatches reads the finished batches of one batch object or list.
@@ -110,7 +117,7 @@ func (g *gateway) settleBatches(ctx context.Context, ws string, body []byte) {
 		var settled string
 		err := g.db.Update(ctx, func(s *state) error {
 			var err error
-			settled, err = g.settleBatch(s, ws, report.ID, usage, reported, idle, time.Now().UTC())
+			settled, err = g.settleBatch(s, ws, report, usage, reported, idle, time.Now().UTC())
 			return err
 		})
 		if err != nil {
@@ -122,7 +129,8 @@ func (g *gateway) settleBatches(ctx context.Context, ws string, body []byte) {
 }
 
 // settleBatch returns the request that it settled, if any.
-func (g *gateway) settleBatch(s *state, ws, id string, usage metering.Usage, reported, idle bool, now time.Time) (string, error) {
+func (g *gateway) settleBatch(s *state, ws string, report batchReport, usage metering.Usage, reported, idle bool, now time.Time) (string, error) {
+	id := report.ID
 	rec, pending := s.Batches[id]
 	if !pending || rec.Workspace != ws {
 		return "", nil
@@ -141,9 +149,21 @@ func (g *gateway) settleBatch(s *state, ws, id string, usage metering.Usage, rep
 	switch {
 	case reported:
 		if usage.ChargeUSD == "" {
-			// The token summary omits separately priced input media.
-			usage.Images = max(usage.Images, rec.Usage.Images)
-			usage.AudioMS = max(usage.AudioMS, rec.Usage.AudioMS)
+			// A token summary can omit separately priced input media. The
+			// quantities of the file replace them only when every request ran.
+			// Otherwise nothing tells which media the provider processed.
+			images, audio := metering.ReportsMedia(report.body)
+			missing := !images && rec.Usage.Images > 0 || !audio && rec.Usage.AudioMS > 0
+			if missing && !rec.Price.Free && !report.ranAll() {
+				slog.Warn("partial batch usage omits input media; reconcile the request", "batch", id, "request_id", rec.ID)
+				return "", nil
+			}
+			if !images && report.ranAll() {
+				usage.Images = rec.Usage.Images
+			}
+			if !audio && report.ranAll() {
+				usage.AudioMS = rec.Usage.AudioMS
+			}
 		}
 		rec.Usage, rec.Estimated = usage, false
 		if _, known := metering.Cost(rec.Usage, rec.Price); !known {

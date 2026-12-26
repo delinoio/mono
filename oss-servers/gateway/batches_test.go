@@ -400,3 +400,47 @@ func TestBatchProviderQuota(t *testing.T) {
 		t.Fatal("exhausted request quota", w.Code, w.Header().Get("X-Delino-Gateway-Code"), f.vendor.count("POST /v1/batches"))
 	}
 }
+
+// The file quantities of separately priced media apply only to a batch that ran
+// every request.
+func TestBatchMediaUsage(t *testing.T) {
+	t.Parallel()
+	const tokens = `"input_tokens":1000,"output_tokens":500`
+	for _, test := range []struct {
+		name, fields string
+		images, cost int64 // a zero cost keeps the hold
+	}{
+		{"completed", `"status":"completed","request_counts":{"total":2,"completed":2},"usage":{` + tokens + `}`, 2, 2200},
+		{"partial without media", `"status":"expired","request_counts":{"total":2,"completed":1},"usage":{` + tokens + `}`, 0, 0},
+		{"completed with a failed request", `"status":"completed","request_counts":{"total":2,"completed":1,"failed":1},"usage":{` + tokens + `}`, 0, 0},
+		{"partial with media", `"status":"cancelled","request_counts":{"total":2,"completed":1},"usage":{` + tokens + `,"images":1}`, 1, 2100},
+		{"completed with media", `"status":"completed","request_counts":{"total":2,"completed":2},"usage":{` + tokens + `,"images":1}`, 1, 2100},
+		{"partial with a charge", `"status":"expired","request_counts":{"total":2,"completed":1},"usage":{` + tokens + `,"cost":0.000007}`, 0, 7},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			f := newBatchFixture(t)
+			if err := f.g.db.Update(t.Context(), func(s *state) error {
+				s.space(f.ws).Config.Aliases["default"].Routes[0].Price.ImageUSD = "0.0001"
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			const line = `{"url":"/v1/chat/completions","body":{"model":"granted-model","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:,"}}]}],"max_tokens":100}}` + "\n"
+			batch := f.id(f.create(f.id(f.upload(line + line))))
+			f.vendor.set("batch_up1", test.fields)
+			f.id(f.send("GET", "/v1/batches/"+batch, "", nil))
+			records := f.records()
+			held, used := f.balance()
+			if test.cost == 0 {
+				if held <= 0 || used != 0 || len(records) != 0 {
+					t.Fatal("charged unknown media", held, used, records)
+				}
+				return
+			}
+			if held != 0 || used != test.cost || len(records) != 1 || records[0].Usage.Images != test.images {
+				t.Fatal("settlement", held, used, records)
+			}
+		})
+	}
+}
