@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -109,6 +110,87 @@ func TestLinkPresenceRotatesPastErrorsAndStopsOnLeaseLoss(t *testing.T) {
 	check()
 	if len(checked) != len(orgs)+1 || checked[len(orgs)] != orgs[0] {
 		t.Fatalf("scan did not wrap to the first row, got %v", checked)
+	}
+}
+
+func TestLinkPresenceChecksSkippedOrganizationAfterLeaseLoss(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		orgs, lost int
+		cancelWork bool
+	}{
+		{name: "work context still live", orgs: 3, lost: 1},
+		{name: "work context canceled", orgs: 3, lost: 1, cancelWork: true},
+		{name: "last row of a partial page", orgs: 3, lost: 2},
+		{name: "last row of a full page", orgs: 33, lost: 31},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			f := newStatusFixture(t, time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC))
+			orgs := make([]string, tc.orgs)
+			for i := range orgs {
+				orgs[i] = fmt.Sprintf("0190f3a4-0000-7000-8000-%012x", i)
+				f.addOrg(t, orgs[i])
+				f.link(t, orgs[i], accountA)
+			}
+			// Accounts no longer knows this link, so a lookup clears it.
+			lostID := orgs[tc.lost]
+			if _, err := f.fake.Client().UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: billing.ServiceID, OrganizationId: lostID})); err != nil {
+				t.Fatal(err)
+			}
+
+			firstPass, cancel := context.WithCancel(ctx)
+			defer cancel()
+			var checked []string
+			// The number of ownership checks that still report the lease as
+			// held. A negative number means that the lease stays held.
+			heldChecks := -1
+			client := presenceClient{UsageServiceClient: f.fake.Client(), lookup: func(ctx context.Context, req *connect.Request[accountsv1.GetOrganizationBillingRequest]) (*connect.Response[accountsv1.GetOrganizationBillingResponse], error) {
+				checked = append(checked, req.Msg.GetOrganizationId())
+				if req.Msg.GetOrganizationId() == orgs[tc.lost-1] {
+					// The next organization passes the check before its
+					// transaction and fails the check inside it.
+					heldChecks = 1
+				}
+				return f.fake.Client().GetOrganizationBilling(ctx, req)
+			}}
+			statuses := billing.NewStatuses(billing.StatusOptions{DB: f.db, Logger: f.logger, Now: f.clock.Now, Client: client, Ownership: func() (uint64, bool) {
+				if heldChecks == 0 {
+					if tc.cancelWork {
+						cancel()
+					}
+					return 0, false
+				}
+				if heldChecks > 0 {
+					heldChecks--
+				}
+				return 0, true
+			}})
+
+			err := statuses.CheckLinkPresence(firstPass)
+			if tc.cancelWork && !errors.Is(err, context.Canceled) || !tc.cancelWork && err != nil {
+				t.Fatalf("pass with lease loss = %v", err)
+			}
+			if !slices.Equal(checked, orgs[:tc.lost]) {
+				t.Fatalf("lookups before lease loss = %v", checked)
+			}
+			if !f.load(t, lostID).Linked() {
+				t.Fatal("the pass changed a link without the lease")
+			}
+
+			heldChecks, checked = -1, nil
+			if err := statuses.CheckLinkPresence(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(checked, orgs[tc.lost:]) {
+				t.Fatalf("lookups after the lease returned = %v, want %v", checked, orgs[tc.lost:])
+			}
+			if f.load(t, lostID).Linked() {
+				t.Fatal("the lookup did not clear the removed link")
+			}
+		})
 	}
 }
 

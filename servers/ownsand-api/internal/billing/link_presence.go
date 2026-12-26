@@ -21,8 +21,13 @@ const (
 	firstOrganizationID   = "00000000-0000-0000-0000-000000000000"
 )
 
+// errLinkNotChecked reports that a presence check ended before its lookup
+// because the instance no longer holds the lease.
+var errLinkNotChecked = errors.New("billing link not checked after lease loss")
+
 // CheckLinkPresence checks one page of cached links. The next pass starts
-// after the last checked ID, including when an individual check failed.
+// after the last checked ID, including when an individual check failed. A
+// check that lease loss ended before its lookup does not count.
 func (s *Statuses) CheckLinkPresence(ctx context.Context) error {
 	if s.client == nil {
 		return ErrReportingDisabled
@@ -71,6 +76,10 @@ func (s *Statuses) CheckLinkPresence(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if errors.Is(err, errLinkNotChecked) {
+				// Keep the cursor, so that the next pass starts with this ID.
+				return nil
+			}
 			s.logger.WarnContext(ctx, "billing_link_presence_failed", slog.String("organization_id", orgID), slog.Any("error", err))
 		}
 		s.presenceAfter = orgID
@@ -85,6 +94,7 @@ func (s *Statuses) checkOrganizationLink(ctx context.Context, orgID string) erro
 	bounded, cancel := context.WithTimeout(ctx, linkPresenceTimeout)
 	defer cancel()
 	var change Change
+	leaseLost := false
 	err := s.db.InTx(bounded, func(tx pgx.Tx) error {
 		var locked int
 		err := tx.QueryRow(bounded, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR NO KEY UPDATE", orgID).Scan(&locked)
@@ -99,6 +109,7 @@ func (s *Statuses) checkOrganizationLink(ctx context.Context, orgID string) erro
 			return err
 		}
 		if _, held := s.ownership(); !held {
+			leaseLost = true
 			return nil
 		}
 		_, err = s.client.GetOrganizationBilling(bounded, connect.NewRequest(&accountsv1.GetOrganizationBillingRequest{
@@ -110,6 +121,10 @@ func (s *Statuses) checkOrganizationLink(ctx context.Context, orgID string) erro
 		_, _, change, err = UnlinkTx(bounded, tx, orgID, SourceUnlink, s.now())
 		return err
 	})
+	if leaseLost {
+		// The transaction changed nothing, so its result does not matter.
+		return errLinkNotChecked
+	}
 	if err == nil {
 		s.Committed(ctx, change)
 	}
