@@ -17,8 +17,11 @@ import { AuthMode, type ConsoleConfig } from "./config.ts";
 import { createMockTransport, MOCK_USER } from "./mock/mock-api.ts";
 import { QueryClientTracker } from "./query-client-teardown.ts";
 
-/** Testing Library's timeout when a query or wait has no timeout option. */
-export const DEFAULT_WAIT_MS = 1_000;
+/**
+ * Testing Library's timeout when a query or wait has no timeout option, as
+ * `testing/setup.ts` configures it.
+ */
+export const DEFAULT_WAIT_MS = 10_000;
 
 /** Add this allowance for setup and actions to the longest sequence of waits. */
 export const TEST_SETUP_MS = 5_000;
