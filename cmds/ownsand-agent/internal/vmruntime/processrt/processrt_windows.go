@@ -30,6 +30,11 @@ func descendantGroups(context.Context, int, func(context.Context) ([]process, er
 
 func signalGroupID(int, syscall.Signal) error { return errors.ErrUnsupported }
 
+func signalSandboxGroups([]process, int, []int, syscall.Signal) error { return errors.ErrUnsupported }
+
+// listProcesses exists only so that this package compiles on Windows.
+func listProcesses(context.Context) ([]process, error) { return nil, errors.ErrUnsupported }
+
 // processStopped exists only so that this package compiles on Windows.
 func processStopped(context.Context, int) (bool, error) { return false, errors.ErrUnsupported }
 

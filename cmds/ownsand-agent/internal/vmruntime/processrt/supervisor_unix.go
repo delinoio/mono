@@ -421,8 +421,15 @@ func (c guestCleanup) killWorkers(ctx context.Context, pid int) error {
 	// when a member of a discovered group is unreadable. Kill those groups
 	// anyway: the helper dies right after this step, and an unsignaled worker
 	// would be orphaned with no retry.
-	groups, err := descendantGroups(ctx, pid, c.list)
-	killErr := signalExecGroups(groups, sigKill)
+	// The identity check before the signals uses the listing of the
+	// enumeration, so that an exhausted budget cannot stop the signals.
+	var procs []process
+	groups, err := descendantGroups(ctx, pid, func(ctx context.Context) ([]process, error) {
+		var listErr error
+		procs, listErr = c.list(ctx)
+		return procs, listErr
+	})
+	killErr := signalSandboxGroups(procs, pid, groups, sigKill)
 	if err != nil {
 		err = fmt.Errorf("list guest exec process groups: %w", err)
 	}

@@ -54,14 +54,98 @@ func runPS(ctx context.Context, args ...string) ([]byte, error) {
 	return cmd.Output()
 }
 
+// sendSignal is kill(2). Tests replace it to observe group signals without
+// signaling real processes.
+var sendSignal = syscall.Kill
+
 // signalGroupID sends sig to every process of the process group pgid. A
 // group that no longer exists is not an error: its workers ended on their
 // own between the listing and the signal.
 func signalGroupID(pgid int, sig syscall.Signal) error {
-	if err := syscall.Kill(-pgid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if err := sendSignal(-pgid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return err
 	}
 	return nil
+}
+
+// signalSandboxGroups sends sig to each exec worker group of groups that still
+// belongs to the sandbox of the helper helperPID, according to the process
+// listing procs. It continues after a failure so it can reach every group.
+//
+// A group ID is not an identity: after the last member of a worker group is
+// gone, the host can give its ID to an unrelated group. A group therefore gets
+// the signal only if a member that belongs to the sandbox (see
+// inSandbox) is still in it immediately before the signal. A group without
+// such a member ended, which is an expected outcome. The host has no portable
+// way to check and signal a group in one step, so a group that ends and whose
+// ID is assigned again between these two calls is not detected.
+func signalSandboxGroups(procs []process, helperPID int, groups []int, sig syscall.Signal) error {
+	members, unknown := sandboxMembers(procs, helperPID, groups)
+	var errs []error
+	for _, pgid := range groups {
+		owned := false
+		err := unknown[pgid]
+		for _, p := range members[pgid] {
+			member, memberErr := p.stillInGroup()
+			if member {
+				owned = true
+				break
+			}
+			err = errors.Join(err, memberErr)
+		}
+		if !owned {
+			if err != nil {
+				errs = append(errs, fmt.Errorf("verify exec process group %d: %w", pgid, err))
+			}
+			continue
+		}
+		if err := signalGroupID(pgid, sig); err != nil {
+			errs = append(errs, fmt.Errorf("signal exec process group %d: %w", pgid, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// sandboxMembers returns, for each group of groups, its members in procs that
+// belong to the sandbox of the helper. unknown holds, for each group, the
+// lookup errors of processes that could not be classified.
+func sandboxMembers(procs []process, helperPID int, groups []int) (members map[int][]process, unknown map[int]error) {
+	members, unknown = map[int][]process{}, map[int]error{}
+	_, below := walkGroups(procs, []int{helperPID}, nil)
+	for _, p := range procs {
+		pgid := p.pgid
+		if p.unreadable {
+			// The listing hides the group of this process, but the kernel
+			// still reports it.
+			var err error
+			if pgid, err = getProcessGroup(p.pid); err != nil {
+				continue
+			}
+		}
+		if !slices.Contains(groups, pgid) {
+			continue
+		}
+		owned, err := inSandbox(p.pid, helperPID, below)
+		if err != nil {
+			unknown[pgid] = errors.Join(unknown[pgid], err)
+			continue
+		}
+		if owned {
+			members[pgid] = append(members[pgid], process{pid: p.pid, pgid: pgid})
+		}
+	}
+	return members, unknown
+}
+
+// inSandbox reports whether the process pid belongs to the sandbox of the
+// helper: it is below the helper in the parent-process tree (below holds those
+// PIDs), or it is in the session of the helper, where a worker stays after its
+// parent ended.
+func inSandbox(pid, helperPID int, below map[int]bool) (bool, error) {
+	if below[pid] {
+		return true, nil
+	}
+	return inHelperSession(pid, helperPID)
 }
 
 // descendantGroups returns the distinct process groups of the processes
@@ -105,7 +189,7 @@ func descendantGroups(ctx context.Context, rootPID int, list func(context.Contex
 	// helper and, if so, walk on from it.
 	var roots []int
 	for _, u := range unreachableUnreadableParents(procs, seen) {
-		related, err := unreadableBelowHelper(u.pid, rootPID)
+		related, err := inHelperSession(u.pid, rootPID)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("worker inventory is incomplete: process details of PID %d, the parent of worker PID %d, are unreadable: %w", u.pid, u.worker, err))
 			continue
@@ -177,22 +261,22 @@ func unreachableUnreadableParents(procs []process, seen map[int]bool) []unreadab
 // simulate sessions without real processes.
 var getProcessSession = unix.Getsid
 
-// unreadableBelowHelper reports whether an unreadable process can be an
-// ancestor of the helper's workers. The listing hides its parent, so the
-// process tree cannot tell. The helper leads its own session (see
-// superviseGuest) and its workers inherit it, so a process in that session
-// can be below the helper, while a process of another session (for example a
+// inHelperSession reports whether a process is in the session of the helper.
+// The helper leads its own session (see superviseGuest) and its workers
+// inherit it. The enumeration uses it for an unreadable parent, whose own
+// parent link the listing hides: a process in that session can be below the
+// helper, while a process of another session (for example a
 // root-owned parent that a restricted /proc mount hides) is unrelated. A
 // process that no longer exists is not related. Another lookup error leaves
 // the relation unknown and is returned, so that the inventory is reported as
 // incomplete.
-func unreadableBelowHelper(pid, helperPID int) (bool, error) {
+func inHelperSession(pid, helperPID int) (bool, error) {
 	sid, err := getProcessSession(pid)
 	if errors.Is(err, syscall.ESRCH) {
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("get session of unreadable PID %d: %w", pid, err)
+		return false, fmt.Errorf("get session of PID %d: %w", pid, err)
 	}
 	return sid == helperPID, nil
 }
@@ -251,6 +335,7 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 		return process{}, err
 	}
 	confirmed := make(map[int]int)
+	_, below := walkGroups(procs, []int{v.helper.pid}, nil)
 	for _, p := range procs {
 		if err := ctx.Err(); err != nil {
 			return process{}, err
@@ -271,6 +356,14 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 			return p, err
 		}
 		if !member {
+			continue
+		}
+		owned, err := inSandbox(p.pid, v.helper.pid, below)
+		if err != nil {
+			return p, err
+		}
+		if !owned {
+			// The worker group ended and its ID names an unrelated group now.
 			continue
 		}
 		stopped, err := observe(ctx, p.pid)
@@ -304,6 +397,7 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 	if err := v.trackDescendants(ctx, procs, groups); err != nil {
 		return process{}, err
 	}
+	_, below = walkGroups(procs, []int{v.helper.pid}, nil)
 	for _, p := range procs {
 		if p.unreadable {
 			// A worker that became unreadable after the first listing is
@@ -317,7 +411,14 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 			continue
 		}
 		member, err := p.stillInGroup()
-		if err != nil || member {
+		if err != nil {
+			return p, err
+		}
+		if !member {
+			continue
+		}
+		owned, err := inSandbox(p.pid, v.helper.pid, below)
+		if err != nil || owned {
 			return p, err
 		}
 	}
