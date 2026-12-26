@@ -147,10 +147,6 @@ type Gate struct {
 	Entered chan struct{}
 	release chan struct{}
 	once    sync.Once
-
-	// Tests can set notificationBufferFull before starting calls to observe
-	// that a call passed the release check and found no space in Entered.
-	notificationBufferFull chan<- struct{}
 }
 
 // Release lets the held calls, and every later call, continue.
@@ -164,12 +160,6 @@ func (g *Gate) wait() {
 	case <-g.release:
 		return
 	default:
-	}
-	if g.notificationBufferFull != nil && len(g.Entered) == cap(g.Entered) {
-		select {
-		case g.notificationBufferFull <- struct{}{}:
-		default:
-		}
 	}
 	select {
 	case <-g.release:

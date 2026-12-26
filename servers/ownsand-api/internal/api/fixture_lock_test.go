@@ -143,7 +143,6 @@ const (
 	organizationUpdateLock = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE"
 	organizationShareLock  = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"
 	deviceRemovalLock      = "SELECT d.state FROM devices d WHERE%FOR UPDATE OF d"
-	deviceRemovalUpdate    = "UPDATE devices SET state = $3%"
 	deviceHeartbeatUpdate  = "UPDATE devices SET last_seen_time = $2%"
 	// organizationDeviceLock is the statement of an organization deletion
 	// that locks every device row of the organization before any removal.
