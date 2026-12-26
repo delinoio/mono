@@ -40,7 +40,7 @@ jobs:
           - sandrun-2
           - sandrun-3
           - sandrun-4
-          - delino-accounts
+          - accounts
           - delino-docs
           - other
     runs-on: ubuntu-latest
@@ -66,7 +66,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Install Chromium
-        run: pnpm --filter @apps/delino-accounts exec e2e-web install chromium --with-deps
+        run: pnpm --filter @apps/accounts exec e2e-web install chromium --with-deps
       - name: Set up the Turbo remote cache
         id: turbo-remote-cache
         # Exchanges the GitHub OIDC token of this job for a short-lived Vercel
@@ -106,12 +106,12 @@ jobs:
               filters=(--filter=./apps/sandrun)
               args+=(--shard "${SUITE##*-}/4")
               ;;
-            delino-accounts) filters=(--filter=./apps/delino-accounts) ;;
+            accounts) filters=(--filter=./apps/accounts) ;;
             delino-docs) filters=(--filter=./apps/delino-docs) ;;
             other)
               filters=(
                 '--filter=!./apps/ownsand' '--filter=!./apps/sandrun'
-                '--filter=!./apps/delino-accounts' '--filter=!./apps/delino-docs'
+                '--filter=!./apps/accounts' '--filter=!./apps/delino-docs'
               )
               ;;
             *) echo "::error::Unknown suite group $SUITE"; exit 1 ;;

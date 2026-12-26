@@ -113,7 +113,11 @@ test("an open page marks a lease that expires as expired", async () => {
   click("Details edge-seoul");
   const details = screen.getByRole("dialog");
   await within(details).findByText("Lease expired");
-  expect(screen.getAllByText("Lease expired")).toHaveLength(2);
+  // The list and the dialog each have an expiry timer, so one of them can
+  // show the new state first.
+  await waitFor(() =>
+    expect(screen.getAllByText("Lease expired")).toHaveLength(2),
+  );
   expect(screen.queryByText("Serving")).toBeNull();
 });
 

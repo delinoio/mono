@@ -1,6 +1,6 @@
 ---
 "@apps/gateway": patch
-"@apps/delino-gateway-cloud": patch
+"@apps/gateway-cloud": patch
 "delino-gateway": patch
 ---
 

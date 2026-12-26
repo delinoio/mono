@@ -208,6 +208,11 @@ tmp/
 .local/
 .tmp/
 /.claude/worktrees/
+/packages/delino-ui/.scratch/
+
+# Personal Claude Code settings and instructions
+**/.claude/settings.local.json
+CLAUDE.local.md
 
 .gomodcache/
 .gocache/
@@ -223,3 +228,20 @@ tmp/
 
 # Per-app translation generation lock (left behind only by an interrupted process)
 **/i18n/.translation.lock/
+
+# macOS Finder metadata
+.DS_Store
+
+# Wrangler local state and secrets
+.wrangler/
+.dev.vars*
+!.dev.vars.example
+
+# Go and Node.js profiles
+*.prof
+*.pprof
+*.cpuprofile
+*.heapsnapshot
+
+# CocoaPods dependencies of the DeliDev iOS host project
+/apps/delidev/src-tauri/gen/apple/Pods/
