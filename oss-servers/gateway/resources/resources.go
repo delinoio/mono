@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
 var (
@@ -58,6 +60,9 @@ type Record struct {
 	Status                            VideoStatus
 	CancellationRequested             bool
 	OutputFile, ErrorFile             string
+	// Input is set for a file that was uploaded as batch input. A batch can
+	// only start from such a file, because it names the model to authorize.
+	Input *metering.Batch `json:",omitempty"`
 }
 
 type State struct {
@@ -70,11 +75,14 @@ type Request struct {
 	Path, Query, Account string
 	Body                 []byte
 	Managed              bool
-	method, id           string
-	workspace, key       string
-	kind                 Kind
-	refs, cursors        []string
-	binary               bool
+	// Input holds the batch input facts of an upload, or of the file from
+	// which a batch is created.
+	Input          *metering.Batch
+	method, id     string
+	workspace, key string
+	kind           Kind
+	refs, cursors  []string
+	binary         bool
 }
 
 func newID(k Kind, now time.Time) string {
@@ -339,8 +347,14 @@ func (s *State) Prepare(g Grant, method, path, query string, body []byte, now ti
 	if q.kind == Video && data["callback_url"] != nil {
 		return Request{}, ErrInvalid
 	}
-	if q.kind == Batch && q.id == "" && data["input_file_id"] == nil {
-		return Request{}, ErrInvalid
+	if q.kind == Batch && q.id == "" {
+		if data["input_file_id"] == nil {
+			return Request{}, ErrInvalid
+		}
+		// walkRefs below authorizes this reference. A caller cannot use the
+		// facts of a file without it.
+		file, _ := data["input_file_id"].(string)
+		q.Input = s.Records[file].Input
 	}
 	if err := walkRefs(data, func(k Kind, id string) (string, error) {
 		if k == Video && s.Records[id].Status != Completed {
@@ -357,6 +371,19 @@ func (s *State) Prepare(g Grant, method, path, query string, body []byte, now ti
 		}
 	}
 	return q, nil
+}
+
+// CreatesBatch reports whether q starts a batch.
+func (q Request) CreatesBatch() bool {
+	return q.kind == Batch && q.id == "" && q.method == http.MethodPost
+}
+
+// ReadsBatch reports whether q reports or cancels existing batches.
+func (q Request) ReadsBatch() bool { return q.kind == Batch && !q.CreatesBatch() }
+
+// UploadsBatchInput reports whether q uploads a file with the batch purpose.
+func (q Request) UploadsBatchInput() bool {
+	return q.kind == File && q.id == "" && q.method == http.MethodPost && q.Input != nil
 }
 
 // Revalidate rechecks every grant that Prepare resolved for q, immediately

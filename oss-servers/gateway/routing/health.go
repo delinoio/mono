@@ -196,6 +196,15 @@ func (s *State) Quota(c Candidate, now time.Time) Quota {
 	return q
 }
 
+// quotaFor returns the counters that limit a request of this kind.
+func (s *State) quotaFor(c Candidate, tokens TokenQuota, now time.Time) Quota {
+	q := s.Quota(c, now)
+	if tokens == SeparateTokenQuota {
+		q.Tokens = nil
+	}
+	return q
+}
+
 func (q Quota) exhausted(tokens int64) bool {
 	return (q.Requests != nil && *q.Requests <= 0) ||
 		(q.Tokens != nil && (*q.Tokens <= 0 || *q.Tokens < tokens))
@@ -232,6 +241,21 @@ func (s *State) Consume(c Candidate, tokens int64, now time.Time) error {
 	if q.Requests != nil || q.Tokens != nil {
 		s.Quotas[c.quotaID()] = q
 	}
+	return nil
+}
+
+// ConsumeRequest is Consume for a request with SeparateTokenQuota. It takes
+// one request and leaves the token counter as it is, even when that is empty.
+func (s *State) ConsumeRequest(c Candidate, now time.Time) error {
+	q := s.Quota(c, now)
+	if q.Requests == nil {
+		return nil
+	}
+	if *q.Requests <= 0 {
+		return ErrQuota
+	}
+	*q.Requests--
+	s.Quotas[c.quotaID()] = q
 	return nil
 }
 

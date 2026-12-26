@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -268,6 +269,9 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	if !ok || name == "" {
 		return d, routing.ErrNoRoute
 	}
+	if q.Workload != nil {
+		a = batchAlias(cfg, a, q.Workload.Model)
+	}
 	customer := headers.Get("X-Delino-Gateway-Customer")
 	if len(headers.Values("X-Delino-Gateway-Customer")) > 1 || len(headers.Values("X-Delino-Gateway-Priority")) > 1 {
 		return d, errInvalid
@@ -287,6 +291,9 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	}
 	if d.Request.Output < 0 {
 		return d, errInvalid
+	}
+	if q.Workload != nil {
+		d.Request.TokenQuota = routing.SeparateTokenQuota
 	}
 	alias := routing.Alias{Workspace: ws, Name: name, Strategy: a.Strategy, LocalOnly: a.LocalOnly}
 	prices := map[routeIndex]metering.Price{}
@@ -315,7 +322,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		preview.Candidates = candidates
 		return s.Ledger.Preview(preview, now)
 	}
-	var mock bool
+	var mock, unpriced bool
 	for i, planned := range routes {
 		r := planned.route
 		c, price, reason := routeCandidate(s, ws, sp, r, access, q.Operation, now)
@@ -329,9 +336,28 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		if excluded(skip, c) {
 			continue
 		}
-		quote := metering.Estimate(body, d.Request.Output, price)
+		var quote metering.Quote
+		switch {
+		case q.Workload != nil:
+			// A pool can offer the file's model under another upstream name,
+			// which the provider of the file would not run.
+			if c.Model != q.Workload.Model {
+				continue
+			}
+			quote = q.Workload.Quote(price)
+		case q.BatchInput != nil:
+			// The provider charges when a batch runs the file, not for the upload.
+			quote = metering.Quote{Known: true}
+		default:
+			quote = metering.Estimate(body, d.Request.Output, price)
+		}
 		if price.Free && !quote.Known {
 			quote.Known = true
+		}
+		// The reported usage of a batch needs a price, so an unpriced model is
+		// refused even with AllowUnknownPrice. Routing reports a denied grant.
+		if reason == "" && q.Workload != nil && !q.Workload.Priced(price) && c.WithinGrants(access.KeyID, access.Owner, permitted) {
+			reason, unpriced = "unknown_price", true
 		}
 		// Tokenizers can disagree. Check each cap against its own input count
 		// before ranking the survivors using the common request dimensions.
@@ -339,6 +365,10 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		// embedding batch; token quotas still reserve the whole batch.
 		if reason == "" {
 			remaining := s.Routing.Quota(c, now).Tokens
+			// The provider counts batch tokens apart from this quota.
+			if d.Request.TokenQuota == routing.SeparateTokenQuota {
+				remaining = nil
+			}
 			switch {
 			case quote.Input > math.MaxInt64-d.Request.Output || quote.ContextInput > c.Context-d.Request.Output:
 				reason = "context_limit"
@@ -385,6 +415,9 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	}
 	if len(alias.Candidates) == 0 {
 		d.Plan.Denied, d.Plan.Policy = denied, permitted
+		if unpriced {
+			return d, ledger.ErrUnknownPrice
+		}
 		return d, routing.ErrNoRoute
 	}
 	if len(choices) > 0 {
@@ -416,6 +449,48 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	}
 	d.Request.Input = d.Quotes[0].Input
 	return d, nil
+}
+
+// batchAlias plans a batch for the model that its input file names. The
+// provider runs that model whatever the alias routes to, so each route keeps
+// its account and takes the model, with the facts and rates that any alias
+// configures for it. The catalog fills the rest, as for every route.
+func batchAlias(cfg settings, a alias, model string) alias {
+	a.Rules = nil // A rule selects another model.
+	a.Routes = slices.Clone(a.Routes)
+	for i, r := range a.Routes {
+		if r.Model == model {
+			continue
+		}
+		next := r
+		next.Model, next.Version, next.Features, next.Context, next.Price = model, "", nil, 0, metering.Price{}
+		if other, ok := configuredRoute(cfg, r.Provider, r.Key, model); ok {
+			next.Version, next.Features, next.Context, next.Price = other.Version, other.Features, other.Context, other.Price
+		}
+		a.Routes[i] = next
+	}
+	return a
+}
+
+// configuredRoute finds a route to a model of a provider. It prefers the route
+// with the same credential, and reads the aliases in name order.
+func configuredRoute(cfg settings, provider, key, model string) (route, bool) {
+	var found route
+	var ok bool
+	for _, name := range slices.Sorted(maps.Keys(cfg.Aliases)) {
+		for _, r := range cfg.Aliases[name].Routes {
+			if r.Provider != provider || r.Model != model {
+				continue
+			}
+			if r.Key == key {
+				return r, true
+			}
+			if !ok {
+				found, ok = r, true
+			}
+		}
+	}
+	return found, ok
 }
 
 type routePreview struct {

@@ -16,6 +16,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
 
 type Request struct {
@@ -28,6 +30,12 @@ type Request struct {
 	AudioOutput bool
 	// session is the conversation that the body names. Read it with Session.
 	session string
+	// BatchInput is the work that an uploaded batch input file asks the
+	// provider to run. Parse sets it for an upload with the batch purpose.
+	BatchInput *metering.Batch
+	// Workload is the input of the batch that this request creates. The caller
+	// takes it from the authorized input file, because the body names no model.
+	Workload *metering.Batch
 }
 
 var ErrInvalid = errors.New("invalid or unsupported request")
@@ -179,6 +187,10 @@ func Parse(r *http.Request, body []byte) (Request, error) {
 			return Request{}, ErrInvalid
 		}
 		if _, err := q.multipart(params["boundary"], ""); err != nil {
+			var refused BatchInputError
+			if errors.As(err, &refused) {
+				return Request{}, refused
+			}
 			return Request{}, ErrInvalid
 		}
 	} else if ct == "application/json" && q.Path != "/v1/files" && q.Path != "/v1/audio/transcriptions" {
@@ -229,6 +241,8 @@ func (q *Request) multipart(boundary, model string) ([]byte, error) {
 		"/v1/images/edits":         " image image[] mask " + fieldsByPath["/v1/images/edits"] + " ",
 	}[q.Path]
 	seenModel, file := false, false
+	var purpose string
+	var input []byte
 	seen := map[string]bool{}
 	for {
 		part, err := reader.NextRawPart()
@@ -279,13 +293,33 @@ func (q *Request) multipart(boundary, model string) ([]byte, error) {
 			case "file", "image", "image[]":
 				file = true
 			}
-			if _, err = io.Copy(out, part); err != nil {
-				return nil, err
+			if q.Path != "/v1/files" {
+				if _, err = io.Copy(out, part); err != nil {
+					return nil, err
+				}
+				break
+			}
+			// The purpose can follow the file, so keep both until the end.
+			b, err := io.ReadAll(part)
+			if err != nil {
+				return nil, ErrInvalid
+			}
+			switch part.FormName() {
+			case "purpose":
+				purpose = string(b)
+			case "file":
+				input = b
 			}
 		}
 	}
 	if !file {
 		return nil, ErrInvalid
+	}
+	if purpose == batchPurpose {
+		var err error
+		if q.BatchInput, err = readBatchInput(input); err != nil {
+			return nil, err
+		}
 	}
 	q.Images = q.Path == "/v1/images/edits"
 	if model != "" && !seenModel && q.Path != "/v1/files" {
