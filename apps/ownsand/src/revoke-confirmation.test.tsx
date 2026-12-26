@@ -4,12 +4,18 @@ import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import type { Transport } from "@connectrpc/connect";
 import { createConnectQueryKey } from "@connectrpc/connect-query";
 import { QueryClient, type InfiniteData } from "@tanstack/react-query";
-import { InvitationState } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  EnrollmentTokenState,
+  InvitationState,
+} from "@delino/ownsand-protos/v1/common_pb";
 import {
   MemberService,
   type ListInvitationsResponse,
 } from "@delino/ownsand-protos/v1/member_pb";
-import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
+import {
+  DeviceService,
+  type ListEnrollmentTokensResponse,
+} from "@delino/ownsand-protos/v1/device_pb";
 import { toast } from "delino-ui/toast";
 import {
   act,
@@ -123,6 +129,93 @@ test.each([InvitationState.ACCEPTED, InvitationState.EXPIRED])(
 
     expect(state.calls).toBe(0);
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  },
+);
+
+interface EnrollmentTokenTarget {
+  queryClient: QueryClient;
+  state: { calls: number };
+  confirm: HTMLElement;
+  /** Writes a new state for the selected token into the cached list. */
+  changeState: (next: EnrollmentTokenState) => void;
+}
+
+/** Opens the confirmation for the first pending enrollment token. */
+async function openTokenConfirmation(): Promise<EnrollmentTokenTarget> {
+  const { transport, state } = revokeTransport("RevokeEnrollmentToken");
+  const { enrollmentToken } = await createClient(
+    DeviceService,
+    transport,
+  ).createEnrollmentToken({
+    organizationId: MOCK_IDS.acme,
+    ttl: { seconds: 3600n },
+  });
+  const queryClient = new QueryClient();
+  renderConsole(`/orgs/${MOCK_IDS.acme}/enrollment-tokens`, {
+    transport,
+    queryClient,
+  });
+  const prefix = enrollmentToken.slice(0, 8);
+  await press(
+    await screen.findByRole("button", {
+      name: new RegExp(`Revoke.*${prefix}`),
+    }),
+  );
+  const confirm = within(await screen.findByRole("alertdialog")).getByRole(
+    "button",
+    { name: "Revoke token" },
+  );
+  const changeState = (next: EnrollmentTokenState) => {
+    const list = queryClient.getQueryCache().find({
+      queryKey: createConnectQueryKey({
+        schema: DeviceService.method.listEnrollmentTokens,
+        cardinality: "infinite",
+      }),
+      exact: false,
+    });
+    expect(list).toBeDefined();
+    queryClient.setQueryData<InfiniteData<ListEnrollmentTokensResponse>>(
+      list!.queryKey,
+      (data) =>
+        data && {
+          ...data,
+          pages: data.pages.map((page) => ({
+            ...page,
+            tokens: page.tokens.map((token) =>
+              token.tokenPrefix === prefix ? { ...token, state: next } : token,
+            ),
+          })),
+        },
+    );
+  };
+  return { queryClient, state, confirm, changeState };
+}
+
+describe.each([EnrollmentTokenState.USED, EnrollmentTokenState.EXPIRED])(
+  "an enrollment token whose loaded row changes to state %s",
+  (tokenState) => {
+    test("blocks a stale confirmation click before React renders", async () => {
+      const { state, confirm, changeState } = await openTokenConfirmation();
+
+      await act(async () => {
+        changeState(tokenState);
+        // React still shows the old confirmation when this click arrives.
+        expect(confirm.isConnected).toBe(true);
+        fireEvent.click(confirm);
+      });
+
+      expect(state.calls).toBe(0);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    });
+
+    test("closes the open confirmation without a click", async () => {
+      const { state, changeState } = await openTokenConfirmation();
+
+      await act(async () => changeState(tokenState));
+
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(state.calls).toBe(0);
+    });
   },
 );
 
