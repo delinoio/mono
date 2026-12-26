@@ -2,7 +2,7 @@
 
 通过 `sandrun` 命令，你可以在终端或脚本中使用开发会话。该命令还包含供编程智能体使用的 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。
 
-本页介绍的是 `0.0.3` 版本。
+本页介绍的是 `0.1` 版本。
 
 ## 安装和更新
 
@@ -87,6 +87,8 @@ CLI 按以下顺序使用第一个可用的值：
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | 运行命令。                                    |
 | `sandrun session attach [flags] <session-id> <exec-id>`              | 显示由 `exec` 启动的命令的输出和执行结果。    |
 | `sandrun session download <session-id> <guest-path> <local-path>`    | 将文件或目录复制到你的计算机。                |
+| `sandrun session pause <session-id>`                                 | 暂停会话。                                    |
+| `sandrun session resume <session-id>`                                | 将已暂停的会话加入队列以继续运行。            |
 | `sandrun session delete <session-id>`                                | 删除会话，如果会话仍在等待，则将其取消。      |
 
 | 命令     | 标志                      | 默认值 | 作用                           |

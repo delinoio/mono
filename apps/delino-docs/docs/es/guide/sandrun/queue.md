@@ -27,15 +27,19 @@ Una solicitud grande puede esperar mucho tiempo mientras las solicitudes pequeñ
 
 ## Estados de una solicitud
 
-| Estado           | Significado                                                                                                                                  |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| **En cola**      | La solicitud está esperando un ejecutor. Un trabajo de GitHub permanece en este estado hasta que GitHub lo asigna a un ejecutor.             |
-| **Iniciando**    | Una sesión de agente o de desarrollo tiene un entorno aislado y SandRun lo está preparando.                                                  |
-| **En ejecución** | El trabajo o la sesión está en ejecución.                                                                                                    |
-| **Finalizada**   | El trabajo finalizó. SandRun no indica si un trabajo de GitHub se completó correctamente.                                                    |
-| **Cancelada**    | La solicitud finalizó antes de iniciarse por acción de un usuario o del origen del trabajo, o porque se eliminó una opción de configuración. |
-| **Caducada**     | La solicitud superó el tiempo máximo de espera en cola.                                                                                      |
-| **Fallida**      | El ejecutor no pudo iniciarse o se perdió.                                                                                                   |
+| Estado                       | Significado                                                                                                                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **En cola**                  | La solicitud está esperando un ejecutor. Un trabajo de GitHub permanece en este estado hasta que GitHub lo asigna a un ejecutor.                                                 |
+| **Iniciando**                | Una sesión de agente o de desarrollo tiene un entorno aislado y SandRun lo está preparando.                                                                                      |
+| **En ejecución**             | El trabajo o la sesión está en ejecución.                                                                                                                                        |
+| **Pausando**                 | SandRun está pausando una sesión de desarrollo.                                                                                                                                  |
+| **En pausa**                 | El propietario pausó la sesión de desarrollo. No está en la cola.                                                                                                                |
+| **En espera de reanudación** | El propietario reanudó la sesión de desarrollo, que espera en la cola el dispositivo que contiene su entorno aislado.                                                            |
+| **Reanudando**               | La sesión de desarrollo se está reanudando.                                                                                                                                      |
+| **Finalizada**               | El trabajo finalizó. SandRun no indica si un trabajo de GitHub se completó correctamente.                                                                                        |
+| **Cancelada**                | La solicitud finalizó antes de iniciarse por acción de un usuario o del origen del trabajo, o porque se eliminó una opción de configuración.                                     |
+| **Caducada**                 | La solicitud superó el tiempo máximo de espera en cola. Una sesión de desarrollo reanudada no caduca. Cuando se agota su tiempo máximo de espera en cola, vuelve a **En pausa**. |
+| **Fallida**                  | El ejecutor no pudo iniciarse o se perdió.                                                                                                                                       |
 
 ## Motivos de finalización de una solicitud
 
@@ -52,6 +56,7 @@ Una solicitud grande puede esperar mucho tiempo mientras las solicitudes pequeñ
 | **Integración eliminada**                         | Alguien eliminó el vínculo con OwnSand o la instalación de GitHub, o GitHub suspendió la aplicación.                                               | Vuelve a conectarla y a iniciar el trabajo.                                                                   |
 | **Sesión eliminada**                              | Alguien eliminó la sesión de desarrollo o su ejecutor.                                                                                             | —                                                                                                             |
 | **TTL de la sesión agotado**                      | La sesión de desarrollo alcanzó su TTL de inactividad o su TTL máximo.                                                                             | Aumenta los límites de tiempo del perfil.                                                                     |
+| **Error al restaurar**                            | OwnSand no pudo restaurar la sesión de desarrollo en pausa.                                                                                        | Cree una sesión nueva.                                                                                        |
 | **Miembro eliminado**                             | El propietario de la sesión de desarrollo dejó la organización.                                                                                    | —                                                                                                             |
 
 Cuando un ejecutor no consigue iniciarse, SandRun elimina el entorno aislado y vuelve a colocar la solicitud en su posición original en la cola. Tras el tercer intento fallido, la solicitud finaliza.
@@ -71,15 +76,15 @@ Cuando un ejecutor no consigue iniciarse, SandRun elimina el entorno aislado y v
 
 Motivos de finalización de un ejecutor:
 
-| Motivo de finalización               | Causa                                                                                                                                                                                                                                    |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Trabajo completado**               | El trabajo o la sesión finalizó.                                                                                                                                                                                                         |
-| **Ejecutor excedente**               | El grupo tenía más ejecutores en espera que trabajos pendientes, por ejemplo, después de que cancelaras un flujo de trabajo.                                                                                                             |
-| **Ejecutor precalentado recuperado** | SandRun necesitaba la capacidad de un ejecutor precalentado.                                                                                                                                                                             |
-| **Eliminado por el usuario**         | Un propietario o administrador eliminó el ejecutor, o un usuario eliminó la sesión de desarrollo.                                                                                                                                        |
-| **Error de inicio**                  | No se pudo iniciar el entorno aislado o el programa del ejecutor.                                                                                                                                                                        |
-| **Entorno aislado finalizado**       | OwnSand puso fin al entorno aislado. El texto entre paréntesis indica el motivo en OwnSand: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (el dispositivo ya no tiene el entorno aislado) o `CREATE_FAILED`. |
-| **Limpieza**                         | SandRun eliminó el ejecutor porque su perfil, su integración, el vínculo o la solicitud ya no existe.                                                                                                                                    |
+| Motivo de finalización               | Causa                                                                                                                                                                                                                                                      |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Trabajo completado**               | El trabajo o la sesión finalizó.                                                                                                                                                                                                                           |
+| **Ejecutor excedente**               | El grupo tenía más ejecutores en espera que trabajos pendientes, por ejemplo, después de que cancelaras un flujo de trabajo.                                                                                                                               |
+| **Ejecutor precalentado recuperado** | SandRun necesitaba la capacidad de un ejecutor precalentado.                                                                                                                                                                                               |
+| **Eliminado por el usuario**         | Un propietario o administrador eliminó el ejecutor, o un usuario eliminó la sesión de desarrollo.                                                                                                                                                          |
+| **Error de inicio**                  | No se pudo iniciar el entorno aislado o el programa del ejecutor.                                                                                                                                                                                          |
+| **Entorno aislado finalizado**       | OwnSand puso fin al entorno aislado. El texto entre paréntesis indica el motivo en OwnSand: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (el dispositivo ya no tiene el entorno aislado), `CREATE_FAILED` o `RESTORE_FAILED`. |
+| **Limpieza**                         | SandRun eliminó el ejecutor porque su perfil, su integración, el vínculo o la solicitud ya no existe.                                                                                                                                                      |
 
 ## Cancelar una solicitud
 

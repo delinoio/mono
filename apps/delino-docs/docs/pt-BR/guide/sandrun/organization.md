@@ -9,6 +9,7 @@ Uma organização no SandRun tem seus próprios membros, chaves, configurações
 | Ver membros, perfis, integrações, solicitações, executores, dispositivos e eventos de auditoria | Sim          | Sim           | Sim            |
 | Criar sessões de desenvolvimento e chaves de API pessoais                                       | Sim          | Sim           | Sim            |
 | Executar comandos e copiar arquivos em uma sessão de desenvolvimento                            | Próprias     | Próprias      | Próprias       |
+| Pausar e retomar uma sessão de desenvolvimento                                                  | Próprias     | Próprias      | Próprias       |
 | Excluir uma sessão de desenvolvimento                                                           | Todas        | Todas         | Só as próprias |
 | Cancelar solicitações e excluir executores                                                      | Sim          | Sim           | Não            |
 | Alterar perfis de executor                                                                      | Sim          | Sim           | Não            |
@@ -59,7 +60,7 @@ Para substituir uma chave, crie uma nova, faça seus programas usarem a nova e s
 
 ## Limitar as sessões de desenvolvimento por usuário
 
-Por padrão, um membro pode criar qualquer número de sessões de desenvolvimento. Para definir um limite, abra **Configurações**, insira um número em **Limite por usuário** e selecione **Salvar limite**. O limite inclui as sessões que estão na fila, em inicialização ou em execução. Reduzir o limite não encerra as sessões existentes. Para remover o limite, limpe o campo e salve.
+Por padrão, um membro pode criar qualquer número de sessões de desenvolvimento. Para definir um limite, abra **Configurações**, insira um número em **Limite por usuário** e selecione **Salvar limite**. O limite inclui todas as sessões que ainda não terminaram, inclusive as que estão na fila ou em pausa. Reduzir o limite não encerra as sessões existentes. Para remover o limite, limpe o campo e salve.
 
 ## Eventos de auditoria
 

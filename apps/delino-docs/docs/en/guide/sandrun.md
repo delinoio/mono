@@ -42,7 +42,7 @@ All work follows the same path:
 - GitHub Actions jobs need a GitHub organization on github.com. SandRun does not support repositories of personal accounts or GitHub Enterprise Server.
 - Agent sessions need a vendor plan that includes self-hosted runners. OpenAI Codex sessions are not available. The console lists OpenAI Codex as a vendor, but you cannot save a runner profile for it.
 - The CLI uses a personal API key, which works only for dev sessions. Use the console for everything else. See [CLI reference](/guide/sandrun/cli).
-- Dev sessions have no interactive terminal and no standard input. You cannot pause them or forward a port.
+- Dev sessions have no interactive terminal and no standard input. You cannot forward a port.
 - SandRun does not stop running work to make room for work with a higher priority.
 - SandRun sends no notifications and has no public webhook.
 

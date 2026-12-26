@@ -70,20 +70,20 @@ SandRun 已尝试三次。控制台不显示具体原因。请在 OwnSand 中使
 
 ## CLI 和开发会话
 
-| 消息                                                                               | 原因和解决方法                                                                                 |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `not signed in: run 'sandrun login' or set SANDRUN_API_KEY`                        | 当前终端中未设置 `SANDRUN_API_KEY` 变量。                                                      |
-| `logto: the tenant endpoint and the application ID are required ...`               | 此版本不支持 `sandrun login`。请使用 API 密钥。请参阅 [CLI 参考](/zh-Hans/guide/sandrun/cli)。 |
-| `unauthenticated: invalid personal API key`                                        | 密钥不正确、已过期或已被撤销。请创建新密钥。                                                   |
-| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | 该命令需要登录。请使用控制台。                                                                 |
-| `not_found: organization not found`                                                | 密钥属于另一个组织，或者你已不再是该组织的成员。请检查 `--org` 和 `SANDRUN_ORG`。              |
-| `this command needs an organization: ...`                                          | 请运行 `sandrun org use <organization-id>`。                                                   |
-| `no dev session profile is named "..."`                                            | 请使用 `sandrun session profiles` 列出的名称。该列表不显示其他类型任务的配置。                 |
-| `the per-user dev session limit of the organization is reached`                    | 请删除不再需要的会话，或请管理员提高上限。                                                     |
-| `the dev session is not RUNNING`                                                   | 会话正在等待、正在启动或已结束。请运行 `sandrun session get <session-id>`。                    |
-| `only the session owner can run commands and transfer files`                       | 你无法使用其他成员的会话。请创建自己的会话。                                                   |
-| `the command could not start (program-not-found): ...`                             | 镜像中没有该程序，或该程序不在 `PATH` 中。对于 Shell 命令，请使用 `sh -c`。                    |
-| `rate limit exceeded; retry in ... s`                                              | 使用 API 密钥的失败尝试次数过多。请检查密钥，稍等片刻后重试。                                  |
+| 消息                                                                               | 原因和解决方法                                                                                                                                        |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'sandrun login' or set SANDRUN_API_KEY`                        | 当前终端中未设置 `SANDRUN_API_KEY` 变量。                                                                                                             |
+| `logto: the tenant endpoint and the application ID are required ...`               | 此版本不支持 `sandrun login`。请使用 API 密钥。请参阅 [CLI 参考](/zh-Hans/guide/sandrun/cli)。                                                        |
+| `unauthenticated: invalid personal API key`                                        | 密钥不正确、已过期或已被撤销。请创建新密钥。                                                                                                          |
+| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | 该命令需要登录。请使用控制台。                                                                                                                        |
+| `not_found: organization not found`                                                | 密钥属于另一个组织，或者你已不再是该组织的成员。请检查 `--org` 和 `SANDRUN_ORG`。                                                                     |
+| `this command needs an organization: ...`                                          | 请运行 `sandrun org use <organization-id>`。                                                                                                          |
+| `no dev session profile is named "..."`                                            | 请使用 `sandrun session profiles` 列出的名称。该列表不显示其他类型任务的配置。                                                                        |
+| `the per-user dev session limit of the organization is reached`                    | 请删除不再需要的会话，或请管理员提高上限。                                                                                                            |
+| `the dev session is not RUNNING`                                                   | 会话正在等待、正在启动、已暂停或已结束。请运行 `sandrun session get <session-id>`。要继续已暂停的会话，请运行 `sandrun session resume <session-id>`。 |
+| `only the session owner can run commands and transfer files`                       | 你无法使用其他成员的会话。请创建自己的会话。                                                                                                          |
+| `the command could not start (program-not-found): ...`                             | 镜像中没有该程序，或该程序不在 `PATH` 中。对于 Shell 命令，请使用 `sh -c`。                                                                           |
+| `rate limit exceeded; retry in ... s`                                              | 使用 API 密钥的失败尝试次数过多。请检查密钥，稍等片刻后重试。                                                                                         |
 
 ## 同步和下载
 

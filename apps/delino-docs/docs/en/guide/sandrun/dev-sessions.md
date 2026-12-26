@@ -2,7 +2,7 @@
 
 A dev session is a sandbox for one user. You copy your working files into it, run builds and tests on another system, and download the results. For example, you can test a macOS build from a Linux computer.
 
-You use dev sessions with the [CLI](/guide/sandrun/cli), the [MCP server](/guide/sandrun/mcp) for coding agents or the [Go SDK](/guide/sandrun/go-sdk). In the console, you can list and delete sessions, but you cannot see their commands, output or files.
+You use dev sessions with the [CLI](/guide/sandrun/cli), the [MCP server](/guide/sandrun/mcp) for coding agents or the [Go SDK](/guide/sandrun/go-sdk). In the console, you can list, pause, resume and delete sessions, but you cannot see their commands, output or files.
 
 ## Before you start
 
@@ -27,15 +27,19 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 
 A session has these states:
 
-| State      | Meaning                                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------ |
-| `queued`   | The session is waiting for free capacity on a device.                                      |
-| `starting` | SandRun is preparing the sandbox.                                                          |
-| `running`  | You can run commands and copy files.                                                       |
-| `ended`    | You deleted the session, or it reached a time limit.                                       |
-| `canceled` | The session was deleted before it started, or its profile or the OwnSand link was removed. |
-| `expired`  | The session waited longer than the maximum queue wait.                                     |
-| `failed`   | The sandbox could not start, no device can run the profile, or the sandbox was lost.       |
+| State           | Meaning                                                                                                                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `queued`        | The session is waiting for free capacity on a device.                                                                        |
+| `starting`      | SandRun is preparing the sandbox.                                                                                            |
+| `running`       | You can run commands and copy files.                                                                                         |
+| `pausing`       | SandRun is pausing the session.                                                                                              |
+| `paused`        | The session is paused. It keeps its files and processes, but you cannot run commands or copy files.                          |
+| `resume-queued` | You resumed the session, and it is waiting until its device can continue it.                                                 |
+| `resuming`      | The session is continuing.                                                                                                   |
+| `ended`         | You deleted the session, or it reached a time limit.                                                                         |
+| `canceled`      | The session was deleted before it started, or its profile or the OwnSand link was removed.                                   |
+| `expired`       | The session waited longer than the maximum queue wait.                                                                       |
+| `failed`        | The sandbox could not start, no device can run the profile, a paused session could not be restored, or the sandbox was lost. |
 
 `sandrun session get <session-id>` shows the state in the form `REQUEST_STATE_RUNNING`. For a session that has ended, `end_reason` gives the cause. [Queue and runners](/guide/sandrun/queue) explains all reasons.
 
@@ -122,6 +126,27 @@ The first path is in the guest: an absolute path, or a path in the workspace. Th
 
 The limits are 500 MiB for each file and 2 GiB in total. To download more, compress or split the files in the session.
 
+## Pause and resume the session
+
+```sh
+sandrun session pause <session-id>
+```
+
+Pausing keeps the files and the running commands of the session. The commands continue when you resume it:
+
+```sh
+sandrun session resume <session-id>
+sandrun session wait --timeout 10m <session-id>
+```
+
+In the console, select **Pause** or **Resume** on the **Dev sessions** page. Only the owner of a session can pause and resume it.
+
+- Both commands return immediately. You can resume the session when its state is `paused`.
+- A resumed session waits in the queue with the priority and the maximum queue wait of its profile. It can continue only on the device that holds its sandbox.
+- If the maximum queue wait ends first, the session is `paused` again, and you can run `resume` again. `wait` does not end while the session is `paused`, so set `--timeout`.
+- The **Idle TTL** does not run while the session is paused, but the **Maximum TTL** does.
+- A paused session still counts toward the limit of sessions per user. It also uses capacity on its device, and it does not survive a restart of the device or its agent. See [Pause and resume in OwnSand](/guide/ownsand/sandboxes#pause).
+
 ## Delete the session
 
 ```sh
@@ -133,15 +158,16 @@ This deletes all files and stops all running commands in the session. You can al
 If you do not delete the session, OwnSand deletes it when it reaches one of the profile's limits:
 
 - the **Idle TTL**, if no command runs and nobody copies files during that time
-- the **Maximum TTL** after the sandbox was created, even if a command is running
+- the **Maximum TTL** after the sandbox was created, even if a command is running or the session is paused. A profile can have no maximum TTL.
 
-A session does not end when you close the terminal. To see your sessions, run `sandrun session list`. You cannot pause a session or extend its time limits.
+A session does not end when you close the terminal. To see your sessions, run `sandrun session list`. You cannot extend the time limits of a session.
 
 ## Who can use a session
 
 | Action                                              | Session owner | Organization owner and admin | Other members |
 | --------------------------------------------------- | ------------- | ---------------------------- | ------------- |
 | Run commands, copy and download files               | Yes           | No                           | No            |
+| Pause and resume the session                        | Yes           | No                           | No            |
 | See the session, its label, its state and its owner | Yes           | Yes                          | Yes           |
 | Delete the session                                  | Yes           | Yes                          | No            |
 

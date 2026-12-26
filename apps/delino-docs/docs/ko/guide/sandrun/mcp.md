@@ -146,7 +146,7 @@ Fix the test, run it there until it passes, and delete the session at the end.
 
 ## 에이전트가 중지되면
 
-개발 세션은 MCP 서버에 의존하지 않습니다. 에이전트나 서버가 중지되더라도 누군가 세션을 삭제하거나 시간 제한에 도달할 때까지 세션은 계속 실행됩니다. 새 대화에서 에이전트는 `list_sessions`로 이 세션을 찾을 수 있습니다.
+개발 세션은 MCP 서버에 의존하지 않습니다. 에이전트나 서버가 중지되더라도 누군가 세션을 삭제하거나 시간 제한에 도달할 때까지 세션은 계속 실행됩니다. 새 대화에서 에이전트는 `list_sessions`로 이 세션을 찾을 수 있습니다. MCP 서버에는 세션을 일시 중지하거나 재개하는 도구가 없습니다. [CLI](/ko/guide/sandrun/cli)나 콘솔을 사용하세요.
 
 진행 중인 `sync` 또는 `download`는 서버와 함께 중지됩니다. 다음 `sync`가 빠진 파일을 전송합니다.
 

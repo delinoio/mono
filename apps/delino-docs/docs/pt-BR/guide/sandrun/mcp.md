@@ -146,7 +146,7 @@ Se você usa esse fluxo de trabalho com frequência, descreva-o no arquivo de in
 
 ## Quando o agente para
 
-As sessões de desenvolvimento não dependem do servidor MCP. Se o agente ou o servidor dele parar, a sessão continuará até que alguém a exclua ou que um limite de tempo a encerre. Em uma nova conversa, o agente pode encontrá-la com `list_sessions`.
+As sessões de desenvolvimento não dependem do servidor MCP. Se o agente ou o servidor dele parar, a sessão continuará até que alguém a exclua ou que um limite de tempo a encerre. Em uma nova conversa, o agente pode encontrá-la com `list_sessions`. O servidor MCP não tem ferramentas para pausar ou retomar uma sessão. Use a [CLI](/pt-BR/guide/sandrun/cli) ou o console.
 
 Uma operação de `sync` ou `download` ainda em andamento é interrompida quando o servidor para. A próxima operação de `sync` envia os arquivos que faltam.
 

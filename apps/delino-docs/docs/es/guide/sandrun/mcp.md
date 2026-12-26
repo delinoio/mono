@@ -146,7 +146,7 @@ Si usas este flujo de trabajo con frecuencia, descríbelo en el archivo de instr
 
 ## Cuando el agente se detiene
 
-Las sesiones de desarrollo no dependen del servidor MCP. Si el agente o su servidor se detienen, la sesión continúa hasta que alguien la elimina o se alcanza un límite de tiempo. En una conversación nueva, el agente puede encontrarla con `list_sessions`.
+Las sesiones de desarrollo no dependen del servidor MCP. Si el agente o su servidor se detienen, la sesión continúa hasta que alguien la elimina o se alcanza un límite de tiempo. En una conversación nueva, el agente puede encontrarla con `list_sessions`. El servidor MCP no tiene herramientas para pausar o reanudar una sesión. Use la [CLI](/es/guide/sandrun/cli) o la consola.
 
 Si una operación de `sync` o `download` sigue activa, se detiene junto con el servidor. La siguiente llamada a `sync` envía los archivos que faltan.
 

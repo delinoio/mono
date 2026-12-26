@@ -2,7 +2,7 @@
 
 Eine Entwicklungssitzung ist eine Sandbox für einen einzelnen Benutzer. Sie kopieren Ihre Arbeitsdateien hinein, führen Builds und Tests auf einem anderen System aus und laden die Ergebnisse herunter. So können Sie beispielsweise einen macOS-Build von einem Linux-Computer aus testen.
 
-Sie nutzen Entwicklungssitzungen mit der [CLI](/de/guide/sandrun/cli), dem [MCP-Server](/de/guide/sandrun/mcp) für Coding-Agenten oder dem [Go SDK](/de/guide/sandrun/go-sdk). In der Konsole können Sie Sitzungen auflisten und löschen, aber keine Befehle, Ausgaben oder Dateien einsehen.
+Sie nutzen Entwicklungssitzungen mit der [CLI](/de/guide/sandrun/cli), dem [MCP-Server](/de/guide/sandrun/mcp) für Coding-Agenten oder dem [Go SDK](/de/guide/sandrun/go-sdk). In der Konsole können Sie Sitzungen auflisten, pausieren, fortsetzen und löschen, aber keine Befehle, Ausgaben oder Dateien einsehen.
 
 ## Bevor Sie beginnen
 
@@ -27,15 +27,19 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 
 Eine Sitzung kann folgende Status haben:
 
-| Status     | Bedeutung                                                                                                               |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `queued`   | Die Sitzung wartet auf freie Kapazität auf einem Gerät.                                                                 |
-| `starting` | SandRun bereitet die Sandbox vor.                                                                                       |
-| `running`  | Sie können Befehle ausführen und Dateien kopieren.                                                                      |
-| `ended`    | Sie haben die Sitzung gelöscht, oder sie hat ein Zeitlimit erreicht.                                                    |
-| `canceled` | Die Sitzung wurde vor dem Start gelöscht oder ihr Profil oder die OwnSand-Verknüpfung wurde entfernt.                   |
-| `expired`  | Die Sitzung hat die maximale Wartezeit in der Warteschlange überschritten.                                              |
-| `failed`   | Die Sandbox konnte nicht gestartet werden, kein Gerät kann das Profil ausführen oder die Sandbox ist verloren gegangen. |
+| Status          | Bedeutung                                                                                                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `queued`        | Die Sitzung wartet auf freie Kapazität auf einem Gerät.                                                                                                                               |
+| `starting`      | SandRun bereitet die Sandbox vor.                                                                                                                                                     |
+| `running`       | Sie können Befehle ausführen und Dateien kopieren.                                                                                                                                    |
+| `pausing`       | SandRun pausiert die Sitzung.                                                                                                                                                         |
+| `paused`        | Die Sitzung ist pausiert. Dateien und Prozesse bleiben erhalten, aber Sie können keine Befehle ausführen und keine Dateien kopieren.                                                  |
+| `resume-queued` | Sie haben die Sitzung fortgesetzt, und sie wartet, bis ihr Gerät sie weiter ausführen kann.                                                                                           |
+| `resuming`      | Die Sitzung wird fortgesetzt.                                                                                                                                                         |
+| `ended`         | Sie haben die Sitzung gelöscht, oder sie hat ein Zeitlimit erreicht.                                                                                                                  |
+| `canceled`      | Die Sitzung wurde vor dem Start gelöscht oder ihr Profil oder die OwnSand-Verknüpfung wurde entfernt.                                                                                 |
+| `expired`       | Die Sitzung hat die maximale Wartezeit in der Warteschlange überschritten.                                                                                                            |
+| `failed`        | Die Sandbox konnte nicht gestartet werden, kein Gerät kann das Profil ausführen, eine pausierte Sitzung konnte nicht wiederhergestellt werden oder die Sandbox ist verloren gegangen. |
 
 `sandrun session get <session-id>` zeigt den Status in der Form `REQUEST_STATE_RUNNING` an. Bei einer beendeten Sitzung gibt `end_reason` den Grund an. Unter [Warteschlange und Runner](/de/guide/sandrun/queue) werden alle Gründe erklärt.
 
@@ -122,6 +126,27 @@ Der erste Pfad befindet sich auf dem Gastsystem: ein absoluter Pfad oder ein Pfa
 
 Die Limits liegen bei 500 MiB pro Datei und 2 GiB insgesamt. Um mehr herunterzuladen, komprimieren Sie die Dateien in der Sitzung oder teilen Sie sie dort auf.
 
+## Sitzung pausieren und fortsetzen
+
+```sh
+sandrun session pause <session-id>
+```
+
+Beim Pausieren bleiben die Dateien und die laufenden Befehle der Sitzung erhalten. Die Befehle laufen weiter, wenn Sie die Sitzung fortsetzen:
+
+```sh
+sandrun session resume <session-id>
+sandrun session wait --timeout 10m <session-id>
+```
+
+Wählen Sie in der Konsole auf der Seite **Entwicklungssitzungen** die Option **Pausieren** oder **Fortsetzen**. Nur der Inhaber einer Sitzung kann sie pausieren und fortsetzen.
+
+- Beide Befehle kehren sofort zurück. Sie können die Sitzung fortsetzen, wenn ihr Status `paused` ist.
+- Eine fortgesetzte Sitzung wartet mit der Priorität und der maximalen Wartezeit ihres Profils in der Warteschlange. Sie kann nur auf dem Gerät weiterlaufen, auf dem sich ihre Sandbox befindet.
+- Läuft vorher die maximale Wartezeit ab, ist die Sitzung wieder `paused`, und Sie können `resume` erneut ausführen. `wait` endet nicht, solange die Sitzung `paused` ist. Legen Sie daher `--timeout` fest.
+- Die **Leerlauf-TTL** läuft während der Pause nicht weiter, die **Maximale TTL** dagegen schon.
+- Eine pausierte Sitzung zählt weiterhin für das Sitzungslimit pro Nutzer. Außerdem belegt sie Kapazität auf ihrem Gerät und geht verloren, wenn das Gerät oder sein Agent neu startet. Siehe [Pausieren und fortsetzen in OwnSand](/de/guide/ownsand/sandboxes#pause).
+
 ## Sitzung löschen
 
 ```sh
@@ -133,15 +158,16 @@ Dadurch werden alle Dateien der Sitzung gelöscht und alle laufenden Befehle ges
 Wenn Sie die Sitzung nicht löschen, löscht OwnSand sie, sobald eines der folgenden Limits des Profils erreicht ist:
 
 - die **Leerlauf-TTL**, wenn während dieser Zeit kein Befehl läuft und niemand Dateien kopiert
-- die **Maximale TTL** ab der Erstellung der Sandbox, auch wenn gerade ein Befehl läuft
+- die **Maximale TTL** ab der Erstellung der Sandbox, auch wenn gerade ein Befehl läuft oder die Sitzung pausiert ist. Ein Profil kann auch keine maximale TTL haben.
 
-Eine Sitzung endet nicht, wenn Sie das Terminal schließen. Um Ihre Sitzungen anzuzeigen, führen Sie `sandrun session list` aus. Sie können eine Sitzung weder pausieren noch ihre Zeitlimits verlängern.
+Eine Sitzung endet nicht, wenn Sie das Terminal schließen. Um Ihre Sitzungen anzuzeigen, führen Sie `sandrun session list` aus. Die Zeitlimits einer Sitzung lassen sich nicht verlängern.
 
 ## Wer kann eine Sitzung nutzen?
 
 | Aktion                                                | Sitzungsinhaber | Organisationsinhaber und Administratoren | Andere Mitglieder |
 | ----------------------------------------------------- | --------------- | ---------------------------------------- | ----------------- |
 | Befehle ausführen, Dateien kopieren und herunterladen | Ja              | Nein                                     | Nein              |
+| Sitzung pausieren und fortsetzen                      | Ja              | Nein                                     | Nein              |
 | Sitzung, Bezeichnung, Status und Inhaber sehen        | Ja              | Ja                                       | Ja                |
 | Sitzung löschen                                       | Ja              | Ja                                       | Nein              |
 

@@ -9,6 +9,7 @@ Una organización de SandRun tiene sus propios miembros, claves, ajustes e histo
 | Ver miembros, perfiles, integraciones, solicitudes, ejecutores, dispositivos y eventos de auditoría | Sí          | Sí            | Sí               |
 | Crear sesiones de desarrollo y claves de API personales                                             | Sí          | Sí            | Sí               |
 | Ejecutar comandos y copiar archivos en una sesión de desarrollo                                     | Propias     | Propias       | Propias          |
+| Pausar y reanudar una sesión de desarrollo                                                          | Propias     | Propias       | Propias          |
 | Eliminar una sesión de desarrollo                                                                   | Todas       | Todas         | Solo las propias |
 | Cancelar solicitudes y eliminar ejecutores                                                          | Sí          | Sí            | No               |
 | Modificar perfiles de ejecutor                                                                      | Sí          | Sí            | No               |
@@ -59,7 +60,7 @@ Para sustituir una clave, crea una nueva, haz que tus programas la usen y, a con
 
 ## Limitar las sesiones de desarrollo de cada usuario
 
-De forma predeterminada, un miembro puede crear un número ilimitado de sesiones de desarrollo. Para establecer un límite, abre **Configuración**, introduce un número en **Límite por usuario** y selecciona **Guardar límite**. El límite incluye las sesiones en cola, en proceso de inicio o en ejecución. Reducir el límite no finaliza las sesiones existentes. Para eliminar el límite, borra el contenido del campo y guarda los cambios.
+De forma predeterminada, un miembro puede crear un número ilimitado de sesiones de desarrollo. Para establecer un límite, abre **Configuración**, introduce un número en **Límite por usuario** y selecciona **Guardar límite**. El límite incluye todas las sesiones que no han finalizado, también las que están en cola o en pausa. Reducir el límite no finaliza las sesiones existentes. Para eliminar el límite, borra el contenido del campo y guarda los cambios.
 
 ## Eventos de auditoría
 

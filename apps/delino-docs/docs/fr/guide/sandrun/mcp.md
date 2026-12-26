@@ -146,7 +146,7 @@ Si vous utilisez souvent cette procédure, décrivez-la dans le fichier d’inst
 
 ## Lorsque l’agent s’arrête
 
-Les sessions de développement ne dépendent pas du serveur MCP. Si l’agent ou son serveur s’arrête, la session se poursuit jusqu’à ce que quelqu’un la supprime ou qu’une limite de durée y mette fin. Dans une nouvelle conversation, l’agent peut la retrouver avec `list_sessions`.
+Les sessions de développement ne dépendent pas du serveur MCP. Si l’agent ou son serveur s’arrête, la session se poursuit jusqu’à ce que quelqu’un la supprime ou qu’une limite de durée y mette fin. Dans une nouvelle conversation, l’agent peut la retrouver avec `list_sessions`. Le serveur MCP ne propose aucun outil pour mettre une session en pause ou la reprendre. Utilisez la [CLI](/fr/guide/sandrun/cli) ou la console.
 
 Toute opération `sync` ou `download` encore en cours s’arrête en même temps que le serveur. Le prochain appel à `sync` envoie les fichiers manquants.
 
