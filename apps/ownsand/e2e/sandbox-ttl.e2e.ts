@@ -124,7 +124,7 @@ describe("sandbox create TTLs", () => {
       label: MAX_TTL,
       draft: "169",
       correction: "168",
-      error: "The maximum TTL is at most 7 days (168 hours).",
+      error: "The maximum TTL cannot exceed 7 days (168 hours).",
       idleSeconds: 3_600n,
       maxSeconds: 604_800n,
     },

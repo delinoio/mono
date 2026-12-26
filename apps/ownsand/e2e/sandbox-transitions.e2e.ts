@@ -47,7 +47,7 @@ describe("sandbox transitions", () => {
       sandboxId: MOCK_IDS.runningSandbox,
       initialState: "Running",
       finalState: "Paused",
-      completion: "The sandbox is paused.",
+      completion: "Sandbox paused.",
     },
     {
       action: "Resume",
@@ -55,7 +55,7 @@ describe("sandbox transitions", () => {
       sandboxId: MOCK_IDS.pausedSandbox,
       initialState: "Paused",
       finalState: "Running",
-      completion: "The sandbox is running.",
+      completion: "Sandbox is running.",
     },
   ]) {
     const requested = `${action} requested. Check the sandbox status.`;

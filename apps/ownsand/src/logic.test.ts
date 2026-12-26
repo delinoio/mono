@@ -549,7 +549,7 @@ describe("formatting and form rules", () => {
     expect(ttlErrors({ ...noMax, idleMinutes: 10_080 })).toEqual({});
     for (const idleMinutes of [10_081, Infinity]) {
       expect(ttlErrors({ ...noMax, idleMinutes })).toEqual({
-        idle: "Without a maximum TTL, the idle TTL is at most 7 days (10,080 minutes).",
+        idle: "Without a maximum TTL, the idle TTL cannot exceed 7 days (10,080 minutes).",
       });
     }
     for (const idleMinutes of [null, 0]) {

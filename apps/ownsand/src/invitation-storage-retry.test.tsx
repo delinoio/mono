@@ -116,7 +116,7 @@ describe("invitation route while local storage is blocked", () => {
     expect(
       await screen.findByRole("button", { name: "Sign in to accept" }),
     ).toBeTruthy();
-    expect(screen.queryByText(/needs an invitation link/)).toBeNull();
+    expect(screen.queryByText(/need an invitation link/)).toBeNull();
   });
 
   test("Try again after a reload reaches the accept step for a signed-in user", async () => {
@@ -175,6 +175,6 @@ describe("invitation route controls after the storage retry change", () => {
 
   test("a visit without a link and without a stored secret shows the missing-link message", async () => {
     renderAt("/invitations/accept", authValue({}));
-    expect(await screen.findByText(/needs an invitation link/)).toBeTruthy();
+    expect(await screen.findByText(/need an invitation link/)).toBeTruthy();
   });
 });

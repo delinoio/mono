@@ -28,7 +28,7 @@ describe("failed pages", () => {
     }, `/orgs/${UNKNOWN_ORG}/sandboxes`);
 
     await expect(
-      screen.getByText("It was not found", { exact: false }),
+      screen.getByText("This item was not found", { exact: false }),
     ).toBeVisible();
     await expect(screen.getByRole("button", "Try again")).toBeHidden();
     await expect(screen.getByText("Choose an organization")).toBeVisible();
@@ -58,7 +58,7 @@ describe("failed pages", () => {
     }, `/orgs/${ACME}/devices/${UNKNOWN_DEVICE}`);
 
     await expect(
-      screen.getByText("It was not found", { exact: false }),
+      screen.getByText("This item was not found", { exact: false }),
     ).toBeVisible();
     await expect(screen.getByRole("button", "Try again")).toBeHidden();
 
