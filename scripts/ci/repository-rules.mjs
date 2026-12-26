@@ -556,14 +556,28 @@ export function checkSecretConfigFiles(repo) {
   return problems;
 }
 
-// Relative Markdown link targets of a document, without code spans and
-// fenced code blocks.
+// Relative Markdown link targets of a document: the destinations of inline
+// links and of link reference definitions, without code spans and code blocks.
 export function markdownLinks(text) {
-  const stripped = text
-    .replace(/```[\s\S]*?```/g, "")
-    .replace(/`[^`\n]*`/g, "");
-  return [...stripped.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)]
-    .map((match) => match[1])
+  const paragraphs = [];
+  // A setext heading must not add a second copy of its links.
+  const body = stripLiteralBlocks(text, { paragraphs, setextAsAtx: false });
+  // An escape keeps its backtick from opening a code span.
+  const prose = body.replace(headingLiteral, (literal) =>
+    literal.startsWith("\\") ? literal : "",
+  );
+  const targets = [...prose.matchAll(inlineLink)].map((match) => match[1]);
+  // Definitions stand at the start of a paragraph, one after another.
+  for (const lines of paragraphs) {
+    const paragraph = lines.join("\n");
+    linkDefinitionBlock.lastIndex = 0;
+    let definition;
+    while ((definition = linkDefinitionBlock.exec(paragraph))) {
+      targets.push(definition[1]);
+    }
+  }
+  return targets
+    .map((target) => target.replace(/^<(.*)>$/, "$1"))
     .filter((target) => !/^[a-z][a-z0-9+.-]*:/i.test(target));
 }
 
@@ -582,6 +596,11 @@ const tableDelimiter = /^\|?(?: *:?-+:? *(?:\||$))+$/;
 const footnoteDefinition = /^\[\^[^\]\s]+\]:/;
 const linkDefinition =
   /^\[(?:\\.|[^\[\]\\])+\]: *(?:<[^<>]*>|\S+)(?: +(?:"[^"]*"|'[^']*'|\([^()]*\)))?$/;
+// A link reference definition at a position of a paragraph, with its
+// destination as the group. The destination and the title can each start on the
+// next line. A label that starts with `^` is a footnote.
+const linkDefinitionBlock =
+  /\[(?!\^)(?:\\.|[^\[\]\\])+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|[^\s<]\S*)(?:(?:[ \t]+|[ \t]*\n)(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*(?:\n|$)/y;
 // The raw HTML blocks of CommonMark with the line that ends each. Without an
 // end pattern a blank line ends the block.
 const htmlBlocks = [
@@ -637,8 +656,12 @@ function setextTitle(lines) {
 // opening character at least as often. A fenced block without one runs to the
 // end of its list item or blockquote, and otherwise of the document. Only as
 // much of the CommonMark block structure is tracked as decides those
-// boundaries.
-function stripLiteralBlocks(text) {
+// boundaries. `paragraphs` receives the lines of each paragraph without their
+// container markers.
+function stripLiteralBlocks(
+  text,
+  { paragraphs = [], setextAsAtx = true } = {},
+) {
   const kept = [];
   // The open containers, outermost first: 0 for a blockquote, otherwise the
   // content column of a list item.
@@ -685,6 +708,7 @@ function stripLiteralBlocks(text) {
         rest.trim() !== "" &&
         !blockStarts.some((pattern) => pattern.test(rest))
       ) {
+        title.push(rest.trim());
         kept.push(line);
         continue;
       }
@@ -749,11 +773,17 @@ function stripLiteralBlocks(text) {
     }
     if (!paragraph) {
       title = [];
+      paragraphs.push(title);
       titleStart = kept.length;
     }
     const underline = paragraph && setextUnderline.test(rest);
     // Like the ATX headings, only headings outside lists and blockquotes count.
-    if (underline && containers.length === 0 && index > frontMatterEnd) {
+    if (
+      setextAsAtx &&
+      underline &&
+      containers.length === 0 &&
+      index > frontMatterEnd
+    ) {
       const heading = setextTitle(title);
       // The closing `#` keeps a `#` at the end of the text.
       if (heading) kept.splice(titleStart, 0, `# ${heading} #`);
@@ -772,9 +802,16 @@ function stripLiteralBlocks(text) {
 // A backslash escape, a code span or a backtick run that opens none. Their
 // content is never link syntax.
 const headingLiteral = /\\[!-/:-@[-`{-~]|(`+)(?:.*?[^`]\1(?!`))?/g;
-// An inline destination with an optional title, in its parentheses. A
-// destination holds balanced parentheses or stands in angle brackets.
-const linkDestination = String.raw`\(\s*(?:<[^<>]*>|(?:[^\s()]|\((?:[^\s()])*\))*)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`;
+// One character of a bare destination, or a group in balanced parentheses, to
+// the three levels of nesting that CommonMark requires at least.
+let destinationPart = String.raw`(?:\\\S|[^\s()\\])`;
+for (let level = 0; level < 3; level += 1) {
+  destinationPart = String.raw`(?:\\\S|[^\s()\\]|\(${destinationPart}*\))`;
+}
+// An inline destination with an optional title, in its parentheses. The group
+// is the destination, which is bare or stands in angle brackets.
+const linkDestination = String.raw`\(\s*(<[^<>\n]*>|(?!<)${destinationPart}*)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`;
+const inlineLink = new RegExp(String.raw`\]${linkDestination}`, "g");
 const headingImage = new RegExp(
   String.raw`!\[(?:[^\[\]]|\[[^\[\]]*\])*\]${linkDestination}`,
   "g",
