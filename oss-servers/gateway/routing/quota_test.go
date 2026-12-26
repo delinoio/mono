@@ -124,3 +124,26 @@ func TestStoredCounterWithoutResetRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A provider counts batch tokens apart from the token counter of its rate
+// limit headers, so that counter neither orders the routes of a batch create
+// nor delays its recovery.
+func TestSeparateTokenQuotaIgnoresHeaderTokenCounter(t *testing.T) {
+	req, a := fixture()
+	req.TokenQuota = SeparateTokenQuota
+	first, second := a.Candidates[0], a.Candidates[1]
+	var s State
+	s.UpdateQuota(first, headers("X-Ratelimit-Remaining-Tokens", "20", "X-Ratelimit-Reset-Tokens", "50s"), start)
+	s.UpdateQuota(second, headers("X-Ratelimit-Remaining-Tokens", "1000", "X-Ratelimit-Reset-Tokens", "50s"), start)
+	p, err := s.Plan(req, a, nil, start)
+	if err != nil || len(p.Routes) != 2 || p.Routes[0].Provider != first.Provider {
+		t.Fatalf("%+v %v", p, err)
+	}
+	s.UpdateQuota(first, headers("X-Ratelimit-Remaining-Requests", "0", "X-Ratelimit-Reset-Requests", "30s",
+		"X-Ratelimit-Remaining-Tokens", "0", "X-Ratelimit-Reset-Tokens", "50s"), start)
+	a.Candidates = a.Candidates[:1]
+	p, err = s.Plan(req, a, nil, start)
+	if !errors.Is(err, ErrNoRoute) || !p.RetryAt().Equal(start.Add(30*time.Second)) {
+		t.Fatalf("%+v %v", p, err)
+	}
+}
