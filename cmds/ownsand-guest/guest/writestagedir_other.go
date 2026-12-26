@@ -19,6 +19,23 @@ func linkStaging(seed string, _ *os.File, staging string) error {
 	return os.Link(seed, staging)
 }
 
+// openPinnedReservation is unreachable here because no directory is pinned.
+func (e *writeEntry) openPinnedReservation() (reservationDirectory, error) {
+	return nil, errors.ErrUnsupported
+}
+
+// reservationBelow returns an empty string: no directory is pinned, so cleanup
+// reaches every reservation by its path.
+func (e *writeEntry) reservationBelow(string) string { return "" }
+
+// stagingMayHaveMoved reports false: this platform does not search for a moved
+// destination directory.
+func (m *writeManager) stagingMayHaveMoved(*writeEntry) bool { return false }
+
+// locateMovedStaging does nothing on this platform, because cleanup uses the
+// recorded path.
+func (m *writeManager) locateMovedStaging(*writeEntry) error { return nil }
+
 // removePinnedStaging is unreachable here because no directory is pinned.
 func (m *writeManager) removePinnedStaging(*writeEntry) error { return errors.ErrUnsupported }
 
