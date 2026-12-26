@@ -42,6 +42,12 @@ const CheckOutboundNetwork = "outbound-network"
 // cmds/ownsand-agent/internal/vmruntime/vzrt); keep them in step.
 const CheckVirtualizationEntitlement = "virtualization-entitlement"
 
+// CheckProcessTestRuntime is the check_id of the failed hypervisor check that
+// the agent reports when it runs the process test runtime, which runs
+// sandboxes as host processes without isolation. The runtime reports the same
+// id (see cmds/ownsand-agent/internal/vmruntime/processrt); keep them in step.
+const CheckProcessTestRuntime = "process-test-runtime"
+
 // Snapshot describes a snapshot or template source.
 type Snapshot struct {
 	ID string
@@ -77,6 +83,9 @@ type Request struct {
 	Snapshot *Snapshot
 	// NoMaxTTL is set for a sandbox without a maximum lifetime.
 	NoMaxTTL bool
+	// AllowTestRuntime allows placement on a device that runs the
+	// nonisolating test runtime. Only the test stack sets it.
+	AllowTestRuntime bool
 	// Filters. DeviceID selects one device and no other.
 	DeviceID string
 	HostOS   ownsandv1.HostOs
@@ -239,6 +248,9 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 		if entitlementFailed(caps) {
 			return Permanent, "the device lacks the virtualization entitlement"
 		}
+		if !req.AllowTestRuntime && testRuntime(caps) {
+			return Permanent, "the device runs the nonisolating test runtime"
+		}
 		if !slices.Contains(caps.GetGuestOses(), req.GuestOS) {
 			return Permanent, "the device does not support the guest OS"
 		}
@@ -372,6 +384,14 @@ func outboundNetworkFailed(caps *ownsandv1.DeviceCapabilities) bool {
 func entitlementFailed(caps *ownsandv1.DeviceCapabilities) bool {
 	return slices.ContainsFunc(caps.GetHypervisorChecks(), func(c *ownsandv1.HypervisorCheck) bool {
 		return c.GetCheckId() == CheckVirtualizationEntitlement && !c.GetPassed()
+	})
+}
+
+// testRuntime reports whether the device reports the process test runtime,
+// which gives no isolation.
+func testRuntime(caps *ownsandv1.DeviceCapabilities) bool {
+	return slices.ContainsFunc(caps.GetHypervisorChecks(), func(c *ownsandv1.HypervisorCheck) bool {
+		return c.GetCheckId() == CheckProcessTestRuntime && !c.GetPassed()
 	})
 }
 

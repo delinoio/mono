@@ -1097,3 +1097,48 @@ func TestComputeShortage(t *testing.T) {
 		}
 	}
 }
+
+// TestPlaceExcludesNonisolatingTestRuntime verifies that normal placement
+// never uses a device that reports the process test runtime, which runs
+// sandboxes as host processes without isolation.
+func TestPlaceExcludesNonisolatingTestRuntime(t *testing.T) {
+	withCheck := func(id string, check *ownsandv1.HypervisorCheck) Device {
+		d := linuxDevice(id)
+		d.Capabilities.HypervisorChecks = []*ownsandv1.HypervisorCheck{check}
+		return d
+	}
+	testRuntime := func(id string) Device {
+		return withCheck(id, &ownsandv1.HypervisorCheck{CheckId: "process-test-runtime", Passed: false})
+	}
+	isolating := func(id string) Device {
+		return withCheck(id, &ownsandv1.HypervisorCheck{CheckId: "firecracker", Passed: true})
+	}
+
+	if outcome, reason := Evaluate(linuxRequest(), testRuntime("a-test"), now); outcome != Permanent {
+		t.Fatalf("test runtime outcome = %d (%q), want Permanent", outcome, reason)
+	}
+	if outcome, reason := Evaluate(linuxRequest(), isolating("b-isolating"), now); outcome != Eligible {
+		t.Fatalf("isolating runtime outcome = %d (%q), want Eligible", outcome, reason)
+	}
+
+	// The test runtime has the lower device ID, so it would win a tie.
+	dec, err := Place(linuxRequest(), []Device{testRuntime("a-test"), isolating("b-isolating")}, now)
+	if err != nil || dec.DeviceID != "b-isolating" {
+		t.Fatalf("Place = %+v, %v, want b-isolating", dec, err)
+	}
+
+	pinned := linuxRequest()
+	pinned.DeviceID = "a-test"
+	offline := testRuntime("a-test")
+	offline.Online, offline.LiveChannel = false, false
+	_, err = Place(pinned, []Device{offline}, now)
+	if code(err) != ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION || !strings.Contains(err.Error(), "test runtime") {
+		t.Fatalf("pinned offline test runtime error = %v, want failed_precondition", err)
+	}
+
+	allowed := linuxRequest()
+	allowed.AllowTestRuntime = true
+	if outcome, reason := Evaluate(allowed, testRuntime("a-test"), now); outcome != Eligible {
+		t.Fatalf("allowed test runtime outcome = %d (%q), want Eligible", outcome, reason)
+	}
+}

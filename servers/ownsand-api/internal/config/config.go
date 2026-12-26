@@ -53,6 +53,7 @@ const (
 	EnvAccountsM2MClientSecret  = "ACCOUNTS_M2M_CLIENT_SECRET"
 	EnvWriteOwnerUnlinks        = "BILLING_WRITE_OWNER_UNLINKS"
 	EnvMetricsAddr              = "METRICS_ADDR"
+	EnvAllowTestRuntime         = "ALLOW_TEST_RUNTIME_PLACEMENT"
 )
 
 // Defaults.
@@ -228,6 +229,10 @@ type Config struct {
 	// ClientAddressMode is the mode that the two settings above resolve to.
 	ClientAddressMode ClientAddressMode
 
+	// AllowTestRuntimePlacement lets creates use devices that run the
+	// nonisolating test runtime. Set it only for test stacks.
+	AllowTestRuntimePlacement bool
+
 	// STUNURLs are the STUN server URLs for callers and agents.
 	STUNURLs []string
 	// RelayOrigin is the origin of the relay host (for example
@@ -375,6 +380,13 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		cfg.AllowDirectClientAddress = b
 	}
 	cfg.ClientAddressMode = ResolveClientAddressMode(cfg.TrustProxyClientAddress, cfg.AllowDirectClientAddress)
+	if v := get(EnvAllowTestRuntime); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s must be true or false", EnvAllowTestRuntime)
+		}
+		cfg.AllowTestRuntimePlacement = b
+	}
 
 	if v, ok := lookup(EnvSTUNURLs); ok {
 		cfg.STUNURLs = nil

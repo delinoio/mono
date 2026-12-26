@@ -93,9 +93,10 @@ func TestLoadRejects(t *testing.T) {
 		"origin in list": func(v map[string]string) {
 			v[EnvCORSOrigins] = "https://ownsand.example, https://user:pw@console.example.org"
 		},
-		"bad trust boolean":  func(v map[string]string) { v[EnvTrustProxyClientAddress] = "maybe" },
-		"bad direct boolean": func(v map[string]string) { v[EnvAllowDirectClientAddress] = "maybe" },
-		"bad migrate switch": func(v map[string]string) { v[EnvRunMigrations] = "sometimes" },
+		"bad trust boolean":        func(v map[string]string) { v[EnvTrustProxyClientAddress] = "maybe" },
+		"bad direct boolean":       func(v map[string]string) { v[EnvAllowDirectClientAddress] = "maybe" },
+		"bad migrate switch":       func(v map[string]string) { v[EnvRunMigrations] = "sometimes" },
+		"bad test runtime boolean": func(v map[string]string) { v[EnvAllowTestRuntime] = "maybe" },
 	} {
 		v := minimal()
 		mutate(v)
@@ -624,6 +625,20 @@ func TestLoadClientAddressMode(t *testing.T) {
 				t.Fatalf("mode = %q, want %q", cfg.ClientAddressMode, tc.want)
 			}
 		})
+	}
+}
+
+func TestLoadTestRuntimePlacement(t *testing.T) {
+	for value, want := range map[string]bool{"": false, "false": false, "true": true} {
+		v := minimal()
+		v[EnvAllowTestRuntime] = value
+		cfg, err := Load(env(v))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.AllowTestRuntimePlacement != want {
+			t.Fatalf("%s=%q gives %v, want %v", EnvAllowTestRuntime, value, cfg.AllowTestRuntimePlacement, want)
+		}
 	}
 }
 

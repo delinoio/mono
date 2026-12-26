@@ -119,6 +119,9 @@ type Service struct {
 	RelayOrigin string
 	// SnapshotPartSizeBytes is the export part size.
 	SnapshotPartSizeBytes int64
+	// AllowTestRuntimePlacement lets creates use devices that run the
+	// nonisolating test runtime.
+	AllowTestRuntimePlacement bool
 	// Timing of the contract; tests shorten them.
 	Timing Timing
 
