@@ -145,7 +145,7 @@ In the console, select **Pause** or **Resume** on the **Dev sessions** page. Onl
 - A resumed session waits in the queue with the priority and the maximum queue wait of its profile. It can continue only on the device that holds its sandbox.
 - If the maximum queue wait ends first, the session is `paused` again, and you can run `resume` again. `wait` does not end while the session is `paused`, so set `--timeout`.
 - The **Idle TTL** does not run while the session is paused, but the **Maximum TTL** does.
-- A paused session still counts toward the limit of sessions per user. It also uses capacity on its device, and it does not survive a restart of the device or its agent. See [Pause and resume in OwnSand](/guide/ownsand/sandboxes#pause).
+- A paused session still counts toward the limit of sessions per user. With the default settings of the device agent, it also keeps its vCPUs and memory on the device, and it does not survive a restart of the device or the agent. See [Pause and resume in OwnSand](/guide/ownsand/sandboxes#pause).
 
 ## Delete the session
 

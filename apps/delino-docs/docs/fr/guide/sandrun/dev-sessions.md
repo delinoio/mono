@@ -145,7 +145,7 @@ Dans la console, sélectionnez **Mettre en pause** ou **Reprendre** sur la page 
 - Une session reprise attend dans la file avec la priorité et le temps d’attente maximal en file de son profil. Elle ne peut se poursuivre que sur l’appareil qui contient son bac à sable.
 - Si le temps d’attente maximal en file s’écoule avant, la session repasse à l’état `paused` et vous pouvez exécuter de nouveau `resume`. Comme `wait` ne se termine pas tant que la session est à l’état `paused`, définissez `--timeout`.
 - Le **TTL d’inactivité** ne s’écoule pas pendant la pause, contrairement au **TTL maximal**.
-- Une session en pause compte toujours dans la limite de sessions par utilisateur. Elle occupe aussi des ressources sur son appareil et est perdue si l’appareil ou son agent redémarre. Consultez [Mettre en pause et reprendre dans OwnSand](/fr/guide/ownsand/sandboxes#pause).
+- Une session en pause compte toujours dans la limite de sessions par utilisateur. Avec les paramètres par défaut de l’agent de l’appareil, elle conserve aussi ses vCPU et sa mémoire sur l’appareil et est perdue si l’appareil ou l’agent redémarre. Consultez [Mettre en pause et reprendre dans OwnSand](/fr/guide/ownsand/sandboxes#pause).
 
 ## Supprimer la session
 

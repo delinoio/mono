@@ -145,7 +145,7 @@ En la consola, seleccione **Pausar** o **Reanudar** en la página **Sesiones de 
 - Una sesión reanudada espera en la cola con la prioridad y el tiempo máximo de espera en cola de su perfil. Solo puede continuar en el dispositivo que contiene su entorno aislado.
 - Si antes se agota el tiempo máximo de espera en cola, la sesión vuelve a `paused` y puede ejecutar `resume` de nuevo. `wait` no termina mientras la sesión está en `paused`, así que indique `--timeout`.
 - El **TTL de inactividad** no corre mientras la sesión está en pausa, pero el **TTL máximo** sí.
-- Una sesión en pausa sigue contando para el límite de sesiones por usuario. También ocupa capacidad en su dispositivo y se pierde si se reinicia el dispositivo o su agente. Consulte [Pausar y reanudar en OwnSand](/es/guide/ownsand/sandboxes#pause).
+- Una sesión en pausa sigue contando para el límite de sesiones por usuario. Con la configuración predeterminada del agente del dispositivo, también conserva sus vCPU y su memoria en el dispositivo y se pierde si se reinicia el dispositivo o el agente. Consulte [Pausar y reanudar en OwnSand](/es/guide/ownsand/sandboxes#pause).
 
 ## Eliminar la sesión
 

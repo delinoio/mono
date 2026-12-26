@@ -145,7 +145,7 @@ sandrun session wait --timeout 10m <session-id>
 - 恢复的会话会按照其配置的优先级和最长排队时间排队等待，并且只能在保存其沙箱的设备上继续运行。
 - 如果在此之前达到最长排队时间，会话会重新变为 `paused`，您可以再次运行 `resume`。会话处于 `paused` 状态时，`wait` 不会结束，因此请设置 `--timeout`。
 - 会话暂停期间，**空闲 TTL**停止计时，但**最大 TTL**会继续计时。
-- 已暂停的会话仍计入每位用户的会话上限。它还会继续占用设备资源，并且在设备或其代理重启后会丢失。请参阅 [OwnSand 中的暂停和恢复](/zh-Hans/guide/ownsand/sandboxes#pause)。
+- 已暂停的会话仍计入每位用户的会话上限。在设备代理的默认设置下，它还会继续占用设备的 vCPU 和内存，并且在设备或代理重启后会丢失。请参阅 [OwnSand 中的暂停和恢复](/zh-Hans/guide/ownsand/sandboxes#pause)。
 
 ## 删除会话
 

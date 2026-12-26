@@ -145,7 +145,7 @@ Wählen Sie in der Konsole auf der Seite **Entwicklungssitzungen** die Option **
 - Eine fortgesetzte Sitzung wartet mit der Priorität und der maximalen Wartezeit ihres Profils in der Warteschlange. Sie kann nur auf dem Gerät weiterlaufen, auf dem sich ihre Sandbox befindet.
 - Läuft vorher die maximale Wartezeit ab, ist die Sitzung wieder `paused`, und Sie können `resume` erneut ausführen. `wait` endet nicht, solange die Sitzung `paused` ist. Legen Sie daher `--timeout` fest.
 - Die **Leerlauf-TTL** läuft während der Pause nicht weiter, die **Maximale TTL** dagegen schon.
-- Eine pausierte Sitzung zählt weiterhin für das Sitzungslimit pro Nutzer. Außerdem belegt sie Kapazität auf ihrem Gerät und geht verloren, wenn das Gerät oder sein Agent neu startet. Siehe [Pausieren und fortsetzen in OwnSand](/de/guide/ownsand/sandboxes#pause).
+- Eine pausierte Sitzung zählt weiterhin für das Sitzungslimit pro Nutzer. Mit den Standardeinstellungen des Geräteagenten belegt sie außerdem weiterhin ihre vCPUs und ihren Arbeitsspeicher auf dem Gerät und geht verloren, wenn das Gerät oder der Agent neu startet. Siehe [Pausieren und fortsetzen in OwnSand](/de/guide/ownsand/sandboxes#pause).
 
 ## Sitzung löschen
 

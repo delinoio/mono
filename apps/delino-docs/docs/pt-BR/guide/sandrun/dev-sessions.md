@@ -145,7 +145,7 @@ No console, selecione **Pausar** ou **Retomar** na página **Sessões de desenvo
 - Uma sessão retomada aguarda na fila com a prioridade e o tempo máximo de espera na fila do perfil. Ela só pode continuar no dispositivo em que está o sandbox dela.
 - Se o tempo máximo de espera na fila acabar antes, a sessão volta para `paused` e você pode executar `resume` novamente. `wait` não termina enquanto a sessão está em `paused`, portanto defina `--timeout`.
 - O **TTL de inatividade** não corre enquanto a sessão está em pausa, mas o **TTL máximo** sim.
-- Uma sessão em pausa continua contando para o limite de sessões por usuário. Ela também ocupa capacidade no dispositivo e é perdida se o dispositivo ou o agente dele for reiniciado. Consulte [Pausar e retomar no OwnSand](/pt-BR/guide/ownsand/sandboxes#pause).
+- Uma sessão em pausa continua contando para o limite de sessões por usuário. Com as configurações padrão do agente do dispositivo, ela também mantém as vCPUs e a memória no dispositivo e é perdida se o dispositivo ou o agente for reiniciado. Consulte [Pausar e retomar no OwnSand](/pt-BR/guide/ownsand/sandboxes#pause).
 
 ## Excluir a sessão
 
