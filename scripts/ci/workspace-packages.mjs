@@ -44,7 +44,6 @@ export const taskPackageDirs = [
 export const workspacePackageDirs = [
   ...releaseOnlyPackageDirs,
   ...taskPackageDirs,
-  "oss-servers/delidev/firebase",
 ];
 
 // Directories with the source of the self-hosted Gateway. The release-only

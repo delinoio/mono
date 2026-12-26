@@ -5,7 +5,7 @@
 set -euo pipefail
 service="${1:?missing service}"
 case "$service" in
-  accounts-api|delidev-api|gateway-api|sandcrew-api) timeout=60 ;;
+  accounts-api|gateway-api|sandcrew-api) timeout=60 ;;
   sandrun-api) timeout=80 ;;
   *) echo "Refusing to drain $service." >&2; exit 1 ;;
 esac
@@ -14,10 +14,6 @@ exec 9>"$state.lock"
 flock --wait 60 9
 filter="label=io.delino.service=$service"
 ids="$(docker ps --all --quiet --filter "$filter")"
-if [[ -z "$ids" && "$service" == delidev-api && ! -e "$state.current" ]]; then
-  echo "No predecessor for the first DeliDev deployment."
-  exit 0
-fi
 if [[ ! "$ids" =~ ^[a-f0-9]+$ || ! -s "$state.current" ]]; then
   echo "Expected one recorded VPS predecessor for $service." >&2
   exit 1

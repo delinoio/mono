@@ -362,7 +362,6 @@ jobs:
         env:
           FLY_ORG: ${{ secrets.FLY_ORG }}
           FLY_ACCOUNTS_API_TOKEN: ${{ secrets.FLY_ACCOUNTS_API_TOKEN }}
-          FLY_DELIDEV_API_TOKEN: ${{ secrets.FLY_DELIDEV_API_TOKEN }}
           FLY_GATEWAY_API_TOKEN: ${{ secrets.FLY_GATEWAY_API_TOKEN }}
           FLY_SANDRUN_API_TOKEN: ${{ secrets.FLY_SANDRUN_API_TOKEN }}
           FLY_SANDCREW_API_TOKEN: ${{ secrets.FLY_SANDCREW_API_TOKEN }}

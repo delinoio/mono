@@ -22,7 +22,7 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 | [`cmds/`](cmds/)                   | Command-line tools, agents and helpers                        |
 | [`crates/`](crates/)               | Rust plugin for BYOA in Tauri apps                            |
 | [`go/`](go/)                       | Public Go packages and SDKs                                   |
-| [`oss-servers/`](oss-servers/)     | Self-hosted Gateway and DeliDev push relay                    |
+| [`oss-servers/`](oss-servers/)     | Self-hosted Gateway                                           |
 | [`packages/`](packages/)           | Shared libraries and TypeScript SDKs                          |
 | [`protos/delino/`](protos/delino/) | Protocol definitions and generated Go and TypeScript bindings |
 | [`servers/`](servers/)             | Go API servers                                                |
