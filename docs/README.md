@@ -126,6 +126,9 @@
 - [servers-lino-api-foundation](servers-lino-api-foundation.md)
 - [servers-lino-assistant](servers-lino-assistant.md)
 - [servers-lino-memory](servers-lino-memory.md)
+- [apps-lino-foundation](apps-lino-foundation.md)
+- [apps-lino-desktop](apps-lino-desktop.md)
+- [apps-lino-onboarding](apps-lino-onboarding.md)
 
 ### byoa
 
