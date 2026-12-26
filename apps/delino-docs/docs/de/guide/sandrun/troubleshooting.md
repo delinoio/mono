@@ -75,15 +75,15 @@ SandRun hat drei Versuche unternommen. Die Konsole zeigt die genaue Ursache nich
 
 ## Synchronisierung und Download
 
-| Meldung                                                                  | Ursache und Lösung                                                                                                                          |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `the local directory is not in a Git working tree`                       | `sync` funktioniert nur in einem Git-Repository. Führen Sie bei einem neuen Verzeichnis `git init` aus. Sie müssen keine Dateien committen. |
-| `sandrun: sync needs git on the local machine`                           | Installieren Sie Git und stellen Sie sicher, dass es im `PATH` zu finden ist.                                                               |
-| `another sync runs in this dev session (the sync lock exists); ...`      | Warten Sie, bis der andere `sync`-Vorgang abgeschlossen ist. Wenn keiner läuft, fügen Sie `--force` hinzu.                                  |
-| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...` | Fügen Sie die Datei zu `.gitignore` hinzu oder laden Sie sie mit einem Befehl in der Sitzung herunter.                                      |
-| `paths differ only in case, and the guest file system ignores case: ...` | Benennen Sie eine der Dateien um. macOS kann nicht beide speichern.                                                                         |
-| Eine Datei fehlt im Arbeitsbereich                                       | Git ignoriert die Datei oder sie befindet sich in einem Submodul. `git status --ignored` zeigt ignorierte Dateien an.                       |
-| `the guest path ... does not exist`                                      | Relative Pfade beginnen am Arbeitsbereichspfad. Prüfen Sie die Datei mit `delino sandrun session exec <session-id> -- ls`.                  |
+| Meldung                                                                   | Ursache und Lösung                                                                                                                          |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the local directory is not in a Git working tree`                        | `sync` funktioniert nur in einem Git-Repository. Führen Sie bei einem neuen Verzeichnis `git init` aus. Sie müssen keine Dateien committen. |
+| `sandrun: sync needs git on the local machine`                            | Installieren Sie Git und stellen Sie sicher, dass es im `PATH` zu finden ist.                                                               |
+| `another sync is running in this dev session (the sync lock exists); ...` | Warten Sie, bis der andere `sync`-Vorgang abgeschlossen ist. Wenn keiner läuft, fügen Sie `--force` hinzu.                                  |
+| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | Fügen Sie die Datei zu `.gitignore` hinzu oder laden Sie sie mit einem Befehl in der Sitzung herunter.                                      |
+| `paths differ only in case, and the guest file system ignores case: ...`  | Benennen Sie eine der Dateien um. macOS kann nicht beide speichern.                                                                         |
+| Eine Datei fehlt im Arbeitsbereich                                        | Git ignoriert die Datei oder sie befindet sich in einem Submodul. `git status --ignored` zeigt ignorierte Dateien an.                       |
+| `the guest path ... does not exist`                                       | Relative Pfade beginnen am Arbeitsbereichspfad. Prüfen Sie die Datei mit `delino sandrun session exec <session-id> -- ls`.                  |
 
 ## MCP-Server
 

@@ -39,5 +39,8 @@
   "theme.promptCopiedText": "コピーしました",
   "theme.promptExpandText": "展開",
   "theme.promptCollapseText": "折りたたむ",
-  "sidebar.overview": "概要"
+  "sidebar.overview": "概要",
+  "browser.open": "ブラウザで開く",
+  "browser.continue": "ここで続ける",
+  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。"
 }

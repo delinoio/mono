@@ -1192,5 +1192,8 @@
   "field.configuration": "配置",
   "field.backupPassword": "备份密码",
   "field.encryptedArchive": "加密归档",
-  "field.sourceWorkspaceIdForAn": "源工作区 ID（用于空的目标工作区）"
+  "field.sourceWorkspaceIdForAn": "源工作区 ID（用于空的目标工作区）",
+  "browser.open": "在浏览器中打开",
+  "browser.continue": "在此处继续",
+  "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。"
 }

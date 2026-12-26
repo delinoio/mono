@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package serve is the server of the BYOA protocol on a pair of streams. The
-// owning contracts are docs/protos-byoa-contract.md and
+// Package serve implements the server of the BYOA protocol on a pair of
+// streams. The owning contracts are docs/protos-byoa-contract.md and
 // docs/cmds-byoa-foundation.md.
 package serve
 

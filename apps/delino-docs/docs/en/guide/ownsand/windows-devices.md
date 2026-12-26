@@ -105,7 +105,7 @@ The agent builds the image from a Windows installation ISO for x64. You provide 
    .\ownsand-agent.exe image build --iso C:\iso\windows.iso --edition 2 --guest-binary .\ownsand-guest.exe
    ```
 
-At the end, the command prints `Built the GUEST_OS_WINDOWS base image`. The running agent reports the new image to OwnSand. You do not need to restart it.
+At the end, the command prints `Built the Windows base image`. The running agent reports the new image to OwnSand. You do not need to restart it.
 
 | Flag             | Default                                               | Meaning                                         |
 | ---------------- | ----------------------------------------------------- | ----------------------------------------------- |

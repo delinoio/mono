@@ -93,7 +93,7 @@ func run() error {
 		return err
 	}
 	if process != 0 {
-		return errors.New("Use the OwnSand installer for the native processor architecture")
+		return errors.New("Use the OwnSand installer that matches your processor architecture")
 	}
 	name, _ := windows.UTF16PtrFromString(`Global\Delino.OwnSand.Setup`)
 	lock, err := windows.CreateMutex(nil, false, name)
@@ -191,7 +191,7 @@ func (s *setup) inspect() error {
 		s.legacy = true
 	case len(args) == 4 && strings.EqualFold(args[0], filepath.Join(s.dir, "ownsand-service.exe")) && slices.Equal(args[1:], []string{"service", "launch", "run"}):
 	default:
-		return errors.New("Unsupported OwnSand service command. Check the registered service before repair")
+		return errors.New("Unsupported OwnSand service command. Check the registered service before you repair OwnSand")
 	}
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, service.WindowsServiceRegistryKey, registry.QUERY_VALUE)
 	if err != nil {
@@ -206,7 +206,7 @@ func (s *setup) inspect() error {
 		key, value, ok := strings.Cut(entry, "=")
 		if ok && strings.EqualFold(key, config.EnvStateDir) {
 			if !filepath.IsAbs(value) {
-				return errors.New("Expected an absolute agent state directory")
+				return errors.New("The agent state directory must be an absolute path")
 			}
 			s.state = value
 		}
@@ -429,7 +429,7 @@ func (s *setup) remove() (err error) {
 		return err
 	}
 	if !bytes.Equal(before, after) {
-		return errors.New("The local inventory changed. Check the affected jobs again")
+		return errors.New("The local data changed after you confirmed, so nothing was removed. Remove OwnSand again to review it")
 	}
 	if _, err := s.command(s.helper, "reset", "--state-dir", s.state, "--yes"); err != nil {
 		return err

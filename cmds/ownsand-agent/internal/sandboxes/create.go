@@ -41,7 +41,7 @@ func (m *Manager) checkLimitsLocked(cmd *ownsandv1.CreateSandboxCommand) error {
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "two macOS guests already run")
 	}
 	if free, err := m.freeDisk(); err == nil && free < res.GetDiskGib()<<30 {
-		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "free disk of the state directory does not fit the sandbox disk")
+		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "the state directory does not have enough free disk space for the sandbox disk")
 	}
 	return nil
 }
@@ -154,7 +154,7 @@ func (m *Manager) existingCreateLocked(id string) (entry *ownsandv1.SandboxState
 		return entry, nil, true
 	}
 	if sb.rec.DeleteMarker || sb.rec.Terminal() {
-		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox was deleted before its create"), true
+		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox was deleted before it was created"), true
 	}
 	return entry, nil, true
 }
@@ -400,7 +400,7 @@ func (m *Manager) interruptedCreateLocked(sb *sandbox) (*ownsandv1.SandboxStateE
 		// plane before Tick has the command lock to report expiry.
 		return entry, nil
 	}
-	return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox was deleted during its create")
+	return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "sandbox was deleted while it was being created")
 }
 
 // endExpiredCreate ends an expired startup while the caller holds sb.cmdMu.

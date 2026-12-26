@@ -54,7 +54,7 @@ Commands:
   status         Print the enrollment, connection, sandbox and update state.
   image install  Download the signed Linux image or reuse a local one.
   image build    Build the macOS or Windows base image locally (needs root
-                 or an Administrator): --os macos|windows (default: the host
+                 or Administrator rights): --os macos|windows (default: the host
                  OS), --ipsw <file> (macOS; default: the latest supported
                  restore image), --iso <file> and --edition <index|name>
                  (Windows), --disk-gib, --cpus, --memory-mib, --guest-binary.

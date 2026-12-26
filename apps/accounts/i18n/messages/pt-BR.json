@@ -273,7 +273,6 @@
   "nav.billingAccounts": "Contas de faturamento",
   "nav.billingAccountSwitcher": "Alternar conta de faturamento",
   "home.yourBillingAccounts": "Suas contas de faturamento",
-  "home.viewAll": "Ver tudo",
   "home.services.title": "Serviços Delino",
   "home.services.ownsand": "Gerencie dispositivos auto-hospedados, sandboxes e snapshots.",
   "home.services.sandrun": "Execute jobs do GitHub Actions e cargas de trabalho de agentes em sandboxes efêmeros.",
@@ -284,7 +283,6 @@
   "billingAccounts.noMatches": "Nenhuma conta de faturamento corresponde à sua pesquisa",
   "billingAccounts.created": "Criada em {date}",
   "billingAccounts.pricingInfo": "Cada conta de faturamento exige uma assinatura de {price}/mês e usa crédito pré-pago em USD, compartilhado entre as organizações vinculadas.",
-  "billingAccount.backToList": "Todas as contas de faturamento",
   "credit.used": "Usado",
   "usage.currentMonth": "Mês atual",
   "usage.pageDescription": "Uso mensal das organizações vinculadas e histórico completo do saldo.",
@@ -293,5 +291,8 @@
   "organizations.callout": "Para vincular uma nova organização ou desvincular uma existente, abra as configurações de cobrança da organização no {service}.",
   "members.pageDescription": "Pessoas com acesso a esta conta de faturamento, às faturas e às configurações de crédito.",
   "settings.description": "Gerencie o nome da conta, as regras de recarga automática, os alertas de saldo e a exclusão da conta.",
-  "invitation.signedInAs": "Conectado como {account}."
+  "invitation.signedInAs": "Conectado como {account}.",
+  "browser.open": "Abrir no navegador",
+  "browser.continue": "Continuar aqui",
+  "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo."
 }

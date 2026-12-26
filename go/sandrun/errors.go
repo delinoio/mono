@@ -150,7 +150,7 @@ func (e *PathRuleError) Error() string {
 // ErrSyncLocked reports a sync lock that another sync holds or that a
 // stopped sync left. It is wrapped in a *connect.Error with the code
 // failed_precondition.
-var ErrSyncLocked = errors.New("another sync runs in this dev session (the sync lock exists); if no sync runs, sync again with force to remove the lock that a stopped sync left")
+var ErrSyncLocked = errors.New("another sync is running in this dev session (the sync lock exists); if no sync is running, sync again with force to remove the lock that a stopped sync left")
 
 // ErrNotGitWorkTree reports a local sync directory that is not in a Git
 // working tree. It is wrapped in a *connect.Error with the code

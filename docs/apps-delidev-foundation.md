@@ -91,6 +91,8 @@ Desktop bundles contain the [`byoa` command](cmds-byoa-foundation.md) as a Tauri
 
 ### Third-party licenses
 
+The license generator also accepts an explicit app directory, crate and product name for [Lino Desktop](apps-lino-desktop.md). It selects the linked crates and writes notices separately for each app.
+
 Every bundle contains the license texts of the code that the app consists of. The build generates these files as resources, next to the licenses of the [`byoa` sidecar](#byoa-sidecar):
 
 | Resource                              | Content                                                                                                                                    |
@@ -258,6 +260,7 @@ This section owns the release channels, the signing decisions and the setup of t
 - CI builds both mobile targets without store credentials and fails when a build changes a committed project file.
 - `pnpm --filter @apps/delidev tauri ios build --archive-only --no-sign` writes the unsigned archive to `src-tauri/gen/apple/build/`. `pnpm --filter @apps/delidev tauri android build --aab` writes the unsigned app bundle to `src-tauri/gen/android/app/build/outputs/bundle/universalRelease/`. Git ignores both directories.
 - The Android build needs Android NDK 28 or newer in `NDK_HOME`, because Google Play requires native libraries that are aligned to 16 KiB pages. CI uses NDK 29.0.14206865.
+- Gradle downloads the Android build dependencies from public repositories and does not repeat a request that gets a 403 answer. The `delidev-android` job therefore repeats `tauri android build --aab` when a repository answers a Gradle download with 403, 429 or 5xx: at most four attempts, with waits of 30, 60 and 120 seconds. It repeats no other failure. Cargo reuses the libraries that an earlier attempt compiled. Remove the repeat when Gradle repeats these requests itself.
 - To update a host project for a new Tauri version, delete it, run the `init` command, and then restore the changes of this repository from the diff. `bindings.h` in the iOS project has an added license header.
 
 ### Automatic updates
@@ -267,6 +270,7 @@ This section owns the release channels, the signing decisions and the setup of t
 - After each start, the app reads a static manifest from the releases R2 bucket, at `https://releases.delino.io/delidev/manifest.json`. When the manifest has a newer version, the app downloads the package to `updates/` in its cache directory and verifies the signature. It does not download a verified package again.
 - The app installs the update when it exits, and the next start runs the new version. It never replaces files while it runs, because CEF starts helper processes from the bundle at any time and they must have the same version as the app. The app asks no question and shows no message.
 - These bundles update themselves: the macOS app, the AppImage and the Windows NSIS installer, which runs without a window. Debian and RPM packages do not, because they belong to the package manager and need a password. Users of these packages install a new version by hand.
+- The Windows installer and the AppImage are published uncompressed. The updater plugin is built without its `zip` feature, so it does not install a ZIP package on Windows or a compressed AppImage.
 - On macOS, the app skips the update when the user cannot write to the app bundle or its directory. Without this check, the plugin would ask for an administrator password during the exit.
 - The app contains the public key (`plugins.updater.pubkey` in `tauri.conf.json`). A build with an empty key and a development build do not update.
 - DeliDev has its own update signing key. Do not use the release key of the OwnSand device agent. The updater always verifies the signature, also for Windows installers without a code signature. The signature must contain the version that the manifest announces (`requireSignedVersion`), so a changed manifest cannot offer an older package as a new version. Sign with `tauri signer sign --app-version <version>`.

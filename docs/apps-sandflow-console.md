@@ -14,6 +14,8 @@ A workflow belongs to the signed-in user. Operators configure the Logto single-p
 
 ## Interfaces and Contracts
 
+Before automatic sign-in, run the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers). Sign-in callbacks stay in the original browser.
+
 - The root shows the workflow list and editor. Owners can set a goal and constraints or edit TypeScript, select the SandRun execution context, and configure schedule and event triggers. Starting a run uses a UUID v7 request ID. The console retains the ID for another attempt after a failed response with unchanged input.
 - The run view polls the selected run while active. It orders steps as the server recorded them, nests children and groups parallel work. Each step retains its own attempts, times, execution device, errors and results. Session links open SandCrew. Owners can retry a paused step, answer an approval, deliver event data, or cancel the run. When a retry could duplicate a side effect, owners can supply the result of a paused command or agent as JSON up to 64 KiB. The timeline marks that attempt as manual. Historical SandCrew links use the organization pinned at run start. Lists offer more pages when the server returns a continuation token.
 - Workflow memory uses Markdown. Owners can inspect earlier revisions, search them, edit the current text or delete it. Changing the workflow resets the editor and the selected run.

@@ -94,16 +94,16 @@ A `ByoaError` without a code means that the connection to `byoa` ended before th
 
 `byoa` discards the error output of the agent, because it can contain prompts and paths. The message of `byoa` names only the step that failed:
 
-| Message                                                     | Cause                                                                                                                           |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `<program> did not start`                                   | The operating system could not start the program. Check its permissions and, for an npm installation, that `node` is available. |
-| `the agent did not answer <step> in time`                   | The program started but did not answer, for example because it waits for its first setup.                                       |
-| `the agent rejected <step> with error <number>`             | The agent returned an error. Grok, Antigravity and OpenCode also report a usage limit this way.                                 |
-| `the agent process ended during <step>`                     | The program stopped, for example after a crash or an update.                                                                    |
-| `claude ended without a result`                             | Claude Code stopped before the end of the turn. An invalid settings file is a possible cause.                                   |
-| `codex failed the turn`, `claude failed the turn`           | The model request failed, for example because of a network problem.                                                             |
-| `the agent ended the turn before it was complete`           | The agent stopped its turn without a result.                                                                                    |
-| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration` | Correct or remove this environment variable.                                                                                    |
+| Message                                                                   | Cause                                                                                                                           |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `<program> did not start`                                                 | The operating system could not start the program. Check its permissions and, for an npm installation, that `node` is available. |
+| `the agent did not answer <step> in time`                                 | The program started but did not answer, for example because it waits for its first setup.                                       |
+| `the agent rejected <step> with error <number>`                           | The agent returned an error. Grok, Antigravity and OpenCode also report a usage limit this way.                                 |
+| `the agent process ended during <step>`                                   | The program stopped, for example after a crash or an update.                                                                    |
+| `claude ended without a result`                                           | Claude Code stopped before the end of the turn. An invalid settings file is a possible cause.                                   |
+| `codex could not complete the turn`, `claude could not complete the turn` | The model request failed, for example because of a network problem.                                                             |
+| `the agent ended the turn before it was complete`                         | The agent stopped its turn without a result.                                                                                    |
+| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration`               | Correct or remove this environment variable.                                                                                    |
 
 To find the cause, run the agent itself in the same directory with the same prompt.
 

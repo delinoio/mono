@@ -272,10 +272,15 @@ func TestBlockedTableTimesOutAndLaterJobsRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Every job of the pass gets this deadline, not only the blocked one, so
+	// it must also fit the healthy deletes on a server that other tests load
+	// with CREATE DATABASE and DROP DATABASE, where one row can take more than
+	// 300ms to delete. The blocked job always waits for all of it.
+	const jobTimeout = 5 * time.Second
 	var logs bytes.Buffer
 	start := time.Now()
-	runOnce(ctx, poolExec(d), slog.New(slog.NewTextHandler(&logs, nil)), now, nil, 300*time.Millisecond)
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
+	runOnce(ctx, poolExec(d), slog.New(slog.NewTextHandler(&logs, nil)), now, nil, jobTimeout)
+	if elapsed := time.Since(start); elapsed > 30*time.Second {
 		t.Fatalf("the pass took %s, the blocked job did not time out", elapsed)
 	}
 	if !strings.Contains(logs.String(), "janitor_job_timed_out") || !strings.Contains(logs.String(), "job=audit_events") {

@@ -531,7 +531,7 @@ func TestFreeDiskCapabilityAndAdmission(t *testing.T) {
 					t.Fatalf("create with %d free bytes = %v, want a running sandbox", tc.free, create)
 				}
 			} else if err := create.GetError(); err.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED ||
-				err.GetMessage() != "free disk of the state directory does not fit the sandbox disk" {
+				err.GetMessage() != "the state directory does not have enough free disk space for the sandbox disk" {
 				t.Fatalf("create with %d free bytes = %v, want insufficient disk", tc.free, create)
 			}
 
@@ -549,7 +549,7 @@ func TestFreeDiskCapabilityAndAdmission(t *testing.T) {
 					t.Fatalf("import with %d free bytes = %v, want a download attempt", tc.free, res)
 				}
 			} else if err := res.GetError(); err.GetCode() != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED ||
-				err.GetMessage() != "free disk does not fit the snapshot import" || downloadStarted.Load() {
+				err.GetMessage() != "not enough free disk space for the snapshot import" || downloadStarted.Load() {
 				t.Fatalf("import with %d free bytes = %v, want insufficient disk before download", tc.free, res)
 			}
 		})

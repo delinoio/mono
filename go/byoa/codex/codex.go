@@ -505,7 +505,7 @@ func outcome(ctx context.Context, c *client, result turnResult) (byoav1.RunOutco
 	case "cyberPolicy", "bioPolicy", "misalignmentPolicyViolation":
 		return byoav1.RunOutcome_RUN_OUTCOME_REFUSED, nil
 	default:
-		return 0, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED, "codex failed the turn")
+		return 0, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED, "codex could not complete the turn")
 	}
 }
 

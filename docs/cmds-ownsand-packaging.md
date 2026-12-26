@@ -18,6 +18,6 @@ The setup program uses Go, the agent's store and service packages, the existing 
 
 ## Build and test
 
-The [binary release workflow](repository-workflow-contract.md#binary-releases) owns versions, credentials, signatures and publication. It publishes the installers as additional assets of the agent release and includes the FSL, Go and third-party notices. The installer records in each signed release have the same platform, URL and SHA-256 fields as executable records. An installer cannot be selected by the agent updater.
+The [binary release workflow](repository-workflow-contract.md#binary-releases) owns versions, credentials, signatures and publication. It publishes the selected installers as additional assets of the agent release and includes the FSL, Go and third-party notices. A release with only the macOS package still includes the Windows agent executables. The installer records in each signed release have the same platform, URL and SHA-256 fields as executable records. An installer cannot be selected by the agent updater.
 
 Run the packaging and manifest Go tests, build for both Windows architectures and macOS arm64, and check the assembled installer contents. On disposable supported devices test first installation, cancellation of elevation, repeated installation, repair after a missing executable, CLI adoption with a custom state directory, rejection of a stale package after a self-update, reboot, cancellation of removal, and confirmed removal. Check that the service identity and local registration do not change during repair.

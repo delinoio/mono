@@ -482,12 +482,18 @@ func TestGatewayForwardKeepsRecordData(t *testing.T) {
 // reader hands them to the DNS service in order with forwarded queries.
 func TestGatewayForwardUnavailableServers(t *testing.T) {
 	t.Parallel()
-	closed, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	// The unreachable server is a UDP socket that is connected to another peer,
+	// here the discard port. It rejects every other sender as a closed port
+	// does, and it keeps the port until the subtests end. A closed socket would
+	// free the port for a fake nameserver of a parallel test, which then
+	// answers these queries.
+	loopback := net.IPv4(127, 0, 0, 1)
+	dead, err := net.DialUDP("udp4", &net.UDPAddr{IP: loopback}, &net.UDPAddr{IP: loopback, Port: 9})
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadAddr := closed.LocalAddr().String()
-	closed.Close()
+	t.Cleanup(func() { dead.Close() })
+	deadAddr := dead.LocalAddr().String()
 	for _, tc := range []struct {
 		name    string
 		servers func() []string

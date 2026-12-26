@@ -160,6 +160,16 @@ export default defineConfig({
     }
     return {
       ...defaults,
+      ...Object.fromEntries(
+        Object.keys(source)
+          .filter((key) => key.startsWith("browser."))
+          .map((key) => [
+            key,
+            Object.fromEntries(
+              catalogs.map(({ lang, messages }) => [lang, messages[key]]),
+            ),
+          ]),
+      ),
       navMenuLabel: Object.fromEntries(
         catalogs.map(({ lang, messages }) => [lang, messages["nav.menuLabel"]]),
       ),

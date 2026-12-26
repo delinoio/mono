@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Button } from "delino-ui/button";
+import { DelinoLogoMark } from "delino-ui/app-shell";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { Button, ButtonSize } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
 import { Switch } from "delino-ui/switch";
 import { toast } from "delino-ui/toast";
 import { useState } from "react";
-import { failedWith, ErrorCode } from "../ipc.ts";
-import type { Translate } from "../i18n.ts";
-import { useI18n } from "../i18n.ts";
+import { type Translate, useI18n } from "../i18n.ts";
+import { ErrorCode, failedWith } from "../ipc.ts";
 import {
   type TelemetryChoices,
   useTelemetry,
   useTelemetrySkip,
   useTelemetryUpdate,
 } from "../telemetry.ts";
-import { Screen } from "../ui/screen.tsx";
 
 /** Asks one time after the installation. Both choices start cleared. */
 export function ConsentScreen() {
@@ -25,45 +25,56 @@ export function ConsentScreen() {
   });
   const skip = useTelemetrySkip();
   return (
-    <Screen title={t("consent.title")}>
-      <div className="form">
-        <p>{t("consent.text")}</p>
-        <div className="card">
-          <Checkbox
-            label={t("consent.analytics")}
-            description={t("consent.analyticsText")}
-            checked={choices.analytics}
-            onCheckedChange={(checked) =>
-              setChoices({ ...choices, analytics: checked === true })
-            }
-          />
-          <Checkbox
-            label={t("consent.errors")}
-            description={t("consent.errorsText")}
-            checked={choices.errorReports}
-            onCheckedChange={(checked) =>
-              setChoices({ ...choices, errorReports: checked === true })
-            }
-          />
-        </div>
-        <p className="muted">{t("consent.privacy")}</p>
-        <Button
-          fullWidth
-          pendingAnnouncement={t("common.loading")}
-          onClick={async () => {
-            try {
-              await update(choices);
-            } catch (failure) {
-              // The question must not keep the user out of the app.
-              toast.error(errorText(failure, t));
-              await skip();
-            }
-          }}
+    <section className="consent-card" aria-labelledby="consent-title">
+      <div className="card-brand-header">
+        <DelinoLogoMark className="card-brand-logo" />
+        <h1
+          id="consent-title"
+          className="card-brand-title"
+          tabIndex={-1}
+          data-screen-title=""
         >
-          {t("consent.continue")}
-        </Button>
+          {t("consent.title")}
+        </h1>
       </div>
-    </Screen>
+      <p className="card-lead">{t("consent.text")}</p>
+      <div className="consent-inset">
+        <Checkbox
+          label={t("consent.analytics")}
+          description={t("consent.analyticsText")}
+          checked={choices.analytics}
+          onCheckedChange={(checked) =>
+            setChoices({ ...choices, analytics: checked === true })
+          }
+        />
+        <div className="card-divider" aria-hidden="true" />
+        <Checkbox
+          label={t("consent.errors")}
+          description={t("consent.errorsText")}
+          checked={choices.errorReports}
+          onCheckedChange={(checked) =>
+            setChoices({ ...choices, errorReports: checked === true })
+          }
+        />
+      </div>
+      <p className="muted">{t("consent.privacy")}</p>
+      <Button
+        fullWidth
+        size={ButtonSize.Large}
+        pendingAnnouncement={t("common.loading")}
+        onClick={async () => {
+          try {
+            await update(choices);
+          } catch (failure) {
+            // The question must not keep the user out of the app.
+            toast.error(errorText(failure, t));
+            await skip();
+          }
+        }}
+      >
+        {t("consent.continue")}
+      </Button>
+    </section>
   );
 }
 
@@ -88,7 +99,7 @@ export function TelemetrySettings() {
     }
   };
   return (
-    <div className="card">
+    <div className="privacy-stack">
       <Switch
         label={t("consent.analytics")}
         description={t("consent.analyticsText")}
@@ -96,6 +107,7 @@ export function TelemetrySettings() {
         disabled={pending}
         onCheckedChange={(checked) => void change({ analytics: checked })}
       />
+      <div className="card-divider" aria-hidden="true" />
       <Switch
         label={t("consent.errors")}
         description={t("consent.errorsText")}
@@ -105,9 +117,9 @@ export function TelemetrySettings() {
       />
       <p className="muted">{t("consent.privacy")}</p>
       {error ? (
-        <p className="form-error" role="alert">
+        <Banner variant={BannerVariant.Danger} role="alert">
           {errorText(error, t)}
-        </p>
+        </Banner>
       ) : null}
     </div>
   );

@@ -1,0 +1,45 @@
+[package]
+name = "lino"
+version = "0.1.0"
+description = "Lino Desktop"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[target.'cfg(any(target_os = "macos", windows))'.build-dependencies]
+tauri-build = { version = "=3.0.0-alpha.5", features = [] }
+
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+base64 = "0.22"
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider", "system-proxy", "form", "json"] }
+rfd = { version = "0.16", default-features = false }
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+semver = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "=1.0.157"
+tauri = { version = "=3.0.0-alpha.7", features = [] }
+tauri-plugin-opener = "=3.0.0-alpha.3"
+tauri-plugin-notification = "=3.0.0-alpha.3"
+tauri-runtime-wry = "=3.0.0-alpha.7"
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "net", "rt", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+# Tauri's tray feature also pulls in ksni (Unlicense) for Linux. Use the
+# native backends directly until Tauri can enable just macOS and Windows.
+tray-icon = { version = "0.27", default-features = false }
+url = { version = "2.5.9", features = ["serde"] }
+uuid = { version = "1", features = ["serde", "v7"] }
+zeroize = { version = "1", features = ["serde"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString"] }
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Services", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_Registry"] }

@@ -68,69 +68,6 @@ export function AuthContextProvider({
 /** Path of the sign-in callback route. */
 export const CALLBACK_PATH = "/callback";
 
-/** What the SDK's stored sign-in session says about this address. */
-export enum SignInSessionState {
-  /** No redirect is pending: there is no stored session, or it is for another address. */
-  None = "none",
-  /** A readable session names this address, so the SDK completes a redirect. */
-  Pending = "pending",
-  /** The stored session cannot be read, so the SDK hook would reject. */
-  Invalid = "invalid",
-}
-
-/**
- * The Logto callback hook is idle both before a redirect starts and when
- * there is no redirect to complete. Read the SDK's pending session using
- * the same keys, field checks and URI check as the client. The hook also
- * checks the session outside its error handler and rejects if it is unreadable.
- * Replace this reader when `@logto/react` exposes enough callback state to
- * distinguish idle, pending and unreadable sessions. Remove the unreadable
- * session guard when the hook handles that error itself.
- */
-export function logtoSignInSessionState(
-  appId: string,
-  location: Pick<Location, "origin" | "pathname">,
-  storage?: Pick<Storage, "getItem">,
-): SignInSessionState {
-  let stored: string | null;
-  try {
-    // A denied `window.sessionStorage` getter or key read throws. The SDK
-    // hook would reject on it too, so classify it as unreadable, not idle.
-    const store = storage ?? window.sessionStorage;
-    const key = `logto:${appId}`;
-    stored =
-      store.getItem(`${key}:${PersistKey.SignInSession}`) ??
-      store.getItem(key) ??
-      null;
-  } catch {
-    return SignInSessionState.Invalid;
-  }
-  if (stored === null || stored === "") return SignInSessionState.None;
-  let session: unknown;
-  try {
-    session = JSON.parse(stored);
-  } catch {
-    return SignInSessionState.Invalid;
-  }
-  if (typeof session !== "object" || session === null) {
-    return SignInSessionState.Invalid;
-  }
-  const { redirectUri, codeVerifier, state } = session as Record<
-    string,
-    unknown
-  >;
-  if (
-    typeof redirectUri !== "string" ||
-    typeof codeVerifier !== "string" ||
-    typeof state !== "string"
-  ) {
-    return SignInSessionState.Invalid;
-  }
-  return redirectUri === `${location.origin}${location.pathname}`
-    ? SignInSessionState.Pending
-    : SignInSessionState.None;
-}
-
 const SIGN_IN_DESTINATION_KEY = "delino-gateway.sign-in-destination";
 
 /** Matches the console page and tab routes. They hold no record IDs. */

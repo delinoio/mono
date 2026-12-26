@@ -448,7 +448,7 @@ func TestBillingStatusSuspended(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "pauses its running sandboxes automatically, which can still be pending", "exec and file operations are rejected", "https://accounts.delino.io"} {
+	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "rejects exec and file operations", "pauses its running sandboxes automatically", "A pause can still be pending", "https://accounts.delino.io"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
 		}
@@ -462,7 +462,7 @@ func TestBillingStatusSuspended(t *testing.T) {
 	if jsonRes.code != ExitOK {
 		t.Fatalf("%+v", jsonRes)
 	}
-	for _, want := range []string{"which can still be pending", "exec and file operations are rejected", "https://accounts.delino.io"} {
+	for _, want := range []string{"A pause can still be pending", "rejects exec and file operations", "https://accounts.delino.io"} {
 		if !strings.Contains(jsonRes.stderr, want) {
 			t.Fatalf("the JSON mode note on standard error misses %q: %+v", want, jsonRes)
 		}

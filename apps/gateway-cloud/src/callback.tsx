@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useHandleSignInCallback } from "@logto/react";
+import { PersistKey, useHandleSignInCallback } from "@logto/react";
+import { logtoSignInSessionState, SignInSessionState } from "delino-auth";
 import { useEffect, useEffectEvent, useState } from "react";
 import { SignIn, Status } from "./App.tsx";
-import {
-  logtoSignInSessionState,
-  SignInSessionState,
-  takeSignInDestination,
-} from "./auth.tsx";
+import { takeSignInDestination } from "./auth.tsx";
 import { useI18n } from "./i18n.tsx";
 
 interface Props {
@@ -20,7 +17,7 @@ export function CallbackPage({ appId, onDone }: Props) {
   const { t } = useI18n();
   // Read the state before the SDK can complete and remove the session.
   const [state] = useState(() =>
-    logtoSignInSessionState(appId, window.location),
+    logtoSignInSessionState(appId, PersistKey.SignInSession, window.location),
   );
   switch (state) {
     // The SDK reads the session before its own error handler runs.

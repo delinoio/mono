@@ -273,7 +273,6 @@
   "nav.billingAccounts": "請求先アカウント",
   "nav.billingAccountSwitcher": "請求先アカウントを切り替え",
   "home.yourBillingAccounts": "請求先アカウント",
-  "home.viewAll": "すべて表示",
   "home.services.title": "Delino サービス",
   "home.services.ownsand": "セルフホストのデバイス、サンドボックス、スナップショットを管理します。",
   "home.services.sandrun": "使い捨てのサンドボックスで GitHub Actions のジョブとエージェントのワークロードを実行します。",
@@ -284,7 +283,6 @@
   "billingAccounts.noMatches": "検索に一致する請求先アカウントはありません",
   "billingAccounts.created": "{date} に作成",
   "billingAccounts.pricingInfo": "請求先アカウントごとに月額 {price} のサブスクリプションが必要です。前払いの USD クレジットは、連携している組織で共有されます。",
-  "billingAccount.backToList": "すべての請求先アカウント",
   "credit.used": "使用済み",
   "usage.currentMonth": "今月",
   "usage.pageDescription": "連携している組織の月ごとの利用状況と、残高の全履歴です。",
@@ -293,5 +291,8 @@
   "organizations.callout": "組織を新たに連携する場合や、既存の連携を解除する場合は、{service} で組織の請求設定を開いてください。",
   "members.pageDescription": "この請求先アカウントと、その請求書やクレジット設定にアクセスできるメンバーです。",
   "settings.description": "アカウント名、自動チャージのルール、残高アラート、アカウントの削除を管理します。",
-  "invitation.signedInAs": "{account} でサインインしています。"
+  "invitation.signedInAs": "{account} でサインインしています。",
+  "browser.open": "ブラウザで開く",
+  "browser.continue": "ここで続ける",
+  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。"
 }

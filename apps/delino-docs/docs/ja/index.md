@@ -23,7 +23,7 @@ features:
     details: Linux、macOS、Windows デバイスをプライベートなサンドボックスクラウドに変えます。デバイスを追加して、サンドボックスを作成できます。
     link: /ja/guide/ownsand
   - title: SandRun
-    details: OwnSand 組織のデバイスで GitHub Actions ジョブ、開発セッションを実行します。
+    details: OwnSand 組織のデバイスで GitHub Actions ジョブと開発セッションを実行します。
     link: /ja/guide/sandrun
   - title: BYOA
     details: Tauri アプリケーションにコーディングエージェントを追加します。ユーザーは自分のアカウントとプランでエージェントを実行します。

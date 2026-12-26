@@ -1192,5 +1192,8 @@
   "field.configuration": "Konfiguration",
   "field.backupPassword": "Backup-Passwort",
   "field.encryptedArchive": "Verschlüsseltes Archiv",
-  "field.sourceWorkspaceIdForAn": "ID des Quell-Workspace für ein leeres Ziel"
+  "field.sourceWorkspaceIdForAn": "ID des Quell-Workspace für ein leeres Ziel",
+  "browser.open": "Im Browser öffnen",
+  "browser.continue": "Hier fortfahren",
+  "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“."
 }

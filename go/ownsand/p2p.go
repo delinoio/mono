@@ -194,6 +194,12 @@ func openP2PSession(ctx context.Context, c *Client, org, sandboxID string) (*p2p
 	if c.p2p.settingEngine != nil {
 		se = c.p2p.settingEngine()
 	}
+	// By default pion closes the connection in its own goroutine when the agent
+	// closes its end. It then reports the closed state while the data channel
+	// reader can still hold a received session-end frame, and the session would
+	// end as a channel failure. The reader reports the close of the channel
+	// only after it delivered every received message, so end the session there.
+	se.DisableCloseByDTLS(true)
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(*se))
 	pc, err := api.NewPeerConnection(webrtc.Configuration{ICEServers: servers})
 	if err != nil {

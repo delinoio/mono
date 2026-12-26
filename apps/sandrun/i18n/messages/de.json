@@ -460,7 +460,7 @@
   "profiles.deleteDialog.confirm": "Profil löschen",
   "profiles.dialog.createTitle": "Runner-Profil erstellen",
   "profiles.dialog.editTitle": "{name} bearbeiten",
-  "profiles.dialog.createDescription": "Workload-Typ kann später nicht geändert werden.",
+  "profiles.dialog.createDescription": "Der Workload-Typ kann später nicht geändert werden.",
   "profiles.dialog.editDescription": "Änderungen gelten für Runner, die danach starten.",
   "profiles.dialog.createSubmit": "Profil erstellen",
   "profiles.dialog.name": "Name",
@@ -594,5 +594,8 @@
   "devSessions.quickStart.profileHint": "Ersetzen Sie {placeholder} durch ein Profil für Entwicklungssitzungen ({link}) oder lassen Sie sich die Profile mit {command} auflisten.",
   "apiKeys.empty.activeLoadedTitle": "Keine aktiven Schlüssel auf den geladenen Seiten",
   "apiKeys.empty.activeLoadedDescription": "Weitere API-Schlüssel sind verfügbar. Verwenden Sie unten „Mehr anzeigen“, um weitere Seiten zu laden, oder erstellen Sie oben einen neuen Schlüssel.",
-  "devSessions.quickStart.profilesLink": "Runner-Profile anzeigen"
+  "devSessions.quickStart.profilesLink": "Runner-Profile anzeigen",
+  "browser.open": "Im Browser öffnen",
+  "browser.continue": "Hier fortfahren",
+  "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“."
 }

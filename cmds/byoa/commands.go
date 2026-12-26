@@ -252,10 +252,8 @@ func (a *app) runTurn(ctx context.Context, arguments []string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return a.usageError(set, "the prompt is empty")
 	}
-	for _, value := range []string{*model, *sessionID} {
-		if value != "" && !agent.ValidIdentifier(value) {
-			return a.usageError(set, "the model or the session ID is malformed")
-		}
+	if *model != "" && !agent.ValidIdentifier(*model) || *sessionID != "" && !agent.ValidSessionID(*sessionID) {
+		return a.usageError(set, "the model or the session ID is malformed")
 	}
 	path, err := filepath.Abs(*directory)
 	if err == nil {

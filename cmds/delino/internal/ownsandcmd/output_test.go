@@ -362,7 +362,7 @@ func runOwnerBillingStatus(t *testing.T, stdout io.Writer, suspended bool, forma
 }
 
 func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
-	const freshness = "Usage of the last 5 to 10 minutes may not be included yet."
+	const freshness = "Usage from the last 5 to 10 minutes may not be included yet."
 	for _, tc := range []struct {
 		name, marker, preceding string
 		suspended               bool
@@ -370,7 +370,7 @@ func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
 		{name: "text field", marker: "billing account:", preceding: "status:"},
 		{name: "usage table", marker: "relay egress", preceding: "month start:"},
 		{name: "freshness note", marker: freshness, preceding: "Class B RPCs"},
-		{name: "suspension note", marker: "which can still be pending", preceding: freshness, suspended: true},
+		{name: "suspension note", marker: "A pause can still be pending", preceding: freshness, suspended: true},
 	} {
 		// A short write with a nil error is a failed write too: the command
 		// reports io.ErrShortWrite and writes nothing after it.

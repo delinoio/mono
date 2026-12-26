@@ -31,7 +31,7 @@ type execArgs struct {
 	Command        []string          `json:"command" jsonschema:"the argument array; the first element is the program"`
 	Cwd            string            `json:"cwd,omitempty" jsonschema:"working directory: an absolute guest path or a path relative to the workspace path"`
 	Env            map[string]string `json:"env,omitempty" jsonschema:"environment variables for the command"`
-	TimeoutSeconds int64             `json:"timeout_seconds,omitempty" jsonschema:"seconds before stopping the command, 0 to 9223372036 inclusive, 0 means no timeout"`
+	TimeoutSeconds int64             `json:"timeout_seconds,omitempty" jsonschema:"seconds before the command is stopped, 0 to 9223372036 inclusive; 0 means no timeout"`
 	WaitSeconds    *int              `json:"wait_seconds,omitempty" jsonschema:"seconds to wait for the command to end, 0 to 50, default 50"`
 }
 
@@ -227,7 +227,7 @@ func (s *Server) exec(ctx context.Context, _ *mcp.CallToolRequest, in execArgs) 
 		}
 		s.cfg.Logger.WarnContext(ctx, "delino sandrun mcp exec start unconfirmed", "dev_session_id", in.SessionID, "exec_id", execID)
 		return nil, execResult{}, toolError(connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf(
-			"exec %s did not confirm its start before the wait passed, so it may not run; exec_output with this exec_id returns not_found if it did not start", execID)))
+			"exec %s did not confirm its start before the wait expired, so it may not run; exec_output with this exec_id returns not_found if it did not start", execID)))
 	}
 	if err != nil {
 		var streamErr *sandrun.ExecStreamError

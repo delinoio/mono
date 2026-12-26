@@ -13,7 +13,6 @@ import { fileURLToPath } from "node:url";
 
 const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const appDir = fileURLToPath(new URL("./", import.meta.url));
-const licensesDir = join(appDir, "src-tauri", "licenses");
 
 // The file in the frontend build output that lists the npm packages.
 export const npmLicensesAsset = "third-party-licenses.txt";
@@ -133,7 +132,7 @@ function legalTexts({ name, version, license, repository, directory }) {
 
 // Lists the packages and then each different text once. A package has a
 // `directory` with its license files or the `texts` themselves.
-export function formatLicenses(introduction, packages) {
+export function formatLicenses(introduction, packages, product = "DeliDev") {
   const texts = new Map();
   const entries = packages
     .toSorted((a, b) =>
@@ -155,7 +154,7 @@ export function formatLicenses(introduction, packages) {
       if (authors.length > 0) lines.push(`  Authors: ${authors.join(", ")}`);
       if (repository) lines.push(`  Repository: ${repository}`);
       if (details.modified) {
-        lines.push("  DeliDev contains a modified version of this package.");
+        lines.push(`  ${product} contains a modified version of this package.`);
       }
       if (details.sourceCode) {
         lines.push(`  Source code: ${details.sourceCode}`);
@@ -168,7 +167,7 @@ export function formatLicenses(introduction, packages) {
           );
         }
         lines.push(
-          `  The source code is available under ${license}. DeliDev contains this package without changes.`,
+          `  The source code is available under ${license}. ${product} contains this package without changes.`,
         );
       }
       lines.push(`  Texts: ${references.join(", ")}`);
@@ -185,14 +184,14 @@ export function formatLicenses(introduction, packages) {
 
 // The crates of other authors that the app links for the targets. Procedural
 // macros and build dependencies run only on the build machine.
-function linkedCrates(targets) {
+function linkedCrates(targets, crate) {
   // Cargo resolves the features as in a build only in `cargo tree`. The crate
   // details are only in `cargo metadata`, which can also contain crates that
   // the app does not link.
   const names = run("cargo", [
     "tree",
     "--locked",
-    "--package=delidev",
+    `--package=${crate}`,
     "--edges=normal,no-proc-macro",
     "--prefix=none",
     "--format={p}",
@@ -236,7 +235,12 @@ function linkedCrates(targets) {
 // Writes the license files of the Rust code for a build of the `platform`
 // (`android`, `ios` or a desktop command) and returns the Tauri configuration
 // that ships them and the npm license file with the app.
-export function buildThirdPartyLicenses(platform, requestedTarget) {
+export function buildThirdPartyLicenses(
+  platform,
+  requestedTarget,
+  { product = "DeliDev", crate = "delidev", directory = appDir } = {},
+) {
+  const licensesDir = join(directory, "src-tauri", "licenses");
   let targets;
   if (platform === "android") {
     targets = androidTargets;
@@ -263,8 +267,9 @@ export function buildThirdPartyLicenses(platform, requestedTarget) {
   write(
     "rust.txt",
     formatLicenses(
-      "DeliDev contains the Rust crates in this list. The license file of the Rust standard library is STANDARD-LIBRARY.html.",
-      linkedCrates(targets),
+      `${product} contains the Rust crates in this list. The license file of the Rust standard library is STANDARD-LIBRARY.html.`,
+      linkedCrates(targets, crate),
+      product,
     ),
   );
   // The Rust project generates this file for the standard library and the
@@ -307,7 +312,7 @@ function npmPackage(file) {
 // The license file of the npm packages that own the files which a frontend
 // build read. This includes packages of which the build used only styles, a
 // loader or no code in the end.
-export function npmLicenses(files) {
+export function npmLicenses(files, product = "DeliDev") {
   const packages = new Map();
   for (const file of new Set([...files].map((path) => realpathSync(path)))) {
     // Packages of this repository are not in `node_modules`.
@@ -338,7 +343,8 @@ export function npmLicenses(files) {
     });
   }
   return formatLicenses(
-    "The user interface of DeliDev contains code of the npm packages in this list or was built with them.",
+    `The user interface of ${product} contains code of the npm packages in this list or was built with them.`,
     [...packages.values()],
+    product,
   );
 }

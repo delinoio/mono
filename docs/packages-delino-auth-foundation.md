@@ -2,7 +2,7 @@
 
 ## Scope
 
-`packages/delino-auth/` coordinates initial sign-in and the return from shared sign-out in Delino web apps, and classifies failed access token refreshes.
+`packages/delino-auth/` coordinates initial sign-in and the return from shared sign-out in Delino web apps, reads the pending sign-in session on the callback route, and classifies failed access token refreshes.
 
 ## Runtime and Language
 
@@ -18,17 +18,19 @@ Call `useSignInOnEntry` in the app's persistent route component. The app selects
 
 `signOutToOrigin` uses the existing post-logout origin. The next load consumes the sign-out marker and skips automatic sign-in on the return to the root path. A failed sign-out removes the marker.
 
+`logtoSignInSessionState` tells a callback page, before it mounts the SDK hook, whether the stored Logto sign-in session in `sessionStorage` names this address (`Pending`), does not (`None`) or cannot be read (`Invalid`). It applies the rules of `@logto/client` 3.2.x: the current key `logto:<appId>:<session key name>`, else the legacy key `logto:<appId>`; a missing or empty value is `None`; a value that is not an object with string `redirectUri`, `codeVerifier` and `state` fields, a denied or missing `sessionStorage` and a throwing read are `Invalid`. The app passes the session key name (`PersistKey.SignInSession` of the SDK). [OwnSand](apps-ownsand-console-foundation.md), [SandRun](apps-sandrun-console-foundation.md), [SandCrew](apps-sandcrew-console-foundation.md), [Gateway Cloud](apps-delino-gateway-cloud-foundation.md) and [SandFlow](apps-sandflow-console.md) use it. [Accounts](apps-accounts-foundation.md) treats an empty stored value as unreadable, so it keeps its own reader.
+
 An app's `getAccessToken` rejects with `TokenRefreshError` when a refresh failed for a transient reason, so the app can keep the session and retry. `isTransientTokenError` decides this from the Logto SDK error of the refresh. A network failure (`TypeError`), a request abort or timeout, a rate limit (HTTP 429) and a server error (HTTP 500–599) are transient. Anything else, including a missing refresh token and an OAuth rejection such as `invalid_grant`, is not. For a `LogtoRequestError` or `LogtoError`, the HTTP status of the response in `cause` decides whatever the body says; the pinned `@logto/client` patch keeps that response in a `LogtoError`. `responseStatus` reads that status.
 
 [OwnSand](apps-ownsand-console-foundation.md), [SandRun](apps-sandrun-console-foundation.md), [SandCrew](apps-sandcrew-console-foundation.md) and [Gateway Cloud](apps-delino-gateway-cloud-foundation.md) use `isTransientTokenError`. [Accounts](apps-accounts-foundation.md) also treats a request timeout (HTTP 408) as transient, so it keeps its own classifier and uses only `TokenRefreshError` and `responseStatus`.
 
 ## Storage
 
-The tab's `sessionStorage` holds only a flag named `delino.sign-out-return` for this check. If the browser denies access, leave sign-in to the user. The marker never blocks sign-out.
+For the automatic sign-in check, the tab's `sessionStorage` holds only a flag named `delino.sign-out-return`. The callback reader only reads the SDK's session record and writes nothing. If the browser denies access, leave sign-in to the user. The marker never blocks sign-out.
 
 ## Security
 
-The flag can only suppress an automatic redirect. Logto and the API retain all authentication and authorization checks. The package stores no URLs, identifiers or credentials.
+The flag can only suppress an automatic redirect. Logto and the API retain all authentication and authorization checks. The callback reader compares the recorded redirect URI with the current address and returns only the classification. The package stores no URLs, identifiers or credentials.
 
 ## Logging
 
@@ -36,15 +38,15 @@ The package emits no logs. Apps keep their existing error reporting and never lo
 
 ## Build and Test
 
-Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns and each token refresh error shape.
+Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape and each token refresh error shape.
 
 ## Dependencies and Integrations
 
-React is a peer dependency. The apps supply their own Logto actions. The package does not import the Logto SDK; it matches the SDK errors by their documented names.
+React is a peer dependency. The apps supply their own Logto actions. The package does not import the Logto SDK; it matches the SDK errors by their documented names, and the app passes the SDK's session key name to the callback reader.
 
 ## Change Triggers
 
-Update the project index when ownership changes and the consuming app contracts when route or token refresh behavior changes.
+Update the project index when ownership changes and the consuming app contracts when route, callback or token refresh behavior changes. Check the callback reader against `@logto/client` when the SDK version changes.
 
 ## References
 

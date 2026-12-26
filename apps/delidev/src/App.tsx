@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { EmptyState } from "delino-ui/empty-state";
+import { PageHeader } from "delino-ui/page-header";
 import { ToastRegion } from "delino-ui/toast";
 import { type ReactNode, useEffect, useRef } from "react";
 import { useI18n } from "./i18n.ts";
@@ -10,12 +12,12 @@ import {
   useHash,
   useScreenFocus,
 } from "./router.tsx";
+import { Sand, Tab, tabs } from "./sand.tsx";
 import { ConsentScreen } from "./screens/consent.tsx";
-import { Sand, tabs, Tab } from "./sand.tsx";
 import { SettingsScreen } from "./screens/settings.tsx";
 import { record, useTelemetry } from "./telemetry.ts";
 import { ErrorBoundary } from "./ui/error-boundary.tsx";
-import { Screen } from "./ui/screen.tsx";
+import { NavSection, ShellFrame, StandaloneFrame } from "./ui/screen.tsx";
 
 const SETTINGS_ROUTE = "settings";
 
@@ -27,11 +29,9 @@ export function App() {
 
   if (!hasBackend()) {
     return (
-      <main className="app-main">
-        <Screen title="DeliDev">
-          <p>{t("app.browser")}</p>
-        </Screen>
-      </main>
+      <StandaloneFrame>
+        <EmptyState title="DeliDev" description={t("app.browser")} />
+      </StandaloneFrame>
     );
   }
   return (
@@ -59,9 +59,9 @@ function FirstStart({ children }: { children: ReactNode }) {
   // Without an answer from the Rust shell, the app sends nothing.
   if (telemetry.data && !answered) {
     return (
-      <main className="app-main">
+      <StandaloneFrame>
         <ConsentScreen />
-      </main>
+      </StandaloneFrame>
     );
   }
   return children;
@@ -71,42 +71,44 @@ function Shell({ route }: { route: string[] }) {
   const { t } = useI18n();
   const [section = Tab.Sessions, ...parts] = route;
   const tab = tabs.find((item) => item.id === section);
-  return (
-    <div className="app">
-      <nav className="sidebar" aria-label={t("app.navigation")}>
-        <p className="sidebar-name">DeliDev</p>
-        {tabs.map((item) => (
-          <Link
-            key={item.id}
-            to={hrefOf(item.id)}
-            aria-current={tab === item ? "page" : undefined}
-          >
-            {t(item.title)}
-          </Link>
-        ))}
-        <Link
-          to={hrefOf(SETTINGS_ROUTE)}
-          className="sidebar-last"
-          aria-current={section === SETTINGS_ROUTE ? "page" : undefined}
-        >
-          {t("settings.title")}
-        </Link>
-      </nav>
-      <main className="app-main">
-        <ErrorBoundary route={route.join("/")}>
-          {section === SETTINGS_ROUTE && !parts.length ? (
-            <SettingsScreen />
-          ) : tab &&
-            (parts.length <= 1 ||
-              (tab.id === Tab.Sessions && parts.length === 2)) ? (
-            <Sand tab={tab} parts={parts} />
-          ) : (
-            <Screen title={t("common.notFound")} back={{ to: "#/" }}>
-              <p>{t("common.notFoundText")}</p>
-            </Screen>
-          )}
+  const routeKey = route.join("/");
+
+  if (section === SETTINGS_ROUTE && !parts.length) {
+    return (
+      <ShellFrame active={NavSection.Settings} narrow>
+        <ErrorBoundary route={routeKey}>
+          <SettingsScreen />
         </ErrorBoundary>
-      </main>
-    </div>
+      </ShellFrame>
+    );
+  }
+
+  if (
+    tab &&
+    (parts.length <= 1 || (tab.id === Tab.Sessions && parts.length === 2))
+  ) {
+    return <Sand tab={tab} parts={parts} routeKey={routeKey} />;
+  }
+
+  return (
+    <ShellFrame narrow>
+      <ErrorBoundary route={routeKey}>
+        <PageHeader title={t("common.notFound")} />
+        <EmptyState
+          title={t("common.notFound")}
+          description={t("common.notFoundText")}
+          action={
+            <Link
+              to={hrefOf()}
+              className="dui-button"
+              data-variant="primary"
+              data-size="medium"
+            >
+              {t("home.title")}
+            </Link>
+          }
+        />
+      </ErrorBoundary>
+    </ShellFrame>
   );
 }

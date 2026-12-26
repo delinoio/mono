@@ -595,7 +595,10 @@
     "messages/devSessions.quickStart.profileHint": "59f19367eb3105fa2201e8ed7012d6194922d2f3a87f5873227cb8c93f48cdfb",
     "messages/apiKeys.empty.activeLoadedTitle": "558d64e648ddb09ab29c2f75b4b33f2bd99c908eee3fe14704c973dba7fd920b",
     "messages/apiKeys.empty.activeLoadedDescription": "20ce72f61c8dead2a7d31e588966533823eb9ea3d73104ece9a36a87fec14845",
-    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607"
+    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "ja": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1193,7 +1196,10 @@
     "messages/devSessions.quickStart.profileHint": "59f19367eb3105fa2201e8ed7012d6194922d2f3a87f5873227cb8c93f48cdfb",
     "messages/apiKeys.empty.activeLoadedTitle": "558d64e648ddb09ab29c2f75b4b33f2bd99c908eee3fe14704c973dba7fd920b",
     "messages/apiKeys.empty.activeLoadedDescription": "20ce72f61c8dead2a7d31e588966533823eb9ea3d73104ece9a36a87fec14845",
-    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607"
+    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "zh-Hans": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -1791,7 +1797,10 @@
     "messages/devSessions.quickStart.profileHint": "59f19367eb3105fa2201e8ed7012d6194922d2f3a87f5873227cb8c93f48cdfb",
     "messages/apiKeys.empty.activeLoadedTitle": "558d64e648ddb09ab29c2f75b4b33f2bd99c908eee3fe14704c973dba7fd920b",
     "messages/apiKeys.empty.activeLoadedDescription": "20ce72f61c8dead2a7d31e588966533823eb9ea3d73104ece9a36a87fec14845",
-    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607"
+    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "es": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -2389,7 +2398,10 @@
     "messages/devSessions.quickStart.profileHint": "59f19367eb3105fa2201e8ed7012d6194922d2f3a87f5873227cb8c93f48cdfb",
     "messages/apiKeys.empty.activeLoadedTitle": "558d64e648ddb09ab29c2f75b4b33f2bd99c908eee3fe14704c973dba7fd920b",
     "messages/apiKeys.empty.activeLoadedDescription": "20ce72f61c8dead2a7d31e588966533823eb9ea3d73104ece9a36a87fec14845",
-    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607"
+    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "fr": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -2987,7 +2999,10 @@
     "messages/devSessions.quickStart.profileHint": "59f19367eb3105fa2201e8ed7012d6194922d2f3a87f5873227cb8c93f48cdfb",
     "messages/apiKeys.empty.activeLoadedTitle": "558d64e648ddb09ab29c2f75b4b33f2bd99c908eee3fe14704c973dba7fd920b",
     "messages/apiKeys.empty.activeLoadedDescription": "20ce72f61c8dead2a7d31e588966533823eb9ea3d73104ece9a36a87fec14845",
-    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607"
+    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "de": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -3585,7 +3600,10 @@
     "messages/devSessions.quickStart.profileHint": "59f19367eb3105fa2201e8ed7012d6194922d2f3a87f5873227cb8c93f48cdfb",
     "messages/apiKeys.empty.activeLoadedTitle": "558d64e648ddb09ab29c2f75b4b33f2bd99c908eee3fe14704c973dba7fd920b",
     "messages/apiKeys.empty.activeLoadedDescription": "20ce72f61c8dead2a7d31e588966533823eb9ea3d73104ece9a36a87fec14845",
-    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607"
+    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "pt-BR": {
     "messages/common.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -4183,6 +4201,9 @@
     "messages/devSessions.quickStart.profileHint": "59f19367eb3105fa2201e8ed7012d6194922d2f3a87f5873227cb8c93f48cdfb",
     "messages/apiKeys.empty.activeLoadedTitle": "558d64e648ddb09ab29c2f75b4b33f2bd99c908eee3fe14704c973dba7fd920b",
     "messages/apiKeys.empty.activeLoadedDescription": "20ce72f61c8dead2a7d31e588966533823eb9ea3d73104ece9a36a87fec14845",
-    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607"
+    "messages/devSessions.quickStart.profilesLink": "a59eceaab9e26846a7550ed8fa92e80b761773ed76ec63e51876327190a51607",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   }
 }

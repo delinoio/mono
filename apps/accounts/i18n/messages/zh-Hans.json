@@ -273,7 +273,6 @@
   "nav.billingAccounts": "账单账户",
   "nav.billingAccountSwitcher": "切换账单账户",
   "home.yourBillingAccounts": "您的账单账户",
-  "home.viewAll": "查看全部",
   "home.services.title": "Delino 服务",
   "home.services.ownsand": "管理自托管设备、沙箱和快照。",
   "home.services.sandrun": "在临时沙箱中运行 GitHub Actions 作业和智能体工作负载。",
@@ -284,7 +283,6 @@
   "billingAccounts.noMatches": "没有与搜索匹配的账单账户",
   "billingAccounts.created": "创建于 {date}",
   "billingAccounts.pricingInfo": "每个账单账户都需要每月 {price} 的订阅，并使用由关联组织共享的美元预付额度。",
-  "billingAccount.backToList": "所有账单账户",
   "credit.used": "已用完",
   "usage.currentMonth": "本月",
   "usage.pageDescription": "关联组织的每月计量用量，以及完整的余额变动记录。",
@@ -293,5 +291,8 @@
   "organizations.callout": "要关联新组织或取消关联现有组织，请在 {service} 中打开该组织的账单设置。",
   "members.pageDescription": "有权访问此账单账户、发票和额度设置的成员。",
   "settings.description": "管理账户名称、自动充值规则、余额提醒和账户删除。",
-  "invitation.signedInAs": "当前登录账户：{account}。"
+  "invitation.signedInAs": "当前登录账户：{account}。",
+  "browser.open": "在浏览器中打开",
+  "browser.continue": "在此处继续",
+  "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。"
 }

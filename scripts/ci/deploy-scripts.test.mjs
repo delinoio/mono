@@ -11,12 +11,7 @@
 // `systemctl`), and `deploy-release.sh` and `release-recovery.sh`
 // (against a local bare remote).
 import assert from "node:assert/strict";
-import {
-  ChildProcess,
-  execFileSync,
-  spawn,
-  spawnSync,
-} from "node:child_process";
+import { ChildProcess, execFileSync, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -333,6 +328,42 @@ test("deploy.yml keeps pending runs in the concurrency queue", () => {
     /^paths:\n {2}\.github\/workflows\/deploy\.yml:\n {4}ignore:\n {6}- 'unexpected key "queue" for "concurrency" section\.\*'\n$/m,
   );
   assert.equal(lint.match(/^ {2}\.github\/workflows\//gm)?.length, 1);
+});
+
+test("Deploy selects either pending changesets or the OwnSand Linux image", () => {
+  const workflow = readYamlFixture(".github/workflows/deploy.yml");
+  assert.match(
+    workflow,
+    /workflow_dispatch:\n    inputs:\n      ownsand_linux_image_only:\n        description: .+\n        type: boolean\n        default: false\n/,
+  );
+  for (const name of [
+    "Read pending changesets",
+    "Select and order deployables",
+  ]) {
+    assert.ok(
+      workflowStep(workflow, "plan", name).includes(
+        "if: ${{ !inputs.ownsand_linux_image_only }}",
+      ),
+    );
+  }
+
+  const build = deployJob(workflow, "build-ownsand-linux-image");
+  const publish = deployJob(workflow, "publish-ownsand-linux-image");
+  assert.match(
+    build,
+    /^    needs: plan\n    if: inputs\.ownsand_linux_image_only$/m,
+  );
+  assert.match(publish, /^    needs: \[plan, build-ownsand-linux-image\]$/m);
+  assert.doesNotMatch(build, /environment:|secrets\./);
+  assert.match(publish, /^    environment: releases$/m);
+  for (const job of [build, publish]) {
+    assert.ok(job.includes("ref: ${{ needs.plan.outputs.sha }}"));
+    assert.ok(
+      job.includes(
+        "name: linux-image-${{ matrix.arch }}-${{ needs.plan.outputs.sha }}",
+      ),
+    );
+  }
 });
 
 test("guard passes a current plan", { skip }, (t) => {
@@ -13495,8 +13526,6 @@ test(
 // caller's proxy lock. Each query stops at the 25-second limit; the stub
 // `timeout` records the requested limit and applies a short one instead.
 const logQueryLimit = "--signal=KILL 25s";
-const guardCall = (dir) =>
-  `start-caddy.sh --check-routes-before-restart ${dir}`;
 
 test(
   "configure-docker-logs bounds every driver query with a KILL deadline",
@@ -13989,8 +14018,6 @@ test(
 // proxy reload of every service on the VPS. The tests below pause the
 // first deployment inside the admin POST (STUB_BLOCK_ON, released by the
 // `release-docker` file) and start the deployment of another service.
-const skipProxyLock =
-  skipVps || (!hasPgrep && "pgrep is not installed (procps is missing)");
 // Waits until the run waits for the proxy lock: its `flock` child process is
 // alive only while the lock is held by another process, because the service
 // lock of the run was free.

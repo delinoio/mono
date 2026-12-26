@@ -1192,5 +1192,8 @@
   "messages/field.configuration": "b332c3492d5eb10a118eb6d8b0dcd689bc2477ce2ae16b303753b942b54377bc",
   "messages/field.backupPassword": "3e39703b6e87031e2e3f14f6e1b6625af98f37839d2353cd1859447c9844f652",
   "messages/field.encryptedArchive": "ee8a6fbe81e7a749c18c01d7b8b4d08ec19f5b9be60304cf9b829b896034d601",
-  "messages/field.sourceWorkspaceIdForAn": "96ea6553584f4bd5fbb74075e63150c6deb5781eb273b075dca23b52da4cf7e7"
+  "messages/field.sourceWorkspaceIdForAn": "96ea6553584f4bd5fbb74075e63150c6deb5781eb273b075dca23b52da4cf7e7",
+  "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+  "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+  "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
 }

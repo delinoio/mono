@@ -11,14 +11,26 @@ import (
 
 var escapePattern = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]")
 
-// identifierPattern accepts the session IDs and model names of the supported
-// agents, for example "opencode/big-pickle" and "sonnet[1m]". It rejects a
-// leading "-", because some values become command arguments.
-var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,255}$`)
+// identifierPattern accepts the characters of the session IDs and model names
+// of the supported agents, for example "opencode/big-pickle" and "sonnet[1m]".
+// It rejects a leading "-", because some values become command arguments. The
+// callers check the length, because a regular expression of Go cannot repeat
+// more than 1000 times.
+var identifierPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]*$`)
 
-// ValidIdentifier reports whether a session ID or a model name is safe to pass
-// to an agent.
-func ValidIdentifier(value string) bool { return identifierPattern.MatchString(value) }
+const maximumModelName = 256
+
+// ValidIdentifier reports whether a model name is safe to pass to an agent.
+func ValidIdentifier(value string) bool {
+	return len(value) <= maximumModelName && identifierPattern.MatchString(value)
+}
+
+// ValidSessionID reports whether a session ID is safe to pass to an agent. It
+// permits each length that a run reports, so that a later run can continue the
+// session.
+func ValidSessionID(value string) bool {
+	return len(value) <= maximumID && identifierPattern.MatchString(value)
+}
 
 // cut returns the longest prefix of at most limit bytes that ends between two
 // characters.
@@ -64,13 +76,16 @@ func ReplacedTextDiff(before, after string) string {
 	}
 	oldLines, oldTerminated := splitLines(before)
 	newLines, newTerminated := splitLines(after)
-	// Show the common lines at both ends as context, at most three.
+	// Show the common lines at both ends as context, at most three. A line is
+	// common only if both texts also end it in the same way, because a context
+	// line at the start of a hunk always ends with a line feed.
 	head := 0
-	for head < len(oldLines)-1 && head < len(newLines)-1 && oldLines[head] == newLines[head] {
+	for head < len(oldLines) && head < len(newLines) && oldLines[head] == newLines[head] &&
+		(head < len(oldLines)-1 || oldTerminated) == (head < len(newLines)-1 || newTerminated) {
 		head++
 	}
 	tail := 0
-	for oldTerminated == newTerminated && tail < len(oldLines)-head-1 && tail < len(newLines)-head-1 &&
+	for oldTerminated == newTerminated && tail < len(oldLines)-head && tail < len(newLines)-head &&
 		oldLines[len(oldLines)-1-tail] == newLines[len(newLines)-1-tail] {
 		tail++
 	}

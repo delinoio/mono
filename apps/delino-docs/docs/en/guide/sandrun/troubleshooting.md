@@ -75,15 +75,15 @@ SandRun tried three times. The console does not show the detailed cause. Create 
 
 ## Sync and download
 
-| Message                                                                  | Cause and fix                                                                                                     |
-| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `the local directory is not in a Git working tree`                       | `sync` works only in a Git repository. For a new directory, run `git init`. You do not have to commit files.      |
-| `sandrun: sync needs git on the local machine`                           | Install Git, and make sure that it is on the `PATH`.                                                              |
-| `another sync runs in this dev session (the sync lock exists); ...`      | Wait for the other `sync`. If none runs, add `--force`.                                                           |
-| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...` | Add the file to `.gitignore`, or download it in the session with a command.                                       |
-| `paths differ only in case, and the guest file system ignores case: ...` | Rename one of the files. macOS cannot save both.                                                                  |
-| A file is missing in the workspace                                       | Git ignores it, or it is in a submodule. `git status --ignored` shows ignored files.                              |
-| `the guest path ... does not exist`                                      | Relative paths start at the workspace path. Check the file with `delino sandrun session exec <session-id> -- ls`. |
+| Message                                                                   | Cause and fix                                                                                                     |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `the local directory is not in a Git working tree`                        | `sync` works only in a Git repository. For a new directory, run `git init`. You do not have to commit files.      |
+| `sandrun: sync needs git on the local machine`                            | Install Git, and make sure that it is on the `PATH`.                                                              |
+| `another sync is running in this dev session (the sync lock exists); ...` | Wait for the other `sync`. If none runs, add `--force`.                                                           |
+| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | Add the file to `.gitignore`, or download it in the session with a command.                                       |
+| `paths differ only in case, and the guest file system ignores case: ...`  | Rename one of the files. macOS cannot save both.                                                                  |
+| A file is missing in the workspace                                        | Git ignores it, or it is in a submodule. `git status --ignored` shows ignored files.                              |
+| `the guest path ... does not exist`                                       | Relative paths start at the workspace path. Check the file with `delino sandrun session exec <session-id> -- ls`. |
 
 ## MCP server
 

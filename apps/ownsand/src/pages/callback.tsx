@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useHandleSignInCallback } from "@logto/react";
+import { PersistKey, useHandleSignInCallback } from "@logto/react";
+import { logtoSignInSessionState, SignInSessionState } from "delino-auth";
 import { useEffect, useRef, useState } from "react";
-import { logtoSignInSessionState, SignInSessionState } from "../auth.tsx";
 import { ErrorNotice, Loading } from "../components/ui.tsx";
 import { useI18n } from "../i18n.ts";
 import { pendingInvitation } from "../invitation.ts";
@@ -35,7 +35,7 @@ export function LogtoCallbackPage({ appId }: { appId: string }) {
   // Decide once on mount, before the hook completes a redirect and the SDK
   // removes its stored sign-in session.
   const [state] = useState(() =>
-    logtoSignInSessionState(appId, window.location),
+    logtoSignInSessionState(appId, PersistKey.SignInSession, window.location),
   );
   if (state === SignInSessionState.Invalid) {
     return <UnreadableSessionNotice />;

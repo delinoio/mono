@@ -103,7 +103,7 @@ tar -xzf delino-gateway-v<version>-linux-amd64.tar.gz
 sudo install -m 0755 delino-gateway /usr/local/bin/delino-gateway
 ```
 
-Para verificar la instalación, abra un nuevo terminal y ejecute uno de estos comandos:
+Para verificar la instalación, abra una nueva terminal y ejecute uno de estos comandos:
 
 ```sh
 delino version
