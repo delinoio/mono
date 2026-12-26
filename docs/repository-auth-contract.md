@@ -9,6 +9,7 @@ This contract defines user authentication and identity for every project and dom
 - [Logto](https://docs.logto.io/) is the only identity provider. All services share one Logto tenant per deployment environment, so a user signs in once and uses the same account across every service.
 - Do not add service-local password storage, sign-up flows, session stores that replace Logto sessions, or another identity provider. Add social, enterprise or other sign-in methods as Logto connectors in the shared tenant.
 - Register each user-facing app as a Logto application and each backend API as a Logto API resource in the shared tenant. Record the application type, API resource indicator and required scopes in the owning domain contract.
+- The [`delino` command](cmds-delino-cli-foundation.md#sign-in) is one Logto native application for every hosted service. One device authorization names the API resource of each service, and each service gets its own access token.
 
 ## User identity
 

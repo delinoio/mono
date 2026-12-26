@@ -93,6 +93,28 @@ func TestLoadContextEndsAPendingRead(t *testing.T) {
 	}
 }
 
+func TestReadContextEndsAPendingRead(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	waitPending := holdRead(t, s)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.ReadContext(ctx, time.Now().Add(WaitLimit))
+		done <- err
+	}()
+	waitPending()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want %v", err, context.Canceled)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("ReadContext still waits for the pending read")
+	}
+}
+
 func TestLoadWithinStopsAtTheWaitLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})

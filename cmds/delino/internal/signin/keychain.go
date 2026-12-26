@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package signin
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/zalando/go-keyring"
+)
+
+// Storage names the place of the refresh token.
+type Storage string
+
+const (
+	// Keychain is the keychain of the operating system: macOS Keychain,
+	// Windows Credential Manager or the Linux Secret Service.
+	Keychain Storage = "keychain"
+	// File is the credential file, which only its owner can read.
+	File Storage = "file"
+)
+
+// keychainService names the entries of this program in the keychain.
+const keychainService = "delino"
+
+// keychainWait bounds a call to the keychain, which can wait for a person to
+// unlock it. A program without a display must not hang there.
+var keychainWait = 20 * time.Second
+
+// keychainCancelWait bounds the rest of a call that stores a token after the
+// caller canceled. The call gets this time to finish, because the process can
+// remove a new entry only while it runs.
+var keychainCancelWait = 5 * time.Second
+
+var errKeychainBusy = errors.New("the OS keychain did not answer")
+
+// Variables so that a test can change one of the calls.
+var (
+	keyringGet    = keyring.Get
+	keyringSet    = keyring.Set
+	keyringDelete = keyring.Delete
+)
+
+// withKeychain runs call and waits for it at most keychainWait, or
+// keychainCancelWait after the end of ctx. It returns errKeychainBusy when it
+// stops waiting, and late then runs after call finishes.
+func withKeychain(ctx context.Context, call func() (string, error), late func()) (string, error) {
+	type result struct {
+		value string
+		err   error
+	}
+	done, abandoned := make(chan result), make(chan struct{})
+	go func() {
+		value, err := call()
+		select {
+		case done <- result{value, err}:
+		case <-abandoned:
+			late()
+		}
+	}()
+	timer := time.NewTimer(keychainWait)
+	defer timer.Stop()
+	ended := ctx.Done()
+	for {
+		select {
+		case r := <-done:
+			return r.value, r.err
+		case <-ended:
+			ended = nil
+			timer.Reset(keychainCancelWait)
+		case <-timer.C:
+			close(abandoned)
+			return "", errKeychainBusy
+		}
+	}
+}
+
+func getKeychain(entry string) (string, error) {
+	return withKeychain(context.Background(), func() (string, error) { return keyringGet(keychainService, entry) }, func() {})
+}
+
+// setKeychain stores secret in a new entry. When it returns errKeychainBusy,
+// nothing refers to the entry, so a call that still stores it later also
+// deletes it.
+func setKeychain(ctx context.Context, entry, secret string) error {
+	_, err := withKeychain(ctx,
+		func() (string, error) { return "", keyringSet(keychainService, entry, secret) },
+		func() { _ = keyringDelete(keychainService, entry) })
+	return err
+}
+
+func deleteKeychain(entry string) error {
+	_, err := withKeychain(context.Background(), func() (string, error) { return "", keyringDelete(keychainService, entry) }, func() {})
+	if errors.Is(err, keyring.ErrNotFound) {
+		return nil
+	}
+	return err
+}

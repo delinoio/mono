@@ -2,7 +2,7 @@
 
 // Package logto implements the OAuth 2.0 device authorization flow
 // (RFC 8628) and the refresh token grant against a Logto tenant, as the
-// Gateway, OwnSand and SandRun CLIs use them. Each CLI is a Logto native application with
+// delino, Gateway, OwnSand and SandRun CLIs use them. Each CLI is a Logto native application with
 // device flow, asks for offline_access in the device authorization and
 // exchanges the refresh token for an access token of its API resource.
 // See https://docs.logto.io/quick-starts/device-flow.
@@ -38,6 +38,11 @@ type Config struct {
 	AppID string
 	// Resource is the API resource indicator of the API.
 	Resource string
+	// Resources replaces Resource in the device authorization when one
+	// sign-in covers several APIs. Logto issues an access token only for a
+	// resource that the device authorization named. Refresh still uses
+	// Resource, because one access token is for one resource.
+	Resources []string
 	// Scopes are requested in the device authorization; openid and
 	// offline_access are always included.
 	Scopes []string
@@ -68,6 +73,9 @@ type Token struct {
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int    `json:"expires_in"`
 	TokenType    string `json:"token_type"`
+	// IDToken is the ID token of the device grant. It identifies the user to
+	// the program itself and is never an API credential.
+	IDToken string `json:"id_token"`
 }
 
 // ErrorCode is a recognized OAuth error code.
@@ -372,7 +380,10 @@ func (c Config) Validate() error {
 // StartDeviceAuthorization requests a device code and a user code.
 func (c Config) StartDeviceAuthorization(ctx context.Context) (*DeviceAuthorization, error) {
 	form := url.Values{"client_id": {c.AppID}, "scope": {c.scope()}}
-	if c.Resource != "" {
+	switch {
+	case len(c.Resources) > 0:
+		form["resource"] = c.Resources
+	case c.Resource != "":
 		form.Set("resource", c.Resource)
 	}
 	var da DeviceAuthorization
