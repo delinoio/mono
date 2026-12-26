@@ -153,7 +153,7 @@ Installation and linking:
 
 1. An admin calls `CreateGitHubInstallUrl`. The server returns the installation URL of the app with a `state` value. The `state` binds the SandRun organization and the admin's user ID, expires after 10 minutes and is single-use.
 2. The admin installs the app on a GitHub organization. The app requests user authorization during installation, so GitHub redirects to the console callback with `installation_id`, `code` and `state`.
-3. The console calls `LinkGitHubInstallation` with these values. The server checks the `state`, exchanges the `code` for a GitHub user access token, and accepts the link only when `GET /user/installations` with that token lists the installation and the installation's account is an organization. The server discards the user access token after this check.
+3. The console calls `LinkGitHubInstallation` with these values. The server checks the `state`, exchanges the `code` for a GitHub user access token, and accepts the link only when `GET /user/installations` with that token lists the installation and the installation's account is an organization. The listed installation must also report a positive numeric account ID, which SandRun stores with the link. Without it, the server stores no link and returns `unavailable`. The server discards the user access token after this check.
 4. The admin selects the runner group of the installation with `UpdateGitHubInstallation`. The default is the `Default` runner group. GitHub's runner group settings control which repositories can use the runners; SandRun does not change them.
 
 - One GitHub installation links to exactly one SandRun organization. A SandRun organization can link several installations.
@@ -211,7 +211,7 @@ Implementation (recorded decisions):
   - The exact automatic labels of a JIT runner are not documented. SandRun sends only `sandrun-<profile name>`; GitHub adds `self-hosted` and the OS and architecture labels itself.
   - The exit code of a JIT runner after its job and a way to turn off the runner self-update in JIT mode are not documented. SandRun treats any exit of the runner program as the end of the runner and does not try to turn the update off.
   - When GitHub removes a JIT runner that never ran a job is not documented. SandRun removes the registration itself whenever it deletes a waiting runner.
-  - A GitHub organization rename changes the login that the organization endpoints use. SandRun does not subscribe to organization renames. After a rename, GitHub calls that create runners or list runner groups can fail until a verified suspension action or a new link refreshes the login. Removal of an exact runner ID resolves the current login by installation ID and does not depend on that refresh.
+  - A GitHub organization rename changes the login that the organization endpoints use. SandRun does not subscribe to organization renames. After a rename, GitHub calls that create runners or list runner groups can fail until a verified suspension action or a new link refreshes the login. Removal of an exact runner ID resolves the current login by installation ID and does not depend on that refresh. The login resolves only when the account ID that GitHub reports for the installation equals the stored account ID. A link that stored no account ID matches no account, so a removal that needs the resolution stays unconfirmed. To recover such a link, the admin uninstalls the app in GitHub and links the new installation.
 
 ### Agent integrations
 

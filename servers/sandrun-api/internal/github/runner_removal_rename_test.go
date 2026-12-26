@@ -43,6 +43,38 @@ func registrationRemoved(t *testing.T, w *ghWorld, runnerID string) bool {
 	return removed
 }
 
+// setLinkedAccountID overwrites the account ID of the link of installation
+// 501, whose account the fake reports as 5010.
+func setLinkedAccountID(t *testing.T, w *ghWorld, accountID int64) {
+	t.Helper()
+	tag, err := w.env.DB.Pool.Exec(t.Context(), "UPDATE github_installations SET github_account_id = $1 WHERE github_installation_id = 501", accountID)
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("set the linked account ID: rows %d, error %v", tag.RowsAffected(), err)
+	}
+}
+
+// TestLinkRequiresAccountID: an installation list that omits the account ID
+// cannot establish a link, because SandRun could never check the account
+// again.
+func TestLinkRequiresAccountID(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	inst := w.gh.AddInstallation(501, "acme", "Organization", "octo")
+	w.gh.Update(func() { inst.Account.ID = 0 })
+	state := w.installState(t, w.org.Admin)
+	w.gh.AddCode("code-501", "octo")
+	_, err := w.env.User(w.org.Admin).GitHub.LinkGitHubInstallation(t.Context(), connect.NewRequest(&sandrunv1.LinkGitHubInstallationRequest{
+		OrganizationId: w.org.ID, GithubInstallationId: 501, Code: "code-501", State: state}))
+	wantCode(t, "link without an account ID", err, connect.CodeUnavailable)
+	var links int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM github_installations").Scan(&links); err != nil {
+		t.Fatal(err)
+	}
+	if links != 0 {
+		t.Fatalf("stored links = %d, want none", links)
+	}
+}
+
 // TestRunnerCleanupFollowsOrganizationRename: GitHub answers the former login
 // of a renamed organization with 404 for every runner endpoint. Cleanup resolves
 // the current login of the installation by its numeric ID and removes the exact
@@ -102,6 +134,12 @@ func TestRunnerRemovalLeavesAmbiguousAnswersPending(t *testing.T) {
 	}{
 		{name: "failed installation lookup",
 			inject: func(w *ghWorld) { w.gh.Update(func() { w.gh.FailInstallationLookup = http.StatusInternalServerError }) }},
+		{name: "unknown linked account ID",
+			inject: func(w *ghWorld) { setLinkedAccountID(t, w, 0) },
+			clear:  func(w *ghWorld) { setLinkedAccountID(t, w, 5010) }},
+		{name: "another account",
+			inject: func(w *ghWorld) { setLinkedAccountID(t, w, 5011) },
+			clear:  func(w *ghWorld) { setLinkedAccountID(t, w, 5010) }},
 		{name: "404 for a listed runner",
 			inject: func(w *ghWorld) { w.gh.Update(func() { w.gh.FailDelete = http.StatusNotFound }) },
 			clear:  func(w *ghWorld) { w.gh.Update(func() { w.gh.FailDelete = 0 }) }},
