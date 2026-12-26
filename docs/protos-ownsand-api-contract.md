@@ -279,7 +279,7 @@ RPC classification: the control plane counts each public RPC that is authenticat
 | `BillingService`      |                                                                                                                                           |                                                                             | every RPC                                                      |
 
 - A new public RPC is classified in this table in the change that adds it. The control plane test that covers every generated procedure fails until the RPC is classified. A second test fails when this table omits an RPC or gives it a different class than the control plane tests expect. It reads method names in backticks, separated by commas, ignores notes in parentheses and accepts `every RPC` for a whole service.
-- The general rule behind the table: Create, Delete, Update, Replace, Revoke, Remove, Pause, Resume, Export, Transfer, Accept and Enroll calls and the data path starts are Class A; `Get*`, `List*` and `GetIceServers` are Class B; a call without one organization as its billing subject is not billed.
+- The general rule behind the table: Create, Delete, Update, Replace, Revoke, Remove, Pause, Resume, Export, Transfer and Enroll calls, `OpenSession` and `AuthorizeRelay` are Class A; every call of the `RelayService` RPCs `Exec`, `AttachExec`, `ReadFile` and `WriteFile` is Class A, also each `WriteFile` chunk and each stream continuation; `Get*`, `List*` and `GetIceServers` are Class B. A call without one organization as its billing subject (for example `AcceptInvitation`) and the other calls that the table lists as not billed are not billed.
 
 Billing errors:
 
