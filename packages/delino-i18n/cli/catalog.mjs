@@ -17,6 +17,7 @@ import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
   ANGLE_AUTOLINK,
+  HTML_TAG,
   LINK_WHITESPACE,
   definitionPrefixAt,
   readReferenceDefinition,
@@ -204,7 +205,8 @@ function deactivateLinkOpeners(openers) {
 // consume, which an inline link skips where it continues on the next line. Text between those block ranges (for example container markers) is
 // one segment per gap, so it never pairs with the blocks around it. An HTML
 // block or comment is not Markdown: its text holds no links, definitions or
-// autolinks, whatever it looks like.
+// autolinks, whatever it looks like. Neither does an inline HTML tag, whose
+// attribute values can hold link-like text.
 function markdownLinkNodes(
   text,
   { continuations, blocks, rawHtml, definitionStarts, prefixes },
@@ -234,9 +236,17 @@ function markdownLinkNodes(
   });
   const labelUses = new Map();
   const tokens = new RegExp(
-    `\\\\[!-/:-@[-\`{-~]|${ANGLE_AUTOLINK.source}|!?\\[|\\]`,
+    `\\\\[!-/:-@[-\`{-~]|${ANGLE_AUTOLINK.source}|<|!?\\[|\\]`,
     "gu",
   );
+  // A tag can continue on a line that starts with container markers (`> `),
+  // which are not part of it, so tags are matched with the markers blanked.
+  const inlineText = maskRanges(
+    text,
+    [...prefixes].map(([start, end]) => ({ start, end })),
+    " ",
+  );
+  const htmlTag = new RegExp(HTML_TAG.source, "uy");
   let openers = [];
   let next = 0;
   let blockIndex = 0;
@@ -265,7 +275,13 @@ function markdownLinkNodes(
       openers = [];
     }
     const [token] = match;
-    if (token === "[" || token === "![") {
+    if (token === "<") {
+      htmlTag.lastIndex = match.index;
+      const tag = htmlTag.exec(inlineText);
+      // Like a link label, a tag never spans two Markdown blocks.
+      if (tag && inBlock && htmlTag.lastIndex <= blocks[blockIndex].end)
+        tokens.lastIndex = htmlTag.lastIndex;
+    } else if (token === "[" || token === "![") {
       openers.push({ token, start: match.index, end: tokens.lastIndex });
     } else if (token.startsWith("<")) {
       nodes.push({
@@ -897,11 +913,11 @@ function replaceRanges(text, ranges, replacement) {
   return parts.join("");
 }
 
-// Replaces each range with NUL characters of the same length, so offsets in
-// the result still match the input.
-function maskRanges(text, ranges) {
+// Replaces each range with `filler` characters (NUL by default) of the same
+// length, so offsets in the result still match the input.
+function maskRanges(text, ranges, filler = "\u0000") {
   return replaceRanges(text, ranges, (index) =>
-    "\u0000".repeat(ranges[index].end - ranges[index].start),
+    filler.repeat(ranges[index].end - ranges[index].start),
   );
 }
 
