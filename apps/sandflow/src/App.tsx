@@ -13,6 +13,8 @@ import {
   isTransientTokenError,
   signOutToOrigin,
   useSignInOnEntry,
+  logtoSignInSessionState,
+  SignInSessionState,
 } from "delino-auth";
 import { AppTopBar, DelinoBrand } from "delino-ui/app-shell";
 import { Button, ButtonVariant } from "delino-ui/button";
@@ -92,36 +94,6 @@ export function App({ config }: { config: Config }) {
   );
 }
 
-enum CallbackState {
-  Idle,
-  Pending,
-  Invalid,
-}
-
-// The SDK reads the redirect outside its error handler. Guard that read
-// until Logto can distinguish unreadable and idle callback sessions.
-function callbackState(appId: string) {
-  try {
-    const prefix = "logto:" + appId;
-    const raw =
-      sessionStorage.getItem(prefix + ":" + PersistKey.SignInSession) ??
-      sessionStorage.getItem(prefix);
-    if (!raw) return CallbackState.Idle;
-    const session = JSON.parse(raw);
-    if (
-      typeof session?.redirectUri !== "string" ||
-      typeof session.codeVerifier !== "string" ||
-      typeof session.state !== "string"
-    )
-      return CallbackState.Invalid;
-    return session.redirectUri === window.location.origin + "/callback"
-      ? CallbackState.Pending
-      : CallbackState.Idle;
-  } catch {
-    return CallbackState.Invalid;
-  }
-}
-
 function Callback({ retry }: { retry: ReactNode }) {
   const { t } = useI18n();
   const { error } = useHandleSignInCallback(() => window.location.replace("/"));
@@ -149,7 +121,11 @@ function Session({
   const [expired, setExpired] = useState(false);
   const [callback] = useState(() =>
     window.location.pathname === "/callback"
-      ? callbackState(settings.appId)
+      ? logtoSignInSessionState(
+          settings.appId,
+          PersistKey.SignInSession,
+          window.location,
+        )
       : undefined,
   );
   const busy = useRef(false);
@@ -177,7 +153,7 @@ function Session({
     }
   }
   useEffect(() => {
-    if (callback === CallbackState.Idle) window.location.replace("/");
+    if (callback === SignInSessionState.None) window.location.replace("/");
     // The SDK also marks every token refresh as loading. Keep the active
     // console mounted after the initial restoration.
     if (!isLoading) setInitialized(true);
@@ -222,9 +198,9 @@ function Session({
         />
       ) : (
         <Notice>
-          {callback === CallbackState.Pending ? (
+          {callback === SignInSessionState.Pending ? (
             <Callback retry={retry} />
-          ) : starting || pending || callback === CallbackState.Idle ? (
+          ) : starting || pending || callback === SignInSessionState.None ? (
             <p role="status">{t("loading")}</p>
           ) : (
             retry
