@@ -1,10 +1,10 @@
-# Distribuye tu aplicación
+# Distribuya su aplicación
 
-Tus usuarios no tienen por qué conocer `byoa`. Incluye el ejecutable en tu aplicación como un sidecar de Tauri, añade sus archivos de licencia y decide cómo obtendrá el usuario un agente.
+Sus usuarios no tienen por qué conocer `byoa`. Incluya el ejecutable en su aplicación como un sidecar de Tauri, añada sus archivos de licencia y decida cómo obtendrá el usuario un agente.
 
 ## Archivos para cada plataforma {#files}
 
-Descarga los archivos de la [versión `byoa@0.1.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0). Tauri necesita un ejecutable para cada destino de Rust para el que compiles. Su nombre se compone del nombre del sidecar, un guion y el destino.
+Descargue los archivos de la [versión `byoa@0.1.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0). Tauri necesita un ejecutable para cada destino de Rust para el que usted compile. Su nombre se compone del nombre del sidecar, un guion y el destino.
 
 | Archivo de la versión    | Destino de Rust             | Nombre en `src-tauri/binaries/`           |
 | ------------------------ | --------------------------- | ----------------------------------------- |
@@ -15,11 +15,11 @@ Descarga los archivos de la [versión `byoa@0.1.0`](https://github.com/delinoio/
 | `byoa-windows-amd64.exe` | `x86_64-pc-windows-msvc`    | `my-app-byoa-x86_64-pc-windows-msvc.exe`  |
 | `byoa-windows-arm64.exe` | `aarch64-pc-windows-msvc`   | `my-app-byoa-aarch64-pc-windows-msvc.exe` |
 
-Usa un nombre propio, como `my-app-byoa`, en lugar de `byoa`. Los paquetes de Linux instalan el sidecar en `/usr/bin`, donde el nombre `byoa` podría sobrescribir una instalación independiente del comando.
+Use un nombre propio, como `my-app-byoa`, en lugar de `byoa`. Los paquetes de Linux instalan el sidecar en `/usr/bin`, donde el nombre `byoa` podría sobrescribir una instalación independiente del comando.
 
-## Descarga los archivos durante la compilación
+## Descargue los archivos durante la compilación
 
-Este script descarga el ejecutable para una plataforma, lo verifica y lo coloca en la ubicación correcta. También obtiene los archivos de licencia. Guárdalo como `scripts/get-byoa.sh`:
+Este script descarga el ejecutable para una plataforma, lo verifica y lo coloca en la ubicación correcta. También obtiene los archivos de licencia. Guárdelo como `scripts/get-byoa.sh`:
 
 ```bash
 #!/usr/bin/env bash
@@ -61,18 +61,18 @@ for license in $licenses; do
 done
 ```
 
-Ejecútalo antes de `tauri dev` y `tauri build`:
+Ejecútelo antes de `tauri dev` y `tauri build`:
 
 ```sh
 bash scripts/get-byoa.sh
 bash scripts/get-byoa.sh x86_64-apple-darwin
 ```
 
-El primer comando usa el destino de tu equipo. Añade `src-tauri/binaries` y `src-tauri/byoa-licenses` a `.gitignore`.
+El primer comando usa el destino de su equipo. Añada `src-tauri/binaries` y `src-tauri/byoa-licenses` a `.gitignore`.
 
 ### Aplicaciones universales de macOS
 
-Para el destino `universal-apple-darwin`, Tauri necesita tres archivos: uno para cada arquitectura y otro que contenga ambas. Obtén los dos archivos con el script y combínalos:
+Para el destino `universal-apple-darwin`, Tauri necesita tres archivos: uno para cada arquitectura y otro que contenga ambas. Obtenga los dos archivos con el script y combínelos:
 
 ```sh
 cd src-tauri/binaries
@@ -80,9 +80,9 @@ lipo -create -output my-app-byoa-universal-apple-darwin \
   my-app-byoa-aarch64-apple-darwin my-app-byoa-x86_64-apple-darwin
 ```
 
-## Configura el paquete {#configure-the-bundle}
+## Configure el paquete {#configure-the-bundle}
 
-En `src-tauri/tauri.conf.json`, añade el ejecutable y las licencias al objeto `bundle`:
+En `src-tauri/tauri.conf.json`, añada el ejecutable y las licencias al objeto `bundle`:
 
 ```json
 {
@@ -97,9 +97,9 @@ Los archivos de licencia son obligatorios. Una aplicación que incluya `byoa` ta
 
 `tauri build` y `cargo build` fallan si falta el ejecutable para el destino.
 
-## Localiza el ejecutable en tiempo de ejecución
+## Localice el ejecutable en tiempo de ejecución
 
-Tauri coloca el sidecar junto al ejecutable de tu aplicación y elimina el destino de su nombre. Esto se aplica tanto a `tauri dev` como a los paquetes:
+Tauri coloca el sidecar junto al ejecutable de su aplicación y elimina el destino de su nombre. Esto se aplica tanto a `tauri dev` como a los paquetes:
 
 | Ubicación           | Ruta del sidecar                                  |
 | ------------------- | ------------------------------------------------- |
@@ -108,36 +108,36 @@ Tauri coloca el sidecar junto al ejecutable de tu aplicación y elimina el desti
 | Paquete de Linux    | `/usr/bin/my-app-byoa`                            |
 | Windows             | `my-app-byoa.exe` en el directorio de instalación |
 
-Construye la ruta a partir de la de tu propio ejecutable y pásasela a `command_path`, como en el [ejemplo de Tauri](/es/guide/byoa/tauri#set-the-policy).
+Construya la ruta a partir de la de su propio ejecutable y pásesela a `command_path`, como en el [ejemplo de Tauri](/es/guide/byoa/tauri#set-the-policy).
 
-Con el entorno de ejecución `tauri-runtime-cef`, los paquetes de Debian o RPM colocan tu ejecutable en `/usr/share/<product-name>`, pero el sidecar en `/usr/bin`. En ese caso, en Linux busca también el sidecar en `/usr/bin`.
+Con el entorno de ejecución `tauri-runtime-cef`, los paquetes de Debian o RPM colocan el ejecutable de su aplicación en `/usr/share/<product-name>`, pero el sidecar en `/usr/bin`. En ese caso, en Linux busque también el sidecar en `/usr/bin`.
 
-Instala cada paquete en un equipo con una instalación limpia y comprueba que aparezca la lista de agentes. Si la ruta es incorrecta, la aplicación muestra **BYOA is not installed**.
+Instale cada paquete en un equipo con una instalación limpia y compruebe que aparezca la lista de agentes. Si la ruta es incorrecta, la aplicación muestra **BYOA is not installed**.
 
-## Firma la aplicación
+## Firme la aplicación
 
-- Los ejecutables de macOS de la versión están firmados y notarizados por Delino. Firma y notariza tu aplicación completa como de costumbre.
-- Los ejecutables de Windows no están firmados. Fírmalos junto con tu aplicación.
+- Los ejecutables de macOS de la versión están firmados y notarizados por Delino. Firme y notarice su aplicación completa como de costumbre.
+- Los ejecutables de Windows no están firmados. Fírmelos junto con su aplicación.
 
-## Proporciona un agente al usuario
+## Proporcione un agente al usuario
 
-BYOA no incluye ni instala ningún agente. Tienes estas opciones:
+BYOA no incluye ni instala ningún agente. Usted tiene estas opciones:
 
-- **El usuario instala el agente.** El componente de React `AgentSetup` muestra el comando de instalación oficial con un botón para copiarlo y el botón **Check again**. No necesitas escribir código.
-- **Tu aplicación instala el agente.** Ejecuta el instalador oficial del proveedor desde tu propia pantalla de configuración. Después, vuelve a consultar la lista de agentes.
-- **Conoces la ruta.** Especifica la ruta absoluta en `agent_path` dentro de la política. De este modo, BYOA no usará ninguna otra instalación de este agente.
+- **El usuario instala el agente.** El componente de React `AgentSetup` muestra el comando de instalación oficial con un botón para copiarlo y el botón **Check again**. Usted no necesita escribir código.
+- **Su aplicación instala el agente.** Ejecute el instalador oficial del proveedor desde su propia pantalla de configuración. Después, vuelva a consultar la lista de agentes.
+- **Usted conoce la ruta.** Especifique la ruta absoluta en `agent_path` dentro de la política. De este modo, BYOA no usará ninguna otra instalación de este agente.
 
-Usa siempre el programa del proveedor sin modificar y lee primero [las condiciones del proveedor](/es/guide/byoa/agents#vendor-terms).
+Use siempre el programa del proveedor sin modificar y lea primero [las condiciones del proveedor](/es/guide/byoa/agents#vendor-terms).
 
-## Actualiza byoa
+## Actualice byoa
 
-1. Cambia la versión en el script de descarga y el valor de `tag` en `Cargo.toml` para que correspondan a la nueva versión.
-2. Actualiza los tres paquetes de npm a la vez. Siempre tienen la misma versión.
-3. Compila tu aplicación y prueba la lista de agentes, un inicio de sesión, una ejecución con una solicitud de permiso y una ejecución cancelada.
+1. Cambie la versión en el script de descarga y el valor de `tag` en `Cargo.toml` para que correspondan a la nueva versión.
+2. Actualice los tres paquetes de npm a la vez. Siempre tienen la misma versión.
+3. Compile su aplicación y pruebe la lista de agentes, un inicio de sesión, una ejecución con una solicitud de permiso y una ejecución cancelada.
 
 El comando, el plugin y los paquetes de npm pueden tener versiones distintas. Son compatibles entre sí cuando usan la misma versión principal del protocolo. De lo contrario, la aplicación muestra **BYOA needs an update**.
 
 ## Próximos pasos
 
-- [Seguridad y datos](/es/guide/byoa/security) incluye una lista de comprobación para la publicación de tu aplicación.
-- [Solución de problemas](/es/guide/byoa/troubleshooting) enumera los errores que pueden ver tus usuarios.
+- [Seguridad y datos](/es/guide/byoa/security) incluye una lista de comprobación para la publicación de su aplicación.
+- [Solución de problemas](/es/guide/byoa/troubleshooting) enumera los errores que pueden ver sus usuarios.

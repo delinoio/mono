@@ -1,8 +1,8 @@
 # Integración con Tauri
 
-El plugin de Rust `tauri-plugin-byoa` inicia el comando `byoa` para una ventana y transmite los mensajes entre el comando y el contenido web. El código Rust de tu aplicación establece la política. El contenido web no puede cambiarla.
+El plugin de Rust `tauri-plugin-byoa` inicia el comando `byoa` para una ventana y transmite los mensajes entre el comando y el contenido web. El código Rust de su aplicación establece la política. El contenido web no puede cambiarla.
 
-Para crear una primera aplicación completa, consulta el [Inicio rápido](/es/guide/byoa/quickstart).
+Para crear una primera aplicación completa, consulte el [Inicio rápido](/es/guide/byoa/quickstart).
 
 ## Versiones
 
@@ -16,11 +16,11 @@ Para crear una primera aplicación completa, consulta el [Inicio rápido](/es/gu
 | `@tauri-apps/cli`                         | `3.0.0-alpha.6`             |
 | Rust                                      | 1.95 o posterior            |
 
-El plugin no es compatible con Tauri 2. Las versiones son exactas porque la interfaz de Tauri 3 puede cambiar de una versión alfa a otra. Antes de actualizar Tauri, busca una versión de BYOA compatible con la nueva versión.
+El plugin no es compatible con Tauri 2. Las versiones son exactas porque la interfaz de Tauri 3 puede cambiar de una versión alfa a otra. Antes de actualizar Tauri, busque una versión de BYOA compatible con la nueva versión.
 
 ## Añadir la dependencia
 
-El crate no está disponible en crates.io. Usa una dependencia de Git con una etiqueta de versión en `src-tauri/Cargo.toml`:
+El crate no está disponible en crates.io. Use una dependencia de Git con una etiqueta de versión en `src-tauri/Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -31,11 +31,11 @@ tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.
 ```
 
 - La primera compilación descarga el repositorio `delinoio/mono` completo, pero Cargo solo compila el plugin y sus dependencias.
-- `Cargo.lock` registra el commit exacto. Incluye este archivo en el control de versiones.
-- Para usar un commit en lugar de una etiqueta, sustituye `tag` por `rev = "581f3c9ea380c28d94bb4d3b737602476c54aa40"`. Este es el commit de `byoa@0.1.0`.
-- La versión del crate es `0.0.0`. La etiqueta indica qué versión usas.
+- `Cargo.lock` registra el commit exacto. Incluya este archivo en el control de versiones.
+- Para usar un commit en lugar de una etiqueta, sustituya `tag` por `rev = "581f3c9ea380c28d94bb4d3b737602476c54aa40"`. Este es el commit de `byoa@0.1.0`.
+- La versión del crate es `0.0.0`. La etiqueta indica qué versión usa usted.
 
-Instala el paquete npm para el contenido web:
+Instale el paquete npm para el contenido web:
 
 ```sh
 npm install --save-exact @tauri-apps/api@3.0.0-alpha.3
@@ -44,20 +44,20 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 ## Configurar la política {#set-the-policy}
 
-`tauri_plugin_byoa::init` recibe una función que devuelve una `Policy`. El plugin llama a esta función en cada conexión nueva, por lo que puede usar el estado actual de tu aplicación.
+`tauri_plugin_byoa::init` recibe una función que devuelve una `Policy`. El plugin llama a esta función en cada conexión nueva, por lo que puede usar el estado actual de su aplicación.
 
-| Método                    | Efecto                                                                                                                                                     | Si se omite                                                                                         |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `allow_directory(path)`   | Permite ejecuciones en este directorio y sus subdirectorios. La ruta debe ser absoluta y el directorio debe existir. Puedes llamar al método varias veces. | No se puede iniciar ninguna ejecución. El usuario puede seguir viendo los agentes e iniciar sesión. |
-| `allow_auto_approve()`    | Permite ejecuciones en las que el agente actúa sin hacer preguntas.                                                                                        | Las ejecuciones de este tipo fallan con `AUTO_APPROVE_NOT_ALLOWED`.                                 |
-| `command_path(path)`      | Usa este ejecutable de `byoa`. La ruta debe ser absoluta. No se realiza ninguna otra búsqueda.                                                             | El plugin [busca `byoa`](#search).                                                                  |
-| `agent_path(agent, path)` | Usa este ejecutable para un agente concreto. `agent` puede ser `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` u `OpenCode`.                           | `byoa` [busca el agente](/es/guide/byoa/agents#search).                                             |
+| Método                    | Efecto                                                                                                                                                          | Si se omite                                                                                         |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `allow_directory(path)`   | Permite ejecuciones en este directorio y sus subdirectorios. La ruta debe ser absoluta y el directorio debe existir. Usted puede llamar al método varias veces. | No se puede iniciar ninguna ejecución. El usuario puede seguir viendo los agentes e iniciar sesión. |
+| `allow_auto_approve()`    | Permite ejecuciones en las que el agente actúa sin hacer preguntas.                                                                                             | Las ejecuciones de este tipo fallan con `AUTO_APPROVE_NOT_ALLOWED`.                                 |
+| `command_path(path)`      | Usa este ejecutable de `byoa`. La ruta debe ser absoluta. No se realiza ninguna otra búsqueda.                                                                  | El plugin [busca `byoa`](#search).                                                                  |
+| `agent_path(agent, path)` | Usa este ejecutable para un agente concreto. `agent` puede ser `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` u `OpenCode`.                                | `byoa` [busca el agente](/es/guide/byoa/agents#search).                                             |
 
 **Advertencia:** Un directorio permitido no es un entorno aislado. Solo limita dónde puede iniciarse una ejecución. El agente puede acceder a todos los archivos a los que tenga acceso el usuario.
 
 ### Permitir que el usuario seleccione el directorio
 
-Selecciona el directorio en el código Rust. Si el contenido web pudiera enviar una ruta a un comando propio de tu aplicación, podría autorizar cualquier directorio.
+Seleccione el directorio en el código Rust. Si el contenido web pudiera enviar una ruta a un comando propio de su aplicación, podría autorizar cualquier directorio.
 
 Este ejemplo usa el plugin de diálogos (`tauri-plugin-dialog = "=3.0.0-alpha.3"`):
 
@@ -117,7 +117,7 @@ pub fn run() {
 }
 ```
 
-Una política nueva no afecta a una conexión abierta. Abre una conexión nueva cuando cambie el directorio. En React, usa el directorio como `key` del proveedor:
+Una política nueva no afecta a una conexión abierta. Abra una conexión nueva cuando cambie el directorio. En React, use el directorio como `key` del proveedor:
 
 ```tsx
 import { AgentSetup, ByoaProvider } from "@delino/byoa-react";
@@ -155,7 +155,7 @@ React desmonta entonces el proveedor anterior, lo que detiene sus ejecuciones y 
 
 ## Permisos
 
-El contenido web necesita el permiso `byoa:default`. Añádelo a una capacidad en `src-tauri/capabilities/`, por ejemplo, `desktop.json`:
+El contenido web necesita el permiso `byoa:default`. Añádalo a una capacidad en `src-tauri/capabilities/`, por ejemplo, `desktop.json`:
 
 ```json
 {
@@ -170,9 +170,9 @@ El contenido web necesita el permiso `byoa:default`. Añádelo a una capacidad e
 
 `byoa:default` incluye `byoa:allow-connect`, `byoa:allow-send` y `byoa:allow-close`. BYOA necesita los tres. `opener:default` es para la página de inicio de sesión, que se abre con el plugin opener.
 
-**Advertencia:** Concede `byoa:default` solo a las ventanas que carguen el contenido de tu propia aplicación. Una ventana con contenido remoto podría iniciar ejecuciones en los directorios permitidos y responder por sí misma a las solicitudes de permiso.
+**Advertencia:** Conceda `byoa:default` solo a las ventanas que carguen el contenido de su propia aplicación. Una ventana con contenido remoto podría iniciar ejecuciones en los directorios permitidos y responder por sí misma a las solicitudes de permiso.
 
-Si tu aplicación tiene una política de seguridad de contenido, permite la conexión con el código Rust:
+Si su aplicación tiene una política de seguridad de contenido, permita la conexión con el código Rust:
 
 ```json
 {
@@ -192,7 +192,7 @@ Si no se especifica `command_path`, el plugin usa el primer `byoa` que encuentra
 2. `~/.local/bin` y `~/go/bin`.
 3. En macOS y Linux: `/opt/homebrew/bin`, `/usr/local/bin` y `/home/linuxbrew/.linuxbrew/bin`. En Windows: `%LOCALAPPDATA%\Microsoft\WinGet\Links`.
 
-Para publicar una versión, [distribuye `byoa` con tu aplicación](/es/guide/byoa/distribution) y configura `command_path`. Así, tu aplicación siempre usará la versión que probaste.
+Para publicar una versión, [distribuya `byoa` con su aplicación](/es/guide/byoa/distribution) y configure `command_path`. Así, su aplicación siempre usará la versión que usted probó.
 
 ## Ciclo de vida de una conexión
 
@@ -204,19 +204,19 @@ Para publicar una versión, [distribuye `byoa` con tu aplicación](/es/guide/byo
 
 ## Registros {#logs}
 
-El plugin escribe su registro con el crate `tracing`. Para verlo, instala un suscriptor al principio de `run`:
+El plugin escribe su registro con el crate `tracing`. Para verlo, instale un suscriptor al principio de `run`:
 
 ```rust
 tracing_subscriber::fmt().init();
 ```
 
-Añade `tracing-subscriber = "0.3"` a las dependencias. Los eventos son `byoa_command_not_found`, `byoa_start_failed`, `byoa_started`, `byoa_ended` y `byoa_killed`. El plugin también escribe cada línea del registro de `byoa`. El registro nunca contiene instrucciones para el agente, respuestas, comandos, rutas ni credenciales.
+Añada `tracing-subscriber = "0.3"` a las dependencias. Los eventos son `byoa_command_not_found`, `byoa_start_failed`, `byoa_started`, `byoa_ended` y `byoa_killed`. El plugin también escribe cada línea del registro de `byoa`. El registro nunca contiene instrucciones para el agente, respuestas, comandos, rutas ni credenciales.
 
 ## Usar el plugin sin React
 
-`createTauriTransport()` devuelve un `Transport` del paquete `@delino/byoa-protocol`. Puedes usarlo con tu propio cliente. Consulta [Protocolo y transportes](/es/guide/byoa/protocol).
+`createTauriTransport()` devuelve un `Transport` del paquete `@delino/byoa-protocol`. Puede usarlo con su propio cliente. Consulte [Protocolo y transportes](/es/guide/byoa/protocol).
 
 ## Próximos pasos
 
-- [Distribuye tu aplicación](/es/guide/byoa/distribution) explica cómo añadir `byoa` a tus instaladores.
+- [Distribuya su aplicación](/es/guide/byoa/distribution) explica cómo añadir `byoa` a sus instaladores.
 - [Componentes de React](/es/guide/byoa/react-components) describe la interfaz.

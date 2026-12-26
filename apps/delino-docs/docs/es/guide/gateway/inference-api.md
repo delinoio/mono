@@ -4,17 +4,17 @@ La puerta de enlace acepta las API HTTP nativas de los proveedores en su propia 
 
 ## Autenticación
 
-Envía una sola clave virtual en uno de estos lugares:
+Envíe una sola clave virtual en uno de estos lugares:
 
 - `Authorization: Bearer <virtual-key>`
 - `X-Api-Key: <virtual-key>`, para clientes de Anthropic
 - `X-Goog-Api-Key: <virtual-key>`, para clientes de Gemini
 
-Una solicitud con dos credenciales distintas recibe el estado 401. En las versiones posteriores a la 0.3.0, se puede enviar la misma clave en dos encabezados. La puerta de enlace también acepta el parámetro de consulta `key` de los clientes de Gemini. No lo uses, porque los proxies pueden guardar las URL en sus registros. Se elimina antes de enviar la solicitud al proveedor.
+Una solicitud con dos credenciales distintas recibe el estado 401. En las versiones posteriores a la 0.3.0, se puede enviar la misma clave en dos encabezados. La puerta de enlace también acepta el parámetro de consulta `key` de los clientes de Gemini. No lo use, porque los proxies pueden guardar las URL en sus registros. Se elimina antes de enviar la solicitud al proveedor.
 
 ## Operaciones {#operations}
 
-El proveedor debe permitir la operación en su configuración de `Operations`. Usa las rutas de esta tabla. De forma predeterminada, un proveedor real solo permite `/v1/chat/completions`.
+El proveedor debe permitir la operación en su configuración de `Operations`. Use las rutas de esta tabla. De forma predeterminada, un proveedor real solo permite `/v1/chat/completions`.
 
 | Grupo                  | Método y ruta                                                                                                                 |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -33,13 +33,13 @@ El proveedor debe permitir la operación en su configuración de `Operations`. U
 
 Los métodos de Gemini son `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent`, `batchEmbedContents` y `predict`.
 
-La puerta de enlace reenvía la solicitud en su formato nativo. Consulta la documentación del proveedor para comprobar que admite la operación. La puerta de enlace reconoce los campos de nivel superior de cada formato. Rechaza con el estado 400 los campos desconocidos, los parámetros de consulta desconocidos y los campos duplicados, por lo que es posible que una función muy reciente del proveedor no funcione. En las operaciones de Anthropic, acepta el parámetro de consulta `beta=true`.
+La puerta de enlace reenvía la solicitud en su formato nativo. Consulte la documentación del proveedor para comprobar que admite la operación. La puerta de enlace reconoce los campos de nivel superior de cada formato. Rechaza con el estado 400 los campos desconocidos, los parámetros de consulta desconocidos y los campos duplicados, por lo que es posible que una función muy reciente del proveedor no funcione. En las operaciones de Anthropic, acepta el parámetro de consulta `beta=true`.
 
 ## Seleccionar el modelo {#model}
 
-- Envía el alias en el campo `model`. En Gemini, el alias se incluye en la URL: `/v1beta/models/<alias>:generateContent`.
+- Envíe el alias en el campo `model`. En Gemini, el alias se incluye en la URL: `/v1beta/models/<alias>:generateContent`.
 - Si el espacio de trabajo tiene un `DefaultAlias`, estas rutas funcionan sin especificar un modelo: `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` y `/v1/audio/speech`. Sin un alias predeterminado, la solicitud recibe el estado 400.
-- Las operaciones que no especifican ningún modelo, como `GET /v1/models`, los archivos y los lotes, usan las rutas del alias predeterminado. Define un `DefaultAlias` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration#settings) antes de usarlas.
+- Las operaciones que no especifican ningún modelo, como `GET /v1/models`, los archivos y los lotes, usan las rutas del alias predeterminado. Defina un `DefaultAlias` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration#settings) antes de usarlas.
 - `GET /v1/models` devuelve la lista de modelos del proveedor asociado al alias predeterminado. No muestra los alias.
 
 Si el cuerpo de una solicitud de Gemini vuelve a especificar el modelo, debe usar `models/<alias>`. La puerta de enlace solo permite este campo en `embedContent`, en los elementos de `batchEmbedContents` y en el campo `generateContentRequest` de `countTokens`.
@@ -48,7 +48,7 @@ Si el cuerpo de una solicitud de Gemini vuelve a especificar el modelo, debe usa
 
 | Encabezado                  | Significado                                                                                                                                          |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Idempotency-Key`           | Ejecuta una solicitud lógica una sola vez. Consulta [Idempotencia](#idempotency).                                                                    |
+| `Idempotency-Key`           | Ejecuta una solicitud lógica una sola vez. Consulte [Idempotencia](#idempotency).                                                                    |
 | `X-Delino-Gateway-Session`  | ID de sesión. La puerta de enlace da preferencia a la clave de proveedor que atendió la [sesión](/es/guide/gateway/routing#sessions) por última vez. |
 | `X-Delino-Gateway-Task`     | Nombre de la tarea para las [reglas de enrutamiento](/es/guide/gateway/routing#rules).                                                               |
 | `X-Delino-Gateway-Tags`     | Objeto JSON de etiquetas de texto para los datos de uso, de hasta 4096 bytes.                                                                        |
@@ -72,7 +72,7 @@ Los demás encabezados del proveedor no se reenvían.
 
 ## Errores {#errors}
 
-El cuerpo de un error tiene el formato de la API a la que llamaste. En las rutas de OpenAI, `error.code` contiene el código de la puerta de enlace. En los demás formatos, consulta `X-Delino-Gateway-Code`. La puerta de enlace no reenvía el texto de error del proveedor porque puede contener partes de la solicitud.
+El cuerpo de un error tiene el formato de la API a la que usted llamó. En las rutas de OpenAI, `error.code` contiene el código de la puerta de enlace. En los demás formatos, consulte `X-Delino-Gateway-Code`. La puerta de enlace no reenvía el texto de error del proveedor porque puede contener partes de la solicitud.
 
 ```json
 {
@@ -96,7 +96,7 @@ El cuerpo de un error tiene el formato de la API a la que llamaste. En las rutas
 | 409                  | `idempotency_conflict`        | No                  | Se usó la misma `Idempotency-Key` para una solicitud diferente.                                                                               |
 | 409                  | `unavailable`, `uncertain`    | No                  | Una solicitud con esta `Idempotency-Key` finalizó y su resultado no está disponible.                                                          |
 | 413                  | `payload_too_large`           | No                  | El cuerpo de la solicitud supera los 64 MiB.                                                                                                  |
-| 422                  | `no_eligible_route`           | No                  | Ninguna ruta puede atender la solicitud. [Simúlala](/es/guide/gateway/routing#simulate) para conocer el motivo.                               |
+| 422                  | `no_eligible_route`           | No                  | Ninguna ruta puede atender la solicitud. [Simúlela](/es/guide/gateway/routing#simulate) para conocer el motivo.                               |
 | 429                  | `rate_limit`                  | Sí                  | Se ha alcanzado un límite de solicitudes o tokens por minuto de la puerta de enlace o del proveedor.                                          |
 | 429                  | `capacity`                    | Sí                  | Todas las plazas de ejecución simultánea están ocupadas.                                                                                      |
 | 429                  | `queue_full`, `queue_expired` | Sí                  | La cola está llena o la solicitud ha esperado demasiado tiempo.                                                                               |
@@ -114,7 +114,7 @@ Una vez iniciada la transmisión, la puerta de enlace no puede cambiar el estado
 
 ## Idempotencia {#idempotency}
 
-Envía una `Idempotency-Key` única para cada solicitud lógica. De este modo, la puerta de enlace envía la solicitud a un proveedor una sola vez.
+Envíe una `Idempotency-Key` única para cada solicitud lógica. De este modo, la puerta de enlace envía la solicitud a un proveedor una sola vez.
 
 | Segunda solicitud con la misma clave             | Respuesta                                                                                                        |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
@@ -124,18 +124,18 @@ Envía una `Idempotency-Key` única para cada solicitud lógica. De este modo, l
 | El resultado de la primera solicitud es incierto | 409 `uncertain`                                                                                                  |
 | La solicitud es diferente                        | 409 `idempotency_conflict`                                                                                       |
 
-El `X-Request-ID` de la segunda respuesta es el ID de la primera solicitud, salvo en caso de conflicto. La puerta de enlace conserva la clave durante 24 horas tras la finalización de la solicitud. Si el resultado de una solicitud es incierto, la clave se conserva hasta que [liquides la solicitud](/es/guide/gateway/usage#settle). La clave también se aplica a las llamadas rechazadas por el proveedor, así que usa una clave nueva para cada nuevo intento.
+El `X-Request-ID` de la segunda respuesta es el ID de la primera solicitud, salvo en caso de conflicto. La puerta de enlace conserva la clave durante 24 horas tras la finalización de la solicitud. Si el resultado de una solicitud es incierto, la clave se conserva hasta que usted [liquide la solicitud](/es/guide/gateway/usage#settle). La clave también se aplica a las llamadas rechazadas por el proveedor, así que use una clave nueva para cada nuevo intento.
 
 ## Archivos, lotes, vídeos y respuestas almacenadas {#resources}
 
 El proveedor almacena estos objetos. La puerta de enlace sustituye los ID del proveedor por sus propios ID y solo los acepta con la misma clave virtual.
 
-- Usa el ID que devolvió la puerta de enlace, incluso en campos como `previous_response_id` e `input_file_id`.
-- Todas las solicitudes posteriores se envían a la misma cuenta del proveedor. Mantén disponibles esta clave de proveedor y esta ruta.
+- Use el ID que devolvió la puerta de enlace, incluso en campos como `previous_response_id` e `input_file_id`.
+- Todas las solicitudes posteriores se envían a la misma cuenta del proveedor. Mantenga disponibles esta clave de proveedor y esta ruta.
 - La puerta de enlace no puede recuperar un objeto que el proveedor haya eliminado. `ResourceSeconds` en la configuración del espacio de trabajo puede acortar el tiempo de acceso.
-- Las listas solo muestran los objetos de la clave virtual. Incluso una página vacía puede tener `"has_more": true`. En ese caso, continúa con su `last_id`.
+- Las listas solo muestran los objetos de la clave virtual. Incluso una página vacía puede tener `"has_more": true`. En ese caso, continúe con su `last_id`.
 - Las solicitudes que incluyen almacenes de vectores, conversaciones o contenedores del proveedor se rechazan con el estado 404.
-- La puerta de enlace no puede cancelar un vídeo en OpenRouter. `video.cancel` solo registra tu solicitud y el proveedor puede cobrarte de todos modos.
+- La puerta de enlace no puede cancelar un vídeo en OpenRouter. `video.cancel` solo registra su solicitud y el proveedor puede cobrarle de todos modos.
 
 ## Límites {#limits}
 
@@ -146,14 +146,14 @@ El proveedor almacena estos objetos. La puerta de enlace sustituye los ID del pr
 | Un evento enviado por el servidor                       | 8 MiB                                                                                    |
 | Un mensaje de Realtime                                  | 16 MiB                                                                                   |
 | Tiempo para recibir la solicitud                        | 2 minutos                                                                                |
-| Tiempo para una solicitud, incluidos todos los intentos | 120 segundos. Cámbialo con [`TimeoutSeconds`](/es/guide/gateway/configuration#settings). |
+| Tiempo para una solicitud, incluidos todos los intentos | 120 segundos. Cámbielo con [`TimeoutSeconds`](/es/guide/gateway/configuration#settings). |
 | Cuerpos de solicitud comprimidos (`Content-Encoding`)   | No se admiten                                                                            |
 
-Las transmisiones y las sesiones de Realtime también terminan al alcanzar el límite de tiempo. Para las respuestas largas de los agentes, aumenta `TimeoutSeconds` en el espacio de trabajo **y** en cada ruta del alias. Cada intento en una ruta sin un valor propio termina al cabo de 120 segundos, incluso si el espacio de trabajo permite más tiempo.
+Las transmisiones y las sesiones de Realtime también terminan al alcanzar el límite de tiempo. Para las respuestas largas de los agentes, aumente `TimeoutSeconds` en el espacio de trabajo **y** en cada ruta del alias. Cada intento en una ruta sin un valor propio termina al cabo de 120 segundos, incluso si el espacio de trabajo permite más tiempo.
 
 ## Realtime
 
-Abre una conexión WebSocket a `/v1/realtime?model=<alias>`. También funcionan los clientes de navegador que usan el subprotocolo `openai-insecure-api-key.<virtual-key>`. La ruta necesita la característica `streaming` y un proveedor real. La puerta de enlace no transfiere una sesión a otro proveedor.
+Abra una conexión WebSocket a `/v1/realtime?model=<alias>`. También funcionan los clientes de navegador que usan el subprotocolo `openai-insecure-api-key.<virtual-key>`. La ruta necesita la característica `streaming` y un proveedor real. La puerta de enlace no transfiere una sesión a otro proveedor.
 
 ## Próximos pasos
 

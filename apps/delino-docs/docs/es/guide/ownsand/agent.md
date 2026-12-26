@@ -1,6 +1,6 @@
 # Agente de dispositivo
 
-Esta página enumera los comandos, los ajustes, los archivos y los códigos de salida de `ownsand-agent`. Ejecuta los comandos como superusuario en Linux y macOS, y en una consola con privilegios de administrador en Windows.
+Esta página enumera los comandos, los ajustes, los archivos y los códigos de salida de `ownsand-agent`. Ejecute los comandos como superusuario en Linux y macOS, y en una consola con privilegios de administrador en Windows.
 
 ## Comandos
 
@@ -26,9 +26,9 @@ Todos los comandos aceptan `--state-dir <directory>` y `--no-color`. La variable
 | `--name`       | Nombre de host del equipo             | Nombre del dispositivo en OwnSand |
 | `--api-url`    | `https://ownsand-relay.api.delino.io` | Dirección del plano de control    |
 
-No puedes pasar el token como argumento, porque otros usuarios locales pueden leer los argumentos de un proceso. Si la red falla durante el registro, vuelve a ejecutar el comando con el mismo token. Cada token permite añadir un solo dispositivo.
+No puede pasar el token como argumento, porque otros usuarios locales pueden leer los argumentos de un proceso. Si la red falla durante el registro, vuelva a ejecutar el comando con el mismo token. Cada token permite añadir un solo dispositivo.
 
-No puedes cambiar el nombre de un dispositivo después de registrarlo.
+No puede cambiar el nombre de un dispositivo después de registrarlo.
 
 ### image build
 
@@ -57,11 +57,11 @@ En [Solución de problemas](/es/guide/ownsand/troubleshooting#device-checks) se 
 
 ## Variables de entorno {#environment-variables}
 
-Define las variables al ejecutar `service install`. El comando copia en la definición del servicio las variables que tienen un valor asignado. Si posteriormente cambias algún valor, vuelve a ejecutar `service install` y reinicia el servicio. En Windows, si el servicio ya está instalado, no se puede volver a ejecutar `service install`, por lo que primero debes eliminar el servicio.
+Defina las variables al ejecutar `service install`. El comando copia en la definición del servicio las variables que tienen un valor asignado. Si posteriormente cambia algún valor, vuelva a ejecutar `service install` y reinicie el servicio. En Windows, si el servicio ya está instalado, no se puede volver a ejecutar `service install`, por lo que primero debe eliminar el servicio.
 
 | Variable                             | Valor predeterminado                                                   | Significado                                                               |
 | ------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `OWNSAND_AGENT_STATE_DIR`            | Consulta [Archivos](#files)                                            | Directorio para todos los datos del agente                                |
+| `OWNSAND_AGENT_STATE_DIR`            | Consulte [Archivos](#files)                                            | Directorio para todos los datos del agente                                |
 | `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                 | `debug`, `info`, `warn` o `error`                                         |
 | `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `firecracker` en `PATH`                                                | Ejecutable de Firecracker (Linux)                                         |
 | `OWNSAND_AGENT_LINUX_KERNEL`         | `images/linux/vmlinux` en el directorio de estado                      | Núcleo de la imagen de Linux                                              |
@@ -73,7 +73,7 @@ Define las variables al ejecutar `service install`. El comando copia en la defin
 
 No es necesario cambiar las últimas cuatro variables. El valor `process` de `OWNSAND_AGENT_RUNTIME` sirve para probar el propio OwnSand.
 
-**Advertencia:** Nunca uses el entorno de ejecución `process` en un dispositivo real. Ejecuta los comandos directamente en el host, sin aislamiento.
+**Advertencia:** Nunca use el entorno de ejecución `process` en un dispositivo real. Ejecuta los comandos directamente en el host, sin aislamiento.
 
 ## Archivos {#files}
 
@@ -83,7 +83,7 @@ No es necesario cambiar las últimas cuatro variables. El valor `process` de `OW
 | Registro del agente | Registro de systemd                         | `/Library/Logs/ownsand-agent.log`                      | `agent.log` en los datos del agente |
 | Servicio            | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | Servicio `ownsand-agent`            |
 
-Los datos del agente contienen la clave del dispositivo, los discos de los sandboxes, las instantáneas y las imágenes base. Solo el superusuario o, en Windows, `SYSTEM` y los administradores pueden leerlos. No hagas una copia de seguridad de `identity.json` para restaurarla en otro equipo, porque dos equipos no pueden compartir la misma identidad de dispositivo.
+Los datos del agente contienen la clave del dispositivo, los discos de los sandboxes, las instantáneas y las imágenes base. Solo el superusuario o, en Windows, `SYSTEM` y los administradores pueden leerlos. No haga una copia de seguridad de `identity.json` para restaurarla en otro equipo, porque dos equipos no pueden compartir la misma identidad de dispositivo.
 
 El registro está en formato JSON. No contiene comandos, salidas de comandos, contenidos de archivos ni credenciales.
 

@@ -1,27 +1,27 @@
 # OwnSand
 
-OwnSand convierte los dispositivos de tu equipo en una nube privada de sandboxes. Las personas y los programas crean, usan y eliminan sandboxes en esos dispositivos.
+OwnSand convierte los dispositivos de su equipo en una nube privada de sandboxes. Las personas y los programas crean, usan y eliminan sandboxes en esos dispositivos.
 
 ## A quién va dirigido
 
-Usa OwnSand cuando necesites máquinas aisladas de corta duración en tu propio hardware, por ejemplo, para entornos de prueba, agentes de programación o trabajos que ejecutan código que no es de confianza. [SandRun](/es/guide/sandrun) usa OwnSand para ejecutar trabajos de GitHub Actions y sesiones de agentes.
+Use OwnSand cuando necesite máquinas aisladas de corta duración en su propio hardware, por ejemplo, para entornos de prueba, agentes de programación o trabajos que ejecutan código que no es de confianza. [SandRun](/es/guide/sandrun) usa OwnSand para ejecutar trabajos de GitHub Actions y sesiones de agentes.
 
-OwnSand no proporciona equipos. Debes añadir al menos un dispositivo Linux, macOS o Windows antes de poder crear un sandbox.
+OwnSand no proporciona equipos. Usted debe añadir al menos un dispositivo Linux, macOS o Windows antes de poder crear un sandbox.
 
 ## Cómo funciona OwnSand
 
 - Una **organización** agrupa dispositivos, sandboxes, miembros y claves de API. No se comparte nada entre organizaciones.
 - Un **dispositivo** es una máquina que ejecuta el agente de dispositivo de OwnSand. Pertenece a una sola organización.
 - El **plano de control** es el servicio que aloja Delino. Selecciona un dispositivo para cada sandbox y comprueba los permisos de acceso. No ejecuta sandboxes.
-- Una **imagen base** es el disco del que parte un nuevo sandbox. Tú la creas y permanece en el dispositivo.
+- Una **imagen base** es el disco del que parte un nuevo sandbox. Usted la crea y permanece en el dispositivo.
 - Un **sandbox** es una máquina virtual que se ejecuta en un dispositivo. Permanece en ese dispositivo hasta que finaliza.
-- Una **instantánea** guarda el disco de un sandbox. Una **plantilla** asigna un nombre a una instantánea para que puedas crear sandboxes a partir de ella.
+- Una **instantánea** guarda el disco de un sandbox. Una **plantilla** asigna un nombre a una instantánea para que usted pueda crear sandboxes a partir de ella.
 
-Puedes usar OwnSand desde la [consola](https://ownsand.delino.io), la herramienta de línea de comandos `ownsand` o el SDK de Go. La consola no ejecuta comandos en un sandbox ni muestra archivos. Para ello, usa la herramienta de línea de comandos o el SDK.
+Puede usar OwnSand desde la [consola](https://ownsand.delino.io), la herramienta de línea de comandos `ownsand` o el SDK de Go. La consola no ejecuta comandos en un sandbox ni muestra archivos. Para ello, use la herramienta de línea de comandos o el SDK.
 
 ## Duración de un sandbox
 
-Al crear un sandbox, defines sus límites de tiempo. El **TTL de inactividad** pone fin a un sandbox que nadie usa. El **TTL máximo** le pone fin en un momento determinado, como máximo 7 días después de su creación. Cuando se alcanza cualquiera de estos límites, OwnSand elimina el sandbox y su disco. El TTL máximo es opcional. Sin él, un sandbox puede seguir en ejecución hasta que lo elimines o venza su TTL de inactividad.
+Al crear un sandbox, usted define sus límites de tiempo. El **TTL de inactividad** pone fin a un sandbox que nadie usa. El **TTL máximo** le pone fin en un momento determinado, como máximo 7 días después de su creación. Cuando se alcanza cualquiera de estos límites, OwnSand elimina el sandbox y su disco. El TTL máximo es opcional. Sin él, un sandbox puede seguir en ejecución hasta que usted lo elimine o venza su TTL de inactividad.
 
 ## Dispositivos compatibles
 
@@ -37,8 +37,8 @@ Al crear un sandbox, defines sus límites de tiempo. El **TTL de inactividad** p
 
 ## Limitaciones de esta versión
 
-- Delino no proporciona imágenes base. Tú las creas.
-- Un sandbox no acepta conexiones desde la red. Solo puedes usarlo con comandos y archivos.
+- Delino no proporciona imágenes base. Usted las crea.
+- Un sandbox no acepta conexiones desde la red. Usted solo puede usarlo con comandos y archivos.
 - Los comandos no reciben datos por la entrada estándar, por lo que los programas interactivos no funcionan.
 - Detener o reiniciar el agente de dispositivo pone fin a todos los sandboxes del dispositivo, incluidos los que están en pausa.
 - Un sandbox no se traslada a otro dispositivo.
