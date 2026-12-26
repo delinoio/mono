@@ -1324,27 +1324,71 @@ export function checkFslLicenseCopies(repo) {
   return problems;
 }
 
-// A Go string literal (interpreted or raw) or a comment. Matching them in one
-// pass keeps a `/*` inside a line comment from opening a block comment that
-// hides the imports up to a later `*/`.
-const GoStringOrComment =
-  /("(?:\\.|[^"\\\n])*"|`[^`]*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+// The next run of the text to skip, or the next Go token. Literals and
+// identifiers are matched as a whole, so a comment marker in a string literal
+// opens no comment.
+const GoLexeme =
+  /(?<skipped>\/\/[^\n]*|\/\*[\s\S]*?\*\/|[\s;]+)|(?<literal>"(?:\\.|[^"\\\n])*"|`[^`]*`)|[\p{L}_][\p{L}\p{Nd}_]*|[\s\S]/gu;
 
-// Import paths of a Go source file. Reads only the import declarations before
-// the first top-level declaration.
-export function goImports(text) {
-  const withoutComments = text.replace(
-    GoStringOrComment,
-    (_, string) => string ?? "",
-  );
-  const header = withoutComments.split(/^(?:func|type|var|const)\b/m)[0];
-  const imports = [];
-  for (const block of header.matchAll(/^import\s*\(([\s\S]*?)\)/gm)) {
-    for (const spec of block[1].matchAll(/(?:^|\n)\s*(?:[\w.]+\s+)?"([^"]+)"/g))
-      imports.push(spec[1]);
+// The escapes that can write a character of an import path by its code.
+const GoCodePointEscape =
+  /\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|U(00(?:10|0[\da-fA-F])[\da-fA-F]{4})|([0-7]{3}))/g;
+
+const GoTokenKind = Object.freeze({
+  StringLiteral: Symbol("string-literal"),
+  Other: Symbol("other"),
+});
+
+// The tokens of a Go source file without comments and semicolons, which the
+// import declarations do not need. The tokens are read only as they are used.
+function* goTokens(text) {
+  for (const match of text.matchAll(GoLexeme)) {
+    if (match.groups.skipped !== undefined) continue;
+    yield {
+      kind:
+        match.groups.literal === undefined
+          ? GoTokenKind.Other
+          : GoTokenKind.StringLiteral,
+      text: match[0],
+    };
   }
-  for (const single of header.matchAll(/^import\s+(?:[\w.]+\s+)?"([^"]+)"/gm))
-    imports.push(single[1]);
+}
+
+// The path that the string literal of an import declaration stands for.
+function goImportPath(literal) {
+  const body = literal.slice(1, -1);
+  // A raw string literal has no escapes and drops carriage returns.
+  if (literal.startsWith("`")) return body.replaceAll("\r", "");
+  return body.replace(GoCodePointEscape, (_, x, u, bigU, octal) =>
+    String.fromCodePoint(parseInt(x ?? u ?? bigU ?? octal, octal ? 8 : 16)),
+  );
+}
+
+// Import paths of a Go source file in source order. Reads only the package
+// clause and the import declarations, which precede every other declaration.
+export function goImports(text) {
+  const tokens = goTokens(text);
+  const next = () => tokens.next().value;
+  const imports = [];
+  let token = next();
+  if (token?.text === "package") {
+    next();
+    token = next();
+  }
+  while (token?.text === "import") {
+    token = next();
+    const grouped = token?.text === "(";
+    if (grouped) token = next();
+    while (token !== undefined && token.text !== ")") {
+      // The local name: an identifier, `_` or `.`.
+      if (token.kind !== GoTokenKind.StringLiteral) token = next();
+      if (token?.kind !== GoTokenKind.StringLiteral) return imports;
+      imports.push(goImportPath(token.text));
+      token = next();
+      if (!grouped) break;
+    }
+    if (grouped) token = next();
+  }
   return imports;
 }
 
