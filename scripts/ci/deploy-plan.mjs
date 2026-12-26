@@ -104,9 +104,8 @@ const cgoPlatforms = new Set([ReleasePlatform.DarwinArm64]);
 // The executable name, which also names the release assets.
 const binaryName = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
-// Commands of independent open source projects, which stay in their project
-// directory instead of `cmds/`. `require_binaries` in release-binaries.sh has
-// the same list.
+// Commands with a release that are not in `cmds/`. `require_binaries` in
+// release-binaries.sh has the same list.
 const ossReleaseDirs = ["oss/byoa/cmd/byoa"];
 
 // GitHub must preserve license asset names so they match SHA256SUMS.
