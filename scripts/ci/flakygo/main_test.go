@@ -44,3 +44,60 @@ func FuzzDecoder(f *testing.F) {}
 		t.Fatal("accepted invalid Go source")
 	}
 }
+
+func TestCollectExamples(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, source string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// `go test` compiles, but does not run, an example without an output
+	// comment. An empty output comment still makes the example run.
+	mixed := write("mixed_test.go", `package example
+
+func TestOne(t *testing.T) {}
+
+func ExampleNoOutput() { println("x") }
+
+func ExampleWithOutput() {
+	println("x")
+	// Output: x
+}
+
+func ExampleUnordered() {
+	println("x")
+	// Unordered output: x
+}
+
+func ExampleEmptyOutput() {
+	// Output:
+}
+
+func ExampleEarlierComment() {
+	// Output: x
+	println("x")
+	// The output comment must be the last one.
+}
+`)
+	got, err := collect([]string{mixed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{dir: {"TestOne", "ExampleWithOutput", "ExampleUnordered", "ExampleEmptyOutput"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	silent := write("silent_test.go", "package example\n\nfunc ExampleSilent() {}\n")
+	got, err = collect([]string{silent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("got %v, want no package", got)
+	}
+}

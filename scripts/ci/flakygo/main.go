@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"go/ast"
 	"go/build"
+	"go/doc"
 	"go/parser"
 	"go/token"
 	"log"
@@ -36,6 +37,19 @@ func isEntryPoint(fn *ast.FuncDecl) bool {
 	return false
 }
 
+// silentExamples lists the examples of the file that `go test` compiles but
+// does not run, because they have no output comment. It applies the same
+// go/doc rule as `go test`, where an empty output comment still runs.
+func silentExamples(file *ast.File) map[string]bool {
+	silent := make(map[string]bool)
+	for _, example := range doc.Examples(file) {
+		if example.Output == "" && !example.EmptyOutput {
+			silent["Example"+example.Name] = true
+		}
+	}
+	return silent
+}
+
 func collect(paths []string) (map[string][]string, error) {
 	tests := make(map[string][]string)
 	for _, path := range paths {
@@ -47,16 +61,17 @@ func collect(paths []string) (map[string][]string, error) {
 		if !match {
 			continue
 		}
-		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
 			return nil, err
 		}
+		silent := silentExamples(file)
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Recv != nil || !testName.MatchString(fn.Name.Name) {
 				continue
 			}
-			if isEntryPoint(fn) {
+			if isEntryPoint(fn) || silent[fn.Name.Name] {
 				continue
 			}
 			tests[dir] = append(tests[dir], fn.Name.Name)
