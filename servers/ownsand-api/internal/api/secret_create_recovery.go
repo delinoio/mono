@@ -18,6 +18,7 @@ type secretRecordKind int
 const (
 	secretRecordInvitation secretRecordKind = iota
 	secretRecordEnrollmentToken
+	secretRecordAPIKey
 )
 
 // secretCreateRecovery is what resolveSecretCreateCommit needs to know about
@@ -52,6 +53,14 @@ func (k secretRecordKind) recovery() secretCreateRecovery {
 			event:      "enrollment_token_create_commit",
 			idKey:      "enrollment_token_id",
 		}
+	case secretRecordAPIKey:
+		return secretCreateRecovery{
+			lock:       lockAPIKeyCreate,
+			action:     ownsandv1.AuditAction_AUDIT_ACTION_API_KEY_CREATED,
+			targetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_API_KEY,
+			event:      "api_key_create_commit",
+			idKey:      "api_key_id",
+		}
 	default:
 		// Callers pass the constants above.
 		panic("api: unknown secret record kind")
@@ -66,6 +75,16 @@ func (k secretRecordKind) recovery() secretCreateRecovery {
 // create. tokenID is a generated UUID.
 func lockEnrollmentTokenCreate(ctx context.Context, tx pgx.Tx, tokenID string) error {
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.enrollment-token-create:' || $1::text, 0))", tokenID)
+	return err
+}
+
+// lockAPIKeyCreate takes the transaction-scoped advisory lock that serializes
+// the create of one API key ID with the recovery of its commit outcome.
+// CreateApiKey takes it before the insert, and resolveSecretCreateCommit takes
+// it before it reads the audit event. The generated ID is unique to one
+// request, so the lock never delays another create. keyID is a generated UUID.
+func lockAPIKeyCreate(ctx context.Context, tx pgx.Tx, keyID string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.api-key-create:' || $1::text, 0))", keyID)
 	return err
 }
 
