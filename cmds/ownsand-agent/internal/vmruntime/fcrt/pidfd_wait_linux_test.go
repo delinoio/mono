@@ -67,7 +67,15 @@ func TestPidfdWaitExitSeesExitAfterAnEarlyPollTimeout(t *testing.T) {
 		if err := cmd.Process.Kill(); err != nil {
 			t.Errorf("kill: %v", err)
 		}
-		return unix.Poll(fds, -1)
+		// A signal to the test process, such as a preemption signal of the Go
+		// runtime, ends poll with EINTR. waitExitWith would then poll once
+		// more, so wait here until the exit is seen.
+		for {
+			n, err := unix.Poll(fds, -1)
+			if !errors.Is(err, unix.EINTR) {
+				return n, err
+			}
+		}
 	}
 	if !f.waitExitWith(poll, 10*time.Second) {
 		t.Fatal("waitExitWith missed an exit that happened before the deadline")
