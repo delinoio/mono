@@ -39,7 +39,13 @@ interface Confirmation {
 }
 export type DialogView =
   | { row: Values; page: Page }
-  | { action: Action; initial?: Record<string, string> }
+  | {
+      action: Action;
+      initial?: Record<string, string>;
+      // Called with the submitted input after the request succeeds, for page
+      // state that a workspace refresh does not load again.
+      onSuccess?: (params: Values) => void;
+    }
   | {
       method: Method;
       result: Result;
@@ -1224,6 +1230,7 @@ export function OperationDialog({
       if (controller.signal.aborted) return;
       if (method === "session.revoke" && params.ID === session.ID)
         return onReset();
+      if ("action" in view) view.onSuccess?.(params);
       const apply = confirmationAction(method, params);
       const token = asRecord(result.data).Confirmation;
       // Retain the exact preview input only until the operator confirms or closes.
