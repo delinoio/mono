@@ -612,6 +612,7 @@ func TestFetchKernelSourceCancelsActiveDownload(t *testing.T) {
 // exists can clean up. STUB_MKTEMP_MKDIR makes the stub also create a
 // directory with a sentinel, as another build would, before it reports readiness.
 const stubStageMktemp = `#!/usr/bin/env bash
+if [ "$1" = --warm-up ]; then exit 0; fi
 dir="$("$STUB_REAL_MKTEMP" "$@")" || exit $?
 if [ -n "${STUB_MKTEMP_MKDIR:-}" ]; then
   mkdir -p "$STUB_MKTEMP_MKDIR" || exit $?
@@ -657,6 +658,7 @@ func startStageCreationStub(t *testing.T, f *fill, extraEnv []string, extraFiles
 	if err := os.WriteFile(filepath.Join(f.stub, "mktemp"), []byte(stubStageMktemp), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	warmImageStub(t, filepath.Join(f.stub, "mktemp"))
 	ready := filepath.Join(f.stub, "stage-ready")
 	release := filepath.Join(f.stub, "stage-release")
 	env := []string{"STUB_REAL_MKTEMP=" + mktemp, "STUB_STAGE_READY=" + ready, "STUB_STAGE_RELEASE=" + release}

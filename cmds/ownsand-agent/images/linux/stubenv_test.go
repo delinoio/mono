@@ -4,6 +4,8 @@ package linux
 
 import (
 	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -26,4 +28,18 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(m.Run())
+}
+
+// On macOS the first launch of a new executable script can take several
+// seconds, longer than the simulated Docker timeout or a signal fixture's
+// readiness deadline. Run the fixture's no-op before starting those clocks.
+// Remove this warm-up when first launch reliably fits the shortest deadline.
+func warmImageStub(t *testing.T, path string) {
+	t.Helper()
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	if out, err := exec.CommandContext(t.Context(), path, "--warm-up").CombinedOutput(); err != nil {
+		t.Fatalf("warm up %s: %v\n%s", path, err, out)
+	}
 }

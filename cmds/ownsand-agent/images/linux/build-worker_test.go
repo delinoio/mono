@@ -20,6 +20,7 @@ import (
 func withDockerLifecycle(body string) string {
 	const lifecycle = `set -e
 case "$1" in
+  --warm-up) exit 0 ;;
   create)
     [ "$2" = --pull=never ]
     if [ "${STUB_HOLD_DOCKER_CREATE:-}" = yes ]; then
@@ -495,6 +496,7 @@ func TestBuildImageSignalDuringStalledDockerCreateRemovesLabeledContainer(t *tes
 			t.Run(mode+"/"+sig.name, func(t *testing.T) {
 				t.Parallel()
 				b := newImageBuild(t)
+				warmImageStub(t, filepath.Join(b.dir, "bin", "docker"))
 				cmd := b.command("amd64", "STUB_HOLD_DOCKER_CREATE="+mode, dockerTimeoutEnv)
 				logPath := filepath.Join(b.logs, "wrapper.log")
 				startLogged(t, cmd, logPath)
@@ -521,6 +523,7 @@ func TestBuildKernelSignalDuringStalledDockerCreateRemovesLabeledContainer(t *te
 			t.Run(mode+"/"+sig.name, func(t *testing.T) {
 				t.Parallel()
 				b := newKernelBuild(t)
+				warmImageStub(t, filepath.Join(b.stub, "docker"))
 				b.writeOutput("vmlinux", "previous kernel")
 				b.writeOutput("vmlinux.config", "previous config")
 				cmd := b.command(t.Context(), "./vmlinux", nil, "STUB_HOLD_DOCKER_CREATE="+mode, dockerTimeoutEnv)
@@ -549,6 +552,7 @@ func TestBuildImageSignalDuringStalledDockerRemoveRetainsStage(t *testing.T) {
 		t.Run(sig.name, func(t *testing.T) {
 			t.Parallel()
 			b := newImageBuild(t)
+			warmImageStub(t, filepath.Join(b.dir, "bin", "docker"))
 			b.seedImage("amd64")
 			cmd := b.command("arm64", "STUB_HOLD_DOCKER=rootfs", "STUB_HOLD_DOCKER_REMOVE=yes", dockerTimeoutEnv)
 			logPath := filepath.Join(b.logs, "wrapper.log")
@@ -579,6 +583,7 @@ func TestBuildImageSignalDuringStalledDockerRemoveRetainsStage(t *testing.T) {
 func TestBuildKernelStalledDockerRemoveRetainsStageWithoutSignal(t *testing.T) {
 	t.Parallel()
 	b := newKernelBuild(t)
+	warmImageStub(t, filepath.Join(b.stub, "docker"))
 	b.writeOutput("vmlinux", "previous kernel")
 	b.writeOutput("vmlinux.config", "previous config")
 	cmd := b.command(t.Context(), "./vmlinux", nil, "STUB_HOLD_DOCKER_REMOVE=yes", dockerTimeoutEnv)
@@ -601,6 +606,7 @@ func TestBuildKernelStalledDockerRemoveRetainsStageWithoutSignal(t *testing.T) {
 func TestBuildImageStalledDockerImageInspectDoesNotPull(t *testing.T) {
 	t.Parallel()
 	b := newImageBuild(t)
+	warmImageStub(t, filepath.Join(b.dir, "bin", "docker"))
 	out, err := b.run("arm64", "STUB_MISSING_DOCKER_IMAGE=yes", "STUB_HOLD_DOCKER_INSPECT=yes", dockerTimeoutEnv)
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 124 {
