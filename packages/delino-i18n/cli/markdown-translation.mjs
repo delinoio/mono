@@ -211,7 +211,9 @@ function markdownLinkNodes(
       const link =
         text[tokens.lastIndex] === "(" &&
         scanInlineLinkDestination(text, tokens.lastIndex + 1, prefixes);
-      if (link) {
+      // Like a link label, a destination and title never span two Markdown
+      // blocks: after `## [a](`, the next line is another block.
+      if (link && (!inBlock || link.close < blocks[blockIndex].end)) {
         tokens.lastIndex = link.close + 1;
         nodes.push({
           type: "inline",

@@ -884,8 +884,9 @@ function nonDirectHeadingSpans(text, start, end, code, prefixes, resolves) {
       const link =
         text[tokens.lastIndex] === "(" &&
         scanInlineLinkDestination(text, tokens.lastIndex + 1, prefixes);
-      let next = link ? link.close + 1 : undefined;
-      if (!link) {
+      // A destination and title that run past the heading form no link.
+      let next = link && link.close < end ? link.close + 1 : undefined;
+      if (next === undefined) {
         SECOND_LABEL.lastIndex = tokens.lastIndex;
         let second = SECOND_LABEL.exec(text);
         if (second && SECOND_LABEL.lastIndex > end) second = null;
