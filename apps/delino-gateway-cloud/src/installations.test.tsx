@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { source as consoleSource } from "@apps/delino-gateway/embed";
 import { create } from "@bufbuild/protobuf";
 import {
   Code,
@@ -23,8 +24,12 @@ import {
   within,
 } from "@testing-library/react";
 import { createQueryClient } from "./api.ts";
+import { Translator } from "delino-i18n";
+import ownSource from "../i18n/messages/en.json";
+import type { Translate } from "./i18n.tsx";
 import {
   checkPolicy,
+  PolicyError,
   installationState,
   InstallationsPage,
 } from "./installations.tsx";
@@ -77,9 +82,14 @@ function click(name: string) {
   fireEvent.click(screen.getByRole("button", { name }));
 }
 
+// Without a provider, the texts are in English.
+const t: Translate = (key, values) =>
+  new Translator("en", source, source).t(key, values);
+const source: Record<string, string> = { ...consoleSource, ...ownSource };
+
 test("the state never shows an old or revoked report as serving", () => {
   const label = (fields: object) =>
-    installationState(installation(fields)).label;
+    installationState(installation(fields), t).label;
   expect(label({})).toBe("Serving");
   expect(label({ revoked: true })).toBe("Revoked");
   expect(label({ status: undefined, reportedUnix: 0n })).toBe("Not connected");
@@ -273,6 +283,6 @@ test("a policy must be one JSON object within the size limit", () => {
   for (const text of ["", "[]", "null", '"text"', "1"])
     expect(() => checkPolicy(text)).toThrow();
   expect(() => checkPolicy(JSON.stringify({ w: "é".repeat(1 << 20) }))).toThrow(
-    "2 MiB",
+    new PolicyError("cloud.policyTooLarge"),
   );
 });

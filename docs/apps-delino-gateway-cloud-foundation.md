@@ -6,7 +6,7 @@
 
 ## Runtime and Language
 
-The private workspace package `@apps/delino-gateway-cloud` is a React single-page application in strict TypeScript, built with Rsbuild. It embeds the workspace pages and the stylesheet of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use). Its own code covers the configuration, sign-in and the Installations page. The console is in English only.
+The private workspace package `@apps/delino-gateway-cloud` is a React single-page application in strict TypeScript, built with Rsbuild. It embeds the workspace pages and the stylesheet of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use). Its own code covers the configuration, sign-in and the Installations page.
 
 The [deployment workflow](repository-workflow-contract.md#deployment-workflow) publishes the static output to the Cloudflare Pages project `gateway-console`. The project and its custom domain must exist before the first deployment. The build reads the repository variables `LOGTO_ENDPOINT` and `GATEWAY_CONSOLE_LOGTO_APP_ID`. A missing variable fails the whole deployment run before its first upload.
 
@@ -29,9 +29,13 @@ On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in
 - Rotation, revocation and publishing need an explicit confirmation.
 - Details show the last reported state, the published policy and the hourly usage. **Load older usage** continues from the oldest returned hour.
 
+## Localization
+
+The console follows the [localization contract](repository-localization-contract.md#react-apps). One language state holds the catalogs of this app in `i18n/` and the [catalogs of the self-hosted console](apps-delino-gateway-contract.md#localization), so one menu translates the complete page. The keys of this app start with `cloud.`. The menu is in the top bar, also on the sign-in screen.
+
 ## Storage
 
-The Logto SDK keeps its session in the browser. The tab's `sessionStorage` holds the page route during sign-in. It never holds a record ID. Keep access tokens, virtual keys and installation credentials in memory only. Remove the console from the page before the browser puts it in the history cache.
+The Logto SDK keeps its session in the browser. The browser also keeps the selected language under the `localStorage` keys of the localization contract. The tab's `sessionStorage` holds the page route during sign-in. It never holds a record ID. Keep access tokens, virtual keys and installation credentials in memory only. Remove the console from the page before the browser puts it in the history cache.
 
 ## Security
 
@@ -45,7 +49,7 @@ The console sends no logs. Never write tokens, credentials or policies to the br
 
 ## Build and Test
 
-Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration and the Installations page. One test compares the offered actions with the API source.
+Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration, the language selection and the Installations page. The `test` script also runs `delino-i18n check`. One test compares the offered actions with the API source.
 
 `pnpm dev` or `pnpm --filter @apps/delino-gateway-cloud dev` serves `https://gateway.delino.localhost`, or `http://127.0.0.1:13900` with `PORTLESS=0`. The development build calls the local API at `http://127.0.0.1:18800` by default. Set the Logto values in the Infisical folder `/apps/delino-gateway-cloud` or in the shell. Without them, the console reports that sign-in is not configured. Add the development origin and its `/callback` to the Logto application.
 
