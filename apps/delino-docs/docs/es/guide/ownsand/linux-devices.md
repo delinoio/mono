@@ -20,7 +20,7 @@ El disco de cada sandbox es una copia de la imagen base. Un sistema de archivos 
 
 ## Preparar la instalación
 
-Antes de seguir la guía de inicio rápido, asegúrate de que:
+Antes de seguir la guía de inicio rápido, asegúrese de que:
 
 1. El dispositivo pueda establecer conexiones con los hosts de la [tabla del cortafuegos](/es/guide/ownsand/networking#firewall). No necesita ningún puerto de entrada abierto.
 2. Ninguna interfaz de red del dispositivo use una dirección del rango `172.30.0.0/16`. El agente reserva este rango para los enlaces con sus sandboxes. Si alguna dirección está en uso, los sandboxes con acceso saliente no se inician. Los sandboxes sin red no se ven afectados.
@@ -28,7 +28,7 @@ Antes de seguir la guía de inicio rápido, asegúrate de que:
 
 ## Servicio {#service}
 
-`sudo ownsand-agent service install` escribe el archivo `/etc/systemd/system/ownsand-agent.service`. Usa la ruta del ejecutable que has iniciado, así que instala primero el agente en su ubicación definitiva. Para consultar la definición sin realizar cambios, ejecuta `ownsand-agent service print`.
+`sudo ownsand-agent service install` escribe el archivo `/etc/systemd/system/ownsand-agent.service`. Usa la ruta del ejecutable que usted ha iniciado, así que instale primero el agente en su ubicación definitiva. Para consultar la definición sin realizar cambios, ejecute `ownsand-agent service print`.
 
 | Tarea                          | Comando                                     |
 | ------------------------------ | ------------------------------------------- |
@@ -40,11 +40,11 @@ Antes de seguir la guía de inicio rápido, asegúrate de que:
 
 `systemd` reinicia el agente 5 segundos después de que se detenga, salvo que el dispositivo no esté registrado.
 
-**Advertencia:** Al detener o reiniciar el servicio, se finalizan todos los sandboxes del dispositivo. Antes de realizar tareas programadas, [vacía el dispositivo](/es/guide/ownsand/manage-devices#drain).
+**Advertencia:** Al detener o reiniciar el servicio, se finalizan todos los sandboxes del dispositivo. Antes de realizar tareas programadas, [vacíe el dispositivo](/es/guide/ownsand/manage-devices#drain).
 
 ## Usar otras rutas
 
-El agente lee su configuración de las variables de entorno. Defínelas al ejecutar `service install`, que las copia en la definición del servicio. En este ejemplo, todos los datos del agente se guardan en otro disco:
+El agente lee su configuración de las variables de entorno. Defínalas al ejecutar `service install`, que las copia en la definición del servicio. En este ejemplo, todos los datos del agente se guardan en otro disco:
 
 ```sh
 sudo OWNSAND_AGENT_STATE_DIR=/srv/ownsand-agent ownsand-agent enroll
@@ -53,7 +53,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now ownsand-agent
 ```
 
-Usa el mismo valor para cada comando del agente que ejecutes posteriormente, como `status`. La [referencia del agente](/es/guide/ownsand/agent#environment-variables) enumera todas las variables, por ejemplo, `OWNSAND_AGENT_FIRECRACKER_BINARY` para un archivo de Firecracker que no esté en el `PATH`.
+Use el mismo valor para cada comando del agente que usted ejecute posteriormente, como `status`. La [referencia del agente](/es/guide/ownsand/agent#environment-variables) enumera todas las variables, por ejemplo, `OWNSAND_AGENT_FIRECRACKER_BINARY` para un archivo de Firecracker que no esté en el `PATH`.
 
 ## Cambios en la red del dispositivo
 
@@ -64,7 +64,7 @@ Para los sandboxes con acceso saliente, el agente:
 - gestiona una tabla de `nftables` llamada `inet ownsand`. La tabla proporciona acceso a internet a los sandboxes y bloquea el acceso al dispositivo y a las redes privadas. El agente no modifica otras tablas.
 - reenvía las consultas DNS de los sandboxes al primer servidor de nombres de `/etc/resolv.conf` del dispositivo.
 
-El agente comprueba cada 30 segundos que su tabla exista y vuelve a crearla si otro programa la ha eliminado. Si las reglas de tu cortafuegos descartan el tráfico reenviado, permite el tráfico procedente de los dispositivos `osb-*`.
+El agente comprueba cada 30 segundos que su tabla exista y vuelve a crearla si otro programa la ha eliminado. Si las reglas de su cortafuegos descartan el tráfico reenviado, permita el tráfico procedente de los dispositivos `osb-*`.
 
 ## Pasos siguientes
 

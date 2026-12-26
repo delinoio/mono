@@ -8,9 +8,9 @@ El paquete `@delino/byoa-react` incluye dos componentes completos: `AgentSetup` 
 npm install @delino/byoa-react
 ```
 
-El paquete necesita React 19 y no depende de Tauri. Debes proporcionarle una conexión, por ejemplo, `createTauriTransport()` de `@delino/byoa-tauri`.
+El paquete necesita React 19 y no depende de Tauri. Usted debe proporcionarle una conexión, por ejemplo, `createTauriTransport()` de `@delino/byoa-tauri`.
 
-Importa los estilos una sola vez:
+Importe los estilos una sola vez:
 
 ```ts
 import "@delino/byoa-react/styles.css";
@@ -39,14 +39,14 @@ export function Agents({ children }: { children: ReactNode }) {
 }
 ```
 
-| Propiedad        | Tipo                    | Valor predeterminado | Función                                                                                                                                                |
-| ---------------- | ----------------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `transport`      | `Transport`             | Obligatoria          | La conexión con `byoa`. Un objeto nuevo cierra la conexión y abre otra, así que créalo fuera del componente.                                           |
-| `client`         | `{ name?, version? }`   | Vacío                | El nombre y la versión de tu aplicación para el registro de `byoa`. Un valor nuevo abre otra conexión.                                                 |
-| `openUrl`        | `(url: string) => void` | `window.open`        | Abre una página de inicio de sesión. `window.open` no hace nada en una ventana de Tauri, así que configura esta propiedad en ese entorno.              |
-| `messages`       | `Partial<Messages>`     | Inglés               | Sustituye el [texto](/es/guide/byoa/customization#text).                                                                                               |
-| `platform`       | `Platform`              | La actual            | Selecciona los comandos de instalación: `Platform.MacOS`, `Platform.Linux` o `Platform.Windows`.                                                       |
-| `installCommand` | `string`                | Ninguno              | Un comando que instala `byoa`. El componente de configuración lo muestra cuando falta `byoa`. No lo necesitas si distribuyes `byoa` con tu aplicación. |
+| Propiedad        | Tipo                    | Valor predeterminado | Función                                                                                                                                                    |
+| ---------------- | ----------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `transport`      | `Transport`             | Obligatoria          | La conexión con `byoa`. Un objeto nuevo cierra la conexión y abre otra, así que créelo fuera del componente.                                               |
+| `client`         | `{ name?, version? }`   | Vacío                | El nombre y la versión de su aplicación para el registro de `byoa`. Un valor nuevo abre otra conexión.                                                     |
+| `openUrl`        | `(url: string) => void` | `window.open`        | Abre una página de inicio de sesión. `window.open` no hace nada en una ventana de Tauri, así que configure esta propiedad en ese entorno.                  |
+| `messages`       | `Partial<Messages>`     | Inglés               | Sustituye el [texto](/es/guide/byoa/customization#text).                                                                                                   |
+| `platform`       | `Platform`              | La actual            | Selecciona los comandos de instalación: `Platform.MacOS`, `Platform.Linux` o `Platform.Windows`.                                                           |
+| `installCommand` | `string`                | Ninguno              | Un comando que instala `byoa`. El componente de configuración lo muestra cuando falta `byoa`. Usted no lo necesita si distribuye `byoa` con su aplicación. |
 
 `openUrl` solo recibe URL con el protocolo `https` y únicamente después de que el usuario pulse un botón.
 
@@ -103,7 +103,7 @@ export function AgentSettings() {
 
 ## RunView
 
-`RunView` muestra una ejecución. No muestra nada antes de la primera ejecución. Tu aplicación proporciona el campo de instrucciones e inicia la ejecución con el hook `useRun`.
+`RunView` muestra una ejecución. No muestra nada antes de la primera ejecución. Su aplicación proporciona el campo de instrucciones e inicia la ejecución con el hook `useRun`.
 
 ```tsx
 import { type AgentId, RunView, useRun } from "@delino/byoa-react";
@@ -149,7 +149,7 @@ Muestra los siguientes elementos:
 - Cada solicitud de permiso pendiente, con el comando o los archivos, los cambios, el motivo y las opciones que ofrece el agente. La solicitud desaparece cuando se responde.
 - El estado de la ejecución, una explicación si la ejecución falla y el botón **Stop** mientras la ejecución está activa.
 
-**Advertencia:** El texto de un agente no es de confianza. Puede incluir contenido de archivos y páginas web. Si usas `renderMessage` con Markdown, no permitas HTML sin procesar o sanea el resultado.
+**Advertencia:** El texto de un agente no es de confianza. Puede incluir contenido de archivos y páginas web. Si usa `renderMessage` con Markdown, no permita HTML sin procesar o sanee el resultado.
 
 ## Accesibilidad
 

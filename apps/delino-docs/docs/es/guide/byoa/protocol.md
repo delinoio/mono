@@ -1,6 +1,6 @@
 # Protocolo y transportes
 
-`byoa serve --stdio` presta servicio a una aplicación a través de la entrada estándar (stdin) y la salida estándar (stdout). Usa el protocolo directamente cuando no utilices Tauri, por ejemplo, en Electron, en una extensión de un editor o en un programa escrito en otro lenguaje.
+`byoa serve --stdio` presta servicio a una aplicación a través de la entrada estándar (stdin) y la salida estándar (stdout). Use el protocolo directamente cuando no utilice Tauri, por ejemplo, en Electron, en una extensión de un editor o en un programa escrito en otro lenguaje.
 
 La versión del protocolo es `1.0`. El nombre del paquete de mensajes es `delino.byoa.v1`. Las [definiciones de los mensajes](https://github.com/delinoio/mono/tree/byoa%400.1.0/protos/delino/byoa/v1) son archivos de Protocol Buffers.
 
@@ -10,25 +10,25 @@ La versión del protocolo es `1.0`. El nombre del paquete de mensajes es `delino
 byoa serve --stdio --allow-dir /home/user/project
 ```
 
-- `--allow-dir` permite ejecuciones en un directorio y sus subdirectorios. La ruta debe ser absoluta y el directorio debe existir. Repite la opción para añadir más directorios. Sin esta opción, no se puede iniciar ninguna ejecución.
+- `--allow-dir` permite ejecuciones en un directorio y sus subdirectorios. La ruta debe ser absoluta y el directorio debe existir. Repita la opción para añadir más directorios. Sin esta opción, no se puede iniciar ninguna ejecución.
 - `--allow-auto-approve` permite ejecuciones con aprobación automática.
 - `--agent-path <agent>=<path>` selecciona el ejecutable de un agente.
 
-Estos argumentos definen la política. Ningún mensaje puede cambiarlos. Nunca permitas que código que no sea de confianza los seleccione.
+Estos argumentos definen la política. Ningún mensaje puede cambiarlos. Nunca permita que código que no sea de confianza los seleccione.
 
-`byoa` solo escribe mensajes en stdout. Envía el registro a stderr, con un objeto JSON por línea. Lee o descarta el contenido de stderr para evitar que se llene.
+`byoa` solo escribe mensajes en stdout. Envía el registro a stderr, con un objeto JSON por línea. Lea o descarte el contenido de stderr para evitar que se llene.
 
 ## Formato de los mensajes
 
-- Cada mensaje es un objeto JSON en UTF-8 en una sola línea que termina con un salto de línea (LF). Tú escribes un `ClientMessage` y `byoa` escribe un `ServerMessage`.
+- Cada mensaje es un objeto JSON en UTF-8 en una sola línea que termina con un salto de línea (LF). Usted escribe un `ClientMessage` y `byoa` escribe un `ServerMessage`.
 - El JSON sigue el formato JSON estándar de Protocol Buffers: nombres de campo en lower camel case, valores de enumeración con sus nombres completos y marcas de tiempo como cadenas en formato RFC 3339.
-- Se omiten los campos con un valor vacío o igual a cero. Los espacios en el JSON pueden variar, así que usa un analizador de JSON.
+- Se omiten los campos con un valor vacío o igual a cero. Los espacios en el JSON pueden variar, así que use un analizador de JSON.
 - Cada línea puede tener como máximo 4 MiB. `byoa` responde a las líneas más largas con `ERROR_CODE_INVALID_REQUEST`.
-- Ignora los campos, valores de enumeración y mensajes que no reconozcas. Una versión menor posterior puede añadirlos.
+- Ignore los campos, valores de enumeración y mensajes que no reconozca. Una versión menor posterior puede añadirlos.
 
 ## Solicitudes
 
-Cada solicitud tiene un `id` que tú eliges. Es único para la conexión y tiene un máximo de 128 bytes. Cada respuesta contiene el mismo valor en `requestId`. Las solicitudes pueden ejecutarse al mismo tiempo y sus respuestas pueden intercalarse.
+Cada solicitud tiene un `id` que usted elige. Es único para la conexión y tiene un máximo de 128 bytes. Cada respuesta contiene el mismo valor en `requestId`. Las solicitudes pueden ejecutarse al mismo tiempo y sus respuestas pueden intercalarse.
 
 Cada solicitud recibe exactamente un mensaje final: su respuesta o `error`. Solo `login` y `startRun` reciben mensajes de progreso antes del mensaje final.
 
@@ -45,11 +45,11 @@ Cada solicitud recibe exactamente un mensaje final: su respuesta o `error`. Solo
 - `hello` debe ser la primera solicitud. `byoa` rechaza todas las solicitudes anteriores.
 - `runId` y `targetId` corresponden al `id` de la solicitud `startRun` o `login`.
 - Tras un `cancel`, la solicitud de destino termina con `ERROR_CODE_CANCELLED`, a menos que ya haya finalizado.
-- `requestId` solo se omite en un error cuando `byoa` no ha podido usar el ID de tu línea.
+- `requestId` solo se omite en un error cuando `byoa` no ha podido usar el ID de la línea que usted envió.
 
 ## Ejemplo
 
-Estas líneas inician una ejecución y autorizan un comando. `>` indica una línea que escribes tú y `<` indica una línea de `byoa`:
+Estas líneas inician una ejecución y autorizan un comando. `>` indica una línea que escribe usted y `<` indica una línea de `byoa`:
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
@@ -80,11 +80,11 @@ Estas líneas inician una ejecución y autorizan un comando. `>` indica una lín
 | `loginMethods`   | `LOGIN_METHOD_BROWSER`, `LOGIN_METHOD_DEVICE_CODE`. Se omite cuando el usuario inicia sesión en el propio agente. |
 | `capabilities`   | `AGENT_CAPABILITY_PERMISSION_REQUESTS`, `AGENT_CAPABILITY_RESUME_SESSION`, `AGENT_CAPABILITY_LOGOUT`              |
 
-Un agente está listo cuando está instalado y tiene una sesión iniciada. `byoa` no envía ningún mensaje cuando cambia un estado. Vuelve a consultar el estado después de una acción del usuario.
+Un agente está listo cuando está instalado y tiene una sesión iniciada. `byoa` no envía ningún mensaje cuando cambia un estado. Vuelva a consultar el estado después de una acción del usuario.
 
 Un mensaje `loginProgress` contiene uno de estos pasos. Cada paso nuevo sustituye al anterior:
 
-- `browser` con `url` y `openedByAgent`. Abre la página, a menos que el agente ya la haya abierto.
+- `browser` con `url` y `openedByAgent`. Abra la página, a menos que el agente ya la haya abierto.
 - `deviceCode` con `verificationUrl`, `userCode` y, cuando el agente lo indique, `expireTime`.
 
 ## Eventos de ejecución
@@ -94,10 +94,10 @@ Cada `runEvent` tiene un número de secuencia `sequence`, que empieza en 1 y no 
 | Evento               | Contenido                                                                                                           |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `started`            | `sessionId` y `model`. Es el primer evento de una ejecución que ha llegado al agente.                               |
-| `messageChunk`       | `textId` y `text`. Concatena las partes con el mismo `textId`.                                                      |
+| `messageChunk`       | `textId` y `text`. Concatene las partes con el mismo `textId`.                                                      |
 | `reasoningChunk`     | `textId` y `text` del razonamiento.                                                                                 |
 | `toolCall`           | El estado actual completo de una llamada a una herramienta. Sustituye al estado anterior con el mismo `toolCallId`. |
-| `permissionRequest`  | `permissionRequestId`, `toolCall`, `reason` y `options`. Envía `answerPermission` con un `optionId`.                |
+| `permissionRequest`  | `permissionRequestId`, `toolCall`, `reason` y `options`. Envíe `answerPermission` con un `optionId`.                |
 | `permissionResolved` | La solicitud se ha cerrado. Se omite `optionId` cuando se ha cerrado sin respuesta.                                 |
 
 Un `toolCall` contiene `toolCallId`, `title`, `kind`, `status`, `command`, `paths`, `diffs` (`path` y `unifiedDiff`), `output` y `truncated`.
@@ -107,7 +107,7 @@ Un `toolCall` contiene `toolCallId`, `title`, `kind`, `status`, `command`, `path
 
 `permissionMode` debe ser `PERMISSION_MODE_ASK` o `PERMISSION_MODE_AUTO_APPROVE`. No hay ningún valor predeterminado.
 
-El valor de `outcome` del mensaje final `run` es `RUN_OUTCOME_COMPLETED`, `RUN_OUTCOME_REFUSED`, `RUN_OUTCOME_LIMIT_REACHED` o `RUN_OUTCOME_REJECTED`. Una ejecución fallida o cancelada termina con `error`. Este contiene un `code`, un `message` para desarrolladores y, cuando el agente lo indique, un `retryTime`. Consulta [todos los códigos de error](/es/guide/byoa/troubleshooting#error-codes).
+El valor de `outcome` del mensaje final `run` es `RUN_OUTCOME_COMPLETED`, `RUN_OUTCOME_REFUSED`, `RUN_OUTCOME_LIMIT_REACHED` o `RUN_OUTCOME_REJECTED`. Una ejecución fallida o cancelada termina con `error`. Este contiene un `code`, un `message` para desarrolladores y, cuando el agente lo indique, un `retryTime`. Consulte [todos los códigos de error](/es/guide/byoa/troubleshooting#error-codes).
 
 ## Procesos de los agentes
 
@@ -118,9 +118,9 @@ El valor de `outcome` del mensaje final `run` es `RUN_OUTCOME_COMPLETED`, `RUN_O
 
 ## Finalizar la conexión
 
-Cierra stdin. A continuación, `byoa` cancela las ejecuciones y los inicios de sesión, detiene los agentes y finaliza en un máximo de 25 segundos. Esto también ocurre si tu aplicación se cierra de forma inesperada.
+Cierre stdin. A continuación, `byoa` cancela las ejecuciones y los inicios de sesión, detiene los agentes y finaliza en un máximo de 25 segundos. Esto también ocurre si su aplicación se cierra de forma inesperada.
 
-Sigue leyendo stdout mientras la conexión esté abierta. Si no lees su contenido y además envías muchas solicitudes, `byoa` se detiene al cabo de 30 segundos.
+Siga leyendo stdout mientras la conexión esté abierta. Si no lee su contenido y además envía muchas solicitudes, `byoa` se detiene al cabo de 30 segundos.
 
 ## Crear un transporte
 
@@ -140,20 +140,20 @@ interface TransportConnection {
 }
 ```
 
-- Si no se puede abrir la conexión, rechaza `connect` con un `TransportError` y no llames a ningún controlador.
-- Llama a `onClose` exactamente una vez por cada conexión abierta. No entregues ningún mensaje después.
-- Rechaza `send` cuando la conexión esté cerrada.
+- Si no se puede abrir la conexión, rechace `connect` con un `TransportError` y no llame a ningún controlador.
+- Llame a `onClose` exactamente una vez por cada conexión abierta. No entregue ningún mensaje después.
+- Rechace `send` cuando la conexión esté cerrada.
 
-| `TransportCloseReason` | Cuándo usarlo                                      | Qué muestra `AgentSetup`  |
-| ---------------------- | -------------------------------------------------- | ------------------------- |
-| `CommandNotFound`      | No se encuentra el ejecutable de `byoa`.           | **BYOA is not installed** |
-| `StartFailed`          | `byoa` no se ha iniciado.                          | **BYOA stopped**          |
-| `UnexpectedExit`       | La conexión ha terminado sin que la hayas cerrado. | **BYOA stopped**          |
-| `Closed`               | Tu código ha llamado a `close`.                    | Nada                      |
+| `TransportCloseReason` | Cuándo usarlo                                           | Qué muestra `AgentSetup`  |
+| ---------------------- | ------------------------------------------------------- | ------------------------- |
+| `CommandNotFound`      | No se encuentra el ejecutable de `byoa`.                | **BYOA is not installed** |
+| `StartFailed`          | `byoa` no se ha iniciado.                               | **BYOA stopped**          |
+| `UnexpectedExit`       | La conexión ha terminado sin que usted la haya cerrado. | **BYOA stopped**          |
+| `Closed`               | Su código ha llamado a `close`.                         | Nada                      |
 
 ### Ejemplo para Node.js
 
-Instala los paquetes. La versión de `@bufbuild/protobuf` debe ser la misma que la de los paquetes de BYOA:
+Instale los paquetes. La versión de `@bufbuild/protobuf` debe ser la misma que la de los paquetes de BYOA:
 
 ```sh
 npm install --save-exact @delino/byoa-protocol@0.1.0 @bufbuild/protobuf@2.16.0
@@ -302,11 +302,11 @@ await send({
 });
 ```
 
-Guárdalo como `run.ts` y ejecútalo con `node run.ts` en Node.js 24 o posterior.
+Guárdelo como `run.ts` y ejecútelo con `node run.ts` en Node.js 24 o posterior.
 
-En una aplicación con interfaz web, como Electron, mantén este código en el proceso principal. El contenido web no debe seleccionar el comando ni los directorios.
+En una aplicación con interfaz web, como Electron, mantenga este código en el proceso principal. El contenido web no debe seleccionar el comando ni los directorios.
 
 ## Pasos siguientes
 
-- [Seguridad y datos](/es/guide/byoa/security) describe los límites entre tu código y el contenido web.
+- [Seguridad y datos](/es/guide/byoa/security) describe los límites entre su código y el contenido web.
 - [Solución de problemas](/es/guide/byoa/troubleshooting) enumera los códigos de error.

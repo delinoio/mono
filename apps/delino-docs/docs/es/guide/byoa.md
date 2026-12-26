@@ -1,14 +1,14 @@
 # BYOA
 
-BYOA de Delino ("Bring Your Own Agent", o «Trae tu propio agente») permite que una aplicación de escritorio ejecute un agente de programación que el usuario ya tiene, con su cuenta y su plan. Es compatible con Codex, Claude Code, Grok Build, Antigravity CLI y OpenCode.
+BYOA de Delino ("Bring Your Own Agent", o «Traiga su propio agente») permite que una aplicación de escritorio ejecute un agente de programación que el usuario ya tiene, con su cuenta y su plan. Es compatible con Codex, Claude Code, Grok Build, Antigravity CLI y OpenCode.
 
 BYOA no es un agente. No realiza llamadas a modelos, no tiene herramientas ni un bucle de agente. Localiza el programa instalado del agente, lo inicia, convierte sus mensajes a un protocolo común y transmite sus solicitudes de permiso al usuario.
 
 ## A quién va dirigido
 
-- **Desarrolladores de aplicaciones:** Añade un agente de programación a una aplicación de escritorio de Tauri sin necesidad de tener tu propio agente, una cuenta de un proveedor de modelos ni una clave de API.
-- **Personas que trabajan en una terminal:** Usa un único comando, `byoa`, para ver los agentes de tu equipo, iniciar sesión en ellos y ejecutarlos.
-- **Desarrolladores de Go y TypeScript:** Controla los agentes desde tu propio programa mediante el protocolo o los paquetes de Go.
+- **Desarrolladores de aplicaciones:** Añada un agente de programación a una aplicación de escritorio de Tauri sin necesidad de tener su propio agente, una cuenta de un proveedor de modelos ni una clave de API.
+- **Personas que trabajan en una terminal:** Use un único comando, `byoa`, para ver los agentes de su equipo, iniciar sesión en ellos y ejecutarlos.
+- **Desarrolladores de Go y TypeScript:** Controle los agentes desde su propio programa mediante el protocolo o los paquetes de Go.
 
 ## Componentes
 
@@ -18,7 +18,7 @@ BYOA no es un agente. No realiza llamadas a modelos, no tiene herramientas ni un
 | `tauri-plugin-byoa`     | El plugin de Rust que inicia `byoa` para una aplicación de Tauri y define qué puede hacer el contenido web.           | Una dependencia de Git del repositorio `delinoio/mono` |
 | `@delino/byoa-tauri`    | La conexión entre el contenido web y el plugin de Rust.                                                               | npm                                                    |
 | `@delino/byoa-react`    | Hooks y componentes de React para la configuración, el inicio de sesión, la ejecución y las solicitudes de permiso.   | npm                                                    |
-| `@delino/byoa-protocol` | Los tipos de mensajes y la interfaz `Transport`, para crear tu propio cliente o conexión.                             | npm                                                    |
+| `@delino/byoa-protocol` | Los tipos de mensajes y la interfaz `Transport`, para crear su propio cliente o conexión.                             | npm                                                    |
 
 En una aplicación de Tauri, los componentes funcionan juntos en este orden:
 
@@ -48,15 +48,15 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 - BYOA no instala ni actualiza agentes. Los componentes de React muestran al usuario el comando de instalación.
 - BYOA no tiene un campo para introducir una clave de API. Si un agente ya usa una clave de API, funciona con BYOA y este indica que la usa.
 - BYOA no puede iniciar el proceso de inicio de sesión de Claude Code ni de OpenCode. El usuario debe iniciar sesión con el programa del agente.
-- Las instrucciones solo pueden contener texto. No puedes adjuntar imágenes ni archivos.
+- Las instrucciones solo pueden contener texto. Usted no puede adjuntar imágenes ni archivos.
 - BYOA no transmite al usuario las preguntas de los agentes, solo las solicitudes de permiso.
-- BYOA no mantiene una lista de conversaciones. Tu aplicación almacena los ID de sesión que necesita.
+- BYOA no mantiene una lista de conversaciones. Su aplicación almacena los ID de sesión que necesita.
 
 BYOA no requiere una cuenta de Delino. El uso de los modelos se factura con cargo al plan o a la clave de API del usuario. Todos los componentes se distribuyen bajo la licencia Apache-2.0.
 
 BYOA no está afiliado a OpenAI, Anthropic, xAI, Google ni al proyecto OpenCode.
 
-## Encuentra tu tarea
+## Encuentre su tarea
 
 | Tarea                                                       | Página                                                     |
 | ----------------------------------------------------------- | ---------------------------------------------------------- |
@@ -64,9 +64,9 @@ BYOA no está afiliado a OpenAI, Anthropic, xAI, Google ni al proyecto OpenCode.
 | Instalar `byoa` y usarlo en una terminal                    | [Línea de comandos](/es/guide/byoa/command-line)           |
 | Consultar qué necesita y qué permite cada agente            | [Agentes compatibles](/es/guide/byoa/agents)               |
 | Añadir el plugin y establecer la política                   | [Integración con Tauri](/es/guide/byoa/tauri)              |
-| Incluir `byoa` en tu instalador                             | [Distribuye tu aplicación](/es/guide/byoa/distribution)    |
+| Incluir `byoa` en su instalador                             | [Distribuya su aplicación](/es/guide/byoa/distribution)    |
 | Usar los componentes completos                              | [Componentes de React](/es/guide/byoa/react-components)    |
-| Crear tu propia interfaz                                    | [Hooks de React](/es/guide/byoa/react-hooks)               |
+| Crear su propia interfaz                                    | [Hooks de React](/es/guide/byoa/react-hooks)               |
 | Cambiar los colores, el texto o el marcado                  | [Estilos y texto](/es/guide/byoa/customization)            |
 | Gestionar los permisos, la cancelación y las sesiones       | [Ejecuciones y permisos](/es/guide/byoa/runs)              |
 | Escribir un cliente o una conexión sin Tauri                | [Protocolo y transportes](/es/guide/byoa/protocol)         |

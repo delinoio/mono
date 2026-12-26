@@ -1,6 +1,6 @@
 # Agentes compatibles
 
-BYOA ejecuta cinco agentes de programación. En esta página se indica qué necesita cada agente, cómo inicia sesión el usuario, cuándo solicita permiso y qué condiciones del proveedor debes conocer.
+BYOA ejecuta cinco agentes de programación. En esta página se indica qué necesita cada agente, cómo inicia sesión el usuario, cuándo solicita permiso y qué condiciones del proveedor debe usted conocer.
 
 ## Resumen
 
@@ -32,9 +32,9 @@ BYOA nunca instala ni actualiza un agente. Estos son los comandos que los compon
 
 `byoa` utiliza el primer programa que encuentra, en este orden:
 
-1. La ruta que seleccionas con `--agent-path` o, en una aplicación de Tauri, con `agent_path`. La ruta seleccionada debe ser absoluta. Si no funciona, se considera que el agente no está instalado y `byoa` no busca en ninguna otra ubicación.
+1. La ruta que usted selecciona con `--agent-path` o, en una aplicación de Tauri, con `agent_path`. La ruta seleccionada debe ser absoluta. Si no funciona, se considera que el agente no está instalado y `byoa` no busca en ninguna otra ubicación.
 2. Los directorios de `PATH`. `byoa` ignora los programas del directorio actual.
-3. Los directorios de instalación habituales. Una aplicación de escritorio en macOS no recibe el `PATH` de tu intérprete de comandos, por lo que este paso es importante en ese sistema.
+3. Los directorios de instalación habituales. Una aplicación de escritorio en macOS no recibe el `PATH` del intérprete de comandos, por lo que este paso es importante en ese sistema.
 
 Los directorios habituales son:
 
@@ -46,13 +46,13 @@ Los directorios habituales son:
 
 El agente decide qué acciones requieren una solicitud de permiso. BYOA inicia cada agente en un modo que solicita permiso, incluso cuando la configuración del propio agente establece un modo automático. Aun así, cada agente realiza algunas acciones sin solicitar permiso, como leer un archivo.
 
-| Agente          | Ejecución con solicitudes de permiso                                                                                                                                                                               | Ejecución con aprobación automática                                                                                        |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| Codex           | Solicita permiso antes de cada comando que no reconoce como de solo lectura. Los comandos se ejecutan en el entorno aislado de Codex, que permite escribir en el directorio de trabajo y no tiene acceso a la red. | Nunca solicita permiso y tiene acceso completo sin el entorno aislado.                                                     |
-| Claude Code     | Utiliza el modo de permisos `default`. Las reglas de tu configuración que permiten o deniegan acciones siguen vigentes.                                                                                            | Se mantiene en el mismo modo. BYOA responde a cada solicitud con **Allow once**. Tus reglas de denegación siguen vigentes. |
-| Grok Build      | Utiliza el modo de permisos `default`. Grok ejecuta una lista fija de comandos sin solicitar permiso, por ejemplo, `ls`, `git status`, `mkdir` y `touch`.                                                          | Se mantiene en el mismo modo y BYOA responde a cada solicitud.                                                             |
-| Antigravity CLI | Utiliza el modo de sesión `default`.                                                                                                                                                                               | Se mantiene en el mismo modo y BYOA responde a cada solicitud.                                                             |
-| OpenCode        | Solicita permiso antes de cada acción, excepto para las lecturas, las búsquedas y algunas herramientas internas. También solicita permiso para leer un archivo `.env`.                                             | Utiliza tus propias reglas de OpenCode y BYOA responde a las solicitudes restantes.                                        |
+| Agente          | Ejecución con solicitudes de permiso                                                                                                                                                                               | Ejecución con aprobación automática                                                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex           | Solicita permiso antes de cada comando que no reconoce como de solo lectura. Los comandos se ejecutan en el entorno aislado de Codex, que permite escribir en el directorio de trabajo y no tiene acceso a la red. | Nunca solicita permiso y tiene acceso completo sin el entorno aislado.                                                                                |
+| Claude Code     | Utiliza el modo de permisos `default`. Las reglas de permiso y denegación que usted haya configurado siguen vigentes.                                                                                              | Se mantiene en el mismo modo. BYOA responde a cada solicitud con **Allow once**. Las reglas de denegación que usted haya configurado siguen vigentes. |
+| Grok Build      | Utiliza el modo de permisos `default`. Grok ejecuta una lista fija de comandos sin solicitar permiso, por ejemplo, `ls`, `git status`, `mkdir` y `touch`.                                                          | Se mantiene en el mismo modo y BYOA responde a cada solicitud.                                                                                        |
+| Antigravity CLI | Utiliza el modo de sesión `default`.                                                                                                                                                                               | Se mantiene en el mismo modo y BYOA responde a cada solicitud.                                                                                        |
+| OpenCode        | Solicita permiso antes de cada acción, excepto para las lecturas, las búsquedas y algunas herramientas internas. También solicita permiso para leer un archivo `.env`.                                             | Utiliza las reglas de OpenCode que usted haya definido y BYOA responde a las solicitudes restantes.                                                   |
 
 En [Ejecuciones y permisos](/es/guide/byoa/runs) se describe cómo una aplicación muestra las solicitudes y responde a ellas.
 
@@ -66,7 +66,7 @@ En [Ejecuciones y permisos](/es/guide/byoa/runs) se describe cómo una aplicaci�
 ### Claude Code
 
 - Una sesión pertenece al directorio en el que se inició. Una ejecución en otro directorio no puede continuarla.
-- Una respuesta «siempre» a una solicitud de permiso solo es válida para la ejecución actual. BYOA nunca modifica tus archivos de configuración de Claude Code.
+- Una respuesta «siempre» a una solicitud de permiso solo es válida para la ejecución actual. BYOA nunca modifica los archivos de configuración de Claude Code.
 - Claude Code no puede hacer al usuario una pregunta con opciones de respuesta porque BYOA desactiva su herramienta `AskUserQuestion`.
 - Cuando se alcanza un límite de uso, el error puede incluir la hora a la que se restablece.
 
@@ -82,15 +82,15 @@ En [Ejecuciones y permisos](/es/guide/byoa/runs) se describe cómo una aplicaci�
 
 ### OpenCode {#opencode}
 
-- OpenCode siempre aparece como listo porque dispone de modelos que no requieren iniciar sesión. Añade otros proveedores con `opencode auth login`.
-- En una ejecución con solicitudes de permiso, BYOA establece las reglas generales de permisos de OpenCode. Una acción que hayas denegado en las reglas generales pasa a requerir una solicitud de permiso. Las reglas específicas de cada agente de OpenCode siguen vigentes.
+- OpenCode siempre aparece como listo porque dispone de modelos que no requieren iniciar sesión. Añada otros proveedores con `opencode auth login`.
+- En una ejecución con solicitudes de permiso, BYOA establece las reglas generales de permisos de OpenCode. Una acción que usted haya denegado en las reglas generales pasa a requerir una solicitud de permiso. Las reglas específicas de cada agente de OpenCode siguen vigentes.
 - BYOA puede hacer que OpenCode 1 y OpenCode 2 soliciten permiso. Con cualquier otra versión principal, las ejecuciones con solicitudes de permiso fallan por incompatibilidad.
 - Con OpenCode 2, BYOA añade sus reglas a la variable de entorno `OPENCODE_CONFIG_CONTENT`. Si el valor existente no es JSON válido, la ejecución falla. Con OpenCode 1, BYOA sobrescribe la variable `OPENCODE_PERMISSION`.
 - BYOA no puede distinguir entre un límite de uso y otro tipo de fallo.
 
 ## Condiciones de los proveedores {#vendor-terms}
 
-El usuario es quien tiene el contrato con el proveedor del agente, y toda aplicación que ejecute un agente debe cumplir las condiciones de ese proveedor. Lee las condiciones vigentes antes de publicar tu aplicación. Esta sección es un resumen y no constituye asesoramiento legal.
+El usuario es quien tiene el contrato con el proveedor del agente, y toda aplicación que ejecute un agente debe cumplir las condiciones de ese proveedor. Lea las condiciones vigentes antes de publicar su aplicación. Esta sección es un resumen y no constituye asesoramiento legal.
 
 ### Claude Code
 
@@ -99,9 +99,9 @@ Anthropic publica sus reglas en [Aspectos legales y cumplimiento](https://code.c
 - Anthropic no permite que los desarrolladores externos ofrezcan el inicio de sesión de Claude.ai en sus aplicaciones, canalicen solicitudes a través de las credenciales de los planes de sus usuarios ni gestionen dichas credenciales. Por este motivo, BYOA no inicia, muestra ni completa el proceso de inicio de sesión de Claude. Muestra el comando `claude auth login` y el usuario lo ejecuta en una terminal.
 - Los usuarios pueden iniciar sesión en el programa Claude Code sin modificar con su propia suscripción.
 - Todo producto que preinstale o ejecute Claude Code debe aceptar las Condiciones Comerciales de Anthropic, no debe modificar el programa ni sus métodos de inicio de sesión y no debe pagar por el uso que hagan sus usuarios ni revenderlo. Cualquier excepción requiere un acuerdo con Anthropic.
-- Puedes indicar en texto sin formato que tu producto ejecuta Claude Code. No utilices el nombre ni el logotipo como parte del nombre de tu producto, función o empresa.
+- Puede indicar en texto sin formato que su producto ejecuta Claude Code. No utilice el nombre ni el logotipo como parte del nombre de su producto, función o empresa.
 
-No crees tu propio botón de inicio de sesión para Claude Code mediante BYOA.
+No cree su propio botón de inicio de sesión para Claude Code mediante BYOA.
 
 ### Antigravity CLI
 
@@ -109,7 +109,7 @@ La sección 6 de las [condiciones de Antigravity](https://antigravity.google/ter
 
 ### Otros agentes
 
-Lee las condiciones de OpenAI, xAI, el proyecto OpenCode y el proveedor de modelos que haya configurado el usuario. BYOA siempre ejecuta el programa sin modificar y muestra los nombres de los agentes en texto sin formato, sin logotipos.
+Lea las condiciones de OpenAI, xAI, el proyecto OpenCode y el proveedor de modelos que haya configurado el usuario. BYOA siempre ejecuta el programa sin modificar y muestra los nombres de los agentes en texto sin formato, sin logotipos.
 
 ## Próximos pasos
 

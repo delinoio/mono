@@ -1,17 +1,17 @@
 # Primeros pasos
 
-Selecciona el producto adecuado para tu tarea, prepara tu cuenta y tu hardware, y después sigue la guía de ese producto.
+Seleccione el producto adecuado para su tarea, prepare su cuenta y su hardware, y después siga la guía de ese producto.
 
-## Selecciona un producto
+## Seleccione un producto
 
 | Tarea                                                                                     | Producto                                                                    |
 | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | Enviar solicitudes a modelos a través de un único punto de conexión                       | [Delino Gateway](/es/guide/gateway)                                         |
-| Crear sandboxes aislados en tus dispositivos                                              | [OwnSand](/es/guide/ownsand)                                                |
+| Crear sandboxes aislados en sus dispositivos                                              | [OwnSand](/es/guide/ownsand)                                                |
 | Ejecutar trabajos de CI, agentes de programación o sesiones de desarrollo en dispositivos | Primero [OwnSand](/es/guide/ownsand) y después [SandRun](/es/guide/sandrun) |
 | Añadir un agente de programación a una aplicación de escritorio                           | [BYOA](/es/guide/byoa)                                                      |
 
-## Comprueba los requisitos
+## Compruebe los requisitos
 
 | Producto       | Cuenta de Delino | Cuenta de facturación | Otros requisitos                                                                                                                      |
 | -------------- | ---------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -20,58 +20,58 @@ Selecciona el producto adecuado para tu tarea, prepara tu cuenta y tu hardware, 
 | SandRun        | Sí               | A través de OwnSand   | Una organización de OwnSand con al menos un dispositivo. Los trabajos de GitHub Actions también necesitan una organización de GitHub. |
 | BYOA           | No               | No                    | Un agente de programación instalado. Para crear una aplicación, también Rust, Node.js y Tauri 3                                       |
 
-Una cuenta de facturación requiere una suscripción de 10 $ al mes. Consulta [Cuentas y facturación](/es/guide/accounts-billing) para saber cómo funciona y [Precios y uso](/es/guide/accounts-billing/prices) para ver los precios.
+Una cuenta de facturación requiere una suscripción de 10 $ al mes. Consulte [Cuentas y facturación](/es/guide/accounts-billing) para saber cómo funciona y [Precios y uso](/es/guide/accounts-billing/prices) para ver los precios.
 
-Si has seleccionado Delino Gateway o BYOA, ve ahora a la [guía de Delino Gateway](/es/guide/gateway) o a la [guía de BYOA](/es/guide/byoa). Las siguientes secciones se aplican a OwnSand y SandRun.
+Si ha seleccionado Delino Gateway o BYOA, vaya ahora a la [guía de Delino Gateway](/es/guide/gateway) o a la [guía de BYOA](/es/guide/byoa). Las siguientes secciones se aplican a OwnSand y SandRun.
 
-## Inicia sesión {#sign-in}
+## Inicie sesión {#sign-in}
 
-1. Abre la [consola de OwnSand](https://ownsand.delino.io) o la [consola de SandRun](https://sandrun.delino.io).
-2. Si no se abre la página de inicio de sesión, selecciona **Iniciar sesión con Delino**.
-3. Inicia sesión o crea una cuenta. La misma cuenta funciona en ambas consolas y en [Delino Accounts](https://accounts.delino.io).
+1. Abra la [consola de OwnSand](https://ownsand.delino.io) o la [consola de SandRun](https://sandrun.delino.io).
+2. Si no se abre la página de inicio de sesión, seleccione **Iniciar sesión con Delino**.
+3. Inicie sesión o cree una cuenta. La misma cuenta funciona en ambas consolas y en [Delino Accounts](https://accounts.delino.io).
 
-Una vez que inicies sesión, la consola mostrará tus organizaciones. Consulta [Cuenta de Delino](/es/guide/accounts-billing/account) para conocer los métodos de inicio de sesión.
+Una vez que inicie sesión, la consola mostrará sus organizaciones. Consulte [Cuenta de Delino](/es/guide/accounts-billing/account) para conocer los métodos de inicio de sesión.
 
-## Crea una organización o únete a una {#organization}
+## Cree una organización o únase a una {#organization}
 
 Una organización agrupa los dispositivos o los ejecutores y sus miembros. OwnSand y SandRun tienen organizaciones y listas de miembros independientes.
 
-- **Para crear una organización:** selecciona **Crear organización** e introduce un nombre. Pasarás a ser el propietario de la organización.
-- **Para unirte a una organización:** abre el enlace de invitación que te haya enviado un administrador y acepta la invitación. También puedes pegar el enlace en la lista de organizaciones de la consola.
+- **Para crear una organización:** seleccione **Crear organización** e introduzca un nombre. Usted pasará a ser el propietario de la organización.
+- **Para unirse a una organización:** abra el enlace de invitación que le haya enviado un administrador y acepte la invitación. También puede pegar el enlace en la lista de organizaciones de la consola.
 
 Una organización de OwnSand necesita una cuenta de facturación desde el principio. Sin ella, OwnSand rechaza los nuevos dispositivos, sandboxes e instantáneas. Para prepararla:
 
-1. En [Delino Accounts](https://accounts.delino.io), crea una cuenta de facturación e inicia la suscripción.
-2. En la consola de OwnSand, abre **Configuración**, luego **Facturación y uso** y selecciona **Vincular una cuenta de facturación**.
+1. En [Delino Accounts](https://accounts.delino.io), cree una cuenta de facturación e inicie la suscripción.
+2. En la consola de OwnSand, abra **Configuración**, luego **Facturación y uso** y seleccione **Vincular una cuenta de facturación**.
 
-Consulta el procedimiento completo en [Cuentas y facturación](/es/guide/accounts-billing#set-up-billing).
+Consulte el procedimiento completo en [Cuentas y facturación](/es/guide/accounts-billing#set-up-billing).
 
-## Instala las herramientas de línea de comandos
+## Instale las herramientas de línea de comandos
 
-Puedes hacer la mayoría de las tareas en las consolas, sin herramientas de línea de comandos. Solo necesitas una descarga en estos casos:
+Puede hacer la mayoría de las tareas en las consolas, sin herramientas de línea de comandos. Solo necesita una descarga en estos casos:
 
 - **Agente de dispositivo de OwnSand:** en cada equipo que ejecute sandboxes.
 - **CLI de OwnSand y CLI de SandRun:** para scripts, transferencias de archivos, sesiones de desarrollo y el servidor MCP de SandRun.
 - **Delino Gateway:** en el servidor que ejecuta la puerta de enlace.
 
-En [Descargas](/es/guide/getting-started/downloads) encontrarás los archivos y los pasos para verificarlos, instalarlos, actualizarlos y eliminarlos.
+En [Descargas](/es/guide/getting-started/downloads) encontrará los archivos y los pasos para verificarlos, instalarlos, actualizarlos y eliminarlos.
 
-## Continúa con un producto
+## Continúe con un producto
 
-1. **OwnSand:** [Añade un dispositivo y crea un sandbox](/es/guide/ownsand).
-2. **SandRun:** [Vincula OwnSand y crea un perfil de ejecutor](/es/guide/sandrun).
-3. **Delino Gateway:** [Inicia la puerta de enlace y envía una solicitud de prueba](/es/guide/gateway).
-4. **BYOA:** [Crea una pequeña aplicación que ejecute un agente](/es/guide/byoa/quickstart).
+1. **OwnSand:** [Añada un dispositivo y cree un sandbox](/es/guide/ownsand).
+2. **SandRun:** [Vincule OwnSand y cree un perfil de ejecutor](/es/guide/sandrun).
+3. **Delino Gateway:** [Inicie la puerta de enlace y envíe una solicitud de prueba](/es/guide/gateway).
+4. **BYOA:** [Cree una pequeña aplicación que ejecute un agente](/es/guide/byoa/quickstart).
 
-## Obtén ayuda {#get-help}
+## Obtenga ayuda {#get-help}
 
-Para informar de un problema, [abre una incidencia en GitHub](https://github.com/delinoio/mono/issues/new). Las incidencias de GitHub son públicas. Incluye la siguiente información:
+Para informar de un problema, [abra una incidencia en GitHub](https://github.com/delinoio/mono/issues/new). Las incidencias de GitHub son públicas. Incluya la siguiente información:
 
 - El producto y su versión o el nombre de la consola.
-- El sistema operativo y la arquitectura del procesador, si utilizas una herramienta de línea de comandos o un agente.
-- Los pasos que seguiste, el resultado esperado y el resultado obtenido.
+- El sistema operativo y la arquitectura del procesador, si utiliza una herramienta de línea de comandos o un agente.
+- Los pasos que siguió, el resultado esperado y el resultado obtenido.
 - El mensaje de error completo.
 
-No incluyas claves de API, tokens, enlaces de invitación, facturas ni otros datos privados.
+No incluya claves de API, tokens, enlaces de invitación, facturas ni otros datos privados.
 
-No abras una incidencia pública para informar de un problema de seguridad. En su lugar, [envía un informe privado en GitHub](https://github.com/delinoio/mono/security/advisories/new).
+No abra una incidencia pública para informar de un problema de seguridad. En su lugar, [envíe un informe privado en GitHub](https://github.com/delinoio/mono/security/advisories/new).
