@@ -23,7 +23,7 @@ afterEach(() => {
  * adds a revision, unless the confirmation fails.
  */
 function openHistory(failConfirmation = false) {
-  const revisions = [{ Version: 1 }, { Version: 2 }];
+  const revisions = [{ Version: 1 }, { Version: 2, Actor: "applier" }];
   const calls: string[] = [];
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
     const { action, inputJson } = JSON.parse(String(options?.body));
@@ -116,6 +116,17 @@ for (const flow of flows) {
     expect(loads(calls)).toBe(1);
   });
 }
+
+test("a revision row shows its applier only when one is recorded", async () => {
+  openHistory();
+  const actor = async (version: string) =>
+    within((await screen.findByText(version)).closest("tr")!).getAllByRole(
+      "cell",
+    )[2].textContent;
+
+  expect(await actor("v2")).toBe("applier");
+  expect(await actor("v1")).toBe("—");
+});
 
 test("opening the revisions tab again keeps the first load", async () => {
   const calls = openHistory();

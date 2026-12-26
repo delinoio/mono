@@ -79,7 +79,7 @@ func TestConfirmedRevisions(t *testing.T) {
 	}
 	run := func(action string, input request) (any, json.RawMessage, error) {
 		b, _ := json.Marshal(input)
-		return state.Execute("a", "config."+action, b, now, live, validate)
+		return state.Execute("a", "owner", "config."+action, b, now, live, validate)
 	}
 	req := request{YAML: "aliases: {a/b: new}\nprovider: cloud"}
 	if _, next, err := run("apply", req); !errors.Is(err, ErrConfirmation) || next != nil {
@@ -127,8 +127,41 @@ func TestConfirmedRevisions(t *testing.T) {
 	if err != nil || !bytes.Equal(next, old) || len(state.Revisions) != 3 {
 		t.Fatal("rollback", err)
 	}
-	if _, _, err = state.Execute("b", "config.history", []byte("{}"), now, live, validate); err != ErrInvalid {
+	if _, _, err = state.Execute("b", "owner", "config.history", []byte("{}"), now, live, validate); err != ErrInvalid {
 		t.Fatal("cross-tenant history")
+	}
+}
+
+// The installation state is stored as JSON and decoded without rejecting
+// unknown fields, so a revision actor must stay optional in both directions.
+func TestRevisionActorIsOptionalInStoredState(t *testing.T) {
+	var stored State
+	if err := json.Unmarshal([]byte(`{"Workspace":"a","Revisions":[{"Version":1,"AppliedAt":"2030-01-01T00:00:00Z","Document":{}}]}`), &stored); err != nil {
+		t.Fatal(err)
+	}
+	history, _, err := stored.Execute("a", "viewer", "config.history", []byte("{}"), time.Now(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(history)
+	if err != nil || bytes.Contains(b, []byte(`"Actor"`)) {
+		t.Fatal("unknown applier has an actor", string(b), err)
+	}
+	// An earlier version of the gateway reads the state of this version.
+	stored.Revisions[0].Actor = "owner"
+	if b, err = json.Marshal(stored); err != nil {
+		t.Fatal(err)
+	}
+	var earlier struct {
+		Workspace string
+		Revisions []struct {
+			Version   uint64
+			AppliedAt time.Time
+			Document  json.RawMessage
+		}
+	}
+	if err = json.Unmarshal(b, &earlier); err != nil || len(earlier.Revisions) != 1 || earlier.Revisions[0].Version != 1 || string(earlier.Revisions[0].Document) != "{}" {
+		t.Fatal("earlier version cannot read the state", err)
 	}
 }
 
