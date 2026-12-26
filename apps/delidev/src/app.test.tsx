@@ -172,8 +172,14 @@ test("starts a session with a selectable profile and opens the conversation", as
   const backend = signedIn({
     ListRunnerProfiles: () => ({
       profiles: [
-        { runnerProfileId: "hidden", name: "Hidden" },
-        { runnerProfileId: "p", name: "Builder", selectable: true },
+        { runnerProfileId: "hidden", name: "Hidden", allowed: true },
+        { runnerProfileId: "blocked", name: "Blocked", selectable: true },
+        {
+          runnerProfileId: "p",
+          name: "Builder",
+          selectable: true,
+          allowed: true,
+        },
       ],
     }),
     CreateSession: () => ({ session: { sessionId: "created" } }),
@@ -245,4 +251,18 @@ test("hides Stop once the agent becomes idle", async () => {
   renderApp(backend, "#/sessions/org/s");
   expect(await screen.findByText(/Finished/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+});
+test("cannot start a session when the organization disallows every selectable profile", async () => {
+  const backend = signedIn({
+    ListRunnerProfiles: () => ({
+      profiles: [
+        { runnerProfileId: "blocked", name: "Blocked", selectable: true },
+      ],
+    }),
+  });
+  renderApp(backend, "#/sessions/org/new");
+  expect(
+    await screen.findByText("No runner profile is available"),
+  ).toBeTruthy();
+  expect(screen.queryByLabelText("First message")).toBeNull();
 });

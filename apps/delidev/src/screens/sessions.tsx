@@ -136,7 +136,10 @@ export function NewSession({ organizationId }: { organizationId: string }) {
           OrganizationService,
           transport,
         ).listRunnerProfiles({ organizationId, pageToken }, { signal });
-        return { items: profiles.filter((p) => p.selectable), nextPageToken };
+        return {
+          items: profiles.filter((p) => p.allowed && p.selectable),
+          nextPageToken,
+        };
       }),
   });
   const runnerProfileId = profile || profiles.data?.[0]?.runnerProfileId;
