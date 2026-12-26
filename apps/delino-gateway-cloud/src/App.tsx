@@ -17,6 +17,7 @@ import {
 } from "./auth.tsx";
 import { CallbackPage } from "./callback.tsx";
 import { ACCOUNTS_URL, type ConsoleConfig } from "./config.ts";
+import { useI18n } from "./i18n.tsx";
 import { InstallationsPage } from "./installations.tsx";
 
 /** The console with the auth provider of its configuration. */
@@ -36,15 +37,20 @@ const SESSION = { ID: "hosted" };
 /** The console below the auth provider. */
 export function Console({ config }: { config: ConsoleConfig }) {
   const auth = useAuth();
-  // Keep the token source stable while the auth state changes identity.
-  const [current] = useState(() => ({ auth }));
+  const { t } = useI18n();
+  // Keep the token source stable while the auth state changes identity. A
+  // request that ends later uses the language of that time.
+  const [current] = useState(() => ({ auth, t }));
   current.auth = auth;
+  current.t = t;
   // The notice of the sign-in screen after a session ended, or undefined.
   const [ended, setEnded] = useState<string>();
   const [services] = useState(() => {
     const token = () => current.auth.getAccessToken();
     const transport = createApiTransport(config.apiOrigin, token, () =>
-      setEnded(errorMessage(new ConnectError("", Code.Unauthenticated))),
+      setEnded(
+        errorMessage(new ConnectError("", Code.Unauthenticated), current.t),
+      ),
     );
     const queryClient = createQueryClient();
     setHost({
@@ -112,6 +118,7 @@ function Routes({
   onEnd: (notice: string) => void;
 }) {
   const auth = useAuth();
+  const { t } = useI18n();
   const hidden = usePageHidden();
   const [callback, setCallback] = useState(
     () => window.location.pathname === CALLBACK_PATH,
@@ -143,9 +150,9 @@ function Routes({
       />
     );
   }
-  if (signingOut) return <Status>Signing out…</Status>;
-  if (signingIn) return <Status>Signing in…</Status>;
-  if (auth.isLoading) return <Status>Loading…</Status>;
+  if (signingOut) return <Status>{t("signIn.signingOut")}</Status>;
+  if (signingIn) return <Status>{t("signIn.signingIn")}</Status>;
+  if (auth.isLoading) return <Status>{t("usage.loading")}</Status>;
   if (auth.isAuthenticated && ended === undefined) {
     return (
       <Workspace
@@ -185,11 +192,12 @@ export function SignIn({
   onSignOut?: () => void;
 }) {
   const auth = useAuth();
+  const { lang, t } = useI18n();
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
-    document.title = "Sign in · Delino Gateway Cloud";
-  }, []);
+    document.title = t("cloud.signInDocumentTitle");
+  }, [lang]);
 
   async function signIn() {
     setPending(true);
@@ -199,11 +207,11 @@ export function SignIn({
   }
 
   const problem = auth.storageUnavailable
-    ? "Your browser blocks storage for this site. Allow it and reload the page."
+    ? t("cloud.storageBlocked")
     : !configured
-      ? "Sign-in is not configured for this build."
+      ? t("cloud.signInNotConfigured")
       : auth.signInFailed
-        ? "Could not start sign-in. Check your connection and try again."
+        ? t("cloud.signInNotStarted")
         : notice;
 
   return (
@@ -213,11 +221,8 @@ export function SignIn({
         <section className="access-card" aria-labelledby="entry-title">
           <div className="access">
             <div className="access-header">
-              <h1 id="entry-title">Sign in to Delino Gateway Cloud</h1>
-              <p id="hint">
-                Route model requests with your own provider keys, budgets and
-                policies.
-              </p>
+              <h1 id="entry-title">{t("cloud.signInTitle")}</h1>
+              <p id="hint">{t("cloud.signInHint")}</p>
             </div>
             {problem && (
               <p className="notice" role="alert">
@@ -227,11 +232,10 @@ export function SignIn({
             {auth.signOutFailed && (
               <>
                 <p className="notice" role="alert">
-                  Could not sign out of your Delino account. Other Delino apps
-                  may still be signed in.
+                  {t("cloud.signOutFailed")}
                 </p>
                 <button type="button" onClick={onSignOut}>
-                  Try signing out again
+                  {t("cloud.signOutRetry")}
                 </button>
               </>
             )}
@@ -241,7 +245,7 @@ export function SignIn({
                 className="primary full"
                 onClick={() => window.location.reload()}
               >
-                Reload
+                {t("cloud.reload")}
               </button>
             ) : (
               configured && (
@@ -251,7 +255,9 @@ export function SignIn({
                   disabled={pending}
                   onClick={() => void signIn()}
                 >
-                  {pending ? "Signing in…" : "Sign in with Delino"}
+                  {pending
+                    ? t("signIn.signingIn")
+                    : t("cloud.signInWithDelino")}
                 </button>
               )
             )}

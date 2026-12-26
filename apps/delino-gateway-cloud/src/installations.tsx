@@ -31,6 +31,7 @@ import {
   useState,
 } from "react";
 import { errorMessage } from "./api.ts";
+import { type MessageKey, type Translate, useI18n } from "./i18n.tsx";
 import "./installations.css";
 
 /** One page of `GetInstallation` holds at most this many usage hours. */
@@ -69,17 +70,19 @@ function fromUnix(seconds: bigint): string | undefined {
 /** The state that the last report supports. A report can be out of date. */
 export function installationState(
   { revoked, status, reportedUnix }: Installation,
+  t: Translate,
   now = Date.now(),
 ): { label: string; tone: BadgeTone } {
-  if (revoked) return { label: "Revoked", tone: BadgeTone.Danger };
+  if (revoked) return { label: t("common.revoked"), tone: BadgeTone.Danger };
   if (!status || reportedUnix === 0n)
-    return { label: "Not connected", tone: BadgeTone.Neutral };
+    return { label: t("cloud.notConnected"), tone: BadgeTone.Neutral };
   if (Number(status.expiresUnix) * 1000 <= now)
-    return { label: "Lease expired", tone: BadgeTone.Warning };
-  if (!status.serving) return { label: "Not serving", tone: BadgeTone.Warning };
+    return { label: t("cloud.leaseExpired"), tone: BadgeTone.Warning };
+  if (!status.serving)
+    return { label: t("cloud.notServing"), tone: BadgeTone.Warning };
   if (status.syncFailed)
-    return { label: "Serving · sync failed", tone: BadgeTone.Warning };
-  return { label: "Serving", tone: BadgeTone.Success };
+    return { label: t("cloud.servingSyncFailed"), tone: BadgeTone.Warning };
+  return { label: t("cloud.serving"), tone: BadgeTone.Success };
 }
 
 /** Renders the caller again when the lease of a shown installation expires. */
@@ -107,6 +110,7 @@ export function InstallationsPage({
   /** Changes each time the user refreshes the console. */
   refreshed: unknown;
 }) {
+  const { t } = useI18n();
   const { data, error, isPending, refetch } = useQuery(
     CloudService.method.listInstallations,
   );
@@ -126,11 +130,9 @@ export function InstallationsPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Installations
+            {t("page.installations")}
           </h1>
-          <p id="description">
-            Manage policy for self-hosted Gateways that connect through Hybrid.
-          </p>
+          <p id="description">{t("page.installationsDescription")}</p>
         </div>
         <div className="page-primary-action">
           <button
@@ -138,23 +140,23 @@ export function InstallationsPage({
             className="primary"
             onClick={() => setDialog({ kind: DialogKind.Register })}
           >
-            Register installation
+            {t("cloud.registerInstallation")}
           </button>
         </div>
       </div>
       {error && (
         <p className="notice" role="alert">
-          {errorMessage(error)}
+          {errorMessage(error, t)}
         </p>
       )}
       {isPending ? (
         <p className="caption" role="status">
-          Loading installations…
+          {t("cloud.loadingInstallations")}
         </p>
       ) : installations.length === 0 && !error ? (
         <EmptyState
-          title="No installations yet"
-          description="Register a self-hosted Gateway to manage its policy here. Its provider keys and inference data stay local."
+          title={t("cloud.noInstallations")}
+          description={t("cloud.noInstallationsHelp")}
         />
       ) : (
         installations.length > 0 && (
@@ -163,16 +165,16 @@ export function InstallationsPage({
               className="scroll"
               tabIndex={0}
               role="region"
-              aria-label="Installations table"
+              aria-label={t("cloud.installationsTable")}
             >
               <table>
                 <thead>
                   <tr>
-                    <th>Name</th>
-                    <th>Status</th>
-                    <th>Policy</th>
-                    <th>Last report</th>
-                    <th className="cell-actions">Actions</th>
+                    <th>{t("common.name")}</th>
+                    <th>{t("common.status")}</th>
+                    <th>{t("cloud.policy")}</th>
+                    <th>{t("cloud.lastReport")}</th>
+                    <th className="cell-actions">{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -211,7 +213,8 @@ function InstallationRow({
   installation: Installation;
   onOpen: (dialog: DialogState) => void;
 }) {
-  const state = installationState(installation);
+  const { t } = useI18n();
+  const state = installationState(installation, t);
   const { name, version, revoked, reportedUnix } = installation;
   const action = (
     kind:
@@ -225,7 +228,7 @@ function InstallationRow({
     <button
       type="button"
       className={className}
-      aria-label={`${label} ${name}`}
+      aria-label={t("cloud.actionFor", { action: label, name })}
       onClick={() => onOpen({ kind, installation })}
     >
       {label}
@@ -241,16 +244,20 @@ function InstallationRow({
           {state.label}
         </Badge>
       </td>
-      <td>{version === 0n ? "Not published" : `v${version}`}</td>
+      <td>{version === 0n ? t("cloud.notPublished") : `v${version}`}</td>
       <td>{formatRelativeTime(fromUnix(reportedUnix))}</td>
       <td className="cell-actions">
         <div className="row row-end">
-          {action(DialogKind.Details, "Details", "link")}
+          {action(DialogKind.Details, t("cloud.details"), "link")}
           {!revoked && (
             <>
-              {action(DialogKind.Publish, "Publish policy", "link")}
-              {action(DialogKind.Rotate, "Rotate", "link")}
-              {action(DialogKind.Revoke, "Revoke", "danger-subtle small")}
+              {action(DialogKind.Publish, t("cloud.publishPolicy"), "link")}
+              {action(DialogKind.Rotate, t("common.rotate"), "link")}
+              {action(
+                DialogKind.Revoke,
+                t("common.revoke"),
+                "danger-subtle small",
+              )}
             </>
           )}
         </div>
@@ -259,20 +266,20 @@ function InstallationRow({
   );
 }
 
-function dialogTitle(state: DialogState): string {
+function dialogTitle(state: DialogState, t: Translate): string {
   switch (state.kind) {
     case DialogKind.Register:
-      return "Register installation";
+      return t("cloud.registerInstallation");
     case DialogKind.Credentials:
-      return "Copy your credentials now";
+      return t("cloud.copyCredentials");
     case DialogKind.Details:
       return state.installation.name;
     case DialogKind.Publish:
-      return `Publish policy to ${state.installation.name}`;
+      return t("cloud.publishPolicyTo", { name: state.installation.name });
     case DialogKind.Rotate:
-      return `Rotate credentials of ${state.installation.name}`;
+      return t("cloud.rotateCredentialsOf", { name: state.installation.name });
     case DialogKind.Revoke:
-      return `Revoke ${state.installation.name}`;
+      return t("cloud.revokeName", { name: state.installation.name });
   }
 }
 
@@ -289,6 +296,7 @@ function InstallationDialog({
   onClose: () => void;
   onChanged: () => void;
 }) {
+  const { t } = useI18n();
   const client = createClient(CloudService, useTransport());
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -306,8 +314,8 @@ function InstallationDialog({
       case DialogKind.Register:
         return (
           <DialogForm
-            submit="Register"
-            help="Credentials for this installation appear once after you register it."
+            submit={t("cloud.register")}
+            help={t("cloud.registerHelp")}
             onCancel={close}
             // The API returns the credentials once, so show them also when the
             // user closed this dialog before the reply.
@@ -323,7 +331,7 @@ function InstallationDialog({
             }}
           >
             <label>
-              <span>Name</span>
+              <span>{t("common.name")}</span>
               <input
                 name="name"
                 required
@@ -338,9 +346,9 @@ function InstallationDialog({
       case DialogKind.Rotate:
         return (
           <DialogForm
-            submit="Rotate credentials"
+            submit={t("cloud.rotateCredentials")}
             danger
-            help="Both current credentials stop working immediately. Update every replica of the installation. It keeps serving until its last lease expires, which takes up to five minutes."
+            help={t("cloud.rotateHelp")}
             onCancel={close}
             onSubmit={async () => {
               const { credentials } = await client.rotateInstallation({
@@ -353,15 +361,15 @@ function InstallationDialog({
               });
             }}
           >
-            <Confirm>Replace both credentials</Confirm>
+            <Confirm>{t("cloud.rotateConfirm")}</Confirm>
           </DialogForm>
         );
       case DialogKind.Revoke:
         return (
           <DialogForm
-            submit="Revoke installation"
+            submit={t("cloud.revokeInstallation")}
             danger
-            help="You cannot undo this. Policy renewals and usage reports stop. The last policy can stay active for up to five minutes."
+            help={t("cloud.revokeHelp")}
             onCancel={close}
             onSubmit={async () => {
               await client.revokeInstallation({
@@ -371,7 +379,7 @@ function InstallationDialog({
               close();
             }}
           >
-            <Confirm>Permanently revoke this installation</Confirm>
+            <Confirm>{t("cloud.revokeConfirm")}</Confirm>
           </DialogForm>
         );
       case DialogKind.Publish:
@@ -415,11 +423,11 @@ function InstallationDialog({
       onClose={onClose}
     >
       <div className="dialog-header">
-        <h2 id="modal-title">{dialogTitle(state)}</h2>
+        <h2 id="modal-title">{dialogTitle(state, t)}</h2>
         <button
           type="button"
           className="ghost small"
-          aria-label="Close"
+          aria-label={t("dialog.close")}
           onClick={close}
         >
           <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -458,6 +466,7 @@ function DialogForm({
   onCancel: () => void;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState("");
   async function handle(event: SubmitEvent<HTMLFormElement>) {
@@ -469,7 +478,7 @@ function DialogForm({
       await onSubmit(new FormData(event.currentTarget));
     } catch (error) {
       setProblem(
-        error instanceof PolicyError ? error.message : errorMessage(error),
+        error instanceof PolicyError ? t(error.key) : errorMessage(error, t),
       );
     } finally {
       setPending(false);
@@ -481,7 +490,7 @@ function DialogForm({
       {children}
       {pending ? (
         <p className="notice notice-info" role="status">
-          Waiting for a response…
+          {t("dialog.waitingForAResponse")}
         </p>
       ) : (
         problem && (
@@ -497,7 +506,7 @@ function DialogForm({
           disabled={pending}
           onClick={onCancel}
         >
-          Cancel
+          {t("common.cancel")}
         </button>
         <button
           className={danger ? "danger" : "primary"}
@@ -510,7 +519,13 @@ function DialogForm({
   );
 }
 
-class PolicyError extends Error {}
+export class PolicyError extends Error {
+  readonly key: MessageKey;
+  constructor(key: MessageKey) {
+    super(key);
+    this.key = key;
+  }
+}
 
 /** Checks the outer shape. The API validates the complete policy. */
 export function checkPolicy(text: string): string {
@@ -518,15 +533,13 @@ export function checkPolicy(text: string): string {
   try {
     value = JSON.parse(text);
   } catch {
-    throw new PolicyError("Enter the policy as valid JSON.");
+    throw new PolicyError("cloud.policyNotJson");
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new PolicyError(
-      "Enter one JSON object that maps each local workspace ID to its settings.",
-    );
+    throw new PolicyError("cloud.policyNotObject");
   }
   if (new TextEncoder().encode(text).length > POLICY_LIMIT) {
-    throw new PolicyError("The policy exceeds 2 MiB.");
+    throw new PolicyError("cloud.policyTooLarge");
   }
   return text;
 }
@@ -540,6 +553,7 @@ function PublishPolicy({
   onCancel: () => void;
   onPublish: (configuration: string, version: bigint) => Promise<void>;
 }) {
+  const { t } = useI18n();
   // Edit the version that this request returns, not the older list row. The
   // API rejects the publication if another one happens in the meantime.
   const { data, error } = useQuery(
@@ -550,20 +564,20 @@ function PublishPolicy({
   if (error)
     return (
       <p className="notice" role="alert">
-        {errorMessage(error)}
+        {errorMessage(error, t)}
       </p>
     );
   if (!data?.installation)
     return (
       <p className="caption" role="status">
-        Loading the current policy…
+        {t("cloud.loadingPolicy")}
       </p>
     );
   const { version } = data.installation;
   return (
     <DialogForm
-      submit="Publish policy"
-      help="Enter the complete policy of every local workspace. Leave out provider secrets and customer data. The installation checks the policy against its own provider registry."
+      submit={t("cloud.publishPolicy")}
+      help={t("cloud.publishHelp")}
       onCancel={onCancel}
       onSubmit={(form) =>
         onPublish(checkPolicy(String(form.get("policy"))), version)
@@ -571,8 +585,9 @@ function PublishPolicy({
     >
       <label>
         <span>
-          Policy (JSON) ·{" "}
-          {version === 0n ? "first version" : `replaces v${version}`}
+          {version === 0n
+            ? t("cloud.policyFirstVersion")
+            : t("cloud.policyReplaces", { version: String(version) })}
         </span>
         <textarea
           name="policy"
@@ -581,10 +596,10 @@ function PublishPolicy({
           rows={14}
           spellCheck={false}
           defaultValue={formatPolicy(data.configurationJson)}
-          placeholder={'{\n  "<local workspace ID>": { … }\n}'}
+          placeholder={`{\n  "<${t("cloud.localWorkspaceId")}>": { … }\n}`}
         />
       </label>
-      <Confirm>Replace the policy of this installation</Confirm>
+      <Confirm>{t("cloud.publishConfirm")}</Confirm>
     </DialogForm>
   );
 }
@@ -603,6 +618,7 @@ function formatPolicy(json: string): string {
 }
 
 function Details({ installation }: { installation: Installation }) {
+  const { t } = useI18n();
   const { data, error, hasNextPage, isFetchingNextPage, fetchNextPage } =
     useInfiniteQuery(
       CloudService.method.getInstallation,
@@ -619,31 +635,37 @@ function Details({ installation }: { installation: Installation }) {
   const usage = data?.pages.flatMap((page) => page.usage) ?? [];
   const facts: [string, string][] = latest?.installation
     ? [
-        ["Installation ID", installation.installationId],
-        ["Status", installationState(latest.installation).label],
+        [t("cloud.installationId"), installation.installationId],
+        [t("common.status"), installationState(latest.installation, t).label],
         [
-          "Last report",
+          t("cloud.lastReport"),
           formatDateTime(fromUnix(latest.installation.reportedUnix)),
         ],
         [
-          "Active policy",
-          status?.version ? `v${status.version}` : "None reported",
+          t("cloud.activePolicy"),
+          status?.version ? `v${status.version}` : t("cloud.noneReported"),
         ],
-        ["Lease expires", formatDateTime(fromUnix(status?.expiresUnix ?? 0n))],
-        ["Last sync", formatDateTime(fromUnix(status?.lastSyncUnix ?? 0n))],
-        ["Held events", formatNumber(Number(status?.held ?? 0n))],
+        [
+          t("cloud.leaseExpires"),
+          formatDateTime(fromUnix(status?.expiresUnix ?? 0n)),
+        ],
+        [
+          t("cloud.lastSync"),
+          formatDateTime(fromUnix(status?.lastSyncUnix ?? 0n)),
+        ],
+        [t("cloud.heldEvents"), formatNumber(Number(status?.held ?? 0n))],
       ]
     : [];
   return (
     <div className="section-stack">
       {error && (
         <p className="notice" role="alert">
-          {errorMessage(error)}
+          {errorMessage(error, t)}
         </p>
       )}
       {!latest && !error && (
         <p className="caption" role="status">
-          Loading details…
+          {t("cloud.loadingDetails")}
         </p>
       )}
       {latest && (
@@ -656,24 +678,24 @@ function Details({ installation }: { installation: Installation }) {
               </div>
             ))}
           </dl>
-          <h3>Hourly usage</h3>
+          <h3>{t("cloud.hourlyUsage")}</h3>
           {usage.length === 0 ? (
-            <p className="caption">No usage reported yet.</p>
+            <p className="caption">{t("cloud.noUsage")}</p>
           ) : (
             <div
               className="scroll"
               tabIndex={0}
               role="region"
-              aria-label="Hourly usage table"
+              aria-label={t("cloud.hourlyUsageTable")}
             >
               <table>
                 <thead>
                   <tr>
-                    <th>Hour</th>
-                    <th>Requests</th>
-                    <th>Input tokens</th>
-                    <th>Output tokens</th>
-                    <th>Provider cost</th>
+                    <th>{t("cloud.hour")}</th>
+                    <th>{t("common.requests")}</th>
+                    <th>{t("field.inputTokens")}</th>
+                    <th>{t("field.outputTokens")}</th>
+                    <th>{t("cloud.providerCost")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -696,13 +718,17 @@ function Details({ installation }: { installation: Installation }) {
               disabled={isFetchingNextPage}
               onClick={() => void fetchNextPage()}
             >
-              {isFetchingNextPage ? "Loading…" : "Load older usage"}
+              {isFetchingNextPage
+                ? t("usage.loading")
+                : t("cloud.loadOlderUsage")}
             </button>
           )}
           {latest.configurationJson !== "" && (
             <details className="raw-details">
               <summary>
-                Published policy (v{String(latest.installation?.version)})
+                {t("cloud.publishedPolicy", {
+                  version: String(latest.installation?.version),
+                })}
               </summary>
               <pre className="code-block">
                 {formatPolicy(latest.configurationJson)}
@@ -724,6 +750,7 @@ function Credentials({
   apiOrigin: string;
   onDone: () => void;
 }) {
+  const { t } = useI18n();
   const settings = JSON.stringify(
     {
       Endpoint: apiOrigin,
@@ -736,10 +763,7 @@ function Credentials({
   );
   return (
     <div className="section-stack">
-      <p className="notice notice-warning">
-        This dialog shows the token and the signing key only once. Store both in
-        the secret manager of the installation, then restart it.
-      </p>
+      <p className="notice notice-warning">{t("cloud.credentialsNotice")}</p>
       <Secret name="HYBRID_TOKEN" value={credentials.token} />
       <Secret
         name="HYBRID_SIGNING_KEY"
@@ -748,7 +772,7 @@ function Credentials({
       <Secret name="HYBRID" value={settings} />
       <div className="dialog-footer">
         <button type="button" className="primary" onClick={onDone}>
-          I stored both credentials
+          {t("cloud.credentialsStored")}
         </button>
       </div>
     </div>
@@ -756,6 +780,7 @@ function Credentials({
 }
 
 function Secret({ name, value }: { name: string; value: string }) {
+  const { t } = useI18n();
   const { state, copy } = useCopyState();
   return (
     <div className="section-stack">
@@ -765,15 +790,18 @@ function Secret({ name, value }: { name: string; value: string }) {
         <button
           type="button"
           className="small"
-          aria-label={`Copy ${name}`}
+          aria-label={t("cloud.actionFor", {
+            action: t("common.copy"),
+            name,
+          })}
           onClick={() => void copy(value)}
         >
-          {state === CopyState.Copied ? "Copied" : "Copy"}
+          {state === CopyState.Copied ? t("common.copied") : t("common.copy")}
         </button>
       </div>
       {state === CopyState.Failed && (
         <p className="notice" role="alert">
-          Could not copy automatically. Select and copy the value manually.
+          {t("cloud.copyFailed")}
         </p>
       )}
     </div>

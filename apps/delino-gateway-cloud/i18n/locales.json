@@ -1,0 +1,38 @@
+{
+  "sourceLang": "en",
+  "context": "User interface text of the web console of Delino Gateway Cloud, the hosted service of the Delino Gateway AI gateway. This catalog covers sign-in and the Installations page, where a user manages self-hosted Gateway installations that connect through Hybrid. An installation receives its policy from the cloud and serves requests while its lease is valid. Keep product names (Delino, Delino Gateway, Gateway Cloud, Hybrid) and JSON unchanged.",
+  "locales": [
+    {
+      "lang": "en",
+      "label": "English"
+    },
+    {
+      "lang": "ko",
+      "label": "한국어"
+    },
+    {
+      "lang": "ja",
+      "label": "日本語"
+    },
+    {
+      "lang": "zh-Hans",
+      "label": "简体中文"
+    },
+    {
+      "lang": "es",
+      "label": "Español"
+    },
+    {
+      "lang": "fr",
+      "label": "Français"
+    },
+    {
+      "lang": "de",
+      "label": "Deutsch"
+    },
+    {
+      "lang": "pt-BR",
+      "label": "Português (Brasil)"
+    }
+  ]
+}
