@@ -43,7 +43,11 @@ async function openDialog(buttonName: string) {
 }
 
 test.each([
-  { lang: "en", button: "Create billing account", intro: "You become" },
+  {
+    lang: "en",
+    button: "Create billing account",
+    intro: "You will be the owner",
+  },
   { lang: "fr", button: "", intro: "Vous en devenez" },
   { lang: "es", button: "", intro: "Al crearla" },
 ])(

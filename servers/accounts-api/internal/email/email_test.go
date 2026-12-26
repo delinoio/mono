@@ -47,7 +47,7 @@ func TestInvitationMessage(t *testing.T) {
 		t.Fatal("the HTML body does not escape the account name")
 	}
 	for _, body := range []string{msg.Text, msg.HTML} {
-		if !strings.Contains(body, "January 8, 2026 12:00 UTC") || !strings.Contains(body, "viewer") {
+		if !strings.Contains(body, "January 8, 2026 12:00 UTC") || !strings.Contains(body, "with the viewer role") {
 			t.Fatalf("body misses the expiry or the role: %s", body)
 		}
 	}

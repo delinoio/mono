@@ -601,9 +601,7 @@ describe("billing settings language changes", () => {
     await expect(notice).toBeHidden();
     await browser.evaluate(() => window.alertSettingsFixture.finishRead(false));
     await expect(notice).toBeVisible();
-    await expect(
-      screen.getByRole("listitem", "The alert is saved."),
-    ).toBeHidden();
+    await expect(screen.getByRole("listitem", "Alert saved.")).toBeHidden();
     await app.screenshot("billing-settings-success-spanish");
   });
 });

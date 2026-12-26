@@ -247,9 +247,7 @@ describe("billing member actions for matching names", () => {
     await viewerOption.click();
     await expect(adam).toHaveText("Viewer");
     await expect(adam).toBeEnabled();
-    await expect(
-      screen.getByRole("listitem", "The role is changed."),
-    ).toBeVisible();
+    await expect(screen.getByRole("listitem", "Role changed.")).toBeVisible();
     expect(
       await browser.evaluate(() =>
         window.billingConfirmations.memberRoleRequests(),

@@ -232,9 +232,7 @@ describe("recovering from a stale billing invitation revoke", () => {
         await expect(staleRow).toBeHidden();
         await expect(pendingRow.getByRole("button", "Revoke")).toBeVisible();
         await expect(list.getByRole("button", "Revoke")).toHaveCount(1);
-        await expect(
-          screen.getByText("The invitation is revoked."),
-        ).toBeHidden();
+        await expect(screen.getByText("Invitation revoked.")).toBeHidden();
         expect(revokeRequests).toEqual([revokeRequest]);
         expect(invitationRequests).toEqual([
           ...initialRequests,

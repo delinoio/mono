@@ -33,7 +33,7 @@ const invitation = {
   role: BillingAccountRole.VIEWER,
   state: InvitationState.PENDING,
 };
-const sentMessage = `An invitation is sent to ${invitee}.`;
+const sentMessage = `Invitation sent to ${invitee}.`;
 
 describe("sending a billing invitation", () => {
   for (const scenario of [
