@@ -370,7 +370,9 @@ function Invitations() {
     exact: true,
   });
   const create = useMutation(BillingAccountService.method.createInvitation, {
-    onSuccess: (_, { billingAccountId: invitedAccountId }) => {
+    // Also after a failure: a send that the server could not confirm leaves
+    // the invitation pending, and only the list offers to revoke it.
+    onSettled: (_data, _error, { billingAccountId: invitedAccountId }) => {
       const cancellation = cancelPendingFirstRead(
         queryClient,
         invitationList(invitedAccountId),
@@ -478,6 +480,11 @@ function Invitations() {
         title={t("invitations.invite")}
         description={t("invitations.dialog.description")}
         submitLabel={t("invitations.dialog.submit")}
+        errorText={(error) =>
+          error instanceof ConnectError && error.code === Code.Unavailable
+            ? t("invitations.unconfirmed")
+            : undefined
+        }
         onSubmit={async () => {
           const checked = checkEmail(email);
           if (!checked.ok) {
@@ -490,8 +497,8 @@ function Invitations() {
             email: checked.value,
             role: Number(inviteRole) as BillingAccountRole,
           });
-          // The list refreshes in the mutation's `onSuccess` for every sent
-          // invitation; the close, reset and toast belong to this opening.
+          // The list refreshes in the mutation's `onSettled` for every
+          // request; the close, reset and toast belong to this opening.
           return formSubmitted(() => {
             openInvite(false);
             toast.success(

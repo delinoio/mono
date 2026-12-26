@@ -220,6 +220,7 @@
   "invitations.dialog.roleViewer": "查看者：可查看余额、用量和设置",
   "invitations.dialog.roleAdmin": "管理员：可管理付款和成员",
   "invitations.sent": "已向 {email} 发送邀请。",
+  "invitations.unconfirmed": "无法确认邀请是否已发送。如果该地址在待接受的邀请列表中，请先撤销邀请，然后再次邀请。",
   "organizations.title": "已关联的组织",
   "organizations.description": "此账单账户为这些组织付费。请在组织所属服务中关联或取消关联组织，例如在 OwnSand 控制台中操作。",
   "organizations.loading": "正在加载已关联的组织",

@@ -127,6 +127,12 @@ export interface FakeApi {
    * next, even when a deferral holds that call while a later call completes.
    */
   nextCreateResponseFault?: CreateResponseFault;
+  /**
+   * Makes the next accepted `CreateInvitation` call save the pending
+   * invitation and then fail with this error, once, like an invitation email
+   * whose send the server could not confirm.
+   */
+  nextInvitationFault?: ConnectError;
   /** The signed-in user; change it to switch roles. */
   userId: string;
   /**
@@ -1034,6 +1040,11 @@ export function createFakeApi({
         }
         const invitation = createInvitationRow(account.id, req.email, role);
         account.invitations.unshift(invitation);
+        const fault = api.nextInvitationFault;
+        if (fault !== undefined) {
+          api.nextInvitationFault = undefined;
+          throw fault;
+        }
         return { invitation };
       },
       listInvitations(req) {

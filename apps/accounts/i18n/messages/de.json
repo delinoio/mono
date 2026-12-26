@@ -220,6 +220,7 @@
   "invitations.dialog.roleViewer": "Betrachter: kann Guthaben, Nutzung und Einstellungen einsehen",
   "invitations.dialog.roleAdmin": "Admin: verwaltet Zahlungen und Mitglieder",
   "invitations.sent": "Eine Einladung wurde an {email} gesendet.",
+  "invitations.unconfirmed": "Wir konnten nicht bestätigen, dass die Einladung gesendet wurde. Wenn die Adresse in der Liste der ausstehenden Einladungen steht, widerrufen Sie die Einladung, bevor Sie die Adresse erneut einladen.",
   "organizations.title": "Verknüpfte Organisationen",
   "organizations.description": "Die Kosten für diese Organisationen werden über dieses Abrechnungskonto bezahlt. Verknüpfe eine Organisation im jeweiligen Dienst oder löse dort die Verknüpfung, zum Beispiel in der OwnSand-Konsole.",
   "organizations.loading": "Verknüpfte Organisationen werden geladen",

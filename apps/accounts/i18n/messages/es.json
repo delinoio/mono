@@ -220,6 +220,7 @@
   "invitations.dialog.roleViewer": "Lector: consulta el saldo, el uso y la configuración",
   "invitations.dialog.roleAdmin": "Administrador: gestiona los pagos y los miembros",
   "invitations.sent": "Se ha enviado una invitación a {email}.",
+  "invitations.unconfirmed": "No hemos podido confirmar que la invitación se haya enviado. Si la dirección está en la lista de invitaciones pendientes, revoca la invitación antes de volver a invitarla.",
   "organizations.title": "Organizaciones vinculadas",
   "organizations.description": "Esta cuenta de facturación paga los cargos de estas organizaciones. Vincula o desvincula cada organización desde su servicio, por ejemplo, en la consola de OwnSand.",
   "organizations.loading": "Cargando organizaciones vinculadas",

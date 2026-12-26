@@ -220,6 +220,7 @@
   "invitations.dialog.roleViewer": "閲覧者：残高、使用状況、設定を閲覧できます",
   "invitations.dialog.roleAdmin": "管理者：支払いとメンバーを管理できます",
   "invitations.sent": "{email} に招待を送信しました。",
+  "invitations.unconfirmed": "招待が送信されたことを確認できませんでした。承認待ちの招待にこのアドレスがある場合は、取り消してからもう一度招待してください。",
   "organizations.title": "連携済みの組織",
   "organizations.description": "この請求先アカウントは、以下の組織の利用料金を支払います。組織の連携や解除は、OwnSand コンソールなど、各サービス側で行ってください。",
   "organizations.loading": "連携済みの組織を読み込み中",
