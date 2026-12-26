@@ -114,7 +114,7 @@ ownsand-agent version
 
 ### macOS e Gatekeeper {#gatekeeper}
 
-Os arquivos para macOS são assinados com um Apple Developer ID e autenticados em cartório pela Apple. Quando um navegador baixa um arquivo, o macOS o marca como um download, e o Gatekeeper o verifica na primeira execução. Os arquivos passam nessa verificação, portanto, não é necessário remover a marca nem alterar nenhuma configuração de segurança. A primeira execução pode exigir uma conexão com a internet, pois o macOS solicita à Apple o registro de autenticação em cartório.
+Os arquivos para macOS são assinados com um Apple Developer ID e autenticados pela Apple. Quando um navegador baixa um arquivo, o macOS o marca como um download, e o Gatekeeper o verifica na primeira execução. Os arquivos passam nessa verificação, portanto, não é necessário remover a marca nem alterar nenhuma configuração de segurança. A primeira execução pode exigir uma conexão com a internet, pois o macOS solicita à Apple o registro de autenticação.
 
 Se o macOS informar que não consegue verificar o arquivo, não selecione **Abrir Mesmo Assim**. Compare a soma de verificação novamente e confirme se o arquivo veio da página da versão.
 
