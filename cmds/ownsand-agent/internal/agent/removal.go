@@ -36,17 +36,26 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 	// delete. The fence lifts after the wipe (see startStatusRenewal) so that
 	// status.json exists while the removal confirmation retries, and it is set
 	// again before the final deletion. A removal that fails keeps the agent
-	// enrolled and retries, so it lifts the fence to keep the status renewing.
+	// enrolled and retries, so it lifts the fence to keep the status renewing
+	// and writes the status once: a restarted agent that continues an
+	// interrupted removal runs no statusLoop, and a failed attempt ends it.
 	a.stopStatusWriter()
 	// The exec retention sweep and the exec admission write execs.json on
 	// their own schedule, so fence them the same way: a save after the wipe
 	// would leave a file where only enrollment.lock may remain.
 	a.Ops.FenceForRemoval()
 	var renewal *statusRenewal
+	// finalDeletion is true once the final deletion started. It can delete
+	// status.json and then fail, so a failure after that point must not
+	// write the file again here.
+	finalDeletion := false
 	defer func() {
 		renewal.stop()
 		if !errors.Is(err, ErrRemoved) {
 			a.resumeStatusWriter()
+			if !finalDeletion {
+				a.writeStatus(ctx)
+			}
 			a.Ops.ResumeAfterFailedRemoval()
 		}
 	}()
@@ -154,6 +163,7 @@ func (a *Agent) removeDevice(ctx context.Context) (err error) {
 	// Fence the status file again: the final deletion deletes status.json and
 	// no renewal may re-create it afterwards.
 	renewal.stop()
+	finalDeletion = true
 	if err := cleanup.FinishRemoval(); err != nil {
 		a.logger.Error("removal final clean-up failed; the next start continues it", "error", err)
 		return err
