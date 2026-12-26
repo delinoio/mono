@@ -18,8 +18,6 @@ import (
 
 func (a *app) paint(code, s string) string { return term.Paint(a.color, code, s) }
 
-func (a *app) bold(s string) string { return a.paint(term.Bold, s) }
-
 // writeAll writes b to w in one call and returns the write error. A writer
 // that takes fewer bytes than given without an error did not write the result,
 // so writeAll reports io.ErrShortWrite for it, as io.Writer requires of a
