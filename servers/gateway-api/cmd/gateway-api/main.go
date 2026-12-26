@@ -10,7 +10,6 @@ import (
 	"flag"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -30,6 +29,11 @@ import (
 )
 
 const resource = "https://gateway.api.delino.io"
+
+// shutdownWindow is how long requests in flight can continue after the process
+// receives SIGINT or SIGTERM. The deployment waits longer before it kills the
+// process.
+const shutdownWindow = 15 * time.Second
 
 // defaultCORSOrigin is the production console origin.
 const defaultCORSOrigin = "https://gateway.delino.io"
@@ -186,21 +190,14 @@ func run(ctx context.Context, c config) error {
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); engine.RunWorkers(workerCtx) }()
 	defer func() { cancel(); <-stopped }()
-	srv := http.Server{Handler: cors(c.corsOrigins, api.handler()), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 90 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(listener) }()
 	slog.Info("gateway_server_started")
-	select {
-	case <-done:
-		return errors.New("serve")
-	case <-ctx.Done():
-		timeout, stop := context.WithTimeout(context.Background(), 15*time.Second)
-		defer stop()
-		if err := srv.Shutdown(timeout); err != nil {
-			_ = srv.Close()
-			return errors.New("shutdown")
+	// The engine keeps request contexts alive at the signal and cancels only the
+	// requests that do not finish within the window.
+	if err := engine.Serve(ctx, listener, cors(c.corsOrigins, api.handler()), shutdownWindow); err != nil {
+		if ctx.Err() == nil {
+			return errors.New("serve")
 		}
-		<-done
-		return nil
+		return errors.New("shutdown")
 	}
+	return nil
 }
