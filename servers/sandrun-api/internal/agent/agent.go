@@ -443,10 +443,60 @@ func (h *Hub) releaseClaim(ctx context.Context, c *Claim, req *work.Request) (bo
 	return h.releaseClaimLocked(ctx, c, req)
 }
 
+// ExclusiveReleaser is a Vendor whose release of some claims has an effect
+// that the vendor does not deduplicate, such as a message to the session. The
+// Hub serializes those releases across instances.
+type ExclusiveReleaser interface {
+	ReleaseNeedsExclusion(req *work.Request) bool
+}
+
+// releaseLockSQL takes the session advisory lock of the release of one claim.
+const releaseLockSQL = `SELECT pg_advisory_lock(hashtextextended('sandrun.agent-claim-release:' || $1::text, 0))`
+
+// releaseSessionCloseTimeout bounds the close of the lock session. pgx writes a
+// Terminate message before it closes the socket, and that write can block on a
+// stalled connection.
+const releaseSessionCloseTimeout = 5 * time.Second
+
+// lockReleaseAcrossInstances waits for the release lock of a claim. A
+// dedicated session holds it, so the vendor calls of the release take no pool
+// connection or row lock, and a crashed instance releases it with its session.
+// The session endpoint keeps the lock on one server session, which a
+// transaction pooler does not.
+func (h *Hub) lockReleaseAcrossInstances(ctx context.Context, c *Claim) (func(), error) {
+	conn, err := h.svc.DB.ConnectSession(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("connect the claim release session: %w", err)
+	}
+	// The close releases the lock, also when the caller's context has ended.
+	closeSession := func() {
+		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseSessionCloseTimeout)
+		defer cancel()
+		if err := conn.Close(closeCtx); err != nil {
+			h.log.WarnContext(closeCtx, "agent_claim_release_session_close_failed", slog.String("organization_id", c.OrganizationID),
+				slog.String("request_id", c.RequestID), slog.Any("error", err))
+		}
+	}
+	if _, err := conn.Exec(ctx, releaseLockSQL, c.RequestID); err != nil {
+		closeSession()
+		return nil, fmt.Errorf("lock the claim release: %w", err)
+	}
+	return closeSession, nil
+}
+
 // releaseClaimLocked is releaseClaim for a caller that holds the lock of
 // the vendor request. It reads the claim again, because another caller
-// may have released it meanwhile.
+// may have released it meanwhile. A release that the vendor marks as
+// exclusive also takes a database lock first, so another instance reads the
+// claim only after this release has stored its result.
 func (h *Hub) releaseClaimLocked(ctx context.Context, c *Claim, req *work.Request) (bool, error) {
+	if v, ok := h.vendors[c.Vendor].(ExclusiveReleaser); ok && v.ReleaseNeedsExclusion(req) {
+		unlock, err := h.lockReleaseAcrossInstances(ctx, c)
+		if err != nil {
+			return false, err
+		}
+		defer unlock()
+	}
 	cur, err := h.claim(ctx, h.svc.DB.Pool, c.RequestID)
 	if errors.Is(err, errNoClaim) {
 		return true, nil

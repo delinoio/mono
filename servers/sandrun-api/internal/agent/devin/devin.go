@@ -520,11 +520,7 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 	c.CallTimeout = vendorhttp.DefaultCallTimeout
 	sid := cl.VendorRequestID
 	base := "/opbeta/outposts/devins/" + url.PathEscape(sid)
-	// A request that ended COMPLETED ran its worker to a zero exit, even when
-	// SandRun never recorded RUNNING (start_time stays empty then), so it counts
-	// as served work.
-	served := req.StartTime != nil || req.EndReason == sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED
-	if served {
+	if served(req) {
 		e, err := v.entry(ctx, c, sid)
 		graceElapsed := req.EndTime != nil && v.hub.Service().NowUTC().Sub(*req.EndTime) >= v.opts.ReleaseGrace
 		switch {
@@ -539,7 +535,7 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 		case !graceElapsed && e.Status.SessionStatus != "suspended" && e.Status.SessionStatus != "terminated":
 			return false, nil
 		}
-	} else if req.EndReason != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE && cl.OperatorMessageTime == nil && cl.OperatorMessageUncertainTime == nil {
+	} else if sendsOperatorMessage(req) && cl.OperatorMessageTime == nil && cl.OperatorMessageUncertainTime == nil {
 		// A confirmed message is stored on the claim, so a retry of a failed
 		// release does not show it twice. A definitive transient answer (429 or
 		// 5xx) means Devin delivered nothing, so the claim stays held and a
@@ -602,6 +598,24 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 	}
 	return true, nil
 }
+
+// served reports whether the request had worker work. A request that ended
+// COMPLETED ran its worker to a zero exit, even when SandRun never recorded
+// RUNNING (start_time stays empty then), so it counts as served work.
+func served(req *work.Request) bool {
+	return req.StartTime != nil || req.EndReason == sandrunv1.RequestEndReason_REQUEST_END_REASON_COMPLETED
+}
+
+// sendsOperatorMessage reports whether the release of an ended request tells
+// the session why SandRun gave it up.
+func sendsOperatorMessage(req *work.Request) bool {
+	return !served(req) && req.EndReason != sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE
+}
+
+// ReleaseNeedsExclusion implements agent.ExclusiveReleaser. Devin shows every
+// operator message that it accepts, so two instances must not release a claim
+// that sends one at the same time.
+func (v *Vendor) ReleaseNeedsExclusion(req *work.Request) bool { return sendsOperatorMessage(req) }
 
 // uncertainMarkTimeout bounds the write of an uncertain operator message,
 // which outlives a canceled caller context.
