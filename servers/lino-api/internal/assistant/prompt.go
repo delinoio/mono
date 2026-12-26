@@ -17,8 +17,9 @@ type Memories interface {
 	ContextByIDs(context.Context, string, []string) ([]memory.Evidence, error)
 }
 
-// Documents is bound to the owner transaction that applies the result.
+// Documents is bound to the owner transaction that saves the prompt or result.
 type Documents interface {
+	Exists(context.Context, string, []string) (bool, error)
 	SaveGenerated(context.Context, string, memory.Input) (memory.Evidence, error)
 }
 

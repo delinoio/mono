@@ -47,6 +47,18 @@ func (m *fakeMemory) Context(_ context.Context, owner, query string, limit int) 
 func (m *fakeMemory) ContextByIDs(ctx context.Context, owner string, ids []string) ([]memory.Evidence, error) {
 	return m.Context(ctx, owner, "", len(ids))
 }
+func (m *fakeMemory) Exists(_ context.Context, owner string, ids []string) (bool, error) {
+	if owner != testOwner {
+		return false, memory.ErrNotFound
+	}
+	for _, id := range ids {
+		if !slices.ContainsFunc(m.evidence, func(item memory.Evidence) bool { return item.ID == id }) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 func (m *fakeMemory) SaveGenerated(_ context.Context, owner string, in memory.Input) (memory.Evidence, error) {
 	if owner != testOwner {
 		return memory.Evidence{}, memory.ErrNotFound
@@ -347,6 +359,31 @@ func TestCancelUnconfirmedCreation(t *testing.T) {
 	f.tick()
 	if f.crew.starts != 1 || len(f.crew.sessions) != 0 || f.crew.removals != 1 || len(f.state.Cleanup) != 0 {
 		t.Fatal("lost or duplicated cancellation")
+	}
+}
+
+func TestDeletedSearchResultCannotEnterPrompt(t *testing.T) {
+	f := setup(t)
+	v := turn{ID: newID(t), Operation: recall, Text: "where did we stay?", Next: f.now}
+	f.state.Turns = []turn{v}
+	// The query snapshot still has both entries. The owner's transaction
+	// already processed deletion before the worker could record its sources.
+	snapshot := *f.memory
+	f.worker.Memory = &snapshot
+	deleted := f.memory.evidence[0]
+	f.memory.evidence = f.memory.evidence[1:]
+	f.state.MemoryDeleted(deleted.ID)
+	f.tick()
+	if f.crew.starts != 0 || len(f.state.Turns) != 1 || f.state.Turns[0].Prompt != "" || len(f.state.Turns[0].MemoryIDs) != 0 {
+		t.Fatal("stored or sent a prompt from an obsolete search result")
+	}
+	f.worker.Memory = f.memory
+	f.crew.nextState = crew.SessionState_SESSION_STATE_RUNNING
+	f.now = f.now.Add(pollInterval)
+	f.tick()
+	prompt := f.crew.prompts[v.ID]
+	if f.crew.starts != 1 || f.state.ModelTurns != 1 || strings.Contains(prompt, deleted.Original) || strings.Contains(prompt, deleted.ID) || !strings.Contains(prompt, "Osaka cafe") {
+		t.Fatal("retry did not use fresh evidence with the original reservation")
 	}
 }
 

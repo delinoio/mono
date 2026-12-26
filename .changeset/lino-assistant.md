@@ -5,4 +5,4 @@
 "@delino/lino-protos": patch
 ---
 
-Store personal memory, run delegated follow-ups, prepare briefings and accept mobile shares for Lino.
+Store personal memory, run delegated follow-ups, prepare briefings and accept mobile shares for Lino. Recheck retrieved sources before starting a model session.

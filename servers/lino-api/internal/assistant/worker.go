@@ -143,10 +143,26 @@ func (w *Worker) advance(ctx context.Context, c client, v turn) error {
 			}
 		}
 		var start bool
-		err := w.Update(ctx, c.owner, func(s *State, _ Documents) error {
+		err := w.Update(ctx, c.owner, func(s *State, docs Documents) error {
 			current := s.find(v.ID)
 			if current == nil {
 				return nil
+			}
+			if len(items) != 0 {
+				// Search runs outside the owner lock. A deletion before this
+				// transaction could not cancel a turn that had no source IDs yet.
+				ids := make([]string, len(items))
+				for i, item := range items {
+					ids[i] = item.ID
+				}
+				ok, err := docs.Exists(ctx, c.owner, ids)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					// Keep the reservation and search again on the next poll.
+					return nil
+				}
 			}
 			if err := s.prepare(current, w.now(), items); err != nil {
 				return err
