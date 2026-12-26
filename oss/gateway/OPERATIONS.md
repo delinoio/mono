@@ -337,6 +337,8 @@ Use exactly one inference credential. The same credential in more than one heade
 
 The matrix lists recognized paths. Use only verified upstream combinations. Delino Gateway checks top-level parameters and forwards supported native formats. It cannot translate arbitrary vendor fields. Unary responses are limited to 64 MiB, SSE events to 8 MiB and Realtime frames to 16 MiB. Protected SSE can buffer up to 8 MiB until the last fragment. Policies that require inspection block multipart, speech, content downloads and Realtime calls. The gateway never executes a proposed tool. The executor must authorize every action independently.
 
+`Guard` content rules check tool call arguments in the same way when a request sends them as a JSON string or as a JSON value. They read object keys, strings and other values. A `mask` rule rewrites only string values. It blocks the request or response when it matches a key, a number, a boolean, `null` or the value of `model`, `name`, `type`, `role`, `id` or a field that ends with `_id`.
+
 Files and video bytes stay with the provider. Keep the authorized workspace, key and upstream account available for later access. Expiry or deletion ends access. The gateway cannot restore originals. Listings filter one provider page at a time.
 
 ### Coding agents

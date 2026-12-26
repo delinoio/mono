@@ -125,14 +125,23 @@ func (g *inspector) record(event Event) {
 	}
 }
 
-func (g *inspector) filter(text string, protected bool) (string, error) {
-	// Check all blocking rules on the original so an earlier mask cannot hide
-	// content that a more restrictive policy would have denied.
+// deny blocks text that matches a blocking rule, or any rule when the text is
+// protected from rewriting.
+func (g *inspector) deny(text string, protected bool) error {
 	for _, rule := range g.rules {
 		if (protected || rule.Action == Block) && rule.re.MatchString(text) {
 			g.record(Event{Rule: rule.ID, Outcome: "blocked"})
-			return "", ErrBlocked
+			return ErrBlocked
 		}
+	}
+	return nil
+}
+
+func (g *inspector) filter(text string, protected bool) (string, error) {
+	// Check all blocking rules on the original so an earlier mask cannot hide
+	// content that a more restrictive policy would have denied.
+	if err := g.deny(text, protected); err != nil {
+		return "", err
 	}
 	// Compute the union of redactions on the original string. A partial
 	// redaction must never prevent a second policy from covering a longer match.
@@ -173,30 +182,124 @@ func (g *inspector) filter(text string, protected bool) (string, error) {
 	return out.String(), nil
 }
 
-// filterJSON filters tool call arguments, which protocols encode as a JSON
-// document inside a string. A text mask over a number, a key or a structural
-// character would release a call that the SDK or tool executor cannot
-// decode. Keep masks that leave a JSON document decodable and block the
-// others. Text that is not a JSON document keeps plain text masking.
+// filterJSON filters one tool call argument document. A protocol encodes it
+// as a string that holds JSON or as a structured value, and both reach this
+// function, so that they get the same decision. Rules apply to the document
+// text and to every decoded key, string and scalar. Only string values can be
+// masked. A mask over a key, an identifier, another scalar or the structure of
+// the document would release a call that the SDK or tool executor cannot
+// decode or that addresses something else, so it blocks. Text that is not a
+// JSON document keeps plain text masking.
 func (g *inspector) filterJSON(text string) (string, error) {
-	recorded := len(g.events)
-	value, err := g.filter(text, false)
-	if err != nil || value == text {
-		return value, err
+	if len(g.rules) == 0 {
+		return text, nil
 	}
-	if _, err := decode([]byte(text)); err != nil {
-		return value, nil
+	document, err := decode([]byte(text))
+	if err != nil {
+		// A valid document that decode rejects has duplicate keys or too much
+		// nesting. A structured value with either is not released.
+		if json.Valid([]byte(text)) {
+			return "", ErrPayload
+		}
+		return g.filter(text, false)
+	}
+	// An earlier mask must not hide text from a blocking rule.
+	if err := g.deny(text, false); err != nil {
+		return "", err
+	}
+	recorded := len(g.events)
+	document, changed, err := g.filterValue(document, false)
+	if err != nil {
+		return "", err
+	}
+	source := text
+	if changed {
+		if source, err = encode(document); err != nil {
+			return "", err
+		}
+	}
+	// Rules can also span keys, values and punctuation.
+	value, err := g.filter(source, false)
+	if err != nil || value == source {
+		return value, err
 	}
 	if _, err := decode([]byte(value)); err == nil {
 		return value, nil
 	}
 	g.events = g.events[:recorded]
 	for _, rule := range g.rules {
-		if rule.Action == Mask && rule.re.MatchString(text) {
+		if rule.Action == Mask && rule.re.MatchString(source) {
 			g.record(Event{Rule: rule.ID, Outcome: "blocked"})
 		}
 	}
 	return "", ErrBlocked
+}
+
+// filterValue applies the content rules to a decoded argument document and
+// reports whether it masked a string.
+func (g *inspector) filterValue(v any, protected bool) (any, bool, error) {
+	changed := false
+	switch x := v.(type) {
+	case map[string]any:
+		for key, child := range x {
+			if _, err := g.filter(key, true); err != nil {
+				return nil, false, err
+			}
+			value, masked, err := g.filterValue(child, identifierKey(key))
+			if err != nil {
+				return nil, false, err
+			}
+			x[key], changed = value, changed || masked
+		}
+	case []any:
+		for i, child := range x {
+			value, masked, err := g.filterValue(child, false)
+			if err != nil {
+				return nil, false, err
+			}
+			x[i], changed = value, changed || masked
+		}
+	case string:
+		value, err := g.filter(x, protected)
+		return value, value != x, err
+	default:
+		// Numbers, booleans and null cannot hold a mask and keep their type.
+		literal, err := encode(x)
+		if err == nil {
+			_, err = g.filter(literal, true)
+		}
+		return x, false, err
+	}
+	return v, changed, nil
+}
+
+// filterArguments filters a structured argument value. It returns the value
+// itself when no rule changed it.
+func (g *inspector) filterArguments(v any) (any, error) {
+	if len(g.rules) == 0 || v == nil {
+		return v, nil
+	}
+	text, err := encode(v)
+	if err != nil {
+		return nil, err
+	}
+	filtered, err := g.filterJSON(text)
+	if err != nil || filtered == text {
+		return v, err
+	}
+	return decode([]byte(filtered))
+}
+
+// encode writes compact JSON without HTML escaping, so that rules see the
+// characters of the value.
+func encode(v any) (string, error) {
+	var b strings.Builder
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if e.Encode(v) != nil {
+		return "", ErrPayload
+	}
+	return strings.TrimSuffix(b.String(), "\n"), nil
 }
 
 func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
@@ -308,6 +411,27 @@ func (g *inspector) walk(v any) error {
 	return g.walkValue(v, g.inspectTools)
 }
 
+// Redacting an identifier can change the action or resource being addressed.
+// Block instead of rewriting those fields.
+func identifierKey(k string) bool {
+	return k == "model" || k == "name" || k == "type" || k == "role" || k == "id" || strings.HasSuffix(k, "_id")
+}
+
+// structuredArguments reports whether a non-string field holds the arguments of
+// a tool call: Anthropic `input`, Gemini `args`, or `arguments` that a provider
+// sends as a value instead of an encoded string.
+func structuredArguments(parent map[string]any, key string) bool {
+	switch key {
+	case "input":
+		kind, _ := parent["type"].(string)
+		return kind == "tool_use" || kind == "server_tool_use" || kind == "mcp_tool_use"
+	case "args", "arguments":
+		_, named := parent["name"].(string)
+		return named
+	}
+	return false
+}
+
 // Only follow protocol envelopes for tool checks. Application data, including
 // schemas and argument objects, still passes through every content rule.
 func (g *inspector) walkValue(v any, inspectTools bool) error {
@@ -320,16 +444,19 @@ func (g *inspector) walkValue(v any, inspectTools bool) error {
 		}
 		for k, child := range obj {
 			if str, ok := child.(string); ok {
-				// Redacting an identifier can change the action or resource being
-				// addressed. Block instead of rewriting those fields.
-				protected := k == "model" || k == "name" || k == "type" || k == "role" || k == "id" || strings.HasSuffix(k, "_id")
 				var value string
 				var err error
 				if k == "arguments" || k == "partial_json" {
 					value, err = g.filterJSON(str)
 				} else {
-					value, err = g.filter(str, protected)
+					value, err = g.filter(str, identifierKey(k))
 				}
+				if err != nil {
+					return err
+				}
+				obj[k] = value
+			} else if structuredArguments(obj, k) {
+				value, err := g.filterArguments(child)
 				if err != nil {
 					return err
 				}
