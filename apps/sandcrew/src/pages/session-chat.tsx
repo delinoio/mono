@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useMutation, useQuery } from "@connectrpc/connect-query";
+import { Run, RunStatus } from "@delino/byoa-react";
+import { AgentActivity } from "@delino/sandcrew-protos/v1/bridge_pb";
 import {
   PermissionMode,
   SessionEndReason,
@@ -647,12 +649,20 @@ function Composer({
       {send.error ? <ErrorNotice error={send.error} /> : null}
       <div className="composer-actions">
         {running ? (
-          <Button
-            type="button"
-            variant={ButtonVariant.Secondary}
+          <Run.CancelButton
+            status={
+              transcript.activity === AgentActivity.WAITING_FOR_PERMISSION
+                ? RunStatus.WaitingForPermission
+                : RunStatus.Running
+            }
+            render={
+              <Button
+                variant={ButtonVariant.Secondary}
+                pendingAnnouncement={t("common.loading")}
+              />
+            }
             disabled={cancel.isPending}
-            pendingAnnouncement={t("common.loading")}
-            onClick={() =>
+            onCancel={() =>
               runDirectAction(() =>
                 cancel.mutateAsync({
                   organizationId,
@@ -663,7 +673,7 @@ function Composer({
             }
           >
             {t("chat.composer.stop")}
-          </Button>
+          </Run.CancelButton>
         ) : null}
         <Button type="submit" disabled={send.isPending}>
           {session.state === SessionState.PAUSED

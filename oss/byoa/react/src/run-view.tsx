@@ -127,7 +127,7 @@ function Changes({ call }: { call: ToolCallView }) {
 function PermissionCard({ permission }: { permission: PermissionView }) {
   const { call } = permission;
   const messages = useMessages();
-  const { request } = Run.useCurrentRun();
+  const { request, answer } = Run.useCurrentRun();
   const toolTitle = Run.useToolTitle(call);
   // A command that only reads has the paths as its title.
   const title = call.command || toolTitle;
@@ -152,15 +152,12 @@ function PermissionCard({ permission }: { permission: PermissionView }) {
       ))}
       <Changes call={call} />
       {call.truncated && <p className="byoa-hint">{messages.truncated}</p>}
-      <div className="byoa-actions">
-        {permission.options.map((option) => (
-          <Run.PermissionOption
-            key={option.id}
-            option={option}
-            className="byoa-button"
-          />
-        ))}
-      </div>
+      <Run.PermissionOptions
+        className="byoa-actions"
+        options={permission.options}
+        onAnswer={(id) => answer(permission.id, id)}
+        renderButton={() => <button className="byoa-button" />}
+      />
     </Run.Permission>
   );
 }

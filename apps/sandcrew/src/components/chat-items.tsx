@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  Run,
+  PermissionOptionKind as ByoaOptionKind,
+} from "@delino/byoa-react";
+import {
   PermissionOptionKind,
   PermissionOutcome,
   ToolCallStatus,
@@ -7,7 +11,6 @@ import {
 import type {
   ContentBlock,
   Diff,
-  PermissionOption,
   ToolCallContent,
 } from "@delino/sandcrew-protos/v1/bridge_pb";
 import { BadgeVariant } from "delino-ui/badge";
@@ -17,7 +20,7 @@ import {
   CollapsiblePanel,
   CollapsibleTrigger,
 } from "delino-ui/collapsible";
-import { useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { diffLines, DiffLineKind } from "../diff.ts";
 import { labels } from "../format.ts";
 import { useI18n } from "../i18n.ts";
@@ -116,22 +119,22 @@ function DiffView({ diff }: { diff: Diff }) {
         <code>{diff.path}</code>
         {diff.oldText === undefined ? ` ${t("chat.diff.newFile")}` : null}
       </figcaption>
-      <pre
+      <Run.Diff
         className="code-block diff-lines"
+        lineClassName="diff-line"
         aria-label={t("chat.diff.changesIn", { path: diff.path })}
-      >
-        {lines.map((line, index) => (
-          <span key={index} className={`diff-line diff-${line.kind}`}>
-            {line.kind === DiffLineKind.Added
-              ? "+ "
-              : line.kind === DiffLineKind.Removed
-                ? "- "
-                : "  "}
-            {line.text}
-            {"\n"}
-          </span>
-        ))}
-      </pre>
+        diff={lines
+          .map((line) => {
+            const sign =
+              line.kind === DiffLineKind.Added
+                ? "+"
+                : line.kind === DiffLineKind.Removed
+                  ? "-"
+                  : " ";
+            return `${sign} ${line.text}`;
+          })
+          .join("\n")}
+      />
       {lineEndingsChanged ? (
         <p className="muted">{t("chat.diff.lineEndingsChanged")}</p>
       ) : null}
@@ -230,11 +233,20 @@ function ToolCallView({ item }: { item: ToolCallItem }) {
   );
 }
 
-function optionVariant(option: PermissionOption): ButtonVariant {
-  return option.kind === PermissionOptionKind.ALLOW_ONCE ||
-    option.kind === PermissionOptionKind.ALLOW_ALWAYS
-    ? ButtonVariant.Primary
-    : ButtonVariant.Secondary;
+// Bridge and BYOA enums evolve independently. An unknown choice never looks like a grant.
+function optionKind(kind: PermissionOptionKind): ByoaOptionKind {
+  switch (kind) {
+    case PermissionOptionKind.ALLOW_ONCE:
+      return ByoaOptionKind.ALLOW_ONCE;
+    case PermissionOptionKind.ALLOW_ALWAYS:
+      return ByoaOptionKind.ALLOW_ALWAYS;
+    case PermissionOptionKind.REJECT_ONCE:
+      return ByoaOptionKind.REJECT_ONCE;
+    case PermissionOptionKind.REJECT_ALWAYS:
+      return ByoaOptionKind.REJECT_ALWAYS;
+    default:
+      return ByoaOptionKind.UNSPECIFIED;
+  }
 }
 
 function PermissionView({
@@ -245,22 +257,7 @@ function PermissionView({
   actions: PermissionActions;
 }) {
   const { t } = useI18n();
-  // The option whose answer is in flight. One request takes one answer at a
-  // time, so the other options stay disabled until that call settles. The ref
-  // closes the gap before the state update renders.
-  const [answeringOptionId, setAnsweringOptionId] = useState<string>();
-  const answeringRef = useRef(false);
-  const answer = (optionId: string) => {
-    if (answeringRef.current || actions.answer === undefined) {
-      return undefined;
-    }
-    answeringRef.current = true;
-    setAnsweringOptionId(optionId);
-    return actions.answer(item.permissionRequestId, optionId).finally(() => {
-      answeringRef.current = false;
-      setAnsweringOptionId(undefined);
-    });
-  };
+  const { answer } = actions;
   const subject = item.toolTitle || t("chat.permission.aToolCall");
   const response = item.response;
   // Only a selection is an answer. A response with an unspecified or unknown
@@ -312,26 +309,30 @@ function PermissionView({
           : t("chat.permission.asks", { subject })}
       </p>
       {response === undefined ? (
-        actions.answer === undefined ? (
+        answer === undefined ? (
           <p className="muted">{t("chat.permission.waiting")}</p>
         ) : (
-          <div className="chat-permission-options">
-            {item.options.map((option) => (
+          <Run.PermissionOptions
+            className="chat-permission-options"
+            options={item.options.map((option) => ({
+              id: option.optionId,
+              label: option.name,
+              kind: optionKind(option.kind),
+            }))}
+            onAnswer={(id) => answer(item.permissionRequestId, id)}
+            renderButton={(option) => (
               <Button
-                key={option.optionId}
                 size={ButtonSize.Small}
-                variant={optionVariant(option)}
-                pendingAnnouncement={t("common.loading")}
-                disabled={
-                  answeringOptionId !== undefined &&
-                  answeringOptionId !== option.optionId
+                variant={
+                  option.kind === ByoaOptionKind.ALLOW_ONCE ||
+                  option.kind === ByoaOptionKind.ALLOW_ALWAYS
+                    ? ButtonVariant.Primary
+                    : ButtonVariant.Secondary
                 }
-                onClick={() => answer(option.optionId)}
-              >
-                {option.name}
-              </Button>
-            ))}
-          </div>
+                pendingAnnouncement={t("common.loading")}
+              />
+            )}
+          />
         )
       ) : (
         outcome

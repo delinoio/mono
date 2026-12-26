@@ -132,6 +132,7 @@ const e2eInputs = new Set([
 // planner runs without installing dependencies and cannot derive it itself.
 // `packages/ownsand-sdk/` is not an app dependency and stays out.
 export const e2eWorkspacePackages = [
+  "oss/byoa/react/",
   "oss/gateway/console/",
   "oss/gateway/proto/",
   "packages/delino-auth/",

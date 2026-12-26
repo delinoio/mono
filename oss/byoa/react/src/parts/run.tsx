@@ -3,7 +3,15 @@
 // Run.*: the output and the controls of one run. All text of the agent is
 // untrusted, so the parts render it as text and never as HTML.
 import { PermissionOptionKind } from "@delino/byoa-protocol/v1/run_pb";
-import { createContext, Fragment, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+  useContext,
+  useRef,
+  useState,
+} from "react";
 import { agentName } from "../agents.ts";
 import type { RunResult } from "../hooks.ts";
 import { useMessages } from "../provider.tsx";
@@ -93,6 +101,8 @@ export function relativePath(path: string, directory: string): string {
 export interface DiffProps extends PartProps<"pre"> {
   /** A diff in the unified format. */
   diff: string;
+  /** A class for each line, in addition to its data-line attribute. */
+  lineClassName?: string;
 }
 
 enum DiffLine {
@@ -110,14 +120,14 @@ function lineType(line: string): DiffLine {
 }
 
 /** One `span` with `data-line` for each line of a diff. */
-export function Diff({ diff, ...props }: DiffProps) {
-  const lines = diff.replace(/\n$/, "").split("\n");
+export function Diff({ diff, lineClassName, ...props }: DiffProps) {
+  const lines = diff === "" ? [] : diff.replace(/\n$/, "").split("\n");
   return renderPart(
     "pre",
     {
       tabIndex: 0,
       children: lines.map((line, index) => (
-        <span key={index} data-line={lineType(line)}>
+        <span key={index} className={lineClassName} data-line={lineType(line)}>
           {`${line}\n`}
         </span>
       )),
@@ -176,14 +186,96 @@ export interface PermissionOptionProps extends PartProps<"button"> {
 export function PermissionOption({ option, ...props }: PermissionOptionProps) {
   const run = useCurrentRun();
   const permission = usePermission();
+  return permissionButton(
+    option,
+    () => run.answer(permission.id, option.id),
+    props,
+  );
+}
+
+type Choice = PermissionView["options"][number];
+
+function permissionButton(
+  option: Choice,
+  onClick: () => unknown,
+  props: PartProps<"button">,
+) {
   return renderPart(
     "button",
     {
       type: "button",
       children: option.label,
-      onClick: () => run.answer(permission.id, option.id),
+      onClick,
       "data-kind": enumName(PermissionOptionKind, option.kind),
     },
+    props,
+  );
+}
+
+export interface PermissionOptionsProps extends Omit<
+  PartProps<"div">,
+  "children"
+> {
+  options: readonly Choice[];
+  onAnswer: (optionId: string) => void | Promise<unknown>;
+  renderButton?: (option: Choice) => ReactElement<Record<string, unknown>>;
+}
+
+/** The options of one request. A remote answer can stay pending until its RPC settles. */
+export function PermissionOptions({
+  options,
+  onAnswer,
+  renderButton,
+  ...props
+}: PermissionOptionsProps) {
+  const [pending, setPending] = useState<string>();
+  const busy = useRef(false);
+  async function answer(id: string) {
+    // Guard the interval between the click and the next render, too.
+    if (busy.current) return;
+    busy.current = true;
+    setPending(id);
+    try {
+      await onAnswer(id);
+    } finally {
+      busy.current = false;
+      setPending(undefined);
+    }
+  }
+  return renderPart(
+    "div",
+    {
+      children: options.map((option) => (
+        <Fragment key={option.id}>
+          {permissionButton(option, () => answer(option.id), {
+            disabled: pending !== undefined,
+            "aria-busy": pending === option.id || undefined,
+            render: renderButton?.(option),
+          })}
+        </Fragment>
+      )),
+    },
+    props,
+  );
+}
+
+export interface CancelButtonProps extends PartProps<"button"> {
+  status: RunResult["status"];
+  onCancel: () => void | Promise<unknown>;
+  children: ReactNode;
+}
+
+/** A stop control for a run whose lifecycle the application manages. */
+export function CancelButton({
+  status,
+  onCancel,
+  children,
+  ...props
+}: CancelButtonProps) {
+  if (!isActive(status)) return null;
+  return renderPart(
+    "button",
+    { type: "button", children, onClick: onCancel, "data-state": status },
     props,
   );
 }
@@ -192,16 +284,10 @@ export function PermissionOption({ option, ...props }: PermissionOptionProps) {
 export function Cancel(props: PartProps<"button">) {
   const run = useCurrentRun();
   const messages = useMessages();
-  if (!isActive(run.status)) return null;
-  return renderPart(
-    "button",
-    {
-      type: "button",
-      children: messages.stop,
-      onClick: run.cancel,
-      "data-state": run.status,
-    },
-    props,
+  return (
+    <CancelButton status={run.status} onCancel={run.cancel} {...props}>
+      {props.children ?? messages.stop}
+    </CancelButton>
   );
 }
 

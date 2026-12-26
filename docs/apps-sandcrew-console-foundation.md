@@ -62,6 +62,8 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 
 ### Chat view
 
+- The console uses [BYOA React](packages-byoa-react-foundation.md#application-managed-runs) to display permission options, the Stop button and the lines of tool diffs. It maps permission kinds by name and treats an unknown kind as unspecified. It passes localized Delino buttons to these components. SandCrew keeps the session, retry IDs and transcript. The controls call `AnswerPermission` and `CancelTurn` through the existing API. Closing the chat leaves the remote agent running.
+
 - Streams the transcript with `WatchSession` from the last sequence it has, and loads earlier events with `ListSessionEvents`. Only a `next_sequence` of zero completes that load. A nonzero `next_sequence` that is not greater than the requested `after_sequence` counts as a failed page read: the console stops paging, keeps the events it read and shows the load error with a retry, which reads on from the last sequence it has. It reconnects when the stream ends and keeps the stream open only while the page is visible (the Page Visibility API), so that the server can suppress notifications for a visible session. When the stream catches up, the console refreshes session metadata. A streamed session update takes precedence over a pending metadata lookup. A stream that delivers no frame, keepalives included, for 60 seconds is cancelled and opened again with the reconnect backoff, from the last sequence the console has. The page shows its reconnecting notice meanwhile. A hidden page or a closed chat stops the idle timer with the stream.
 - Send, permission, Stop and Resume again replies update the session when its metadata has not changed since the action began. If an intervening session update arrived, the console keeps it and requests fresh metadata. A subsequent stream update supersedes that lookup.
 - Permission, Stop and Resume again show feedback only on the chat visit that started the action. The sign-in notice follows the newest completed success or authentication failure in order of attempts. A successful retry clears the notice even when the reply contains no session metadata.
@@ -136,7 +138,7 @@ On pull requests, `flaky-test` repeats added or modified browser test files 20 t
 
 - Upstream: [`sandcrew-api`](servers-sandcrew-api-foundation.md), Logto, the browser Push API, `delino-ui` and `delino-i18n`.
 - Links: the SandRun console for organizations and members, `https://accounts.delino.io` for account management.
-- Dependencies: the pins of the [SandRun console](apps-sandrun-console-foundation.md#dependencies-and-integrations), and `react-markdown` `10.1.0` and `remark-gfm` `4.0.1` for the Markdown rendering (owner-approved).
+- Dependencies: the pins of the [SandRun console](apps-sandrun-console-foundation.md#dependencies-and-integrations), and `react-markdown` `10.1.0` and `remark-gfm` `4.0.1` for the Markdown rendering (owner-approved). The workspace package `@delino/byoa-react` supplies the run components.
 - New dependencies need owner approval and a [dependency security](repository-dependency-security-contract.md) review in the change that adds them.
 
 ## Change Triggers
