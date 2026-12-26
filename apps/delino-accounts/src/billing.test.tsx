@@ -1247,6 +1247,42 @@ describe("pending subscription polling", () => {
     }
   });
 
+  test("a return from the hosted checkout to an ACTIVE subscription waits for late credit once", async () => {
+    // The checkout leaves the app, so the return is a new first load.
+    const checkout = fakeCheckout();
+    await renderPending(SubscriptionStatus.NONE, { checkout });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Start subscription" }),
+      );
+    });
+    await advance(SETTLE_MS);
+    await advance(SETTLE_MS);
+    expect(checkout.opened).toEqual([checkoutUrl(ACCOUNT_ID)]);
+    cleanup();
+    rs.useRealTimers();
+
+    const api = await renderPending(SubscriptionStatus.ACTIVE);
+    expect(balanceNow()).toBe("$12.35");
+    postCredit(api);
+    await advance(POLL_MS);
+    await advance(SETTLE_MS);
+    expect(balanceNow()).toBe("$22.35");
+    expect(grantCount()).toBe(3);
+    await advance(CREDIT_WAIT_MS);
+    api.calls.length = 0;
+    await advance(POLL_MS * 5);
+    expect(api.calls).toEqual([]);
+    cleanup();
+    rs.useRealTimers();
+
+    // The return is settled: another load of the page starts no wait.
+    const later = await renderPending(SubscriptionStatus.ACTIVE);
+    later.calls.length = 0;
+    await advance(POLL_MS * 5);
+    expect(later.calls).toEqual([]);
+  });
+
   test("a payment in the open checkout updates the page that started it", async () => {
     const checkout = fakeCheckout();
     const api = await renderPending(SubscriptionStatus.NONE, { checkout });

@@ -37,6 +37,41 @@ export const hostedCheckout: Checkout = {
   },
 };
 
+/** The billing account whose hosted checkout this browser tab opened last. */
+const OPENED_CHECKOUT_KEY = "delino-accounts.opened-checkout";
+
+/**
+ * Remembers that this tab leaves for the checkout of an account. The app
+ * starts again when Polar returns the user, so memory cannot keep this.
+ * Without session storage, the return behaves like any other first load.
+ */
+export function rememberOpenedCheckout(billingAccountId: string): void {
+  try {
+    window.sessionStorage.setItem(OPENED_CHECKOUT_KEY, billingAccountId);
+  } catch {
+    // The browser denies session storage.
+  }
+}
+
+/** Whether this tab opened a checkout of the account that is not settled. */
+export function hasOpenedCheckout(billingAccountId: string): boolean {
+  try {
+    return (
+      window.sessionStorage.getItem(OPENED_CHECKOUT_KEY) === billingAccountId
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function forgetOpenedCheckout(): void {
+  try {
+    window.sessionStorage.removeItem(OPENED_CHECKOUT_KEY);
+  } catch {
+    // The browser denies session storage.
+  }
+}
+
 const CheckoutContext = createContext<Checkout>(hostedCheckout);
 
 /** Provides the checkout; tests pass their own. */

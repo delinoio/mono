@@ -38,7 +38,12 @@ import {
   formatUsd,
   usd,
 } from "../../money.ts";
-import { useCheckout } from "../../checkout.tsx";
+import {
+  forgetOpenedCheckout,
+  hasOpenedCheckout,
+  rememberOpenedCheckout,
+  useCheckout,
+} from "../../checkout.tsx";
 import { can, Permission } from "../../roles.ts";
 import { BillingSection, Link, RouteId, routePath } from "../../router.tsx";
 import { suiteAppUrls } from "../../config.ts";
@@ -240,7 +245,8 @@ function SubscriptionCard() {
   // balance and any posted grants. This runs once per transition within a
   // billing account when the read has a status. The server may set ACTIVE
   // before the payment webhook posts eligible credit, so a change to ACTIVE
-  // also starts the credit wait.
+  // also starts the credit wait. The hosted checkout unloads the app, so the
+  // first status after a return from it counts as a change from PENDING.
   const polledStatus = subscription.data?.subscription?.status;
   const previous = useRef<
     { accountId: string; status?: SubscriptionStatus } | undefined
@@ -248,18 +254,22 @@ function SubscriptionCard() {
   useEffect(() => {
     const last = previous.current;
     previous.current = { accountId: billingAccountId, status: polledStatus };
+    if (polledStatus === undefined) return;
+    let lastStatus =
+      last?.accountId === billingAccountId ? last.status : undefined;
+    if (hasOpenedCheckout(billingAccountId)) {
+      lastStatus ??= SubscriptionStatus.PENDING;
+      if (polledStatus !== SubscriptionStatus.PENDING) forgetOpenedCheckout();
+    }
     if (
-      last?.accountId === billingAccountId &&
-      last.status !== undefined &&
-      last.status !== SubscriptionStatus.ACTIVE &&
+      lastStatus !== undefined &&
+      lastStatus !== SubscriptionStatus.ACTIVE &&
       polledStatus === SubscriptionStatus.ACTIVE
     ) {
       setCreditWait({ accountId: billingAccountId });
     }
     if (
-      last?.accountId === billingAccountId &&
-      last.status === SubscriptionStatus.PENDING &&
-      polledStatus !== undefined &&
+      lastStatus === SubscriptionStatus.PENDING &&
       polledStatus !== SubscriptionStatus.PENDING
     ) {
       // Invalidation reuses an in-flight first balance read, and its response
@@ -337,6 +347,7 @@ function SubscriptionCard() {
       void refresh().catch(() => undefined);
       if (signal.aborted) return;
       checkout.open(res.checkoutUrl, currentI18n.current.lang);
+      rememberOpenedCheckout(billingAccountId);
     } catch (error) {
       // The server already has a subscription, so the cached status that
       // offered this action is stale. Read it again, even for an abandoned
