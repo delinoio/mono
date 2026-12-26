@@ -130,4 +130,4 @@ ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get ins
 ## 次のステップ
 
 - [スナップショットとテンプレート](/ja/guide/ownsand/snapshots-and-templates)：ツールがすでにインストールされた状態でサンドボックスを起動します。
-- [SandRun](/ja/guide/sandrun)：GitHub Actions のジョブやエージェントセッションにイメージまたはテンプレートを使います。
+- [SandRun](/ja/guide/sandrun)：GitHub Actions のジョブや開発セッションにイメージまたはテンプレートを使います。

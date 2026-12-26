@@ -4,12 +4,12 @@ Select the product for your task, prepare your account and hardware, and then co
 
 ## Select a product
 
-| Task                                                  | Product                                                         |
-| ----------------------------------------------------- | --------------------------------------------------------------- |
-| Send model requests through one endpoint              | [Delino Gateway](/guide/gateway)                                |
-| Create isolated sandboxes on your devices             | [OwnSand](/guide/ownsand)                                       |
-| Run CI jobs, coding agents or dev sessions on devices | [OwnSand](/guide/ownsand) first, then [SandRun](/guide/sandrun) |
-| Add a coding agent to a desktop application           | [BYOA](/guide/byoa)                                             |
+| Task                                        | Product                                                         |
+| ------------------------------------------- | --------------------------------------------------------------- |
+| Send model requests through one endpoint    | [Delino Gateway](/guide/gateway)                                |
+| Create isolated sandboxes on your devices   | [OwnSand](/guide/ownsand)                                       |
+| Run CI jobs or dev sessions on devices      | [OwnSand](/guide/ownsand) first, then [SandRun](/guide/sandrun) |
+| Add a coding agent to a desktop application | [BYOA](/guide/byoa)                                             |
 
 ## Check the requirements
 

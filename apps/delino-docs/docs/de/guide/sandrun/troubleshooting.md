@@ -16,7 +16,6 @@ Suchen Sie nach dem Status oder der Meldung, die Sie sehen. Auf den Seiten **Anf
 | `the installation is on a personal account; ...`                                                | Installieren Sie die App in einer GitHub-Organisation.                                                                                                      |
 | `the installation is linked to another SandRun organization`                                    | Heben Sie zuerst die Verknüpfung in der anderen SandRun-Organisation auf.                                                                                   |
 | `invalid source.ownsand_template_id: the linked OwnSand organization has no such template`      | Die Vorlagen-ID ist falsch oder die Vorlage befindet sich in einer anderen OwnSand-Organisation. Geben Sie die ID der Vorlage ein, nicht die des Snapshots. |
-| `a runner profile names this agent integration; delete the profile first`                       | Löschen Sie zuerst die Runner-Profile der Integration.                                                                                                      |
 
 ## Eine Anfrage bleibt in der Warteschlange
 
@@ -40,8 +39,8 @@ Kein Gerät kann das Profil ausführen, selbst wenn es im Leerlauf ist. Die häu
 
 SandRun hat drei Versuche unternommen. Die Konsole zeigt die genaue Ursache nicht an. Erstellen Sie in OwnSand eine Sandbox aus derselben Quelle und prüfen Sie die folgenden Punkte:
 
-1. Das Image enthält alle [für diese Art von Aufgaben erforderlichen Tools](/de/guide/sandrun/images). Das Linux-Basis-Image, das nur BusyBox enthält, kann keine GitHub Actions-Jobs oder Agentensitzungen ausführen.
-2. Die Sandbox kann eine Internetverbindung herstellen und Dateien von `github.com`, `claude.ai`, `cursor.com` oder `cli.devin.ai` herunterladen.
+1. Das Image enthält alle [für diese Art von Aufgaben erforderlichen Tools](/de/guide/sandrun/images).
+2. Die Sandbox kann eine Internetverbindung herstellen und Dateien von `github.com` herunterladen.
 3. Der im Profil festgelegte Datenträger ist mindestens so groß wie der Datenträger der Vorlage und bietet Platz für das Runner-Programm.
 4. Bei Entwicklungssitzungen verweist der Arbeitsbereichspfad nicht auf eine vorhandene Datei.
 5. Bei einer OwnSand-Vorlage ist die Vorlage noch vorhanden.
@@ -56,17 +55,6 @@ SandRun hat drei Versuche unternommen. Die Konsole zeigt die genaue Ursache nich
 | Der Job wird beendet und GitHub meldet, dass die Verbindung zum Runner verloren gegangen ist          | Prüfen Sie den Beendigungsgrund des Runners. Erhöhen Sie bei `MAX_TTL_EXPIRED` die maximale TTL. Prüfen Sie bei anderen Gründen das Gerät.                                                                                                                              |
 | Ein Schritt schlägt mit `command not found` fehl                                                      | Das Tool ist nicht im Image enthalten. Fügen Sie es der [Vorlage](/de/guide/sandrun/images) hinzu oder installieren Sie es im Job.                                                                                                                                      |
 | Sie können ein Profil nicht speichern: `a previous runner profile still holds this GitHub label; ...` | Ein Runner eines früheren Profils mit diesem Namen ist noch aktiv. Warten Sie, bis er beendet ist, und versuchen Sie es erneut.                                                                                                                                         |
-
-## Agentensitzungen
-
-| Problem                                                          | Ursache und Lösung                                                                                                                                                                                                              |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Für eine Sitzung wird keine Anfrage angezeigt                    | Die Integration hat kein Runner-Profil, die OwnSand-Verknüpfung ist nicht aktiv, die Zugangsdaten sind ungültig oder der Pool- bzw. Outpost-Name ist falsch. Prüfen Sie diese Punkte und geben Sie die Zugangsdaten erneut ein. |
-| `invalid guest_os: no guest OS is verified for OPENAI_CODEX yet` | OpenAI Codex ist in dieser Version nicht verfügbar.                                                                                                                                                                             |
-| Claude Code-Anfragen enden mit dem Status **Abgelaufen**         | Innerhalb von 15 Minuten war kein Runner bereit. Erhöhen Sie die Kapazität oder die Priorität oder legen Sie eine Anzahl vorgehaltener Sandboxes fest.                                                                          |
-| Die Sitzung startet, aber das Repository lässt sich nicht klonen | Das Image enthält keine Git-Zugangsdaten für das private Repository. Siehe den Abschnitt zu Ihrem Anbieter unter [Agentensitzungen](/de/guide/sandrun/agent-sessions).                                                          |
-| **Runner verloren** während einer Sitzung                        | Die Sandbox hat ein Zeitlimit erreicht oder das Agentenprogramm wurde beendet. Prüfen Sie den Beendigungsgrund des Runners.                                                                                                     |
-| Sie können die Integration nicht löschen                         | Ein Runner-Profil verwendet sie noch oder eine Sitzung ist noch aktiv.                                                                                                                                                          |
 
 ## CLI und Entwicklungssitzungen
 

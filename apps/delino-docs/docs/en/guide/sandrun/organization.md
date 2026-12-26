@@ -13,7 +13,7 @@ An organization in SandRun has its own members, keys, settings and history. You 
 | Delete a dev session                                                             | All   | All   | Own only |
 | Cancel requests and delete runners                                               | Yes   | Yes   | No       |
 | Change runner profiles                                                           | Yes   | Yes   | No       |
-| Change the OwnSand link, GitHub installations and agent integrations             | Yes   | Yes   | No       |
+| Change the OwnSand link and GitHub installations                                 | Yes   | Yes   | No       |
 | Invite and remove members, and change roles                                      | Yes   | Yes   | No       |
 | Change the dev session limit                                                     | Yes   | Yes   | No       |
 | Transfer ownership, and delete the organization                                  | Yes   | No    | No       |
@@ -41,7 +41,7 @@ When a person leaves or is removed, SandRun immediately does the following:
 - It revokes the person's personal API keys and pending invitations in this organization.
 - It ends the person's dev sessions and deletes their sandboxes.
 
-Runner profiles, integrations and other work are not affected. If the person knew the OwnSand API key or a vendor credential, replace it.
+Runner profiles, integrations and other work are not affected. Replace the OwnSand API key if the person knew it.
 
 The owner cannot leave and cannot be removed. Transfer ownership first.
 
@@ -70,7 +70,7 @@ SandRun records these actions:
 
 - creating and deleting the organization, transferring ownership and changing settings
 - invitations, new members, role changes and removals
-- changes to the OwnSand link, GitHub installations, agent integrations and their credentials
+- changes to the OwnSand link, GitHub installations and their credentials
 - changes to runner profiles
 - requests that a user canceled and runners that a user deleted
 - creating and revoking personal API keys
@@ -91,9 +91,9 @@ You become an admin. Only the new owner can transfer ownership back.
 
 1. Open **Settings** and select **Delete organization**.
 2. In each GitHub organization, uninstall the SandRun GitHub App. SandRun cannot uninstall it.
-3. Revoke the OwnSand API key in the OwnSand console, and the vendor credentials at the vendors.
+3. Revoke the OwnSand API key in the OwnSand console.
 
-If a device is offline or a vendor does not answer, the deletion can fail, because SandRun must first delete the sandboxes and return the sessions to the vendor. Try again later.
+If a device is offline, sandbox deletion can fail. Try again later.
 
 The OwnSand organization, its devices and its templates are not affected.
 

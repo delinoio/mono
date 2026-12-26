@@ -65,7 +65,6 @@
       "images",
       "profiles",
       "github-actions",
-      "agent-sessions",
       "dev-sessions",
       "mcp",
       "queue",

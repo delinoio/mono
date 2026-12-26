@@ -130,4 +130,4 @@ ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get ins
 ## 后续步骤
 
 - [快照和模板](/zh-Hans/guide/ownsand/snapshots-and-templates)：启动已预装所需工具的沙箱。
-- [SandRun](/zh-Hans/guide/sandrun)：将镜像或模板用于 GitHub Actions 作业和智能体会话。
+- [SandRun](/zh-Hans/guide/sandrun)：将镜像或模板用于 GitHub Actions 作业和开发会话。

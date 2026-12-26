@@ -23,6 +23,6 @@ features:
     details: 将您的 Linux、macOS 和 Windows 设备变成私有沙箱云。每个沙箱都是一台虚拟机，磁盘保留在您的设备上。
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: 通过一个队列运行 GitHub Actions 作业、编码智能体会话和开发会话。每个作业和会话都会在您的 OwnSand 设备上使用一个新的沙箱。
+    details: 通过一个队列运行 GitHub Actions 作业和开发会话。每个作业和会话都会在您的 OwnSand 设备上使用一个新的沙箱。
     link: https://docs.delino.io/guide/sandrun
 ---

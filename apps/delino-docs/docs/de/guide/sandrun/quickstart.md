@@ -1,6 +1,6 @@
 # Schnellstart
 
-In dieser Anleitung richten Sie SandRun ein und führen einen Befehl in einer Entwicklungssitzung aus. Eine Entwicklungssitzung erfordert weder eine GitHub-Organisation noch einen Agentenanbieter und ist daher der schnellste Weg, den gesamten Ablauf zu überprüfen.
+In dieser Anleitung richten Sie SandRun ein und führen einen Befehl in einer Entwicklungssitzung aus.
 
 ## Voraussetzungen
 
@@ -137,5 +137,4 @@ Wenn ein Schritt nicht das beschriebene Ergebnis liefert, lesen Sie die Seite [F
 
 - Unter [Runner-Images](/de/guide/sandrun/images) erfahren Sie, wie Sie dem Image Ihre Tools hinzufügen.
 - Unter [GitHub Actions](/de/guide/sandrun/github-actions) erfahren Sie, wie Sie eine GitHub-Organisation verknüpfen.
-- Unter [Agentensitzungen](/de/guide/sandrun/agent-sessions) erfahren Sie, wie Sie Claude Code, Cursor oder Devin anbinden.
 - Mit dem [MCP-Server](/de/guide/sandrun/mcp) kann ein Coding-Agent Entwicklungssitzungen nutzen.

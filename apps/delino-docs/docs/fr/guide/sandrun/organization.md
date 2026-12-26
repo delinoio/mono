@@ -13,7 +13,7 @@ Une organisation dans SandRun possède ses propres membres, clés, paramètres e
 | Supprimer une session de développement                                                                                      | Toutes               | Toutes               | Ses propres sessions uniquement |
 | Annuler des demandes et supprimer des exécuteurs                                                                            | Oui                  | Oui                  | Non                             |
 | Modifier les profils d’exécuteur                                                                                            | Oui                  | Oui                  | Non                             |
-| Modifier la liaison avec OwnSand, les installations GitHub et les intégrations d’agents                                     | Oui                  | Oui                  | Non                             |
+| Modifier la liaison avec OwnSand et les installations GitHub                                                                | Oui                  | Oui                  | Non                             |
 | Inviter et supprimer des membres et modifier les rôles                                                                      | Oui                  | Oui                  | Non                             |
 | Modifier la limite de sessions de développement                                                                             | Oui                  | Oui                  | Non                             |
 | Transférer la propriété et supprimer l’organisation                                                                         | Oui                  | Non                  | Non                             |
@@ -41,7 +41,7 @@ Lorsqu’une personne quitte l’organisation ou en est supprimée, SandRun effe
 - Il révoque les clés API personnelles et les invitations en attente de cette personne dans l’organisation.
 - Il met fin aux sessions de développement de cette personne et supprime leurs bacs à sable.
 
-Les profils d’exécuteur, les intégrations et les autres travaux ne sont pas affectés. Si la personne connaissait la clé API OwnSand ou un identifiant d’accès d’un fournisseur, remplacez la clé ou l’identifiant concerné.
+Les profils d’exécuteur, les intégrations et les autres travaux ne sont pas affectés. Si cette personne connaissait la clé API OwnSand, remplacez-la.
 
 Le propriétaire ne peut pas quitter l’organisation ni en être supprimé. Transférez d’abord la propriété.
 
@@ -70,7 +70,7 @@ SandRun enregistre les actions suivantes :
 
 - la création et la suppression de l’organisation, le transfert de propriété et les modifications des paramètres
 - les invitations, les adhésions de nouveaux membres, les changements de rôle et les suppressions de membres
-- les modifications de la liaison avec OwnSand, des installations GitHub, des intégrations d’agents et des identifiants d’accès associés
+- les modifications de la liaison avec OwnSand, des installations GitHub et des identifiants d’accès associés
 - les modifications des profils d’exécuteur
 - les demandes annulées et les exécuteurs supprimés par un utilisateur
 - la création et la révocation de clés API personnelles
@@ -91,9 +91,9 @@ Vous devenez administrateur. Seul le nouveau propriétaire peut vous rendre la p
 
 1. Ouvrez **Paramètres** et sélectionnez **Supprimer l’organisation**.
 2. Dans chaque organisation GitHub, désinstallez l’application GitHub SandRun. SandRun ne peut pas la désinstaller.
-3. Révoquez la clé API OwnSand dans la console OwnSand et les identifiants d’accès des fournisseurs auprès des fournisseurs concernés.
+3. Révoquez la clé API OwnSand dans la console OwnSand.
 
-Si un appareil est hors ligne ou si un fournisseur ne répond pas, la suppression peut échouer, car SandRun doit d’abord supprimer les bacs à sable et rendre les sessions au fournisseur. Réessayez plus tard.
+Si un appareil est hors ligne, la suppression du bac à sable peut échouer. Réessayez plus tard.
 
 L’organisation OwnSand, ses appareils et ses modèles ne sont pas affectés.
 

@@ -7,7 +7,7 @@ Ein Runner-Profil kann eine von zwei Quellen verwenden:
 - **OwnSand-Basis-Image für das Gastbetriebssystem:** das Image, das Sie auf den Geräten installiert haben.
 - **OwnSand-Vorlage:** der gespeicherte Datenträger einer Sandbox, in der Sie Ihre Tools installiert haben.
 
-Das Linux-Basis-Image, das Sie für OwnSand erstellen, enthält nur BusyBox. Es reicht zum Testen von Entwicklungssitzungen aus, aber nicht für GitHub Actions-Jobs, Agentensitzungen oder übliche Builds. Stellen Sie zunächst ein [größeres Linux-Image bereit](/de/guide/ownsand/larger-linux-image), beispielsweise eines von Debian oder Ubuntu. Fügen Sie dann Ihre Tools über eine Vorlage hinzu.
+Das Linux-Basis-Image, das Sie für OwnSand erstellen, enthält nur BusyBox. Es reicht zum Testen von Entwicklungssitzungen aus, aber nicht für GitHub Actions-Jobs oder übliche Builds. Stellen Sie zunächst ein [größeres Linux-Image bereit](/de/guide/ownsand/larger-linux-image), beispielsweise eines von Debian oder Ubuntu. Fügen Sie dann Ihre Tools über eine Vorlage hinzu.
 
 ## Anforderungen je nach Art der Arbeit
 
@@ -16,15 +16,10 @@ Alle Runner benötigen Internetzugang. SandRun erstellt jede Sandbox mit ausgehe
 | Arbeit                | Das Image muss Folgendes enthalten                                                                                                                                      | SandRun installiert bei Bedarf                 |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
 | GitHub Actions-Jobs   | `/bin/sh`, `curl` oder `wget`, `tar` mit gzip, `sha256sum` oder `shasum`. Unter Linux: eine vom GitHub Actions-Runner unterstützte Distribution mit ihrem Paketmanager. | GitHub Actions-Runner in `/opt/actions-runner` |
-| Claude Code           | `/bin/sh`, `git` 2.24 oder höher, `curl`, `bash`                                                                                                                        | Claude Code 2.1.224 oder höher                 |
-| Cursor                | `/bin/sh`, `curl`, `bash`                                                                                                                                               | Cursor CLI (`agent`)                           |
-| Devin                 | `/bin/sh`, `git`, `curl`, `bash`                                                                                                                                        | Devin CLI (`devin`)                            |
 | Entwicklungssitzungen | `/bin/sh`, `tar`, `xargs` und die Tools Ihres Projekts                                                                                                                  | Nichts                                         |
 
-- Wenn das Image den GitHub Actions-Runner bereits in `/opt/actions-runner` enthält, verwendet SandRun ihn. Dasselbe gilt für `claude`, `agent` und `devin` im `PATH` oder in `~/.local/bin`. SandRun installiert `claude` nur dann erneut, wenn die Version älter als 2.1.224 ist.
+- Wenn das Image den GitHub Actions-Runner bereits in `/opt/actions-runner` enthält, verwendet SandRun ihn.
 - SandRun installiert diese Programme bei jedem Start eines Runners. Wenn Ihr Image sie bereits enthält, starten die Runner schneller und sind nicht auf den Download angewiesen.
-- Ein Agent benötigt `curl` und `bash` nur, wenn SandRun sein Programm installieren muss. Die Installationsprogramme der Anbieter verwenden außerdem gängige Befehle wie `tar`, `mktemp` und `sha256sum`.
-- Cursor benötigt zum Starten kein `git`, aber sein Agent benötigt `git`, um ein Repository zu klonen.
 - Für GitHub Actions unterstützt GitHub unter anderem folgende Linux-Distributionen: Debian 10, Ubuntu 20.04, Fedora 29 und Red Hat Enterprise Linux 8 oder jeweils neuere Versionen. Alpine Linux steht nicht auf der Liste.
 
 ## Eigenschaften eines Runners
@@ -44,26 +39,20 @@ Sie benötigen die [OwnSand CLI](/de/guide/ownsand) oder die OwnSand-Konsole sow
    ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
-2. Installieren Sie die Tools. In diesem Beispiel werden die Tools für Agenten und C- oder C++-Builds hinzugefügt.
+2. Installieren Sie die Tools. In diesem Beispiel werden die Tools für C- oder C++-Builds hinzugefügt.
 
    ```sh
    ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
-3. Optional: Installieren Sie ein Agentenprogramm, damit die Runner schneller starten. In diesem Beispiel wird Claude Code installiert.
-
-   ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
-   ```
-
-4. Speichern Sie einen Snapshot und kopieren Sie seine ID. Wiederholen Sie den zweiten Befehl, bis der Status `SNAPSHOT_STATE_READY` lautet.
+3. Speichern Sie einen Snapshot und kopieren Sie seine ID. Wiederholen Sie den zweiten Befehl, bis der Status `SNAPSHOT_STATE_READY` lautet.
 
    ```sh
    ownsand snapshot create <sandbox-id>
    ownsand snapshot get <snapshot-id>
    ```
 
-5. Wenn Sie mehr als ein Gerät für diese Arbeit haben, exportieren Sie den Snapshot. Ohne Export kann nur das Gerät, auf dem sich der Snapshot befindet, Runner daraus starten.
+4. Wenn Sie mehr als ein Gerät für diese Arbeit haben, exportieren Sie den Snapshot. Ohne Export kann nur das Gerät, auf dem sich der Snapshot befindet, Runner daraus starten.
 
    ```sh
    ownsand snapshot export <snapshot-id>
@@ -71,19 +60,19 @@ Sie benötigen die [OwnSand CLI](/de/guide/ownsand) oder die OwnSand-Konsole sow
 
    OwnSand berechnet Gebühren für die Speicherung exportierter Snapshots. Ein exportierter Snapshot funktioniert auf Geräten mit demselben Betriebssystem und derselben Architektur.
 
-6. Erstellen Sie die Vorlage und kopieren Sie ihre ID aus der Ausgabe:
+5. Erstellen Sie die Vorlage und kopieren Sie ihre ID aus der Ausgabe:
 
    ```sh
    ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
-7. Löschen Sie die Sandbox:
+6. Löschen Sie die Sandbox:
 
    ```sh
    ownsand sandbox delete <sandbox-id>
    ```
 
-8. Erstellen oder bearbeiten Sie in der SandRun-Konsole ein Runner-Profil. Wählen Sie unter **Quelle** die Option **OwnSand-Vorlage** aus und geben Sie die **Vorlagen-ID** ein.
+7. Erstellen oder bearbeiten Sie in der SandRun-Konsole ein Runner-Profil. Wählen Sie unter **Quelle** die Option **OwnSand-Vorlage** aus und geben Sie die **Vorlagen-ID** ein.
 
 Wenn die Verknüpfung aktiv ist, prüft SandRun die Vorlage beim Speichern des Profils. SandRun lehnt eine Vorlage ab, die nicht existiert oder ein anderes Gastsystem hat.
 

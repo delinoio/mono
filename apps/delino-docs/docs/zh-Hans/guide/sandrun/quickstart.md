@@ -1,6 +1,6 @@
 # 快速入门
 
-本指南将介绍如何设置 SandRun 并在开发会话中运行命令。开发会话不需要 GitHub 组织或智能体供应商，因此是验证整个流程的最快方式。
+本指南将介绍如何设置 SandRun 并在开发会话中运行命令。
 
 ## 开始之前
 
@@ -137,5 +137,4 @@ sandrun org use <organization-id>
 
 - [运行器镜像](/zh-Hans/guide/sandrun/images)介绍了如何将您的工具添加到镜像中。
 - [GitHub Actions](/zh-Hans/guide/sandrun/github-actions)介绍了如何连接 GitHub 组织。
-- [智能体会话](/zh-Hans/guide/sandrun/agent-sessions)介绍了如何连接 Claude Code、Cursor 或 Devin。
 - [MCP 服务器](/zh-Hans/guide/sandrun/mcp)让编程智能体能够使用开发会话。

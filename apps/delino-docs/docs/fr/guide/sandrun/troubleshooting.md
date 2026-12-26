@@ -16,7 +16,6 @@ Recherchez l’état ou le message qui s’affiche. Les pages **Demandes** et **
 | `the installation is on a personal account; ...`                                                | Installez l’application dans une organisation GitHub.                                                                                            |
 | `the installation is linked to another SandRun organization`                                    | Dissociez d’abord l’installation de l’autre organisation SandRun.                                                                                |
 | `invalid source.ownsand_template_id: the linked OwnSand organization has no such template`      | L’ID du modèle est incorrect ou le modèle se trouve dans une autre organisation OwnSand. Saisissez l’ID du modèle, et non celui de l’instantané. |
-| `a runner profile names this agent integration; delete the profile first`                       | Supprimez d’abord les profils d’exécuteur associés à cette intégration.                                                                          |
 
 ## Une demande reste en file d’attente
 
@@ -40,8 +39,8 @@ Aucun appareil ne peut exécuter le profil, même lorsqu’il est inactif. Les c
 
 SandRun a effectué trois tentatives. La console n’affiche pas la cause détaillée. Créez un bac à sable à partir de la même source dans OwnSand et vérifiez les points suivants :
 
-1. L’image contient tous les [outils nécessaires à ce type de tâche](/fr/guide/sandrun/images). L’image de base Linux qui contient uniquement BusyBox ne permet pas d’exécuter des tâches GitHub Actions ni des sessions d’agent.
-2. Le bac à sable peut se connecter à Internet et effectuer des téléchargements depuis `github.com`, `claude.ai`, `cursor.com` ou `cli.devin.ai`.
+1. L’image contient tous les [outils nécessaires à ce type de tâche](/fr/guide/sandrun/images).
+2. Le bac à sable peut se connecter à Internet et effectuer des téléchargements depuis `github.com`.
 3. Le disque du profil est au moins aussi grand que celui du modèle et dispose de suffisamment d’espace pour le programme de l’exécuteur.
 4. Pour les sessions de développement, le chemin de l’espace de travail ne correspond pas à celui d’un fichier existant.
 5. Si vous utilisez un modèle OwnSand, celui-ci existe toujours.
@@ -56,17 +55,6 @@ SandRun a effectué trois tentatives. La console n’affiche pas la cause détai
 | La tâche s’arrête et GitHub signale qu’il a perdu la connexion avec l’exécuteur                           | Consultez le motif de fin de l’exécuteur. Pour `MAX_TTL_EXPIRED`, augmentez la durée de vie maximale. Pour les autres motifs, vérifiez l’appareil.                                                                                                     |
 | Une étape échoue avec le message `command not found`                                                      | L’outil ne figure pas dans l’image. Ajoutez-le au [modèle](/fr/guide/sandrun/images) ou installez-le dans la tâche.                                                                                                                                    |
 | Vous ne pouvez pas enregistrer un profil : `a previous runner profile still holds this GitHub label; ...` | Un exécuteur d’un ancien profil portant ce nom fonctionne encore. Attendez qu’il s’arrête, puis réessayez.                                                                                                                                             |
-
-## Sessions d’agent
-
-| Problème                                                         | Cause et solution                                                                                                                                                                                                              |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Aucune demande n’apparaît pour une session                       | L’intégration n’a pas de profil d’exécuteur, la liaison OwnSand n’est pas active, l’identifiant n’est pas valide ou le nom du pool ou de l’outpost est incorrect. Vérifiez ces éléments et saisissez de nouveau l’identifiant. |
-| `invalid guest_os: no guest OS is verified for OPENAI_CODEX yet` | OpenAI Codex n’est pas disponible dans cette version.                                                                                                                                                                          |
-| Les demandes Claude Code se terminent à l’état **Expirée**       | Aucun exécuteur n’a été prêt dans les 15 minutes. Augmentez la capacité ou la priorité, ou définissez un nombre de bacs à sable préactivés.                                                                                    |
-| La session démarre, mais ne parvient pas à cloner le dépôt       | L’image ne contient pas d’identifiant Git pour le dépôt privé. Consultez la section consacrée à votre fournisseur dans [Sessions d’agent](/fr/guide/sandrun/agent-sessions).                                                   |
-| **Exécuteur perdu** pendant une session                          | Le bac à sable a atteint une limite de durée ou le programme de l’agent s’est arrêté. Consultez le motif de fin de l’exécuteur.                                                                                                |
-| Vous ne pouvez pas supprimer l’intégration                       | Un profil d’exécuteur l’utilise encore ou une session est toujours active.                                                                                                                                                     |
 
 ## CLI et sessions de développement
 

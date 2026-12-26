@@ -23,6 +23,6 @@ features:
     details: お持ちの Linux、macOS、Windows デバイスをプライベートなサンドボックスクラウドに変えます。各サンドボックスは仮想マシンで、ディスクはデバイスに残ります。
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: GitHub Actions ジョブ、コーディングエージェントのセッション、開発セッションを 1 つのキューから実行できます。ジョブやセッションごとに、OwnSand デバイス上に新しいサンドボックスが用意されます。
+    details: GitHub Actions ジョブ、開発セッションを 1 つのキューから実行できます。ジョブやセッションごとに、OwnSand デバイス上に新しいサンドボックスが用意されます。
     link: https://docs.delino.io/guide/sandrun
 ---

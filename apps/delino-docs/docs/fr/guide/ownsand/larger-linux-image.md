@@ -130,4 +130,4 @@ Il existe deux façons d’ajouter des outils :
 ## Étapes suivantes
 
 - [Instantanés et modèles](/fr/guide/ownsand/snapshots-and-templates) : démarrez des bacs à sable avec vos outils déjà installés.
-- [SandRun](/fr/guide/sandrun) : utilisez l’image ou un modèle pour les tâches GitHub Actions et les sessions d’agent.
+- [SandRun](/fr/guide/sandrun) : utilisez l’image ou un modèle pour les tâches GitHub Actions et les sessions de développement.
