@@ -3948,11 +3948,7 @@ describe("billing settings", () => {
   );
 
   test.each([
-    [
-      Code.PermissionDenied,
-      "You do not have permission to do this.",
-      "Try again",
-    ],
+    [Code.PermissionDenied, "You do not have permission to do this.", null],
     [
       Code.NotFound,
       "It was not found, or you no longer have access to it.",
@@ -4012,10 +4008,12 @@ describe("billing settings", () => {
         1,
         new ConnectError("List refresh failed", Code.PermissionDenied),
       );
-      const retry = await body.findByRole("button", { name: "Try again" });
+      await body.findByRole("alert");
+      expect(body.queryByRole("button", { name: "Try again" })).toBeNull();
 
+      // The dialog offers no retry; a later refetch of the list recovers it.
       if (!keepAcme) fixture.removeAcme();
-      await act(async () => fireEvent.click(retry));
+      fixture.refetch();
       await fixture.finishListRequest(2);
       const lab = await body.findByRole("radio", {
         name: /Research lab credits/,

@@ -82,6 +82,20 @@ async function failOnWindowFocus({ key, code }: { key: string; code: Code }) {
   return true;
 }
 
+/** Lets the list succeed again and reads it on the next window focus. */
+async function recoverOnWindowFocus({ key }: { key: string }) {
+  sessionStorage.removeItem(key);
+  const now = Date.now;
+  Date.now = () => now() + 11_000;
+  try {
+    window.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+  } finally {
+    Date.now = now;
+  }
+  return true;
+}
+
 describe("sign-in", () => {
   test("signs in and lists the organizations", async ({ app, screen }) => {
     await app.open("/");
@@ -1495,20 +1509,21 @@ describe("billing", () => {
         `billing-terminal-refresh-${keepAccount ? "keep" : "remove"}`,
       );
 
-      await browser.evaluate(
-        ({ key, keepAccount }) => {
-          sessionStorage.removeItem(key);
-          if (!keepAccount) {
-            sessionStorage.setItem(
-              "ownsand-e2e-billing-list-remove-first",
-              "true",
-            );
-          }
-          return true;
-        },
-        { key: billingListErrorKey, keepAccount },
-      );
-      await dialog.getByRole("button", "Try again").tap();
+      await expect(dialog.getByRole("button", "Try again")).toBeHidden();
+
+      await browser.evaluate((keepAccount) => {
+        if (!keepAccount) {
+          sessionStorage.setItem(
+            "ownsand-e2e-billing-list-remove-first",
+            "true",
+          );
+        }
+        return true;
+      }, keepAccount);
+      // The dialog offers no retry; a later read of the list recovers it.
+      await browser.evaluate(recoverOnWindowFocus, {
+        key: billingListErrorKey,
+      });
       await expect(lab).toBeVisible();
       await expect(dialog.getByRole("alert")).toBeHidden();
       if (keepAccount) {

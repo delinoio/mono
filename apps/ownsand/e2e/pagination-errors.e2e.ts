@@ -696,6 +696,8 @@ const refreshTest = test.extend<{
         }, Code.PermissionDenied);
       },
       async recover() {
+        // A denied list offers no retry.
+        await expect(screen.getByRole("button", "Try again")).toBeHidden();
         expect(
           await browser.evaluate(() => {
             sessionStorage.removeItem("ownsand-e2e-refresh-error");
@@ -707,7 +709,18 @@ const refreshTest = test.extend<{
         // Every caller closed a confirmation first. Its backdrop swallows a tap
         // until the exit transition ends.
         await waitForDialogExit(browser);
-        await screen.getByRole("button", "Try again").tap();
+        // A later read of the list recovers it.
+        await browser.evaluate(async () => {
+          const now = Date.now;
+          Date.now = () => now() + 11_000;
+          try {
+            window.dispatchEvent(new Event("visibilitychange"));
+            await Promise.resolve();
+          } finally {
+            Date.now = now;
+          }
+          return true;
+        });
       },
     });
   },
