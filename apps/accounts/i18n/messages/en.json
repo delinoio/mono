@@ -293,5 +293,8 @@
   "organizations.callout": "To link a new organization or unlink an existing one, open its billing settings in {service}.",
   "members.pageDescription": "People with access to this billing account, its invoices, and credit settings.",
   "settings.description": "Manage the account name, automatic top-up rules, balance alerts, and account deletion.",
-  "invitation.signedInAs": "Signed in as {account}."
+  "invitation.signedInAs": "Signed in as {account}.",
+  "browser.open": "Open in browser",
+  "browser.continue": "Continue here",
+  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu."
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import "delino-ui/styles.css";
 import "./index.css";
+import { escapeInAppBrowser } from "delino-ui/in-app-browser";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
@@ -17,6 +18,7 @@ async function start() {
   // Load the selected catalog before the first render, so the first render
   // shows the selected language (docs/repository-localization-contract.md).
   const initial = await loadInitialLanguage();
+  await escapeInAppBrowser(initial);
   // The mock API is a separate chunk that only a mock build loads. The
   // condition compares the inlined build-time value, so the minifier drops
   // the import from every other build; a production build also rejects the

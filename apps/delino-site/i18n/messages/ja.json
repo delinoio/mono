@@ -38,5 +38,8 @@
   "theme.promptCopiedText": "コピーしました",
   "theme.promptExpandText": "展開",
   "theme.promptCollapseText": "折りたたむ",
-  "nav.darkMode": "ダークモード"
+  "nav.darkMode": "ダークモード",
+  "browser.open": "ブラウザで開く",
+  "browser.continue": "ここで続ける",
+  "browser.help": "ページが開かない場合は、アプリのメニューから「ブラウザで開く」を選択してください。"
 }

@@ -39,5 +39,8 @@
   "theme.promptCopiedText": "Copié",
   "theme.promptExpandText": "Développer",
   "theme.promptCollapseText": "Réduire",
-  "sidebar.overview": "Vue d’ensemble"
+  "sidebar.overview": "Vue d’ensemble",
+  "browser.open": "Ouvrir dans le navigateur",
+  "browser.continue": "Continuer ici",
+  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application."
 }

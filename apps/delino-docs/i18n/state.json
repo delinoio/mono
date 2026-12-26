@@ -122,7 +122,10 @@
     "docs/guide/gateway/settings.md": "1ec4ca66f7db6650f8d4e47ea312720c77a8c517f53594279c63149846822d18",
     "docs/guide/gateway/docker-compose.md": "0bdb348941aadced53077d2af77017e1123b358ab3e387ac2e67639e2371b7ba",
     "docs/guide/gateway/account-pools.md": "9a0ad2dcb0d8a4de24b9cb8808e93f819ddcc9ff500663f403d002143b789884",
-    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7"
+    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "ja": {
     "messages/description": "d53eff4a40577c4950226a8259688cd65cb9e0069bc1cf4a234d1b6e64253e94",
@@ -247,7 +250,10 @@
     "docs/guide/gateway/virtual-keys.md": "a32b43878cb4e408c785ce72bd3ffc61005783b6302bfa22dca5de7f41c50c9a",
     "docs/guide/gateway/docker-compose.md": "0bdb348941aadced53077d2af77017e1123b358ab3e387ac2e67639e2371b7ba",
     "docs/guide/gateway/account-pools.md": "9a0ad2dcb0d8a4de24b9cb8808e93f819ddcc9ff500663f403d002143b789884",
-    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7"
+    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "zh-Hans": {
     "messages/description": "d53eff4a40577c4950226a8259688cd65cb9e0069bc1cf4a234d1b6e64253e94",
@@ -372,7 +378,10 @@
     "docs/guide/gateway/virtual-keys.md": "a32b43878cb4e408c785ce72bd3ffc61005783b6302bfa22dca5de7f41c50c9a",
     "docs/guide/gateway/docker-compose.md": "0bdb348941aadced53077d2af77017e1123b358ab3e387ac2e67639e2371b7ba",
     "docs/guide/gateway/account-pools.md": "9a0ad2dcb0d8a4de24b9cb8808e93f819ddcc9ff500663f403d002143b789884",
-    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7"
+    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "es": {
     "messages/description": "d53eff4a40577c4950226a8259688cd65cb9e0069bc1cf4a234d1b6e64253e94",
@@ -497,7 +506,10 @@
     "docs/guide/gateway/virtual-keys.md": "a32b43878cb4e408c785ce72bd3ffc61005783b6302bfa22dca5de7f41c50c9a",
     "docs/guide/gateway/docker-compose.md": "0bdb348941aadced53077d2af77017e1123b358ab3e387ac2e67639e2371b7ba",
     "docs/guide/gateway/account-pools.md": "9a0ad2dcb0d8a4de24b9cb8808e93f819ddcc9ff500663f403d002143b789884",
-    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7"
+    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "fr": {
     "messages/description": "d53eff4a40577c4950226a8259688cd65cb9e0069bc1cf4a234d1b6e64253e94",
@@ -622,7 +634,10 @@
     "docs/guide/gateway/virtual-keys.md": "a32b43878cb4e408c785ce72bd3ffc61005783b6302bfa22dca5de7f41c50c9a",
     "docs/guide/gateway/docker-compose.md": "0bdb348941aadced53077d2af77017e1123b358ab3e387ac2e67639e2371b7ba",
     "docs/guide/gateway/account-pools.md": "9a0ad2dcb0d8a4de24b9cb8808e93f819ddcc9ff500663f403d002143b789884",
-    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7"
+    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "de": {
     "messages/description": "d53eff4a40577c4950226a8259688cd65cb9e0069bc1cf4a234d1b6e64253e94",
@@ -747,7 +762,10 @@
     "docs/guide/gateway/security.md": "68190d2f0ddc99dce7486ed252c0fdcc5a566480c9f1b4d5eaa28e054f3d232e",
     "docs/guide/gateway/docker-compose.md": "0bdb348941aadced53077d2af77017e1123b358ab3e387ac2e67639e2371b7ba",
     "docs/guide/gateway/account-pools.md": "9a0ad2dcb0d8a4de24b9cb8808e93f819ddcc9ff500663f403d002143b789884",
-    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7"
+    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "pt-BR": {
     "messages/description": "d53eff4a40577c4950226a8259688cd65cb9e0069bc1cf4a234d1b6e64253e94",
@@ -872,6 +890,9 @@
     "docs/guide/gateway/virtual-keys.md": "a32b43878cb4e408c785ce72bd3ffc61005783b6302bfa22dca5de7f41c50c9a",
     "docs/guide/gateway/docker-compose.md": "0bdb348941aadced53077d2af77017e1123b358ab3e387ac2e67639e2371b7ba",
     "docs/guide/gateway/account-pools.md": "9a0ad2dcb0d8a4de24b9cb8808e93f819ddcc9ff500663f403d002143b789884",
-    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7"
+    "docs/guide/gateway/ai-agents.md": "f4c3efc22f889190e1a23a8b749c7d39569b13a9b4fb1cb95570b6b89f7b14a7",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   }
 }

@@ -594,5 +594,8 @@
   "devSessions.quickStart.profileHint": "将 {placeholder} 替换为开发会话运行器配置（{link}），或使用 {command} 列出配置。",
   "apiKeys.empty.activeLoadedTitle": "已加载页面中没有有效密钥",
   "apiKeys.empty.activeLoadedDescription": "还有更多 API 密钥。请使用下方的“显示更多”加载其余页面，或在上方创建新密钥。",
-  "devSessions.quickStart.profilesLink": "查看运行器配置"
+  "devSessions.quickStart.profilesLink": "查看运行器配置",
+  "browser.open": "在浏览器中打开",
+  "browser.continue": "在此处继续",
+  "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。"
 }

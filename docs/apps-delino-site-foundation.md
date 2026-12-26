@@ -24,6 +24,8 @@ This contract owns the `delino-site` marketing site at `apps/delino-site/`:
 
 ## Interfaces and Contracts
 
+The browser runs the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers) on the first client render. The prompt uses the page language. Static HTML and Markdown generation do not run the script.
+
 - Production origin: `https://delino.io`. Rspress `base` is `/`.
 - Content languages: English (`lang: "en"`) is the source language. The other languages of the [localization contract](repository-localization-contract.md) use the `/<lang>/` route prefix. See [Localization](#localization).
 

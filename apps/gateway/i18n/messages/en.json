@@ -1192,5 +1192,8 @@
   "field.configuration": "Configuration",
   "field.backupPassword": "Backup password",
   "field.encryptedArchive": "Encrypted archive",
-  "field.sourceWorkspaceIdForAn": "Source workspace ID for an empty destination"
+  "field.sourceWorkspaceIdForAn": "Source workspace ID for an empty destination",
+  "browser.open": "Open in browser",
+  "browser.continue": "Continue here",
+  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu."
 }

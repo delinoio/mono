@@ -153,6 +153,14 @@ Each export is a stable interface. Exported enums are the stable identifiers for
   - In forced-colors mode, a pressed Toggle and the current Pagination link draw a 2px solid `CanvasText` outline with a 2px offset on keyboard focus. This puts the focus cue against the surrounding `Canvas`. The `Highlight` fill and `HighlightText` label show the control's state even after focus moves away.
   - Uses `dui-` class names. Rendering parts accept `className`, and the package class comes first. `Popover`, `Menu`, `Dialog`, `AlertDialog`, `Drawer` and `Tooltip` are non-rendering roots: they accept no `className` and render no host element. `TooltipTrigger` has no package class.
 
+### In-app browsers
+
+`escapeInAppBrowser({ lang, messages })` from `delino-ui/in-app-browser` attempts to open the current top-level HTTP or HTTPS page once per document in recognized mobile apps. It leaves ordinary browsers, unknown webviews, embedded frames, credential-bearing URLs, sign-in callbacks, GitHub setup and invitation acceptance in place. It reads no browser storage and logs no addresses.
+
+KakaoTalk receives the encoded page URL. LINE receives [`openExternalBrowser=1`](https://developers.line.biz/en/docs/line-login/using-line-url-scheme/) and a marked URL never triggers another redirect. For other recognized apps, including Instagram, Facebook and Naver, the script requests Chrome through an [Android intent](https://developer.chrome.com/docs/android/intents) or Safari through `x-safari-https` on iOS for HTTPS pages. Preserve the path, query and fragment, including console hash routes.
+
+The host can block the launch or require a tap. A native dialog offers a retry link, instructions for using the app menu and a button to continue in place. Its labels come from the calling app's `browser.open`, `browser.help` and `browser.continue` messages. The button or Escape dismisses it and lets startup continue. Browsers without modal dialog support continue after the launch attempt.
+
 ## Storage
 
 The package has no storage.
@@ -160,7 +168,7 @@ The package has no storage.
 ## Security
 
 - The package contains no secrets, network calls or browser storage.
-- UI SDK adds CSS at runtime. A Content Security Policy without `'unsafe-inline'` in `style-src` must give UI SDK a nonce, as the [UI SDK styling guide](https://ui-sdk.dev/docs/react/styling-and-animation) describes. Current Delino apps set no Content Security Policy.
+- UI SDK adds CSS at runtime. A Content Security Policy without `'unsafe-inline'` in `style-src` must give UI SDK a nonce, as the [UI SDK styling guide](https://ui-sdk.dev/docs/react/styling-and-animation) describes. The standalone browser script uses only static CSS and native controls, so the self-hosted Gateway can keep its existing policy.
 
 ## Logging
 

@@ -76,7 +76,10 @@
     "messages/config": "0ce9d7432873126c9904f2d65393cf04ed0ac762716b3a10c0c2c79808a46f80",
     "messages/storage": "b80f6368d2463b2b09e93487705df1b7f1336b4a801f8cfa93e87375348fcc0d",
     "messages/resolve": "f617bf485e63fc9fc40c0a69507e8109396355eadf9d50e8629de91b771064dd",
-    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5"
+    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "ja": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -155,7 +158,10 @@
     "messages/config": "0ce9d7432873126c9904f2d65393cf04ed0ac762716b3a10c0c2c79808a46f80",
     "messages/storage": "b80f6368d2463b2b09e93487705df1b7f1336b4a801f8cfa93e87375348fcc0d",
     "messages/resolve": "f617bf485e63fc9fc40c0a69507e8109396355eadf9d50e8629de91b771064dd",
-    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5"
+    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "zh-Hans": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -234,7 +240,10 @@
     "messages/config": "0ce9d7432873126c9904f2d65393cf04ed0ac762716b3a10c0c2c79808a46f80",
     "messages/storage": "b80f6368d2463b2b09e93487705df1b7f1336b4a801f8cfa93e87375348fcc0d",
     "messages/resolve": "f617bf485e63fc9fc40c0a69507e8109396355eadf9d50e8629de91b771064dd",
-    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5"
+    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "es": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -313,7 +322,10 @@
     "messages/config": "0ce9d7432873126c9904f2d65393cf04ed0ac762716b3a10c0c2c79808a46f80",
     "messages/storage": "b80f6368d2463b2b09e93487705df1b7f1336b4a801f8cfa93e87375348fcc0d",
     "messages/resolve": "f617bf485e63fc9fc40c0a69507e8109396355eadf9d50e8629de91b771064dd",
-    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5"
+    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "fr": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -392,7 +404,10 @@
     "messages/config": "0ce9d7432873126c9904f2d65393cf04ed0ac762716b3a10c0c2c79808a46f80",
     "messages/storage": "b80f6368d2463b2b09e93487705df1b7f1336b4a801f8cfa93e87375348fcc0d",
     "messages/resolve": "f617bf485e63fc9fc40c0a69507e8109396355eadf9d50e8629de91b771064dd",
-    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5"
+    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "de": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -471,7 +486,10 @@
     "messages/config": "0ce9d7432873126c9904f2d65393cf04ed0ac762716b3a10c0c2c79808a46f80",
     "messages/storage": "b80f6368d2463b2b09e93487705df1b7f1336b4a801f8cfa93e87375348fcc0d",
     "messages/resolve": "f617bf485e63fc9fc40c0a69507e8109396355eadf9d50e8629de91b771064dd",
-    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5"
+    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   },
   "pt-BR": {
     "messages/workflows": "e2073645cb0dbbddb2464dacc4ed2a03923b8e4a4b680245c36c69763766fb40",
@@ -550,6 +568,9 @@
     "messages/config": "0ce9d7432873126c9904f2d65393cf04ed0ac762716b3a10c0c2c79808a46f80",
     "messages/storage": "b80f6368d2463b2b09e93487705df1b7f1336b4a801f8cfa93e87375348fcc0d",
     "messages/resolve": "f617bf485e63fc9fc40c0a69507e8109396355eadf9d50e8629de91b771064dd",
-    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5"
+    "messages/resolveHint": "d4bf7d14c4a7328bc67b49803ead65a19071291f295b9a1143282c6b625c0bc5",
+    "messages/browser.open": "62a2dc1bd5977c0304574b84ea7a998728daf2dee66e56a12d5ed4936d20fee5",
+    "messages/browser.continue": "a0d915ca801fdf369f0c6a46d107ecbbcd78fe2cc883fc879ff7b35dfd2b1d83",
+    "messages/browser.help": "26591c26cde8f13d8549260e58e79988d8de42c402d4cd8d211619ba48555324"
   }
 }

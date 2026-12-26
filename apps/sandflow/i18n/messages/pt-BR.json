@@ -75,5 +75,8 @@
   "config": "O login do Logto não está configurado.",
   "storage": "Permita o armazenamento do navegador para entrar.",
   "resolve": "Fornecer resultado",
-  "resolveHint": "Continue com o resultado fornecido sem repetir o trabalho. Para agentes, insira o texto e deixe sessionId em branco."
+  "resolveHint": "Continue com o resultado fornecido sem repetir o trabalho. Para agentes, insira o texto e deixe sessionId em branco.",
+  "browser.open": "Abrir no navegador",
+  "browser.continue": "Continuar aqui",
+  "browser.help": "Se a página não abrir, selecione “Abrir no navegador” no menu do aplicativo."
 }

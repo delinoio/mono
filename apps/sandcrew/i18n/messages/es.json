@@ -371,5 +371,8 @@
   "userSettings.tabs.label": "Categoría de configuración",
   "userSettings.tabs.all": "Todo",
   "userSettings.tabs.credentials": "Credenciales",
-  "sessions.kpi.loadedOnly": "Solo sesiones cargadas"
+  "sessions.kpi.loadedOnly": "Solo sesiones cargadas",
+  "browser.open": "Abrir en el navegador",
+  "browser.continue": "Continuar aquí",
+  "browser.help": "Si la página no se abre, seleccione «Abrir en el navegador» en el menú de la aplicación."
 }

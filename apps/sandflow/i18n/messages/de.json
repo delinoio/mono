@@ -75,5 +75,8 @@
   "config": "Die Logto-Anmeldung ist nicht konfiguriert.",
   "storage": "Erlauben Sie zum Anmelden den Browserspeicher.",
   "resolve": "Ergebnis eingeben",
-  "resolveHint": "Fahren Sie mit Ihrem Ergebnis fort, ohne die Arbeit zu wiederholen. Geben Sie bei Agenten den Text ein und lassen Sie sessionId leer."
+  "resolveHint": "Fahren Sie mit Ihrem Ergebnis fort, ohne die Arbeit zu wiederholen. Geben Sie bei Agenten den Text ein und lassen Sie sessionId leer.",
+  "browser.open": "Im Browser öffnen",
+  "browser.continue": "Hier fortfahren",
+  "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“."
 }

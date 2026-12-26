@@ -293,5 +293,8 @@
   "organizations.callout": "Um eine neue Organisation zu verknüpfen oder eine Verknüpfung aufzuheben, öffnen Sie deren Abrechnungseinstellungen in {service}.",
   "members.pageDescription": "Personen mit Zugriff auf dieses Abrechnungskonto, dessen Rechnungen und Guthabeneinstellungen.",
   "settings.description": "Kontoname, automatische Aufladung, Guthabenwarnungen und Kontolöschung verwalten.",
-  "invitation.signedInAs": "Angemeldet als {account}."
+  "invitation.signedInAs": "Angemeldet als {account}.",
+  "browser.open": "Im Browser öffnen",
+  "browser.continue": "Hier fortfahren",
+  "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“."
 }

@@ -590,5 +590,8 @@
   "devices.kpi.online": "Online devices",
   "devices.kpi.offline": "Offline devices",
   "devices.kpi.vcpus": "vCPUs in use",
-  "devices.kpi.memory": "Memory in use"
+  "devices.kpi.memory": "Memory in use",
+  "browser.open": "Open in browser",
+  "browser.continue": "Continue here",
+  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu."
 }

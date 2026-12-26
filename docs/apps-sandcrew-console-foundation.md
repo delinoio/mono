@@ -26,6 +26,8 @@ Members of SandRun organizations who sign in with Logto. `owner` and `admin` mem
 
 ## Interfaces and Contracts
 
+Before automatic sign-in, run the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers). Sign-in callbacks stay in the original browser.
+
 ### Routes
 
 | Route ID            | Path                                          | Content                                                                                                                        |

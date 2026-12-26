@@ -38,5 +38,8 @@
   "theme.promptCopiedText": "Copié",
   "theme.promptExpandText": "Développer",
   "theme.promptCollapseText": "Réduire",
-  "nav.darkMode": "Mode sombre"
+  "nav.darkMode": "Mode sombre",
+  "browser.open": "Ouvrir dans le navigateur",
+  "browser.continue": "Continuer ici",
+  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application."
 }
