@@ -29,6 +29,7 @@ node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- <command> [args...
 | `@servers/sandrun-api`    | `servers/sandrun-api`     | `node scripts/dev.mjs`                                 | `/servers/sandrun-api`       |
 | `@servers/sandcrew-api`   | `servers/sandcrew-api`    | `node scripts/dev.mjs`                                 | `/servers/sandcrew-api`      |
 | `@servers/sandflow-api`   | `servers/sandflow-api`    | `node scripts/dev.mjs`                                 | `/servers/sandflow-api`      |
+| `@servers/lino-api`       | `servers/lino-api`        | `node scripts/dev.mjs`                                 | `/servers/lino-api`          |
 | `@apps/accounts`          | `apps/accounts`           | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-accounts`      |
 | `@apps/gateway-cloud`     | `apps/gateway-cloud`      | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-gateway-cloud` |
 | `@apps/ownsand`           | `apps/ownsand`            | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/ownsand`              |
@@ -85,7 +86,7 @@ Without a configured data directory, development requires no PostgreSQL tools. T
 
 ## Server production configuration
 
-The production configuration and secrets of every server under `servers/` are in the Infisical environment `prod`, in the folder that has the name of the package directory, as for development (for example `/servers/accounts-api` for `servers/accounts-api`). The server contract lists the variables. The `deploy-servers` job of the [deployment workflow](repository-workflow-contract.md#deployment-workflow) reads the folder when it deploys the server and delivers it to the selected target. OwnSand, SandFlow use separate VPS environment snapshots. The [Fly Machines](repository-workflow-contract.md#fly-machines) deployment replaces each dedicated app’s secrets from the folder, removing names absent from Infisical. Keep `FLY_*` names out of those folders because Fly sets them. Never add independent app secrets in the dashboard.
+The production configuration and secrets of every server under `servers/` are in the Infisical environment `prod`, in the folder that has the name of the package directory, as for development (for example `/servers/accounts-api` for `servers/accounts-api`). The server contract lists the variables. The `deploy-servers` job of the [deployment workflow](repository-workflow-contract.md#deployment-workflow) reads the folder when it deploys the server and delivers it to the selected target. OwnSand, SandFlow and Lino use separate VPS environment snapshots. The [Fly Machines](repository-workflow-contract.md#fly-machines) deployment replaces each dedicated app’s secrets from the folder, removing names absent from Infisical. Keep `FLY_*` names out of those folders because Fly sets them. Never add independent app secrets in the dashboard.
 
 Rules:
 
@@ -98,7 +99,7 @@ Rules:
 
 ## Workflow and assistant credentials
 
-[SandFlow](servers-sandflow-api-foundation.md) needs a Postgres database and Logto application. Store the service credentials in `/servers/sandflow-api`. Grant the delegated SandRun and SandCrew scopes only to the server.
+[SandFlow](servers-sandflow-api-foundation.md) and [Lino](servers-lino-api-foundation.md) each need their own Postgres database and Logto application. Store the service credentials in `/servers/sandflow-api` and `/servers/lino-api`, respectively. Give SandFlow the delegated SandRun and SandCrew scopes and give Lino only the read-only SandCrew scope from the [authentication contract](repository-auth-contract.md). Do not put the machine credentials in a console or desktop build. Keep telemetry settings in each server's own folder.
 
 ## Billing integration credentials
 
@@ -164,4 +165,4 @@ The [Gateway console package](apps-delino-gateway-contract.md#build-and-test) al
 - On POSIX, portless forwards SIGINT, SIGTERM and SIGHUP to the app's process group and waits for the app to exit. Use Ctrl-C on root `pnpm dev` or on `pnpm --filter <app> dev` to stop the development server. When Turbo itself receives SIGTERM, which happens on Ctrl-C of `pnpm exec turbo run dev`, it sends SIGKILL to the task process group immediately after SIGINT. If that kills portless before it forwards the signal, the development server can keep running outside the task group.
   - For a proxied launch, run `pnpm --filter @apps/delino-docs exec portless prune` (any of these apps works) with the original portless state directory. If the launch used `PORTLESS_STATE_DIR`, set it to the same resolved absolute path for prune. Prune uses stale route records in that directory to find and stop recorded app process groups.
   - For a bypassed launch, find the listener on the app's fixed loopback port in the table above. For `delino-docs`, run `lsof -nP -iTCP:13500 -sTCP:LISTEN` and find the PID for `127.0.0.1:13500`. Set `pid` to that PID. Use `ps -p "$pid" -o command=` and `lsof -a -p "$pid" -d cwd` to verify that it is the development server for the intended app and checkout. Once verified, run `kill -TERM "$pid"`. Check that the listener has exited before retrying the development command. Bypass creates no route record, so prune cannot find the listener even with the original state directory. The `--force` flag changes the signal from SIGTERM to SIGKILL for recorded groups.
-- `delidev` does not use portless: the Tauri `build.devUrl` and physical Android and iOS devices (`TAURI_DEV_HOST`) need its fixed address. The Accounts, OwnSand, SandRun, SandCrew and SandFlow API servers also run without Portless. `ownsand-api` needs HTTP/2 without TLS (h2c) and UDP for STUN, `sandrun-api` serves h2c too, and the portless proxy connects to backends over HTTP/1.1 and serves HTTP only.
+- `delidev` does not use portless: the Tauri `build.devUrl` and physical Android and iOS devices (`TAURI_DEV_HOST`) need its fixed address. The Accounts, OwnSand, SandRun, SandCrew, Lino and SandFlow API servers also run without Portless. `ownsand-api` needs HTTP/2 without TLS (h2c) and UDP for STUN, `sandrun-api` serves h2c too, and the portless proxy connects to backends over HTTP/1.1 and serves HTTP only.

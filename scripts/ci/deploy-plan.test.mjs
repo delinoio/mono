@@ -1725,7 +1725,7 @@ test("repository deployables use the documented targets", () => {
   const result = plan(status(...all), packages);
   assert.deepEqual(
     result.servers.map((d) => d.target),
-    ["fly", "fly", "vps", "fly", "fly", "vps"],
+    ["fly", "fly", "vps", "fly", "fly", "vps", "vps"],
   );
   assert.deepEqual(
     result.servers.map((d) => [
@@ -1779,6 +1779,14 @@ test("repository deployables use the documented targets", () => {
         "none",
       ],
       [
+        "@servers/lino-api",
+        "lino-api",
+        "lino.api.delino.io",
+        "8080",
+        "h2c",
+        "none",
+      ],
+      [
         "@servers/sandflow-api",
         "sandflow-api",
         "sandflow.api.delino.io",
@@ -1805,6 +1813,11 @@ test("repository deployables use the documented targets", () => {
     packages.find((p) => p.manifest.name === "@servers/sandcrew-api").manifest
       .deploy.needs,
     ["@servers/sandrun-api"],
+  );
+  assert.deepEqual(
+    packages.find((p) => p.manifest.name === "@servers/lino-api").manifest
+      .deploy.needs,
+    ["@servers/sandcrew-api"],
   );
   assert.deepEqual(
     packages.find((p) => p.manifest.name === "@servers/sandflow-api").manifest
