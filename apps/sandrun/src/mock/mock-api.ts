@@ -156,8 +156,6 @@ import { getVerifiedCodexGuestOses } from "../verified-codex-guest-oses.ts";
 export const MOCK_USER = "mock-user-owner";
 /** A seeded invitation secret that joins the Contoso organization. */
 export const MOCK_INVITATION_SECRET = "sri_mock_contoso_invitation";
-/** The GitHub numeric installation ID that the mock GitHub callback uses. */
-export const MOCK_GITHUB_INSTALLATION_ID = 51_000_001n;
 /** The origin of the mock OpenAI webhook URLs. */
 export const MOCK_API_ORIGIN = "https://sandrun.api.delino.io";
 
