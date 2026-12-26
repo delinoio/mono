@@ -36,7 +36,7 @@ func interruptBeforeFirstChunk(t *testing.T, h *harness, req *ownsandv1.WriteFil
 	defer func() { stageLink = original }()
 	stop := errors.New("simulated helper exit")
 	var intent writeRecord
-	stageLink = func(seed, staging string) error {
+	stageLink = func(seed string, pinned *os.File, staging string) error {
 		var err error
 		intent, err = readWriteRecord(h.srv.writes.recordPath(req.GetWriteId()))
 		if err != nil {
@@ -343,11 +343,11 @@ func TestWriteReservationOnDifferentVolume(t *testing.T) { //nolint:paralleltest
 	fallback := filepath.Join(parent, h.srv.writes.reservationName)
 	original := stageLink
 	defer func() { stageLink = original }()
-	stageLink = func(seed, staging string) error {
+	stageLink = func(seed string, pinned *os.File, staging string) error {
 		if filepath.Dir(filepath.Dir(seed)) == primary {
 			return writeVolumeMismatch
 		}
-		return original(seed, staging)
+		return original(seed, pinned, staging)
 	}
 	if _, errd := h.write(req); errd != nil {
 		t.Fatal(errd)
@@ -438,14 +438,14 @@ func TestWriteIntentDirectorySyncBeforeStaging(t *testing.T) { //nolint:parallel
 				}
 				return originalSync(d)
 			}
-			stageLink = func(seed, staging string) error {
+			stageLink = func(seed string, pinned *os.File, staging string) error {
 				// Three durable saves (intent, directory identity, file
 				// identity) precede the staging link.
 				if syncs != 3 {
 					t.Errorf("directory syncs before staging = %d; want 3", syncs)
 				}
 				linked++
-				return originalLink(seed, staging)
+				return originalLink(seed, pinned, staging)
 			}
 			_, err := h.srv.writes.apply(req)
 			if fail {
@@ -499,7 +499,7 @@ func TestWriteIntentDirectorySyncFailureKeepsCleanupWhenRecordRemovalFails(t *te
 		}
 		return originalRemove(name)
 	}
-	stageLink = func(string, string) error {
+	stageLink = func(string, *os.File, string) error {
 		t.Error("staging link created after failed intent save")
 		return nil
 	}

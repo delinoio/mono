@@ -19,31 +19,27 @@ import (
 // path would treat it as already removed and leave the link behind. Cleanup
 // through the pinned directory still reaches it.
 //
-// The handle is opened after the link exists, so it can belong to another
-// directory if the destination moved in between. The identity of the staging
-// file inside the handle proves that it belongs to the directory that holds
-// the link; otherwise the write keeps the path-based cleanup. It runs with e
-// locked and the staging link created.
-func (m *writeManager) pinStagingDir(e *writeEntry, parent string) {
-	if e.identity == nil {
-		return
-	}
+// The handle is opened before the link exists and linkStaging creates the link
+// in it, so there is no interval in which a move separates the two. A write
+// whose directory cannot be opened fails before it creates the link. It runs
+// with e locked.
+func (m *writeManager) pinStagingDir(e *writeEntry, parent string) error {
 	dir, err := openStagingParent(parent)
 	if err != nil {
-		m.logger.Warn("pin write staging directory failed", "write_id", e.id, "error", sanitizedError(err))
-		return
-	}
-	_, name := splitTarget(e.tmp)
-	current, err := identityAt(int(dir.Fd()), name)
-	if err == nil && current != *e.identity {
-		err = os.ErrNotExist
-	}
-	if err != nil {
-		dir.Close()
-		m.logger.Warn("write staging directory changed before it was pinned", "write_id", e.id, "error", sanitizedError(err))
-		return
+		return err
 	}
 	e.stageDir = dir
+	return nil
+}
+
+// linkStaging creates the staging name in the pinned directory dir as a hard
+// link to seed. It never replaces an existing entry.
+func linkStaging(seed string, dir *os.File, staging string) error {
+	_, name := splitTarget(staging)
+	if err := unix.Linkat(unix.AT_FDCWD, seed, int(dir.Fd()), name, 0); err != nil {
+		return &os.LinkError{Op: "link", Old: seed, New: staging, Err: err}
+	}
+	return nil
 }
 
 func openStagingParent(path string) (*os.File, error) {

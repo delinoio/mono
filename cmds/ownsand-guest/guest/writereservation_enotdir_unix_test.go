@@ -30,11 +30,11 @@ func TestWriteRecoveryRetiresAcquisitionIntentBelowRegularFile(t *testing.T) { /
 	originalLink, originalIdentity := stageLink, reservationIdentityOfFile
 	defer func() { stageLink, reservationIdentityOfFile = originalLink, originalIdentity }()
 	primary := h.srv.writes.reservationDir
-	stageLink = func(seed, staging string) error {
+	stageLink = func(seed string, pinned *os.File, staging string) error {
 		if filepath.Dir(filepath.Dir(seed)) == primary {
 			return writeVolumeMismatch
 		}
-		return originalLink(seed, staging)
+		return originalLink(seed, pinned, staging)
 	}
 	stop := errors.New("simulated helper exit")
 	var intent writeRecord
