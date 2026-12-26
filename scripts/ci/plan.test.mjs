@@ -276,7 +276,7 @@ test("every shared fixture input selects tests", async (t) => {
     "scripts/dev/with-infisical.mjs",
     "scripts/dev/with-infisical.test.mjs",
     "turbo.json",
-    "apps/delino-accounts/turbo.json",
+    "apps/accounts/turbo.json",
     "servers/accounts-api/turbo.json",
     "packages/delino-ui/turbo.json",
   ]) {
@@ -492,7 +492,7 @@ test("deleted and renamed turbo.json files select fixtures", (t) => {
 
 test("workspace package manifests select fixtures", async (t) => {
   for (const path of [
-    "apps/delino-accounts/package.json",
+    "apps/accounts/package.json",
     "apps/delino-docs/package.json",
     "apps/delino-site/package.json",
     "servers/accounts-api/package.json",
@@ -529,10 +529,10 @@ test("deleted and renamed workspace manifests select fixtures", (t) => {
 
 test("only direct workspace package manifests select fixtures", (t) => {
   const f = fixture(t);
-  f.write("apps/delino-accounts/src/package.json");
-  f.write("apps/delino-accounts/src/index.css");
+  f.write("apps/accounts/src/package.json");
+  f.write("apps/accounts/src/index.css");
   f.write("apps/package.json");
-  f.write("apps/delino-accounts/package.json.example");
+  f.write("apps/accounts/package.json.example");
   f.write("cmds/example/package.json");
   f.write("docs/package.json");
   f.write("protos/delino/package.json");
@@ -1346,11 +1346,11 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
   f.write("protos/AGENTS.md");
   f.write("protos/delino/ownsand/README.md");
   f.write("protos/delino/ownsand/v1/notes_pb.md");
-  f.write("apps/delino-accounts/package.json");
+  f.write("apps/accounts/package.json");
   f.write("docs/buf.yaml");
   f.write("packages/ownsand-sdk-example/src/client.ts");
   f.write("packages/delino-ui/package.json");
-  f.write("apps/delino-accounts/src/App.tsx");
+  f.write("apps/accounts/src/App.tsx");
   f.write("rstest.config.ts");
   f.write("servers/ownsand-api/README.md");
   // Only the ownsand-api launcher is a Go input: its test runs against a
@@ -1541,7 +1541,7 @@ test("deleted Rust files still select Rust checks", (t) => {
 
 test("app paths and shared workspace inputs select e2e suites", async (t) => {
   for (const path of [
-    "apps/delino-accounts/src/App.tsx",
+    "apps/accounts/src/App.tsx",
     "apps/delino-docs/docs/guide/introduction.md",
     "apps/delino-site/e2e.config.ts",
     "packages/delino-auth/src/index.ts",
@@ -1745,7 +1745,7 @@ test("the e2e workspace alias comparison uses target directories", () => {
 
 test("workspace package paths and root task inputs select workspace tasks", async (t) => {
   for (const path of [
-    "apps/delino-accounts/src/App.tsx",
+    "apps/accounts/src/App.tsx",
     "packages/delino-ui/src/slider.tsx",
     "packages/ownsand-sdk/rstest.config.ts",
     "servers/accounts-api/scripts/dev.test.mjs",

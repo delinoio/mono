@@ -110,7 +110,7 @@ const expectedPassThroughEnv = {
     "USAGE_SERVICE_CLIENTS",
     "WEB_ORIGIN",
   ],
-  "@apps/delino-accounts#dev": [
+  "@apps/accounts#dev": [
     "PORTLESS",
     "PORTLESS_*",
     "PUBLIC_API_ORIGIN",
@@ -436,7 +436,7 @@ test("workspace glob comments preserve the app configs and dev tasks", async (t)
       );
       for (const directory of [
         "apps/delidev",
-        "apps/delino-accounts",
+        "apps/accounts",
         "apps/delino-docs",
         "apps/delino-site",
         "apps/gateway",
@@ -524,9 +524,9 @@ test("removing a pass-through entry fails and names the dev task", async (t) => 
       taskId: "@servers/ownsand-api#dev",
     },
     {
-      path: "apps/delino-accounts/turbo.json",
+      path: "apps/accounts/turbo.json",
       entry: "PUBLIC_API_ORIGIN",
-      taskId: "@apps/delino-accounts#dev",
+      taskId: "@apps/accounts#dev",
     },
     {
       path: "apps/ownsand/turbo.json",

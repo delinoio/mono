@@ -10,7 +10,7 @@ Provide one place where Delino users manage their account information and their 
 
 ## Domain Ownership Map
 
-- `apps/delino-accounts/`: Rsbuild React web app served at `https://accounts.delino.io`.
+- `apps/accounts/`: Rsbuild React web app served at `https://accounts.delino.io`.
 - `servers/accounts-api/`: Go API server served at `https://accounts.api.delino.io`.
 - `protos/delino/accounts/`: Connect RPC schemas for the account and billing APIs, in the protobuf package `delino.accounts.v1`.
 
@@ -28,7 +28,7 @@ The project has two deployables. The web app is a static single-page application
 
 | Component ID          | Path                    | Production origin                |
 | --------------------- | ----------------------- | -------------------------------- |
-| `delino-accounts-web` | `apps/delino-accounts/` | `https://accounts.delino.io`     |
+| `delino-accounts-web` | `apps/accounts/`        | `https://accounts.delino.io`     |
 | `accounts-api`        | `servers/accounts-api/` | `https://accounts.api.delino.io` |
 
 - The web app calls the API server only through its absolute origin. The web app reads the origin from `PUBLIC_API_ORIGIN` and uses `https://accounts.api.delino.io` when the value is not set. The web app must not import source from `servers/`.

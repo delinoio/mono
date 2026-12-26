@@ -47,62 +47,7 @@ importers:
         specifier: 4.154.0
         version: 4.154.0
 
-  apps/delidev:
-    dependencies:
-      '@tanstack/react-query':
-        specifier: 5.106.1
-        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
-      '@tauri-apps/api':
-        specifier: 3.0.0-alpha.4
-        version: 3.0.0-alpha.4
-      delino-ui:
-        specifier: workspace:*
-        version: link:../../packages/delino-ui
-      react:
-        specifier: 19.3.1
-        version: 19.3.1
-      react-dom:
-        specifier: 19.3.1
-        version: 19.3.1(react@19.3.1)
-    devDependencies:
-      '@rsbuild/core':
-        specifier: 2.3.10
-        version: 2.3.10
-      '@rsbuild/plugin-react':
-        specifier: 2.1.1
-        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
-      '@rstest/core':
-        specifier: 0.12.6
-        version: 0.12.6(happy-dom@21.0.4)
-      '@tauri-apps/cli':
-        specifier: 3.0.0-alpha.7
-        version: 3.0.0-alpha.7
-      '@testing-library/dom':
-        specifier: 10.4.2
-        version: 10.4.2
-      '@testing-library/react':
-        specifier: 16.3.3
-        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@types/node':
-        specifier: 24.19.4
-        version: 24.19.4
-      '@types/react':
-        specifier: 19.3.4
-        version: 19.3.4
-      '@types/react-dom':
-        specifier: 19.3.0
-        version: 19.3.0(@types/react@19.3.4)
-      delino-i18n:
-        specifier: workspace:*
-        version: link:../../packages/delino-i18n
-      happy-dom:
-        specifier: 21.0.4
-        version: 21.0.4
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
-  apps/delino-accounts:
+  apps/accounts:
     dependencies:
       '@bufbuild/protobuf':
         specifier: 2.16.0
@@ -180,6 +125,61 @@ importers:
       portless:
         specifier: 0.18.1
         version: 0.18.1
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
+  apps/delidev:
+    dependencies:
+      '@tanstack/react-query':
+        specifier: 5.106.1
+        version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
+      '@tauri-apps/api':
+        specifier: 3.0.0-alpha.4
+        version: 3.0.0-alpha.4
+      delino-ui:
+        specifier: workspace:*
+        version: link:../../packages/delino-ui
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+    devDependencies:
+      '@rsbuild/core':
+        specifier: 2.3.10
+        version: 2.3.10
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.10)(@rspack/core@2.3.7(@swc/helpers@0.5.24))
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(happy-dom@21.0.4)
+      '@tauri-apps/cli':
+        specifier: 3.0.0-alpha.7
+        version: 3.0.0-alpha.7
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/node':
+        specifier: 24.19.4
+        version: 24.19.4
+      '@types/react':
+        specifier: 19.3.4
+        version: 19.3.4
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.4)
+      delino-i18n:
+        specifier: workspace:*
+        version: link:../../packages/delino-i18n
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
       typescript:
         specifier: 6.0.3
         version: 6.0.3
