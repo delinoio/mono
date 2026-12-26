@@ -622,6 +622,17 @@ func validSTUNURL(u string) bool {
 	if !strings.HasPrefix(u, "stun:") || strings.ContainsAny(u, "/?#") {
 		return false
 	}
+	// Workaround: pion/stun v3.1.7 ParseURI recurses without end when a
+	// bracket group is followed by anything other than ":port" or the end of
+	// the URL, because it adds the default port and parses again while the
+	// port still counts as missing. Reject such a URL before parsing. Remove
+	// this check when the pinned Pion version returns an error for
+	// "stun:[::1]x".
+	if rest, bracketed := strings.CutPrefix(u, "stun:["); bracketed {
+		if _, after, closed := strings.Cut(rest, "]"); closed && after != "" && !strings.HasPrefix(after, ":") {
+			return false
+		}
+	}
 	uri, err := pionstun.ParseURI(u)
 	if err != nil || uri.Scheme != pionstun.SchemeTypeSTUN {
 		return false
