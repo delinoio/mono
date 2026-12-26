@@ -4,7 +4,7 @@ Sus usuarios no tienen por qué conocer `byoa`. Incluya el ejecutable en su apli
 
 ## Archivos para cada plataforma {#files}
 
-Descargue los archivos de la [versión `byoa@0.2.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0). Tauri necesita un ejecutable para cada destino de Rust para el que usted compile. Su nombre se compone del nombre del sidecar, un guion y el destino.
+Descargue los archivos de la [versión `byoa@0.2.2`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.2). Tauri necesita un ejecutable para cada destino de Rust para el que usted compile. Su nombre se compone del nombre del sidecar, un guion y el destino.
 
 | Archivo de la versión    | Destino de Rust             | Nombre en `src-tauri/binaries/`           |
 | ------------------------ | --------------------------- | ----------------------------------------- |
@@ -25,7 +25,7 @@ Este script descarga el ejecutable para una plataforma, lo verifica y lo coloca 
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=0.2.0
+version=0.2.2
 name=my-app-byoa
 target=${1:-$(rustc --print host-tuple)}
 

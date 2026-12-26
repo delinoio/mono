@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` 通过标准输入和标准输出为应用程序提供服务。如果不使用 Tauri，例如在 Electron、编辑器扩展或用其他语言编写的程序中，可以直接使用此协议。
 
-协议版本为 `1.0`。消息的包名为 `delino.byoa.v1`。[消息定义](https://github.com/delinoio/mono/tree/byoa%400.2.0/protos/delino/byoa/v1)采用 Protocol Buffers 文件格式。
+协议版本为 `1.0`。消息的包名为 `delino.byoa.v1`。[消息定义](https://github.com/delinoio/mono/tree/byoa%400.2.2/protos/delino/byoa/v1)采用 Protocol Buffers 文件格式。
 
 ## 启动服务器
 
@@ -53,7 +53,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
-< {"requestId":"1","hello":{"protocolVersion":{"major":1},"byoaVersion":"0.2.0"}}
+< {"requestId":"1","hello":{"protocolVersion":{"major":1},"byoaVersion":"0.2.2"}}
 > {"id":"2","startRun":{"agent":"AGENT_CLAUDE_CODE","prompt":"Run the tests","workingDirectory":"/home/user/project","permissionMode":"PERMISSION_MODE_ASK"}}
 < {"requestId":"2","runEvent":{"sequence":1,"time":"2026-12-25T03:34:19.862807Z","started":{"sessionId":"3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10","model":"claude-sonnet"}}}
 < {"requestId":"2","runEvent":{"sequence":2,"time":"2026-12-25T03:34:19.863Z","messageChunk":{"textId":"m1#0","text":"I will run the tests."}}}

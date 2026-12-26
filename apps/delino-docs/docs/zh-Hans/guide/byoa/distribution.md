@@ -4,7 +4,7 @@
 
 ## 各平台所需的文件 {#files}
 
-从 [`byoa@0.2.0` 发布页](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0)下载文件。对于您构建的每个 Rust 目标平台，Tauri 都需要一个可执行文件。文件名由边车程序名称、连字符和目标平台标识符组成。
+从 [`byoa@0.2.2` 发布页](https://github.com/delinoio/mono/releases/tag/byoa%400.2.2)下载文件。对于您构建的每个 Rust 目标平台，Tauri 都需要一个可执行文件。文件名由边车程序名称、连字符和目标平台标识符组成。
 
 | 发布文件                 | Rust 目标平台               | 在 `src-tauri/binaries/` 中的文件名       |
 | ------------------------ | --------------------------- | ----------------------------------------- |
@@ -25,7 +25,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=0.2.0
+version=0.2.2
 name=my-app-byoa
 target=${1:-$(rustc --print host-tuple)}
 

@@ -2,7 +2,7 @@
 
 `byoa serve --stdio`는 표준 입력과 표준 출력을 통해 애플리케이션에 서비스를 제공합니다. Electron, 편집기 확장 프로그램 또는 다른 언어로 작성한 프로그램 등에서 Tauri를 사용하지 않는 경우 프로토콜을 직접 사용하세요.
 
-프로토콜 버전은 `1.0`입니다. 메시지의 패키지 이름은 `delino.byoa.v1`입니다. [메시지 정의](https://github.com/delinoio/mono/tree/byoa%400.2.0/protos/delino/byoa/v1)는 Protocol Buffers 파일로 작성되어 있습니다.
+프로토콜 버전은 `1.0`입니다. 메시지의 패키지 이름은 `delino.byoa.v1`입니다. [메시지 정의](https://github.com/delinoio/mono/tree/byoa%400.2.2/protos/delino/byoa/v1)는 Protocol Buffers 파일로 작성되어 있습니다.
 
 ## 서버 시작
 
@@ -53,7 +53,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
-< {"requestId":"1","hello":{"protocolVersion":{"major":1},"byoaVersion":"0.2.0"}}
+< {"requestId":"1","hello":{"protocolVersion":{"major":1},"byoaVersion":"0.2.2"}}
 > {"id":"2","startRun":{"agent":"AGENT_CLAUDE_CODE","prompt":"Run the tests","workingDirectory":"/home/user/project","permissionMode":"PERMISSION_MODE_ASK"}}
 < {"requestId":"2","runEvent":{"sequence":1,"time":"2026-12-25T03:34:19.862807Z","started":{"sessionId":"3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10","model":"claude-sonnet"}}}
 < {"requestId":"2","runEvent":{"sequence":2,"time":"2026-12-25T03:34:19.863Z","messageChunk":{"textId":"m1#0","text":"I will run the tests."}}}

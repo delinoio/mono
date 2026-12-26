@@ -53,7 +53,7 @@ El plugin solo es compatible con Tauri `3.0.0-alpha.7`. Use las versiones exacta
    tauri = "=3.0.0-alpha.7"
    tauri-runtime-wry = "=3.0.0-alpha.7"
    tauri-plugin-opener = "=3.0.0-alpha.3"
-   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.0" }
+   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.2" }
    ```
 
    El plugin no está disponible en crates.io, por lo que Cargo lo obtiene de Git.
@@ -73,7 +73,7 @@ La aplicación incluye su propio ejecutable `byoa`, por lo que los usuarios no t
    ```sh
    mkdir -p src-tauri/binaries
    curl -fL -o src-tauri/binaries/my-app-byoa-aarch64-apple-darwin \
-     https://github.com/delinoio/mono/releases/download/byoa%400.2.0/byoa-darwin-arm64
+     https://github.com/delinoio/mono/releases/download/byoa%400.2.2/byoa-darwin-arm64
    chmod +x src-tauri/binaries/my-app-byoa-aarch64-apple-darwin
    ```
 

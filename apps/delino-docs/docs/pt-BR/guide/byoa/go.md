@@ -13,10 +13,10 @@ Um programa em Go pode executar os agentes diretamente, sem o comando `byoa`. Os
 
 ## Instalação
 
-O módulo não tem uma tag de versão que o Go possa usar. Use o commit de uma versão lançada. Este é o commit de `byoa@0.2.0`:
+O módulo não tem uma tag de versão que o Go possa usar. Use o commit de uma versão lançada. Este é o commit de `byoa@0.2.2`:
 
 ```sh
-go get github.com/delinoio/mono/go/byoa/claude@6151ba44bf61d237d93e243b624d126a8fdd4923
+go get github.com/delinoio/mono/go/byoa/claude@4adbb3572a93fb4ec5d3690fa0311386b5da5909
 ```
 
 Você precisa do Go 1.26.1 ou posterior. Os pacotes podem mudar sem aviso prévio em um commit posterior, por isso, consulte as alterações antes de atualizar.

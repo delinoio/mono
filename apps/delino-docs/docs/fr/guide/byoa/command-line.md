@@ -4,7 +4,7 @@ La commande `byoa` permet d’afficher les agents de programmation installés su
 
 ## Installation
 
-Téléchargez l’exécutable pour votre plateforme depuis la [version `byoa@0.2.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0). Il n’existe aucun paquet pour Homebrew, npm ou tout autre gestionnaire de paquets.
+Téléchargez l’exécutable pour votre plateforme depuis la [version `byoa@0.2.2`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.2). Il n’existe aucun paquet pour Homebrew, npm ou tout autre gestionnaire de paquets.
 
 | Plateforme        | Fichier                  |
 | ----------------- | ------------------------ |
@@ -20,8 +20,8 @@ Sous macOS ou Linux :
 1. Téléchargez le fichier et `SHA256SUMS`. Cet exemple concerne Linux sur `amd64` :
 
    ```sh
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/byoa-linux-amd64
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/SHA256SUMS
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.2/byoa-linux-amd64
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.2/SHA256SUMS
    ```
 
 2. Vérifiez le téléchargement. Sous Linux :
@@ -51,7 +51,7 @@ Sous macOS ou Linux :
    byoa version
    ```
 
-   La commande affiche `0.2.0`.
+   La commande affiche `0.2.2`.
 
 Sous Windows, renommez le fichier en `byoa.exe` et déplacez-le dans un répertoire de votre `PATH`. Les fichiers pour macOS sont signés et notariés. Les fichiers pour Windows ne sont pas signés. Windows peut donc afficher un avertissement avant le premier lancement.
 

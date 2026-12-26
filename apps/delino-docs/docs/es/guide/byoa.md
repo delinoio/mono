@@ -43,7 +43,7 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 
 ## Limitaciones actuales
 
-- La versión actual de BYOA es la `0.2.0`.
+- La versión actual de BYOA es la `0.2.2`.
 - Las aplicaciones móviles no pueden usar el plugin porque no pueden iniciar `byoa`.
 - BYOA no instala ni actualiza agentes. Los componentes de React muestran al usuario el comando de instalación.
 - BYOA no tiene un campo para introducir una clave de API. Si un agente ya usa una clave de API, funciona con BYOA y este indica que la usa.
