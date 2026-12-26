@@ -414,7 +414,10 @@ function* inlineDocumentLinks(text, scan) {
     if (
       ((type === "definition" && !imageOnly) ||
         (type === "inline" && kind === "link")) &&
-      /^\/(?!\/)/u.test(destination)
+      // Classify the destination that a renderer reads: the written text can
+      // spell the first slash as `\/`, `&#47;` or `&sol;`, and a written `/`
+      // can start a `//` URL.
+      /^\/(?!\/)/u.test(markdownDestinationText(destination))
     )
       yield { start, end, destination, syntax: DestinationSyntax.Markdown };
   }
