@@ -209,8 +209,6 @@ func (c *Control) Run(ctx context.Context) {
 	wg.Wait()
 }
 
-func (c *Control) held() bool { return c.S.Lease != nil && c.S.Lease.Held() }
-
 func (c *Control) runEvents(ctx context.Context) {
 	t := time.NewTicker(c.S.Timing.EventPoll)
 	defer t.Stop()

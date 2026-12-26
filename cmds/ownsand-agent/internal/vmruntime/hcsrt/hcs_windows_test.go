@@ -311,10 +311,10 @@ func TestSystemPauseResumeClassifyTheDeadlineBoundWait(t *testing.T) {
 // calls fn for each slice; the fake clock advances by the length of the slice
 // unless fn changes it.
 type fakeNativeOps struct {
-	creates, closes, calls int
-	closed                 map[uintptr]int
-	clock                  time.Time
-	slices                 []time.Duration
+	creates, closes int
+	closed          map[uintptr]int
+	clock           time.Time
+	slices          []time.Duration
 }
 
 func installFakeNativeOps(t *testing.T, wait func(f *fakeNativeOps, timeout time.Duration) opWaitResult) *fakeNativeOps {

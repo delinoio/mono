@@ -78,12 +78,6 @@ func (b *Bridge) stopAdapter(a agent.Agent) {
 	b.stopOnce.Do(a.Stop)
 }
 
-func (b *Bridge) stopAgent() {
-	if a := b.currentAgent(); a != nil {
-		b.stopAdapter(a)
-	}
-}
-
 // waitAgentDone waits until a's process ended, at most stopTimeout. It
 // reports whether the agent ended. Callers go through stopAndWait, which
 // runs it once.

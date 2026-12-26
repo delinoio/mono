@@ -18,7 +18,6 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -301,12 +300,4 @@ func (s *Server) reports(ctx context.Context, name string) ([]connect.Report, er
 		out[i].NextSteps = s.steps(out[i].NextSteps)
 	}
 	return out, err
-}
-
-func names[T any](items []T, name func(T) string) string {
-	var out []string
-	for _, item := range items {
-		out = append(out, name(item))
-	}
-	return strings.Join(out, ", ")
 }

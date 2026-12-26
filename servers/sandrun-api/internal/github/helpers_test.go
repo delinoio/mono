@@ -157,7 +157,6 @@ type ghWorld struct {
 type worldOpts struct {
 	unconfigured   bool
 	manualDispatch bool
-	warm           int32
 	// labelClaimTimeout overrides the label claim cleanup budget when set.
 	labelClaimTimeout time.Duration
 	// surplusAckTimeout overrides the surplus acknowledgment budget when set.
