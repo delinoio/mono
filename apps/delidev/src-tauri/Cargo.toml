@@ -59,7 +59,7 @@ zeroize = { version = "1", features = ["serde"] }
 # the system webview through `tauri-runtime-wry`. They also cannot start the
 # `byoa` command, and the stores update them.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-byoa = { path = "../../../oss/byoa/tauri-plugin" }
+tauri-plugin-byoa = { path = "../../../crates/tauri-plugin-byoa" }
 tauri-plugin-updater = { version = "=3.0.0-alpha.3" }
 tauri-runtime-cef = { version = "=3.0.0-alpha.8", features = ["devtools"] }
 

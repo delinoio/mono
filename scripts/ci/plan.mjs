@@ -434,7 +434,7 @@ export function isRustInput(path) {
     rustInputs.has(path) ||
     path.endsWith(".rs") ||
     /(^|\/)Cargo\.(toml|lock)$/.test(path) ||
-    /(^|\/)(src-tauri|tauri-plugin)\//.test(path)
+    /(^|\/)src-tauri\/|^crates\/tauri-plugin-[^/]+\//.test(path)
   );
 }
 
@@ -458,7 +458,7 @@ export function isDelidevBuildInput(path) {
     // The Go packages and the generated protocol of the `byoa` command.
     (/^(?:go\/byoa|internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
       !path.endsWith("_test.go")) ||
-    (/^(?:apps\/delidev|cmds\/byoa|oss\/byoa)\//.test(path) &&
+    (/^(?:apps\/delidev|cmds\/byoa|crates\/tauri-plugin-byoa)\//.test(path) &&
       !/\.md$|\.test\.mjs$|_test\.go$/.test(path))
   );
 }

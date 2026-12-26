@@ -240,7 +240,7 @@ test("the byoa release covers the Go code of BYOA only", () => {
   for (const path of [
     "packages/byoa-react/src/index.ts",
     "packages/byoa-tauri/package.json",
-    "oss/byoa/tauri-plugin/src/lib.rs",
+    "crates/tauri-plugin-byoa/src/lib.rs",
   ]) {
     assert.deepEqual(problems(path), []);
   }

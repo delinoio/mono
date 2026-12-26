@@ -4,7 +4,7 @@
 
 This contract owns the Tauri integration of [`byoa`](project-byoa.md) (Apache-2.0):
 
-- `byoa-tauri-rs`: the Rust crate `tauri-plugin-byoa` at `oss/byoa/tauri-plugin/`.
+- `byoa-tauri-rs`: the Rust crate `tauri-plugin-byoa` at `crates/tauri-plugin-byoa/`.
 - `byoa-tauri`: the npm package `@delino/byoa-tauri` at `packages/byoa-tauri/`.
 
 The two parts are one interface between Rust and the web content, so they change together.

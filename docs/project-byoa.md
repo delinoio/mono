@@ -25,7 +25,7 @@ A `planned` path changes to an actual path in the change that creates it.
 - `cmds/byoa/`: the Go command.
 - `packages/byoa-react/`: the npm package `@delino/byoa-react`.
 - `packages/byoa-tauri/`: the npm package `@delino/byoa-tauri`.
-- `oss/byoa/`: the Rust crate `tauri-plugin-byoa`.
+- `crates/tauri-plugin-byoa/`: the Rust crate `tauri-plugin-byoa`.
 
 | Component ID    | Artifact                | Kind        | Responsibility                                                                         | Status |
 | --------------- | ----------------------- | ----------- | -------------------------------------------------------------------------------------- | ------ |
