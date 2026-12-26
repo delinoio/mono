@@ -793,7 +793,11 @@ export function guardedFetch(
       body = body.pipeThrough(
         new TransformStream<Uint8Array, Uint8Array>({
           transform(chunk, controller) {
-            registry.notify(activityId);
+            // An empty chunk carries no response byte, so it must not move
+            // the idle deadline.
+            if (chunk.byteLength > 0) {
+              registry.notify(activityId);
+            }
             controller.enqueue(chunk);
           },
         }),
