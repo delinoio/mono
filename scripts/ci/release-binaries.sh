@@ -234,6 +234,11 @@ write_notices() (
       exit 1
     fi
     cat "$work/nested-license-paths" >> "$work/license-paths"
+    # A process substitution would hide the exit status of this sort.
+    if ! sort -z "$work/license-paths" > "$work/sorted-license-paths"; then
+      echo "::error::Could not sort the license files for module $module $version that $name links." >&2
+      exit 1
+    fi
     while IFS= read -r -d '' file; do
       {
         echo
@@ -243,7 +248,7 @@ write_notices() (
         echo
         cat -- "$module_dir/$file"
       } >> "$work/THIRD-PARTY-LICENSES.txt"
-    done < <(sort -z "$work/license-paths")
+    done < "$work/sorted-license-paths"
   done 3< "$work/sorted-modules"
   mv -- "$work/THIRD-PARTY-LICENSES.txt" "$out/THIRD-PARTY-LICENSES.txt"
 )

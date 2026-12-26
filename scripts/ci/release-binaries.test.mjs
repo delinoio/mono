@@ -650,12 +650,22 @@ if [[ "$STUB_PARTIAL_NOTICE_OUTPUT" == 1 ]]; then head -n 1 -- "$2"; fi`,
   {
     command: "sort",
     operation: "license path sorting",
-    script: `[[ "$1" == -z ]] || exec sort "$@"
+    script: `[[ "$1" == -z && $# == 1 ]] || exec sort "$@"
 if [[ "$STUB_PARTIAL_NOTICE_OUTPUT" == 1 ]]; then
   IFS= read -r -d '' file
   printf '%s\\0' "$file"
 fi`,
     error: /Could not enumerate license files for module example\.com\/a/,
+  },
+  {
+    command: "sort",
+    operation: "final license path sorting",
+    script: `[[ "$1" == -z && $# == 2 ]] || exec sort "$@"
+if [[ "$STUB_PARTIAL_NOTICE_OUTPUT" == 1 ]]; then
+  IFS= read -r -d '' file < "$2"
+  printf '%s\\0' "$file"
+fi`,
+    error: /Could not sort the license files for module example\.com\/a/,
   },
   {
     command: "find",
