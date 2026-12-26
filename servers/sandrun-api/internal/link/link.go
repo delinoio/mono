@@ -549,8 +549,10 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	var out Link
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		l.forgetAfterKeyWrite(tx, c.OrganizationID)
-		// Lock the organization before sampling time, including when no link row exists.
-		if err := api.LockOrganization(ctx, tx, c.OrganizationID); err != nil {
+		// Lock the organization before sampling time, including when no link
+		// row exists. The key validation can take long, so the caller's
+		// permission is checked again under the lock.
+		if err := h.lockAuthorized(ctx, tx, c); err != nil {
 			return err
 		}
 		now := s.NowUTC()
@@ -650,11 +652,22 @@ func (h *Handler) GetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	return connect.NewResponse(resp), nil
 }
 
+// lockAuthorized locks the organization of a link mutation and repeats the
+// role check of its first Authorize, so a role or membership change that
+// committed since then stops the mutation.
+func (h *Handler) lockAuthorized(ctx context.Context, tx pgx.Tx, c api.Caller) error {
+	if err := api.LockOrganization(ctx, tx, c.OrganizationID); err != nil {
+		return err
+	}
+	return h.links.svc.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageIntegrations)
+}
+
 // RemoveOwnSandLink marks the link as being removed (dispatch stops), runs
 // the Prepare hooks (the work layer deletes the runners), then deletes the
 // link and its key in a transaction that also runs the InTx hooks (the work
-// layer ends the queued requests with CANCELED). On failure the handler
-// keeps the link and tries to release its claim.
+// layer ends the queued requests with CANCELED). The handler checks the
+// caller's permission again before the Prepare hooks and in the final
+// transaction. On failure it keeps the link and tries to release its claim.
 func (h *Handler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sandrunv1.RemoveOwnSandLinkRequest]) (*connect.Response[sandrunv1.RemoveOwnSandLinkResponse], error) {
 	l := h.links
 	s := l.svc
@@ -689,6 +702,12 @@ func (h *Handler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sa
 			l.ReleaseRemoval(ctx, claim)
 		}
 	}()
+	// The claim can wait for the link row. Check the permission again before
+	// the first hook deletes anything.
+	if err := s.DB.InTx(cleanupCtx, func(tx pgx.Tx) error { return h.lockAuthorized(cleanupCtx, tx, c) }); err != nil {
+		s.Logger.WarnContext(ctx, "ownsand_link_removal_recheck_failed", slog.String("organization_id", c.OrganizationID), slog.Any("error", err))
+		return nil, s.Internal(ctx, "check ownsand link removal permission", err)
+	}
 	for _, hook := range l.hooks {
 		if hook.Prepare == nil {
 			continue
@@ -703,7 +722,7 @@ func (h *Handler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sa
 	}
 	var afterCommit []func(context.Context)
 	err = db.InTxWithContexts(cleanupCtx, ctx, s.DB.Pool.Begin, func(tx pgx.Tx) error {
-		if err := api.LockOrganization(cleanupCtx, tx, c.OrganizationID); err != nil {
+		if err := h.lockAuthorized(cleanupCtx, tx, c); err != nil {
 			return err
 		}
 		if err := l.CheckRemoval(cleanupCtx, tx, claim); err != nil {
