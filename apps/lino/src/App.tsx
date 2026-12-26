@@ -195,6 +195,11 @@ function Home({
       refetchIntervalInBackground: true,
     },
   );
+  useEffect(() => {
+    // An unchanged response can share its data object with the previous poll.
+    if (home.data)
+      notifyUrgent(home.data, t("nav.briefing") + " · " + t("brief.urgent"));
+  }, [home.data, home.dataUpdatedAt, t]);
   if (!home.data)
     return (
       <main className="welcome">
@@ -240,7 +245,10 @@ export function notifyUrgent(data: GetHomeResponse, body: string) {
           /* Storage may be disabled. */
         }
       })
-      .catch(() => console.warn("lino_notification_unavailable"));
+      .catch(() => {
+        notified.delete(key);
+        console.warn("lino_notification_unavailable");
+      });
   }
 }
 
@@ -288,9 +296,6 @@ function Assistant({
       void listener.then((off) => off()).catch(() => {});
     };
   }, []);
-  useEffect(() => {
-    notifyUrgent(data, t("nav.briefing") + " · " + t("brief.urgent"));
-  }, [data, t]);
   useEffect(() => {
     if (setup.state.step === "ready") refresh();
   }, [setup.state.step]);

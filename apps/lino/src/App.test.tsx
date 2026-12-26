@@ -230,6 +230,35 @@ test("urgent alerts contain no content and are deduplicated per account", async 
   await waitFor(() => expect(localStorage.length).toBe(2));
 });
 
+test("a refresh retries failed urgent alerts without repeating delivered ones", async () => {
+  let attempts = 0;
+  let requests = 0;
+  const data = {
+    ...home,
+    briefings: [{ briefingId: "retry", urgent: true }],
+  };
+  mount(
+    (method) => {
+      if (method !== "GetHome") return {};
+      requests++;
+      return data;
+    },
+    (name) => {
+      if (name === "lino_notify" && ++attempts === 1)
+        return Promise.reject("temporarily unavailable");
+    },
+  );
+  const refresh = await screen.findByRole("button", { name: "Refresh" });
+  await waitFor(() => expect(attempts).toBe(1));
+  fireEvent.click(refresh);
+  const key = JSON.stringify(["lino.notified", home.userId, "retry"]);
+  await waitFor(() => expect(localStorage.getItem(key)).toBe("1"));
+  const previous = requests;
+  fireEvent.click(refresh);
+  await waitFor(() => expect(requests).toBeGreaterThan(previous));
+  expect(attempts).toBe(2);
+});
+
 test("a mismatched registration only offers chat and never enrolls", async () => {
   const actions: unknown[] = [];
   mount(
