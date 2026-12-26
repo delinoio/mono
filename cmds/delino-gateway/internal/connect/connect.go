@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/delinoio/mono/oss/gateway/catalog"
-	"github.com/delinoio/mono/oss/gateway/plans"
+	"github.com/delinoio/mono/oss-servers/gateway/catalog"
+	"github.com/delinoio/mono/oss-servers/gateway/plans"
 )
 
 // Caller runs one management action. A nil result discards the answer. It

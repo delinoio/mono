@@ -100,4 +100,4 @@ Delino Gateway はセルフホスト型の AI ゲートウェイです。アプ�
 
 ## ライセンス
 
-Delino Gateway は Apache License 2.0 を採用しています。[ソースコード](https://github.com/delinoio/mono/tree/main/oss/gateway)は公開されています。
+Delino Gateway は Apache License 2.0 を採用しています。[ソースコード](https://github.com/delinoio/mono/tree/main/oss-servers/gateway)は公開されています。

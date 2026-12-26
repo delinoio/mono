@@ -3805,7 +3805,7 @@ test("malformed plans and arguments fail", { skip }, async (t) => {
 test("build rejects a command outside cmds/", { skip }, (t) => {
   const f = fixture(t);
   const result = f.run(["build", "cross", join(f.dir, "out")], {}, [
-    { ...cli, dir: "oss/tool/cmd/tool" },
+    { ...cli, dir: "oss-servers/tool/cmd/tool" },
   ]);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /BINARIES is not a nonempty list/);
@@ -3818,7 +3818,7 @@ const gateway = {
   binary: "delino-gateway",
   version: "1.2.3",
   platforms: ["linux-amd64", "linux-arm64"],
-  licenseFiles: ["oss/gateway/LICENSE", "oss/gateway/NOTICE"],
+  licenseFiles: ["oss-servers/gateway/LICENSE", "oss-servers/gateway/NOTICE"],
 };
 
 test(
@@ -3834,7 +3834,7 @@ test(
       stubs.go.replace(
         "  list)",
         `  run)
-    [[ "$2" == ./oss/gateway/packaging ]]
+    [[ "$2" == ./oss-servers/gateway/packaging ]]
     if [[ "$3" == build ]]; then
       mkdir "$5"
       for arch in amd64 arm64; do

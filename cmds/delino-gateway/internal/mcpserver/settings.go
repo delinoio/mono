@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
-	"github.com/delinoio/mono/oss/gateway/metering"
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

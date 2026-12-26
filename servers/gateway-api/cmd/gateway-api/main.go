@@ -20,9 +20,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/delinoio/mono/oss/gateway"
-	"github.com/delinoio/mono/oss/gateway/catalog"
-	"github.com/delinoio/mono/oss/gateway/monitor"
+	"github.com/delinoio/mono/oss-servers/gateway"
+	"github.com/delinoio/mono/oss-servers/gateway/catalog"
+	"github.com/delinoio/mono/oss-servers/gateway/monitor"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/telemetry"

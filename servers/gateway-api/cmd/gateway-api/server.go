@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"github.com/delinoio/mono/oss/gateway"
-	"github.com/delinoio/mono/oss/gateway/identity"
+	"github.com/delinoio/mono/oss-servers/gateway"
+	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"

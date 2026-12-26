@@ -20,9 +20,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
-	gateway "github.com/delinoio/mono/oss/gateway"
-	"github.com/delinoio/mono/oss/gateway/plans"
-	"github.com/delinoio/mono/oss/gateway/schema"
+	gateway "github.com/delinoio/mono/oss-servers/gateway"
+	"github.com/delinoio/mono/oss-servers/gateway/plans"
+	"github.com/delinoio/mono/oss-servers/gateway/schema"
 	"golang.org/x/term"
 )
 
