@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -995,5 +996,101 @@ func TestBillingOwnershipSurvivesOfflineAndResuspension(t *testing.T) {
 	}
 	if !pausedByBilling(t, f.env, id) {
 		t.Fatal("an unavailable caller pause cleared the mark")
+	}
+}
+
+// TestCallerPauseRejectionAfterSettlementFailureKeepsBillingOwnership covers a
+// definitive rejection that the control plane received but could not record.
+// The sandbox is still PAUSED by billing, so the agent can report that state
+// later, in the rejection itself and in a fence answer. Neither may give the
+// pause to the caller: billing keeps its mark and resumes the sandbox.
+func TestCallerPauseRejectionAfterSettlementFailureKeepsBillingOwnership(t *testing.T) {
+	t.Parallel()
+	f := newLateFixture(t, func(o *app.Options) { o.Timing.CommandWait = 30 * time.Second })
+	// The replacement channel advertises the fence support, and the agent
+	// answers a fence with the current state of the sandbox.
+	f.agent.PauseFenceSupported, f.agent.ResumeFenceSupported = true, true
+	f.agent.Connect()
+	id := f.create(t)
+	var fences atomic.Int32
+	f.agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+		if fence := cmd.GetFenceResume(); fence != nil {
+			fences.Add(1)
+			return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_FenceResume{FenceResume: &ownsandv1.FenceResumeResult{
+				ResumeCommandId: fence.GetResumeCommandId(), Sandbox: a.Sandbox(fence.GetSandboxId()),
+			}}}
+		}
+		return f.hook(a, cmd)
+	})
+	// Billing paused the sandbox and owns that pause.
+	f.agent.SendUpdate(f.agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0))
+	waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	if _, err := f.env.DB.Pool.Exec(t.Context(), `UPDATE sandboxes SET paused_by_billing = true WHERE sandbox_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	setOrgPhase(t, f.env, f.org, billing.PhaseSuspended)
+	done := make(chan error, 1)
+	go func() {
+		_, err := pauseRPC(f.org.OwnerClient, f.org.ID, id)
+		done <- err
+	}()
+	pauseID := f.waitPauses(t, 1)[0]
+	// The UPDATE that releases the attempt succeeds, and the commit fails.
+	for _, sql := range []string{
+		`CREATE FUNCTION reject_pause_release() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				RAISE EXCEPTION 'test: the pause settlement commit failed';
+			END $$`,
+		`CREATE CONSTRAINT TRIGGER reject_pause_release AFTER UPDATE ON sandboxes
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+			WHEN (OLD.caller_pause_command_id IS NOT NULL AND NEW.caller_pause_command_id IS NULL)
+			EXECUTE FUNCTION reject_pause_release()`,
+	} {
+		if _, err := f.env.DB.Pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
+		CommandId: pauseID,
+		Error:     &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION},
+		Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{
+			Sandbox: f.agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0),
+		}},
+	}}})
+	select {
+	case err := <-done:
+		if connect.CodeOf(err) != connect.CodeInternal {
+			t.Fatalf("PauseSandbox = %v, want internal", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the waiting caller did not get an answer")
+	}
+	if got := pendingCallerPause(t, f.env, id); got != pauseID {
+		t.Fatalf("pending attempt = %q, want %q", got, pauseID)
+	}
+	if _, err := f.env.DB.Pool.Exec(t.Context(), `DROP TRIGGER reject_pause_release ON sandboxes`); err != nil {
+		t.Fatal(err)
+	}
+
+	// Recovery reconciles the attempt and then resumes the sandbox.
+	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
+	testenv.Eventually(t, "billing resumes the sandbox", func() bool {
+		enforceBilling(t, f.env)
+		if !pausedByBilling(t, f.env, id) {
+			t.Fatal("the rejected caller pause took the billing ownership")
+		}
+		return getSandbox(t, f.org.OwnerClient, f.org.ID, id).GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+	})
+	if got := pendingCallerPause(t, f.env, id); got != "" {
+		t.Fatalf("billing left marker %s", got)
+	}
+	if got := resumeCommands(f.agent, id); got != 1 {
+		t.Fatalf("resume commands = %d, want 1", got)
+	}
+	if got := fences.Load(); got != 0 {
+		t.Fatalf("fence commands = %d, want 0 for a known rejection", got)
+	}
+	if got := countLogs(f.env, `"msg":"caller_pause_rejected_marker_retired"`); got != 1 {
+		t.Fatalf("retirements logged = %d, want 1", got)
 	}
 }

@@ -308,8 +308,8 @@ func (e *BillingEnforcer) pause(ctx context.Context, period *lease.Period, t bil
 		if err != nil {
 			return err
 		}
-		// A caller pause that never reached dispatch no longer blocks billing.
-		callerPause, err = e.s.retireUndispatchedCallerPause(ctx, conn, t.sandboxID, callerPause)
+		// A caller pause that took no ownership no longer blocks billing.
+		callerPause, err = e.s.retireUnownedCallerPause(ctx, conn, t.sandboxID, callerPause)
 		if err != nil || callerPause != "" {
 			return err
 		}
@@ -480,9 +480,10 @@ func (e *BillingEnforcer) resume(ctx context.Context, period *lease.Period, t bi
 		if err != nil {
 			return err
 		}
-		// A caller pause that never reached dispatch needs no fence: its
-		// answer would be the VM state, which can be this billing pause.
-		callerPause, err = s.retireUndispatchedCallerPause(ctx, conn, t.sandboxID, callerPause)
+		// A caller pause that never reached dispatch, or that the agent
+		// rejected, needs no fence: its answer would be the VM state, which can
+		// be this billing pause.
+		callerPause, err = s.retireUnownedCallerPause(ctx, conn, t.sandboxID, callerPause)
 		if err != nil {
 			return err
 		}
