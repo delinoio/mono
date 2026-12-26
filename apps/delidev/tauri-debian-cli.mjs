@@ -88,6 +88,38 @@ export function patchAppImageTools(source) {
   return source.replaceAll(branch, commit).replace(before, () => after);
 }
 
+// The pinned bundler downloads the AppImage script with one request, so one
+// server error from raw.githubusercontent.com fails a build that already
+// compiled the app. Repeat only that request, and only for a 5xx status, with
+// a bounded wait. Other statuses, other failures and the build itself are not
+// repeated. Remove this patch when the published CLI pin retries the download.
+const downloadRetryPatch = {
+  path: "src/utils/http_utils.rs",
+  before: "  let response = agent.get(&final_url).call().map_err(Box::new)?;\n",
+  after: `  let mut attempt = 1;
+  let response = loop {
+    match agent.get(&final_url).call() {
+      Err(ureq::Error::StatusCode(status @ 500..=599)) if attempt < 5 => {
+        let delay = 5 << (attempt - 1);
+        log::warn!("download failed with HTTP status {status} on attempt {attempt} of 5; next attempt in {delay}s: {final_url}");
+        std::thread::sleep(std::time::Duration::from_secs(delay));
+        attempt += 1;
+      }
+      result => break result,
+    }
+  }
+  .map_err(Box::new)?;
+`,
+};
+
+export function patchBundlerDownload(source) {
+  const { before, after } = downloadRetryPatch;
+  if (source.split(before).length !== 2) {
+    throw new Error("Could not locate the pinned bundler download");
+  }
+  return source.replace(before, () => after);
+}
+
 export function patchCefLinuxDependencies(source) {
   const { before, after } = cefDependencyPatch;
   const index = source.indexOf(before);
@@ -235,6 +267,7 @@ function backport(host) {
       angleFiles,
       cefDependencyPatch,
       appImagePatch,
+      downloadRetryPatch,
     ]),
   );
   return {
@@ -244,7 +277,10 @@ function backport(host) {
     cliPatches: [
       { path: cefDependencyPatch.path, apply: patchCefLinuxDependencies },
     ],
-    bundlerPatches: [{ path: appImagePatch.path, apply: patchAppImageTools }],
+    bundlerPatches: [
+      { path: appImagePatch.path, apply: patchAppImageTools },
+      { path: downloadRetryPatch.path, apply: patchBundlerDownload },
+    ],
     copyLists: angleCopyLists,
     removedFiles: angleFiles,
   };
