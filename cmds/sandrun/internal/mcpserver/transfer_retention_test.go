@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -466,6 +467,66 @@ func TestTransferStatusKnownIDFailedTransferCallerContext(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// A caller deadline ends the poll even when the context has not published the
+// error yet: a successful outcome that is ready at or after the deadline is late.
+func TestTransferStatusKnownIDPendingCallerDeadline(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// deadline and finish are relative to the start of the poll.
+		deadline, finish time.Duration
+		wait             int
+		late             bool
+	}{
+		{name: "passed before a zero wait", deadline: -time.Second, wait: 0, late: true},
+		{name: "passed before a positive wait", deadline: -time.Second, wait: 1, late: true},
+		{name: "outcome at the deadline", deadline: time.Second, finish: time.Second, wait: 10, late: true},
+		{name: "outcome after the deadline", deadline: time.Second, finish: 2 * time.Second, wait: 10, late: true},
+		{name: "outcome before the deadline", deadline: 2 * time.Second, finish: time.Second, wait: 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := New(Config{maxWait: time.Minute})
+				defer s.Close()
+				want := &sandrun.DownloadResult{Files: 1, Bytes: 7}
+				tr, err := s.startTransfer("download", func(ctx context.Context, t *transfer) {
+					select {
+					case <-time.After(tc.finish):
+						t.mu.Lock()
+						t.download = want
+						t.mu.Unlock()
+					case <-ctx.Done():
+					}
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.finish == 0 {
+					<-tr.done
+				}
+				var deadline atomic.Pointer[time.Time]
+				at := time.Now().Add(tc.deadline)
+				deadline.Store(&at)
+				ctx := movableDeadlineContext{Context: t.Context(), deadline: &deadline}
+
+				_, r, err := s.transferStatus(ctx, nil, transferStatusArgs{TransferID: tr.id, WaitSeconds: &tc.wait})
+				if tc.late {
+					if err == nil || !strings.HasPrefix(err.Error(), "deadline_exceeded:") || r.TransferID != "" {
+						t.Fatalf("transfer_status = %+v, %v; want deadline_exceeded", r, err)
+					}
+				} else if err != nil || r.Running || !reflect.DeepEqual(r.Download, want) {
+					t.Fatalf("transfer_status = %+v, %v; want the download result", r, err)
+				}
+
+				_, r, err = s.transferStatus(t.Context(), nil, transferStatusArgs{TransferID: tr.id})
+				if err != nil || r.Running || !reflect.DeepEqual(r.Download, want) {
+					t.Fatalf("poll with a fresh context = %+v, %v", r, err)
+				}
+			})
+		})
 	}
 }
 
