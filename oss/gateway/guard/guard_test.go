@@ -359,3 +359,45 @@ data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":
 		}
 	}
 }
+
+// SDKs group fragments by the numeric value of an index, so every spelling of
+// one value must join the same group.
+func TestStreamIndexForms(t *testing.T) {
+	for _, form := range []string{"1", "1.0", "1e0", "10e-1"} {
+		for name, raw := range map[string]string{
+			"tool call": `data: {"choices":[{"delta":{"tool_calls":[{"index":1,"function":{"name":"read","arguments":"{\"q\":\"restr"}}]}}]}` + "\n\n" + `data: {"choices":[{"delta":{"tool_calls":[{"index":` + form + `,"function":{"arguments":"icted\"}"}}]}}]}` + "\n\n",
+			"choice":    `data: {"choices":[{"index":1,"delta":{"content":"restr"}}]}` + "\n\n" + `data: {"choices":[{"index":` + form + `,"delta":{"content":"icted"}}]}` + "\n\n",
+			"output":    `data: {"type":"response.output_text.delta","output_index":1,"delta":"restr"}` + "\n\n" + `data: {"type":"response.output_text.delta","output_index":` + form + `,"delta":"icted"}` + "\n\n",
+			"content":   `data: {"type":"response.output_text.delta","content_index":1,"delta":"restr"}` + "\n\n" + `data: {"type":"response.output_text.delta","content_index":` + form + `,"delta":"icted"}` + "\n\n",
+			"message":   `data: {"index":1,"delta":{"text":"restr"}}` + "\n\n" + `data: {"index":` + form + `,"delta":{"text":"icted"}}` + "\n\n",
+			"candidate": `data: {"candidates":[{"index":1,"content":{"parts":[{"text":"restr"}]}}]}` + "\n\n" + `data: {"candidates":[{"index":` + form + `,"content":{"parts":[{"text":"icted"}]}}]}` + "\n\n",
+		} {
+			out, _, err := Response([]byte(raw), block)
+			if out != nil || !errors.Is(err, ErrBlocked) {
+				t.Errorf("%s %s: %s %v", name, form, out, err)
+			}
+			out, _, err = Response([]byte(raw), Policy{Rules: []Rule{{ID: "none", Pattern: "absent", Action: Block}}})
+			if err != nil || string(out) != raw {
+				t.Errorf("%s %s changed the stream: %s %v", name, form, out, err)
+			}
+		}
+	}
+}
+
+func TestStreamInvalidIndex(t *testing.T) {
+	for _, form := range []string{`"1"`, "-1", "1.5", "true", "null", "{}", "1e400", "2147483648"} {
+		for name, raw := range map[string]string{
+			"tool call": `{"choices":[{"delta":{"tool_calls":[{"index":` + form + `,"function":{"arguments":"{}"}}]}}]}`,
+			"choice":    `{"choices":[{"index":` + form + `,"delta":{"content":"a"}}]}`,
+			"output":    `{"type":"response.output_text.delta","output_index":` + form + `,"delta":"a"}`,
+			"content":   `{"type":"response.output_text.delta","content_index":` + form + `,"delta":"a"}`,
+			"message":   `{"index":` + form + `,"delta":{"text":"a"}}`,
+			"candidate": `{"candidates":[{"index":` + form + `,"content":{"parts":[{"text":"a"}]}}]}`,
+		} {
+			out, _, err := Response([]byte("data: "+raw+"\n\n"), block)
+			if out != nil || !errors.Is(err, ErrPayload) {
+				t.Errorf("%s %s: %s %v", name, form, out, err)
+			}
+		}
+	}
+}

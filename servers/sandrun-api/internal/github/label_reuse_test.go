@@ -387,7 +387,11 @@ func TestGitHubLabelReuseCallerDeadline(t *testing.T) {
 	w.gh.Update(func() { w.gh.DeleteRequestGate = watch.gate })
 	profilesBefore, auditsBefore := labelClaimRows(t, w)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	// The caller deadline has to outlast all that SandRun does before the gated
+	// deletion (authentication, transactions and GitHub calls): a deadline that
+	// ends first leaves no deletion to observe, as 300 ms did on a loaded
+	// runner. It only has to be shorter than the one-minute cleanup budget.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_, err := claimLinuxLabelContext(ctx, t, w, "")
 	wantCode(t, "caller deadline before the cleanup budget", err, connect.CodeDeadlineExceeded)

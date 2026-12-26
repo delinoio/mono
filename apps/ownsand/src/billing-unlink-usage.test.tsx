@@ -207,12 +207,19 @@ describe("the unlink action without usage", () => {
       const { transport, state } = usageFailingTransport();
       renderConsole(SETTINGS, { transport });
       const section = await billing();
+      // The unlink action does not depend on the usage, so wait for the
+      // usage error itself before the confirmation.
+      const notice = await within(section).findByRole("alert", undefined, WAIT);
+      expect(notice.textContent).toContain(
+        "OwnSand is not available right now.",
+      );
+      within(notice).getByRole("button", { name: "Try again" });
       await click(
-        await within(section).findByRole("button", {
-          name: "Unlink billing account",
-        }),
+        within(section).getByRole("button", { name: "Unlink billing account" }),
       );
       const dialog = await screen.findByRole("alertdialog");
+      // The error is still on the page at the time of the confirmation.
+      expect(notice.isConnected).toBe(true);
       await click(
         within(dialog).getByRole("button", { name: "Unlink billing account" }),
       );

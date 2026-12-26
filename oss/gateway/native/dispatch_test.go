@@ -215,6 +215,39 @@ func TestStreamRequiresTerminalEvent(t *testing.T) {
 	}
 }
 
+func TestMediaStreamRequiresTerminalEvent(t *testing.T) {
+	const transcription = "--x\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ncode\r\n--x\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\naudio\r\n--x\r\nContent-Disposition: form-data; name=\"stream\"\r\n\r\ntrue\r\n--x--\r\n"
+	for _, tc := range []struct {
+		path, contentType, body, partial string
+		terminals                        []string
+	}{
+		{"/v1/images/generations", "application/json", `{"model":"code","prompt":"cat","stream":true}`, `{"type":"image_generation.partial_image"}`, []string{`{"type":"image_generation.completed"}`, "[DONE]"}},
+		{"/v1/images/edits", "application/json", `{"model":"code","prompt":"cat","stream":true}`, `{"type":"image_edit.partial_image"}`, []string{`{"type":"image_edit.completed"}`}},
+		{"/v1/audio/speech", "application/json", `{"model":"code","input":"hi","voice":"v","stream_format":"sse"}`, `{"type":"speech.audio.delta"}`, []string{`{"type":"speech.audio.done"}`}},
+		{"/v1/audio/transcriptions", "multipart/form-data; boundary=x", transcription, `{"type":"transcript.text.delta"}`, []string{`{"type":"transcript.text.done"}`, `{"type":"transcription.done"}`, "[DONE]"}},
+	} {
+		r := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
+		r.Header.Set("Content-Type", tc.contentType)
+		q, err := Parse(r, []byte(tc.body))
+		if err != nil {
+			t.Fatal(tc.path, err)
+		}
+		for _, terminal := range tc.terminals {
+			// The request flag does not decide the framing, so speech with
+			// stream_format reaches the same check.
+			step := Step{Chunks: []string{"data: " + tc.partial + "\n\n"}}
+			dispatch := func() Result { return Dispatch(t.Context(), httptest.NewRecorder(), r, q, Target{Mock: &step}) }
+			if res := dispatch(); !res.Uncertain || !res.Committed || res.Retryable || res.Status != 502 || res.Code != "uncertain" {
+				t.Fatal(tc.path, res)
+			}
+			step.Chunks = append(step.Chunks, "data: "+terminal+"\n\n")
+			if res := dispatch(); res.Uncertain || !res.Committed || res.Status != 200 {
+				t.Fatal(tc.path, terminal, res)
+			}
+		}
+	}
+}
+
 func TestRealtimeUpstreamNormalClose(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)

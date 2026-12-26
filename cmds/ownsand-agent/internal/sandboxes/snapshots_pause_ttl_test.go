@@ -88,18 +88,17 @@ func TestSnapshotPauseRechecksMaxTTLAfterSave(t *testing.T) {
 			if reason := endReason(e.m, id); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
 				t.Fatalf("end reason %v, want MAX_TTL_EXPIRED", reason)
 			}
-			for _, state := range e.out.states(id) {
-				if state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
-					t.Fatalf("outbox history %v holds a PAUSED update after the end", e.out.states(id))
-				}
-			}
 			// The persisted record converged to the terminal outcome.
 			stored := loadStoredSandbox(t, e, id)
 			if stored.State != tc.wantEndState || stored.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED {
 				t.Fatalf("stored record state %v end reason %v, want %v MAX_TTL_EXPIRED", stored.State, stored.EndReason, tc.wantEndState)
 			}
-			if last := e.out.lastEntry(id); last.GetRevision().GetCounter() != stored.Revision {
-				t.Fatalf("last update revision %v, stored revision %v", last.GetRevision(), stored.Revision)
+			// The record turns terminal before the end sends its update.
+			waitFor(t, func() bool { return e.out.lastEntry(id).GetRevision().GetCounter() == stored.Revision })
+			for _, state := range e.out.states(id) {
+				if state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+					t.Fatalf("outbox history %v holds a PAUSED update after the end", e.out.states(id))
+				}
 			}
 		})
 	}

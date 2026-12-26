@@ -48,6 +48,11 @@ describe("sandbox create recovery after dismissal", () => {
         return true;
       });
 
+      // The list shows the committed sandbox without a reload or a second
+      // create.
+      await expect(screen.getByText("team=dismissed-create")).toHaveCount(1);
+      expect(await creates()).toHaveLength(1);
+
       // The closing modal's backdrop swallows taps until its exit ends.
       await waitForDialogExit(browser);
       await opener.tap();

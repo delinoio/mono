@@ -61,11 +61,13 @@ type supervisorReply struct {
 // decode call that is still blocked afterwards keeps running in its
 // goroutine, so the caller must unblock it by closing the reply reader.
 //
-// A reply that decode returns after the timeout has expired is rejected with
-// the timeout error, even when the result and the timer become ready together
-// and select picks the result: the deadline is one instant, not a race. In the
-// same way, a result that is ready when ctx has ended is rejected with the
-// context error, so that the outcome does not depend on which case select picks.
+// The time at which decode returned decides the timeout, not the time at which
+// the caller runs again. A reply that decode returned before the deadline is
+// accepted, and a later one is rejected with the timeout error, even when the
+// result and the timer are ready together: the deadline is one instant, not a
+// race. In the same way, a result that is ready when ctx has ended is rejected
+// with the context error, so that the outcome does not depend on which case
+// select picks.
 func awaitSupervisorReply(ctx context.Context, timeout time.Duration, decode func() (supervisorReply, error)) (supervisorReply, error) {
 	return awaitSupervisorReplyAt(ctx, timeout, decode, time.Now)
 }
@@ -74,37 +76,53 @@ func awaitSupervisorReply(ctx context.Context, timeout time.Duration, decode fun
 // that tests can decide whether a reply arrived before or after the deadline.
 func awaitSupervisorReplyAt(ctx context.Context, timeout time.Duration, decode func() (supervisorReply, error), now func() time.Time) (supervisorReply, error) {
 	type result struct {
-		reply supervisorReply
-		err   error
+		reply     supervisorReply
+		err       error
+		decodedAt time.Time
 	}
 	deadline := now().Add(timeout)
 	// Buffered so an abandoned decode goroutine can still finish and exit.
 	done := make(chan result, 1)
 	go func() {
 		reply, err := decode()
-		done <- result{reply, err}
+		done <- result{reply, err, now()}
 	}()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
-	select {
-	case r := <-done:
+	canceled := func() (supervisorReply, error) {
+		return supervisorReply{}, fmt.Errorf("guest supervisor did not reply before the start was canceled: %w", context.Cause(ctx))
+	}
+	timedOut := func() (supervisorReply, error) {
+		return supervisorReply{}, fmt.Errorf("guest supervisor did not reply within %s: %w", timeout, context.DeadlineExceeded)
+	}
+	receive := func(r result) (supervisorReply, error) {
 		// A canceled context keeps precedence over a ready reply, as it does
 		// when the context case wins the select. The caller then reports the
 		// start as abandoned and the starter reaps the supervisor in the
 		// background, instead of accepting a PID that the caller no longer
 		// waits for and cleaning up synchronously.
 		if ctx.Err() != nil {
-			return supervisorReply{}, fmt.Errorf("guest supervisor did not reply before the start was canceled: %w", context.Cause(ctx))
+			return canceled()
 		}
-		if now().Before(deadline) {
+		if r.decodedAt.Before(deadline) {
 			return r.reply, r.err
 		}
-		// The reply was decoded after the deadline.
-		return supervisorReply{}, fmt.Errorf("guest supervisor did not reply within %s: %w", timeout, context.DeadlineExceeded)
+		return timedOut()
+	}
+	select {
+	case r := <-done:
+		return receive(r)
 	case <-ctx.Done():
-		return supervisorReply{}, fmt.Errorf("guest supervisor did not reply before the start was canceled: %w", context.Cause(ctx))
+		return canceled()
 	case <-timer.C:
-		return supervisorReply{}, fmt.Errorf("guest supervisor did not reply within %s: %w", timeout, context.DeadlineExceeded)
+		// A caller that runs late can find a timely result ready together
+		// with the timer.
+		select {
+		case r := <-done:
+			return receive(r)
+		default:
+			return timedOut()
+		}
 	}
 }
 

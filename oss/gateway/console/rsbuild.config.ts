@@ -40,13 +40,17 @@ export default defineConfig({
     },
   ],
   source: { entry: { index: ["./src/console.css", "./src/main.tsx"] } },
-  // The Go handler serves these two fixed asset URLs.
+  // The Go handler serves these fixed asset URLs and the catalogs beside them.
   html: { template: "./src/index.html", inject: false },
   output: {
     distPath: { js: "console", css: "console" },
     filename: { js: "console.js", css: "console.css" },
     sourceMap: false,
     legalComments: "inline",
+  },
+  // Each target catalog is one file that loads only when it is selected.
+  tools: {
+    rspack: { output: { chunkFilename: "console/messages/[name].js" } },
   },
   performance: { chunkSplit: { strategy: "all-in-one" } },
   server: {

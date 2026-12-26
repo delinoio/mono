@@ -203,6 +203,59 @@ func TestTokenSourceFollowsRedirectWithinTheOrigin(t *testing.T) {
 	}
 }
 
+// TestDefaultClientsFollowRedirectWithALeadingZeroPort covers a redirect that
+// spells the configured TCP port with a leading zero: the port is the same, so
+// the token and usage requests reach the same origin with their credentials.
+func TestDefaultClientsFollowRedirectWithALeadingZeroPort(t *testing.T) {
+	t.Parallel()
+
+	// respell serves next under /moved and redirects every other request there,
+	// on the same host with the port written as 0<port>.
+	respell := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/moved/") {
+				http.StripPrefix("/moved", next).ServeHTTP(w, r)
+				return
+			}
+			host, port, err := net.SplitHostPort(r.Host)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			http.Redirect(w, r, "http://"+net.JoinHostPort(host, "0"+port)+"/moved"+r.URL.Path, http.StatusTemporaryRedirect)
+		})
+	}
+
+	rec := &recorder{}
+	tokenSrv := httptest.NewServer(respell(rec))
+	t.Cleanup(tokenSrv.Close)
+	tokens := NewTokenSource(redirectTokenConfig(tokenSrv.URL+"/oidc/token", nil))
+	usage := &usageRecorder{}
+	inner := http.NewServeMux()
+	inner.Handle(accountsv1connect.NewUsageServiceHandler(usage))
+	var usageAuth atomic.Value
+	api := httptest.NewServer(respell(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		usageAuth.Store(r.Header.Get("Authorization"))
+		inner.ServeHTTP(w, r)
+	})))
+	t.Cleanup(api.Close)
+
+	client := NewUsageClient(nil, api.URL, tokens)
+	if _, err := client.ReportUsage(context.Background(), connect.NewRequest(&accountsv1.ReportUsageRequest{})); err != nil {
+		t.Fatalf("ReportUsage: %v", err)
+	}
+	if got := rec.requests(); len(got) != 1 || got[0].path != "/oidc/token" || !strings.HasPrefix(got[0].auth, "Basic ") ||
+		!strings.Contains(got[0].body, "grant_type=client_credentials") {
+		t.Fatalf("redirected token request = %+v", got)
+	}
+	if got := usage.calls.Load(); got != 1 {
+		t.Fatalf("the usage handler saw %d requests, want 1", got)
+	}
+	if got := usageAuth.Load(); got != "Bearer redirect-token" {
+		t.Fatalf("redirected usage Authorization = %v", got)
+	}
+}
+
 func TestTokenSourceStopsAfterTenRedirects(t *testing.T) {
 	t.Parallel()
 
@@ -371,6 +424,12 @@ func TestSameOrigin(t *testing.T) {
 		{"host case", "https://Accounts.API.delino.io", "https://accounts.api.delino.io", true},
 		{"explicit default port", "https://accounts.api.delino.io", "https://accounts.api.delino.io:443", true},
 		{"explicit default http port", "http://accounts.test", "http://accounts.test:80", true},
+		{"leading-zero default port", "https://accounts.test", "https://accounts.test:0443", true},
+		{"leading-zero default http port", "http://accounts.test:00080", "http://accounts.test", true},
+		{"leading-zero port", "http://accounts.test:8080", "http://accounts.test:08080", true},
+		{"leading-zero port in the first URL", "http://accounts.test:08080", "http://accounts.test:8080", true},
+		{"leading-zero other port", "http://accounts.test:8080", "http://accounts.test:08081", false},
+		{"port beyond the TCP range is not truncated", "http://accounts.test:80", "http://accounts.test:65616", false},
 		{"user info is not part of the origin", "https://accounts.test", "https://user@accounts.test", true},
 		{"subdomain", "https://accounts.api.delino.io", "https://evil.accounts.api.delino.io", false},
 		{"parent domain", "https://accounts.api.delino.io", "https://api.delino.io", false},

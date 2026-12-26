@@ -339,11 +339,15 @@ func TestQueueRetriesForFiveMinutes(t *testing.T) {
 	q := NewQueue(map[delidevv1.Platform]Sender{delidevv1.Platform_PLATFORM_IOS: sender}, func() time.Time { return at },
 		func(_ context.Context, a Attempt) { attempts <- a })
 	var waited time.Duration
+	// The queue schedules a retry before it reports the current attempt. The
+	// test starts the retry only after it receives that report: an immediate
+	// start lets another worker report the next attempt first.
+	retries := make(chan func(), 1)
 	q.wait = func(d time.Duration, f func()) {
-		// The next attempt starts at once at the later time.
+		// The next attempt starts at the later time.
 		waited += d
 		at = at.Add(d)
-		go f()
+		retries <- f
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -364,6 +368,7 @@ func TestQueueRetriesForFiveMinutes(t *testing.T) {
 		if !a.Retry {
 			break
 		}
+		(<-retries)()
 	}
 	// 10, 20, 40, 80 seconds with up to 20 percent more. The next delay of 160
 	// seconds would end after five minutes.

@@ -1854,7 +1854,13 @@ func runFailedReadinessFixtureWith(t *testing.T, binary string, opts failedReadi
 	})
 	f.run = run
 	deadline := time.After(opts.startBudget)
-	for f.helperPID == 0 {
+	// Wait for both the PID file and the tracking of the sandbox. The helper
+	// can write the file before the reply of its supervisor reaches the
+	// runtime, and a cancellation in that window abandons the start instead of
+	// ending the readiness wait. The runtime tracks the sandbox only after
+	// that reply.
+	tracked := false
+	for f.helperPID == 0 || !tracked {
 		select {
 		case res := <-run.result:
 			return f, fmt.Errorf("Create returned before the helper started: %v", res.err)
@@ -1870,6 +1876,8 @@ func runFailedReadinessFixtureWith(t *testing.T, binary string, opts failedReadi
 				f.helperPID = pid
 			}
 		}
+		_, err := rt.lookup(f.spec.SandboxID)
+		tracked = err == nil
 	}
 	// The helper started and has not reported readiness: cancel now.
 	run.cancel()

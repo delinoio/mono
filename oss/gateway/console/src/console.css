@@ -715,6 +715,11 @@ form {
   justify-items: center;
 }
 
+/* A translation can be longer than the card is wide. */
+.access-secondary button {
+  white-space: normal;
+}
+
 button.text-link {
   min-height: auto;
   padding: 0.15rem 0;
@@ -815,7 +820,8 @@ header.topbar {
   white-space: nowrap;
 }
 
-.workspace-picker select {
+.workspace-picker select,
+.language-select select {
   width: auto;
   min-width: 9.5rem;
   max-width: min(18rem, 42vw);
@@ -827,6 +833,23 @@ header.topbar {
   color: var(--gw-text);
   font-size: 0.84rem;
   font-weight: 600;
+}
+
+.language-select {
+  position: relative;
+}
+
+.language-select select {
+  min-width: 0;
+  max-width: 9rem;
+}
+
+.language-error {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline-end: 0;
+  width: max-content;
+  max-width: 60vw;
 }
 
 .topbar-controls {
@@ -1060,7 +1083,7 @@ aside.app-sidebar {
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 #actions {

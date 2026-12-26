@@ -47,7 +47,8 @@ const (
 	// OutcomeAccepted: the agent accepted the grant.
 	OutcomeAccepted
 	// OutcomeRejectedLimit: the agent rejected the grant because of its
-	// per-device grant limit (REJECTED_GRANT_LIMIT).
+	// per-device grant limit (REJECTED_GRANT_LIMIT), or it accepted a
+	// replacement without the swap while the principal had no free slot.
 	OutcomeRejectedLimit
 	// OutcomeRemoved: the registry removed the pending grant without an
 	// accepting or limit-rejecting acknowledgement: the agent channel closed,
@@ -200,8 +201,8 @@ func (r *Registry) sweepLocked(now time.Time) {
 }
 
 // removeLocked removes a grant. A grant that is still pending ends with
-// outcome: OutcomeRejectedLimit only for the agent's explicit limit
-// rejection, OutcomeRemoved for every other removal.
+// outcome: OutcomeRejectedLimit only for a limit rejection of Ack,
+// OutcomeRemoved or OutcomeDeliveryFailed for every other removal.
 func (r *Registry) removeLocked(id string, outcome Outcome) {
 	g := r.byID[id]
 	if g == nil {
@@ -313,7 +314,9 @@ func (r *Registry) Reserve(req Request, newID func() string) (g *Grant, existing
 
 // Ack applies the agent's acknowledgement of grantID. An accepted
 // replacement removes the predecessor that the agent named; a rejection
-// removes the grant. It returns the time from the reservation of the grant to
+// removes the grant. An accepted replacement that leaves its predecessor
+// installed needs a slot of its own, so at the principal limit it is removed
+// as a limit rejection. It returns the time from the reservation of the grant to
 // the acknowledgement and true when grantID names a pending grant, so the
 // caller can log the acknowledgement duration; it returns false for an unknown
 // grant or one that already left the pending state.
@@ -345,6 +348,21 @@ func (r *Registry) Ack(grantID string, result ownsandv1.RelayGrantResult, replac
 		// sees the grant as removed, not as a capacity rejection.
 		r.removeLocked(grantID, OutcomeRemoved)
 		return elapsed, true
+	}
+	// The pending successor shared the slot of its predecessor. A predecessor
+	// that the agent did not name stays revocable, so keeping both takes
+	// another slot. The predecessor must stay eligible for revocation, so the
+	// successor goes when the principal has no free slot. Sweep first: a
+	// predecessor that stopped being revocable frees the slot.
+	if g.Replaces != "" && replacedID != g.Replaces {
+		r.sweepLocked(r.Now())
+		if r.byID[g.Replaces] != nil {
+			// The count leaves out g, which still shares the slot.
+			if _, principal := r.countsLocked(g.DeviceID, g.Principal, nil); principal >= MaxPerPrincipal {
+				r.removeLocked(grantID, OutcomeRejectedLimit)
+				return elapsed, true
+			}
+		}
 	}
 	g.State = Installed
 	g.AckAt = r.Now()

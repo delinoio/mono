@@ -635,3 +635,35 @@ func TestRunVersionWriteFailureExitsWithOneAndReportsOnStderr(t *testing.T) {
 		t.Fatalf("stderr leaks the path: %q", got)
 	}
 }
+
+// A listener spec from the environment that does not parse must not reach the
+// startup log. No --listen flag overrides the variable.
+func TestRunMalformedListenerEnvironmentLogOmitsValue(t *testing.T) {
+	const marker = "zq7marker"
+	for _, tc := range []struct{ name, spec, want string }{
+		{"no scheme separator", marker, "listener spec must look like scheme://address"},
+		{"empty address", marker + "://", "listener spec must look like scheme://address"},
+		{"invalid vsock port", "vsock://:" + marker, "invalid vsock port"},
+		{"unknown scheme", marker + "://" + marker + "-address", "unknown listener scheme"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envListen, tc.spec)
+			t.Chdir(t.TempDir())
+			code, stderr := runCapturingStderr(t,
+				append([]string{"--state-dir", "state", "--clock", "ignore", "--grow-disk=false"}, fixtureLogLevelArgs...))
+			if code != 1 {
+				t.Fatalf("exit code %d, want 1; stderr %q", code, stderr)
+			}
+			if !strings.Contains(stderr, `"level":"ERROR","msg":"listen failed"`) || !strings.Contains(stderr, tc.want) {
+				t.Fatalf("stderr %q does not report %q", stderr, tc.want)
+			}
+			if strings.Contains(stderr, marker) {
+				t.Fatalf("stderr contains the rejected value: %q", stderr)
+			}
+			// The helper takes its listener before the state directory.
+			if _, err := os.Stat("state"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("state directory after a listener failure: %v", err)
+			}
+		})
+	}
+}

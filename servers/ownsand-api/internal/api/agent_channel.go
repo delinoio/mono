@@ -819,7 +819,7 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 	}
 	ack := &ownsandv1.StateReportAck{ReportSequence: r.GetReportSequence()}
 	for _, e := range r.GetSandboxes() {
-		ack.Sandboxes = append(ack.Sandboxes, &ownsandv1.SandboxUpdateAck{SandboxId: e.GetSandboxId(), Revision: e.GetRevision()})
+		ack.Sandboxes = append(ack.Sandboxes, sandboxUpdateAck(e))
 	}
 	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateAck{StateAck: &ownsandv1.StateAck{
 		Ack: &ownsandv1.StateAck_StateReport{StateReport: ack},
@@ -851,6 +851,13 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 	return s.evaluateUpdate(ctx, conn, updateEvaluationRequired)
 }
 
+// sandboxUpdateAck acknowledges e with the lowercase sandbox ID that the
+// server sends, also when the agent used uppercase hex. The revision stays as
+// the agent sent it, because the agent compares it with its own.
+func sandboxUpdateAck(e *ownsandv1.SandboxStateEntry) *ownsandv1.SandboxUpdateAck {
+	return &ownsandv1.SandboxUpdateAck{SandboxId: canonicalUUID(e.GetSandboxId()), Revision: e.GetRevision()}
+}
+
 func (s *Service) handleSandboxUpdate(ctx context.Context, conn *hub.Conn, e *ownsandv1.SandboxStateEntry) error {
 	res, err := s.applySandboxUpdate(ctx, conn.DeviceID, e, sandboxEntryFromIncrementalUpdate)
 	if err != nil {
@@ -864,7 +871,7 @@ func (s *Service) handleSandboxUpdate(ctx context.Context, conn *hub.Conn, e *ow
 	// The server acknowledges every update, also a stale retry that it did
 	// not apply, so the agent stops resending it.
 	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_StateAck{StateAck: &ownsandv1.StateAck{
-		Ack: &ownsandv1.StateAck_SandboxUpdate{SandboxUpdate: &ownsandv1.SandboxUpdateAck{SandboxId: e.GetSandboxId(), Revision: e.GetRevision()}},
+		Ack: &ownsandv1.StateAck_SandboxUpdate{SandboxUpdate: sandboxUpdateAck(e)},
 	}}}); err != nil {
 		return err
 	}

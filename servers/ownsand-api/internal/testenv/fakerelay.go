@@ -156,12 +156,17 @@ func (r *FakeRelay) ResumeReads() {
 	}
 }
 
-// waitResumed blocks while reads are paused.
+// waitResumed blocks while reads are paused. A PauseReads call can follow
+// ResumeReads before the woken caller runs, so it looks at the current pause
+// again after each gate and returns only when there is none.
 func (r *FakeRelay) waitResumed() {
-	r.mu.Lock()
-	gate := r.paused
-	r.mu.Unlock()
-	if gate != nil {
+	for {
+		r.mu.Lock()
+		gate := r.paused
+		r.mu.Unlock()
+		if gate == nil {
+			return
+		}
 		<-gate
 	}
 }

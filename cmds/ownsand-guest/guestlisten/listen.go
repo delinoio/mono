@@ -89,6 +89,9 @@ var ErrProbeFailed = errors.New("guestlisten: probe unix socket failed")
 // the standard library would repeat.
 var ErrBindFailed = errors.New("guestlisten: bind unix socket failed")
 
+// errUnknownScheme reports a listener spec whose scheme names no transport.
+var errUnknownScheme = errors.New("guestlisten: unknown listener scheme, want vsock, hvsock, unix or tcp")
+
 // unixProbeTimeout bounds the connection attempt that tells a live listener
 // from a stale socket file.
 const unixProbeTimeout = time.Second
@@ -103,11 +106,12 @@ type Spec struct {
 	Port uint32
 }
 
-// Parse parses a listener spec.
+// Parse parses a listener spec. Its errors omit the spec and every part of it,
+// because the spec can come from the environment and the errors are logged.
 func Parse(spec string) (Spec, error) {
 	scheme, rest, ok := strings.Cut(spec, "://")
 	if !ok || rest == "" {
-		return Spec{}, fmt.Errorf("guestlisten: spec %q must look like scheme://address", spec)
+		return Spec{}, errors.New("guestlisten: listener spec must look like scheme://address")
 	}
 	s := Spec{Scheme: Scheme(scheme), Address: rest}
 	switch s.Scheme {
@@ -115,7 +119,7 @@ func Parse(spec string) (Spec, error) {
 		portText := strings.TrimPrefix(rest, ":")
 		port, err := strconv.ParseUint(portText, 10, 32)
 		if err != nil || port == 0 || port == vsockPortAny {
-			return Spec{}, fmt.Errorf("guestlisten: invalid vsock port %q", portText)
+			return Spec{}, errors.New("guestlisten: invalid vsock port")
 		}
 		s.Port = uint32(port)
 		s.Address = ""
@@ -130,7 +134,7 @@ func Parse(spec string) (Spec, error) {
 		}
 	case SchemeHvsock:
 	default:
-		return Spec{}, fmt.Errorf("guestlisten: unknown scheme %q", scheme)
+		return Spec{}, errUnknownScheme
 	}
 	return s, nil
 }
@@ -191,7 +195,7 @@ func Listen(spec string) (net.Listener, error) {
 	case SchemeTCP:
 		return net.Listen("tcp", s.Address)
 	}
-	return nil, fmt.Errorf("guestlisten: unknown scheme %q", s.Scheme)
+	return nil, errUnknownScheme
 }
 
 // isAbstractUnixAddress reports whether address names an abstract unix socket,
