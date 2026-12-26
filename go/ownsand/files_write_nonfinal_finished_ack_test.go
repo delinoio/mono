@@ -80,7 +80,11 @@ func TestWriteFileRejectsFinishedAckForIntermediateChunk(t *testing.T) {
 					res.Finished, res.SizeBytes = true, res.GetOffset()+res.GetLength()
 				}
 			}
-			s := cp.handle(t, cp.client(t, tr))
+			// Only the first attempt gets the bad acknowledgement, so the
+			// attempt deadline must not expire before it arrives.
+			c := cp.client(t, tr)
+			c.timing.writeAttemptDeadline = fullChunkWriteAttemptDeadline
+			s := cp.handle(t, c)
 			var progress []int64
 			n, err := s.WriteFile(context.Background(), "/w", bytes.NewReader(make([]byte, chunk+1)), WriteOptions{
 				Mode:       0o644,
