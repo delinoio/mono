@@ -12,6 +12,7 @@ import (
 	"net/http/httptrace"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
@@ -23,26 +24,28 @@ func charge(t *testing.T, client *polar.Client) error {
 	return err
 }
 
-// closedLoopbackURL returns the URL of a loopback port with no listener.
-func closedLoopbackURL(t *testing.T) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := listener.Addr().String()
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
-	return "http://" + addr
+// refusedDialClient returns a client whose connections are all refused. The
+// real dialer runs and reports the failure to the client trace, but its control
+// hook fails before the connect call. A closed loopback port is not reliable
+// here, because another listener can take it before the test dials.
+func refusedDialClient() *polar.Client {
+	dialer := &net.Dialer{Control: func(string, string, syscall.RawConn) error { return syscall.ECONNREFUSED }}
+	return polar.New(polar.Config{
+		BaseURL:     "http://127.0.0.1:1",
+		AccessToken: "key",
+		Client:      &http.Client{Transport: &http.Transport{DialContext: dialer.DialContext}},
+	})
 }
 
 func TestClassifyRefusedConnectionIsNotApplied(t *testing.T) {
 	t.Parallel()
-	client := polar.New(polar.Config{BaseURL: closedLoopbackURL(t), AccessToken: "key"})
+	client := refusedDialClient()
 	err := charge(t, client)
 	if err == nil {
-		t.Fatal("charge to a closed port succeeded")
+		t.Fatal("charge with a refused connection succeeded")
+	}
+	if !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("charge error = %v, want the refused connection", err)
 	}
 	if got := polar.Classify(err); got != polar.OutcomeNotApplied {
 		t.Fatalf("Classify(refused dial) = %v, want OutcomeNotApplied (%v)", got, err)
