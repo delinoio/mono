@@ -69,6 +69,21 @@ test("a scheduled rotation alone is counted and part of Next", () => {
   );
 });
 
+test("Next names the earliest instant across UTC offsets", () => {
+  // The text order of these two times is the reverse of their time order.
+  const earlier = "2027-01-02T09:00:00+09:00";
+  const later = "2027-01-02T01:00:00Z";
+  renderKeys(
+    [later, earlier].map((At) =>
+      key(At, "scheduled", { Rotation: { Status: "scheduled", At } }),
+    ),
+  );
+
+  expect(rotationKpi()).toBe(
+    `Scheduled rotations2Next: ${formatDateTime(earlier)}`,
+  );
+});
+
 test("finished rotations and revoked keys do not show a pending rotation", () => {
   renderKeys([
     key("done", "delivered"),

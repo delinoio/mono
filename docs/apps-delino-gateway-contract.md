@@ -49,7 +49,7 @@ On Configuration, **Declarative workspace YAML** shows every key that `config.ge
 
 On Policies, the **Queue & priority** card shows the queue depth (`Queue.Depth`) and the maximum wait (`Queue.MaxWaitSeconds`) that `policy.get` returns, in both the workspace and the virtual key scope. A zero or missing value shows `Default`.
 
-On Virtual keys, a `key.list` rotation with the status `scheduled` or `unconfirmed` is pending. Count it in **Scheduled rotations**, use its time for **Next:** and show `Scheduled · <time>` in its row unless the key is revoked.
+On Virtual keys, a `key.list` rotation with the status `scheduled` or `unconfirmed` is pending. Count it in **Scheduled rotations**, use the earliest such instant for **Next:**, whatever its UTC offset or fraction width, and show `Scheduled · <time>` in its row unless the key is revoked.
 
 On Usage, group the breakdown by the selected **Group by** dimension. Before **Apply**, group the loaded records by their value for that dimension and put records without a value under `unknown`. The table title, key column and counts name the same dimension.
 

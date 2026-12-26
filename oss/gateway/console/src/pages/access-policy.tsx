@@ -79,7 +79,9 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
   const nextRotation = scheduledRotations
     .map((r) => asRecord(r.Rotation).At)
     .filter((v) => !isZeroTime(v))
-    .sort()[0];
+    // key.list keeps the offset and fraction width that the client wrote, so
+    // the text order of these RFC 3339 values is not their time order.
+    .sort((a, b) => Date.parse(String(a)) - Date.parse(String(b)))[0];
 
   // Keep ephemeral child keys grouped right beneath their parent key.
   const byId = new Map<string, Values>();
