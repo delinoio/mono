@@ -24,6 +24,56 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// What SetSessionSecret does when the caller already has a secret with the name.
+type SessionSecretWriteMode int32
+
+const (
+	// Create the secret, or replace the value of the secret with the same name.
+	SessionSecretWriteMode_SESSION_SECRET_WRITE_MODE_UNSPECIFIED SessionSecretWriteMode = 0
+	// Only create. The request fails with already_exists and changes nothing
+	// when the name exists.
+	SessionSecretWriteMode_SESSION_SECRET_WRITE_MODE_CREATE SessionSecretWriteMode = 1
+)
+
+// Enum value maps for SessionSecretWriteMode.
+var (
+	SessionSecretWriteMode_name = map[int32]string{
+		0: "SESSION_SECRET_WRITE_MODE_UNSPECIFIED",
+		1: "SESSION_SECRET_WRITE_MODE_CREATE",
+	}
+	SessionSecretWriteMode_value = map[string]int32{
+		"SESSION_SECRET_WRITE_MODE_UNSPECIFIED": 0,
+		"SESSION_SECRET_WRITE_MODE_CREATE":      1,
+	}
+)
+
+func (x SessionSecretWriteMode) Enum() *SessionSecretWriteMode {
+	p := new(SessionSecretWriteMode)
+	*p = x
+	return p
+}
+
+func (x SessionSecretWriteMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SessionSecretWriteMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_delino_sandcrew_v1_credential_proto_enumTypes[0].Descriptor()
+}
+
+func (SessionSecretWriteMode) Type() protoreflect.EnumType {
+	return &file_delino_sandcrew_v1_credential_proto_enumTypes[0]
+}
+
+func (x SessionSecretWriteMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SessionSecretWriteMode.Descriptor instead.
+func (SessionSecretWriteMode) EnumDescriptor() ([]byte, []int) {
+	return file_delino_sandcrew_v1_credential_proto_rawDescGZIP(), []int{0}
+}
+
 type VendorCredential struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	VendorCredentialId string                 `protobuf:"bytes,1,opt,name=vendor_credential_id,json=vendorCredentialId,proto3" json:"vendor_credential_id,omitempty"`
@@ -520,7 +570,8 @@ type SetSessionSecretRequest struct {
 	// Matches ^[A-Za-z_][A-Za-z0-9_]{0,127}$.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// At most 32 KiB.
-	Value         string `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	Value         string                 `protobuf:"bytes,3,opt,name=value,proto3" json:"value,omitempty"`
+	WriteMode     SessionSecretWriteMode `protobuf:"varint,4,opt,name=write_mode,json=writeMode,proto3,enum=delino.sandcrew.v1.SessionSecretWriteMode" json:"write_mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -574,6 +625,13 @@ func (x *SetSessionSecretRequest) GetValue() string {
 		return x.Value
 	}
 	return ""
+}
+
+func (x *SetSessionSecretRequest) GetWriteMode() SessionSecretWriteMode {
+	if x != nil {
+		return x.WriteMode
+	}
+	return SessionSecretWriteMode_SESSION_SECRET_WRITE_MODE_UNSPECIFIED
 }
 
 type SetSessionSecretResponse struct {
@@ -865,11 +923,13 @@ const file_delino_sandcrew_v1_credential_proto_rawDesc = "" +
 	"\x1dDeleteVendorCredentialRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x120\n" +
 	"\x14vendor_credential_id\x18\x02 \x01(\tR\x12vendorCredentialId\" \n" +
-	"\x1eDeleteVendorCredentialResponse\"l\n" +
+	"\x1eDeleteVendorCredentialResponse\"\xb7\x01\n" +
 	"\x17SetSessionSecretRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x03 \x01(\tR\x05value\"U\n" +
+	"\x05value\x18\x03 \x01(\tR\x05value\x12I\n" +
+	"\n" +
+	"write_mode\x18\x04 \x01(\x0e2*.delino.sandcrew.v1.SessionSecretWriteModeR\twriteMode\"U\n" +
 	"\x18SetSessionSecretResponse\x129\n" +
 	"\x06secret\x18\x01 \x01(\v2!.delino.sandcrew.v1.SessionSecretR\x06secret\"\x80\x01\n" +
 	"\x19ListSessionSecretsRequest\x12'\n" +
@@ -883,7 +943,10 @@ const file_delino_sandcrew_v1_credential_proto_rawDesc = "" +
 	"\x1aDeleteSessionSecretRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12*\n" +
 	"\x11session_secret_id\x18\x02 \x01(\tR\x0fsessionSecretId\"\x1d\n" +
-	"\x1bDeleteSessionSecretResponse2\xe6\x05\n" +
+	"\x1bDeleteSessionSecretResponse*i\n" +
+	"\x16SessionSecretWriteMode\x12)\n" +
+	"%SESSION_SECRET_WRITE_MODE_UNSPECIFIED\x10\x00\x12$\n" +
+	" SESSION_SECRET_WRITE_MODE_CREATE\x10\x012\xe6\x05\n" +
 	"\x11CredentialService\x12v\n" +
 	"\x13SetVendorCredential\x12..delino.sandcrew.v1.SetVendorCredentialRequest\x1a/.delino.sandcrew.v1.SetVendorCredentialResponse\x12|\n" +
 	"\x15ListVendorCredentials\x120.delino.sandcrew.v1.ListVendorCredentialsRequest\x1a1.delino.sandcrew.v1.ListVendorCredentialsResponse\x12\x7f\n" +
@@ -904,61 +967,64 @@ func file_delino_sandcrew_v1_credential_proto_rawDescGZIP() []byte {
 	return file_delino_sandcrew_v1_credential_proto_rawDescData
 }
 
+var file_delino_sandcrew_v1_credential_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_delino_sandcrew_v1_credential_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_delino_sandcrew_v1_credential_proto_goTypes = []any{
-	(*VendorCredential)(nil),               // 0: delino.sandcrew.v1.VendorCredential
-	(*SessionSecret)(nil),                  // 1: delino.sandcrew.v1.SessionSecret
-	(*SetVendorCredentialRequest)(nil),     // 2: delino.sandcrew.v1.SetVendorCredentialRequest
-	(*SetVendorCredentialResponse)(nil),    // 3: delino.sandcrew.v1.SetVendorCredentialResponse
-	(*ListVendorCredentialsRequest)(nil),   // 4: delino.sandcrew.v1.ListVendorCredentialsRequest
-	(*ListVendorCredentialsResponse)(nil),  // 5: delino.sandcrew.v1.ListVendorCredentialsResponse
-	(*DeleteVendorCredentialRequest)(nil),  // 6: delino.sandcrew.v1.DeleteVendorCredentialRequest
-	(*DeleteVendorCredentialResponse)(nil), // 7: delino.sandcrew.v1.DeleteVendorCredentialResponse
-	(*SetSessionSecretRequest)(nil),        // 8: delino.sandcrew.v1.SetSessionSecretRequest
-	(*SetSessionSecretResponse)(nil),       // 9: delino.sandcrew.v1.SetSessionSecretResponse
-	(*ListSessionSecretsRequest)(nil),      // 10: delino.sandcrew.v1.ListSessionSecretsRequest
-	(*ListSessionSecretsResponse)(nil),     // 11: delino.sandcrew.v1.ListSessionSecretsResponse
-	(*DeleteSessionSecretRequest)(nil),     // 12: delino.sandcrew.v1.DeleteSessionSecretRequest
-	(*DeleteSessionSecretResponse)(nil),    // 13: delino.sandcrew.v1.DeleteSessionSecretResponse
-	(CredentialScope)(0),                   // 14: delino.sandcrew.v1.CredentialScope
-	(AgentVendor)(0),                       // 15: delino.sandcrew.v1.AgentVendor
-	(VendorCredentialKind)(0),              // 16: delino.sandcrew.v1.VendorCredentialKind
-	(*timestamppb.Timestamp)(nil),          // 17: google.protobuf.Timestamp
-	(CredentialUpdateSource)(0),            // 18: delino.sandcrew.v1.CredentialUpdateSource
+	(SessionSecretWriteMode)(0),            // 0: delino.sandcrew.v1.SessionSecretWriteMode
+	(*VendorCredential)(nil),               // 1: delino.sandcrew.v1.VendorCredential
+	(*SessionSecret)(nil),                  // 2: delino.sandcrew.v1.SessionSecret
+	(*SetVendorCredentialRequest)(nil),     // 3: delino.sandcrew.v1.SetVendorCredentialRequest
+	(*SetVendorCredentialResponse)(nil),    // 4: delino.sandcrew.v1.SetVendorCredentialResponse
+	(*ListVendorCredentialsRequest)(nil),   // 5: delino.sandcrew.v1.ListVendorCredentialsRequest
+	(*ListVendorCredentialsResponse)(nil),  // 6: delino.sandcrew.v1.ListVendorCredentialsResponse
+	(*DeleteVendorCredentialRequest)(nil),  // 7: delino.sandcrew.v1.DeleteVendorCredentialRequest
+	(*DeleteVendorCredentialResponse)(nil), // 8: delino.sandcrew.v1.DeleteVendorCredentialResponse
+	(*SetSessionSecretRequest)(nil),        // 9: delino.sandcrew.v1.SetSessionSecretRequest
+	(*SetSessionSecretResponse)(nil),       // 10: delino.sandcrew.v1.SetSessionSecretResponse
+	(*ListSessionSecretsRequest)(nil),      // 11: delino.sandcrew.v1.ListSessionSecretsRequest
+	(*ListSessionSecretsResponse)(nil),     // 12: delino.sandcrew.v1.ListSessionSecretsResponse
+	(*DeleteSessionSecretRequest)(nil),     // 13: delino.sandcrew.v1.DeleteSessionSecretRequest
+	(*DeleteSessionSecretResponse)(nil),    // 14: delino.sandcrew.v1.DeleteSessionSecretResponse
+	(CredentialScope)(0),                   // 15: delino.sandcrew.v1.CredentialScope
+	(AgentVendor)(0),                       // 16: delino.sandcrew.v1.AgentVendor
+	(VendorCredentialKind)(0),              // 17: delino.sandcrew.v1.VendorCredentialKind
+	(*timestamppb.Timestamp)(nil),          // 18: google.protobuf.Timestamp
+	(CredentialUpdateSource)(0),            // 19: delino.sandcrew.v1.CredentialUpdateSource
 }
 var file_delino_sandcrew_v1_credential_proto_depIdxs = []int32{
-	14, // 0: delino.sandcrew.v1.VendorCredential.scope:type_name -> delino.sandcrew.v1.CredentialScope
-	15, // 1: delino.sandcrew.v1.VendorCredential.vendor:type_name -> delino.sandcrew.v1.AgentVendor
-	16, // 2: delino.sandcrew.v1.VendorCredential.kind:type_name -> delino.sandcrew.v1.VendorCredentialKind
-	17, // 3: delino.sandcrew.v1.VendorCredential.created_at:type_name -> google.protobuf.Timestamp
-	17, // 4: delino.sandcrew.v1.VendorCredential.value_set_at:type_name -> google.protobuf.Timestamp
-	18, // 5: delino.sandcrew.v1.VendorCredential.updated_by:type_name -> delino.sandcrew.v1.CredentialUpdateSource
-	17, // 6: delino.sandcrew.v1.SessionSecret.created_at:type_name -> google.protobuf.Timestamp
-	17, // 7: delino.sandcrew.v1.SessionSecret.value_set_at:type_name -> google.protobuf.Timestamp
-	14, // 8: delino.sandcrew.v1.SetVendorCredentialRequest.scope:type_name -> delino.sandcrew.v1.CredentialScope
-	15, // 9: delino.sandcrew.v1.SetVendorCredentialRequest.vendor:type_name -> delino.sandcrew.v1.AgentVendor
-	16, // 10: delino.sandcrew.v1.SetVendorCredentialRequest.kind:type_name -> delino.sandcrew.v1.VendorCredentialKind
-	0,  // 11: delino.sandcrew.v1.SetVendorCredentialResponse.credential:type_name -> delino.sandcrew.v1.VendorCredential
-	0,  // 12: delino.sandcrew.v1.ListVendorCredentialsResponse.credentials:type_name -> delino.sandcrew.v1.VendorCredential
-	1,  // 13: delino.sandcrew.v1.SetSessionSecretResponse.secret:type_name -> delino.sandcrew.v1.SessionSecret
-	1,  // 14: delino.sandcrew.v1.ListSessionSecretsResponse.secrets:type_name -> delino.sandcrew.v1.SessionSecret
-	2,  // 15: delino.sandcrew.v1.CredentialService.SetVendorCredential:input_type -> delino.sandcrew.v1.SetVendorCredentialRequest
-	4,  // 16: delino.sandcrew.v1.CredentialService.ListVendorCredentials:input_type -> delino.sandcrew.v1.ListVendorCredentialsRequest
-	6,  // 17: delino.sandcrew.v1.CredentialService.DeleteVendorCredential:input_type -> delino.sandcrew.v1.DeleteVendorCredentialRequest
-	8,  // 18: delino.sandcrew.v1.CredentialService.SetSessionSecret:input_type -> delino.sandcrew.v1.SetSessionSecretRequest
-	10, // 19: delino.sandcrew.v1.CredentialService.ListSessionSecrets:input_type -> delino.sandcrew.v1.ListSessionSecretsRequest
-	12, // 20: delino.sandcrew.v1.CredentialService.DeleteSessionSecret:input_type -> delino.sandcrew.v1.DeleteSessionSecretRequest
-	3,  // 21: delino.sandcrew.v1.CredentialService.SetVendorCredential:output_type -> delino.sandcrew.v1.SetVendorCredentialResponse
-	5,  // 22: delino.sandcrew.v1.CredentialService.ListVendorCredentials:output_type -> delino.sandcrew.v1.ListVendorCredentialsResponse
-	7,  // 23: delino.sandcrew.v1.CredentialService.DeleteVendorCredential:output_type -> delino.sandcrew.v1.DeleteVendorCredentialResponse
-	9,  // 24: delino.sandcrew.v1.CredentialService.SetSessionSecret:output_type -> delino.sandcrew.v1.SetSessionSecretResponse
-	11, // 25: delino.sandcrew.v1.CredentialService.ListSessionSecrets:output_type -> delino.sandcrew.v1.ListSessionSecretsResponse
-	13, // 26: delino.sandcrew.v1.CredentialService.DeleteSessionSecret:output_type -> delino.sandcrew.v1.DeleteSessionSecretResponse
-	21, // [21:27] is the sub-list for method output_type
-	15, // [15:21] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	15, // 0: delino.sandcrew.v1.VendorCredential.scope:type_name -> delino.sandcrew.v1.CredentialScope
+	16, // 1: delino.sandcrew.v1.VendorCredential.vendor:type_name -> delino.sandcrew.v1.AgentVendor
+	17, // 2: delino.sandcrew.v1.VendorCredential.kind:type_name -> delino.sandcrew.v1.VendorCredentialKind
+	18, // 3: delino.sandcrew.v1.VendorCredential.created_at:type_name -> google.protobuf.Timestamp
+	18, // 4: delino.sandcrew.v1.VendorCredential.value_set_at:type_name -> google.protobuf.Timestamp
+	19, // 5: delino.sandcrew.v1.VendorCredential.updated_by:type_name -> delino.sandcrew.v1.CredentialUpdateSource
+	18, // 6: delino.sandcrew.v1.SessionSecret.created_at:type_name -> google.protobuf.Timestamp
+	18, // 7: delino.sandcrew.v1.SessionSecret.value_set_at:type_name -> google.protobuf.Timestamp
+	15, // 8: delino.sandcrew.v1.SetVendorCredentialRequest.scope:type_name -> delino.sandcrew.v1.CredentialScope
+	16, // 9: delino.sandcrew.v1.SetVendorCredentialRequest.vendor:type_name -> delino.sandcrew.v1.AgentVendor
+	17, // 10: delino.sandcrew.v1.SetVendorCredentialRequest.kind:type_name -> delino.sandcrew.v1.VendorCredentialKind
+	1,  // 11: delino.sandcrew.v1.SetVendorCredentialResponse.credential:type_name -> delino.sandcrew.v1.VendorCredential
+	1,  // 12: delino.sandcrew.v1.ListVendorCredentialsResponse.credentials:type_name -> delino.sandcrew.v1.VendorCredential
+	0,  // 13: delino.sandcrew.v1.SetSessionSecretRequest.write_mode:type_name -> delino.sandcrew.v1.SessionSecretWriteMode
+	2,  // 14: delino.sandcrew.v1.SetSessionSecretResponse.secret:type_name -> delino.sandcrew.v1.SessionSecret
+	2,  // 15: delino.sandcrew.v1.ListSessionSecretsResponse.secrets:type_name -> delino.sandcrew.v1.SessionSecret
+	3,  // 16: delino.sandcrew.v1.CredentialService.SetVendorCredential:input_type -> delino.sandcrew.v1.SetVendorCredentialRequest
+	5,  // 17: delino.sandcrew.v1.CredentialService.ListVendorCredentials:input_type -> delino.sandcrew.v1.ListVendorCredentialsRequest
+	7,  // 18: delino.sandcrew.v1.CredentialService.DeleteVendorCredential:input_type -> delino.sandcrew.v1.DeleteVendorCredentialRequest
+	9,  // 19: delino.sandcrew.v1.CredentialService.SetSessionSecret:input_type -> delino.sandcrew.v1.SetSessionSecretRequest
+	11, // 20: delino.sandcrew.v1.CredentialService.ListSessionSecrets:input_type -> delino.sandcrew.v1.ListSessionSecretsRequest
+	13, // 21: delino.sandcrew.v1.CredentialService.DeleteSessionSecret:input_type -> delino.sandcrew.v1.DeleteSessionSecretRequest
+	4,  // 22: delino.sandcrew.v1.CredentialService.SetVendorCredential:output_type -> delino.sandcrew.v1.SetVendorCredentialResponse
+	6,  // 23: delino.sandcrew.v1.CredentialService.ListVendorCredentials:output_type -> delino.sandcrew.v1.ListVendorCredentialsResponse
+	8,  // 24: delino.sandcrew.v1.CredentialService.DeleteVendorCredential:output_type -> delino.sandcrew.v1.DeleteVendorCredentialResponse
+	10, // 25: delino.sandcrew.v1.CredentialService.SetSessionSecret:output_type -> delino.sandcrew.v1.SetSessionSecretResponse
+	12, // 26: delino.sandcrew.v1.CredentialService.ListSessionSecrets:output_type -> delino.sandcrew.v1.ListSessionSecretsResponse
+	14, // 27: delino.sandcrew.v1.CredentialService.DeleteSessionSecret:output_type -> delino.sandcrew.v1.DeleteSessionSecretResponse
+	22, // [22:28] is the sub-list for method output_type
+	16, // [16:22] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_delino_sandcrew_v1_credential_proto_init() }
@@ -972,13 +1038,14 @@ func file_delino_sandcrew_v1_credential_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_delino_sandcrew_v1_credential_proto_rawDesc), len(file_delino_sandcrew_v1_credential_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_delino_sandcrew_v1_credential_proto_goTypes,
 		DependencyIndexes: file_delino_sandcrew_v1_credential_proto_depIdxs,
+		EnumInfos:         file_delino_sandcrew_v1_credential_proto_enumTypes,
 		MessageInfos:      file_delino_sandcrew_v1_credential_proto_msgTypes,
 	}.Build()
 	File_delino_sandcrew_v1_credential_proto = out.File
