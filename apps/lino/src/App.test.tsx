@@ -374,6 +374,92 @@ test("memory edits keep the source separate and unlink only the selected related
   );
 });
 
+test("Refresh replaces saved settings and keeps only unsaved fields on the next save", async () => {
+  let settings: Call["message"] = home.settings;
+  const saves: unknown[] = [];
+  mount((method, message) => {
+    if (method === "GetHome") return { ...home, settings };
+    if (method === "UpdateSettings") {
+      settings = message.settings as Call["message"];
+      saves.push(settings);
+      return { settings };
+    }
+    return {};
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const proactive = screen.getByLabelText<HTMLInputElement>(
+    source["settings.proactive"],
+  );
+  const model = screen.getByLabelText<HTMLInputElement>(
+    source["settings.model"],
+  );
+  const topics = screen.getByLabelText<HTMLTextAreaElement>(
+    source["settings.topics"],
+  );
+  const zone = screen.getByRole<HTMLInputElement>("textbox", {
+    name: /Time zone/,
+  });
+  const concurrent = screen.getByLabelText<HTMLInputElement>(
+    source["settings.concurrent"],
+  );
+  const save = screen.getByRole("button", { name: "Save" });
+  fireEvent.click(proactive);
+  fireEvent.input(model, { target: { value: "75" } });
+  fireEvent.input(topics, { target: { value: "Local topic" } });
+  fireEvent.input(zone, { target: { value: "Asia/Seoul" } });
+  fireEvent.click(save);
+  await screen.findByText("Saved");
+  expect(saves[0]).toMatchObject({ proactive: true, dailyModelTurns: 75 });
+
+  fireEvent.input(concurrent, { target: { value: "4" } });
+  settings = {
+    dailyModelTurns: 10,
+    dailyResearchTurns: 0,
+    maxConcurrent: 3,
+    proactive: false,
+    topics: ["New topic", "Other topic"],
+    timeZone: "Europe/Paris",
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(proactive.checked).toBe(false));
+  expect(model.value).toBe("10");
+  expect(topics.value).toBe("New topic\nOther topic");
+  expect(zone.value).toBe("Europe/Paris");
+  expect(concurrent.value).toBe("4");
+  fireEvent.click(save);
+  await screen.findByText("Saved");
+  // Proto3 omits the disabled proactive flag and zero research budget.
+  expect(saves[1]).toEqual({
+    dailyModelTurns: 10,
+    maxConcurrent: 4,
+    topics: ["New topic", "Other topic"],
+    timeZone: "Europe/Paris",
+  });
+});
+
+test("settings keep a confirmed opt-out when the following refresh fails", async () => {
+  let saved = false;
+  mount((method) => {
+    if (method === "GetHome") {
+      if (saved) throw { code: "unavailable" };
+      return { ...home, settings: { ...home.settings, proactive: true } };
+    }
+    if (method === "UpdateSettings") {
+      saved = true;
+      return { settings: home.settings };
+    }
+    return {};
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const proactive = screen.getByLabelText<HTMLInputElement>(
+    source["settings.proactive"],
+  );
+  fireEvent.click(proactive);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Saved");
+  expect(proactive.checked).toBe(false);
+});
+
 test("settings can stop autonomous work and apply zero model budgets", async () => {
   let value: unknown;
   mount((method, message) => {

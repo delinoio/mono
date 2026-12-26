@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+import { createConnectQueryKey } from "@connectrpc/connect-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
+  LinoService,
   TaskAction,
   TaskStatus,
   type Task,
@@ -7,7 +10,7 @@ import {
   type Briefing as Finding,
   type Settings as Preferences,
 } from "@delino/lino-protos/v1/lino_pb";
-import { useState } from "react";
+import { type ChangeEvent, useState } from "react";
 import { useI18n, type MessageKey } from "./i18n.ts";
 import { Sources } from "./Memories.tsx";
 import {
@@ -286,6 +289,9 @@ const numeric = {
   quietEnd: ["settings.end", 0, 23],
 } as const;
 
+type TextSetting = keyof typeof numeric | "topics" | "timeZone";
+type Edits = Partial<Record<TextSetting, string> & { proactive: boolean }>;
+
 export function Settings({
   settings,
   signOut,
@@ -296,19 +302,67 @@ export function Settings({
   const { t } = useI18n();
   const client = useLino();
   const action = useAction();
+  const cache = useQueryClient();
+  const [edits, setEdits] = useState<Edits>({});
+  function saved(name: keyof Edits) {
+    if (name === "proactive") return settings.proactive;
+    if (name === "topics") return settings.topics.join("\n");
+    if (name === "timeZone") return settings.timeZone || "UTC";
+    return String(settings[name]);
+  }
+  // A reverted edit or a matching refresh returns that field to server control.
+  const synced = (Object.keys(edits) as (keyof Edits)[]).filter(
+    (name) => edits[name] === saved(name),
+  );
+  if (synced.length) {
+    const remaining = { ...edits };
+    for (const name of synced) delete remaining[name];
+    setEdits(remaining);
+  }
+  async function save(form: FormData) {
+    const value = (key: keyof typeof numeric) => Number(form.get(key));
+    const response = await client.updateSettings({
+      settings: {
+        proactive: form.has("proactive"),
+        topics: String(form.get("topics"))
+          .split("\n")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        maxConcurrent: value("maxConcurrent"),
+        dailyModelTurns: value("dailyModelTurns"),
+        dailyResearchTurns: value("dailyResearchTurns"),
+        quietStart: value("quietStart"),
+        quietEnd: value("quietEnd"),
+        timeZone: String(form.get("timeZone")).trim(),
+      },
+    });
+    // Keep the acknowledged settings even if the follow-up Home request fails.
+    if (response.settings) {
+      cache.setQueriesData<GetHomeResponse>(
+        {
+          queryKey: createConnectQueryKey({
+            schema: LinoService.method.getHome,
+            cardinality: "finite",
+          }),
+        },
+        (home) => home && { ...home, settings: response.settings },
+      );
+    }
+  }
+  function input(name: TextSetting) {
+    return {
+      name,
+      value: edits[name] ?? String(saved(name)),
+      onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+        setEdits({ ...edits, [name]: e.target.value }),
+    };
+  }
   function field(name: keyof typeof numeric) {
     const [label, min, max] = numeric[name];
     return (
       <label>
         {t(label)}
-        <input
-          type="number"
-          name={name}
-          min={min}
-          max={max}
-          required
-          defaultValue={settings[name]}
-        />
+        <input type="number" {...input(name)} min={min} max={max} required />
       </label>
     );
   }
@@ -322,24 +376,7 @@ export function Settings({
         onSubmit={(e) => {
           e.preventDefault();
           const form = new FormData(e.currentTarget);
-          const value = (key: keyof typeof numeric) => Number(form.get(key));
-          action.mutate(() =>
-            client.updateSettings({
-              settings: {
-                proactive: form.has("proactive"),
-                topics: String(form.get("topics"))
-                  .split("\n")
-                  .map((s) => s.trim())
-                  .filter(Boolean),
-                maxConcurrent: value("maxConcurrent"),
-                dailyModelTurns: value("dailyModelTurns"),
-                dailyResearchTurns: value("dailyResearchTurns"),
-                quietStart: value("quietStart"),
-                quietEnd: value("quietEnd"),
-                timeZone: String(form.get("timeZone")).trim(),
-              },
-            }),
-          );
+          action.mutate(() => save(form), { onSuccess: () => setEdits({}) });
         }}
       >
         <fieldset disabled={action.isPending} className="stack">
@@ -347,17 +384,16 @@ export function Settings({
             <input
               type="checkbox"
               name="proactive"
-              defaultChecked={settings.proactive}
+              checked={edits.proactive ?? settings.proactive}
+              onChange={(e) =>
+                setEdits({ ...edits, proactive: e.target.checked })
+              }
             />
             {t("settings.proactive")}
           </label>
           <label>
             {t("settings.topics")}
-            <textarea
-              name="topics"
-              rows={3}
-              defaultValue={settings.topics.join("\n")}
-            />
+            <textarea {...input("topics")} rows={3} />
           </label>
           <p>{t("settings.modelHelp")}</p>
           <div className="columns">
@@ -373,11 +409,7 @@ export function Settings({
           </div>
           <label>
             {t("settings.zone")}
-            <input
-              required
-              name="timeZone"
-              defaultValue={settings.timeZone || "UTC"}
-            />
+            <input required {...input("timeZone")} />
             <small>{t("settings.zoneHelp")}</small>
           </label>
           <div className="line">
