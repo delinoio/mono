@@ -120,8 +120,11 @@ func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.Watc
 	if err != nil {
 		return err
 	}
+	// The row lock waits for a concurrent deletion of the session, and then
+	// writes nothing. Without it, the foreign key check of this insert fails,
+	// and the stream ends with internal instead of not_found.
 	heartbeat := func() error {
-		_, err := s.DB.Pool.Exec(ctx, `INSERT INTO session_viewers(instance_id,stream_id,session_id,user_id) SELECT $1,$2,session_id,$4 FROM sessions WHERE session_id=$3
+		_, err := s.DB.Pool.Exec(ctx, `INSERT INTO session_viewers(instance_id,stream_id,session_id,user_id) SELECT $1,$2,session_id,$4 FROM sessions WHERE session_id=$3 FOR KEY SHARE
  ON CONFLICT(instance_id,stream_id) DO UPDATE SET heartbeat_at=now()`, s.InstanceID, stream, id, user)
 		return err
 	}

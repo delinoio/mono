@@ -15,6 +15,7 @@ import (
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/events"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun/sandrunfake"
 )
 
@@ -137,6 +138,33 @@ func TestWatchSession(t *testing.T) {
 		return len(w.states) == 0 || w.states[len(w.states)-1] == waiting
 	})
 	call(t, e.as(alice).DeleteSession, &pb.DeleteSessionRequest{OrganizationId: e.org, SessionId: s.SessionId})
+	if err := <-w.done; connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatal(err)
+	}
+}
+
+// The viewer heartbeat runs while a deletion of its session is not committed.
+func TestWatchSessionDeletedDuringHeartbeat(t *testing.T) {
+	e := newEnv(t).setup()
+	s, _ := e.idleSession(e.manual())
+	w := e.watch(alice, s.SessionId, 0)
+	tx, err := e.db.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(t.Context(), "DELETE FROM sessions WHERE session_id=$1", s.SessionId); err != nil {
+		t.Fatal(err)
+	}
+	if err := events.Send(t.Context(), tx, events.Change{SessionID: s.SessionId, OrganizationID: e.org, Metadata: true, Deleted: true}); err != nil {
+		t.Fatal(err)
+	}
+	e.eventually("the blocked heartbeat", func() bool {
+		return scalar[int](e, "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'INSERT INTO session_viewers%'") > 0
+	})
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if err := <-w.done; connect.CodeOf(err) != connect.CodeNotFound {
 		t.Fatal(err)
 	}
