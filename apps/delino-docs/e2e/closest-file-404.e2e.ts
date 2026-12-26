@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { describe, test } from "@e2e-dev/web";
 import registry from "../i18n/locales.json" with { type: "json" };
 import { resolvePagesRequest } from "./pages-fallback";
+import { PRODUCTION_BUILD_TEST_TIMEOUT } from "./production-build-timeout";
 import { rspressBin } from "./rspress-bin";
 
 const run = promisify(execFile);
@@ -74,6 +75,7 @@ describe("production 404 pages", () => {
   test("serve the page of the missing URL's language through the closest-file fallback", async ({
     browser,
   }) => {
+    test.setTimeout(PRODUCTION_BUILD_TEST_TIMEOUT);
     const outDir = await mkdtemp(join(tmpdir(), "delino-docs-404-"));
     try {
       await run(
