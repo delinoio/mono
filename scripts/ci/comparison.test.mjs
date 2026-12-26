@@ -94,6 +94,7 @@ const noChecks = {
   fixtureTests: [],
   changesets: false,
   go: false,
+  goPlatforms: false,
   rust: false,
   e2e: false,
   e2eApi: false,

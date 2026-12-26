@@ -944,6 +944,8 @@ test("Linux Go jobs test each package once and propagate errors", (t) => {
       "servers/accounts-api/internal/billing",
       "servers/ownsand-api-next",
       "servers/sandrun-api-next",
+      // A server that the shard list does not name.
+      "servers/new-api/internal/api",
     ],
   };
   const packages = Object.values(groups)
@@ -1164,14 +1166,28 @@ test("formatting, tooling and pending changesets run in separate jobs", () => {
 // are complements, so together they select every workspace package.
 test("CI workflow runs every workspace package in the workspace jobs", () => {
   const jobs = validationJobs();
-  const command = "pnpm exec turbo run build lint typecheck test --continue";
+  const command = "pnpm exec turbo run build lint typecheck";
   assert.match(
     jobs.get("workspace-packages"),
-    new RegExp(`^\\s+run: ${command} '--filter=!\\./servers/\\*'$`, "m"),
+    new RegExp(
+      `^\\s+run: ${command} test --continue '--filter=!\\./servers/\\*'$`,
+      "m",
+    ),
   );
+  // The server packages' Go tests run once, in the go-test job, so this job
+  // runs the rest of their `test` scripts (checked by repository-rules.mjs).
   assert.match(
     jobs.get("workspace-servers"),
-    new RegExp(`^\\s+run: ${command} '--filter=\\./servers/\\*'$`, "m"),
+    new RegExp(
+      `^\\s+run: ${command} test:non-go --continue '--filter=\\./servers/\\*'$`,
+      "m",
+    ),
+  );
+  assert.ok(
+    JSON.parse(readFileSync(join(root, "turbo.json"), "utf8")).tasks[
+      "test:non-go"
+    ],
+    "the root turbo.json must define test:non-go for every server package",
   );
 });
 

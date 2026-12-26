@@ -176,6 +176,7 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
     fixtureTests: [],
     changesets: false,
     go: false,
+    goPlatforms: false,
     rust: false,
     e2e: false,
     e2eApi: false,
@@ -190,6 +191,7 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
     fixtureTests: [],
     changesets: false,
     go: false,
+    goPlatforms: false,
     rust: false,
     e2e: false,
     e2eApi: false,
@@ -214,6 +216,7 @@ test("documentation changes select formatting without fixtures", (t) => {
     fixtureTests: [],
     changesets: false,
     go: false,
+    goPlatforms: false,
     rust: false,
     e2e: false,
     e2eApi: false,
@@ -238,6 +241,7 @@ test("documentation and source paths select formatting in any extension case", (
       fixtureTests: [],
       changesets: false,
       go: false,
+      goPlatforms: false,
       rust: false,
       e2e: false,
       e2eApi: false,
@@ -419,6 +423,7 @@ test("VPS validation selects fixtures for provisioning inputs", async (t) => {
         fixtureTests: [],
         changesets: false,
         go: false,
+        goPlatforms: false,
         rust: false,
         e2e: false,
         e2eApi: false,
@@ -1340,22 +1345,19 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     });
   }
   const f = fixture(t);
-  f.write("servers/example/README.md");
-  f.write("servers/example/go.mod.example");
   f.write("protos/AGENTS.md");
   f.write("protos/delino/ownsand/README.md");
   f.write("protos/delino/ownsand/v1/notes_pb.md");
   f.write("apps/delino-accounts/package.json");
   f.write("docs/buf.yaml");
+  f.write("cmds/example/go.mod.example");
+  f.write("cmds/example/README.md");
+  // Only the root golangci-lint configuration is read.
+  f.write("cmds/example/.golangci.yml");
   f.write("packages/ownsand-sdk-example/src/client.ts");
   f.write("packages/delino-ui/package.json");
   f.write("apps/delino-accounts/src/App.tsx");
   f.write("rstest.config.ts");
-  f.write("servers/ownsand-api/README.md");
-  // Only the ownsand-api launcher is a Go input: its test runs against a
-  // Go-built server. The launcher test and the accounts-api launcher are not.
-  f.write("servers/ownsand-api/scripts/dev.test.mjs");
-  f.write("servers/accounts-api/scripts/dev.mjs");
   // The image scripts that a Go test runs are Go inputs; the kernel
   // configuration, which no Go test reads, and the builder of another image
   // directory are not.
@@ -1367,9 +1369,37 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
   f.write("docs/testdata/example.json");
   f.write("go/example/mytestdata/example.json");
   f.write("go/example/testdata.json");
-  // Only the root golangci-lint configuration is read.
-  f.write("servers/example/.golangci.yml");
   assert.equal(plan(f.cwd, f.base, f.commit()).go, false);
+});
+
+test("every server package path selects the Linux Go checks but no platform job", async (t) => {
+  // The workspace-servers job runs no Go test, so these paths select go-test.
+  for (const path of [
+    "servers/ownsand-api/Dockerfile",
+    "servers/sandcrew-api/internal/db/migrations/00001_initial.sql",
+    "servers/example/internal/prompt/templates/system.txt",
+    "servers/example/package.json",
+    "servers/example/turbo.json",
+    "servers/example/README.md",
+    "servers/ownsand-api/scripts/dev.test.mjs",
+    "servers/accounts-api/scripts/dev.mjs",
+  ]) {
+    await t.test(path, (t) => {
+      const f = fixture(t);
+      f.write(path);
+      const result = plan(f.cwd, f.base, f.commit());
+      assert.equal(result.go, true);
+      assert.equal(result.goPlatforms, false);
+      assert.equal(result.workspace, true);
+    });
+  }
+  await t.test("a deleted server file", (t) => {
+    const f = fixture(t);
+    f.write("servers/example/assets/schema.json");
+    const base = f.commit();
+    f.git("rm", "-q", "servers/example/assets/schema.json");
+    assert.equal(plan(f.cwd, base, f.commit()).go, true);
+  });
 });
 
 test("the ownsand-api launcher selects the Go checks and the workspace jobs", (t) => {
@@ -1826,6 +1856,7 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
         fixtureTests: ["scripts/ci/ci-workflows.test.mjs"],
         changesets: false,
         go: false,
+        goPlatforms: false,
         rust: false,
         e2e: false,
         e2eApi: false,
@@ -1835,6 +1866,7 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
       };
       if (suite) expected[suite] = true;
       if (suite === "e2e") expected.e2eApi = true;
+      if (suite === "go") expected.goPlatforms = true;
       if (name === "ci-tooling") expected.fixtureTests = [];
       assert.deepEqual(plan(f.cwd, base, head), expected, path);
       base = head;
@@ -1898,6 +1930,7 @@ test("the actionlint config selects fixtures and workflow lint", async (t) => {
         fixtureTests: [],
         changesets: false,
         go: false,
+        goPlatforms: false,
         rust: false,
         e2e: false,
         e2eApi: false,
@@ -1925,6 +1958,7 @@ test("the workflow contract selects fixtures but not the workflow lint", async (
           : [],
         changesets: false,
         go: false,
+        goPlatforms: false,
         rust: false,
         e2e: false,
         e2eApi: false,
@@ -1973,6 +2007,7 @@ test("deleted inputs and renamed paths still select affected fixtures", (t) => {
     fixtureTests: [],
     changesets: false,
     go: false,
+    goPlatforms: false,
     rust: false,
     e2e: false,
     e2eApi: false,
@@ -1993,6 +2028,7 @@ test("deleted documentation has no remaining formatting input", (t) => {
     fixtureTests: [],
     changesets: false,
     go: false,
+    goPlatforms: false,
     rust: false,
     e2e: false,
     e2eApi: false,
@@ -2070,6 +2106,7 @@ test("planner accepts more than 1 MiB of changed paths", (t) => {
     fixtureTests: [],
     changesets: false,
     go: false,
+    goPlatforms: false,
     rust: false,
     e2e: false,
     e2eApi: false,
@@ -2246,6 +2283,7 @@ test("a later documentation-only main push still selects the fixtures and e2e of
     fixtureTests: [],
     changesets: false,
     go: false,
+    goPlatforms: false,
     rust: false,
     e2e: false,
     e2eApi: false,
@@ -3086,6 +3124,7 @@ test("planner selects formatting for non-UTF-8 names whether or not Rstack exclu
       fixtureTests: [],
       changesets: false,
       go: false,
+      goPlatforms: false,
       rust: false,
       e2e: false,
       e2eApi: false,

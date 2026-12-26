@@ -447,6 +447,46 @@ test("app and server package names match their workspace paths", (t) => {
   ]);
 });
 
+test("a server test script is the Go tests and its test:non-go script", (t) => {
+  const go = "go test -count=1 ./...";
+  const node = 'node --test "scripts/*.test.mjs"';
+  const manifest = (scripts) =>
+    JSON.stringify({ name: "@servers/demo", license: "FSL-1.1-ALv2", scripts });
+  const check = (scripts) =>
+    rulesOf(
+      fixture(t, {
+        "servers/demo/package.json": manifest(scripts),
+        "servers/demo/LICENSE": null,
+        "docs/project-demo.md":
+          "# Demo\n\nOwns `apps/demo/`, `internal/util/` and `servers/demo/`.\n",
+      }),
+    ).filter((found) => found.startsWith(RuleKind.ServerTestScript));
+  for (const scripts of [
+    { test: go },
+    { test: `${go} && ${node}`, "test:non-go": node },
+    { test: `${node} && ${go}`, "test:non-go": node },
+    { test: node, "test:non-go": node },
+    { build: "go build ./..." },
+  ]) {
+    assert.deepEqual(check(scripts), [], JSON.stringify(scripts));
+  }
+  for (const scripts of [
+    // CI would run no Node test, or not all of them.
+    { test: `${go} && ${node}` },
+    { test: `${go} && ${node} && rstest run`, "test:non-go": node },
+    { test: node },
+    // CI would repeat the Go tests of the go-test job.
+    { test: `${go} -race`, "test:non-go": `${go} -race` },
+    { test: `${go} && ${go}` },
+  ]) {
+    assert.deepEqual(
+      check(scripts),
+      [`${RuleKind.ServerTestScript} servers/demo/package.json`],
+      JSON.stringify(scripts),
+    );
+  }
+});
+
 test("the root and every app pin the same e2e version", (t) => {
   const manifest = (name, e2e) =>
     JSON.stringify({ name, devDependencies: e2e ? { e2e } : {} });

@@ -419,6 +419,18 @@ export function isGoInput(path) {
   );
 }
 
+// The server packages' `test:non-go` task, which the workspace-servers job
+// runs, leaves their Go tests to the go-test job. Those tests embed, read and
+// execute files that are not Go sources (migrations, an image's Dockerfile, a
+// development launcher), and a new server or test can add more, so every path
+// inside a server directory selects the Linux Go jobs in CI. This is not part of
+// `isGoInput`: the platform jobs keep their narrower selection, and
+// `pnpm check:changed` already runs a changed server package's `test` script,
+// which includes its Go tests.
+export function isServerPackageInput(path) {
+  return /^servers\/[^/]+\//.test(path);
+}
+
 // Root Rust toolchain and formatter configuration, and the workflow that
 // defines the Rust job's packages, toolchain installation and caches.
 const rustInputs = new Set([
@@ -557,7 +569,8 @@ export function plan(cwd, base, head) {
         (directory) => path === directory || path.startsWith(`${directory}/`),
       ),
   );
-  const go = paths.some(isGoInput);
+  const goPlatforms = paths.some(isGoInput);
+  const go = goPlatforms || paths.some(isServerPackageInput);
   const rust = paths.some(isRustInput);
   const e2e = paths.some(isE2eInput);
   const e2eApi = paths.some(isE2eApiInput);
@@ -569,6 +582,7 @@ export function plan(cwd, base, head) {
     ...planFixtures(paths),
     changesets,
     go,
+    goPlatforms,
     rust,
     e2e,
     e2eApi,
@@ -646,8 +660,11 @@ export function main(env = process.env, cwd) {
   const runners = pullRequest
     ? [...changedTests(repositoryRoot(cwd), env.CI_BASE, env.CI_HEAD).keys()]
     : [];
+  // `goPlatforms` of the diff is narrower than `go`; the output follows the
+  // event rule below.
+  const { goPlatforms: goPlatformDiff, ...selections } = diffPlan;
   const result = {
-    ...diffPlan,
+    ...selections,
     format: diffPlan.format || pullRequest,
     fixtures: diffPlan.fixtures || mainPush,
     fixtureTests: mainPush ? [] : diffPlan.fixtureTests,
@@ -661,7 +678,7 @@ export function main(env = process.env, cwd) {
     // The app builds use macOS and Windows runners, so they follow the rule of
     // the platform jobs below.
     delidev: scheduled || (diffPlan.delidev && !mainPush),
-    goPlatforms: scheduled || (diffPlan.go && !mainPush),
+    goPlatforms: scheduled || (goPlatformDiff && !mainPush),
     rustPlatforms: scheduled || (diffPlan.rust && !mainPush),
     flakyTest: runners.length > 0,
     flakyRunners: runners.join(","),
@@ -693,7 +710,7 @@ export function main(env = process.env, cwd) {
     workspaceReason: reasonOf(diffPlan.workspace),
     workflowsReason: reasonOf(diffPlan.workflows),
     delidevReason: platformReasonOf(diffPlan.delidev),
-    goPlatformsReason: platformReasonOf(diffPlan.go),
+    goPlatformsReason: platformReasonOf(goPlatformDiff),
     rustPlatformsReason: platformReasonOf(diffPlan.rust),
   };
   appendFileSync(
