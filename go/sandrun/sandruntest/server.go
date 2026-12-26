@@ -117,6 +117,7 @@ type Server struct {
 	sessionGets     map[string]int
 	sessionExecs    map[string]*sessionExecs
 	apiKeys         []*sandrunv1.ApiKey
+	apiKeyIDs       map[string]string // issued secret to api_key_id
 	requests        []*sandrunv1.Request
 	runners         []*sandrunv1.Runner
 	devices         []*sandrunv1.DeviceCapacity
@@ -142,6 +143,7 @@ func New() *Server {
 		members:       map[string][]*sandrunv1.Member{},
 		sessionGets:   map[string]int{},
 		sessionExecs:  map[string]*sessionExecs{},
+		apiKeyIDs:     map[string]string{},
 		links:         map[string]*sandrunv1.OwnSandLink{},
 		queueByOrg:    map[string]*watchQueue{},
 		watchDone:     make(chan struct{}),
@@ -213,21 +215,19 @@ func (s *Server) newID() string {
 	return id
 }
 
-const issuedAPIKeyPrefix = "sandrun_secret-"
-
 // apiKeyOrganization returns the scope of a valid personal API key. The
 // configured fixture key has no organization scope.
 func (s *Server) apiKeyOrganization(token string) (string, bool) {
-	if token == s.APIKey && strings.HasPrefix(token, "sandrun_") {
+	if token == s.APIKey && strings.HasPrefix(token, apiKeyPrefix) {
 		return "", true
-	}
-	id, ok := strings.CutPrefix(token, issuedAPIKeyPrefix)
-	if !ok {
-		return "", false
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	id, ok := s.apiKeyIDs[token]
+	if !ok {
+		return "", false
+	}
 	for _, key := range s.apiKeys {
 		if key.GetApiKeyId() != id || key.GetState() != sandrunv1.ApiKeyState_API_KEY_STATE_ACTIVE {
 			continue
