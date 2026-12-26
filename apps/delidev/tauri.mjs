@@ -679,6 +679,18 @@ try {
       resolved,
     );
   }
+  if (resolved?.formats.includes("appimage")) {
+    if (resolved.config.bundle.useLocalToolsDir) {
+      throw new Error(
+        "Cannot add the licenses of the system libraries to an AppImage with bundle.useLocalToolsDir",
+      );
+    }
+    // The AppImage script of the pinned bundler starts this program to make the
+    // image. It adds the licenses of the libraries that the script copied.
+    process.env.APPIMAGETOOL = fileURLToPath(
+      new URL("./appimage-licenses.mjs", import.meta.url),
+    );
+  }
   if (resolved?.stageNotices) {
     await runNoticeBuild(resolved);
   } else {

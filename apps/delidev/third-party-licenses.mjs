@@ -49,6 +49,14 @@ const licenseName = /(?:licen[cs]e|copying)(?!.*\.spdx$)/i;
 // A shorter file only names a license or another file.
 const minimumLicenseLength = 400;
 
+// Reads a reviewed license text.
+export function licenseText(file) {
+  return readFileSync(
+    new URL(`./license-texts/${file}`, import.meta.url),
+    "utf8",
+  );
+}
+
 function run(command, args) {
   try {
     return execFileSync(command, args, {
@@ -63,6 +71,10 @@ function run(command, args) {
     }
     throw error;
   }
+}
+
+function needsSourceCode(license) {
+  return /\bMPL-/.test(license);
 }
 
 // The pairs of a name and a text that a distribution of the package must
@@ -86,11 +98,12 @@ function legalTexts({ name, version, license, repository, directory }) {
     text.length >= minimumLicenseLength;
   if (texts.some(isLicense)) return texts;
 
-  const read = (file) =>
-    readFileSync(new URL(`./license-texts/${file}`, import.meta.url), "utf8");
   const upstream = upstreamTexts[`${license} ${repository}`];
   if (upstream) {
-    return [["License file of the repository", read(upstream)], ...texts];
+    return [
+      ["License file of the repository", licenseText(upstream)],
+      ...texts,
+    ];
   }
   // Any one license of a list of alternatives is sufficient.
   const alternatives = /[()]|\bAND\b/.test(license)
@@ -99,7 +112,7 @@ function legalTexts({ name, version, license, repository, directory }) {
   const standard = standardTexts.find((id) => alternatives.includes(id));
   if (standard) {
     return [
-      [`Standard text of ${standard}`, read(`${standard}.txt`)],
+      [`Standard text of ${standard}`, licenseText(`${standard}.txt`)],
       ...texts,
     ];
   }
@@ -108,8 +121,9 @@ function legalTexts({ name, version, license, repository, directory }) {
   );
 }
 
-// Lists the packages and then each different text once.
-function formatLicenses(introduction, packages) {
+// Lists the packages and then each different text once. A package has a
+// `directory` with its license files or the `texts` themselves.
+export function formatLicenses(introduction, packages) {
   const texts = new Map();
   const entries = packages
     .toSorted((a, b) =>
@@ -117,11 +131,13 @@ function formatLicenses(introduction, packages) {
     )
     .map((details) => {
       const { name, version, license, authors, repository } = details;
-      const references = legalTexts(details).map(([file, text]) => {
-        const key = text.replaceAll("\r\n", "\n").replace(/^\n+|\s+$/g, "");
-        if (!texts.has(key)) texts.set(key, texts.size + 1);
-        return `${file} [${texts.get(key)}]`;
-      });
+      const references = (details.texts ?? legalTexts(details)).map(
+        ([file, text]) => {
+          const key = text.replaceAll("\r\n", "\n").replace(/^\n+|\s+$/g, "");
+          if (!texts.has(key)) texts.set(key, texts.size + 1);
+          return `${file} [${texts.get(key)}]`;
+        },
+      );
       const lines = [
         `${name} ${version}`,
         `  License: ${license ?? "see the license texts"}`,
@@ -131,7 +147,10 @@ function formatLicenses(introduction, packages) {
       if (details.modified) {
         lines.push("  DeliDev contains a modified version of this package.");
       }
-      if (/\bMPL-/.test(license)) {
+      if (details.sourceCode) {
+        lines.push(`  Source code: ${details.sourceCode}`);
+      }
+      if (needsSourceCode(license)) {
         // Section 3.2 of MPL-2.0: tell the recipient how to get the source code.
         if (!details.sourceCode || details.modified) {
           throw new Error(
@@ -139,7 +158,6 @@ function formatLicenses(introduction, packages) {
           );
         }
         lines.push(
-          `  Source code: ${details.sourceCode}`,
           `  The source code is available under ${license}. DeliDev contains this package without changes.`,
         );
       }
@@ -197,6 +215,7 @@ function linkedCrates(targets) {
       repository,
       directory: dirname(details.manifest_path),
       sourceCode:
+        needsSourceCode(license) &&
         source === "registry+https://github.com/rust-lang/crates.io-index"
           ? `https://static.crates.io/crates/${name}/${name}-${version}.crate`
           : undefined,
