@@ -131,6 +131,10 @@ func checkStateDirOwner(info *unix.Stat_t, path string) error {
 // final component, and Open rejects a symbolic link there. Lstat does not
 // follow the final link, so reset rejects the same root instead of wiping the
 // link target. A missing root still reports os.ErrNotExist.
+//
+// Reset deletes every entry of the root, so the filesystem root is never a
+// state directory. The comparison is by file identity, which also covers
+// another name of the root, such as a bind mount of it.
 func prepareResetDir(dir string) (func(), error) {
 	info, err := os.Lstat(dir)
 	if err != nil {
@@ -141,6 +145,13 @@ func prepareResetDir(dir string) (func(), error) {
 	}
 	if !info.IsDir() {
 		return nil, fmt.Errorf("store: state directory %q is not a directory", dir)
+	}
+	rootInfo, err := os.Stat("/")
+	if err != nil {
+		return nil, fmt.Errorf("store: stat filesystem root: %w", err)
+	}
+	if os.SameFile(info, rootInfo) {
+		return nil, &StatePathError{Path: dir, Reason: StatePathFilesystemRoot}
 	}
 	return func() {}, nil
 }

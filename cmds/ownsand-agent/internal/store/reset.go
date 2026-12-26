@@ -20,6 +20,10 @@ const resetEnrollmentLockWait = 45 * time.Second
 // emulate a case-insensitive listing on a case-sensitive volume.
 var readStateDir = os.ReadDir
 
+// lockStateDirForReset takes the enrollment lock of the reset. A test replaces
+// it to record that a rejected state root takes no lock.
+var lockStateDirForReset = acquireEnrollmentLock
+
 // CleanupLock holds exclusive access to the state directory for device removal.
 // Call Close after cleanup, confirmation and reset return.
 type CleanupLock struct {
@@ -184,7 +188,7 @@ func resetDirContext(ctx context.Context, dir string, beforeWipe func() error) e
 	}
 	defer closeRoot()
 
-	unlock, err := acquireEnrollmentLock(ctx, dir, enrollmentExclusive)
+	unlock, err := lockStateDirForReset(ctx, dir, enrollmentExclusive)
 	if err != nil {
 		return err
 	}
