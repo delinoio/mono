@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-package db_test
+package pgerror_test
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/db"
+	"github.com/delinoio/mono/servers/internal/pgerror"
 )
 
 func TestIsCommitOutcomeUnknown(t *testing.T) {
@@ -36,7 +36,7 @@ func TestIsCommitOutcomeUnknown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := db.IsCommitOutcomeUnknown(tc.err); got != tc.want {
+			if got := pgerror.IsCommitOutcomeUnknown(tc.err); got != tc.want {
 				t.Fatalf("IsCommitOutcomeUnknown(%v) = %v, want %v", tc.err, got, tc.want)
 			}
 		})

@@ -4,26 +4,17 @@ package db
 
 import (
 	"context"
-	"errors"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/delinoio/mono/servers/internal/pgerror"
 )
 
-// CommitRejected reports whether PostgreSQL confirmed that COMMIT failed.
-func CommitRejected(err error) bool {
-	if errors.Is(err, pgx.ErrTxCommitRollback) {
-		return true
-	}
-	// A PostgreSQL ERROR rejects COMMIT. Connection errors and an explicit
-	// statement_completion_unknown can leave the outcome uncertain.
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.SeverityUnlocalized == "ERROR" &&
-		!strings.HasPrefix(pgErr.Code, "08") && pgErr.Code != "40003"
-}
+// CommitRejected reports whether PostgreSQL confirmed that COMMIT failed. An
+// error for which it reports false can hide a successful commit.
+func CommitRejected(err error) bool { return pgerror.CommitRejected(err) }
 
 // commitSettleTimeout bounds how long a commit with an unknown outcome waits
 // for PostgreSQL to report the final status of its transaction.
