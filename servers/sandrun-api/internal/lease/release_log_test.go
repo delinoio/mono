@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -158,5 +159,59 @@ func TestLeaseReleaseDuringDrainKeepsSuccessorRow(t *testing.T) {
 	var holder string
 	if err := database.Pool.QueryRow(t.Context(), "SELECT holder FROM instance_leases WHERE lease_name = $1", Name).Scan(&holder); err != nil || holder != "b" {
 		t.Fatalf("the release removed the row of the successor: holder %q, error %v", holder, err)
+	}
+}
+
+// TestLeaseRunShutdownWhileAcquisitionLogBlocks checks that a lease_acquired
+// log that blocks past the component drain deadline holds neither the release
+// of the row nor the return of Run, and that no component starts. The second
+// case is the control with a sink that returns when the worker is canceled.
+func TestLeaseRunShutdownWhileAcquisitionLogBlocks(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		returnsOnCancel bool
+	}{
+		{name: "the log stays blocked"},
+		{name: "the log returns at cancellation", returnsOnCancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			database := dbtest.New(t)
+			h := gateHandler{
+				Handler: slog.NewTextHandler(io.Discard, nil),
+				reached: make(chan struct{}),
+				release: make(chan struct{}),
+			}
+			free := sync.OnceFunc(func() { close(h.release) })
+			var acquired atomic.Int32
+			a := &Lease{DB: database, InstanceID: "a", Logger: slog.New(h),
+				OnAcquire:             func(context.Context) { acquired.Add(1) },
+				OnDrain:               closedDrain,
+				componentDrainTimeout: 100 * time.Millisecond}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); a.Run(ctx) }()
+			t.Cleanup(func() { free(); cancel(); <-done })
+			select {
+			case <-h.reached:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the lease_acquired log did not start")
+			}
+
+			cancel()
+			if tc.returnsOnCancel {
+				free()
+			}
+			awaitLeaseEvent(t, done, "Run to return")
+			if got := acquired.Load(); got != 0 {
+				t.Fatalf("OnAcquire ran %d times after the worker was canceled, want 0", got)
+			}
+			// The release deleted the row, so a successor takes it at once.
+			b := &Lease{DB: database, InstanceID: "b", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			if held, err := b.TryAcquire(t.Context()); err != nil || !held {
+				t.Fatalf("the released row blocked the successor: held=%v err=%v", held, err)
+			}
+		})
 	}
 }

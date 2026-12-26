@@ -432,7 +432,7 @@ func (l *Lease) applyRenewalOnce(ctx context.Context, epoch uint64, ok bool, rea
 		acquireCtx, cancel := context.WithTimeout(ctx, expireAt.Sub(now))
 		defer cancel()
 		l.mu.Unlock()
-		l.Logger.Info("lease_acquired", slog.String("instance_id", l.InstanceID))
+		l.logAcquired(acquireCtx)
 		// A slow logger can return after the confirmed expiry. The expiry
 		// transition waits for transitionMu, so this period is still marked
 		// held, but it must not start work: OnAcquire would start components
@@ -451,6 +451,28 @@ func (l *Lease) applyRenewalOnce(ctx context.Context, epoch uint64, ok bool, rea
 		l.mu.Unlock()
 	}
 	return wait, after
+}
+
+// logAcquired writes the lease_acquired record and waits for the write only
+// until ctx ends. The caller holds transitionMu, which the shutdown needs
+// before it can release the lease and the expiry transition needs before it
+// can end the period.
+func (l *Lease) logAcquired(ctx context.Context) {
+	logger, instanceID := l.Logger, l.InstanceID
+	logged := make(chan struct{})
+	// Workaround for a log sink that blocks (a full stdout pipe). The
+	// goroutine is abandoned when the sink never returns. It holds no lock and
+	// owns no cleanup, so the only cost is the lost record. Scope: the
+	// acquisition log. Remove it when the logger can no longer block its
+	// caller.
+	go func() {
+		defer close(logged)
+		logger.Info("lease_acquired", slog.String("instance_id", instanceID))
+	}()
+	select {
+	case <-logged:
+	case <-ctx.Done():
+	}
 }
 
 // snapshot returns the ownership period and its expiry for the next renewal.
