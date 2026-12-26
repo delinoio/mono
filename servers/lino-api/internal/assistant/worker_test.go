@@ -105,10 +105,16 @@ func (f *sandcrewStub) GetSession(_ context.Context, req *connect.Request[crew.G
 func (f *sandcrewStub) DeleteSession(_ context.Context, req *connect.Request[crew.DeleteSessionRequest]) (*connect.Response[crew.DeleteSessionResponse], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.sessions[req.Msg.SessionId] == nil {
+	id := req.Msg.SessionId
+	if req.Msg.ClientRequestId != "" {
+		if id != "" {
+			f.t.Error("ambiguous cleanup")
+		}
+		id = req.Msg.ClientRequestId
+	} else if f.sessions[id] == nil {
 		f.t.Error("deleted unknown session")
 	}
-	delete(f.sessions, req.Msg.SessionId)
+	delete(f.sessions, id)
 	f.removals++
 	return connect.NewResponse(&crew.DeleteSessionResponse{}), nil
 }
@@ -319,5 +325,27 @@ func TestPermissionRequestsCannotAuthorizeExternalActions(t *testing.T) {
 	task := f.state.Tasks[0]
 	if task.Status != paused || !task.LastSuccess.IsZero() || !slices.ContainsFunc(task.History, func(r Record) bool { return r.Event == "permission_denied" }) || len(f.crew.sessions) > 0 || len(f.state.Briefings) != 1 {
 		t.Fatalf("permission denial not persisted: %+v", task)
+	}
+}
+
+func TestCancelUnconfirmedCreation(t *testing.T) {
+	f := setup(t)
+	f.crew.loseResponse = true
+	f.message("temporary private request")
+	f.tick()
+	if len(f.state.Turns) != 1 || f.state.Turns[0].SessionID != "" || f.crew.starts != 1 {
+		t.Fatal("expected an ambiguous creation")
+	}
+	v := f.state.Turns[0]
+	if err := f.state.Configure(f.state.Settings, Execution{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.state.Turns) != 0 || len(f.state.Cleanup) != 1 || f.state.Cleanup[0].RequestID != v.ID || f.state.Cleanup[0].OrganizationID != v.Execution.OrganizationID {
+		t.Fatal("missing cancellation receipt")
+	}
+	f.tick()
+	f.tick()
+	if f.crew.starts != 1 || len(f.crew.sessions) != 0 || f.crew.removals != 1 || len(f.state.Cleanup) != 0 {
+		t.Fatal("lost or duplicated cancellation")
 	}
 }

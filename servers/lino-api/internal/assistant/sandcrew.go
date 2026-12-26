@@ -132,7 +132,7 @@ func (c client) transcript(ctx context.Context, v turn) (string, error) {
 
 func (c client) remove(ctx context.Context, item cleanup) error {
 	_, err := c.sessions.DeleteSession(ctx, request(c, &crew.DeleteSessionRequest{
-		OrganizationId: item.OrganizationID, SessionId: item.SessionID,
+		OrganizationId: item.OrganizationID, SessionId: item.SessionID, ClientRequestId: item.RequestID,
 	}))
 	if connect.CodeOf(err) == connect.CodeNotFound {
 		return nil

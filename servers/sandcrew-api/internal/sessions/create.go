@@ -395,6 +395,15 @@ func (s *Service) insertIntent(ctx context.Context, c *Creation, print []byte, i
 		return err
 	}
 	return s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if c.DelegateClientID != "" && c.PermissionMode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
+			canceled, err := canceledCreation(ctx, tx, c.OrganizationID, c.UserID, c.DelegateClientID, c.ClientRequestID)
+			if err != nil {
+				return err
+			}
+			if canceled {
+				return precondition("The creation request was canceled.")
+			}
+		}
 		tag, err := tx.Exec(ctx, `INSERT INTO session_creation_intents(session_id,organization_id,owner_user_id,client_request_id,request_fingerprint,validated_request,first_input)
  VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, id, c.OrganizationID, c.UserID, c.ClientRequestID, print, request, input)
 		if err != nil {
@@ -488,10 +497,21 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 	if r.PreviousSessionID != "" {
 		previous = &r.PreviousSessionID
 	}
-	gone := false
+	gone, canceled := false, false
 	var t *Tx
 	var before *Session
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if r.DelegateClientID != "" && r.PermissionMode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
+			var err error
+			canceled, err = canceledCreation(ctx, tx, i.OrganizationID, i.UserID, r.DelegateClientID, i.ClientRequestID)
+			if err != nil {
+				return err
+			}
+			if canceled {
+				_, err = tx.Exec(ctx, "UPDATE session_creation_intents SET phase='CLEANUP',dev_session_id=$2 WHERE session_id=$1 AND phase='PENDING'", i.SessionID, dev.GetDevSessionId())
+				return err
+			}
+		}
 		tag, err := tx.Exec(ctx, "DELETE FROM session_creation_intents WHERE session_id=$1 AND phase='PENDING'", i.SessionID)
 		if err != nil {
 			return err
@@ -517,6 +537,15 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 		t, before, err = s.change(ctx, tx, i.SessionID, func(t *Tx) error { t.Wake(); return t.applyDev(ctx, dev) })
 		return err
 	})
+	if err == nil && canceled {
+		// A late result must be cleaned up without ever dispatching its prompt.
+		id := dev.GetDevSessionId()
+		i.Phase, i.DevSessionID = phaseCleanup, &id
+		if err := s.cleanup(ctx, i); err != nil {
+			return nil, errCreating
+		}
+		return nil, precondition("The creation request was canceled.")
+	}
 	if err == nil {
 		s.committed(ctx, before, t)
 		return t.Session, nil
@@ -543,4 +572,53 @@ func (s *Service) commit(ctx context.Context, i *intent, dev *sandrunv1.DevSessi
 	// The recovery job repeats a failed cleanup.
 	_ = s.cleanup(ctx, i)
 	return nil, errCreateFailed
+}
+
+// Lock on the request key before inserting either an intent or a cancellation.
+// The session ID lock cannot serialize these operations before the ID is known.
+func lockCreation(ctx context.Context, tx pgx.Tx, requestID string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", requestID)
+	return err
+}
+
+func canceledCreation(ctx context.Context, tx pgx.Tx, org, user, client, requestID string) (bool, error) {
+	if err := lockCreation(ctx, tx, requestID); err != nil {
+		return false, err
+	}
+	var canceled bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM delegated_cancellations
+ WHERE organization_id=$1 AND owner_user_id=$2 AND delegate_client_id=$3 AND client_request_id=$4)`,
+		org, user, client, requestID).Scan(&canceled)
+	return canceled, err
+}
+
+// CancelCreation prevents a delayed create from starting after cleanup. Read
+// the intent before the session because a commit replaces one with the other.
+// The normal recovery job settles an interrupted intent without a new create.
+func (s *Service) CancelCreation(ctx context.Context, org, user, client, requestID string) (*Session, error) {
+	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if err := lockCreation(ctx, tx, requestID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO delegated_cancellations
+ (organization_id,owner_user_id,delegate_client_id,client_request_id) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
+			org, user, client, requestID)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	const key = "organization_id=$1 AND owner_user_id=$2 AND client_request_id=$3"
+	i, err := s.loadIntent(ctx, key, org, user, requestID)
+	if err != nil {
+		return nil, err
+	}
+	if i != nil && i.Request.DelegateClientID == client && i.Request.PermissionMode == pb.PermissionMode_PERMISSION_MODE_READ_ONLY {
+		return nil, errCreating
+	}
+	found, err := s.Query(ctx, key+" AND delegate_client_id=$4 AND permission_mode=$5", org, user, requestID, client, pb.PermissionMode_PERMISSION_MODE_READ_ONLY)
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	return found[0], nil
 }

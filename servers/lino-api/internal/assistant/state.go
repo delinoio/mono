@@ -123,8 +123,8 @@ type turn struct {
 }
 
 type cleanup struct {
-	OrganizationID, SessionID string
-	Next                      time.Time
+	OrganizationID, SessionID, RequestID string
+	Next                                 time.Time
 }
 
 func NewState() State {
@@ -298,6 +298,10 @@ func (s *State) cancel(matches func(turn) bool, now time.Time) {
 		}
 		if t.SessionID != "" {
 			s.Cleanup = append(s.Cleanup, cleanup{OrganizationID: t.Execution.OrganizationID, SessionID: t.SessionID, Next: now})
+		} else if t.Prompt != "" {
+			// Creation might have succeeded. Retain only the request key,
+			// never the canceled prompt or the owner's deleted evidence.
+			s.Cleanup = append(s.Cleanup, cleanup{OrganizationID: t.Execution.OrganizationID, RequestID: t.ID, Next: now})
 		}
 		return true
 	})

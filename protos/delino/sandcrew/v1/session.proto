@@ -209,6 +209,9 @@ message ListSessionsResponse {
 message DeleteSessionRequest {
   string organization_id = 1;
   string session_id = 2;
+  // A read-only delegate can cancel by its original creation request ID
+  // instead of session_id, even when the creation response was lost.
+  string client_request_id = 3;
 }
 
 message DeleteSessionResponse {}

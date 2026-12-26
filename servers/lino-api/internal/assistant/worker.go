@@ -172,8 +172,7 @@ func (w *Worker) advance(ctx context.Context, c client, v turn) error {
 		if err := w.Update(ctx, c.owner, func(s *State) error {
 			run := s.find(v.ID)
 			if run == nil {
-				// An edit or stop won the race with CreateSession.
-				s.Cleanup = append(s.Cleanup, cleanup{OrganizationID: v.Execution.OrganizationID, SessionID: v.SessionID, Next: w.now()})
+				// Cancellation already queued cleanup by the creation key.
 				return nil
 			}
 			current = true

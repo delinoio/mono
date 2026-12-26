@@ -1,5 +1,7 @@
 ---
 "@servers/lino-api": patch
+"@servers/sandcrew-api": patch
+"@delino/sandcrew-protos": patch
 "@delino/lino-protos": patch
 ---
 
