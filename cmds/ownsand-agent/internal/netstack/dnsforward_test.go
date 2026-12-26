@@ -45,6 +45,12 @@ func caaPayload(value string) []byte {
 	return append([]byte{0, 5, 'i', 's', 's', 'u', 'e'}, value...)
 }
 
+// The record counts of mid.test. and big.test.
+const (
+	midAnswers = 12
+	bigAnswers = 20
+)
+
 // fakeHostDNS is the host nameserver of the tests. It answers over UDP and
 // TCP on one loopback port:
 //
@@ -52,7 +58,9 @@ func caaPayload(value string) []byte {
 //	nodata.test.   NOERROR without answers, with the SOA in the authority
 //	missing.test.  NXDOMAIN
 //	broken.test.   SERVFAIL
-//	big.test.      CAA records that exceed 512 bytes; the UDP answer is
+//	mid.test.      CAA records between 512 and 1232 bytes; the UDP answer is
+//	               truncated and the TCP answer is complete
+//	big.test.      CAA records that exceed 1232 bytes; the UDP answer is
 //	               truncated and the TCP answer is complete
 //	silent.test.   no answer
 //	signed.test.   SOA and CAA records, each with its RRSIG when the query has
@@ -124,13 +132,17 @@ func (f *fakeHostDNS) respond(req []byte, tcp bool) []byte {
 		resp.Authorities = []dnsmessage.Resource{soaResource("test.")}
 	case "broken.test.":
 		resp.RCode = dnsmessage.RCodeServerFailure
-	case "big.test.":
+	case "mid.test.", "big.test.":
 		if !tcp {
 			resp.Truncated = true
 			break
 		}
-		for i := range 20 {
-			resp.Answers = append(resp.Answers, caaResource("big.test.", caaPayload(string(rune('a'+i))+"-"+string(make([]byte, 40)))))
+		count := midAnswers
+		if q.Name.String() == "big.test." {
+			count = bigAnswers
+		}
+		for i := range count {
+			resp.Answers = append(resp.Answers, caaResource(q.Name.String(), caaPayload(string(rune('a'+i))+"-"+string(make([]byte, 40)))))
 		}
 	case "silent.test.":
 		return nil
@@ -336,6 +348,13 @@ func packDOQuery(t *testing.T, id uint16, name string, qtype dnsmessage.Type, ed
 // queryUDP asks the gateway over UDP and returns the reply.
 func queryUDP(t *testing.T, g *guest, gateway string, query []byte) dnsmessage.Message {
 	t.Helper()
+	reply, _ := queryUDPSize(t, g, gateway, query)
+	return reply
+}
+
+// queryUDPSize is queryUDP that also returns the wire length of the reply.
+func queryUDPSize(t *testing.T, g *guest, gateway string, query []byte) (dnsmessage.Message, int) {
+	t.Helper()
 	c := g.dialUDP(t, gateway+":53")
 	if _, err := c.Write(query); err != nil {
 		t.Fatal(err)
@@ -350,7 +369,7 @@ func queryUDP(t *testing.T, g *guest, gateway string, query []byte) dnsmessage.M
 	if err := reply.Unpack(buf[:size]); err != nil {
 		t.Fatalf("unpack UDP DNS answer: %v", err)
 	}
-	return reply
+	return reply, size
 }
 
 func writeTCPQuery(t *testing.T, c net.Conn, query []byte) {
@@ -500,30 +519,58 @@ func TestGatewayForwardUnavailableServers(t *testing.T) {
 }
 
 // A response beyond the UDP size of the client is truncated, and the client
-// gets the whole answer over TCP; an EDNS size that fits avoids the truncation.
+// gets the whole answer over TCP. The EDNS size of the query raises that limit
+// from 512 bytes, so a response that fits it arrives complete over UDP.
 func TestGatewayForwardTruncation(t *testing.T) {
 	t.Parallel()
+	const ednsSize = 1232
 	host := startFakeHostDNS(t)
 	n, g := forwardNetwork(t, func() []string { return []string{host.addr} })
 	gateway := n.opts.Link.Gateway.String()
 
-	reply := queryUDP(t, g, gateway, packQuery(t, 0x20, "big.test.", typeCAA, 0))
-	if !reply.Truncated || len(reply.Answers) != 0 {
-		t.Fatalf("UDP answer without EDNS: truncated %v, answers %d; want a truncated answer without records", reply.Truncated, len(reply.Answers))
+	// The fixture answers must lie between the two limits and above the
+	// larger one, or the cases below prove nothing about the limit.
+	midSize := len(host.respond(packQuery(t, 0, "mid.test.", typeCAA, 0), true))
+	if midSize <= dnsMinUDPSize || midSize > ednsSize {
+		t.Fatalf("mid.test. answer is %d bytes, want more than %d and at most %d", midSize, dnsMinUDPSize, ednsSize)
 	}
-	reply = queryUDP(t, g, gateway, packQuery(t, 0x21, "big.test.", typeCAA, 1232))
-	if !reply.Truncated {
-		// The host nameserver truncates its own UDP answer, and the
-		// forwarder repeats the query over TCP, so the answer is complete.
-		if len(reply.Answers) != 20 {
-			t.Fatalf("UDP answer with EDNS: %d answers, want 20", len(reply.Answers))
+	if size := len(host.respond(packQuery(t, 0, "big.test.", typeCAA, 0), true)); size <= ednsSize {
+		t.Fatalf("big.test. answer is %d bytes, want more than %d", size, ednsSize)
+	}
+
+	for i, tc := range []struct {
+		name      string
+		query     string
+		edns      uint16
+		truncated bool
+		answers   int
+	}{
+		{name: "between the limits without EDNS", query: "mid.test.", truncated: true},
+		{name: "between the limits with EDNS", query: "mid.test.", edns: ednsSize, answers: midAnswers},
+		{name: "above the EDNS size", query: "big.test.", edns: ednsSize, truncated: true},
+		{name: "above 512 without EDNS", query: "big.test.", truncated: true},
+	} {
+		id := uint16(0x20 + i)
+		reply, size := queryUDPSize(t, g, gateway, packQuery(t, id, tc.query, typeCAA, tc.edns))
+		if reply.ID != id || reply.Truncated != tc.truncated || len(reply.Answers) != tc.answers {
+			t.Errorf("%s: id %#x, truncated %v, answers %d; want id %#x, truncated %v, answers %d",
+				tc.name, reply.ID, reply.Truncated, len(reply.Answers), id, tc.truncated, tc.answers)
+		}
+		if !tc.truncated && size != midSize {
+			t.Errorf("%s: UDP answer is %d bytes, want %d", tc.name, size, midSize)
 		}
 	}
+
 	tcp := dialGatewayTCP(t, g, gateway)
-	writeTCPQuery(t, tcp, packQuery(t, 0x22, "big.test.", typeCAA, 0))
-	reply = readTCPReply(t, tcp)
-	if reply.Truncated || len(reply.Answers) != 20 {
-		t.Fatalf("TCP answer: truncated %v, answers %d; want 20 complete answers", reply.Truncated, len(reply.Answers))
+	for i, tc := range []struct {
+		query   string
+		answers int
+	}{{"mid.test.", midAnswers}, {"big.test.", bigAnswers}} {
+		writeTCPQuery(t, tcp, packQuery(t, uint16(0x30+i), tc.query, typeCAA, 0))
+		reply := readTCPReply(t, tcp)
+		if reply.Truncated || len(reply.Answers) != tc.answers {
+			t.Fatalf("%s over TCP: truncated %v, answers %d; want %d complete answers", tc.query, reply.Truncated, len(reply.Answers), tc.answers)
+		}
 	}
 	if host.tcp.Load() == 0 {
 		t.Error("the forwarder never repeated a truncated query over TCP")
@@ -564,15 +611,15 @@ func TestForwardDeadlinePerServer(t *testing.T) {
 	t.Run("next server", func(t *testing.T) {
 		t.Parallel()
 		reply, elapsed := ask(t, stalled(t), stalled(t), startFakeHostDNS(t))
-		if reply.RCode != dnsmessage.RCodeSuccess || len(reply.Answers) != 20 {
-			t.Fatalf("rcode %v, answers %d after %v; want the 20 answers of the third server", reply.RCode, len(reply.Answers), elapsed)
+		if reply.RCode != dnsmessage.RCodeSuccess || len(reply.Answers) != bigAnswers {
+			t.Fatalf("rcode %v, answers %d after %v; want the answers of the third server", reply.RCode, len(reply.Answers), elapsed)
 		}
 	})
 	t.Run("TCP retry within the deadline", func(t *testing.T) {
 		t.Parallel()
 		slow := serveFakeHostDNS(t, &fakeHostDNS{udpDelay: delay / 2})
 		reply, elapsed := ask(t, slow)
-		if reply.RCode != dnsmessage.RCodeSuccess || len(reply.Answers) != 20 || slow.tcp.Load() != 1 {
+		if reply.RCode != dnsmessage.RCodeSuccess || len(reply.Answers) != bigAnswers || slow.tcp.Load() != 1 {
 			t.Fatalf("rcode %v, answers %d, TCP queries %d after %v; want the TCP answer", reply.RCode, len(reply.Answers), slow.tcp.Load(), elapsed)
 		}
 	})
