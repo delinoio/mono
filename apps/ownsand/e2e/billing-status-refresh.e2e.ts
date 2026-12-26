@@ -605,11 +605,21 @@ describe("sandbox refresh after a billing relink", () => {
 });
 
 /**
- * The accessible name of the usage table for any UTC month. The name follows
- * the month of the shown response, so a name that the test computes once is
- * wrong for a response that arrives after a month boundary.
+ * The page clock of the "billing usage refresh" tests. The mock API seeds the
+ * usage totals for the UTC month of `Date.now()` and reports every later
+ * request in the month of that request, so a running clock could move the
+ * usage of the new account into a month without totals. The instant is the
+ * first second of a UTC year, which is still the previous year in the browser
+ * time zone of e2e.config.ts.
  */
-const USAGE_TABLE_NAME = /^Usage in [A-Z][a-z]+ \d{4} \(UTC\)$/;
+const USAGE_NOW_MS = Date.UTC(2027, 0, 1);
+
+/** The accessible name of the usage table for the month of `USAGE_NOW_MS`. */
+const USAGE_TABLE_NAME = "Usage in January 2027 (UTC)";
+
+function freezePageClock(ms: number) {
+  Date.now = () => ms;
+}
 
 function enableBillingUsageFixture(role: "owner" | "admin") {
   sessionStorage.setItem("ownsand-e2e-billing-usage-role", role);
@@ -643,6 +653,7 @@ describe("billing usage refresh", () => {
       browser,
       screen,
     }) => {
+      await browser.addInitScript(freezePageClock, USAGE_NOW_MS);
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
       await expect(
@@ -760,6 +771,7 @@ describe("billing usage refresh", () => {
     browser,
     screen,
   }) => {
+    await browser.addInitScript(freezePageClock, USAGE_NOW_MS);
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await expect(
