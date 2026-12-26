@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	testVersion = "24.22.3"
+	testVersion = "24.24.0"
 	adapterName = "@agentclientprotocol/claude-agent-acp"
 	agentName   = "@anthropic-ai/claude-agent-sdk"
 )
