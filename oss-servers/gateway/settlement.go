@@ -80,15 +80,34 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		t.Status = "uncertain"
 		t.Unsettled = true
 	}
-	billable := !t.Mock && (!failed || uncertain)
+	// A status read runs no model. The usage in its response belongs to the
+	// batch, and each read repeats it. An upload of batch input runs none either.
+	billable := !t.Mock && (!failed || uncertain) && (uncertain || !resource.ReadsBatch() && !resource.UploadsBatchInput())
+	var batch string
+	if billable && resource.CreatesBatch() {
+		batch = createdBatch(s, t, result.Body)
+	}
 	rec := metering.Record{
 		ID: id, At: t.At, Workspace: t.Workspace, User: a.Owner, Team: s.Identity.Workspaces[t.Workspace].Team,
 		Key: t.Key, Run: t.Run, Alias: t.Alias, Model: c.Model, Provider: c.Provider, ProviderKey: c.Key, Account: c.Account,
 		Price: price, Customer: tags["\x00customer"], Tags: maps.Clone(tags), Shadow: t.Shadow, Mock: t.Mock,
 	}
 	delete(rec.Tags, "\x00customer")
-	if billable {
+	if batch != "" {
+		// The batch has not run yet. Keep the hold, and record the usage once
+		// the batch reports its end.
+		rec.Usage, rec.Estimated = quote.Usage, true
+		if s.Batches == nil {
+			s.Batches = map[string]metering.Record{}
+		}
+		if _, exists := s.Batches[batch]; !exists {
+			s.Batches[batch] = rec
+		}
+		t.Unsettled = true
+		slog.Info("batch usage pending", "request_id", id, "batch", batch, "model", c.Model)
+	} else if billable {
 		u, parsed := metering.Parse(result.Body)
+		parsed = parsed && !resource.ReadsBatch()
 		if !parsed {
 			u = quote.Usage
 			rec.Estimated = true
@@ -98,9 +117,10 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 			// have generated far more than the estimate, so keep the hold
 			// until the operator reconciles it. A free route has no charge
 			// to verify.
-			if !uncertain && !price.Free && eventStream(result.Header) {
+			// The same holds for a batch whose response names no batch.
+			if !uncertain && !price.Free && (eventStream(result.Header) || resource.CreatesBatch()) {
 				u.Incomplete = true
-				slog.Warn("usage missing from completed stream", "request_id", id, "provider", c.Provider, "model", c.Model)
+				slog.Warn("usage missing from completed response", "request_id", id, "provider", c.Provider, "model", c.Model)
 			}
 		} else if u.ChargeUSD == "" {
 			// Some token summaries omit separately priced input media.
@@ -187,7 +207,7 @@ func finishRetention(s *state, t *trace, r privacy.Request, result native.Result
 		case string(resources.Video), string(resources.Batch):
 			var out struct{ ID string }
 			if r.Method == http.MethodPost && json.Unmarshal(result.Body, &out) == nil {
-				if item, ok := s.Resources.Records[out.ID]; ok && item.Workspace == t.Workspace && (item.Key == t.Key || t.Child != "" && item.Key == t.Child) && string(item.Kind) == r.Path {
+				if ownsResource(s, t, out.ID, resources.Kind(r.Path)) {
 					job = out.ID
 				}
 			}
@@ -267,7 +287,13 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 		return nil, errDenied
 	}
 	r, exists := s.Usage.Records[ws][in.ID]
-	if !exists {
+	batch, waiting, isBatch := s.pendingBatch(in.ID)
+	switch {
+	case exists:
+	case isBatch:
+		// A batch request keeps its attribution and rates until it ends.
+		r = waiting
+	default:
 		r = metering.Record{ID: in.ID, Account: hold.Candidate.Account, Workspace: ws, At: t.At, Key: t.Key, Run: t.Run, Provider: t.Provider, Model: t.Model, Alias: t.Alias, Mock: t.Mock, Shadow: t.Shadow, Team: s.Identity.Workspaces[ws].Team}
 		if k := s.Keys.Keys[t.Key]; k != nil && k.Workspace == ws {
 			r.User = k.Owner
@@ -306,6 +332,9 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 		s.Usage.Records[ws][in.ID] = r
 	} else if err := s.Usage.Record(r); err != nil {
 		return nil, err
+	}
+	if isBatch {
+		delete(s.Batches, batch)
 	}
 	if err := s.Privacy.Recover(ws, in.ID, true, g.idempotencyTTL, now); err != nil {
 		return nil, err

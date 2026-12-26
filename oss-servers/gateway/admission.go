@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -100,6 +101,17 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		if err != nil {
 			return err
 		}
+		if d.resource.CreatesBatch() {
+			// The provider runs the model that the input file names, so plan
+			// for that model. A file without these facts is not proven to be
+			// batch input, for example one from before the gateway read them.
+			if d.resource.Input == nil {
+				slog.Info("batch input unverified", "request_id", op.id)
+				return errInvalid
+			}
+			q.Workload = d.resource.Input
+		}
+		d.resource.Input = cmp.Or(q.BatchInput, d.resource.Input)
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 		dec, err := plan(s, a, q, r.Header, ip, op.id, d.resource.Account, op.tried, now)
 		if err != nil {
@@ -119,10 +131,12 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 				if err != nil {
 					return err
 				}
+				input := d.resource.Input
 				d.resource, err = s.Resources.Prepare(d.grant, q.Method, q.Path, q.Query, q.Body, now)
 				if err != nil {
 					return err
 				}
+				d.resource.Input = input
 
 			}
 		}

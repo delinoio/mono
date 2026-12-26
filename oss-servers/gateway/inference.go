@@ -154,7 +154,12 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 			slog.Info("resource grant lapsed before dispatch", "request_id", op.id)
 			return err
 		}
-		return s.Routing.Consume(c, d.decision.Admission.Candidates[d.index].Tokens, now)
+		tokens := d.decision.Admission.Candidates[d.index].Tokens
+		if d.request.Workload != nil {
+			// The provider counts batch tokens apart from its rate limit quota.
+			tokens = 0
+		}
+		return s.Routing.Consume(c, tokens, now)
 	})
 	if err != nil {
 		return err
@@ -263,6 +268,10 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	}
 	op.original, err = native.Parse(r, body)
 	if err != nil {
+		var refused native.BatchInputError
+		if errors.As(err, &refused) {
+			slog.Info("batch input refused", "request_id", op.id, "line", refused.Line, "reason", refused.Reason)
+		}
 		reject(w, r, op.id, err)
 		return
 	}
@@ -341,6 +350,9 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 			native.Error(w, r, 503, "settlement_pending", op.id, false)
 		}
 		return
+	}
+	if d.resource.CreatesBatch() || d.resource.ReadsBatch() {
+		g.settleBatches(ctx, d.access.Workspace, result.Body)
 	}
 	slog.Info("request finished", "request_id", op.id, "status", result.Status, "attempts", attempts, "mock", d.candidate.Mock)
 	if !result.Committed {

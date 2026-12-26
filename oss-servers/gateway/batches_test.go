@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/oss-servers/gateway/keys"
+	"github.com/delinoio/mono/oss-servers/gateway/metering"
+)
+
+const batchOutput = `{"custom_id":"1","response":{"status_code":200,"body":{"usage":{"prompt_tokens":1}}}}` + "\n"
+
+// batchVendor is a fake OpenAI Batch API.
+type batchVendor struct {
+	mu       sync.Mutex
+	calls    []string
+	files    int
+	batches  int
+	statuses map[string]string // upstream batch ID to the fields of its status
+}
+
+func (v *batchVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.calls = append(v.calls, r.Method+" "+r.URL.Path+" "+string(body))
+	w.Header().Set("Content-Type", "application/json")
+	batch := func(id string) string {
+		fields := v.statuses[id]
+		if fields == "" {
+			fields = `"status":"in_progress"`
+		}
+		return `{"id":"` + id + `","object":"batch",` + fields + `}`
+	}
+	switch {
+	case r.URL.Path == "/v1/files":
+		v.files++
+		_, _ = io.WriteString(w, `{"id":"file-up`+strconv.Itoa(v.files)+`","object":"file","purpose":"batch"}`)
+	case r.URL.Path == "/v1/batches" && r.Method == http.MethodPost:
+		v.batches++
+		_, _ = io.WriteString(w, `{"id":"batch_up`+strconv.Itoa(v.batches)+`","object":"batch","status":"validating"}`)
+	case r.URL.Path == "/v1/batches":
+		var items []string
+		for n := 1; n <= v.batches; n++ {
+			items = append(items, batch("batch_up"+strconv.Itoa(n)))
+		}
+		_, _ = io.WriteString(w, `{"object":"list","data":[`+strings.Join(items, ",")+`]}`)
+	case strings.HasSuffix(r.URL.Path, "/content"):
+		w.Header().Set("Content-Type", "application/jsonl")
+		_, _ = io.WriteString(w, batchOutput)
+	default:
+		_, _ = io.WriteString(w, batch(strings.TrimPrefix(r.URL.Path, "/v1/batches/")))
+	}
+}
+
+func (v *batchVendor) set(id, fields string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.statuses[id] = fields
+}
+
+func (v *batchVendor) count(prefix string) int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return len(slices.DeleteFunc(slices.Clone(v.calls), func(c string) bool { return !strings.HasPrefix(c, prefix) }))
+}
+
+type batchFixture struct {
+	t      *testing.T
+	g      *gateway
+	vendor *batchVendor
+	ws     string
+	key    keys.Issued
+}
+
+// newBatchFixture routes the default alias to granted-model. The key also has
+// other-model, which only another alias prices, and unpriced-model.
+func newBatchFixture(t *testing.T) *batchFixture {
+	t.Helper()
+	g, person, _ := operationTestDB(t)
+	g.idempotencyTTL = 24 * time.Hour
+	vendor := &batchVendor{statuses: map[string]string{}}
+	up := httptest.NewServer(vendor)
+	t.Cleanup(up.Close)
+	f := &batchFixture{t: t, g: g, vendor: vendor, ws: person.Workspace}
+	const operations = `["/v1/files","/v1/files/{id}/content","/v1/batches","/v1/batches/{id}"]`
+	if err := g.db.Update(t.Context(), func(s *state) error {
+		now := time.Now()
+		for _, input := range []struct{ action, raw string }{
+			{"provider.set", `{"Name":"loop","BaseURL":"` + up.URL + `","Operations":` + operations + `}`},
+			{"alias.set", `{"Name":"default","Routes":[{"Provider":"loop","Model":"granted-model","Context":100000,"InputUSD":"0.000001","OutputUSD":"0.000002"}]}`},
+			{"alias.set", `{"Name":"other","Routes":[{"Provider":"loop","Model":"other-model","Context":100000,"InputUSD":"0.000003","OutputUSD":"0.000004"}]}`},
+			{"alias.set", `{"Name":"unpriced","Routes":[{"Provider":"loop","Model":"unpriced-model","Context":100000}]}`},
+		} {
+			if _, err := g.configure(s, person.Actor, person.Workspace, input.action, []byte(input.raw), now); err != nil {
+				t.Errorf("%s: %v", input.action, err)
+				return err
+			}
+		}
+		s.space(person.Workspace).Config.DefaultAlias = "default"
+		issued, err := s.Keys.Execute(person.Actor, person.Workspace, "key.issue", json.RawMessage(`{"Models":["granted-model","other-model","unpriced-model"]}`), now)
+		if err != nil {
+			return err
+		}
+		f.key = issued.(keys.Issued)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *batchFixture) send(method, path, contentType string, body []byte) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if contentType != "" {
+		r.Header.Set("Content-Type", contentType)
+	}
+	r.Header.Set("Authorization", "Bearer "+f.key.Token)
+	w := httptest.NewRecorder()
+	f.g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+	return w
+}
+
+func batchLines(models ...string) string {
+	var out strings.Builder
+	for i, model := range models {
+		out.WriteString(`{"custom_id":"` + strconv.Itoa(i) + `","method":"POST","url":"/v1/chat/completions","body":{"model":"` + model + `","messages":[{"role":"user","content":"private-prompt"}],"max_tokens":100}}` + "\n")
+	}
+	return out.String()
+}
+
+func (f *batchFixture) upload(lines string, extra ...string) *httptest.ResponseRecorder {
+	var buf bytes.Buffer
+	form := multipart.NewWriter(&buf)
+	file, err := form.CreateFormFile("file", "input.jsonl")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	_, _ = io.WriteString(file, lines)
+	// The purpose can follow the file.
+	_ = form.WriteField("purpose", "batch")
+	for _, name := range extra {
+		_ = form.WriteField(name, "granted-model")
+	}
+	_ = form.Close()
+	return f.send("POST", "/v1/files", form.FormDataContentType(), buf.Bytes())
+}
+
+func (f *batchFixture) id(w *httptest.ResponseRecorder) string {
+	f.t.Helper()
+	var out struct{ ID string }
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil || out.ID == "" {
+		f.t.Fatalf("response %d %s %s", w.Code, w.Header().Get("X-Delino-Gateway-Code"), w.Body)
+	}
+	return out.ID
+}
+
+func (f *batchFixture) create(file string, extra ...string) *httptest.ResponseRecorder {
+	return f.send("POST", "/v1/batches", "application/json", []byte(`{"input_file_id":"`+file+`","endpoint":"/v1/chat/completions","completion_window":"24h"`+strings.Join(extra, "")+`}`))
+}
+
+func (f *batchFixture) view(check func(*state)) {
+	f.t.Helper()
+	if err := f.g.db.View(f.t.Context(), func(s *state) error { check(s); return nil }); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *batchFixture) records() (out []metering.Record) {
+	f.view(func(s *state) {
+		for _, r := range s.Usage.Records[f.ws] {
+			out = append(out, r)
+		}
+	})
+	return out
+}
+
+// balance returns the reserved and used micro-USD of the workspace.
+func (f *batchFixture) balance() (reserved, used int64) {
+	f.view(func(s *state) {
+		a := s.Ledger.Accounts[f.ws+"/workspace/"+f.ws]
+		reserved, used = a.Reserved, a.Used
+	})
+	return reserved, used
+}
+
+func TestBatchInputAuthorization(t *testing.T) {
+	t.Parallel()
+	f := newBatchFixture(t)
+	refused := func(w *httptest.ResponseRecorder, status int, code string) {
+		t.Helper()
+		if w.Code != status || w.Header().Get("X-Delino-Gateway-Code") != code {
+			t.Fatalf("response %d %s", w.Code, w.Header().Get("X-Delino-Gateway-Code"))
+		}
+		if f.vendor.count("POST /v1/batches") != 0 {
+			t.Fatal("the provider got a batch")
+		}
+		if records := f.records(); len(records) != 0 {
+			t.Fatal("usage of a refused request", records)
+		}
+		if reserved, used := f.balance(); reserved != 0 || used != 0 {
+			t.Fatal("charge of a refused request", reserved, used)
+		}
+	}
+	refused(f.create(f.id(f.upload(batchLines("ungranted-model")))), 422, "no_eligible_route")
+	refused(f.create(f.id(f.upload(batchLines("unpriced-model")))), 503, "price_unknown")
+	// AllowUnknownPrice does not permit a batch, whose usage must be priced.
+	if err := f.g.db.Update(t.Context(), func(s *state) error {
+		s.space(f.ws).Config.AllowUnknownPrice = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refused(f.create(f.id(f.upload(batchLines("unpriced-model")))), 503, "price_unknown")
+
+	uploads := f.vendor.count("POST /v1/files")
+	for _, lines := range []string{
+		batchLines("granted-model", "ungranted-model"),
+		batchLines("granted-model", "other-model"),
+		"",
+		"not json\n",
+		`{"url":"/v1/chat/completions","body":{"messages":[]}}`,
+		`{"url":"/v1/chat/completions","body":{"model":"granted-model","Model":"ungranted-model"}}`,
+		`{"url":"/v1/chat/completions","body":{"model":"granted-model","model":"ungranted-model"}}`,
+		`{"url":"/v1/chat/completions","body":{"model":"granted-model"},"Body":{"model":"ungranted-model"}}`,
+		"{\"url\":\"/v1/chat/completions\",\"body\":{\"model\":\"granted-model\"},\"x\":\r{\"body\":{\"model\":\"ungranted-model\"}}}",
+	} {
+		refused(f.upload(lines), 400, "invalid_request")
+	}
+	refused(f.upload(batchLines("granted-model"), "model"), 400, "invalid_request")
+	if f.vendor.count("POST /v1/files") != uploads {
+		t.Fatal("a refused file reached the provider")
+	}
+	file := f.id(f.upload(batchLines("granted-model")))
+	refused(f.create(file, `,"model":"granted-model"`), 400, "invalid_request")
+
+	// A file from before the gateway read batch input has no facts.
+	if err := f.g.db.Update(t.Context(), func(s *state) error {
+		record := s.Resources.Records[file]
+		record.Input = nil
+		s.Resources.Records[file] = record
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refused(f.create(file), 400, "invalid_request")
+	f.view(func(s *state) {
+		raw, _ := json.Marshal(s)
+		if bytes.Contains(raw, []byte("private-prompt")) {
+			t.Error("batch content persisted")
+		}
+	})
+}
+
+func TestBatchUsage(t *testing.T) {
+	t.Parallel()
+	const completed = `"status":"completed","model":"snapshot","request_counts":{"total":2,"completed":2,"failed":0},"usage":{"input_tokens":1000,"output_tokens":500,"total_tokens":1500}`
+	for _, test := range []struct {
+		name, model string
+		cost        int64
+	}{
+		{"default alias model", "granted-model", 2000},
+		{"other model", "other-model", 5000},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			f := newBatchFixture(t)
+			lines := batchLines(test.model, test.model)
+			w := f.create(f.id(f.upload(lines)))
+			batch := f.id(w)
+			if !strings.HasPrefix(batch, "batch_") || !strings.Contains(w.Body.String(), `"status":"validating"`) {
+				t.Fatal(w.Body)
+			}
+			if f.vendor.count(`POST /v1/batches {"completion_window":"24h","endpoint":"/v1/chat/completions","input_file_id":"file-up1"}`) != 1 {
+				t.Fatal(f.vendor.calls)
+			}
+			held, used := f.balance()
+			if held <= 0 || used != 0 || len(f.records()) != 0 {
+				t.Fatal("no hold for the batch", held, used)
+			}
+			request := w.Header().Get("X-Request-ID")
+			f.view(func(s *state) {
+				if tr := s.Requests[request]; !tr.Unsettled || tr.Status != "completed" || tr.Model != test.model || !s.Ledger.Active[request].Uncertain {
+					t.Error("pending batch", tr)
+				}
+			})
+			if f.id(f.send("GET", "/v1/batches/"+batch, "", nil)) != batch || len(f.records()) != 0 {
+				t.Fatal("an unfinished batch has no usage")
+			}
+			f.vendor.set("batch_up1", `"output_file_id":"file-output",`+completed)
+			var output string
+			for range 2 {
+				w = f.send("GET", "/v1/batches/"+batch, "", nil)
+				var status struct {
+					OutputFile string `json:"output_file_id"`
+				}
+				if f.id(w) != batch || json.Unmarshal(w.Body.Bytes(), &status) != nil {
+					t.Fatal(w.Body)
+				}
+				output = status.OutputFile
+			}
+			if w = f.send("GET", "/v1/batches", "", nil); w.Code != 200 {
+				t.Fatal(w.Code, w.Body)
+			}
+			records := f.records()
+			if len(records) != 1 {
+				t.Fatal("usage records", records)
+			}
+			r := records[0]
+			if r.ID != request || r.Key != f.key.KeyID || r.Model != test.model || r.Alias != "default" || r.MicroUSD != test.cost || r.Basis != metering.RateCard || r.Usage.Input != 1000 || r.Usage.Output != 500 {
+				t.Fatalf("record %+v", r)
+			}
+			if held, used = f.balance(); held != 0 || used != test.cost {
+				t.Fatal("settlement", held, used)
+			}
+			w = f.send("GET", "/v1/files/"+output+"/content", "", nil)
+			if w.Code != 200 || w.Body.String() != batchOutput {
+				t.Fatal("output", w.Code, w.Body)
+			}
+		})
+	}
+}
+
+func TestBatchEndWithoutUsage(t *testing.T) {
+	t.Parallel()
+	f := newBatchFixture(t)
+	start := func() (request, batch, upstream string) {
+		t.Helper()
+		w := f.create(f.id(f.upload(batchLines("granted-model"))))
+		batch = f.id(w)
+		return w.Header().Get("X-Request-ID"), batch, "batch_up" + strconv.Itoa(f.vendor.count("POST /v1/batches"))
+	}
+
+	// A batch that ran no request releases its hold.
+	_, _, upstream := start()
+	f.vendor.set(upstream, `"status":"failed","request_counts":{"total":0,"completed":0,"failed":0}`)
+	if w := f.send("GET", "/v1/batches", "", nil); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	if held, used := f.balance(); held != 0 || used != 0 || len(f.records()) != 0 {
+		t.Fatal("failed batch", held, used)
+	}
+
+	// Otherwise the hold stays until the operator reconciles the request.
+	request, batch, upstream := start()
+	f.vendor.set(upstream, `"status":"expired","request_counts":{"total":2,"completed":1,"failed":1}`)
+	f.id(f.send("GET", "/v1/batches/"+batch, "", nil))
+	held, _ := f.balance()
+	if held <= 0 || len(f.records()) != 0 {
+		t.Fatal("released an unknown charge", held)
+	}
+	if err := f.g.db.Update(t.Context(), func(s *state) error {
+		_, err := f.g.reconcile(s, f.ws, json.RawMessage(`{"ID":"`+request+`","ChargeUSD":"0.000007"}`), time.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A later report does not charge the batch again.
+	f.vendor.set(upstream, `"status":"completed","usage":{"input_tokens":1000,"output_tokens":500}`)
+	f.id(f.send("GET", "/v1/batches/"+batch, "", nil))
+	records := f.records()
+	if held, used := f.balance(); held != 0 || used != 7 || len(records) != 1 || records[0].Model != "granted-model" || records[0].MicroUSD != 7 || records[0].Price.InputUSD == "" {
+		t.Fatal("reconciled batch", held, used, records)
+	}
+	f.view(func(s *state) {
+		if len(s.Batches) != 0 {
+			t.Error("pending batches", s.Batches)
+		}
+	})
+}

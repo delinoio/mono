@@ -76,6 +76,14 @@ A provider can require a bearer token for every operation (`Auth`), a conversati
 
 `action.describe` publishes the inputs of all management actions, and an input error locates its first problem. Follow the [API contract](protos-delino-gateway-contract.md#action-descriptions) for both. A validator returns a problem with its location and keeps its existing error, so the error code does not change.
 
+### Batch input
+
+The provider runs the model that a batch input file names, so the gateway reads it. Refuse an upload with the `batch` purpose unless every line is a request whose `body.model` is the same model, in the exact spelling of the fields that the gateway reads. Keep only the model and token quantities with the file, never its content.
+
+A batch can only start from a file with these facts. Plan the create request for that model on the account of the file: take the routes of the default alias, with the rates and facts that a route or the catalog has for the model. Apply the grants to the model, and refuse a model without token rates even when the workspace allows unknown prices. Reserve the estimate of all lines. An upload of batch input records no usage and has no charge.
+
+A successful create keeps its reservation without usage and releases its concurrency. The first status or list read through the gateway that reports the final state of the batch records the reported usage once, for the key of the create request and the model of the file, at the rates of its admission. A final batch without usage that completed no request releases the reservation. Any other final batch without usage stays unsettled. `usage.reconcile` closes a batch request at any time. A status read or cancellation never records the usage of the batch as its own. There is no background poll.
+
 ### Owned accounts and pools
 
 A credential with an `Owner` is the upstream account of one person. The caller creates it only for themselves and only with `OwnAccount: true`, which records the attestation: the account is theirs, and the provider's terms allow the use. `Person` of an actor is the actor, or the creator of a service account.
