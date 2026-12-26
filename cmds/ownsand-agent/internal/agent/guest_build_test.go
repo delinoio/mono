@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,8 +23,15 @@ import (
 func writeBuildShim(t *testing.T, script string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "go")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n[ \"$1\" = --warm-up ] && exit 0\n"+script), 0o755); err != nil {
 		t.Fatalf("write build shim: %v", err)
+	}
+	// On macOS the first launch of a newly written script can exceed the
+	// probe deadline. Remove this no-op once first launches reliably fit it.
+	if runtime.GOOS == "darwin" {
+		if err := exec.CommandContext(t.Context(), path, "--warm-up").Run(); err != nil {
+			t.Fatalf("warm up test script: %v", err)
+		}
 	}
 	return path
 }

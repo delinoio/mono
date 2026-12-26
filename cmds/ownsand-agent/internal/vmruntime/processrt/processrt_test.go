@@ -892,8 +892,15 @@ func TestPSStoppedResultTreatsWaitDelayAsIncomplete(t *testing.T) {
 func installPSFixture(t *testing.T, script string) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\n[ \"$1\" = --warm-up ] && exit 0\n"+script+"\n"), 0o700); err != nil {
 		t.Fatal(err)
+	}
+	// On macOS the first launch of a newly written script can exceed the
+	// probe deadline. Remove this no-op once first launches reliably fit it.
+	if runtime.GOOS == "darwin" {
+		if err := exec.CommandContext(t.Context(), filepath.Join(dir, "ps"), "--warm-up").Run(); err != nil {
+			t.Fatalf("warm up test script: %v", err)
+		}
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }

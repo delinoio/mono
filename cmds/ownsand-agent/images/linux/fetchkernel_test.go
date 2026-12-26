@@ -473,6 +473,7 @@ var downloadInterruptions = []struct {
 // blockingCurl ignores TERM to model a child that receives a signal before
 // Bash resets its handlers. exec keeps the recorded PID as the only transfer.
 const blockingCurl = `#!/usr/bin/env bash
+if [ "$1" = --warm-up ]; then exit 0; fi
 set -eu
 trap '' TERM
 [ "$2" = "-o" ]
@@ -486,6 +487,7 @@ func requireInterruptedDownload(t *testing.T, cmd *exec.Cmd, stub string, signal
 	if err := os.WriteFile(filepath.Join(stub, "curl"), []byte(blockingCurl), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	warmImageStub(t, filepath.Join(stub, "curl"))
 	ready := filepath.Join(stub, "ready")
 	cmd.Env = append(cmd.Env, "STUB_READY="+ready)
 	var output bytes.Buffer
@@ -579,6 +581,7 @@ func TestFetchKernelInterruptedDuringStageCreationLeavesNoStage(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(k.stub, "mktemp"), []byte(stubStageMktemp), 0o755); err != nil {
 				t.Fatal(err)
 			}
+			warmImageStub(t, filepath.Join(k.stub, "mktemp"))
 			ready := filepath.Join(k.stub, "stage-ready")
 			release := filepath.Join(k.stub, "stage-release")
 			env := []string{"STUB_REAL_MKTEMP=" + mktemp, "STUB_STAGE_READY=" + ready, "STUB_STAGE_RELEASE=" + release}

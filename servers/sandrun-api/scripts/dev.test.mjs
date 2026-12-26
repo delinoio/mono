@@ -686,6 +686,16 @@ test(
   },
 );
 
+function installPsShim(dir, script) {
+  const file = join(dir, "ps");
+  writeFileSync(file, `#!/bin/sh\n[ "$1" = --warm-up ] && exit 0\n${script}`, {
+    mode: 0o755,
+  });
+  // On macOS, first launch can exceed the supervisor's 500 ms probe
+  // deadline. Remove this no-op once new scripts reliably start within it.
+  if (process.platform === "darwin") execFileSync(file, ["--warm-up"]);
+}
+
 test(
   "a ps that fails after the prerequisite check never counts as an empty group",
   { skip, timeout: Timeout },
@@ -696,11 +706,10 @@ test(
     t.after(() => rmSync(shimDir, { recursive: true, force: true }));
     const realPs = ["/bin/ps", "/usr/bin/ps"].find((file) => existsSync(file));
     const state = join(shimDir, "called");
-    writeFileSync(
-      join(shimDir, "ps"),
-      `#!/bin/sh\nif [ ! -e "${state}" ]; then : > "${state}"; exec ${realPs} "$@"; fi\nexit 1\n`,
+    installPsShim(
+      shimDir,
+      `if [ ! -e "${state}" ]; then : > "${state}"; exec ${realPs} "$@"; fi\nexit 1\n`,
     );
-    chmodSync(join(shimDir, "ps"), 0o755);
     const { file: pidsFile, stopFile } = descendantPidsFile(t);
     const goDir = fakeGo(t, failingBuildScript);
     const started = performance.now();
@@ -750,10 +759,9 @@ function fakePsReportingLiveMember(t, { liveListings }) {
   const groupFile = join(dir, "group");
   const calls = join(dir, "called");
   const limit = liveListings === null ? "" : `&& [ "$n" -le ${liveListings} ]`;
-  writeFileSync(
-    join(dir, "ps"),
+  installPsShim(
+    dir,
     [
-      "#!/bin/sh",
       `if [ ! -e "${calls}" ]; then : > "${calls}"; exec ${realPs} "$@"; fi`,
       `${realPs} "$@"`,
       `if [ -s "${groupFile}" ]; then`,
@@ -763,7 +771,6 @@ function fakePsReportingLiveMember(t, { liveListings }) {
       "",
     ].join("\n"),
   );
-  chmodSync(join(dir, "ps"), 0o755);
   return { psDir: dir, groupFile, realPs };
 }
 
@@ -875,11 +882,10 @@ function fakePsFailingAfter(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const realPs = ["/bin/ps", "/usr/bin/ps"].find((file) => existsSync(file));
   const failFile = join(dir, "fail");
-  writeFileSync(
-    join(dir, "ps"),
-    `#!/bin/sh\nif [ -e "${failFile}" ]; then exit 1; fi\nexec ${realPs} "$@"\n`,
+  installPsShim(
+    dir,
+    `if [ -e "${failFile}" ]; then exit 1; fi\nexec ${realPs} "$@"\n`,
   );
-  chmodSync(join(dir, "ps"), 0o755);
   return { psDir: dir, failFile };
 }
 
