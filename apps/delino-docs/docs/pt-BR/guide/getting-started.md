@@ -1,26 +1,26 @@
 # Primeiros passos
 
-Selecione o produto para sua tarefa, prepare sua conta e seu hardware e, em seguida, prossiga para o guia do produto.
+Selecione o produto para sua tarefa, prepare sua conta e seu hardware e depois siga o guia desse produto.
 
 ## Selecione um produto
 
-| Tarefa                                                                                       | Produto                                                                               |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Enviar solicitações a modelos por um único endpoint                                          | [Delino Gateway](/pt-BR/guide/gateway)                                                |
-| Criar sandboxes isoladas nos seus dispositivos                                               | [OwnSand](/pt-BR/guide/ownsand)                                                       |
-| Executar tarefas de CI, agentes de programação ou sessões de desenvolvimento em dispositivos | Primeiro o [OwnSand](/pt-BR/guide/ownsand) e depois o [SandRun](/pt-BR/guide/sandrun) |
-| Adicionar um agente de programação a um aplicativo para desktop                              | [BYOA](/pt-BR/guide/byoa)                                                             |
+| Tarefa                                                                                    | Produto                                                                               |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Enviar solicitações a modelos por um único endpoint                                       | [Delino Gateway](/pt-BR/guide/gateway)                                                |
+| Criar sandboxes isolados nos seus dispositivos                                            | [OwnSand](/pt-BR/guide/ownsand)                                                       |
+| Executar jobs de CI, agentes de programação ou sessões de desenvolvimento em dispositivos | Primeiro o [OwnSand](/pt-BR/guide/ownsand) e depois o [SandRun](/pt-BR/guide/sandrun) |
+| Adicionar um agente de programação a um aplicativo para desktop                           | [BYOA](/pt-BR/guide/byoa)                                                             |
 
 ## Verifique os requisitos
 
-| Produto        | Conta Delino | Conta de faturamento | Outros requisitos                                                                                                                        |
-| -------------- | ------------ | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Delino Gateway | Não          | Não                  | Um host Linux e um banco de dados PostgreSQL                                                                                             |
-| OwnSand        | Sim          | Sim                  | Um computador com Linux, macOS ou Windows que ofereça suporte à virtualização de hardware                                                |
-| SandRun        | Sim          | Pelo OwnSand         | Uma organização do OwnSand com pelo menos um dispositivo. Para tarefas do GitHub Actions, também é necessária uma organização do GitHub. |
-| BYOA           | Não          | Não                  | Um agente de programação instalado. Para um aplicativo, Rust, Node.js e Tauri 3                                                          |
+| Produto        | Conta Delino | Conta de faturamento | Outros requisitos                                                                                                              |
+| -------------- | ------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Delino Gateway | Não          | Não                  | Um host Linux e um banco de dados PostgreSQL                                                                                   |
+| OwnSand        | Sim          | Sim                  | Um computador com Linux, macOS ou Windows que ofereça suporte à virtualização de hardware                                      |
+| SandRun        | Sim          | Pelo OwnSand         | Uma organização do OwnSand com pelo menos um dispositivo. Jobs do GitHub Actions também precisam de uma organização do GitHub. |
+| BYOA           | Não          | Não                  | Um agente de programação instalado. Para criar um aplicativo, também Rust, Node.js e Tauri 3                                   |
 
-Uma conta de faturamento exige uma assinatura de US$ 10 por mês. [Contas e faturamento](/pt-BR/guide/accounts-billing) descreve a conta de faturamento, e [Preços e uso](/pt-BR/guide/accounts-billing/prices) lista os preços.
+Uma conta de faturamento exige uma assinatura de US$ 10 por mês. Consulte [Contas e faturamento](/pt-BR/guide/accounts-billing) para saber como a conta de faturamento funciona e [Preços e uso](/pt-BR/guide/accounts-billing/prices) para ver os preços.
 
 Se você selecionou o Delino Gateway ou o BYOA, acesse agora o [guia do Delino Gateway](/pt-BR/guide/gateway) ou o [guia do BYOA](/pt-BR/guide/byoa). As próximas seções se aplicam ao OwnSand e ao SandRun.
 
@@ -34,32 +34,32 @@ Depois que você entra, o console mostra suas organizações. Consulte [Conta De
 
 ## Crie ou entre em uma organização {#organization}
 
-Uma organização reúne os dispositivos ou os executores e os respectivos membros. O OwnSand e o SandRun têm organizações e listas de membros separadas.
+Uma organização reúne dispositivos ou runners e os respectivos membros. O OwnSand e o SandRun têm organizações e listas de membros separadas.
 
 - **Para criar uma organização:** selecione **Criar organização** e insira um nome. Você se torna o proprietário da organização.
 - **Para entrar em uma organização:** abra o link de convite enviado por um administrador e aceite o convite. Você também pode colar o link na lista de organizações do console.
 
-No OwnSand, a organização precisa de uma conta de faturamento desde o início. Sem ela, o OwnSand rejeita novos dispositivos, sandboxes e snapshots. Para configurar a conta:
+Uma organização do OwnSand precisa de uma conta de faturamento desde o início. Sem ela, o OwnSand rejeita novos dispositivos, sandboxes e snapshots. Para prepará-la:
 
 1. No [Delino Accounts](https://accounts.delino.io), crie uma conta de faturamento e inicie a assinatura.
-2. No console do OwnSand, abra **Configurações** e, em seguida, **Faturamento e uso**. Selecione **Vincular uma conta de faturamento**.
+2. No console do OwnSand, abra **Configurações**, depois **Faturamento e uso** e selecione **Vincular uma conta de faturamento**.
 
-[Contas e faturamento](/pt-BR/guide/accounts-billing#set-up-billing) apresenta o procedimento completo.
+Consulte o procedimento completo em [Contas e faturamento](/pt-BR/guide/accounts-billing#set-up-billing).
 
 ## Instale as ferramentas de linha de comando
 
-Os consoles permitem realizar a maioria das tarefas sem uma ferramenta de linha de comando. É necessário fazer o download nos seguintes casos:
+Você pode fazer a maioria das tarefas nos consoles, sem uma ferramenta de linha de comando. Um download é necessário nestes casos:
 
 - **Agente de dispositivo do OwnSand:** em cada computador que executa sandboxes.
 - **CLI do OwnSand e CLI do SandRun:** para scripts, transferências de arquivos, sessões de desenvolvimento e o servidor MCP do SandRun.
 - **Delino Gateway:** no servidor que executa o gateway.
 
-[Downloads](/pt-BR/guide/getting-started/downloads) lista os arquivos e apresenta as etapas para verificá-los, instalá-los, atualizá-los e removê-los.
+[Downloads](/pt-BR/guide/getting-started/downloads) lista os arquivos e explica como verificá-los, instalá-los, atualizá-los e removê-los.
 
 ## Prossiga com um produto
 
-1. **OwnSand:** [Adicione um dispositivo e crie uma sandbox](/pt-BR/guide/ownsand).
-2. **SandRun:** [Vincule o OwnSand e crie um perfil de executor](/pt-BR/guide/sandrun).
+1. **OwnSand:** [Adicione um dispositivo e crie um sandbox](/pt-BR/guide/ownsand).
+2. **SandRun:** [Vincule o OwnSand e crie um perfil de runner](/pt-BR/guide/sandrun).
 3. **Delino Gateway:** [Inicie o gateway e envie uma solicitação de teste](/pt-BR/guide/gateway).
 4. **BYOA:** [Crie um pequeno aplicativo que executa um agente](/pt-BR/guide/byoa/quickstart).
 

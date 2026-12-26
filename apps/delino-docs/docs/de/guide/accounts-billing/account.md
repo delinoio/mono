@@ -1,6 +1,6 @@
 # Delino-Konto
 
-Ein Delino-Konto identifiziert Sie in allen gehosteten Delino-Diensten. Sie erstellen es einmal und verwenden es in [Delino Accounts](https://accounts.delino.io), der [OwnSand-Konsole](https://ownsand.delino.io) und der [SandRun-Konsole](https://sandrun.delino.io).
+Ihr Delino-Konto gilt für alle gehosteten Delino-Dienste. Sie erstellen es einmal und verwenden es in [Delino Accounts](https://accounts.delino.io), der [OwnSand-Konsole](https://ownsand.delino.io) und der [SandRun-Konsole](https://sandrun.delino.io).
 
 ## Konto erstellen
 
@@ -10,7 +10,7 @@ Ein Delino-Konto identifiziert Sie in allen gehosteten Delino-Diensten. Sie erst
 
 Sobald das Konto bereit ist, gelangen Sie zurück zur Konsole.
 
-Die E-Mail-Adresse ist für die Abrechnung wichtig. Einladungen zu einem Abrechnungskonto funktionieren nur mit der primären E-Mail-Adresse Ihres Kontos. Auch E-Mails zur Abrechnung werden an diese Adresse gesendet.
+Ihre E-Mail-Adresse ist für die Abrechnung wichtig. Einladungen zu einem Abrechnungskonto funktionieren nur mit der primären E-Mail-Adresse Ihres Kontos. Auch E-Mails zur Abrechnung werden an diese Adresse gesendet.
 
 ## Anmelden
 
@@ -24,7 +24,7 @@ Auf der Anmeldeseite werden Sie möglicherweise auch aufgefordert, einen zweiten
 
 Die Anmeldung gilt für alle Konsolen. Nachdem Sie sich bei einer Konsole angemeldet haben, verwenden die anderen Konsolen im selben Browser dieselbe Delino-Sitzung.
 
-Wenn Sie Ihr Passwort vergessen haben, melden Sie sich mit Ihrer E-Mail-Adresse und einem Code an. Die Anmeldeseite bietet keine Funktion zum Zurücksetzen des Passworts.
+Wenn Sie Ihr Passwort vergessen haben, melden Sie sich mit Ihrer E-Mail-Adresse und einem Code an. Auf der Anmeldeseite können Sie das Passwort nicht zurücksetzen.
 
 ## Abmelden
 
@@ -32,11 +32,11 @@ Wählen Sie oben auf der Seite **Abmelden**. Wenn die Seite meldet, dass die gem
 
 ## Sprache ändern
 
-Jede Konsole verfügt oben auf der Seite über das Menü **Sprache**, sowohl vor als auch nach der Anmeldung. Verfügbar sind Englisch, Koreanisch, Japanisch, vereinfachtes Chinesisch, Spanisch, Französisch, Deutsch und brasilianisches Portugiesisch.
+Jede Konsole hat oben auf der Seite das Menü **Sprache**, vor und nach der Anmeldung. Verfügbar sind Englisch, Koreanisch, Japanisch, vereinfachtes Chinesisch, Spanisch, Französisch, Deutsch und brasilianisches Portugiesisch.
 
 - Eine Konsole verwendet zunächst die Sprache Ihres Browsers, sofern diese verfügbar ist, andernfalls Englisch.
 - Der Browser speichert Ihre Auswahl für jede Konsole separat. Sie wird nicht auf andere Browser oder Geräte übertragen.
-- Der Polar-Checkout öffnet sich in der Sprache von Delino Accounts. Polar unterstützt kein vereinfachtes Chinesisch, daher erscheint der Checkout bei dieser Sprache auf Englisch.
+- Der Polar-Checkout öffnet sich in der Sprache, die Sie in Delino Accounts verwenden. Polar unterstützt kein vereinfachtes Chinesisch, daher erscheint der Checkout bei dieser Sprache auf Englisch.
 - E-Mails zu Einladungen und zur Abrechnung sind immer auf Englisch. Einige Fehlermeldungen des Servers sind ebenfalls auf Englisch.
 
 Beträge und Datumsangaben werden entsprechend der ausgewählten Sprache formatiert. Verwenden Sie in Betragsfeldern immer einen Punkt als Dezimaltrennzeichen, zum Beispiel `1,000.00`.
@@ -45,7 +45,7 @@ Beträge und Datumsangaben werden entsprechend der ausgewählten Sprache formati
 
 In dieser Version gibt es keine Seite, auf der Sie den Namen, die E-Mail-Adresse, das Passwort oder die Anmeldemethoden Ihres Kontos ändern können. Auf der Startseite von Delino Accounts wird **Konto** mit dem Hinweis **Demnächst verfügbar** angezeigt. Es gibt auch keine Seite zum Löschen eines Delino-Kontos.
 
-Folgende Schritte können Sie selbst ausführen:
+Folgendes können Sie selbst erledigen:
 
 - **Ein Abrechnungskonto verlassen:** Siehe [Mitglieder und Rollen](/de/guide/accounts-billing/members#leave).
 - **Ein Abrechnungskonto löschen:** Siehe [Mitglieder und Rollen](/de/guide/accounts-billing/members#delete).
@@ -55,7 +55,7 @@ Folgende Schritte können Sie selbst ausführen:
 
 - Mitglieder eines Abrechnungskontos sehen Ihren Anzeigenamen, Ihre Rolle und Ihr Beitrittsdatum. Wenn Ihr Konto keinen Anzeigenamen hat, sehen sie Ihre Benutzer-ID.
 - Zahlungsdaten geben Sie ausschließlich im Polar-Checkout ein. Delino erhält keine Kartennummern.
-- Delino bewahrt Nutzungsdaten, das Buchungsjournal, Guthabendaten und Audit-Ereignisse zur Abrechnung 7 Jahre lang auf, auch nachdem Sie ein Abrechnungskonto oder eine Organisation gelöscht haben.
+- Delino bewahrt Nutzungsdaten, den Kontoverlauf, Guthabendaten und Audit-Ereignisse zur Abrechnung 7 Jahre lang auf, auch nachdem Sie ein Abrechnungskonto oder eine Organisation gelöscht haben.
 
 ## Nächste Schritte
 

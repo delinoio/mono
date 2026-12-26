@@ -1,12 +1,12 @@
 # Downloads
 
-The command-line tools and the OwnSand device agent are single executable files on GitHub Releases. This page tells you how to select, check, install, update and remove them.
+The command-line tools and the OwnSand device agent are single executable files on GitHub Releases. This page explains how to select, check, install, update and remove them.
 
 ## Select a file
 
-This page does not include the `byoa` command. The [BYOA guide](/guide/byoa/command-line) describes its installation.
+This page does not cover the `byoa` command. See the [BYOA guide](/guide/byoa/command-line) to install it.
 
-Each tool has its own releases. The name of a release is the name of the tool, an `@` character and the version, for example `ownsand-cli@<version>`. The label **Latest** on GitHub shows only the newest release of all tools, so select the release of the tool that you need.
+Each tool has its own releases. The name of a release is the name of the tool, an `@` character and the version, for example `ownsand-cli@<version>`. On GitHub, the **Latest** label marks only the newest release across all tools, so select the release of the tool that you need.
 
 | Tool                 | Releases                                                                                   | License                                    |
 | -------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------ |
@@ -35,7 +35,7 @@ Each release also contains the license files and `SHA256SUMS`, the list of check
 
 ## Download the file and the checksums
 
-Download the file for your system and `SHA256SUMS` from the same release into the same directory. You can use the browser or a command. This example downloads the OwnSand CLI for a Mac with Apple silicon. Replace `<version>` with the version from the release page:
+Download the file for your system and `SHA256SUMS` from the same release into the same directory. You can use a browser or a command. This example downloads the OwnSand CLI for a Mac with Apple silicon. Replace `<version>` with the version from the release page:
 
 ```sh
 release="https://github.com/delinoio/mono/releases/download/ownsand-cli@<version>"
@@ -53,7 +53,7 @@ Invoke-WebRequest "$release/SHA256SUMS" -OutFile SHA256SUMS
 
 ## Check the download {#check}
 
-The checksum shows that the file is complete and is the file that the release lists.
+The checksum shows that the file is complete and matches the one listed in the release.
 
 On Linux:
 
@@ -81,7 +81,7 @@ The last command must print `True`.
 
 ## Install on Linux and macOS
 
-Install the file with a short name in a directory that is on your `PATH`. The name of the downloaded file does not matter after this step.
+Install the file under a short name in a directory on your `PATH`. After this step, the name of the downloaded file no longer matters.
 
 ```sh
 sudo mkdir -p /usr/local/bin
@@ -115,15 +115,15 @@ ownsand-agent version
 
 ### macOS and Gatekeeper {#gatekeeper}
 
-The macOS files are signed with an Apple Developer ID and notarized by Apple. When a browser downloads a file, macOS marks it as a download, and Gatekeeper checks it the first time you run it. The files pass this check, so you do not have to remove the mark or change a security setting. The first run can need an internet connection, because macOS asks Apple for the notarization record.
+The macOS files are signed with an Apple Developer ID and notarized by Apple. When a browser downloads a file, macOS marks it as a download, and Gatekeeper checks it the first time you run it. The files pass this check, so you do not have to remove the mark or change a security setting. The first run may need an internet connection, because macOS asks Apple for the notarization record.
 
-If macOS shows that it cannot check the file, do not select **Open Anyway**. Compare the checksum again and make sure that the file comes from the release page.
+If macOS says that it cannot check the file, do not select **Open Anyway**. Compare the checksum again and make sure that the file comes from the release page.
 
 If the terminal shows `permission denied`, the file is not executable. Use the `install` command above, or run `chmod +x` on the file.
 
 ## Install on Windows
 
-These commands install the OwnSand CLI for your user and add its directory to your `Path`:
+These commands install the OwnSand CLI for your user account and add its directory to your `Path`:
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\Delino"
@@ -135,9 +135,9 @@ $path = [Environment]::GetEnvironmentVariable("Path", "User")
 
 Open a new terminal and run `ownsand help`. For the SandRun CLI, move the file to `$dir\sandrun.exe`. Do not add the directory to `Path` again.
 
-The Windows files have no code signature, so Windows can show a warning when you open a file that a browser downloaded. Check the checksum first. To remove the mark of the download, run `Unblock-File` on the file.
+The Windows files have no code signature, so Windows may show a warning when you open a file that you downloaded with a browser. Check the checksum first. To remove the download mark, run `Unblock-File` on the file.
 
-The device agent runs as a Windows service. The [OwnSand guide](/guide/ownsand) describes its installation.
+The device agent runs as a Windows service. See the [OwnSand guide](/guide/ownsand) to install it.
 
 ## Give the tools access {#access}
 
@@ -153,11 +153,11 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-The tools also have the commands `ownsand login` and `sandrun login`. They do not work with the released files yet: they stop with an error that starts with `logto: the tenant endpoint and the application ID are required`. Use an API key, or do the task in the console.
+The tools also have the commands `ownsand login` and `sandrun login`, but these do not work in the released files yet. They stop with an error that starts with `logto: the tenant endpoint and the application ID are required`. Use an API key, or do the task in the console.
 
 ## Update {#update}
 
-The command-line tools do not update themselves and do not tell you about a new version. To update a tool, download the new file, check it and install it over the old file.
+The command-line tools do not update themselves and do not notify you about new versions. To update a tool, download the new file, check it and install it over the old file.
 
 To update the device agent on Linux, install the new file and restart the service:
 
@@ -166,7 +166,7 @@ sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
 sudo systemctl restart ownsand-agent
 ```
 
-**Warning:** A restart of the agent ends every running sandbox on the device. Wait until the device has no running sandbox. The **Agent version policy** in the settings of the OwnSand organization decides which version its devices install. The [OwnSand guide](/guide/ownsand) describes the agent.
+**Warning:** Restarting the agent ends every running sandbox on the device. Wait until no sandbox is running on the device. The **Agent version policy** in the OwnSand organization's settings decides which version its devices install. See the [OwnSand guide](/guide/ownsand) for more about the agent.
 
 To update Delino Gateway, read the [Delino Gateway guide](/guide/gateway) first.
 
@@ -191,7 +191,7 @@ To update Delino Gateway, read the [Delino Gateway guide](/guide/gateway) first.
 
 3. In the console, open **API keys** and revoke the key that the tool used.
 
-Before you remove the device agent, remove the device in the OwnSand console. The [OwnSand guide](/guide/ownsand) describes devices.
+Before you remove the device agent, remove the device in the OwnSand console. See the [OwnSand guide](/guide/ownsand) for more about devices.
 
 ## Next steps
 

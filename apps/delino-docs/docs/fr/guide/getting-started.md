@@ -1,26 +1,26 @@
 # Premiers pas
 
-Choisissez le produit adapté à votre tâche, préparez votre compte et votre matériel, puis suivez le guide du produit.
+Choisissez le produit adapté à votre tâche, préparez votre compte et votre matériel, puis suivez le guide de ce produit.
 
 ## Choisir un produit
 
-| Tâche                                                                                                  | Produit                                                                 |
-| ------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| Envoyer des requêtes aux modèles via un point de terminaison unique                                    | [Delino Gateway](/fr/guide/gateway)                                     |
-| Créer des bacs à sable isolés sur vos appareils                                                        | [OwnSand](/fr/guide/ownsand)                                            |
-| Exécuter des tâches CI, des agents de programmation ou des sessions de développement sur des appareils | [OwnSand](/fr/guide/ownsand) d’abord, puis [SandRun](/fr/guide/sandrun) |
-| Ajouter un agent de programmation à une application de bureau                                          | [BYOA](/fr/guide/byoa)                                                  |
+| Tâche                                                                                                     | Produit                                                                 |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Envoyer des requêtes à des modèles via un point de terminaison unique                                     | [Delino Gateway](/fr/guide/gateway)                                     |
+| Créer des bacs à sable isolés sur vos appareils                                                           | [OwnSand](/fr/guide/ownsand)                                            |
+| Exécuter des tâches de CI, des agents de programmation ou des sessions de développement sur des appareils | [OwnSand](/fr/guide/ownsand) d’abord, puis [SandRun](/fr/guide/sandrun) |
+| Ajouter un agent de programmation à une application de bureau                                             | [BYOA](/fr/guide/byoa)                                                  |
 
 ## Vérifier les prérequis
 
-| Produit        | Compte Delino | Compte de facturation | Autres prérequis                                                                                                              |
-| -------------- | ------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Delino Gateway | Non           | Non                   | Un hôte Linux et une base de données PostgreSQL                                                                               |
-| OwnSand        | Oui           | Oui                   | Un ordinateur sous Linux, macOS ou Windows prenant en charge la virtualisation matérielle                                     |
-| SandRun        | Oui           | Via OwnSand           | Une organisation OwnSand disposant d’au moins un appareil. Pour les tâches GitHub Actions, une organisation GitHub également. |
-| BYOA           | Non           | Non                   | Un agent de programmation installé. Pour une application, Rust, Node.js et Tauri 3                                            |
+| Produit        | Compte Delino | Compte de facturation | Autres prérequis                                                                                                                |
+| -------------- | ------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Delino Gateway | Non           | Non                   | Un hôte Linux et une base de données PostgreSQL                                                                                 |
+| OwnSand        | Oui           | Oui                   | Un ordinateur sous Linux, macOS ou Windows prenant en charge la virtualisation matérielle                                       |
+| SandRun        | Oui           | Via OwnSand           | Une organisation OwnSand disposant d’au moins un appareil. Les tâches GitHub Actions nécessitent aussi une organisation GitHub. |
+| BYOA           | Non           | Non                   | Un agent de programmation installé. Pour créer une application, également Rust, Node.js et Tauri 3                              |
 
-Un compte de facturation nécessite un abonnement de 10 $ par mois. La page [Comptes et facturation](/fr/guide/accounts-billing) décrit le compte de facturation et la page [Tarifs et utilisation](/fr/guide/accounts-billing/prices) présente les tarifs.
+Un compte de facturation nécessite un abonnement de 10 $ par mois. Consultez [Comptes et facturation](/fr/guide/accounts-billing) pour en savoir plus sur le compte de facturation et [Tarifs et utilisation](/fr/guide/accounts-billing/prices) pour les tarifs.
 
 Si vous avez choisi Delino Gateway ou BYOA, consultez dès maintenant le [guide de Delino Gateway](/fr/guide/gateway) ou le [guide de BYOA](/fr/guide/byoa). Les sections suivantes concernent OwnSand et SandRun.
 
@@ -34,27 +34,27 @@ Une fois la connexion établie, la console affiche vos organisations. Consultez 
 
 ## Créer ou rejoindre une organisation {#organization}
 
-Une organisation regroupe les appareils ou les exécuteurs ainsi que les membres qui y sont associés. OwnSand et SandRun disposent d’organisations et de listes de membres distinctes.
+Une organisation regroupe des appareils ou des exécuteurs, ainsi que ses membres. OwnSand et SandRun ont chacun leurs propres organisations et listes de membres.
 
 - **Pour créer une organisation :** sélectionnez **Créer une organisation** et saisissez un nom. Vous en devenez propriétaire.
 - **Pour rejoindre une organisation :** ouvrez le lien d’invitation envoyé par un administrateur et acceptez l’invitation. Vous pouvez également coller le lien dans la liste des organisations de la console.
 
-Dans OwnSand, l’organisation doit disposer immédiatement d’un compte de facturation. Sans ce compte, OwnSand refuse l’ajout de nouveaux appareils et la création de bacs à sable et d’instantanés. Pour configurer la facturation :
+Une organisation OwnSand a besoin d’un compte de facturation dès le départ. Sans ce compte, OwnSand refuse les nouveaux appareils, bacs à sable et instantanés. Pour le préparer :
 
-1. Dans [Delino Accounts](https://accounts.delino.io), créez un compte de facturation et activez l’abonnement.
-2. Dans la console OwnSand, ouvrez **Paramètres**, puis **Facturation et utilisation**. Sélectionnez **Associer un compte de facturation**.
+1. Dans [Delino Accounts](https://accounts.delino.io), créez un compte de facturation et souscrivez l’abonnement.
+2. Dans la console OwnSand, ouvrez **Paramètres**, puis **Facturation et consommation**, et sélectionnez **Associer un compte de facturation**.
 
-La page [Comptes et facturation](/fr/guide/accounts-billing#set-up-billing) détaille la procédure complète.
+Consultez la procédure complète dans [Comptes et facturation](/fr/guide/accounts-billing#set-up-billing).
 
 ## Installer les outils en ligne de commande
 
-Les consoles permettent d’effectuer la plupart des tâches sans outil en ligne de commande. Un téléchargement est nécessaire dans les cas suivants :
+Vous pouvez effectuer la plupart des tâches dans les consoles, sans outil en ligne de commande. Un téléchargement est nécessaire dans les cas suivants :
 
 - **Agent d’appareil OwnSand :** sur chaque ordinateur qui exécute des bacs à sable.
 - **CLI OwnSand et CLI SandRun :** pour les scripts, les transferts de fichiers, les sessions de développement et le serveur MCP de SandRun.
 - **Delino Gateway :** sur le serveur qui exécute la passerelle.
 
-La page [Téléchargements](/fr/guide/getting-started/downloads) répertorie les fichiers et indique les étapes à suivre pour les vérifier, les installer, les mettre à jour et les supprimer.
+La page [Téléchargements](/fr/guide/getting-started/downloads) répertorie les fichiers et explique comment les vérifier, les installer, les mettre à jour et les supprimer.
 
 ## Poursuivre avec un produit
 

@@ -1,6 +1,6 @@
 # Erste Schritte
 
-Wählen Sie das passende Produkt für Ihre Aufgabe aus, bereiten Sie Ihr Konto und Ihre Hardware vor und fahren Sie dann mit der Anleitung für das Produkt fort.
+Wählen Sie das passende Produkt für Ihre Aufgabe aus, bereiten Sie Ihr Konto und Ihre Hardware vor und fahren Sie dann mit der Anleitung zu diesem Produkt fort.
 
 ## Produkt auswählen
 
@@ -13,14 +13,14 @@ Wählen Sie das passende Produkt für Ihre Aufgabe aus, bereiten Sie Ihr Konto u
 
 ## Voraussetzungen prüfen
 
-| Produkt        | Delino-Konto | Abrechnungskonto | Weitere Voraussetzungen                                                                                            |
-| -------------- | ------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Delino Gateway | Nein         | Nein             | Ein Linux-Host und eine PostgreSQL-Datenbank                                                                       |
-| OwnSand        | Ja           | Ja               | Ein Linux-, macOS- oder Windows-Computer mit Unterstützung für Hardwarevirtualisierung                             |
-| SandRun        | Ja           | Über OwnSand     | Eine OwnSand-Organisation mit mindestens einem Gerät. Für GitHub-Actions-Jobs zusätzlich eine GitHub-Organisation. |
-| BYOA           | Nein         | Nein             | Ein installierter Coding-Agent. Für eine Anwendung zusätzlich Rust, Node.js und Tauri 3                            |
+| Produkt        | Delino-Konto | Abrechnungskonto | Weitere Voraussetzungen                                                                                                           |
+| -------------- | ------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Delino Gateway | Nein         | Nein             | Ein Linux-Host und eine PostgreSQL-Datenbank                                                                                      |
+| OwnSand        | Ja           | Ja               | Ein Linux-, macOS- oder Windows-Computer mit Unterstützung für Hardwarevirtualisierung                                            |
+| SandRun        | Ja           | Über OwnSand     | Eine OwnSand-Organisation mit mindestens einem Gerät. Für GitHub-Actions-Jobs ist außerdem eine GitHub-Organisation erforderlich. |
+| BYOA           | Nein         | Nein             | Ein installierter Coding-Agent. Um eine Anwendung zu entwickeln, außerdem Rust, Node.js und Tauri 3                               |
 
-Für ein Abrechnungskonto ist ein Abonnement für 10 USD pro Monat erforderlich. Unter [Konten und Abrechnung](/de/guide/accounts-billing) finden Sie eine Beschreibung des Abrechnungskontos und unter [Preise und Nutzung](/de/guide/accounts-billing/prices) eine Preisübersicht.
+Für ein Abrechnungskonto ist ein Abonnement für 10 USD pro Monat erforderlich. Mehr zum Abrechnungskonto erfahren Sie unter [Konten und Abrechnung](/de/guide/accounts-billing), die Preise finden Sie unter [Preise und Nutzung](/de/guide/accounts-billing/prices).
 
 Wenn Sie Delino Gateway oder BYOA ausgewählt haben, fahren Sie jetzt mit der [Anleitung für Delino Gateway](/de/guide/gateway) oder der [Anleitung für BYOA](/de/guide/byoa) fort. Die folgenden Abschnitte gelten für OwnSand und SandRun.
 
@@ -34,15 +34,15 @@ Nach der Anmeldung zeigt die Konsole Ihre Organisationen an. Informationen zu de
 
 ## Organisation erstellen oder einer Organisation beitreten {#organization}
 
-Eine Organisation umfasst die Geräte oder Runner sowie die zugehörigen Mitglieder. OwnSand und SandRun haben jeweils eigene Organisationen und Mitgliederlisten.
+Eine Organisation umfasst Geräte oder Runner sowie ihre Mitglieder. OwnSand und SandRun haben jeweils eigene Organisationen und Mitgliederlisten.
 
-- **Organisation erstellen:** Wählen Sie **Organisation erstellen** und geben Sie einen Namen ein. Sie werden Eigentümer der Organisation.
+- **Organisation erstellen:** Wählen Sie **Organisation erstellen** und geben Sie einen Namen ein. Sie werden Inhaber der Organisation.
 - **Einer Organisation beitreten:** Öffnen Sie den Einladungslink eines Administrators und nehmen Sie die Einladung an. Sie können den Link auch in die Organisationsliste der Konsole einfügen.
 
-Bei OwnSand benötigt die Organisation von Anfang an ein Abrechnungskonto. Ohne Abrechnungskonto lässt OwnSand keine neuen Geräte, Sandboxes oder Snapshots zu. So richten Sie das Konto ein:
+Eine OwnSand-Organisation benötigt von Anfang an ein Abrechnungskonto. Ohne Abrechnungskonto lässt OwnSand keine neuen Geräte, Sandboxes oder Snapshots zu. So bereiten Sie es vor:
 
 1. Erstellen Sie in [Delino Accounts](https://accounts.delino.io) ein Abrechnungskonto und schließen Sie das Abonnement ab.
-2. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und dann **Abrechnung und Nutzung**. Wählen Sie **Abrechnungskonto verknüpfen**.
+2. Öffnen Sie in der OwnSand-Konsole **Einstellungen**, dann **Abrechnung & Nutzung** und wählen Sie **Abrechnungskonto verknüpfen**.
 
 Die vollständige Anleitung finden Sie unter [Konten und Abrechnung](/de/guide/accounts-billing#set-up-billing).
 
@@ -51,10 +51,10 @@ Die vollständige Anleitung finden Sie unter [Konten und Abrechnung](/de/guide/a
 Die meisten Aufgaben können Sie in den Konsolen ohne Befehlszeilentool erledigen. In folgenden Fällen ist ein Download erforderlich:
 
 - **OwnSand-Geräteagent:** Auf jedem Computer, auf dem Sandboxes ausgeführt werden.
-- **OwnSand CLI und SandRun CLI:** Für Skripte, Dateiübertragungen, Entwicklungssitzungen und den MCP-Server von SandRun.
+- **OwnSand CLI und SandRun CLI:** Für Skripte, Dateiübertragungen, Entwicklungssitzungen und den SandRun-MCP-Server.
 - **Delino Gateway:** Auf dem Server, auf dem das Gateway ausgeführt wird.
 
-Unter [Downloads](/de/guide/getting-started/downloads) finden Sie eine Liste der Dateien sowie Anleitungen zum Überprüfen, Installieren, Aktualisieren und Entfernen der Dateien.
+Unter [Downloads](/de/guide/getting-started/downloads) finden Sie die Dateien und erfahren, wie Sie sie überprüfen, installieren, aktualisieren und entfernen.
 
 ## Mit einem Produkt fortfahren
 

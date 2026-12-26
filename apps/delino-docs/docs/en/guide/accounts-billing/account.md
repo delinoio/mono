@@ -10,21 +10,21 @@ A Delino account identifies you in all hosted Delino services. You create it onc
 
 You return to the console when the account is ready.
 
-The email address is important for billing. Invitations to a billing account work only for the primary email address of your account, and billing emails go to that address.
+Your email address matters for billing. Invitations to a billing account work only for the primary email address of your account, and billing emails go to that address.
 
 ## Sign in
 
 Use one of these methods:
 
 - Your username or email address, with your password.
-- Your email address, with a code that the sign-in page sends to you.
+- Your email address, with a code that the sign-in page sends you.
 - Google.
 
 The sign-in page can also ask you to set up a second factor: an authenticator app, a passkey or backup codes.
 
-The sign-in is shared. After you sign in to one console, the other consoles use the same Delino session in that browser.
+The consoles share your sign-in. After you sign in to one of them, the others use the same Delino session in that browser.
 
-If you forgot your password, sign in with your email address and a code. The sign-in page has no function to reset a password.
+If you forgot your password, sign in with your email address and a code. You cannot reset a password on the sign-in page.
 
 ## Sign out
 
@@ -32,20 +32,20 @@ Select **Sign out** at the top of the page. If the page says that the shared sig
 
 ## Change the language
 
-Each console has a **Language** menu at the top of the page, before and after you sign in. The languages are English, Korean, Japanese, Simplified Chinese, Spanish, French, German and Brazilian Portuguese.
+Each console has a **Language** menu at the top of the page, before and after you sign in. You can choose English, Korean, Japanese, Simplified Chinese, Spanish, French, German or Brazilian Portuguese.
 
-- A console first uses the language of your browser, if it is available, and English otherwise.
-- The browser stores your selection separately for each console. Another browser or device does not get it.
-- The Polar checkout opens in the language of Delino Accounts. Polar has no Simplified Chinese version, so the checkout is in English for that language.
+- At first, a console uses your browser's language if it is available, and English otherwise.
+- The browser stores your selection separately for each console. The selection does not carry over to another browser or device.
+- The Polar checkout opens in the language that you use in Delino Accounts. Polar has no Simplified Chinese version, so with that language the checkout is in English.
 - Emails about invitations and billing are always in English. Some error messages from the server are also in English.
 
 Amounts and dates follow the selected language. In amount fields, always use a period as the decimal separator, for example `1,000.00`.
 
 ## Profile and account deletion
 
-This version has no page to change the name, the email address, the password or the sign-in methods of your account. The home page of Delino Accounts shows **Account** with the label **Coming soon**. There is also no page to delete a Delino account.
+This version has no page for changing the name, email address, password or sign-in methods of your account. The home page of Delino Accounts shows **Account** with the label **Coming soon**. There is also no page for deleting a Delino account.
 
-You can do these steps yourself:
+You can do the following yourself:
 
 - **Leave a billing account:** See [Members and roles](/guide/accounts-billing/members#leave).
 - **Delete a billing account:** See [Members and roles](/guide/accounts-billing/members#delete).
@@ -53,9 +53,9 @@ You can do these steps yourself:
 
 ## Data in Delino Accounts
 
-- Members of a billing account see your display name, your role and the date when you joined. If your account has no display name, they see your user ID.
+- Members of a billing account see your display name, your role and the date you joined. If your account has no display name, they see your user ID.
 - You enter payment details only in the Polar checkout. Delino does not receive card numbers.
-- Delino keeps usage records, the ledger, credit records and billing audit events for 7 years, also after you delete a billing account or an organization.
+- Delino keeps usage records, the ledger, credit records and billing audit events for 7 years, even after you delete a billing account or an organization.
 
 ## Next steps
 

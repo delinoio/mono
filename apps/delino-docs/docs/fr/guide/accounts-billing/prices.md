@@ -1,6 +1,6 @@
 # Tarifs et utilisation
 
-OwnSand facture quatre types d’utilisation. Cette page présente les tarifs, les règles de comptabilisation, des exemples et la marche à suivre pour consulter l’utilisation mensuelle.
+OwnSand facture quatre types d’utilisation. Cette page présente les tarifs, explique comment l’utilisation est comptabilisée, donne des exemples et indique où consulter l’utilisation mensuelle.
 
 ## Tarifs {#prices}
 
@@ -8,8 +8,8 @@ OwnSand facture quatre types d’utilisation. Cette page présente les tarifs, l
 | ------------------------ | --------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Trafic sortant du relais | 0,09 $ par Gio              | Données que le relais Delino envoie à votre ordinateur ou à un appareil                                       |
 | Stockage des instantanés | 0,03 $ par Gio par mois     | Instantanés exportés, pendant toute la durée de leur stockage                                                 |
-| Appels API de classe A   | 4,50 $ par million d’appels | Appels qui lancent une commande, lisent ou écrivent un fichier, ou créent ou modifient une ressource          |
-| Appels API de classe B   | 0,36 $ par million d’appels | Appels qui servent uniquement à récupérer ou à lister des ressources, comme les appareils et les bacs à sable |
+| Appels d’API de classe A | 4,50 $ par million d’appels | Appels qui lancent une commande, lisent ou écrivent un fichier, ou créent ou modifient une ressource          |
+| Appels d’API de classe B | 0,36 $ par million d’appels | Appels qui servent uniquement à récupérer ou à lister des ressources, comme les appareils et les bacs à sable |
 
 Un Gio correspond à 1 073 741 824 octets. Un mois de stockage correspond à 730 heures. Les tarifs s’entendent hors taxes.
 
@@ -20,7 +20,7 @@ Les éléments suivants ne sont pas facturés :
 - Les disques des bacs à sable et les instantanés qui restent sur un appareil
 - La connexion entre l’agent d’un appareil et OwnSand
 
-Il n’existe ni offre gratuite ni période d’essai. SandRun ne vous facture rien dans cette version, mais ses appels à l’API OwnSand sont comptabilisés dans l’utilisation de l’organisation OwnSand liée. Delino ne vous facture rien pour un Delino Gateway que vous hébergez vous-même.
+Il n’existe ni offre gratuite ni période d’essai. SandRun ne vous facture rien dans cette version, mais ses appels à l’API OwnSand sont comptabilisés dans l’utilisation de l’organisation OwnSand associée. Delino ne vous facture rien pour un Delino Gateway que vous hébergez vous-même.
 
 Le compte de facturation nécessite également un [abonnement de 10 $ par mois](/fr/guide/accounts-billing/credit), qui ajoute jusqu’à 10 $ de crédit à chaque paiement.
 
@@ -28,18 +28,18 @@ Le compte de facturation nécessite également un [abonnement de 10 $ par mois](
 
 ### Trafic sortant du relais
 
-OwnSand connecte directement votre ordinateur à l’appareil lorsque le réseau le permet. Dans le cas contraire, les données transitent par le relais. Le relais comptabilise les données qu’il envoie :
+OwnSand connecte directement votre ordinateur à l’appareil lorsque le réseau le permet. Dans le cas contraire, les données transitent par le relais, qui comptabilise les données qu’il envoie :
 
 - À votre ordinateur : les sorties des commandes et les fichiers que vous lisez.
 - À l’appareil : les fichiers que vous écrivez.
 
-Les données d’entrée d’une commande ne sont pas comptabilisées. Les données de protocole représentent une petite partie du volume comptabilisé. Si vous choisissez vous-même le relais avec `--transport relay` ou `OWNSAND_TRANSPORT=relay`, toutes ces données sont comptabilisées.
+L’entrée d’une commande n’est pas comptabilisée. Une petite partie du volume comptabilisé correspond à des données de protocole. Si vous choisissez vous-même le relais avec `--transport relay` ou `OWNSAND_TRANSPORT=relay`, toutes ces données sont comptabilisées.
 
 ### Stockage des instantanés
 
 OwnSand mesure la taille des instantanés exportés une fois par période de 5 minutes. Lorsque vous supprimez un instantané exporté, il n’est plus comptabilisé à partir de la période suivante. Le stockage d’une organisation bloquée ou suspendue reste comptabilisé.
 
-### Appels API
+### Appels d’API
 
 La console OwnSand, l’outil en ligne de commande, les SDK et SandRun effectuent tous des appels à l’API OwnSand. Seuls les appels réussis sont comptabilisés. Les appels rejetés par OwnSand ne sont pas facturés.
 
@@ -57,7 +57,7 @@ La console OwnSand, l’outil en ligne de commande, les SDK et SandRun effectuen
 - Chaque exécution de `ownsand sandbox exec`, `ownsand file read` ou `ownsand file write` ouvre une nouvelle connexion. Un programme qui utilise un SDK peut réutiliser une même connexion pour plusieurs commandes.
 - Si une tentative de connexion directe échoue et que le relais est utilisé, les appels de la tentative infructueuse sont également comptabilisés.
 - Les opérations de longue durée via le relais entraînent des appels de classe A supplémentaires, car OwnSand ouvre un nouveau flux toutes les 14 minutes environ.
-- Les appels suivants ne sont pas facturés : créer une organisation, lister vos organisations, accepter une invitation et consulter ou modifier le lien de facturation.
+- Les appels suivants ne sont pas facturés : créer une organisation, lister vos organisations, accepter une invitation et consulter ou modifier l’association au compte de facturation.
 
 ### Arrondi
 
@@ -73,8 +73,8 @@ Sur un mois de 30 jours, une organisation fait transiter 25 Gio par le relais, s
 | ------------------------ | -------------------------- | ---------- |
 | Trafic sortant du relais | 25 × 0,09 $                | 2,25 $     |
 | Stockage des instantanés | 100 × (720 ÷ 730) × 0,03 $ | 2,96 $     |
-| Appels API de classe A   | 0,2 × 4,50 $               | 0,90 $     |
-| Appels API de classe B   | 1 × 0,36 $                 | 0,36 $     |
+| Appels d’API de classe A | 0,2 × 4,50 $               | 0,90 $     |
+| Appels d’API de classe B | 1 × 0,36 $                 | 0,36 $     |
 | **Total**                |                            | **6,47 $** |
 
 Les 10 $ de crédit issus du paiement de l’abonnement couvrent cette utilisation.
@@ -94,36 +94,36 @@ Vous exportez un instantané de 100 Gio et le supprimez au bout de 10 jours : 10
 
 ## Consulter l’utilisation mensuelle {#monthly-usage}
 
-Tous les membres du compte de facturation peuvent consulter l’utilisation de toutes les organisations liées :
+Tous les membres du compte de facturation peuvent consulter l’utilisation de toutes les organisations associées :
 
 1. Dans [Delino Accounts](https://accounts.delino.io), ouvrez le compte de facturation, puis **Utilisation**.
-2. Sélectionnez le mois à l’aide des flèches. **Mois en cours** permet de revenir au mois en cours. Un mois commence et se termine à minuit UTC.
+2. Sélectionnez le mois à l’aide des flèches. **Mois en cours** vous ramène au mois actuel. Un mois commence et se termine à minuit UTC.
 
 Le tableau indique le service, l’organisation, le type d’utilisation, la quantité et le coût. La page affiche également le total du mois. Le trafic sortant du relais est exprimé en octets et le stockage des instantanés en octets-secondes. Pour convertir les octets-secondes en Gio-mois, divisez la valeur par 2 821 793 513 472 000.
 
-Sur la même page, le **Registre** affiche chaque mouvement du solde, du plus récent au plus ancien : frais d’utilisation, paiements, crédits expirés et remboursements.
+Sur la même page, le **Registre** affiche tous les mouvements du solde, du plus récent au plus ancien : frais d’utilisation, paiements, crédits expirés et remboursements.
 
 Les propriétaires et les administrateurs d’une organisation OwnSand peuvent également consulter son utilisation pour le mois en cours :
 
-- Dans la [console OwnSand](https://ownsand.delino.io), ouvrez **Paramètres**, puis **Facturation et utilisation**. Cette page affiche les valeurs en Gio et en Gio-mois.
+- Dans la [console OwnSand](https://ownsand.delino.io), ouvrez **Paramètres**, puis **Facturation et consommation**. Cette page affiche les valeurs en Gio et en Gio-mois.
 - La commande `ownsand billing status` indique si l’organisation est autorisée, bloquée ou suspendue. Avec une clé API, elle n’affiche ni le solde ni l’utilisation.
 
 L’utilisation des 10 dernières minutes environ n’est pas encore prise en compte. Les montants sont affichés avec 2 décimales et les coûts d’utilisation inférieurs à 0,01 $ avec un maximum de 6 décimales. Le solde est toujours calculé à partir du montant exact.
 
 Les mêmes types d’utilisation portent des noms différents selon les outils :
 
-| Delino Accounts              | Console OwnSand                 | `ownsand billing status` |
-| ---------------------------- | ------------------------------- | ------------------------ |
-| **Trafic sortant du relais** | **Trafic sortant du relais**    | `relay egress`           |
-| **Stockage des instantanés** | **Stockage R2 des instantanés** | `R2 storage`             |
-| **Appels API de classe A**   | **RPC de classe A**             | `Class A RPCs`           |
-| **Appels API de classe B**   | **RPC de classe B**             | `Class B RPCs`           |
+| Delino Accounts              | Console OwnSand                    | `ownsand billing status` |
+| ---------------------------- | ---------------------------------- | ------------------------ |
+| **Trafic sortant du relais** | **Trafic sortant du relais**       | `relay egress`           |
+| **Stockage des instantanés** | **Stockage des snapshots dans R2** | `R2 storage`             |
+| **Appels d’API de classe A** | **Appels RPC de classe A**         | `Class A RPCs`           |
+| **Appels d’API de classe B** | **Appels RPC de classe B**         | `Class B RPCs`           |
 
 ## Réduire les coûts
 
 - Autorisez les connexions directes entre vos ordinateurs et les appareils. Le [guide OwnSand](/fr/guide/ownsand) décrit le fonctionnement du réseau.
 - Supprimez les instantanés exportés dont vous n’avez pas besoin. Les instantanés qui restent sur un appareil ne sont pas facturés.
-- Dans vos programmes, réutilisez une même connexion pour plusieurs commandes et évitez de lister les ressources en boucle à intervalles très courts.
+- Dans vos programmes, réutilisez une même connexion pour plusieurs commandes et évitez de lister les ressources dans une boucle rapide.
 
 ## Étapes suivantes
 

@@ -17,18 +17,18 @@ hero:
     alt: Delino のロゴ
 features:
   - title: Delino Gateway
-    details: 自分のサーバーで複数のモデルプロバイダー向けに単一のエンドポイントを運用します。ルート、ワークスペースキー、予算を設定します。
+    details: 複数のモデルプロバイダーに 1 つのエンドポイントでアクセスできるゲートウェイを、自分のサーバーで運用します。ルート、ワークスペースキー、予算を設定できます。
     link: /ja/guide/gateway
   - title: OwnSand
-    details: Linux、macOS、Windows デバイスをプライベートサンドボックスクラウドに変えます。デバイスを追加し、サンドボックスを作成します。
+    details: Linux、macOS、Windows デバイスをプライベートなサンドボックスクラウドに変えます。デバイスを追加して、サンドボックスを作成できます。
     link: /ja/guide/ownsand
   - title: SandRun
-    details: OwnSand 組織のデバイスで GitHub Actions のジョブ、コーディングエージェントのセッション、開発セッションを実行します。
+    details: OwnSand 組織のデバイスで GitHub Actions ジョブ、コーディングエージェントのセッション、開発セッションを実行します。
     link: /ja/guide/sandrun
   - title: BYOA
-    details: Tauri アプリケーションにコーディングエージェントを追加します。ユーザーは自分のログイン情報とプランを使ってエージェントを実行します。
+    details: Tauri アプリケーションにコーディングエージェントを追加します。ユーザーは自分のアカウントとプランでエージェントを実行します。
     link: /ja/guide/byoa
   - title: アカウントと請求
-    details: Delino アカウント、請求先アカウント、メンバー、クレジット、請求書を管理します。料金と使用量を確認します。
+    details: Delino アカウント、請求先アカウント、メンバー、クレジット、請求書を管理し、料金と使用量を確認します。
     link: /ja/guide/accounts-billing
 ---
