@@ -23,7 +23,7 @@ import (
 const createdFilesSuffix = ".sandrun-sync-created"
 
 // Inspect result states. A path in a list the inspect command reads gets one
-// of these lines. See opInspect in guest.go.
+// of these lines. See opInspect in guest_scripts.go.
 const (
 	inspectAbsent     = "absent"
 	inspectFile       = "file"
