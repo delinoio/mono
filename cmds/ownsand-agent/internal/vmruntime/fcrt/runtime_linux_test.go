@@ -173,6 +173,14 @@ func (c *fixtureChildren) release(pid int) error {
 	}
 	defer handle.close()
 	env, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	// Linux shows an empty environment while a process runs execve, and a
+	// child can be in the exec of its sleep right after it recorded its pid.
+	// Read again until the new image is in place. A process that ended or that
+	// really has no environment stays empty and ends the wait.
+	for end := time.Now().Add(time.Second); err == nil && len(env) == 0 && !processGone(pid) && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+		env, err = os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	}
 	switch {
 	case procEntryGone(err), errors.Is(err, os.ErrPermission):
 		// Ended, or a process that the test must not inspect: not a child of
@@ -351,9 +359,13 @@ func (c *fixtureChildren) mark() string {
 }
 
 // background returns script lines that start `sleep 30` in the background and
-// record its pid.
+// wait until its pid is recorded. The child records its own pid, as in
+// foreground: a pid from $! can name a forked shell that has not run its
+// command yet and so does not carry the mark, and teardown would leave it.
 func (c *fixtureChildren) background() string {
-	return c.mark() + "sleep 30 &\necho $! >> " + shellQuote(c.pidFile) + "\n"
+	file := shellQuote(c.pidFile)
+	return c.mark() + "sh -c 'echo $$ >> \"$1\"; exec sleep 30' sh " + file + " &\n" +
+		"until grep -qsx \"$!\" " + file + "; do sleep 0.01; done\n"
 }
 
 // foreground returns a script line that runs `sleep 30` in the foreground and
