@@ -21,7 +21,10 @@ import {
   UpdateRunnerProfileRequestSchema,
 } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { RequestSchema, RunnerSchema } from "@delino/sandrun-protos/v1/work_pb";
+import { Translator } from "delino-i18n";
 import { WatchQueueEventKind } from "sandrun-sdk";
+import de from "../i18n/messages/de.json";
+import en from "../i18n/messages/en.json";
 import { nextSetupStep, SetupStep } from "./components/setup.tsx";
 import { AuthMode, DEFAULT_API_ORIGIN, readConsoleConfig } from "./config.ts";
 import { formatDuration, formatSpan, queueWaitMs } from "./format.ts";
@@ -69,7 +72,7 @@ import {
   canManageMember,
   Permission,
 } from "./roles.ts";
-import { sourceLocalizer } from "./i18n.ts";
+import { type Localizer, type MessageKey, sourceLocalizer } from "./i18n.ts";
 import { parseRoute, RouteId, routePath } from "./router.tsx";
 
 /** The profile form errors in the source language. */
@@ -695,6 +698,42 @@ describe("runner profile form", () => {
     ]);
   });
 
+  test("formats the workspace path byte limit for the selected language", () => {
+    const german: Localizer = {
+      lang: "de",
+      t: (() => {
+        const translator = new Translator<MessageKey>("de", de, en);
+        return (key, values) => translator.t(key, values);
+      })(),
+    };
+    const workspacePathError = (
+      guestOs: GuestOs,
+      workspacePath: string,
+      localizer: Localizer,
+    ) =>
+      localizeProfileErrors(
+        { workspacePath: workspacePathIssue(guestOs, workspacePath) },
+        localizer,
+      ).workspacePath;
+
+    // 1,025 and 960 bytes, one over the limit of the guest OS.
+    const linux = "/" + "a".repeat(1024);
+    const windows = "C:\\" + "a".repeat(1022);
+    const macos = "/" + "a".repeat(959);
+    for (const [guestOs, path, germanLimit, englishLimit] of [
+      [GuestOs.LINUX, linux, "1.024", "1,024"],
+      [GuestOs.WINDOWS, windows, "1.024", "1,024"],
+      [GuestOs.MACOS, macos, "959", "959"],
+    ] as const) {
+      expect(workspacePathError(guestOs, path, german)).toBe(
+        `Verwenden Sie einen Arbeitsbereichspfad mit höchstens ${germanLimit} UTF-8-Bytes.`,
+      );
+      expect(workspacePathError(guestOs, path, sourceLocalizer)).toBe(
+        `Use a workspace path of at most ${englishLimit} UTF-8 bytes.`,
+      );
+    }
+  });
+
   test.each([
     {
       field: "vcpuCount",
@@ -1069,7 +1108,7 @@ describe("runner profile form", () => {
     expect(workspacePathIssue(GuestOs.LINUX, maxWorkspacePath)).toBeUndefined();
     expect(
       workspacePathIssue(GuestOs.LINUX, overTotalLimitWorkspacePath),
-    ).toEqual(["profiles.form.workspacePath.tooLong", { limit: "1,024" }]);
+    ).toEqual(["profiles.form.workspacePath.tooLong", { limit: 1024 }]);
   });
 
   // `/System/Volumes/Data/private/tmp`, four 228-byte parents and a leaf. A
@@ -1093,7 +1132,7 @@ describe("runner profile form", () => {
     expect(overWithAccent.length).toBe(959);
 
     expect(workspacePathIssue(GuestOs.MACOS, at)).toBeUndefined();
-    const issue = ["profiles.form.workspacePath.tooLong", { limit: "959" }];
+    const issue = ["profiles.form.workspacePath.tooLong", { limit: 959 }];
     expect(workspacePathIssue(GuestOs.MACOS, over)).toEqual(issue);
     expect(workspacePathIssue(GuestOs.MACOS, overWithAccent)).toEqual(issue);
     // A path over the total limit of 1,024 bytes also names the macOS limit.
@@ -1107,7 +1146,7 @@ describe("runner profile form", () => {
     ).toBeUndefined();
     expect(
       workspacePathIssue(GuestOs.LINUX, macosSyncWorkspacePath("l".repeat(76))),
-    ).toEqual(["profiles.form.workspacePath.tooLong", { limit: "1,024" }]);
+    ).toEqual(["profiles.form.workspacePath.tooLong", { limit: 1024 }]);
   });
 
   test("reports the macOS workspace path limit in the profile form errors", () => {

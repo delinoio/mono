@@ -143,10 +143,7 @@ export function workspacePathIssue(
       ? MAX_MACOS_WORKSPACE_PATH_BYTES
       : MAX_WORKSPACE_PATH_BYTES;
   if (path.length > totalLimit || utf8.encode(path).length > totalLimit) {
-    return [
-      "profiles.form.workspacePath.tooLong",
-      { limit: totalLimit.toLocaleString("en-US") },
-    ];
+    return ["profiles.form.workspacePath.tooLong", { limit: totalLimit }];
   }
   if (WORKSPACE_PATH_INVALID_CHARACTER.test(path)) {
     return ["profiles.form.workspacePath.invalidCharacter"];
