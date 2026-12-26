@@ -146,6 +146,43 @@ func TestHandleRejectsHostQualifiedRoutesThatDisplaceHealthz(t *testing.T) {
 	}
 }
 
+// TestHandleRejectsHostlessHeadHealthz checks that a host-less HEAD pattern
+// for the readiness path, which http.ServeMux accepts without a conflict next
+// to the built-in GET route, is an error that leaves the mux unchanged.
+func TestHandleRejectsHostlessHeadHealthz(t *testing.T) {
+	t.Parallel()
+	extension := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Extension", "true")
+		w.WriteHeader(http.StatusTeapot)
+	})
+	for _, pattern := range []string{"HEAD /healthz", "HEAD /%68ealthz"} {
+		mux := NewMux()
+		err := Handle(mux, pattern, extension)
+		if err == nil {
+			t.Fatalf("Handle(%q) accepted a pattern that displaces /healthz", pattern)
+		}
+		if !strings.Contains(err.Error(), pattern) {
+			t.Fatalf("Handle(%q) error %q does not name the pattern", pattern, err)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/healthz", nil))
+		if rec.Code != http.StatusOK || rec.Header().Get("X-Extension") != "" || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("HEAD healthz after rejected %q = %d %v", pattern, rec.Code, rec.Header())
+		}
+	}
+	for _, pattern := range []string{"GET /other", "HEAD /other"} {
+		mux := NewMux()
+		if err := Handle(mux, pattern, extension); err != nil {
+			t.Fatalf("Handle(%q) = %v; want nil", pattern, err)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/other", nil))
+		if rec.Code != http.StatusTeapot {
+			t.Fatalf("HEAD /other with %q = %d", pattern, rec.Code)
+		}
+	}
+}
+
 // TestCORSVaryOriginOnEveryResponse checks that the middleware sends
 // Vary: Origin whatever the request Origin is, so a cache never serves a
 // response without CORS headers to a request from an allowed origin, and that
