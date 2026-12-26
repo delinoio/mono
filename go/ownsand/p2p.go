@@ -446,7 +446,8 @@ func (s *p2pSession) releaseSendTurn() { <-s.sendTurn }
 
 // contextEnded returns the error of a context that is done, or
 // context.DeadlineExceeded for a context whose deadline has passed while the
-// timer that would cancel it has yet to run, so ctx.Err is still nil. A
+// timer that would cancel it has yet to run, so ctx.Err is still nil. A relay
+// stream must not apply an event that it received in that state. A peer
 // request in that state must not start a frame: the timer cancels the context
 // a moment later anyway, and a first message written in between would leave a
 // torn frame that only a retirement of the session could undo. A context that
