@@ -1,13 +1,13 @@
 # 开发会话
 
-开发会话是供单个用户使用的沙箱。你把工作文件复制进去，在另一个系统上运行构建和测试，然后下载结果。例如，你可以在 Linux 计算机上测试 macOS 构建。
+开发会话是供单个用户使用的沙箱。您把工作文件复制进去，在另一个系统上运行构建和测试，然后下载结果。例如，您可以在 Linux 计算机上测试 macOS 构建。
 
-你可以通过 [CLI](/zh-Hans/guide/sandrun/cli)、供编程智能体使用的 [MCP 服务器](/zh-Hans/guide/sandrun/mcp) 或 [Go SDK](/zh-Hans/guide/sandrun/go-sdk) 使用开发会话。在控制台中，您可以查看会话列表，以及暂停、恢复和删除会话，但无法查看命令、输出或文件。
+您可以通过 [CLI](/zh-Hans/guide/sandrun/cli)、供编程智能体使用的 [MCP 服务器](/zh-Hans/guide/sandrun/mcp) 或 [Go SDK](/zh-Hans/guide/sandrun/go-sdk) 使用开发会话。在控制台中，您可以查看会话列表，以及暂停、恢复和删除会话，但无法查看命令、输出或文件。
 
 ## 开始之前
 
 - 管理员必须创建一个工作负载类型为**开发会话**的运行器配置。其镜像必须包含项目所需的工具。请参阅[运行器配置](/zh-Hans/guide/sandrun/profiles)和[运行器镜像](/zh-Hans/guide/sandrun/images)。
-- 你需要 SandRun CLI 和个人 API 密钥。[快速入门](/zh-Hans/guide/sandrun/quickstart)介绍了如何获取这两者。
+- 您需要 SandRun CLI 和个人 API 密钥。[快速入门](/zh-Hans/guide/sandrun/quickstart)介绍了如何获取这两者。
 - 使用 `sync` 需要在计算机上安装 `git`，并且要有一个位于 Git 仓库中的目录。
 
 以下示例使用 `macos-dev` 配置，工作区路径为 `/Users/Shared/work`。
@@ -31,12 +31,12 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 | --------------- | -------------------------------------------------------------------------- |
 | `queued`        | 会话正在等待设备有可用容量。                                               |
 | `starting`      | SandRun 正在准备沙箱。                                                     |
-| `running`       | 你可以运行命令和复制文件。                                                 |
+| `running`       | 您可以运行命令和复制文件。                                                 |
 | `pausing`       | SandRun 正在暂停会话。                                                     |
 | `paused`        | 会话已暂停。文件和进程会保留，但您无法运行命令或复制文件。                 |
 | `resume-queued` | 您已恢复会话，会话正在等待其设备能够继续运行它。                           |
 | `resuming`      | 会话正在恢复运行。                                                         |
-| `ended`         | 你删除了会话，或会话已达到时间限制。                                       |
+| `ended`         | 您删除了会话，或会话已达到时间限制。                                       |
 | `canceled`      | 会话在启动前被删除，或其配置或 OwnSand 关联已被移除。                      |
 | `expired`       | 会话的等待时间已超过最长排队等待时间。                                     |
 | `failed`        | 沙箱无法启动、没有设备能够运行该配置、已暂停的会话无法还原，或沙箱已丢失。 |
@@ -51,19 +51,19 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 sandrun session sync <session-id>
 ```
 
-要复制其他目录，请在会话 ID 后添加该目录的路径。目录内容会复制到配置指定的工作区路径。每个会话只使用一个本地目录：如果你复制第二个目录，`sync` 会删除第一个目录中的文件。
+要复制其他目录，请在会话 ID 后添加该目录的路径。目录内容会复制到配置指定的工作区路径。每个会话只使用一个本地目录：如果您复制第二个目录，`sync` 会删除第一个目录中的文件。
 
 SandRun 会复制 Git 跟踪的文件，以及 Git 未忽略的未跟踪文件。下一次运行 `sync` 时，只会发送更改。
 
 | 项目                                        | sync 的处理方式                                 |
 | ------------------------------------------- | ----------------------------------------------- |
 | 已更改和新增的文件                          | 复制这些文件，无需先提交。                      |
-| 你在本地删除的文件                          | 从工作区中删除这些文件。                        |
+| 您在本地删除的文件                          | 从工作区中删除这些文件。                        |
 | 被忽略的文件，例如 `.env` 或 `node_modules` | 不复制。                                        |
-| `.git` 目录                                 | 不复制，因此工作区中的 Git 命令找不到你的仓库。 |
+| `.git` 目录                                 | 不复制，因此工作区中的 Git 命令找不到您的仓库。 |
 | 子模块和嵌套仓库                            | 跳过并发出警告。必须通过会话中的脚本下载它们。  |
 | 命令在工作区中创建的文件                    | 保留这些文件，例如构建输出。                    |
-| 复制后被命令更改的文件                      | 在你更改本地文件之前，不会恢复这些文件。        |
+| 复制后被命令更改的文件                      | 在您更改本地文件之前，不会恢复这些文件。        |
 | 符号链接                                    | 创建链接。                                      |
 | 可执行权限                                  | 保留该权限。                                    |
 
@@ -71,7 +71,7 @@ SandRun 会复制 Git 跟踪的文件，以及 Git 未忽略的未跟踪文件�
 
 macOS 客户机不区分仅大小写不同的名称。如果两个路径在客户机上会重名，`sync` 会在开始复制前停止。
 
-一个会话中一次只能运行一个 `sync`。如果你中断了 `sync`，而下一次同步时提示存在锁，请运行 `sandrun session sync --force <session-id>`。仅在没有其他 `sync` 正在运行时执行此操作。
+一个会话中一次只能运行一个 `sync`。如果您中断了 `sync`，而下一次同步时提示存在锁，请运行 `sandrun session sync --force <session-id>`。仅在没有其他 `sync` 正在运行时执行此操作。
 
 ## 运行命令
 
@@ -81,7 +81,7 @@ macOS 客户机不区分仅大小写不同的名称。如果两个路径在客�
 sandrun session exec <session-id> -- make test
 ```
 
-命令在工作区中启动。输出会发送到你的终端，CLI 会以该命令的退出码退出。
+命令在工作区中启动。输出会发送到您的终端，CLI 会以该命令的退出码退出。
 
 | 选项                | 作用                                                                    |
 | ------------------- | ----------------------------------------------------------------------- |
@@ -104,7 +104,7 @@ sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | 
 
 ### 长时间运行的命令
 
-命令不依赖于你的终端。当你按下 Ctrl-C 或连接中断时，命令会继续在沙箱中运行。按下 Ctrl-C 后，CLI 会输出用于重新连接到输出的命令：
+命令不依赖于您的终端。当您按下 Ctrl-C 或连接中断时，命令会继续在沙箱中运行。按下 Ctrl-C 后，CLI 会输出用于重新连接到输出的命令：
 
 ```text
 error: interrupted. Detached from the output stream after the command started. Continue with: sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
@@ -120,7 +120,7 @@ error: interrupted. Detached from the output stream after the command started. C
 sandrun session download <session-id> dist ./dist-macos
 ```
 
-第一个路径位于客户机上，可以是绝对路径或工作区内的路径。第二个路径位于你的计算机上。你可以下载文件或目录。客户机目录中的内容会成为本地目录的内容。
+第一个路径位于客户机上，可以是绝对路径或工作区内的路径。第二个路径位于您的计算机上。您可以下载文件或目录。客户机目录中的内容会成为本地目录的内容。
 
 **警告：** 如果本地路径已存在，下载操作会替换它。本地目录会被完全替换，而不是合并。
 
@@ -153,14 +153,14 @@ sandrun session wait --timeout 10m <session-id>
 sandrun session delete <session-id>
 ```
 
-这会删除会话中的所有文件，并停止所有正在运行的命令。你也可以在控制台的**开发会话**页面上选择**删除**。
+这会删除会话中的所有文件，并停止所有正在运行的命令。您也可以在控制台的**开发会话**页面上选择**删除**。
 
-如果你不删除会话，OwnSand 会在达到配置中的以下任一限制时删除会话：
+如果您不删除会话，OwnSand 会在达到配置中的以下任一限制时删除会话：
 
 - **空闲 TTL**：在此期间没有命令运行，也没有人复制文件
 - **最大 TTL**：从沙箱创建时开始计算，即使有命令正在运行或会话已暂停也会生效。配置也可以不设最大 TTL
 
-关闭终端不会结束会话。要查看你的会话，请运行 `sandrun session list`。您无法延长会话的时间限制。
+关闭终端不会结束会话。要查看您的会话，请运行 `sandrun session list`。您无法延长会话的时间限制。
 
 ## 谁可以使用会话
 

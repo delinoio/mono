@@ -1,10 +1,10 @@
 # 智能体会话
 
-SandRun 在你的设备上运行编程智能体的云端会话。会话仍由供应商的智能体服务控制，模型也由该服务调用，但命令、文件更改和代码仓库都在你设备上的沙箱中。
+SandRun 在您的设备上运行编程智能体的云端会话。会话仍由供应商的智能体服务控制，模型也由该服务调用，但命令、文件更改和代码仓库都在您设备上的沙箱中。
 
-SandRun 支持在 Linux 和 macOS 客户机上运行 Claude Code、Cursor 和 Devin。OpenAI Codex 尚不可用：虽然控制台中列出了它，但你无法为其保存运行器配置。
+SandRun 支持在 Linux 和 macOS 客户机上运行 Claude Code、Cursor 和 Devin。OpenAI Codex 尚不可用：虽然控制台中列出了它，但您无法为其保存运行器配置。
 
-如果你想让自己计算机上的智能体使用另一个系统，请改用 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。
+如果您想让自己计算机上的智能体使用另一个系统，请改用 [MCP 服务器](/zh-Hans/guide/sandrun/mcp)。
 
 ## 各供应商的要求
 
@@ -21,7 +21,7 @@ SandRun 支持在 Linux 和 macOS 客户机上运行 Claude Code、Cursor 和 De
 
 ## 会话的运行方式
 
-1. 用户在供应商平台上启动会话，并选择你的环境、池或 Outpost。
+1. 用户在供应商平台上启动会话，并选择您的环境、池或 Outpost。
 2. 供应商通知 SandRun 有会话正在等待。SandRun 为该集成的运行器配置创建请求。
 3. SandRun 创建沙箱，安装智能体程序（如果尚未安装），然后启动该程序，仅用于本次会话。
 4. 智能体持续工作，直到会话结束或持续处于空闲状态。随后程序退出，请求状态变为**已结束**，结果为**已完成**，SandRun 删除沙箱。
@@ -49,7 +49,7 @@ SandRun 支持在 Linux 和 macOS 客户机上运行 Claude Code、Cursor 和 De
 
 在 SandRun 中创建集成，选择 Claude Code 作为供应商，并填写**环境密钥**。
 
-要启动会话，请打开 [claude.ai/code](https://claude.ai/code) 并选择你的环境。也可以通过移动应用、桌面应用、定时任务和 `claude --cloud` 启动会话。
+要启动会话，请打开 [claude.ai/code](https://claude.ai/code) 并选择您的环境。也可以通过移动应用、桌面应用、定时任务和 `claude --cloud` 启动会话。
 
 **代码仓库。** 运行器通过 HTTPS 克隆代码仓库。SandRun 不会向运行器提供 Git 凭据。公共代码仓库无需额外设置即可使用。要访问私有代码仓库或推送更改，镜像必须提供无需交互式提示即可使用的凭据，例如通过凭据助手提供。镜像中还必须配置 Git 身份：
 
@@ -79,7 +79,7 @@ Cursor 的文档也使用 Grok Build 这一名称指代该产品。
 
 要启动会话，请在 Cloud Agents 网页应用中选择该池。在 Slack 中，请在发给智能体的消息中添加 `pool=<pool-name>`。如果管理员限制了该池的可用用户列表，请将 SandRun 的服务账户添加到该列表中。
 
-**代码仓库。** 智能体在主目录中启动，此时没有代码仓库。SandRun 不会开启 Cursor 的自动克隆功能。智能体必须自行克隆代码仓库，因此镜像必须为私有代码仓库提供 Git 凭据。你可以在镜像的 `~/.cursor/rules` 中放置一条包含克隆说明的 Cursor 规则。
+**代码仓库。** 智能体在主目录中启动，此时没有代码仓库。SandRun 不会开启 Cursor 的自动克隆功能。智能体必须自行克隆代码仓库，因此镜像必须为私有代码仓库提供 Git 凭据。您可以在镜像的 `~/.cursor/rules` 中放置一条包含克隆说明的 Cursor 规则。
 
 **限制。**
 
@@ -123,7 +123,7 @@ Cursor 的文档也使用 Grok Build 这一名称指代该产品。
 | Cursor      | 服务账户 API 密钥    | —                       |
 | Devin       | Outpost 令牌         | API 令牌                |
 
-**警告：** 对于 Cursor 和 Devin，会话中的代码可以读取用于将工作节点连接到你的池或 Outpost 的凭据。请为 SandRun 使用单独的服务账户和单独的 Outpost，并授予尽可能少的权限。
+**警告：** 对于 Cursor 和 Devin，会话中的代码可以读取用于将工作节点连接到您的池或 Outpost 的凭据。请为 SandRun 使用单独的服务账户和单独的 Outpost，并授予尽可能少的权限。
 
 会话还可以访问互联网和镜像中的所有内容。
 

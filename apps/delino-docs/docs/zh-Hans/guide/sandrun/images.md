@@ -4,10 +4,10 @@
 
 运行器配置有两种可选的来源：
 
-- **OwnSand 客户机操作系统基础镜像：** 你在设备上安装的镜像。
-- **OwnSand 模板：** 你在沙箱中安装工具后保存的沙箱磁盘。
+- **OwnSand 客户机操作系统基础镜像：** 您在设备上安装的镜像。
+- **OwnSand 模板：** 您在沙箱中安装工具后保存的沙箱磁盘。
 
-你为 OwnSand 构建的 Linux 基础镜像仅包含 BusyBox。它足以用于测试开发会话，但无法满足 GitHub Actions 作业、智能体会话或常规构建的需求。请先[提供更完整的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)，例如 Debian 或 Ubuntu 镜像。然后用模板添加所需的工具。
+您为 OwnSand 构建的 Linux 基础镜像仅包含 BusyBox。它足以用于测试开发会话，但无法满足 GitHub Actions 作业、智能体会话或常规构建的需求。请先[提供更完整的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)，例如 Debian 或 Ubuntu 镜像。然后用模板添加所需的工具。
 
 ## 各类工作的要求
 
@@ -30,13 +30,13 @@
 ## 运行器的特性
 
 - 在 Linux 和 macOS 客户机中，命令、作业和会话均以 `root` 身份运行。某些工具（例如 Homebrew）拒绝以 `root` 身份运行。请在脚本中使用其他用户运行这些工具。
-- Linux 客户机没有 `systemd` 之类的服务管理器。你安装的服务不会自行启动，请在作业或会话中启动它。
-- SandRun 不会安装或启动 Docker。GitHub Actions 的容器作业、服务容器和 Docker 操作都需要 Docker，因此除非你已使用自己的镜像测试过这些功能，否则请勿使用。
+- Linux 客户机没有 `systemd` 之类的服务管理器。您安装的服务不会自行启动，请在作业或会话中启动它。
+- SandRun 不会安装或启动 Docker。GitHub Actions 的容器作业、服务容器和 Docker 操作都需要 Docker，因此除非您已使用自己的镜像测试过这些功能，否则请勿使用。
 - 镜像的架构必须与设备匹配。`amd64` 模板无法在 `arm64` 设备上运行。
 
 ## 创建模板
 
-你需要使用 [OwnSand CLI](/zh-Hans/guide/ownsand) 或 OwnSand 控制台，并准备一个 OwnSand API 密钥。以下命令使用 Debian 或 Ubuntu 基础镜像。
+您需要使用 [OwnSand CLI](/zh-Hans/guide/ownsand) 或 OwnSand 控制台，并准备一个 OwnSand API 密钥。以下命令使用 Debian 或 Ubuntu 基础镜像。
 
 1. 创建沙箱。在满足需求的前提下，尽量选择最小的磁盘，因为运行器配置指定的磁盘不能小于模板的磁盘。
 
@@ -85,7 +85,7 @@
 
 8. 在 SandRun 控制台中，创建或编辑运行器配置。在**来源**中选择 **OwnSand 模板**，然后输入**模板 ID**。
 
-关联有效时，SandRun 会在你保存配置时检查模板。如果模板不存在或客户机操作系统不匹配，SandRun 会拒绝该模板。
+关联有效时，SandRun 会在您保存配置时检查模板。如果模板不存在或客户机操作系统不匹配，SandRun 会拒绝该模板。
 
 **警告：** 使用该模板的每个作业或会话都能访问模板中的所有内容。请勿在模板中保存长期有效的凭据。如果某个工具需要凭据，请使用权限尽可能小的凭据。
 
@@ -93,7 +93,7 @@
 
 - 先在 Mac 上构建 macOS 基础镜像。[OwnSand 指南](/zh-Hans/guide/ownsand)介绍了具体方法。
 - 一台 Mac 最多只能同时运行两个 macOS 沙箱。这是 Apple 的限制，非 SandRun 创建的沙箱也计入此上限。
-- 对于来源相同的 macOS 沙箱，OwnSand 一次最多只能运行一个。从同一个 macOS 沙箱创建的所有沙箱和模板都具有相同的来源。因此，即使你有多台 Mac，使用 macOS 模板的配置一次也只能运行一个运行器。
+- 对于来源相同的 macOS 沙箱，OwnSand 一次最多只能运行一个。从同一个 macOS 沙箱创建的所有沙箱和模板都具有相同的来源。因此，即使您有多台 Mac，使用 macOS 模板的配置一次也只能运行一个运行器。
 - 创建模板后，请删除源沙箱。只要源沙箱仍然存在，就无法从该模板启动任何运行器。
 
 要同时运行两个 macOS 运行器，请使用基础镜像作为来源，或者从另一个沙箱创建第二个模板，并在第二个配置中使用它。
@@ -108,10 +108,10 @@
 
 ## 测试镜像
 
-运行器启动失败时，SandRun 会将其删除，因此你无法检查它。请改在 OwnSand 中测试镜像。从模板创建一个资源配置与运行器配置相同的沙箱，然后运行工作所需的命令：
+运行器启动失败时，SandRun 会将其删除，因此您无法检查它。请改在 OwnSand 中测试镜像。从模板创建一个资源配置与运行器配置相同的沙箱，然后运行工作所需的命令：
 
 ```sh
 ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
-该命令会输出各个工具的路径、系统架构以及 GitHub 的 HTTP 状态。如果某个工具的路径未显示，说明你需要安装该工具。
+该命令会输出各个工具的路径、系统架构以及 GitHub 的 HTTP 状态。如果某个工具的路径未显示，说明您需要安装该工具。
