@@ -23,15 +23,19 @@ import (
 // the next build replaces it.
 const templateReadyComment = "dbfixture: migrated template, ready"
 
-// templateIdlePoll and templateIdleTimeout bound the wait for the sessions of
-// the migration to leave the template. CREATE DATABASE refuses a template
-// that has sessions, and a backend can outlive the client close.
+// templateIdlePoll paces and templateIdleTimeout bounds the wait for the
+// sessions of the migration to leave the template. CREATE DATABASE refuses a
+// template that has sessions, and a backend can outlive the client close.
 const (
 	templateIdlePoll    = 20 * time.Millisecond
 	templateIdleTimeout = 10 * time.Second
 )
 
 var validTemplateKey = regexp.MustCompile(`^[a-z0-9_]{1,16}$`)
+
+// errTemplateNotIdle reports that the idle budget ended while a session was
+// still connected to the template.
+var errTemplateNotIdle = fmt.Errorf("sessions remained after %s", templateIdleTimeout)
 
 var (
 	templateMu    sync.Mutex
@@ -126,23 +130,41 @@ func (f Fixture) buildTemplate(ctx context.Context, t testing.TB, conn *pgx.Conn
 		_, _ = conn.Exec(ctx, "DROP DATABASE IF EXISTS "+quoted+" WITH (FORCE)")
 		return fail("migrate", err)
 	}
-	// Wait until the sessions of the migration have left the template.
-	for {
+	if err := waitForTemplateIdle(ctx, func(ctx context.Context) (int, error) {
 		var sessions int
-		if err := conn.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = $1", name).Scan(&sessions); err != nil {
-			return fail("inspect the sessions of", err)
-		}
-		if sessions == 0 {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return fail("wait for the sessions of", ctx.Err())
-		case <-time.After(templateIdlePoll):
-		}
+		err := conn.QueryRow(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = $1", name).Scan(&sessions)
+		return sessions, err
+	}); err != nil {
+		return fail("wait for the sessions of", err)
 	}
 	if _, err := conn.Exec(ctx, "COMMENT ON DATABASE "+quoted+" IS '"+templateReadyComment+"'"); err != nil {
 		return fail("mark", err)
 	}
 	return nil
+}
+
+// waitForTemplateIdle returns when sessions reports that no session is
+// connected to the template. It waits at most templateIdleTimeout, and less
+// when the setup deadline of ctx is earlier.
+func waitForTemplateIdle(ctx context.Context, sessions func(context.Context) (int, error)) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, templateIdleTimeout, errTemplateNotIdle)
+	defer cancel()
+	for {
+		count, err := sessions(ctx)
+		if err != nil {
+			// A query that the deadline ends reports the deadline that ended it.
+			if ctx.Err() != nil {
+				return context.Cause(ctx)
+			}
+			return err
+		}
+		if count == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-time.After(templateIdlePoll):
+		}
+	}
 }
