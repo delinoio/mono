@@ -116,15 +116,19 @@ func OwnSandBaseImage(g sandrunv1.GuestOs) ownsandv1.BaseImage {
 // OwnSandGuestOS converts a guest OS.
 func OwnSandGuestOS(g sandrunv1.GuestOs) ownsandv1.GuestOs { return ownsandv1.GuestOs(g) }
 
-// DeletionHook lets the work layer clean up when DeleteRunnerProfile runs:
-// Prepare may call OwnSand (delete the warm runners and the runners that wait
-// for work). InTx runs with the profile locked and can return best-effort
-// work to run after commit. Busy runners finish their work. The after-commit
-// work runs under the request context: a hook detaches itself from
-// cancellation only for the steps that must complete, and leaves the rest to
-// its reconciler.
+// DeletionHook lets the work layer clean up when DeleteRunnerProfile runs.
+// Claim runs first, in a transaction that holds the rechecked membership of the
+// caller and the profile lock, so a denied deletion ends no work. It ends the
+// warm runners and the runners that wait for work. Prepare runs after that
+// commit and may call OwnSand, only for work that is already ended; its error
+// keeps the profile. InTx runs with the profile locked in the transaction that
+// deletes it. Claim and InTx can return best-effort work to run after their
+// commit. Busy runners finish their work. The after-commit work runs under the
+// request context: a hook detaches itself from cancellation only for the steps
+// that must complete, and leaves the rest to its reconciler.
 type DeletionHook struct {
 	Name    string
+	Claim   func(ctx context.Context, tx pgx.Tx, orgID, profileID string) (afterCommit func(context.Context), err error)
 	Prepare func(ctx context.Context, orgID, profileID string) error
 	InTx    func(ctx context.Context, tx pgx.Tx, orgID, profileID string) (afterCommit func(context.Context), err error)
 }
@@ -865,6 +869,33 @@ func (h *Handler) DeleteRunnerProfile(ctx context.Context, req *connect.Request[
 	if _, err := ps.Get(ctx, s.DB.Pool, c.OrganizationID, id); err != nil {
 		return nil, s.Internal(ctx, "delete runner profile", err)
 	}
+	// The cleanup below is not reversible, so the locked recheck of the
+	// membership must pass in the transaction that starts it.
+	var claimed []func(context.Context)
+	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		if err := ps.lockForDeletion(ctx, tx, c, id); err != nil {
+			return err
+		}
+		for _, hook := range ps.hooks {
+			if hook.Claim == nil {
+				continue
+			}
+			after, err := hook.Claim(ctx, tx, c.OrganizationID, id)
+			if err != nil {
+				return fmt.Errorf("runner profile deletion hook %s: %w", hook.Name, err)
+			}
+			if after != nil {
+				claimed = append(claimed, after)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, s.Internal(ctx, "claim runner profile work", err)
+	}
+	for _, after := range claimed {
+		after(ctx)
+	}
 	for _, hook := range ps.hooks {
 		if hook.Prepare == nil {
 			continue
@@ -876,20 +907,7 @@ func (h *Handler) DeleteRunnerProfile(ctx context.Context, req *connect.Request[
 	}
 	var afterCommit []func(context.Context)
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
-			return err
-		}
-		// Authorize read the membership without a lock. Recheck it under
-		// FOR SHARE before any profile or work row is locked, and keep the
-		// lock until commit, so a removal or demotion that commits first
-		// denies the write and its audit event.
-		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageRunnerProfiles); err != nil {
-			return err
-		}
-		var locked int
-		if err := tx.QueryRow(ctx, "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR UPDATE", c.OrganizationID, id).Scan(&locked); errors.Is(err, pgx.ErrNoRows) {
-			return api.ErrNotFound("runner profile")
-		} else if err != nil {
+		if err := ps.lockForDeletion(ctx, tx, c, id); err != nil {
 			return err
 		}
 		for _, hook := range ps.hooks {
@@ -920,4 +938,23 @@ func (h *Handler) DeleteRunnerProfile(ctx context.Context, req *connect.Request[
 	}
 	ps.changed(ctx, c.OrganizationID)
 	return connect.NewResponse(&sandrunv1.DeleteRunnerProfileResponse{}), nil
+}
+
+// lockForDeletion takes the locks of a profile deletion write. Authorize read
+// the membership without a lock, so it rechecks it under FOR SHARE before any
+// profile or work row is locked and keeps the lock until commit: a removal or
+// demotion that commits first denies the write and its audit event.
+func (ps *Profiles) lockForDeletion(ctx context.Context, tx pgx.Tx, c api.Caller, id string) error {
+	if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+		return err
+	}
+	if err := ps.svc.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageRunnerProfiles); err != nil {
+		return err
+	}
+	var locked int
+	err := tx.QueryRow(ctx, "SELECT 1 FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2 FOR UPDATE", c.OrganizationID, id).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return api.ErrNotFound("runner profile")
+	}
+	return err
 }
