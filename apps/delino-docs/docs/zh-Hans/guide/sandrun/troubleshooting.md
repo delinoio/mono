@@ -11,7 +11,7 @@
 | `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | 组织 ID 和密钥属于不同的组织。                                                       |
 | `another SandRun organization links this OwnSand organization`                                  | 一个 OwnSand 组织只能关联一个 SandRun 组织。请先解除另一项关联。                     |
 | **调度已停止**                                                                                  | OwnSand 拒绝了已保存的 API 密钥。请[更换密钥](/zh-Hans/guide/sandrun/ownsand-link)。 |
-| **设备池**中显示**没有设备**                                                                    | OwnSand 组织中没有设备。请[添加设备](/zh-Hans/guide/ownsand/quickstart)。            |
+| **设备池**中显示**无设备**                                                                      | OwnSand 组织中没有设备。请[添加设备](/zh-Hans/guide/ownsand/quickstart)。            |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | GitHub 安装链接已生成超过 10 分钟或已被使用。请再次选择**连接 GitHub**。             |
 | `the installation is on a personal account; ...`                                                | 请在 GitHub 组织中安装该应用。                                                       |
 | `the installation is linked to another SandRun organization`                                    | 请先在另一个 SandRun 组织中解除关联。                                                |
@@ -48,24 +48,24 @@ SandRun 已尝试三次。控制台不显示具体原因。请在 OwnSand 中使
 
 ## GitHub Actions
 
-| 问题                                                                         | 原因和解决方法                                                                                                                                                       |
-| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 作业在 GitHub 中排队，但 SandRun 中没有显示请求                              | 应用未安装到该仓库、`runs-on` 中包含一个 SandRun 标签和 `self-hosted` 以外的标签、没有使用此名称的配置，或者安装未处于**已激活**状态。请修正问题，然后重新运行作业。 |
-| 运行器处于**等待任务**状态，但作业仍在排队                                   | 运行器组不允许该仓库使用。请在 GitHub 组织设置中更改运行器组的设置。                                                                                                 |
-| 请求**已过期**，但作业仍在排队                                               | 请求等待时间过长。请在 GitHub 中取消作业并重新运行，或延长配置中的最长排队等待时间。                                                                                 |
-| 作业停止，GitHub 报告与运行器失去连接                                        | 请检查运行器的结束原因。如果是 `MAX_TTL_EXPIRED`，请增大最大 TTL。对于其他原因，请检查设备。                                                                         |
-| 某个步骤失败并显示 `command not found`                                       | 镜像中没有该工具。请将其添加到[模板](/zh-Hans/guide/sandrun/images)中，或在作业中安装。                                                                              |
-| 无法保存配置：`a previous runner profile still holds this GitHub label; ...` | 使用此名称的旧配置仍有运行器在运行。请等待该运行器结束后重试。                                                                                                       |
+| 问题                                                                         | 原因和解决方法                                                                                                                                                     |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 作业在 GitHub 中排队，但 SandRun 中没有显示请求                              | 应用未安装到该仓库、`runs-on` 中包含一个 SandRun 标签和 `self-hosted` 以外的标签、没有使用此名称的配置，或者安装未处于**正常**状态。请修正问题，然后重新运行作业。 |
+| 运行器处于**等待任务**状态，但作业仍在排队                                   | 运行器组不允许该仓库使用。请在 GitHub 组织设置中更改运行器组的设置。                                                                                               |
+| 请求**已过期**，但作业仍在排队                                               | 请求等待时间过长。请在 GitHub 中取消作业并重新运行，或延长配置中的最长排队等待时间。                                                                               |
+| 作业停止，GitHub 报告与运行器失去连接                                        | 请检查运行器的结束原因。如果是 `MAX_TTL_EXPIRED`，请延长最长生存时间。对于其他原因，请检查设备。                                                                   |
+| 某个步骤失败并显示 `command not found`                                       | 镜像中没有该工具。请将其添加到[模板](/zh-Hans/guide/sandrun/images)中，或在作业中安装。                                                                            |
+| 无法保存配置：`a previous runner profile still holds this GitHub label; ...` | 使用此名称的旧配置仍有运行器在运行。请等待该运行器结束后重试。                                                                                                     |
 
 ## 智能体会话
 
 | 问题                                                             | 原因和解决方法                                                                                                         |
 | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| 会话没有对应的请求                                               | 集成没有运行器配置、OwnSand 关联未激活、凭据无效，或者池或前哨站名称不正确。请检查这些设置，然后重新输入凭据。         |
+| 会话没有对应的请求                                               | 集成没有运行器配置、OwnSand 关联无效、凭据无效，或者池或 Outpost 名称不正确。请检查这些设置，然后重新输入凭据。        |
 | `invalid guest_os: no guest OS is verified for OPENAI_CODEX yet` | 此版本暂不支持 OpenAI Codex。                                                                                          |
-| Claude Code 请求以**已过期**状态结束                             | 15 分钟内没有运行器就绪。请增加可用资源、提高优先级或设置预热运行器数量。                                              |
+| Claude Code 请求以**已过期**状态结束                             | 15 分钟内没有运行器就绪。请增加可用资源、提高优先级或设置预热沙箱数量。                                                |
 | 会话已启动，但无法克隆仓库                                       | 镜像中没有用于访问该私有仓库的 Git 凭据。请参阅[智能体会话](/zh-Hans/guide/sandrun/agent-sessions)中对应供应商的部分。 |
-| 会话期间显示**运行器失联**                                       | 沙箱达到了时间限制，或智能体程序已停止。请检查运行器的结束原因。                                                       |
+| 会话期间显示**运行器已丢失**                                     | 沙箱达到了时间限制，或智能体程序已停止。请检查运行器的结束原因。                                                       |
 | 无法删除集成                                                     | 仍有运行器配置在使用该集成，或仍有活动会话。                                                                           |
 
 ## CLI 和开发会话
@@ -83,7 +83,7 @@ SandRun 已尝试三次。控制台不显示具体原因。请在 OwnSand 中使
 | `the dev session is not RUNNING`                                                   | 会话正在等待、正在启动或已结束。请运行 `sandrun session get <session-id>`。                    |
 | `only the session owner can run commands and transfer files`                       | 你无法使用其他成员的会话。请创建自己的会话。                                                   |
 | `the command could not start (program-not-found): ...`                             | 镜像中没有该程序，或该程序不在 `PATH` 中。对于 Shell 命令，请使用 `sh -c`。                    |
-| `rate limit exceeded; retry in ... s`                                              | 使用 API 密钥的失败尝试次数过多。请检查密钥并等待。                                            |
+| `rate limit exceeded; retry in ... s`                                              | 使用 API 密钥的失败尝试次数过多。请检查密钥，稍等片刻后重试。                                  |
 
 ## 同步和下载
 

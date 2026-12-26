@@ -1,10 +1,10 @@
 # Sesiones de agentes
 
-SandRun ejecuta sesiones en la nube de agentes de programación en tus dispositivos. El servicio de agentes del proveedor sigue controlando la sesión y realizando las llamadas al modelo. Los comandos, los cambios en los archivos y el repositorio se encuentran en un entorno aislado en tu dispositivo.
+SandRun ejecuta sesiones en la nube de agentes de programación en tus dispositivos. El servicio de agentes del proveedor sigue controlando la sesión y llamando al modelo, pero los comandos, los cambios en los archivos y el repositorio están en un entorno aislado en tu dispositivo.
 
 SandRun admite Claude Code, Cursor y Devin en sistemas invitados Linux y macOS. OpenAI Codex no está disponible: aparece en la consola, pero no puedes guardar un perfil de ejecutor para él.
 
-Si quieres que un agente de tu propio equipo utilice otro sistema, no necesitas esta página. Usa el [servidor MCP](/es/guide/sandrun/mcp).
+Si quieres que un agente de tu propio equipo utilice otro sistema, usa el [servidor MCP](/es/guide/sandrun/mcp) en su lugar.
 
 ## Requisitos de cada proveedor
 
@@ -17,7 +17,7 @@ Si quieres que un agente de tu propio equipo utilice otro sistema, no necesitas 
 | Configuración en SandRun  | —                                                                                                    | Nombre del grupo                                                              | Nombre del outpost                                                       |
 | Programa del ejecutor     | `claude`                                                                                             | `agent`                                                                       | `devin`                                                                  |
 
-Los planes y precios de los proveedores pueden cambiar. Consulta la documentación del proveedor.
+Los planes y precios de los proveedores pueden cambiar, así que consulta la documentación del proveedor.
 
 ## Cómo se ejecuta una sesión
 
@@ -37,7 +37,7 @@ Los pasos son los mismos para todos los proveedores. Primero, configura el servi
 3. Abre **Perfiles de ejecutor** y selecciona **Crear perfil de ejecutor**. En **Tipo de carga de trabajo**, selecciona **Sesión de agente** y, en **Integración de agente**, selecciona la integración. Usa una imagen con las [herramientas para este proveedor](/es/guide/sandrun/images).
 4. Inicia una sesión en el servicio del proveedor. La página **Solicitudes** muestra una solicitud del tipo **Sesión de agente**.
 
-SandRun solo acepta sesiones mientras la integración tenga un perfil de ejecutor y el enlace de OwnSand esté **Activo**. Si una integración tiene más de un perfil, todas las sesiones se asignan al perfil más antiguo. Para usar distintos tamaños o sistemas, crea un entorno, grupo u outpost para cada uno, con una integración para cada uno.
+SandRun solo acepta sesiones mientras la integración tenga un perfil de ejecutor y el vínculo con OwnSand esté **Activo**. Si una integración tiene más de un perfil, todas las sesiones se asignan al perfil más antiguo. Para usar distintos tamaños o sistemas, crea un entorno, grupo u outpost para cada uno, con una integración para cada uno.
 
 ## Claude Code
 
@@ -45,7 +45,7 @@ Configura Claude Code:
 
 1. Un propietario de la organización de Claude abre la [página de entornos en la nube](https://claude.ai/admin-settings/cloud-environments) y activa **Permitir entornos autohospedados**.
 2. En **Entornos autohospedados**, selecciona **Nuevo** e introduce un nombre.
-3. Selecciona **Copiar clave de entorno**. Claude muestra la clave una sola vez. La clave caduca 365 días después de su creación.
+3. Selecciona **Copiar clave de entorno**. Claude muestra la clave una sola vez. La clave caduca a los 365 días de crearla.
 
 En SandRun, crea una integración con el proveedor Claude Code y la **Clave de entorno**.
 
@@ -61,7 +61,7 @@ git config --system user.email "noreply@anthropic.com"
 **Límites.**
 
 - Claude Code no admite sistemas invitados Windows.
-- Una solicitud de sesión es válida durante 15 minutos. Si no hay ningún ejecutor listo en ese plazo, la solicitud termina con el resultado **Caducada** y Claude Code envía una nueva. Si esto ocurre con frecuencia, configura la **Cantidad de ejecutores precalentados** o establece una prioridad alta.
+- Una solicitud de sesión es válida durante 15 minutos. Si no hay ningún ejecutor listo en ese plazo, la solicitud termina con el resultado **Caducada** y Claude Code envía una nueva. Si esto ocurre con frecuencia, configura la **Cantidad de entornos en espera** o establece una prioridad alta.
 - Tras 30 minutos de inactividad, el ejecutor se detiene. El siguiente mensaje del usuario inicia un nuevo ejecutor.
 - El ejecutor se detiene 5 minutos antes de que se alcance el **TTL máximo** del perfil para que la sesión pueda continuar en un nuevo ejecutor.
 
@@ -75,7 +75,7 @@ Configura Cursor:
 2. Crea una [cuenta de servicio](https://cursor.com/docs/account/enterprise/service-accounts) y una clave de API para ella. La clave necesita permiso para ejecutar agentes en la nube. Las claves de usuario y las personales no funcionan.
 3. Elige un nombre para el grupo, por ejemplo, `sandrun-linux`. Usa un grupo sin repositorio, que Cursor denomina grupo para cualquier repositorio (any-repo). Si el grupo aún no existe, el primer proceso de trabajo lo crea. Para registrarlo de antemano, usa la API de Cloud Agents.
 
-En SandRun, crea una integración con el proveedor Cursor, la **Clave de API de la cuenta de servicio** y el **Nombre del grupo autohospedado de Cursor**.
+En SandRun, crea una integración con el proveedor Cursor, la **Clave de API de la cuenta de servicio** y el **Nombre del grupo autoalojado de Cursor**.
 
 Para iniciar una sesión, selecciona el grupo en la aplicación web de Cloud Agents. En Slack, añade `pool=<pool-name>` al mensaje para el agente. Si un administrador ha restringido el acceso al grupo a una lista de usuarios, añade la cuenta de servicio de SandRun a esa lista.
 
@@ -85,7 +85,7 @@ Para iniciar una sesión, selecciona el grupo en la aplicación web de Cloud Age
 
 - Cuando termina una sesión, el proceso de trabajo espera 10 minutos a que llegue el siguiente mensaje y luego se detiene.
 - Una cuenta de servicio de Cursor puede supervisar un máximo de 4 grupos. Usa otra cuenta de servicio para añadir más integraciones.
-- Cuando SandRun finaliza una solicitud en espera, por ejemplo, al alcanzarse el tiempo máximo de espera en la cola, el usuario ve un mensaje de error en la sesión de Cursor.
+- Cuando SandRun finaliza una solicitud en espera, por ejemplo, al alcanzarse el tiempo máximo de espera en cola, el usuario ve un mensaje de error en la sesión de Cursor.
 
 ## Devin
 
@@ -109,7 +109,7 @@ Para iniciar una sesión, abre **Configuración** y luego **Entorno virtual** en
 
 ## Modificar o eliminar una integración
 
-Para sustituir una credencial, abre **Integraciones** y selecciona **Editar**. Si dejas un campo vacío, se conserva el valor guardado. Tras la sustitución, SandRun vuelve a conectarse al proveedor con el nuevo valor. Los ejecutores que ya se hayan iniciado conservan la credencial anterior hasta que se detengan.
+Para reemplazar una credencial, abre **Integraciones** y selecciona **Editar**. Si dejas un campo vacío, se conserva el valor guardado. Al sustituir una credencial, SandRun vuelve a conectarse al proveedor con el nuevo valor. Los ejecutores que ya se hayan iniciado conservan la credencial anterior hasta que se detengan.
 
 Solo puedes eliminar una integración si ningún perfil de ejecutor la utiliza. Elimina primero el perfil. Si SandRun aún mantiene una sesión del proveedor, la eliminación falla. Vuelve a intentarlo cuando terminen las sesiones. Después de eliminar la integración, revoca las credenciales en el servicio del proveedor.
 
@@ -123,7 +123,7 @@ El agente y todo el código que ejecuta se encuentran en el entorno aislado. Pue
 | Cursor      | La clave de API de la cuenta de servicio  | —                                   |
 | Devin       | El token del outpost                      | Token de API                        |
 
-**Advertencia:** En Cursor y Devin, el código de una sesión puede leer una credencial que permite conectar procesos de trabajo a tu grupo u outpost. Usa una cuenta de servicio y un outpost exclusivos para SandRun, con los mínimos permisos posibles.
+**Advertencia:** En Cursor y Devin, el código de una sesión puede leer una credencial que permite conectar procesos de trabajo a tu grupo u outpost. Usa una cuenta de servicio y un outpost exclusivos para SandRun, con el menor número de permisos posible.
 
 Una sesión también tiene acceso a Internet y a todo el contenido de la imagen.
 

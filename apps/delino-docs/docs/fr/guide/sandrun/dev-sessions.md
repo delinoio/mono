@@ -2,11 +2,11 @@
 
 Une session de développement est un bac à sable réservé à un seul utilisateur. Vous y copiez vos fichiers de travail, lancez des compilations et des tests sur un autre système, puis téléchargez les résultats. Vous pouvez par exemple tester une compilation pour macOS depuis un ordinateur sous Linux.
 
-Vous utilisez les sessions de développement avec la [CLI](/fr/guide/sandrun/cli), le [serveur MCP](/fr/guide/sandrun/mcp) pour les agents de programmation ou le [SDK Go](/fr/guide/sandrun/go-sdk). La console affiche la liste des sessions et permet de les supprimer. Elle n’affiche ni les commandes, ni leur sortie, ni les fichiers.
+Les sessions de développement s’utilisent avec la [CLI](/fr/guide/sandrun/cli), le [serveur MCP](/fr/guide/sandrun/mcp) pour les agents de programmation ou le [SDK Go](/fr/guide/sandrun/go-sdk). Dans la console, vous pouvez consulter la liste des sessions et les supprimer, mais pas voir leurs commandes, leur sortie ni leurs fichiers.
 
 ## Avant de commencer
 
-- Un administrateur doit créer un profil de runner avec le type de charge de travail **Session de développement**. Son image doit contenir les outils de votre projet. Consultez les pages [Profils de runners](/fr/guide/sandrun/profiles) et [Images de runners](/fr/guide/sandrun/images).
+- Un administrateur doit créer un profil d’exécuteur avec le type de charge de travail **Session de développement**. Son image doit contenir les outils de votre projet. Consultez les pages [Profils d’exécuteur](/fr/guide/sandrun/profiles) et [Images d’exécuteur](/fr/guide/sandrun/images).
 - Vous avez besoin de la CLI SandRun et d’une clé API personnelle. Le [guide de démarrage rapide](/fr/guide/sandrun/quickstart) explique comment obtenir les deux.
 - `sync` nécessite `git` sur votre ordinateur et un répertoire dans un dépôt Git.
 
@@ -22,7 +22,7 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 `session profiles` liste les profils avec leur système, leurs ressources, le chemin de leur espace de travail et leurs limites de durée. `session create` affiche la session avec son identifiant `dev_session_id` et son état.
 
 - Sans `--wait`, la commande se termine immédiatement et la session est généralement encore dans la file d’attente.
-- Avec `--wait`, la commande se termine lorsque la session démarre ou prend fin, ou à l’expiration du délai indiqué. Elle renvoie le code `1` si la session n’est pas en cours d’exécution à ce moment-là. La session reste dans la file d’attente. Pour attendre à nouveau, exécutez `sandrun session wait --timeout 10m <session-id>`.
+- Avec `--wait`, la commande se termine lorsque la session démarre ou prend fin, ou à l’expiration du délai indiqué. Elle renvoie le code `1` si la session n’est pas en cours d’exécution à ce moment-là. Une session encore en attente reste dans la file. Pour attendre à nouveau, exécutez `sandrun session wait --timeout 10m <session-id>`.
 - Le libellé sert uniquement à l’affichage et ne peut pas dépasser 100 caractères.
 
 Une session peut se trouver dans les états suivants :
@@ -30,14 +30,14 @@ Une session peut se trouver dans les états suivants :
 | État       | Signification                                                                                                |
 | ---------- | ------------------------------------------------------------------------------------------------------------ |
 | `queued`   | La session attend que des ressources se libèrent sur un appareil.                                            |
-| `starting` | SandRun prépare le bac à sable.                                                                              |
+| `starting` | SandRun est en train de préparer le bac à sable.                                                             |
 | `running`  | Vous pouvez exécuter des commandes et copier des fichiers.                                                   |
 | `ended`    | Vous avez supprimé la session ou elle a atteint une limite de durée.                                         |
-| `canceled` | La session a été supprimée avant son démarrage, ou son profil ou le lien a été supprimé.                     |
+| `canceled` | La session a été supprimée avant son démarrage, ou son profil ou la liaison OwnSand a été supprimé.          |
 | `expired`  | La session a dépassé le délai d’attente maximal dans la file.                                                |
 | `failed`   | Le bac à sable n’a pas pu démarrer, aucun appareil ne peut exécuter le profil ou le bac à sable a été perdu. |
 
-`sandrun session get <session-id>` affiche l’état sous la forme `REQUEST_STATE_RUNNING`. Pour une session terminée, `end_reason` en indique la cause. La page [File d’attente et runners](/fr/guide/sandrun/queue) explique toutes les causes possibles.
+`sandrun session get <session-id>` affiche l’état sous la forme `REQUEST_STATE_RUNNING`. Pour une session terminée, `end_reason` en indique la cause. La page [File d’attente et exécuteurs](/fr/guide/sandrun/queue) explique toutes les causes possibles.
 
 ## Copier vos fichiers dans la session
 
@@ -51,19 +51,19 @@ Pour copier un autre répertoire, ajoutez son chemin après l’identifiant de s
 
 SandRun copie les fichiers suivis par Git ainsi que les fichiers non suivis que Git n’ignore pas. La prochaine exécution de `sync` n’envoie que les modifications.
 
-| Élément                                                  | Comportement de sync                                                                     |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Fichiers modifiés et nouveaux fichiers                   | Les copie. Vous n’avez pas besoin de faire de commit.                                    |
-| Fichiers que vous avez supprimés localement              | Les supprime de l’espace de travail.                                                     |
-| Fichiers ignorés, tels que `.env` ou `node_modules`      | Ne les copie pas.                                                                        |
-| Répertoire `.git`                                        | Ne le copie pas. Les commandes Git dans l’espace de travail ne trouvent pas votre dépôt. |
-| Sous-modules et dépôts imbriqués                         | Les ignore et affiche un avertissement. Un script dans la session doit les télécharger.  |
-| Fichiers créés par une commande dans l’espace de travail | Les conserve, par exemple les fichiers issus de la compilation.                          |
-| Fichiers copiés puis modifiés par une commande           | Ne les restaure pas tant que vous ne modifiez pas le fichier local.                      |
-| Liens symboliques                                        | Crée les liens.                                                                          |
-| Droit d’exécution                                        | Le conserve.                                                                             |
+| Élément                                                  | Comportement de sync                                                                           |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Fichiers modifiés et nouveaux fichiers                   | Les copie. Vous n’avez pas besoin de faire un commit au préalable.                             |
+| Fichiers que vous avez supprimés localement              | Les supprime de l’espace de travail.                                                           |
+| Fichiers ignorés, tels que `.env` ou `node_modules`      | Ne les copie pas.                                                                              |
+| Répertoire `.git`                                        | Ne le copie pas : les commandes Git dans l’espace de travail ne trouvent donc pas votre dépôt. |
+| Sous-modules et dépôts imbriqués                         | Les ignore et affiche un avertissement. Un script dans la session doit les télécharger.        |
+| Fichiers créés par une commande dans l’espace de travail | Les conserve, par exemple les fichiers issus de la compilation.                                |
+| Fichiers copiés puis modifiés par une commande           | Ne les restaure pas tant que vous ne modifiez pas le fichier local.                            |
+| Liens symboliques                                        | Crée les liens.                                                                                |
+| Droit d’exécution                                        | Le conserve.                                                                                   |
 
-Limites d’une exécution de `sync` : 100 Mio par fichier modifié et 2 Gio pour l’ensemble des fichiers modifiés. Si un fichier est trop volumineux, `sync` ne copie rien et indique le fichier concerné.
+Une exécution de `sync` peut copier au maximum 100 Mio par fichier modifié et 2 Gio pour l’ensemble des fichiers modifiés. Si un fichier est trop volumineux, `sync` ne copie rien et indique le fichier concerné.
 
 Un système invité macOS ne distingue pas les noms qui diffèrent uniquement par la casse. `sync` s’arrête avant la copie si deux chemins y auraient le même nom.
 
@@ -94,13 +94,13 @@ sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | 
 Remarques :
 
 - Les commandes s’exécutent en tant que `root` sur les systèmes invités Linux et macOS.
-- Les commandes ne reçoivent aucune entrée standard. Les programmes qui posent des questions ne fonctionnent pas. Utilisez leurs options destinées aux scripts, par exemple `--yes`.
+- Les commandes ne reçoivent aucune entrée standard. Les programmes qui demandent une saisie ne fonctionnent pas : utilisez leurs options non interactives, par exemple `--yes`.
 - **Avertissement :** les autres utilisateurs de votre ordinateur peuvent voir les valeurs de `--env` dans la liste des processus. Le [serveur MCP](/fr/guide/sandrun/mcp) peut transmettre des variables sans ce risque.
-- La commande, ses variables et le répertoire sont soumis à une limite globale de 256 Kio.
+- La commande, ses variables et le répertoire ne doivent pas dépasser 256 Kio au total.
 
 ### Commandes de longue durée
 
-Une commande ne dépend pas de votre terminal. Lorsque vous appuyez sur Ctrl-C ou que la connexion est interrompue, la commande continue de s’exécuter dans le bac à sable. Après un Ctrl-C, la CLI affiche la commande à utiliser pour reprendre le suivi :
+Une commande ne dépend pas de votre terminal. Lorsque vous appuyez sur Ctrl-C ou que la connexion est interrompue, la commande continue de s’exécuter dans le bac à sable. Après un Ctrl-C, la CLI affiche la commande qui permet de se reconnecter à la sortie :
 
 ```text
 error: interrupted. Detached from the output stream after the command started. Continue with: sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
@@ -118,7 +118,7 @@ sandrun session download <session-id> dist ./dist-macos
 
 Le premier chemin se trouve sur le système invité : il peut s’agir d’un chemin absolu ou d’un chemin dans l’espace de travail. Le deuxième chemin se trouve sur votre ordinateur. Vous pouvez télécharger un fichier ou un répertoire. Le contenu d’un répertoire du système invité devient le contenu du répertoire local.
 
-**Avertissement :** si le chemin local existe, le téléchargement en remplace le contenu. Un répertoire local est entièrement remplacé, sans fusion.
+**Avertissement :** si le chemin local existe, le téléchargement le remplace. Un répertoire local est entièrement remplacé, sans fusion.
 
 Les limites sont de 500 Mio par fichier et de 2 Gio au total. Pour télécharger davantage de données, compressez ou fractionnez les fichiers dans la session.
 
@@ -128,14 +128,14 @@ Les limites sont de 500 Mio par fichier et de 2 Gio au total. Pour télécharger
 sandrun session delete <session-id>
 ```
 
-Tous les fichiers et toutes les commandes en cours d’exécution dans la session sont perdus. Vous pouvez également sélectionner **Supprimer** sur la page **Sessions de développement** de la console.
+Cela supprime tous les fichiers de la session et arrête toutes les commandes en cours d’exécution. Vous pouvez également sélectionner **Supprimer** sur la page **Sessions de développement** de la console.
 
 Si vous ne supprimez pas la session, OwnSand la supprime lorsqu’elle atteint l’une des limites du profil :
 
-- la **Durée de vie en cas d’inactivité**, si aucune commande ne s’exécute et que personne ne copie de fichiers pendant cette durée
-- la **Durée de vie maximale** à compter de la création du bac à sable, même si une commande est en cours d’exécution
+- le **TTL d’inactivité**, si aucune commande ne s’exécute et que personne ne copie de fichiers pendant cette durée
+- le **TTL maximal** à compter de la création du bac à sable, même si une commande est en cours d’exécution
 
-La fermeture du terminal ne met pas fin à la session. Pour afficher vos sessions, exécutez `sandrun session list`. Vous ne pouvez ni suspendre une session ni prolonger sa durée.
+La fermeture du terminal ne met pas fin à la session. Pour afficher vos sessions, exécutez `sandrun session list`. Vous ne pouvez ni suspendre une session ni prolonger ses limites de durée.
 
 ## Qui peut utiliser une session
 
@@ -149,7 +149,7 @@ La fermeture du terminal ne met pas fin à la session. Pour afficher vos session
 
 ## Exemple : tester une compilation pour Linux depuis un Mac
 
-Ce script Bash crée une session, exécute les tests, télécharge le rapport et supprime systématiquement la session. Il nécessite `jq`.
+Ce script Bash crée une session, exécute les tests, télécharge le rapport et supprime toujours la session. Il nécessite `jq`.
 
 ```bash
 #!/usr/bin/env bash

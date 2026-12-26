@@ -42,15 +42,15 @@ error: logto: the tenant endpoint and the application ID are required (SANDRUN_L
 
 Usa la [consola](https://sandrun.delino.io) para estas tareas:
 
-| Comandos                               | Página de la consola                         |
-| -------------------------------------- | -------------------------------------------- |
-| `org create`, `org list`, `org delete` | **Organizaciones** y **Configuración**       |
-| `org-settings`                         | **Configuración**                            |
-| `member`                               | **Miembros**                                 |
-| `ownsand`, `github`, `integration`     | **Integraciones**                            |
-| `profile`                              | **Perfiles de ejecutor**                     |
-| `request`, `runner`, `status`          | **Solicitudes**, **Ejecutores**, **Resumen** |
-| `api-key`                              | **Claves de API**                            |
+| Comandos                               | Página de la consola                               |
+| -------------------------------------- | -------------------------------------------------- |
+| `org create`, `org list`, `org delete` | **Organizaciones** y **Configuración**             |
+| `org-settings`                         | **Configuración**                                  |
+| `member`                               | **Miembros**                                       |
+| `ownsand`, `github`, `integration`     | **Integraciones**                                  |
+| `profile`                              | **Perfiles de ejecutor**                           |
+| `request`, `runner`, `status`          | **Solicitudes**, **Ejecutores**, **Vista general** |
+| `api-key`                              | **Claves de API**                                  |
 
 ## Seleccionar la organización
 
@@ -147,7 +147,7 @@ En formato de texto, `session exec` y `session attach` devuelven el código de s
 | `128` + n | La señal n finalizó el comando.                                          |
 | `255`     | La conexión falló o se perdió parte de la salida.                        |
 
-Un comando puede usar estos mismos números. Para conocer el resultado exacto en un script, usa el formato JSON.
+Un comando también puede devolver estos mismos códigos. Para conocer el resultado exacto en un script, usa el formato JSON.
 
 ## Salida JSON
 
@@ -167,12 +167,12 @@ sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id
 {"event":"exited","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6","exit_code":0,"incomplete":false,"stderr_offset":0,"stdout_offset":3,"timed_out":false}
 ```
 
-| Evento             | Significado                                                                                           |
-| ------------------ | ----------------------------------------------------------------------------------------------------- |
-| `started`          | El comando se inició.                                                                                 |
-| `stdout`, `stderr` | Una parte de la salida en `data`, con su posición en `offset`                                         |
-| `output_truncated` | Una parte de la salida ya no está disponible.                                                         |
-| `exited`           | El comando finalizó, con `exit_code` o `signal`, y `timed_out`.                                       |
-| `failed`           | El comando no pudo iniciarse. `reason` y `message` indican la causa.                                  |
-| `sandbox_ended`    | La sesión finalizó antes que el comando.                                                              |
-| `stream_error`     | La conexión falló. Es posible que el comando siga en ejecución. Usa `attach` con los desplazamientos. |
+| Evento             | Significado                                                                                                |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `started`          | El comando se inició.                                                                                      |
+| `stdout`, `stderr` | Una parte de la salida en `data`, con su posición en `offset`                                              |
+| `output_truncated` | Una parte de la salida ya no está disponible.                                                              |
+| `exited`           | El comando finalizó, con `exit_code` o `signal`, y `timed_out`.                                            |
+| `failed`           | El comando no pudo iniciarse. `reason` y `message` indican la causa.                                       |
+| `sandbox_ended`    | La sesión finalizó antes que el comando.                                                                   |
+| `stream_error`     | La conexión falló, pero es posible que el comando siga en ejecución. Usa `attach` con los desplazamientos. |

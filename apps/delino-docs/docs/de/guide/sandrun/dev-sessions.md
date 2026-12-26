@@ -1,14 +1,14 @@
 # Entwicklungssitzungen
 
-Eine Entwicklungssitzung ist eine Sandbox für einen einzelnen Benutzer. Du kopierst deine Arbeitsdateien hinein, führst Builds und Tests auf einem anderen System aus und lädst die Ergebnisse herunter. So kannst du beispielsweise einen macOS-Build von einem Linux-Computer aus testen.
+Eine Entwicklungssitzung ist eine Sandbox für einen einzelnen Benutzer. Sie kopieren Ihre Arbeitsdateien hinein, führen Builds und Tests auf einem anderen System aus und laden die Ergebnisse herunter. So können Sie beispielsweise einen macOS-Build von einem Linux-Computer aus testen.
 
-Du kannst Entwicklungssitzungen mit der [CLI](/de/guide/sandrun/cli), dem [MCP-Server](/de/guide/sandrun/mcp) für Programmieragenten oder dem [Go SDK](/de/guide/sandrun/go-sdk) nutzen. In der Konsole kannst du die Liste der Sitzungen einsehen und Sitzungen löschen. Befehle, Ausgaben und Dateien werden dort nicht angezeigt.
+Sie nutzen Entwicklungssitzungen mit der [CLI](/de/guide/sandrun/cli), dem [MCP-Server](/de/guide/sandrun/mcp) für Coding-Agenten oder dem [Go SDK](/de/guide/sandrun/go-sdk). In der Konsole können Sie Sitzungen auflisten und löschen, aber keine Befehle, Ausgaben oder Dateien einsehen.
 
-## Bevor du beginnst
+## Bevor Sie beginnen
 
-- Ein Administrator muss ein Runner-Profil mit dem Workload-Typ **Entwicklungssitzung** erstellen. Das zugehörige Image muss die Tools für dein Projekt enthalten. Siehe [Runner-Profile](/de/guide/sandrun/profiles) und [Runner-Images](/de/guide/sandrun/images).
-- Du benötigst die SandRun-CLI und einen persönlichen API-Schlüssel. Im [Schnellstart](/de/guide/sandrun/quickstart) wird beides erklärt.
-- Für `sync` benötigst du `git` auf deinem Computer und ein Verzeichnis in einem Git-Repository.
+- Ein Administrator muss ein Runner-Profil mit dem Workload-Typ **Entwicklungssitzung** erstellen. Das zugehörige Image muss die Tools für Ihr Projekt enthalten. Siehe [Runner-Profile](/de/guide/sandrun/profiles) und [Runner-Images](/de/guide/sandrun/images).
+- Sie benötigen die SandRun-CLI und einen persönlichen API-Schlüssel. Im [Schnellstart](/de/guide/sandrun/quickstart) wird beides erklärt.
+- Für `sync` benötigen Sie `git` auf Ihrem Computer und ein Verzeichnis in einem Git-Repository.
 
 Die Beispiele verwenden das Profil `macos-dev` mit dem Arbeitsbereichspfad `/Users/Shared/work`.
 
@@ -21,8 +21,8 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 
 `session profiles` listet die Profile mit ihrem System, ihren Ressourcen, ihrem Arbeitsbereichspfad und ihren Zeitlimits auf. `session create` gibt die Sitzung mit ihrer `dev_session_id` und ihrem Status aus.
 
-- Ohne `--wait` kehrt der Befehl sofort zurück und die Sitzung befindet sich in der Regel noch in der Warteschlange.
-- Mit `--wait` kehrt der Befehl zurück, sobald die Sitzung läuft oder endet oder die angegebene Zeit abgelaufen ist. Er wird mit dem Exit-Code `1` beendet, wenn die Sitzung zu diesem Zeitpunkt nicht läuft. Die Sitzung bleibt in der Warteschlange. Um erneut zu warten, führe `sandrun session wait --timeout 10m <session-id>` aus.
+- Ohne `--wait` endet der Befehl sofort, und die Sitzung befindet sich in der Regel noch in der Warteschlange.
+- Mit `--wait` endet der Befehl, sobald die Sitzung läuft oder endet oder die angegebene Zeit abgelaufen ist. Der Exit-Code ist `1`, wenn die Sitzung zu diesem Zeitpunkt nicht läuft. Eine noch wartende Sitzung bleibt in der Warteschlange. Um erneut zu warten, führen Sie `sandrun session wait --timeout 10m <session-id>` aus.
 - Die Bezeichnung dient nur zur Anzeige und darf höchstens 100 Zeichen lang sein.
 
 Eine Sitzung kann folgende Status haben:
@@ -31,9 +31,9 @@ Eine Sitzung kann folgende Status haben:
 | ---------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `queued`   | Die Sitzung wartet auf freie Kapazität auf einem Gerät.                                                                 |
 | `starting` | SandRun bereitet die Sandbox vor.                                                                                       |
-| `running`  | Du kannst Befehle ausführen und Dateien kopieren.                                                                       |
-| `ended`    | Du hast die Sitzung gelöscht oder sie hat ein Zeitlimit erreicht.                                                       |
-| `canceled` | Die Sitzung wurde vor dem Start gelöscht oder ihr Profil oder die Verknüpfung wurde entfernt.                           |
+| `running`  | Sie können Befehle ausführen und Dateien kopieren.                                                                      |
+| `ended`    | Sie haben die Sitzung gelöscht, oder sie hat ein Zeitlimit erreicht.                                                    |
+| `canceled` | Die Sitzung wurde vor dem Start gelöscht oder ihr Profil oder die OwnSand-Verknüpfung wurde entfernt.                   |
 | `expired`  | Die Sitzung hat die maximale Wartezeit in der Warteschlange überschritten.                                              |
 | `failed`   | Die Sandbox konnte nicht gestartet werden, kein Gerät kann das Profil ausführen oder die Sandbox ist verloren gegangen. |
 
@@ -41,51 +41,51 @@ Eine Sitzung kann folgende Status haben:
 
 ## Dateien in die Sitzung kopieren
 
-Öffne das Repository und führe folgenden Befehl aus:
+Öffnen Sie das Repository und führen Sie folgenden Befehl aus:
 
 ```sh
 sandrun session sync <session-id>
 ```
 
-Um ein anderes Verzeichnis zu kopieren, füge dessen Pfad nach der Sitzungs-ID hinzu. Der Inhalt des Verzeichnisses wird in den Arbeitsbereichspfad des Profils kopiert. Verwende für jede Sitzung nur ein lokales Verzeichnis: Wenn du ein zweites Verzeichnis kopierst, löscht `sync` die Dateien des ersten Verzeichnisses.
+Um ein anderes Verzeichnis zu kopieren, geben Sie dessen Pfad nach der Sitzungs-ID an. Der Inhalt des Verzeichnisses wird in den Arbeitsbereichspfad des Profils kopiert. Verwenden Sie für jede Sitzung nur ein lokales Verzeichnis. Wenn Sie ein zweites Verzeichnis kopieren, löscht `sync` die Dateien des ersten Verzeichnisses.
 
 SandRun kopiert die von Git versionierten Dateien sowie nicht versionierte Dateien, die Git nicht ignoriert. Beim nächsten Aufruf von `sync` werden nur die Änderungen übertragen.
 
 | Element                                                | Verhalten von sync                                                                   |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
-| Geänderte und neue Dateien                             | Kopiert sie. Du musst sie nicht committen.                                           |
-| Dateien, die du lokal gelöscht hast                    | Löscht sie im Arbeitsbereich.                                                        |
+| Geänderte und neue Dateien                             | Kopiert sie. Sie müssen sie nicht vorher committen.                                  |
+| Dateien, die Sie lokal gelöscht haben                  | Löscht sie im Arbeitsbereich.                                                        |
 | Ignorierte Dateien wie `.env` oder `node_modules`      | Kopiert sie nicht.                                                                   |
-| Das Verzeichnis `.git`                                 | Kopiert es nicht. Git-Befehle im Arbeitsbereich finden dein Repository nicht.        |
+| Das Verzeichnis `.git`                                 | Kopiert es nicht. Git-Befehle im Arbeitsbereich finden Ihr Repository daher nicht.   |
 | Submodule und verschachtelte Repositorys               | Überspringt sie mit einer Warnung. Ein Skript in der Sitzung muss sie herunterladen. |
 | Dateien, die ein Befehl im Arbeitsbereich erstellt hat | Behält sie bei, zum Beispiel Build-Ausgaben.                                         |
-| Kopierte Dateien, die ein Befehl geändert hat          | Stellt sie erst wieder her, wenn du die lokale Datei änderst.                        |
+| Kopierte Dateien, die ein Befehl geändert hat          | Stellt sie erst wieder her, wenn Sie die lokale Datei ändern.                        |
 | Symbolische Links                                      | Erstellt Links.                                                                      |
 | Ausführungsberechtigung                                | Behält sie bei.                                                                      |
 
-Limits pro Aufruf von `sync`: 100 MiB pro geänderter Datei und 2 GiB für alle geänderten Dateien zusammen. Wenn eine Datei zu groß ist, kopiert `sync` nichts und listet die Datei auf.
+Ein Aufruf von `sync` kann höchstens 100 MiB pro geänderter Datei und 2 GiB für alle geänderten Dateien zusammen kopieren. Wenn eine Datei zu groß ist, kopiert `sync` nichts und listet die Datei auf.
 
 Ein macOS-Gastsystem unterscheidet nicht zwischen Namen, die sich nur in der Groß- und Kleinschreibung unterscheiden. `sync` bricht vor dem Kopieren ab, wenn zwei Pfade dort denselben Namen hätten.
 
-In einer Sitzung kann immer nur ein `sync`-Vorgang gleichzeitig laufen. Wenn du einen `sync`-Vorgang abbrichst und der nächste eine Sperre meldet, führe `sandrun session sync --force <session-id>` aus. Tu dies nur, wenn kein anderer `sync`-Vorgang läuft.
+In einer Sitzung kann immer nur ein `sync`-Vorgang gleichzeitig laufen. Wenn Sie einen `sync`-Vorgang abbrechen und der nächste eine Sperre meldet, führen Sie `sandrun session sync --force <session-id>` aus. Tun Sie dies nur, wenn kein anderer `sync`-Vorgang läuft.
 
 ## Befehle ausführen
 
-Gib den Befehl nach `--` an:
+Geben Sie den Befehl nach `--` an:
 
 ```sh
 sandrun session exec <session-id> -- make test
 ```
 
-Der Befehl startet im Arbeitsbereich. Seine Ausgabe erscheint in deinem Terminal und die CLI wird mit dem Exit-Code des Befehls beendet.
+Der Befehl startet im Arbeitsbereich. Seine Ausgabe erscheint in Ihrem Terminal, und die CLI wird mit dem Exit-Code des Befehls beendet.
 
 | Option              | Wirkung                                                                                                                      |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `--cwd <directory>` | Startet den Befehl in einem anderen Verzeichnis: mit einem absoluten Pfad oder einem Pfad im Arbeitsbereich.                 |
-| `--env KEY=VALUE`   | Legt eine Umgebungsvariable fest. Du kannst die Option mehrmals verwenden.                                                   |
+| `--env KEY=VALUE`   | Legt eine Umgebungsvariable fest. Sie können die Option mehrmals verwenden.                                                  |
 | `--timeout 10m`     | Stoppt den Befehl nach dieser Zeit. Die CLI wird dann mit dem Exit-Code `124` beendet. Standardmäßig gibt es kein Zeitlimit. |
 
-SandRun startet das Programm direkt, ohne Shell. Für Pipes, Variablen oder mehrere Befehle musst du eine Shell starten:
+SandRun startet das Programm direkt, ohne Shell. Für Pipes, Variablen oder mehrere Befehle starten Sie eine Shell:
 
 ```sh
 sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
@@ -94,13 +94,13 @@ sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | 
 Hinweise:
 
 - Befehle werden auf Linux- und macOS-Gastsystemen als `root` ausgeführt.
-- Ein Befehl erhält keine Standardeingabe. Programme, die Rückfragen stellen, funktionieren nicht. Verwende die für Skripte vorgesehenen Optionen, zum Beispiel `--yes`.
-- **Warnung:** Andere Benutzer deines Computers können die Werte von `--env` in der Prozessliste sehen. Der [MCP-Server](/de/guide/sandrun/mcp) kann Variablen ohne dieses Risiko übergeben.
-- Für den Befehl, seine Variablen und das Verzeichnis gilt zusammen ein Limit von 256 KiB.
+- Ein Befehl erhält keine Standardeingabe. Programme, die Eingaben erwarten, funktionieren nicht. Verwenden Sie deren nicht interaktive Optionen, zum Beispiel `--yes`.
+- **Warnung:** Andere Benutzer Ihres Computers können die Werte von `--env` in der Prozessliste sehen. Der [MCP-Server](/de/guide/sandrun/mcp) kann Variablen ohne dieses Risiko übergeben.
+- Der Befehl, seine Variablen und das Verzeichnis dürfen zusammen höchstens 256 KiB groß sein.
 
 ### Befehle mit langer Laufzeit
 
-Ein Befehl läuft unabhängig von deinem Terminal. Wenn du Strg+C drückst oder die Verbindung abbricht, läuft der Befehl in der Sandbox weiter. Nach Strg+C gibt die CLI den Befehl zum Fortsetzen aus:
+Ein Befehl läuft unabhängig von Ihrem Terminal. Wenn Sie Strg+C drücken oder die Verbindung abbricht, läuft der Befehl in der Sandbox weiter. Nach Strg+C gibt die CLI den Befehl aus, mit dem Sie sich wieder mit der Ausgabe verbinden:
 
 ```text
 error: interrupted. Detached from the output stream after the command started. Continue with: sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
@@ -108,7 +108,7 @@ error: interrupted. Detached from the output stream after the command started. C
 
 `attach` zeigt die Ausgabe ab den angegebenen Positionen an und wird mit dem Exit-Code des Befehls beendet. Die Sandbox speichert jeweils die letzten 8 MiB der Standardausgabe und der Standardfehlerausgabe bis 10 Minuten nach dem Ende des Befehls. Wenn ein Teil nicht mehr verfügbar ist, gibt die CLI eine Warnung aus und wird mit dem Exit-Code `255` beendet.
 
-Um einen Befehl zu stoppen, verwende `--timeout`, beende den Prozess mit einem weiteren `exec`-Aufruf oder lösche die Sitzung.
+Um einen Befehl zu stoppen, verwenden Sie `--timeout`, beenden Sie den Prozess mit einem weiteren `exec`-Aufruf oder löschen Sie die Sitzung.
 
 ## Ergebnisse herunterladen
 
@@ -116,11 +116,11 @@ Um einen Befehl zu stoppen, verwende `--timeout`, beende den Prozess mit einem w
 sandrun session download <session-id> dist ./dist-macos
 ```
 
-Der erste Pfad befindet sich auf dem Gastsystem: ein absoluter Pfad oder ein Pfad im Arbeitsbereich. Der zweite Pfad befindet sich auf deinem Computer. Du kannst eine Datei oder ein Verzeichnis herunterladen. Der Inhalt eines Verzeichnisses auf dem Gastsystem wird zum Inhalt des lokalen Verzeichnisses.
+Der erste Pfad befindet sich auf dem Gastsystem: ein absoluter Pfad oder ein Pfad im Arbeitsbereich. Der zweite Pfad befindet sich auf Ihrem Computer. Sie können eine Datei oder ein Verzeichnis herunterladen. Der Inhalt eines Verzeichnisses auf dem Gastsystem wird zum Inhalt des lokalen Verzeichnisses.
 
 **Warnung:** Wenn der lokale Pfad bereits existiert, wird er beim Herunterladen ersetzt. Ein lokales Verzeichnis wird vollständig ersetzt, die Inhalte werden nicht zusammengeführt.
 
-Die Limits liegen bei 500 MiB pro Datei und 2 GiB insgesamt. Um mehr herunterzuladen, komprimiere die Dateien in der Sitzung oder teile sie dort auf.
+Die Limits liegen bei 500 MiB pro Datei und 2 GiB insgesamt. Um mehr herunterzuladen, komprimieren Sie die Dateien in der Sitzung oder teilen Sie sie dort auf.
 
 ## Sitzung löschen
 
@@ -128,14 +128,14 @@ Die Limits liegen bei 500 MiB pro Datei und 2 GiB insgesamt. Um mehr herunterzul
 sandrun session delete <session-id>
 ```
 
-Alle Dateien und laufenden Befehle in der Sitzung gehen verloren. Du kannst auch in der Konsole auf der Seite **Entwicklungssitzungen** die Option **Löschen** auswählen.
+Dadurch werden alle Dateien der Sitzung gelöscht und alle laufenden Befehle gestoppt. Sie können auch in der Konsole auf der Seite **Entwicklungssitzungen** die Option **Löschen** auswählen.
 
-Wenn du die Sitzung nicht löschst, löscht OwnSand sie, sobald eines der folgenden Limits des Profils erreicht ist:
+Wenn Sie die Sitzung nicht löschen, löscht OwnSand sie, sobald eines der folgenden Limits des Profils erreicht ist:
 
 - die **Leerlauf-TTL**, wenn während dieser Zeit kein Befehl läuft und niemand Dateien kopiert
 - die **Maximale TTL** ab der Erstellung der Sandbox, auch wenn gerade ein Befehl läuft
 
-Eine Sitzung endet nicht, wenn du das Terminal schließt. Um deine Sitzungen anzuzeigen, führe `sandrun session list` aus. Du kannst eine Sitzung weder pausieren noch verlängern.
+Eine Sitzung endet nicht, wenn Sie das Terminal schließen. Um Ihre Sitzungen anzuzeigen, führen Sie `sandrun session list` aus. Sie können eine Sitzung weder pausieren noch ihre Zeitlimits verlängern.
 
 ## Wer kann eine Sitzung nutzen?
 
@@ -145,7 +145,7 @@ Eine Sitzung endet nicht, wenn du das Terminal schließt. Um deine Sitzungen anz
 | Sitzung, Bezeichnung, Status und Inhaber sehen        | Ja              | Ja                                       | Ja                |
 | Sitzung löschen                                       | Ja              | Ja                                       | Nein              |
 
-`sandrun session list --all` zeigt die Sitzungen aller Mitglieder an. Ein Administrator kann unter **Einstellungen** die Anzahl der Sitzungen pro Benutzer begrenzen. Wenn du dieses Limit erreichst, schlägt `session create` mit der Meldung `the per-user dev session limit of the organization is reached` fehl.
+`sandrun session list --all` zeigt die Sitzungen aller Mitglieder an. Ein Administrator kann unter **Einstellungen** die Anzahl der Sitzungen pro Benutzer begrenzen. Wenn Sie dieses Limit erreichen, schlägt `session create` mit der Meldung `the per-user dev session limit of the organization is reached` fehl.
 
 ## Beispiel: Einen Linux-Build von einem Mac aus testen
 
@@ -169,5 +169,5 @@ exit "$status"
 
 ## Nächste Schritte
 
-- Der [MCP-Server](/de/guide/sandrun/mcp) stellt einem Programmieragenten dieselben Funktionen zur Verfügung.
+- Der [MCP-Server](/de/guide/sandrun/mcp) stellt einem Coding-Agenten dieselben Funktionen zur Verfügung.
 - Die [CLI-Referenz](/de/guide/sandrun/cli) listet alle Exit-Codes und die JSON-Ausgabe auf.

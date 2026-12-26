@@ -2,7 +2,7 @@
 
 A dev session is a sandbox for one user. You copy your working files into it, run builds and tests on another system, and download the results. For example, you can test a macOS build from a Linux computer.
 
-You use dev sessions with the [CLI](/guide/sandrun/cli), the [MCP server](/guide/sandrun/mcp) for coding agents or the [Go SDK](/guide/sandrun/go-sdk). The console shows the list of sessions and can delete them. It does not show commands, output or files.
+You use dev sessions with the [CLI](/guide/sandrun/cli), the [MCP server](/guide/sandrun/mcp) for coding agents or the [Go SDK](/guide/sandrun/go-sdk). In the console, you can list and delete sessions, but you cannot see their commands, output or files.
 
 ## Before you start
 
@@ -22,22 +22,22 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 `session profiles` lists the profiles with their system, resources, workspace path and time limits. `session create` prints the session with its `dev_session_id` and its state.
 
 - Without `--wait`, the command returns immediately, and the session is usually still in the queue.
-- With `--wait`, the command returns when the session runs or ends, or after the given time. It exits with `1` if the session does not run at that time. The session stays in the queue. To wait again, run `sandrun session wait --timeout 10m <session-id>`.
+- With `--wait`, the command returns when the session runs or ends, or after the given time. It exits with `1` if the session is not running by then. A session that is still waiting stays in the queue. To wait again, run `sandrun session wait --timeout 10m <session-id>`.
 - The label is only for display and has at most 100 characters.
 
 A session has these states:
 
-| State      | Meaning                                                                              |
-| ---------- | ------------------------------------------------------------------------------------ |
-| `queued`   | The session waits for free capacity on a device.                                     |
-| `starting` | SandRun prepares the sandbox.                                                        |
-| `running`  | You can run commands and copy files.                                                 |
-| `ended`    | You deleted the session, or it reached a time limit.                                 |
-| `canceled` | The session was deleted before it started, or its profile or the link was removed.   |
-| `expired`  | The session waited longer than the maximum queue wait.                               |
-| `failed`   | The sandbox could not start, no device can run the profile, or the sandbox was lost. |
+| State      | Meaning                                                                                    |
+| ---------- | ------------------------------------------------------------------------------------------ |
+| `queued`   | The session is waiting for free capacity on a device.                                      |
+| `starting` | SandRun is preparing the sandbox.                                                          |
+| `running`  | You can run commands and copy files.                                                       |
+| `ended`    | You deleted the session, or it reached a time limit.                                       |
+| `canceled` | The session was deleted before it started, or its profile or the OwnSand link was removed. |
+| `expired`  | The session waited longer than the maximum queue wait.                                     |
+| `failed`   | The sandbox could not start, no device can run the profile, or the sandbox was lost.       |
 
-`sandrun session get <session-id>` shows the state in the form `REQUEST_STATE_RUNNING`. For a session that ended, `end_reason` gives the cause. [Queue and runners](/guide/sandrun/queue) explains all reasons.
+`sandrun session get <session-id>` shows the state in the form `REQUEST_STATE_RUNNING`. For a session that has ended, `end_reason` gives the cause. [Queue and runners](/guide/sandrun/queue) explains all reasons.
 
 ## Copy your files into the session
 
@@ -47,27 +47,27 @@ Open the repository and run:
 sandrun session sync <session-id>
 ```
 
-To copy another directory, add its path after the session ID. The content of the directory goes into the workspace path of the profile. Use one local directory for each session: if you copy a second directory, `sync` deletes the files of the first one.
+To copy another directory, add its path after the session ID. The content of the directory goes into the workspace path of the profile. Use one local directory for each session. If you copy a second directory, `sync` deletes the files from the first one.
 
-SandRun copies the files that Git tracks, and the untracked files that Git does not ignore. The next `sync` sends only the changes.
+SandRun copies the files that Git tracks and the untracked files that Git does not ignore. The next `sync` sends only the changes.
 
-| Item                                            | What sync does                                                               |
-| ----------------------------------------------- | ---------------------------------------------------------------------------- |
-| Changed and new files                           | Copies them. You do not have to commit them.                                 |
-| Files that you deleted locally                  | Deletes them in the workspace.                                               |
-| Ignored files, such as `.env` or `node_modules` | Does not copy them.                                                          |
-| The `.git` directory                            | Does not copy it. Git commands in the workspace do not find your repository. |
-| Submodules and nested repositories              | Skips them with a warning. A script in the session must download them.       |
-| Files that a command created in the workspace   | Keeps them, for example build output.                                        |
-| Copied files that a command changed             | Does not restore them, until you change the local file.                      |
-| Symbolic links                                  | Creates links.                                                               |
-| Executable permission                           | Keeps it.                                                                    |
+| Item                                            | What sync does                                                                  |
+| ----------------------------------------------- | ------------------------------------------------------------------------------- |
+| Changed and new files                           | Copies them. You do not have to commit them first.                              |
+| Files that you deleted locally                  | Deletes them in the workspace.                                                  |
+| Ignored files, such as `.env` or `node_modules` | Does not copy them.                                                             |
+| The `.git` directory                            | Does not copy it, so Git commands in the workspace do not find your repository. |
+| Submodules and nested repositories              | Skips them with a warning. A script in the session must download them.          |
+| Files that a command created in the workspace   | Keeps them, for example build output.                                           |
+| Copied files that a command changed             | Does not restore them until you change the local file.                          |
+| Symbolic links                                  | Creates links.                                                                  |
+| Executable permission                           | Keeps it.                                                                       |
 
-Limits of one `sync`: 100 MiB for each changed file, and 2 GiB for all changed files together. If a file is too large, `sync` copies nothing and lists the file.
+One `sync` can copy at most 100 MiB for each changed file and 2 GiB for all changed files together. If a file is too large, `sync` copies nothing and lists the file.
 
-A macOS guest does not distinguish names that differ only in case. `sync` stops before it copies when two paths would have the same name there.
+A macOS guest does not distinguish between names that differ only in case. If two paths would have the same name there, `sync` stops before it copies anything.
 
-Only one `sync` can run in a session at a time. If you stop a `sync` and the next one reports a lock, run `sandrun session sync --force <session-id>`. Do this only when no other `sync` runs.
+Only one `sync` can run in a session at a time. If you stop a `sync` and the next one reports a lock, run `sandrun session sync --force <session-id>`. Do this only when no other `sync` is running.
 
 ## Run commands
 
@@ -94,19 +94,19 @@ sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | 
 Notes:
 
 - Commands run as `root` in Linux and macOS guests.
-- A command gets no standard input. Programs that ask a question do not work. Use their options for scripts, for example `--yes`.
+- A command gets no standard input. Programs that ask for input do not work, so use their non-interactive options, for example `--yes`.
 - **Warning:** Other users of your computer can see the values of `--env` in the process list. The [MCP server](/guide/sandrun/mcp) can pass variables without this risk.
-- The command, its variables and the directory together have a limit of 256 KiB.
+- The command, its variables and the directory together can be at most 256 KiB.
 
 ### Commands that run for a long time
 
-A command does not depend on your terminal. When you press Ctrl-C, or when the connection breaks, the command continues in the sandbox. After Ctrl-C, the CLI prints the command to continue:
+A command does not depend on your terminal. When you press Ctrl-C, or when the connection breaks, the command continues in the sandbox. After Ctrl-C, the CLI prints the command that reconnects to the output:
 
 ```text
 error: interrupted. Detached from the output stream after the command started. Continue with: sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
 ```
 
-`attach` shows the output from the given positions and exits with the exit code of the command. The sandbox keeps the last 8 MiB of standard output and of standard error, until 10 minutes after the command ends. If a part is no longer available, the CLI prints a warning and exits with `255`.
+`attach` shows the output from the given positions and exits with the command's exit code. The sandbox keeps the last 8 MiB of standard output and of standard error, until 10 minutes after the command ends. If a part is no longer available, the CLI prints a warning and exits with `255`.
 
 To stop a command, use `--timeout`, stop the process with another `exec`, or delete the session.
 
@@ -120,7 +120,7 @@ The first path is in the guest: an absolute path, or a path in the workspace. Th
 
 **Warning:** If the local path exists, the download replaces it. A local directory is replaced completely, not merged.
 
-The limits are 500 MiB for each file and 2 GiB in total. To download more, compress or divide the files in the session.
+The limits are 500 MiB for each file and 2 GiB in total. To download more, compress or split the files in the session.
 
 ## Delete the session
 
@@ -128,14 +128,14 @@ The limits are 500 MiB for each file and 2 GiB in total. To download more, compr
 sandrun session delete <session-id>
 ```
 
-All files and running commands in the session are lost. You can also select **Delete** on the **Dev sessions** page of the console.
+This deletes all files and stops all running commands in the session. You can also select **Delete** on the **Dev sessions** page of the console.
 
-If you do not delete the session, OwnSand deletes it at one of the limits of the profile:
+If you do not delete the session, OwnSand deletes it when it reaches one of the profile's limits:
 
 - the **Idle TTL**, if no command runs and nobody copies files during that time
-- the **Maximum TTL** after the creation of the sandbox, also when a command runs
+- the **Maximum TTL** after the sandbox was created, even if a command is running
 
-A session does not end when you close the terminal. To see your sessions, run `sandrun session list`. You cannot pause a session or make its time longer.
+A session does not end when you close the terminal. To see your sessions, run `sandrun session list`. You cannot pause a session or extend its time limits.
 
 ## Who can use a session
 
@@ -145,7 +145,7 @@ A session does not end when you close the terminal. To see your sessions, run `s
 | See the session, its label, its state and its owner | Yes           | Yes                          | Yes           |
 | Delete the session                                  | Yes           | Yes                          | No            |
 
-`sandrun session list --all` shows the sessions of all members. An admin can set a limit for the number of sessions of each user in **Settings**. When you reach it, `session create` fails with `the per-user dev session limit of the organization is reached`.
+`sandrun session list --all` shows the sessions of all members. An admin can limit the number of sessions per user in **Settings**. When you reach it, `session create` fails with `the per-user dev session limit of the organization is reached`.
 
 ## Example: test a Linux build from a Mac
 
@@ -169,5 +169,5 @@ exit "$status"
 
 ## Next steps
 
-- [MCP server](/guide/sandrun/mcp) gives the same functions to a coding agent.
+- [MCP server](/guide/sandrun/mcp) gives a coding agent the same functions.
 - [CLI reference](/guide/sandrun/cli) lists all exit codes and the JSON output.

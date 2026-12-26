@@ -1,6 +1,6 @@
 # Warteschlange und Runner
 
-SandRun hat für jede Organisation eine eigene Warteschlange. GitHub-Jobs, Agentensitzungen und Entwicklungssitzungen warten darin gemeinsam. Auf dieser Seite erfahren Sie, wie SandRun die Reihenfolge in der Warteschlange bestimmt, welche Zustände die Aufgaben durchlaufen und aus welchen Gründen sie enden.
+SandRun hat für jede Organisation eine eigene Warteschlange. GitHub-Jobs, Agentensitzungen und Entwicklungssitzungen warten darin gemeinsam. Diese Seite erklärt die Reihenfolge in der Warteschlange, die Zustände von Anfragen und Runnern und die Gründe, aus denen sie enden.
 
 ## Wo Sie die Aufgaben sehen
 
@@ -16,14 +16,14 @@ SandRun bewahrt beendete Anfragen und Runner mindestens 30 Tage lang auf.
 ## Reihenfolge in der Warteschlange
 
 1. SandRun startet zuerst die Anfrage mit der höchsten Priorität. Bei gleicher Priorität kommt die älteste Anfrage zuerst. Die Priorität ergibt sich aus dem Runner-Profil.
-2. Wenn ein vorgehaltener Runner mit dem passenden Profil bereitsteht, erhält die Anfrage diesen Runner.
+2. Wenn das Profil einen einsatzbereiten vorgewärmten Runner hat, erhält ihn die Anfrage.
 3. Andernfalls fordert SandRun bei OwnSand eine neue Sandbox an. OwnSand wählt ein Gerät aus, das das Gastsystem unterstützt und über genügend freie vCPUs, Arbeitsspeicher und Festplattenspeicher verfügt.
-4. Wenn kein Gerät genügend freie Ressourcen hat, wartet die Anfrage. SandRun löscht einen vorgehaltenen Runner mit einem anderen Profil, sofern einer vorhanden ist, um Kapazität freizugeben.
-5. SandRun fährt mit der nächsten Anfrage fort. Eine kleine Anfrage kann vor einer großen starten, für die die freien Ressourcen nicht ausreichen.
+4. Wenn kein Gerät genügend freie Ressourcen hat, wartet die Anfrage. SandRun löscht einen vorgewärmten Runner eines anderen Profils, sofern einer vorhanden ist, um Kapazität freizugeben.
+5. SandRun fährt dann mit der nächsten Anfrage fort. Eine kleine Anfrage kann daher vor einer großen starten, für die die freien Ressourcen nicht ausreichen.
 
-SandRun beendet niemals laufende Aufgaben zugunsten einer anderen Anfrage. Es versucht die Zuweisung erneut, sobald ein Runner endet, mindestens jedoch alle 15 Sekunden.
+SandRun beendet niemals laufende Aufgaben zugunsten einer anderen Anfrage. Es versucht wartende Anfragen erneut, sobald ein Runner endet, mindestens jedoch alle 15 Sekunden.
 
-Eine große Anfrage kann lange warten, während kleine Anfragen die freie Kapazität nutzen. Geben Sie ihr eine höhere Priorität oder reservieren Sie über die Limits in OwnSand ein Gerät für sie.
+Eine große Anfrage kann lange warten, während kleine Anfragen die freie Kapazität nutzen. Um das zu vermeiden, geben Sie ihr eine höhere Priorität oder reservieren Sie über die Limits in OwnSand ein Gerät für sie.
 
 ## Zustände einer Anfrage
 
@@ -45,41 +45,41 @@ Eine große Anfrage kann lange warten, während kleine Anfragen die freie Kapazi
 | **Von der Quelle abgebrochen**                       | GitHub oder der Anbieter hat die Aufgabe vor dem Start abgebrochen.                                                                                    | —                                                                                                                  |
 | **Vom Benutzer abgebrochen**                         | Ein Organisationsinhaber, ein Administrator oder der Inhaber der Entwicklungssitzung hat die Anfrage abgebrochen.                                      | —                                                                                                                  |
 | **Maximale Wartezeit in der Warteschlange erreicht** | Kein Gerät hatte rechtzeitig freie Kapazität.                                                                                                          | Erhöhen Sie die maximale Wartezeit in der Warteschlange oder die Priorität oder stellen Sie mehr Kapazität bereit. |
-| **Kein geeignetes Gerät**                            | Kein Gerät kann das Profil ausführen, selbst wenn es nicht ausgelastet ist.                                                                            | Vergleichen Sie das Gastsystem, das Image und die Ressourcen des Profils mit Ihren Geräten und deren Limits.       |
+| **Kein geeignetes Gerät**                            | Kein Gerät kann das Profil ausführen, selbst wenn es im Leerlauf ist.                                                                                  | Vergleichen Sie das Gastsystem, das Image und die Ressourcen des Profils mit Ihren Geräten und deren Limits.       |
 | **Runner-Start fehlgeschlagen**                      | Drei Versuche, einen Runner zu starten, sind fehlgeschlagen.                                                                                           | Testen Sie das Image. Siehe [Runner-Images](/de/guide/sandrun/images).                                             |
-| **Runner verloren**                                  | Die Sandbox wurde beendet oder das Agentenprogramm wurde mit einem Fehler abgebrochen. Dazu zählen auch Agentensitzungen, die ein Zeitlimit erreichen. | Prüfen Sie den **Beendigungsgrund** des Runners. Erhöhen Sie die maximale TTL, wenn ein Zeitlimit der Grund ist.   |
+| **Runner verloren**                                  | Die Sandbox wurde beendet oder das Agentenprogramm wurde mit einem Fehler abgebrochen. Dazu zählen auch Agentensitzungen, die ein Zeitlimit erreichen. | Prüfen Sie den **Beendigungsgrund** des Runners. Wenn es ein Zeitlimit ist, erhöhen Sie die maximale TTL.          |
 | **Profil gelöscht**                                  | Jemand hat das Runner-Profil gelöscht.                                                                                                                 | Erstellen Sie das Profil erneut und starten Sie die Aufgabe noch einmal.                                           |
-| **Integration entfernt**                             | Jemand hat die OwnSand-Verknüpfung oder die GitHub-Installation entfernt oder GitHub hat die App gesperrt.                                             | Stellen Sie die Verbindung wieder her und starten Sie die Aufgabe erneut.                                          |
+| **Integration entfernt**                             | Jemand hat die OwnSand-Verknüpfung oder die GitHub-Installation entfernt oder GitHub hat die App ausgesetzt.                                           | Stellen Sie die Verbindung wieder her und starten Sie die Aufgabe erneut.                                          |
 | **Sitzung gelöscht**                                 | Jemand hat die Entwicklungssitzung oder ihren Runner gelöscht.                                                                                         | —                                                                                                                  |
-| **Sitzungs-TTL abgelaufen**                          | Die Entwicklungssitzung hat ihre Inaktivitäts-TTL oder ihre maximale TTL erreicht.                                                                     | Erhöhen Sie die Zeitlimits des Profils.                                                                            |
+| **Sitzungslebensdauer abgelaufen**                   | Die Entwicklungssitzung hat ihre Leerlauf-TTL oder ihre maximale TTL erreicht.                                                                         | Erhöhen Sie die Zeitlimits des Profils.                                                                            |
 | **Mitglied entfernt**                                | Der Inhaber der Entwicklungssitzung hat die Organisation verlassen.                                                                                    | —                                                                                                                  |
 
 Wenn der Start eines Runners fehlschlägt, löscht SandRun die Sandbox und stellt die Anfrage an ihrer ursprünglichen Position wieder in die Warteschlange. Nach dem dritten fehlgeschlagenen Versuch endet die Anfrage.
 
 ## Zustände eines Runners
 
-| Zustand                | Bedeutung                                                                                                               |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| **Wird erstellt**      | OwnSand erstellt die Sandbox. SandRun wartet höchstens 30 Minuten.                                                      |
-| **Wird vorbereitet**   | SandRun installiert das Runner-Programm oder erstellt den Arbeitsbereich einer Entwicklungssitzung.                     |
-| **Vorgehalten**        | Der Runner ist einsatzbereit und hat keine Aufgabe.                                                                     |
-| **Wartet auf Aufgabe** | Das Runner-Programm ist verbunden und wartet auf seinen Job oder seine Sitzung.                                         |
-| **Beschäftigt**        | Der Runner bearbeitet eine Anfrage.                                                                                     |
-| **Wird gelöscht**      | SandRun löscht die Sandbox. Wenn das Gerät offline ist, setzt SandRun den Vorgang fort, sobald es wieder verfügbar ist. |
-| **Gelöscht**           | Die Sandbox wurde gelöscht.                                                                                             |
-| **Fehlgeschlagen**     | Der Start ist fehlgeschlagen oder die Sandbox wurde beendet, ohne dass SandRun dies angefordert hat.                    |
+| Zustand                 | Bedeutung                                                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| **Wird erstellt**       | OwnSand erstellt die Sandbox. SandRun wartet höchstens 30 Minuten.                                                             |
+| **Wird vorbereitet**    | SandRun installiert das Runner-Programm oder erstellt den Arbeitsbereich einer Entwicklungssitzung.                            |
+| **Vorgewärmt**          | Der Runner ist einsatzbereit und hat keine Aufgabe.                                                                            |
+| **Wartet auf Aufträge** | Das Runner-Programm ist verbunden und wartet auf seinen Job oder seine Sitzung.                                                |
+| **Beschäftigt**         | Der Runner bearbeitet eine Anfrage.                                                                                            |
+| **Wird gelöscht**       | SandRun löscht gerade die Sandbox. Wenn das Gerät offline ist, setzt SandRun den Vorgang fort, sobald es wieder verfügbar ist. |
+| **Gelöscht**            | Die Sandbox wurde gelöscht.                                                                                                    |
+| **Fehlgeschlagen**      | Der Start ist fehlgeschlagen oder die Sandbox wurde beendet, ohne dass SandRun dies angefordert hat.                           |
 
 Gründe für das Ende eines Runners:
 
-| Beendigungsgrund                     | Ursache                                                                                                                                                                                                                                  |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Aufgabe beendet**                  | Der Job oder die Sitzung wurde beendet.                                                                                                                                                                                                  |
-| **Überzählig**                       | Im Pool gab es mehr wartende Runner als wartende Jobs, beispielsweise nachdem Sie einen Workflow abgebrochen haben.                                                                                                                      |
-| **Vorgehaltener Runner freigegeben** | SandRun benötigte die Kapazität eines vorgehaltenen Runners.                                                                                                                                                                             |
-| **Vom Benutzer gelöscht**            | Ein Organisationsinhaber oder Administrator hat den Runner gelöscht oder ein Benutzer hat die Entwicklungssitzung gelöscht.                                                                                                              |
-| **Start fehlgeschlagen**             | Die Sandbox oder das Runner-Programm konnte nicht starten.                                                                                                                                                                               |
-| **Sandbox beendet**                  | OwnSand hat die Sandbox beendet. Der Text in Klammern gibt den Grund in OwnSand an: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (die Sandbox ist auf dem Gerät nicht mehr vorhanden) oder `CREATE_FAILED`. |
-| **Bereinigung**                      | SandRun hat den Runner entfernt, weil das zugehörige Profil, die Integration, die Verknüpfung oder die Anfrage nicht mehr existiert.                                                                                                     |
+| Beendigungsgrund                    | Ursache                                                                                                                                                                                                                                  |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Auftrag abgeschlossen**           | Der Job oder die Sitzung wurde beendet.                                                                                                                                                                                                  |
+| **Nicht benötigt**                  | Im Pool gab es mehr wartende Runner als wartende Jobs, beispielsweise nachdem Sie einen Workflow abgebrochen haben.                                                                                                                      |
+| **Vorgewärmter Runner freigegeben** | SandRun benötigte die Kapazität eines vorgewärmten Runners.                                                                                                                                                                              |
+| **Vom Benutzer gelöscht**           | Ein Organisationsinhaber oder Administrator hat den Runner gelöscht oder ein Benutzer hat die Entwicklungssitzung gelöscht.                                                                                                              |
+| **Start fehlgeschlagen**            | Die Sandbox oder das Runner-Programm konnte nicht starten.                                                                                                                                                                               |
+| **Sandbox beendet**                 | OwnSand hat die Sandbox beendet. Der Text in Klammern gibt den Grund in OwnSand an: `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (die Sandbox ist auf dem Gerät nicht mehr vorhanden) oder `CREATE_FAILED`. |
+| **Bereinigung**                     | SandRun hat den Runner entfernt, weil das zugehörige Profil, die Integration, die Verknüpfung oder die Anfrage nicht mehr existiert.                                                                                                     |
 
 ## Anfrage abbrechen
 
@@ -89,11 +89,11 @@ Organisationsinhaber und Administratoren können eine Anfrage im Zustand **In de
 - **Agentensitzung:** SandRun gibt die Sitzung an den Anbieter zurück und nimmt dieselbe Anfrage nicht erneut an.
 - **Entwicklungssitzung:** Die Sitzung endet. Ihr Inhaber kann sie auch mit `sandrun session delete` löschen.
 
-Eine bereits gestartete Anfrage können Sie nicht abbrechen. Brechen Sie den Job bei GitHub ab, beenden Sie die Sitzung beim Anbieter, löschen Sie die Entwicklungssitzung oder löschen Sie den Runner.
+Eine bereits gestartete Anfrage können Sie nicht abbrechen. Brechen Sie stattdessen den Job bei GitHub ab, beenden Sie die Sitzung beim Anbieter, löschen Sie die Entwicklungssitzung oder löschen Sie den Runner.
 
 ## Runner löschen
 
-Organisationsinhaber und Administratoren können auf der Seite **Runner** einen Runner löschen. Die darauf laufende Aufgabe wird sofort beendet und alle Dateien des Runners gehen verloren. Nutzen Sie diese Möglichkeit, wenn ein Job nicht reagiert. Wenn Sie einen vorgehaltenen Runner löschen, erstellt SandRun einen neuen.
+Organisationsinhaber und Administratoren können auf der Seite **Runner** einen Runner löschen. Die darauf laufende Aufgabe wird sofort beendet und alle Dateien des Runners gehen verloren. Nutzen Sie diese Möglichkeit, wenn ein Job nicht reagiert. Wenn Sie einen vorgewärmten Runner löschen, erstellt SandRun einen neuen.
 
 ## Gerätepool
 

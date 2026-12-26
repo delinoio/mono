@@ -2,15 +2,15 @@
 
 SandRun ejecuta trabajos de GitHub Actions, sesiones de agentes de programación y sesiones de desarrollo en los dispositivos de una organización de OwnSand. Cada trabajo o sesión recibe un nuevo entorno aislado y SandRun lo elimina cuando termina el trabajo.
 
-SandRun está pensado para equipos que ya tienen varias máquinas y quieren usarlas todas para cualquier tipo de trabajo. Los trabajos de CI, los agentes y las compilaciones esperan en una misma cola, de modo que ningún dispositivo queda inactivo a la espera de un tipo de trabajo mientras otro tipo sigue en la cola.
+SandRun está pensado para equipos que ya tienen varias máquinas y quieren usarlas todas para cualquier tipo de trabajo. Los trabajos de CI, los agentes y las compilaciones esperan en una misma cola, así que ningún dispositivo queda inactivo a la espera de un tipo de trabajo mientras otro sigue en la cola.
 
 ## Tipos de trabajo
 
-| Trabajo                    | Cómo se inicia                                                                                                   |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Trabajos de GitHub Actions | Un trabajo de un flujo de trabajo usa la etiqueta de un perfil de ejecutor.                                      |
-| Sesiones de agentes        | Claude Code, Cursor o Devin solicita un ejecutor para una sesión.                                                |
-| Sesiones de desarrollo     | Un miembro o un agente de programación crea un entorno aislado para compilar y realizar pruebas en otro sistema. |
+| Trabajo                    | Cómo se inicia                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Trabajos de GitHub Actions | Un trabajo de un flujo de trabajo usa la etiqueta de un perfil de ejecutor.                            |
+| Sesiones de agentes        | Claude Code, Cursor o Devin solicita un ejecutor para una sesión.                                      |
+| Sesiones de desarrollo     | Un miembro o un agente de programación crea un entorno aislado para compilar y probar en otro sistema. |
 
 ## Conceptos
 
@@ -60,7 +60,7 @@ SandRun no cobra por su uso en esta versión. OwnSand aplica sus [tarifas de uso
 | Configurar recursos, límites de tiempo y prioridades                | [Perfiles de ejecutor](/es/guide/sandrun/profiles)         |
 | Ejecutar trabajos de CI                                             | [GitHub Actions](/es/guide/sandrun/github-actions)         |
 | Ejecutar Claude Code, Cursor o Devin                                | [Sesiones de agentes](/es/guide/sandrun/agent-sessions)    |
-| Compilar y realizar pruebas en otro sistema desde tu equipo         | [Sesiones de desarrollo](/es/guide/sandrun/dev-sessions)   |
+| Compilar y probar en otro sistema desde tu equipo                   | [Sesiones de desarrollo](/es/guide/sandrun/dev-sessions)   |
 | Permitir que un agente de programación use sesiones de desarrollo   | [Servidor MCP](/es/guide/sandrun/mcp)                      |
 | Entender por qué un trabajo sigue en espera o ha terminado          | [Cola y ejecutores](/es/guide/sandrun/queue)               |
 | Gestionar miembros, claves y configuración                          | [Organización](/es/guide/sandrun/organization)             |

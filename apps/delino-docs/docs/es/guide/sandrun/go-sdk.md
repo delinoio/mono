@@ -140,7 +140,7 @@ La [documentación del paquete](https://pkg.go.dev/github.com/delinoio/mono/go/s
 
 ## Resultados y errores
 
-- `Exec` solo devuelve un error cuando no puede proporcionar el resultado. Si un comando falla, no se devuelve ningún error. Comprueba los campos `Kind` y `ExitCode` del resultado.
+- `Exec` solo devuelve un error cuando no puede obtener el resultado. Un comando que falla no produce ningún error, así que comprueba los campos `Kind` y `ExitCode` del resultado.
 - `ExecResult.Incomplete` es verdadero cuando se ha perdido parte de la salida.
 - Si se interrumpe la conexión, `Exec` vuelve a conectarse y continúa desde la posición correcta. Si no puede continuar, devuelve un error de tipo `*sandrun.ExecStreamError` con el `ExecID` y las posiciones para `AttachExec`. Es posible que el comando siga ejecutándose en la sesión.
 - Los errores del servidor tienen un código. Consúltalo con `connect.CodeOf(err)`, por ejemplo, `connect.CodeFailedPrecondition` para una sesión que no está en ejecución.

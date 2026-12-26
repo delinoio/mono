@@ -1,6 +1,6 @@
 # GitHub Actions
 
-SandRun exécute les tâches des workflows GitHub Actions sur vos appareils. Lorsque GitHub met en file d’attente une tâche portant une étiquette SandRun, SandRun démarre un nouveau bac à sable, l’enregistre comme exécuteur auto-hébergé pour une seule tâche, puis le supprime une fois la tâche terminée.
+SandRun exécute des tâches GitHub Actions sur vos appareils. Lorsque GitHub met en file d’attente une tâche portant une étiquette SandRun, SandRun démarre un nouveau bac à sable, l’enregistre comme exécuteur auto-hébergé pour une seule tâche, puis le supprime une fois la tâche terminée.
 
 ## Avant de commencer
 
@@ -18,7 +18,7 @@ Vous avez besoin des éléments suivants :
 
 La section **GitHub** de la page **Intégrations** affiche l’organisation avec l’état **Active** et son groupe d’exécuteurs.
 
-Le lien qu’ouvre **Connecter GitHub** est à usage unique et reste valide pendant 10 minutes. S’il n’est plus valide, recommencez depuis la page **Intégrations**. Une organisation GitHub ne peut être associée qu’à une seule organisation SandRun. Une organisation SandRun peut connecter plusieurs organisations GitHub.
+Le lien qu’ouvre **Connecter GitHub** est à usage unique et expire au bout de 10 minutes. S’il a expiré, recommencez depuis la page **Intégrations**. Une organisation GitHub ne peut être associée qu’à une seule organisation SandRun. Une organisation SandRun peut connecter plusieurs organisations GitHub.
 
 L’application dispose des autorisations suivantes :
 
@@ -37,15 +37,15 @@ Une tâche ne s’exécute dans SandRun que si les deux conditions suivantes son
 - L’application GitHub est installée sur le dépôt. Sinon, SandRun ne voit pas la tâche. Vous pouvez modifier la sélection des dépôts dans les paramètres de l’application dans GitHub.
 - Le groupe d’exécuteurs autorise le dépôt. SandRun enregistre ses exécuteurs dans le groupe **Default**, sauf si vous en sélectionnez un autre.
 
-Pour utiliser un autre groupe d’exécuteurs, créez-le d’abord dans GitHub. GitHub n’autorise les groupes supplémentaires qu’avec les offres Team et Enterprise. Ouvrez ensuite **Intégrations**, sélectionnez **Changer de groupe d’exécuteurs**, puis sélectionnez le groupe. Les exécuteurs qui démarrent après la modification utilisent le nouveau groupe.
+Pour utiliser un autre groupe d’exécuteurs, créez-le d’abord dans GitHub. GitHub n’autorise les groupes supplémentaires qu’avec les offres Team et Enterprise. Ouvrez ensuite **Intégrations**, sélectionnez **Changer le groupe de runners**, puis sélectionnez le groupe. Les exécuteurs qui démarrent après la modification utilisent le nouveau groupe.
 
 ## Créer un profil d’exécuteur
 
-1. Ouvrez **Profils d’exécuteurs** et sélectionnez **Créer un profil d’exécuteur**.
-2. Définissez **Type de charge de travail** sur **Tâche GitHub** et remplissez les autres champs. La page [Profils d’exécuteurs](/fr/guide/sandrun/profiles) les décrit.
+1. Ouvrez **Profils d’exécuteur** et sélectionnez **Créer un profil d’exécuteur**.
+2. Définissez **Type de charge de travail** sur **Tâche GitHub** et remplissez les autres champs. La page [Profils d’exécuteur](/fr/guide/sandrun/profiles) les décrit.
 3. Enregistrez le profil. La liste affiche l’étiquette à utiliser pour `runs-on`, avec un bouton permettant de la copier.
 
-L’étiquette se compose du préfixe `sandrun-` suivi du nom du profil. Définissez la **Durée de vie maximale (TTL)** sur une valeur supérieure à la durée de la tâche la plus longue. Lorsqu’un bac à sable atteint cette limite, il s’arrête en pleine exécution de la tâche.
+L’étiquette se compose du préfixe `sandrun-` suivi du nom du profil. Définissez le **TTL maximal** sur une valeur supérieure à la durée de votre tâche la plus longue, car un bac à sable qui atteint cette limite s’arrête en plein milieu de la tâche.
 
 ## Utiliser l’étiquette dans un workflow
 
@@ -75,7 +75,7 @@ Règles relatives à `runs-on` :
 - N’ajoutez pas d’autres étiquettes, telles que `linux` ou `x64`. SandRun ignore les tâches qui portent de telles étiquettes et celles-ci restent en file d’attente dans GitHub.
 - L’étiquette doit correspondre au nom d’un profil existant. SandRun ignore tous les autres noms.
 
-Pour exécuter une tâche sur deux systèmes, utilisez les étiquettes dans une matrice :
+Pour exécuter une tâche sur deux systèmes, placez les deux étiquettes dans une matrice :
 
 ```yaml
 jobs:
@@ -92,27 +92,27 @@ jobs:
 ## Ce que vous voyez lors de l’exécution d’une tâche
 
 1. GitHub affiche la tâche comme étant en file d’attente. Les pages **Vue d’ensemble** et **Demandes** de SandRun affichent une demande avec l’état **En file d’attente**, le dépôt et le nom de la tâche.
-2. SandRun crée un bac à sable et démarre le programme de l’exécuteur. La page **Exécuteurs** affiche successivement les états **Création en cours**, **Préparation en cours** et **En attente d’une tâche**. Le premier démarrage d’une image dépourvue du programme de l’exécuteur prend plus de temps, car SandRun doit l’installer.
+2. SandRun crée un bac à sable et démarre le programme de l’exécuteur. La page **Exécuteurs** affiche successivement les états **Création en cours**, **Préparation en cours** et **En attente de tâches**. Le premier démarrage d’une image dépourvue du programme de l’exécuteur prend plus de temps, car SandRun doit l’installer.
 3. GitHub attribue la tâche à un exécuteur. La demande passe à l’état **En cours d’exécution** et l’exécuteur à l’état **Occupé**. Dans GitHub, le nom de l’exécuteur se compose du préfixe `sandrun-` suivi de son identifiant d’exécuteur.
-4. La tâche se termine. La demande passe à l’état **Terminée** avec le motif **Exécution achevée**, que la tâche ait réussi ou échoué. Les journaux et le résultat de la tâche sont disponibles dans GitHub.
+4. La tâche se termine. La demande passe à l’état **Terminée** avec le motif **Terminée**, que la tâche ait réussi ou échoué. Les journaux et le résultat de la tâche sont disponibles dans GitHub.
 
 C’est GitHub, et non SandRun, qui sélectionne l’exécuteur d’une tâche. Lorsque deux tâches portant la même étiquette sont en attente, l’exécuteur que SandRun a démarré pour l’une peut prendre en charge l’autre. SandRun démarre un exécuteur pour chaque tâche en attente, de sorte que chaque tâche dispose d’un exécuteur.
 
 ## Annulation, limites de temps et réexécutions
 
-| Événement                                                                                     | Résultat                                                                                                                                                                                                                                                 |
-| --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Vous annulez le workflow pendant que la tâche est en attente                                  | La demande se termine avec le motif **Annulée**. SandRun supprime l’exécuteur devenu inutile.                                                                                                                                                            |
-| Vous annulez le workflow pendant l’exécution de la tâche                                      | GitHub arrête la tâche sur l’exécuteur. SandRun supprime le bac à sable.                                                                                                                                                                                 |
-| La tâche atteint la limite `timeout-minutes`                                                  | GitHub annule la tâche. La valeur par défaut de GitHub est de 360 minutes.                                                                                                                                                                               |
-| La demande dépasse la **Durée maximale d’attente en file**                                    | La demande se termine avec le motif **Expirée**. SandRun ne démarre aucun exécuteur pour cette demande, mais la tâche reste en file d’attente dans GitHub jusqu’à ce qu’un exécuteur la prenne en charge ou que GitHub y mette fin au bout de 24 heures. |
-| Un administrateur sélectionne **Annuler** pour une demande en attente                         | Même résultat que ci-dessus : la tâche reste en file d’attente dans GitHub. Annulez également le workflow dans GitHub.                                                                                                                                   |
-| Le bac à sable atteint la **Durée de vie maximale (TTL)** ou un appareil devient indisponible | L’exécuteur disparaît. GitHub marque la tâche comme ayant échoué après la perte de connexion.                                                                                                                                                            |
-| Vous réexécutez la tâche                                                                      | GitHub crée une nouvelle tâche. SandRun crée donc une nouvelle demande et un nouveau bac à sable.                                                                                                                                                        |
+| Événement                                                                     | Résultat                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vous annulez le workflow pendant que la tâche est en attente                  | La demande se termine avec le motif **Annulée**. SandRun supprime l’exécuteur devenu inutile.                                                                                                                                                            |
+| Vous annulez le workflow pendant l’exécution de la tâche                      | GitHub arrête la tâche sur l’exécuteur. SandRun supprime le bac à sable.                                                                                                                                                                                 |
+| La tâche atteint la limite `timeout-minutes`                                  | GitHub annule la tâche. La valeur par défaut de GitHub est de 360 minutes.                                                                                                                                                                               |
+| La demande dépasse le **Temps d’attente maximal en file**                     | La demande se termine avec le motif **Expirée**. SandRun ne démarre aucun exécuteur pour cette demande, mais la tâche reste en file d’attente dans GitHub jusqu’à ce qu’un exécuteur la prenne en charge ou que GitHub y mette fin au bout de 24 heures. |
+| Un administrateur sélectionne **Annuler** pour une demande en attente         | Même résultat que ci-dessus : la tâche reste en file d’attente dans GitHub. Annulez également le workflow dans GitHub.                                                                                                                                   |
+| Le bac à sable atteint le **TTL maximal** ou un appareil devient indisponible | L’exécuteur disparaît. GitHub marque la tâche comme ayant échoué après la perte de connexion.                                                                                                                                                            |
+| Vous réexécutez la tâche                                                      | GitHub crée une nouvelle tâche. SandRun crée donc une nouvelle demande et un nouveau bac à sable.                                                                                                                                                        |
 
 ## Données entre les tâches
 
-Chaque tâche démarre dans un nouveau bac à sable. Les fichiers, les conteneurs et les caches d’outils de la tâche précédente ne sont pas disponibles. Utilisez les méthodes suivantes :
+Chaque tâche démarre dans un nouveau bac à sable. Les fichiers, les conteneurs et les caches d’outils de la tâche précédente ne sont pas disponibles. Pour conserver des données entre les tâches, utilisez les méthodes suivantes :
 
 - `actions/cache` et `actions/upload-artifact` enregistrent les données dans GitHub.
 - Un [modèle](/fr/guide/sandrun/images) contient les outils et les dépendances dont toutes les tâches ont besoin.
@@ -126,7 +126,7 @@ Chaque tâche démarre dans un nouveau bac à sable. Les fichiers, les conteneur
 
 ## Dépôts publics et forks
 
-**Avertissement :** une demande de tirage provenant d’un fork peut exécuter son propre code sur un exécuteur auto-hébergé. Chaque tâche dispose d’une nouvelle machine virtuelle et ne peut pas se connecter à votre réseau local, mais elle peut utiliser les ressources de votre appareil et accéder à Internet. GitHub recommande de réserver les exécuteurs auto-hébergés aux dépôts privés.
+**Avertissement :** une pull request provenant d’un fork peut exécuter son propre code sur un exécuteur auto-hébergé. Chaque tâche dispose d’une nouvelle machine virtuelle et ne peut pas se connecter à votre réseau local, mais elle peut utiliser les ressources de votre appareil et accéder à Internet. GitHub recommande de réserver les exécuteurs auto-hébergés aux dépôts privés.
 
 - Chaque groupe d’exécuteurs dans GitHub dispose d’un paramètre permettant d’autoriser les dépôts publics. Laissez-le désactivé, sauf si vous acceptez le risque.
 - Dans les paramètres Actions de l’organisation GitHub, exigez une approbation pour les workflows des contributeurs externes.
@@ -144,6 +144,6 @@ Si vous renommez l’organisation GitHub et que les nouveaux exécuteurs ne dém
 
 ## Étapes suivantes
 
-- [Images d’exécuteurs](/fr/guide/sandrun/images)
+- [Images d’exécuteur](/fr/guide/sandrun/images)
 - [File d’attente et exécuteurs](/fr/guide/sandrun/queue)
 - [Dépannage](/fr/guide/sandrun/troubleshooting)

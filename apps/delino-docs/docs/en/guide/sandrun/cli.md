@@ -1,6 +1,6 @@
 # CLI reference
 
-The `sandrun` command uses dev sessions from a terminal or a script. It also contains the [MCP server](/guide/sandrun/mcp) for coding agents.
+Use the `sandrun` command to work with dev sessions from a terminal or a script. It also includes the [MCP server](/guide/sandrun/mcp) for coding agents.
 
 This page describes version `0.0.3`.
 
@@ -60,7 +60,7 @@ The CLI uses the first of these values:
 2. the environment variable `SANDRUN_ORG`
 3. the ID that `sandrun org use <organization-id>` saved
 
-With an API key, use the organization in which you created the key. For another organization, the CLI shows `not_found: organization not found`.
+With an API key, use the organization in which you created the key. For any other organization, the CLI shows `not_found: organization not found`.
 
 ## Global flags
 
@@ -81,7 +81,7 @@ You can write global flags before or after the command. In commands with a `--` 
 | `sandrun session profiles`                                           | Lists the runner profiles for dev sessions.                                         |
 | `sandrun session create [flags] <profile-name>`                      | Creates a session and prints it.                                                    |
 | `sandrun session wait [flags] <session-id>`                          | Waits until the session runs or ends.                                               |
-| `sandrun session list [flags]`                                       | Lists your sessions that did not end.                                               |
+| `sandrun session list [flags]`                                       | Lists your sessions that have not ended.                                            |
 | `sandrun session get <session-id>`                                   | Prints one session.                                                                 |
 | `sandrun session sync [flags] <session-id> [<local-dir>]`            | Copies a Git working tree into the workspace. The default is the current directory. |
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | Runs a command.                                                                     |
@@ -95,7 +95,7 @@ You can write global flags before or after the command. In commands with a `--` 
 | `create` | `--wait <duration>`       | no wait   | Waits for the session to run or end               |
 | `wait`   | `--timeout <duration>`    | no limit  | Stops waiting after this time                     |
 | `list`   | `--all`                   | off       | Includes the sessions of other members            |
-| `list`   | `--include-ended`         | off       | Includes sessions that ended                      |
+| `list`   | `--include-ended`         | off       | Includes sessions that have ended                 |
 | `sync`   | `--force`                 | off       | Removes the lock of a `sync` that stopped         |
 | `exec`   | `--cwd <directory>`       | workspace | The directory of the command                      |
 | `exec`   | `--env KEY=VALUE`         | —         | An environment variable. You can repeat the flag. |
@@ -112,7 +112,7 @@ A duration is a number with a unit, such as `30s`, `10m`, `2h` or `1h30m`. For d
 | Command                             | Function                                                                                                   |
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `sandrun mcp [--pass-env <name>]`   | Starts the [MCP server](/guide/sandrun/mcp).                                                               |
-| `sandrun org use <organization-id>` | Saves the default organization. With an API key, the CLI saves the ID without a check.                     |
+| `sandrun org use <organization-id>` | Saves the default organization. With an API key, the CLI saves the ID without checking it.                 |
 | `sandrun version`                   | Prints the version.                                                                                        |
 | `sandrun help`                      | Lists all commands. For the flags of one command, use `--help`, for example `sandrun session exec --help`. |
 
@@ -130,12 +130,12 @@ The default directory for saved settings is `~/.config/sandrun` on Linux, `~/Lib
 
 ## Exit codes
 
-| Code  | Meaning                                                               |
-| ----- | --------------------------------------------------------------------- |
-| `0`   | Success                                                               |
-| `1`   | The operation failed, or a session did not run at the end of the wait |
-| `2`   | The command line is not correct                                       |
-| `130` | You interrupted `exec` or `attach`                                    |
+| Code  | Meaning                                                                |
+| ----- | ---------------------------------------------------------------------- |
+| `0`   | Success                                                                |
+| `1`   | The operation failed, or a session was not running when the wait ended |
+| `2`   | The command line is invalid                                            |
+| `130` | You interrupted `exec` or `attach`                                     |
 
 In text format, `session exec` and `session attach` exit with the exit code of the command, or with one of these codes:
 
@@ -147,7 +147,7 @@ In text format, `session exec` and `session attach` exit with the exit code of t
 | `128` + n | Signal n ended the command.                                                  |
 | `255`     | The connection failed, or a part of the output was lost.                     |
 
-A command can use these numbers itself. To know the exact result in a script, use the JSON format.
+A command can also return these codes itself. To get the exact result in a script, use the JSON format.
 
 ## JSON output
 
@@ -159,7 +159,7 @@ Lists have one field with an array:
 sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
-`session exec` and `session attach` print one object in each line. A command that ran exits with `0` in this format. Read `exit_code` to know its result.
+`session exec` and `session attach` print one object in each line. In this format, the CLI exits with `0` if the command ran. Read `exit_code` for the result of the command.
 
 ```text
 {"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}
@@ -167,12 +167,12 @@ sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id
 {"event":"exited","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6","exit_code":0,"incomplete":false,"stderr_offset":0,"stdout_offset":3,"timed_out":false}
 ```
 
-| Event              | Meaning                                                                          |
-| ------------------ | -------------------------------------------------------------------------------- |
-| `started`          | The command started.                                                             |
-| `stdout`, `stderr` | A part of the output in `data`, with its position in `offset`                    |
-| `output_truncated` | A part of the output is no longer available.                                     |
-| `exited`           | The command ended, with `exit_code` or `signal`, and `timed_out`.                |
-| `failed`           | The command could not start. `reason` and `message` give the cause.              |
-| `sandbox_ended`    | The session ended before the command.                                            |
-| `stream_error`     | The connection failed. The command can still run. Use `attach` with the offsets. |
+| Event              | Meaning                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------- |
+| `started`          | The command started.                                                                        |
+| `stdout`, `stderr` | A part of the output in `data`, with its position in `offset`                               |
+| `output_truncated` | A part of the output is no longer available.                                                |
+| `exited`           | The command ended, with `exit_code` or `signal`, and `timed_out`.                           |
+| `failed`           | The command could not start. `reason` and `message` give the cause.                         |
+| `sandbox_ended`    | The session ended before the command.                                                       |
+| `stream_error`     | The connection failed, but the command may still be running. Use `attach` with the offsets. |
