@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { t } from "./i18n";
 import { getHost } from "./operations";
 
 export function Brand({ compact = false }: { compact?: boolean }) {
@@ -19,7 +20,9 @@ export function Brand({ compact = false }: { compact?: boolean }) {
       </span>
       <span className="brand-product">Gateway</span>
       {!compact && (
-        <span className="brand-tag">{getHost() ? "Cloud" : "Self-hosted"}</span>
+        <span className="brand-tag">
+          {getHost() ? t("signIn.cloud") : t("signIn.selfHosted")}
+        </span>
       )}
     </div>
   );
@@ -40,10 +43,13 @@ export function SignInTopBar() {
 
 export function SignInCapabilities() {
   return (
-    <div className="entry-capabilities" aria-label="Gateway highlights">
-      <span className="welcome-chip">Local credentials</span>
-      <span className="welcome-chip">Budget guardrails</span>
-      <span className="welcome-chip">Zero prompt storage</span>
+    <div
+      className="entry-capabilities"
+      aria-label={t("signIn.gatewayHighlights")}
+    >
+      <span className="welcome-chip">{t("signIn.localCredentials")}</span>
+      <span className="welcome-chip">{t("signIn.budgetGuardrails")}</span>
+      <span className="welcome-chip">{t("signIn.zeroPromptStorage")}</span>
     </div>
   );
 }

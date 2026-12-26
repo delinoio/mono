@@ -3,9 +3,11 @@ import { useEffect, useState } from "react";
 import {
   asArray,
   BadgeTone,
+  formatNumber,
   formatPerMillionUSD,
   formatRelativeTime,
 } from "../format";
+import { t } from "../i18n";
 import {
   canOperate,
   execute,
@@ -56,13 +58,21 @@ function furtherRates(rates: Rates) {
   const lines = new Map<string, string>();
   function cache(label: string, item: CacheRates) {
     if (item.CachedUSD)
-      lines.set(`${label}Cached`, formatPerMillionUSD(item.CachedUSD));
+      lines.set(
+        label + t("priceReview.cached"),
+        formatPerMillionUSD(item.CachedUSD),
+      );
     if (item.CacheWriteUSD)
-      lines.set(`${label}Cache write`, formatPerMillionUSD(item.CacheWriteUSD));
+      lines.set(
+        label + t("priceReview.cacheWrite"),
+        formatPerMillionUSD(item.CacheWriteUSD),
+      );
   }
   cache("", rates);
   for (const tier of rates.Tiers ?? []) {
-    const label = `Above ${tier.AboveInput.toLocaleString("en-US")} tokens`;
+    const label = t("priceReview.tier", {
+      tokens: formatNumber(tier.AboveInput),
+    });
     lines.set(label, pair(tier));
     cache(`${label} · `, tier);
   }
@@ -123,7 +133,7 @@ export function PriceReviewCard({
       (error) => {
         if (!controller.signal.aborted)
           setLoadProblem(
-            "Could not check for price changes. " + friendly(error),
+            t("priceReview.loadFailed", { reason: friendly(error) }),
           );
       },
     );
@@ -144,8 +154,8 @@ export function PriceReviewCard({
       setReviews((current) => current.filter((item) => item !== review));
       setDone(
         choice === Decision.Accept
-          ? `The new price of ${review.Model} is in use.`
-          : `${review.Model} keeps its current price.`,
+          ? t("priceReview.theNewPriceOfIs", { model: review.Model })
+          : t("priceReview.keepsItsCurrentPrice", { model: review.Model }),
       );
       refresh();
     } catch (error) {
@@ -174,7 +184,10 @@ export function PriceReviewCard({
 
   const sources = [...new Set(reviews.map((review) => review.Source))].map(
     (source) => ({
-      label: source === PriceSource.Provider ? "Provider" : source,
+      label:
+        source === PriceSource.Provider
+          ? t("priceReview.sourceProvider")
+          : source,
       at: reviews
         .filter((review) => review.Source === source)
         .map((review) => review.At)
@@ -188,17 +201,18 @@ export function PriceReviewCard({
       <article className="table-card" aria-labelledby="price-review">
         <div className="table-toolbar">
           <div>
-            <h2 id="price-review">Price changes to review</h2>
+            <h2 id="price-review">{t("priceReview.priceChangesToReview")}</h2>
             <p className="card-subtitle">
-              These changes are large or drop to zero. The current price stays
-              until you accept.
+              {t("priceReview.theseChangesAreLargeOr")}
             </p>
           </div>
           <div className="row">
             {sources.map(({ label, at }) => (
               <Badge key={label}>
-                {label} · updated{" "}
-                {formatRelativeTime(at).replace("Just now", "just now")}
+                {t("priceReview.sourceUpdated", {
+                  source: label,
+                  time: formatRelativeTime(at, true),
+                })}
               </Badge>
             ))}
           </div>
@@ -207,15 +221,17 @@ export function PriceReviewCard({
           className="scroll"
           tabIndex={0}
           role="region"
-          aria-label="Price changes table"
+          aria-label={t("priceReview.priceChangesTable")}
         >
           <table>
             <thead>
               <tr>
-                <th>Model</th>
-                <th>Current (in / out per 1M)</th>
-                <th>New (in / out per 1M)</th>
-                {canDecide && <th className="cell-actions">Decision</th>}
+                <th>{t("common.model")}</th>
+                <th>{t("priceReview.currentInOutPer1m")}</th>
+                <th>{t("priceReview.newInOutPer1m")}</th>
+                {canDecide && (
+                  <th className="cell-actions">{t("priceReview.decision")}</th>
+                )}
               </tr>
             </thead>
             <tbody>
@@ -251,20 +267,26 @@ export function PriceReviewCard({
                           <button
                             type="button"
                             className="small"
-                            aria-label={`Keep current price of ${Model} from ${Provider}`}
+                            aria-label={t(
+                              "priceReview.keepCurrentPriceOfFrom",
+                              { model: Model, provider: Provider },
+                            )}
                             disabled={busy !== ""}
                             onClick={() => void decide(review, Decision.Keep)}
                           >
-                            Keep current
+                            {t("priceReview.keepCurrent")}
                           </button>
                           <button
                             type="button"
                             className="primary small"
-                            aria-label={`Accept new price of ${Model} from ${Provider}`}
+                            aria-label={t("priceReview.acceptNewPriceOfFrom", {
+                              model: Model,
+                              provider: Provider,
+                            })}
                             disabled={busy !== ""}
                             onClick={() => void decide(review, Decision.Accept)}
                           >
-                            Accept
+                            {t("priceReview.accept")}
                           </button>
                         </div>
                       </td>

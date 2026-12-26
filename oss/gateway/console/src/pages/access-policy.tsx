@@ -13,6 +13,7 @@ import {
   isZeroTime,
   redactValue,
 } from "../format";
+import { plural, t } from "../i18n";
 import {
   canOperate,
   execute,
@@ -120,12 +121,9 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Virtual keys
+            {t("keys.virtualKeys")}
           </h1>
-          <p id="description">
-            Issue client tokens, enforce per-key limits, and manage rotations or
-            ephemeral child keys.
-          </p>
+          <p id="description">{t("keys.issueClientTokensEnforcePer")}</p>
         </div>
         {canIssue && (
           <div className="page-primary-action">
@@ -134,7 +132,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
               className="primary"
               onClick={() => open({ action: "key.issue" })}
             >
-              Issue virtual key
+              {t("keys.issueVirtualKey")}
             </button>
           </div>
         )}
@@ -142,33 +140,36 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
 
       <div className="kpi-grid">
         <KpiCard
-          label="Active keys"
+          label={t("keys.activeKeys")}
           value={formatNumber(activeRows.length)}
-          caption={`${primaryActive} primary · ${ephemeralActive} ephemeral`}
+          caption={t("keys.primaryEphemeral", {
+            primaryActive,
+            ephemeralActive,
+          })}
         />
         <KpiCard
-          label="Scheduled rotations"
+          label={t("keys.scheduledRotations")}
           value={formatNumber(scheduledRotations.length)}
           caption={
             nextRotation
-              ? `Next: ${formatDateTime(nextRotation)}`
-              : "None scheduled"
+              ? t("keys.next", { nextRotation: formatDateTime(nextRotation) })
+              : t("keys.noneScheduled")
           }
         />
         <KpiCard
-          label="Revoked keys"
+          label={t("keys.revokedKeys")}
           value={formatNumber(revokedCount)}
-          caption="Retained for audit"
+          caption={t("keys.retainedForAudit")}
         />
       </div>
 
       {rows.length === 0 ? (
         <EmptyState
-          title="No records yet"
+          title={t("common.noRecordsYet")}
           description={
             canIssue
-              ? "Select “Issue virtual key” above to create your first client API key."
-              : "Refresh after a workspace administrator issues virtual keys."
+              ? t("keys.selectIssueVirtualKeyAbove")
+              : t("keys.refreshAfterAWorkspaceAdministrator")
           }
         />
       ) : (
@@ -177,43 +178,41 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
             <div className="row grow">
               <SearchInput
                 id="filter-virtual-keys"
-                label="Filter virtual keys"
-                placeholder="Filter virtual keys…"
+                label={t("keys.filterVirtualKeys")}
+                placeholder={t("keys.filterVirtualKeysPlaceholder")}
                 value={filter}
                 onChange={setFilter}
               />
               <FilterPills
-                label="Key status filter"
+                label={t("keys.keyStatusFilter")}
                 value={statusFilter}
                 onChange={setStatusFilter}
                 options={[
-                  { value: "all", label: "All" },
-                  { value: "active", label: "Active" },
-                  { value: "ephemeral", label: "Ephemeral" },
-                  { value: "revoked", label: "Revoked" },
+                  { value: "all", label: t("common.all") },
+                  { value: "active", label: t("common.active") },
+                  { value: "ephemeral", label: t("keys.ephemeral") },
+                  { value: "revoked", label: t("common.revoked") },
                 ]}
               />
             </div>
-            <Badge>
-              {matches.length} key{matches.length === 1 ? "" : "s"}
-            </Badge>
+            <Badge>{plural("keys.keysCount", matches.length)}</Badge>
           </div>
 
           <div
             className="scroll"
             tabIndex={0}
             role="region"
-            aria-label="Virtual keys table"
+            aria-label={t("keys.virtualKeysTable")}
           >
             <table>
               <thead>
                 <tr>
-                  <th>Key</th>
-                  <th>Status</th>
-                  <th>Grants</th>
-                  <th>Limits</th>
-                  <th>Rotation / Expiry</th>
-                  <th className="cell-actions">Actions</th>
+                  <th>{t("common.key")}</th>
+                  <th>{t("common.status")}</th>
+                  <th>{t("keys.grants")}</th>
+                  <th>{t("keys.limits")}</th>
+                  <th>{t("keys.rotationExpiry")}</th>
+                  <th className="cell-actions">{t("common.actions")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -237,13 +236,19 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
 
                   const limitParts = [
                     typeof row.MicroUSD === "number" && row.MicroUSD > 0
-                      ? `${formatMicroUSD(row.MicroUSD)} cap`
+                      ? t("keys.cap", {
+                          microUSD: formatMicroUSD(row.MicroUSD),
+                        })
                       : null,
                     typeof row.Requests === "number" && row.Requests > 0
-                      ? `${formatCompactTokens(row.Requests)} req`
+                      ? t("keys.req", {
+                          requests: formatCompactTokens(row.Requests),
+                        })
                       : null,
                     typeof row.Tokens === "number" && row.Tokens > 0
-                      ? `${formatCompactTokens(row.Tokens)} tok`
+                      ? t("keys.tok", {
+                          tokens: formatCompactTokens(row.Tokens),
+                        })
                       : null,
                   ].filter(Boolean);
 
@@ -262,15 +267,23 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                               {state.ephemeral ? `↳ ${name}` : name}
                             </span>
                             {state.ephemeral && (
-                              <Badge tone={BadgeTone.Accent}>Ephemeral</Badge>
+                              <Badge tone={BadgeTone.Accent}>
+                                {t("keys.ephemeral")}
+                              </Badge>
                             )}
                           </div>
                           <span className="caption cell-mono">
                             {state.ephemeral
                               ? [
-                                  `parent: ${String(parentRow?.Name || row.ParentID)}`,
+                                  t("keys.parent", {
+                                    name: String(
+                                      parentRow?.Name || row.ParentID,
+                                    ),
+                                  }),
                                   row.RunID
-                                    ? `run: ${String(row.RunID)}`
+                                    ? t("keys.run", {
+                                        runID: String(row.RunID),
+                                      })
                                     : null,
                                 ]
                                   .filter(Boolean)
@@ -278,7 +291,9 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                               : [
                                   id,
                                   row.Owner
-                                    ? `owner: ${String(row.Owner)}`
+                                    ? t("keys.owner", {
+                                        owner: String(row.Owner),
+                                      })
                                     : null,
                                 ]
                                   .filter(Boolean)
@@ -297,19 +312,21 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                           }
                         >
                           {state.revoked
-                            ? "Revoked"
+                            ? t("common.revoked")
                             : state.expired
-                              ? "Expired"
-                              : "Active"}
+                              ? t("keys.expired")
+                              : t("common.active")}
                         </Badge>
                       </td>
                       <td>
                         {state.revoked ? (
                           <span className="caption">—</span>
                         ) : grantsNothing ? (
-                          <Badge tone={BadgeTone.Warning}>Grants nothing</Badge>
+                          <Badge tone={BadgeTone.Warning}>
+                            {t("keys.grantsNothing")}
+                          </Badge>
                         ) : grants.length === 0 ? (
-                          <Badge>All aliases</Badge>
+                          <Badge>{t("keys.allAliases")}</Badge>
                         ) : (
                           <div className="pill-list">
                             {grants.slice(0, 3).map((g) => (
@@ -324,7 +341,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                       <td className="tabular">
                         {state.revoked || limitParts.length === 0 ? (
                           <span className="caption">
-                            {state.revoked ? "—" : "Workspace defaults"}
+                            {state.revoked ? "—" : t("keys.workspaceDefaults")}
                           </span>
                         ) : (
                           limitParts.join(" · ")
@@ -333,18 +350,26 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                       <td>
                         {state.revoked ? (
                           <span className="caption">
-                            Revoked {formatDateShort(row.RevokedAt)}
+                            {t("keys.revoked", {
+                              revokedAt: formatDateShort(row.RevokedAt),
+                            })}
                           </span>
                         ) : hasScheduledRotation ? (
                           <Badge tone={BadgeTone.Accent}>
-                            Scheduled · {formatDateTime(rotation.At)}
+                            {t("keys.scheduled", {
+                              at: formatDateTime(rotation.At),
+                            })}
                           </Badge>
                         ) : !isZeroTime(row.ExpiresAt) ? (
                           <span className="caption">
-                            Expires {formatRelativeTime(row.ExpiresAt)}
+                            {t("keys.expires", {
+                              expiresAt: formatRelativeTime(row.ExpiresAt),
+                            })}
                           </span>
                         ) : (
-                          <span className="caption">No expiration</span>
+                          <span className="caption">
+                            {t("keys.noExpiration")}
+                          </span>
                         )}
                       </td>
                       <td className="cell-actions">
@@ -362,7 +387,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                                   })
                                 }
                               >
-                                Rotate
+                                {t("common.rotate")}
                               </button>
                             )}
                           {state.active &&
@@ -378,16 +403,16 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                                   })
                                 }
                               >
-                                Edit
+                                {t("common.edit")}
                               </button>
                             )}
                           <button
                             type="button"
                             className="link"
-                            aria-label={`Inspect ${name}`}
+                            aria-label={t("keys.inspect", { name })}
                             onClick={() => open({ row, page: "Virtual keys" })}
                           >
-                            Inspect
+                            {t("common.inspect")}
                           </button>
                           {state.active &&
                             canOperate("key.revoke", permissions) && (
@@ -401,7 +426,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                                   })
                                 }
                               >
-                                Revoke
+                                {t("common.revoke")}
                               </button>
                             )}
                         </div>
@@ -423,11 +448,11 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
    ========================================================================== */
 
 const guardToolLists = [
-  { field: "AllowNames", label: "Allowed tool names", allowlist: true },
-  { field: "DenyNames", label: "Denied tool names", allowlist: false },
-  { field: "AllowTypes", label: "Allowed tool types", allowlist: true },
-  { field: "DenyTypes", label: "Denied tool types", allowlist: false },
-];
+  { field: "AllowNames", label: "policies.allowNames", allowlist: true },
+  { field: "DenyNames", label: "policies.denyNames", allowlist: false },
+  { field: "AllowTypes", label: "policies.allowTypes", allowlist: true },
+  { field: "DenyTypes", label: "policies.denyTypes", allowlist: false },
+] as const;
 
 // A guard pattern can contain the text that it matches, such as a leaked token,
 // so this page never renders patterns, not even in the raw JSON.
@@ -445,7 +470,7 @@ function guardSettings(policy: Values) {
   const rules = asArray<Values>(guard.Rules);
   if (rules.length > 0) {
     settings.push({
-      label: "Content rules",
+      label: t("policies.contentRules"),
       entries: rules.map((rule) => `${rule.ID} · ${rule.Action}`),
     });
   }
@@ -453,7 +478,7 @@ function guardSettings(policy: Values) {
     const list = guard[field];
     // An empty allowlist denies all tools. An empty denylist has no effect.
     if (Array.isArray(list) && (allowlist || list.length > 0)) {
-      settings.push({ label, entries: list as string[] });
+      settings.push({ label: t(label), entries: list as string[] });
     }
   }
   return settings;
@@ -554,13 +579,13 @@ export function PoliciesPage({
     ...inherited.map((policy, index) => ({
       label:
         index === 0
-          ? "Workspace policy"
+          ? t("policies.workspacePolicy")
           : policy.Key
-            ? `Parent key policy: ${String(policy.Key)}`
-            : "Parent key policy",
+            ? t("policies.parentKeyPolicy", { key: String(policy.Key) })
+            : t("policies.parentKeyPolicyValue"),
       settings: guardSettings(policy),
     })),
-    { label: "Virtual key policy", settings: guardSettings(direct) },
+    { label: t("policies.virtualKeyPolicy"), settings: guardSettings(direct) },
   ].filter((layer) => layer.settings.length > 0);
   const allowedModels = asArray<string>(effective.Models);
   const allowedProviders = asArray<string>(effective.Providers);
@@ -569,32 +594,31 @@ export function PoliciesPage({
   const budgetDisplay =
     typeof mergedLimits.Budget === "number" && mergedLimits.Budget > 0
       ? formatMicroUSD(mergedLimits.Budget)
-      : "Unlimited";
+      : t("common.unlimited");
   const rpmDisplay =
     typeof mergedLimits.RPM === "number" && mergedLimits.RPM > 0
       ? formatNumber(mergedLimits.RPM)
-      : "Unlimited";
+      : t("common.unlimited");
   const concurrencyDisplay =
     typeof mergedLimits.Concurrency === "number" && mergedLimits.Concurrency > 0
       ? formatNumber(mergedLimits.Concurrency)
-      : "Unlimited";
+      : t("common.unlimited");
   const tokenCapDisplay =
     typeof mergedLimits.Tokens === "number" && mergedLimits.Tokens > 0
       ? formatNumber(mergedLimits.Tokens)
       : typeof mergedLimits.Requests === "number" && mergedLimits.Requests > 0
-        ? `${formatNumber(mergedLimits.Requests)} req`
-        : "Unlimited";
+        ? t("policies.req", { requests: formatNumber(mergedLimits.Requests) })
+        : t("common.unlimited");
 
   return (
     <>
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Policies
+            {t("policies.policies")}
           </h1>
           <p id="description">
-            Inspect effective workspace or virtual key limits, access rules, and
-            guardrails.
+            {t("policies.inspectEffectiveWorkspaceOrVirtual")}
           </p>
         </div>
         {canManage && (
@@ -605,7 +629,7 @@ export function PoliciesPage({
                 className="danger-subtle"
                 onClick={() => open({ action: "cache.invalidate" })}
               >
-                Clear cache
+                {t("policies.clearCache")}
               </button>
             )}
             <button
@@ -621,7 +645,7 @@ export function PoliciesPage({
                 })
               }
             >
-              Replace policy
+              {t("common.replacePolicy")}
             </button>
           </div>
         )}
@@ -632,7 +656,7 @@ export function PoliciesPage({
           <div
             className="segmented-inline"
             role="group"
-            aria-label="Policy scope"
+            aria-label={t("policies.policyScope")}
           >
             <button
               type="button"
@@ -645,7 +669,7 @@ export function PoliciesPage({
                 setError("");
               }}
             >
-              Workspace default
+              {t("policies.workspaceDefault")}
             </button>
             <button
               type="button"
@@ -655,17 +679,17 @@ export function PoliciesPage({
               aria-pressed={scopeMode === "key"}
               onClick={() => setScopeMode("key")}
             >
-              Virtual key effective
+              {t("policies.virtualKeyEffective")}
             </button>
           </div>
           {scopeMode === "key" && (
             <select
-              aria-label="Select virtual key to inspect"
+              aria-label={t("policies.selectVirtualKeyToInspect")}
               className="toolbar-select"
               value={selectedKey}
               onChange={(e) => void inspectKeyPolicy(e.target.value)}
             >
-              <option value="">Choose a virtual key…</option>
+              <option value="">{t("policies.chooseAVirtualKey")}</option>
               {keysList.map((k) => (
                 <option key={String(k.ID)} value={String(k.ID)}>
                   {String(k.Name || k.ID)} ({String(k.ID)})
@@ -676,10 +700,10 @@ export function PoliciesPage({
         </div>
         <div className="row">
           {busy ? (
-            <Badge tone={BadgeTone.Accent}>Loading policy…</Badge>
+            <Badge tone={BadgeTone.Accent}>{t("policies.loadingPolicy")}</Badge>
           ) : (
             <Badge tone={BadgeTone.Success} dot>
-              Effective policy active
+              {t("policies.effectivePolicyActive")}
             </Badge>
           )}
           <button
@@ -687,7 +711,7 @@ export function PoliciesPage({
             className="ghost small"
             onClick={() => open({ action: "policy.get" })}
           >
-            Lookup by ID
+            {t("policies.lookupById")}
           </button>
         </div>
       </article>
@@ -700,59 +724,67 @@ export function PoliciesPage({
 
       <div className="policy-grid">
         <article className="surface-card">
-          <h2>Effective limits</h2>
+          <h2>{t("policies.effectiveLimits")}</h2>
           <div className="stat-tile-grid">
             <div className="stat-tile">
-              <span className="stat-tile-label">Budget</span>
+              <span className="stat-tile-label">{t("policies.budget")}</span>
               <strong className="stat-tile-value">{budgetDisplay}</strong>
             </div>
             <div className="stat-tile">
-              <span className="stat-tile-label">Requests / min (RPM)</span>
+              <span className="stat-tile-label">
+                {t("common.requestsMinRpm")}
+              </span>
               <strong className="stat-tile-value">{rpmDisplay}</strong>
             </div>
             <div className="stat-tile">
-              <span className="stat-tile-label">Concurrency limit</span>
+              <span className="stat-tile-label">
+                {t("policies.concurrencyLimit")}
+              </span>
               <strong className="stat-tile-value">{concurrencyDisplay}</strong>
             </div>
             <div className="stat-tile">
-              <span className="stat-tile-label">Token / Request cap</span>
+              <span className="stat-tile-label">
+                {t("policies.tokenRequestCap")}
+              </span>
               <strong className="stat-tile-value">{tokenCapDisplay}</strong>
             </div>
           </div>
         </article>
 
         <article className="surface-card">
-          <h2>Access &amp; routing rules</h2>
+          <h2>{t("policies.accessAndRoutingRules")}</h2>
           <dl className="kv-compact">
             <div className="kv-row">
-              <dt>Allowed models</dt>
+              <dt>{t("policies.allowedModels")}</dt>
               <dd className="pill-list">
                 {allowedModels.length > 0 ? (
                   allowedModels.map((m) => <Badge key={m}>{m}</Badge>)
                 ) : (
-                  <Badge>All workspace aliases</Badge>
+                  <Badge>{t("policies.allWorkspaceAliases")}</Badge>
                 )}
               </dd>
             </div>
             <div className="kv-row">
-              <dt>Allowed providers</dt>
+              <dt>{t("policies.allowedProviders")}</dt>
               <dd className="pill-list">
                 {allowedProviders.length > 0 ? (
                   allowedProviders.map((p) => <Badge key={p}>{p}</Badge>)
                 ) : (
-                  <Badge>All configured providers</Badge>
+                  <Badge>{t("policies.allConfiguredProviders")}</Badge>
                 )}
               </dd>
             </div>
             <div className="kv-row">
-              <dt>Local-only enforcement</dt>
+              <dt>{t("policies.localOnlyEnforcement")}</dt>
               <dd>
                 <Badge
                   tone={
                     effective.LocalOnly ? BadgeTone.Success : BadgeTone.Neutral
                   }
                 >
-                  {effective.LocalOnly ? "Enabled" : "Disabled"}
+                  {effective.LocalOnly
+                    ? t("policies.enabled")
+                    : t("common.disabled")}
                 </Badge>
               </dd>
             </div>
@@ -760,11 +792,10 @@ export function PoliciesPage({
         </article>
 
         <article className="surface-card">
-          <h2>Content &amp; tool guardrails</h2>
+          <h2>{t("policies.contentAndToolGuardrails")}</h2>
           {guardLayers.length === 0 ? (
             <p className="caption mt-sm">
-              No custom content or tool guard rules are configured for this
-              scope.
+              {t("policies.noCustomContentOrTool")}
             </p>
           ) : (
             guardLayers.map((layer, layerIndex) => (
@@ -777,7 +808,7 @@ export function PoliciesPage({
                       <dd className="pill-list">
                         {setting.entries.length === 0 ? (
                           <Badge tone={BadgeTone.Warning}>
-                            None: all tool calls are denied
+                            {t("policies.noneAllToolCallsAre")}
                           </Badge>
                         ) : (
                           setting.entries.map((entry, entryIndex) => (
@@ -796,10 +827,10 @@ export function PoliciesPage({
         </article>
 
         <article className="surface-card">
-          <h2>Queue &amp; priority</h2>
+          <h2>{t("policies.queueAndPriority")}</h2>
           <dl className="kv-compact">
             <div className="kv-row">
-              <dt>Priority classes</dt>
+              <dt>{t("policies.priorityClasses")}</dt>
               <dd className="pill-list">
                 {priorities.length > 0 ? (
                   priorities.map((p, i) => (
@@ -811,25 +842,25 @@ export function PoliciesPage({
                     </Badge>
                   ))
                 ) : (
-                  <Badge>Default</Badge>
+                  <Badge>{t("policies.default")}</Badge>
                 )}
               </dd>
             </div>
             <div className="kv-row">
-              <dt>Max queue depth</dt>
+              <dt>{t("policies.maxQueueDepth")}</dt>
               <dd className="tabular">
                 {typeof queue.Depth === "number" && queue.Depth > 0
-                  ? `${formatNumber(queue.Depth)} requests`
-                  : "Default"}
+                  ? t("policies.requests", { depth: formatNumber(queue.Depth) })
+                  : t("policies.default")}
               </dd>
             </div>
             <div className="kv-row">
-              <dt>Queue deadline</dt>
+              <dt>{t("policies.queueDeadline")}</dt>
               <dd className="tabular">
                 {typeof queue.MaxWaitSeconds === "number" &&
                 queue.MaxWaitSeconds > 0
-                  ? `${queue.MaxWaitSeconds} s`
-                  : "Default"}
+                  ? t("policies.s", { maxWaitSeconds: queue.MaxWaitSeconds })
+                  : t("policies.default")}
               </dd>
             </div>
           </dl>
@@ -840,7 +871,10 @@ export function PoliciesPage({
         <div className="card-header-compact">
           <RawJsonDetails
             value={activePolicy}
-            summary={`Inheritance breakdown & Raw JSON (${Math.max(1, inherited.length)} layer${inherited.length <= 1 ? "" : "s"} active)`}
+            summary={plural(
+              "policies.rawJsonLayers",
+              Math.max(1, inherited.length),
+            )}
           />
         </div>
       </article>

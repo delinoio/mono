@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { flushSync } from "react-dom";
+import { t } from "./i18n";
 import {
   execute,
   friendly,
@@ -11,30 +12,32 @@ import {
 import { SignInCapabilities, SignInTopBar } from "./welcome";
 import { Workspace } from "./workspace";
 
+const exampleEmail = "owner@example.org";
+
 const modes = {
   login: [
-    "Sign in",
-    "Route across providers, enforce budgets, and trace requests locally without collecting conversations.",
-    "Email address",
-    "owner@example.org",
+    "signIn.signInTitle",
+    "signIn.signInHint",
+    "signIn.signInField",
+    exampleEmail,
   ],
   "oidc.login": [
-    "Use OIDC",
-    "Enter the ID token from your configured identity provider.",
-    "ID token",
-    "Paste your ID token",
+    "signIn.oidcTitle",
+    "signIn.oidcHint",
+    "signIn.oidcField",
+    "signIn.oidcPlaceholder",
   ],
   accept: [
-    "Accept invitation",
-    "Choose a password of at least 12 characters.",
-    "Invitation token",
-    "Paste your invitation token",
+    "signIn.acceptTitle",
+    "signIn.acceptHint",
+    "signIn.acceptField",
+    "signIn.acceptPlaceholder",
   ],
   reset: [
-    "Reset password",
-    "Use the recovery token from your installation owner. Choose at least 12 characters.",
-    "Recovery token",
-    "Paste your recovery token",
+    "signIn.resetTitle",
+    "signIn.resetHint",
+    "signIn.resetField",
+    "signIn.resetPlaceholder",
   ],
 } as const;
 type Mode = keyof typeof modes;
@@ -58,7 +61,7 @@ function SignIn({
   const primaryFlow = mode === "login" || mode === "oidc.login";
 
   useEffect(() => {
-    document.title = "Delino Gateway console";
+    document.title = t("signIn.delinoGatewayConsole");
     return () => request.current?.abort();
   }, []);
 
@@ -108,20 +111,20 @@ function SignIn({
                 className="text-link back-link"
                 onClick={() => switchMode("login")}
               >
-                ← Back to sign in
+                {t("signIn.backToSignIn")}
               </button>
             )}
             <div className="access-header">
               <h1 id="entry-title">
-                {primaryFlow ? "Sign in to Delino Gateway" : label}
+                {primaryFlow ? t("signIn.signInToDelinoGateway") : t(label)}
               </h1>
-              <p id="hint">{hint}</p>
+              <p id="hint">{t(hint)}</p>
             </div>
             {primaryFlow && (
               <div
                 id="access-modes"
                 role="group"
-                aria-label="Authentication mode"
+                aria-label={t("signIn.authenticationMode")}
                 hidden={pending}
               >
                 <button
@@ -130,7 +133,7 @@ function SignIn({
                   aria-pressed={login}
                   onClick={() => switchMode("login")}
                 >
-                  Password
+                  {t("signIn.password")}
                 </button>
                 <button
                   type="button"
@@ -144,12 +147,14 @@ function SignIn({
             )}
             <form key={mode} id="signin" method="post" onSubmit={submit}>
               <label>
-                <span>{field}</span>
+                <span>{t(field)}</span>
                 <input
                   ref={user}
                   name={login ? "Email" : "Token"}
                   type={login ? "email" : "password"}
-                  placeholder={placeholder}
+                  placeholder={
+                    placeholder === exampleEmail ? placeholder : t(placeholder)
+                  }
                   autoComplete={login ? "username" : "off"}
                   required
                   autoFocus
@@ -157,7 +162,9 @@ function SignIn({
               </label>
               {mode !== "oidc.login" && (
                 <div className="field-group">
-                  <label htmlFor="signin-password">Password</label>
+                  <label htmlFor="signin-password">
+                    {t("signIn.password")}
+                  </label>
                   <div className="password-wrap">
                     <input
                       id="signin-password"
@@ -165,7 +172,9 @@ function SignIn({
                       name="Password"
                       type={showPassword ? "text" : "password"}
                       placeholder={
-                        login ? "Enter your password" : "At least 12 characters"
+                        login
+                          ? t("signIn.enterYourPassword")
+                          : t("signIn.atLeast12Characters")
                       }
                       autoComplete={login ? "current-password" : "new-password"}
                       minLength={login ? 1 : 12}
@@ -174,7 +183,7 @@ function SignIn({
                     <button
                       type="button"
                       className="password-toggle"
-                      aria-label="Show password"
+                      aria-label={t("signIn.showPassword")}
                       aria-pressed={showPassword}
                       onClick={() => setShowPassword((value) => !value)}
                     >
@@ -195,7 +204,7 @@ function SignIn({
               )}
               {pending && (
                 <p className="notice notice-info" role="status">
-                  Signing in…
+                  {t("signIn.signingIn")}
                 </p>
               )}
               {!pending && notice && (
@@ -204,7 +213,7 @@ function SignIn({
                 </p>
               )}
               <button className="primary full" disabled={pending}>
-                {pending ? "Signing in…" : label}
+                {pending ? t("signIn.signingIn") : t(label)}
               </button>
             </form>
             {primaryFlow && !pending && (
@@ -214,14 +223,14 @@ function SignIn({
                   className="text-link"
                   onClick={() => switchMode("accept")}
                 >
-                  Accept an invitation token
+                  {t("signIn.acceptAnInvitationToken")}
                 </button>
                 <button
                   type="button"
                   className="text-link"
                   onClick={() => switchMode("reset")}
                 >
-                  Reset password with recovery token
+                  {t("signIn.resetPasswordWithRecoveryToken")}
                 </button>
               </div>
             )}
@@ -274,9 +283,7 @@ export function Console() {
     try {
       await execute(session, "session.revoke", { ID: session.ID });
     } catch (error) {
-      setNotice(
-        "Local session cleared. Server revocation failed. " + friendly(error),
-      );
+      setNotice(t("signIn.revocationFailed", { reason: friendly(error) }));
     } finally {
       setSigningOut(false);
     }
@@ -287,7 +294,7 @@ export function Console() {
     return (
       <main className="signing-out-screen">
         <p className="signing-out-card" role="status">
-          Signing out…
+          {t("signIn.signingOut")}
         </p>
       </main>
     );

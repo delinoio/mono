@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { type MessageKey, t } from "./i18n";
 import { display, isSecretKey, secretMask, type Values } from "./operations";
 
 const usd = new Intl.NumberFormat("en-US", {
@@ -76,33 +77,46 @@ export function formatDateShort(value: unknown): string {
   });
 }
 
-export function formatRelativeTime(value: unknown): string {
-  if (isZeroTime(value)) return "Never";
+/** `inline` gives the form for the middle of a sentence. */
+export function formatRelativeTime(value: unknown, inline = false): string {
+  if (isZeroTime(value)) return t("time.never");
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return String(value);
   const diffMs = Date.now() - date.getTime();
   const absSec = Math.round(Math.abs(diffMs) / 1000);
-  if (absSec < 60) return diffMs >= 0 ? "Just now" : "In <1m";
+  if (absSec < 60)
+    return diffMs < 0
+      ? t("time.withinMinute")
+      : t(inline ? "time.justNowInline" : "time.justNow");
   const mins = Math.round(absSec / 60);
-  if (mins < 60) return diffMs >= 0 ? `${mins}m ago` : `In ${mins}m`;
+  if (mins < 60)
+    return t(diffMs >= 0 ? "time.minutesAgo" : "time.inMinutes", {
+      count: mins,
+    });
   const hours = Math.round(mins / 60);
-  if (hours < 24) return diffMs >= 0 ? `${hours}h ago` : `In ${hours}h`;
+  if (hours < 24)
+    return t(diffMs >= 0 ? "time.hoursAgo" : "time.inHours", {
+      count: hours,
+    });
   const days = Math.round(hours / 24);
-  if (days < 30) return diffMs >= 0 ? `${days}d ago` : `In ${days}d`;
+  if (days < 30)
+    return t(diffMs >= 0 ? "time.daysAgo" : "time.inDays", {
+      count: days,
+    });
   return formatDateShort(value);
 }
 
 export function formatDuration(ms: unknown): string {
   if (typeof ms !== "number" || Number.isNaN(ms)) return "—";
-  if (ms >= 1000) return `${ms.toLocaleString("en-US")} ms`;
-  return `${Math.round(ms)} ms`;
+  if (ms >= 1000) return t("common.ms", { value: ms.toLocaleString("en-US") });
+  return t("common.msValue", { ms: Math.round(ms) });
 }
 
 export function formatCell(key: string, value: unknown): string {
   if (value == null || value === "" || isZeroTime(value)) return "—";
   if (key === "MicroUSD" && typeof value === "number")
     return formatMicroUSD(value);
-  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "boolean") return t(value ? "common.yes" : "common.no");
   if (Array.isArray(value)) return String(value.length);
   if (typeof value === "object") return display(value);
   return String(value);
@@ -150,6 +164,20 @@ export function statusTone(status: string): BadgeTone {
     return BadgeTone.Accent;
   }
   return BadgeTone.Neutral;
+}
+
+const healthLabels: Record<string, MessageKey | undefined> = {
+  healthy: "health.healthy",
+  degraded: "health.degraded",
+  stale: "health.stale",
+  unhealthy: "health.unhealthy",
+  unknown: "health.unknown",
+};
+
+/** The name of a health state. A state that the console does not know stays as received. */
+export function healthLabel(health: string): string {
+  const label = healthLabels[health.toLowerCase()];
+  return label ? t(label) : health.charAt(0).toUpperCase() + health.slice(1);
 }
 
 export function redactValue<T>(value: T): T {

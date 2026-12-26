@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { type MessageKey, t } from "./i18n";
 
 // The parts of `account.usage`, `pool.list` and `catalog.search` that the
 // Accounts page and its forms read.
@@ -29,17 +30,17 @@ export enum PoolStrategy {
   Ordered = "ordered",
 }
 
-export const strategyLabels: Record<PoolStrategy, string> = {
-  [PoolStrategy.ResetSoonest]: "Reset soonest first",
-  [PoolStrategy.Balanced]: "Balanced",
-  [PoolStrategy.Ordered]: "Listed order",
+export const strategyLabels: Record<PoolStrategy, MessageKey> = {
+  [PoolStrategy.ResetSoonest]: "accounts.strategyResetSoonest",
+  [PoolStrategy.Balanced]: "accounts.strategyBalanced",
+  [PoolStrategy.Ordered]: "accounts.strategyOrdered",
 };
 
-export const windowLabels: Record<WindowKind, string> = {
-  [WindowKind.FiveHour]: "5-hour",
-  [WindowKind.Daily]: "Daily",
-  [WindowKind.Weekly]: "Weekly",
-  [WindowKind.Monthly]: "Monthly",
+export const windowLabels: Record<WindowKind, MessageKey> = {
+  [WindowKind.FiveHour]: "accounts.windowFiveHour",
+  [WindowKind.Daily]: "accounts.windowDaily",
+  [WindowKind.Weekly]: "accounts.windowWeekly",
+  [WindowKind.Monthly]: "accounts.windowMonthly",
 };
 
 export interface UsageWindow {
@@ -138,9 +139,13 @@ export function formatRenewal(value: string): string {
 export function formatWait(value: string, now: number): string {
   const date = new Date(value);
   const minutes = Math.ceil((date.getTime() - now) / 60_000);
-  if (minutes <= 0) return "now";
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  if (minutes <= 0) return t("time.now");
+  if (minutes < 60) return t("time.minutes", { minutes });
+  if (minutes < 24 * 60)
+    return t("time.hoursMinutes", {
+      hours: Math.floor(minutes / 60),
+      minutes: minutes % 60,
+    });
   // The name of a day is ambiguous from the same weekday of the next week.
   if (minutes < 6 * 24 * 60)
     return date.toLocaleDateString(undefined, { weekday: "short" });

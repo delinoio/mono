@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { OperationDialog, type DialogView } from "./dialog";
+import { type MessageKey, t } from "./i18n";
 import {
   execute,
   friendly,
   getHost,
   ManagementError,
   pageDefinition,
+  pageLabel,
   type Directory,
   type Page,
   type Session,
@@ -29,22 +31,22 @@ interface Props {
   onReset: (notice?: string) => void;
 }
 
-const navGroups: { label?: string; items: Page[] }[] = [
+const navGroups: { label?: MessageKey; items: Page[] }[] = [
   { items: ["Overview"] },
   {
-    label: "Routing",
+    label: "nav.routing",
     items: ["Providers", "Provider keys", "Accounts", "Models", "Aliases"],
   },
   {
-    label: "Access & Policy",
+    label: "nav.accessPolicy",
     items: ["Virtual keys", "Policies"],
   },
   {
-    label: "Observability",
+    label: "nav.observability",
     items: ["Usage", "Requests", "Agent runs", "Health"],
   },
   {
-    label: "Administration",
+    label: "nav.administration",
     items: ["Access", "Configuration", "Installations"],
   },
 ];
@@ -172,7 +174,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   }, []);
 
   useEffect(() => {
-    document.title = page + " · Delino Gateway";
+    document.title = pageLabel(page) + " · Delino Gateway";
     document.getElementById("title")?.focus();
   }, [page, snapshot?.updated]);
 
@@ -249,15 +251,17 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     !workspace &&
     method !== "identity.list";
   const activity = loading
-    ? "Loading " + page.toLowerCase() + "…"
+    ? t("workspace.loadingPage", { page: pageLabel(page) })
     : stale && snapshot?.updated
-      ? "Stale data. Refresh to check for changes."
+      ? t("workspace.staleDataRefreshToCheck")
       : problem
         ? ""
         : noWorkspace
-          ? "No workspace selected. Open Access to view your teams and available actions."
+          ? t("workspace.noWorkspaceSelectedOpenAccess")
           : snapshot?.updated
-            ? "Updated " + snapshot.updated.toLocaleTimeString()
+            ? t("workspace.updatedAt", {
+                time: snapshot.updated.toLocaleTimeString(),
+              })
             : "";
 
   const statusTone = loading
@@ -279,18 +283,18 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
           document.getElementById("title")?.focus();
         }}
       >
-        Skip to content
+        {t("workspace.skipToContent")}
       </a>
       <header className="topbar">
         <div className="topbar-left">
           <Brand />
           <div className="workspace-picker">
             <label className="workspace-picker-label" htmlFor="workspace">
-              Workspace
+              {t("workspace.workspace")}
             </label>
             <select
               id="workspace"
-              aria-label="Workspace"
+              aria-label={t("workspace.workspace")}
               value={workspace}
               onChange={(event) => {
                 selection.current = event.target.value;
@@ -321,11 +325,11 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
             <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6" />
             </svg>
-            Refresh
+            {t("workspace.refresh")}
           </button>
           {host && (
             <a className="topbar-link" href={host.accountUrl}>
-              Account
+              {t("common.account")}
             </a>
           )}
           {!host && actorDisplay && (
@@ -335,7 +339,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
               </span>
               <span className="actor-id">{actorDisplay}</span>
               {directory?.InstallationOwner && (
-                <span className="actor-role-badge">Owner</span>
+                <span className="actor-role-badge">{t("common.owner")}</span>
               )}
             </div>
           )}
@@ -345,17 +349,17 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
             className="secondary small"
             onClick={onSignOut}
           >
-            Sign out
+            {t("workspace.signOut")}
           </button>
         </div>
       </header>
       <div className="app-body">
         <aside className="app-sidebar">
-          <nav className="sidebar-nav" aria-label="Workspace">
+          <nav className="sidebar-nav" aria-label={t("workspace.workspace")}>
             {offeredNavGroups().map((group, groupIndex) => (
               <div className="nav-group" key={group.label ?? groupIndex}>
                 {group.label && (
-                  <span className="nav-group-label">{group.label}</span>
+                  <span className="nav-group-label">{t(group.label)}</span>
                 )}
                 {group.items.map((name) => (
                   <button
@@ -367,7 +371,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d={pageDefinition(name)![2]} />
                     </svg>
-                    <span>{name}</span>
+                    <span>{pageLabel(name)}</span>
                   </button>
                 ))}
               </div>
@@ -386,9 +390,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
                 <div className="page-header">
                   <div className="page-title-group">
                     <h1 id="title" tabIndex={-1}>
-                      {page}
+                      {pageLabel(page)}
                     </h1>
-                    <p id="description">{description}</p>
+                    <p id="description">{t(description)}</p>
                   </div>
                 </div>
                 <LoadingSkeleton overview={page === "Overview"} />
@@ -398,21 +402,21 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
                 <div className="page-header">
                   <div className="page-title-group">
                     <h1 id="title" tabIndex={-1}>
-                      {page}
+                      {pageLabel(page)}
                     </h1>
-                    <p id="description">{description}</p>
+                    <p id="description">{t(description)}</p>
                   </div>
                 </div>
                 <EmptyState
-                  title="Select or create a workspace"
-                  description="Open Access to view your organizations, teams, personal sessions, or create a workspace."
+                  title={t("workspace.selectOrCreateAWorkspace")}
+                  description={t("workspace.openAccessToViewYour")}
                   action={
                     <button
                       type="button"
                       className="primary"
                       onClick={() => navigate("Access")}
                     >
-                      Open Access
+                      {t("workspace.openAccess")}
                     </button>
                   }
                 />
@@ -437,9 +441,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
               <div className="page-header">
                 <div className="page-title-group">
                   <h1 id="title" tabIndex={-1}>
-                    {page}
+                    {pageLabel(page)}
                   </h1>
-                  <p id="description">{description}</p>
+                  <p id="description">{t(description)}</p>
                 </div>
               </div>
             )}

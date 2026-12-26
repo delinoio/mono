@@ -19,6 +19,7 @@ import {
   ManagementError,
   operationFor,
   operations,
+  pageLabel,
   presetProvider,
   type Action,
   type Field,
@@ -27,6 +28,7 @@ import {
   type Session,
   type Values,
 } from "./operations";
+import { t } from "./i18n";
 import { ResultContent } from "./result";
 import { Badge, RawJsonDetails } from "./ui";
 
@@ -58,10 +60,10 @@ const keyActions: Action[] = [
 ];
 
 const confirmLabels = {
-  "config.apply": "Apply revision",
-  "config.rollback": "Roll back configuration",
-  "backup.restore": "Restore backup",
-};
+  "config.apply": "dialog.applyRevision",
+  "config.rollback": "dialog.rollBack",
+  "backup.restore": "dialog.restoreBackup",
+} as const;
 
 const destructiveMethods = new Set<Method>([
   "provider.delete",
@@ -97,13 +99,14 @@ function isWide(view: DialogView) {
 }
 
 function Input({
-  field: [key, title, kind = "text", preset],
+  field: [key, label, kind = "text", preset],
   initial,
 }: {
   field: Field;
   initial?: string;
 }) {
   const optional = key.endsWith("?");
+  const title = optional ? t("form.optional", { label: t(label) }) : t(label);
   const props = {
     name: key,
     required: !optional,
@@ -113,10 +116,7 @@ function Input({
   if (kind === "check") {
     return (
       <label className="field-check">
-        <span>
-          {title}
-          {optional && " (optional)"}
-        </span>
+        <span>{title}</span>
         <input
           name={key}
           required={!optional}
@@ -128,10 +128,7 @@ function Input({
   }
   return (
     <label>
-      <span>
-        {title}
-        {optional && " (optional)"}
-      </span>
+      <span>{title}</span>
       {Array.isArray(kind) ? (
         <select {...props}>
           {kind.map((value) => (
@@ -300,7 +297,7 @@ function AliasRouteBuilder({
     setLocalError("");
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setLocalError("Check Name.");
+      setLocalError(t("aliasForm.checkName"));
       return;
     }
     const built: Values[] = [];
@@ -310,13 +307,16 @@ function AliasRouteBuilder({
       const target = r[r.Target].trim();
       if (!target || !r.Model.trim()) {
         setLocalError(
-          `Route ${i + 1} requires both ${r.Target} and Upstream model.`,
+          t("dialog.routeIncomplete", {
+            number: i + 1,
+            target: t(pooled ? "dialog.routePool" : "dialog.routeProvider"),
+          }),
         );
         return;
       }
       const ctx = Number(r.Context.trim() || defaultContext[r.Target]);
       if (!Number.isSafeInteger(ctx) || ctx < 0) {
-        setLocalError(`Route ${i + 1} needs a whole number for Context limit.`);
+        setLocalError(t("aliasForm.routeNeedsAWholeNumber", { number: i + 1 }));
         return;
       }
       const entry: Values = {
@@ -330,7 +330,9 @@ function AliasRouteBuilder({
       if (r.Features.trim()) {
         const parts = r.Features.split(",").map((s) => s.trim());
         if (parts.includes("")) {
-          setLocalError(`Remove empty entries in Route ${i + 1} Features.`);
+          setLocalError(
+            t("aliasForm.removeEmptyEntriesInRoute", { number: i + 1 }),
+          );
           return;
         }
         entry.Features = parts;
@@ -350,7 +352,10 @@ function AliasRouteBuilder({
     );
     if (orphaned) {
       setLocalError(
-        `Routing rule ${String(orphaned.Name)} prefers model ${String(orphaned.Model)}. Keep a route with that model.`,
+        t("aliasForm.routingRulePrefersModelKeep", {
+          name: String(orphaned.Name),
+          model: String(orphaned.Model),
+        }),
       );
       return;
     }
@@ -360,7 +365,7 @@ function AliasRouteBuilder({
   return (
     <form autoComplete="off" onSubmit={handleSubmit}>
       <label>
-        <span>Alias name</span>
+        <span>{t("aliasForm.aliasName")}</span>
         <input
           name="Name"
           required
@@ -378,7 +383,9 @@ function AliasRouteBuilder({
                 <Badge
                   tone={index === 0 ? BadgeTone.Accent : BadgeTone.Neutral}
                 >
-                  {index === 0 ? "1 · Primary" : `${index + 1} · Fallback`}
+                  {index === 0
+                    ? t("common.n1Primary")
+                    : t("aliasForm.fallback", { number: index + 1 })}
                 </Badge>
               </div>
               <div className="row">
@@ -388,7 +395,7 @@ function AliasRouteBuilder({
                     className="ghost small"
                     onClick={() => moveRoute(index, -1)}
                   >
-                    Move up
+                    {t("aliasForm.moveUp")}
                   </button>
                 )}
                 {index < routes.length - 1 && (
@@ -397,7 +404,7 @@ function AliasRouteBuilder({
                     className="ghost small"
                     onClick={() => moveRoute(index, 1)}
                   >
-                    Move down
+                    {t("aliasForm.moveDown")}
                   </button>
                 )}
                 {routes.length > 1 && (
@@ -408,27 +415,31 @@ function AliasRouteBuilder({
                       setRoutes((curr) => curr.filter((_, i) => i !== index))
                     }
                   >
-                    Remove
+                    {t("aliasForm.remove")}
                   </button>
                 )}
               </div>
             </div>
             <div className="form-grid-2">
               <label>
-                <span>Route to</span>
+                <span>{t("aliasForm.routeTo")}</span>
                 <select
                   value={route.Target}
                   onChange={(e) =>
                     retarget(index, route, e.target.value as RouteTarget)
                   }
                 >
-                  <option value={RouteTarget.Provider}>Provider</option>
-                  <option value={RouteTarget.Pool}>Account pool</option>
+                  <option value={RouteTarget.Provider}>
+                    {t("common.provider")}
+                  </option>
+                  <option value={RouteTarget.Pool}>
+                    {t("aliasForm.accountPool")}
+                  </option>
                 </select>
               </label>
               {route.Target === RouteTarget.Pool ? (
                 <label>
-                  <span>Pool name</span>
+                  <span>{t("aliasForm.poolName")}</span>
                   <input
                     required
                     spellCheck={false}
@@ -441,7 +452,7 @@ function AliasRouteBuilder({
                 </label>
               ) : (
                 <label>
-                  <span>Provider name</span>
+                  <span>{t("aliasForm.providerName")}</span>
                   <input
                     required
                     spellCheck={false}
@@ -454,7 +465,7 @@ function AliasRouteBuilder({
                 </label>
               )}
               <label>
-                <span>Upstream model</span>
+                <span>{t("aliasForm.upstreamModel")}</span>
                 <input
                   required
                   spellCheck={false}
@@ -467,7 +478,7 @@ function AliasRouteBuilder({
               </label>
               {route.Target === RouteTarget.Provider && (
                 <label>
-                  <span>Provider key name (optional)</span>
+                  <span>{t("aliasForm.providerKeyNameOptional")}</span>
                   <input
                     spellCheck={false}
                     placeholder="prod-openai"
@@ -481,8 +492,8 @@ function AliasRouteBuilder({
               <label>
                 <span>
                   {route.Target === RouteTarget.Pool
-                    ? "Context limit in tokens (0 for the limit of the model)"
-                    : "Context limit in tokens"}
+                    ? t("aliasForm.contextLimitInTokens0")
+                    : t("aliasForm.contextLimitInTokens")}
                 </span>
                 <input
                   type="number"
@@ -495,7 +506,7 @@ function AliasRouteBuilder({
                 />
               </label>
               <label>
-                <span>Input USD per token (optional)</span>
+                <span>{t("aliasForm.inputUsdPerTokenOptional")}</span>
                 <input
                   spellCheck={false}
                   placeholder="0.0000025"
@@ -506,7 +517,7 @@ function AliasRouteBuilder({
                 />
               </label>
               <label>
-                <span>Output USD per token (optional)</span>
+                <span>{t("aliasForm.outputUsdPerTokenOptional")}</span>
                 <input
                   spellCheck={false}
                   placeholder="0.00001"
@@ -519,7 +530,7 @@ function AliasRouteBuilder({
             </div>
             <div className="form-grid-2">
               <label>
-                <span>Features, comma-separated (optional)</span>
+                <span>{t("aliasForm.featuresCommaSeparatedOptional")}</span>
                 <input
                   spellCheck={false}
                   placeholder="tools, vision"
@@ -530,7 +541,7 @@ function AliasRouteBuilder({
                 />
               </label>
               <label className="field-check">
-                <span>This model is free (optional)</span>
+                <span>{t("aliasForm.thisModelIsFreeOptional")}</span>
                 <input
                   type="checkbox"
                   checked={route.Free}
@@ -549,7 +560,7 @@ function AliasRouteBuilder({
           className="secondary small"
           onClick={() => setRoutes((curr) => [...curr, emptyRoute()])}
         >
-          + Add fallback route
+          {t("aliasForm.addFallbackRoute")}
         </button>
       </div>
       {localError && (
@@ -565,10 +576,10 @@ function AliasRouteBuilder({
           disabled={pending}
           onClick={onCancel}
         >
-          Cancel
+          {t("common.cancel")}
         </button>
         <button className="primary" disabled={pending}>
-          Bind alias
+          {t("common.bindAlias")}
         </button>
       </div>
     </form>
@@ -604,26 +615,28 @@ function CredentialForm({
       onSubmitParams(params);
     } catch (error) {
       setLocalError(
-        error instanceof Error ? error.message : "Check your input.",
+        error instanceof Error
+          ? error.message
+          : t("credentialForm.checkYourInput"),
       );
     }
   }
 
   return (
     <form autoComplete="off" onSubmit={handleSubmit}>
-      <p className="dialog-help">{operationFor("credential.set").help}</p>
+      <p className="dialog-help">{helpOf("credential.set")}</p>
       <div className="form-grid-2">
         <Input
-          field={["Provider", "Provider name"]}
+          field={["Provider", "field.providerName"]}
           initial={initial?.Provider}
         />
-        <Input field={["Name", "Name"]} initial={initial?.Name} />
+        <Input field={["Name", "common.name"]} initial={initial?.Name} />
       </div>
       {!getHost() && (
         <div
           className="segmented-inline"
           role="group"
-          aria-label="Credential source"
+          aria-label={t("credentialForm.credentialSource")}
         >
           <button
             type="button"
@@ -633,7 +646,7 @@ function CredentialForm({
             aria-pressed={sourceMode === "secret"}
             onClick={() => setSourceMode("secret")}
           >
-            Direct secret
+            {t("credentialForm.directSecret")}
           </button>
           <button
             type="button"
@@ -643,13 +656,13 @@ function CredentialForm({
             aria-pressed={sourceMode === "ref"}
             onClick={() => setSourceMode("ref")}
           >
-            Secret reference
+            {t("credentialForm.secretReference")}
           </button>
         </div>
       )}
       {sourceMode === "secret" ? (
         <label>
-          <span>New secret</span>
+          <span>{t("credentialForm.newSecret")}</span>
           <input
             name="Secret?"
             type="password"
@@ -660,7 +673,7 @@ function CredentialForm({
         </label>
       ) : (
         <label>
-          <span>Secret reference</span>
+          <span>{t("credentialForm.secretReference")}</span>
           <input
             name="Ref?"
             type="text"
@@ -671,34 +684,28 @@ function CredentialForm({
         </label>
       )}
       <details className="raw-details">
-        <summary>
-          Optional account, quota group &amp; scope restrictions
-        </summary>
+        <summary>{t("credentialForm.optionalAccountQuotaGroupAnd")}</summary>
         <div className="section-stack">
           <div className="form-grid-2">
             <Input
-              field={["Account?", "Upstream account"]}
+              field={["Account?", "field.upstreamAccount"]}
               initial={initial?.["Account?"]}
             />
             <Input
-              field={["QuotaGroup?", "Shared quota group"]}
+              field={["QuotaGroup?", "field.sharedQuotaGroup"]}
               initial={initial?.["QuotaGroup?"]}
             />
           </div>
           <Input
-            field={["Users?", "Allowed user IDs, comma-separated", "list"]}
+            field={["Users?", "field.allowedUserIdsCommaSeparated", "list"]}
             initial={initial?.["Users?"]}
           />
           <Input
-            field={[
-              "Keys?",
-              "Allowed virtual key IDs, comma-separated",
-              "list",
-            ]}
+            field={["Keys?", "field.allowedVirtualKeyIdsComma", "list"]}
             initial={initial?.["Keys?"]}
           />
           <Input
-            field={["Models?", "Allowed models, comma-separated", "list"]}
+            field={["Models?", "field.allowedModelsCommaSeparated", "list"]}
             initial={initial?.["Models?"]}
           />
         </div>
@@ -717,10 +724,10 @@ function CredentialForm({
           disabled={pending}
           onClick={onCancel}
         >
-          Cancel
+          {t("common.cancel")}
         </button>
         <button className="primary" disabled={pending}>
-          Save provider key
+          {t("credentialForm.saveProviderKey")}
         </button>
       </div>
     </form>
@@ -761,7 +768,7 @@ function PolicyForm({
     event.preventDefault();
     setLocalError("");
     if (!confirmed) {
-      setLocalError("Check Replace the selected policy.");
+      setLocalError(t("policyForm.checkReplaceTheSelectedPolicy"));
       return;
     }
     try {
@@ -783,7 +790,7 @@ function PolicyForm({
           if (raw.trim() !== "") {
             const n = Number(raw.trim());
             if (!Number.isSafeInteger(n) || n < 0)
-              throw Error(`Enter a whole number for ${k}.`);
+              throw Error(t("policyForm.enterAWholeNumberFor", { field: k }));
             Limits[k] = n;
           }
         }
@@ -806,21 +813,23 @@ function PolicyForm({
       onSubmitParams(params);
     } catch (error) {
       setLocalError(
-        error instanceof Error ? error.message : "Check the JSON values.",
+        error instanceof Error
+          ? error.message
+          : t("policyForm.checkTheJsonValues"),
       );
     }
   }
 
   return (
     <form autoComplete="off" onSubmit={handleSubmit}>
-      <p className="dialog-help">{operations["policy.set"].help}</p>
+      <p className="dialog-help">{helpOf("policy.set")}</p>
       <div className="heading">
         <label className="grow">
-          <span>Virtual key ID (optional — blank for workspace policy)</span>
+          <span>{t("policyForm.virtualKeyIdOptionalBlank")}</span>
           <input
             name="Key?"
             spellCheck={false}
-            placeholder="Leave blank for workspace default"
+            placeholder={t("policyForm.leaveBlankForWorkspaceDefault")}
             value={keyId}
             onChange={(e) => setKeyId(e.target.value)}
           />
@@ -828,7 +837,7 @@ function PolicyForm({
         <div
           className="segmented-inline"
           role="group"
-          aria-label="Policy editor mode"
+          aria-label={t("policyForm.policyEditorMode")}
         >
           <button
             type="button"
@@ -836,7 +845,7 @@ function PolicyForm({
             aria-pressed={!advanced}
             onClick={() => setAdvanced(false)}
           >
-            Guided
+            {t("policyForm.guided")}
           </button>
           <button
             type="button"
@@ -844,7 +853,7 @@ function PolicyForm({
             aria-pressed={advanced}
             onClick={() => setAdvanced(true)}
           >
-            Advanced JSON
+            {t("policyForm.advancedJson")}
           </button>
         </div>
       </div>
@@ -853,7 +862,7 @@ function PolicyForm({
         <>
           <div className="form-grid-3">
             <label>
-              <span>Budget (micro-USD)</span>
+              <span>{t("policyForm.budgetMicroUsd")}</span>
               <input
                 type="number"
                 min={0}
@@ -862,7 +871,7 @@ function PolicyForm({
               />
             </label>
             <label>
-              <span>Requests / min (RPM)</span>
+              <span>{t("common.requestsMinRpm")}</span>
               <input
                 type="number"
                 min={0}
@@ -871,7 +880,7 @@ function PolicyForm({
               />
             </label>
             <label>
-              <span>Concurrency</span>
+              <span>{t("policyForm.concurrency")}</span>
               <input
                 type="number"
                 min={0}
@@ -882,21 +891,21 @@ function PolicyForm({
           </div>
           <div className="form-grid-2">
             <label>
-              <span>Request cap (optional)</span>
+              <span>{t("policyForm.requestCapOptional")}</span>
               <input
                 type="number"
                 min={0}
-                placeholder="Unlimited"
+                placeholder={t("common.unlimited")}
                 value={requestsCap}
                 onChange={(e) => setRequestsCap(e.target.value)}
               />
             </label>
             <label>
-              <span>Token cap (optional)</span>
+              <span>{t("policyForm.tokenCapOptional")}</span>
               <input
                 type="number"
                 min={0}
-                placeholder="Unlimited"
+                placeholder={t("common.unlimited")}
                 value={tokensCap}
                 onChange={(e) => setTokensCap(e.target.value)}
               />
@@ -904,7 +913,7 @@ function PolicyForm({
           </div>
           <div className="form-grid-2">
             <label>
-              <span>Allowed models, comma-separated (optional)</span>
+              <span>{t("policyForm.allowedModelsCommaSeparatedOptional")}</span>
               <input
                 spellCheck={false}
                 placeholder="coding-primary, fast-triage"
@@ -913,7 +922,9 @@ function PolicyForm({
               />
             </label>
             <label>
-              <span>Allowed providers, comma-separated (optional)</span>
+              <span>
+                {t("policyForm.allowedProvidersCommaSeparatedOptional")}
+              </span>
               <input
                 spellCheck={false}
                 placeholder="openai, anthropic"
@@ -923,7 +934,7 @@ function PolicyForm({
             </label>
           </div>
           <label>
-            <span>Content and tool rules (JSON)</span>
+            <span>{t("policyForm.contentAndToolRulesJson")}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -935,7 +946,7 @@ function PolicyForm({
       ) : (
         <>
           <label>
-            <span>Limits (JSON)</span>
+            <span>{t("policyForm.limitsJson")}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -944,7 +955,7 @@ function PolicyForm({
             />
           </label>
           <label>
-            <span>Access rules (JSON)</span>
+            <span>{t("policyForm.accessRulesJson")}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -953,7 +964,7 @@ function PolicyForm({
             />
           </label>
           <label>
-            <span>Content and tool rules (JSON)</span>
+            <span>{t("policyForm.contentAndToolRulesJson")}</span>
             <textarea
               className="code-input"
               spellCheck={false}
@@ -965,7 +976,7 @@ function PolicyForm({
       )}
 
       <label className="field-check">
-        <span>Replace the selected policy</span>
+        <span>{t("policyForm.replaceTheSelectedPolicy")}</span>
         <input
           type="checkbox"
           required
@@ -986,10 +997,10 @@ function PolicyForm({
           disabled={pending}
           onClick={onCancel}
         >
-          Cancel
+          {t("common.cancel")}
         </button>
         <button className="primary" disabled={pending}>
-          Replace policy
+          {t("common.replacePolicy")}
         </button>
       </div>
     </form>
@@ -1054,7 +1065,7 @@ function RowInspector({
                   })
                 }
               >
-                {operations[action].title}
+                {t(operations[action].title)}
               </button>
             ))}
         </div>
@@ -1071,7 +1082,7 @@ function RowInspector({
       )}
       {versions.length > 0 && (
         <div className="section-stack">
-          <h3>Key versions ({versions.length})</h3>
+          <h3>{t("dialog.keyVersions", { count: versions.length })}</h3>
           <div className="version-list">
             {versions.map((ver, idx) => {
               const verId = String(ver.ID ?? idx);
@@ -1085,7 +1096,7 @@ function RowInspector({
                     <Badge
                       tone={revoked ? BadgeTone.Danger : BadgeTone.Success}
                     >
-                      {revoked ? "Revoked" : "Active"}
+                      {revoked ? t("common.revoked") : t("common.active")}
                     </Badge>
                     {!revoked && canOperate("key.revoke", permissions) && (
                       <button
@@ -1101,7 +1112,7 @@ function RowInspector({
                           })
                         }
                       >
-                        Revoke version
+                        {t("dialog.revokeVersion")}
                       </button>
                     )}
                   </div>
@@ -1111,7 +1122,7 @@ function RowInspector({
           </div>
         </div>
       )}
-      <RawJsonDetails value={row} summary="View raw JSON" />
+      <RawJsonDetails value={row} summary={t("dialog.viewRawJson")} />
     </div>
   );
 }
@@ -1144,14 +1155,20 @@ function oneTime(method: Method) {
   ].includes(method);
 }
 
+function helpOf(action: Action) {
+  const { help } = operationFor(action);
+  return help && t(help);
+}
+
 function title(view: DialogView) {
-  if ("row" in view) return String(view.row.Name || view.row.ID || view.page);
+  if ("row" in view)
+    return String(view.row.Name || view.row.ID || pageLabel(view.page));
   if ("action" in view)
-    return view.initial?.Title ?? operations[view.action].title;
-  if (oneTime(view.method)) return "Copy your token now";
+    return view.initial?.Title ?? t(operations[view.action].title);
+  if (oneTime(view.method)) return t("dialog.copyYourTokenNow");
   return view.method === "config.apply" || view.applied
-    ? "Result"
-    : operations[view.method].title;
+    ? t("dialog.result")
+    : t(operations[view.method].title);
 }
 
 interface Props {
@@ -1246,13 +1263,15 @@ export function OperationDialog({
             : params,
       );
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Check your input.");
+      setNotice(
+        error instanceof Error ? error.message : t("dialog.checkYourInput"),
+      );
     }
   }
 
   const statusFeedback = pending ? (
     <p className="notice notice-info" role="status">
-      Waiting for a response…
+      {t("dialog.waitingForAResponse")}
     </p>
   ) : notice ? (
     <p className="notice" role="alert">
@@ -1273,7 +1292,7 @@ export function OperationDialog({
           id="close"
           type="button"
           className="ghost small"
-          aria-label="Close"
+          aria-label={t("dialog.close")}
           onClick={() => dialog.current?.close()}
         >
           <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -1344,8 +1363,8 @@ export function OperationDialog({
             />
           ) : (
             <form key={view.action} autoComplete="off" onSubmit={submit}>
-              {operationFor(view.action).help && (
-                <p className="dialog-help">{operationFor(view.action).help}</p>
+              {helpOf(view.action) && (
+                <p className="dialog-help">{helpOf(view.action)}</p>
               )}
               {operationFor(view.action).fields.map((field) => (
                 <Input
@@ -1362,7 +1381,7 @@ export function OperationDialog({
                   disabled={pending}
                   onClick={() => dialog.current?.close()}
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button
                   className={
@@ -1370,7 +1389,7 @@ export function OperationDialog({
                   }
                   disabled={pending}
                 >
-                  {operations[view.action].title}
+                  {t(operations[view.action].title)}
                 </button>
               </div>
             </form>
@@ -1378,7 +1397,11 @@ export function OperationDialog({
         {"result" in view && (
           <>
             <div className="result-meta">
-              <Badge mono>Request ID {view.result.id || "unavailable"}</Badge>
+              <Badge mono>
+                {t("dialog.requestId", {
+                  id: view.result.id || t("dialog.unavailable"),
+                })}
+              </Badge>
             </div>
             <ResultContent
               method={view.method}
@@ -1399,7 +1422,7 @@ export function OperationDialog({
                   disabled={pending}
                   onClick={() => dialog.current?.close()}
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button
                   id="confirm"
@@ -1410,7 +1433,7 @@ export function OperationDialog({
                     perform(confirmation.method, confirmation.params)
                   }
                 >
-                  {confirmLabels[confirmation.method]}
+                  {t(confirmLabels[confirmation.method])}
                 </button>
               </div>
             )}
