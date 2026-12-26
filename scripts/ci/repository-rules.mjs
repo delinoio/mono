@@ -124,6 +124,10 @@ const SpdxExtensions = new Set([
   ".m",
 ]);
 
+// The license identifier at the start of a comment, after its comment marker.
+const SpdxHeaderPattern =
+  /^\s*(?:\/\/[/!]*|\/\*[*!]*|#+|\*)?\s*SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)/;
+
 // Generated files that carry no header of their own.
 const GeneratedSourcePattern = /(\.pb\.go|\.connect\.go|_pb\.ts)$/;
 
@@ -1208,6 +1212,18 @@ export function checkSkillInvocationPolicy(repo) {
   return problems;
 }
 
+// The license that the header of a source file declares, or undefined. Only a
+// comment in the first five lines is a header, so the same text in a string
+// literal or in code does not count.
+function spdxHeaderLicense(text, extension) {
+  for (const [line, comment] of commentLines(text, extension)) {
+    if (line > 5) break;
+    const match = SpdxHeaderPattern.exec(comment);
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
 export function checkSpdxHeaders(repo) {
   const problems = [];
   for (const path of repo.files) {
@@ -1217,23 +1233,22 @@ export function checkSpdxHeaders(repo) {
     )
       continue;
     if (path.startsWith(".agents/skills/")) continue;
-    const head = repo.read(path).split("\n", 5).join("\n");
-    const match = /SPDX-License-Identifier:\s*([A-Za-z0-9.+-]+)/.exec(head);
+    const license = spdxHeaderLicense(repo.read(path), extensionOf(path));
     const expected = licenseZone(path);
-    if (!match) {
+    if (license === undefined) {
       problems.push(
         problem(
           RuleKind.SpdxHeader,
           path,
-          `add an \`SPDX-License-Identifier: ${expected}\` header in the first five lines`,
+          `add an \`SPDX-License-Identifier: ${expected}\` header comment in the first five lines`,
         ),
       );
-    } else if (match[1] !== expected) {
+    } else if (license !== expected) {
       problems.push(
         problem(
           RuleKind.SpdxHeader,
           path,
-          `has ${match[1]} but its directory is ${expected}; moving code between license zones needs an explicit relicensing decision`,
+          `has ${license} but its directory is ${expected}; moving code between license zones needs an explicit relicensing decision`,
         ),
       );
     }

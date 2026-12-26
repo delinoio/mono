@@ -991,6 +991,51 @@ test("SPDX headers match the license zone", (t) => {
   ]);
 });
 
+test("only a comment in the first five lines is an SPDX header", (t) => {
+  const marker = "SPDX-License-Identifier: Apache-2.0";
+  const missing = fixture(t, {
+    "apps/demo/string.ts": `const value = "${marker}";\n`,
+    "apps/demo/comment-like-string.ts": `const value = "// ${marker}";\n`,
+    "apps/demo/template.ts": `const value = \`\n// ${marker}\n\`;\n`,
+    "apps/demo/prose.ts": `// The check reads "${marker}".\n`,
+    "apps/demo/raw.go": `package demo\n\nvar value = \`\n// ${marker}\n\`\n`,
+    "apps/demo/heredoc.sh": `#!/usr/bin/env bash\ncat <<'EOF'\n# ${marker}\nEOF\n`,
+    "apps/demo/late.ts": `\n\n\n\n\n// ${marker}\n`,
+  });
+  assert.deepEqual(
+    rulesOf(missing).sort(),
+    [
+      "comment-like-string.ts",
+      "heredoc.sh",
+      "late.ts",
+      "prose.ts",
+      "raw.go",
+      "string.ts",
+      "template.ts",
+    ].map((name) => `${RuleKind.SpdxHeader} apps/demo/${name}`),
+  );
+
+  const recognized = fixture(t, {
+    "apps/demo/line.ts": `// ${marker}\r\nexport const value = 1;\r\n`,
+    "apps/demo/block.css": `/* ${marker} */\n`,
+    "apps/demo/continued.ts": `/**\n * ${marker}\n */\n`,
+    "apps/demo/script.sh": `#!/usr/bin/env bash\n# ${marker}\n`,
+    "apps/demo/inner.rs": `//! ${marker}\n`,
+  });
+  assert.deepEqual(rulesOf(recognized), []);
+
+  const wrong = fixture(t, {
+    "apps/demo/wrong.ts": "// SPDX-License-Identifier: FSL-1.1-ALv2\n",
+  });
+  assert.deepEqual(
+    verifyRepositoryRules(wrong).map(({ rule, message }) => [
+      rule,
+      message.startsWith("has FSL-1.1-ALv2 but"),
+    ]),
+    [[RuleKind.SpdxHeader, true]],
+  );
+});
+
 test("Objective-C and C header files carry the license zone header", (t) => {
   const directory = "cmds/ownsand-agent/internal/imagebuild";
   const project =
