@@ -17,9 +17,10 @@ import {
   screen,
   within,
 } from "@testing-library/react";
+import { TokenRefreshError } from "delino-auth";
 import { createApiTransport, createQueryClient } from "./api.ts";
 import { Accounts } from "./App.tsx";
-import { LogtoAuthProvider, TokenRefreshError } from "./auth.tsx";
+import { LogtoAuthProvider } from "./auth.tsx";
 import { API_RESOURCE } from "./config.ts";
 import { seedLogtoIdToken } from "./testing/logto-session.ts";
 import { renderApp, settle, TEST_CONFIG } from "./testing/render.tsx";

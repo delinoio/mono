@@ -7,7 +7,7 @@ import {
 } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { QueryClient } from "@tanstack/react-query";
-import { TokenRefreshError } from "./auth.tsx";
+import { TokenRefreshError } from "delino-auth";
 import type { Translate } from "./i18n.tsx";
 
 export type TokenSource = () => Promise<string | undefined>;
