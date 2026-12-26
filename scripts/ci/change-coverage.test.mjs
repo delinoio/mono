@@ -195,7 +195,7 @@ test("the self-hosted release covers the whole Gateway", () => {
   for (const path of [
     "cmds/delino-gateway/main.go",
     "oss/gateway/packaging/Dockerfile",
-    "oss/gateway/console/src/main.tsx",
+    "apps/gateway/src/main.tsx",
     "protos/delino/gateway/v1/management.pb.go",
   ]) {
     const options = {

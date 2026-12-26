@@ -11,7 +11,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import consoleKorean from "../../../oss/gateway/console/i18n/messages/ko.json";
+import consoleKorean from "../../gateway/i18n/messages/ko.json";
 import korean from "../i18n/messages/ko.json";
 import { App, Console } from "./App.tsx";
 import { LogtoBridge } from "./auth.tsx";

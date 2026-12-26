@@ -27,9 +27,7 @@ test("the self-hosted Gateway uses its own Portless route", () => {
 
 test("Gateway development and tests require the console bundle", () => {
   for (const task of ["dev", "dev:gateway", "test"]) {
-    assert.deepEqual(turbo.tasks[task].dependsOn, [
-      "@apps/delino-gateway#build",
-    ]);
+    assert.deepEqual(turbo.tasks[task].dependsOn, ["@apps/gateway#build"]);
   }
 });
 

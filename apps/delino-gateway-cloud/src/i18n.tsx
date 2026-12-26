@@ -5,7 +5,7 @@ import {
   type MessageKey as ConsoleMessageKey,
   registry,
   source as consoleSource,
-} from "@apps/delino-gateway/embed";
+} from "@apps/gateway/embed";
 import type { FormatValues } from "delino-i18n";
 import { createI18n, type I18n, type InitialLanguage } from "delino-i18n/react";
 import type { ReactNode } from "react";

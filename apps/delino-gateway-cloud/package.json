@@ -28,7 +28,7 @@
     "script": "dev:app"
   },
   "dependencies": {
-    "@apps/delino-gateway": "workspace:*",
+    "@apps/gateway": "workspace:*",
     "@bufbuild/protobuf": "2.16.0",
     "@connectrpc/connect": "2.3.0",
     "@connectrpc/connect-query": "2.3.1",

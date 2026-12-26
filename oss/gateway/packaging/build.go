@@ -27,7 +27,7 @@ var versionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+(
 // The source directories of the release archive: every repository package that
 // the command or the console compiles.
 var sources = []string{
-	"cmds/delino-gateway", "oss/gateway", "protos/delino/gateway",
+	"apps/gateway", "cmds/delino-gateway", "oss/gateway", "protos/delino/gateway",
 	"internal/atomicfile", "internal/logto", "packages/delino-i18n",
 }
 
@@ -109,10 +109,10 @@ func build(version, out string) error {
 	}
 	// Build once from the archived sources and lockfile for both targets. The
 	// filter includes the workspace packages that the console compiles.
-	if _, err = command(src, "", "pnpm", "--filter", "@apps/delino-gateway...", "install", "--frozen-lockfile", "--ignore-scripts"); err != nil {
+	if _, err = command(src, "", "pnpm", "--filter", "@apps/gateway...", "install", "--frozen-lockfile", "--ignore-scripts"); err != nil {
 		return fmt.Errorf("install console dependencies: %w", err)
 	}
-	if _, err = command(src, "", "pnpm", "--filter", "@apps/delino-gateway", "build"); err != nil {
+	if _, err = command(src, "", "pnpm", "--filter", "@apps/gateway", "build"); err != nil {
 		return fmt.Errorf("build console: %w", err)
 	}
 	// The root notice also covers hosted services. Ship the gateway's own
@@ -205,7 +205,7 @@ func licenses(src, arch string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	notices, err := os.ReadFile(filepath.Join(src, "oss", "gateway", "console", "dist", "console", "notices.txt"))
+	notices, err := os.ReadFile(filepath.Join(src, "apps", "gateway", "dist", "console", "notices.txt"))
 	if err != nil {
 		return nil, fmt.Errorf("read console notices: %w", err)
 	}

@@ -243,7 +243,7 @@ test("Gateway schema edits also test the console and the embedded build", () => 
     [
       "--filter=...[b]",
       "--filter=@delino-gateway/gateway",
-      "--filter=@apps/delino-gateway",
+      "--filter=@apps/gateway",
     ],
   );
 });

@@ -56,7 +56,7 @@ To set up the database and the key yourself, use the `delino-gateway` executable
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm exec turbo run build --filter=@apps/delino-gateway
+pnpm exec turbo run build --filter=@apps/gateway
 go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
@@ -159,8 +159,8 @@ For the source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Ru
 
 ```sh
 pnpm install --frozen-lockfile
-go test ./cmds/delino-gateway/... ./oss/gateway/... ./protos/delino/gateway/...
-pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway --filter=@delino-gateway/gateway --filter=@delino/gateway-protos
+go test ./apps/gateway ./cmds/delino-gateway/... ./oss/gateway/... ./protos/delino/gateway/...
+pnpm exec turbo run build lint typecheck test --filter=@apps/gateway --filter=@delino-gateway/gateway --filter=@delino/gateway-protos
 pnpm check:changed
 ```
 

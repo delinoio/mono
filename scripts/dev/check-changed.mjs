@@ -327,10 +327,7 @@ export function workspaceFilter(paths, base, e2e = false) {
   // The Gateway test builds the embedded console and checks CLI imports.
   // These inputs span packages without pnpm dependency edges.
   if (paths.some(isGatewaySource)) {
-    filters.push(
-      "--filter=@delino-gateway/gateway",
-      "--filter=@apps/delino-gateway",
-    );
+    filters.push("--filter=@delino-gateway/gateway", "--filter=@apps/gateway");
   }
   return filters;
 }

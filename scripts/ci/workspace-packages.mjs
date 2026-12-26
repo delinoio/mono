@@ -42,7 +42,6 @@ export const taskPackageDirs = ["cmds/sandcrew-bridge", "oss/gateway/dev"];
 export const workspacePackageDirs = [
   ...releaseOnlyPackageDirs,
   ...taskPackageDirs,
-  "oss/gateway/console",
   "oss/byoa/tauri",
   "oss/byoa/react",
   "oss/delidev/firebase",
@@ -51,6 +50,7 @@ export const workspacePackageDirs = [
 // Directories with the source of the self-hosted Gateway. The release-only
 // `delino-gateway` package ships all of them in one executable.
 export const gatewaySourceDirs = [
+  "apps/gateway",
   "cmds/delino-gateway",
   "oss/gateway",
   "protos/delino/gateway",

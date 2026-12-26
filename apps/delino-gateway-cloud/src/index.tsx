@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import "@apps/delino-gateway/console.css";
+import "@apps/gateway/console.css";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { readConsoleConfig } from "./config.ts";
