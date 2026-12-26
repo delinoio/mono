@@ -180,6 +180,8 @@ func (p fragments) add(obj map[string]any) error {
 		for _, key := range []string{"content", "reasoning", "reasoning_content", "refusal"} {
 			p.collect(group+"/"+key, delta, key)
 		}
+		audio, _ := delta["audio"].(map[string]any)
+		p.collect(group+"/audio/transcript", audio, "transcript")
 		if fn, ok := delta["function_call"].(map[string]any); ok {
 			p.call(group+"/legacy", fn)
 		}
@@ -225,6 +227,15 @@ func isArguments(f field) bool {
 	return f.key == "delta" && strings.HasSuffix(text(f.obj, "type"), "_arguments.delta")
 }
 
+// isTranscript reports whether a fragment group assembles the transcript of an
+// audio answer. Responses transcript deltas use the generic key.
+func isTranscript(f field) bool {
+	if f.key == "transcript" {
+		return true
+	}
+	return f.key == "delta" && strings.HasSuffix(text(f.obj, "type"), "transcript.delta")
+}
+
 func (p fragments) call(group string, fn map[string]any) {
 	p[group+"/name"] = append(p[group+"/name"], field{fn, "name"})
 	p.collect(group+"/args", fn, "arguments")
@@ -234,7 +245,8 @@ func (p fragments) call(group string, fn map[string]any) {
 // inspect every field with fully assembled tool names. Restore each native
 // name delta before encoding. Move masked text to the first fragment so that
 // downstream concatenation yields the filtered string without splitting UTF-8.
-// Tool argument fragments are checked only in assembled form.
+// Tool argument and audio transcript fragments are checked only in assembled
+// form.
 func (p fragments) check(g *inspector) (func(), error) {
 	var undo []func()
 	for _, fields := range p {
@@ -286,11 +298,12 @@ func (p fragments) check(g *inspector) (func(), error) {
 			}
 			fields[0].obj[fields[0].key] = value
 		}
-		if isArguments(fields[0]) {
-			// The assembled arguments are already filtered as one JSON document.
-			// A single fragment can parse as JSON, or a text mask can split a
-			// JSON token, only because of provider chunk boundaries. Hide the
-			// fragments from the object walker and put them back before encoding.
+		if isArguments(fields[0]) || isTranscript(fields[0]) {
+			// The assembled value is already filtered as one document. A single
+			// fragment can parse as JSON or match a rule, or a text mask can
+			// split a JSON token, only because of provider chunk boundaries. Hide
+			// the fragments from the object walker and put them back before
+			// encoding.
 			for _, f := range fields {
 				filtered := f.obj[f.key]
 				delete(f.obj, f.key)
