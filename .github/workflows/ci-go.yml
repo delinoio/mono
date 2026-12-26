@@ -204,7 +204,7 @@ jobs:
         run: |
           go mod verify
           go mod tidy -diff
-          go test -race -count=1 ./oss/gateway/...
+          go test -race -count=1 ./oss/gateway/... ./protos/delino/gateway/...
       - name: Test Go module
         if: matrix.shard != 'gateway'
         shell: bash
@@ -262,7 +262,7 @@ jobs:
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
             if [[ "$SHARD" == gateway ]]; then
-              echo 'Gateway with PostgreSQL: go mod verify; go mod tidy -diff; go test -race -count=1 ./oss/gateway/...'
+              echo 'Gateway with PostgreSQL: go mod verify; go mod tidy -diff; go test -race -count=1 ./oss/gateway/... ./protos/delino/gateway/...'
             else
               if [[ "$SHARD" == ownsand ]]; then
                 echo 'OwnSand SDK setup: pnpm install --frozen-lockfile --ignore-scripts'

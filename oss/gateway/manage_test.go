@@ -15,9 +15,9 @@ import (
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/keys"
-	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
-	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
 	"github.com/delinoio/mono/oss/gateway/store"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/jackc/pgx/v5"
 )
 

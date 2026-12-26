@@ -6,7 +6,7 @@ package delino.gateway.v1;
 
 import "delino/gateway/v1/hybrid.proto";
 
-option go_package = "github.com/delinoio/mono/oss/gateway/proto/v1;gatewayv1";
+option go_package = "github.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";
 
 // Operators authenticate with Logto. Installations use HybridService only.
 service CloudService {

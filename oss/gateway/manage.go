@@ -20,11 +20,11 @@ import (
 	"github.com/delinoio/mono/oss/gateway/keys"
 	"github.com/delinoio/mono/oss/gateway/ledger"
 	"github.com/delinoio/mono/oss/gateway/metering"
-	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
-	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
 	"github.com/delinoio/mono/oss/gateway/resources"
 	"github.com/delinoio/mono/oss/gateway/schema"
 	"github.com/delinoio/mono/oss/gateway/secrets"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 )

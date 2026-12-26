@@ -16,8 +16,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/monitor"
-	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
 	"github.com/delinoio/mono/oss/gateway/schema"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 )
 
 // Managed exposes inference and externally authenticated management without

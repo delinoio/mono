@@ -15,8 +15,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/keys"
-	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
 	"github.com/delinoio/mono/oss/gateway/schema"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 

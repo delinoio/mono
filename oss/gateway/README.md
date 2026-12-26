@@ -159,7 +159,7 @@ For the source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Ru
 
 ```sh
 pnpm install --frozen-lockfile
-go test ./oss/gateway/...
+go test ./oss/gateway/... ./protos/delino/gateway/...
 pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway --filter=@delino-gateway/gateway --filter=@delino/gateway-protos
 pnpm check:changed
 ```

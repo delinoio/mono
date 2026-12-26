@@ -12,6 +12,7 @@ import {
 import {
   declaredReleaseDirectories,
   declaredReleaseInputs,
+  isGatewaySource,
   releaseOnlyPackageDirs,
   taskPackageDirs,
   workspacePackageDirs,
@@ -134,12 +135,12 @@ const e2eInputs = new Set([
 export const e2eWorkspacePackages = [
   "oss/byoa/react/",
   "oss/gateway/console/",
-  "oss/gateway/proto/",
   "packages/delino-auth/",
   "packages/delino-i18n/",
   "packages/delino-ui/",
   "packages/sandrun-sdk/",
   "protos/delino/accounts/",
+  "protos/delino/gateway/",
   "protos/delino/ownsand/",
   "protos/delino/sandcrew/",
   "protos/delino/sandrun/",
@@ -248,7 +249,7 @@ export function isWorkspaceInput(path) {
   return (
     workspaceTaskInputs.has(path) ||
     // The Gateway workspace test inspects the CLI's transitive Linux imports.
-    path.startsWith("oss/gateway/") ||
+    isGatewaySource(path) ||
     path.startsWith("internal/atomicfile/") ||
     path.startsWith("internal/logto/") ||
     isPnpmPatchInput(path) ||
@@ -402,7 +403,7 @@ export function isGoInput(path) {
     goWorkspaceInputs.has(path) ||
     path.startsWith(ownsandSdkPackage) ||
     goMigrations.some((prefix) => path.startsWith(prefix)) ||
-    path.startsWith("oss/gateway/") ||
+    isGatewaySource(path) ||
     path === relayDigestVectors ||
     path === ownsandApiLauncher ||
     path === workspaceNodeHelper ||

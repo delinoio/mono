@@ -16,8 +16,8 @@ import (
 	"unicode"
 
 	"github.com/delinoio/mono/oss/gateway/internal/login"
-	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
-	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
+	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"google.golang.org/protobuf/proto"
 )
 

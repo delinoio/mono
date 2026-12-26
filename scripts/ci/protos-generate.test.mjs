@@ -131,9 +131,7 @@ function write(file, content) {
 }
 
 function packageDirectory(pkg) {
-  return pkg === "gateway"
-    ? "oss/gateway/proto"
-    : join("protos", "delino", pkg);
+  return join("protos", "delino", pkg);
 }
 
 const tsPackages = [

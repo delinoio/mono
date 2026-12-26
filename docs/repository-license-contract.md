@@ -6,7 +6,7 @@ Delino-owned source and future distributions use Apache-2.0, except the FSL-1.1-
 
 ## Independent open source projects
 
-Use `oss/<project>/` for Apache-2.0 projects that ship independently. Keep each project's source, command, console, API and distribution tools together. Shared libraries and clients can stay in their existing directories. Hosted services stay in `servers/`.
+Use `oss/<project>/` for Apache-2.0 projects that ship independently. Keep each project's source, command, console and distribution tools together. API schemas can live in `protos/delino/` with the schemas of the other projects. Shared libraries and clients can stay in their existing directories. Hosted services stay in `servers/`.
 
 Each project includes a `README.md`, a copy of `LICENSE-APACHE` named `LICENSE`, a project `NOTICE` and release instructions in `packaging/README.md`. Declare Apache-2.0 in its package manifests. The repository checks these files and the [Go import boundaries](#code-sharing-across-licenses).
 
