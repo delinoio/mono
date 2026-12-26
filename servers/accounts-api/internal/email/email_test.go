@@ -217,6 +217,27 @@ func TestResendAcknowledgementValidation(t *testing.T) {
 			confirmed: true,
 		},
 		{
+			name: "valid non-ASCII UTF-8",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"id":"email-\u00e9-é-\ufffd"}`))
+			},
+			confirmed: true,
+		},
+		{
+			name: "invalid UTF-8 in the ID",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("{\"id\":\"email-1\xff\"}"))
+			},
+			wantKind: "provider",
+		},
+		{
+			name: "only invalid UTF-8 as the ID",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte("{\"id\":\"\xc3\"}"))
+			},
+			wantKind: "provider",
+		},
+		{
 			name: "complete JSON then read error",
 			handler: func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Length", "200")
