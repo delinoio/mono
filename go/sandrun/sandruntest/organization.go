@@ -256,14 +256,15 @@ func (m *memberService) RemoveMember(_ context.Context, req *connect.Request[san
 	if err := validateMembershipTargetUserID(req.Msg.GetUserId()); err != nil {
 		return nil, err
 	}
-	// sandrun-api denies the leave action to an owner, so the sole seeded owner
-	// cannot remove itself.
-	if req.Msg.GetUserId() == m.s.UserID {
-		for _, x := range m.s.members[org] {
-			if x.GetUserId() == m.s.UserID && x.GetRole() == sandrunv1.Role_ROLE_OWNER {
-				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the owner must transfer ownership before leaving"))
-			}
+	// sandrun-api never ends an owner membership. It denies the leave action to
+	// an owner and denies every other caller the removal of an owner.
+	if slices.ContainsFunc(m.s.members[org], func(x *sandrunv1.Member) bool {
+		return x.GetUserId() == req.Msg.GetUserId() && x.GetRole() == sandrunv1.Role_ROLE_OWNER
+	}) {
+		if req.Msg.GetUserId() == m.s.UserID {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the owner must transfer ownership before leaving"))
 		}
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("the owner cannot be removed"))
 	}
 	before := len(m.s.members[org])
 	m.s.members[org] = slices.DeleteFunc(m.s.members[org], func(x *sandrunv1.Member) bool { return x.GetUserId() == req.Msg.GetUserId() })
