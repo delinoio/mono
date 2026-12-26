@@ -208,7 +208,9 @@ func TestCreateBillingAccountRejectedCommit(t *testing.T) {
 // received COMMIT while that COMMIT still waits for a lock, so the transaction
 // is in flight when the recovery lookup starts. The lookup must wait for the
 // outcome through the advisory lock of the ID and return the committed
-// account, not report that no row exists.
+// account, not report that no row exists. The gate is held outside the fixture
+// pool, so a pool with one connection (pool_max_conns=1) still serves the
+// observation.
 func TestCreateBillingAccountSettlingCommit(t *testing.T) {
 	t.Parallel()
 	const marker = "create-billing-account-settling-commit"
@@ -228,24 +230,13 @@ func TestCreateBillingAccountSettlingCommit(t *testing.T) {
 			t.Fatalf("install the gate trigger: %v", err)
 		}
 	}
-	holder, err := env.DB.Pool.Acquire(ctx())
-	if err != nil {
-		t.Fatal(err)
-	}
-	released := false
-	release := func() {
-		if released {
-			return
-		}
-		released = true
-		if _, err := holder.Exec(context.WithoutCancel(ctx()), "SELECT pg_advisory_unlock($1)", gate); err != nil {
-			t.Error(err)
-		}
-		holder.Release()
-	}
-	t.Cleanup(release)
-	if _, err := holder.Exec(ctx(), "SELECT pg_advisory_lock($1)", gate); err != nil {
-		t.Fatal(err)
+	// beginDedicatedHolder rolls the transaction back, which releases the gate,
+	// when the test fails before the commit below.
+	holder := beginDedicatedHolder(t, env)
+	lockCtx, cancelLock := context.WithTimeout(t.Context(), lockObservationTimeout)
+	defer cancelLock()
+	if _, err := holder.Exec(lockCtx, "SELECT pg_advisory_xact_lock($1)", gate); err != nil {
+		t.Fatalf("hold the commit gate: %v", err)
 	}
 
 	owner := newPerson(env, "owner")
@@ -277,10 +268,14 @@ func TestCreateBillingAccountSettlingCommit(t *testing.T) {
 			JOIN pg_locks recovery ON recovery.locktype = 'advisory' AND NOT recovery.granted
 				AND recovery.database = held.database AND recovery.classid = held.classid
 				AND recovery.objid = held.objid AND recovery.objsubid = held.objsubid)`
+	// The query context also bounds the wait for a pool connection. It is longer
+	// than the deadline, so a missing lock wait ends with the message below.
+	observeCtx, cancelObserve := context.WithTimeout(t.Context(), lockObservationTimeout)
+	defer cancelObserve()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var commitWaits, recoveryWaits int
-		if err := env.DB.Pool.QueryRow(ctx(), waits, gate).Scan(&commitWaits, &recoveryWaits); err != nil {
+		if err := env.DB.Pool.QueryRow(observeCtx, waits, gate).Scan(&commitWaits, &recoveryWaits); err != nil {
 			t.Fatal(err)
 		}
 		if commitWaits == 1 && recoveryWaits == 1 {
@@ -297,7 +292,11 @@ func TestCreateBillingAccountSettlingCommit(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	release()
+	releaseCtx, cancelRelease := context.WithTimeout(t.Context(), lockObservationTimeout)
+	defer cancelRelease()
+	if err := holder.Commit(releaseCtx); err != nil {
+		t.Fatalf("release the commit gate: %v", err)
+	}
 	var got result
 	select {
 	case got = <-done:

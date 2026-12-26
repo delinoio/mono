@@ -1,5 +1,21 @@
 # @apps/delino-docs
 
+## 0.5.1
+
+### Patch Changes
+
+- a7e971e: Show the new source path of the `delino-gateway` command in the installation guide.
+- 1592ec8: Show the new package name of the Gateway web console in the installation guide.
+- 07cd1e4: Address readers formally ("您") in the Simplified Chinese guides.
+- 4fce734: Address readers formally ("usted") in the Spanish guides.
+- 749fedd: Describe Polar as the payment provider in the billing guides, and add the payment confirmation of a top-up, the effect of an open chargeback and how to change the payment method.
+- b28250f: Make the BYOA guides easier to read in every language, and show the English button and message names exactly as they appear in the application.
+- e1d82b9: Rewrite stiff sentences in the introduction, getting started and billing guides, and use the exact console labels in every translation.
+- f015634: The Delino Gateway guides read more naturally in every language, and the button and tab names match the translated console.
+- 3749fba: Make the OwnSand guides easier to read in every language and match the names of buttons and states to the OwnSand console.
+- 5ac20e2: Make the SandRun guides easier to read in every language, and use the exact names of the SandRun console in the translated guides.
+- ef0cd1d: Move focus to the visible Search button when you dismiss Search that the shortcut opened from a page without a focused control. Focus no longer stays on the page body.
+
 ## 0.5.0
 
 ### Minor Changes

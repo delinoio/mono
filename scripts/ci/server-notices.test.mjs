@@ -112,7 +112,7 @@ function fixture(options = {}) {
       "Extra fixture license text\n",
     );
     write(join(dir, "[cache]/lib/NOTICE.md"), "Fixture notice text\n");
-    // Beyond the collector's maximum depth: not part of the bundle.
+    // No linked package is in this directory: not part of the bundle.
     write(join(dir, "[cache]/lib/a/b/LICENSE"), "Too deep license text\n");
   }
   if (options.nestedOnly) {
@@ -130,6 +130,19 @@ function fixture(options = {}) {
     "ARM64 fixture license text\n",
   );
   return dir;
+}
+
+// Makes lib link a package in a nested directory. The directory of that package
+// and its parent directory have a license file.
+function linkNestedPackage(dir) {
+  const lib = join(dir, "[cache]/lib");
+  write(
+    join(lib, "lib.go"),
+    'package lib\n\nimport _ "example.com/lib/internal/json/decode"\n',
+  );
+  write(join(lib, "internal/json/decode/decode.go"), "package decode\n");
+  write(join(lib, "internal/json/decode/PATENTS"), "Nested patents text\n");
+  write(join(lib, "internal/json/LICENSE"), "Nested license text\n");
 }
 
 function run(dir, args, env = {}) {
@@ -192,7 +205,7 @@ for (const { stage, tool, partialOutput, diagnostic } of [
     stage: "module sort",
     tool: "sort",
     partialOutput: [
-      '[[ "$1" == -u ]] || exec sort "$@"',
+      '[[ "$1" == -u && $# == 2 ]] || exec sort "$@"',
       "sort \"$@\" | awk 'NF && !printed { print; printed = 1 }'",
     ],
     diagnostic: /Cannot sort the Go modules that app links/,
@@ -208,6 +221,24 @@ for (const { stage, tool, partialOutput, diagnostic } of [
       /Cannot find license files for example\.com\/lib v1\.2\.3 that app links/,
   },
   {
+    stage: "nested directory sort",
+    tool: "sort",
+    partialOutput: [
+      '[[ "$1" == -u && $# == 1 ]] || exec sort "$@"',
+      "sort \"$@\" | awk 'NF && !printed { print; printed = 1 }'",
+    ],
+    diagnostic:
+      /Cannot find nested license files for example\.com\/lib v1\.2\.3 that app links/,
+  },
+  {
+    // The search of the package directory below this one succeeds.
+    stage: "nested license search",
+    tool: "find",
+    partialOutput: ['[[ "$1" == ./internal/json ]] || exec find "$@"'],
+    diagnostic:
+      /Cannot find nested license files for example\.com\/lib v1\.2\.3 that app links/,
+  },
+  {
     stage: "license path sort",
     tool: "sort",
     partialOutput: [
@@ -221,6 +252,7 @@ for (const { stage, tool, partialOutput, diagnostic } of [
   test(`fails when the ${stage} emits partial results`, { skip }, (t) => {
     const dir = fixture();
     t.after(() => rmSync(dir, { recursive: true, force: true }));
+    linkNestedPackage(dir);
     const shimDir = join(dir, "bin");
     mkdirSync(shimDir);
     writeFileSync(
@@ -284,17 +316,56 @@ test(
   },
 );
 
-test("collects only root and LICENSES files of a module", { skip }, (t) => {
-  const dir = fixture({ nestedOnly: true });
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const out = join(dir, "out/THIRD-PARTY-LICENSES.txt");
-  const result = run(dir, ["app", "./cmd/app", out]);
-  assert.equal(result.status, 0, result.stderr);
-  const bundle = readFileSync(out, "utf8");
-  assert.match(bundle, /Fixture license text/);
-  assert.match(bundle, /Extra fixture license text/);
-  assert.doesNotMatch(bundle, /notice-tools|license-docs|A guide/);
-});
+test(
+  "ignores directories that only have the name of a license file",
+  { skip },
+  (t) => {
+    const dir = fixture({ nestedOnly: true });
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const out = join(dir, "out/THIRD-PARTY-LICENSES.txt");
+    const result = run(dir, ["app", "./cmd/app", out]);
+    assert.equal(result.status, 0, result.stderr);
+    const bundle = readFileSync(out, "utf8");
+    assert.match(bundle, /Fixture license text/);
+    assert.match(bundle, /Extra fixture license text/);
+    assert.doesNotMatch(bundle, /notice-tools|license-docs|A guide/);
+  },
+);
+
+test(
+  "collects the license files of linked package directories",
+  { skip },
+  (t) => {
+    const dir = fixture();
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const lib = join(dir, "[cache]/lib");
+    linkNestedPackage(dir);
+    write(join(lib, "internal/json/license.go"), "package json\n");
+    // No linked package is in this directory.
+    write(join(lib, "internal/unused/unused.go"), "package unused\n");
+    write(join(lib, "internal/unused/LICENSE"), "Unused license text\n");
+    const out = join(dir, "out/THIRD-PARTY-LICENSES.txt");
+    const result = run(dir, ["app", "./cmd/app", out]);
+    assert.equal(result.status, 0, result.stderr);
+    const bundle = readFileSync(out, "utf8");
+    assert.deepEqual(
+      Array.from(
+        bundle.matchAll(/^example\.com\/lib v1\.2\.3: ([^\n]+)\n=+\n\n/gm),
+        ([, path]) => path,
+      ).sort(),
+      [
+        "LICENSE",
+        "LiCeNsEs/extra.txt",
+        "NOTICE.md",
+        "internal/json/LICENSE",
+        "internal/json/decode/PATENTS",
+      ],
+    );
+    assert.match(bundle, /Nested license text\n/);
+    assert.match(bundle, /Nested patents text\n/);
+    assert.doesNotMatch(bundle, /Unused license text|package json/);
+  },
+);
 
 test("fails when the dependency discovery fails", { skip }, (t) => {
   const dir = fixture();

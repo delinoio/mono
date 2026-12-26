@@ -199,7 +199,6 @@ function fixture(t, scratchName, relativeScratch = false) {
   write(join(repo, "protos", "buf.yaml"), "version: v2\n");
   write(join(repo, "protos", schemaPath), baseSchema);
   write(join(repo, "protos", "delino", "ownsand", "v1", "gen.pb.go"), "go\n");
-  // The relay schema has Go bindings only.
   write(join(repo, "protos", "delino", "delidev", "v1", "gen.pb.go"), "go\n");
   for (const pkg of [
     "ownsand",
@@ -208,6 +207,7 @@ function fixture(t, scratchName, relativeScratch = false) {
     "sandrun",
     "sandcrew",
     "byoa",
+    "delidev",
   ]) {
     const pkgDir = join(repo, "protos", "delino", pkg);
     write(join(pkgDir, "buf.gen.yaml"), "version: v2\n");

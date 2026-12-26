@@ -1,5 +1,19 @@
 # delino-i18n
 
+## 0.1.5
+
+### Patch Changes
+
+- f146801: Keep the text of a frontmatter block scalar when a flow collection before it closes directly after a value.
+- 52f0aab: Do not treat link-like text in an inline HTML attribute value as a Markdown link.
+- a5d347b: Refuse to write a message catalog through a catalog directory that resolves outside the app.
+- 8b0d814: Do not treat the dotless `ı` in a Markdown reference label as equal to `i` or `I`.
+- 1743a24: Read a marker in a resolved Markdown reference link label as part of the heading anchor, not as an explicit heading ID.
+- 20ff96b: Do not read a link-like quoted key inside a plain frontmatter scalar as a `link` field.
+- 0954341: Localize and route-check a Markdown link whose leading slash is written as `\/` or as a character reference.
+- e6885d5: Keep a saved language selection when a release changes only the letter casing of its registered tag.
+- f28f1a9: Tell the translation model to address the reader in the polite form of each language.
+
 ## 0.1.4
 
 ### Patch Changes

@@ -192,6 +192,17 @@ console.log(JSON.stringify(result));
 }
 `,
   );
+  // The real module needs Cargo. DELIDEV_TEST_LICENSES works like the variable
+  // of the sidecar.
+  writeFileSync(
+    join(root, "third-party-licenses.mjs"),
+    `export function buildThirdPartyLicenses(platform, target) {
+  if (!process.env.DELIDEV_TEST_LICENSES) return;
+  console.error("licenses: " + platform + " " + target);
+  return JSON.parse(process.env.DELIDEV_TEST_LICENSES);
+}
+`,
+  );
   const launch = (spawner, args, env, options) =>
     spawner(
       process.execPath,
@@ -312,6 +323,74 @@ test("adds the byoa sidecar below the caller's overrides", unixOnly, (t) => {
     assert.equal(result.stderr, "");
   }
 });
+
+test(
+  "adds the third-party licenses to every distributed build",
+  unixOnly,
+  (t) => {
+    const licenses = '{"bundle":{"resources":{"a":"licenses/a"}}}';
+    const sidecar = '{"bundle":{"externalBin":["binaries/delidev-byoa"]}}';
+    const { invoke } = fixture(t, "darwin");
+    const run = (...args) => {
+      const result = invoke(args, {
+        DELIDEV_TEST_LICENSES: licenses,
+        DELIDEV_TEST_SIDECAR: sidecar,
+      });
+      assert.equal(result.status, 0, result.stderr);
+      return { ...result, args: JSON.parse(result.stdout).args };
+    };
+
+    for (const [log, command, ...rest] of [
+      ["build undefined", "build", "--no-bundle"],
+      [
+        "bundle x86_64-apple-darwin",
+        "bundle",
+        "-tx86_64-apple-darwin",
+        "-bdmg",
+      ],
+    ]) {
+      const { args, stderr } = run(command, ...rest);
+      assert.deepEqual(args, [
+        command,
+        "--config",
+        licenses,
+        "--config",
+        sidecar,
+        ...rest,
+      ]);
+      assert.match(stderr, new RegExp(`^licenses: ${log}$`, "m"));
+    }
+
+    // The notice patch keeps its place after the caller's overrides.
+    const { args } = run("build", "--config", embedCef, "--bundles", "app");
+    assert.deepEqual(args.slice(5, 7), ["--config", embedCef]);
+    assert.match(args[8], /cef-notices\.mjs/);
+    assert.deepEqual(args.slice(9), ["--bundles", "app"]);
+
+    for (const platform of ["android", "ios"]) {
+      const { args, stderr } = run(platform, "-v", "build", "--ci");
+      assert.deepEqual(args, [
+        platform,
+        "-v",
+        "build",
+        "--config",
+        licenses,
+        "--ci",
+      ]);
+      assert.equal(stderr.trim(), `licenses: ${platform} undefined`);
+    }
+
+    for (const args of [
+      ["dev"],
+      ["build", "--help"],
+      ["android", "build", "-h"],
+      ["ios", "dev"],
+      ["info"],
+    ]) {
+      assert.doesNotMatch(run(...args).stderr, /licenses:/);
+    }
+  },
+);
 
 test("passes leading help and version flags directly to the stock CLI", (t) => {
   for (const [platform, format] of [

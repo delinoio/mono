@@ -1,5 +1,30 @@
 # @servers/sandrun-api
 
+## 0.4.1
+
+### Patch Changes
+
+- 8bd4d9a: Restart a failed Claude Code orchestrator while the log output is blocked. The restart no longer waits for its log records or for spawn hooks that are still running.
+- 0ad9d2e: Stop the reconciliation of a vendor admission at once when the watch stream that started it has already ended. Before, a database probe or a vendor release could still run.
+- 0106b1f: Keep Cursor API requests on the configured origin. A redirect to another origin now fails the call.
+- fc8e972: Keep the waiting work of a runner profile when its deletion is denied. Before, a deletion that the final membership check denied could already have deleted a waiting runner and failed its request.
+- 2ce6ebe: Do not send a Devin operator message twice when two SandRun instances release the same ended session claim at the same time.
+- 1f6e3a1: Check the caller's membership again when SandRun sets or removes an OwnSand link. Before, a member who was removed or demoted while the call ran could still change the link.
+- 1f705d8: Log a daily job failure that happens during a shutdown, also when the job joins it with the shutdown's cancellation. Before, the service did not log that failure.
+- 6fdd026: Keep a canceled Cursor or Devin request declined after the service clock moves backward.
+- 46f9510: Store an uncertain Devin operator message when the caller cancels a message call that may have reached Devin, so that a retried release does not send it again.
+- b159a05: Do not send a Devin operator message twice when SandRun cannot record an attempt whose delivery is uncertain and then retries the session release.
+- b7856ca: Keep a runner removal pending when the GitHub runner listing returns fewer runners than it reports.
+- 729539f: Confirm an invitation acceptance whose database commit reply was lost, and refresh the organization list in the console after a failed acceptance.
+- 107c9ed: Record an invitation revocation only at a time when the invitation is still pending. A revocation that reaches the expiry time now fails and changes nothing.
+- f99a612: Do not let a blocked lease acquisition log delay the lease release at shutdown or the lease expiry.
+- 9aba988: Bound the shutdown when the log sink blocks on the lease component drain timeout warning.
+- 18e1a48: Start no background task after a shutdown starts. Before, a shutdown at the moment the service acquired its lease could still start request dispatch and daily jobs.
+- bc26d8e: Reject GitHub installation links that report no account ID, and keep runner removal unconfirmed for a stored link without one.
+- f627de2: Reject an extension route that would take over `HEAD /healthz` for every host. The built-in readiness handler always answers this request.
+- 06ee8d5: Name GetSnapshot, not ListTemplates, in the OwnSand call warning when the backing snapshot lookup of a template fails.
+- fb6f354: Do not start the first lease acquisition when a termination signal canceled the startup after the lease worker was admitted.
+
 ## 0.4.0
 
 ### Minor Changes

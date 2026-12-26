@@ -4,6 +4,7 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/credwatch"
@@ -54,7 +55,8 @@ func (b *Bridge) emitCredentialUpdate(revision uint64) {
 // so a completed change that the watcher still held in its quiet period (or
 // had not seen yet) reaches stdout before agent_exited seals the log. It
 // publishes at most one credential_update, with the next revision, and none
-// when the content is unchanged or already announced. The whole step is
+// when the content is unchanged, already announced or, after an interrupted
+// write of the ended agent, not a complete JSON object. The whole step is
 // bounded by credentialFlushTimeout; on a timeout it skips the update, because
 // a watcher that did not stop could publish a later revision out of order.
 func (b *Bridge) flushCredential() {
@@ -81,11 +83,15 @@ func (b *Bridge) flushCredential() {
 	}
 	result := make(chan checkResult, 1)
 	go func() {
-		changed, revision, err := watcher.Check()
+		changed, revision, err := watcher.CheckFinal()
 		result <- checkResult{changed, revision, err}
 	}()
 	select {
 	case r := <-result:
+		if errors.Is(r.err, credwatch.ErrIncomplete) {
+			b.logger.Warn("the credential file is incomplete; skipping the final credential update", "error_kind", "CREDENTIAL_INCOMPLETE")
+			return
+		}
 		if r.err != nil {
 			// The watcher reported the first failure with CREDENTIAL_WATCH_FAILED.
 			b.logger.Warn("the final credential check failed", "error", r.err)

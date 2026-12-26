@@ -50,6 +50,7 @@ jobs:
       flakyRunners: ${{ steps.plan.outputs.flakyRunners }}
       workflows: ${{ steps.plan.outputs.workflows }}
       delidev: ${{ steps.plan.outputs.delidev }}
+      licenses: ${{ steps.plan.outputs.licenses }}
       goPlatforms: ${{ steps.plan.outputs.goPlatforms }}
       rustPlatforms: ${{ steps.plan.outputs.rustPlatforms }}
     steps:
@@ -171,6 +172,13 @@ jobs:
     with:
       base: ${{ needs.changes.outputs.base }}
       head: ${{ needs.changes.outputs.head }}
+  licenses:
+    needs: changes
+    if: needs.changes.outputs.licenses == 'true'
+    uses: ./.github/workflows/ci-licenses.yml # zizmor: ignore[self-repository]
+    with:
+      base: ${{ needs.changes.outputs.base }}
+      head: ${{ needs.changes.outputs.head }}
   ci-result:
     if: always()
     needs:
@@ -187,6 +195,7 @@ jobs:
         flaky-test,
         workflows,
         delidev,
+        licenses,
       ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -212,7 +221,8 @@ jobs:
             "workspace": {"workspace-packages": "workspace", "workspace-servers": "workspace"},
             "flaky-test": {"flaky-test": "flakyTest"},
             "workflows": {"workflows": "workflows"},
-            "delidev": {"delidev-macos": "delidev", "delidev-windows": "delidev", "delidev-linux": "delidev", "delidev-android": "delidev", "delidev-ios": "delidev"}
+            "delidev": {"delidev-macos": "delidev", "delidev-windows": "delidev", "delidev-linux": "delidev", "delidev-android": "delidev", "delidev-ios": "delidev"},
+            "licenses": {"dependency-licenses": "licenses"}
           }'
           echo "Validation revision: $VALIDATION_REVISION" >> "$GITHUB_STEP_SUMMARY"
           echo "$NEEDS_RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"' | tee -a "$GITHUB_STEP_SUMMARY"
