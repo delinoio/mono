@@ -24,6 +24,7 @@ import (
 )
 
 func TestDeadlineRecovery(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	old := now.Add(-time.Hour * 48)
 	s := state{
@@ -69,6 +70,7 @@ func TestDeadlineRecovery(t *testing.T) {
 }
 
 func TestHybridPolicyAtomicity(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	var s state
 	mock := map[string]provider{"mock": {Name: "mock", Mock: true}}
@@ -105,6 +107,7 @@ func TestHybridPolicyAtomicity(t *testing.T) {
 }
 
 func TestJobProbeAndRetirement(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/models" || r.Header.Get("Authorization") != "Bearer test" {
@@ -188,7 +191,7 @@ func jobsDatabase(t *testing.T) *store.DB[state] {
 	return db
 }
 
-func TestScheduledDeliveryFailure(t *testing.T) {
+func TestScheduledDeliveryFailure(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	t.Setenv("SECRET_STORES", "[]")
 	db := jobsDatabase(t)
 	ctx := t.Context()
@@ -231,6 +234,7 @@ func TestScheduledDeliveryFailure(t *testing.T) {
 }
 
 func TestProbeDoesNotBlockConfiguration(t *testing.T) {
+	t.Parallel()
 	db := jobsDatabase(t)
 	g := gateway{db: db}
 	ctx := t.Context()

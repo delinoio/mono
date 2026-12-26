@@ -16,6 +16,7 @@ import (
 )
 
 func TestIsolatedShadow(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`{"model":"primary","messages":[{"role":"user","content":"hello"}]}`)
 	req := httptest.NewRequest("POST", chatEndpoint, nil)
 	req.Header.Set("Authorization", "Bearer local")
@@ -72,6 +73,7 @@ func TestIsolatedShadow(t *testing.T) {
 
 // A model-less call mirrors from the default alias that routed it.
 func TestShadowOfDefaultAlias(t *testing.T) {
+	t.Parallel()
 	req := httptest.NewRequest("POST", chatEndpoint, nil)
 	req.Header.Set("Authorization", "Bearer local")
 	q, err := native.Parse(req, []byte(`{"messages":[{"role":"user","content":"hello"}]}`))
@@ -113,6 +115,7 @@ func TestShadowOfDefaultAlias(t *testing.T) {
 }
 
 func TestCompareShadow(t *testing.T) {
+	t.Parallel()
 	s := state{Requests: map[string]*trace{}}
 	for _, id := range []string{"primary", "shadow", "foreign", "mock", "running"} {
 		s.Requests[id] = &trace{Workspace: "space", Status: "completed", Attempts: []attempt{{}}, DurationMS: 44, Tokens: 18, MicroUSD: 5}

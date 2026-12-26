@@ -17,7 +17,7 @@ type costTransport func(*http.Request) (*http.Response, error)
 
 func (f costTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestOpenAIStatement(t *testing.T) {
+func TestOpenAIStatement(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	const env = "STORE_TEST_BILLING"
 	t.Setenv(env, "example")
 	src := billingSource{TokenEnv: env, Project: "proj_a"}
@@ -42,7 +42,7 @@ func TestOpenAIStatement(t *testing.T) {
 	}
 }
 
-func TestScheduledBilling(t *testing.T) {
+func TestScheduledBilling(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	const raw = `[{"Workspace":"w","Provider":"ai","Account":"team","Project":"proj_a","TokenEnv":"STORE_TEST_BILLING","Days":1,"IntervalMinutes":60}]`
 	t.Setenv("STORE_TEST_BILLING", "example")
 	for _, bad := range []string{strings.Replace(raw, "60", "0", 1), strings.Replace(raw, "Days", "Unknown", 1), strings.Replace(raw, "proj_a", "", 1), raw[:len(raw)-1] + "," + raw[1:]} {
@@ -109,6 +109,7 @@ func TestScheduledBilling(t *testing.T) {
 }
 
 func TestBillingClaimsOldestDuePeriod(t *testing.T) {
+	t.Parallel()
 	g := gateway{billing: []billingSource{
 		{Workspace: "w", Provider: "ai", Account: "first", Days: 2, IntervalMinutes: 15},
 		{Workspace: "w", Provider: "ai", Account: "second", Days: 1, IntervalMinutes: 60},

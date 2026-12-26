@@ -91,6 +91,7 @@ func (g *gateway) expire(t *testing.T) {
 }
 
 func TestReferenceSync(t *testing.T) {
+	t.Parallel()
 	g, person, _ := operationTestDB(t)
 	f := newModelsDev(t)
 	g.useFixture(f)
@@ -202,6 +203,7 @@ func TestReferenceSync(t *testing.T) {
 
 // Replicas that start together send one request.
 func TestReferenceSyncClaim(t *testing.T) {
+	t.Parallel()
 	g, _, _ := operationTestDB(t)
 	f := newModelsDev(t)
 	var wg sync.WaitGroup
@@ -223,6 +225,7 @@ func TestReferenceSyncClaim(t *testing.T) {
 }
 
 func TestReferenceSyncRejectsBadData(t *testing.T) {
+	t.Parallel()
 	g, _, _ := operationTestDB(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -242,6 +245,7 @@ func TestReferenceSyncRejectsBadData(t *testing.T) {
 }
 
 func TestModelsDevSource(t *testing.T) {
+	t.Parallel()
 	for value, want := range map[string]string{"": catalog.ModelsDevURL, "off": "", "https://mirror.example.org/api.json": "https://mirror.example.org/api.json"} {
 		if got, err := modelsDevSource(value); got != want || err != nil {
 			t.Error(value, got, err)
@@ -255,6 +259,7 @@ func TestModelsDevSource(t *testing.T) {
 }
 
 func TestDisabledReferenceSync(t *testing.T) {
+	t.Parallel()
 	g, _, _ := operationTestDB(t)
 	f := newModelsDev(t)
 	g.useFixture(f)
@@ -270,6 +275,7 @@ func TestDisabledReferenceSync(t *testing.T) {
 }
 
 func TestScheduledModelSync(t *testing.T) {
+	t.Parallel()
 	g, person, _ := operationTestDB(t)
 	var requests atomic.Int64
 	var mode atomic.Value
@@ -406,7 +412,7 @@ func TestScheduledModelSync(t *testing.T) {
 }
 
 // A change during the secret lookup stops the request that the lookup prepared.
-func TestScheduledModelSyncRecheck(t *testing.T) {
+func TestScheduledModelSyncRecheck(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	const installation = "installation"
 	cloud, err := hybrid.New(hybrid.Config{Endpoint: "https://cloud.example.org", InstallationID: installation, Token: "token", SigningKey: make([]byte, 32), Validity: time.Hour, MaxAttempts: 1})
 	if err != nil {
@@ -487,6 +493,7 @@ func TestScheduledModelSyncRecheck(t *testing.T) {
 }
 
 func TestScheduledModelSyncReplicas(t *testing.T) {
+	t.Parallel()
 	g, person, _ := operationTestDB(t)
 	var requests atomic.Int64
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -520,6 +527,7 @@ func TestScheduledModelSyncReplicas(t *testing.T) {
 }
 
 func TestSubscriptionZeroPriceRoute(t *testing.T) {
+	t.Parallel()
 	s, a, q, now := plannerFixture()
 	g := &gateway{}
 	at := time.Unix(1, 0)
@@ -543,6 +551,7 @@ func TestSubscriptionZeroPriceRoute(t *testing.T) {
 }
 
 func TestMaintenanceRefreshesEditedModels(t *testing.T) {
+	t.Parallel()
 	s, _, _, now := plannerFixture()
 	g := &gateway{}
 	sp := s.space("w")
@@ -567,6 +576,7 @@ func TestMaintenanceRefreshesEditedModels(t *testing.T) {
 }
 
 func TestManagedInstallationHasReference(t *testing.T) {
+	t.Parallel()
 	url := os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("requires disposable PostgreSQL")

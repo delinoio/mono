@@ -16,6 +16,7 @@ import (
 // A model-less call on an inference path must route like the call that names
 // the default alias, and must stay rejected when there is no default alias.
 func TestDefaultAliasForModellessCalls(t *testing.T) {
+	t.Parallel()
 	g, person, token := operationTestDB(t)
 	g.idempotencyTTL = 24 * time.Hour
 	ctx := t.Context()

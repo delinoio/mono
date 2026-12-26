@@ -10,6 +10,7 @@ import (
 )
 
 func TestLLMsText(t *testing.T) {
+	t.Parallel()
 	// The route must work without the state, a login and the console.
 	h := (&gateway{}).handler(http.NotFoundHandler())
 	res := httptest.NewRecorder()

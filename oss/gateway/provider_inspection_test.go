@@ -11,6 +11,7 @@ import (
 )
 
 func TestProviderInspection(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1000, 0)
 	var s state
 	sp := s.space("w")

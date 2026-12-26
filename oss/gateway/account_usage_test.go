@@ -51,6 +51,7 @@ func reading(kind plans.Kind, percent float64, resets, now time.Time) plans.Read
 }
 
 func TestResetSoonest(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	for _, name := range []string{"late", "soon", "spent", "unknown", "fresh"} {
 		p.account(p.alice, name)
@@ -93,6 +94,7 @@ func TestResetSoonest(t *testing.T) {
 }
 
 func TestPlanSettings(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.g.reference.current = catalog.EmbeddedReference()
 	connect := map[string]any{"Service": "opencode-go", "Name": "go", "Pool": "plans", "Secret": "s", "OwnAccount": true}
@@ -179,6 +181,7 @@ func TestPlanSettings(t *testing.T) {
 }
 
 func TestAccountUsage(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.account(p.bob, "b")
@@ -262,6 +265,7 @@ func TestAccountUsage(t *testing.T) {
 }
 
 func TestAccountStatuses(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	status := func() (accountStatus, *time.Time) {
@@ -312,6 +316,7 @@ func TestAccountStatuses(t *testing.T) {
 }
 
 func TestVendorReportBlocks(t *testing.T) {
+	t.Parallel()
 	now := time.Now()
 	c := routing.Candidate{Namespace: "w", Provider: "p", Account: "p/a", Key: "a"}
 	end := now.Add(48 * time.Hour)
@@ -396,6 +401,7 @@ func TestVendorReportBlocks(t *testing.T) {
 }
 
 func TestPoolReset(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.account(p.alice, "a2")
@@ -422,6 +428,7 @@ func TestPoolReset(t *testing.T) {
 
 // The usage record has the arrival of a request. A queue delays its admission.
 func TestOpeningRequestCounts(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.must(p.alice, "credential.set", map[string]any{"Name": "a", "Provider": "plan", "Plan": plans.Plan{Name: "Pro", Windows: []plans.Window{{Kind: plans.FiveHour, Anchor: plans.FirstUse, LimitUSD: "4"}}}})
@@ -453,6 +460,7 @@ func TestOpeningRequestCounts(t *testing.T) {
 }
 
 func TestRecoveryOfABlockAndAQuota(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.account(p.alice, "a2")
@@ -476,6 +484,7 @@ func TestRecoveryOfABlockAndAQuota(t *testing.T) {
 
 // A report stays in use until its window ends. Its age must not change the rate.
 func TestDepletionOfAnOldReport(t *testing.T) {
+	t.Parallel()
 	start := time.Date(2026, 5, 4, 11, 0, 0, 0, time.UTC)
 	at := func(hours float64) time.Time { return start.Add(time.Duration(hours * float64(time.Hour))) }
 	account := func(percent, observed float64) credential {
@@ -510,6 +519,7 @@ func TestDepletionOfAnOldReport(t *testing.T) {
 
 // Months do not have 30 days.
 func TestDepletionInAShortMonth(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 2, 3, 0, 0, 0, 0, time.UTC)
 	reset := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	for name, w := range map[string]plans.Window{
@@ -529,6 +539,7 @@ func TestDepletionInAShortMonth(t *testing.T) {
 }
 
 func TestDepletionWithBlockedAccounts(t *testing.T) {
+	t.Parallel()
 	const day = 24 * time.Hour
 	for _, tc := range []struct {
 		name     string
@@ -557,6 +568,7 @@ func TestDepletionWithBlockedAccounts(t *testing.T) {
 }
 
 func TestDepletion(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC()
 	account := func(list ...plans.Reading) credential { return credential{Usage: planUsage{Reports: list}} }
 	limited := func(limit string, r plans.Reading) credential {
@@ -602,6 +614,7 @@ func TestDepletion(t *testing.T) {
 }
 
 func TestAccountAlerts(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.account(p.alice, "a")
 	p.account(p.alice, "a2")
@@ -713,6 +726,7 @@ func goUsage(weekly string, resets time.Time) string {
 }
 
 func TestPlanUsageReplicas(t *testing.T) {
+	t.Parallel()
 	g, person, _ := operationTestDB(t)
 	vendor := &usageVendor{}
 	resets := time.Now().Add(50 * time.Hour).Truncate(time.Second)
@@ -829,7 +843,7 @@ func TestPlanUsageReplicas(t *testing.T) {
 }
 
 // A change during the secret lookup stops the request that the lookup prepared.
-func TestPlanUsageRecheck(t *testing.T) {
+func TestPlanUsageRecheck(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	const installation = "installation"
 	cloud, err := hybrid.New(hybrid.Config{Endpoint: "https://cloud.example.org", InstallationID: installation, Token: "token", SigningKey: make([]byte, 32), Validity: time.Hour, MaxAttempts: 1})
 	if err != nil {
@@ -885,6 +899,7 @@ func TestPlanUsageRecheck(t *testing.T) {
 }
 
 func TestPlanUsageNeedsTheOwner(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.g.reference.current = catalog.EmbeddedReference()
 	p.must(p.alice, "account.connect", map[string]any{"Service": "opencode-go", "Name": "go", "Pool": "plans", "Secret": "s", "OwnAccount": true})
@@ -910,6 +925,7 @@ func TestPlanUsageNeedsTheOwner(t *testing.T) {
 }
 
 func TestUsagePollSchedule(t *testing.T) {
+	t.Parallel()
 	last := time.Now()
 	for _, tc := range []struct {
 		name          string
