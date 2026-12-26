@@ -370,12 +370,15 @@ function Invitations() {
     exact: true,
   });
   const create = useMutation(BillingAccountService.method.createInvitation, {
-    onSuccess: (_, { billingAccountId: invitedAccountId }) => {
-      const cancellation = cancelPendingFirstRead(
-        queryClient,
-        invitationList(invitedAccountId),
-      );
-      void (cancellation ? cancellation.then(refresh) : refresh());
+    onSettled: (_data, error, { billingAccountId: invitedAccountId }) => {
+      const filters = invitationList(invitedAccountId);
+      // A failed request can leave a saved invitation, for example when the
+      // server cannot confirm the email send, and only the list offers to
+      // revoke it. A failure changes nothing else.
+      const reread =
+        error === null ? refresh : () => queryClient.invalidateQueries(filters);
+      const cancellation = cancelPendingFirstRead(queryClient, filters);
+      void (cancellation ? cancellation.then(reread) : reread());
     },
   });
   const revoke = useMutation(BillingAccountService.method.revokeInvitation, {
@@ -478,6 +481,11 @@ function Invitations() {
         title={t("invitations.invite")}
         description={t("invitations.dialog.description")}
         submitLabel={t("invitations.dialog.submit")}
+        errorText={(error) =>
+          error instanceof ConnectError && error.code === Code.Unavailable
+            ? t("invitations.unconfirmed")
+            : undefined
+        }
         onSubmit={async () => {
           const checked = checkEmail(email);
           if (!checked.ok) {
@@ -490,8 +498,8 @@ function Invitations() {
             email: checked.value,
             role: Number(inviteRole) as BillingAccountRole,
           });
-          // The list refreshes in the mutation's `onSuccess` for every sent
-          // invitation; the close, reset and toast belong to this opening.
+          // The list refreshes in the mutation's `onSettled` for every
+          // request; the close, reset and toast belong to this opening.
           return formSubmitted(() => {
             openInvite(false);
             toast.success(
