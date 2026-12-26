@@ -7,7 +7,7 @@
 ## 始める前に
 
 - 管理者がワークロードの種類を **開発セッション** に設定したランナープロファイルを作成する必要があります。そのイメージには、プロジェクトで使用するツールが含まれている必要があります。[ランナープロファイル](/ja/guide/sandrun/profiles)と[ランナーイメージ](/ja/guide/sandrun/images)を参照してください。
-- SandRun CLI と個人用 API キーが必要です。どちらも[クイックスタート](/ja/guide/sandrun/quickstart)で説明しています。
+- Delino CLI と個人用 API キーが必要です。どちらも[クイックスタート](/ja/guide/sandrun/quickstart)で説明しています。
 - `sync` を使用するには、コンピューターに `git` がインストールされており、ディレクトリが Git リポジトリ内にある必要があります。
 
 以下の例では、ワークスペースのパスが `/Users/Shared/work` のプロファイル `macos-dev` を使用します。
@@ -15,14 +15,14 @@
 ## セッションを作成する
 
 ```sh
-sandrun session profiles
-sandrun session create --label "fix login" --wait 10m macos-dev
+delino sandrun session profiles
+delino sandrun session create --label "fix login" --wait 10m macos-dev
 ```
 
 `session profiles` は、各プロファイルのシステム、リソース、ワークスペースのパス、時間制限を一覧表示します。`session create` は、作成したセッションの `dev_session_id` と状態を表示します。
 
 - `--wait` を指定しない場合、コマンドはすぐに終了します。通常、この時点ではセッションはまだキューに入っています。
-- `--wait` を指定した場合、セッションが実行中になるか終了したとき、または指定した時間が経過したときにコマンドが終了します。その時点でセッションが実行中でなければ、終了コードは `1` になります。キューで待機中のセッションはそのままキューに残ります。もう一度待機するには、`sandrun session wait --timeout 10m <session-id>` を実行します。
+- `--wait` を指定した場合、セッションが実行中になるか終了したとき、または指定した時間が経過したときにコマンドが終了します。その時点でセッションが実行中でなければ、終了コードは `1` になります。キューで待機中のセッションはそのままキューに残ります。もう一度待機するには、`delino sandrun session wait --timeout 10m <session-id>` を実行します。
 - ラベルは表示専用で、最大 100 文字です。
 
 セッションには次の状態があります。
@@ -41,14 +41,14 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 | `expired`       | セッションのキューでの待機時間が上限を超えました。                                                                                                       |
 | `failed`        | サンドボックスを起動できなかったか、プロファイルを実行できるデバイスがないか、一時停止中のセッションを復元できなかったか、サンドボックスが失われました。 |
 
-`sandrun session get <session-id>` は、状態を `REQUEST_STATE_RUNNING` の形式で表示します。終了したセッションの場合、`end_reason` に終了理由が表示されます。すべての終了理由については、[キューとランナー](/ja/guide/sandrun/queue)で説明しています。
+`delino sandrun session get <session-id>` は、状態を `REQUEST_STATE_RUNNING` の形式で表示します。終了したセッションの場合、`end_reason` に終了理由が表示されます。すべての終了理由については、[キューとランナー](/ja/guide/sandrun/queue)で説明しています。
 
 ## セッションにファイルをコピーする
 
 リポジトリを開き、次のコマンドを実行します。
 
 ```sh
-sandrun session sync <session-id>
+delino sandrun session sync <session-id>
 ```
 
 別のディレクトリをコピーするには、セッション ID の後にそのパスを追加します。ディレクトリの内容は、プロファイルで指定したワークスペースのパスにコピーされます。セッションごとに使用するローカルディレクトリは 1 つにしてください。別のディレクトリをコピーすると、`sync` は最初のディレクトリからコピーしたファイルを削除します。
@@ -71,14 +71,14 @@ SandRun は、Git が追跡しているファイルと、未追跡のファイ�
 
 macOS ゲストでは、大文字と小文字だけが異なる名前を区別しません。ゲスト上で 2 つのパスが同じ名前になる場合、`sync` はコピーを開始する前に停止します。
 
-1 つのセッションで同時に実行できる `sync` は 1 つだけです。`sync` を中断した後、次の実行時にロックが報告された場合は、`sandrun session sync --force <session-id>` を実行します。他の `sync` が実行されていない場合にのみ、この操作を行ってください。
+1 つのセッションで同時に実行できる `sync` は 1 つだけです。`sync` を中断した後、次の実行時にロックが報告された場合は、`delino sandrun session sync --force <session-id>` を実行します。他の `sync` が実行されていない場合にのみ、この操作を行ってください。
 
 ## コマンドを実行する
 
 `--` の後にコマンドを記述します。
 
 ```sh
-sandrun session exec <session-id> -- make test
+delino sandrun session exec <session-id> -- make test
 ```
 
 コマンドはワークスペースで実行を開始します。出力は手元のターミナルに表示され、CLI はコマンドと同じ終了コードで終了します。
@@ -92,7 +92,7 @@ sandrun session exec <session-id> -- make test
 SandRun はシェルを介さずにプログラムを直接起動します。パイプや変数を使用する場合や、複数のコマンドを実行する場合は、シェルを起動してください。
 
 ```sh
-sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
+delino sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
 ```
 
 注意事項：
@@ -107,7 +107,7 @@ sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | 
 コマンドの実行は手元のターミナルに依存しません。Ctrl-C を押したり接続が切れたりしても、サンドボックス内ではコマンドの実行が続きます。Ctrl-C を押すと、CLI は出力に再接続するためのコマンドを表示します。
 
 ```text
-error: interrupted. Detached from the output stream after the command started. Continue with: sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
+error: interrupted. Detached from the output stream after the command started. Continue with: delino sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
 ```
 
 `attach` は指定した位置から出力を表示し、実行したコマンドと同じ終了コードで終了します。サンドボックスは、コマンドの終了後 10 分間まで、標準出力と標準エラー出力をそれぞれ末尾から 8 MiB 保持します。すでに取得できない部分がある場合、CLI は警告を表示し、終了コード `255` で終了します。
@@ -117,7 +117,7 @@ error: interrupted. Detached from the output stream after the command started. C
 ## 結果をダウンロードする
 
 ```sh
-sandrun session download <session-id> dist ./dist-macos
+delino sandrun session download <session-id> dist ./dist-macos
 ```
 
 最初のパスはゲスト上のパスです。絶対パスまたはワークスペース内のパスを指定します。2 番目のパスは手元のコンピューター上のパスです。ファイルまたはディレクトリをダウンロードできます。ゲストのディレクトリをダウンロードすると、その内容がローカルディレクトリの内容になります。
@@ -129,14 +129,14 @@ sandrun session download <session-id> dist ./dist-macos
 ## セッションを一時停止して再開する
 
 ```sh
-sandrun session pause <session-id>
+delino sandrun session pause <session-id>
 ```
 
 一時停止しても、セッションのファイルと実行中のコマンドは保持されます。セッションを再開すると、コマンドの実行が続きます。
 
 ```sh
-sandrun session resume <session-id>
-sandrun session wait --timeout 10m <session-id>
+delino sandrun session resume <session-id>
+delino sandrun session wait --timeout 10m <session-id>
 ```
 
 コンソールでは、**開発セッション** ページで **一時停止** または **再開** を選択します。セッションを一時停止および再開できるのは、そのオーナーだけです。
@@ -150,7 +150,7 @@ sandrun session wait --timeout 10m <session-id>
 ## セッションを削除する
 
 ```sh
-sandrun session delete <session-id>
+delino sandrun session delete <session-id>
 ```
 
 セッション内のすべてのファイルが削除され、実行中のコマンドもすべて停止します。コンソールの **開発セッション** ページで **削除** を選択することもできます。
@@ -160,7 +160,7 @@ sandrun session delete <session-id>
 - **アイドル時のTTL**：コマンドが実行されず、誰もファイルをコピーしない状態が指定した時間続いた場合
 - **最大TTL**：サンドボックスの作成から指定した時間が経過した場合。コマンドの実行中やセッションの一時停止中でも削除されます。プロファイルに最大 TTL がない場合もあります
 
-ターミナルを閉じてもセッションは終了しません。自分のセッションを確認するには、`sandrun session list` を実行します。セッションの制限時間を延長することはできません。
+ターミナルを閉じてもセッションは終了しません。自分のセッションを確認するには、`delino sandrun session list` を実行します。セッションの制限時間を延長することはできません。
 
 ## セッションを利用できるユーザー
 
@@ -171,7 +171,7 @@ sandrun session delete <session-id>
 | セッションとそのラベル、状態、オーナーの確認   | 可                   | 可                     | 可               |
 | セッションの削除                               | 可                   | 可                     | 不可             |
 
-`sandrun session list --all` は、すべてのメンバーのセッションを表示します。管理者は **設定** でユーザーごとのセッション数の上限を設定できます。上限に達すると、`session create` は `the per-user dev session limit of the organization is reached` というエラーで失敗します。
+`delino sandrun session list --all` は、すべてのメンバーのセッションを表示します。管理者は **設定** でユーザーごとのセッション数の上限を設定できます。上限に達すると、`session create` は `the per-user dev session limit of the organization is reached` というエラーで失敗します。
 
 ## 例：Mac から Linux 向けのビルドをテストする
 
@@ -181,15 +181,15 @@ sandrun session delete <session-id>
 #!/usr/bin/env bash
 set -euo pipefail
 
-session=$(sandrun session create --output json --label "$(whoami) tests" linux-dev | jq -r .dev_session_id)
-trap 'sandrun session delete "$session" >/dev/null' EXIT
+session=$(delino sandrun session create --output json --label "$(whoami) tests" linux-dev | jq -r .dev_session_id)
+trap 'delino sandrun session delete "$session" >/dev/null' EXIT
 
-sandrun session wait --timeout 15m "$session" >/dev/null
-sandrun session sync "$session"
+delino sandrun session wait --timeout 15m "$session" >/dev/null
+delino sandrun session sync "$session"
 
 status=0
-sandrun session exec --timeout 30m "$session" -- make test || status=$?
-sandrun session download "$session" reports ./reports-linux
+delino sandrun session exec --timeout 30m "$session" -- make test || status=$?
+delino sandrun session download "$session" reports ./reports-linux
 exit "$status"
 ```
 

@@ -100,14 +100,14 @@ sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-age
 创建一个磁盘容量不小于镜像大小的沙箱。`--disk` 的值以 GiB 为单位。
 
 ```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
+delino ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
 ```
 
 输出会显示发行版名称、大小约为 10 GiB 的根文件系统以及 Git 版本。要检查网络和包管理器，请运行：
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
 如果沙箱最终处于 `failed` 状态，请参阅[故障排除](/zh-Hans/guide/ownsand/troubleshooting#create-failed)。
@@ -125,7 +125,7 @@ ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get ins
 有两种方法可以添加工具：
 
 - **修改 Dockerfile**，然后安装新镜像。对于所有沙箱都需要的工具，请使用此方法。您可以重复执行构建。
-- **制作模板。** 创建沙箱，使用 `ownsand sandbox exec` 安装工具，创建快照，然后制作[模板](/zh-Hans/guide/ownsand/snapshots-and-templates)。此方法无需访问设备。
+- **制作模板。** 创建沙箱，使用 `delino ownsand sandbox exec` 安装工具，创建快照，然后制作[模板](/zh-Hans/guide/ownsand/snapshots-and-templates)。此方法无需访问设备。
 
 ## 后续步骤
 

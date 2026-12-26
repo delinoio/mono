@@ -51,7 +51,7 @@ See [Accounts and billing](/guide/accounts-billing#set-up-billing) for the full 
 You can do most tasks in the consoles, without a command-line tool. You need a download in these cases:
 
 - **OwnSand device agent:** On each computer that runs sandboxes.
-- **OwnSand CLI and SandRun CLI:** For scripts, file transfers, dev sessions and the SandRun MCP server.
+- **Delino CLI:** For scripts, file transfers, dev sessions and the SandRun MCP server.
 - **Delino Gateway:** On the server that runs the gateway.
 
 [Downloads](/guide/getting-started/downloads) lists the files and explains how to check, install, update and remove them.

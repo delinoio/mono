@@ -91,7 +91,7 @@ Motivos de encerramento de um executor:
 Proprietários e administradores podem cancelar uma solicitação com o estado **Na fila**. Abra **Solicitações**, selecione **Cancelar** na linha da solicitação e confirme com **Cancelar solicitação**.
 
 - **Job do GitHub:** o job permanece na fila do GitHub até que o GitHub o encerre após 24 horas. Cancele também o fluxo de trabalho no GitHub.
-- **Sessão de desenvolvimento:** a sessão é encerrada. O proprietário também pode excluí-la com `sandrun session delete`.
+- **Sessão de desenvolvimento:** a sessão é encerrada. O proprietário também pode excluí-la com `delino sandrun session delete`.
 
 Não é possível cancelar uma solicitação que já foi iniciada. Em vez disso, cancele o job no GitHub, exclua a sessão de desenvolvimento ou exclua o executor.
 

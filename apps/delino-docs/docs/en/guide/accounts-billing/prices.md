@@ -54,7 +54,7 @@ The OwnSand console, the command-line tool, the SDKs and SandRun all make OwnSan
 | Run a command or read a file through the relay                                                                         | 1 Class A to authorize it and 1 Class A to start it  |
 | Write a file through the relay                                                                                         | 1 Class A to authorize it and 1 Class A for each MiB |
 
-- Each run of `ownsand sandbox exec`, `ownsand file read` or `ownsand file write` opens a new connection. A program that uses an SDK can use one connection for many commands.
+- Each run of `delino ownsand sandbox exec`, `delino ownsand file read` or `delino ownsand file write` opens a new connection. A program that uses an SDK can use one connection for many commands.
 - If a direct connection fails and the relay is used, the calls from the failed attempt also count.
 - Long operations through the relay add Class A calls, because OwnSand opens a new stream about every 14 minutes.
 - These calls are free: creating an organization, listing your organizations, accepting an invitation, and reading or changing the billing link.
@@ -106,18 +106,18 @@ The table shows the service, organization, type of usage, quantity and cost, and
 Owners and admins of an OwnSand organization can also see its usage for the current month:
 
 - In the [OwnSand console](https://ownsand.delino.io), open **Settings**, then **Billing & Usage**. This page shows GiB and GiB-months.
-- The command `ownsand billing status` shows whether the organization is allowed, blocked or suspended. With an API key, it does not show the balance or the usage.
+- The command `delino ownsand billing status` shows whether the organization is allowed, blocked or suspended. With an API key, it does not show the balance or the usage.
 
 Usage from about the last 10 minutes is not included yet. Amounts show 2 decimal places, and usage costs below $0.01 show up to 6. The balance itself always uses the exact amount.
 
 The same types of usage have different names in the tools:
 
-| Delino Accounts       | OwnSand console         | `ownsand billing status` |
-| --------------------- | ----------------------- | ------------------------ |
-| **Relay egress**      | **Relay egress**        | `relay egress`           |
-| **Snapshot storage**  | **R2 snapshot storage** | `R2 storage`             |
-| **Class A API calls** | **Class A RPCs**        | `Class A RPCs`           |
-| **Class B API calls** | **Class B RPCs**        | `Class B RPCs`           |
+| Delino Accounts       | OwnSand console         | `delino ownsand billing status` |
+| --------------------- | ----------------------- | ------------------------------- |
+| **Relay egress**      | **Relay egress**        | `relay egress`                  |
+| **Snapshot storage**  | **R2 snapshot storage** | `R2 storage`                    |
+| **Class A API calls** | **Class A RPCs**        | `Class A RPCs`                  |
+| **Class B API calls** | **Class B RPCs**        | `Class B RPCs`                  |
 
 ## Reduce the cost
 

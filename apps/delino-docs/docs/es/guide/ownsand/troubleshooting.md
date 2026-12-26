@@ -161,7 +161,7 @@ Causas habituales:
 
 Para solucionarlo, vincule una cuenta de facturación en **Configuración**, **Facturación y uso**, o renueve la suscripción y recargue el saldo en [Delino Accounts](https://accounts.delino.io). OwnSand detecta el cambio al cabo de un minuto aproximadamente. A continuación, reanuda los sandboxes que puso en pausa, siempre que no hayan alcanzado su TTL máximo. Las lecturas y las eliminaciones siempre funcionan. No vuelva a intentar una solicitud rechazada hasta que se haya solucionado el problema de facturación.
 
-`ownsand billing status` muestra el estado actual.
+`delino ownsand billing status` muestra el estado actual.
 
 ## Obtener ayuda
 

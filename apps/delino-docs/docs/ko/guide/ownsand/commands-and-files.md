@@ -7,7 +7,7 @@
 ## 명령 실행 {#run-a-command}
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- uname -a
+delino ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
 `--` 뒤에는 실행할 프로그램과 그 인수가 옵니다. CLI는 명령의 출력을 자신의 표준 출력과 표준 오류에 쓰고, 명령의 종료 코드로 종료됩니다.
@@ -15,13 +15,13 @@ ownsand sandbox exec <sandbox-id> -- uname -a
 OwnSand는 셸을 시작하지 않습니다. 파이프나 변수를 사용하거나 여러 명령을 실행하려면 직접 셸을 시작하세요.
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
 ```
 
 Windows 샌드박스에서는 다음과 같이 실행합니다.
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
+delino ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 ```
 
 ### 옵션
@@ -31,8 +31,8 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 | `--env <name>=<value>` | 없음                     | 명령에 사용할 환경 변수입니다. 이 플래그는 여러 번 지정할 수 있습니다 |
 | `--cwd <directory>`    | 게스트 도우미의 디렉터리 | 작업 디렉터리입니다. Linux 샌드박스의 기본값은 `/`입니다              |
 | `--timeout <duration>` | 제한 없음                | 지정한 시간이 지나면 명령을 중지합니다. 예: `10m`                     |
-| `--format json`        | `text`                   | 이벤트마다 JSON 객체 하나를 출력합니다                                |
-| `--binary`             | 꺼짐                     | `--format json`과 함께 사용하면 출력을 Base64로 인코딩합니다          |
+| `--output json`        | `text`                   | 이벤트마다 JSON 객체 하나를 출력합니다                                |
+| `--binary`             | 꺼짐                     | `--output json`과 함께 사용하면 출력을 Base64로 인코딩합니다          |
 
 플래그는 샌드박스 ID 앞이나 바로 뒤에 지정하되, `--` 앞에 두세요.
 
@@ -57,7 +57,7 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 명령이 끝난 후에도 계속 실행되는 프로세스를 시작하려면 백그라운드에서 실행하고 출력을 파일로 보내세요.
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
 ```
 
 ### 종료 상태 {#exit-status}
@@ -77,7 +77,7 @@ ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-s
 ### JSON 출력
 
 ```sh
-ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
+delino ownsand sandbox exec --output json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
 ```
 
 ```json
@@ -86,27 +86,27 @@ ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 
 {"event":"exited","exec_id":"<exec-id>","exit_code":3,"timed_out":false,"transport":"peer-to-peer"}
 ```
 
-마지막 줄에는 `exited`, `failed`, `sandbox_ended` 또는 `data_path_error` 중 하나가 결과로 표시됩니다. `--format json`을 사용하면 명령이 실패하더라도 결과를 온전히 받은 경우 종료 상태는 항상 0입니다. 마지막 줄에서 `exit_code`를 읽으세요. 연결에 실패했거나 출력이 손실된 경우 종료 상태는 255입니다.
+마지막 줄에는 `exited`, `failed`, `sandbox_ended` 또는 `data_path_error` 중 하나가 결과로 표시됩니다. `--output json`을 사용하면 명령이 실패하더라도 결과를 온전히 받은 경우 종료 상태는 항상 0입니다. 마지막 줄에서 `exit_code`를 읽으세요. 연결에 실패했거나 출력이 손실된 경우 종료 상태는 255입니다.
 
 ## 파일 복사 {#copy-files}
 
 샌드박스로 파일을 복사합니다.
 
 ```sh
-ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
+delino ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
 ```
 
 샌드박스에서 파일을 복사합니다.
 
 ```sh
-ownsand file read <sandbox-id> /root/result.json --to result.json
+delino ownsand file read <sandbox-id> /root/result.json --to result.json
 ```
 
 `--from`과 `--to`를 지정하지 않으면 CLI는 표준 입력과 표준 출력을 사용합니다.
 
 ```sh
-tar -cz src | ownsand file write <sandbox-id> /root/src.tar.gz
-ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
+tar -cz src | delino ownsand file write <sandbox-id> /root/src.tar.gz
+delino ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
 ```
 
 디렉터리를 복사하는 명령은 없습니다. 이 예시처럼 `tar`로 묶으세요.

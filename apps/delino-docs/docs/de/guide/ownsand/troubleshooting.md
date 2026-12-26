@@ -161,7 +161,7 @@ Häufige Ursachen:
 
 Um das Problem zu beheben, verknüpfen Sie unter **Einstellungen**, **Abrechnung & Nutzung** ein Abrechnungskonto oder verlängern Sie das Abonnement und laden Sie Ihr Guthaben in [Delino Accounts](https://accounts.delino.io) auf. OwnSand erkennt die Änderung nach etwa einer Minute. Anschließend setzt OwnSand die von ihm pausierten Sandboxes fort, sofern sie ihre maximale TTL noch nicht erreicht haben. Lese- und Löschvorgänge funktionieren immer. Wiederholen Sie eine abgelehnte Anfrage erst, wenn das Abrechnungsproblem behoben ist.
 
-`ownsand billing status` zeigt den aktuellen Status an.
+`delino ownsand billing status` zeigt den aktuellen Status an.
 
 ## Hilfe erhalten
 

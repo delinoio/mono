@@ -31,7 +31,7 @@ Todos los tipos de trabajo siguen estos pasos:
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
 | Sistemas invitados de los ejecutores | Linux y macOS                                                                                                       |
 | Dispositivos                         | Todos los [dispositivos de OwnSand](/es/guide/ownsand). Los ejecutores de macOS necesitan un Mac con chip de Apple. |
-| CLI de SandRun                       | Linux, macOS y Windows, en `amd64` y `arm64`                                                                        |
+| CLI de Delino                        | Linux, macOS y Windows, en `amd64` y `arm64`                                                                        |
 | Arquitectura de un ejecutor          | La misma que la de su dispositivo                                                                                   |
 
 ## Limitaciones actuales

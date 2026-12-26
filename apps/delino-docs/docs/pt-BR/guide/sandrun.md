@@ -31,7 +31,7 @@ Todo trabalho segue estas etapas:
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | Sistemas convidados dos executores | Linux e macOS                                                                                                           |
 | Dispositivos                       | Todos os [dispositivos do OwnSand](/pt-BR/guide/ownsand). Os executores com macOS precisam de um Mac com chip da Apple. |
-| CLI do SandRun                     | Linux, macOS e Windows, nas arquiteturas `amd64` e `arm64`                                                              |
+| CLI do Delino                      | Linux, macOS e Windows, nas arquiteturas `amd64` e `arm64`                                                              |
 | Arquitetura de um executor         | A mesma arquitetura do dispositivo em que ele é executado                                                               |
 
 ## Limitações atuais

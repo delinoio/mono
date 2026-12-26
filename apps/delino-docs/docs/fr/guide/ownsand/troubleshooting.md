@@ -161,7 +161,7 @@ Causes courantes :
 
 Pour résoudre ce problème, associez un compte de facturation dans **Paramètres**, **Facturation et consommation**, ou renouvelez votre abonnement et rechargez votre crédit dans [Delino Accounts](https://accounts.delino.io). OwnSand prend en compte la modification au bout d’une minute environ. Il reprend alors l’exécution des bacs à sable qu’il a mis en pause, à condition qu’ils n’aient pas atteint leur durée de vie maximale (TTL). Les lectures et les suppressions restent toujours possibles. Ne renvoyez pas une requête refusée tant que le problème de facturation n’est pas résolu.
 
-`ownsand billing status` affiche l’état actuel.
+`delino ownsand billing status` affiche l’état actuel.
 
 ## Obtenir de l’aide
 

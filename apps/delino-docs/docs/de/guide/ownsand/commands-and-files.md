@@ -7,7 +7,7 @@ Für die Befehle benötigen Sie einen [API-Schlüssel](/de/guide/ownsand/organiz
 ## Einen Befehl ausführen {#run-a-command}
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- uname -a
+delino ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
 Alles nach `--` ist das Programm mit seinen Argumenten. Die CLI schreibt die Ausgabe des Befehls in ihre eigene Standardausgabe und Standardfehlerausgabe und beendet sich mit dem Exit-Code des Befehls.
@@ -15,13 +15,13 @@ Alles nach `--` ist das Programm mit seinen Argumenten. Die CLI schreibt die Aus
 OwnSand startet keine Shell. Um Pipes, Variablen oder mehrere Befehle zu verwenden, starten Sie selbst eine Shell:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
 ```
 
 In einer Windows-Sandbox:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
+delino ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 ```
 
 ### Optionen
@@ -31,8 +31,8 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 | `--env <name>=<value>` | keiner                                       | Umgebungsvariable für den Befehl. Sie können das Flag mehrmals angeben |
 | `--cwd <directory>`    | Verzeichnis des Hilfsprogramms im Gastsystem | Arbeitsverzeichnis. In einer Linux-Sandbox ist der Standardwert `/`    |
 | `--timeout <duration>` | kein Zeitlimit                               | Befehl nach dieser Zeit beenden, zum Beispiel `10m`                    |
-| `--format json`        | `text`                                       | Für jedes Ereignis ein JSON-Objekt ausgeben                            |
-| `--binary`             | aus                                          | Mit `--format json` die Ausgabe als Base64 schreiben                   |
+| `--output json`        | `text`                                       | Für jedes Ereignis ein JSON-Objekt ausgeben                            |
+| `--binary`             | aus                                          | Mit `--output json` die Ausgabe als Base64 schreiben                   |
 
 Geben Sie die Flags vor der Sandbox-ID oder direkt danach an, aber vor `--`.
 
@@ -57,7 +57,7 @@ Der Befehl läuft unabhängig von der Verbindung auf dem Gerät. Wenn die Verbin
 Um einen Prozess zu starten, der nach dem Ende des Befehls weiterläuft, führen Sie ihn im Hintergrund aus und leiten Sie seine Ausgabe in eine Datei um:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
 ```
 
 ### Exit-Status {#exit-status}
@@ -77,7 +77,7 @@ Ein Befehl kann selbst dieselben Zahlen verwenden. Verwenden Sie für ein eindeu
 ### JSON-Ausgabe
 
 ```sh
-ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
+delino ownsand sandbox exec --output json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
 ```
 
 ```json
@@ -86,27 +86,27 @@ ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 
 {"event":"exited","exec_id":"<exec-id>","exit_code":3,"timed_out":false,"transport":"peer-to-peer"}
 ```
 
-Die letzte Zeile enthält das Ergebnis: `exited`, `failed`, `sandbox_ended` oder `data_path_error`. Mit `--format json` ist der Exit-Status bei jedem vollständigen Ergebnis 0, auch wenn der Befehl fehlgeschlagen ist. Lesen Sie `exit_code` aus der letzten Zeile aus. Der Status ist 255, wenn die Verbindung fehlgeschlagen ist oder Ausgabedaten verloren gegangen sind.
+Die letzte Zeile enthält das Ergebnis: `exited`, `failed`, `sandbox_ended` oder `data_path_error`. Mit `--output json` ist der Exit-Status bei jedem vollständigen Ergebnis 0, auch wenn der Befehl fehlgeschlagen ist. Lesen Sie `exit_code` aus der letzten Zeile aus. Der Status ist 255, wenn die Verbindung fehlgeschlagen ist oder Ausgabedaten verloren gegangen sind.
 
 ## Dateien kopieren {#copy-files}
 
 Eine Datei in die Sandbox kopieren:
 
 ```sh
-ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
+delino ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
 ```
 
 Eine Datei aus der Sandbox kopieren:
 
 ```sh
-ownsand file read <sandbox-id> /root/result.json --to result.json
+delino ownsand file read <sandbox-id> /root/result.json --to result.json
 ```
 
 Ohne `--from` und `--to` verwendet die CLI die Standardeingabe und die Standardausgabe:
 
 ```sh
-tar -cz src | ownsand file write <sandbox-id> /root/src.tar.gz
-ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
+tar -cz src | delino ownsand file write <sandbox-id> /root/src.tar.gz
+delino ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
 ```
 
 Es gibt keinen Befehl zum Kopieren eines Verzeichnisses. Packen Sie es wie in diesem Beispiel mit `tar`.

@@ -1,13 +1,13 @@
 # MCP 서버
 
-SandRun CLI에는 Model Context Protocol(MCP) 서버가 들어 있습니다. 이 서버로 내 컴퓨터의 코딩 에이전트가 [개발 세션](/ko/guide/sandrun/dev-sessions)을 만들고, 파일을 복사하고, 다른 시스템에서 빌드하고 테스트할 수 있습니다. 예를 들어 Linux의 에이전트가 macOS 테스트를 실행할 수 있습니다.
+Delino CLI에는 Model Context Protocol(MCP) 서버가 들어 있습니다. 이 서버로 내 컴퓨터의 코딩 에이전트가 [개발 세션](/ko/guide/sandrun/dev-sessions)을 만들고, 파일을 복사하고, 다른 시스템에서 빌드하고 테스트할 수 있습니다. 예를 들어 Linux의 에이전트가 macOS 테스트를 실행할 수 있습니다.
 
-`sandrun mcp`는 에이전트의 로컬 프로세스로 실행되며 표준 입력과 출력을 사용합니다. 네트워크 포트를 열지 않습니다.
+`delino sandrun mcp`는 에이전트의 로컬 프로세스로 실행되며 표준 입력과 출력을 사용합니다. 네트워크 포트를 열지 않습니다.
 
 ## 시작하기 전에
 
 1. [빠른 시작](/ko/guide/sandrun/quickstart)의 설명에 따라 CLI를 설치하고 개인 API 키를 만듭니다.
-2. `sandrun session profiles` 목록에 프로젝트에 필요한 도구를 갖춘 프로필이 있는지 확인합니다.
+2. `delino sandrun session profiles` 목록에 프로젝트에 필요한 도구를 갖춘 프로필이 있는지 확인합니다.
 3. 에이전트를 시작할 터미널에서 `SANDRUN_API_KEY`를 설정합니다. Bash에서는 다음과 같이 설정합니다.
 
    ```bash
@@ -27,8 +27,8 @@ SandRun CLI에는 Model Context Protocol(MCP) 서버가 들어 있습니다. 이
 {
   "mcpServers": {
     "sandrun": {
-      "command": "sandrun",
-      "args": ["mcp", "--org", "<organization-id>"],
+      "command": "delino",
+      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${SANDRUN_API_KEY}" }
     }
   }
@@ -43,8 +43,8 @@ Claude Code를 시작하고 서버를 승인합니다. `/mcp`로 서버 상태�
 
 ```toml
 [mcp_servers.sandrun]
-command = "sandrun"
-args = ["mcp", "--org", "<organization-id>"]
+command = "delino"
+args = ["sandrun", "mcp", "--org", "<organization-id>"]
 env_vars = ["SANDRUN_API_KEY"]
 ```
 
@@ -59,8 +59,8 @@ Codex는 기본적으로 60초가 지나면 도구 호출을 중단합니다. Sa
   "mcpServers": {
     "sandrun": {
       "type": "stdio",
-      "command": "sandrun",
-      "args": ["mcp", "--org", "<organization-id>"],
+      "command": "delino",
+      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${env:SANDRUN_API_KEY}" }
     }
   }
@@ -71,9 +71,9 @@ Codex는 기본적으로 60초가 지나면 도구 호출을 중단합니다. Sa
 
 ## 다른 에이전트 구성
 
-로컬 서버를 시작하는 MCP 클라이언트라면 모두 SandRun을 사용할 수 있습니다. 명령어는 `sandrun mcp`입니다. `sandrun org use`로 조직을 저장했다면 `--org`를 생략할 수 있습니다.
+로컬 서버를 시작하는 MCP 클라이언트라면 모두 SandRun을 사용할 수 있습니다. 명령어는 `delino sandrun mcp`입니다. `delino sandrun org use`로 조직을 저장했다면 `--org`를 생략할 수 있습니다.
 
-Windows에서 에이전트가 명령어를 찾지 못하면 `sandrun.exe`의 전체 경로를 사용하세요.
+Windows에서 에이전트가 명령어를 찾지 못하면 `delino.exe`의 전체 경로를 사용하세요.
 
 ## 옵션
 

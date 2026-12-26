@@ -161,7 +161,7 @@ Causas comuns:
 
 Para corrigir o problema, vincule uma conta de faturamento em **Configurações**, **Faturamento e uso**, ou renove a assinatura e reponha os créditos no [Delino Accounts](https://accounts.delino.io). O OwnSand detecta a alteração após cerca de um minuto. Em seguida, retoma os sandboxes que pausou, desde que não tenham atingido o TTL máximo. Leituras e exclusões sempre funcionam. Não repita uma solicitação rejeitada antes de regularizar o faturamento.
 
-`ownsand billing status` mostra o estado atual.
+`delino ownsand billing status` mostra o estado atual.
 
 ## Obter ajuda
 

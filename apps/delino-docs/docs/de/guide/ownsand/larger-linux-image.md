@@ -100,14 +100,14 @@ Sie müssen den Agenten nicht neu starten. Neue Sandboxes verwenden das neue Ima
 Erstellen Sie eine Sandbox, deren Festplatte mindestens so groß ist wie das Image. Der Wert für `--disk` wird in GiB angegeben.
 
 ```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
+delino ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
 ```
 
 Die Ausgabe zeigt den Namen der Distribution, ein Root-Dateisystem mit etwa 10 GiB und die Git-Version. So überprüfen Sie das Netzwerk und den Paketmanager:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
 Wenn die Sandbox im Zustand `failed` endet, lesen Sie die Seite [Fehlerbehebung](/de/guide/ownsand/troubleshooting#create-failed).
@@ -125,7 +125,7 @@ Wenn die Sandbox im Zustand `failed` endet, lesen Sie die Seite [Fehlerbehebung]
 Es gibt zwei Möglichkeiten, Tools hinzuzufügen:
 
 - **Dockerfile ändern** und das neue Image installieren. Verwenden Sie diese Methode für Tools, die alle Sandboxes benötigen. Sie können den Build wiederholen.
-- **Eine Vorlage erstellen.** Erstellen Sie eine Sandbox, installieren Sie die Tools mit `ownsand sandbox exec`, erstellen Sie einen Snapshot und daraus eine [Vorlage](/de/guide/ownsand/snapshots-and-templates). Dafür benötigen Sie keinen Zugriff auf das Gerät.
+- **Eine Vorlage erstellen.** Erstellen Sie eine Sandbox, installieren Sie die Tools mit `delino ownsand sandbox exec`, erstellen Sie einen Snapshot und daraus eine [Vorlage](/de/guide/ownsand/snapshots-and-templates). Dafür benötigen Sie keinen Zugriff auf das Gerät.
 
 ## Nächste Schritte
 

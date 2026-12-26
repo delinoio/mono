@@ -69,7 +69,7 @@ The console shows an API key, a token or a link only once. If you lose it, creat
 
 - Do not put secrets in labels or in the names of templates and API keys.
 - Do not put a secret in the arguments of a command or in `--env`. Other users of the same computer can see the arguments of your processes.
-- Send a secret as a file: `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
+- Send a secret as a file: `delino ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
 - Delete secrets from the disk before you take a snapshot. A snapshot also contains files that were written before you took it.
 
 ## Agent updates and licenses {#updates}

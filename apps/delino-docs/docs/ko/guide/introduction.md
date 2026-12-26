@@ -72,7 +72,7 @@ Linux 서버 한 대와 Mac 두 대가 있는 팀이 이 기기들을 CI, 코딩
 | 구성 요소                                          | 라이선스                                   |
 | -------------------------------------------------- | ------------------------------------------ |
 | Delino Gateway                                     | Apache License 2.0                         |
-| OwnSand CLI, SandRun CLI 및 SDK                    | Apache License 2.0                         |
+| Delino CLI 및 SDK                                  | Apache License 2.0                         |
 | BYOA                                               | Apache License 2.0                         |
 | 웹 콘솔                                            | Apache License 2.0                         |
 | 호스팅 서버                                        | Functional Source License (`FSL-1.1-ALv2`) |

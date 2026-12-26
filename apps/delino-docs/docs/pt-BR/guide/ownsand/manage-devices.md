@@ -4,7 +4,7 @@ Os proprietários e administradores da organização podem definir os limites de
 
 ## Estados do dispositivo
 
-A lista de dispositivos no console e o comando `ownsand device list` mostram estes estados:
+A lista de dispositivos no console e o comando `delino ownsand device list` mostram estes estados:
 
 | Estado   | Significado                                                                                                              |
 | -------- | ------------------------------------------------------------------------------------------------------------------------ |

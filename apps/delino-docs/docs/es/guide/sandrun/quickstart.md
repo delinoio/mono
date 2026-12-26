@@ -53,18 +53,18 @@ La imagen base de Linux de OwnSand solo contiene los comandos básicos de BusyBo
 
 ## 5. Instalar la CLI
 
-Descargue el archivo correspondiente a su equipo desde las [versiones de la CLI de SandRun](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true). El nombre del archivo tiene el formato `sandrun-<system>-<architecture>`. La versión también incluye `SHA256SUMS` para verificar la descarga.
+Descargue el archivo correspondiente a su equipo desde las [versiones de la CLI de Delino](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true). El nombre del archivo tiene el formato `delino-<system>-<architecture>`. La versión también incluye `SHA256SUMS` para verificar la descarga.
 
 En Linux y macOS, instale el archivo:
 
 ```sh
-sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
-sandrun version
+sudo install -m 0755 delino-<system>-<architecture> /usr/local/bin/delino
+delino version
 ```
 
-En Windows, cambie el nombre de `sandrun-windows-<architecture>.exe` a `sandrun.exe` y muévalo a un directorio incluido en su `PATH`.
+En Windows, cambie el nombre de `delino-windows-<architecture>.exe` a `delino.exe` y muévalo a un directorio incluido en su `PATH`.
 
-`sandrun version` muestra el número de versión.
+`delino version` muestra el número de versión.
 
 ## 6. Proporcionar la clave a la CLI
 
@@ -75,7 +75,7 @@ En Bash:
 ```bash
 read -rs -p 'API key: ' SANDRUN_API_KEY
 export SANDRUN_API_KEY
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
 En zsh, el intérprete de comandos predeterminado de macOS, solo cambia la primera línea:
@@ -83,30 +83,30 @@ En zsh, el intérprete de comandos predeterminado de macOS, solo cambia la prime
 ```sh
 read -rs 'SANDRUN_API_KEY?API key: '
 export SANDRUN_API_KEY
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
 En PowerShell 7.1 o posterior:
 
 ```powershell
 $env:SANDRUN_API_KEY = Read-Host -Prompt 'API key' -MaskInput
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
-`sandrun org use` guarda el ID de la organización como predeterminado. La variable con la clave solo está disponible en la terminal actual.
+`delino sandrun org use` guarda el ID de la organización como predeterminado. La variable con la clave solo está disponible en la terminal actual.
 
 ## 7. Ejecutar un comando
 
 1. Enumere los perfiles para sesiones de desarrollo. La salida incluye `linux-dev`.
 
    ```sh
-   sandrun session profiles
+   delino sandrun session profiles
    ```
 
 2. Cree una sesión de desarrollo y espere hasta que esté en ejecución:
 
    ```sh
-   sandrun session create --wait 10m linux-dev
+   delino sandrun session create --wait 10m linux-dev
    ```
 
    El comando muestra la sesión. El estado es `REQUEST_STATE_RUNNING`. Copie el valor de `dev_session_id`.
@@ -114,7 +114,7 @@ sandrun org use <organization-id>
 3. Abra un directorio de un repositorio de Git y copie sus archivos en la sesión:
 
    ```sh
-   sandrun session sync <session-id>
+   delino sandrun session sync <session-id>
    ```
 
    La última línea de la salida muestra el número de archivos, por ejemplo `Uploaded 12, deleted 0 and skipped 0 files; sent 40960 bytes.`
@@ -122,13 +122,13 @@ sandrun org use <organization-id>
 4. Ejecute un comando. Se inicia en el espacio de trabajo, por lo que muestra una lista de sus archivos.
 
    ```sh
-   sandrun session exec <session-id> -- ls -l
+   delino sandrun session exec <session-id> -- ls -l
    ```
 
 5. Elimine la sesión:
 
    ```sh
-   sandrun session delete <session-id>
+   delino sandrun session delete <session-id>
    ```
 
 Si algún paso no da el resultado esperado, consulte [Solución de problemas](/es/guide/sandrun/troubleshooting).

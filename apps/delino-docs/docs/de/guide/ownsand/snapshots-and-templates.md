@@ -11,15 +11,15 @@ Für dieses Beispiel benötigen Sie ein [Linux-Image mit einem Paketmanager](/de
 1. Erstellen Sie eine Sandbox und installieren Sie Ihre Tools:
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
-   ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
+   delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
    ```
 
 2. Entfernen Sie Anmeldedaten und Daten, die spätere Benutzer nicht erhalten dürfen. Ein Snapshot enthält alle Dateien auf der Festplatte.
 3. Erstellen Sie den Snapshot:
 
    ```sh
-   ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot create <sandbox-id>
    ```
 
    Die Ausgabe enthält eine `snapshot_id` und den Status `SNAPSHOT_STATE_CREATING`.
@@ -27,19 +27,19 @@ Für dieses Beispiel benötigen Sie ein [Linux-Image mit einem Paketmanager](/de
 4. Warten Sie, bis der Snapshot bereit ist. Führen Sie diesen Befehl so oft aus, bis der Status `SNAPSHOT_STATE_READY` lautet:
 
    ```sh
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 5. Erstellen Sie die Vorlage:
 
    ```sh
-   ownsand template create --snapshot <snapshot-id> --name node-tools
+   delino ownsand template create --snapshot <snapshot-id> --name node-tools
    ```
 
 6. Erstellen Sie daraus Sandboxes. Die Festplatte muss mindestens so groß sein wie die Festplatte des Snapshots.
 
    ```sh
-   ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
+   delino ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
    ```
 
 Anschließend können Sie die erste Sandbox löschen. Der Snapshot bleibt erhalten.
@@ -72,7 +72,7 @@ Ein neuer Snapshot bleibt auf dem Gerät, das ihn erstellt hat. Nur dieses Gerä
 1. Öffnen Sie in der Konsole **Snapshots** und wählen Sie **Exportieren**. In der CLI:
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
 2. Warten Sie, bis die Konsole **Exportiert** anzeigt. In der CLI hat `export_state` dann den Wert `SNAPSHOT_EXPORT_STATE_EXPORTED`.
@@ -97,8 +97,8 @@ Die exportierte Kopie allein lässt sich nicht löschen. Löschen Sie stattdesse
 ## Snapshots und Vorlagen löschen {#delete}
 
 ```sh
-ownsand template delete <template-id>
-ownsand snapshot delete <snapshot-id>
+delino ownsand template delete <template-id>
+delino ownsand snapshot delete <snapshot-id>
 ```
 
 - Sie können einen Snapshot nicht löschen, solange eine Vorlage ihn verwendet. Löschen Sie zuerst die Vorlage.

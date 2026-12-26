@@ -161,7 +161,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 이 문제를 해결하려면 **설정**의 **결제 및 사용량**에서 결제 계정을 연결하거나 [Delino Accounts](https://accounts.delino.io)에서 구독을 갱신하고 크레딧을 충전하세요. OwnSand는 약 1분 후에 변경 사항을 인식합니다. 그런 다음 OwnSand가 일시 중지했던 샌드박스를 재개하며, 최대 TTL에 도달한 샌드박스는 제외됩니다. 읽기와 삭제는 항상 가능합니다. 결제 문제가 해결되기 전에는 거부된 요청을 다시 시도하지 마세요.
 
-`ownsand billing status`로 현재 상태를 확인할 수 있습니다.
+`delino ownsand billing status`로 현재 상태를 확인할 수 있습니다.
 
 ## 도움받기
 

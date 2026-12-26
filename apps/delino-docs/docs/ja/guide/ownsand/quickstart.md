@@ -111,7 +111,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 以下の手順は手元のコンピューターで実行します。コマンドには `bash` を使用します。
 
-1. お使いのシステムに対応する [OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) をダウンロードし、`PATH` が通っているディレクトリに `ownsand` という名前で配置します。手順は[コマンドラインツール](/ja/guide/ownsand/cli#install)のページに記載されています。
+1. お使いのシステムに対応する [Delino CLI](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true) をダウンロードし、`PATH` が通っているディレクトリに `delino` という名前で配置します。手順は[コマンドラインツール](/ja/guide/ownsand/cli#install)のページに記載されています。
 2. コンソールで **API キー**を開き、**API キーを作成**を選択し、名前を入力して**キーを作成**を選択します。キーをコピーします。キーがコンソールに表示されるのは一度だけです。
 3. CLI にキーと組織 ID を設定します。
 
@@ -124,7 +124,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 4. サンドボックスを作成します。メモリの単位は MiB、ディスクの単位は GiB です。
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
+   delino ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
    ```
 
    コマンドはサンドボックスの準備が整うまで待機します。出力には `sandbox_id` を含む行と `state: SANDBOX_STATE_RUNNING` という行が表示されます。
@@ -132,20 +132,20 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 5. コマンドを実行します。
 
    ```sh
-   ownsand sandbox exec <sandbox-id> -- uname -a
+   delino ownsand sandbox exec <sandbox-id> -- uname -a
    ```
 
 6. サンドボックスにファイルをコピーし、その内容を読み取ります。
 
    ```sh
-   echo 'hello from my computer' | ownsand file write <sandbox-id> /root/hello.txt
-   ownsand file read <sandbox-id> /root/hello.txt
+   echo 'hello from my computer' | delino ownsand file write <sandbox-id> /root/hello.txt
+   delino ownsand file read <sandbox-id> /root/hello.txt
    ```
 
 7. サンドボックスを削除します。
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
    状態は `SANDBOX_STATE_DELETED` になります。

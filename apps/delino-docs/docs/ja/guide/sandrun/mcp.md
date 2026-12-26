@@ -1,13 +1,13 @@
 # MCP サーバー
 
-SandRun CLI には、Model Context Protocol（MCP）用のサーバーが含まれています。このサーバーを使うと、手元のコンピューター上のコーディングエージェントが[開発セッション](/ja/guide/sandrun/dev-sessions)を作成し、ファイルをコピーして、別のシステムでビルドやテストを実行できます。たとえば、Linux 上のエージェントが macOS 向けのテストを実行できます。
+Delino CLI には、Model Context Protocol（MCP）用のサーバーが含まれています。このサーバーを使うと、手元のコンピューター上のコーディングエージェントが[開発セッション](/ja/guide/sandrun/dev-sessions)を作成し、ファイルをコピーして、別のシステムでビルドやテストを実行できます。たとえば、Linux 上のエージェントが macOS 向けのテストを実行できます。
 
-`sandrun mcp` はエージェントのローカルプロセスとして動作し、標準入出力を使用します。ネットワークポートは開きません。
+`delino sandrun mcp` はエージェントのローカルプロセスとして動作し、標準入出力を使用します。ネットワークポートは開きません。
 
 ## 始める前に
 
 1. [クイックスタート](/ja/guide/sandrun/quickstart)の説明に従って、CLI をインストールし、個人用 API キーを作成します。
-2. `sandrun session profiles` を実行し、プロジェクトに必要なツールを備えたプロファイルが一覧に表示されることを確認します。
+2. `delino sandrun session profiles` を実行し、プロジェクトに必要なツールを備えたプロファイルが一覧に表示されることを確認します。
 3. エージェントを起動するターミナルで `SANDRUN_API_KEY` を設定します。Bash の場合は次のとおりです。
 
    ```bash
@@ -27,8 +27,8 @@ SandRun CLI には、Model Context Protocol（MCP）用のサーバーが含ま�
 {
   "mcpServers": {
     "sandrun": {
-      "command": "sandrun",
-      "args": ["mcp", "--org", "<organization-id>"],
+      "command": "delino",
+      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${SANDRUN_API_KEY}" }
     }
   }
@@ -43,8 +43,8 @@ Claude Code を起動し、サーバーを承認します。`/mcp` でサーバ�
 
 ```toml
 [mcp_servers.sandrun]
-command = "sandrun"
-args = ["mcp", "--org", "<organization-id>"]
+command = "delino"
+args = ["sandrun", "mcp", "--org", "<organization-id>"]
 env_vars = ["SANDRUN_API_KEY"]
 ```
 
@@ -59,8 +59,8 @@ Codex はデフォルトで 60 秒後にツール呼び出しを停止します�
   "mcpServers": {
     "sandrun": {
       "type": "stdio",
-      "command": "sandrun",
-      "args": ["mcp", "--org", "<organization-id>"],
+      "command": "delino",
+      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${env:SANDRUN_API_KEY}" }
     }
   }
@@ -71,9 +71,9 @@ Codex はデフォルトで 60 秒後にツール呼び出しを停止します�
 
 ## その他のエージェントの設定
 
-ローカルサーバーを起動できる MCP クライアントであれば、どれでも SandRun を使用できます。コマンドは `sandrun mcp` です。`sandrun org use` で組織を保存済みの場合は、`--org` を省略できます。
+ローカルサーバーを起動できる MCP クライアントであれば、どれでも SandRun を使用できます。コマンドは `delino sandrun mcp` です。`delino sandrun org use` で組織を保存済みの場合は、`--org` を省略できます。
 
-Windows でエージェントがコマンドを見つけられない場合は、`sandrun.exe` のフルパスを指定してください。
+Windows でエージェントがコマンドを見つけられない場合は、`delino.exe` のフルパスを指定してください。
 
 ## オプション
 

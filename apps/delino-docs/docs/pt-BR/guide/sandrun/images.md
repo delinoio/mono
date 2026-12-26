@@ -31,31 +31,31 @@ Todos os executores precisam de acesso à internet. O SandRun cria todos os sand
 
 ## Criar um modelo
 
-Você precisa da [CLI do OwnSand](/pt-BR/guide/ownsand) ou do console do OwnSand e de uma chave de API do OwnSand. Os comandos usam uma imagem base do Debian ou do Ubuntu.
+Você precisa da [CLI do Delino](/pt-BR/guide/ownsand/cli) ou do console do OwnSand e de uma chave de API do OwnSand. Os comandos usam uma imagem base do Debian ou do Ubuntu.
 
 1. Crie um sandbox. Use o menor disco que atenda às suas necessidades, pois um perfil de executor não pode usar um disco menor que o do modelo.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
 2. Instale as ferramentas. Este exemplo adiciona as ferramentas para compilações em C ou C++.
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
+   delino ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
 3. Salve um snapshot e copie o ID dele. Repita o segundo comando até que o estado seja `SNAPSHOT_STATE_READY`.
 
    ```sh
-   ownsand snapshot create <sandbox-id>
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 4. Se você tiver mais de um dispositivo para esse trabalho, exporte o snapshot. Sem a exportação, apenas o dispositivo que contém o snapshot pode iniciar executores a partir dele.
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
    O OwnSand cobra pelo armazenamento de snapshots exportados. Um snapshot exportado funciona em dispositivos com o mesmo sistema operacional e a mesma arquitetura.
@@ -63,13 +63,13 @@ Você precisa da [CLI do OwnSand](/pt-BR/guide/ownsand) ou do console do OwnSand
 5. Crie o modelo e copie o ID dele da saída do comando:
 
    ```sh
-   ownsand template create --name linux-ci --snapshot <snapshot-id>
+   delino ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
 6. Exclua o sandbox:
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
 7. No console do SandRun, crie ou edite um perfil de executor. Selecione **Modelo do OwnSand** em **Origem** e insira o **ID do modelo**.
@@ -89,7 +89,7 @@ Para manter dois executores do macOS em funcionamento ao mesmo tempo, use a imag
 
 ## Atualizar uma imagem
 
-1. Crie um sandbox a partir do modelo atual com `ownsand sandbox create --template <template-id>`.
+1. Crie um sandbox a partir do modelo atual com `delino ownsand sandbox create --template <template-id>`.
 2. Atualize as ferramentas, salve um novo snapshot e crie um novo modelo.
 3. Altere o **ID do modelo** no perfil de executor.
 
@@ -100,7 +100,7 @@ Os executores que já foram iniciados continuam usando a imagem antiga. Os novos
 O SandRun exclui um executor que não consegue iniciar, por isso você não pode examiná-lo. Em vez disso, teste a imagem no OwnSand. Crie um sandbox a partir do modelo com os mesmos recursos do perfil e execute os comandos necessários para o seu trabalho:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
 O comando exibe o caminho de cada ferramenta, a arquitetura e o status HTTP do GitHub. Se faltar um caminho, instale a ferramenta correspondente.

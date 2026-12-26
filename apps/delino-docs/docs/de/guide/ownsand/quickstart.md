@@ -111,7 +111,7 @@ In der Geräteliste wird für ein neues Gerät **Limits erforderlich** angezeigt
 
 Führen Sie diese Schritte auf Ihrem eigenen Computer aus. Die Befehle verwenden `bash`.
 
-1. Laden Sie die [OwnSand-CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) für Ihr System herunter und legen Sie sie unter dem Namen `ownsand` in einem Verzeichnis ab, das in Ihrer Umgebungsvariablen `PATH` aufgeführt ist. Die einzelnen Schritte finden Sie auf der Seite zum [Befehlszeilentool](/de/guide/ownsand/cli#install).
+1. Laden Sie die [Delino-CLI](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true) für Ihr System herunter und legen Sie sie unter dem Namen `delino` in einem Verzeichnis ab, das in Ihrer Umgebungsvariablen `PATH` aufgeführt ist. Die einzelnen Schritte finden Sie auf der Seite zum [Befehlszeilentool](/de/guide/ownsand/cli#install).
 2. Öffnen Sie in der Konsole **API-Schlüssel**, wählen Sie **API-Schlüssel erstellen**, geben Sie einen Namen ein und wählen Sie **Schlüssel erstellen**. Kopieren Sie den Schlüssel. Die Konsole zeigt ihn nur einmal an.
 3. Übergeben Sie der CLI den Schlüssel und die Organisations-ID:
 
@@ -124,7 +124,7 @@ Führen Sie diese Schritte auf Ihrem eigenen Computer aus. Die Befehle verwenden
 4. Erstellen Sie eine Sandbox. Der Arbeitsspeicher wird in MiB und der Speicherplatz in GiB angegeben.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
+   delino ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
    ```
 
    Der Befehl wartet, bis die Sandbox bereit ist. Die Ausgabe enthält eine Zeile mit `sandbox_id` und die Zeile `state: SANDBOX_STATE_RUNNING`.
@@ -132,20 +132,20 @@ Führen Sie diese Schritte auf Ihrem eigenen Computer aus. Die Befehle verwenden
 5. Führen Sie einen Befehl aus:
 
    ```sh
-   ownsand sandbox exec <sandbox-id> -- uname -a
+   delino ownsand sandbox exec <sandbox-id> -- uname -a
    ```
 
 6. Kopieren Sie eine Datei in die Sandbox und lesen Sie sie wieder aus:
 
    ```sh
-   echo 'hello from my computer' | ownsand file write <sandbox-id> /root/hello.txt
-   ownsand file read <sandbox-id> /root/hello.txt
+   echo 'hello from my computer' | delino ownsand file write <sandbox-id> /root/hello.txt
+   delino ownsand file read <sandbox-id> /root/hello.txt
    ```
 
 7. Löschen Sie die Sandbox:
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
    Der Status lautet `SANDBOX_STATE_DELETED`.
