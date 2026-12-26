@@ -5,6 +5,7 @@ package fcrt
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -36,6 +38,9 @@ type publicationFixture struct {
 	launched chan *exec.Cmd
 	// done carries the result of startProcess.
 	done chan error
+	// launch starts the stand-in child. A test replaces it to make the start
+	// fail.
+	launch func(context.Context, *exec.Cmd) error
 	// cancel ends the API readiness wait that follows the publication.
 	cancel context.CancelFunc
 }
@@ -75,8 +80,8 @@ func newPublicationFixture(t *testing.T) *publicationFixture {
 		release:  make(chan struct{}),
 		launched: make(chan *exec.Cmd, 1),
 		done:     make(chan error, 1),
+		launch:   r.launchProcess,
 	}
-	launchProcess := r.launchProcess
 	r.launchProcess = func(ctx context.Context, cmd *exec.Cmd) error {
 		close(f.arrived)
 		select {
@@ -87,7 +92,7 @@ func newPublicationFixture(t *testing.T) *publicationFixture {
 		// The environment of the child only, so that the test can stay
 		// parallel (t.Setenv cannot).
 		cmd.Env = append(os.Environ(), helperEnv+"=1")
-		if err := launchProcess(ctx, cmd); err != nil {
+		if err := f.launch(ctx, cmd); err != nil {
 			return err
 		}
 		f.launched <- cmd
@@ -115,6 +120,29 @@ func (f *publicationFixture) start() {
 	ctx, cancel := context.WithTimeout(f.t.Context(), barrierWait)
 	f.cancel = cancel
 	go func() { f.done <- f.r.startProcess(ctx, f.v) }()
+}
+
+// waitLaunched returns the child that the released launch started. A start
+// that fails never sends on launched, so it also observes done and returns the
+// startup error. t.Context cannot end this wait: it is canceled only after the
+// test body returned.
+func (f *publicationFixture) waitLaunched() (*exec.Cmd, error) {
+	select {
+	case cmd := <-f.launched:
+		return cmd, nil
+	case err := <-f.done:
+		// startProcess can return after a successful launch before the test
+		// reads launched. Keep its result for stopChild in that case.
+		select {
+		case cmd := <-f.launched:
+			f.done <- err
+			return cmd, nil
+		default:
+		}
+		return nil, fmt.Errorf("startProcess returned without a started child: %w", err)
+	case <-time.After(barrierWait):
+		return nil, errors.New("launch did not start the child in time")
+	}
 }
 
 // stopChild kills the child and reaps it through the completion that
@@ -161,6 +189,20 @@ func (f *publicationFixture) awaitPublished() {
 	}
 }
 
+// A stand-in that cannot start ends the publication fixture with the startup
+// error, not with a wait for a child that never exists.
+func TestPublicationFixtureReportsLaunchFailure(t *testing.T) {
+	t.Parallel()
+	f := newPublicationFixture(t)
+	f.launch = func(context.Context, *exec.Cmd) error { return os.ErrPermission }
+	f.start()
+	recvOrFatal(t, f.arrived, "the launch request")
+	close(f.release)
+	if cmd, err := f.waitLaunched(); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("waitLaunched = %v, %v; want the launch error", cmd, err)
+	}
+}
+
 // TestRunningExcludesVMBeforeLaunchPublication covers the window in which
 // Create has registered a VM but startProcess has not published its process:
 // the VM has no confirmed live process, so Running must not report it, and
@@ -184,11 +226,9 @@ func TestRunningExcludesVMBeforeLaunchPublication(t *testing.T) {
 	}
 
 	close(f.release)
-	var cmd *exec.Cmd
-	select {
-	case cmd = <-f.launched:
-	case <-t.Context().Done():
-		t.Fatal("launch did not start the child")
+	cmd, err := f.waitLaunched()
+	if err != nil {
+		t.Fatal(err)
 	}
 	f.awaitPublished()
 	exited := f.v.Exited()
@@ -265,11 +305,9 @@ func TestRunningRacesLaunchPublication(t *testing.T) {
 		runtime.Gosched()
 	}
 	close(f.release)
-	var cmd *exec.Cmd
-	select {
-	case cmd = <-f.launched:
-	case <-t.Context().Done():
-		t.Fatal("launch did not start the child")
+	cmd, err := f.waitLaunched()
+	if err != nil {
+		t.Fatal(err)
 	}
 	f.awaitPublished()
 
