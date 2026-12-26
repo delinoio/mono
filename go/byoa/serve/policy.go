@@ -60,7 +60,7 @@ func (p Policy) request(message *byoav1.StartRunRequest) (agent.RunRequest, erro
 	if strings.TrimSpace(request.Prompt) == "" {
 		return invalid("the prompt is empty")
 	}
-	if request.SessionID != "" && !agent.ValidIdentifier(request.SessionID) {
+	if request.SessionID != "" && !agent.ValidSessionID(request.SessionID) {
 		return invalid("the session ID is malformed")
 	}
 	if request.Model != "" && !agent.ValidIdentifier(request.Model) {

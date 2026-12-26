@@ -143,8 +143,6 @@ import { uuidV7 } from "../uuid.ts";
 export const MOCK_USER = "mock-user-owner";
 /** A seeded invitation secret that joins the Contoso organization. */
 export const MOCK_INVITATION_SECRET = "sri_mock_contoso_invitation";
-/** The origin of the mock OpenAI webhook URLs. */
-export const MOCK_API_ORIGIN = "https://sandrun.api.delino.io";
 
 export const MOCK_IDS = {
   /** Owner; fully set up. */
@@ -1860,7 +1858,7 @@ export function createMockTransport(
             other.link?.ownsandOrganizationId === ownsandOrganizationId
           )
             throw new ConnectError(
-              "another SandRun organization links this OwnSand organization",
+              "this OwnSand organization is already linked to another SandRun organization",
               Code.AlreadyExists,
             );
         }
@@ -1980,7 +1978,7 @@ export function createMockTransport(
           );
         if (new TextEncoder().encode(req.code).length > MAX_CALLBACK_CODE_BYTES)
           throw new ConnectError(
-            "invalid code: must be the code of the GitHub callback",
+            "invalid code: must be the code from the GitHub callback",
             Code.InvalidArgument,
           );
         // The development server and the e2e suite can use the fixed
@@ -2150,7 +2148,7 @@ export function createMockTransport(
         const source = validateProfile({ ...input, priority });
         if (org.profiles.some((p) => p.name === input.name))
           throw new ConnectError(
-            "a runner profile with this name exists",
+            "a runner profile with this name already exists",
             Code.AlreadyExists,
           );
         const p = profile(org.organization.organizationId, {
@@ -2298,7 +2296,7 @@ export function createMockTransport(
           )
         )
           throw new ConnectError(
-            "a runner profile with this name exists",
+            "a runner profile with this name already exists",
             Code.AlreadyExists,
           );
         if (next.workloadKind === WorkloadKind.GITHUB_JOB)

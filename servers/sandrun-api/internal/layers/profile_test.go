@@ -909,7 +909,7 @@ func TestRunnerProfileSourceMasks(t *testing.T) {
 				_, err := update(original.GetRunnerProfileId(), tc.input, tc.mask)
 				wantCode(t, tc.name, err, connect.CodeInvalidArgument)
 				if tc.input == mismatch {
-					wantTemplateError(t, err, connect.CodeInvalidArgument, "invalid source.ownsand_template_id: the template's guest OS is not guest_os")
+					wantTemplateError(t, err, connect.CodeInvalidArgument, "invalid source.ownsand_template_id: the template's guest OS does not match guest_os")
 				}
 				assertStored(t, original)
 				if got := countAudit(t, w.env, w.org.ID, action); got != before {

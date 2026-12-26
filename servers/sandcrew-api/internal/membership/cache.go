@@ -31,8 +31,8 @@ var (
 	// belong to, whether it exists or not.
 	ErrNotMember = connect.NewError(connect.CodeNotFound, errors.New("organization not found"))
 	// ErrUnavailable is the answer when SandRun did not confirm the membership.
-	ErrUnavailable = connect.NewError(connect.CodeUnavailable, errors.New("The membership cannot be checked now. Try again in a moment."))
-	errRole        = connect.NewError(connect.CodePermissionDenied, errors.New("This action needs the owner or admin role of the organization."))
+	ErrUnavailable = connect.NewError(connect.CodeUnavailable, errors.New("The membership cannot be checked right now. Try again in a moment."))
+	errRole        = connect.NewError(connect.CodePermissionDenied, errors.New("Only an owner or admin of the organization can do this."))
 )
 
 type key struct{ user, org string }

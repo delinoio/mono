@@ -159,6 +159,61 @@ func TestBridgeSurvivesClosedStderrWhenLogFileCannotOpen(t *testing.T) {
 	}
 }
 
+// TestBridgeKeepsUsageExitCodeWithClosedStderr covers the invalid-argument
+// paths, which write the usage text before the run command starts. SIGPIPE
+// must already be ignored at that write, or a closed stderr reader ends the
+// process by the signal instead of with the documented exit code. A captured
+// stderr is the control.
+func TestBridgeKeepsUsageExitCodeWithClosedStderr(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{"no arguments", nil},
+		{"version with an argument", []string{"version", "--x"}},
+		{"unknown subcommand", []string{"serve"}},
+	} {
+		for _, closed := range []bool{true, false} {
+			name := tt.name + "/captured stderr"
+			if closed {
+				name = tt.name + "/closed stderr"
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				cmd := exec.Command(os.Args[0], tt.args...)
+				cmd.Env = append(os.Environ(), envReexecMain+"=1")
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				if closed {
+					r, w, err := os.Pipe()
+					if err != nil {
+						t.Fatal(err)
+					}
+					r.Close()
+					defer w.Close()
+					cmd.Stderr = w
+				}
+				err := cmd.Run()
+				var exitErr *exec.ExitError
+				if !errors.As(err, &exitErr) {
+					t.Fatalf("bridge run error %v, want the usage exit", err)
+				}
+				status, ok := exitErr.Sys().(syscall.WaitStatus)
+				if !ok || status.Signaled() {
+					t.Fatalf("bridge ended by signal: %v", exitErr)
+				}
+				if got := status.ExitStatus(); got != int(bridge.ExitUsage) {
+					t.Fatalf("exit code %d, want %d", got, bridge.ExitUsage)
+				}
+				if !closed && stderr.String() != usage {
+					t.Errorf("stderr %q, want the usage text", stderr.String())
+				}
+			})
+		}
+	}
+}
+
 // fillPipe writes to w until the pipe is full, so the next write blocks until
 // somebody reads. It returns the number of bytes written.
 func fillPipe(t *testing.T, w *os.File) int {

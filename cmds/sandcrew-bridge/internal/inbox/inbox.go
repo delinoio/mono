@@ -43,6 +43,9 @@ const fileSuffix = ".json"
 // ErrMalformed marks content that was read and failed validation.
 var ErrMalformed = errors.New("malformed inbox file")
 
+// ErrNotRegular marks an entry that was not a regular file when it was opened.
+var ErrNotRegular = errors.New("inbox entry is not a regular file")
+
 // Item is one inbox file.
 type Item struct {
 	// InputID is the file name without ".json".
@@ -185,7 +188,8 @@ func (i *Inbox) Ensure() error {
 }
 
 // List returns the inbox files in input_id order (UUID v7 time order).
-// Files whose names are not `<uuid v7>.json` and directories are ignored.
+// Entries that are not regular files and files whose names are not
+// `<uuid v7>.json` are ignored.
 func (i *Inbox) List() ([]Item, error) {
 	entries, err := os.ReadDir(i.dir)
 	if err != nil {
@@ -215,13 +219,22 @@ func (i *Inbox) Item(inputID string) Item {
 	return Item{InputID: inputID, Path: filepath.Join(i.dir, inputID+fileSuffix)}
 }
 
-// Read parses the file of item. Validation errors wrap ErrMalformed.
+// Read parses the file of item. Validation errors wrap ErrMalformed. An entry
+// that is not a regular file returns ErrNotRegular without a read.
 func Read(item Item) (*sandcrewv1.BridgeInput, error) {
-	f, err := os.Open(item.Path)
+	f, err := openEntry(item.Path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	// The listing can be stale, so the type check uses the opened file.
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, ErrNotRegular
+	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxFileSize+1))
 	if err != nil {
 		return nil, err

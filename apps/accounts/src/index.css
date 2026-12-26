@@ -104,22 +104,6 @@ h2 {
   white-space: nowrap;
 }
 
-.account-context-pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 34px;
-  padding: 0 12px;
-  border: 1px solid var(--dui-color-border-subtle);
-  border-radius: var(--dui-radius-control);
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--dui-color-text);
-  max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .topbar-links {
   display: flex;
   flex-wrap: wrap;
@@ -407,19 +391,6 @@ h1[tabindex="-1"]:focus {
   color: var(--dui-color-danger-text);
 }
 
-.subscription-price {
-  margin: 4px 0 6px;
-  font-size: 1.5rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.subscription-price-unit {
-  font-size: 0.9375rem;
-  font-weight: 500;
-  color: var(--dui-color-text-muted);
-}
-
 .amount {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -670,14 +641,6 @@ h1[tabindex="-1"]:focus {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
-}
-
-.settings-switch-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
 }
 
 .details {

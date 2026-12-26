@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,8 +32,48 @@ type Delivery struct {
 	Attempts     int
 	Next         time.Time
 	Held         bool
+	HeldAt       time.Time `json:",omitzero"`
 	Acknowledged time.Time `json:",omitzero"`
 	Lease        string    `json:",omitempty"`
+}
+
+// Announcement records that a rule raised the webhook event of an incident. It
+// stays while the incident is open. The delivery record cannot keep this fact,
+// because retention removes that record also when the incident continues.
+type Announcement struct {
+	Rule, Destination, Scope string
+	Start                    time.Time
+}
+
+func announcement(e Event) Announcement {
+	return Announcement{Rule: e.Rule.Name, Destination: e.Rule.Destination, Scope: e.Scope, Start: e.Start}
+}
+
+func (a Announcement) same(b Announcement) bool {
+	return a.Rule == b.Rule && a.Destination == b.Destination && a.Scope == b.Scope && a.Start.Equal(b.Start)
+}
+
+func (w *Workspace) announced(e Event) bool {
+	return slices.ContainsFunc(w.Announced, announcement(e).same)
+}
+
+func (w *Workspace) announce(e Event) {
+	if e.Rule.Kind == Incident && !w.announced(e) {
+		w.Announced = append(w.Announced, announcement(e))
+	}
+}
+
+// purgeAnnouncements forgets the incidents that are no longer open. A later
+// failure starts a new incident with a new Start.
+func (w *Workspace) purgeAnnouncements() {
+	w.Announced = slices.DeleteFunc(w.Announced, func(a Announcement) bool {
+		for _, s := range w.Services {
+			if s.Failures > 0 && len(s.Incidents) > 0 && incidentScope(s.Provider, s.Model) == a.Scope && s.Incidents[len(s.Incidents)-1].Started.Equal(a.Start) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 type endpoint struct {
@@ -81,8 +122,12 @@ func (w *Workspace) enqueue(rule Rule, e Event, now time.Time) {
 		}
 	}
 	e.Rule = rule
+	if rule.Kind == Incident && w.announced(e) {
+		return
+	}
 	e.ID = uuid.Must(uuid.NewV7()).String()
 	w.Deliveries = append(w.Deliveries, Delivery{Event: e, Next: now})
+	w.announce(e)
 }
 
 // Stop enqueues a request for a registered runtime. HTTP success is delivery
@@ -111,7 +156,7 @@ func (s *State) Claim(now time.Time) (Job, bool) {
 				continue
 			}
 			if d.Attempts >= d.Event.Rule.MaxAttempts {
-				d.hold()
+				d.hold(now)
 				continue
 			}
 			d.Attempts++
@@ -123,9 +168,10 @@ func (s *State) Claim(now time.Time) (Job, bool) {
 	return Job{}, false
 }
 
-func (d *Delivery) hold() {
+func (d *Delivery) hold(now time.Time) {
 	d.Lease = ""
 	d.Held = true
+	d.HeldAt = now
 	slog.Warn("webhook delivery held", "event_id", d.Event.ID, "attempts", d.Attempts)
 }
 
@@ -144,7 +190,7 @@ func (s *State) Finish(job Job, success bool, now time.Time) {
 		case success:
 			d.Acknowledged = now
 		case d.Attempts >= d.Event.Rule.MaxAttempts:
-			d.hold()
+			d.hold(now)
 		default:
 			d.Next = now.Add(time.Second << min(d.Attempts-1, 10))
 		}

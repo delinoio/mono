@@ -159,7 +159,12 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   const backend = signedIn({
     ListDevices: () => ({
       devices: [
-        { name: "Builder", deviceId: "d", state: "DEVICE_STATE_ONLINE" },
+        {
+          name: "Builder",
+          deviceId: "d",
+          hostOs: "HOST_OS_MACOS",
+          state: "DEVICE_STATE_ONLINE",
+        },
       ],
     }),
     ListSandboxes: () => ({
@@ -171,6 +176,9 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   });
   renderApp(backend, "#/environments/org");
   expect(await screen.findByText("Builder")).toBeTruthy();
+  expect(screen.getByText("macOS")).toBeTruthy();
+  // A sandbox without a reported guest OS has no enum name to show.
+  expect(await screen.findByText("Unknown · Builder")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
   await waitFor(() =>
     expect(backend.argsOf("sand_rpc")).toContainEqual({

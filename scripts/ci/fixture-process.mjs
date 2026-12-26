@@ -1,59 +1,127 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // POSIX fixture commands run in a group owned by a dedicated Node process.
-import { execFileSync, fork, spawn } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import { execFileSync, fork, spawn, spawnSync } from "node:child_process";
+import { closeSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
+// One process from /proc. `started` tells it apart from a later process that
+// got the same PID.
+function readProcProcess(pid) {
+  let stat;
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+  } catch {
+    return undefined;
+  }
+  // The command name can hold spaces and parentheses, so split after its end.
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+  return {
+    ppid: Number(fields[1]),
+    pgid: Number(fields[2]),
+    started: fields[19],
+  };
+}
+
+function listProcProcesses() {
+  let names;
+  try {
+    names = readdirSync("/proc");
+  } catch {
+    return undefined;
+  }
+  const processes = new Map();
+  for (const name of names) {
+    const pid = Number(name);
+    if (!Number.isInteger(pid)) continue;
+    const entry = readProcProcess(pid);
+    if (entry) processes.set(pid, entry);
+  }
+  return processes;
+}
+
+function listPsProcesses() {
+  const probe = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 2_000,
+  });
+  if (probe.status !== 0) return undefined;
+  const processes = new Map();
+  for (const line of probe.stdout.split("\n")) {
+    const [pid, ppid, pgid, ...started] = line.trim().split(/\s+/);
+    if (started.length === 0) continue;
+    processes.set(Number(pid), {
+      ppid: Number(ppid),
+      pgid: Number(pgid),
+      started: started.join(" "),
+    });
+  }
+  // The listing process itself has exited.
+  processes.delete(probe.pid);
+  return processes;
+}
+
+// Linux reads /proc directly, so a check just before a signal is cheap and the
+// start time has clock-tick resolution. Other POSIX systems have no /proc and
+// use `ps`, whose start time has a resolution of one second.
+const processTable =
+  process.platform === "linux"
+    ? { list: listProcProcesses, read: readProcProcess }
+    : { list: listPsProcesses, read: (pid) => listPsProcesses()?.get(pid) };
+
 // A descendant can leave the owner's group. GNU timeout does so with setpgid,
 // and its group keeps the captured pipes open after the group kill. Kill those
 // descendants and their groups first; the owner's own group is killed after.
-function killForeignDescendants() {
-  let table;
-  try {
-    table = execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2_000,
-    });
-  } catch {
-    // Without a process table the owner group kill is the only teardown.
-    return;
-  }
+// Tests replace the parameters to simulate processes.
+export function killForeignDescendants({
+  root = process.pid,
+  table = processTable,
+  kill = (target, signal) => process.kill(target, signal),
+} = {}) {
+  const listed = table.list();
+  // Without a process table the owner group kill is the only teardown.
+  if (!listed) return;
 
   const children = new Map();
-  const groups = new Map();
-  for (const line of table.split("\n")) {
-    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
-    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
-    groups.set(pid, pgid);
+  for (const [pid, { ppid }] of listed)
     children.set(ppid, [...(children.get(ppid) ?? []), pid]);
-  }
 
-  const ownGroup = groups.get(process.pid);
+  const ownGroup = listed.get(root)?.pgid;
   const descendants = [];
-  for (const queue = [process.pid]; queue.length > 0;) {
+  for (const queue = [root]; queue.length > 0;) {
     for (const child of children.get(queue.shift()) ?? []) {
       descendants.push(child);
       queue.push(child);
     }
   }
 
-  const foreignGroups = new Set(
-    descendants
-      .map((pid) => groups.get(pid))
-      .filter((pgid) => pgid > 1 && pgid !== ownGroup),
-  );
-  const targets = [...[...foreignGroups].map((pgid) => -pgid), ...descendants];
-  for (const target of targets) {
+  // The listing shows ownership only for the time it was read. A target can
+  // exit and its number can then go to an unrelated process or group, so read
+  // it again immediately before the signal. POSIX has no atomic check and
+  // signal by number, so a change between these two calls is not detected.
+  const readListed = (pid) => {
+    const current = table.read(pid);
+    return current?.started === listed.get(pid).started ? current : undefined;
+  };
+  const sigkill = (target) => {
     try {
-      process.kill(target, "SIGKILL");
+      kill(target, "SIGKILL");
     } catch {
-      // The target exited after the snapshot.
+      // The target exited after the check.
     }
+  };
+
+  const groups = Map.groupBy(descendants, (pid) => listed.get(pid).pgid);
+  for (const [pgid, members] of groups) {
+    if (pgid <= 1 || pgid === ownGroup) continue;
+    // A group ID is not reused while a listed descendant is still a member.
+    if (members.some((pid) => readListed(pid)?.pgid === pgid)) sigkill(-pgid);
   }
+  // A descendant whose parent exited keeps its start time and stays owned.
+  for (const pid of descendants) if (readListed(pid)) sigkill(pid);
 }
 
 // Whether the group of a lost owner still has a running member. A zombie holds

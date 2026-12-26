@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss-servers/gateway/catalog"
-	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/keys"
 	"github.com/delinoio/mono/oss-servers/gateway/metering"
 )
@@ -49,7 +48,7 @@ func TestRetirementImpact(t *testing.T) {
 	}
 	s.Usage.Records = map[string]map[string]metering.Record{ws: {"r": {Key: revoked, Provider: "p", Model: "old", At: now, MicroUSD: 20}}}
 	g := gateway{}
-	result, err := g.dispatchManagement(&s, owner.Actor, ws, "model.retirements", json.RawMessage(`{"Days":2}`), identity.Verified{}, now)
+	result, err := g.dispatchManagement(&s, owner.Actor, ws, "model.retirements", json.RawMessage(`{"Days":2}`), preparation{}, now)
 	if err != nil {
 		t.Fatal(err)
 	}

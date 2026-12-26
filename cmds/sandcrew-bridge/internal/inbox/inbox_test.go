@@ -3,6 +3,7 @@
 package inbox
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -184,5 +185,15 @@ func TestLostReportsASilentlyDroppedWatch(t *testing.T) {
 	case <-notifier.C():
 	default:
 		t.Error("the loss did not signal a rescan")
+	}
+}
+
+func TestReadRejectsADirectory(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "entry.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(Item{InputID: "entry", Path: path}); !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("Read() = %v, want ErrNotRegular", err)
 	}
 }

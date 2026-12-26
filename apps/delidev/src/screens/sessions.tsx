@@ -158,7 +158,7 @@ export function Sessions({
           </div>
         }
         title={t(inbox ? "nav.inbox" : "nav.sessions")}
-        description={t(inbox ? "sessions.kpi.needsInput" : "auth.intro")}
+        description={t(inbox ? "inbox.intro" : "auth.intro")}
         meta={
           inbox && sessions.data && sessions.data.length > 0 ? (
             <Badge variant={BadgeVariant.Warning}>

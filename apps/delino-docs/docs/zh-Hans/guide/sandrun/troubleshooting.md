@@ -9,7 +9,7 @@
 | `invalid ownsand_api_key: must be an OwnSand organization API key (osk_...)`                    | 您输入了其他类型的密钥。请在 OwnSand 控制台中创建密钥，而不是在 SandRun 中创建。     |
 | `invalid ownsand_api_key: OwnSand rejected the key`                                             | 密钥不正确或已被撤销。请创建新密钥。                                                 |
 | `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | 组织 ID 和密钥属于不同的组织。                                                       |
-| `another SandRun organization links this OwnSand organization`                                  | 一个 OwnSand 组织只能关联一个 SandRun 组织。请先解除另一项关联。                     |
+| `this OwnSand organization is already linked to another SandRun organization`                   | 一个 OwnSand 组织只能关联一个 SandRun 组织。请先解除另一项关联。                     |
 | **调度已停止**                                                                                  | OwnSand 拒绝了已保存的 API 密钥。请[更换密钥](/zh-Hans/guide/sandrun/ownsand-link)。 |
 | **设备池**中显示**无设备**                                                                      | OwnSand 组织中没有设备。请[添加设备](/zh-Hans/guide/ownsand/quickstart)。            |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | GitHub 安装链接已生成超过 10 分钟或已被使用。请再次选择**连接 GitHub**。             |

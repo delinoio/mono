@@ -93,7 +93,7 @@ func TestPortableGrants(t *testing.T) {
 	restore := func(ok bool) config.Preview {
 		t.Helper()
 		b, _ := json.Marshal(input)
-		result, err := restoreSettings(&s, owner.Actor, ws, "backup.restore", b, now)
+		result, err := restoreSettings(&s, owner.Actor, ws, "backup.restore", b, inlineArchiveKey("backup.restore", b), now)
 		if (err == nil) != ok {
 			t.Fatal("unexpected restore outcome", err)
 		}
@@ -191,4 +191,13 @@ func settingsUsage(t *testing.T, s *state, ws, action, input string) any {
 		t.Fatal(action, err)
 	}
 	return result
+}
+
+// inlineArchiveKey derives the key that Execute derives before its transaction.
+func inlineArchiveKey(action string, raw json.RawMessage) *archiveKey {
+	k := prepareArchiveKey(action, raw)
+	if k != nil {
+		k.derive()
+	}
+	return k
 }

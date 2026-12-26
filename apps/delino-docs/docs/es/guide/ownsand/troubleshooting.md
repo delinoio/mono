@@ -76,7 +76,7 @@ Los siguientes motivos tienen el código `unavailable`. Vuelva a intentarlo más
 | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `the device is offline`                                                                                                             | Consulte [El dispositivo está sin conexión](#offline)                                                                   |
 | `running sandboxes hold the vCPU capacity` y los mensajes equivalentes para la memoria y el disco                                   | Espere o elimine sandboxes. Los sandboxes en pausa también consumen capacidad                                           |
-| `the device has not enough free disk`                                                                                               | Elimine instantáneas o libere espacio en el disco del dispositivo                                                       |
+| `the device does not have enough free disk space`                                                                                   | Elimine instantáneas o libere espacio en el disco del dispositivo                                                       |
 | `the device runs two macOS guests`                                                                                                  | Espere o elimine un sandbox de macOS                                                                                    |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | Solo se puede ejecutar a la vez un sandbox de macOS derivado del mismo original. Espere o elimine el otro               |
 | `the device has not reported its capabilities`                                                                                      | El agente se ha conectado hace poco. Vuelva a intentarlo en un minuto                                                   |
@@ -135,7 +135,7 @@ Causas habituales:
 | `PauseSandbox is not allowed in state ...` y mensajes similares                      | El sandbox no está en ejecución ni en pausa                                                          |
 | `only a ready snapshot can be exported`, `only a ready snapshot can back a template` | Espere a que la instantánea esté lista. Si ha fallado, cree una nueva                                |
 | `a template references the snapshot`                                                 | Elimine primero la plantilla                                                                         |
-| `a template with this name exists`                                                   | Use otro nombre                                                                                      |
+| `a template with this name already exists`                                           | Use otro nombre                                                                                      |
 | `no device that holds the snapshot has a live agent channel`                         | El dispositivo que contiene la instantánea está sin conexión                                         |
 | `invalid resources.disk_gib: must be at least the snapshot's disk size`              | Solicite un disco más grande                                                                         |
 

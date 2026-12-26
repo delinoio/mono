@@ -490,7 +490,7 @@ func (g *gateway) simulate(s *state, ws, action string, raw json.RawMessage, now
 		c := &result.Routes[i]
 		c.Keys, c.Users, c.Models = nil, nil, nil
 	}
-	if _, _, err := guard.Request(q.Body, d.Guards...); err != nil {
+	if _, _, err := guardRequest(q, d.Guards); err != nil {
 		result.Denial = "guard_denied"
 		return result, nil
 	}

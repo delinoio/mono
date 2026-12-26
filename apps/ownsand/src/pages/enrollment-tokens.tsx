@@ -232,7 +232,9 @@ export function EnrollmentTokensPage() {
         loading={t("enrollmentTokens.loading")}
       >
         {() =>
-          visibleTokens.length === 0 && !pages.isIncomplete ? (
+          // The empty state means that the organization has no token at all,
+          // not that the filter hides every row.
+          tokens.length === 0 && !pages.isIncomplete ? (
             <Empty title={t("enrollmentTokens.empty")} />
           ) : (
             <>

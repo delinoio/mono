@@ -23,6 +23,9 @@ type Request struct {
 	Body                                                           []byte
 	Stream, Tools, Structured, Images, Reasoning                   bool
 	MaxTokens                                                      int64
+	// AudioOutput reports that the request can make the model answer with
+	// audio, which no content policy can inspect.
+	AudioOutput bool
 	// session is the conversation that the body names. Read it with Session.
 	session string
 }
@@ -332,6 +335,7 @@ func (q *Request) inspect() error {
 	if raw, ok := fields["generateContentRequest"]; ok && json.Unmarshal(raw, &nested) != nil {
 		return ErrInvalid
 	}
+	q.AudioOutput = present(fields["audio"]) || !silentModalities(fields["modalities"])
 	for _, settings := range []map[string]json.RawMessage{fields, nested} {
 		for _, name := range []string{"generationConfig", "generation_config"} {
 			if raw, ok := settings[name]; ok {
@@ -339,6 +343,9 @@ func (q *Request) inspect() error {
 				if json.Unmarshal(raw, &conf) != nil {
 					return ErrInvalid
 				}
+				// Gemini reads both spellings of its field names.
+				q.AudioOutput = q.AudioOutput || present(conf["speechConfig"]) || present(conf["speech_config"]) ||
+					!silentModalities(conf["responseModalities"]) || !silentModalities(conf["response_modalities"])
 				for _, capName := range []string{"maxOutputTokens", "max_output_tokens"} {
 					if cap, ok := conf[capName]; ok {
 						if q.MaxTokens != 0 || json.Unmarshal(cap, &q.MaxTokens) != nil || q.MaxTokens <= 0 {
@@ -349,6 +356,8 @@ func (q *Request) inspect() error {
 			}
 		}
 	}
+	// countTokens returns only a count, so it never answers with audio.
+	q.AudioOutput = q.AudioOutput && !q.geminiCountTokens()
 	if fields["stream_options"] != nil && !q.Stream {
 		return ErrInvalid
 	}
@@ -371,6 +380,38 @@ func (q *Request) inspect() error {
 		return ErrInvalid
 	}
 	return q.features(v)
+}
+
+func present(raw json.RawMessage) bool {
+	return len(raw) > 0 && string(raw) != "null"
+}
+
+// silentModalities reports whether an output modality list asks for text and
+// images only. Gemini also accepts the enum numbers 1 (TEXT) and 2 (IMAGE). Any
+// other value can produce audio, so the content policy of a caller applies.
+func silentModalities(raw json.RawMessage) bool {
+	if !present(raw) {
+		return true
+	}
+	var list []any
+	if json.Unmarshal(raw, &list) != nil {
+		return false
+	}
+	for _, value := range list {
+		switch v := value.(type) {
+		case string:
+			if !strings.EqualFold(v, "text") && !strings.EqualFold(v, "image") {
+				return false
+			}
+		case float64:
+			if v != 1 && v != 2 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (q *Request) features(v any) error {

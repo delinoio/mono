@@ -53,11 +53,14 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	}
 
 	// The credential baseline is read before the agent starts, so a
-	// refresh during initialize or session/new is a change.
+	// refresh during initialize or session/new is a change. The watcher runs
+	// only after a successful start, so the bridge holds it until then: a
+	// start that ends earlier still checks the file once more.
 	var credWatcher *credwatch.Watcher
 	var credWatchErr error
 	if launch.CredentialFile != "" {
 		credWatcher, credWatchErr = credwatch.New(launch.CredentialFile, b.cfg.CredentialInterval)
+		b.holdCredential(credWatcher)
 	}
 
 	installed, err := b.cfg.Install(ctx, b.start.GetVendor())
@@ -102,6 +105,15 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		b.stopAndWait()
 		return ExitEventLogFailed, false
 	}
+	// failAgent fails the start of the launched agent. An adapter that ended
+	// can have refreshed its credential file, so the final check runs before
+	// the failure event. A live adapter gets no check.
+	failAgent := func(message string) (ExitCode, bool) {
+		if a.InputClosed() {
+			b.flushCredential()
+		}
+		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, message)
+	}
 	startCtx, cancel := context.WithTimeout(ctx, startTimeout)
 	info, err := a.Start(startCtx, b.cfg.Workspace)
 	cancel()
@@ -109,7 +121,7 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		if stopCaused(ctx, err) {
 			return b.stopAndReportExit(), false
 		}
-		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, startErrorMessage(err))
+		return failAgent(startErrorMessage(err))
 	}
 	if !b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_AgentReady{AgentReady: &sandcrewv1.AgentReady{
 		AgentCapabilities:    &sandcrewv1.AgentCapabilities{LoadSession: info.LoadSession, ResumeSession: info.ResumeSession},
@@ -177,7 +189,7 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 			if ctx.Err() != nil {
 				return b.stopAndReportExit(), false
 			}
-			return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, err.Error())
+			return failAgent(err.Error())
 		}
 	} else {
 		outcomes = append(outcomes, func() optionOutcome { return b.applyPermissionMode(permissionMode, false) })
@@ -200,7 +212,7 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 			if ctx.Err() != nil {
 				return b.stopAndReportExit(), false
 			}
-			return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, "the agent process ended while the start configuration was applied")
+			return failAgent("the agent process ended while the start configuration was applied")
 		}
 	}
 	if launch.CredentialFile != "" {
@@ -217,9 +229,7 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		if ctx.Err() != nil {
 			return b.stopAndReportExit(), false
 		}
-		// The ended agent can have refreshed its credential file.
-		b.flushCredential()
-		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, "the agent process ended before the session was ready")
+		return failAgent("the agent process ended before the session was ready")
 	}
 	return 0, true
 }

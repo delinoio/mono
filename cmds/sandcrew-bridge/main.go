@@ -75,37 +75,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, configure
 	stderr = diagnostics
 
 	if len(args) == 0 {
-		fmt.Fprint(stderr, usage)
-		return bridge.ExitUsage
+		return usageError(stderr)
 	}
 	switch args[0] {
 	case "version":
 		if len(args) != 1 {
-			fmt.Fprint(stderr, usage)
-			return bridge.ExitUsage
+			return usageError(stderr)
 		}
 		fmt.Fprintf(stdout, "sandcrew-bridge %s (protocol %d.%d)\n", version.String(), bridge.ProtocolMajor, bridge.ProtocolMinor)
 		return bridge.ExitAgentExited
 	case "run":
 	default:
-		fmt.Fprint(stderr, usage)
-		return bridge.ExitUsage
+		return usageError(stderr)
 	}
-	// A closed stdout or stderr reader must not kill the bridge: Go raises
-	// SIGPIPE, which ends the process, when a write to fd 1 or 2 hits a closed
-	// pipe. Ignoring it turns those writes into EPIPE errors that the stdout
-	// event writer and the log sinks already tolerate, so bridge.log and
-	// events.jsonl stay active until an explicit shutdown. This runs before
-	// the first stderr write (including the bridge.log open failure message),
-	// which would otherwise kill the process on a closed stderr. syscall.SIGPIPE
-	// exists on Windows too, where the call has no effect.
-	signal.Ignore(syscall.SIGPIPE)
+	// With the signal ignored, the stdout event writer and the log sinks
+	// tolerate a closed reader, so bridge.log and events.jsonl stay active
+	// until an explicit shutdown. This runs before the first stderr write of
+	// run (including the bridge.log open failure message).
+	ignoreBrokenPipe()
 	flags := flag.NewFlagSet("run", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	stateDir := flags.String("state-dir", "", "the bridge state directory, <workspace>/.sandcrew")
 	if err := flags.Parse(args[1:]); err != nil || *stateDir == "" || flags.NArg() != 0 {
-		fmt.Fprint(stderr, usage)
-		return bridge.ExitUsage
+		return usageError(stderr)
 	}
 	dir, err := filepath.Abs(*stateDir)
 	if err != nil {
@@ -162,6 +154,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, configure
 	code := bridge.Run(ctx, config)
 	logger.Info("bridge exiting", "exit_code", int(code))
 	return code
+}
+
+// ignoreBrokenPipe keeps a closed stdout or stderr reader from killing the
+// process: Go raises SIGPIPE, which ends it, when a write to fd 1 or 2 hits a
+// closed pipe. With the signal ignored, such a write returns EPIPE instead.
+// syscall.SIGPIPE exists on Windows too, where the call has no effect.
+func ignoreBrokenPipe() {
+	signal.Ignore(syscall.SIGPIPE)
+}
+
+// usageError writes the usage text for invalid arguments and returns their
+// exit code. A closed stderr reader must not change that code, so SIGPIPE is
+// ignored before the write.
+func usageError(stderr io.Writer) bridge.ExitCode {
+	ignoreBrokenPipe()
+	fmt.Fprint(stderr, usage)
+	return bridge.ExitUsage
 }
 
 // logWriters attempts both writes so a failure in one sink cannot skip the other.

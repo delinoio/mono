@@ -122,6 +122,9 @@ type fakeAgent struct {
 	afterSessionNew func()
 	// rejectModes are offered modes that session/set_mode rejects.
 	rejectModes []string
+	// setModeReply answers session/set_mode instead of the default when it
+	// returns true, so a test can hold the reply.
+	setModeReply func(id json.RawMessage, modeID string) bool
 	// incompleteReplyMode gets a response without a result or error.
 	incompleteReplyMode string
 	sessionNewError     string
@@ -439,6 +442,13 @@ func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 		_ = json.Unmarshal(m.Params, &params)
 		f.mu.Lock()
 		f.setModes = append(f.setModes, params.ModeID)
+		if f.setModeReply != nil {
+			f.mu.Unlock()
+			if f.setModeReply(m.ID, params.ModeID) {
+				return
+			}
+			f.mu.Lock()
+		}
 		incomplete := f.incompleteReplyMode == params.ModeID
 		known := slices.Contains(f.modes, params.ModeID) && !slices.Contains(f.rejectModes, params.ModeID)
 		fallback := f.fallbackModes[params.ModeID]

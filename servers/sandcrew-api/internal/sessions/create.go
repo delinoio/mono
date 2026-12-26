@@ -446,9 +446,9 @@ func createError(err error) error {
 	case connect.CodePermissionDenied:
 		return connect.NewError(connect.CodePermissionDenied, errors.New("SandRun does not permit this session."))
 	case connect.CodeInvalidArgument:
-		return invalid("SandRun rejected the runner profile of the session.")
+		return invalid("SandRun rejected the session's runner profile.")
 	}
-	return precondition("SandRun cannot start a session of this organization now.")
+	return precondition("SandRun cannot start a session for this organization right now.")
 }
 
 // attempt is step 2 and step 3 of a new intent. The caller holds its lock.

@@ -203,22 +203,23 @@ func Open(path string, opts Options) (*Log, error) {
 		return nil, fmt.Errorf("eventlog: open: %w", err)
 	}
 	l.file = file
-	l.stdoutLines = make(chan []byte, 1)
-	l.stdoutDone = make(chan error, 1)
-	l.stdoutQuit = make(chan struct{})
-	go l.writeStdoutLines(opts.Stdout, l.stdoutLines, l.stdoutDone, l.stdoutQuit)
 	if !terminated {
 		// A crash left a last line without a newline: a partial event, or
 		// a complete one whose newline is missing. Terminate it, so the next
 		// event starts on its own line; the line stays as it is.
 		opts.Logger.Warn("event log ends with a partial line", "log_end_offset", l.offset)
 		if _, err := file.Write([]byte("\n")); err != nil {
-			close(l.stdoutLines)
 			file.Close()
 			return nil, fmt.Errorf("eventlog: terminate partial line: %w", err)
 		}
 		l.offset++
 	}
+	// The stdout writer starts after the last step that can fail: only Close
+	// ends it, and a failed Open returns no Log to close.
+	l.stdoutLines = make(chan []byte, 1)
+	l.stdoutDone = make(chan error, 1)
+	l.stdoutQuit = make(chan struct{})
+	go l.writeStdoutLines(opts.Stdout, l.stdoutLines, l.stdoutDone, l.stdoutQuit)
 	return l, nil
 }
 
