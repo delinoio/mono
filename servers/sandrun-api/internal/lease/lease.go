@@ -527,7 +527,14 @@ func (l *Lease) confirmRenewal(ctx, callCtx context.Context, renew func(context.
 // the components, renews only the current lease, and then releases it. The
 // whole shutdown, including a wait for a loss cleanup that is already running,
 // ends at the component drain deadline.
-func (l *Lease) Run(ctx context.Context) {
+func (l *Lease) Run(ctx context.Context) { l.RunAfterStartup(context.Background(), ctx) }
+
+// RunAfterStartup is Run for a process that can still be starting: it starts
+// no acquisition when startup ends before the first one. ctx does not end with
+// a startup cancellation, because the lease keeps renewing while the caller
+// shuts down, so Run cannot see that cancellation by itself. startup has no
+// other effect: after the first call started, only ctx stops the lease.
+func (l *Lease) RunAfterStartup(startup, ctx context.Context) {
 	l.init()
 	interval := l.renewEvery
 	if interval <= 0 {
@@ -555,6 +562,11 @@ func (l *Lease) Run(ctx context.Context) {
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
+		// The check is next to the first call, so that a cancellation at any
+		// earlier point of the startup prevents the acquisition.
+		if startup.Err() != nil {
+			return
+		}
 		for {
 			l.renewOnceWithin(ctx, callCtx)
 			select {
