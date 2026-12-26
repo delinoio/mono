@@ -60,6 +60,10 @@ func (s Store) loadWithin(ctx context.Context, read func(string) ([]byte, error)
 	}
 }
 
+func (s Store) readContext(context.Context, time.Time) ([]byte, error) {
+	return s.read(readFile)
+}
+
 func readFile(path string) ([]byte, error) {
 	return os.ReadFile(path)
 }
