@@ -39,17 +39,30 @@ type Quote struct {
 // provider. Unknown durations or attachment contents make the price unknown.
 // A zero output cap means an operation without generated tokens.
 func Estimate(body []byte, maxOutput int64, p Price) Quote {
-	var q Quote
+	q, _ := estimate(body, maxOutput, p)
+	return q
+}
+
+// sizes holds the content-free measures from which the estimation settings of
+// a price derive the input tokens.
+type sizes struct {
+	// text and tools are UTF-8 bytes, and ids are token IDs of the input.
+	text, tools, ids int64
+	// The context fields hold the part that one model sequence must hold.
+	contextText, contextIDs int64
+}
+
+func estimate(body []byte, maxOutput int64, p Price) (q Quote, measured sizes) {
 	q.Incomplete = true
 	if p.Validate() != nil || maxOutput < 0 || !json.Valid(body) {
 		q.Components = []Component{{"request", 0, Unavailable, "Expected a JSON request, valid rates and nonnegative output limit."}}
-		return q
+		return q, measured
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var request map[string]any
 	if dec.Decode(&request) != nil || request == nil {
-		return q
+		return q, measured
 	}
 	expected := p.ExpectedOutput
 	if expected == 0 {
@@ -196,8 +209,10 @@ func Estimate(body []byte, maxOutput int64, p Price) Quote {
 	// The provider embeds each batch item separately, so a context window
 	// applies to the shared fields plus one item, not to the whole batch.
 	q.ContextInput = q.Input
+	measured = sizes{text: text, tools: tools, ids: ids, contextText: text, contextIDs: ids}
 	if batchText > 0 || batchIDs > 0 {
-		q.ContextInput = q.Input - tokens(text, ids) + tokens(text-batchText+itemText, ids-batchIDs+itemIDs)
+		measured.contextText, measured.contextIDs = text-batchText+itemText, ids-batchIDs+itemIDs
+		q.ContextInput = q.Input - tokens(text, ids) + tokens(measured.contextText, measured.contextIDs)
 	}
 	if q.Images > 0 {
 		q.Components = append(q.Components, Component{"images", q.Images, Exact, "Count image parts at the candidate image rate."})
@@ -228,5 +243,5 @@ func Estimate(body []byte, maxOutput int64, p Price) Quote {
 	if !q.Known {
 		q.Components = append(q.Components, Component{"cost", 0, Unavailable, "A rate or quantity is unavailable. Do not treat the estimate as a zero charge."})
 	}
-	return q
+	return q, measured
 }
