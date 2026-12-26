@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/delinoio/mono/go/uuidv7"
+	v1 "github.com/delinoio/mono/protos/delino/sandflow/v1"
+	"github.com/delinoio/mono/servers/sandflow-api/internal/engine"
+)
+
+// Pins both the workflow program and the identity of its execution resources.
+// The owner is always read from the parent workflow.
+type execution struct {
+	Run                             *engine.Run
+	OrganizationID, RunnerProfileID string
+	Vendor                          v1.Vendor
+	MemoryRevision                  uint32
+}
+
+var statuses = map[engine.Status]v1.Status{
+	engine.StatusRunning:   v1.Status_STATUS_RUNNING,
+	engine.StatusWaiting:   v1.Status_STATUS_WAITING,
+	engine.StatusPaused:    v1.Status_STATUS_PAUSED,
+	engine.StatusSucceeded: v1.Status_STATUS_SUCCEEDED,
+	engine.StatusCancelled: v1.Status_STATUS_CANCELLED,
+}
+var kinds = map[engine.Kind]v1.Kind{
+	engine.KindScript:   v1.Kind_KIND_SCRIPT,
+	engine.KindAgent:    v1.Kind_KIND_AGENT,
+	engine.KindCommand:  v1.Kind_KIND_COMMAND,
+	engine.KindManager:  v1.Kind_KIND_MANAGER,
+	engine.KindSleep:    v1.Kind_KIND_SLEEP,
+	engine.KindEvent:    v1.Kind_KIND_EVENT,
+	engine.KindApproval: v1.Kind_KIND_APPROVAL,
+}
+var actions = map[v1.Action]engine.Action{
+	v1.Action_ACTION_RESOLVE: engine.ActionResolve,
+	v1.Action_ACTION_RETRY:   engine.ActionRetry,
+	v1.Action_ACTION_APPROVE: engine.ActionApprove,
+	v1.Action_ACTION_REJECT:  engine.ActionReject,
+	v1.Action_ACTION_EVENT:   engine.ActionEvent,
+	v1.Action_ACTION_CANCEL:  engine.ActionCancel,
+}
+
+func timestamp(t *time.Time) *timestamppb.Timestamp {
+	if t == nil {
+		return nil
+	}
+	return timestamppb.New(*t)
+}
+
+func (e execution) summary() *v1.Run {
+	r := e.Run
+	return &v1.Run{
+		RunId: r.ID, WorkflowId: r.WorkflowID, OrganizationId: e.OrganizationID,
+		Status: statuses[r.Status], Error: r.Error,
+		CreatedAt: timestamp(&r.CreatedAt), UpdatedAt: timestamp(&r.UpdatedAt), WakeAt: timestamp(r.WakeAt),
+	}
+}
+
+func (e execution) history() *v1.Run {
+	out := e.summary()
+	out.OutputJson = string(e.Run.Output)
+	for _, s := range e.Run.Steps {
+		step := &v1.Step{
+			StepId: s.ID, Name: s.Name, ParentId: s.ParentID, GroupId: s.GroupID,
+			Kind: kinds[s.Kind], Status: statuses[s.Status], WakeAt: timestamp(s.WakeAt),
+			PayloadJson: string(s.Payload), ResultJson: string(s.Result), Error: s.Error,
+		}
+		for _, a := range s.Attempts {
+			step.Attempts = append(step.Attempts, &v1.Attempt{
+				AttemptId: a.ID, DeviceId: a.DeviceID, SessionId: a.SessionID, Manual: a.Manual,
+				StartedAt: timestamp(&a.StartedAt), EndedAt: timestamp(a.EndedAt),
+				OutputJson: string(a.Output), Error: a.Error,
+			})
+		}
+		out.Steps = append(out.Steps, step)
+	}
+	return out
+}
+
+func encode(e execution) ([]byte, []byte, error) {
+	state, err := json.Marshal(e)
+	if err != nil {
+		return nil, nil, err
+	}
+	brief, err := proto.Marshal(e.summary())
+	return state, brief, err
+}
+
+// Called with a workflow lock. A retried request returns its original result
+// even if the owner has since changed the event name or disabled the trigger.
+func start(ctx context.Context, tx pgx.Tx, w *v1.Workflow, requestID *string, event, input string, now time.Time) (*v1.Run, error) {
+	fingerprint := sha256.Sum256([]byte(event + "\x00" + input))
+	if requestID != nil {
+		var original, state []byte
+		err := tx.QueryRow(ctx, "SELECT fingerprint,state FROM runs WHERE workflow_id=$1 AND request_id=$2", w.WorkflowId, *requestID).Scan(&original, &state)
+		if err == nil {
+			if !bytes.Equal(original, fingerprint[:]) {
+				return nil, rpcError(connect.CodeAlreadyExists, "request ID used for a different delivery")
+			}
+			var saved execution
+			if err := json.Unmarshal(state, &saved); err != nil {
+				return nil, err
+			}
+			return saved.history(), nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+	}
+	if event != "" && event != w.EventName {
+		return nil, rpcError(connect.CodeFailedPrecondition, "event does not match the workflow")
+	}
+	head, err := latest(ctx, tx, w.WorkflowId)
+	if err != nil {
+		return nil, err
+	}
+	id, err := uuidv7.NewString()
+	if err != nil {
+		return nil, err
+	}
+	mode := engine.ModeTypeScript
+	if w.Mode == v1.Mode_MODE_GOAL {
+		mode = engine.ModeGoal
+	}
+	def := engine.Definition{
+		Mode: mode, Source: w.Source, Constraints: w.Constraints, AllowDelegation: w.AllowDelegation,
+	}
+	run, err := engine.NewRun(id, w.WorkflowId, def, json.RawMessage(input), head.Markdown, now)
+	if err != nil {
+		return nil, err
+	}
+	e := execution{
+		Run: run, OrganizationID: w.OrganizationId, RunnerProfileID: w.RunnerProfileId,
+		Vendor: w.Vendor, MemoryRevision: head.Revision,
+	}
+	state, brief, err := encode(e)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO runs(run_id,workflow_id,request_id,fingerprint,state,summary,due_at) VALUES($1,$2,$3,$4,$5,$6,$7)`, id, w.WorkflowId, requestID, fingerprint[:], state, brief, now)
+	if err != nil {
+		return nil, err
+	}
+	return e.history(), nil
+}
+
+func (s *Service) StartRun(ctx context.Context, r *connect.Request[v1.StartRunRequest]) (*connect.Response[v1.StartRunResponse], error) {
+	m := r.Msg
+	request, err := uuid.Parse(m.RequestId)
+	if err != nil || request == uuid.Nil || request.String() != m.RequestId || !validText(m.EventName, 200) || len(m.InputJson) > 64<<10 || m.InputJson != "" && !json.Valid([]byte(m.InputJson)) {
+		return nil, invalid("invalid request ID, event or JSON input")
+	}
+	var run *v1.Run
+	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		w, err := lockWorkflow(ctx, tx, m.WorkflowId)
+		if err != nil {
+			return err
+		}
+		run, err = start(ctx, tx, w, &m.RequestId, m.EventName, m.InputJson, time.Now().UTC())
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&v1.StartRunResponse{Run: run}), nil
+}
+
+func (s *Service) GetRun(ctx context.Context, r *connect.Request[v1.GetRunRequest]) (*connect.Response[v1.GetRunResponse], error) {
+	if !validID(r.Msg.RunId) {
+		return nil, invalid("invalid run ID")
+	}
+	var state []byte
+	if err := s.DB.Pool.QueryRow(ctx, "SELECT state FROM runs JOIN workflows USING(workflow_id) WHERE owner_id=$1 AND run_id=$2", owner(ctx), r.Msg.RunId).Scan(&state); err != nil {
+		return nil, err
+	}
+	var e execution
+	if err := json.Unmarshal(state, &e); err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&v1.GetRunResponse{Run: e.history()}), nil
+}
+
+func (s *Service) ListRuns(ctx context.Context, r *connect.Request[v1.ListRunsRequest]) (*connect.Response[v1.ListRunsResponse], error) {
+	if !validID(r.Msg.WorkflowId) {
+		return nil, invalid("invalid workflow ID")
+	}
+	cursor, err := beforeID(r.Msg.PageToken)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.DB.Pool.Query(ctx, `SELECT summary FROM runs JOIN workflows USING(workflow_id)
+ WHERE owner_id=$1 AND workflow_id=$2 AND ($3::uuid IS NULL OR run_id<$3)
+ ORDER BY run_id DESC LIMIT $4`, owner(ctx), r.Msg.WorkflowId, cursor, pageSize+1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := new(v1.ListRunsResponse)
+	for rows.Next() {
+		if len(out.Runs) == pageSize {
+			out.NextPageToken = out.Runs[pageSize-1].RunId
+			break
+		}
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		run := new(v1.Run)
+		if err := proto.Unmarshal(raw, run); err != nil {
+			return nil, err
+		}
+		out.Runs = append(out.Runs, run)
+	}
+	return connect.NewResponse(out), rows.Err()
+}
+
+func (s *Service) Intervene(ctx context.Context, r *connect.Request[v1.InterveneRequest]) (*connect.Response[v1.InterveneResponse], error) {
+	m := r.Msg
+	action, ok := actions[m.Action]
+	if !ok || !validID(m.RunId) || len(m.ValueJson) > 64<<10 {
+		return nil, invalid("invalid action, run or value")
+	}
+	var e execution
+	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		var raw []byte
+		var leased bool
+		err := tx.QueryRow(ctx, `SELECT state,coalesce(lease_until>clock_timestamp(),false) FROM runs JOIN workflows USING(workflow_id)
+  WHERE owner_id=$1 AND run_id=$2 FOR UPDATE OF runs`, owner(ctx), m.RunId).Scan(&raw, &leased)
+		if err != nil {
+			return err
+		}
+		if leased {
+			return rpcError(connect.CodeAborted, "an execution turn is in progress, try again")
+		}
+		if err := json.Unmarshal(raw, &e); err != nil {
+			return err
+		}
+		if err := e.Run.Intervene(action, m.StepId, json.RawMessage(m.ValueJson), time.Now().UTC()); err != nil {
+			return rpcError(connect.CodeFailedPrecondition, "operation does not match the current step")
+		}
+		return save(ctx, tx, e)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&v1.InterveneResponse{Run: e.history()}), nil
+}

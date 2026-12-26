@@ -199,6 +199,7 @@ function fixture(t, scratchName, relativeScratch = false) {
     "sandrun",
     "sandcrew",
     "byoa",
+    "sandflow",
   ]) {
     const pkgDir = join(repo, "protos", "delino", pkg);
     write(join(pkgDir, "buf.gen.yaml"), "version: v2\n");

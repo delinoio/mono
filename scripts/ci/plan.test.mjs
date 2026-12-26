@@ -369,6 +369,7 @@ test("files that tooling tests read select those tests", async (t) => {
       ["scripts/ci/imported-skills.test.mjs", workspaceNode],
     ],
     ["servers/accounts-api/scripts/dev.mjs", [workspaceNode]],
+    ["servers/sandflow-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/ownsand-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/sandrun-api/scripts/dev.mjs", [workspaceNode]],
   ]) {

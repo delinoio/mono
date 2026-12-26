@@ -1,0 +1,43 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "dev": {
+      "passThroughEnv": [
+        "ADDR",
+        "METRICS_ADDR",
+        "DATABASE_URL",
+        "LOGTO_ISSUER",
+        "LOGTO_JWKS_URL",
+        "LOGTO_TOKEN_ENDPOINT",
+        "LOGTO_M2M_CLIENT_ID",
+        "LOGTO_M2M_CLIENT_SECRET",
+        "SANDRUN_API_URL",
+        "SANDCREW_API_URL",
+        "CORS_ORIGINS",
+        "OTEL_*",
+        "PYROSCOPE_*",
+        "SENTRY_*",
+        "TMPDIR",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "no_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR"
+      ]
+    },
+    "build": {
+      "cache": false,
+      "passThroughEnv": ["CGO_ENABLED", "GOOS", "GOARCH", "TMPDIR"]
+    },
+    "lint": { "cache": false },
+    "test:launcher": { "cache": false, "passThroughEnv": ["TMPDIR"] },
+    "test": {
+      "cache": false,
+      "passThroughEnv": ["SANDFLOW_TEST_DATABASE_URL", "TMPDIR"]
+    }
+  }
+}

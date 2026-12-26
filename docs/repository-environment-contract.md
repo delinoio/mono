@@ -28,11 +28,13 @@ node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- <command> [args...
 | `@servers/ownsand-api`    | `servers/ownsand-api`     | `node scripts/dev.mjs`                                 | `/servers/ownsand-api`       |
 | `@servers/sandrun-api`    | `servers/sandrun-api`     | `node scripts/dev.mjs`                                 | `/servers/sandrun-api`       |
 | `@servers/sandcrew-api`   | `servers/sandcrew-api`    | `node scripts/dev.mjs`                                 | `/servers/sandcrew-api`      |
+| `@servers/sandflow-api`   | `servers/sandflow-api`    | `node scripts/dev.mjs`                                 | `/servers/sandflow-api`      |
 | `@apps/accounts`          | `apps/accounts`           | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-accounts`      |
 | `@apps/gateway-cloud`     | `apps/gateway-cloud`      | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-gateway-cloud` |
 | `@apps/ownsand`           | `apps/ownsand`            | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/ownsand`              |
 | `@apps/sandrun`           | `apps/sandrun`            | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandrun`              |
 | `@apps/sandcrew`          | `apps/sandcrew`           | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandcrew`             |
+| `@apps/sandflow`          | `apps/sandflow`           | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandflow`             |
 
 The self-hosted Gateway keeps `/gateway`, the Gateway Cloud web console keeps `/apps/delino-gateway-cloud` and the Delino Accounts web app keeps `/apps/delino-accounts` so existing development settings remain available when the source moves. For all other packages, the Infisical folder is its directory relative to the repository root, with a leading `/`. The folder tree therefore mirrors the repository layout: `/servers/` holds server folders and `/apps/` holds frontend folders. The folder follows the directory, not the package name; for example, `@apps/ownsand` lives in `apps/ownsand` and uses `/apps/ownsand`. When a package directory moves or is renamed, move its Infisical folder and update `--path` in the same change.
 
@@ -83,7 +85,7 @@ Without a configured data directory, development requires no PostgreSQL tools. T
 
 ## Server production configuration
 
-The production configuration and secrets of every server under `servers/` are in the Infisical environment `prod`, in the folder that has the name of the package directory, as for development (for example `/servers/accounts-api` for `servers/accounts-api`). The server contract lists the variables. The `deploy-servers` job of the [deployment workflow](repository-workflow-contract.md#deployment-workflow) reads the folder when it deploys the server and delivers it to the selected target. OwnSand uses the VPS env snapshot. The [Fly Machines](repository-workflow-contract.md#fly-machines) deployment replaces each dedicated app’s secrets from the folder, removing names absent from Infisical. Keep `FLY_*` names out of those folders because Fly sets them. Never add independent app secrets in the dashboard.
+The production configuration and secrets of every server under `servers/` are in the Infisical environment `prod`, in the folder that has the name of the package directory, as for development (for example `/servers/accounts-api` for `servers/accounts-api`). The server contract lists the variables. The `deploy-servers` job of the [deployment workflow](repository-workflow-contract.md#deployment-workflow) reads the folder when it deploys the server and delivers it to the selected target. OwnSand, SandFlow use separate VPS environment snapshots. The [Fly Machines](repository-workflow-contract.md#fly-machines) deployment replaces each dedicated app’s secrets from the folder, removing names absent from Infisical. Keep `FLY_*` names out of those folders because Fly sets them. Never add independent app secrets in the dashboard.
 
 Rules:
 
@@ -93,6 +95,10 @@ Rules:
 - The job reads the Infisical origin, the identity ID and the project ID from the `servers` environment secrets `INFISICAL_API_URL`, `INFISICAL_IDENTITY_ID` and `INFISICAL_PROJECT_ID`, so that no Infisical identifier is committed. `INFISICAL_API_URL` is an HTTPS origin without a path, with or without one final slash; any other value fails the deployment before its first request. No long-lived Infisical credential exists: the identity accepts only the GitHub OIDC token of the job.
 - A changed secret takes effect with the next deployment of the server. To deploy a configuration change without a code change, add a changeset with the release type `none` for the server; the deployment deploys it without a new version.
 - Logs and job summaries name the folder, the number of variables and the SHA-256 digest of the env snapshot, never a value. Error messages name the secret, never its value.
+
+## Workflow and assistant credentials
+
+[SandFlow](servers-sandflow-api-foundation.md) needs a Postgres database and Logto application. Store the service credentials in `/servers/sandflow-api`. Grant the delegated SandRun and SandCrew scopes only to the server.
 
 ## Billing integration credentials
 
@@ -116,7 +122,7 @@ The Accounts, OwnSand, SandRun and SandCrew API development launchers resolve a 
 The purpose is that developers open each app by a name and never need to remember its port. The `dev` script of each `@apps/` package in the table below runs [portless](https://github.com/vercel-labs/portless), and each of these apps pins the devDependency `portless` `0.18.1`. The script has one of two forms:
 
 - `@apps/delino-docs` and `@apps/delino-site`: `portless run --prefix=`.
-- The consoles `@apps/accounts`, `@apps/gateway-cloud`, `@apps/ownsand`, `@apps/sandrun` and `@apps/sandcrew`: `node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- node node_modules/portless/dist/cli.js run --prefix=`, where `<folder>` is the app's directory, for example `/apps/ownsand`. The launcher injects the app's configuration and then runs the portless CLI of the app. Keep the launcher in these five scripts (see [Local development injection](#local-development-injection)).
+- The consoles `@apps/accounts`, `@apps/gateway-cloud`, `@apps/ownsand`, `@apps/sandrun`, `@apps/sandcrew` and `@apps/sandflow`: `node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- node node_modules/portless/dist/cli.js run --prefix=`, where `<folder>` is the app's directory, for example `/apps/ownsand`. The launcher injects the app's configuration and then runs the portless CLI of the app. Keep the launcher in these five scripts (see [Local development injection](#local-development-injection)).
 
 In both forms, portless starts the app's `dev:app` script, which holds the real development server command, on a free loopback port from 4000 to 4999. It passes that port in `PORT`, sets `HOST=127.0.0.1` and `PORTLESS_URL`, and serves the app through a local reverse proxy at a stable name:
 
@@ -127,6 +133,7 @@ In both forms, portless starts the app's `dev:app` script, which holds the real 
 | `@apps/ownsand`           | `ownsand.delino`  | `https://ownsand.delino.localhost`  | `http://127.0.0.1:13300`   |
 | `@apps/sandrun`           | `sandrun.delino`  | `https://sandrun.delino.localhost`  | `http://127.0.0.1:13400`   |
 | `@apps/sandcrew`          | `sandcrew.delino` | `https://sandcrew.delino.localhost` | `http://127.0.0.1:13700`   |
+| `@apps/sandflow`          | `sandflow.delino` | `https://sandflow.delino.localhost` | `http://127.0.0.1:14000`   |
 | `@apps/delino-docs`       | `docs.delino`     | `https://docs.delino.localhost`     | `http://127.0.0.1:13500`   |
 | `@apps/delino-site`       | `delino`          | `https://delino.localhost`          | `http://127.0.0.1:13600`   |
 | `@delino-gateway/gateway` | `gateway.oss`     | `https://gateway.oss.localhost`     | `http://127.0.0.1:13800`   |
@@ -157,4 +164,4 @@ The [Gateway console package](apps-delino-gateway-contract.md#build-and-test) al
 - On POSIX, portless forwards SIGINT, SIGTERM and SIGHUP to the app's process group and waits for the app to exit. Use Ctrl-C on root `pnpm dev` or on `pnpm --filter <app> dev` to stop the development server. When Turbo itself receives SIGTERM, which happens on Ctrl-C of `pnpm exec turbo run dev`, it sends SIGKILL to the task process group immediately after SIGINT. If that kills portless before it forwards the signal, the development server can keep running outside the task group.
   - For a proxied launch, run `pnpm --filter @apps/delino-docs exec portless prune` (any of these apps works) with the original portless state directory. If the launch used `PORTLESS_STATE_DIR`, set it to the same resolved absolute path for prune. Prune uses stale route records in that directory to find and stop recorded app process groups.
   - For a bypassed launch, find the listener on the app's fixed loopback port in the table above. For `delino-docs`, run `lsof -nP -iTCP:13500 -sTCP:LISTEN` and find the PID for `127.0.0.1:13500`. Set `pid` to that PID. Use `ps -p "$pid" -o command=` and `lsof -a -p "$pid" -d cwd` to verify that it is the development server for the intended app and checkout. Once verified, run `kill -TERM "$pid"`. Check that the listener has exited before retrying the development command. Bypass creates no route record, so prune cannot find the listener even with the original state directory. The `--force` flag changes the signal from SIGTERM to SIGKILL for recorded groups.
-- `delidev` does not use portless: the Tauri `build.devUrl` and physical Android and iOS devices (`TAURI_DEV_HOST`) need its fixed address. The Accounts, OwnSand, SandRun and SandCrew API servers also run without Portless. `ownsand-api` needs HTTP/2 without TLS (h2c) and UDP for STUN, `sandrun-api` serves h2c too, and the portless proxy connects to backends over HTTP/1.1 and serves HTTP only.
+- `delidev` does not use portless: the Tauri `build.devUrl` and physical Android and iOS devices (`TAURI_DEV_HOST`) need its fixed address. The Accounts, OwnSand, SandRun, SandCrew and SandFlow API servers also run without Portless. `ownsand-api` needs HTTP/2 without TLS (h2c) and UDP for STUN, `sandrun-api` serves h2c too, and the portless proxy connects to backends over HTTP/1.1 and serves HTTP only.

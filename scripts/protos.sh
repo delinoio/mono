@@ -50,6 +50,7 @@ readonly protos_dir="$root/protos"
 # - delino/sandcrew: @delino/sandcrew-protos
 #   (docs/protos-sandcrew-api-contract.md).
 # - delino/byoa: @delino/byoa-protocol (docs/protos-byoa-contract.md).
+# - delino/sandflow: @delino/sandflow-protos (docs/protos-sandflow-api-contract.md).
 readonly ts_targets=(
   "delino/ownsand"
   "delino/accounts"
@@ -57,6 +58,7 @@ readonly ts_targets=(
   "delino/sandrun"
   "delino/sandcrew"
   "delino/byoa"
+  "delino/sandflow"
 )
 
 # The scratch directory that the EXIT trap removes. It is a script-global
@@ -127,7 +129,10 @@ cleanup() {
     fi
   fi
   if [[ -n "$scratch_dir" && "$keep_scratch" -eq 0 ]]; then
-    rm -rf -- "$scratch_dir"
+    # macOS rm -rf tries to read even an empty directory. If the initial
+    # cd failed for lack of permission, rmdir can still remove that empty
+    # directory. Keep this until rm can remove unreadable empty directories.
+    rmdir -- "$scratch_dir" 2>/dev/null || rm -rf -- "$scratch_dir"
   fi
   if [[ -n "$lock_dir" ]]; then
     release_generate_lock
