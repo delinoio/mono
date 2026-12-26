@@ -5882,19 +5882,34 @@ describe("GitHub setup callback size limits", () => {
   );
 
   test("accepts values exactly at the limits and links the one eligible organization", async () => {
+    // Exactly 512 and 128 UTF-8 bytes.
+    const code = "é".repeat(256);
+    const state = "€".repeat(42) + "aa";
+    // Globex is the only eligible organization, and it has few installations,
+    // so its Integrations page shows the new one.
     const { transport, linkRequests } = await organizationPages({
-      firstRole: Role.OWNER,
-      lastRole: Role.MEMBER,
+      firstRole: Role.MEMBER,
+      lastRole: Role.ADMIN,
+      githubInstallStateFixtures: [{ organizationId: MOCK_IDS.globex, state }],
     });
     const query = new URLSearchParams({
       installation_id: "51000001",
-      code: "é".repeat(256),
-      state: "€".repeat(42) + "aa",
+      code,
+      state,
     });
     renderConsole(`/github/setup?${query}`, { transport });
 
-    await waitFor(() => expect(linkRequests).toHaveLength(1));
-    expect(linkRequests[0]?.code).toBe("é".repeat(256));
+    expect(await screen.findByText(/github-org-51000001/)).toBeTruthy();
+    expect(window.location.pathname).toBe(
+      `/orgs/${MOCK_IDS.globex}/integrations`,
+    );
+    expect(linkRequests).toHaveLength(1);
+    expect(linkRequests[0]).toMatchObject({
+      organizationId: MOCK_IDS.globex,
+      githubInstallationId: 51000001n,
+      code,
+      state,
+    });
   });
 });
 
