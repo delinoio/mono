@@ -430,12 +430,20 @@ func (v *Vendor) queuedClaimOwnership(ctx context.Context, c *vendorhttp.Client,
 	return agent.ClaimOwnershipHeld, nil
 }
 
-// ObserveAdmission checks the current acceptor of the exact session.
+// ObserveAdmission checks the current acceptor and outpost of the exact
+// session. Admission recovery and the retry of an unconfirmed release use it.
 func (v *Vendor) ObserveAdmission(ctx context.Context, in integration.Integration, cl *agent.Claim) (agent.AdmissionOwner, error) {
 	c, err := v.api(ctx, in)
 	if err != nil {
 		return agent.AdmissionUnknown, err
 	}
+	return v.observeBinding(ctx, c, cl)
+}
+
+// observeBinding confirms a claim only when the queue entry names its session,
+// acceptor ID and outpost. An entry with the acceptor ID but without that
+// outpost confirms neither the claim nor its absence.
+func (v *Vendor) observeBinding(ctx context.Context, c *vendorhttp.Client, cl *agent.Claim) (agent.AdmissionOwner, error) {
 	e, err := v.entry(ctx, c, cl.VendorRequestID)
 	if vendorhttp.Status(err) == http.StatusNotFound {
 		return agent.AdmissionNotOurs, nil
@@ -443,10 +451,18 @@ func (v *Vendor) ObserveAdmission(ctx context.Context, in integration.Integratio
 	if err != nil {
 		return agent.AdmissionUnknown, err
 	}
-	if e.Status.AcceptorID == cl.WorkerID {
-		return agent.AdmissionOurs, nil
+	if e.Status.AcceptorID != cl.WorkerID {
+		return agent.AdmissionNotOurs, nil
 	}
-	return agent.AdmissionNotOurs, nil
+	// Workaround: a pending marker from before migration 00022 stored no
+	// scope, so it has no outpost to compare. Without this exception its claim
+	// is never released and its marker blocks the deletion of the organization
+	// and the integration. It applies only to an empty scope; remove it when no
+	// database can hold such a marker.
+	if cl.Scope != "" && e.Metadata.OutpostID != cl.Scope {
+		return agent.AdmissionUnknown, errors.New("DEVIN observe_claim: the queue entry does not confirm the outpost of the claim")
+	}
+	return agent.AdmissionOurs, nil
 }
 
 // CheckStarted reads the claims' queue entries: an entry that SandRun's
