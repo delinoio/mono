@@ -135,7 +135,7 @@ func TestPaymentWebhookExpiresNewlyRecordedCredit(t *testing.T) {
 			// Postgres stores the timestamp at microsecond precision, so this
 			// payment expires at the processing time once stored.
 			paid := f.clock.Now().UTC().AddDate(-1, 0, 0).Add(time.Nanosecond)
-			payment := purchase(txnID, acct, LedgerManualTopUp, 2500)
+			payment := f.recorded(acct, purchase(txnID, acct, LedgerManualTopUp, 2500))
 			for i := range 2 {
 				body := polartest.Event(fmt.Sprintf("evt_due_%d", i), polar.EventOrderPaid, paid, payment)
 				if code := f.deliver(body, polartest.SignatureHeaders(whSecret, f.clock.Now(), body)); code != http.StatusOK {

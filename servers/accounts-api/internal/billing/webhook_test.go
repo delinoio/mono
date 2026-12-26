@@ -267,9 +267,9 @@ func TestWebhookRefundAndChargeback(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	f.webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+	f.webhook(polar.EventOrderPaid, f.recorded(acct, polartest.Order(polartest.OrderData{
 		ID: "txn_buy", BillingReason: polar.BillingReasonSubscriptionCreate, BillingAccountID: acct, ProductID: subscriptionProductID, SubtotalCents: 1000,
-	}))
+	})))
 	f.deduct(acct, 4*usd)
 	// A refund that waits for approval changes nothing.
 	f.webhook(polartest.EventAdjustmentCreated, polartest.Adjustment("adj_1", "refund", false, "txn_buy", 1000))

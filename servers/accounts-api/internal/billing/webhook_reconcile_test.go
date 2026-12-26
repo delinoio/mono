@@ -307,7 +307,7 @@ func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
 			for _, g := range tc.grants {
-				if code := f.webhook(polar.EventOrderPaid, purchase(g.transactionID, acct, g.kind, g.cents)); code != http.StatusOK {
+				if code := f.webhook(polar.EventOrderPaid, f.recorded(acct, purchase(g.transactionID, acct, g.kind, g.cents))); code != http.StatusOK {
 					t.Fatalf("seed payment status %d", code)
 				}
 				f.clock.Advance(24 * time.Hour)
@@ -319,7 +319,7 @@ func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 			accountingTime := f.grantExpireTime(tc.grants[0].transactionID).Add(tc.releaseOffset)
 			eventTime := accountingTime.Add(-time.Minute)
 			f.clock.Set(eventTime)
-			data := purchase(txnID, acct, tc.kind, tc.cents)
+			data := f.recorded(acct, purchase(txnID, acct, tc.kind, tc.cents))
 			body := polartest.Event(eventID, polar.EventOrderPaid, eventTime, data)
 			sig := polartest.SignatureHeaders(whSecret, eventTime, body)
 			holderPID, release := f.holdAccountLock(acct)

@@ -180,7 +180,7 @@ func (f *fixture) grant(accountID string, kind LedgerKind, amount int64) string 
 		now := f.s.timestamp()
 		id, _, err = f.s.addGrant(ctx(), tx, observations, acct, grantInput{
 			Kind: kind, Amount: amount, ProviderTransactionID: fmt.Sprintf("txn_test_%d", txnSeq.Add(1)),
-			ExpireTime: GrantExpireTime(now),
+			ExpireTime: GrantExpireTime(now), Match: grantMatchRecorded,
 		}, now)
 		return err
 	})
@@ -197,7 +197,7 @@ func (f *fixture) refund(accountID, grantID string, amount int64) {
 		if err != nil {
 			return err
 		}
-		_, err = f.s.removeCredit(ctx(), tx, observations, acct, grantID, "txn_refund", amount, f.s.timestamp())
+		_, _, err = f.s.removeCredit(ctx(), tx, observations, acct, grantID, "txn_refund", amount, f.s.timestamp())
 		return err
 	})
 }

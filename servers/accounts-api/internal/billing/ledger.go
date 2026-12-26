@@ -226,8 +226,23 @@ func consumeGrants(ctx context.Context, tx pgx.Tx, accountID string, amount int6
 	return nil
 }
 
+// grantMatch names how the purchase of a grant was matched to its billing
+// account. The database stores the values, so they never change.
+type grantMatch string
+
+const (
+	// grantMatchRecorded is a checkout, subscription or top-up that
+	// accounts-api recorded.
+	grantMatchRecorded grantMatch = "recorded"
+	// grantMatchMetadata is the `billing_account_id` metadata alone, which can
+	// name any billing account. Refunds and chargebacks of such a grant remove
+	// only its own remaining credit (see removeCredit).
+	grantMatchMetadata grantMatch = "metadata"
+)
+
 // grantInput is a verified purchase.
 type grantInput struct {
+	Match                 grantMatch
 	Kind                  LedgerKind
 	Amount                int64
 	ProviderTransactionID string
@@ -287,9 +302,10 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 		return "", nil, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO credit_grants (credit_grant_id, billing_account_id, source, original_usd_micros,
-			remaining_usd_micros, paddle_transaction_id, create_time, expire_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		grantID, acct.ID, string(in.Kind), in.Amount, kept, in.ProviderTransactionID, processTime, in.ExpireTime); err != nil {
+			remaining_usd_micros, paddle_transaction_id, create_time, expire_time, account_match)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		grantID, acct.ID, string(in.Kind), in.Amount, kept, in.ProviderTransactionID, processTime, in.ExpireTime,
+		string(in.Match)); err != nil {
 		return "", nil, err
 	}
 	if _, err := writeEntry(ctx, tx, acct, entry{
@@ -326,25 +342,43 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 
 // removeCredit removes amount for a refund or chargeback of grantID with a
 // REFUND entry. It takes the credit from the refunded grant first, then from
-// the other grants in FIFO order; the rest becomes debt.
-func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, amount int64, now time.Time) (string, error) {
+// the other grants in FIFO order; the rest becomes debt. A grant that matched
+// only through metadata is the exception: at most its own remaining credit is
+// removed, so no other credit and no debt changes. removed is the amount of
+// the entry; when it is zero, no entry is written and entryID is empty. A
+// positive amount is required.
+func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, amount int64, now time.Time) (entryID string, removed int64, err error) {
 	if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
-		return "", err
+		return "", 0, err
+	}
+	// Read the grant after the expiry, which leaves an expired grant without
+	// remaining credit.
+	var match grantMatch
+	var remaining int64
+	if err := tx.QueryRow(ctx, `SELECT account_match, remaining_usd_micros FROM credit_grants
+		WHERE credit_grant_id = $1 FOR UPDATE`, grantID).Scan(&match, &remaining); err != nil {
+		return "", 0, err
+	}
+	if match == grantMatchMetadata {
+		amount = min(amount, remaining)
+	}
+	if amount <= 0 {
+		return "", 0, nil
 	}
 	before := acct.Balance
 	if err := consumeGrants(ctx, tx, acct.ID, amount, now, grantID); err != nil {
-		return "", err
+		return "", 0, err
 	}
-	id, err := writeEntry(ctx, tx, acct, entry{
+	entryID, err = writeEntry(ctx, tx, acct, entry{
 		Kind: LedgerRefund, Amount: -amount, ProviderTransactionID: transactionID, CreditGrantID: grantID,
 	}, now)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if _, err := s.afterDecrease(ctx, tx, observations, acct, before, now, false); err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return id, nil
+	return entryID, amount, nil
 }
 
 // restoreCredit restores amount of credit that a chargeback or refund of
