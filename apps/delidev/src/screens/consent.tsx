@@ -4,7 +4,8 @@ import { Checkbox } from "delino-ui/checkbox";
 import { Switch } from "delino-ui/switch";
 import { toast } from "delino-ui/toast";
 import { useState } from "react";
-import { errorText } from "../errors.ts";
+import { failedWith, ErrorCode } from "../ipc.ts";
+import type { Translate } from "../i18n.ts";
 import { useI18n } from "../i18n.ts";
 import {
   type TelemetryChoices,
@@ -54,7 +55,7 @@ export function ConsentScreen() {
               await update(choices);
             } catch (failure) {
               // The question must not keep the user out of the app.
-              toast.error(errorText(failure, t, "DeliDev"));
+              toast.error(errorText(failure, t));
               await skip();
             }
           }}
@@ -105,9 +106,17 @@ export function TelemetrySettings() {
       <p className="muted">{t("consent.privacy")}</p>
       {error ? (
         <p className="form-error" role="alert">
-          {errorText(error, t, "DeliDev")}
+          {errorText(error, t)}
         </p>
       ) : null}
     </div>
+  );
+}
+
+function errorText(error: unknown, t: Translate) {
+  return t(
+    failedWith(error, ErrorCode.StorageFailed)
+      ? "error.storageFailed"
+      : "error.internal",
   );
 }

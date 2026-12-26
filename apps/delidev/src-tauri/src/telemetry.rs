@@ -28,10 +28,9 @@ use uuid::Uuid;
 use crate::{
     app_info::AppInfo,
     error::{CommandError, ErrorCode, Field},
+    files::{create_private_directory, lock_private_file, write_private_file},
     http::{Body, Endpoint, HttpClient, Request},
     operation::{Operation, log_result},
-    service::ServiceId,
-    vault::{create_private_directory, lock_private_file, write_private_file},
 };
 
 const CHOICES_FILE: &str = "telemetry.json";
@@ -88,29 +87,12 @@ struct Stored {
 )]
 pub enum UsageEvent {
     AppStarted,
-    ConnectionAdded { service_id: ServiceId },
-    ConnectionOpened { service_id: ServiceId },
-    NotificationsEnabled { service_id: ServiceId },
-    SyncEnabled,
 }
 
 impl UsageEvent {
     const fn name(self) -> &'static str {
         match self {
             Self::AppStarted => "app_started",
-            Self::ConnectionAdded { .. } => "connection_added",
-            Self::ConnectionOpened { .. } => "connection_opened",
-            Self::NotificationsEnabled { .. } => "notifications_enabled",
-            Self::SyncEnabled => "sync_enabled",
-        }
-    }
-
-    const fn service_id(self) -> Option<ServiceId> {
-        match self {
-            Self::ConnectionAdded { service_id }
-            | Self::ConnectionOpened { service_id }
-            | Self::NotificationsEnabled { service_id } => Some(service_id),
-            Self::AppStarted | Self::SyncEnabled => None,
         }
     }
 }
@@ -394,7 +376,7 @@ impl Telemetry {
                 body: Some(body),
             })
             .await;
-        log_result(Operation::TelemetrySend, None, None, started, &result);
+        log_result(Operation::TelemetrySend, started, &result);
     }
 
     /// Also reports a panic of the Rust code. The report contains only the
@@ -450,7 +432,7 @@ fn usage_body(
     app: &AppInfo,
     timestamp: String,
 ) -> Value {
-    let mut properties = json!({
+    let properties = json!({
         // PostHog then creates no profile of a person and derives no place from
         // the IP address.
         "$process_person_profile": false,
@@ -459,9 +441,6 @@ fn usage_body(
         "os": app.os,
         "platform": app.platform,
     });
-    if let Some(service_id) = event.service_id() {
-        properties["service_id"] = service_id.as_str().into();
-    }
     json!({
         "api_key": token,
         "event": event.name(),
@@ -707,14 +686,12 @@ mod tests {
     #[test]
     fn an_event_has_exactly_the_documented_fields() {
         let app = AppInfo::current();
-        let event = UsageEvent::ConnectionAdded {
-            service_id: ServiceId::SearchConsole,
-        };
+        let event = UsageEvent::AppStarted;
         assert_eq!(
             usage_body(event, Uuid::nil(), "phc", &app, "T".to_owned()),
             json!({
                 "api_key": "phc",
-                "event": "connection_added",
+                "event": "app_started",
                 "distinct_id": Uuid::nil(),
                 "timestamp": "T",
                 "properties": {
@@ -723,7 +700,6 @@ mod tests {
                     "app_version": app.version,
                     "os": app.os,
                     "platform": app.platform,
-                    "service_id": "search_console",
                 },
             })
         );
@@ -833,7 +809,7 @@ mod tests {
         let fixture = Fixture::new(vec![ok(json!({}))]);
         let telemetry = telemetry(&directory, Some(&fixture));
         telemetry.update(BOTH).unwrap();
-        let logs = capture_logs(|| run(telemetry.record(UsageEvent::SyncEnabled)));
+        let logs = capture_logs(|| run(telemetry.record(UsageEvent::AppStarted)));
         assert!(logs.contains("TelemetrySend"), "{logs}");
         assert!(!logs.contains("phc_public") && !logs.contains("127.0.0.1"));
         fs::remove_dir_all(directory).unwrap();
@@ -845,12 +821,6 @@ mod tests {
         assert_eq!(
             read(json!({ "name": "app-started" })),
             Some(UsageEvent::AppStarted)
-        );
-        assert_eq!(
-            read(json!({ "name": "connection-opened", "serviceId": "sentry" })),
-            Some(UsageEvent::ConnectionOpened {
-                service_id: ServiceId::Sentry
-            })
         );
         assert_eq!(read(json!({ "name": "free text" })), None);
     }

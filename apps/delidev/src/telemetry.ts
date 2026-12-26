@@ -2,8 +2,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { call, hasBackend } from "./ipc.ts";
-import type { ServiceId } from "./types.ts";
-
 export interface TelemetryChoices {
   analytics: boolean;
   errorReports: boolean;
@@ -15,12 +13,7 @@ export interface TelemetryStatus extends TelemetryChoices {
 }
 
 /** What the user did. The Rust shell sends it only with the permission. */
-export type UsageEvent =
-  | { name: "app-started" | "sync-enabled" }
-  | {
-      name: "connection-added" | "connection-opened" | "notifications-enabled";
-      serviceId: ServiceId;
-    };
+export type UsageEvent = { name: "app-started" };
 
 const telemetryKey = ["telemetry"];
 

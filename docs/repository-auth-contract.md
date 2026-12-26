@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract defines user authentication and identity for every project and domain in the repository. Only the [self-hosted Gateway](project-delino-gateway.md) manages installation identities locally and accepts operator-configured OIDC. Its credentials grant no access to Delino accounts or hosted services. Sign-in is optional in [DeliDev](project-delidev.md#cross-domain-invariants), and its features that need sign-in use Logto. Its planned [service connections](project-delidev.md#service-connections) work without a Delino account; the exceptions below list the credentials of their relay. All other project and domain contracts may add authorization rules, but they must not introduce a separate identity system. The credentials listed under [Documented exceptions](#documented-exceptions) are not an identity system for people.
+This contract defines user authentication and identity for every project and domain in the repository. Only the [self-hosted Gateway](project-delino-gateway.md) manages installation identities locally and accepts operator-configured OIDC. Its credentials grant no access to Delino accounts or hosted services. [DeliDev](apps-delidev-foundation.md#sign-in) uses Logto device authorization for the three Sand APIs. All other project and domain contracts may add authorization rules, but they must not introduce a separate identity system. The credentials listed under [Documented exceptions](#documented-exceptions) are not an identity system for people.
 
 ## Identity provider
 

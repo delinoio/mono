@@ -131,6 +131,27 @@ importers:
 
   apps/delidev:
     dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.16.0
+        version: 2.16.0
+      '@connectrpc/connect':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)
+      '@connectrpc/connect-query':
+        specifier: 2.3.1
+        version: 2.3.1(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))(@tanstack/query-core@5.106.1)(@tanstack/react-query@5.106.1(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@connectrpc/connect-web':
+        specifier: 2.3.0
+        version: 2.3.0(@bufbuild/protobuf@2.16.0)(@connectrpc/connect@2.3.0(@bufbuild/protobuf@2.16.0))
+      '@delino/ownsand-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/ownsand
+      '@delino/sandcrew-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/sandcrew
+      '@delino/sandrun-protos':
+        specifier: workspace:*
+        version: link:../../protos/delino/sandrun
       '@tanstack/react-query':
         specifier: 5.106.1
         version: 5.106.1(@types/react@19.3.4)(react@19.3.1)
