@@ -4,17 +4,19 @@
 
 ## コマンド
 
-| コマンド                        | 用途                                                                         |
-| ------------------------------- | ---------------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | ワンタイム登録トークンを使ってデバイスを組織に追加する                       |
-| `ownsand-agent run`             | エージェントを実行する。サービスはこのコマンドを使用する                     |
-| `ownsand-agent status`          | 登録、接続、チェック、サンドボックス、スナップショット、更新の状況を表示する |
-| `ownsand-agent image build`     | macOS または Windows のベースイメージをビルドする                            |
-| `ownsand-agent reset --yes`     | すべてのローカルデータとデバイスキーを削除する                               |
-| `ownsand-agent service print`   | サービス定義を表示する。変更は行わない                                       |
-| `ownsand-agent service install` | サービス定義をインストールする                                               |
-| `ownsand-agent service migrate` | Windows のみ：旧バージョンのエージェントのサービスを現在の形式に移行する     |
-| `ownsand-agent version`         | バージョンを表示する                                                         |
+| コマンド                        | 用途                                                                                        |
+| ------------------------------- | ------------------------------------------------------------------------------------------- |
+| `ownsand-agent enroll`          | ワンタイム登録トークンを使ってデバイスを組織に追加する                                      |
+| `ownsand-agent run`             | エージェントを実行する。サービスはこのコマンドを使用する                                    |
+| `ownsand-agent status`          | 登録、接続、チェック、サンドボックス、スナップショット、更新の状況を表示する                |
+| `ownsand-agent impact`          | 削除の影響を受けるサンドボックスとローカルデータを JSON で一覧表示する                      |
+| `ownsand-agent image install`   | 署名済みの Linux イメージをダウンロードする（完全なイメージがすでにある場合はそのまま使う） |
+| `ownsand-agent image build`     | macOS または Windows のベースイメージをビルドする                                           |
+| `ownsand-agent reset --yes`     | すべてのローカルデータとデバイスキーを削除する                                              |
+| `ownsand-agent service print`   | サービス定義を表示する。変更は行わない                                                      |
+| `ownsand-agent service install` | サービス定義をインストールする                                                              |
+| `ownsand-agent service migrate` | Windows のみ：旧バージョンのエージェントのサービスを現在の形式に移行する                    |
+| `ownsand-agent version`         | バージョンを表示する                                                                        |
 
 すべてのコマンドで `--state-dir <directory>` と `--no-color` を使用できます。環境変数 `NO_COLOR` でも色付き表示を無効にできます。
 

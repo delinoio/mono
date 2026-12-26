@@ -13,7 +13,7 @@ OwnSand ne fournit pas d’ordinateurs. Vous devez ajouter au moins un appareil 
 - Une **organisation** regroupe des appareils, des bacs à sable, des membres et des clés API. Rien n’est partagé entre les organisations.
 - Un **appareil** est une machine qui exécute l’agent OwnSand. Il appartient à une seule organisation.
 - Le **plan de contrôle** est le service hébergé par Delino. Il sélectionne un appareil pour chaque bac à sable et contrôle les accès. Il n’exécute pas les bacs à sable.
-- Une **image de base** est le disque à partir duquel démarre un nouveau bac à sable. Vous la créez et elle reste sur l’appareil.
+- Une **image de base** est le disque à partir duquel démarre un nouveau bac à sable. Vous l’installez ou la créez et elle reste sur l’appareil.
 - Un **bac à sable** est une machine virtuelle hébergée sur un appareil. Il y reste jusqu’à ce qu’il prenne fin.
 - Un **instantané** enregistre le disque d’un bac à sable. Un **modèle** donne un nom à un instantané pour que vous puissiez en tirer des bacs à sable.
 
@@ -37,7 +37,7 @@ Vous définissez les limites de durée d’un bac à sable lors de sa création.
 
 ## Limites de cette version
 
-- Delino ne fournit pas d’images de base. Vous les créez vous-même.
+- Delino fournit uniquement une image de base Linux. Vous créez vous-même les images de base macOS et Windows.
 - Un bac à sable n’accepte aucune connexion entrante depuis le réseau. Vous ne pouvez l’utiliser qu’avec des commandes et des fichiers.
 - Les commandes ne reçoivent aucune donnée sur l’entrée standard. Les programmes interactifs ne fonctionnent donc pas.
 - L’arrêt ou le redémarrage de l’agent de l’appareil met fin à tous les bacs à sable de l’appareil, y compris ceux en pause.

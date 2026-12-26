@@ -4,17 +4,19 @@ Auf dieser Seite finden Sie die Befehle, Einstellungen, Dateien und Exitcodes vo
 
 ## Befehle
 
-| Befehl                          | Zweck                                                                                    |
-| ------------------------------- | ---------------------------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | Das Gerät mit einem einmaligen Registrierungstoken zu einer Organisation hinzufügen      |
-| `ownsand-agent run`             | Den Agenten ausführen. Der Dienst verwendet diesen Befehl                                |
-| `ownsand-agent status`          | Registrierung, Verbindung, Prüfungen, Sandboxes, Snapshots und Update anzeigen           |
-| `ownsand-agent image build`     | Das Basis-Image für macOS oder Windows erstellen                                         |
-| `ownsand-agent reset --yes`     | Alle lokalen Daten und den Geräteschlüssel löschen                                       |
-| `ownsand-agent service print`   | Die Dienstdefinition ausgeben, ohne Änderungen vorzunehmen                               |
-| `ownsand-agent service install` | Die Dienstdefinition installieren                                                        |
-| `ownsand-agent service migrate` | Nur Windows: Einen Dienst einer älteren Agentenversion auf das aktuelle Format umstellen |
-| `ownsand-agent version`         | Die Version ausgeben                                                                     |
+| Befehl                          | Zweck                                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `ownsand-agent enroll`          | Das Gerät mit einem einmaligen Registrierungstoken zu einer Organisation hinzufügen               |
+| `ownsand-agent run`             | Den Agenten ausführen. Der Dienst verwendet diesen Befehl                                         |
+| `ownsand-agent status`          | Registrierung, Verbindung, Prüfungen, Sandboxes, Snapshots und Update anzeigen                    |
+| `ownsand-agent impact`          | Die von einer Entfernung betroffenen Sandboxes und lokalen Daten als JSON auflisten               |
+| `ownsand-agent image install`   | Das signierte Linux-Image herunterladen oder ein bereits vorhandenes vollständiges Image behalten |
+| `ownsand-agent image build`     | Das Basis-Image für macOS oder Windows erstellen                                                  |
+| `ownsand-agent reset --yes`     | Alle lokalen Daten und den Geräteschlüssel löschen                                                |
+| `ownsand-agent service print`   | Die Dienstdefinition ausgeben, ohne Änderungen vorzunehmen                                        |
+| `ownsand-agent service install` | Die Dienstdefinition installieren                                                                 |
+| `ownsand-agent service migrate` | Nur Windows: Einen Dienst einer älteren Agentenversion auf das aktuelle Format umstellen          |
+| `ownsand-agent version`         | Die Version ausgeben                                                                              |
 
 Alle Befehle akzeptieren `--state-dir <directory>` und `--no-color`. Die Variable `NO_COLOR` deaktiviert ebenfalls die Farbausgabe.
 

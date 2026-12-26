@@ -4,17 +4,19 @@ This page lists the commands, settings, files and exit codes of `ownsand-agent`.
 
 ## Commands
 
-| Command                         | Purpose                                                                      |
-| ------------------------------- | ---------------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | Add the device to an organization with a one-time enrollment token           |
-| `ownsand-agent run`             | Run the agent. The service uses this command                                 |
-| `ownsand-agent status`          | Show the enrollment, connection, checks, sandboxes, snapshots and update     |
-| `ownsand-agent image build`     | Build the macOS or Windows base image                                        |
-| `ownsand-agent reset --yes`     | Delete all local data and the device key                                     |
-| `ownsand-agent service print`   | Print the service definition without changing anything                       |
-| `ownsand-agent service install` | Install the service definition                                               |
-| `ownsand-agent service migrate` | Windows only: change a service from an old agent version to the current form |
-| `ownsand-agent version`         | Print the version                                                            |
+| Command                         | Purpose                                                                       |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| `ownsand-agent enroll`          | Add the device to an organization with a one-time enrollment token            |
+| `ownsand-agent run`             | Run the agent. The service uses this command                                  |
+| `ownsand-agent status`          | Show the enrollment, connection, checks, sandboxes, snapshots and update      |
+| `ownsand-agent impact`          | List the sandboxes and local data that a removal affects, as JSON             |
+| `ownsand-agent image install`   | Download the signed Linux image, or keep a complete one that is already there |
+| `ownsand-agent image build`     | Build the macOS or Windows base image                                         |
+| `ownsand-agent reset --yes`     | Delete all local data and the device key                                      |
+| `ownsand-agent service print`   | Print the service definition without changing anything                        |
+| `ownsand-agent service install` | Install the service definition                                                |
+| `ownsand-agent service migrate` | Windows only: change a service from an old agent version to the current form  |
+| `ownsand-agent version`         | Print the version                                                             |
 
 All commands accept `--state-dir <directory>` and `--no-color`. The variable `NO_COLOR` also turns off color.
 

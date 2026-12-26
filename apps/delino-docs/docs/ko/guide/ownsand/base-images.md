@@ -1,14 +1,14 @@
 # 기본 이미지
 
-기본 이미지는 새 샌드박스를 시작할 때 사용하는 디스크입니다. 각 기기에는 Linux, macOS, Windows 기본 이미지를 각각 하나씩만 둘 수 있습니다. 기본 이미지는 직접 빌드하며 해당 기기에 보관됩니다. Delino는 이미지를 제공하지 않으며, OwnSand는 한 기기에서 다른 기기로 기본 이미지를 복사하지 않습니다.
+기본 이미지는 새 샌드박스를 시작할 때 사용하는 디스크입니다. 각 기기에는 Linux, macOS, Windows 기본 이미지를 각각 하나씩만 둘 수 있습니다. Delino는 서명된 Linux 이미지를 제공하며 `ownsand-agent image install`로 내려받습니다. macOS와 Windows 이미지는 직접 빌드합니다. 이미지는 해당 기기에 보관되며, OwnSand는 한 기기에서 다른 기기로 기본 이미지를 복사하지 않습니다.
 
 ## 사용 가능한 이미지
 
-| 이미지  | 기기                  | 준비 방법                                                                           | 최소 샌드박스 디스크 크기 |
-| ------- | --------------------- | ----------------------------------------------------------------------------------- | ------------------------- |
-| Linux   | Linux, macOS, Windows | 소스 저장소의 빌드 스크립트 또는 자체 디스크 이미지 사용                            | 이미지 크기               |
-| macOS   | macOS                 | [`ownsand-agent image build`](/ko/guide/ownsand/macos-devices#macos-base-image)     | 기본값 64 GiB             |
-| Windows | Windows (x64)         | [`ownsand-agent image build`](/ko/guide/ownsand/windows-devices#windows-base-image) | 기본값 32 GiB             |
+| 이미지  | 기기                  | 준비 방법                                                                               | 최소 샌드박스 디스크 크기 |
+| ------- | --------------------- | --------------------------------------------------------------------------------------- | ------------------------- |
+| Linux   | Linux, macOS, Windows | `ownsand-agent image install`, 소스 저장소의 빌드 스크립트 또는 자체 디스크 이미지 사용 | 이미지 크기               |
+| macOS   | macOS                 | [`ownsand-agent image build`](/ko/guide/ownsand/macos-devices#macos-base-image)         | 기본값 64 GiB             |
+| Windows | Windows (x64)         | [`ownsand-agent image build`](/ko/guide/ownsand/windows-devices#windows-base-image)     | 기본값 32 GiB             |
 
 샌드박스를 만들면 OwnSand가 이미지를 요청한 크기의 디스크로 복사하고, 샌드박스의 파일 시스템은 이 크기에 맞게 확장됩니다. 샌드박스의 디스크는 이미지보다 작을 수 없습니다.
 

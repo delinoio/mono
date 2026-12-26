@@ -54,15 +54,15 @@ If the direct connection fails, they use the relay. The relay forwards the data 
 
 A device needs only outbound connections:
 
-| Destination                                | Port     | Use                                                        |
-| ------------------------------------------ | -------- | ---------------------------------------------------------- |
-| `ownsand-relay.api.delino.io`              | TCP 443  | Control of the device, and the relay. Required             |
-| `ownsand-relay.api.delino.io`              | UDP 3478 | STUN, for direct connections                               |
-| Any                                        | UDP      | Direct connections to the computers that use the sandboxes |
-| `releases.delino.io`                       | TCP 443  | List of agent releases                                     |
-| `github.com` and `*.githubusercontent.com` | TCP 443  | Download of agent updates                                  |
-| `*.r2.cloudflarestorage.com`               | TCP 443  | Export and download of snapshots                           |
-| Apple servers                              | TCP 443  | macOS image build without `--ipsw`                         |
+| Destination                                | Port     | Use                                                             |
+| ------------------------------------------ | -------- | --------------------------------------------------------------- |
+| `ownsand-relay.api.delino.io`              | TCP 443  | Control of the device, and the relay. Required                  |
+| `ownsand-relay.api.delino.io`              | UDP 3478 | STUN, for direct connections                                    |
+| Any                                        | UDP      | Direct connections to the computers that use the sandboxes      |
+| `releases.delino.io`                       | TCP 443  | List of agent releases, and the Linux image for `image install` |
+| `github.com` and `*.githubusercontent.com` | TCP 443  | Download of agent updates                                       |
+| `*.r2.cloudflarestorage.com`               | TCP 443  | Export and download of snapshots                                |
+| Apple servers                              | TCP 443  | macOS image build without `--ipsw`                              |
 
 A computer that uses sandboxes needs:
 

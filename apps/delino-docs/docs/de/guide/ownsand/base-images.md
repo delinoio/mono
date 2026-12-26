@@ -1,14 +1,14 @@
 # Basis-Images
 
-Ein Basis-Image ist die Festplatte, von der eine neue Sandbox startet. Jedes Gerät hat höchstens ein Basis-Image für Linux, eines für macOS und eines für Windows. Sie erstellen die Images selbst, und sie bleiben auf dem Gerät. Delino stellt keine Images bereit und OwnSand kopiert kein Basis-Image von einem Gerät auf ein anderes.
+Ein Basis-Image ist die Festplatte, von der eine neue Sandbox startet. Jedes Gerät hat höchstens ein Basis-Image für Linux, eines für macOS und eines für Windows. Delino stellt ein signiertes Linux-Image bereit, das `ownsand-agent image install` herunterlädt. Die Images für macOS und Windows erstellen Sie selbst. Die Images bleiben auf dem Gerät und OwnSand kopiert kein Basis-Image von einem Gerät auf ein anderes.
 
 ## Verfügbare Images
 
-| Image   | Geräte                | Bezugsquelle                                                                        | Mindestgröße der Sandbox-Festplatte |
-| ------- | --------------------- | ----------------------------------------------------------------------------------- | ----------------------------------- |
-| Linux   | Linux, macOS, Windows | Ein Build-Skript im Quellcode-Repository oder ein eigenes Festplattenabbild         | Größe des Images                    |
-| macOS   | macOS                 | [`ownsand-agent image build`](/de/guide/ownsand/macos-devices#macos-base-image)     | Standardmäßig 64 GiB                |
-| Windows | Windows (x64)         | [`ownsand-agent image build`](/de/guide/ownsand/windows-devices#windows-base-image) | Standardmäßig 32 GiB                |
+| Image   | Geräte                | Bezugsquelle                                                                                               | Mindestgröße der Sandbox-Festplatte |
+| ------- | --------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Linux   | Linux, macOS, Windows | `ownsand-agent image install`, ein Build-Skript im Quellcode-Repository oder ein eigenes Festplattenabbild | Größe des Images                    |
+| macOS   | macOS                 | [`ownsand-agent image build`](/de/guide/ownsand/macos-devices#macos-base-image)                            | Standardmäßig 64 GiB                |
+| Windows | Windows (x64)         | [`ownsand-agent image build`](/de/guide/ownsand/windows-devices#windows-base-image)                        | Standardmäßig 32 GiB                |
 
 Wenn Sie eine Sandbox erstellen, kopiert OwnSand das Image auf eine Festplatte der angeforderten Größe, und das Dateisystem in der Sandbox wächst auf diese Größe an. Die Festplatte einer Sandbox darf nicht kleiner als das Image sein.
 

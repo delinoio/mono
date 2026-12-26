@@ -1,14 +1,14 @@
 # Imágenes base
 
-Una imagen base es el disco a partir del cual se inicia un nuevo sandbox. Cada dispositivo tiene como máximo una imagen base de Linux, una de macOS y una de Windows. Usted las crea y permanecen en el dispositivo. Delino no proporciona imágenes y OwnSand no copia imágenes base de un dispositivo a otro.
+Una imagen base es el disco a partir del cual se inicia un nuevo sandbox. Cada dispositivo tiene como máximo una imagen base de Linux, una de macOS y una de Windows. Delino proporciona una imagen de Linux firmada que `ownsand-agent image install` descarga. Las imágenes de macOS y Windows las crea usted. Las imágenes permanecen en el dispositivo y OwnSand no copia imágenes base de un dispositivo a otro.
 
 ## Imágenes disponibles
 
-| Imagen  | Dispositivos          | Cómo obtenerla                                                                        | Tamaño mínimo del disco del sandbox |
-| ------- | --------------------- | ------------------------------------------------------------------------------------- | ----------------------------------- |
-| Linux   | Linux, macOS, Windows | Un script de compilación del repositorio de código fuente o su propia imagen de disco | Tamaño de la imagen                 |
-| macOS   | macOS                 | [`ownsand-agent image build`](/es/guide/ownsand/macos-devices#macos-base-image)       | 64 GiB de forma predeterminada      |
-| Windows | Windows (x64)         | [`ownsand-agent image build`](/es/guide/ownsand/windows-devices#windows-base-image)   | 32 GiB de forma predeterminada      |
+| Imagen  | Dispositivos          | Cómo obtenerla                                                                                                       | Tamaño mínimo del disco del sandbox |
+| ------- | --------------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Linux   | Linux, macOS, Windows | `ownsand-agent image install`, un script de compilación del repositorio de código fuente o su propia imagen de disco | Tamaño de la imagen                 |
+| macOS   | macOS                 | [`ownsand-agent image build`](/es/guide/ownsand/macos-devices#macos-base-image)                                      | 64 GiB de forma predeterminada      |
+| Windows | Windows (x64)         | [`ownsand-agent image build`](/es/guide/ownsand/windows-devices#windows-base-image)                                  | 32 GiB de forma predeterminada      |
 
 Cuando usted crea un sandbox, OwnSand copia la imagen en un disco del tamaño solicitado y el sistema de archivos del sandbox se amplía hasta ese tamaño. El disco de un sandbox no puede ser más pequeño que la imagen.
 

@@ -9,6 +9,8 @@ Esta página lista os comandos, as configurações, os arquivos e os códigos de
 | `ownsand-agent enroll`          | Adiciona o dispositivo a uma organização com um token de registro de uso único              |
 | `ownsand-agent run`             | Executa o agente. O serviço usa este comando                                                |
 | `ownsand-agent status`          | Mostra o registro, a conexão, as verificações, os sandboxes, os snapshots e a atualização   |
+| `ownsand-agent impact`          | Lista em JSON os sandboxes e os dados locais afetados por uma remoção                       |
+| `ownsand-agent image install`   | Baixa a imagem Linux assinada ou mantém uma imagem completa que já exista                   |
 | `ownsand-agent image build`     | Cria a imagem base do macOS ou do Windows                                                   |
 | `ownsand-agent reset --yes`     | Exclui todos os dados locais e a chave do dispositivo                                       |
 | `ownsand-agent service print`   | Exibe a definição do serviço sem fazer alterações                                           |

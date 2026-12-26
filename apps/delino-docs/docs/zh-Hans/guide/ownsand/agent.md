@@ -9,6 +9,8 @@
 | `ownsand-agent enroll`          | 使用一次性注册令牌将设备添加到组织中                   |
 | `ownsand-agent run`             | 运行代理。服务使用此命令                               |
 | `ownsand-agent status`          | 显示注册、连接、检查、沙箱、快照和更新状态             |
+| `ownsand-agent impact`          | 以 JSON 格式列出移除操作会影响的沙箱和本地数据         |
+| `ownsand-agent image install`   | 下载经过签名的 Linux 镜像；如果已有完整的镜像则保留    |
 | `ownsand-agent image build`     | 构建 macOS 或 Windows 基础镜像                         |
 | `ownsand-agent reset --yes`     | 删除所有本地数据和设备密钥                             |
 | `ownsand-agent service print`   | 打印服务定义，不做任何更改                             |

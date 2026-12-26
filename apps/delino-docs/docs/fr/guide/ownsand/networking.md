@@ -59,7 +59,7 @@ Un appareil a uniquement besoin de connexions sortantes :
 | `ownsand-relay.api.delino.io`             | TCP 443  | Contrôle de l’appareil et relais. Obligatoire                      |
 | `ownsand-relay.api.delino.io`             | UDP 3478 | STUN, pour les connexions directes                                 |
 | Toutes                                    | UDP      | Connexions directes aux ordinateurs qui utilisent les bacs à sable |
-| `releases.delino.io`                      | TCP 443  | Liste des versions de l’agent                                      |
+| `releases.delino.io`                      | TCP 443  | Liste des versions de l’agent et image Linux pour `image install`  |
 | `github.com` et `*.githubusercontent.com` | TCP 443  | Téléchargement des mises à jour de l’agent                         |
 | `*.r2.cloudflarestorage.com`              | TCP 443  | Exportation et téléchargement des instantanés                      |
 | Serveurs Apple                            | TCP 443  | Création d’une image macOS sans `--ipsw`                           |

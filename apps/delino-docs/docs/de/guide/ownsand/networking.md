@@ -59,7 +59,7 @@ Ein Gerät benötigt nur ausgehende Verbindungen:
 | `ownsand-relay.api.delino.io`              | TCP 443  | Gerätesteuerung und Relay. Erforderlich                            |
 | `ownsand-relay.api.delino.io`              | UDP 3478 | STUN für direkte Verbindungen                                      |
 | Beliebig                                   | UDP      | Direkte Verbindungen zu den Computern, die die Sandboxes verwenden |
-| `releases.delino.io`                       | TCP 443  | Liste der Agentenversionen                                         |
+| `releases.delino.io`                       | TCP 443  | Liste der Agentenversionen und das Linux-Image für `image install` |
 | `github.com` und `*.githubusercontent.com` | TCP 443  | Herunterladen von Agentenupdates                                   |
 | `*.r2.cloudflarestorage.com`               | TCP 443  | Export und Download von Snapshots                                  |
 | Apple-Server                               | TCP 443  | Erstellen eines macOS-Images ohne `--ipsw`                         |

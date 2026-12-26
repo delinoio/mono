@@ -1,14 +1,14 @@
 # Images de base
 
-Une image de base est le disque à partir duquel démarre un nouveau bac à sable. Chaque appareil dispose au maximum d’une image de base Linux, d’une image de base macOS et d’une image de base Windows. Vous les créez vous-même et elles restent sur l’appareil. Delino ne fournit pas d’images et OwnSand ne copie pas les images de base d’un appareil à un autre.
+Une image de base est le disque à partir duquel démarre un nouveau bac à sable. Chaque appareil dispose au maximum d’une image de base Linux, d’une image de base macOS et d’une image de base Windows. Delino fournit une image Linux signée que `ownsand-agent image install` télécharge. Vous créez vous-même les images macOS et Windows. Les images restent sur l’appareil et OwnSand ne copie pas les images de base d’un appareil à un autre.
 
 ## Images disponibles
 
-| Image   | Appareils             | Comment l’obtenir                                                                   | Taille minimale du disque du bac à sable |
-| ------- | --------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------- |
-| Linux   | Linux, macOS, Windows | Un script de compilation dans le dépôt du code source ou votre propre image disque  | Taille de l’image                        |
-| macOS   | macOS                 | [`ownsand-agent image build`](/fr/guide/ownsand/macos-devices#macos-base-image)     | 64 Gio par défaut                        |
-| Windows | Windows (x64)         | [`ownsand-agent image build`](/fr/guide/ownsand/windows-devices#windows-base-image) | 32 Gio par défaut                        |
+| Image   | Appareils             | Comment l’obtenir                                                                                                 | Taille minimale du disque du bac à sable |
+| ------- | --------------------- | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Linux   | Linux, macOS, Windows | `ownsand-agent image install`, un script de compilation dans le dépôt du code source ou votre propre image disque | Taille de l’image                        |
+| macOS   | macOS                 | [`ownsand-agent image build`](/fr/guide/ownsand/macos-devices#macos-base-image)                                   | 64 Gio par défaut                        |
+| Windows | Windows (x64)         | [`ownsand-agent image build`](/fr/guide/ownsand/windows-devices#windows-base-image)                               | 32 Gio par défaut                        |
 
 Lorsque vous créez un bac à sable, OwnSand copie l’image sur un disque de la taille demandée. Le système de fichiers du bac à sable s’agrandit pour atteindre cette taille. Le disque d’un bac à sable ne peut pas être plus petit que l’image.
 
