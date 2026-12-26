@@ -141,7 +141,10 @@ func (h *CreditHandler) GetBalance(ctx context.Context, req *connect.Request[acc
 }
 
 // ListLedgerEntries lists ledger entries, newest first by create_time and
-// then by descending ID. Every member may call it.
+// then by descending ID. Every member may call it. The membership and deletion
+// check and the page come from one read-only Repeatable Read snapshot, for the
+// reason that GetBalance states: DeleteBillingAccount writes the forfeiture
+// entries in the transaction that marks the account deleted.
 func (h *CreditHandler) ListLedgerEntries(ctx context.Context, req *connect.Request[accountsv1.ListLedgerEntriesRequest]) (*connect.Response[accountsv1.ListLedgerEntriesResponse], error) {
 	const rpc = "ListLedgerEntries"
 	size, err := pageSize(req.Msg.GetPageSize())
@@ -161,23 +164,32 @@ func (h *CreditHandler) ListLedgerEntries(ctx context.Context, req *connect.Requ
 			return nil, invalidArgument("page_token is not valid for this request")
 		}
 	}
-	if _, err := h.read(ctx, accountID, PermissionRead); err != nil {
+	userID, err := callerUserID(ctx)
+	if err != nil {
 		return nil, h.internal(ctx, "list_ledger_entries", err)
 	}
 	var entries []billing.LedgerEntry
-	if tok.After != "" && tok.AfterTime == 0 {
-		// A token issued before ledger entries were ordered by create_time
-		// carries only an ID. It resumes the legacy descending-ID traversal
-		// with its original index and its next tokens stay ID-only, so a
-		// traversal started by the previous release finishes in one order.
-		entries, err = billing.ListLedger(ctx, h.db.Pool, accountID, tok.After, size+1)
-	} else {
+	err = h.db.InReadSnapshot(ctx, func(tx pgx.Tx) error {
+		if err := h.requireAccess(ctx, tx, accountID, userID, PermissionRead); err != nil {
+			return err
+		}
+		var err error
+		if tok.After != "" && tok.AfterTime == 0 {
+			// A token issued before ledger entries were ordered by
+			// create_time carries only an ID. It resumes the legacy
+			// descending-ID traversal with its original index and its next
+			// tokens stay ID-only, so a traversal started by the previous
+			// release finishes in one order.
+			entries, err = billing.ListLedger(ctx, tx, accountID, tok.After, size+1)
+			return err
+		}
 		var afterTime time.Time
 		if tok.After != "" {
 			afterTime = time.UnixMicro(tok.AfterTime).UTC()
 		}
-		entries, err = billing.ListLedgerByTime(ctx, h.db.Pool, accountID, afterTime, tok.After, size+1)
-	}
+		entries, err = billing.ListLedgerByTime(ctx, tx, accountID, afterTime, tok.After, size+1)
+		return err
+	})
 	if err != nil {
 		return nil, h.internal(ctx, "list_ledger_entries", err)
 	}
