@@ -26,6 +26,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
@@ -184,7 +185,7 @@ func WithPoolCapacityAtLeast(t testing.TB, capacity int32) Option {
 // WithCommitFault routes the application pool's connections through fault,
 // which can lose the reply of a COMMIT. The application gets its own pool on
 // the same database; Env.DB keeps the unmodified pool for reads.
-func WithCommitFault(t testing.TB, fault *dbtest.CommitFault) Option {
+func WithCommitFault(t testing.TB, fault *dbfixture.CommitFault) Option {
 	t.Helper()
 	return func(o *app.Options) {
 		t.Helper()

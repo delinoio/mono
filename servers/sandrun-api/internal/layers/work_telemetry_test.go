@@ -17,9 +17,9 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
@@ -368,7 +368,7 @@ func workMetric(t *testing.T, reader *sdkmetric.ManualReader, name string, label
 const commitFaultMarker = "work-commit-fault-marker"
 
 // markWorkTransition makes the server send commitFaultMarker in a NOTICE when
-// a row of table moves from state from to state to, so that dbtest.CommitFault
+// a row of table moves from state from to state to, so that dbfixture.CommitFault
 // disrupts only the COMMIT of that transition.
 func markWorkTransition(t *testing.T, w *workWorld, table string, from, to int16) {
 	t.Helper()
@@ -386,7 +386,7 @@ func markWorkTransition(t *testing.T, w *workWorld, table string, from, to int16
 
 func TestCancelRequestTelemetryUncertainCommit(t *testing.T) {
 	t.Parallel()
-	fault := dbtest.NewCommitFault(commitFaultMarker)
+	fault := dbfixture.NewCommitFault(commitFaultMarker)
 	w, reader := newWorkTelemetryWorld(t, testenv.WithCommitFault(t, fault))
 	owner := w.env.User(w.org.Owner)
 	profileID := w.createProfile(t, devProfileProto("dev", 0, sandrunv1.Priority_PRIORITY_NORMAL))
@@ -405,7 +405,7 @@ func TestCancelRequestTelemetryUncertainCommit(t *testing.T) {
 	// queued and the settled outcome is "aborted", so nothing is emitted.
 	aborted := w.createSession(t, owner, profileID).GetDevSessionId()
 	w.env.Clock.Advance(7 * time.Second)
-	fault.Arm(dbtest.CommitFaultDropBeforeCommit)
+	fault.Arm(dbfixture.CommitFaultDropBeforeCommit)
 	if err := cancel(aborted); err == nil {
 		t.Fatal("cancel succeeded although the commit connection broke")
 	}
@@ -419,7 +419,7 @@ func TestCancelRequestTelemetryUncertainCommit(t *testing.T) {
 	}
 
 	// PostgreSQL commits but the reply is lost: the telemetry appears once.
-	fault.Arm(dbtest.CommitFaultLoseReply)
+	fault.Arm(dbfixture.CommitFaultLoseReply)
 	if err := cancel(aborted); err == nil {
 		t.Fatal("cancel returned success although the commit reply was lost")
 	}
@@ -449,12 +449,12 @@ func TestCancelRequestTelemetryUncertainCommit(t *testing.T) {
 
 func TestRunnerReadinessTelemetryUncertainCommit(t *testing.T) {
 	t.Parallel()
-	fault := dbtest.NewCommitFault(commitFaultMarker)
+	fault := dbfixture.NewCommitFault(commitFaultMarker)
 	w, reader := newWorkTelemetryWorld(t, testenv.WithCommitFault(t, fault))
 	const preparing = sandrunv1.RunnerState_RUNNER_STATE_PREPARING
 	const warm = sandrunv1.RunnerState_RUNNER_STATE_WARM
 	markWorkTransition(t, w, "runners", int16(preparing), int16(warm))
-	fault.Arm(dbtest.CommitFaultLoseReply)
+	fault.Arm(dbfixture.CommitFaultLoseReply)
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
 	w.createProfile(t, devProfileProto("warm", 1, sandrunv1.Priority_PRIORITY_NORMAL))
 	var sandboxID, runnerID string

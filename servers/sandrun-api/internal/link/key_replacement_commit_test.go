@@ -12,8 +12,8 @@ import (
 	"connectrpc.com/connect"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
@@ -48,7 +48,7 @@ type keyReplacementFixture struct {
 	env     *testenv.Env
 	wired   layers.Layers
 	factory *heldFactory
-	fault   *dbtest.CommitFault
+	fault   *dbfixture.CommitFault
 	org     testenv.Org
 	osOrg   string
 	oldKey  string
@@ -59,7 +59,7 @@ func newKeyReplacementFixture(t *testing.T) *keyReplacementFixture {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
 	fake := ownsandfake.New()
-	f := &keyReplacementFixture{t: t, ctx: ctx, fault: dbtest.NewCommitFault(replacementCommitMarker),
+	f := &keyReplacementFixture{t: t, ctx: ctx, fault: dbfixture.NewCommitFault(replacementCommitMarker),
 		factory: &heldFactory{fake: fake, entered: make(chan struct{}), release: make(chan struct{})}}
 	f.env = testenv.New(t, testenv.WithCommitFault(t, f.fault),
 		testenv.WithLayerOptions(layers.Options{OwnSand: f.factory}, &f.wired))
@@ -141,7 +141,7 @@ func TestKeyReplacementEvictsOwnSandClientAfterLostCommitReply(t *testing.T) {
 			if tc.expected {
 				expectedID = &linkID
 			}
-			f.fault.Arm(dbtest.CommitFaultLoseReply)
+			f.fault.Arm(dbfixture.CommitFaultLoseReply)
 			if err := f.replace(expectedID); err == nil {
 				t.Fatal("replacement with a lost COMMIT reply succeeded, want an error")
 			}
@@ -178,7 +178,7 @@ func TestKeyReplacementStopsInFlightLookupAfterLostCommitReply(t *testing.T) {
 		t.Fatal("the lookup did not build a client for the previous key")
 	}
 
-	f.fault.Arm(dbtest.CommitFaultLoseReply)
+	f.fault.Arm(dbfixture.CommitFaultLoseReply)
 	if err := f.replace(nil); err == nil {
 		t.Fatal("replacement with a lost COMMIT reply succeeded, want an error")
 	}
@@ -217,7 +217,7 @@ func TestKeyReplacementEvictsOwnSandClientWhenCommitOutcomeUnknown(t *testing.T)
 	}
 	defer unlock()
 
-	f.fault.Arm(dbtest.CommitFaultDropAfterSend)
+	f.fault.Arm(dbfixture.CommitFaultDropAfterSend)
 	if err := f.replace(nil); err == nil {
 		t.Fatal("replacement with an unknown COMMIT outcome succeeded, want an error")
 	}
@@ -244,7 +244,7 @@ func TestKeyReplacementCacheAfterAcknowledgedAndRolledBackCommit(t *testing.T) {
 	t.Run("rolled back", func(t *testing.T) {
 		f := newKeyReplacementFixture(t)
 		client, old := f.warm()
-		f.fault.Arm(dbtest.CommitFaultDropBeforeCommit)
+		f.fault.Arm(dbfixture.CommitFaultDropBeforeCommit)
 		if err := f.replace(nil); err == nil {
 			t.Fatal("replacement with a dropped COMMIT succeeded, want an error")
 		}

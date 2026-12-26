@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -24,15 +24,15 @@ func TestCreateOrganizationUncertainCommit(t *testing.T) {
 	const marker = "create-organization-commit-fault"
 	for _, tc := range []struct {
 		name      string
-		mode      dbtest.CommitFaultMode
+		mode      dbfixture.CommitFaultMode
 		wantStore int
 	}{
-		{name: "lost commit reply returns the committed organization", mode: dbtest.CommitFaultLoseReply, wantStore: 1},
-		{name: "connection lost before commit is retryable", mode: dbtest.CommitFaultDropBeforeCommit},
+		{name: "lost commit reply returns the committed organization", mode: dbfixture.CommitFaultLoseReply, wantStore: 1},
+		{name: "connection lost before commit is retryable", mode: dbfixture.CommitFaultDropBeforeCommit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fault := dbtest.NewCommitFault(marker)
+			fault := dbfixture.NewCommitFault(marker)
 			env := testenv.New(t, testenv.WithCommitFault(t, fault))
 			ctx := t.Context()
 			announceOrganizationTrigger(t, env, marker)
@@ -123,7 +123,7 @@ func announceOrganizationTrigger(t *testing.T, env *testenv.Env, marker string) 
 func TestCreateOrganizationCommittedThenDeletedBeforeLookup(t *testing.T) {
 	t.Parallel()
 	const marker = "create-organization-deleted-before-lookup"
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	var env *testenv.Env
 	var deletedID string
 	var storedCreateTime time.Time
@@ -139,7 +139,7 @@ func TestCreateOrganizationCommittedThenDeletedBeforeLookup(t *testing.T) {
 	env = testenv.New(t, testenv.WithCommitFault(t, fault), testenv.WithQueryTracer(t, hook))
 	ctx := t.Context()
 	announceOrganizationTrigger(t, env, marker)
-	fault.Arm(dbtest.CommitFaultLoseReply)
+	fault.Arm(dbfixture.CommitFaultLoseReply)
 	resp, err := env.User("alice").Organization.CreateOrganization(ctx, connect.NewRequest(&sandrunv1.CreateOrganizationRequest{Name: "Acme"}))
 	if fault.Fired() != 1 || deletedID == "" {
 		t.Fatalf("faults fired = %d, lookup hook saw %q, want 1 and an organization ID", fault.Fired(), deletedID)
@@ -169,7 +169,7 @@ func TestCreateOrganizationUnsettledCommitIsNotRetryable(t *testing.T) {
 	t.Parallel()
 	const marker = "create-organization-unsettled-commit"
 	const lockKey = 4402
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	env := testenv.New(t, testenv.WithCommitFault(t, fault))
 	ctx := t.Context()
 	announceOrganizationTrigger(t, env, marker)
@@ -204,7 +204,7 @@ func TestCreateOrganizationUnsettledCommitIsNotRetryable(t *testing.T) {
 	defer release()
 
 	alice := env.User("alice")
-	fault.Arm(dbtest.CommitFaultDropAfterSend)
+	fault.Arm(dbfixture.CommitFaultDropAfterSend)
 	_, err = alice.Organization.CreateOrganization(ctx, connect.NewRequest(&sandrunv1.CreateOrganizationRequest{Name: "Acme"}))
 	if fault.Fired() != 1 {
 		t.Fatalf("faults fired = %d, want 1", fault.Fired())

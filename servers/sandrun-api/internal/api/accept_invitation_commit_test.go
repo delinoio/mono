@@ -10,7 +10,7 @@ import (
 	"connectrpc.com/connect"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -51,15 +51,15 @@ func TestAcceptInvitationUncertainCommit(t *testing.T) {
 	const marker = "accept-invitation-commit-fault"
 	for _, tc := range []struct {
 		name      string
-		mode      dbtest.CommitFaultMode
+		mode      dbfixture.CommitFaultMode
 		committed bool
 	}{
-		{name: "lost commit reply returns the membership", mode: dbtest.CommitFaultLoseReply, committed: true},
-		{name: "connection lost before commit is retryable", mode: dbtest.CommitFaultDropBeforeCommit},
+		{name: "lost commit reply returns the membership", mode: dbfixture.CommitFaultLoseReply, committed: true},
+		{name: "connection lost before commit is retryable", mode: dbfixture.CommitFaultDropBeforeCommit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fault := dbtest.NewCommitFault(marker)
+			fault := dbfixture.NewCommitFault(marker)
 			env := testenv.New(t, testenv.WithCommitFault(t, fault))
 			ctx := t.Context()
 			org := env.NewOrg("alice")

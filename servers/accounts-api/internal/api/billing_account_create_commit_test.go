@@ -12,8 +12,8 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/api"
-	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 )
 
 // announceBillingAccountTrigger makes the CreateBillingAccount transaction
@@ -63,19 +63,19 @@ func TestCreateBillingAccountUncertainCommit(t *testing.T) {
 	const marker = "create-billing-account-commit-fault"
 	for _, tc := range []struct {
 		name      string
-		mode      dbtest.CommitFaultMode
-		followUp  dbtest.CommitFaultFollowUp
+		mode      dbfixture.CommitFaultMode
+		followUp  dbfixture.CommitFaultFollowUp
 		wantFired int
 		wantStore int
 		wantLog   string
 	}{
-		{name: "lost commit reply returns the committed account", mode: dbtest.CommitFaultLoseReply, wantFired: 1, wantStore: 1, wantLog: "billing_account_create_commit_recovered"},
-		{name: "lookup that fails to end returns the account it read", mode: dbtest.CommitFaultLoseReply, followUp: dbtest.CommitFaultFollowUpDropCommit, wantFired: 2, wantStore: 1, wantLog: "billing_account_create_commit_recovered"},
-		{name: "connection lost before commit reports the failure", mode: dbtest.CommitFaultDropBeforeCommit, wantFired: 1, wantLog: "billing_account_create_commit_not_found"},
+		{name: "lost commit reply returns the committed account", mode: dbfixture.CommitFaultLoseReply, wantFired: 1, wantStore: 1, wantLog: "billing_account_create_commit_recovered"},
+		{name: "lookup that fails to end returns the account it read", mode: dbfixture.CommitFaultLoseReply, followUp: dbfixture.CommitFaultFollowUpDropCommit, wantFired: 2, wantStore: 1, wantLog: "billing_account_create_commit_recovered"},
+		{name: "connection lost before commit reports the failure", mode: dbfixture.CommitFaultDropBeforeCommit, wantFired: 1, wantLog: "billing_account_create_commit_not_found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fault := dbtest.NewCommitFault(marker)
+			fault := dbfixture.NewCommitFault(marker)
 			env := testenv.New(t, testenv.WithCommitFault(fault))
 			announceBillingAccountTrigger(t, env, marker)
 			owner := newPerson(env, "owner")
@@ -108,7 +108,7 @@ func TestCreateBillingAccountUncertainCommit(t *testing.T) {
 			if err != nil {
 				t.Fatalf("CreateBillingAccount after a lost COMMIT reply: %v", err)
 			}
-			wantEndError := tc.followUp == dbtest.CommitFaultFollowUpDropCommit
+			wantEndError := tc.followUp == dbfixture.CommitFaultFollowUpDropCommit
 			if got := strings.Contains(logs, `"lookup_end_error":`); got != wantEndError {
 				t.Fatalf("recovery record has lookup_end_error = %t, want %t:\n%s", got, wantEndError, logs)
 			}
@@ -145,12 +145,12 @@ func TestCreateBillingAccountUncertainCommit(t *testing.T) {
 func TestCreateBillingAccountUnreadCommit(t *testing.T) {
 	t.Parallel()
 	const marker = "create-billing-account-unread-commit"
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	env := testenv.New(t, testenv.WithCommitFault(fault))
 	announceBillingAccountTrigger(t, env, marker)
 	owner := newPerson(env, "owner")
-	fault.Arm(dbtest.CommitFaultLoseReply)
-	fault.ArmFollowUp(dbtest.CommitFaultFollowUpDropBegin)
+	fault.Arm(dbfixture.CommitFaultLoseReply)
+	fault.ArmFollowUp(dbfixture.CommitFaultFollowUpDropBegin)
 	_, err := owner.Client.CreateBillingAccount(ctx(), connect.NewRequest(&accountsv1.CreateBillingAccountRequest{Name: "Acme"}))
 	wantCode(t, err, connect.CodeInternal)
 	if fault.Fired() != 2 {
@@ -215,7 +215,7 @@ func TestCreateBillingAccountSettlingCommit(t *testing.T) {
 	t.Parallel()
 	const marker = "create-billing-account-settling-commit"
 	const gate = 424242
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	env := testenv.New(t, testenv.WithCommitFault(fault))
 	announceBillingAccountTrigger(t, env, marker)
 	// The deferred trigger takes an advisory lock at COMMIT, which the test
@@ -245,7 +245,7 @@ func TestCreateBillingAccountSettlingCommit(t *testing.T) {
 		err  error
 	}
 	done := make(chan result, 1)
-	fault.Arm(dbtest.CommitFaultDropAfterSend)
+	fault.Arm(dbfixture.CommitFaultDropAfterSend)
 	go func() {
 		resp, err := owner.Client.CreateBillingAccount(ctx(), connect.NewRequest(&accountsv1.CreateBillingAccountRequest{Name: "Acme"}))
 		done <- result{resp, err}

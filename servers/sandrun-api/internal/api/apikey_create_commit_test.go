@@ -13,7 +13,7 @@ import (
 	"connectrpc.com/connect"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -56,15 +56,15 @@ func TestCreateApiKeyUncertainCommit(t *testing.T) {
 	const marker = "create-api-key-commit-fault"
 	for _, tc := range []struct {
 		name     string
-		mode     dbtest.CommitFaultMode
+		mode     dbfixture.CommitFaultMode
 		wantKeys int
 	}{
-		{name: "lost commit reply returns the committed key and its secret", mode: dbtest.CommitFaultLoseReply, wantKeys: 1},
-		{name: "connection lost before commit is retryable", mode: dbtest.CommitFaultDropBeforeCommit},
+		{name: "lost commit reply returns the committed key and its secret", mode: dbfixture.CommitFaultLoseReply, wantKeys: 1},
+		{name: "connection lost before commit is retryable", mode: dbfixture.CommitFaultDropBeforeCommit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fault := dbtest.NewCommitFault(marker)
+			fault := dbfixture.NewCommitFault(marker)
 			env := testenv.New(t, testenv.WithCommitFault(t, fault), withFakeDevSessions())
 			ctx := t.Context()
 			org := env.NewOrg("alice")
@@ -160,7 +160,7 @@ func TestCreateApiKeyUnsettledCommitReturnsNoSecret(t *testing.T) {
 	t.Parallel()
 	const marker = "create-api-key-unsettled-commit"
 	const lockKey = 4403
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	env := testenv.New(t, testenv.WithCommitFault(t, fault), withFakeDevSessions())
 	ctx := t.Context()
 	org := env.NewOrg("alice")
@@ -196,7 +196,7 @@ func TestCreateApiKeyUnsettledCommitReturnsNoSecret(t *testing.T) {
 	}
 	defer release()
 
-	fault.Arm(dbtest.CommitFaultDropAfterSend)
+	fault.Arm(dbfixture.CommitFaultDropAfterSend)
 	resp, err := member.APIKey.CreateApiKey(ctx, connect.NewRequest(&sandrunv1.CreateApiKeyRequest{OrganizationId: org.ID, Name: "claude"}))
 	if fault.Fired() != 1 {
 		t.Fatalf("faults fired = %d, want 1", fault.Fired())
