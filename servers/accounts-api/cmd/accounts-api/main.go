@@ -22,7 +22,7 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/metrics"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 	"github.com/delinoio/mono/servers/accounts-api/internal/server"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 )
@@ -151,7 +151,7 @@ func run(dispatchWorker workerDispatcher) (runErr error) {
 
 	// Bind the internal metrics listener before any background task starts. A
 	// bind failure then returns before the billing worker exists, so run never
-	// returns while a worker, and the Paddle call it may start, still runs.
+	// returns while a worker, and the Polar call it may start, still runs.
 	var metricsListener net.Listener
 	if cfg.MetricsAddr != "" {
 		metricsListener, err = listenTCP(ctx, cfg.MetricsAddr)
@@ -209,7 +209,7 @@ func listenStopped(ctx context.Context, err error) bool {
 // runServers serves the public srv on listener together with the background
 // tasks: the billing worker and, when serveMetrics is not nil, the internal
 // metrics listener. It returns after srv has drained and both tasks have
-// returned, so no task outlives it. A Paddle charge that has started can
+// returned, so no task outlives it. A Polar charge that has started can
 // finish its request and attempt to record the outcome before shutdown.
 //
 // Cancellation before onStart skips the callback. Cancellation observed before
@@ -304,7 +304,7 @@ func runServers(ctx context.Context, stop func(), srv *http.Server, listener net
 // the public server stopped, within timeout, and logs the result. net/http
 // does not join a handler when the drain deadline expires and srv.Close cuts
 // the connection, so a manual top-up whose charging row is committed can still
-// wait for Paddle. The caller runs it before it closes the database, because
+// wait for Polar. The caller runs it before it closes the database, because
 // the outcome write needs the pool. A timeout is logged only: run already
 // returns the public drain error, and the top-up stays charging for its
 // webhook or the top-up timeout to resolve.
@@ -340,16 +340,16 @@ func newHandler(cfg config.Config, database *db.DB, logger *slog.Logger, appMetr
 		Logger:       logger,
 	})
 	billingService := billing.New(billing.Config{
-		DB:                  database,
-		Paddle:              paddle.New(paddle.Config{BaseURL: cfg.PaddleEnvironment.BaseURL(), APIKey: cfg.PaddleAPIKey}),
-		Directory:           dir,
-		Email:               sender,
-		Metrics:             appMetrics,
-		Logger:              logger,
-		WebhookSecret:       cfg.PaddleWebhookSecret,
-		SubscriptionPriceID: cfg.PaddleSubscriptionPriceID,
-		TopUpProductID:      cfg.PaddleTopUpProductID,
-		WebOrigin:           cfg.WebOrigin,
+		DB:                    database,
+		Polar:                 polar.New(polar.Config{BaseURL: cfg.PolarEnvironment.BaseURL(), AccessToken: cfg.PolarAccessToken}),
+		Directory:             dir,
+		Email:                 sender,
+		Metrics:               appMetrics,
+		Logger:                logger,
+		WebhookSecret:         cfg.PolarWebhookSecret,
+		SubscriptionProductID: cfg.PolarSubscriptionProductID,
+		TopUpProductID:        cfg.PolarTopUpProductID,
+		WebOrigin:             cfg.WebOrigin,
 	})
 	return app.Handler(app.Options{
 		DB:      database,

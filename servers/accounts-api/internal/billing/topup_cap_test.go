@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // Month boundary of the tests: the top-up is queued before and claimed after
@@ -150,8 +150,8 @@ func testAutoTopUpClaimUsesMonthAfterLock(t *testing.T, lockQuery string) {
 	if !createTime.Equal(beforeMonthEnd) || !capTime.Equal(afterMonthEnd) {
 		t.Fatalf("create_time = %v, cap_time = %v, want %v and %v", createTime, capTime, beforeMonthEnd, afterMonthEnd)
 	}
-	charges := f.paddle.Charges()
-	if len(charges) != 1 || paddletest.ChargeAmountCents(charges[0]) != "2500" {
+	charges := f.polar.Charges()
+	if len(charges) != 1 || polartest.ChargeAmountCents(charges[0]) != "2500" {
 		t.Fatalf("charges = %+v", charges)
 	}
 	f.completeCharge(charges[0], 2500)
@@ -170,7 +170,7 @@ func testAutoTopUpClaimUsesMonthAfterLock(t *testing.T, lockQuery string) {
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(f.paddle.Charges()); got != 1 {
+	if got := len(f.polar.Charges()); got != 1 {
 		t.Fatalf("charges after the second deduction = %d, want 1", got)
 	}
 	if got := f.topUpStatuses(acct); len(got) != 1 || got[0] != "completed" {
@@ -197,12 +197,12 @@ func TestAutoTopUpClaimCutoverSettlesPriorLegacyChargeOnce(t *testing.T) {
 	}
 
 	f.clock.Set(afterMonthEnd)
-	body := paddletest.Event("evt_legacy_auto_top_up", paddle.EventTransactionCompleted, f.clock.Now(),
-		paddletest.Transaction(paddletest.TransactionData{
-			ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge, TopUpID: topUpID,
+	body := polartest.Event("evt_legacy_auto_top_up", polar.EventOrderPaid, f.clock.Now(),
+		polartest.Order(polartest.OrderData{
+			ID: f.polar.NewID(), BillingReason: polar.BillingReasonPurchase, ProductID: topUpProductID, TopUpID: topUpID,
 			SubtotalCents: 2500, TaxCents: 250,
 		}))
-	signature := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+	signature := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
 	for range 2 {
 		if code := f.deliver(body, signature); code != http.StatusOK {
 			t.Fatalf("webhook status %d", code)
@@ -230,7 +230,7 @@ func TestAutoTopUpClaimedInTheQueueMonthCountsOnce(t *testing.T) {
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	f.completeCharge(f.paddle.Charges()[0], 2500)
+	f.completeCharge(f.polar.Charges()[0], 2500)
 	if got := f.monthToDate(acct, beforeMonthEnd); got != 25*usd {
 		t.Fatalf("December month to date = %d, want one count", got)
 	}
@@ -244,7 +244,7 @@ type capChargeTransport struct {
 }
 
 func (c capChargeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/charge") {
+	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/finalize") {
 		c.beforeCharge(req.Context())
 	}
 	return http.DefaultTransport.RoundTrip(req)
@@ -253,7 +253,7 @@ func (c capChargeTransport) RoundTrip(req *http.Request) (*http.Response, error)
 func TestFailedAutoTopUpReleasesTheCapOfTheClaimMonth(t *testing.T) {
 	t.Parallel()
 	f, acct := capFixture(t)
-	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadRequest, Code: paddle.CodePaymentDeclined})
+	f.polar.FailCharges(&polartest.Failure{Status: http.StatusPaymentRequired, Code: polar.CodePaymentFailed})
 	if res := f.deduct(acct, 25*usd); !res.AutoTopUpQueued {
 		t.Fatal("no top-up queued")
 	}
@@ -301,12 +301,12 @@ func TestFailedAutoTopUpReleasesTheCapOfTheClaimMonth(t *testing.T) {
 
 	checkTotals(ctx(), "queued", 25*usd, 0)
 	observedCharge := false
-	f.s.paddle = paddle.New(paddle.Config{
-		BaseURL: f.paddle.URL,
-		APIKey:  paddletest.APIKey,
+	f.s.polar = polar.New(polar.Config{
+		BaseURL:     f.polar.URL,
+		AccessToken: polartest.AccessToken,
 		Client: &http.Client{Transport: capChargeTransport{beforeCharge: func(ctx context.Context) {
 			observedCharge = true
-			// Read from the pool while Paddle has yet to return a response.
+			// Read from the pool while Polar has yet to return a response.
 			checkTopUp(ctx, TopUpCharging, "")
 			checkTotals(ctx, "charging", 0, 25*usd)
 			// Give settlement a different timestamp from the claim.
@@ -318,7 +318,7 @@ func TestFailedAutoTopUpReleasesTheCapOfTheClaimMonth(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !observedCharge {
-		t.Error("the transport did not observe the Paddle charge")
+		t.Error("the transport did not observe the Polar charge")
 	}
 	checkTopUp(ctx(), TopUpFailed, FailureDeclined)
 	checkTotals(ctx(), "declined", 0, 0)
@@ -333,7 +333,7 @@ func TestPendingAutoTopUpFailsWhenTheClaimMonthCapIsUsed(t *testing.T) {
 	// An automatic top-up of the new month already used the whole cap of 25
 	// USD (completed at 00:00:30 of January). The December top-up fits its
 	// own month when queued but not January, where the claim checks it, so it
-	// fails as obsolete without a Paddle call and without counting as a
+	// fails as obsolete without a Polar call and without counting as a
 	// failed automatic top-up.
 	claimedBefore := afterMonthEnd.Add(-30 * time.Second)
 	if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO top_ups (top_up_id, billing_account_id, kind, amount_usd_micros, status,
@@ -346,8 +346,8 @@ func TestPendingAutoTopUpFailsWhenTheClaimMonthCapIsUsed(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.claimAfterMonthRollover(acct, lockCapAccount)
-	if charges := f.paddle.Charges(); len(charges) != 0 {
-		t.Fatalf("an obsolete top-up called Paddle: %+v", charges)
+	if charges := f.polar.Charges(); len(charges) != 0 {
+		t.Fatalf("an obsolete top-up called Polar: %+v", charges)
 	}
 	if got := f.topUpStatuses(acct); len(got) != 2 || got[0] != "failed:settings_changed" || got[1] != "completed" {
 		t.Fatalf("top-ups = %v", got)
@@ -433,21 +433,21 @@ func TestAutoTopUpTimeoutReservesCapThroughLateCompletion(t *testing.T) {
 			if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 				t.Fatal(err)
 			}
-			charges := f.paddle.Charges()
+			charges := f.polar.Charges()
 			if len(charges) != tc.wantCharges {
-				t.Fatalf("Paddle calls = %d, want %d", len(charges), tc.wantCharges)
+				t.Fatalf("Polar calls = %d, want %d", len(charges), tc.wantCharges)
 			}
 			wantCapUsage := int64(tc.wantCharges) * 25 * usd
 			if got := f.monthToDate(acct, f.clock.Now()); got != wantCapUsage {
 				t.Fatalf("cap usage before late completion = %d, want %d", got, wantCapUsage)
 			}
 
-			body := paddletest.Event("evt_late_auto_top_up", paddle.EventTransactionCompleted, f.clock.Now(),
-				paddletest.Transaction(paddletest.TransactionData{
-					ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge,
-					TopUpID: paddletest.ChargeTopUpID(charges[0]), SubtotalCents: 2500,
+			body := polartest.Event("evt_late_auto_top_up", polar.EventOrderPaid, f.clock.Now(),
+				polartest.Order(polartest.OrderData{
+					ID: f.polar.NewID(), BillingReason: polar.BillingReasonPurchase, ProductID: topUpProductID,
+					TopUpID: polartest.ChargeTopUpID(charges[0]), SubtotalCents: 2500,
 				}))
-			sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+			sig := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
 			for range 2 {
 				if code := f.deliver(body, sig); code != http.StatusOK {
 					t.Fatalf("webhook status %d, want 200", code)
@@ -501,8 +501,8 @@ func TestAutoTopUpClaimRespectsTimeoutWithUnknownOutcome(t *testing.T) {
 			if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 				t.Fatal(err)
 			}
-			if calls := len(f.paddle.Charges()); calls != tc.wantCalls {
-				t.Fatalf("Paddle calls = %d, want %d", calls, tc.wantCalls)
+			if calls := len(f.polar.Charges()); calls != tc.wantCalls {
+				t.Fatalf("Polar calls = %d, want %d", calls, tc.wantCalls)
 			}
 			wantStatuses(t, "after the claim check", f.topUpStatuses(acct), "failed:timed_out", tc.wantStatus)
 			if got := f.monthToDate(acct, f.clock.Now()); got != 25*usd {
@@ -516,7 +516,7 @@ func TestAutoTopUpTimeoutReleasesCapOnVerifiedPaymentFailure(t *testing.T) {
 	t.Parallel()
 	f, acct := capFixture(t)
 	f.clock.Set(afterMonthEnd)
-	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway"})
+	f.polar.FailCharges(&polartest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway"})
 	if res := f.deduct(acct, 25*usd); !res.AutoTopUpQueued {
 		t.Fatal("no initial top-up queued")
 	}
@@ -524,25 +524,16 @@ func TestAutoTopUpTimeoutReleasesCapOnVerifiedPaymentFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantStatuses(t, "after the unknown result", f.topUpStatuses(acct), "unknown")
-	f.timeOutTopUps()
 	if got := f.monthToDate(acct, f.clock.Now()); got != 25*usd {
-		t.Fatalf("cap usage after unknown result timed out = %d, want 25 USD", got)
+		t.Fatalf("cap usage with an unknown result = %d, want 25 USD", got)
 	}
-
-	charges := f.paddle.Charges()
-	if len(charges) != 1 {
-		t.Fatalf("Paddle calls = %d, want 1", len(charges))
+	// The timeout finds that Polar did not charge the order.
+	f.timeOutTopUps()
+	if n := len(f.polar.Charges()); n != 1 {
+		t.Fatalf("Polar calls = %d, want 1", n)
 	}
-	data := paddletest.Transaction(paddletest.TransactionData{
-		ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge,
-		TopUpID: paddletest.ChargeTopUpID(charges[0]), SubtotalCents: 2500,
-	})
-	// Separate event IDs for the same transaction must not repeat the notice
-	// or failure count.
-	for range 2 {
-		if code := f.webhook(paddle.EventTransactionPaymentFailed, data); code != http.StatusOK {
-			t.Fatalf("webhook status %d, want 200", code)
-		}
+	if err := f.s.TimeOutTopUps(ctx()); err != nil {
+		t.Fatal(err)
 	}
 	wantStatuses(t, "after the verified payment failure", f.topUpStatuses(acct), "failed:payment_failed")
 	if got := f.monthToDate(acct, f.clock.Now()); got != 0 {
@@ -553,7 +544,7 @@ func TestAutoTopUpTimeoutReleasesCapOnVerifiedPaymentFailure(t *testing.T) {
 		t.Fatalf("settings after payment failure = %+v, err = %v", st, err)
 	}
 	if got := f.count(`SELECT count(*) FROM billing_notifications WHERE billing_account_id = $1`, acct); got != 1 {
-		t.Fatalf("failure and shutoff notifications = %d, want one timeout notice", got)
+		t.Fatalf("failure and shutoff notifications = %d, want one failure notice", got)
 	}
 	if res := f.deduct(acct, usd); !res.AutoTopUpQueued {
 		t.Fatal("payment failure did not free cap room for another top-up")

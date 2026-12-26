@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 const (
@@ -26,10 +26,10 @@ type adjustmentLog struct {
 	Message       string `json:"msg"`
 	Level         string `json:"level"`
 	AccountID     string `json:"billing_account_id"`
-	EventID       string `json:"paddle_event_id"`
+	EventID       string `json:"provider_event_id"`
 	GrantID       string `json:"credit_grant_id"`
-	TransactionID string `json:"paddle_transaction_id"`
-	AdjustmentID  string `json:"paddle_adjustment_id"`
+	TransactionID string `json:"provider_transaction_id"`
+	AdjustmentID  string `json:"provider_adjustment_id"`
 	Action        string `json:"action"`
 	Amount        *int64 `json:"amount_usd_micros"`
 	FromPending   *bool  `json:"from_pending"`
@@ -154,9 +154,9 @@ func TestWebhookAdjustmentCommitFailure(t *testing.T) {
 	credit := wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd}
 	f.injectAdjustmentCommitFailure()
 
-	body := paddletest.Event("evt_refund", paddle.EventAdjustmentCreated, f.clock.Now(),
-		paddletest.Adjustment("adj_refund", "refund", "approved", "txn_buy", 400))
-	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+	body := polartest.Event("evt_refund", polartest.EventAdjustmentCreated, f.clock.Now(),
+		polartest.Adjustment("adj_refund", "refund", true, "txn_buy", 400))
+	sig := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
 	if code := f.deliver(body, sig); code != http.StatusInternalServerError {
 		t.Fatalf("failed commit status = %d, want 500", code)
 	}
@@ -183,10 +183,10 @@ func TestWebhookPendingAdjustmentLogsAfterCommit(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	logs := f.captureAdjustmentLogs()
-	adjustment := paddletest.Adjustment("adj_refund", "refund", "approved", "txn_buy", 400)
+	adjustment := polartest.Adjustment("adj_refund", "refund", true, "txn_buy", 400)
 	deliver := func(eventID, eventType string) int {
-		body := paddletest.Event(eventID, eventType, f.clock.Now(), adjustment)
-		return f.deliver(body, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body))
+		body := polartest.Event(eventID, eventType, f.clock.Now(), adjustment)
+		return f.deliver(body, polartest.SignatureHeaders(whSecret, f.clock.Now(), body))
 	}
 	if _, err := f.db.Pool.Exec(ctx(), `CREATE FUNCTION fail_pending_event_update() RETURNS trigger LANGUAGE plpgsql
 		AS $$ BEGIN RAISE EXCEPTION 'injected pending event update failure'; END $$;
@@ -195,7 +195,7 @@ func TestWebhookPendingAdjustmentLogsAfterCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code := deliver("evt_refund_created", paddle.EventAdjustmentCreated); code != http.StatusInternalServerError {
+	if code := deliver("evt_refund_created", polartest.EventAdjustmentCreated); code != http.StatusInternalServerError {
 		t.Fatalf("failed update status = %d, want 500", code)
 	}
 	logs.want()
@@ -207,11 +207,11 @@ func TestWebhookPendingAdjustmentLogsAfterCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if code := deliver("evt_refund_created", paddle.EventAdjustmentCreated); code != http.StatusOK {
+		if code := deliver("evt_refund_created", polartest.EventAdjustmentCreated); code != http.StatusOK {
 			t.Fatalf("retry or replay status = %d, want 200", code)
 		}
 	}
-	if code := deliver("evt_refund_updated", paddle.EventAdjustmentUpdated); code != http.StatusOK {
+	if code := deliver("evt_refund_updated", polartest.EventAdjustmentUpdated); code != http.StatusOK {
 		t.Fatalf("conflicting event status = %d, want 200", code)
 	}
 	if f.eventCount() != 2 || f.pendingCount() != 1 {
@@ -232,8 +232,8 @@ func TestPendingAdjustmentPaymentDeleteFailure(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	if code := f.webhook(paddle.EventAdjustmentCreated,
-		paddletest.Adjustment("adj_refund", "refund", "approved", "txn_buy", 400)); code != http.StatusOK {
+	if code := f.webhook(polartest.EventAdjustmentCreated,
+		polartest.Adjustment("adj_refund", "refund", true, "txn_buy", 400)); code != http.StatusOK {
 		t.Fatalf("pending adjustment status = %d, want 200", code)
 	}
 	logs := f.captureAdjustmentLogs()
@@ -241,9 +241,9 @@ func TestPendingAdjustmentPaymentDeleteFailure(t *testing.T) {
 	if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO reconciliation_faults VALUES ('txn_buy')`); err != nil {
 		t.Fatal(err)
 	}
-	body := paddletest.Event("evt_pay", paddle.EventTransactionCompleted, f.clock.Now(),
+	body := polartest.Event("evt_pay", polar.EventOrderPaid, f.clock.Now(),
 		purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
-	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+	sig := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
 	if code := f.deliver(body, sig); code != http.StatusInternalServerError {
 		t.Fatalf("failed payment status = %d, want 500", code)
 	}
@@ -296,8 +296,8 @@ func TestReconcilePendingAdjustmentsExcludesDeferredReversals(t *testing.T) {
 	acct := f.account()
 	now := f.clock.Now()
 	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, now)
-	if code := f.webhook(paddle.EventAdjustmentCreated,
-		paddletest.Adjustment("adj_chargeback", "chargeback", "approved", "txn_buy", 400)); code != http.StatusOK {
+	if code := f.webhook(polartest.EventAdjustmentCreated,
+		polartest.Adjustment("adj_chargeback", "chargeback", true, "txn_buy", 400)); code != http.StatusOK {
 		t.Fatalf("chargeback status = %d, want 200", code)
 	}
 	insertPending(t, f.db, "adj_reversal_1", "txn_buy", "chargeback_reverse", 4*usd, now)

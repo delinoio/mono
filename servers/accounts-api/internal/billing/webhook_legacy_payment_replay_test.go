@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 )
 
 // forgetAppliedPayments deletes the markers of applied payments, which leaves
@@ -36,7 +36,7 @@ func TestLegacyAppliedPaymentReplayKeepsPastDue(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
 			subID := f.activate(acct)
-			if got := f.webhookResult(paddle.EventTransactionCompleted, renewal("txn_legacy", subID, currentEnd)); got != webhookApplied {
+			if got := f.webhookResult(polar.EventOrderPaid, renewal("txn_legacy", subID, currentEnd)); got != webhookApplied {
 				t.Fatalf("first completion result = %q, want applied", got)
 			}
 			f.forgetAppliedPayments()
@@ -46,7 +46,7 @@ func TestLegacyAppliedPaymentReplayKeepsPastDue(t *testing.T) {
 				t.Fatalf("subscription before the replay: %+v, want PAST_DUE", before)
 			}
 
-			if got := f.webhookResult(paddle.EventTransactionCompleted, renewal("txn_legacy", subID, replayEnd)); got != webhookApplied {
+			if got := f.webhookResult(polar.EventOrderPaid, renewal("txn_legacy", subID, replayEnd)); got != webhookApplied {
 				t.Fatalf("replay result = %q, want applied", got)
 			}
 			after, sinceAfter := f.subscriptionState(acct)
@@ -61,7 +61,7 @@ func TestLegacyAppliedPaymentReplayKeepsPastDue(t *testing.T) {
 			}
 
 			// Another transaction of the same period still recovers the subscription.
-			if got := f.webhookResult(paddle.EventTransactionCompleted, renewal("txn_new", subID, replayEnd)); got != webhookApplied {
+			if got := f.webhookResult(polar.EventOrderPaid, renewal("txn_new", subID, replayEnd)); got != webhookApplied {
 				t.Fatalf("recovery result = %q, want applied", got)
 			}
 			if sub, _ := f.subscriptionState(acct); sub.Status != SubscriptionActive {
@@ -84,13 +84,13 @@ func TestLegacyAppliedPaymentOfLaterPeriodRecovers(t *testing.T) {
 	subID := f.activate(acct)
 	currentEnd := time.Date(2030, time.March, 1, 0, 0, 0, 0, time.UTC)
 	laterEnd := currentEnd.AddDate(0, 1, 0)
-	if got := f.webhookResult(paddle.EventTransactionCompleted, renewal("txn_legacy_later", subID, laterEnd)); got != webhookApplied {
+	if got := f.webhookResult(polar.EventOrderPaid, renewal("txn_legacy_later", subID, laterEnd)); got != webhookApplied {
 		t.Fatalf("first completion result = %q, want applied", got)
 	}
 	f.forgetAppliedPayments()
 	f.pastDueAtPeriod(subID, currentEnd)
 
-	if got := f.webhookResult(paddle.EventTransactionCompleted, renewal("txn_legacy_later", subID, laterEnd)); got != webhookApplied {
+	if got := f.webhookResult(polar.EventOrderPaid, renewal("txn_legacy_later", subID, laterEnd)); got != webhookApplied {
 		t.Fatalf("replay result = %q, want applied", got)
 	}
 	if sub, _ := f.subscriptionState(acct); sub.Status != SubscriptionActive {

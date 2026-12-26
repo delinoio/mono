@@ -15,8 +15,8 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
@@ -434,10 +434,10 @@ func addLaterTopUp(t *testing.T, env *testenv.Env, f fixture) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	charge := env.Paddle.Charges()[0]
-	if code := env.Webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-		ID: env.Paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge,
-		TopUpID: paddletest.ChargeTopUpID(charge), SubtotalCents: 2500, TaxCents: 250,
+	charge := env.Polar.Charges()[0]
+	if code := env.Webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+		ID: env.Polar.NewID(), BillingReason: polar.BillingReasonPurchase, ProductID: testenv.PolarTopUpProductID,
+		TopUpID: polartest.ChargeTopUpID(charge), SubtotalCents: 2500, TaxCents: 250,
 	})); code != http.StatusOK {
 		t.Fatalf("top-up webhook status = %d", code)
 	}

@@ -1041,7 +1041,7 @@ func TestBillingStatusPollCursor(t *testing.T) {
 	// subscription changes the reason: two changes of each organization
 	// give one entry each, with its latest status.
 	reportUsage(t, env.Service(), report(org1, meterEgress, window(env.Clock.Now()).Add(-billing.WindowLength), 1, 12*usd))
-	if code := env.Webhook("subscription.canceled", map[string]any{"id": subID, "status": "canceled", "updated_at": env.Clock.Now()}); code != 200 {
+	if code := env.Webhook("subscription.canceled", map[string]any{"id": subID, "status": "canceled", "modified_at": env.Clock.Now()}); code != 200 {
 		t.Fatalf("webhook status %d", code)
 	}
 	changes := poll(t, env, cursor, 0)

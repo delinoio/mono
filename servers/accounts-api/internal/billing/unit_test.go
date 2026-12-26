@@ -9,7 +9,7 @@ import (
 	"time"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 )
 
 func TestConsumeFIFO(t *testing.T) {
@@ -96,20 +96,20 @@ func TestFailureShutoff(t *testing.T) {
 	if _, off := nextFailureState(5, false); off {
 		t.Fatal("a disabled setting is turned off again")
 	}
-	if FailureNotApplied.CountsAsFailure() || !FailureDeclined.CountsAsFailure() || !FailureTimedOut.CountsAsFailure() {
+	if FailureOpenDispute.CountsAsFailure() || !FailureActionRequired.CountsAsFailure() ||
+		FailureNotApplied.CountsAsFailure() || !FailureDeclined.CountsAsFailure() || !FailureTimedOut.CountsAsFailure() {
 		t.Fatal("CountsAsFailure")
 	}
 	for code, want := range map[string]FailureReason{
-		paddle.CodePaymentDeclined:     FailureDeclined,
-		paddle.CodeUpdateWhenPastDue:   FailurePastDue,
-		paddle.CodeNextBilledAtTooSoon: FailureTooSoon,
-		"something_else":               FailureRejected,
+		polar.CodePaymentFailed:         FailureDeclined,
+		polar.CodePaymentActionRequired: FailureActionRequired,
+		"something_else":                FailureRejected,
 	} {
-		if got := failureReason(paddle.OutcomeRejected, code); got != want {
+		if got := failureReason(polar.OutcomeRejected, code); got != want {
 			t.Errorf("failureReason(%s) = %s", code, got)
 		}
 	}
-	if failureReason(paddle.OutcomeNotFound, "") != FailureNoSubscription {
+	if failureReason(polar.OutcomeNotFound, "") != FailureNoSubscription {
 		t.Error("not found")
 	}
 }
@@ -203,18 +203,21 @@ func TestValidateAutoTopUp(t *testing.T) {
 	}
 }
 
-func TestMapPaddleStatus(t *testing.T) {
+func TestMapPolarStatus(t *testing.T) {
 	t.Parallel()
-	for in, want := range map[string]SubscriptionStatus{
+	for in, want := range map[polar.SubscriptionStatus]SubscriptionStatus{
 		"active": SubscriptionActive, "trialing": SubscriptionActive, "past_due": SubscriptionPastDue,
-		"paused": SubscriptionPastDue, "canceled": SubscriptionCanceled,
+		"paused": SubscriptionPastDue, "unpaid": SubscriptionPastDue, "canceled": SubscriptionCanceled,
+		"incomplete_expired": SubscriptionCanceled, "trial_ended": SubscriptionCanceled,
 	} {
-		if got, ok := mapPaddleStatus(in); !ok || got != want {
-			t.Errorf("mapPaddleStatus(%s) = %s", in, got)
+		if got, ok := mapPolarStatus(in); !ok || got != want {
+			t.Errorf("mapPolarStatus(%s) = %s", in, got)
 		}
 	}
-	if _, ok := mapPaddleStatus("other"); ok {
-		t.Error("unknown status mapped")
+	for _, in := range []polar.SubscriptionStatus{"incomplete", "other", ""} {
+		if _, ok := mapPolarStatus(in); ok {
+			t.Errorf("status %q mapped", in)
+		}
 	}
 }
 

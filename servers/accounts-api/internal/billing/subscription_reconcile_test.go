@@ -65,17 +65,17 @@ func cancellationFixture(t *testing.T) *fixture {
 }
 
 // pendingCancellation creates a billing account whose current subscription is
-// the Paddle subscription id and saves a cancellation of it that a writer did
+// the Polar subscription id and saves a cancellation of it that a writer did
 // not consume. IDs sort in the order the tests name them.
 func (f *fixture) pendingCancellation(id string) string {
 	f.t.Helper()
 	acct := f.account()
 	f.tx(func(tx pgx.Tx) error {
 		now := f.s.timestamp()
-		if err := recordPaddleSubscription(ctx(), tx, id, acct, now); err != nil {
+		if err := recordProviderSubscription(ctx(), tx, id, acct, now); err != nil {
 			return err
 		}
-		if err := saveSubscription(ctx(), tx, acct, Subscription{Status: SubscriptionActive, PaddleSubscriptionID: id}, "", now); err != nil {
+		if err := saveSubscription(ctx(), tx, acct, Subscription{Status: SubscriptionActive, ProviderSubscriptionID: id}, "", now); err != nil {
 			return err
 		}
 		eventID := "evt_" + id
@@ -104,7 +104,7 @@ func (f *fixture) wantCanceled(acct string, canceled bool) {
 	}
 }
 
-// lockSubscriptions holds the Paddle subscription lock of every id on its own
+// lockSubscriptions holds the Polar subscription lock of every id on its own
 // connection, like a slow transaction of another instance, until release.
 func (f *fixture) lockSubscriptions(ids ...string) (release func()) {
 	f.t.Helper()
@@ -140,7 +140,7 @@ func (f *fixture) lockSubscriptionsWithPIDs(ids ...string) (holderPIDs []int32, 
 			f.t.Fatal(err)
 		}
 		txs = append(txs, tx)
-		if err := lockPaddleSubscription(ctx(), tx, id); err != nil {
+		if err := lockProviderSubscription(ctx(), tx, id); err != nil {
 			f.t.Fatal(err)
 		}
 		holderPIDs = append(holderPIDs, int32(conn.PgConn().PID()))

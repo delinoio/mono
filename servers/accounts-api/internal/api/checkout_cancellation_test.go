@@ -15,8 +15,8 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
@@ -56,23 +56,23 @@ func TestCheckoutCancellationConverges(t *testing.T) {
 					return resp.Msg.GetPaddleTransactionId()
 				}
 				transactionID := start()
-				subscriptionID := env.Paddle.NewID("sub")
+				subscriptionID := env.Polar.NewID()
 				createdAt := env.Clock.Now().Truncate(time.Millisecond)
 				canceledAt := createdAt.Add(time.Minute)
 				// The cancellation carries no checkout ID or entity update time.
 				// Provider event time, rather than delivery time, orders it.
-				cancellation := paddletest.Event("evt_checkout_cancel", "subscription.canceled", canceledAt, map[string]any{
-					"id": subscriptionID, "status": paddle.SubscriptionStatusCanceled,
+				cancellation := polartest.Event("evt_checkout_cancel", "subscription.canceled", canceledAt, map[string]any{
+					"id": subscriptionID, "status": polar.SubscriptionStatusCanceled,
 				})
-				creation := paddletest.Event("evt_checkout_create", "subscription.created", createdAt, map[string]any{
-					"id": subscriptionID, "status": paddle.SubscriptionStatusActive,
-					"transaction_id": transactionID, "updated_at": createdAt,
+				creation := polartest.Event("evt_checkout_create", "subscription.created", createdAt, map[string]any{
+					"id": subscriptionID, "status": polar.SubscriptionStatusActive,
+					"checkout_id": transactionID, "modified_at": createdAt,
 				})
-				paymentData := paddletest.Transaction(paddletest.TransactionData{
-					ID: transactionID, SubscriptionID: subscriptionID, Origin: paddle.OriginWeb,
-					PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, PeriodEnd: createdAt.AddDate(0, 1, 0),
+				paymentData := polartest.Order(polartest.OrderData{
+					ID: transactionID, SubscriptionID: subscriptionID, BillingReason: polar.BillingReasonSubscriptionCreate,
+					ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000, PeriodEnd: createdAt.AddDate(0, 1, 0),
 				})
-				payment := paddletest.Event("evt_checkout_payment", paddle.EventTransactionCompleted, createdAt, paymentData)
+				payment := polartest.Event("evt_checkout_payment", polar.EventOrderPaid, createdAt, paymentData)
 				bind := creation
 				if binding == "payment" {
 					bind = payment
@@ -88,8 +88,8 @@ func TestCheckoutCancellationConverges(t *testing.T) {
 					postCheckoutWebhook(t, env, first)
 					if order.cancellationFirst {
 						sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
-						if err != nil || sub.Status != billing.SubscriptionPending || sub.PaddleSubscriptionID != "" ||
-							sub.CheckoutTransactionID != transactionID {
+						if err != nil || sub.Status != billing.SubscriptionPending || sub.ProviderSubscriptionID != "" ||
+							sub.CheckoutID != transactionID {
 							t.Fatalf("subscription before trusted binding = %+v, %v", sub, err)
 						}
 						var result string
@@ -113,7 +113,7 @@ func TestCheckoutCancellationConverges(t *testing.T) {
 					postCheckoutWebhook(t, env, body)
 				}
 				// A second event ID for the same purchase must also be idempotent.
-				postCheckoutWebhook(t, env, paddletest.Event("evt_checkout_payment_again", paddle.EventTransactionCompleted, createdAt, paymentData))
+				postCheckoutWebhook(t, env, polartest.Event("evt_checkout_payment_again", polar.EventOrderPaid, createdAt, paymentData))
 
 				resp, err := env.Credit(owner.ID).GetSubscription(ctx(), connect.NewRequest(&accountsv1.GetSubscriptionRequest{
 					BillingAccountId: accountID,
@@ -158,8 +158,8 @@ func checkCancellationResolved(t *testing.T, env *testenv.Env, accountID, subscr
 	case err != nil:
 		t.Errorf("load stored cancellation: %v", err)
 		resolved = false
-	case stored.Status != billing.SubscriptionCanceled || stored.PaddleSubscriptionID != subscriptionID ||
-		stored.PaddleUpdateTime == nil || !stored.PaddleUpdateTime.Equal(canceledAt):
+	case stored.Status != billing.SubscriptionCanceled || stored.ProviderSubscriptionID != subscriptionID ||
+		stored.ProviderUpdateTime == nil || !stored.ProviderUpdateTime.Equal(canceledAt):
 		t.Errorf("stored cancellation = %+v; want %s for %q updated at %v", stored, billing.SubscriptionCanceled, subscriptionID, canceledAt)
 		resolved = false
 	}
@@ -177,7 +177,7 @@ func checkCancellationResolved(t *testing.T, env *testenv.Env, accountID, subscr
 
 func postCheckoutWebhook(t *testing.T, env *testenv.Env, body []byte) {
 	t.Helper()
-	if code := env.PostWebhook(body, paddle.SignatureHeaderValue(testenv.PaddleWebhookSecret, env.Clock.Now(), body)); code != http.StatusOK {
+	if code := env.PostWebhook(body, polartest.SignatureHeaders(testenv.PolarWebhookSecret, env.Clock.Now(), body)); code != http.StatusOK {
 		t.Fatalf("webhook status = %d; want 200", code)
 	}
 }
@@ -228,7 +228,7 @@ func overlapCheckoutWebhooks(t *testing.T, env *testenv.Env, first, second []byt
 		done := make(chan webhookResult, 1)
 		go func() {
 			// Report through the channel: FailNow is not allowed off the test goroutine.
-			sig := paddle.SignatureHeaderValue(testenv.PaddleWebhookSecret, env.Clock.Now(), body)
+			sig := polartest.SignatureHeaders(testenv.PolarWebhookSecret, env.Clock.Now(), body)
 			code, err := env.PostWebhookStatusWithin(body, sig, budgets.deliveryTimeout())
 			done <- webhookResult{code: code, err: err}
 		}()
@@ -261,7 +261,7 @@ func overlapCheckoutWebhooks(t *testing.T, env *testenv.Env, first, second []byt
 		WHERE datname = current_database() AND wait_event = 'advisory' AND query LIKE `
 	waitForWaiters("webhook commit gate", waitingAt+`'UPDATE paddle_events%'`, firstDone)
 	secondDone := deliver(second)
-	waitForWaiters("Paddle subscription lock", waitingAt+`'%paddle_subscription:%'`, firstDone, secondDone)
+	waitForWaiters("Polar subscription lock", waitingAt+`'%paddle_subscription:%'`, firstDone, secondDone)
 	if err := holder.Commit(ctx()); err != nil {
 		t.Fatal(err)
 	}
@@ -304,13 +304,13 @@ func TestCheckoutCancellationKeepsDifferentPendingCheckout(t *testing.T) {
 		return resp.Msg.GetPaddleTransactionId()
 	}
 	oldCheckout := start(owner, accountID)
-	env.Paddle.SetTransactionStatus(oldCheckout, paddle.TransactionStatusCanceled)
+	env.Polar.SetCheckoutStatus(oldCheckout, polar.CheckoutStatusExpired)
 	currentCheckout := start(owner, accountID)
 	otherCheckout := start(other, otherAccountID)
 	requirePending := func(accountID, checkoutID string) {
 		t.Helper()
 		sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
-		if err != nil || sub.Status != billing.SubscriptionPending || sub.CheckoutTransactionID != checkoutID || sub.PaddleSubscriptionID != "" {
+		if err != nil || sub.Status != billing.SubscriptionPending || sub.CheckoutID != checkoutID || sub.ProviderSubscriptionID != "" {
 			t.Fatalf("subscription = %+v, %v; want pending checkout %q", sub, err, checkoutID)
 		}
 	}
@@ -321,10 +321,10 @@ func TestCheckoutCancellationKeepsDifferentPendingCheckout(t *testing.T) {
 		}
 	}
 	createdAt := env.Clock.Now()
-	oldSubscription := env.Paddle.NewID("sub")
+	oldSubscription := env.Polar.NewID()
 	send("subscription.canceled", map[string]any{
-		"id": oldSubscription, "status": paddle.SubscriptionStatusCanceled, "updated_at": createdAt.Add(time.Minute),
-		"custom_data": map[string]string{paddle.CustomDataBillingAccountID: otherAccountID},
+		"id": oldSubscription, "status": polar.SubscriptionStatusCanceled, "modified_at": createdAt.Add(time.Minute),
+		"metadata": map[string]string{polar.MetadataBillingAccountID: otherAccountID},
 	})
 	requirePending(accountID, currentCheckout)
 	requirePending(otherAccountID, otherCheckout)
@@ -334,21 +334,21 @@ func TestCheckoutCancellationKeepsDifferentPendingCheckout(t *testing.T) {
 	}
 
 	send("subscription.created", map[string]any{
-		"id": oldSubscription, "status": paddle.SubscriptionStatusActive, "transaction_id": oldCheckout, "updated_at": createdAt,
+		"id": oldSubscription, "status": polar.SubscriptionStatusActive, "checkout_id": oldCheckout, "modified_at": createdAt,
 	})
-	send(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-		ID: oldCheckout, SubscriptionID: oldSubscription, Origin: paddle.OriginWeb,
-		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000,
+	send(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+		ID: oldCheckout, SubscriptionID: oldSubscription, BillingReason: polar.BillingReasonSubscriptionCreate,
+		ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000,
 	}))
 	requirePending(accountID, currentCheckout)
 	requirePending(otherAccountID, otherCheckout)
 
-	currentSubscription := env.Paddle.NewID("sub")
+	currentSubscription := env.Polar.NewID()
 	send("subscription.created", map[string]any{
-		"id": currentSubscription, "status": paddle.SubscriptionStatusActive, "transaction_id": currentCheckout,
+		"id": currentSubscription, "status": polar.SubscriptionStatusActive, "checkout_id": currentCheckout,
 	})
 	sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
-	if err != nil || sub.Status != billing.SubscriptionActive || sub.PaddleSubscriptionID != currentSubscription {
+	if err != nil || sub.Status != billing.SubscriptionActive || sub.ProviderSubscriptionID != currentSubscription {
 		t.Fatalf("current subscription = %+v, %v; want ACTIVE for %q", sub, err, currentSubscription)
 	}
 	requirePending(otherAccountID, otherCheckout)
@@ -377,27 +377,27 @@ func TestCheckoutCancellationUsesProviderUpdateTime(t *testing.T) {
 				t.Fatal(err)
 			}
 			transactionID := resp.Msg.GetPaddleTransactionId()
-			subscriptionID := env.Paddle.NewID("sub")
+			subscriptionID := env.Polar.NewID()
 			stamp := env.Clock.Now().Truncate(time.Millisecond)
 			// The older cancellation arrives after the newer observation.
 			// A late occurred_at does not supersede the entity's updated_at.
 			for _, offset := range []time.Duration{time.Minute, 0} {
-				body := paddletest.Event(env.Paddle.NewID("evt"), "subscription.canceled", stamp.Add(time.Hour), map[string]any{
-					"id": subscriptionID, "status": paddle.SubscriptionStatusCanceled, "updated_at": stamp.Add(offset),
+				body := polartest.Event(env.Polar.NewID(), "subscription.canceled", stamp.Add(time.Hour), map[string]any{
+					"id": subscriptionID, "status": polar.SubscriptionStatusCanceled, "modified_at": stamp.Add(offset),
 				})
 				postCheckoutWebhook(t, env, body)
 			}
 			createdAt := stamp.Add(tc.creationOffset)
 			for range 2 {
-				body := paddletest.Event(env.Paddle.NewID("evt"), "subscription.created", createdAt, map[string]any{
-					"id": subscriptionID, "status": paddle.SubscriptionStatusActive, "transaction_id": transactionID, "updated_at": createdAt,
+				body := polartest.Event(env.Polar.NewID(), "subscription.created", createdAt, map[string]any{
+					"id": subscriptionID, "status": polar.SubscriptionStatusActive, "checkout_id": transactionID, "modified_at": createdAt,
 				})
 				postCheckoutWebhook(t, env, body)
 			}
 			wantTime := stamp.Add(tc.wantUpdateOffset)
 			sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
-			if err != nil || sub.Status != tc.want || sub.PaddleSubscriptionID != subscriptionID ||
-				sub.PaddleUpdateTime == nil || !sub.PaddleUpdateTime.Equal(wantTime) {
+			if err != nil || sub.Status != tc.want || sub.ProviderSubscriptionID != subscriptionID ||
+				sub.ProviderUpdateTime == nil || !sub.ProviderUpdateTime.Equal(wantTime) {
 				t.Fatalf("subscription = %+v, %v; want %q at %v", sub, err, tc.want, wantTime)
 			}
 		})
@@ -410,12 +410,12 @@ func TestNonActiveSubscriptionLeavesCheckoutPending(t *testing.T) {
 	owner := newPerson(env, "owner")
 	for _, tc := range []struct {
 		name       string
-		completion string
+		completion polar.SubscriptionStatus
 		want       billing.SubscriptionStatus
 	}{
-		{name: "activation", completion: paddle.SubscriptionStatusActive, want: billing.SubscriptionActive},
-		{name: "trial", completion: paddle.SubscriptionStatusTrialing, want: billing.SubscriptionActive},
-		{name: "cancellation", completion: paddle.SubscriptionStatusCanceled, want: billing.SubscriptionCanceled},
+		{name: "activation", completion: polar.SubscriptionStatusActive, want: billing.SubscriptionActive},
+		{name: "trial", completion: polar.SubscriptionStatusTrialing, want: billing.SubscriptionActive},
+		{name: "cancellation", completion: polar.SubscriptionStatusCanceled, want: billing.SubscriptionCanceled},
 		{name: "payment", want: billing.SubscriptionActive},
 		{name: "payment-after-early-cancellation", want: billing.SubscriptionCanceled},
 	} {
@@ -428,15 +428,15 @@ func TestNonActiveSubscriptionLeavesCheckoutPending(t *testing.T) {
 				t.Fatal(err)
 			}
 			txnID := checkout.Msg.GetPaddleTransactionId()
-			subID := env.Paddle.NewID("sub")
+			subID := env.Polar.NewID()
 			now := env.Clock.Now()
-			for _, status := range []string{paddle.SubscriptionStatusPastDue, paddle.SubscriptionStatusPaused} {
-				postCheckoutWebhook(t, env, paddletest.Event(env.Paddle.NewID("evt"), "subscription.updated", now, map[string]any{
-					"id": subID, "status": status, "transaction_id": txnID,
+			for _, status := range []polar.SubscriptionStatus{polar.SubscriptionStatusPastDue, polar.SubscriptionStatusPaused} {
+				postCheckoutWebhook(t, env, polartest.Event(env.Polar.NewID(), "subscription.updated", now, map[string]any{
+					"id": subID, "status": status, "checkout_id": txnID,
 				}))
 				sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
 				if err != nil || sub.Status != billing.SubscriptionPending ||
-					sub.CheckoutTransactionID != txnID || sub.PaddleSubscriptionID != "" {
+					sub.CheckoutID != txnID || sub.ProviderSubscriptionID != "" {
 					t.Fatalf("subscription after %s = %+v, %v", status, sub, err)
 				}
 			}
@@ -447,25 +447,25 @@ func TestNonActiveSubscriptionLeavesCheckoutPending(t *testing.T) {
 
 			switch {
 			case tc.completion != "":
-				postCheckoutWebhook(t, env, paddletest.Event(env.Paddle.NewID("evt"), "subscription.updated", now.Add(time.Minute), map[string]any{
-					"id": subID, "status": tc.completion, "transaction_id": txnID,
+				postCheckoutWebhook(t, env, polartest.Event(env.Polar.NewID(), "subscription.updated", now.Add(time.Minute), map[string]any{
+					"id": subID, "status": tc.completion, "checkout_id": txnID,
 				}))
 			default:
 				if tc.want == billing.SubscriptionCanceled {
-					postCheckoutWebhook(t, env, paddletest.Event(env.Paddle.NewID("evt"), "subscription.canceled", now.Add(time.Minute), map[string]any{
-						"id": subID, "status": paddle.SubscriptionStatusCanceled,
+					postCheckoutWebhook(t, env, polartest.Event(env.Polar.NewID(), "subscription.canceled", now.Add(time.Minute), map[string]any{
+						"id": subID, "status": polar.SubscriptionStatusCanceled,
 					}))
 				}
-				postCheckoutWebhook(t, env, paddletest.Event(env.Paddle.NewID("evt"), paddle.EventTransactionCompleted, now, paddletest.Transaction(paddletest.TransactionData{
-					ID: txnID, SubscriptionID: subID, Origin: paddle.OriginWeb,
-					PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, PeriodEnd: now.AddDate(0, 1, 0),
+				postCheckoutWebhook(t, env, polartest.Event(env.Polar.NewID(), polar.EventOrderPaid, now, polartest.Order(polartest.OrderData{
+					ID: txnID, SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCreate,
+					ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000, PeriodEnd: now.AddDate(0, 1, 0),
 				})))
 				if balance := balanceOf(t, env, owner.ID, accountID); balance.GetBalanceUsdMicros() != 10*usd {
 					t.Fatalf("balance after payment = %v; want $10", balance)
 				}
 			}
 			sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
-			if err != nil || sub.Status != tc.want || sub.PaddleSubscriptionID != subID || sub.CheckoutTransactionID != "" {
+			if err != nil || sub.Status != tc.want || sub.ProviderSubscriptionID != subID || sub.CheckoutID != "" {
 				t.Fatalf("subscription after checkout completes = %+v, %v; want %s", sub, err, tc.want)
 			}
 		})
@@ -530,15 +530,15 @@ func TestWorkerReconcilesCheckoutCancellationAfterRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			txnID := checkout.Msg.GetPaddleTransactionId()
-			subID := env.Paddle.NewID("sub")
+			subID := env.Polar.NewID()
 			canceledID := subID
 			if tc.mismatch {
-				canceledID = env.Paddle.NewID("sub")
+				canceledID = env.Polar.NewID()
 			}
 			now := env.Clock.Now()
-			eventID := env.Paddle.NewID("evt")
-			cancellation := paddletest.Event(eventID, "subscription.canceled", now.Add(tc.offset), map[string]any{
-				"id": canceledID, "status": paddle.SubscriptionStatusCanceled,
+			eventID := env.Polar.NewID()
+			cancellation := polartest.Event(eventID, "subscription.canceled", now.Add(tc.offset), map[string]any{
+				"id": canceledID, "status": polar.SubscriptionStatusCanceled,
 			})
 			postCheckoutWebhook(t, env, cancellation)
 
@@ -563,9 +563,9 @@ func TestWorkerReconcilesCheckoutCancellationAfterRollback(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			postCheckoutWebhook(t, env, paddletest.Event(env.Paddle.NewID("evt"), paddle.EventTransactionCompleted, now, paddletest.Transaction(paddletest.TransactionData{
-				ID: txnID, SubscriptionID: subID, Origin: paddle.OriginWeb,
-				PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, PeriodEnd: now.AddDate(0, 1, 0),
+			postCheckoutWebhook(t, env, polartest.Event(env.Polar.NewID(), polar.EventOrderPaid, now, polartest.Order(polartest.OrderData{
+				ID: txnID, SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCreate,
+				ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000, PeriodEnd: now.AddDate(0, 1, 0),
 			})))
 			postCheckoutWebhook(t, env, cancellation)
 			before := poll(t, env, 0, 0).GetStatuses()
@@ -589,8 +589,8 @@ func TestWorkerReconcilesCheckoutCancellationAfterRollback(t *testing.T) {
 				wantStanding = billing.StatusBlocked
 			}
 			sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
-			if err != nil || sub.Status != tc.want || sub.PaddleSubscriptionID != subID ||
-				sub.PaddleUpdateTime == nil || !sub.PaddleUpdateTime.Equal(wantTime) {
+			if err != nil || sub.Status != tc.want || sub.ProviderSubscriptionID != subID ||
+				sub.ProviderUpdateTime == nil || !sub.ProviderUpdateTime.Equal(wantTime) {
 				t.Fatalf("subscription after the worker = %+v, %v; want %s at %v", sub, err, tc.want, wantTime)
 			}
 			var standing billing.LinkStatus

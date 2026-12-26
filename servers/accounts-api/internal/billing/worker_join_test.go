@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // workerJoinTimeout bounds how long cleanup waits for a started worker.
@@ -227,9 +227,9 @@ func TestWorkerCancellationReachesWebhookRequest(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	eventTime := f.clock.Now()
-	body := paddletest.Event("evt_cancelled_delivery", paddle.EventTransactionCompleted, eventTime,
+	body := polartest.Event("evt_cancelled_delivery", polar.EventOrderPaid, eventTime,
 		purchase("txn_cancelled_delivery", acct, LedgerManualTopUp, 2500))
-	signature := paddle.SignatureHeaderValue(whSecret, eventTime, body)
+	signature := polartest.SignatureHeaders(whSecret, eventTime, body)
 
 	holderPID, release := f.holdAccountLock(acct)
 	workerCtx, cancel := context.WithCancel(ctx())
@@ -349,7 +349,7 @@ func TestOverlappingAdjustmentStallAfterRelease(t *testing.T) {
 	acct := f.account()
 	const txn = "txn_stall"
 	pay := purchase(txn, acct, LedgerSubscriptionCredit, 1000)
-	refund := paddletest.Adjustment("adj_stall", "refund", "approved", txn, 300)
+	refund := polartest.Adjustment("adj_stall", "refund", true, txn, 300)
 	// The budget covers the observations below, which take milliseconds; it
 	// is long enough for a starved runner and short enough to keep the test
 	// quick.
@@ -362,10 +362,10 @@ func TestOverlappingAdjustmentStallAfterRelease(t *testing.T) {
 	var workers *workerGroup[int]
 	message := fake.runUntilFatal(func() {
 		workers = f.startDeliveryWorkers(fake, []signedDelivery{
-			f.signDelivery(paddle.EventAdjustmentCreated, refund),
-			f.signDelivery(paddle.EventAdjustmentUpdated, refund),
-			f.signDelivery(paddle.EventTransactionCompleted, pay),
-			f.signDelivery(paddle.EventTransactionCompleted, pay),
+			f.signDelivery(polartest.EventAdjustmentCreated, refund),
+			f.signDelivery(polartest.EventAdjustmentUpdated, refund),
+			f.signDelivery(polar.EventOrderPaid, pay),
+			f.signDelivery(polar.EventOrderPaid, pay),
 		}, budget, func() {
 			releasePurchase()
 			releaseGrants()

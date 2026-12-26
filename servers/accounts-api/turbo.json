@@ -23,11 +23,11 @@
         "OTEL_*",
         "SENTRY_*",
         "PYROSCOPE_*",
-        "PADDLE_ENVIRONMENT",
-        "PADDLE_API_KEY",
-        "PADDLE_WEBHOOK_SECRET",
-        "PADDLE_SUBSCRIPTION_PRICE_ID",
-        "PADDLE_TOP_UP_PRODUCT_ID",
+        "POLAR_ENVIRONMENT",
+        "POLAR_ACCESS_TOKEN",
+        "POLAR_WEBHOOK_SECRET",
+        "POLAR_SUBSCRIPTION_PRODUCT_ID",
+        "POLAR_TOP_UP_PRODUCT_ID",
         "USAGE_SERVICE_CLIENTS"
       ]
     },

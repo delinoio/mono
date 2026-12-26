@@ -18,8 +18,8 @@ import (
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 func TestNotificationResendRetry(t *testing.T) {
@@ -69,7 +69,7 @@ func TestAutoTopUpShutoffEmailAfterReenable(t *testing.T) {
 	account := f.account()
 	f.activate(account)
 	f.enableAutoTopUp(account, 10*usd, 25*usd, 100*usd)
-	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadRequest, Code: paddle.CodePaymentDeclined})
+	f.polar.FailCharges(&polartest.Failure{Status: http.StatusPaymentRequired, Code: polar.CodePaymentFailed})
 	for range 2 {
 		if !f.deduct(account, usd).AutoTopUpQueued {
 			t.Fatal("automatic top-up was not queued")

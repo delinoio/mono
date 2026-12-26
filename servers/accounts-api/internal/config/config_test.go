@@ -26,18 +26,18 @@ const (
 // requiredValues are valid values of every required variable. lookupFrom
 // adds them so that a test only names the variables it checks.
 var requiredValues = map[string]string{
-	EnvDatabaseURL:             "postgres://accounts@127.0.0.1:5432/accounts",
-	EnvLogtoIssuer:             "https://tenant.logto.app/oidc",
-	EnvLogtoManagementEndpoint: "https://tenant.logto.app",
-	EnvLogtoM2MClientID:        "m2m-client",
-	EnvLogtoM2MClientSecret:    "m2m-secret",
-	EnvResendAPIKey:            "re_test",
-	EnvEmailFrom:               "Delino <billing@delino.io>",
-	EnvPaddleEnvironment:       "sandbox",
-	EnvPaddleAPIKey:            "pdl_sdbx_apikey_test",
-	EnvPaddleWebhookSecret:     "pdl_ntfset_test",
-	EnvPaddlePriceID:           "pri_01aaaaaaaaaaaaaaaaaaaaaaaa",
-	EnvPaddleTopUpProductID:    "pro_01bbbbbbbbbbbbbbbbbbbbbbbb",
+	EnvDatabaseURL:                "postgres://accounts@127.0.0.1:5432/accounts",
+	EnvLogtoIssuer:                "https://tenant.logto.app/oidc",
+	EnvLogtoManagementEndpoint:    "https://tenant.logto.app",
+	EnvLogtoM2MClientID:           "m2m-client",
+	EnvLogtoM2MClientSecret:       "m2m-secret",
+	EnvResendAPIKey:               "re_test",
+	EnvEmailFrom:                  "Delino <billing@delino.io>",
+	EnvPolarEnvironment:           "sandbox",
+	EnvPolarAccessToken:           "polar_oat_test",
+	EnvPolarWebhookSecret:         "whsec_dGVzdC13ZWJob29rLXNlY3JldC0wMTIzNDU2Nzg5",
+	EnvPolarSubscriptionProductID: "00000000-0000-4000-8000-00000000000a",
+	EnvPolarTopUpProductID:        "00000000-0000-4000-8000-00000000000b",
 }
 
 // lookupFrom returns a lookup over values on top of requiredValues. A value
@@ -356,8 +356,8 @@ var opaqueRequiredNames = []string{
 	EnvDatabaseURL,
 	EnvLogtoM2MClientSecret,
 	EnvResendAPIKey,
-	EnvPaddleAPIKey,
-	EnvPaddleWebhookSecret,
+	EnvPolarAccessToken,
+	EnvPolarWebhookSecret,
 }
 
 func TestLoadRejectsUnicodeWhiteSpaceOnlyOpaqueValues(t *testing.T) {
@@ -395,7 +395,7 @@ func TestLoadRejectsUnicodeWhiteSpaceOnlyOpaqueValues(t *testing.T) {
 func TestLoadKeepsOpaqueValuesWithWhiteSpace(t *testing.T) {
 	cfg, err := Load(lookupFrom(map[string]string{
 		EnvLogtoM2MClientSecret: " \tsecret\u00a0value\r\n",
-		EnvPaddleWebhookSecret:  "\u3000hook\u3000",
+		EnvPolarAccessToken:     "\u3000hook\u3000",
 	}))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
@@ -403,8 +403,8 @@ func TestLoadKeepsOpaqueValuesWithWhiteSpace(t *testing.T) {
 	if want := "secret\u00a0value"; cfg.LogtoM2MClientSecret != want {
 		t.Errorf("LogtoM2MClientSecret = %q, want %q", cfg.LogtoM2MClientSecret, want)
 	}
-	if want := "\u3000hook\u3000"; cfg.PaddleWebhookSecret != want {
-		t.Errorf("PaddleWebhookSecret = %q, want %q", cfg.PaddleWebhookSecret, want)
+	if want := "\u3000hook\u3000"; cfg.PolarAccessToken != want {
+		t.Errorf("PolarAccessToken = %q, want %q", cfg.PolarAccessToken, want)
 	}
 }
 
@@ -589,32 +589,36 @@ func TestMetricsAddr(t *testing.T) {
 	}
 }
 
-func TestPaddleConfig(t *testing.T) {
+func TestPolarConfig(t *testing.T) {
 	cfg, err := Load(lookupFrom(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.PaddleEnvironment != "sandbox" || cfg.PaddleAPIKey != "pdl_sdbx_apikey_test" || cfg.PaddleWebhookSecret != "pdl_ntfset_test" ||
-		cfg.PaddleSubscriptionPriceID != "pri_01aaaaaaaaaaaaaaaaaaaaaaaa" || cfg.PaddleTopUpProductID != "pro_01bbbbbbbbbbbbbbbbbbbbbbbb" {
-		t.Fatalf("Paddle configuration = %+v", cfg)
+	if cfg.PolarEnvironment != "sandbox" || cfg.PolarAccessToken != "polar_oat_test" || string(cfg.PolarWebhookSecret) != "test-webhook-secret-0123456789" ||
+		cfg.PolarSubscriptionProductID != "00000000-0000-4000-8000-00000000000a" || cfg.PolarTopUpProductID != "00000000-0000-4000-8000-00000000000b" {
+		t.Fatalf("Polar configuration = %+v", cfg)
 	}
-	if cfg, err := Load(lookupFrom(map[string]string{EnvPaddleEnvironment: "production"})); err != nil || cfg.PaddleEnvironment != "production" {
+	if cfg, err := Load(lookupFrom(map[string]string{EnvPolarEnvironment: "production"})); err != nil || cfg.PolarEnvironment != "production" {
 		t.Fatalf("production: %v", err)
 	}
-	for name, value := range map[string]string{
-		EnvPaddleEnvironment:    "live",
-		EnvPaddlePriceID:        "pro_01aaaaaaaaaaaaaaaaaaaaaaaa",
-		EnvPaddleTopUpProductID: "pri_01bbbbbbbbbbbbbbbbbbbbbbbb",
+	for _, tc := range []struct{ name, value string }{
+		{EnvPolarEnvironment, "live"},
+		{EnvPolarWebhookSecret, "hook-secret"},
+		{EnvPolarWebhookSecret, "whsec_***"},
+		{EnvPolarWebhookSecret, "whsec_c2hvcnQ="},
+		{EnvPolarSubscriptionProductID, "pri_01aaaaaaaaaaaaaaaaaaaaaaaa"},
+		{EnvPolarSubscriptionProductID, "00000000-0000-4000-8000-00000000000b"},
+		{EnvPolarTopUpProductID, "00000000-0000-4000-8000-00000000000B"},
 	} {
-		_, err := Load(lookupFrom(map[string]string{name: value}))
-		if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), value) {
-			t.Errorf("%s=%q: err = %v, want an error that names the variable and not the value", name, value, err)
+		_, err := Load(lookupFrom(map[string]string{tc.name: tc.value}))
+		if err == nil || !strings.Contains(err.Error(), tc.name) || strings.Contains(err.Error(), tc.value) {
+			t.Errorf("%s=%q: err = %v, want an error that names the variable and not the value", tc.name, tc.value, err)
 		}
 	}
 	// The secrets never appear in an error.
-	_, err = Load(lookupFrom(map[string]string{EnvPaddleAPIKey: " "}))
-	if err == nil || err.Error() != EnvPaddleAPIKey+" is required" {
-		t.Fatalf("missing key: %v", err)
+	_, err = Load(lookupFrom(map[string]string{EnvPolarAccessToken: " "}))
+	if err == nil || err.Error() != EnvPolarAccessToken+" is required" {
+		t.Fatalf("missing token: %v", err)
 	}
 }
 

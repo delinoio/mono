@@ -7,17 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // renewal returns the completed payment of one billing period of subscription
 // subID that ends at periodEnd. It has no custom data, so the recorded
 // subscription finds the billing account.
 func renewal(txnID, subID string, periodEnd time.Time) map[string]any {
-	return paddletest.Transaction(paddletest.TransactionData{
-		ID: txnID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionRecurring,
-		PriceID: priceID, SubtotalCents: 1000, PeriodEnd: periodEnd,
+	return polartest.Order(polartest.OrderData{
+		ID: txnID, SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCycle,
+		ProductID: subscriptionProductID, SubtotalCents: 1000, PeriodEnd: periodEnd,
 	})
 }
 
@@ -26,8 +26,8 @@ func renewal(txnID, subID string, periodEnd time.Time) map[string]any {
 func (f *fixture) pastDueAtPeriod(subID string, periodEnd time.Time) {
 	f.t.Helper()
 	if code := f.webhook("subscription.past_due", map[string]any{
-		"id": subID, "status": "past_due", "updated_at": f.clock.Now().Add(time.Minute),
-		"current_billing_period": map[string]any{"starts_at": periodEnd.AddDate(0, -1, 0), "ends_at": periodEnd},
+		"id": subID, "status": "past_due", "modified_at": f.clock.Now().Add(time.Minute),
+		"current_period_end": periodEnd,
 	}); code != http.StatusOK {
 		f.t.Fatalf("past_due webhook status %d", code)
 	}
@@ -52,7 +52,7 @@ func TestLateRenewalPaymentKeepsNewerPastDueStatus(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sub.Status != SubscriptionPastDue || sub.PaddleSubscriptionID != subID ||
+		if sub.Status != SubscriptionPastDue || sub.ProviderSubscriptionID != subID ||
 			sub.CurrentPeriodEnd == nil || !sub.CurrentPeriodEnd.Equal(currentEnd) {
 			t.Fatalf("%s: subscription %+v, want PAST_DUE of %s until %s", stage, sub, subID, currentEnd)
 		}
@@ -61,7 +61,7 @@ func TestLateRenewalPaymentKeepsNewerPastDueStatus(t *testing.T) {
 
 	// The late payment of the older period, in a new event.
 	late := renewal("txn_late_renewal", subID, olderEnd)
-	if code := f.webhook(paddle.EventTransactionCompleted, late); code != http.StatusOK {
+	if code := f.webhook(polar.EventOrderPaid, late); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd})
@@ -69,14 +69,14 @@ func TestLateRenewalPaymentKeepsNewerPastDueStatus(t *testing.T) {
 
 	// A repeated delivery of the same transaction in another event adds no
 	// credit and changes no status.
-	if code := f.webhook(paddle.EventTransactionCompleted, late); code != http.StatusOK {
+	if code := f.webhook(polar.EventOrderPaid, late); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd})
 	assertPastDue("after the replay")
 
 	// The payment of the current period recovers the subscription.
-	if code := f.webhook(paddle.EventTransactionCompleted, renewal("txn_current_renewal", subID, currentEnd)); code != http.StatusOK {
+	if code := f.webhook(polar.EventOrderPaid, renewal("txn_current_renewal", subID, currentEnd)); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	f.wantLedger(acct,
@@ -108,7 +108,7 @@ func TestRenewalPaymentOutsideOlderPeriodStillRecoversPastDue(t *testing.T) {
 			acct := f.account()
 			subID := f.activate(acct)
 			f.pastDueAtPeriod(subID, currentEnd)
-			if code := f.webhook(paddle.EventTransactionCompleted, renewal("txn_recovery", subID, periodEnd)); code != http.StatusOK {
+			if code := f.webhook(polar.EventOrderPaid, renewal("txn_recovery", subID, periodEnd)); code != http.StatusOK {
 				t.Fatal(code)
 			}
 			f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd})

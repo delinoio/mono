@@ -19,8 +19,8 @@ import (
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/servers/accounts-api/internal/api"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
@@ -36,7 +36,7 @@ func newKey(t *testing.T) string {
 }
 
 // subscribe starts the subscription as the owner and confirms its payment
-// with a verified webhook. It returns the Paddle subscription ID.
+// with a verified webhook. It returns the Polar subscription ID.
 func subscribe(t *testing.T, env *testenv.Env, f fixture) string {
 	t.Helper()
 	owner := env.Credit(f.Owner.ID)
@@ -44,13 +44,13 @@ func subscribe(t *testing.T, env *testenv.Env, f fixture) string {
 	if err != nil {
 		t.Fatalf("StartSubscription: %v", err)
 	}
-	subID := env.Paddle.NewID("sub")
+	subID := env.Polar.NewID()
 	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
-	env.Paddle.SetSubscription(paddle.Subscription{ID: subID, Status: paddle.SubscriptionStatusActive,
-		CurrentBillingPeriod: &paddle.Period{StartsAt: end.AddDate(0, -1, 0), EndsAt: end}})
-	if code := env.Webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-		ID: resp.Msg.GetPaddleTransactionId(), SubscriptionID: subID, Origin: paddle.OriginWeb,
-		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, TaxCents: 100, PeriodEnd: end,
+	env.Polar.SetSubscription(polar.Subscription{ID: subID, Status: polar.SubscriptionStatusActive,
+		CurrentPeriodEnd: &end, CreatedAt: time.Now()})
+	if code := env.Webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+		ID: resp.Msg.GetPaddleTransactionId(), SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCreate,
+		ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000, TaxCents: 100, PeriodEnd: end,
 	})); code != http.StatusOK {
 		t.Fatalf("payment webhook status %d", code)
 	}
@@ -131,7 +131,7 @@ func TestCreditRoles(t *testing.T) {
 			return err
 		}, map[string]connect.Code{"owner": ok, "admin": ok, "viewer": perm, "outsider": nf}},
 		{"GetInvoiceUrl", func(c accountsv1connect.CreditServiceClient) error {
-			_, err := c.GetInvoiceUrl(ctx(), connect.NewRequest(&accountsv1.GetInvoiceUrlRequest{BillingAccountId: id, PaddleTransactionId: "txn_none"}))
+			_, err := c.GetInvoiceUrl(ctx(), connect.NewRequest(&accountsv1.GetInvoiceUrlRequest{BillingAccountId: id, PaddleTransactionId: "00000000-0000-4000-8000-0000000000ff"}))
 			return err
 		}, map[string]connect.Code{"owner": nf, "admin": nf, "viewer": perm, "outsider": nf}},
 		{"CancelSubscription", func(c accountsv1connect.CreditServiceClient) error {
@@ -177,31 +177,29 @@ func TestStartSubscriptionAuditsOnlyPayableCheckoutCreates(t *testing.T) {
 	owner := newPerson(env, "owner")
 	client := env.Credit(owner.ID)
 	for _, tc := range []struct {
-		status         string
-		collectionMode string
-		payable        bool
+		status  polar.CheckoutStatus
+		url     string
+		payable bool
 	}{
-		{paddle.TransactionStatusCanceled, paddle.CollectionModeAutomatic, false},
-		{paddle.TransactionStatusDraft, "manual", false},
-		{paddle.TransactionStatusDraft, paddle.CollectionModeAutomatic, true},
-		{paddle.TransactionStatusReady, paddle.CollectionModeAutomatic, true},
-		{paddle.TransactionStatusBilled, paddle.CollectionModeAutomatic, true},
+		{polar.CheckoutStatusExpired, "https://polar.example.test/c", false},
+		{polar.CheckoutStatusOpen, "", false},
+		{polar.CheckoutStatusOpen, "https://polar.example.test/c", true},
 	} {
-		t.Run(tc.status+"/"+tc.collectionMode, func(t *testing.T) {
+		t.Run(string(tc.status)+"/"+tc.url, func(t *testing.T) {
 			accountID := createAccount(t, owner, "Checkout").GetBillingAccountId()
-			transactionID := env.Paddle.NewID("txn")
-			body := fmt.Sprintf(`{"data":{"id":%q,"status":%q,"collection_mode":%q}}`, transactionID, tc.status, tc.collectionMode)
-			env.Paddle.Respond("POST /transactions", http.StatusCreated, body)
+			transactionID := env.Polar.NewID()
+			body := fmt.Sprintf(`{"id":%q,"status":%q,"url":%q,"expires_at":"9000-01-01T00:00:00Z"}`, transactionID, tc.status, tc.url)
+			env.Polar.Respond("POST /v1/checkouts/", http.StatusCreated, body)
 
 			resp, err := client.StartSubscription(ctx(), connect.NewRequest(&accountsv1.StartSubscriptionRequest{BillingAccountId: accountID}))
 			wantAuditRows := 0
 			if tc.payable {
-				if err != nil || resp.Msg.GetPaddleTransactionId() != transactionID ||
+				if err != nil || resp.Msg.GetPaddleTransactionId() != transactionID || resp.Msg.GetCheckoutUrl() != tc.url ||
 					resp.Msg.GetSubscription().GetStatus() != accountsv1.SubscriptionStatus_SUBSCRIPTION_STATUS_PENDING {
 					t.Fatalf("StartSubscription = %v, %v; want pending checkout %q", resp, err, transactionID)
 				}
 				sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
-				if err != nil || sub.Status != billing.SubscriptionPending || sub.CheckoutTransactionID != transactionID {
+				if err != nil || sub.Status != billing.SubscriptionPending || sub.CheckoutID != transactionID {
 					t.Fatalf("stored subscription = %+v, %v; want pending checkout %q", sub, err, transactionID)
 				}
 				wantAuditRows = 1
@@ -247,28 +245,37 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	if s := get(); s.GetStatus() != accountsv1.SubscriptionStatus_SUBSCRIPTION_STATUS_PENDING || s.GetCurrentPeriodEnd() != nil {
 		t.Fatalf("pending subscription = %v", s)
 	}
-	checkout := env.Paddle.Requests()[0]
-	if checkout.Path != "/transactions" || checkout.Body["custom_data"].(map[string]any)["billing_account_id"] != f.AccountID {
+	if first.Msg.GetCheckoutUrl() == "" || second.Msg.GetCheckoutUrl() != first.Msg.GetCheckoutUrl() {
+		t.Fatalf("checkout URLs = %q and %q", first.Msg.GetCheckoutUrl(), second.Msg.GetCheckoutUrl())
+	}
+	if strings.Contains(env.Logs.String(), first.Msg.GetCheckoutUrl()) {
+		t.Fatal("the logs hold the checkout URL")
+	}
+	// The customer lookup and creation come before the checkout.
+	checkout := env.Polar.Requests()[2]
+	page := testenv.WebOrigin + "/billing/" + f.AccountID
+	if checkout.Path != "/v1/checkouts/" || checkout.Body["metadata"].(map[string]any)["billing_account_id"] != f.AccountID ||
+		checkout.Body["success_url"] != page || checkout.Body["return_url"] != page {
 		t.Fatalf("checkout request = %+v", checkout)
 	}
 
 	// An unsigned or wrongly signed payment adds nothing.
-	data := paddletest.Transaction(paddletest.TransactionData{
-		ID: first.Msg.GetPaddleTransactionId(), SubscriptionID: "sub_x", Origin: paddle.OriginWeb,
-		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000,
+	data := polartest.Order(polartest.OrderData{
+		ID: first.Msg.GetPaddleTransactionId(), SubscriptionID: "sub_x", BillingReason: polar.BillingReasonSubscriptionCreate,
+		ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000,
 	})
-	body := paddletest.Event("evt_unsigned", paddle.EventTransactionCompleted, time.Now(), data)
+	body := polartest.Event("evt_unsigned", polar.EventOrderPaid, time.Now(), data)
 	if code := env.PostWebhook(body, ""); code != http.StatusUnauthorized {
 		t.Fatalf("unsigned status %d", code)
 	}
-	if code := env.PostWebhook(body, paddle.SignatureHeaderValue("wrong", time.Now(), body)); code != http.StatusUnauthorized {
+	if code := env.PostWebhook(body, polartest.SignatureHeaders(polar.WebhookSecret("wrong"), time.Now(), body)); code != http.StatusUnauthorized {
 		t.Fatalf("wrong secret status %d", code)
 	}
 	if b := balanceOf(t, env, f.Owner.ID, f.AccountID); b.GetBalanceUsdMicros() != 0 {
 		t.Fatalf("balance after rejected webhooks = %d", b.GetBalanceUsdMicros())
 	}
 	// A replayed signed delivery adds the credit once.
-	sig := paddle.SignatureHeaderValue(testenv.PaddleWebhookSecret, time.Now(), body)
+	sig := polartest.SignatureHeaders(testenv.PolarWebhookSecret, time.Now(), body)
 	for range 2 {
 		if code := env.PostWebhook(body, sig); code != http.StatusOK {
 			t.Fatalf("signed status %d", code)
@@ -286,8 +293,8 @@ func TestSubscriptionLifecycle(t *testing.T) {
 	wantCode(t, err, connect.CodeAlreadyExists)
 
 	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
-	env.Paddle.SetSubscription(paddle.Subscription{ID: "sub_x", Status: paddle.SubscriptionStatusActive,
-		CurrentBillingPeriod: &paddle.Period{StartsAt: end.AddDate(0, -1, 0), EndsAt: end}, UpdatedAt: time.Now()})
+	env.Polar.SetSubscription(polar.Subscription{ID: "sub_x", Status: polar.SubscriptionStatusActive,
+		CurrentPeriodEnd: &end, CreatedAt: time.Now()})
 	cancel, err := env.Credit(f.Admin.ID).CancelSubscription(ctx(), connect.NewRequest(&accountsv1.CancelSubscriptionRequest{BillingAccountId: f.AccountID}))
 	if err != nil {
 		t.Fatal(err)
@@ -297,24 +304,24 @@ func TestSubscriptionLifecycle(t *testing.T) {
 		!s.GetCurrentPeriodEnd().AsTime().Equal(end) {
 		t.Fatalf("canceled subscription = %v", s)
 	}
-	calls := len(env.Paddle.Requests())
+	calls := len(env.Polar.Requests())
 	if _, err := owner.CancelSubscription(ctx(), connect.NewRequest(&accountsv1.CancelSubscriptionRequest{BillingAccountId: f.AccountID})); err != nil {
 		t.Fatal(err)
 	}
-	if len(env.Paddle.Requests()) != calls {
-		t.Fatal("a repeated cancel called Paddle")
+	if len(env.Polar.Requests()) != calls {
+		t.Fatal("a repeated cancel called Polar")
 	}
 	resume, err := owner.ResumeSubscription(ctx(), connect.NewRequest(&accountsv1.ResumeSubscriptionRequest{BillingAccountId: f.AccountID}))
 	if err != nil || resume.Msg.GetSubscription().GetCancelAtPeriodEnd() {
 		t.Fatalf("resume = %v, %v", resume, err)
 	}
 
-	// Deleting the billing account cancels the Paddle subscription at once.
+	// Deleting the billing account cancels the Polar subscription at once.
 	if _, err := f.Owner.Client.DeleteBillingAccount(ctx(), connect.NewRequest(&accountsv1.DeleteBillingAccountRequest{BillingAccountId: f.AccountID})); err != nil {
 		t.Fatal(err)
 	}
-	if sub, _ := env.Paddle.Subscription("sub_x"); sub.Status != paddle.SubscriptionStatusCanceled {
-		t.Fatalf("Paddle subscription after the deletion = %s", sub.Status)
+	if sub, _ := env.Polar.Subscription("sub_x"); sub.Status != polar.SubscriptionStatusCanceled {
+		t.Fatalf("Polar subscription after the deletion = %s", sub.Status)
 	}
 }
 
@@ -323,13 +330,14 @@ func TestCancelPastDueSubscription(t *testing.T) {
 	env := testenv.New(t)
 	f := newFixture(t, env)
 	subID := subscribe(t, env, f)
-	current, ok := env.Paddle.Subscription(subID)
+	current, ok := env.Polar.Subscription(subID)
 	if !ok {
-		t.Fatal("missing Paddle subscription")
+		t.Fatal("missing Polar subscription")
 	}
-	current.Status = paddle.SubscriptionStatusPastDue
-	current.UpdatedAt = time.Now().UTC().Truncate(time.Second)
-	env.Paddle.SetSubscription(current)
+	current.Status = polar.SubscriptionStatusPastDue
+	modified := time.Now().UTC().Add(time.Second)
+	current.ModifiedAt = &modified
+	env.Polar.SetSubscription(current)
 	if code := env.Webhook("subscription.past_due", current); code != http.StatusOK {
 		t.Fatalf("past-due webhook status = %d, want %d", code, http.StatusOK)
 	}
@@ -356,19 +364,19 @@ func TestCancelPastDueSubscription(t *testing.T) {
 }
 
 // Deleting a billing account whose first checkout is still open cancels the
-// checkout transaction at Paddle, so a late payment cannot create a
-// subscription for the deleted account. A Paddle failure fails the deletion
+// checkout transaction at Polar, so a late payment cannot create a
+// subscription for the deleted account. A Polar failure fails the deletion
 // and leaves the account and its open checkout.
-func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
+func TestSubscriptionChangeRequiresPolarConfirmation(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name       string
-		paddleCall string
+		polarCall  string
 		auditKind  api.AuditKind
 		wantCancel bool
 	}{
-		{"cancel", "POST /subscriptions/", api.AuditSubscriptionCanceled, true},
-		{"resume", "PATCH /subscriptions/", api.AuditSubscriptionResumed, false},
+		{"cancel", "PATCH /v1/subscriptions/", api.AuditSubscriptionCanceled, true},
+		{"resume", "PATCH /v1/subscriptions/", api.AuditSubscriptionResumed, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t)
@@ -376,13 +384,11 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 			subID := subscribe(t, env, f)
 			observedAt := time.Now().UTC().Truncate(time.Second)
 			end := observedAt.AddDate(0, 1, 0)
-			cancel := &paddle.ScheduledChange{Action: "cancel", EffectiveAt: &end}
-			current := paddle.Subscription{
-				ID: subID, Status: paddle.SubscriptionStatusActive, UpdatedAt: observedAt,
-				CurrentBillingPeriod: &paddle.Period{StartsAt: observedAt, EndsAt: end},
+			current := polar.Subscription{
+				ID: subID, Status: polar.SubscriptionStatusActive, ModifiedAt: &observedAt, CurrentPeriodEnd: &end,
 			}
 			if !tc.wantCancel {
-				current.ScheduledChange = cancel
+				current.CancelAtPeriodEnd, current.EndsAt = true, &end
 			}
 			if code := env.Webhook("subscription.updated", current); code != http.StatusOK {
 				t.Fatalf("subscription webhook status = %d, want 200", code)
@@ -416,48 +422,47 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 			if initialCancel == tc.wantCancel {
 				t.Fatalf("initial cancel_at_period_end = %v, want %v", initialCancel, !tc.wantCancel)
 			}
-			entity := func(id, status string, at time.Time, schedule string) string {
-				return fmt.Sprintf(`{"data":{"id":%q,"status":%q,"updated_at":%q,"current_billing_period":{"starts_at":%q,"ends_at":%q}%s}}`,
-					id, status, at.Format(time.RFC3339), observedAt.Format(time.RFC3339), end.Format(time.RFC3339), schedule)
+			entity := func(id string, status polar.SubscriptionStatus, at time.Time, schedule string) string {
+				return fmt.Sprintf(`{"id":%q,"status":%q,"modified_at":%q,"current_period_end":%q%s}`,
+					id, status, at.Format(time.RFC3339), end.Format(time.RFC3339), schedule)
 			}
 			fresh := observedAt.Add(time.Minute)
-			cancelSchedule := fmt.Sprintf(`,"scheduled_change":{"action":"cancel","effective_at":%q}`, end.Format(time.RFC3339))
-			nullSchedule := `,"scheduled_change":null`
-			confirmed, unchanged := cancelSchedule, nullSchedule
+			scheduled := fmt.Sprintf(`,"cancel_at_period_end":true,"ends_at":%q`, end.Format(time.RFC3339))
+			notScheduled := `,"cancel_at_period_end":false,"ends_at":null`
+			confirmed, unchanged := scheduled, notScheduled
 			if !tc.wantCancel {
-				confirmed, unchanged = nullSchedule, cancelSchedule
+				confirmed, unchanged = notScheduled, scheduled
 			}
 			type invalidResponse struct{ name, body string }
 			invalids := []invalidResponse{
 				{"blank body", " "},
-				{"null entity", `{"data":null}`},
-				{"empty entity", `{"data":{}}`},
+				{"null entity", `null`},
+				{"empty entity", `{}`},
 				{"other subscription", entity("sub_other", current.Status, fresh, confirmed)},
 				{"stale response", entity(subID, current.Status, observedAt.Add(-time.Minute), confirmed)},
 				{"zero provider timestamp", entity(subID, current.Status, time.Time{}, confirmed)},
-				{"unmanageable subscription", entity(subID, paddle.SubscriptionStatusCanceled, fresh, confirmed)},
+				{"unmanageable subscription", entity(subID, polar.SubscriptionStatusCanceled, fresh, confirmed)},
 				{"missing schedule", entity(subID, current.Status, fresh, "")},
 				{"unchanged schedule", entity(subID, current.Status, fresh, unchanged)},
-				{"wrong action", entity(subID, current.Status, fresh, `,"scheduled_change":{"action":"pause"}`)},
 			}
 			if tc.wantCancel {
-				// The effective date of the scheduled cancellation must be
-				// present and equal to the end of the billing period.
+				// The end of the scheduled cancellation must be present and
+				// equal to the end of the billing period.
 				invalids = append(invalids,
-					invalidResponse{"omitted effective date", entity(subID, current.Status, fresh, `,"scheduled_change":{"action":"cancel"}`)},
-					invalidResponse{"null effective date", entity(subID, current.Status, fresh, `,"scheduled_change":{"action":"cancel","effective_at":null}`)},
-					invalidResponse{"later effective date", entity(subID, current.Status, fresh,
-						fmt.Sprintf(`,"scheduled_change":{"action":"cancel","effective_at":%q}`, end.Add(time.Hour).Format(time.RFC3339)))},
+					invalidResponse{"omitted end", entity(subID, current.Status, fresh, `,"cancel_at_period_end":true`)},
+					invalidResponse{"null end", entity(subID, current.Status, fresh, `,"cancel_at_period_end":true,"ends_at":null`)},
+					invalidResponse{"later end", entity(subID, current.Status, fresh,
+						fmt.Sprintf(`,"cancel_at_period_end":true,"ends_at":%q`, end.Add(time.Hour).Format(time.RFC3339)))},
 				)
 			}
 			for _, invalid := range invalids {
 				t.Run(invalid.name, func(t *testing.T) {
-					env.Paddle.Respond(tc.paddleCall, http.StatusOK, invalid.body)
-					calls := len(env.Paddle.Requests())
+					env.Polar.Respond(tc.polarCall, http.StatusOK, invalid.body)
+					calls := len(env.Polar.Requests())
 					_, err := change()
 					wantCode(t, err, connect.CodeUnavailable)
-					if count := len(env.Paddle.Requests()); count != calls+1 {
-						t.Fatalf("unconfirmed change sent %d Paddle requests, want 1", count-calls)
+					if count := len(env.Polar.Requests()); count != calls+1 {
+						t.Fatalf("unconfirmed change sent %d Polar requests, want 1", count-calls)
 					}
 					if row, _ := readStored(t); row != before {
 						t.Fatalf("subscription row changed: %s", row)
@@ -473,7 +478,7 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 				})
 			}
 
-			env.Paddle.Respond(tc.paddleCall, http.StatusOK, entity(subID, current.Status, fresh, confirmed))
+			env.Polar.Respond(tc.polarCall, http.StatusOK, entity(subID, current.Status, fresh, confirmed))
 			got, err := change()
 			if err != nil || got.GetCancelAtPeriodEnd() != tc.wantCancel || !got.GetCurrentPeriodEnd().AsTime().Equal(end) {
 				t.Fatalf("confirmed change = %v, %v, want cancel_at_period_end = %v", got, err, tc.wantCancel)
@@ -485,13 +490,13 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 			if count := auditRowCount(t, env, f.AccountID, tc.auditKind); count != 1 {
 				t.Fatalf("audit rows after confirmed change = %d, want 1", count)
 			}
-			calls := len(env.Paddle.Requests())
+			calls := len(env.Polar.Requests())
 			got, err = change()
 			if err != nil || got.GetCancelAtPeriodEnd() != tc.wantCancel {
 				t.Fatalf("repeated change = %v, %v", got, err)
 			}
-			if count := len(env.Paddle.Requests()); count != calls {
-				t.Fatalf("repeated change sent %d Paddle requests, want 0", count-calls)
+			if count := len(env.Polar.Requests()); count != calls {
+				t.Fatalf("repeated change sent %d Polar requests, want 0", count-calls)
 			}
 			if row, _ := readStored(t); row != after {
 				t.Fatalf("repeated change modified subscription row: %s", row)
@@ -503,17 +508,17 @@ func TestSubscriptionChangeRequiresPaddleConfirmation(t *testing.T) {
 	}
 }
 
-func TestDeleteBillingAccountCancelsPendingCheckout(t *testing.T) {
+func TestDeleteBillingAccountClosesPendingCheckout(t *testing.T) {
 	t.Parallel()
 	t.Run("ambiguous initial 404", func(t *testing.T) {
-		testDeleteBillingAccountCancelsPendingCheckout(t, false)
+		testDeleteBillingAccountClosesPendingCheckout(t, false)
 	})
 	t.Run("fallback after rollback", func(t *testing.T) {
-		testDeleteBillingAccountCancelsPendingCheckout(t, true)
+		testDeleteBillingAccountClosesPendingCheckout(t, true)
 	})
 }
 
-func testDeleteBillingAccountCancelsPendingCheckout(t *testing.T, reconcile bool) {
+func testDeleteBillingAccountClosesPendingCheckout(t *testing.T, reconcile bool) {
 	t.Helper()
 	env := testenv.New(t)
 	f := newFixture(t, env)
@@ -529,7 +534,7 @@ func testDeleteBillingAccountCancelsPendingCheckout(t *testing.T, reconcile bool
 		(credit_grant_id, billing_account_id, source, original_usd_micros, remaining_usd_micros,
 			paddle_transaction_id, create_time, expire_time)
 		VALUES ($1, $2, 'manual_top_up', $3, $3, $4, $5, $6)`,
-		grantID, f.AccountID, remaining, env.Paddle.NewID("txn"), now, now.AddDate(1, 0, 0)); err != nil {
+		grantID, f.AccountID, remaining, env.Polar.NewID(), now, now.AddDate(1, 0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.DB.Pool.Exec(ctx(), `UPDATE billing_accounts SET balance_usd_micros = $2 WHERE billing_account_id = $1`,
@@ -552,7 +557,7 @@ func testDeleteBillingAccountCancelsPendingCheckout(t *testing.T, reconcile bool
 		}
 		var checkouts int
 		sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, f.AccountID, false)
-		if err != nil || sub.Status != billing.SubscriptionPending || sub.CheckoutTransactionID != txnID {
+		if err != nil || sub.Status != billing.SubscriptionPending || sub.CheckoutID != txnID {
 			t.Fatalf("local subscription = %+v, %v, want pending checkout %q", sub, err, txnID)
 		}
 		if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM paddle_checkouts WHERE billing_account_id = $1 AND paddle_transaction_id = $2`,
@@ -571,59 +576,56 @@ func testDeleteBillingAccountCancelsPendingCheckout(t *testing.T, reconcile bool
 			t.Fatalf("ledger after the failed deletion = %v, want no entries", entries)
 		}
 	}
-	path := "/transactions/" + txnID
+	lookup, remove := "/v1/checkouts/"+txnID, "/v1/customers/external/"+f.AccountID
 	if reconcile {
-		env.Paddle.Fail("PATCH "+path, &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+		env.Polar.Fail("DELETE "+remove, &polartest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
 		wantCode(t, del(), connect.CodeUnavailable)
 		wantIntact(t)
-		if txn, _ := env.Paddle.Transaction(txnID); txn.Status != paddle.TransactionStatusDraft {
-			t.Fatalf("Paddle transaction after the failed deletion = %s", txn.Status)
+		if _, ok := env.Polar.Customer(f.AccountID); !ok {
+			t.Fatal("the failed deletion removed the Polar customer")
 		}
 
-		env.Paddle.Fail("PATCH "+path, nil)
+		env.Polar.Fail("DELETE "+remove, nil)
 		injectMemberDeleteFailure(t, env)
 		wantCode(t, del(), connect.CodeInternal)
-		if txn, _ := env.Paddle.Transaction(txnID); txn.Status != paddle.TransactionStatusCanceled {
-			t.Fatalf("Paddle transaction after the rollback = %s, want canceled", txn.Status)
+		if _, ok := env.Polar.Customer(f.AccountID); ok {
+			t.Fatal("the rolled-back deletion kept the Polar customer")
 		}
 		if _, err := env.DB.Pool.Exec(ctx(), `DROP TRIGGER fail_member_delete ON billing_account_members`); err != nil {
 			t.Fatal(err)
 		}
 
-		env.Paddle.Fail("PATCH "+path, &paddletest.Failure{Status: http.StatusConflict, Code: "transaction_immutable"})
-		for _, failure := range []paddletest.Failure{
-			{Status: http.StatusServiceUnavailable, Code: paddle.CodeNotFound},
+		for _, failure := range []polartest.Failure{
+			{Status: http.StatusServiceUnavailable, Code: polar.CodeNotFound},
 			{Status: http.StatusNotFound, Code: "unknown"},
 		} {
-			env.Paddle.Fail("GET "+path, &failure)
+			env.Polar.Fail("GET "+lookup, &failure)
 			logOffset := len(env.Logs.String())
 			wantCode(t, del(), connect.CodeUnavailable)
-			wantCancellationLookupLog(t, env, logOffset, "get_checkout_transaction", f.AccountID, "paddle_transaction_id", txnID)
+			wantCancellationLookupLog(t, env, logOffset, "get_checkout", f.AccountID, "checkout_id", txnID)
 			wantIntact(t)
 		}
-		env.Paddle.Fail("GET "+path, nil)
+		env.Polar.Fail("GET "+lookup, nil)
 		for _, tc := range []struct {
 			name string
 			body string
 			want connect.Code
 		}{
-			{"empty checkout", `{"data":{}}`, connect.CodeUnavailable},
-			{"wrong checkout", `{"data":{"id":"txn_other","status":"canceled"}}`, connect.CodeUnavailable},
-			{"wrong checkout paid", `{"data":{"id":"txn_other","status":"paid"}}`, connect.CodeUnavailable},
-			{"checkout missing status", fmt.Sprintf(`{"data":{"id":%q}}`, txnID), connect.CodeUnavailable},
-			{"checkout unknown status", fmt.Sprintf(`{"data":{"id":%q,"status":"unknown"}}`, txnID), connect.CodeUnavailable},
-			{"matching paid checkout", fmt.Sprintf(`{"data":{"id":%q,"status":"paid"}}`, txnID), connect.CodeFailedPrecondition},
-			{"matching ready checkout", fmt.Sprintf(`{"data":{"id":%q,"status":"ready"}}`, txnID), connect.CodeFailedPrecondition},
+			{"empty checkout", `{}`, connect.CodeUnavailable},
+			{"wrong checkout", `{"id":"co_other","status":"expired"}`, connect.CodeUnavailable},
+			{"checkout missing status", fmt.Sprintf(`{"id":%q}`, txnID), connect.CodeUnavailable},
+			{"checkout unknown status", fmt.Sprintf(`{"id":%q,"status":"unknown"}`, txnID), connect.CodeUnavailable},
+			{"confirmed checkout", fmt.Sprintf(`{"id":%q,"status":"confirmed"}`, txnID), connect.CodeFailedPrecondition},
+			{"succeeded checkout", fmt.Sprintf(`{"id":%q,"status":"succeeded"}`, txnID), connect.CodeFailedPrecondition},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				env.Paddle.Respond("GET "+path, http.StatusOK, tc.body)
-				defer env.Paddle.Respond("GET "+path, 0, "")
+				env.Polar.Respond("GET "+lookup, http.StatusOK, tc.body)
+				defer env.Polar.Respond("GET "+lookup, 0, "")
 
 				wantCode(t, del(), tc.want)
 				wantIntact(t)
 			})
 		}
-		env.Paddle.Fail("GET "+path, &paddletest.Failure{Status: http.StatusNotFound, Code: paddle.CodeNotFound})
 	} else {
 		for _, tc := range []struct {
 			name     string
@@ -632,55 +634,42 @@ func testDeleteBillingAccountCancelsPendingCheckout(t *testing.T, reconcile bool
 		}{
 			{name: "empty body"},
 			{name: "plain-text body", body: "Not Found"},
-			{name: "different code", body: `{"error":{"code":"route_not_found"}}`},
+			{name: "different error name", body: `{"error":"RouteNotFound"}`},
 			{name: "unreadable body", truncate: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				patch := "PATCH " + path
-				env.Paddle.Respond(patch, http.StatusNotFound, tc.body)
+				call := "DELETE " + remove
+				env.Polar.Respond(call, http.StatusNotFound, tc.body)
 				if tc.truncate {
-					env.Paddle.Fail(patch, &paddletest.Failure{Status: http.StatusNotFound, Truncate: true})
+					env.Polar.Fail(call, &polartest.Failure{Status: http.StatusNotFound, Truncate: true})
 				}
-				defer env.Paddle.Respond(patch, 0, "")
-				defer env.Paddle.Fail(patch, nil)
+				defer env.Polar.Respond(call, 0, "")
+				defer env.Polar.Fail(call, nil)
 
-				before := len(env.Paddle.Requests())
-				logOffset := len(env.Logs.String())
+				before := len(env.Polar.Requests())
 				wantCode(t, del(), connect.CodeUnavailable)
-				wantCancellationLookupLog(t, env, logOffset, "cancel_checkout_transaction", f.AccountID, "paddle_transaction_id", txnID)
 				wantIntact(t)
-				if txn, _ := env.Paddle.Transaction(txnID); txn.Status != paddle.TransactionStatusDraft {
-					t.Fatalf("Paddle transaction after the failed deletion = %s, want draft", txn.Status)
-				}
-				requests := env.Paddle.Requests()[before:]
-				if len(requests) != 1 || requests[0].Method != http.MethodPatch || requests[0].Path != path {
-					t.Fatalf("Paddle requests = %+v, want only the checkout cancellation", requests)
+				requests := env.Polar.Requests()[before:]
+				if len(requests) != 2 || requests[0].Path != lookup || requests[1].Path != remove {
+					t.Fatalf("Polar requests = %+v, want the checkout lookup and the customer deletion", requests)
 				}
 			})
 		}
 	}
 
-	before := len(env.Paddle.Requests())
+	before := len(env.Polar.Requests())
 	wantCode(t, del(), 0)
 	wantCode(t, get(), connect.CodeNotFound)
 	wantCode(t, del(), connect.CodeNotFound)
-	requests := env.Paddle.Requests()[before:]
-	wantRequests := 1
-	if reconcile {
-		wantRequests = 2
+	requests := env.Polar.Requests()[before:]
+	if len(requests) != 2 || requests[0].Path != lookup || requests[1].Method != http.MethodDelete || requests[1].Path != remove {
+		t.Fatalf("Polar requests = %+v, want the checkout lookup and the customer deletion", requests)
 	}
-	if len(requests) != wantRequests || requests[0].Method != http.MethodPatch || requests[0].Path != path ||
-		requests[0].Body["status"] != string(paddle.TransactionStatusCanceled) {
-		t.Fatalf("Paddle requests = %+v, want cancellation for %s and %d total requests", requests, path, wantRequests)
-	}
-	if reconcile && (requests[1].Method != http.MethodGet || requests[1].Path != path) {
-		t.Fatalf("Paddle request after cancellation = %+v, want lookup for %s", requests[1], path)
-	}
-	if txn, _ := env.Paddle.Transaction(txnID); txn.Status != paddle.TransactionStatusCanceled {
-		t.Fatalf("Paddle transaction after the retry = %s, want canceled", txn.Status)
+	if _, ok := env.Polar.Customer(f.AccountID); ok {
+		t.Fatal("the deletion kept the Polar customer")
 	}
 	sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, f.AccountID, false)
-	if err != nil || sub.Status != billing.SubscriptionCanceled || sub.CheckoutTransactionID != "" {
+	if err != nil || sub.Status != billing.SubscriptionCanceled || sub.CheckoutID != "" {
 		t.Fatalf("local subscription = %+v, %v, want canceled with no checkout reference", sub, err)
 	}
 	var deleted bool
@@ -702,24 +691,24 @@ func testDeleteBillingAccountCancelsPendingCheckout(t *testing.T, reconcile bool
 	}
 }
 
-// wantCancellationLookupLog requires a billing_paddle_call_failed warning that was written after
+// wantCancellationLookupLog requires a billing_provider_call_failed warning that was written after
 // offset (a len(env.Logs.String()) value recorded before the request) with the exact operation,
-// billing account and Paddle identifier, so a record from an earlier case cannot satisfy this one.
-func wantCancellationLookupLog(t *testing.T, env *testenv.Env, offset int, operation, accountID, paddleIDField, paddleID string) {
+// billing account and Polar identifier, so a record from an earlier case cannot satisfy this one.
+func wantCancellationLookupLog(t *testing.T, env *testenv.Env, offset int, operation, accountID, idField, providerID string) {
 	t.Helper()
 	logs := env.Logs.String()
 	if offset < 0 || offset > len(logs) {
 		t.Fatalf("log offset %d is outside the %d bytes written so far", offset, len(logs))
 	}
-	if err := checkCancellationLookupLog(logs[offset:], operation, accountID, paddleIDField, paddleID); err != nil {
+	if err := checkCancellationLookupLog(logs[offset:], operation, accountID, idField, providerID); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // checkCancellationLookupLog parses every JSON log line in logs and succeeds when one is the
 // expected record at the WARN level. No record with the same fields, at any level, may hold
-// Paddle response detail or credentials.
-func checkCancellationLookupLog(logs, operation, accountID, paddleIDField, paddleID string) error {
+// Polar response detail or credentials.
+func checkCancellationLookupLog(logs, operation, accountID, idField, providerID string) error {
 	found := false
 	for line := range strings.SplitSeq(logs, "\n") {
 		if strings.TrimSpace(line) == "" {
@@ -729,12 +718,12 @@ func checkCancellationLookupLog(logs, operation, accountID, paddleIDField, paddl
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			continue
 		}
-		if record["msg"] != "billing_paddle_call_failed" || record["operation"] != operation ||
-			record["billing_account_id"] != accountID || record[paddleIDField] != paddleID {
+		if record["msg"] != "billing_provider_call_failed" || record["operation"] != operation ||
+			record["billing_account_id"] != accountID || record[idField] != providerID {
 			continue
 		}
-		if strings.Contains(line, "fake failure") || strings.Contains(line, paddletest.APIKey) {
-			return fmt.Errorf("lookup failure log for %s includes Paddle response detail or credentials", operation)
+		if strings.Contains(line, "fake failure") || strings.Contains(line, polartest.AccessToken) {
+			return fmt.Errorf("lookup failure log for %s includes Polar response detail or credentials", operation)
 		}
 		if record["level"] != "WARN" {
 			continue
@@ -742,7 +731,7 @@ func checkCancellationLookupLog(logs, operation, accountID, paddleIDField, paddl
 		found = true
 	}
 	if !found {
-		return fmt.Errorf("no new Paddle failure log for %s", operation)
+		return fmt.Errorf("no new Polar failure log for %s", operation)
 	}
 	return nil
 }
@@ -755,11 +744,11 @@ func wantBillingAccountClosedLogs(t *testing.T, env *testenv.Env, accountID stri
 			continue
 		}
 		var event struct {
-			Message              string  `json:"msg"`
-			Level                string  `json:"level"`
-			BillingAccountID     string  `json:"billing_account_id"`
-			PaddleSubscriptionID *string `json:"paddle_subscription_id"`
-			ForfeitedUSDMicros   *int64  `json:"forfeited_usd_micros"`
+			Message                string  `json:"msg"`
+			Level                  string  `json:"level"`
+			BillingAccountID       string  `json:"billing_account_id"`
+			ProviderSubscriptionID *string `json:"provider_subscription_id"`
+			ForfeitedUSDMicros     *int64  `json:"forfeited_usd_micros"`
 		}
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
 			t.Fatalf("decode log record: %v", err)
@@ -769,7 +758,7 @@ func wantBillingAccountClosedLogs(t *testing.T, env *testenv.Env, accountID stri
 		}
 		count++
 		if wantCount > 0 && (event.Level != "INFO" ||
-			event.PaddleSubscriptionID == nil || *event.PaddleSubscriptionID != subscriptionID ||
+			event.ProviderSubscriptionID == nil || *event.ProviderSubscriptionID != subscriptionID ||
 			event.ForfeitedUSDMicros == nil || *event.ForfeitedUSDMicros != forfeited) {
 			t.Errorf("close event = %s, want INFO with subscription %q and forfeiture %d", line, subscriptionID, forfeited)
 		}
@@ -783,7 +772,7 @@ func wantCancellationReconciledLogs(t *testing.T, env *testenv.Env, accountID, s
 	t.Helper()
 	const message = `"msg":"billing_subscription_cancellation_reconciled"`
 	account := fmt.Sprintf(`"billing_account_id":%q`, accountID)
-	subscription := fmt.Sprintf(`"paddle_subscription_id":%q`, subscriptionID)
+	subscription := fmt.Sprintf(`"provider_subscription_id":%q`, subscriptionID)
 	count := 0
 	for line := range strings.SplitSeq(env.Logs.String(), "\n") {
 		if !strings.Contains(line, message) || !strings.Contains(line, account) {
@@ -791,8 +780,8 @@ func wantCancellationReconciledLogs(t *testing.T, env *testenv.Env, accountID, s
 		}
 		count++
 		if !strings.Contains(line, `"level":"INFO"`) || !strings.Contains(line, subscription) ||
-			!strings.Contains(line, `"paddle_error_code":"subscription_update_when_canceled"`) {
-			t.Errorf("reconciliation event = %s, want INFO with subscription %q and Paddle rejection code", line, subscriptionID)
+			!strings.Contains(line, `"provider_error_code":"AlreadyCanceledSubscription"`) {
+			t.Errorf("reconciliation event = %s, want INFO with subscription %q and Polar rejection code", line, subscriptionID)
 		}
 	}
 	if count != wantCount {
@@ -813,7 +802,7 @@ func injectMemberDeleteFailure(t *testing.T, env *testenv.Env) {
 	}
 }
 
-func TestStartSubscriptionReplacesCanceledCheckoutAfterDeleteRollback(t *testing.T) {
+func TestStartSubscriptionReplacesUnpayableCheckoutAfterDeleteRollback(t *testing.T) {
 	t.Parallel()
 	// Both concurrent starts wait for the billing account row lock at once.
 	env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
@@ -886,13 +875,13 @@ func TestStartSubscriptionReplacesCanceledCheckoutAfterDeleteRollback(t *testing
 	if _, err := f.Owner.Client.GetBillingAccount(ctx(), connect.NewRequest(&accountsv1.GetBillingAccountRequest{BillingAccountId: f.AccountID})); err != nil {
 		t.Fatalf("billing account after rollback: %v", err)
 	}
-	if txn, _ := env.Paddle.Transaction(original); txn.Status != paddle.TransactionStatusCanceled {
-		t.Fatalf("Paddle transaction after rollback = %q, want canceled", txn.Status)
+	if _, ok := env.Polar.Customer(f.AccountID); ok {
+		t.Fatal("the rolled-back deletion kept the Polar customer")
 	}
 	requirePending := func(id string) {
 		t.Helper()
 		sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, f.AccountID, false)
-		if err != nil || sub.Status != billing.SubscriptionPending || sub.CheckoutTransactionID != id {
+		if err != nil || sub.Status != billing.SubscriptionPending || sub.CheckoutID != id {
 			t.Fatalf("local subscription = %+v, %v, want pending checkout %q", sub, err, id)
 		}
 	}
@@ -903,10 +892,10 @@ func TestStartSubscriptionReplacesCanceledCheckoutAfterDeleteRollback(t *testing
 
 	replacement := concurrentStarts()
 	if replacement == original {
-		t.Fatalf("StartSubscription reused canceled checkout %q", original)
+		t.Fatalf("StartSubscription reused the unpayable checkout %q", original)
 	}
-	if txn, _ := env.Paddle.Transaction(replacement); txn.Status != paddle.TransactionStatusDraft {
-		t.Fatalf("replacement transaction at Paddle = %q, want draft", txn.Status)
+	if checkout, _ := env.Polar.Checkout(replacement); checkout.Status != polar.CheckoutStatusOpen {
+		t.Fatalf("replacement checkout at Polar = %q, want open", checkout.Status)
 	}
 	requirePending(replacement)
 	var mappings int
@@ -918,18 +907,18 @@ func TestStartSubscriptionReplacesCanceledCheckoutAfterDeleteRollback(t *testing
 		t.Fatalf("repeat start = %q, %v, want %q", id, err, replacement)
 	}
 	var creates int
-	for _, req := range env.Paddle.Requests() {
-		if req.Method == http.MethodPost && req.Path == "/transactions" {
+	for _, req := range env.Polar.Requests() {
+		if req.Method == http.MethodPost && req.Path == "/v1/checkouts/" {
 			creates++
 		}
 	}
 	if creates != 2 {
-		t.Fatalf("Paddle create requests = %d, want one original and one replacement", creates)
+		t.Fatalf("Polar create requests = %d, want one original and one replacement", creates)
 	}
 
-	if code := env.Webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-		ID: replacement, SubscriptionID: env.Paddle.NewID("sub"), Origin: paddle.OriginWeb,
-		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000,
+	if code := env.Webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+		ID: replacement, SubscriptionID: env.Polar.NewID(), BillingReason: polar.BillingReasonSubscriptionCreate,
+		ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000,
 	})); code != http.StatusOK {
 		t.Fatalf("replacement payment webhook status = %d, want 200", code)
 	}
@@ -939,10 +928,10 @@ func TestStartSubscriptionReplacesCanceledCheckoutAfterDeleteRollback(t *testing
 	}
 }
 
-// Paddle cancels the subscription, then a later write of DeleteBillingAccount
+// Polar cancels the subscription, then a later write of DeleteBillingAccount
 // fails and the transaction rolls back. The account stays, and the retry
-// completes the deletion after it reads the canceled subscription at Paddle,
-// with one cancellation request that Paddle accepted and one forfeiture.
+// completes the deletion after it reads the canceled subscription at Polar,
+// with one cancellation request that Polar accepted and one forfeiture.
 func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -956,8 +945,8 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 	wantCode(t, del(), connect.CodeInternal)
 	wantBillingAccountClosedLogs(t, env, f.AccountID, 0, "", 0)
 	wantCancellationReconciledLogs(t, env, f.AccountID, subID, 0)
-	if sub, _ := env.Paddle.Subscription(subID); sub.Status != paddle.SubscriptionStatusCanceled {
-		t.Fatalf("Paddle subscription after the failed deletion = %s, want canceled", sub.Status)
+	if sub, _ := env.Polar.Subscription(subID); sub.Status != polar.SubscriptionStatusCanceled {
+		t.Fatalf("Polar subscription after the failed deletion = %s, want canceled", sub.Status)
 	}
 	if _, err := f.Owner.Client.GetBillingAccount(ctx(), connect.NewRequest(&accountsv1.GetBillingAccountRequest{BillingAccountId: f.AccountID})); err != nil {
 		t.Fatalf("the billing account is gone after the rolled-back deletion: %v", err)
@@ -982,7 +971,7 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 			t.Fatalf("balance after the failed deletion = %d, want %d", got, 10*usd)
 		}
 		sub, err := billing.LoadSubscription(ctx(), env.DB.Pool, f.AccountID, false)
-		if err != nil || sub.Status != billing.SubscriptionActive || sub.PaddleSubscriptionID != subID {
+		if err != nil || sub.Status != billing.SubscriptionActive || sub.ProviderSubscriptionID != subID {
 			t.Fatalf("local subscription = %+v, %v, want active subscription %q", sub, err, subID)
 		}
 		if n := auditRowCount(t, env, f.AccountID, api.AuditBillingAccountDeleted); n != 0 {
@@ -990,29 +979,29 @@ func TestDeleteBillingAccountRetryAfterRollback(t *testing.T) {
 		}
 	}
 
-	env.Paddle.Fail("GET /subscriptions/", &paddletest.Failure{Status: http.StatusBadRequest, Code: "bad_request"})
+	env.Polar.Fail("GET /v1/subscriptions/", &polartest.Failure{Status: http.StatusBadRequest, Code: "bad_request"})
 	logOffset := len(env.Logs.String())
 	wantCode(t, del(), connect.CodeUnavailable)
-	wantCancellationLookupLog(t, env, logOffset, "get_subscription", f.AccountID, "paddle_subscription_id", subID)
+	wantCancellationLookupLog(t, env, logOffset, "get_subscription", f.AccountID, "provider_subscription_id", subID)
 	wantIntact(t)
-	env.Paddle.Fail("GET /subscriptions/", nil)
+	env.Polar.Fail("GET /v1/subscriptions/", nil)
 
 	for _, tc := range []struct {
 		name string
 		body string
 		want connect.Code
 	}{
-		{"empty subscription", `{"data":{}}`, connect.CodeUnavailable},
-		{"wrong subscription", `{"data":{"id":"sub_other","status":"canceled"}}`, connect.CodeUnavailable},
-		{"wrong active subscription", `{"data":{"id":"sub_other","status":"active"}}`, connect.CodeUnavailable},
-		{"subscription missing status", fmt.Sprintf(`{"data":{"id":%q}}`, subID), connect.CodeUnavailable},
-		{"subscription unknown status", fmt.Sprintf(`{"data":{"id":%q,"status":"unknown"}}`, subID), connect.CodeUnavailable},
-		{"matching active subscription", fmt.Sprintf(`{"data":{"id":%q,"status":"active"}}`, subID), connect.CodeFailedPrecondition},
+		{"empty subscription", `{}`, connect.CodeUnavailable},
+		{"wrong subscription", `{"id":"sub_other","status":"canceled"}`, connect.CodeUnavailable},
+		{"wrong active subscription", `{"id":"sub_other","status":"active"}`, connect.CodeUnavailable},
+		{"subscription missing status", fmt.Sprintf(`{"id":%q}`, subID), connect.CodeUnavailable},
+		{"subscription unknown status", fmt.Sprintf(`{"id":%q,"status":"unknown"}`, subID), connect.CodeUnavailable},
+		{"matching active subscription", fmt.Sprintf(`{"id":%q,"status":"active"}`, subID), connect.CodeFailedPrecondition},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := "GET /subscriptions/" + subID
-			env.Paddle.Respond(path, http.StatusOK, tc.body)
-			defer env.Paddle.Respond(path, 0, "")
+			path := "GET /v1/subscriptions/" + subID
+			env.Polar.Respond(path, http.StatusOK, tc.body)
+			defer env.Polar.Respond(path, 0, "")
 
 			wantCode(t, del(), tc.want)
 			wantIntact(t)
@@ -1056,9 +1045,8 @@ func TestDeleteBillingAccountWaitsForTopUpSettlement(t *testing.T) {
 		timedOut  bool
 		eventType string
 	}{
-		{name: "accepted", eventType: paddle.EventTransactionCompleted},
-		{name: "accepted then timed out", timedOut: true, eventType: paddle.EventTransactionCompleted},
-		{name: "verified failure after timeout", timedOut: true, eventType: paddle.EventTransactionPaymentFailed},
+		{name: "accepted", eventType: polar.EventOrderPaid},
+		{name: "accepted then timed out", timedOut: true, eventType: polar.EventOrderPaid},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1073,11 +1061,11 @@ func TestDeleteBillingAccountWaitsForTopUpSettlement(t *testing.T) {
 				BillingAccountId: f.AccountID, IdempotencyKey: newKey(t), AmountUsdMicros: 25 * usd,
 			}))
 			wantCode(t, err, 0)
-			charges := env.Paddle.Charges()
+			charges := env.Polar.Charges()
 			if len(charges) != 1 {
-				t.Fatalf("Paddle charge requests = %d, want 1", len(charges))
+				t.Fatalf("Polar charge requests = %d, want 1", len(charges))
 			}
-			topUpID := paddletest.ChargeTopUpID(charges[0])
+			topUpID := polartest.ChargeTopUpID(charges[0])
 			if tc.timedOut {
 				// Deletion is blocked by an open charged top-up and later settlement replaces
 				// the row, so assert the timeout transition itself before relying on them.
@@ -1112,17 +1100,17 @@ func TestDeleteBillingAccountWaitsForTopUpSettlement(t *testing.T) {
 			}
 
 			wantCode(t, del(), connect.CodeFailedPrecondition)
-			if sub, _ := env.Paddle.Subscription(subID); sub.Status != paddle.SubscriptionStatusActive {
-				t.Fatalf("Paddle subscription before settlement = %s, want active", sub.Status)
+			if sub, _ := env.Polar.Subscription(subID); sub.Status != polar.SubscriptionStatusActive {
+				t.Fatalf("Polar subscription before settlement = %s, want active", sub.Status)
 			}
 			if got := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); got != 10*usd {
 				t.Fatalf("balance before settlement = %d, want %d", got, 10*usd)
 			}
 			wantBillingAccountClosedLogs(t, env, f.AccountID, 0, "", 0)
 
-			txnID := env.Paddle.NewID("txn")
-			event := paddletest.Transaction(paddletest.TransactionData{
-				ID: txnID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionCharge,
+			txnID := env.Polar.NewID()
+			event := polartest.Order(polartest.OrderData{
+				ID: txnID, SubscriptionID: subID, BillingReason: polar.BillingReasonPurchase, ProductID: testenv.PolarTopUpProductID,
 				TopUpID: topUpID, SubtotalCents: 2500,
 			})
 			// Use separate event IDs for the same transaction to exercise financial deduplication.
@@ -1136,12 +1124,6 @@ func TestDeleteBillingAccountWaitsForTopUpSettlement(t *testing.T) {
 			wantTransactionID := txnID
 			wantCredits := 1
 			wantBalance := 35 * usd
-			if tc.eventType == paddle.EventTransactionPaymentFailed {
-				wantStatus, wantReason = billing.TopUpFailed, billing.FailurePaymentFailed
-				wantTransactionID = ""
-				wantCredits = 0
-				wantBalance = 10 * usd
-			}
 			if got := balanceOf(t, env, f.Owner.ID, f.AccountID).GetBalanceUsdMicros(); got != wantBalance {
 				t.Fatalf("balance after settlement = %d, want %d", got, wantBalance)
 			}
@@ -1164,8 +1146,8 @@ func TestDeleteBillingAccountWaitsForTopUpSettlement(t *testing.T) {
 				f.AccountID, txnID).Scan(&grants, &entries); err != nil || grants != wantCredits || entries != wantCredits {
 				t.Fatalf("retained grants/entries = %d/%d, %v, want %d each", grants, entries, err, wantCredits)
 			}
-			if got := len(env.Paddle.Charges()); got != 1 {
-				t.Fatalf("Paddle charge requests after deletion = %d, want 1", got)
+			if got := len(env.Polar.Charges()); got != 1 {
+				t.Fatalf("Polar charge requests after deletion = %d, want 1", got)
 			}
 		})
 	}
@@ -1238,7 +1220,7 @@ func TestDeleteBillingAccountLogsClosureWithoutSubscriptionOrCredit(t *testing.T
 	wantBillingAccountClosedLogs(t, env, f.AccountID, 1, "", 0)
 }
 
-// A 2xx answer of Paddle that does not confirm the cancellation (here an empty
+// A 2xx answer of Polar that does not confirm the cancellation (here an empty
 // entity and another subscription) fails DeleteBillingAccount with unavailable
 // and leaves the account, the subscription and the credit as they were. The
 // retry after a confirmed answer completes the deletion.
@@ -1262,11 +1244,11 @@ func TestDeleteBillingAccountRequiresConfirmedCancellation(t *testing.T) {
 	}
 	statusBefore := subscriptionStatus()
 	for name, body := range map[string]string{
-		"empty entity":       `{"data":{}}`,
-		"other subscription": `{"data":{"id":"sub_other","status":"canceled"}}`,
-		"not canceled":       `{"data":{"id":"` + subID + `","status":"active"}}`,
+		"empty entity":       `{}`,
+		"other subscription": `{"id":"sub_other","status":"canceled"}`,
+		"not canceled":       `{"id":"` + subID + `","status":"active"}`,
 	} {
-		env.Paddle.Respond("POST /subscriptions/", http.StatusOK, body)
+		env.Polar.Respond("DELETE /v1/subscriptions/", http.StatusOK, body)
 		wantCode(t, del(), connect.CodeUnavailable)
 		if _, err := f.Owner.Client.GetBillingAccount(ctx(), connect.NewRequest(&accountsv1.GetBillingAccountRequest{BillingAccountId: f.AccountID})); err != nil {
 			t.Fatalf("%s: the billing account is gone after a failed deletion: %v", name, err)
@@ -1278,12 +1260,12 @@ func TestDeleteBillingAccountRequiresConfirmedCancellation(t *testing.T) {
 			t.Fatalf("%s: local subscription = %q, want %q (unchanged)", name, got, statusBefore)
 		}
 	}
-	env.Paddle.Respond("POST /subscriptions/", 0, "")
+	env.Polar.Respond("DELETE /v1/subscriptions/", 0, "")
 	wantCode(t, del(), 0)
 	wantBillingAccountClosedLogs(t, env, f.AccountID, 1, subID, before)
 	wantCancellationReconciledLogs(t, env, f.AccountID, subID, 0)
-	if sub, _ := env.Paddle.Subscription(subID); sub.Status != paddle.SubscriptionStatusCanceled {
-		t.Fatalf("Paddle subscription after the deletion = %s", sub.Status)
+	if sub, _ := env.Polar.Subscription(subID); sub.Status != polar.SubscriptionStatusCanceled {
+		t.Fatalf("Polar subscription after the deletion = %s", sub.Status)
 	}
 }
 
@@ -1311,11 +1293,11 @@ func TestManualTopUpReplayWindowAcrossAccountLockWaits(t *testing.T) {
 		env.Clock.Advance(10 * time.Second)
 		lockReleaseTime = env.Clock.Now()
 	})
-	charges := env.Paddle.Charges()
+	charges := env.Polar.Charges()
 	if len(charges) != 1 {
 		t.Fatalf("initial charge count = %d, want 1", len(charges))
 	}
-	originalID := paddletest.ChargeTopUpID(charges[0])
+	originalID := polartest.ChargeTopUpID(charges[0])
 	var recordedAt time.Time
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT create_time FROM top_ups WHERE top_up_id = $1`, originalID).
 		Scan(&recordedAt); err != nil {
@@ -1323,7 +1305,7 @@ func TestManualTopUpReplayWindowAcrossAccountLockWaits(t *testing.T) {
 	}
 	wantOneCharge := func() {
 		t.Helper()
-		charges := env.Paddle.Charges()
+		charges := env.Polar.Charges()
 		if len(charges) != 1 {
 			t.Fatalf("charge count after replay = %d, want 1", len(charges))
 		}
@@ -1354,22 +1336,22 @@ func TestManualTopUpReplayWindowAcrossAccountLockWaits(t *testing.T) {
 	if recordedAt.Before(lockReleaseTime) {
 		t.Fatalf("recorded time %v predates lock release at %v", recordedAt, lockReleaseTime)
 	}
-	t.Log("retry near the deadline kept the original top-up and one Paddle call")
+	t.Log("retry near the deadline kept the original top-up and one Polar call")
 
 	// The same retry still replays when the lock wait crosses the deadline.
 	waitForLock(func(pgx.Tx) { env.Clock.Advance(10 * time.Second) })
 	wantOneCharge()
-	t.Log("retry that waited past the deadline kept the original top-up and one Paddle call")
+	t.Log("retry that waited past the deadline kept the original top-up and one Polar call")
 
 	// A request that starts after the deadline creates and charges a new top-up.
 	if err := topUp(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	charges = env.Paddle.Charges()
-	if len(charges) != 2 || paddletest.ChargeTopUpID(charges[1]) == originalID {
+	charges = env.Polar.Charges()
+	if len(charges) != 2 || polartest.ChargeTopUpID(charges[1]) == originalID {
 		t.Fatalf("expected two charges with distinct top-up IDs, got %+v", charges)
 	}
-	t.Log("request after the deadline used a different top-up ID and added a second Paddle call")
+	t.Log("request after the deadline used a different top-up ID and added a second Polar call")
 }
 
 func TestManualTopUp(t *testing.T) {
@@ -1403,17 +1385,17 @@ func TestManualTopUp(t *testing.T) {
 		t.Fatalf("retry: %v", err)
 	}
 	wantCode(t, topUp(key, 30*usd), connect.CodeInvalidArgument)
-	charges := env.Paddle.Charges()
-	if len(charges) != 1 || paddletest.ChargeAmountCents(charges[0]) != "2500" || charges[0].Body["effective_from"] != "immediately" {
+	charges := env.Polar.Charges()
+	if len(charges) != 1 || polartest.ChargeAmountCents(charges[0]) != "2500" || charges[0].Body["product_id"] != testenv.PolarTopUpProductID {
 		t.Fatalf("charges = %+v", charges)
 	}
 	// The credit arrives only with the verified webhook.
 	if b := balanceOf(t, env, f.Owner.ID, f.AccountID); b.GetBalanceUsdMicros() != 10*usd {
 		t.Fatalf("balance before the webhook = %d", b.GetBalanceUsdMicros())
 	}
-	txnID := env.Paddle.NewID("txn")
-	if code := env.Webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-		ID: txnID, Origin: paddle.OriginSubscriptionCharge, TopUpID: paddletest.ChargeTopUpID(charges[0]),
+	txnID := env.Polar.NewID()
+	if code := env.Webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+		ID: txnID, BillingReason: polar.BillingReasonPurchase, ProductID: testenv.PolarTopUpProductID, TopUpID: polartest.ChargeTopUpID(charges[0]),
 		SubtotalCents: 2500, TaxCents: 250,
 	})); code != http.StatusOK {
 		t.Fatal(code)
@@ -1425,25 +1407,25 @@ func TestManualTopUp(t *testing.T) {
 		t.Fatalf("ledger = %v", kinds)
 	}
 
-	// Paddle rejects the charge: failed_precondition; Paddle fails:
+	// Polar rejects the charge: failed_precondition; Polar fails:
 	// unavailable.
-	env.Paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadRequest, Code: paddle.CodePaymentDeclined})
+	env.Polar.FailCharges(&polartest.Failure{Status: http.StatusPaymentRequired, Code: polar.CodePaymentFailed})
 	declined := newKey(t)
 	wantCode(t, topUp(declined, 25*usd), connect.CodeFailedPrecondition)
-	env.Paddle.FailCharges(nil)
+	env.Polar.FailCharges(nil)
 	wantCode(t, topUp(declined, 25*usd), connect.CodeFailedPrecondition)
-	env.Paddle.FailCharges(&paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "service_unavailable"})
+	env.Polar.FailCharges(&polartest.Failure{Status: http.StatusServiceUnavailable, Code: "service_unavailable"})
 	wantCode(t, topUp(newKey(t), 25*usd), connect.CodeUnavailable)
-	env.Paddle.FailCharges(&paddletest.Failure{Status: http.StatusTooManyRequests, Code: "too_many_requests"})
+	env.Polar.FailCharges(&polartest.Failure{Status: http.StatusTooManyRequests, Code: "too_many_requests"})
 	limited := newKey(t)
 	wantCode(t, topUp(limited, 25*usd), connect.CodeUnavailable)
 	// Nothing was charged, so the same key may charge again.
-	env.Paddle.FailCharges(nil)
+	env.Polar.FailCharges(nil)
 	if err := topUp(limited, 25*usd); err != nil {
 		t.Fatalf("retry after a rate limit: %v", err)
 	}
 
-	// Invoices list the purchases, newest first, and link to Paddle.
+	// Invoices list the purchases, newest first, and link to Polar.
 	owner := env.Credit(f.Owner.ID)
 	inv, err := owner.ListInvoices(ctx(), connect.NewRequest(&accountsv1.ListInvoicesRequest{BillingAccountId: f.AccountID, PageSize: 1}))
 	if err != nil || len(inv.Msg.GetInvoices()) != 1 || inv.Msg.GetInvoices()[0].GetPaddleTransactionId() != txnID ||
@@ -1456,9 +1438,8 @@ func TestManualTopUp(t *testing.T) {
 		next.Msg.GetInvoices()[0].GetKind() != accountsv1.LedgerEntryKind_LEDGER_ENTRY_KIND_SUBSCRIPTION_CREDIT || next.Msg.GetNextPageToken() != "" {
 		t.Fatalf("second page = %v, %v", next, err)
 	}
-	// The fake Paddle API gives an invoice link only for a stored, completed
-	// transaction with a total.
-	env.Paddle.SetTransaction(paddletest.InvoiceableTransaction(txnID))
+	// The fake Polar API generates an invoice only for a stored, paid order.
+	env.Polar.SetOrder(polar.Order{ID: txnID, Status: polar.OrderStatusPaid})
 	link, err := owner.GetInvoiceUrl(ctx(), connect.NewRequest(&accountsv1.GetInvoiceUrlRequest{BillingAccountId: f.AccountID, PaddleTransactionId: txnID}))
 	if err != nil || !strings.Contains(link.Msg.GetInvoiceUrl(), txnID) {
 		t.Fatalf("GetInvoiceUrl = %v, %v", link, err)
@@ -1469,14 +1450,14 @@ func TestManualTopUp(t *testing.T) {
 	_, err = env.Credit(f.Outsider.ID).GetInvoiceUrl(ctx(), connect.NewRequest(&accountsv1.GetInvoiceUrlRequest{
 		BillingAccountId: other.GetBillingAccountId(), PaddleTransactionId: txnID}))
 	wantCode(t, err, connect.CodeNotFound)
-	env.Paddle.Fail("GET /transactions/", &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	env.Polar.Fail("GET /v1/orders/", &polartest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
 	_, err = owner.GetInvoiceUrl(ctx(), connect.NewRequest(&accountsv1.GetInvoiceUrlRequest{BillingAccountId: f.AccountID, PaddleTransactionId: txnID}))
 	wantCode(t, err, connect.CodeUnavailable)
 
-	// The invoice link and the Paddle API key never reach the logs.
+	// The invoice link and the Polar API key never reach the logs.
 	logs := env.Logs.String()
-	if strings.Contains(logs, "token=secret") || strings.Contains(logs, paddletest.APIKey) || strings.Contains(logs, testenv.PaddleWebhookSecret) {
-		t.Fatal("logs hold the invoice link or a Paddle secret")
+	if strings.Contains(logs, "token=secret") || strings.Contains(logs, polartest.AccessToken) || strings.Contains(logs, string(testenv.PolarWebhookSecret)) {
+		t.Fatal("logs hold the invoice link or a Polar secret")
 	}
 }
 
@@ -1534,7 +1515,7 @@ func TestRefundAndSettings(t *testing.T) {
 		BillingAccountId: f.AccountID, Settings: &accountsv1.AlertSettings{LowBalanceThresholdUsdMicros: -10_000}}))
 	wantCode(t, err, connect.CodeInvalidArgument)
 
-	// A refund in the Paddle dashboard removes the credit; the balance can
+	// A refund in the Polar dashboard removes the credit; the balance can
 	// go negative, which blocks the deletion.
 	var txnID string
 	for _, e := range mustLedger(t, env, f) {
@@ -1548,7 +1529,7 @@ func TestRefundAndSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The refund of 15 USD is capped at the 10 USD credit of the purchase.
-	if code := env.Webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_1", "refund", "approved", txnID, 1500)); code != http.StatusOK {
+	if code := env.Webhook(polartest.EventAdjustmentCreated, polartest.Adjustment("adj_1", "refund", true, txnID, 1500)); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	if b := balanceOf(t, env, f.Owner.ID, f.AccountID); b.GetBalanceUsdMicros() != -4*usd || len(b.GetCreditGrants()) != 0 {
@@ -1572,7 +1553,7 @@ func mustLedger(t *testing.T, env *testenv.Env, f fixture) []*accountsv1.LedgerE
 	return resp.Msg.GetLedgerEntries()
 }
 
-// TestListLedgerEntriesExposesChargebackReversal checks that a Paddle
+// TestListLedgerEntriesExposesChargebackReversal checks that a Polar
 // chargeback reversal restores the credit and that the ledger RPC returns the
 // CHARGEBACK_REVERSAL kind.
 func TestListLedgerEntriesExposesChargebackReversal(t *testing.T) {
@@ -1588,8 +1569,11 @@ func TestListLedgerEntriesExposesChargebackReversal(t *testing.T) {
 	if txnID == "" || grantID == "" {
 		t.Fatalf("purchase entry has no references: txn %q, grant %q", txnID, grantID)
 	}
-	for _, adj := range []struct{ id, action string }{{"adj_cb", "chargeback"}, {"adj_rev", "chargeback_reverse"}} {
-		if code := env.Webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment(adj.id, adj.action, "approved", txnID, 1000)); code != http.StatusOK {
+	for _, adj := range []struct {
+		id     string
+		action polar.AdjustmentAction
+	}{{"adj_cb", "chargeback"}, {"adj_rev", "chargeback_reverse"}} {
+		if code := env.Webhook(polartest.EventAdjustmentCreated, polartest.Adjustment(adj.id, adj.action, true, txnID, 1000)); code != http.StatusOK {
 			t.Fatal(code)
 		}
 	}

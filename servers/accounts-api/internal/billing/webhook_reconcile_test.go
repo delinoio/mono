@@ -16,8 +16,8 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // insertAccount inserts a billing account with SQL and returns its ID.
@@ -91,8 +91,8 @@ func TestReconcilePendingAdjustmentsAfterOldReleaseGrant(t *testing.T) {
 	now := time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)
 	acct := insertAccount(t, d, now)
 	// The adjustment of another purchase has no grant and stays pending.
-	insertPending(t, d, "adj_old_1", "txn_buy", string(paddle.AdjustmentActionRefund), 4*usd, now)
-	insertPending(t, d, "adj_waiting", "txn_never_paid", string(paddle.AdjustmentActionRefund), 1*usd, now)
+	insertPending(t, d, "adj_old_1", "txn_buy", string(polar.AdjustmentRefund), 4*usd, now)
+	insertPending(t, d, "adj_waiting", "txn_never_paid", string(polar.AdjustmentRefund), 1*usd, now)
 	grantID := oldReleaseGrant(t, d, acct, "txn_buy", 10*usd, now.Add(time.Minute))
 	if err := d.Migrate(ctx(), slog.New(slog.NewJSONHandler(io.Discard, nil))); err != nil {
 		t.Fatal(err)
@@ -114,19 +114,19 @@ func TestReconcilePendingAdjustmentsAfterOldReleaseGrant(t *testing.T) {
 		t.Fatal("the pending row of a purchase without a grant was removed")
 	}
 
-	// A restart runs the task again, and Paddle delivers the payment (twice
+	// A restart runs the task again, and Polar delivers the payment (twice
 	// with one event ID) and the adjustment again. None reverses it again.
 	f.s.RunOnce(ctx())
-	pay := paddletest.Event("evt_pay_dup", paddle.EventTransactionCompleted, f.clock.Now(),
+	pay := polartest.Event("evt_pay_dup", polar.EventOrderPaid, f.clock.Now(),
 		purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
-	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), pay)
+	sig := polartest.SignatureHeaders(whSecret, f.clock.Now(), pay)
 	for range 2 {
 		if code := f.deliver(pay, sig); code != http.StatusOK {
 			t.Fatalf("payment status %d", code)
 		}
 	}
-	if code := f.webhook(paddle.EventAdjustmentUpdated,
-		paddletest.Adjustment("adj_old_1", "refund", "approved", "txn_buy", 400)); code != http.StatusOK {
+	if code := f.webhook(polartest.EventAdjustmentUpdated,
+		polartest.Adjustment("adj_old_1", "refund", true, "txn_buy", 400)); code != http.StatusOK {
 		t.Fatalf("adjustment status %d", code)
 	}
 	f.s.RunOnce(ctx())
@@ -144,8 +144,8 @@ func TestPaymentDeliveryWithExistingGrantAppliesPending(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	if code := f.webhook(paddle.EventAdjustmentCreated,
-		paddletest.Adjustment("adj_1", "chargeback", "approved", "txn_buy", 400)); code != http.StatusOK {
+	if code := f.webhook(polartest.EventAdjustmentCreated,
+		polartest.Adjustment("adj_1", "chargeback", true, "txn_buy", 400)); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	oldReleaseGrant(t, f.db, acct, "txn_buy", 10*usd, f.clock.Now())
@@ -153,16 +153,16 @@ func TestPaymentDeliveryWithExistingGrantAppliesPending(t *testing.T) {
 		t.Fatalf("pending rows = %d", f.pendingCount())
 	}
 	logs := f.captureAdjustmentLogs()
-	pay := paddletest.Event("evt_pay_1", paddle.EventTransactionCompleted, f.clock.Now(),
+	pay := polartest.Event("evt_pay_1", polar.EventOrderPaid, f.clock.Now(),
 		purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
-	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), pay)
+	sig := polartest.SignatureHeaders(whSecret, f.clock.Now(), pay)
 	for range 2 {
 		if code := f.deliver(pay, sig); code != http.StatusOK {
 			t.Fatalf("status %d", code)
 		}
 	}
 	// A second notification of the payment under a new event ID.
-	if code := f.webhook(paddle.EventTransactionCompleted, purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000)); code != http.StatusOK {
+	if code := f.webhook(polar.EventOrderPaid, purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000)); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	f.wantLedger(acct,
@@ -194,8 +194,8 @@ func TestAdjustmentEventDrainsOlderPendingAdjustmentsFirst(t *testing.T) {
 		t.Fatalf("pending rows = %d, want 2", f.pendingCount())
 	}
 
-	event := paddletest.Adjustment("adj_a", "chargeback", "approved", "txn_buy", 600)
-	if got := f.webhookResult(paddle.EventAdjustmentUpdated, event); got != string(webhookApplied) {
+	event := polartest.Adjustment("adj_a", "chargeback", true, "txn_buy", 600)
+	if got := f.webhookResult(polartest.EventAdjustmentUpdated, event); got != string(webhookApplied) {
 		t.Fatalf("result = %q, want %q", got, webhookApplied)
 	}
 	want := []wantEntry{
@@ -226,7 +226,7 @@ func TestAdjustmentEventDrainsOlderPendingAdjustmentsFirst(t *testing.T) {
 	assertState("after the event")
 
 	// A replay with a new event ID and the reconciliation change nothing.
-	if got := f.webhookResult(paddle.EventAdjustmentUpdated, event); got != string(webhookIgnored) {
+	if got := f.webhookResult(polartest.EventAdjustmentUpdated, event); got != string(webhookIgnored) {
 		t.Fatalf("replay result = %q, want %q", got, webhookIgnored)
 	}
 	if err := f.s.ReconcilePendingAdjustments(ctx()); err != nil {
@@ -307,21 +307,21 @@ func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
 			for _, g := range tc.grants {
-				if code := f.webhook(paddle.EventTransactionCompleted, purchase(g.transactionID, acct, g.kind, g.cents)); code != http.StatusOK {
+				if code := f.webhook(polar.EventOrderPaid, purchase(g.transactionID, acct, g.kind, g.cents)); code != http.StatusOK {
 					t.Fatalf("seed payment status %d", code)
 				}
 				f.clock.Advance(24 * time.Hour)
 			}
 			// Model an adjustment left pending by an older release.
 			const txnID, adjustmentID, eventID = "txn_buy", "adj_pending", "evt_payment"
-			insertPending(t, f.db, adjustmentID, txnID, string(paddle.AdjustmentActionRefund),
+			insertPending(t, f.db, adjustmentID, txnID, string(polar.AdjustmentRefund),
 				tc.cents*MicrosPerCent, f.clock.Now())
 			accountingTime := f.grantExpireTime(tc.grants[0].transactionID).Add(tc.releaseOffset)
 			eventTime := accountingTime.Add(-time.Minute)
 			f.clock.Set(eventTime)
 			data := purchase(txnID, acct, tc.kind, tc.cents)
-			body := paddletest.Event(eventID, paddle.EventTransactionCompleted, eventTime, data)
-			sig := paddle.SignatureHeaderValue(whSecret, eventTime, body)
+			body := polartest.Event(eventID, polar.EventOrderPaid, eventTime, data)
+			sig := polartest.SignatureHeaders(whSecret, eventTime, body)
 			holderPID, release := f.holdAccountLock(acct)
 			status := startWorker(t, ctx(), release, func(workerCtx context.Context) int {
 				return f.deliverContext(workerCtx, body, sig)
@@ -353,10 +353,10 @@ func TestPaymentWebhookExpiresCreditBeforePendingAdjustment(t *testing.T) {
 				t.Fatalf("after drain: pending %d, refunds %d, want 0 and 1", f.pendingCount(), f.refundCount())
 			}
 
-			if code := f.deliver(body, paddle.SignatureHeaderValue(whSecret, accountingTime, body)); code != http.StatusOK {
+			if code := f.deliver(body, polartest.SignatureHeaders(whSecret, accountingTime, body)); code != http.StatusOK {
 				t.Fatalf("same event replay status %d", code)
 			}
-			if code := f.webhook(paddle.EventTransactionCompleted, data); code != http.StatusOK {
+			if code := f.webhook(polar.EventOrderPaid, data); code != http.StatusOK {
 				t.Fatalf("new event replay status %d", code)
 			}
 			if err := f.s.ReconcilePendingAdjustments(ctx()); err != nil {
@@ -427,8 +427,8 @@ func TestReconcilePendingAdjustmentsIsExactlyOnce(t *testing.T) {
 	// deleted without a second reversal.
 	acct2 := f.account()
 	oldReleaseGrant(t, f.db, acct2, "txn_buy2", 10*usd, now)
-	if code := f.webhook(paddle.EventAdjustmentCreated,
-		paddletest.Adjustment("adj_c", "refund", "approved", "txn_buy2", 200)); code != http.StatusOK {
+	if code := f.webhook(polartest.EventAdjustmentCreated,
+		polartest.Adjustment("adj_c", "refund", true, "txn_buy2", 200)); code != http.StatusOK {
 		t.Fatal(code)
 	}
 	insertPending(t, f.db, "adj_c", "txn_buy2", "refund", 2*usd, now)

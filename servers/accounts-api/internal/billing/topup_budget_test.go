@@ -15,8 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // Values of the budget tests. They are virtual: budgetClock moves only when a
@@ -55,7 +55,7 @@ type slowCharges struct {
 }
 
 func (c *slowCharges) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/charge") {
+	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/finalize") {
 		c.clock.Advance(c.duration)
 		if c.onCharge != nil {
 			c.onCharge()
@@ -65,7 +65,7 @@ func (c *slowCharges) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // slowQueueFixture returns a fixture with n accounts that each have a queued
-// automatic top-up, and a Paddle client whose charges each use
+// automatic top-up, and a Polar client whose charges each use
 // budgetTestChargeTime of the budget. The returned accounts are in queue
 // order.
 func slowQueueFixture(t *testing.T, n int, onCharge func()) (*fixture, []string) {
@@ -74,9 +74,9 @@ func slowQueueFixture(t *testing.T, n int, onCharge func()) (*fixture, []string)
 	clock := &budgetClock{now: time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)}
 	f.s.elapsed = clock.Now
 	f.s.autoTopUpBudget = budgetTestBudget
-	f.s.paddle = paddle.New(paddle.Config{
-		BaseURL: f.paddle.URL,
-		APIKey:  paddletest.APIKey,
+	f.s.polar = polar.New(polar.Config{
+		BaseURL:     f.polar.URL,
+		AccessToken: polartest.AccessToken,
 		Client: &http.Client{Transport: &slowCharges{
 			clock: clock, duration: budgetTestChargeTime, onCharge: onCharge, next: http.DefaultTransport,
 		}},
@@ -112,7 +112,7 @@ func TestRunOnceLeavesTimeForLaterTasksDuringASlowTopUpQueue(t *testing.T) {
 	// Two charges fit the budget: the second starts at 20s, before 30s, and
 	// ends at 40s, after the budget. It still ends normally and records its
 	// result.
-	if n := len(f.paddle.Charges()); n != 2 {
+	if n := len(f.polar.Charges()); n != 2 {
 		t.Fatalf("charges after the first run = %d, want 2", n)
 	}
 	wantStatuses(t, "first account", f.topUpStatuses(accounts[0]), "charged")
@@ -124,14 +124,14 @@ func TestRunOnceLeavesTimeForLaterTasksDuringASlowTopUpQueue(t *testing.T) {
 
 	f.s.RunOnce(ctx())
 
-	if n := len(f.paddle.Charges()); n != 3 {
+	if n := len(f.polar.Charges()); n != 3 {
 		t.Fatalf("charges after the second run = %d, want 3", n)
 	}
 	wantStatuses(t, "third account after the second run", f.topUpStatuses(accounts[2]), "charged")
 }
 
 // A charge that has started is not abandoned when the run context ends while
-// the Paddle call is in flight: its outcome is recorded, and the top-ups that
+// the Polar call is in flight: its outcome is recorded, and the top-ups that
 // were not claimed stay pending.
 func TestAutoTopUpInFlightChargeRecordsItsOutcomeWhenTheRunEnds(t *testing.T) {
 	t.Parallel()
@@ -144,7 +144,7 @@ func TestAutoTopUpInFlightChargeRecordsItsOutcomeWhenTheRunEnds(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("ProcessAutoTopUps error = %v, want context canceled", err)
 	}
-	if n := len(f.paddle.Charges()); n != 1 {
+	if n := len(f.polar.Charges()); n != 1 {
 		t.Fatalf("charges = %d, want 1", n)
 	}
 	wantStatuses(t, "in-flight account", f.topUpStatuses(accounts[0]), "charged")
@@ -228,8 +228,8 @@ func TestAutoTopUpClaimDeadlineKeepsPending(t *testing.T) {
 				(loggedBudget && (!strings.Contains(logs.String(), `"budget_ms":1000`) || !strings.Contains(logs.String(), `"elapsed_ms":`))) {
 				t.Fatalf("unexpected worker logs: %s", &logs)
 			}
-			if len(f.paddle.Charges()) != 0 || snapshot() != before {
-				t.Fatal("blocked claim modified the top-up or called Paddle")
+			if len(f.polar.Charges()) != 0 || snapshot() != before {
+				t.Fatal("blocked claim modified the top-up or called Polar")
 			}
 			if scenario.periodic && !f.noticeState(notice).Sent {
 				t.Fatal("independent notice did not send while the claim lock remained held")
@@ -241,7 +241,7 @@ func TestAutoTopUpClaimDeadlineKeepsPending(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantStatuses(t, "retried account", f.topUpStatuses(acct), "charged")
-			if len(f.paddle.Charges()) != 1 || f.monthToDate(acct, afterMonthEnd) != 25*usd {
+			if len(f.polar.Charges()) != 1 || f.monthToDate(acct, afterMonthEnd) != 25*usd {
 				t.Fatal("retry did not charge exactly once in the new cap month")
 			}
 		})
@@ -261,8 +261,8 @@ func TestAutoTopUpClaimPropagatesDatabaseError(t *testing.T) {
 		t.Fatalf("claim error = %v, want undefined table", err)
 	}
 	wantStatuses(t, "failed claim", f.topUpStatuses(acct), "pending")
-	if len(f.paddle.Charges()) != 0 {
-		t.Fatal("failed claim called Paddle")
+	if len(f.polar.Charges()) != 0 {
+		t.Fatal("failed claim called Polar")
 	}
 }
 
@@ -289,7 +289,7 @@ func TestAutoTopUpClaimPropagatesCommitDeadline(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "commit automatic top-up claim") {
 		t.Fatalf("claim error = %v, want commit deadline", err)
 	}
-	if len(f.paddle.Charges()) != 0 {
-		t.Fatal("an uncertain claim called Paddle")
+	if len(f.polar.Charges()) != 0 {
+		t.Fatal("an uncertain claim called Polar")
 	}
 }

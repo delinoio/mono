@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/metrics"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 )
 
 // failingBody returns its prefix and then err, like a connection that breaks
@@ -61,13 +62,13 @@ func newWebhookRejectionFixture(t *testing.T) *webhookRejectionFixture {
 	s := New(Config{
 		Logger:        slog.New(slog.NewJSONHandler(logs, nil)),
 		Metrics:       m,
-		WebhookSecret: "test-secret",
+		WebhookSecret: polar.WebhookSecret("test-secret"),
 	})
 	return &webhookRejectionFixture{handler: s.WebhookHandler(), logs: logs, reader: reader}
 }
 
 // rejection returns the status and reason of the only
-// billing_paddle_webhook_rejected record.
+// billing_provider_webhook_rejected record.
 func (f *webhookRejectionFixture) rejection(t *testing.T) (status int, reason string) {
 	t.Helper()
 	var found int
@@ -79,7 +80,7 @@ func (f *webhookRejectionFixture) rejection(t *testing.T) (status int, reason st
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
 			t.Fatalf("log line is not JSON: %v", err)
 		}
-		if rec["msg"] != "billing_paddle_webhook_rejected" {
+		if rec["msg"] != "billing_provider_webhook_rejected" {
 			continue
 		}
 		found++
@@ -88,12 +89,12 @@ func (f *webhookRejectionFixture) rejection(t *testing.T) (status int, reason st
 		reason, _ = rec["reason"].(string)
 	}
 	if found != 1 {
-		t.Fatalf("billing_paddle_webhook_rejected records = %d; want 1", found)
+		t.Fatalf("billing_provider_webhook_rejected records = %d; want 1", found)
 	}
 	return status, reason
 }
 
-// webhookCount returns the value of the counter accounts_paddle_webhooks for
+// webhookCount returns the value of the counter accounts_payment_webhooks for
 // the unknown event type and result.
 func (f *webhookRejectionFixture) webhookCount(t *testing.T, result string) int64 {
 	t.Helper()
@@ -104,12 +105,12 @@ func (f *webhookRejectionFixture) webhookCount(t *testing.T, result string) int6
 	var total int64
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
-			if m.Name != "accounts_paddle_webhooks" {
+			if m.Name != "accounts_payment_webhooks" {
 				continue
 			}
 			sum, ok := m.Data.(metricdata.Sum[int64])
 			if !ok {
-				t.Fatalf("accounts_paddle_webhooks data is %T; want Sum[int64]", m.Data)
+				t.Fatalf("accounts_payment_webhooks data is %T; want Sum[int64]", m.Data)
 			}
 			for _, dp := range sum.DataPoints {
 				et, _ := dp.Attributes.Value(otelattr.Key("event_type"))
@@ -124,7 +125,7 @@ func (f *webhookRejectionFixture) webhookCount(t *testing.T, result string) int6
 }
 
 func (f *webhookRejectionFixture) serve(body io.ReadCloser) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, "/webhooks/paddle", nil)
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/polar", nil)
 	req.Body = body
 	rec := httptest.NewRecorder()
 	f.handler.ServeHTTP(rec, req)

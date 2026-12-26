@@ -16,35 +16,35 @@ import (
 	"unicode"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/weborigin"
 )
 
 // Environment variable names read by the server.
 const (
-	EnvAddr                    = "ADDR"
-	EnvLogLevel                = "LOG_LEVEL"
-	EnvDatabaseURL             = "DATABASE_URL"
-	EnvDirectDatabaseURL       = "DIRECT_DATABASE_URL"
-	EnvRunMigrations           = "RUN_MIGRATIONS"
-	EnvLogtoIssuer             = "LOGTO_ISSUER"
-	EnvLogtoAudience           = "LOGTO_AUDIENCE"
-	EnvLogtoManagementEndpoint = "LOGTO_MANAGEMENT_ENDPOINT"
-	EnvLogtoManagementResource = "LOGTO_MANAGEMENT_RESOURCE"
-	EnvLogtoM2MClientID        = "LOGTO_M2M_CLIENT_ID"
-	EnvLogtoM2MClientSecret    = "LOGTO_M2M_CLIENT_SECRET"
-	EnvCORSOrigins             = "CORS_ORIGINS"
-	EnvWebOrigin               = "WEB_ORIGIN"
-	EnvResendAPIKey            = "RESEND_API_KEY"
-	EnvEmailFrom               = "EMAIL_FROM"
-	EnvMetricsAddr             = "METRICS_ADDR"
-	EnvPaddleEnvironment       = "PADDLE_ENVIRONMENT"
-	EnvPaddleAPIKey            = "PADDLE_API_KEY"
-	EnvPaddleWebhookSecret     = "PADDLE_WEBHOOK_SECRET"
-	EnvPaddlePriceID           = "PADDLE_SUBSCRIPTION_PRICE_ID"
-	EnvPaddleTopUpProductID    = "PADDLE_TOP_UP_PRODUCT_ID"
-	EnvUsageServiceClients     = "USAGE_SERVICE_CLIENTS"
+	EnvAddr                       = "ADDR"
+	EnvLogLevel                   = "LOG_LEVEL"
+	EnvDatabaseURL                = "DATABASE_URL"
+	EnvDirectDatabaseURL          = "DIRECT_DATABASE_URL"
+	EnvRunMigrations              = "RUN_MIGRATIONS"
+	EnvLogtoIssuer                = "LOGTO_ISSUER"
+	EnvLogtoAudience              = "LOGTO_AUDIENCE"
+	EnvLogtoManagementEndpoint    = "LOGTO_MANAGEMENT_ENDPOINT"
+	EnvLogtoManagementResource    = "LOGTO_MANAGEMENT_RESOURCE"
+	EnvLogtoM2MClientID           = "LOGTO_M2M_CLIENT_ID"
+	EnvLogtoM2MClientSecret       = "LOGTO_M2M_CLIENT_SECRET"
+	EnvCORSOrigins                = "CORS_ORIGINS"
+	EnvWebOrigin                  = "WEB_ORIGIN"
+	EnvResendAPIKey               = "RESEND_API_KEY"
+	EnvEmailFrom                  = "EMAIL_FROM"
+	EnvMetricsAddr                = "METRICS_ADDR"
+	EnvPolarEnvironment           = "POLAR_ENVIRONMENT"
+	EnvPolarAccessToken           = "POLAR_ACCESS_TOKEN"
+	EnvPolarWebhookSecret         = "POLAR_WEBHOOK_SECRET"
+	EnvPolarSubscriptionProductID = "POLAR_SUBSCRIPTION_PRODUCT_ID"
+	EnvPolarTopUpProductID        = "POLAR_TOP_UP_PRODUCT_ID"
+	EnvUsageServiceClients        = "USAGE_SERVICE_CLIENTS"
 )
 
 // DefaultAudience is the Logto API resource indicator of accounts-api.
@@ -111,7 +111,7 @@ func parseLogLevel(value string) (LogLevel, error) {
 
 // Config is the validated server configuration. The fields that hold
 // secrets (DatabaseURL, DirectDatabaseURL, LogtoM2MClientSecret, ResendAPIKey,
-// PaddleAPIKey and PaddleWebhookSecret) must never be logged.
+// PaddleAPIKey and PolarWebhookSecret) must never be logged.
 type Config struct {
 	Addr     string
 	LogLevel LogLevel
@@ -162,17 +162,18 @@ type Config struct {
 	// empty turns the listener off.
 	MetricsAddr string
 
-	// PaddleEnvironment selects the Paddle API: sandbox or production.
-	PaddleEnvironment paddle.Environment
-	// PaddleAPIKey is the Paddle API key of that environment. Secret.
-	PaddleAPIKey string
-	// PaddleWebhookSecret is the secret of the Paddle notification
-	// destination. Secret.
-	PaddleWebhookSecret string
-	// PaddleSubscriptionPriceID is the price of the $10/month subscription.
-	PaddleSubscriptionPriceID string
-	// PaddleTopUpProductID is the product of top-up charges.
-	PaddleTopUpProductID string
+	// PolarEnvironment selects the Polar API: sandbox or production.
+	PolarEnvironment polar.Environment
+	// PolarAccessToken is the organization access token of that environment.
+	// Secret.
+	PolarAccessToken string
+	// PolarWebhookSecret is the decoded signing key of the Polar webhook
+	// endpoint. Secret.
+	PolarWebhookSecret polar.WebhookSecret
+	// PolarSubscriptionProductID is the product of the $10/month subscription.
+	PolarSubscriptionProductID string
+	// PolarTopUpProductID is the product of top-up charges.
+	PolarTopUpProductID string
 
 	// UsageServiceClients maps the Logto application ID of each
 	// machine-to-machine client of UsageService to the services that it may
@@ -180,11 +181,8 @@ type Config struct {
 	UsageServiceClients map[string][]accountsv1.ServiceId
 }
 
-// Paddle catalog ID formats (https://developer.paddle.com/api-reference/about/paddle-ids).
-var (
-	paddlePriceID   = regexp.MustCompile(`^pri_[a-z0-9]{26}$`)
-	paddleProductID = regexp.MustCompile(`^pro_[a-z0-9]{26}$`)
-)
+// polarID is the format of a Polar ID: a lowercase UUID.
+var polarID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 // Load reads the configuration through lookup, which has the signature of
 // os.LookupEnv. Unset or empty values select the documented defaults, and a
@@ -334,31 +332,40 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		cfg.MetricsAddr = value
 	}
 
-	environment, err := required(EnvPaddleEnvironment)
+	environment, err := required(EnvPolarEnvironment)
 	if err != nil {
 		return Config{}, err
 	}
 	var ok bool
-	if cfg.PaddleEnvironment, ok = paddle.ParseEnvironment(environment); !ok {
-		return Config{}, fmt.Errorf("%s must be sandbox or production", EnvPaddleEnvironment)
+	if cfg.PolarEnvironment, ok = polar.ParseEnvironment(environment); !ok {
+		return Config{}, fmt.Errorf("%s must be sandbox or production", EnvPolarEnvironment)
 	}
-	if cfg.PaddleAPIKey, err = requiredOpaque(EnvPaddleAPIKey); err != nil {
+	if cfg.PolarAccessToken, err = requiredOpaque(EnvPolarAccessToken); err != nil {
 		return Config{}, err
 	}
-	if cfg.PaddleWebhookSecret, err = requiredOpaque(EnvPaddleWebhookSecret); err != nil {
+	webhookSecret, err := requiredOpaque(EnvPolarWebhookSecret)
+	if err != nil {
 		return Config{}, err
 	}
-	if cfg.PaddleSubscriptionPriceID, err = required(EnvPaddlePriceID); err != nil {
+	if cfg.PolarWebhookSecret, err = polar.ParseWebhookSecret(webhookSecret); err != nil {
+		return Config{}, fmt.Errorf("%s: %w", EnvPolarWebhookSecret, err)
+	}
+	if cfg.PolarSubscriptionProductID, err = required(EnvPolarSubscriptionProductID); err != nil {
 		return Config{}, err
 	}
-	if !paddlePriceID.MatchString(cfg.PaddleSubscriptionPriceID) {
-		return Config{}, fmt.Errorf("%s must be a Paddle price ID (pri_...)", EnvPaddlePriceID)
-	}
-	if cfg.PaddleTopUpProductID, err = required(EnvPaddleTopUpProductID); err != nil {
+	if cfg.PolarTopUpProductID, err = required(EnvPolarTopUpProductID); err != nil {
 		return Config{}, err
 	}
-	if !paddleProductID.MatchString(cfg.PaddleTopUpProductID) {
-		return Config{}, fmt.Errorf("%s must be a Paddle product ID (pro_...)", EnvPaddleTopUpProductID)
+	for _, id := range []struct{ name, value string }{
+		{EnvPolarSubscriptionProductID, cfg.PolarSubscriptionProductID},
+		{EnvPolarTopUpProductID, cfg.PolarTopUpProductID},
+	} {
+		if !polarID.MatchString(id.value) {
+			return Config{}, fmt.Errorf("%s must be a Polar product ID (a lowercase UUID)", id.name)
+		}
+	}
+	if cfg.PolarSubscriptionProductID == cfg.PolarTopUpProductID {
+		return Config{}, fmt.Errorf("%s and %s must be different products", EnvPolarSubscriptionProductID, EnvPolarTopUpProductID)
 	}
 
 	if value := lookupNonEmpty(lookup, EnvUsageServiceClients); value != "" {

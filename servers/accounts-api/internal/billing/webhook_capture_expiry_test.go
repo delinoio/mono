@@ -3,31 +3,31 @@
 package billing
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
-func TestPaymentWebhookCreditExpiryUsesCapture(t *testing.T) {
+func TestPaymentWebhookCreditExpiryUsesPaymentTime(t *testing.T) {
 	t.Parallel()
-	capture := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
-	occurred := capture.Add(time.Minute)
-	processed := capture.AddDate(0, 0, 2)
-	expiry := capture.AddDate(1, 0, 0)
+	paid := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+	processed := paid.AddDate(0, 0, 2)
+	expiry := paid.AddDate(1, 0, 0)
 	for _, kind := range []LedgerKind{LedgerSubscriptionCredit, LedgerManualTopUp, LedgerAutoTopUp} {
 		t.Run(string(kind), func(t *testing.T) {
 			f := newFixture(t)
 			f.clock.Set(processed)
 			acct := f.account()
 			txnID := "txn_top_up"
-			data := paddletest.TransactionData{ID: txnID, Origin: paddle.OriginSubscriptionCharge, SubtotalCents: 2500}
+			data := polartest.OrderData{ID: txnID, BillingReason: polar.BillingReasonPurchase, ProductID: topUpProductID, SubtotalCents: 2500}
 			wantAmount := int64(25 * usd)
 			if kind == LedgerSubscriptionCredit {
 				txnID = f.checkout(acct)
-				data = paddletest.TransactionData{ID: txnID, Origin: paddle.OriginWeb, SubscriptionID: "sub_checkout", PriceID: priceID, SubtotalCents: 1000}
+				data = polartest.OrderData{ID: txnID, BillingReason: polar.BillingReasonSubscriptionCreate, SubscriptionID: "sub_checkout", ProductID: subscriptionProductID, SubtotalCents: 1000}
 				wantAmount = 10 * usd
 			} else {
 				topUpID, err := newID()
@@ -49,34 +49,29 @@ func TestPaymentWebhookCreditExpiryUsesCapture(t *testing.T) {
 				}
 				data.TopUpID = topUpID
 			}
-			payment := paddletest.Transaction(data)
-			payment["payments"] = []map[string]any{
-				{"status": "error", "captured_at": nil},
-				{"status": "captured", "captured_at": capture.In(time.FixedZone("offset", -4*60*60))},
-			}
+			payment := polartest.Order(data)
 			deliver := func(eventID string) {
 				t.Helper()
-				body := paddletest.Event(eventID, paddle.EventTransactionCompleted, occurred, payment)
-				if code := f.deliver(body, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)); code != http.StatusOK {
+				body := polartest.Event(eventID, polar.EventOrderPaid, paid, payment)
+				if code := f.deliver(body, polartest.SignatureHeaders(whSecret, f.clock.Now(), body)); code != http.StatusOK {
 					t.Fatalf("payment %s: HTTP %d", eventID, code)
 				}
 			}
-			deliver("evt_capture")
-			deliver("evt_capture")
-			payment["payments"] = nil
+			deliver("evt_payment")
+			deliver("evt_payment")
 			f.clock.Advance(time.Hour)
-			deliver("evt_capture_replay")
+			deliver("evt_payment_replay")
 			f.wantLedger(acct, wantEntry{kind, wantAmount, wantAmount})
 
 			var created, eventOccurred, eventProcessed time.Time
 			if err := f.db.Pool.QueryRow(ctx(), `SELECT g.create_time, e.occurred_at, e.process_time
 				FROM credit_grants g JOIN paddle_events e ON e.billing_account_id = g.billing_account_id
-				WHERE g.paddle_transaction_id = $1 AND e.paddle_event_id = 'evt_capture'`, txnID).
+				WHERE g.paddle_transaction_id = $1 AND e.paddle_event_id = 'evt_payment'`, txnID).
 				Scan(&created, &eventOccurred, &eventProcessed); err != nil {
 				t.Fatal(err)
 			}
 			if expires := f.grantExpireTime(txnID); !expires.Equal(expiry) || !created.Equal(processed) ||
-				!eventOccurred.Equal(occurred) || !eventProcessed.Equal(processed) {
+				!eventOccurred.Equal(paid) || !eventProcessed.Equal(processed) {
 				t.Fatalf("expiry %s, grant creation %s, event occurrence %s, event process %s",
 					expires, created, eventOccurred, eventProcessed)
 			}
@@ -95,70 +90,20 @@ func TestPaymentWebhookCreditExpiryUsesCapture(t *testing.T) {
 	}
 }
 
+// Without a usable event timestamp, the credit expires 12 months after the
+// server processed the payment.
 func TestPaymentWebhookCreditExpiryFallback(t *testing.T) {
 	t.Parallel()
-	first := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name     string
-		payments any
-	}{
-		{name: "missing payments"},
-		{name: "null timestamp", payments: []map[string]any{{"status": "captured", "captured_at": nil}}},
-		{name: "invalid timestamp", payments: []map[string]any{{"status": "captured", "captured_at": 123}}},
-		{name: "malformed payments", payments: "unknown"},
-		{name: "multiple captures", payments: []map[string]any{
-			{"status": "captured", "captured_at": first},
-			{"status": "captured", "captured_at": first.Add(time.Minute)},
-		}},
-		{name: "another captured attempt without a timestamp", payments: []map[string]any{
-			{"status": "captured", "captured_at": first},
-			{"status": "captured", "captured_at": nil},
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			// The event occurred two days before it is processed, so a
-			// fallback that used the event time instead of the processing
-			// time stores a different expiry.
-			processed := first.AddDate(0, 0, 3)
-			occurred := processed.Add(-48 * time.Hour)
-			f.clock.Set(processed)
-			acct := f.account()
-			const txnID = "txn_fallback"
-			payment := purchase(txnID, acct, LedgerManualTopUp, 2500)
-			if tc.payments != nil {
-				payment["payments"] = tc.payments
-			}
-			deliver := func(eventID string) string {
-				t.Helper()
-				body := paddletest.Event(eventID, paddle.EventTransactionCompleted, occurred, payment)
-				if code := f.deliver(body, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)); code != http.StatusOK {
-					t.Fatalf("payment %s: HTTP %d", eventID, code)
-				}
-				var result string
-				if err := f.db.Pool.QueryRow(ctx(), `SELECT result FROM paddle_events WHERE paddle_event_id = $1`,
-					eventID).Scan(&result); err != nil {
-					t.Fatal(err)
-				}
-				return result
-			}
-			if result := deliver("evt_fallback"); result != webhookApplied {
-				t.Fatalf("payment result %q, want %q", result, webhookApplied)
-			}
-			f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
-			wantExpiry := processed.UTC().AddDate(1, 0, 0)
-			if got := f.grantExpireTime(txnID); !got.Equal(wantExpiry) || got.Equal(occurred.UTC().AddDate(1, 0, 0)) {
-				t.Fatalf("expiry %s, want %s (processing time plus one year, not event time plus one year)", got, wantExpiry)
-			}
-			// A duplicate delivery later changes neither the ledger nor the
-			// expiry, which stays tied to the first processing time.
-			f.clock.Advance(time.Hour)
-			deliver("evt_fallback")
-			f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
-			if got := f.grantExpireTime(txnID); !got.Equal(wantExpiry) {
-				t.Fatalf("expiry after duplicate %s, want %s", got, wantExpiry)
-			}
-		})
+	f := newFixture(t)
+	acct := f.account()
+	const txnID = "txn_fallback"
+	body := polartest.Event("evt_fallback", polar.EventOrderPaid, time.Time{}, purchase(txnID, acct, LedgerManualTopUp, 2500))
+	if code := f.deliver(body, polartest.SignatureHeaders(whSecret, f.clock.Now(), body)); code != http.StatusOK {
+		t.Fatalf("payment: HTTP %d", code)
+	}
+	f.wantLedger(acct, wantEntry{LedgerManualTopUp, 25 * usd, 25 * usd})
+	if got, want := f.grantExpireTime(txnID), f.clock.Now().UTC().AddDate(1, 0, 0); !got.Equal(want) {
+		t.Fatalf("expiry %s, want %s", got, want)
 	}
 }
 
@@ -182,19 +127,19 @@ func TestPaymentWebhookExpiresNewlyRecordedCredit(t *testing.T) {
 				want = append(want, wantEntry{LedgerUsage, -tc.debt, -tc.debt})
 			}
 			if tc.pendingRefund {
-				data := paddletest.Adjustment("adj_early", "refund", "approved", txnID, 300)
-				if result := f.webhookResult(paddle.EventAdjustmentCreated, data); result != webhookPending {
+				data := polartest.Adjustment("adj_early", "refund", true, txnID, 300)
+				if result := f.webhookResult(polartest.EventAdjustmentCreated, data); result != webhookPending {
 					t.Fatalf("refund result %q, want %q", result, webhookPending)
 				}
 			}
 			// Postgres stores the timestamp at microsecond precision, so this
-			// capture expires at the processing time once stored.
-			capture := f.clock.Now().UTC().AddDate(-1, 0, 0).Add(time.Nanosecond)
+			// payment expires at the processing time once stored.
+			paid := f.clock.Now().UTC().AddDate(-1, 0, 0).Add(time.Nanosecond)
 			payment := purchase(txnID, acct, LedgerManualTopUp, 2500)
-			payment["payments"] = []map[string]any{{"status": "captured", "captured_at": capture}}
-			for range 2 {
-				if result := f.webhookResult(paddle.EventTransactionCompleted, payment); result != webhookApplied {
-					t.Fatalf("payment result %q, want %q", result, webhookApplied)
+			for i := range 2 {
+				body := polartest.Event(fmt.Sprintf("evt_due_%d", i), polar.EventOrderPaid, paid, payment)
+				if code := f.deliver(body, polartest.SignatureHeaders(whSecret, f.clock.Now(), body)); code != http.StatusOK {
+					t.Fatalf("payment: HTTP %d", code)
 				}
 			}
 			kept := 25*usd - tc.debt

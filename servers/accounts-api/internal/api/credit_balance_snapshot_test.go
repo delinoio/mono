@@ -30,7 +30,7 @@ func TestGetBalanceReadsOneSnapshotAcrossDeletion(t *testing.T) {
 		(credit_grant_id, billing_account_id, source, original_usd_micros, remaining_usd_micros,
 			paddle_transaction_id, create_time, expire_time)
 		VALUES ($1, $2, 'manual_top_up', $3, $3, $4, $5, $6)`,
-		newKey(t), f.AccountID, credit, env.Paddle.NewID("txn"), now, now.AddDate(1, 0, 0)); err != nil {
+		newKey(t), f.AccountID, credit, env.Polar.NewID(), now, now.AddDate(1, 0, 0)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.DB.Pool.Exec(ctx(), `UPDATE billing_accounts SET balance_usd_micros = $2 WHERE billing_account_id = $1`,

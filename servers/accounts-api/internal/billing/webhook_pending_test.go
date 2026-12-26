@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 func (f *fixture) count(query string, args ...any) int {
@@ -37,12 +37,12 @@ func (f *fixture) refundCount() int {
 // payment and a one-time charge both grant credit; kind selects which.
 func purchase(txnID, acct string, kind LedgerKind, cents int64) map[string]any {
 	if kind == LedgerSubscriptionCredit {
-		return paddletest.Transaction(paddletest.TransactionData{
-			ID: txnID, Origin: paddle.OriginWeb, BillingAccountID: acct, PriceID: priceID, SubtotalCents: cents,
+		return polartest.Order(polartest.OrderData{
+			ID: txnID, BillingReason: polar.BillingReasonSubscriptionCreate, BillingAccountID: acct, ProductID: subscriptionProductID, SubtotalCents: cents,
 		})
 	}
-	return paddletest.Transaction(paddletest.TransactionData{
-		ID: txnID, Origin: paddle.OriginSubscriptionCharge, BillingAccountID: acct, SubtotalCents: cents,
+	return polartest.Order(polartest.OrderData{
+		ID: txnID, BillingReason: polar.BillingReasonPurchase, ProductID: topUpProductID, BillingAccountID: acct, SubtotalCents: cents,
 	})
 }
 
@@ -76,19 +76,19 @@ func TestAdjustmentBeforePurchaseMatchesGrantFirst(t *testing.T) {
 				}
 			}
 
-			deliverOK(paddle.EventTransactionCompleted, purchase("txn_control", control, tc.kind, tc.cents))
-			deliverOK(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_control", "refund", "approved", "txn_control", 400))
+			deliverOK(polar.EventOrderPaid, purchase("txn_control", control, tc.kind, tc.cents))
+			deliverOK(polartest.EventAdjustmentCreated, polartest.Adjustment("adj_control", "refund", true, "txn_control", 400))
 
 			// The adjustment arrives first. Its notification is acknowledged,
 			// remembered and has no balance effect yet.
-			deliverOK(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
+			deliverOK(polartest.EventAdjustmentCreated, polartest.Adjustment("adj_late", "refund", true, "txn_late", 400))
 			if f.pendingCount() != 1 || f.refundCount() != 1 {
 				t.Fatalf("pending %d, refunds %d", f.pendingCount(), f.refundCount())
 			}
 			f.wantLedger(late)
-			// Paddle repeats the adjustment, and sends it as updated too.
-			deliverOK(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
-			deliverOK(paddle.EventAdjustmentUpdated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
+			// Polar repeats the adjustment, and sends it as updated too.
+			deliverOK(polartest.EventAdjustmentCreated, polartest.Adjustment("adj_late", "refund", true, "txn_late", 400))
+			deliverOK(polartest.EventAdjustmentUpdated, polartest.Adjustment("adj_late", "refund", true, "txn_late", 400))
 			if f.pendingCount() != 1 {
 				t.Fatalf("pending rows = %d, want 1", f.pendingCount())
 			}
@@ -98,16 +98,16 @@ func TestAdjustmentBeforePurchaseMatchesGrantFirst(t *testing.T) {
 			// in the same transaction. Check right after it: a later repeat
 			// delivery goes through the existing-grant path and could otherwise
 			// hide a skipped drain on the new-grant path.
-			deliverOK(paddle.EventTransactionCompleted, data)
+			deliverOK(polar.EventOrderPaid, data)
 			f.wantLedger(late, tc.want...)
 			if f.pendingCount() != 0 || f.refundCount() != 2 {
 				t.Fatalf("after the first payment: pending %d, refunds %d, want 0 and 2", f.pendingCount(), f.refundCount())
 			}
 			for range 2 {
-				deliverOK(paddle.EventTransactionCompleted, data)
+				deliverOK(polar.EventOrderPaid, data)
 			}
 			// Adjustments that follow the grant are no-ops.
-			deliverOK(paddle.EventAdjustmentUpdated, paddletest.Adjustment("adj_late", "refund", "approved", "txn_late", 400))
+			deliverOK(polartest.EventAdjustmentUpdated, polartest.Adjustment("adj_late", "refund", true, "txn_late", 400))
 
 			f.wantLedger(control, tc.want...)
 			f.wantLedger(late, tc.want...)
@@ -128,10 +128,10 @@ func TestPendingAdjustmentsKeepTheCapAndAccumulate(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_b", "refund", "approved", "txn_buy", 600))
+	f.webhook(polartest.EventAdjustmentCreated, polartest.Adjustment("adj_b", "refund", true, "txn_buy", 600))
 	f.clock.Advance(time.Second)
-	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_a", "chargeback", "approved", "txn_buy", 1000))
-	f.webhook(paddle.EventTransactionCompleted, purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
+	f.webhook(polartest.EventAdjustmentCreated, polartest.Adjustment("adj_a", "chargeback", true, "txn_buy", 1000))
+	f.webhook(polar.EventOrderPaid, purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
 	f.wantLedger(acct,
 		wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd},
 		wantEntry{LedgerRefund, -6 * usd, 4 * usd},
@@ -150,9 +150,9 @@ func TestPendingAdjustmentWithoutGrantHasNoEffect(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	// The unapproved adjustment is acknowledged with HTTP 200 and recorded as
-	// ignored, so Paddle does not redeliver it.
-	if _, result := f.webhookResultWithEventID(paddle.EventAdjustmentCreated,
-		paddletest.Adjustment("adj_wait", "refund", "pending_approval", "txn_other", 500)); result != webhookIgnored {
+	// ignored, so Polar does not redeliver it.
+	if _, result := f.webhookResultWithEventID(polartest.EventAdjustmentCreated,
+		polartest.Adjustment("adj_wait", "refund", false, "txn_other", 500)); result != webhookIgnored {
 		t.Fatalf("unapproved adjustment result %q, want %q", result, webhookIgnored)
 	}
 	if f.pendingCount() != 0 || f.refundCount() != 0 || f.balance(acct) != 0 {
@@ -160,19 +160,19 @@ func TestPendingAdjustmentWithoutGrantHasNoEffect(t *testing.T) {
 			f.pendingCount(), f.refundCount(), f.balance(acct))
 	}
 	f.wantLedger(acct)
-	f.webhook(paddle.EventAdjustmentUpdated, paddletest.Adjustment("adj_other", "refund", "approved", "txn_other", 500))
+	f.webhook(polartest.EventAdjustmentUpdated, polartest.Adjustment("adj_other", "refund", true, "txn_other", 500))
 	if f.pendingCount() != 1 {
 		t.Fatalf("pending rows = %d, want 1", f.pendingCount())
 	}
-	f.webhook(paddle.EventTransactionCompleted, purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
+	f.webhook(polar.EventOrderPaid, purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
 	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd})
 	if f.pendingCount() != 1 || f.refundCount() != 0 {
 		t.Fatalf("pending %d, refunds %d", f.pendingCount(), f.refundCount())
 	}
 	// A bad signature never stores or applies anything.
-	body := paddletest.Event("evt_forged", paddle.EventAdjustmentCreated, f.clock.Now(),
-		paddletest.Adjustment("adj_forged", "refund", "approved", "txn_buy", 1000))
-	if code := f.deliver(body, paddle.SignatureHeaderValue("wrong", f.clock.Now(), body)); code != http.StatusUnauthorized {
+	body := polartest.Event("evt_forged", polartest.EventAdjustmentCreated, f.clock.Now(),
+		polartest.Adjustment("adj_forged", "refund", true, "txn_buy", 1000))
+	if code := f.deliver(body, polartest.SignatureHeaders(polar.WebhookSecret("wrong"), f.clock.Now(), body)); code != http.StatusUnauthorized {
 		t.Fatal(code)
 	}
 	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd})
@@ -197,8 +197,8 @@ type signedDelivery struct {
 // a new event ID.
 func (f *fixture) signDelivery(eventType string, data any) signedDelivery {
 	f.t.Helper()
-	body := paddletest.Event(fmt.Sprintf("evt_%d", txnSeq.Add(1)), eventType, f.clock.Now(), data)
-	return signedDelivery{body: body, signature: paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)}
+	body := polartest.Event(fmt.Sprintf("evt_%d", txnSeq.Add(1)), eventType, f.clock.Now(), data)
+	return signedDelivery{body: body, signature: polartest.SignatureHeaders(whSecret, f.clock.Now(), body)}
 }
 
 // startDeliveryWorkers starts one worker for each delivery. The workers share
@@ -230,7 +230,7 @@ func TestOverlappingAdjustmentAndPurchaseApplyOnce(t *testing.T) {
 		txn := fmt.Sprintf("txn_race_%d", i)
 		adj := fmt.Sprintf("adj_race_%d", i)
 		pay := purchase(txn, acct, LedgerSubscriptionCredit, 1000)
-		refund := paddletest.Adjustment(adj, "refund", "approved", txn, 300)
+		refund := polartest.Adjustment(adj, "refund", true, txn, 300)
 		// Hold the purchase lock, which every delivery takes first, so that
 		// all four deliveries are open transactions that wait for it. The
 		// release then lets them run against each other.
@@ -238,10 +238,10 @@ func TestOverlappingAdjustmentAndPurchaseApplyOnce(t *testing.T) {
 			`SELECT pg_advisory_xact_lock(hashtextextended('paddle_credit_txn:' || $1::text, 0))`, txn)
 		// Two notifications of the adjustment and two of the payment.
 		workers := f.startDeliveryWorkers(t, []signedDelivery{
-			f.signDelivery(paddle.EventAdjustmentCreated, refund),
-			f.signDelivery(paddle.EventAdjustmentUpdated, refund),
-			f.signDelivery(paddle.EventTransactionCompleted, pay),
-			f.signDelivery(paddle.EventTransactionCompleted, pay),
+			f.signDelivery(polartest.EventAdjustmentCreated, refund),
+			f.signDelivery(polartest.EventAdjustmentUpdated, refund),
+			f.signDelivery(polar.EventOrderPaid, pay),
+			f.signDelivery(polar.EventOrderPaid, pay),
 		}, overlapDeliveryBudget, release)
 		f.waitForLockWaiters(deliveries)
 		release()
@@ -269,13 +269,13 @@ func TestOverlappingAdjustmentAndPurchaseApplyOnce(t *testing.T) {
 
 // TestPendingAdjustmentFailureRollsBackTheGrant makes the refund write fail
 // and checks that the grant, the refund, the ledger and the event record roll
-// back together, and that Paddle's retry commits one result.
+// back together, and that Polar's retry commits one result.
 func TestPendingAdjustmentFailureRollsBackTheGrant(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	telemetry := f.captureBillingTelemetry()
 	acct := f.account()
-	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_1", "refund", "approved", "txn_buy", 400))
+	f.webhook(polartest.EventAdjustmentCreated, polartest.Adjustment("adj_1", "refund", true, "txn_buy", 400))
 
 	if _, err := f.db.Pool.Exec(ctx(), `CREATE FUNCTION fail_refund() RETURNS trigger LANGUAGE plpgsql
 		AS $$ BEGIN RAISE EXCEPTION 'injected refund failure'; END $$`); err != nil {
@@ -286,9 +286,9 @@ func TestPendingAdjustmentFailureRollsBackTheGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := f.eventCount()
-	body := paddletest.Event("evt_pay", paddle.EventTransactionCompleted, f.clock.Now(),
+	body := polartest.Event("evt_pay", polar.EventOrderPaid, f.clock.Now(),
 		purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
-	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+	sig := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
 	if code := f.deliver(body, sig); code != http.StatusInternalServerError {
 		t.Fatalf("status %d, want 500", code)
 	}
@@ -322,7 +322,7 @@ func TestPendingAdjustmentFailureRollsBackTheGrant(t *testing.T) {
 	telemetry.wantGrants(t, grant)
 
 	// A different event ID for the same transaction also adds no grant.
-	if code := f.webhook(paddle.EventTransactionCompleted, purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000)); code != http.StatusOK {
+	if code := f.webhook(polar.EventOrderPaid, purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000)); code != http.StatusOK {
 		t.Fatalf("transaction replay status %d", code)
 	}
 	if got := f.balance(acct); got != 6*usd {
@@ -359,16 +359,16 @@ func TestPendingAdjustmentFixtureRejectsEarlierFailure(t *testing.T) {
 	f := newFixture(t)
 	telemetry := f.captureBillingTelemetry()
 	acct := f.account()
-	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_1", "refund", "approved", "txn_buy", 400))
+	f.webhook(polartest.EventAdjustmentCreated, polartest.Adjustment("adj_1", "refund", true, "txn_buy", 400))
 	if _, err := f.db.Pool.Exec(ctx(), `CREATE FUNCTION fail_grant() RETURNS trigger LANGUAGE plpgsql
 		AS $$ BEGIN RAISE EXCEPTION 'injected grant failure'; END $$;
 		CREATE TRIGGER fail_grant BEFORE INSERT ON credit_grants
 		FOR EACH ROW EXECUTE FUNCTION fail_grant()`); err != nil {
 		t.Fatal(err)
 	}
-	body := paddletest.Event("evt_pay", paddle.EventTransactionCompleted, f.clock.Now(),
+	body := polartest.Event("evt_pay", polar.EventOrderPaid, f.clock.Now(),
 		purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
-	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+	sig := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
 	if code := f.deliver(body, sig); code != http.StatusInternalServerError {
 		t.Fatalf("status %d, want 500", code)
 	}

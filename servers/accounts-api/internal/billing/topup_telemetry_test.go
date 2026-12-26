@@ -18,8 +18,8 @@ import (
 	otelattr "go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 type topUpMeasurement struct {
@@ -35,11 +35,11 @@ type topUpLog struct {
 	Kind             TopUpKind     `json:"kind"`
 	Reason           FailureReason `json:"reason"`
 	PreviousStatus   TopUpStatus   `json:"previous_status"`
-	TransactionID    string        `json:"paddle_transaction_id"`
+	TransactionID    string        `json:"provider_transaction_id"`
 	Amount           int64         `json:"amount_usd_micros"`
 	Failures         int           `json:"consecutive_failures"`
 	Outcome          string        `json:"outcome"`
-	PaddleErrorCode  string        `json:"paddle_error_code"`
+	PolarErrorCode   string        `json:"provider_error_code"`
 }
 
 func (c *billingTelemetryCapture) wantTopUps(t *testing.T, wantCounts map[topUpMeasurement]int64, wantLogs ...topUpLog) {
@@ -53,6 +53,13 @@ func (c *billingTelemetryCapture) wantTopUps(t *testing.T, wantCounts map[topUpM
 		}
 		switch log.Message {
 		case "billing_top_up_charge", "billing_top_up_failed", "billing_top_up_completed", "billing_auto_top_up_disabled":
+			if log.Message == "billing_top_up_charge" {
+				// The fake chooses the ID of the order.
+				if log.TransactionID == "" {
+					t.Error("the charge log names no order")
+				}
+				log.TransactionID = ""
+			}
 			gotLogs = append(gotLogs, log)
 		}
 	}
@@ -243,12 +250,12 @@ func TestTopUpCompletionObservationRequiresCommit(t *testing.T) {
 			if _, err := f.db.Pool.Exec(ctx(), tc.install); err != nil {
 				t.Fatal(err)
 			}
-			txnID := f.paddle.NewID("txn")
-			body := paddletest.Event("evt_top_up_completion", paddle.EventTransactionCompleted, f.clock.Now(),
-				paddletest.Transaction(paddletest.TransactionData{
-					ID: txnID, Origin: paddle.OriginSubscriptionCharge, TopUpID: id, SubtotalCents: 2500,
+			txnID := f.polar.NewID()
+			body := polartest.Event("evt_top_up_completion", polar.EventOrderPaid, f.clock.Now(),
+				polartest.Order(polartest.OrderData{
+					ID: txnID, BillingReason: polar.BillingReasonPurchase, ProductID: topUpProductID, TopUpID: id, SubtotalCents: 2500,
 				}))
-			sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+			sig := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
 			if code := f.deliver(body, sig); code != http.StatusInternalServerError {
 				t.Fatalf("failed delivery status = %d, want 500", code)
 			}
@@ -292,7 +299,7 @@ func TestTopUpAttemptSurvivesOutcomeRollback(t *testing.T) {
 	telemetry := f.captureBillingTelemetry()
 	acct := f.account()
 	f.activate(acct)
-	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadRequest, Code: paddle.CodePaymentDeclined})
+	f.polar.FailCharges(&polartest.Failure{Status: http.StatusPaymentRequired, Code: polar.CodePaymentFailed})
 	if _, err := f.db.Pool.Exec(ctx(), `ALTER TABLE top_ups ADD CONSTRAINT reject_failure CHECK (status <> 'failed') NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
@@ -302,18 +309,18 @@ func TestTopUpAttemptSurvivesOutcomeRollback(t *testing.T) {
 		t.Fatalf("charge error = %v, want the outcome write error", err)
 	}
 	wantStatuses(t, "after the outcome rollback", f.topUpStatuses(acct), "charging")
-	charges := f.paddle.Charges()
+	charges := f.polar.Charges()
 	if len(charges) != 1 {
-		t.Fatalf("Paddle calls = %d, want 1", len(charges))
+		t.Fatalf("Polar calls = %d, want 1", len(charges))
 	}
 	attemptLog := func(id string) topUpLog {
 		return topUpLog{
 			Message: "billing_top_up_charge", BillingAccountID: acct, TopUpID: id, Kind: TopUpManual,
-			Amount: 25 * usd, Outcome: "rejected", PaddleErrorCode: paddle.CodePaymentDeclined,
+			Amount: 25 * usd, Outcome: "rejected", PolarErrorCode: polar.CodePaymentFailed,
 		}
 	}
 	attempt := topUpMeasurement{"accounts_top_up_attempts", TopUpManual, "rejected"}
-	firstLog := attemptLog(paddletest.ChargeTopUpID(charges[0]))
+	firstLog := attemptLog(polartest.ChargeTopUpID(charges[0]))
 	telemetry.wantTopUps(t, map[topUpMeasurement]int64{attempt: 1}, firstLog)
 
 	if _, err := f.db.Pool.Exec(ctx(), `ALTER TABLE top_ups DROP CONSTRAINT reject_failure`); err != nil {
@@ -323,11 +330,11 @@ func TestTopUpAttemptSurvivesOutcomeRollback(t *testing.T) {
 	f.clock.Advance(time.Second)
 	wantConnectCode(t, "charge with committed outcome", f.manualTopUp(acct, anotherKey), connect.CodeFailedPrecondition)
 	wantConnectCode(t, "replay with committed outcome", f.manualTopUp(acct, anotherKey), connect.CodeFailedPrecondition)
-	charges = f.paddle.Charges()
+	charges = f.polar.Charges()
 	if len(charges) != 2 {
-		t.Fatalf("Paddle calls = %d, want 2", len(charges))
+		t.Fatalf("Polar calls = %d, want 2", len(charges))
 	}
-	id := paddletest.ChargeTopUpID(charges[1])
+	id := polartest.ChargeTopUpID(charges[1])
 	telemetry.wantTopUps(t, map[topUpMeasurement]int64{
 		attempt: 2,
 		{"accounts_top_up_results", TopUpManual, "failed"}: 1,

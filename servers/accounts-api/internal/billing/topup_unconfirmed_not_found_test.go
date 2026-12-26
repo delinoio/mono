@@ -10,28 +10,28 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // unconfirmedNotFoundCases are 404 answers to a one-time charge that do not
-// carry the Paddle code not_found, so they do not confirm that the
+// carry the Polar code not_found, so they do not confirm that the
 // subscription is missing (for example a proxy page or a route error).
 var unconfirmedNotFoundCases = []struct {
 	name string
 	set  func(f *fixture)
 }{
 	{"undecoded body", func(f *fixture) {
-		f.paddle.Respond("POST /subscriptions/", http.StatusNotFound, "Not Found")
+		f.polar.Respond("POST /v1/orders/0", http.StatusNotFound, "Not Found")
 	}},
 	{"other error code", func(f *fixture) {
-		f.paddle.Respond("POST /subscriptions/", http.StatusNotFound, `{"error":{"code":"route_not_found"}}`)
+		f.polar.Respond("POST /v1/orders/0", http.StatusNotFound, `{"error":"RouteNotFound"}`)
 	}},
 	{"empty error code", func(f *fixture) {
-		f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusNotFound})
+		f.polar.FailCharges(&polartest.Failure{Status: http.StatusNotFound})
 	}},
 	{"truncated body", func(f *fixture) {
-		f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusNotFound, Truncate: true})
+		f.polar.FailCharges(&polartest.Failure{Status: http.StatusNotFound, Truncate: true})
 	}},
 }
 
@@ -49,13 +49,13 @@ func countPaymentFailedEmails(t *testing.T, f *fixture) int {
 	return n
 }
 
-// wantChargeCount fails the test unless the fake Paddle server recorded
+// wantChargeCount fails the test unless the fake Polar server recorded
 // exactly want one-time charge requests. The fake records a charge request
 // before it returns a configured failure, so the count includes failed
 // attempts and catches both a skipped and a repeated attempt.
 func wantChargeCount(t *testing.T, f *fixture, when string, want int) {
 	t.Helper()
-	if n := len(f.paddle.Charges()); n != want {
+	if n := len(f.polar.Charges()); n != want {
 		t.Fatalf("charge requests %s = %d, want %d", when, n, want)
 	}
 }
@@ -116,18 +116,18 @@ func TestAutoTopUpUnconfirmedNotFoundStaysPending(t *testing.T) {
 	}
 }
 
-// A 404 with the Paddle code not_found confirms that the subscription is
+// A 404 with the Polar code not_found confirms that the subscription is
 // missing, which keeps its definitive manual and automatic behavior.
 func TestConfirmedNotFoundChargeKeepsDefinitiveFailure(t *testing.T) {
 	t.Parallel()
-	confirmed := &paddletest.Failure{Status: http.StatusNotFound, Code: paddle.CodeNotFound}
+	confirmed := &polartest.Failure{Status: http.StatusNotFound, Code: polar.CodeNotFound}
 
 	t.Run("manual", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		acct := f.account()
 		f.activate(acct)
-		f.paddle.FailCharges(confirmed)
+		f.polar.FailCharges(confirmed)
 
 		wantConnectCode(t, "first CreateTopUp", f.manualTopUp(acct, topUpKey), connect.CodeFailedPrecondition)
 		wantStatuses(t, "after the 404", f.topUpStatuses(acct), "failed:no_subscription")
@@ -144,7 +144,7 @@ func TestConfirmedNotFoundChargeKeepsDefinitiveFailure(t *testing.T) {
 		if res := f.deduct(acct, 25*usd); !res.AutoTopUpQueued {
 			t.Fatal("a deduction below the threshold queued no top-up")
 		}
-		f.paddle.FailCharges(confirmed)
+		f.polar.FailCharges(confirmed)
 
 		if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 			t.Fatal(err)
@@ -164,14 +164,14 @@ func TestClassifyChargeRequiresConfirmedNotFound(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
-		want paddle.Outcome
+		want polar.Outcome
 	}{
-		{"confirmed", &paddle.APIError{Status: http.StatusNotFound, Code: paddle.CodeNotFound}, paddle.OutcomeNotFound},
-		{"undecoded", &paddle.APIError{Status: http.StatusNotFound}, paddle.OutcomeUnknown},
-		{"other code", &paddle.APIError{Status: http.StatusNotFound, Code: "route_not_found"}, paddle.OutcomeUnknown},
-		{"rejected", &paddle.APIError{Status: http.StatusBadRequest, Code: paddle.CodePaymentDeclined}, paddle.OutcomeRejected},
-		{"gateway", &paddle.APIError{Status: http.StatusBadGateway}, paddle.OutcomeUnknown},
-		{"accepted", nil, paddle.OutcomeOK},
+		{"confirmed", &polar.APIError{Status: http.StatusNotFound, Code: polar.CodeNotFound}, polar.OutcomeNotFound},
+		{"undecoded", &polar.APIError{Status: http.StatusNotFound}, polar.OutcomeUnknown},
+		{"other code", &polar.APIError{Status: http.StatusNotFound, Code: "route_not_found"}, polar.OutcomeUnknown},
+		{"rejected", &polar.APIError{Status: http.StatusPaymentRequired, Code: polar.CodePaymentFailed}, polar.OutcomeRejected},
+		{"gateway", &polar.APIError{Status: http.StatusBadGateway}, polar.OutcomeUnknown},
+		{"accepted", nil, polar.OutcomeOK},
 	} {
 		if got := classifyCharge(tc.err); got != tc.want {
 			t.Errorf("%s: classifyCharge = %v, want %v", tc.name, got, tc.want)

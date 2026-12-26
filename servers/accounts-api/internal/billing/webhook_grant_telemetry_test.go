@@ -16,8 +16,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/metrics"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 type grantLog struct {
@@ -25,17 +25,17 @@ type grantLog struct {
 	BillingAccountID string     `json:"billing_account_id"`
 	GrantID          string     `json:"credit_grant_id"`
 	Source           LedgerKind `json:"source"`
-	TransactionID    string     `json:"paddle_transaction_id"`
+	TransactionID    string     `json:"provider_transaction_id"`
 	Amount           int64      `json:"amount_usd_micros"`
 	DebtPaid         int64      `json:"debt_paid_usd_micros"`
 	Balance          int64      `json:"balance_after_usd_micros"`
 }
 
-// webhookFailureLog is the part of a billing_paddle_webhook_failed record
+// webhookFailureLog is the part of a billing_provider_webhook_failed record
 // that wantWebhookFailure checks.
 type webhookFailureLog struct {
 	Message string `json:"msg"`
-	EventID string `json:"paddle_event_id"`
+	EventID string `json:"provider_event_id"`
 	Error   string `json:"error"`
 }
 
@@ -65,7 +65,7 @@ func (f *fixture) captureBillingTelemetry() *billingTelemetryCapture {
 	return capture
 }
 
-// wantWebhookFailure requires exactly one billing_paddle_webhook_failed log
+// wantWebhookFailure requires exactly one billing_provider_webhook_failed log
 // record for the event and requires its error to contain wantError. An HTTP
 // 500 alone cannot tell an injected failure from an earlier error, so a
 // fixture that injects a failure uses this to show that the failure fired.
@@ -78,7 +78,7 @@ func (c *billingTelemetryCapture) wantWebhookFailure(t failureReporter, eventID,
 		if err := dec.Decode(&log); err != nil {
 			t.Fatalf("decode billing log: %v", err)
 		}
-		if log.Message == "billing_paddle_webhook_failed" && log.EventID == eventID {
+		if log.Message == "billing_provider_webhook_failed" && log.EventID == eventID {
 			failures = append(failures, log)
 		}
 	}
@@ -95,12 +95,12 @@ func (c *billingTelemetryCapture) wantGrants(t *testing.T, entries ...LedgerEntr
 	var wantLogs, gotLogs []grantLog
 	wantCounts := map[LedgerKind]int64{}
 	for _, e := range entries {
-		if e.CreditGrantID == nil || e.PaddleTransactionID == nil {
+		if e.CreditGrantID == nil || e.ProviderTransactionID == nil {
 			t.Fatalf("grant ledger entry missing grant or transaction ID: %+v", e)
 		}
 		wantLogs = append(wantLogs, grantLog{
 			Message: "billing_credit_granted", BillingAccountID: e.BillingAccountID,
-			GrantID: *e.CreditGrantID, Source: e.Kind, TransactionID: *e.PaddleTransactionID,
+			GrantID: *e.CreditGrantID, Source: e.Kind, TransactionID: *e.ProviderTransactionID,
 			Amount: e.Amount, Balance: e.BalanceAfter,
 		})
 		wantCounts[e.Kind]++
@@ -156,9 +156,9 @@ func TestWebhookCommitFailureDoesNotReportGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body := paddletest.Event("evt_commit", paddle.EventTransactionCompleted, f.clock.Now(),
+	body := polartest.Event("evt_commit", polar.EventOrderPaid, f.clock.Now(),
 		purchase("txn_commit", acct, LedgerSubscriptionCredit, 1000))
-	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+	sig := polartest.SignatureHeaders(whSecret, f.clock.Now(), body)
 	if code := f.deliver(body, sig); code != http.StatusInternalServerError {
 		t.Fatalf("status %d, want 500", code)
 	}

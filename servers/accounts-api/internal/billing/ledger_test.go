@@ -29,16 +29,23 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 const (
-	usd      = MicrosPerUSD
-	priceID  = "pri_subscription"
-	product  = "pro_topup"
-	whSecret = "pdl_ntfset_secret"
+	usd                   = MicrosPerUSD
+	subscriptionProductID = "prod_subscription"
+	topUpProductID        = "prod_top_up"
 )
+
+var whSecret = polar.WebhookSecret("billing-webhook-secret-0123456789")
+
+// testOwner describes a billing account for StartSubscription.
+var testOwner = CheckoutOwner{
+	AccountName: "Test account",
+	Email:       func(context.Context) (string, error) { return "owner@example.com", nil },
+}
 
 // testClock is a settable clock.
 type testClock struct {
@@ -65,13 +72,13 @@ func (c *testClock) Set(t time.Time) {
 }
 
 type fixture struct {
-	t      *testing.T
-	s      *Service
-	db     *db.DB
-	clock  *testClock
-	paddle *paddletest.Server
-	email  *email.Fake
-	dir    *directory.Fake
+	t     *testing.T
+	s     *Service
+	db    *db.DB
+	clock *testClock
+	polar *polartest.Server
+	email *email.Fake
+	dir   *directory.Fake
 	// lastAccountSeq is the number in the user IDs of the newest account that
 	// account created. Tests run in parallel, so accountSeq itself can be
 	// ahead of this fixture.
@@ -87,24 +94,24 @@ func newFixture(t *testing.T) *fixture {
 func newFixtureOn(t *testing.T, database *db.DB) *fixture {
 	t.Helper()
 	f := &fixture{
-		t:      t,
-		db:     database,
-		clock:  &testClock{now: time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)},
-		paddle: paddletest.New(t),
-		email:  email.NewFake(),
-		dir:    directory.NewFake(),
+		t:     t,
+		db:    database,
+		clock: &testClock{now: time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC)},
+		polar: polartest.New(t),
+		email: email.NewFake(),
+		dir:   directory.NewFake(),
 	}
 	f.s = New(Config{
-		DB:                  database,
-		Paddle:              paddle.New(paddle.Config{BaseURL: f.paddle.URL, APIKey: paddletest.APIKey}),
-		Directory:           f.dir,
-		Email:               f.email,
-		Logger:              slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		Now:                 f.clock.Now,
-		WebhookSecret:       whSecret,
-		SubscriptionPriceID: priceID,
-		TopUpProductID:      product,
-		WebOrigin:           "https://accounts.example.test",
+		DB:                    database,
+		Polar:                 polar.New(polar.Config{BaseURL: f.polar.URL, AccessToken: polartest.AccessToken}),
+		Directory:             f.dir,
+		Email:                 f.email,
+		Logger:                slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		Now:                   f.clock.Now,
+		WebhookSecret:         whSecret,
+		SubscriptionProductID: subscriptionProductID,
+		TopUpProductID:        topUpProductID,
+		WebOrigin:             "https://accounts.example.test",
 	})
 	return f
 }
@@ -172,7 +179,7 @@ func (f *fixture) grant(accountID string, kind LedgerKind, amount int64) string 
 		}
 		now := f.s.timestamp()
 		id, _, err = f.s.addGrant(ctx(), tx, observations, acct, grantInput{
-			Kind: kind, Amount: amount, PaddleTransactionID: fmt.Sprintf("txn_test_%d", txnSeq.Add(1)),
+			Kind: kind, Amount: amount, ProviderTransactionID: fmt.Sprintf("txn_test_%d", txnSeq.Add(1)),
 			ExpireTime: GrantExpireTime(now),
 		}, now)
 		return err
@@ -507,7 +514,7 @@ func TestLedgerExpiry(t *testing.T) {
 		wantEntry{LedgerUsage, -4 * usd, 31 * usd},
 		wantEntry{LedgerExpiry, -6 * usd, 25 * usd},
 	)
-	if e := f.ledger(acct)[3]; e.CreditGrantID == nil || *e.CreditGrantID != old || e.PaddleTransactionID != nil {
+	if e := f.ledger(acct)[3]; e.CreditGrantID == nil || *e.CreditGrantID != old || e.ProviderTransactionID != nil {
 		t.Fatalf("expiry entry %+v", e)
 	}
 
@@ -1022,16 +1029,17 @@ func TestInlineExpiryAboveThresholdQueuesNoLowBalance(t *testing.T) {
 	f.wantLowBalance(acct, 0, false)
 }
 
-// activate gives the billing account an active Paddle subscription.
+// activate gives the billing account an active Polar subscription.
 func (f *fixture) activate(accountID string) string {
 	f.t.Helper()
-	subID := f.paddle.NewID("sub")
-	f.paddle.SetSubscription(paddle.Subscription{ID: subID, Status: paddle.SubscriptionStatusActive})
+	subID := f.polar.NewID()
+	f.polar.SetSubscription(polar.Subscription{ID: subID, Status: polar.SubscriptionStatusActive})
+	customerID := f.polar.NewID()
 	f.tx(func(tx pgx.Tx) error {
-		if err := recordPaddleSubscription(ctx(), tx, subID, accountID, f.s.timestamp()); err != nil {
+		if err := recordProviderSubscription(ctx(), tx, subID, accountID, f.s.timestamp()); err != nil {
 			return err
 		}
-		return saveSubscription(ctx(), tx, accountID, Subscription{Status: SubscriptionActive, PaddleSubscriptionID: subID}, "", f.s.timestamp())
+		return saveSubscription(ctx(), tx, accountID, Subscription{Status: SubscriptionActive, ProviderSubscriptionID: subID}, customerID, f.s.timestamp())
 	})
 	return subID
 }
@@ -1048,8 +1056,8 @@ func (f *fixture) enableAutoTopUp(accountID string, threshold, amount, limit int
 // status.
 func (f *fixture) webhook(eventType string, data any) int {
 	f.t.Helper()
-	body := paddletest.Event(fmt.Sprintf("evt_%d", txnSeq.Add(1)), eventType, f.clock.Now(), data)
-	return f.deliver(body, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body))
+	body := polartest.Event(fmt.Sprintf("evt_%d", txnSeq.Add(1)), eventType, f.clock.Now(), data)
+	return f.deliver(body, polartest.SignatureHeaders(whSecret, f.clock.Now(), body))
 }
 
 func (f *fixture) deliver(body []byte, signature string) int {
@@ -1063,9 +1071,9 @@ func (f *fixture) deliver(body []byte, signature string) int {
 // that waits for a lock.
 func (f *fixture) deliverContext(reqCtx context.Context, body []byte, signature string) int {
 	f.t.Helper()
-	req, _ := http.NewRequestWithContext(reqCtx, http.MethodPost, "/webhooks/paddle", bytes.NewReader(body))
+	req, _ := http.NewRequestWithContext(reqCtx, http.MethodPost, "/webhooks/polar", bytes.NewReader(body))
 	if signature != "" {
-		req.Header.Set(paddle.SignatureHeader, signature)
+		polartest.SetSignature(req.Header, signature)
 	}
 	rec := httptest.NewRecorder()
 	f.s.WebhookHandler().ServeHTTP(rec, req)
@@ -1074,10 +1082,10 @@ func (f *fixture) deliverContext(reqCtx context.Context, body []byte, signature 
 
 // completeCharges answers every recorded charge that has no completion yet
 // with a completed transaction webhook.
-func (f *fixture) completeCharge(charge paddletest.Request, cents int64) {
+func (f *fixture) completeCharge(charge polartest.Request, cents int64) {
 	f.t.Helper()
-	if code := f.webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-		ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge, TopUpID: paddletest.ChargeTopUpID(charge),
+	if code := f.webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+		ID: f.polar.NewID(), BillingReason: polar.BillingReasonPurchase, ProductID: topUpProductID, TopUpID: polartest.ChargeTopUpID(charge),
 		SubtotalCents: cents, TaxCents: cents / 10,
 	})); code != http.StatusOK {
 		f.t.Fatalf("webhook status %d", code)
@@ -1117,8 +1125,8 @@ func TestAutoTopUpMonthlyCap(t *testing.T) {
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	charges := f.paddle.Charges()
-	if len(charges) != 1 || paddletest.ChargeAmountCents(charges[0]) != "2500" {
+	charges := f.polar.Charges()
+	if len(charges) != 1 || polartest.ChargeAmountCents(charges[0]) != "2500" {
 		t.Fatalf("charges = %+v", charges)
 	}
 	// The credit arrives only with the verified webhook.
@@ -1138,7 +1146,7 @@ func TestAutoTopUpMonthlyCap(t *testing.T) {
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	f.completeCharge(f.paddle.Charges()[1], 2500)
+	f.completeCharge(f.polar.Charges()[1], 2500)
 	mtd, err := MonthToDate(ctx(), f.db.Pool, acct, f.clock.Now())
 	if err != nil || mtd != 50*usd {
 		t.Fatalf("month to date = %d, %v", mtd, err)
@@ -1171,7 +1179,7 @@ func TestAutoTopUpShutoffAfterTwoFailures(t *testing.T) {
 	acct := f.account()
 	f.activate(acct)
 	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
-	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadRequest, Code: paddle.CodePaymentDeclined})
+	f.polar.FailCharges(&polartest.Failure{Status: http.StatusPaymentRequired, Code: polar.CodePaymentFailed})
 
 	f.deduct(acct, usd)
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
@@ -1209,7 +1217,7 @@ func TestAutoTopUpShutoffAfterTwoFailures(t *testing.T) {
 		t.Fatalf("emails = %v", kinds)
 	}
 	// Re-enabling automatic top-ups clears the failure count.
-	f.paddle.FailCharges(nil)
+	f.polar.FailCharges(nil)
 	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
 	st, _ = loadSettings(ctx(), f.db.Pool, acct)
 	if !st.AutoEnabled || st.ConsecutiveFailures != 0 {
@@ -1224,16 +1232,20 @@ func TestAutoTopUpPastDueAndTimeout(t *testing.T) {
 	subID := f.activate(acct)
 	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
 
-	// Paddle rejects charges of a past_due subscription: a failed top-up.
-	f.paddle.SetSubscription(paddle.Subscription{ID: subID, Status: paddle.SubscriptionStatusPastDue})
+	// A past_due subscription is not charged: a failed top-up.
+	f.webhook("subscription.past_due", map[string]any{"id": subID, "status": "past_due", "modified_at": f.clock.Now()})
 	f.deduct(acct, usd)
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
+	if n := len(f.polar.Charges()); n != 0 {
+		t.Fatalf("charges of a past_due subscription = %d, want 0", n)
+	}
 	// A charge whose result is unknown waits for the webhook, then times out
 	// and counts as the second failure.
-	f.paddle.SetSubscription(paddle.Subscription{ID: subID, Status: paddle.SubscriptionStatusActive})
-	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway"})
+	f.webhook("subscription.active", map[string]any{"id": subID, "status": "active", "modified_at": f.clock.Now().Add(time.Second)})
+	f.polar.FailCharges(&polartest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway"})
+	f.polar.Fail("GET /v1/orders/", &polartest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
 	f.deduct(acct, usd)
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
@@ -1256,9 +1268,9 @@ func TestAutoTopUpPastDueAndTimeout(t *testing.T) {
 		t.Fatalf("after timeout: AutoEnabled = %t, ConsecutiveFailures = %d, want false and 2", st.AutoEnabled, st.ConsecutiveFailures)
 	}
 	// A late webhook still adds the credit and completes the top-up.
-	charges := f.paddle.Charges()
+	charges := f.polar.Charges()
 	if len(charges) == 0 {
-		t.Fatal("no Paddle charge was recorded for the unknown top-up")
+		t.Fatal("no Polar charge was recorded for the unknown top-up")
 	}
 	f.completeCharge(charges[len(charges)-1], 2500)
 	if got := f.topUpStatuses(acct); len(got) != 2 || got[1] != "completed" || f.balance(acct) != 23*usd {
@@ -1284,15 +1296,15 @@ func (f *fixture) updateAutoTopUp(accountID string, enabled bool, threshold, amo
 }
 
 // wantObsoleteTopUp checks that the only top-up was closed as obsolete
-// without a Paddle call, did not count as a failed automatic top-up and sent
+// without a Polar call, did not count as a failed automatic top-up and sent
 // no email.
 func (f *fixture) wantObsoleteTopUp(accountID string) {
 	f.t.Helper()
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		f.t.Fatal(err)
 	}
-	if charges := f.paddle.Charges(); len(charges) != 0 {
-		f.t.Fatalf("an obsolete top-up called Paddle: %+v", charges)
+	if charges := f.polar.Charges(); len(charges) != 0 {
+		f.t.Fatalf("an obsolete top-up called Polar: %+v", charges)
 	}
 	if got := f.topUpStatuses(accountID); len(got) != 1 || got[0] != "failed:settings_changed" {
 		f.t.Fatalf("top-ups = %v", got)
@@ -1353,7 +1365,7 @@ func TestPendingAutoTopUpClosedWhenCapLowered(t *testing.T) {
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	f.completeCharge(f.paddle.Charges()[0], 2500)
+	f.completeCharge(f.polar.Charges()[0], 2500)
 	if res := f.deduct(acct, 20*usd); !res.AutoTopUpQueued {
 		t.Fatal("second top-up not queued")
 	}
@@ -1363,7 +1375,7 @@ func TestPendingAutoTopUpClosedWhenCapLowered(t *testing.T) {
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(f.paddle.Charges()); n != 1 {
+	if n := len(f.polar.Charges()); n != 1 {
 		t.Fatalf("charges = %d, want only the first", n)
 	}
 	if got := f.topUpStatuses(acct); len(got) != 2 || got[0] != "completed" || got[1] != "failed:settings_changed" {
@@ -1391,8 +1403,8 @@ func TestPendingAutoTopUpStillValidChargesOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	charges := f.paddle.Charges()
-	if len(charges) != 1 || paddletest.ChargeAmountCents(charges[0]) != "2500" {
+	charges := f.polar.Charges()
+	if len(charges) != 1 || polartest.ChargeAmountCents(charges[0]) != "2500" {
 		t.Fatalf("charges = %+v", charges)
 	}
 	if got := f.topUpStatuses(acct); len(got) != 1 || got[0] != "charged" {
@@ -1406,8 +1418,8 @@ func TestSubmittedAutoTopUpSurvivesSettingsChange(t *testing.T) {
 	acct := f.account()
 	subID := f.activate(acct)
 	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
-	f.paddle.SetSubscription(paddle.Subscription{ID: subID, Status: paddle.SubscriptionStatusActive})
-	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway"})
+	f.polar.SetSubscription(polar.Subscription{ID: subID, Status: polar.SubscriptionStatusActive})
+	f.polar.FailCharges(&polartest.Failure{Status: http.StatusBadGateway, Code: "bad_gateway"})
 	f.deduct(acct, usd)
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
@@ -1423,7 +1435,7 @@ func TestSubmittedAutoTopUpSurvivesSettingsChange(t *testing.T) {
 	if got := f.topUpStatuses(acct); len(got) != 1 || got[0] != "unknown" {
 		t.Fatalf("top-ups after the settings change = %v", got)
 	}
-	charges := f.paddle.Charges()
+	charges := f.polar.Charges()
 	f.completeCharge(charges[len(charges)-1], 2500)
 	if got := f.topUpStatuses(acct); got[0] != "completed" {
 		t.Fatalf("top-ups after the webhook = %v", got)
@@ -1434,7 +1446,7 @@ func autoSettings(enabled bool, threshold, amount, limit int64) *accountsv1.Auto
 	return &accountsv1.AutoTopUpSettings{Enabled: enabled, ThresholdUsdMicros: threshold, AmountUsdMicros: amount, MonthlyCapUsdMicros: limit}
 }
 
-// A 429 whose body breaks while it is read is still a 429: Paddle did not
+// A 429 whose body breaks while it is read is still a 429: Polar did not
 // process the charge, so the manual top-up is removed and the same
 // idempotency key charges again.
 func TestManualTopUpUnreadableRateLimitCanBeRetried(t *testing.T) {
@@ -1447,25 +1459,25 @@ func TestManualTopUpUnreadableRateLimitCanBeRetried(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.paddle.FailCharges(&paddletest.Failure{Status: http.StatusTooManyRequests, Truncate: true})
+	f.polar.FailCharges(&polartest.Failure{Status: http.StatusTooManyRequests, Truncate: true})
 
-	err = f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, authorize, nil, nil)
+	_, err = f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, authorize, nil, nil)
 	if connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Fatalf("CreateTopUp with an unreadable 429 = %v, want unavailable", err)
 	}
 	if got := f.topUpStatuses(acct); len(got) != 0 {
 		t.Fatalf("top-ups after the unreadable 429 = %v, want none", got)
 	}
-	if len(f.paddle.Charges()) != 1 {
-		t.Fatalf("charges = %d, want 1", len(f.paddle.Charges()))
+	if len(f.polar.Charges()) != 1 {
+		t.Fatalf("charges = %d, want 1", len(f.polar.Charges()))
 	}
 
-	f.paddle.FailCharges(nil)
-	if err := f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, authorize, nil, nil); err != nil {
+	f.polar.FailCharges(nil)
+	if _, err := f.s.CreateTopUp(ctx(), acct, "owner-1", key, 25*usd, authorize, nil, nil); err != nil {
 		t.Fatalf("retry with the same key = %v", err)
 	}
-	if len(f.paddle.Charges()) != 2 {
-		t.Fatalf("charges after the retry = %d, want 2", len(f.paddle.Charges()))
+	if len(f.polar.Charges()) != 2 {
+		t.Fatalf("charges after the retry = %d, want 2", len(f.polar.Charges()))
 	}
 	if got := f.topUpStatuses(acct); len(got) != 1 || got[0] != "charged" {
 		t.Fatalf("top-ups after the retry = %v", got)

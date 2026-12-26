@@ -34,11 +34,11 @@ const (
 	DefaultLowBalanceThresholdUSDMicros = 10 * MicrosPerUSD
 )
 
-// ErrAmountOverflow is returned for a Paddle amount that does not fit in
+// ErrAmountOverflow is returned for a Polar amount that does not fit in
 // micro-USD.
 var ErrAmountOverflow = errors.New("amount does not fit in micro-USD")
 
-// CentsToMicros converts a Paddle amount in whole USD cents to micro-USD by
+// CentsToMicros converts a Polar amount in whole USD cents to micro-USD by
 // multiplying by 10,000. The conversion is exact; it happens only at the
 // payment boundary.
 func CentsToMicros(cents int64) (int64, error) {
@@ -49,7 +49,7 @@ func CentsToMicros(cents int64) (int64, error) {
 }
 
 // MicrosToCents converts an amount that is a whole number of cents. ok is
-// false for any other amount, which Paddle cannot charge.
+// false for any other amount, which Polar cannot charge.
 func MicrosToCents(micros int64) (cents int64, ok bool) {
 	if micros%MicrosPerCent != 0 {
 		return 0, false
