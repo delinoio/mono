@@ -90,14 +90,6 @@ type Org struct {
 	CreateResponseRewrite func(*ownsandv1.Sandbox) *ownsandv1.Sandbox
 	// GetError, when set, is returned by GetSandbox for existing sandboxes.
 	GetError error
-	// GetSandboxErrors maps a sandbox ID to the error GetSandbox returns for
-	// that sandbox only, so a test can fail the status read of one sandbox
-	// without affecting a replacement the system creates meanwhile. It takes
-	// precedence over GetError.
-	GetSandboxErrors map[string]error
-	// AttachError, when set, is returned by AttachExec before the sandbox is
-	// looked up, as OwnSand's billing enforcement does.
-	AttachError error
 	// DeleteError, when set, is the error of the next DeleteSandbox calls
 	// (for example a transient OwnSand failure).
 	DeleteError error
@@ -114,8 +106,6 @@ type Org struct {
 	// test can delay a successful return past the relay cutoff. It runs
 	// without the fake lock.
 	OnFileReadDone func(context.Context, ownsand.FileReadParams)
-	// OnFileWriteFinish runs before finalizing a file write, without the fake lock.
-	OnFileWriteFinish func(context.Context, ownsand.FileWriteParams) error
 	// StartRunning makes new sandboxes RUNNING at once (the default);
 	// false keeps them CREATING until the test calls SetRunning.
 	StartRunning bool
@@ -329,17 +319,6 @@ func (f *Fake) File(orgID, sandboxID, path string) ([]byte, bool) {
 	defer f.mu.Unlock()
 	b, ok := f.orgs[orgID].sandboxes[sandboxID].files[path]
 	return append([]byte(nil), b...), ok
-}
-
-// Files returns copies of every guest file of a sandbox by path.
-func (f *Fake) Files(orgID, sandboxID string) map[string][]byte {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := map[string][]byte{}
-	for p, b := range f.orgs[orgID].sandboxes[sandboxID].files {
-		out[p] = append([]byte(nil), b...)
-	}
-	return out
 }
 
 // SetFile writes a guest file of a sandbox.
@@ -606,9 +585,6 @@ func (c *client) GetSandbox(ctx context.Context, sandboxID string) (*ownsandv1.S
 		return nil, err
 	}
 	defer c.f.mu.Unlock()
-	if err := o.GetSandboxErrors[sandboxID]; err != nil {
-		return nil, err
-	}
 	if o.GetError != nil {
 		return nil, o.GetError
 	}
@@ -752,20 +728,6 @@ func (c *client) Exec(ctx context.Context, sandboxID string, p ownsand.ExecParam
 }
 
 func (c *client) AttachExec(ctx context.Context, sandboxID, execID string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
-	c.f.mu.Lock()
-	// Read AttachError while f.mu is held: Fake.Update may replace it
-	// concurrently, so the field must not be dereferenced after the unlock.
-	var attachErr error
-	if o, err := c.lookupOrg(); err == nil {
-		attachErr = o.AttachError
-	}
-	if attachErr != nil {
-		c.f.calls["AttachExec"]++
-	}
-	c.f.mu.Unlock()
-	if attachErr != nil {
-		return nil, attachErr
-	}
 	if err := c.running("AttachExec", sandboxID); err != nil {
 		return nil, err
 	}
@@ -974,25 +936,10 @@ func (w *fileWrite) send(ctx context.Context, offset int64, data []byte, finish 
 	f := w.c.f
 	f.mu.Lock()
 	f.calls["WriteFile"]++
-	org, s, fw, err := w.writeTarget(ctx, offset, len(data))
+	_, s, fw, err := w.writeTarget(ctx, offset, len(data))
 	if err != nil {
 		f.mu.Unlock()
 		return nil, err
-	}
-	if hook := org.OnFileWriteFinish; finish != nil && hook != nil {
-		f.mu.Unlock()
-		p := w.p
-		p.BindingSalt = bytes.Clone(p.BindingSalt)
-		if err := hook(ctx, p); err != nil {
-			return nil, err
-		}
-		f.mu.Lock()
-		// The write target can change while the hook runs without the lock.
-		_, s, fw, err = w.writeTarget(ctx, offset, len(data))
-		if err != nil {
-			f.mu.Unlock()
-			return nil, err
-		}
 	}
 	defer f.mu.Unlock()
 	if fw == nil {
