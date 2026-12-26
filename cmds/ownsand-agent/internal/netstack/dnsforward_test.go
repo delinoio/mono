@@ -696,25 +696,33 @@ func TestGatewayForwardDNSSEC(t *testing.T) {
 	}
 }
 
-// Closing the network ends a forwarded query that waits for a silent host
-// nameserver, and Close does not wait for the exchange timeout.
+// Closing the network cancels a forwarded query that waits for a silent host
+// nameserver, so Close does not wait for the exchange timeout.
 func TestNetworkCloseCancelsForwardedQuery(t *testing.T) {
 	t.Parallel()
 	host := startFakeHostDNS(t)
 	n, g := forwardNetwork(t, func() []string { return []string{host.addr} })
 	c := g.dialUDP(t, n.opts.Link.Gateway.String()+":53")
+	// The exchange starts after this time and its socket deadline is
+	// dnsAttemptTimeout later, so an exchange that ends before
+	// sent+dnsAttemptTimeout was canceled.
+	sent := time.Now()
 	if _, err := c.Write(packQuery(t, 0x30, "silent.test.", dnsmessage.TypeSOA, 0)); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the host nameserver to receive the query", func() bool { return host.udp.Load() == 1 })
-	closed := make(chan struct{})
+	ended := make(chan time.Duration, 1)
 	go func() {
 		n.Close()
-		close(closed)
+		n.dnsFwd.wg.Wait()
+		ended <- time.Since(sent)
 	}()
 	select {
-	case <-closed:
-	case <-time.After(4 * time.Second):
+	case elapsed := <-ended:
+		if elapsed >= dnsAttemptTimeout {
+			t.Fatalf("the forwarded exchange ended %v after the query, want less than its %v socket deadline", elapsed, dnsAttemptTimeout)
+		}
+	case <-time.After(2 * dnsAttemptTimeout):
 		t.Fatal("Close did not return while a forwarded DNS query was pending")
 	}
 }
