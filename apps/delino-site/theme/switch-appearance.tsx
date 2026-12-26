@@ -1,4 +1,7 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// Adapted from the Rspress 2.1.6 SwitchAppearance.
+// Copyright (c) 2023-present Bytedance, Inc. and its affiliates.
+// See ../i18n/RSPRESS-LICENSE.
 import {
   useContext,
   useLayoutEffect,

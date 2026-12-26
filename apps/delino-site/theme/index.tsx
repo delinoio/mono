@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0 AND MIT
-// Includes the Markdown home layout adapted from Rspress 2.1.3 HomeLayout.
+// Includes the Markdown home layout adapted from the Rspress 2.1.6 HomeLayout.
 // Copyright (c) 2023-present Bytedance, Inc. and its affiliates.
 // See ../i18n/RSPRESS-LICENSE.
 // Keep the site stylesheets first, as before the `Link` override, so the
