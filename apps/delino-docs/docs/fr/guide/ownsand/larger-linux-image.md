@@ -1,6 +1,6 @@
 # Images Linux plus volumineuses
 
-La petite image Linux de base ne contient ni gestionnaire de paquets ni bibliothèques partagées. Cette page vous explique comment créer un système de fichiers racine à partir d’une distribution Linux, avec les paquets de votre choix, et l’installer sur un appareil. [SandRun](/fr/guide/sandrun) nécessite une telle image.
+La petite image Linux de base ne contient ni gestionnaire de paquets ni bibliothèques partagées. Cette page vous explique comment créer un système de fichiers racine à partir d’une distribution Linux, avec les paquets de votre choix, et l’installer sur un appareil. [SandRun](/fr/guide/sandrun) a besoin d’une image de ce type.
 
 Vous créez uniquement le fichier `rootfs.ext4`. Le noyau reste le fichier `vmlinux` de la petite image.
 
@@ -12,13 +12,13 @@ Vous créez uniquement le fichier `rootfs.ext4`. Le noyau reste le fichier `vmli
 - Un fichier ordinaire `/etc/resolv.conf`, et non un lien symbolique. L’utilitaire invité y inscrit le serveur de noms à chaque démarrage.
 - Une entrée pour `localhost` dans `/etc/hosts`.
 
-L’exemple remplit toutes ces conditions. Il ne nécessite pas de droits root sur votre ordinateur.
+L’exemple de cette page remplit toutes ces conditions et ne nécessite pas de droits root sur votre ordinateur.
 
 ## Avant de commencer
 
 Vous avez besoin de Git, de Docker et de Go 1.26 ou version ultérieure. Si l’appareil ne dispose pas encore d’une image Linux, commencez par [créer la petite image](/fr/guide/ownsand/base-images#linux-image) et l’installer. Vous aurez besoin de son fichier `vmlinux`.
 
-Les commandes utilisent `amd64`. Pour un appareil `arm64`, remplacez `amd64` dans chaque commande.
+Les commandes utilisent `amd64`. Pour un appareil `arm64`, remplacez `amd64` par `arm64` dans chaque commande.
 
 ## 1. Compiler l’utilitaire invité {#build-the-guest-helper}
 
@@ -79,7 +79,7 @@ Le fichier obtenu est `out/rootfs.ext4`. Si `mkfs.ext4` affiche le message `Coul
 docker build --platform linux/amd64 --build-arg IMAGE_SIZE=8G --output type=local,dest=out .
 ```
 
-`IMAGE_SIZE` correspond également à la taille minimale du disque d’un bac à sable créé à partir de cette image. Gardez cette valeur aussi basse que possible. Le système de fichiers de chaque bac à sable s’étend jusqu’à atteindre la taille de disque demandée.
+`IMAGE_SIZE` correspond également à la taille minimale du disque d’un bac à sable créé à partir de cette image. Choisissez donc une petite valeur. Le système de fichiers de chaque bac à sable s’étend jusqu’à atteindre la taille de disque demandée.
 
 ## 4. Installer l’image sur l’appareil {#install-the-image}
 
@@ -110,7 +110,7 @@ La sortie indique le nom de la distribution, un système de fichiers racine d’
 ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
-Si le bac à sable se retrouve dans l’état `failed`, consultez la section [Dépannage](/fr/guide/ownsand/troubleshooting#create-failed).
+Si le bac à sable se retrouve dans l’état `failed`, consultez la page [Dépannage](/fr/guide/ownsand/troubleshooting#create-failed).
 
 ## Différences par rapport à un système installé
 
@@ -122,7 +122,7 @@ Si le bac à sable se retrouve dans l’état `failed`, consultez la section [D�
 
 ## Ajouter des outils ultérieurement
 
-Vous disposez de deux méthodes pour ajouter des outils :
+Il existe deux façons d’ajouter des outils :
 
 - **Modifiez le Dockerfile** et installez la nouvelle image. Utilisez cette méthode pour les outils dont tous les bacs à sable ont besoin. Vous pouvez répéter la procédure de création de l’image.
 - **Créez un modèle.** Créez un bac à sable, installez les outils avec `ownsand sandbox exec`, prenez un instantané et créez un [modèle](/fr/guide/ownsand/snapshots-and-templates). Vous n’avez pas besoin d’accéder à l’appareil pour cela.

@@ -17,7 +17,7 @@
 - Linux 和 macOS 沙箱在所有能运行它们的设备上都支持这两种模式。
 - 如果代码不得向外发送数据，或者你需要包含[内存状态](/zh-Hans/guide/ownsand/snapshots-and-templates#contents)的快照，请使用 `none`。
 
-OwnSand 不提供地址允许列表。如果沙箱只能访问某些服务，请在设备外部使用你自己的代理或防火墙。
+你无法指定允许访问的地址列表。如果沙箱只能访问某些服务，请在设备外部使用你自己的代理服务器或防火墙。
 
 ## 出站模式下沙箱无法访问的目标 {#blocked}
 
@@ -29,9 +29,9 @@ OwnSand 会阻止每个沙箱访问以下目标：
 - 设备直接连接或通过非默认路由访问的所有网络，包括本地网络和 VPN 后面的网络，
 - 所有其他沙箱。
 
-上述限制也涵盖 `169.254.169.254` 等云元数据地址。如果设备的路由发生变化，OwnSand 会相应调整规则。OwnSand 每 30 秒检查一次路由。
+`169.254.169.254` 等云元数据地址同样会被阻止。如果设备的路由发生变化，OwnSand 会更新规则。路由每 30 秒检查一次。
 
-如果 VPN 将设备的所有流量都通过隧道传输，沙箱仍可访问互联网。此时，沙箱也会使用该隧道。
+即使 VPN 让设备的所有流量都经过隧道，沙箱仍可访问互联网。此时，沙箱也会使用该隧道。
 
 **DNS：** 沙箱通过 OwnSand 提供的 DNS 服务使用设备的域名服务器。因此，沙箱可以解析你所在网络的内部域名，但无法连接到私有地址。
 
@@ -48,7 +48,7 @@ CLI 和 SDK 使用两种连接：
 
 传输数据时，CLI 和 SDK 会先尝试直接连接到设备。直连使用基于 UDP 的 WebRTC 数据通道，数据在你的计算机与设备之间加密传输。双方都使用 OwnSand 的 STUN 服务来确定各自的公网地址。在大多数网络中，无需开放入站端口。
 
-如果直连失败，CLI 和 SDK 会使用中继。中继通过 HTTPS 经由 Delino 服务器转发数据。在此传输路径上，Delino 可以处理数据，但不会存储数据或将其写入日志。中继[按 GiB 计费](/zh-Hans/guide/accounts-billing/prices)。要禁止使用中继，请设置 `OWNSAND_TRANSPORT=peer-to-peer`。
+如果直连失败，CLI 和 SDK 会使用中继。中继通过 HTTPS 经由 Delino 服务器转发数据。在此传输路径上，Delino 可以处理数据，但不会存储数据或将其写入日志。中继[按 GiB 计费](/zh-Hans/guide/accounts-billing/prices)。如果不想使用中继，请设置 `OWNSAND_TRANSPORT=peer-to-peer`。
 
 ## 防火墙规则 {#firewall}
 
@@ -75,9 +75,9 @@ CLI 和 SDK 使用两种连接：
 
 如果你阻止 UDP，所有功能仍可通过中继正常使用。如果设备和计算机位于同一网络，且两者之间允许 UDP 通信，数据就不会离开该网络。
 
-**必须支持 HTTP/2。** 从设备到 `ownsand-relay.api.delino.io` 的连接必须全程使用 HTTP/2。如果代理会解密 TLS 流量且仅支持 HTTP/1.1，连接就无法正常工作，设备将一直处于离线状态。
+**必须支持 HTTP/2。** 从设备到 `ownsand-relay.api.delino.io` 的连接必须全程使用 HTTP/2。如果代理服务器会解密 TLS 流量且仅支持 HTTP/1.1，连接就无法建立，设备将一直处于离线状态。
 
 ## 后续步骤
 
 - [安全与数据](/zh-Hans/guide/ownsand/security)：OwnSand 的各个组件可以看到哪些数据。
-- [故障排查](/zh-Hans/guide/ownsand/troubleshooting)：如何排查连接失败的问题。
+- [故障排除](/zh-Hans/guide/ownsand/troubleshooting)：如何排查连接失败的问题。

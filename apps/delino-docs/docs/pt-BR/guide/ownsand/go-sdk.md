@@ -1,6 +1,6 @@
 # SDK para Go
 
-O SDK para Go oferece a um programa em Go as mesmas funções da CLI: criar sandboxes, executar comandos, copiar arquivos e consultar dispositivos e snapshots. Ele usa a Licença Apache 2.0.
+Com o SDK para Go, um programa em Go pode fazer o mesmo que a CLI: criar sandboxes, executar comandos, copiar arquivos e consultar dispositivos e snapshots. O SDK usa a Licença Apache 2.0.
 
 Há um SDK para TypeScript no repositório de código-fonte, mas ele não está publicado no npm nesta versão.
 
@@ -34,7 +34,7 @@ Sem opções, o cliente lê a chave de API de `OWNSAND_API_KEY` e o ID da organi
 | `HTTPClient`     | cliente do SDK                  | Seu próprio `*http.Client`                                                 |
 | `BaseURL`        | `https://ownsand.api.delino.io` | Endereço da API do OwnSand                                                 |
 
-Um cliente é seguro para uso concorrente. Crie um para o seu programa.
+Um cliente é seguro para uso concorrente. Crie um cliente para o seu programa.
 
 O SDK não lê `OWNSAND_TRANSPORT`. Apenas a CLI faz isso.
 
@@ -133,11 +133,11 @@ O programa exibe `hello` e a arquitetura do sandbox.
 
 ## Sandboxes {#sandboxes}
 
-`CreateSandbox` verifica os parâmetros, envia a solicitação e retorna um identificador de acesso ao sandbox. Se a resposta se perder na rede, o método repete a solicitação com o mesmo ID por até 60 segundos, para não criar um segundo sandbox.
+`CreateSandbox` verifica os parâmetros, envia a solicitação e retorna um identificador de acesso ao sandbox. Se a resposta se perder na rede, o método repete a solicitação com o mesmo ID por até 60 segundos, portanto não cria um segundo sandbox.
 
 - Chame `WaitStable` antes de usar o sandbox. O método retorna quando o sandbox está em execução, pausado, com falha ou excluído. Ele não tem limite de tempo próprio, portanto use um contexto com prazo definido.
 - Sem `MaxTTL` ou com o valor 0, o sandbox [não tem tempo de vida máximo](/pt-BR/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` é sempre obrigatório.
-- Sempre compare o estado com `SANDBOX_STATE_RUNNING`. Uma falha no sandbox não é um erro de `WaitStable`.
+- Sempre compare o estado com `SANDBOX_STATE_RUNNING`. `WaitStable` não retorna um erro quando o sandbox falha.
 - `client.Sandbox("", sandboxID)` retorna um identificador de acesso a um sandbox existente.
 - `Pause`, `Resume`, `Snapshot`, `Get` e `Delete` são métodos do identificador de acesso.
 - `Close` fecha a conexão com o dispositivo. Não exclui o sandbox nem interrompe comandos.
@@ -180,7 +180,7 @@ O cliente também dá acesso a cada grupo de chamadas da API. As solicitações 
 | `client.Sandboxes()` | Sandboxes                                    | Sim                |
 | `client.Snapshots()` | Snapshots e modelos                          | Sim                |
 | `client.Devices()`   | Dispositivos e política de versões do agente | Somente leitura    |
-| `client.Billing()`   | Status da cobrança                           | Apenas `GetStatus` |
+| `client.Billing()`   | Status do faturamento                        | Apenas `GetStatus` |
 
 Este exemplo lê todas as páginas da lista de dispositivos:
 
@@ -218,9 +218,9 @@ default:
 }
 ```
 
-- `validate.IsValidationError(err)` do pacote `github.com/delinoio/mono/go/ownsand/validate` retorna verdadeiro quando um parâmetro está incorreto. Nesse caso, o SDK não enviou nenhuma solicitação.
-- Após um `DataPathError`, não execute um comando novamente sem antes verificar o que aconteceu. Se `OutcomeUnknown` for verdadeiro, o SDK não consegue determinar se o comando terminou.
-- [Solução de problemas](/pt-BR/guide/ownsand/troubleshooting) explica as mensagens.
+- `validate.IsValidationError(err)` do pacote `github.com/delinoio/mono/go/ownsand/validate` retorna verdadeiro quando um parâmetro é inválido. Nesse caso, o SDK não enviou nenhuma solicitação.
+- Após um `DataPathError`, verifique o que aconteceu antes de executar um comando novamente. Se `OutcomeUnknown` for verdadeiro, o SDK não consegue determinar se o comando terminou.
+- A página [Solução de problemas](/pt-BR/guide/ownsand/troubleshooting) explica as mensagens.
 
 ## Próximos passos
 

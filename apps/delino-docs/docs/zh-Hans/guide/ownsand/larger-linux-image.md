@@ -12,13 +12,13 @@
 - `/etc/resolv.conf` 必须是普通文件，而不是符号链接。客户机辅助程序在每次启动时都会将名称服务器地址写入该文件。
 - `/etc/hosts` 中包含 `localhost` 条目。
 
-本示例满足上述所有要求，无需在你的计算机上拥有 root 权限。
+本页的示例满足上述所有要求，并且不需要你计算机的 root 权限。
 
 ## 开始之前
 
 你需要 Git、Docker 和 Go 1.26 或更高版本。如果设备上还没有 Linux 镜像，请先[构建小型镜像](/zh-Hans/guide/ownsand/base-images#linux-image)并安装。你需要其中的 `vmlinux`。
 
-以下命令使用 `amd64`。如果设备的架构是 `arm64`，请替换每条命令中的 `amd64`。
+以下命令使用 `amd64`。如果设备的架构是 `arm64`，请将每条命令中的 `amd64` 替换为 `arm64`。
 
 ## 1. 构建客户机辅助程序 {#build-the-guest-helper}
 
@@ -79,7 +79,7 @@ docker build --platform linux/amd64 --output type=local,dest=out .
 docker build --platform linux/amd64 --build-arg IMAGE_SIZE=8G --output type=local,dest=out .
 ```
 
-`IMAGE_SIZE` 也是使用此镜像创建的沙箱所需的最小磁盘容量。请尽量将其设小。每个沙箱中的文件系统都会扩展到你请求的磁盘大小。
+`IMAGE_SIZE` 也是使用此镜像的沙箱的最小磁盘容量，因此请设得小一些。每个沙箱中的文件系统都会扩展到你请求的磁盘大小。
 
 ## 4. 将镜像安装到设备上 {#install-the-image}
 

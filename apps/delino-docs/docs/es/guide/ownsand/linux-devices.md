@@ -12,7 +12,7 @@ Un dispositivo Linux ejecuta cada sandbox como una microVM de Firecracker sobre 
 | Herramientas de red | `ip` y `nft`, para sandboxes con acceso de red saliente                                                           |
 | Permisos            | El servicio se ejecuta como root. Necesita acceso a KVM, a los dispositivos de red y a las reglas del cortafuegos |
 | Gestor de servicios | `systemd`, para la definición del servicio proporcionada                                                          |
-| Disco               | Espacio para la imagen base y para el tamaño completo del disco de cada sandbox de forma simultánea               |
+| Disco               | Espacio para la imagen base y para los discos completos de todos los sandboxes al mismo tiempo                    |
 
 El agente también se inicia con otras versiones de Firecracker, pero en su estado indica que se ha probado con `v1.17.0`.
 
@@ -28,7 +28,7 @@ Antes de seguir la guía de inicio rápido, asegúrate de que:
 
 ## Servicio {#service}
 
-`sudo ownsand-agent service install` escribe el archivo `/etc/systemd/system/ownsand-agent.service`. Usa la ruta del ejecutable que iniciaste, así que instala primero el agente en su ubicación definitiva. Para consultar la definición sin realizar cambios, ejecuta `ownsand-agent service print`.
+`sudo ownsand-agent service install` escribe el archivo `/etc/systemd/system/ownsand-agent.service`. Usa la ruta del ejecutable que has iniciado, así que instala primero el agente en su ubicación definitiva. Para consultar la definición sin realizar cambios, ejecuta `ownsand-agent service print`.
 
 | Tarea                          | Comando                                     |
 | ------------------------------ | ------------------------------------------- |
@@ -38,13 +38,13 @@ Antes de seguir la guía de inicio rápido, asegúrate de que:
 | Consultar el registro          | `sudo journalctl -u ownsand-agent`          |
 | Consultar el estado del agente | `sudo ownsand-agent status`                 |
 
-`systemd` vuelve a iniciar el agente 5 segundos después de que se detenga. No lo vuelve a iniciar si el dispositivo no está registrado.
+`systemd` reinicia el agente 5 segundos después de que se detenga, salvo que el dispositivo no esté registrado.
 
 **Advertencia:** Al detener o reiniciar el servicio, se finalizan todos los sandboxes del dispositivo. Antes de realizar tareas programadas, [vacía el dispositivo](/es/guide/ownsand/manage-devices#drain).
 
 ## Usar otras rutas
 
-El agente lee su configuración de las variables de entorno. Defínelas para el comando `service install`, que las copia en la definición del servicio. En este ejemplo, todos los datos del agente se guardan en otro disco:
+El agente lee su configuración de las variables de entorno. Defínelas al ejecutar `service install`, que las copia en la definición del servicio. En este ejemplo, todos los datos del agente se guardan en otro disco:
 
 ```sh
 sudo OWNSAND_AGENT_STATE_DIR=/srv/ownsand-agent ownsand-agent enroll
@@ -69,4 +69,4 @@ El agente comprueba cada 30 segundos que su tabla exista y vuelve a crearla si o
 ## Pasos siguientes
 
 - [Imágenes base](/es/guide/ownsand/base-images): los archivos a partir de los cuales se inician los sandboxes de Linux.
-- [Gestionar dispositivos](/es/guide/ownsand/manage-devices): límites, actualizaciones y eliminación.
+- [Administrar dispositivos](/es/guide/ownsand/manage-devices): límites, actualizaciones y eliminación.

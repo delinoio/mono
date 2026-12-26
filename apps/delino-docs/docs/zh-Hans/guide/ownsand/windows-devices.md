@@ -30,7 +30,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 请以管理员身份打开 PowerShell，并在其中完成所有步骤。
 
-1. 创建组织并关联结算账号。具体步骤请参阅[快速入门](/zh-Hans/guide/ownsand/quickstart#create-an-organization)。
+1. 创建组织并关联计费账户。具体步骤请参阅[快速入门](/zh-Hans/guide/ownsand/quickstart#create-an-organization)。
 2. 从最新的[设备代理发行版](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-windows-amd64.exe` 和 `SHA256SUMS`。
 3. 将哈希值与 `SHA256SUMS` 中的对应条目进行比较：
 
@@ -60,7 +60,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
    ```
 
 8. 使用 `.\ownsand-agent.exe status` 检查设备。连接状态应为 `connected`，`hyper-v` 检查结果应为 `passed`。
-9. 在控制台中打开**设备**，选择该设备并设置其资源限额。
+9. 在控制台中打开**设备**，选择该设备并设置其限额。
 
 `service install` 会将代理复制到 `C:\Program Files\OwnSand Agent`。服务运行此副本，更新时会替换此副本。
 
@@ -82,7 +82,7 @@ New-Item -ItemType Directory -Force $images | Out-Null
 Copy-Item .\vmlinux, .\rootfs.ext4 $images
 ```
 
-请先注册设备，再创建此文件夹。注册过程会创建具有正确访问权限的状态目录。
+请先注册设备，再创建此文件夹，因为注册时会创建具有正确访问权限的状态目录。
 
 要使用完整的 Linux 发行版，请制作[更大的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)。
 
@@ -117,7 +117,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
 | `--cpus`         | `2`                                                            | 用于构建镜像的虚拟机的 vCPU 数量       |
 | `--memory-mib`   | `4096`                                                         | 用于构建镜像的虚拟机的内存大小         |
 
-一个 ISO 可以包含多个版本。例如，它可以同时包含带桌面的版本和不带桌面的版本。要列出各版本的索引，请挂载 ISO，然后使用其盘符运行以下命令：
+一个 ISO 可以包含多个版本，例如带桌面的版本和不带桌面的版本。要列出各版本的索引，请挂载 ISO，然后使用其盘符运行以下命令：
 
 ```powershell
 Get-WindowsImage -ImagePath D:\sources\install.wim

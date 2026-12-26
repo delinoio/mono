@@ -16,7 +16,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
 ## 安装代理
 
-1. 创建组织并关联结算账户。具体步骤请参阅[快速入门](/zh-Hans/guide/ownsand/quickstart#create-an-organization)。
+1. 创建组织并关联计费账户。具体步骤请参阅[快速入门](/zh-Hans/guide/ownsand/quickstart#create-an-organization)。
 2. 从最新的[设备代理发布版本](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-darwin-arm64` 和 `SHA256SUMS`。
 3. 校验文件并安装：
 
@@ -43,7 +43,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
    ```
 
 7. 使用 `sudo ownsand-agent status` 检查设备。连接状态应为 `connected`。
-8. 在控制台中，打开**设备**，选择这台 Mac 并设置其资源限制。
+8. 在控制台中，打开**设备**，选择这台 Mac 并设置其限额。
 
 ## 添加 Linux 基础镜像
 
@@ -94,7 +94,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 | `--cpus`         | `4`                                                          | 构建所用虚拟机的 vCPU 数量            |
 | `--memory-mib`   | `8192`，但不超过主机内存的一半                               | 构建所用虚拟机的内存大小              |
 
-镜像的磁盘大小决定了 macOS 沙箱的最小磁盘大小。使用默认值时，创建 macOS 沙箱需分配至少 64 GiB 的磁盘空间。恢复镜像也可能对 vCPU 数量和内存大小有最低要求。
+macOS 沙箱的磁盘不能小于镜像的磁盘。使用默认值时，请为 macOS 沙箱分配至少 64 GiB 的磁盘空间。恢复镜像也可能对 vCPU 数量和内存大小有最低要求。
 
 macOS 沙箱以 root 身份运行命令，没有可用于登录的用户账户。构建过程会关闭睡眠、Spotlight 索引和 macOS 更新自动检查。你无法在客户机中更新 macOS。如需获取新版本，请重新构建镜像。
 
@@ -108,7 +108,7 @@ macOS 沙箱以 root 身份运行命令，没有可用于登录的用户账户�
 | 查看日志     | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
 | 查看代理状态 | `sudo ownsand-agent status`                                                            |
 
-服务会在 Mac 开机时、用户登录前启动。请将 Mac 设置为不进入睡眠状态。Mac 进入睡眠状态后就会离线。
+服务会在 Mac 开机时、用户登录前启动。请将 Mac 设置为不进入睡眠。睡眠中的 Mac 处于离线状态。
 
 **警告：** 停止或重启服务会终止这台 Mac 上的所有沙箱。在进行计划内维护之前，请先[排空设备](/zh-Hans/guide/ownsand/manage-devices#drain)。
 
@@ -120,5 +120,5 @@ macOS 沙箱以 root 身份运行命令，没有可用于登录的用户账户�
 
 ## 后续步骤
 
-- [管理设备](/zh-Hans/guide/ownsand/manage-devices)：设置限制、更新和移除设备。
+- [管理设备](/zh-Hans/guide/ownsand/manage-devices)：设置限额、更新和移除设备。
 - [快照和模板](/zh-Hans/guide/ownsand/snapshots-and-templates)：保留已准备好的 macOS 磁盘。

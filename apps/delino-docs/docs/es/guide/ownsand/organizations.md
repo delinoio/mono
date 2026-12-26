@@ -34,7 +34,7 @@ El enlace es de un solo uso y tiene una validez de 7 días. OwnSand no envía ni
 
 ## Cambiar el rol de un miembro o eliminarlo {#members}
 
-En **Miembros**, el propietario o un administrador puede cambiar el rol en la lista o seleccionar **Eliminar**. Puedes salir de una organización con **Salir de la organización**. El propietario debe transferir la propiedad primero.
+En **Miembros**, el propietario o un administrador puede cambiar el rol en la lista o seleccionar **Quitar**. Puedes salir de una organización con **Salir de la organización**. El propietario debe transferir la propiedad primero.
 
 Cuando eliminas a un miembro:
 
@@ -45,14 +45,14 @@ Cuando eliminas a un miembro:
 
 ## Claves de API {#api-keys}
 
-Los programas, los trabajos de CI y la CLI usan una clave de API. La clave pertenece a la organización, no a una persona. Permite usar dispositivos, sandboxes, instantáneas y plantillas. No permite administrar miembros, dispositivos ni otras claves.
+Los programas, los trabajos de CI y la CLI usan una clave de API. La clave pertenece a la organización, no a una persona. Permite usar dispositivos, sandboxes, instantáneas y plantillas, pero no administrar miembros, dispositivos ni otras claves.
 
 1. En la consola, abre **Claves de API** y selecciona **Crear clave de API**.
 2. Introduce un nombre que indique qué programa usa la clave y selecciona **Crear clave**.
 3. Copia la clave. Empieza por `osk_`. La consola solo la muestra una vez.
 4. Guárdala en el almacén de secretos del programa y proporciónala como `OWNSAND_API_KEY`.
 
-Las claves no tienen fecha de caducidad y no es posible restringir sus permisos. Usa una clave por programa para poder sustituir una sin tener que sustituir las demás.
+Las claves no caducan y no es posible restringir sus permisos. Usa una clave distinta para cada programa, de modo que puedas sustituir una sin afectar a los demás.
 
 Para sustituir una clave:
 
@@ -66,23 +66,23 @@ No puedes restaurar una clave revocada.
 
 | Pestaña de **Configuración** | Contenido                                                                                                       |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| **General y políticas**      | ID de la organización, tu rol y la [política de versiones del agente](/es/guide/ownsand/manage-devices#updates) |
+| **General y política**       | ID de la organización, tu rol y la [política de versiones del agente](/es/guide/ownsand/manage-devices#updates) |
 | **Facturación y uso**        | Cuenta de facturación, saldo y uso del mes. Para propietarios y administradores                                 |
-| **Zona de peligro**          | Transferir la propiedad y eliminar la organización. Para el propietario                                         |
+| **Zona peligrosa**           | Transferir la propiedad y eliminar la organización. Para el propietario                                         |
 
 ### Transferir la propiedad
 
-El nuevo propietario ya debe ser miembro de la organización. En **Zona de peligro**, elige al miembro en **Nuevo propietario** y selecciona **Transferir**. Pasarás a ser administrador.
+El nuevo propietario ya debe ser miembro de la organización. En **Zona peligrosa**, elige al miembro en **Nuevo propietario** y selecciona **Transferir**. Pasarás a ser administrador.
 
-**Advertencia:** La transferencia desvincula la cuenta de facturación. La organización queda bloqueada hasta que el nuevo propietario vincule una cuenta de facturación. Si pasan 3 días sin que se vincule una cuenta, OwnSand pausa los sandboxes en ejecución.
+**Advertencia:** Al transferir la propiedad, se desvincula la cuenta de facturación. La organización queda bloqueada hasta que el nuevo propietario vincule una cuenta de facturación. Si pasan 3 días sin que se vincule una cuenta, OwnSand pausa los sandboxes en ejecución.
 
 ### Eliminar la organización
 
-En **Zona de peligro**, selecciona **Eliminar organización**. Esta acción finaliza todos los sandboxes, elimina todos los dispositivos, las claves de API y los miembros, y borra las instantáneas exportadas. No puedes deshacerla. El uso pendiente de pago sigue asociado a la cuenta de facturación.
+En **Zona peligrosa**, selecciona **Eliminar organización**. Esta acción finaliza todos los sandboxes, elimina todos los dispositivos, las claves de API y los miembros, y borra las instantáneas exportadas. No puedes deshacerla. El uso pendiente de pago sigue asociado a la cuenta de facturación.
 
 ## Eventos de auditoría {#audit}
 
-OwnSand registra los cambios en los miembros, las invitaciones, los dispositivos, los tokens de registro, las claves de API y las políticas, así como el inicio y la finalización de los sandboxes. Conserva estos registros durante 90 días. No contienen comandos, resultados, archivos ni etiquetas. Esta versión no dispone de ninguna página, comando ni API para consultarlos.
+OwnSand registra los cambios en los miembros, las invitaciones, los dispositivos, los tokens de registro, las claves de API y las políticas, así como el inicio y la finalización de los sandboxes. Conserva estos registros durante 90 días. No contienen comandos, resultados, archivos ni etiquetas. En esta versión no hay ninguna página, comando ni API para consultarlos.
 
 ## Próximos pasos
 

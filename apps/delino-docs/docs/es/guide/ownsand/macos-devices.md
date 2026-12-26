@@ -26,7 +26,7 @@ No necesitas Firecracker ni ningún otro hipervisor.
    sudo install -m 0755 ownsand-agent-darwin-arm64 /usr/local/bin/ownsand-agent
    ```
 
-   El primer comando muestra `ownsand-agent-darwin-arm64: OK`. El archivo tiene una firma de Developer ID y está notarizado. No vuelvas a firmarlo: la firma incluye el permiso para iniciar máquinas virtuales.
+   El primer comando muestra `ownsand-agent-darwin-arm64: OK`. El archivo tiene una firma de Developer ID y está notarizado. No vuelvas a firmarlo, porque la firma incluye el permiso para iniciar máquinas virtuales.
 
 4. En la consola, abre **Tokens de registro** y selecciona **Crear token**. A continuación, registra el Mac, pega el token y pulsa Intro:
 
@@ -83,7 +83,7 @@ El agente instala macOS en una nueva imagen de disco. Descarga de Apple la versi
    sudo ownsand-agent image build --guest-binary ./ownsand-guest
    ```
 
-El proceso de creación muestra el progreso en líneas JSON. Al finalizar, muestra `Built the GUEST_OS_MACOS base image`. El agente en ejecución informa a OwnSand de la nueva imagen. No tienes que reiniciarlo.
+El proceso de creación muestra el progreso en líneas JSON. Al finalizar, muestra `Built the GUEST_OS_MACOS base image`. El agente en ejecución informa a OwnSand de la nueva imagen. No es necesario reiniciarlo.
 
 | Opción           | Valor predeterminado                                     | Significado                                                  |
 | ---------------- | -------------------------------------------------------- | ------------------------------------------------------------ |
@@ -94,7 +94,7 @@ El proceso de creación muestra el progreso en líneas JSON. Al finalizar, muest
 | `--cpus`         | `4`                                                      | vCPU de la máquina virtual que crea la imagen                |
 | `--memory-mib`   | `8192`, como máximo la mitad de la memoria del anfitrión | Memoria de la máquina virtual que crea la imagen             |
 
-El tamaño del disco de la imagen determina el tamaño mínimo del disco de un sandbox de macOS. Con el valor predeterminado, crea sandboxes de macOS con al menos 64 GiB de disco. La imagen de restauración también puede exigir un número mínimo de vCPU y una cantidad mínima de memoria.
+El disco de un sandbox de macOS no puede ser más pequeño que el de la imagen. Con el valor predeterminado, crea sandboxes de macOS con al menos 64 GiB de disco. La imagen de restauración también puede exigir un número mínimo de vCPU y una cantidad mínima de memoria.
 
 Un sandbox de macOS ejecuta los comandos como root y no tiene ninguna cuenta de usuario para iniciar sesión. El proceso de creación desactiva el reposo, la indexación de Spotlight y la búsqueda automática de actualizaciones de macOS. No puedes actualizar macOS en el sistema invitado. Para obtener una nueva versión, vuelve a crear la imagen.
 
@@ -114,11 +114,11 @@ El servicio se inicia al arrancar el Mac, antes de que un usuario inicie sesión
 
 ## Límites
 
-- En un mismo Mac puede haber como máximo dos sandboxes de macOS al mismo tiempo. Los sandboxes en pausa cuentan para este límite. Los de Linux no cuentan.
-- El agente proporciona acceso a la red a los sandboxes mediante su propio programa de red. No crea ninguna interfaz ni regla de cortafuegos en el Mac.
+- En un mismo Mac puede haber como máximo dos sandboxes de macOS al mismo tiempo. Los sandboxes en pausa cuentan para este límite, pero los de Linux no.
+- El agente conecta los sandboxes a la red con su propio programa de red. No crea ninguna interfaz ni regla de cortafuegos en el Mac.
 - Una instantánea de macOS solo se puede ejecutar en un Mac compatible con el modelo de hardware de la instantánea.
 
 ## Siguientes pasos
 
-- [Gestionar dispositivos](/es/guide/ownsand/manage-devices): límites, actualizaciones y eliminación.
+- [Administrar dispositivos](/es/guide/ownsand/manage-devices): límites, actualizaciones y eliminación.
 - [Instantáneas y plantillas](/es/guide/ownsand/snapshots-and-templates): conservar un disco de macOS ya preparado.

@@ -10,7 +10,7 @@ Un dispositivo Windows ejecuta sandboxes de Linux y de Windows con Hyper-V.
 | Procesador | x64. Los sandboxes de Windows y la creación de imágenes de Windows no funcionan en Windows en Arm                     |
 | Hyper-V    | Habilitado                                                                                                            |
 | Permisos   | Una consola con privilegios de administrador para todos los comandos del agente. El servicio se ejecuta como `SYSTEM` |
-| Red        | Conexiones salientes a los hosts de la [tabla del firewall](/es/guide/ownsand/networking#firewall)                    |
+| Red        | Conexiones salientes a los hosts de la [tabla del cortafuegos](/es/guide/ownsand/networking#firewall)                 |
 
 Para habilitar Hyper-V, abre PowerShell como administrador, ejecuta el comando correspondiente a tu edición y reinicia el equipo.
 
@@ -45,7 +45,7 @@ Realiza todos los pasos en PowerShell como administrador.
    Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
    ```
 
-5. En la consola, abre **Tokens de inscripción** y selecciona **Crear token**. A continuación, inicia la inscripción del dispositivo, pega el token y pulsa Intro:
+5. En la consola, abre **Tokens de registro** y selecciona **Crear token**. A continuación, registra el dispositivo, pega el token y pulsa Intro:
 
    ```powershell
    .\ownsand-agent.exe enroll
@@ -66,7 +66,7 @@ Realiza todos los pasos en PowerShell como administrador.
 
 ## Añadir la imagen base de Linux
 
-El proceso de creación de la imagen se realiza mediante un script de shell. Ejecútalo en Linux, en un Mac o en WSL con Docker y usa la arquitectura `amd64`:
+La imagen se crea con un script de shell. Ejecútalo en Linux, en un Mac o en WSL con Docker y usa la arquitectura `amd64`:
 
 ```sh
 git clone https://github.com/delinoio/mono.git
@@ -82,7 +82,7 @@ New-Item -ItemType Directory -Force $images | Out-Null
 Copy-Item .\vmlinux, .\rootfs.ext4 $images
 ```
 
-Inscribe el dispositivo antes de crear esta carpeta. El proceso de inscripción crea el directorio de estado con los permisos de acceso adecuados.
+Registra el dispositivo antes de crear esta carpeta, porque el registro crea el directorio de estado con los permisos de acceso adecuados.
 
 Para usar una distribución completa de Linux, crea una [imagen de Linux más grande](/es/guide/ownsand/larger-linux-image).
 
@@ -117,7 +117,7 @@ Al finalizar, el comando muestra `Built the GUEST_OS_WINDOWS base image`. El age
 | `--cpus`         | `2`                                                     | vCPU de la máquina virtual usada para crear la imagen    |
 | `--memory-mib`   | `4096`                                                  | Memoria de la máquina virtual usada para crear la imagen |
 
-Una ISO puede contener más de una edición. Por ejemplo, puede incluir una edición con escritorio y otra sin él. Para ver la lista de índices, monta la ISO y ejecuta este comando con la letra de su unidad:
+Una ISO puede contener varias ediciones, por ejemplo, una con escritorio y otra sin él. Para ver la lista de índices, monta la ISO y ejecuta este comando con la letra de su unidad:
 
 ```powershell
 Get-WindowsImage -ImagePath D:\sources\install.wim
@@ -143,10 +143,10 @@ El servicio se inicia con Windows y vuelve a iniciarse 5 segundos después de un
 ## Límites
 
 - El disco de un sandbox de Linux tiene un tamaño máximo de 2040 GiB.
-- Hyper-V necesita un número par de MiB. Si solicitas una cantidad impar de memoria, OwnSand contabiliza 1 MiB adicional para el límite del dispositivo.
+- Hyper-V necesita que la memoria sea un número par de MiB. Si solicitas una cantidad impar de memoria, OwnSand contabiliza 1 MiB adicional para el límite del dispositivo.
 - Las instantáneas de los sandboxes en dispositivos Windows solo contienen el disco, no la memoria.
 
 ## Siguientes pasos
 
-- [Gestionar dispositivos](/es/guide/ownsand/manage-devices): límites, actualizaciones y eliminación.
+- [Administrar dispositivos](/es/guide/ownsand/manage-devices): límites, actualizaciones y eliminación.
 - [Instantáneas y plantillas](/es/guide/ownsand/snapshots-and-templates): conservar un disco preparado.

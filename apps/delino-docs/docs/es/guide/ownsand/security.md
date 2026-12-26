@@ -5,13 +5,13 @@ En esta página se explica cómo aísla OwnSand los sandboxes, dónde almacena l
 ## Aislamiento {#isolation}
 
 - Cada sandbox es una máquina virtual independiente con su propio kernel, disco y memoria. El agente nunca ejecuta un comando de un sandbox directamente en el dispositivo.
-- Los comandos se ejecutan con todos los permisos en el sandbox. No tienen ningún permiso en el dispositivo.
+- Los comandos tienen todos los permisos dentro del sandbox, pero ninguno en el dispositivo.
 - Un sandbox no puede acceder al dispositivo, a otros sandboxes ni a tus redes privadas. Consulta [Redes](/es/guide/ownsand/networking#blocked).
 - Un sandbox no recibe ninguna credencial del dispositivo ni de OwnSand.
 
 Se aplican las siguientes limitaciones:
 
-- El agente se ejecuta con permisos de administrador porque inicia máquinas virtuales y configura reglas de red. En Linux, los procesos de Firecracker también se ejecutan como root en esta versión. Si ejecutas código que no es de confianza, utiliza dispositivos que no tengan otra función ni contengan datos importantes.
+- El agente se ejecuta con permisos de administrador porque inicia máquinas virtuales y configura reglas de red. En Linux, los procesos de Firecracker también se ejecutan como root en esta versión. Si ejecutas código que no es de confianza, utiliza dispositivos que no se usen para nada más ni contengan datos importantes.
 - Un sandbox con acceso saliente puede enviar a Internet todos los datos que contiene. Proporciónale solo los datos que necesita o utiliza el modo de red `none`.
 - Cada miembro y cada clave de API pueden ejecutar comandos en todos los sandboxes de la organización. Utiliza organizaciones independientes para los equipos que no deban ver el trabajo de los demás.
 
@@ -35,8 +35,8 @@ OwnSand no cifra los discos, las instantáneas ni las imágenes del dispositivo.
 
 - **Datos de control:** El agente envía al plano de control el estado del dispositivo y de sus sandboxes: el nombre del host, el sistema operativo, la capacidad, los resultados de las comprobaciones y los estados de los sandboxes. No envía comandos, salidas ni archivos.
 - **Comandos, salidas y archivos:** Se transmiten al equipo que utiliza el sandbox. En una conexión directa, se cifran entre este equipo y el dispositivo, y Delino no los recibe.
-- **Servidor de retransmisión:** Si no es posible establecer una conexión directa, el servidor de retransmisión reenvía los datos. Las conexiones con este servidor utilizan TLS, pero el servidor puede leer los datos que reenvía. No almacena los datos ni los escribe en los registros. Para impedir el uso del servidor de retransmisión, establece `OWNSAND_TRANSPORT=peer-to-peer`.
-- **Instantáneas exportadas:** El dispositivo sube la instantánea completa. OwnSand nunca exporta una instantánea sin que se solicite.
+- **Servidor de retransmisión:** Si no es posible establecer una conexión directa, el servidor de retransmisión reenvía los datos. Las conexiones con este servidor utilizan TLS, pero el servidor puede leer los datos que reenvía. No almacena los datos ni los escribe en los registros. Para no usarlo nunca, establece `OWNSAND_TRANSPORT=peer-to-peer`.
+- **Instantáneas exportadas:** El dispositivo sube la instantánea completa. OwnSand nunca exporta una instantánea si nadie lo solicita.
 - **Direcciones de red:** Para establecer una conexión directa, tu equipo y el dispositivo intercambian sus direcciones IP a través del plano de control.
 
 Los registros del agente y de la CLI no contienen comandos, salidas, contenido de archivos ni credenciales.
@@ -61,20 +61,20 @@ La consola muestra cada clave de API, token o enlace una sola vez. Si pierdes al
 ### Si te roban una credencial
 
 1. Revoca la clave de API o retira el dispositivo en la consola. OwnSand cierra las conexiones abiertas de la clave o del dispositivo.
-2. Activa **Mostrar sandboxes finalizados** en la lista de sandboxes para buscar los que no reconozcas y elimínalos.
-3. Sustituye todos los secretos que había en los sandboxes y las instantáneas. Una persona con la clave podría haberlos leído.
+2. En la lista de sandboxes, activa **Mostrar sandboxes finalizados**, busca los que no reconozcas y elimínalos.
+3. Sustituye todos los secretos que había en los sandboxes y las instantáneas. Cualquier persona con la clave podía leerlos.
 4. Si un miembro ha dejado la organización, revoca las claves de API que conocía.
 
 ## Secretos en los sandboxes {#secrets}
 
 - No incluyas secretos en las etiquetas ni en los nombres de las plantillas y las claves de API.
 - No incluyas secretos en los argumentos de un comando ni en `--env`. Otros usuarios del mismo equipo pueden ver los argumentos de tus procesos.
-- Envía el secreto como archivo: `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
-- Elimina los secretos del disco antes de crear una instantánea. Una instantánea también contiene archivos anteriores al momento de su creación.
+- Envía los secretos como archivo: `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
+- Elimina los secretos del disco antes de crear una instantánea. Una instantánea también contiene los archivos escritos antes de crearla.
 
 ## Actualizaciones del agente y licencias {#updates}
 
-El agente solo instala versiones con una firma válida y un hash correcto. La clave pública forma parte del agente. Apple firma y notariza los ejecutables para macOS. Cada versión incluye un archivo `SHA256SUMS`.
+El agente solo instala versiones con una firma válida y un hash correcto. La clave pública está integrada en el agente. Apple firma y notariza los ejecutables para macOS. Cada versión incluye un archivo `SHA256SUMS`.
 
 La CLI y el SDK utilizan la licencia Apache 2.0. El agente del dispositivo y el programa auxiliar del sistema invitado incluido en las imágenes utilizan la Functional Source License (`FSL-1.1-ALv2`). Tu organización es responsable de las licencias de los sistemas operativos y programas incluidos en sus imágenes.
 

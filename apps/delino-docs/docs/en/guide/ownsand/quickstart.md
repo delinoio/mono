@@ -1,6 +1,6 @@
 # Quickstart
 
-This guide adds one Linux device, creates a sandbox on it and runs a command. For another operating system, do steps 1 and 2 here, and then use the page for [macOS devices](/guide/ownsand/macos-devices) or [Windows devices](/guide/ownsand/windows-devices).
+This guide adds one Linux device, creates a sandbox on it and runs a command. For another operating system, do steps 1 and 2 here, then follow the page for [macOS devices](/guide/ownsand/macos-devices) or [Windows devices](/guide/ownsand/windows-devices).
 
 ## Before you start
 
@@ -8,15 +8,15 @@ You need:
 
 - A Linux machine with an `amd64` or `arm64` processor, `systemd`, root access and hardware virtualization. A cloud virtual machine works only if it supports nested virtualization.
 - Git, Docker, and Go 1.26 or later, to build the base image. You can build the image on another computer and copy it.
-- A Delino account. You create it when you sign in.
+- A Delino account. You can create one when you sign in.
 
-Make sure that the machine gives access to KVM:
+Check that the machine has access to KVM:
 
 ```sh
 test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 ```
 
-Run the check as root. If it prints nothing, enable virtualization in the firmware of the machine or in the settings of its hypervisor.
+Run the check as root. If it prints nothing, enable virtualization in the machine's firmware or in its hypervisor's settings.
 
 ## 1. Create an organization {#create-an-organization}
 
@@ -32,7 +32,7 @@ A new organization is blocked until it has a billing account. While it is blocke
 2. In the OwnSand console, open **Settings**, and then **Billing & Usage**.
 3. Select **Link a billing account**, choose the account, and select **Link**.
 
-The blocked message at the top of the console goes away.
+The blocked message at the top of the console disappears.
 
 ## 3. Install the device agent {#install-the-agent}
 
@@ -69,12 +69,12 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 For an `arm64` device, use `arm64` as the first argument. The last line of the output starts with `wrote` and names `vmlinux`, `vmlinux.config` and `rootfs.ext4`.
 
-This image is small. It has a shell and the basic commands of BusyBox, but no package manager. It is sufficient for this guide. For real work, make a [larger Linux image](/guide/ownsand/larger-linux-image).
+This small image has a shell and the basic BusyBox commands, but no package manager. It is enough for this guide. For real work, build a [larger Linux image](/guide/ownsand/larger-linux-image).
 
 ## 5. Enroll the device {#enroll-the-device}
 
 1. In the console, open **Enrollment tokens**, and select **Create token**. Choose when it expires, select **Create token** again, and copy the token. The console shows it only once.
-2. On the device, start the enrollment:
+2. On the device, start enrollment:
 
    ```sh
    sudo ownsand-agent enroll
@@ -101,10 +101,10 @@ This image is small. It has a shell and the basic commands of BusyBox, but no pa
 
 ## 6. Set the device limits {#set-the-limits}
 
-The device list shows **Needs limits** for a new device. It runs no sandboxes yet.
+The device list shows **Needs limits** for a new device, which cannot run sandboxes yet.
 
 1. In the console, open **Devices**, and select the device.
-2. In **Limits**, enter the vCPUs, the memory in MiB and the disk in GiB that sandboxes can use together. Keep some capacity for the operating system of the device.
+2. In **Limits**, enter the total vCPUs, memory in MiB and disk in GiB that all sandboxes together can use. Keep some capacity for the device's operating system.
 3. Select **Save limits**.
 
 ## 7. Run a command in a sandbox {#run-a-command}
@@ -113,7 +113,7 @@ Do these steps on your own computer. The commands use `bash`.
 
 1. Download the [OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) for your system, and put it on your `PATH` as `ownsand`. The [command-line tool](/guide/ownsand/cli#install) page has the steps.
 2. In the console, open **API keys**, select **Create API key**, enter a name, and select **Create key**. Copy the key. The console shows it only once.
-3. Give the key and the organization to the CLI:
+3. Pass the key and the organization ID to the CLI:
 
    ```bash
    read -rs -p 'API key: ' OWNSAND_API_KEY
@@ -127,7 +127,7 @@ Do these steps on your own computer. The commands use `bash`.
    ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
    ```
 
-   The command waits until the sandbox is ready. The output has a line with `sandbox_id` and the line `state: SANDBOX_STATE_RUNNING`.
+   The command waits until the sandbox is ready. The output includes the `sandbox_id` and the line `state: SANDBOX_STATE_RUNNING`.
 
 5. Run a command:
 

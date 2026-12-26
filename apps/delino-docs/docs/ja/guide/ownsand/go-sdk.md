@@ -1,6 +1,6 @@
 # Go SDK
 
-Go SDK を使うと、Go プログラムで CLI と同じ機能を利用できます。サンドボックスの作成、コマンドの実行、ファイルのコピー、デバイスとスナップショットの情報の取得が可能です。ライセンスは Apache License 2.0 です。
+Go SDK を使うと、Go プログラムで CLI と同じ機能を利用できます。サンドボックスの作成、コマンドの実行、ファイルのコピー、デバイスとスナップショットの情報の取得ができます。ライセンスは Apache License 2.0 です。
 
 ソースリポジトリには TypeScript SDK もありますが、このバージョンでは npm に公開されていません。
 
@@ -219,7 +219,7 @@ default:
 ```
 
 - `github.com/delinoio/mono/go/ownsand/validate` の `validate.IsValidationError(err)` は、パラメータが不正な場合に true を返します。この場合、SDK はリクエストを送信していません。
-- `DataPathError` が発生した後は、確認せずにコマンドを再実行しないでください。`OutcomeUnknown` が true の場合、SDK はコマンドが終了したかどうかを判定できません。
+- `DataPathError` が発生した場合は、コマンドを再実行する前に状況を確認してください。`OutcomeUnknown` が true の場合、SDK はコマンドが終了したかどうかを判定できません。
 - 各メッセージの意味については、[トラブルシューティング](/ja/guide/ownsand/troubleshooting)を参照してください。
 
 ## 次のステップ

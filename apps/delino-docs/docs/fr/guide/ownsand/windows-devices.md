@@ -82,7 +82,7 @@ New-Item -ItemType Directory -Force $images | Out-Null
 Copy-Item .\vmlinux, .\rootfs.ext4 $images
 ```
 
-Inscrivez l’appareil avant de créer ce dossier. L’inscription crée le répertoire d’état avec les droits d’accès appropriés.
+Inscrivez l’appareil avant de créer ce dossier, car l’inscription crée le répertoire d’état avec les droits d’accès appropriés.
 
 Pour utiliser une distribution Linux complète, créez une [image Linux plus volumineuse](/fr/guide/ownsand/larger-linux-image).
 
@@ -117,7 +117,7 @@ Une fois l’opération terminée, la commande affiche `Built the GUEST_OS_WINDO
 | `--cpus`         | `2`                                                              | Processeurs virtuels de la machine virtuelle utilisée pour la création de l’image |
 | `--memory-mib`   | `4096`                                                           | Mémoire de la machine virtuelle utilisée pour la création de l’image              |
 
-Une image ISO peut contenir plusieurs éditions. Par exemple, elle peut contenir une édition avec un environnement de bureau et une autre sans. Pour afficher la liste des index, montez l’image ISO et exécutez cette commande en utilisant la lettre de lecteur correspondante :
+Une image ISO peut contenir plusieurs éditions, par exemple une avec un environnement de bureau et une autre sans. Pour afficher la liste des index, montez l’image ISO et exécutez cette commande en utilisant la lettre de lecteur correspondante :
 
 ```powershell
 Get-WindowsImage -ImagePath D:\sources\install.wim
@@ -125,7 +125,7 @@ Get-WindowsImage -ImagePath D:\sources\install.wim
 
 Un bac à sable Windows exécute les commandes en tant que `LocalSystem`. Un bac à sable créé à partir d’une image d’une édition cliente de Windows nécessite au moins 2 processeurs virtuels et 4096 Mio de mémoire.
 
-**Avertissement :** les bacs à sable Windows n’ont pas accès au réseau dans cette version. Sélectionnez toujours **Aucun réseau** dans la console ou utilisez `--network none` dans l’interface en ligne de commande. OwnSand refuse tout bac à sable Windows disposant d’un accès réseau sortant.
+**Avertissement :** les bacs à sable Windows n’ont pas accès au réseau dans cette version. Sélectionnez toujours **Aucun réseau** dans la console ou utilisez `--network none` dans la CLI. OwnSand refuse tout bac à sable Windows disposant d’un accès réseau sortant.
 
 ## Service {#service}
 
@@ -143,10 +143,10 @@ Le service démarre avec Windows et redémarre 5 secondes après une défaillanc
 ## Limites
 
 - Le disque d’un bac à sable Linux ne peut pas dépasser 2040 Gio.
-- Hyper-V exige un nombre pair de Mio. Si vous demandez une quantité de mémoire impaire, OwnSand décompte 1 Mio supplémentaire de la limite de l’appareil.
+- Hyper-V exige une quantité de mémoire en nombre pair de Mio. Si vous demandez une quantité de mémoire impaire, OwnSand décompte 1 Mio supplémentaire de la limite de l’appareil.
 - Les instantanés des bacs à sable sur les appareils Windows contiennent uniquement le disque, pas la mémoire.
 
 ## Étapes suivantes
 
-- [Gérer les appareils](/fr/guide/ownsand/manage-devices) : limites, mises à jour et suppression.
+- [Gérer les appareils](/fr/guide/ownsand/manage-devices) : limites, mises à jour et retrait.
 - [Instantanés et modèles](/fr/guide/ownsand/snapshots-and-templates) : conserver un disque préparé.

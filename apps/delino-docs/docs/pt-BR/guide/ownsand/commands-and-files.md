@@ -1,6 +1,6 @@
 # Comandos e arquivos
 
-Você usa um sandbox em execução por meio de comandos e operações com arquivos. Esta página mostra como fazer isso com a CLI. O [SDK para Go](/pt-BR/guide/ownsand/go-sdk) tem as mesmas funções. O console não exibe a saída dos comandos nem os arquivos.
+Você usa um sandbox em execução com comandos e operações com arquivos. Esta página mostra como fazer isso com a CLI. O [SDK para Go](/pt-BR/guide/ownsand/go-sdk) faz o mesmo. O console não exibe a saída dos comandos nem os arquivos.
 
 Os comandos exigem uma [chave de API](/pt-BR/guide/ownsand/organizations#api-keys) em `OWNSAND_API_KEY` e o ID da organização em `OWNSAND_ORG`.
 
@@ -10,7 +10,7 @@ Os comandos exigem uma [chave de API](/pt-BR/guide/ownsand/organizations#api-key
 ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
-Os argumentos após `--` são o programa e seus argumentos. A CLI grava a saída do comando em suas próprias saídas padrão e de erro padrão e termina com o código de saída do comando.
+Tudo o que vem após `--` é o programa e seus argumentos. A CLI grava a saída do comando em suas próprias saídas padrão e de erro padrão e termina com o código de saída do comando.
 
 O OwnSand não inicia um shell. Para usar pipes, variáveis ou mais de um comando, inicie um shell por conta própria:
 
@@ -36,7 +36,7 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 
 Coloque as opções antes do ID do sandbox ou logo após ele e antes de `--`.
 
-Um valor em `--env` fica visível para outros usuários do seu computador que podem listar processos. Para um segredo, grave um arquivo com o modo `0600` no sandbox e leia-o no comando.
+Outros usuários do seu computador que podem listar processos conseguem ver os valores de `--env`. Para um segredo, grave um arquivo com o modo `0600` no sandbox e leia-o no comando.
 
 ### Recursos disponíveis para um comando
 
@@ -117,22 +117,22 @@ Regras:
 - O diretório pai deve existir. Crie-o primeiro com um comando.
 - `file write` substitui um arquivo existente. O novo conteúdo fica disponível de uma só vez ao final da transferência, para que nenhum programa leia um arquivo parcial. Se a transferência for interrompida, o arquivo antigo é mantido.
 - `--mode` define as permissões como um número octal. O padrão é `0644`. Para um segredo, use `--mode 0600`. Os sandboxes Windows ignoram o modo.
-- `file read` lê apenas arquivos regulares. O sandbox primeiro cria uma cópia privada do arquivo, por isso precisa de espaço livre em disco equivalente ao tamanho do arquivo, e você sempre recebe uma versão consistente.
+- `file read` lê apenas arquivos regulares. O sandbox primeiro cria uma cópia privada do arquivo. Assim, você sempre recebe uma versão consistente, mas o sandbox precisa de espaço livre em disco equivalente ao tamanho do arquivo.
 - `file read --to` substitui o arquivo local somente após a conclusão da transferência.
 
-## Conexão direta e retransmissão {#transport}
+## Conexão direta e relay {#transport}
 
-A CLI primeiro tenta estabelecer uma conexão direta e criptografada com o dispositivo. Se as redes não permitirem estabelecer essa conexão em cerca de 10 segundos, a CLI usa o serviço de retransmissão da Delino. O serviço encaminha os dados e não os armazena, mas tem um [custo](/pt-BR/guide/accounts-billing/prices).
+A CLI primeiro tenta estabelecer uma conexão direta e criptografada com o dispositivo. Se as redes não permitirem estabelecer essa conexão em cerca de 10 segundos, a CLI usa o relay da Delino. O relay encaminha os dados sem armazená-los, mas seu uso é [cobrado](/pt-BR/guide/accounts-billing/prices).
 
 `--transport` ou a variável `OWNSAND_TRANSPORT` altera esse comportamento:
 
 | Valor          | Efeito                                                                            |
 | -------------- | --------------------------------------------------------------------------------- |
-| `auto`         | Primeiro a conexão direta, depois a retransmissão. Este é o padrão                |
+| `auto`         | Primeiro a conexão direta, depois o relay. Este é o padrão                        |
 | `peer-to-peer` | Apenas conexão direta. A operação falha se não for possível estabelecer a conexão |
-| `relay`        | Apenas retransmissão                                                              |
+| `relay`        | Apenas relay                                                                      |
 
-Para ver qual conexão um comando usou, adicione `--verbose` ou leia `transport` no resultado JSON. A página [Redes](/pt-BR/guide/ownsand/networking) apresenta as regras de firewall para conexões diretas.
+Para ver qual conexão um comando usou, adicione `--verbose` ou leia `transport` no resultado JSON. A página [Rede](/pt-BR/guide/ownsand/networking) apresenta as regras de firewall para conexões diretas.
 
 ## Próximas etapas
 

@@ -4,7 +4,7 @@ Esta página explica o que um sandbox pode acessar, como seu computador se conec
 
 ## Modos de rede de um sandbox {#modes}
 
-Você seleciona o modo ao criar o sandbox. Não é possível alterá-lo depois.
+Você seleciona o modo ao criar o sandbox e não pode alterá-lo depois.
 
 | Modo         | CLI                  | Efeito                                                               |
 | ------------ | -------------------- | -------------------------------------------------------------------- |
@@ -17,7 +17,7 @@ Os comandos e as operações com arquivos funcionam nos dois modos, pois não us
 - Os sandboxes do Linux e do macOS são compatíveis com os dois modos em todos os dispositivos que podem executá-los.
 - Use `none` para código que não deve enviar dados para fora ou se quiser snapshots com o [estado da memória](/pt-BR/guide/ownsand/snapshots-and-templates#contents).
 
-Não há uma lista de endereços permitidos. Se um sandbox precisar acessar apenas alguns serviços, use seu próprio proxy ou firewall fora do dispositivo.
+Não é possível definir uma lista de endereços permitidos. Se um sandbox só puder acessar determinados serviços, use seu próprio proxy ou firewall fora do dispositivo.
 
 ## O que um sandbox com rede de saída não pode acessar {#blocked}
 
@@ -33,7 +33,7 @@ O bloqueio também abrange endereços de metadados da nuvem, como `169.254.169.2
 
 Uma VPN que direciona todo o tráfego do dispositivo pelo túnel não bloqueia o acesso dos sandboxes à internet. Nesse caso, os sandboxes também usam esse túnel.
 
-**DNS:** Um sandbox usa o servidor de nomes do dispositivo por meio de um serviço DNS fornecido pelo OwnSand. Assim, o sandbox pode resolver nomes internos da sua rede, mas não pode se conectar a endereços privados.
+**DNS:** Um sandbox usa o servidor de nomes do dispositivo por um serviço DNS fornecido pelo OwnSand. Assim, o sandbox pode resolver nomes internos da sua rede, mas não pode se conectar a endereços privados.
 
 ## Sem conexões de entrada {#inbound}
 
@@ -46,9 +46,9 @@ A CLI e o SDK usam duas conexões:
 1. **Controle:** Fazem chamadas à API do OwnSand via HTTPS, por exemplo, para criar um sandbox.
 2. **Dados:** Os comandos, suas saídas e os arquivos são enviados ao dispositivo.
 
-Para transferir os dados, a CLI e o SDK primeiro tentam uma conexão direta com o dispositivo. Trata-se de um canal de dados WebRTC via UDP com criptografia entre seu computador e o dispositivo. Os dois lados usam o serviço STUN do OwnSand para descobrir seus endereços públicos. Na maioria das redes, não é necessário abrir uma porta de entrada.
+Para transferir os dados, a CLI e o SDK primeiro tentam uma conexão direta com o dispositivo. Trata-se de um canal de dados WebRTC criptografado via UDP entre seu computador e o dispositivo. Os dois lados usam o serviço STUN do OwnSand para descobrir seus endereços públicos. Na maioria das redes, não é necessário abrir uma porta de entrada.
 
-Se a conexão direta falhar, a CLI e o SDK usarão o relay. O relay encaminha os dados pelos servidores da Delino via HTTPS. A Delino pode processar os dados nesse trajeto, mas não os armazena nem os registra em logs. O relay tem um [preço por GiB](/pt-BR/guide/accounts-billing/prices). Para impedir seu uso, defina `OWNSAND_TRANSPORT=peer-to-peer`.
+Se a conexão direta falhar, a CLI e o SDK usarão o relay. O relay encaminha os dados pelos servidores da Delino via HTTPS. A Delino pode processar os dados nesse trajeto, mas não os armazena nem os registra em logs. O relay é [cobrado por GiB](/pt-BR/guide/accounts-billing/prices). Para nunca usá-lo, defina `OWNSAND_TRANSPORT=peer-to-peer`.
 
 ## Regras de firewall {#firewall}
 
@@ -75,7 +75,7 @@ Um computador que usa sandboxes precisa das seguintes conexões:
 
 Se você bloquear o UDP, tudo funcionará pelo relay. Se o dispositivo e o computador estiverem na mesma rede e o tráfego UDP for permitido entre eles, os dados permanecerão nessa rede.
 
-**O HTTP/2 é necessário.** A conexão de um dispositivo com `ownsand-relay.api.delino.io` deve usar HTTP/2 de ponta a ponta. Um proxy que abre a conexão TLS e é compatível apenas com HTTP/1.1 não funciona. Nesse caso, o dispositivo permanece offline.
+**O HTTP/2 é obrigatório.** A conexão de um dispositivo com `ownsand-relay.api.delino.io` deve usar HTTP/2 de ponta a ponta. Um proxy que descriptografa a conexão TLS e só é compatível com HTTP/1.1 não funciona, e o dispositivo permanece offline.
 
 ## Próximos passos
 

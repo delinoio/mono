@@ -8,7 +8,7 @@ Esta página lista os comandos, as configurações, os arquivos e os códigos de
 | ------------------------------- | ------------------------------------------------------------------------------------------- |
 | `ownsand-agent enroll`          | Adiciona o dispositivo a uma organização com um token de registro de uso único              |
 | `ownsand-agent run`             | Executa o agente. O serviço usa este comando                                                |
-| `ownsand-agent status`          | Mostra o registro, a conexão, as verificações, as sandboxes, os snapshots e a atualização   |
+| `ownsand-agent status`          | Mostra o registro, a conexão, as verificações, os sandboxes, os snapshots e a atualização   |
 | `ownsand-agent image build`     | Cria a imagem base do macOS ou do Windows                                                   |
 | `ownsand-agent reset --yes`     | Exclui todos os dados locais e a chave do dispositivo                                       |
 | `ownsand-agent service print`   | Exibe a definição do serviço sem fazer alterações                                           |
@@ -36,7 +36,7 @@ As opções estão em [Dispositivos macOS](/pt-BR/guide/ownsand/macos-devices#ma
 
 ### status
 
-O comando `status` lê arquivos locais, portanto também funciona quando o serviço não está em execução. A linha `Connection` mostra a data e a hora dos dados exibidos. Em um dispositivo Linux, a saída é semelhante a esta:
+O comando `status` lê arquivos locais, portanto funciona mesmo quando o serviço não está em execução. A linha `Connection` mostra quando os dados foram registrados. Em um dispositivo Linux, a saída é semelhante a esta:
 
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
@@ -71,7 +71,7 @@ Defina as variáveis ao executar `service install`. O comando copia as variávei
 | `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`               | Lista de versões para atualizações                                   |
 | `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | Nenhuma                                                                | Chaves públicas adicionais para atualizações, separadas por vírgulas |
 
-Não é necessário alterar as quatro últimas variáveis. O valor `process` de `OWNSAND_AGENT_RUNTIME` destina-se a testes do próprio OwnSand.
+Não é necessário alterar as quatro últimas variáveis. O valor `process` de `OWNSAND_AGENT_RUNTIME` serve para testar o próprio OwnSand.
 
 **Aviso:** nunca use o ambiente de execução `process` em um dispositivo real. Ele executa comandos diretamente no host, sem isolamento.
 
@@ -83,7 +83,7 @@ Não é necessário alterar as quatro últimas variáveis. O valor `process` de 
 | Log do agente   | Diário do systemd                           | `/Library/Logs/ownsand-agent.log`                      | `agent.log` nos dados do agente |
 | Serviço         | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | Serviço `ownsand-agent`         |
 
-Os dados do agente incluem a chave do dispositivo, os discos das sandboxes, os snapshots e as imagens base. Somente o usuário root ou, no Windows, a conta `SYSTEM` e os administradores podem ler esses dados. Não faça uma cópia de segurança de `identity.json` para restaurá-la em outra máquina: duas máquinas não podem usar a mesma identidade de dispositivo.
+Os dados do agente incluem a chave do dispositivo, os discos dos sandboxes, os snapshots e as imagens base. Somente o usuário root ou, no Windows, a conta `SYSTEM` e os administradores podem ler esses dados. Não faça backup de `identity.json` para restaurá-lo em outra máquina, pois duas máquinas não podem compartilhar a mesma identidade de dispositivo.
 
 O log está no formato JSON. Ele não contém comandos, saídas de comandos, conteúdo de arquivos nem credenciais.
 
@@ -93,5 +93,5 @@ O log está no formato JSON. Ele não contém comandos, saídas de comandos, con
 | ------ | ---------------------------------------------------------------------------------------- |
 | `0`    | Sucesso                                                                                  |
 | `1`    | Erro                                                                                     |
-| `2`    | Comando, opção ou configuração incorretos                                                |
+| `2`    | Comando, opção ou configuração inválidos                                                 |
 | `3`    | O dispositivo não está registrado. O serviço não é reiniciado quando retorna este código |

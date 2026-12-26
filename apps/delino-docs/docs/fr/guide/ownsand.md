@@ -4,9 +4,9 @@ OwnSand transforme les appareils de votre équipe en un cloud privé de bacs à 
 
 ## À qui s’adresse OwnSand ?
 
-Utilisez OwnSand si vous avez besoin de machines isolées et éphémères et souhaitez les héberger sur votre propre matériel. Vous pouvez par exemple l’utiliser pour des environnements de test, des agents de programmation et des tâches qui exécutent du code auquel vous ne faites pas confiance. [SandRun](/fr/guide/sandrun) utilise OwnSand pour exécuter des tâches GitHub Actions et des sessions d’agents.
+Utilisez OwnSand si vous avez besoin de machines isolées et éphémères sur votre propre matériel, par exemple pour des environnements de test, des agents de programmation ou des tâches qui exécutent du code non fiable. [SandRun](/fr/guide/sandrun) utilise OwnSand pour exécuter des tâches GitHub Actions et des sessions d’agents.
 
-OwnSand ne fournit pas de machines. Vous devez ajouter au moins un appareil Linux, macOS ou Windows avant de pouvoir créer un bac à sable.
+OwnSand ne fournit pas d’ordinateurs. Vous devez ajouter au moins un appareil Linux, macOS ou Windows avant de pouvoir créer un bac à sable.
 
 ## Fonctionnement d’OwnSand
 
@@ -14,14 +14,14 @@ OwnSand ne fournit pas de machines. Vous devez ajouter au moins un appareil Linu
 - Un **appareil** est une machine qui exécute l’agent OwnSand. Il appartient à une seule organisation.
 - Le **plan de contrôle** est le service hébergé par Delino. Il sélectionne un appareil pour chaque bac à sable et contrôle les accès. Il n’exécute pas les bacs à sable.
 - Une **image de base** est le disque à partir duquel démarre un nouveau bac à sable. Vous la créez et elle reste sur l’appareil.
-- Un **bac à sable** est une machine virtuelle hébergée sur un appareil. Il reste sur cet appareil jusqu’à la fin de son cycle de vie.
-- Un **instantané** enregistre le disque d’un bac à sable. Un **modèle** donne un nom à un instantané pour que vous puissiez créer des bacs à sable à partir de celui-ci.
+- Un **bac à sable** est une machine virtuelle hébergée sur un appareil. Il y reste jusqu’à ce qu’il prenne fin.
+- Un **instantané** enregistre le disque d’un bac à sable. Un **modèle** donne un nom à un instantané pour que vous puissiez en tirer des bacs à sable.
 
 Vous pouvez utiliser OwnSand depuis la [console](https://ownsand.delino.io), l’outil en ligne de commande `ownsand` ou le SDK Go. La console ne permet ni d’exécuter des commandes dans un bac à sable ni d’afficher des fichiers. Pour cela, utilisez l’outil en ligne de commande ou le SDK.
 
 ## Durée de vie d’un bac à sable
 
-Vous définissez les limites de durée d’un bac à sable lors de sa création. Le **délai d’inactivité (TTL)** met fin à un bac à sable que personne n’utilise. La **durée de vie maximale (TTL)** y met fin à une échéance fixe, au plus tard 7 jours après sa création. Dès que l’une de ces limites est atteinte, OwnSand supprime le bac à sable et son disque. La durée de vie maximale est facultative. Si vous ne la définissez pas, le bac à sable peut fonctionner jusqu’à ce que vous le supprimiez ou que son délai d’inactivité expire.
+Vous définissez les limites de durée d’un bac à sable lors de sa création. Le **délai d’inactivité (TTL)** met fin à un bac à sable que personne n’utilise. La **durée de vie maximale (TTL)** y met fin à une échéance fixe, au plus tard 7 jours après sa création. Dès que l’une de ces limites est atteinte, OwnSand supprime le bac à sable et son disque. La durée de vie maximale est facultative. Sans elle, un bac à sable peut fonctionner jusqu’à ce que vous le supprimiez ou que son délai d’inactivité expire.
 
 ## Appareils pris en charge
 
@@ -38,7 +38,7 @@ Vous définissez les limites de durée d’un bac à sable lors de sa création.
 ## Limites de cette version
 
 - Delino ne fournit pas d’images de base. Vous les créez vous-même.
-- Un bac à sable n’accepte aucune connexion entrante depuis le réseau. Vous ne pouvez interagir avec lui qu’au moyen de commandes et de fichiers.
+- Un bac à sable n’accepte aucune connexion entrante depuis le réseau. Vous ne pouvez l’utiliser qu’avec des commandes et des fichiers.
 - Les commandes ne reçoivent aucune donnée sur l’entrée standard. Les programmes interactifs ne fonctionnent donc pas.
 - L’arrêt ou le redémarrage de l’agent de l’appareil met fin à tous les bacs à sable de l’appareil, y compris ceux en pause.
 - Un bac à sable ne peut pas être déplacé vers un autre appareil.
@@ -50,13 +50,13 @@ Vous définissez les limites de durée d’un bac à sable lors de sa création.
 - [Appareils Linux](/fr/guide/ownsand/linux-devices), [appareils macOS](/fr/guide/ownsand/macos-devices) et [appareils Windows](/fr/guide/ownsand/windows-devices) : configuration requise et installation.
 - [Images de base](/fr/guide/ownsand/base-images) : contenu de chaque image, création et remplacement.
 - [Images Linux plus volumineuses](/fr/guide/ownsand/larger-linux-image) : utilisez une distribution Linux dotée d’un gestionnaire de paquets.
-- [Gérer les appareils](/fr/guide/ownsand/manage-devices) : limites, mise en mode de drainage, mises à jour et suppression.
+- [Gérer les appareils](/fr/guide/ownsand/manage-devices) : limites, vidage, mises à jour et retrait.
 
 ## Utiliser les bacs à sable
 
 - [Bacs à sable](/fr/guide/ownsand/sandboxes) : options de création, états, limites de durée, mise en pause et reprise.
 - [Commandes et fichiers](/fr/guide/ownsand/commands-and-files) : exécutez des commandes et copiez des fichiers.
-- [Instantanés et modèles](/fr/guide/ownsand/snapshots-and-templates) : enregistrez un bac à sable préparé et démarrez de nouveaux bacs à sable à partir de celui-ci.
+- [Instantanés et modèles](/fr/guide/ownsand/snapshots-and-templates) : enregistrez un bac à sable préparé et repartez de celui-ci.
 - [Réseau](/fr/guide/ownsand/networking) : modes réseau, connexions et règles de pare-feu.
 
 ## Administration et référence

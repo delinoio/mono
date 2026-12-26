@@ -1,6 +1,6 @@
 # Herramienta de línea de comandos
 
-`ownsand` permite crear y usar entornos aislados desde una terminal, un script o una tarea de CI.
+`ownsand` permite crear y usar sandboxes desde un terminal, un script o un trabajo de CI.
 
 ## Instalación {#install}
 
@@ -43,13 +43,13 @@ $env:OWNSAND_ORG = '<organization-id>'
 ownsand device list
 ```
 
-Algunos comandos requieren que una persona haya iniciado sesión y rechazan las claves de API con el error `permission_denied`. En las tablas siguientes se indican con **usuario**. La CLI dispone del comando `ownsand login` para iniciar sesión, pero requiere los parámetros `OWNSAND_LOGTO_ENDPOINT` y `OWNSAND_LOGTO_APP_ID`, cuyos valores Delino no publica en esta versión. Usa la consola para estas tareas.
+Algunos comandos requieren un usuario con la sesión iniciada y rechazan las claves de API con el error `permission_denied`. En las tablas siguientes se indican con **usuario**. La CLI dispone del comando `ownsand login` para iniciar sesión, pero requiere los parámetros `OWNSAND_LOGTO_ENDPOINT` y `OWNSAND_LOGTO_APP_ID`, cuyos valores Delino no publica en esta versión. Usa la consola para estas tareas.
 
 ## Comandos {#commands}
 
-Todos los comandos aceptan `--help`. Los ID son los identificadores completos que muestran la CLI y la consola.
+Todos los comandos aceptan `--help`. Usa los ID completos que muestran la CLI y la consola.
 
-### Entornos aislados y archivos
+### Sandboxes y archivos
 
 | Comando                                          | Opciones                                                                                                      |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
@@ -138,7 +138,7 @@ Las opciones tienen prioridad sobre sus variables correspondientes. Las líneas 
 - Las listas tienen un máximo de 50 entradas, o hasta 200 con `--page-size`. Si hay más, el JSON contiene el campo `next_page_token`. En formato de texto, la CLI muestra `More results: pass --page-token <token>`. Pasa este valor a `--page-token`.
 - Los resultados se envían a la salida estándar. Los mensajes y errores se envían a la salida de error estándar.
 
-Este ejemplo elimina todos los entornos aislados en ejecución con la etiqueta `owner=ci` que aparecen en la primera página de la lista:
+Este ejemplo elimina todos los sandboxes en ejecución con la etiqueta `owner=ci` que aparecen en la primera página de la lista:
 
 ```bash
 ownsand sandbox list --state running --page-size 200 --format json |
@@ -152,12 +152,12 @@ ownsand sandbox list --state running --page-size 200 --format json |
 | ------ | ------------------------------------------------------------------------------ |
 | `0`    | Operación completada correctamente                                             |
 | `1`    | La operación falló. El mensaje de la salida de error estándar indica el motivo |
-| `2`    | Comando u opción incorrectos. La CLI no envió ninguna solicitud                |
+| `2`    | Comando u opción no válidos. La CLI no envió ninguna solicitud                 |
 | `130`  | Pulsaste Ctrl+C                                                                |
 
 `sandbox exec` tiene [su propio código de salida](/es/guide/ownsand/commands-and-files#exit-status).
 
 ## Siguientes pasos
 
-- [Entornos aislados](/es/guide/ownsand/sandboxes): opciones de creación y estados.
+- [Sandboxes](/es/guide/ownsand/sandboxes): opciones de creación y estados.
 - [Solución de problemas](/es/guide/ownsand/troubleshooting): mensajes de error.

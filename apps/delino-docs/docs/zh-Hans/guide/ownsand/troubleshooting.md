@@ -27,7 +27,7 @@
 | `open state directory failed`             | 代理无法使用其数据目录。请检查该目录所在的磁盘是否可用，并确保只有 root 或管理员拥有该目录                                      |
 | `sandbox runtime unavailable`             | 查看消息中的 `error` 字段。如果设置了 `OWNSAND_AGENT_RUNTIME`，请移除该设置，然后重新安装服务                                   |
 | `config: invalid OWNSAND_AGENT_LOG_LEVEL` | 使用 `debug`、`info`、`warn` 或 `error`，然后重新安装服务                                                                       |
-| 反复出现连接错误                          | 防火墙阻止了 TCP 端口 443 的通信，或代理服务器不支持端到端 HTTP/2                                                               |
+| 反复出现连接错误                          | 防火墙阻止了 TCP 端口 443，或代理服务器不支持端到端 HTTP/2                                                                      |
 | 设备反复连接和断开                        | 两台计算机可能具有相同的身份标识，例如在复制磁盘后。请[重置](/zh-Hans/guide/ownsand/manage-devices#reset)其中一台，然后重新注册 |
 | 设备是会进入睡眠状态的笔记本电脑或 Mac    | 关闭睡眠功能                                                                                                                    |
 
@@ -55,20 +55,20 @@
 
 以下原因对应的错误码为 `failed_precondition`。请更改请求或设备：
 
-| 原因                                                                                                                                                                | 解决方法                                                                                                     |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `no enrolled device`                                                                                                                                                | 添加设备                                                                                                     |
-| `the request has more vCPUs than the device vCPU limit`、`the request needs more memory than the device limit`、`the request needs more disk than the device limit` | 减少请求的资源量，或提高[资源上限](/zh-Hans/guide/ownsand/manage-devices#limits)。新设备的各项资源上限均为 0 |
-| `the device has not built the base image`                                                                                                                           | 在设备上安装基础镜像                                                                                         |
-| `the device does not support the guest OS`                                                                                                                          | 使用[支持的设备列表](/zh-Hans/guide/ownsand)中的设备，或解决检查未通过的问题                                 |
-| `the device cannot provide outbound networking`                                                                                                                     | 解决 `outbound-network` 检查未通过的问题，或使用 `--network none`                                            |
-| `Windows guests require NONE networking`                                                                                                                            | 使用 `--network none`                                                                                        |
-| `macOS guests need an Apple silicon Mac`                                                                                                                            | 使用 Mac 设备                                                                                                |
-| `host OS does not match`、`architecture does not match`                                                                                                             | 更改 `--os` 或 `--arch`                                                                                      |
-| `the snapshot is not on this device and is not exported`                                                                                                            | 导出快照，或移除 `--device`                                                                                  |
-| `the snapshot needs a device with the same OS and architecture`                                                                                                     | 使用与原设备操作系统和架构相同的设备                                                                         |
-| `the device does not support the snapshot's macOS hardware model`                                                                                                   | 使用原来的 Mac，或在另一台 Mac 上创建快照                                                                    |
-| `the device lacks the virtualization entitlement`                                                                                                                   | 重新安装原版 macOS 代理                                                                                      |
+| 原因                                                                                                                                                                | 解决方法                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `no enrolled device`                                                                                                                                                | 添加设备                                                                                             |
+| `the request has more vCPUs than the device vCPU limit`、`the request needs more memory than the device limit`、`the request needs more disk than the device limit` | 减少请求的资源量，或提高[限额](/zh-Hans/guide/ownsand/manage-devices#limits)。新设备的各项限额均为 0 |
+| `the device has not built the base image`                                                                                                                           | 在设备上安装基础镜像                                                                                 |
+| `the device does not support the guest OS`                                                                                                                          | 使用[支持的设备列表](/zh-Hans/guide/ownsand)中的设备，或解决检查未通过的问题                         |
+| `the device cannot provide outbound networking`                                                                                                                     | 解决 `outbound-network` 检查未通过的问题，或使用 `--network none`                                    |
+| `Windows guests require NONE networking`                                                                                                                            | 使用 `--network none`                                                                                |
+| `macOS guests need an Apple silicon Mac`                                                                                                                            | 使用 Mac 设备                                                                                        |
+| `host OS does not match`、`architecture does not match`                                                                                                             | 更改 `--os` 或 `--arch`                                                                              |
+| `the snapshot is not on this device and is not exported`                                                                                                            | 导出快照，或移除 `--device`                                                                          |
+| `the snapshot needs a device with the same OS and architecture`                                                                                                     | 使用与原设备操作系统和架构相同的设备                                                                 |
+| `the device does not support the snapshot's macOS hardware model`                                                                                                   | 使用原来的 Mac，或在另一台 Mac 上创建快照                                                            |
+| `the device lacks the virtualization entitlement`                                                                                                                   | 重新安装原版 macOS 代理                                                                              |
 
 以下原因对应的错误码为 `unavailable`。请稍后重试：
 
@@ -80,7 +80,7 @@
 | `the device runs two macOS guests`                                                                                                  | 等待或删除一个 macOS 沙箱                                                       |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 源自同一原始沙箱的 macOS 沙箱一次只能运行一个。请等待或删除另一个沙箱           |
 | `the device has not reported its capabilities`                                                                                      | 代理刚刚建立连接。请在一分钟后重试                                              |
-| `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version` | 等待当前沙箱结束并完成[更新](/zh-Hans/guide/ownsand/manage-devices#updates)安装 |
+| `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version` | 等待当前沙箱结束且[更新](/zh-Hans/guide/ownsand/manage-devices#updates)安装完成 |
 
 错误 `device not found` 表示 `--device` 指定的设备在此组织中不存在。
 
@@ -94,20 +94,20 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 常见原因：
 
-- **磁盘太小。** 日志中包含 `the Linux base image needs at least` 或 `the snapshot disk needs at least`，以及所需的磁盘大小。请请求更大的磁盘。对于 macOS 或 Windows 沙箱，请将磁盘大小与镜像大小进行比较。
-- **客户机未响应。** 沙箱长时间处于创建中状态，然后创建失败。如果使用自己的 Linux 镜像，请检查 `/sbin/init` 是否为客户机辅助程序、该辅助程序是否为适用于设备架构的静态链接可执行文件，以及镜像是否不含分区表。
+- **磁盘太小。** 日志中包含 `the Linux base image needs at least` 或 `the snapshot disk needs at least`，以及所需的磁盘大小。请使用更大的磁盘。对于 macOS 或 Windows 沙箱，请将磁盘大小与镜像大小进行比较。
+- **客户机未响应。** 沙箱会在一段时间内处于正在创建状态，然后失败。如果使用自己的 Linux 镜像，请检查 `/sbin/init` 是否为客户机辅助程序、该辅助程序是否为适用于设备架构的静态链接可执行文件，以及镜像是否不含分区表。
 - **网络无法启动。** 在 Linux 上，设备的某个网络接口使用了 `172.30.0.0/16` 范围内的地址，或 `nft` 报告了错误。请使用 `--network none` 进行测试。
-- **设备没有可用磁盘空间**，或某项资源上限恰好发生了变化。
+- **设备没有可用磁盘空间**，或限额恰好在同一时间发生了变化。
 - **已导出的快照下载失败。** 请检查设备是否可以连接到 `*.r2.cloudflarestorage.com`。
 
 ## 沙箱意外结束 {#ended}
 
-| 原因                 | 原因和解决方法                                                                         |
-| -------------------- | -------------------------------------------------------------------------------------- |
-| **空闲 TTL 到期**    | 没有运行命令，也没有复制文件。后台进程不计入活动。请延长空闲 TTL，或让某个命令保持运行 |
-| **最大 TTL 到期**    | 沙箱已达到存续时间上限。暂停时间也计算在内                                             |
-| **设备上的沙箱丢失** | 代理或设备重启、操作系统更新导致计算机重启，或沙箱内的系统崩溃或关机                   |
-| **设备已移除**       | 管理员移除了设备                                                                       |
+| 原因                | 原因和解决方法                                                                         |
+| ------------------- | -------------------------------------------------------------------------------------- |
+| **空闲 TTL 已到期** | 没有运行命令，也没有复制文件。后台进程不计入活动。请延长空闲 TTL，或让某个命令保持运行 |
+| **最大 TTL 已到期** | 沙箱已达到存续时间上限。暂停时间也计算在内                                             |
+| **在设备上丢失**    | 代理或设备重启、操作系统更新导致计算机重启，或沙箱内的系统崩溃或关机                   |
+| **设备已移除**      | 管理员移除了设备                                                                       |
 
 ## 命令和文件 {#operations}
 
@@ -116,7 +116,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `the command could not start (program-not-found)`                                                             | 沙箱中不存在该程序，或该程序不在 `PATH` 中。小型 Linux 镜像仅包含 BusyBox                         |
 | `program interpreter is not available`                                                                        | 程序需要镜像中没有的共享库或解释器。请使用[更大的镜像](/zh-Hans/guide/ownsand/larger-linux-image) |
 | `the command could not start (permission-denied)`                                                             | 文件不可执行。请使用 `file write --mode 0755` 设置文件权限                                        |
-| `sandbox is not in a state that allows this request`                                                          | 沙箱已暂停或正在结束。请恢复沙箱                                                                  |
+| `sandbox is not in a state that allows this request`                                                          | 沙箱已暂停或正在结束。如果已暂停，请恢复沙箱                                                      |
 | `operation expired, or the caller's clock may be behind`、`operation ID is more than 5 minutes in the future` | 你的计算机与设备的时钟不同步。你的计算机时钟最多可以慢 15 分钟或快 5 分钟。请校正两者的时间       |
 | `write: parent directory does not exist`                                                                      | 先运行命令创建目录                                                                                |
 | `write: target is a directory`                                                                                | 提供文件的完整路径，而不是目录的路径                                                              |
@@ -148,8 +148,8 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `invalid organization_id: must be a canonical UUID v7`      | 从**设置**中复制组织 ID。不能使用组织名称                    |
 | `unauthenticated: invalid API key`                          | 密钥不正确或已撤销                                           |
 | `not_found: organization not found`                         | 密钥所属的组织与 `OWNSAND_ORG` 指定的组织不同                |
-| `permission_denied: API keys cannot perform this action`    | 该命令需要由用户本人执行。请使用控制台                       |
-| `rate limit exceeded`                                       | 请求错误次数过多或请求过于频繁。请稍等片刻，并检查密钥       |
+| `permission_denied: API keys cannot perform this action`    | 该命令需要已登录的用户。请使用控制台                         |
+| `rate limit exceeded`                                       | 无效请求过多或请求过于频繁。请稍等片刻，并检查密钥           |
 
 ## 计费 {#billing}
 

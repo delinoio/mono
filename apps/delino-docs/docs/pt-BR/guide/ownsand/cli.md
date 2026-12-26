@@ -1,6 +1,6 @@
 # Ferramenta de linha de comando
 
-O `ownsand` cria e usa sandboxes a partir de um terminal, de um script ou de uma tarefa de CI.
+Use o `ownsand` para criar e usar sandboxes em um terminal, um script ou uma tarefa de CI.
 
 ## Instalação {#install}
 
@@ -43,7 +43,7 @@ $env:OWNSAND_ORG = '<organization-id>'
 ownsand device list
 ```
 
-Alguns comandos exigem que uma pessoa tenha feito login e rejeitam chaves de API com o erro `permission_denied`. Nas tabelas abaixo, esses comandos estão marcados com **usuário**. A CLI oferece o comando `ownsand login` para isso, mas ele exige as configurações `OWNSAND_LOGTO_ENDPOINT` e `OWNSAND_LOGTO_APP_ID`, e a Delino não divulga os valores dessas configurações nesta versão. Use o console para essas tarefas.
+Alguns comandos exigem um usuário conectado e rejeitam chaves de API com o erro `permission_denied`. Nas tabelas abaixo, esses comandos estão marcados com **usuário**. A CLI oferece o comando `ownsand login` para isso, mas ele exige as configurações `OWNSAND_LOGTO_ENDPOINT` e `OWNSAND_LOGTO_APP_ID`, e a Delino não divulga os valores dessas configurações nesta versão. Use o console para essas tarefas.
 
 ## Comandos {#commands}
 
@@ -120,15 +120,15 @@ O comando `device get --format json` mostra as verificações do hipervisor de u
 
 ## Opções e variáveis globais {#global-flags}
 
-| Opção                 | Variável            | Padrão                          | Significado                                                                                                                     |
-| --------------------- | ------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-|                       | `OWNSAND_API_KEY`   | nenhum                          | Chave de API. Não há uma opção correspondente                                                                                   |
-| `--org <id>`          | `OWNSAND_ORG`       | nenhum                          | ID da organização                                                                                                               |
-| `--format text\|json` |                     | `text`                          | Formato de saída                                                                                                                |
-| `--transport <mode>`  | `OWNSAND_TRANSPORT` | `auto`                          | `auto`, `peer-to-peer` ou `relay`. Consulte [Conexão direta e retransmissão](/pt-BR/guide/ownsand/commands-and-files#transport) |
-| `--verbose`           |                     | desativada                      | Escreve linhas de diagnóstico na saída de erro padrão                                                                           |
-| `--no-color`          | `NO_COLOR`          | cores ativadas                  | Desativa as cores                                                                                                               |
-| `--api-url <url>`     | `OWNSAND_API_URL`   | `https://ownsand.api.delino.io` | Endereço da API do OwnSand                                                                                                      |
+| Opção                 | Variável            | Padrão                          | Significado                                                                                                             |
+| --------------------- | ------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+|                       | `OWNSAND_API_KEY`   | nenhum                          | Chave de API. Não há uma opção correspondente                                                                           |
+| `--org <id>`          | `OWNSAND_ORG`       | nenhum                          | ID da organização                                                                                                       |
+| `--format text\|json` |                     | `text`                          | Formato de saída                                                                                                        |
+| `--transport <mode>`  | `OWNSAND_TRANSPORT` | `auto`                          | `auto`, `peer-to-peer` ou `relay`. Consulte [Conexão direta e relay](/pt-BR/guide/ownsand/commands-and-files#transport) |
+| `--verbose`           |                     | desativada                      | Escreve linhas de diagnóstico na saída de erro padrão                                                                   |
+| `--no-color`          | `NO_COLOR`          | cores ativadas                  | Desativa as cores                                                                                                       |
+| `--api-url <url>`     | `OWNSAND_API_URL`   | `https://ownsand.api.delino.io` | Endereço da API do OwnSand                                                                                              |
 
 Uma opção tem prioridade sobre a variável correspondente. As linhas de diagnóstico de `--verbose` não contêm credenciais, comandos, saídas nem conteúdo de arquivos.
 
@@ -152,7 +152,7 @@ ownsand sandbox list --state running --page-size 200 --format json |
 | ------ | ---------------------------------------------------------------------- |
 | `0`    | Sucesso                                                                |
 | `1`    | A operação falhou. A mensagem na saída de erro padrão informa o motivo |
-| `2`    | Comando ou opção incorretos. A CLI não enviou nenhuma solicitação      |
+| `2`    | Comando ou opção inválidos. A CLI não enviou nenhuma solicitação       |
 | `130`  | Você pressionou Ctrl+C                                                 |
 
 O comando `sandbox exec` tem [seu próprio código de saída](/pt-BR/guide/ownsand/commands-and-files#exit-status).

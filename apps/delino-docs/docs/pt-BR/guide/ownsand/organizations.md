@@ -21,7 +21,7 @@ Uma organização reúne dispositivos, sandboxes, snapshots, membros e chaves de
 
 Uma organização tem exatamente um proprietário. Um administrador não pode remover o proprietário nem alterar a função dele.
 
-Os sandboxes, snapshots e modelos pertencem à organização, não à pessoa que os criou. Cada membro pode usá-los e excluí-los. Se os membros não puderem ver os sandboxes uns dos outros, use organizações separadas.
+Os sandboxes, snapshots e modelos pertencem à organização, não à pessoa que os criou. Qualquer membro pode usá-los e excluí-los. Se os membros não puderem ver os sandboxes uns dos outros, use organizações separadas.
 
 ## Convidar um membro {#invite}
 
@@ -45,14 +45,14 @@ Quando você remove um membro:
 
 ## Chaves de API {#api-keys}
 
-Programas, tarefas de CI e a CLI usam uma chave de API. A chave pertence à organização, não a uma pessoa. Ela permite usar dispositivos, sandboxes, snapshots e modelos. Não permite gerenciar membros, dispositivos nem outras chaves.
+Programas, tarefas de CI e a CLI usam uma chave de API. A chave pertence à organização, não a uma pessoa. Ela permite usar dispositivos, sandboxes, snapshots e modelos, mas não gerenciar membros, dispositivos nem outras chaves.
 
 1. No console, abra **Chaves de API** e selecione **Criar chave de API**.
 2. Insira um nome que identifique o programa que usa a chave e selecione **Criar chave**.
 3. Copie a chave. Ela começa com `osk_`. O console a exibe apenas uma vez.
 4. Armazene-a no repositório de segredos do programa e forneça-a como `OWNSAND_API_KEY`.
 
-A chave não tem data de expiração e não é possível restringir suas permissões. Use uma chave para cada programa para poder substituí-la sem precisar substituir as outras.
+A chave não expira, e não é possível restringir suas permissões. Use uma chave separada para cada programa, para poder substituir uma sem afetar os outros.
 
 Para substituir uma chave:
 
@@ -74,7 +74,7 @@ Não é possível restaurar uma chave revogada.
 
 O novo proprietário já deve ser membro da organização. Em **Zona de perigo**, escolha o membro em **Novo proprietário** e selecione **Transferir**. Você passa a ser administrador.
 
-**Aviso:** A transferência desfaz o vínculo com a conta de faturamento. A organização fica bloqueada até que o novo proprietário vincule uma conta de faturamento. Após 3 dias sem vínculo, o OwnSand pausa os sandboxes em execução.
+**Aviso:** Transferir a propriedade desvincula a conta de faturamento. A organização fica bloqueada até que o novo proprietário vincule uma conta de faturamento. Após 3 dias sem vínculo, o OwnSand pausa os sandboxes em execução.
 
 ### Excluir a organização
 

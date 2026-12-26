@@ -4,17 +4,17 @@ Esta página enumera los comandos, los ajustes, los archivos y los códigos de s
 
 ## Comandos
 
-| Comando                         | Finalidad                                                                                                        |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `ownsand-agent enroll`          | Añadir el dispositivo a una organización con un token de registro de un solo uso                                 |
-| `ownsand-agent run`             | Ejecutar el agente. El servicio usa este comando                                                                 |
-| `ownsand-agent status`          | Mostrar el registro, la conexión, las comprobaciones, los entornos aislados, las instantáneas y la actualización |
-| `ownsand-agent image build`     | Crear la imagen base de macOS o Windows                                                                          |
-| `ownsand-agent reset --yes`     | Eliminar todos los datos locales y la clave del dispositivo                                                      |
-| `ownsand-agent service print`   | Mostrar la definición del servicio sin cambiar nada                                                              |
-| `ownsand-agent service install` | Instalar la definición del servicio                                                                              |
-| `ownsand-agent service migrate` | Solo en Windows: adaptar un servicio de una versión anterior del agente al formato actual                        |
-| `ownsand-agent version`         | Mostrar la versión                                                                                               |
+| Comando                         | Finalidad                                                                                                |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `ownsand-agent enroll`          | Añadir el dispositivo a una organización con un token de registro de un solo uso                         |
+| `ownsand-agent run`             | Ejecutar el agente. El servicio usa este comando                                                         |
+| `ownsand-agent status`          | Mostrar el registro, la conexión, las comprobaciones, los sandboxes, las instantáneas y la actualización |
+| `ownsand-agent image build`     | Crear la imagen base de macOS o Windows                                                                  |
+| `ownsand-agent reset --yes`     | Eliminar todos los datos locales y la clave del dispositivo                                              |
+| `ownsand-agent service print`   | Mostrar la definición del servicio sin cambiar nada                                                      |
+| `ownsand-agent service install` | Instalar la definición del servicio                                                                      |
+| `ownsand-agent service migrate` | Solo en Windows: adaptar un servicio de una versión anterior del agente al formato actual                |
+| `ownsand-agent version`         | Mostrar la versión                                                                                       |
 
 Todos los comandos aceptan `--state-dir <directory>` y `--no-color`. La variable `NO_COLOR` también desactiva el color.
 
@@ -26,7 +26,7 @@ Todos los comandos aceptan `--state-dir <directory>` y `--no-color`. La variable
 | `--name`       | Nombre de host del equipo             | Nombre del dispositivo en OwnSand |
 | `--api-url`    | `https://ownsand-relay.api.delino.io` | Dirección del plano de control    |
 
-No puedes pasar el token como argumento, porque otros usuarios locales pueden leer los argumentos de un proceso. Si la conexión de red falla durante el registro, vuelve a ejecutar el comando con el mismo token. Cada token permite añadir un solo dispositivo.
+No puedes pasar el token como argumento, porque otros usuarios locales pueden leer los argumentos de un proceso. Si la red falla durante el registro, vuelve a ejecutar el comando con el mismo token. Cada token permite añadir un solo dispositivo.
 
 No puedes cambiar el nombre de un dispositivo después de registrarlo.
 
@@ -36,7 +36,7 @@ Las opciones se indican en [Dispositivos macOS](/es/guide/ownsand/macos-devices#
 
 ### status
 
-`status` lee archivos locales, por lo que también funciona cuando el servicio no está en ejecución. La línea `Connection` muestra la fecha y la hora de los datos que presenta. En un dispositivo Linux, la salida tiene este aspecto:
+`status` lee archivos locales, por lo que funciona incluso cuando el servicio no está en ejecución. La línea `Connection` muestra cuándo se registraron sus datos. En un dispositivo Linux, la salida tiene este aspecto:
 
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
@@ -71,7 +71,7 @@ Define las variables al ejecutar `service install`. El comando copia en la defin
 | `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`               | Lista de versiones para las actualizaciones                               |
 | `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | Ninguna                                                                | Claves públicas adicionales para las actualizaciones, separadas por comas |
 
-No es necesario cambiar las últimas cuatro variables. El valor `process` de `OWNSAND_AGENT_RUNTIME` está destinado a las pruebas del propio OwnSand.
+No es necesario cambiar las últimas cuatro variables. El valor `process` de `OWNSAND_AGENT_RUNTIME` sirve para probar el propio OwnSand.
 
 **Advertencia:** Nunca uses el entorno de ejecución `process` en un dispositivo real. Ejecuta los comandos directamente en el host, sin aislamiento.
 
@@ -83,7 +83,7 @@ No es necesario cambiar las últimas cuatro variables. El valor `process` de `OW
 | Registro del agente | Registro de systemd                         | `/Library/Logs/ownsand-agent.log`                      | `agent.log` en los datos del agente |
 | Servicio            | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | Servicio `ownsand-agent`            |
 
-Los datos del agente contienen la clave del dispositivo, los discos de los entornos aislados, las instantáneas y las imágenes base. Solo el superusuario o, en Windows, `SYSTEM` y los administradores pueden leerlos. No hagas una copia de seguridad de `identity.json` para restaurarla en otro equipo: dos equipos no pueden usar la misma identidad de dispositivo.
+Los datos del agente contienen la clave del dispositivo, los discos de los sandboxes, las instantáneas y las imágenes base. Solo el superusuario o, en Windows, `SYSTEM` y los administradores pueden leerlos. No hagas una copia de seguridad de `identity.json` para restaurarla en otro equipo, porque dos equipos no pueden compartir la misma identidad de dispositivo.
 
 El registro está en formato JSON. No contiene comandos, salidas de comandos, contenidos de archivos ni credenciales.
 

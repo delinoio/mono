@@ -1,6 +1,6 @@
 # SDK de Go
 
-El SDK de Go ofrece a los programas en Go las mismas funciones que la CLI: crear sandboxes, ejecutar comandos, copiar archivos y consultar dispositivos e instantáneas. Se distribuye bajo la licencia Apache 2.0.
+Con el SDK de Go, un programa en Go puede hacer lo mismo que la CLI: crear sandboxes, ejecutar comandos, copiar archivos y consultar dispositivos e instantáneas. Se distribuye bajo la licencia Apache 2.0.
 
 Hay un SDK de TypeScript en el repositorio de código fuente, pero en esta versión no está publicado en npm.
 
@@ -34,7 +34,7 @@ Si no especificas opciones, el cliente lee la clave de API de `OWNSAND_API_KEY` 
 | `HTTPClient`     | Cliente del SDK                 | Tu propio `*http.Client`                                                     |
 | `BaseURL`        | `https://ownsand.api.delino.io` | Dirección de la API de OwnSand                                               |
 
-El cliente admite el uso concurrente de forma segura. Crea uno para tu programa.
+El cliente admite el uso concurrente de forma segura. Crea un cliente para tu programa.
 
 El SDK no lee `OWNSAND_TRANSPORT`. Solo lo hace la CLI.
 
@@ -133,11 +133,11 @@ El programa muestra `hello` y la arquitectura del sandbox.
 
 ## Sandboxes {#sandboxes}
 
-`CreateSandbox` comprueba los parámetros, envía la solicitud y devuelve un objeto para gestionar el sandbox. Si la respuesta se pierde en la red, vuelve a enviar la solicitud con el mismo ID durante un máximo de 60 segundos para evitar que se cree un segundo sandbox.
+`CreateSandbox` comprueba los parámetros, envía la solicitud y devuelve un objeto para gestionar el sandbox. Si la respuesta se pierde en la red, reintenta la solicitud con el mismo ID durante un máximo de 60 segundos, de modo que no se crea un segundo sandbox.
 
-- Llama a `WaitStable` antes de usar el sandbox. La llamada finaliza cuando el sandbox está en ejecución, está en pausa, ha fallado o se ha eliminado. No tiene un límite de tiempo propio, así que usa un contexto con una fecha límite.
+- Llama a `WaitStable` antes de usar el sandbox. La llamada finaliza cuando el sandbox está en ejecución, está en pausa, ha fallado o se ha eliminado. No tiene un límite de tiempo propio, así que usa un contexto con un plazo.
 - Si omites `MaxTTL` o le asignas el valor 0, el sandbox [no tiene un tiempo de vida máximo](/es/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` siempre es obligatorio.
-- Compara siempre el estado con `SANDBOX_STATE_RUNNING`. Si el sandbox ha fallado, `WaitStable` no lo considera un error.
+- Compara siempre el estado con `SANDBOX_STATE_RUNNING`. `WaitStable` no devuelve un error si el sandbox ha fallado.
 - `client.Sandbox("", sandboxID)` devuelve un objeto para gestionar un sandbox existente.
 - `Pause`, `Resume`, `Snapshot`, `Get` y `Delete` son métodos de ese objeto.
 - `Close` cierra la conexión con el dispositivo. No elimina el sandbox ni detiene los comandos.

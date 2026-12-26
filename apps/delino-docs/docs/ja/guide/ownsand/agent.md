@@ -1,6 +1,6 @@
 # デバイスエージェント
 
-このページでは、`ownsand-agent` のコマンド、設定、ファイル、終了コードを紹介します。Linux と macOS では root として、Windows では管理者権限で起動したプロンプトでコマンドを実行してください。
+このページでは、`ownsand-agent` のコマンド、設定、ファイル、終了コードについて説明します。コマンドは、Linux と macOS では root として、Windows では管理者権限のプロンプトで実行してください。
 
 ## コマンド
 
@@ -28,7 +28,7 @@
 
 他のローカルユーザーがプロセスの引数を読み取れるため、トークンを引数として指定することはできません。登録中にネットワーク障害が発生した場合は、同じトークンを使ってコマンドを再実行してください。1 つのトークンで追加できるデバイスは 1 台です。
 
-登録後にデバイス名を変更することはできません。
+登録後にデバイス名は変更できません。
 
 ### image build
 
@@ -36,7 +36,7 @@
 
 ### status
 
-`status` はローカルファイルを読み取るため、サービスが実行されていないときでも使用できます。`Connection` 行には、データの取得日時が表示されます。Linux デバイスでの出力例は次のとおりです。
+`status` はローカルファイルを読み取るため、サービスが実行されていないときでも使用できます。`Connection` 行には、データが記録された日時が表示されます。Linux デバイスでの出力例は次のとおりです。
 
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
@@ -71,9 +71,9 @@ Snapshots: 1
 | `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                     | 更新用のリリース一覧                             |
 | `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | なし                                                                         | 更新用の追加の公開鍵（カンマ区切り）             |
 
-最後の 4 つの環境変数は変更する必要はありません。`OWNSAND_AGENT_RUNTIME` の値 `process` は、OwnSand 自体のテスト用です。
+最後の 4 つの環境変数を変更する必要はありません。`OWNSAND_AGENT_RUNTIME` の値 `process` は、OwnSand 自体のテスト用です。
 
-**警告：** 実際のデバイスでは、ランタイム `process` を絶対に使用しないでください。隔離を行わずにホスト上でコマンドを直接実行します。
+**警告：** 実際のデバイスでは、ランタイム `process` を絶対に使用しないでください。隔離されずに、コマンドがホスト上で直接実行されます。
 
 ## ファイル {#files}
 
@@ -83,7 +83,7 @@ Snapshots: 1
 | エージェントログ   | systemd ジャーナル                          | `/Library/Logs/ownsand-agent.log`                      | エージェントデータ内の `agent.log` |
 | サービス           | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | サービス `ownsand-agent`           |
 
-エージェントデータには、デバイスキー、サンドボックスのディスク、スナップショット、ベースイメージが含まれます。読み取りができるのは root のみで、Windows では `SYSTEM` と管理者のみです。`identity.json` をバックアップして別のマシンに復元しないでください。2 台のマシンで 1 つのデバイス ID を共有することはできません。
+エージェントデータには、デバイスキー、サンドボックスのディスク、スナップショット、ベースイメージが含まれます。読み取りができるのは root のみで、Windows では `SYSTEM` と管理者のみです。2 台のマシンで 1 つのデバイス ID を共有することはできないため、`identity.json` をバックアップして別のマシンに復元しないでください。
 
 ログは JSON 形式です。コマンド、コマンド出力、ファイルの内容、認証情報は含まれません。
 
