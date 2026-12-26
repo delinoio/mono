@@ -167,6 +167,67 @@ func TestCallerPauseUnsentFenceAnswerSettlesAsRejection(t *testing.T) {
 	}
 }
 
+// TestCallerPauseUnsentFenceAnswerDuringRetirementKeepsBillingOwnership
+// settles the delayed fence answer while the billing pass retires the stranded
+// marker. A held sandbox row queues the settlement first and the retirement
+// write second, so the settlement reads the registry after the retirement
+// started and before the marker is cleared.
+func TestCallerPauseUnsentFenceAnswerDuringRetirementKeepsBillingOwnership(t *testing.T) {
+	t.Parallel()
+	f, id := billingPausedSandbox(t)
+	marker := strandUnsentCallerPause(t, f, id)
+	dropPauseCleanupFault(t, f)
+	reconnectPausedAgent(t, f, id, true)
+	// The reported revision must be stored before the row is held, or the
+	// state update would wait for the row in place of the fence answer.
+	reported := f.agent.Sandbox(id).GetRevision().GetCounter()
+	testenv.Eventually(t, "state update applied", func() bool {
+		var stored uint64
+		return f.env.DB.Pool.QueryRow(t.Context(), "SELECT revision_counter FROM sandboxes WHERE sandbox_id = $1", id).Scan(&stored) == nil && stored == reported
+	})
+	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
+
+	holder, err := f.env.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = holder.Rollback(context.Background()) }()
+	var holderPID uint32
+	if err := holder.QueryRow(t.Context(), "SELECT pg_backend_pid() FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE", id).Scan(&holderPID); err != nil {
+		t.Fatal(err)
+	}
+	paused := f.agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
+	f.agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{
+		Result: &ownsandv1.AgentCommandResult_FenceResume{FenceResume: &ownsandv1.FenceResumeResult{ResumeCommandId: marker, Sandbox: paused}},
+	}}})
+	waitForBlockedFixtureQuery(t, f.env, "SELECT sandbox_id::text FROM sandboxes%WHERE caller_pause_command_id%", holderPID)
+
+	passed := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		passed <- f.env.App.Enforcer.Pass(ctx)
+	}()
+	waitForLockWaiterCount(t, f.env, 2)
+	if err := holder.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-passed; err != nil {
+		t.Fatalf("billing enforcement pass: %v", err)
+	}
+
+	waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	if got := resumeCommands(f.agent, id); got != 1 {
+		t.Fatalf("resume commands = %d, want 1", got)
+	}
+	if got := pendingCallerPause(t, f.env, id); got != "" {
+		t.Fatalf("the overlapping retirement left marker %s", got)
+	}
+	if !pausedByBilling(t, f.env, id) {
+		t.Fatal("the fence answer for an unsent attempt transferred the pause to the caller")
+	}
+}
+
 // TestCallerPauseConfirmedPauseTakesOwnership is the control: a caller pause
 // that reached the agent and returned PAUSED takes the pause from billing, so
 // billing no longer resumes the sandbox.
