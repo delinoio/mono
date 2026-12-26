@@ -453,3 +453,14 @@ export function memberName(
   const name = members.get(userId);
   return name === undefined || name === "" ? userId : name;
 }
+
+/** "Set at <time>" for a credential that SandRun stores and never shows. */
+export function credentialText(
+  set: boolean,
+  at: Parameters<typeof formatTime>[0],
+  { lang, t }: Localizer,
+) {
+  return set
+    ? t("integrations.credential.setAt", { time: formatTime(at, lang) })
+    : t("integrations.credential.notSet");
+}
