@@ -1039,7 +1039,7 @@ describe("session list", () => {
 
     await expect(
       screen.getByText(
-        "This session belongs to another member. Only its owner reads the chat.",
+        "This session belongs to another member. Only its owner can read the chat.",
       ),
     ).toBeVisible();
     await expect(screen.getByRole("region", "Transcript")).toBeHidden();
@@ -1430,7 +1430,7 @@ describe("new-session form", () => {
 
     await expect(
       screen.getByText(
-        "Ask an owner or admin of the organization to allow a runner profile for SandCrew sessions.",
+        "Ask an organization owner or admin to allow a runner profile for SandCrew sessions.",
       ),
     ).toBeVisible();
   });
@@ -2295,7 +2295,7 @@ describe("chat view", () => {
       `/orgs/${ACME}/sessions/${PAUSED_SESSION}`,
     );
     const banner = screen.getByRole("status", "Session state");
-    await expect(banner).toContainText("The sandbox is deleted on");
+    await expect(banner).toContainText("The sandbox will be deleted on");
     await banner.getByRole("button", "Resume again").tap();
 
     await expect(banner).toBeHidden();
@@ -2580,7 +2580,7 @@ describe("chat view", () => {
     // The deleted session's own URL must now resolve to the not-found state.
     await expect(
       screen.getByText(
-        "It was not found, or you no longer have access to it. (not_found)",
+        "This item was not found, or you no longer have access to it. (not_found)",
       ),
     ).toBeVisible();
   });
@@ -2695,7 +2695,7 @@ describe("chat view", () => {
 
     await expect(
       screen.getByText(
-        "It was not found, or you no longer have access to it. (not_found)",
+        "This item was not found, or you no longer have access to it. (not_found)",
       ),
     ).toBeVisible();
   });
@@ -2731,7 +2731,7 @@ describe("chat view", () => {
 
     await expect(
       screen.getByText(
-        "This session belongs to another member. Only its owner reads the chat.",
+        "This session belongs to another member. Only its owner can read the chat.",
       ),
     ).toBeVisible();
     await expectWrappedChatTitle({ browser, screen });
@@ -3713,7 +3713,7 @@ describe("settings", () => {
 
     await expect(
       screen.getByText(
-        "Only owners and admins of the organization change its SandCrew settings.",
+        "Only the organization's owners and admins can change its SandCrew settings.",
       ),
     ).toBeVisible();
   });
@@ -3894,7 +3894,7 @@ describe("session permissions", () => {
     ).toBeVisible();
     await expect(
       screen.getByText(
-        "This session belongs to another member. Only its owner reads the chat.",
+        "This session belongs to another member. Only its owner can read the chat.",
       ),
     ).toBeVisible();
     await expect(screen.getByRole("button", "Delete session")).toBeHidden();

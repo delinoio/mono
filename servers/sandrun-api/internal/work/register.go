@@ -88,16 +88,15 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 		},
 	})
 	profiles.OnDeletion(profile.DeletionHook{
-		Name: "work",
+		Name:  "work",
+		Claim: e.claimProfileWorkTx,
 		Prepare: func(ctx context.Context, orgID, profileID string) error {
+			// Only runners that are already DELETING, from the claim or an
+			// earlier attempt, so a retry resumes a sandbox deletion after a
+			// nonterminal OwnSand response. A runner that arrives later is
+			// ended by InTx, after its own membership recheck.
 			return e.cleanUpRunners(ctx, orgID, DeleteCleanUp, func(r *Runner) bool {
-				if r.ProfileID != profileID {
-					return false
-				}
-				// A runner that an earlier attempt moved to DELETING stays
-				// in scope, bound or not, so a retry resumes its sandbox
-				// deletion after a nonterminal OwnSand response.
-				return r.State == runDeleting || (r.State != runBusy && (r.RequestID == "" || r.State == runWaiting))
+				return r.ProfileID == profileID && r.State == runDeleting
 			})
 		},
 		InTx: e.deleteProfileWorkTx,
@@ -145,6 +144,49 @@ func Register(r *app.Registry, links *link.Links, profiles *profile.Profiles, m 
 		},
 	})
 	return e
+}
+
+// claimProfileWorkTx marks the runners of a profile that are not busy and are
+// unbound or wait for work as DELETING, and ends their requests. The caller
+// holds the profile lock. The sandbox deletion follows the commit.
+func (e *Engine) claimProfileWorkTx(ctx context.Context, tx pgx.Tx, orgID, profileID string) (func(context.Context), error) {
+	// GitHub can bind a waiting runner while holding its request lock.
+	// Lock queued requests before runners to use the same order.
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM requests WHERE organization_id = $1 AND runner_profile_id = $2 AND state = $3 ORDER BY request_id FOR UPDATE",
+		orgID, profileID, int16(reqQueued)); err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `SELECT runner_id::text FROM runners WHERE organization_id = $1 AND runner_profile_id = $2
+		AND state = ANY($3) AND state <> $4 AND (request_id IS NULL OR state = $5) ORDER BY runner_id FOR UPDATE`,
+		orgID, profileID, openRunnerStates, int16(runBusy), int16(runWaiting))
+	if err != nil {
+		return nil, err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	var deletions []*Deletion
+	for _, id := range ids {
+		d, err := e.DeleteRunnerTx(ctx, tx, orgID, id, sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP, DeleteCleanUp)
+		if err != nil {
+			return nil, err
+		}
+		if d != nil {
+			deletions = append(deletions, d)
+		}
+	}
+	return func(ctx context.Context) {
+		for _, d := range deletions {
+			// Claim releases are quick and must complete, so they ignore
+			// cancellation.
+			if d.ended != nil && d.prevReq != reqRunning {
+				e.releaseClaim(context.WithoutCancel(ctx), d.ended)
+			}
+			e.kickRunner(d.runner.ID)
+			e.Kick(orgID)
+		}
+	}, nil
 }
 
 func (e *Engine) deleteProfileWorkTx(ctx context.Context, tx pgx.Tx, orgID, profileID string) (func(context.Context), error) {

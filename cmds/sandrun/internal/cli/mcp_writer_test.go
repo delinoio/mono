@@ -153,6 +153,23 @@ func TestAbandonableWriterKeepsProgressingWriteAfterInputEnds(t *testing.T) {
 	}
 }
 
+func TestAbandonableWriterRecordsProgressOnTheMonotonicClock(t *testing.T) {
+	t.Parallel()
+	w := newAbandonableWriter(t.Context(), io.Discard)
+	defer w.Close()
+	if _, err := w.Write([]byte("frame")); err != nil {
+		t.Fatal(err)
+	}
+	// time.Since measures elapsed time, unaffected by a system clock change,
+	// only when its argument has a monotonic clock reading. Round(0) removes
+	// that reading, so the two values differ only when it is present. A test
+	// cannot change the system clock, so it checks this property.
+	last := w.lastProgress()
+	if last == last.Round(0) {
+		t.Fatalf("last progress %v has no monotonic clock reading", last)
+	}
+}
+
 func TestInputEndReaderReportsEnd(t *testing.T) {
 	t.Parallel()
 	ended := 0

@@ -3,9 +3,9 @@
 Account and billing web app served at <https://accounts.delino.io>.
 
 ```sh
-pnpm --filter @apps/delino-accounts dev
-pnpm --filter @apps/delino-accounts build
-pnpm --filter @apps/delino-accounts test
+pnpm --filter @apps/accounts dev
+pnpm --filter @apps/accounts build
+pnpm --filter @apps/accounts test
 ```
 
 Build-time configuration: [`.env.example`](.env.example). TypeScript bindings come from the workspace package `@delino/accounts-protos`.

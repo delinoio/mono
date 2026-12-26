@@ -1,4 +1,4 @@
-# @apps/delino-gateway-cloud
+# @apps/gateway-cloud
 
 ## 0.3.0
 

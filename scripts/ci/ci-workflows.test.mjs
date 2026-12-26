@@ -1093,6 +1093,61 @@ test("CI workflow saves the Go cache only on main", () => {
   }
 });
 
+// Read-only text check: setup-node saves its cache from every ref that misses
+// the key, so no job enables it. Each job that installs the workspace restores
+// the pnpm store first, and only the changesets job saves it, on main.
+test("CI workflow saves the pnpm store only in the changesets job on main", () => {
+  const nightly = readFileSync(
+    join(root, ".github/workflows/nightly-tests.yml"),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  const key =
+    "pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}";
+  const restoreKeys =
+    "          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-\n";
+  const cacheStep = (action) =>
+    new RegExp(
+      `uses: actions/cache/${action}@[0-9a-f]{40} # v[\\d.]+\n +with:\n +path: \\$\\{\\{ steps\\.pnpm-store\\.outputs\\.path \\}\\}\n +key: (.*)\n`,
+    );
+  const jobs = validationJobs();
+  jobs.set("nightly go-linux", workflowJobs(nightly).get("go-linux"));
+  for (const [name, job] of jobs) {
+    assert.doesNotMatch(job, /^\s+cache: ["']?pnpm\b/m, name);
+    // The Go cache steps use other step IDs, so they do not match.
+    const saver = name === "changesets";
+    assert.equal(cacheStep("save").test(job), saver, name);
+    const install = job.indexOf("run: pnpm install --frozen-lockfile");
+    // The delidev jobs install the workspace without a cache.
+    if (install === -1 || name.startsWith("delidev-")) continue;
+    const restore = cacheStep("restore").exec(job);
+    assert.ok(restore, name);
+    assert.ok(restore.index < install, name);
+    assert.equal(restore[1], key, name);
+    // A store that starts from an older entry keeps its unused packages, so
+    // the job that saves the store restores only the exact key.
+    assert.equal(job.includes(restoreKeys), !saver, name);
+  }
+  const changesets = jobs.get("changesets");
+  const save = cacheStep("save").exec(changesets);
+  assert.equal(save[1], key);
+  assert.ok(
+    changesets.indexOf("run: pnpm install --frozen-lockfile") < save.index,
+  );
+  assert.equal(
+    changesets
+      .slice(0, save.index)
+      .match(/^\s+if: (.*)$/gm)
+      .at(-1)
+      .trim(),
+    "if: github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'",
+  );
+  const nightlyWorkspace = workflowJobs(nightly).get("workspace");
+  assert.match(
+    nightlyWorkspace,
+    /- \*pnpm-store\n +- \*pnpm-cache\n +- \*install\n/,
+  );
+});
+
 // Read-only text check: the platform jobs run the Go and Rust checks on macOS
 // and Windows runners, check out the repository line endings on Windows and
 // keep the Go suite without the Linux-only Postgres service.
@@ -1170,9 +1225,11 @@ test("formatting, tooling and pending changesets run in separate jobs", () => {
 // are complements, so together they select every workspace package.
 test("CI workflow runs every workspace package in the workspace jobs", () => {
   const jobs = validationJobs();
+  // Two tasks at a time: the test suites run several times slower when they
+  // all share the runner.
   assert.match(
     jobs.get("workspace-packages"),
-    /^\s+run: pnpm exec turbo run build lint typecheck test --continue '--filter=!\.\/servers\/\*'$/m,
+    /^\s+run: pnpm exec turbo run build lint typecheck test --continue --concurrency=2 '--filter=!\.\/servers\/\*'$/m,
   );
   // The accounts-api launcher tests build the real server within a time limit,
   // so the build step must fill the Go build cache before the launcher tests.

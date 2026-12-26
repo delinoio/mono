@@ -90,7 +90,16 @@ type Client struct {
 	// another method says nothing about the request. A 307 or 308 keeps the
 	// method and body and is followed.
 	KeepRedirectMethod bool
+	// SameOrigin keeps every request of a call on the origin (scheme, host and
+	// port) of its first URL, which is the origin of BaseURL. A redirect to
+	// another origin sends no further request, and the call fails with
+	// ErrCrossOriginRedirect like a transport error: it has no status, so it
+	// gives no answer about the request.
+	SameOrigin bool
 }
+
+// ErrCrossOriginRedirect reports a redirect that SameOrigin refused.
+var ErrCrossOriginRedirect = errors.New("redirect to another origin refused")
 
 // StatusError is a vendor API answer that is not 2xx.
 type StatusError struct {
@@ -133,13 +142,16 @@ func (c *Client) httpClient() *http.Client {
 	if base == nil {
 		base = http.DefaultClient
 	}
-	if !c.KeepRedirectMethod {
+	if !c.KeepRedirectMethod && !c.SameOrigin {
 		return base
 	}
 	// A copy, so that the policy applies to this client only.
 	hc := *base
 	hc.CheckRedirect = func(req *http.Request, via []*http.Request) error {
-		if req.Method != via[0].Method {
+		if c.SameOrigin && !sameOrigin(req.URL, via[0].URL) {
+			return ErrCrossOriginRedirect
+		}
+		if c.KeepRedirectMethod && req.Method != via[0].Method {
 			return http.ErrUseLastResponse
 		}
 		if base.CheckRedirect != nil {
@@ -151,6 +163,25 @@ func (c *Client) httpClient() *http.Client {
 		return nil
 	}
 	return &hc
+}
+
+// sameOrigin reports whether a and b have the same scheme, host and port. An
+// absent port is the default port of the scheme.
+func sameOrigin(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			return "80"
+		case "https":
+			return "443"
+		}
+		return ""
+	}
+	return strings.ToLower(a.Scheme) == strings.ToLower(b.Scheme) &&
+		strings.ToLower(a.Hostname()) == strings.ToLower(b.Hostname()) && port(a) == port(b)
 }
 
 func (c *Client) logger() *slog.Logger {

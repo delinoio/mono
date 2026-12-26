@@ -359,7 +359,13 @@ test("parseArguments accepts one folder and a command", () => {
   );
 });
 
-// The Gateway keeps its existing installation settings across source moves.
+// The Gateway, its Cloud console and the Delino Accounts web app keep their
+// existing development settings across source moves.
+const movedPackageFolders = new Map([
+  ["oss/gateway/dev", "/gateway"],
+  ["apps/gateway-cloud", "/apps/delino-gateway-cloud"],
+  ["apps/accounts", "/apps/delino-accounts"],
+]);
 test("each launcher uses its documented Infisical folder", () => {
   const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
   const found = [];
@@ -372,15 +378,15 @@ test("each launcher uses its documented Infisical folder", () => {
       const { folder } = parseArguments(script.slice(prefix.length).split(" "));
       assert.equal(
         folder,
-        dir === "oss/gateway/dev" ? "/gateway" : `/${dir}`,
+        movedPackageFolders.get(dir) ?? `/${dir}`,
         `${dir} ${task} script`,
       );
       found.push(`${dir}#${task}`);
     }
   }
   assert.deepEqual(found.sort(), [
-    "apps/delino-accounts#dev",
-    "apps/delino-gateway-cloud#dev",
+    "apps/accounts#dev",
+    "apps/gateway-cloud#dev",
     "apps/ownsand#dev",
     "apps/sandcrew#dev",
     "apps/sandrun#dev",

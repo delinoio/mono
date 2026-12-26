@@ -2,11 +2,11 @@
 
 ## Scope
 
-`apps/delino-gateway-cloud/` owns the web console of [Gateway Cloud](project-delino-gateway-cloud.md) at `https://gateway.delino.io`. Users manage hosted workspaces and their Hybrid installations there.
+`apps/gateway-cloud/` owns the web console of [Gateway Cloud](project-delino-gateway-cloud.md) at `https://gateway.delino.io`. Users manage hosted workspaces and their Hybrid installations there.
 
 ## Runtime and Language
 
-The private workspace package `@apps/delino-gateway-cloud` is a React single-page application in strict TypeScript, built with Rsbuild. It embeds the workspace pages and the stylesheet of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use). Its own code covers the configuration, sign-in and the Installations page.
+The private workspace package `@apps/gateway-cloud` is a React single-page application in strict TypeScript, built with Rsbuild. It embeds the workspace pages and the stylesheet of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use). Its own code covers the configuration, sign-in and the Installations page.
 
 The [deployment workflow](repository-workflow-contract.md#deployment-workflow) publishes the static output to the Cloudflare Pages project `gateway-console`. The project and its custom domain must exist before the first deployment. The build reads the repository variables `LOGTO_ENDPOINT` and `GATEWAY_CONSOLE_LOGTO_APP_ID`. A missing variable fails the whole deployment run before its first upload.
 
@@ -49,9 +49,9 @@ The console sends no logs. Never write tokens, credentials or policies to the br
 
 ## Build and Test
 
-Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration, the language selection and the Installations page. The `test` script also runs `delino-i18n check`. One test compares the offered actions with the API source.
+Run `pnpm exec turbo run build lint typecheck test --filter=@apps/gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration, the language selection and the Installations page. The `test` script also runs `delino-i18n check`. One test compares the offered actions with the API source.
 
-`pnpm dev` or `pnpm --filter @apps/delino-gateway-cloud dev` serves `https://gateway.delino.localhost`, or `http://127.0.0.1:13900` with `PORTLESS=0`. The development build calls the local API at `http://127.0.0.1:18800` by default. Set the Logto values in the Infisical folder `/apps/delino-gateway-cloud` or in the shell. Without them, the console reports that sign-in is not configured. Add the development origin and its `/callback` to the Logto application.
+`pnpm dev` or `pnpm --filter @apps/gateway-cloud dev` serves `https://gateway.delino.localhost`, or `http://127.0.0.1:13900` with `PORTLESS=0`. The development build calls the local API at `http://127.0.0.1:18800` by default. Set the Logto values in the Infisical folder `/apps/delino-gateway-cloud` or in the shell. Without them, the console reports that sign-in is not configured. Add the development origin and its `/callback` to the Logto application.
 
 ## Dependencies and Integrations
 

@@ -15,19 +15,25 @@ import {
   OrganizationSchema,
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
-import { createMockTransport, MOCK_IDS } from "./mock-api.ts";
+import {
+  createMockTransport,
+  MOCK_IDS,
+  type MockTransportOptions,
+} from "./mock-api.ts";
 
 /** Gives the console a full first page and a configurable terminal page. */
 export async function organizationPages({
   firstRole = Role.MEMBER,
   lastRole,
   beforeLastPage,
+  githubInstallStateFixtures,
 }: {
   firstRole?: Role;
   lastRole?: Role;
   beforeLastPage?: () => Promise<void>;
+  githubInstallStateFixtures?: MockTransportOptions["githubInstallStateFixtures"];
 }) {
-  const mock = createMockTransport();
+  const mock = createMockTransport({ githubInstallStateFixtures });
   const client = createClient(OrganizationService, mock);
   // The mock lists organizations in ascending ID order, so look the seeded
   // organizations up by ID instead of by position.

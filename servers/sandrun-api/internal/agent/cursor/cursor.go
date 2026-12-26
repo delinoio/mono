@@ -117,7 +117,7 @@ func (v *Vendor) api(ctx context.Context, in integration.Integration) (*vendorht
 		return nil, err
 	}
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(key+":"))
-	return &vendorhttp.Client{Vendor: "CURSOR", BaseURL: v.opts.BaseURL, HTTP: v.opts.HTTP, Logger: v.log,
+	return &vendorhttp.Client{Vendor: "CURSOR", BaseURL: v.opts.BaseURL, HTTP: v.opts.HTTP, Logger: v.log, SameOrigin: true,
 		Auth: func(h http.Header) { h.Set("Authorization", basic) }}, nil
 }
 

@@ -55,7 +55,9 @@ func (c *membershipEndCalls) extension() testenv.Option {
 
 // installRemovalTrigger adds a trigger on the MEMBER_REMOVED audit event. With a
 // marker it announces the transaction to the commit fault; without one it
-// fails the audit insert.
+// fails the audit insert. The function sets client_min_messages itself, because
+// the notice would otherwise follow the connection's threshold and a fixture URL
+// that starts at warning would hide the marker from the fault wrapper.
 func installRemovalTrigger(t *testing.T, env *testenv.Env, marker string) {
 	t.Helper()
 	body := "RAISE NOTICE '" + marker + "'; RETURN NEW;"
@@ -63,7 +65,7 @@ func installRemovalTrigger(t *testing.T, env *testenv.Env, marker string) {
 		body = "RAISE EXCEPTION 'audit insert failed'; RETURN NEW;"
 	}
 	for _, stmt := range []string{
-		`CREATE FUNCTION announce_removal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN ` + body + ` END $$`,
+		`CREATE FUNCTION announce_removal() RETURNS trigger LANGUAGE plpgsql SET client_min_messages TO notice AS $$ BEGIN ` + body + ` END $$`,
 		`CREATE TRIGGER announce_removal AFTER INSERT ON audit_events FOR EACH ROW WHEN (NEW.action = ` + strconv.Itoa(int(removalAuditAction)) + `) EXECUTE FUNCTION announce_removal()`,
 	} {
 		if _, err := env.DB.Pool.Exec(t.Context(), stmt); err != nil {

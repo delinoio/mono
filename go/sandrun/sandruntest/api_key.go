@@ -4,6 +4,8 @@ package sandruntest
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"time"
@@ -16,6 +18,24 @@ import (
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
+
+// The personal API key format of sandrun-api: the prefix followed by 32 random
+// bytes in unpadded base64url. The display prefix keeps the first 4 characters
+// after the prefix. These values repeat the sandrun-api rule because this
+// Apache-2.0 package cannot import the FSL-1.1-ALv2 server package. Remove the
+// copy if the rule moves to a shared Apache-2.0 package.
+const (
+	apiKeyPrefix             = "sandrun_"
+	apiKeyRandomBytes        = 32
+	apiKeyDisplayPrefixChars = 4
+)
+
+// newAPIKeySecret returns a new personal API key.
+func newAPIKeySecret() string {
+	var random [apiKeyRandomBytes]byte
+	_, _ = rand.Read(random[:]) // crypto/rand.Read never returns an error.
+	return apiKeyPrefix + base64.RawURLEncoding.EncodeToString(random[:])
+}
 
 type apiKeyService struct {
 	sandrunv1connect.UnimplementedApiKeyServiceHandler
@@ -47,13 +67,15 @@ func (a *apiKeyService) CreateApiKey(_ context.Context, req *connect.Request[san
 		}
 		expiresAt = timestamppb.New(normalized)
 	}
+	secret := newAPIKeySecret()
 	k := &sandrunv1.ApiKey{
 		ApiKeyId: a.s.newID(), OrganizationId: req.Msg.GetOrganizationId(), Name: name,
-		DisplayPrefix: "sandrun_abcd", State: sandrunv1.ApiKeyState_API_KEY_STATE_ACTIVE,
+		DisplayPrefix: secret[:len(apiKeyPrefix)+apiKeyDisplayPrefixChars], State: sandrunv1.ApiKeyState_API_KEY_STATE_ACTIVE,
 		CreatedAt: timestamppb.New(now), ExpiresAt: expiresAt,
 	}
 	a.s.apiKeys = append(a.s.apiKeys, k)
-	return connect.NewResponse(&sandrunv1.CreateApiKeyResponse{ApiKey: proto.CloneOf(k), Secret: issuedAPIKeyPrefix + k.GetApiKeyId()}), nil
+	a.s.apiKeyIDs[secret] = k.GetApiKeyId()
+	return connect.NewResponse(&sandrunv1.CreateApiKeyResponse{ApiKey: proto.CloneOf(k), Secret: secret}), nil
 }
 
 func (a *apiKeyService) ListApiKeys(_ context.Context, req *connect.Request[sandrunv1.ListApiKeysRequest]) (*connect.Response[sandrunv1.ListApiKeysResponse], error) {

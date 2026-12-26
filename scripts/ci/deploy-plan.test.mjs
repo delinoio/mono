@@ -1759,14 +1759,10 @@ test("repository deployables use the documented targets", () => {
   assert.deepEqual(
     result.staticSites.map((d) => [d.name, d.project, d.output]),
     [
-      ["@apps/delino-accounts", "delino-accounts", "apps/delino-accounts/dist"],
+      ["@apps/accounts", "delino-accounts", "apps/accounts/dist"],
       ["@apps/delino-docs", "delino-docs", "apps/delino-docs/dist"],
-      [
-        "@apps/delino-gateway-cloud",
-        "gateway-console",
-        "apps/delino-gateway-cloud/dist",
-      ],
       ["@apps/delino-site", "delino-site", "apps/delino-site/dist"],
+      ["@apps/gateway-cloud", "gateway-console", "apps/gateway-cloud/dist"],
       ["@apps/ownsand", "ownsand-console", "apps/ownsand/dist"],
       ["@apps/sandcrew", "sandcrew-console", "apps/sandcrew/dist"],
       ["@apps/sandrun", "sandrun-console", "apps/sandrun/dist"],
