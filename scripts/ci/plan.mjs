@@ -399,7 +399,8 @@ const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 // `build-rootfs_test.go`, `fetch-kernel-source.sh` by `kernelcache_test.go`,
 // `fetch-kernel.sh` by `fetchkernel_test.go`, `build-kernel.sh` by
 // `buildkernel_test.go` and `build-image.sh` by `build-image_test.go`. These
-// two build wrappers both source `build-worker.sh`. The package manifest is read by
+// two build wrappers both source `build-worker.sh`. `release-upload.sh` is run
+// by `release_upload_test.go`. The package manifest is read by
 // `TestDefaultReleaseManifestURLMatchesThePackageManifest` in
 // `cmds/ownsand-agent/internal/config`. A change to one of them alone must
 // select the Go checks. `kernel.config` and the scripts of other image
@@ -430,10 +431,16 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/images/linux/build-worker.sh",
   "cmds/ownsand-agent/images/linux/fetch-kernel-source.sh",
   "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
+  "cmds/ownsand-agent/images/linux/release-upload.sh",
   "cmds/ownsand-agent/package.json",
   "docs/protos-ownsand-api-contract.md",
   "servers/ownsand-api/Dockerfile",
 ]);
+
+// The TypeScript runtime that the SandFlow replay package embeds with
+// `go:embed`. It is inside a server directory without a package manifest, so no
+// other selector makes a change to it run the Go checks.
+const sandflowRuntime = "servers/sandflow-api/internal/sje/runtime.ts";
 
 // The OwnSand macOS installer compiles and includes these files through cgo
 // on Darwin arm64.
@@ -459,6 +466,7 @@ export function isGoInput(path) {
     path === ownsandApiLauncher ||
     path === workspaceNodeHelper ||
     path === golangciConfig ||
+    path === sandflowRuntime ||
     goNativeInputs.has(path) ||
     goTestInputs.has(path) ||
     goTestdata.test(path) ||
