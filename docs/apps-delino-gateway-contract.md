@@ -45,6 +45,8 @@ On Accounts, show the pools and accounts of `account.usage`:
 
 On Models, **Price changes to review** lists the open proposals of `model.review` above the catalog and appears only when there is one. Show each further rate that the proposal changes, such as a cache or tier rate. A decision sends the proposal that the row shows. If another proposal replaced it, load the reviews again and ask again.
 
+On the Models Catalog, the header checkbox selects or clears only the rows that the provider and text filters show, and it is checked only when at least one row is shown and all shown rows are selected. Selections on hidden rows stay in the selected count and in the comparison. **Clear** removes every selection.
+
 On **Upcoming retirements**, the rows, the loading state and the error belong to the selected retirement window and to the provider filter of the Catalog tab. Read the list again on each visit to the tab, and name the provider while the filter limits the list. Keep the loading state until the request for the selection settles, and ignore a reply or failure for an earlier selection.
 
 On **Sync status**, request `model.status` for each catalog provider without a status, including a provider that a workspace refresh adds while the tab is open. A row shows the loading caption only while a request for its provider is pending.

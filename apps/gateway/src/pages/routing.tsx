@@ -1033,6 +1033,15 @@ export function ModelsPage({
   const allMatchesSelected =
     matches.length > 0 && matches.every((r) => selected.includes(keyOf(r)));
 
+  // Rows that a filter hides stay selected, so only the visible rows change.
+  function selectMatches(checked: boolean) {
+    const visible = matches.map(keyOf);
+    setSelected((prev) => {
+      const hidden = prev.filter((key) => !visible.includes(key));
+      return checked ? [...hidden, ...visible] : hidden;
+    });
+  }
+
   return (
     <>
       <div className="page-header">
@@ -1185,11 +1194,7 @@ export function ModelsPage({
                           type="checkbox"
                           aria-label={t("models.selectAllVisibleModels")}
                           checked={allMatchesSelected}
-                          onChange={(e) =>
-                            setSelected(
-                              e.target.checked ? matches.map(keyOf) : [],
-                            )
-                          }
+                          onChange={(e) => selectMatches(e.target.checked)}
                         />
                       </th>
                       <th>{t("common.model")}</th>
