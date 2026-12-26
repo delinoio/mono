@@ -633,7 +633,22 @@ test("policies mask secrets and virtual key issuance exposes one-time copy contr
   expect(writeText).toHaveBeenCalledWith("gw-one-time-token");
 });
 
-test("copy controls report failure instead of success when clipboard is unavailable or rejects", async () => {
+async function openIssuedToken() {
+  fireEvent.click(button("Virtual keys"));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Issue virtual key" }),
+  );
+  enter("Name", "ci-runner");
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Issue virtual key",
+    }),
+  );
+  await screen.findByText("Copy your token now");
+  return screen.getByRole("dialog");
+}
+
+test("copy controls report failure instead of success when clipboard is unavailable", async () => {
   mockGateway({
     "key.list": [],
     "key.issue": { ID: "key-1", Token: "gw-one-time-token" },
@@ -650,24 +665,19 @@ test("copy controls report failure instead of success when clipboard is unavaila
     "Select and copy the endpoint manually.",
   );
   expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
-  fireEvent.click(button("Virtual keys"));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Issue virtual key" }),
-  );
-  enter("Name", "ci-runner");
-  fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Issue virtual key",
-    }),
-  );
-  await screen.findByText("Copy your token now");
-  const dialog = screen.getByRole("dialog");
+  const dialog = await openIssuedToken();
   fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
   expect((await within(dialog).findByRole("alert")).textContent).toContain(
     "Select and copy the token manually.",
   );
   expect(within(dialog).queryByRole("button", { name: "Copied" })).toBeNull();
+});
 
+test("copy controls report failure instead of success when the clipboard write rejects", async () => {
+  mockGateway({
+    "key.list": [],
+    "key.issue": { ID: "key-1", Token: "gw-one-time-token" },
+  });
   const writeText = rs.fn(async () => {
     throw new Error("denied");
   });
@@ -675,11 +685,17 @@ test("copy controls report failure instead of success when clipboard is unavaila
     configurable: true,
     value: { writeText },
   });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  const dialog = await openIssuedToken();
+  // The copy control is idle, so only the rejection can show the alert.
+  expect(within(dialog).queryByRole("alert")).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "Copy" }));
-  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-  expect(within(dialog).getByRole("alert").textContent).toContain(
+  expect((await within(dialog).findByRole("alert")).textContent).toContain(
     "Select and copy the token manually.",
   );
+  expect(writeText).toHaveBeenCalledTimes(1);
   expect(within(dialog).queryByRole("button", { name: "Copied" })).toBeNull();
 });
 
