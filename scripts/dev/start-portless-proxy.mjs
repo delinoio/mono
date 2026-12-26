@@ -39,6 +39,13 @@
 // proxy from a portless version that watches the routes file itself, or when
 // portless restarts an outdated proxy by itself.
 //
+// Such a proxy records no `proxy.start`, so its recorded PID can belong to a
+// later process, for example the proxy of another state directory, which
+// `portless proxy stop` would then signal. On Linux and macOS, the script stops
+// a proxy without that record only when the state directory owns it: the
+// process writes to the `proxy.log` of the directory, or the listener verifies
+// with its CA.
+//
 // Child processes use explicit argument arrays and `shell: false` according
 // to the repository environment contract.
 import { execFile, spawn } from "node:child_process";
@@ -82,6 +89,7 @@ const PreflightEvent = Object.freeze({
   StateMismatch: "portless_proxy_state_mismatch",
   Outdated: "portless_proxy_outdated",
   StopFailed: "portless_proxy_stop_failed",
+  OwnershipUnverified: "portless_proxy_ownership_unverified",
   ListenerLookupFailed: "portless_proxy_listener_lookup_failed",
 });
 
@@ -442,7 +450,37 @@ async function ownsListener(port, pid) {
   );
 }
 
-async function matchesRecordedProxy(readState, port, pid, signal) {
+// Whether the process writes to the `proxy.log` of the state directory. The
+// Portless daemon appends its standard output and error to that file, so a
+// process that does is a proxy that was started with this state directory.
+async function writesProxyLog(stateDir, pid) {
+  let log;
+  try {
+    log = realpathSync(join(stateDir, "proxy.log"));
+  } catch {
+    return false;
+  }
+  const files = await readProbeCommand("lsof", [
+    "-nP",
+    "-a",
+    "-p",
+    String(pid),
+    "-d",
+    "1,2",
+    "-Fn",
+  ]);
+  return files !== null && files.split(/\r?\n/).includes(`n${log}`);
+}
+
+// Only the proxy that holds the key of this state's CA passes this probe.
+async function verifiesStateCa(readState, port, signal) {
+  const ca = readState("ca.pem");
+  return Boolean(
+    ca && (await probePortless(port, signal, ca).catch(() => false)),
+  );
+}
+
+async function matchesRecordedProxy(stateDir, readState, port, pid, signal) {
   if (pid === null) return false;
   // Portless records no process start time on Windows.
   if (process.platform !== "win32") {
@@ -454,14 +492,14 @@ async function matchesRecordedProxy(readState, port, pid, signal) {
 
   // Windows proxies and older same-state proxies have no process start time
   // record. Check the listening PID when visible, or verify HTTPS with only
-  // this state's CA.
-  const listening = await ownsListener(port, pid);
+  // this state's CA. On POSIX the PID can be a later process's, so it must
+  // also write to this state's log.
+  const listening =
+    (await ownsListener(port, pid)) &&
+    (process.platform === "win32" || (await writesProxyLog(stateDir, pid)));
   if (signal?.aborted) return false;
   if (listening) return true;
-  const ca = readState("ca.pem");
-  return Boolean(
-    ca && (await probePortless(port, signal, ca).catch(() => false)),
-  );
+  return verifiesStateCa(readState, port, signal);
 }
 
 function recordedProxyPid(stateDir, readState) {
@@ -526,13 +564,53 @@ async function runProxyCommand(found, command, cancellation, port = null) {
   }
 }
 
+// Whether `portless proxy stop` can act on the recorded PID. With a
+// `proxy.start` record, Portless rejects a reused PID itself. Without one it
+// signals any process with that PID that listens on the port, so the state
+// directory must show that it owns the process.
+async function ownsStoppableProxy(stateDir, readState, port, pid, signal) {
+  if (recordedProxyPid(stateDir, readState) !== pid) return false;
+  if (readState("proxy.start")) return true;
+  if (await writesProxyLog(stateDir, pid)) return true;
+  return port !== null && (await verifiesStateCa(readState, port, signal));
+}
+
 // Stops a running proxy that is older than the pinned portless. Returns 0 when
-// no such proxy runs or it stopped, otherwise the exit status for the script.
-async function stopOutdatedProxy(found, pid, signal, port) {
+// the script can continue with the proxy start, otherwise its exit status. A
+// proxy that the state directory does not own is never stopped. It fails the
+// preflight only while a Portless proxy answers on the port, because the
+// pinned start would reuse that outdated proxy.
+async function stopOutdatedProxy(found, stateDir, pid, signal, requestedPort) {
   const running = await findRunningProxy(pid);
   if (signal?.aborted) return 1;
   if (running === null || !isOlderVersion(running.version, found.version)) {
     return 0;
+  }
+  const readState = readTrustedState(stateDir);
+  const port = requestedPort ?? parsePort(readState("proxy.port"));
+  const owned = await ownsStoppableProxy(
+    stateDir,
+    readState,
+    port,
+    pid,
+    signal,
+  );
+  if (signal?.aborted) return 1;
+  if (!owned) {
+    const answering = port !== null && (await probePortless(port, signal));
+    if (signal?.aborted) return 1;
+    log({
+      event: PreflightEvent.OwnershipUnverified,
+      pid: running.pid,
+      runningVersion: running.version,
+      port,
+      answering,
+      expectedStateDir: stateDir,
+      ...(answering && {
+        hint: "Stop the proxy with `portless proxy stop` from the Portless installation that started it, set PORTLESS_PORT to a free port, or set PORTLESS_STATE_DIR to the directory that the proxy uses, then rerun `pnpm dev`.",
+      }),
+    });
+    return answering ? 1 : 0;
   }
   log({
     event: PreflightEvent.Outdated,
@@ -540,7 +618,7 @@ async function stopOutdatedProxy(found, pid, signal, port) {
     runningVersion: running.version,
     pinnedVersion: found.version,
   });
-  const result = await runProxyCommand(found, "stop", signal, port);
+  const result = await runProxyCommand(found, "stop", signal, requestedPort);
   if (signal?.aborted) return 1;
   if (result.error === undefined && result.status === 0) return 0;
   log({
@@ -578,6 +656,7 @@ async function checkProxyState(stateDir, guardPort, requestedPort, signal) {
     if (signal?.aborted) return null;
     if (recordedAnswering) {
       const recordedMatches = await matchesRecordedProxy(
+        stateDir,
         readState,
         recordedPort,
         pid,
@@ -603,7 +682,13 @@ async function checkProxyState(stateDir, guardPort, requestedPort, signal) {
     const owned =
       responding &&
       (process.platform === "win32" ||
-        (await matchesRecordedProxy(readState, recordedPort, pid, signal)));
+        (await matchesRecordedProxy(
+          stateDir,
+          readState,
+          recordedPort,
+          pid,
+          signal,
+        )));
     if (signal?.aborted) return null;
     const start = readState("proxy.start");
     const live =
@@ -627,7 +712,13 @@ async function checkProxyState(stateDir, guardPort, requestedPort, signal) {
   const matches =
     recordedPort === guardPort &&
     ((process.platform === "win32" && requestedPort !== null) ||
-      (await matchesRecordedProxy(readState, guardPort, pid, signal)));
+      (await matchesRecordedProxy(
+        stateDir,
+        readState,
+        guardPort,
+        pid,
+        signal,
+      )));
   if (signal?.aborted) return null;
   if (matches) return { pid };
 
@@ -689,7 +780,8 @@ async function checkCustomStateProxy(stateDir, modeDefaultPort, signal) {
     if (listener === ListenerKind.Portless) {
       const recorded = parsePort(readState("proxy.port")) === port;
       const matches =
-        recorded && (await matchesRecordedProxy(readState, port, pid, signal));
+        recorded &&
+        (await matchesRecordedProxy(stateDir, readState, port, pid, signal));
       if (signal?.aborted) return null;
       if (matches) return { pid };
       log({
@@ -814,6 +906,7 @@ export async function startPortlessProxy({ signal } = {}) {
 
   const stopStatus = await stopOutdatedProxy(
     found,
+    stateDir,
     state.pid,
     signal,
     requestedPort,

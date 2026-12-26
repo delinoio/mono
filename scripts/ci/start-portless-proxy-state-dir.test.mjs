@@ -200,7 +200,10 @@ function recordOutdatedProxy(dir, stateDir, pid = stubProxyPid) {
   );
   writeFileSync(cli, "");
   writeProxyPid(stateDir, pid);
-  return { pid, command: `node ${cli} proxy start --foreground` };
+  // The proxy writes its log, which shows that the state directory owns it.
+  const proxyLog = join(stateDir, "proxy.log");
+  writeFileSync(proxyLog, "", { mode: 0o600 });
+  return { pid, command: `node ${cli} proxy start --foreground`, proxyLog };
 }
 
 // Linux reads /proc for process identity. The unsafe-state cases also check
@@ -817,6 +820,168 @@ test(
         }
       });
     }
+  },
+);
+
+// A proxy without `proxy.start` can be a later process than the one that the
+// state directory recorded, for example the proxy of another state directory.
+// `recordOutdatedProxy` records such a legacy proxy. The recorded PID listens on
+// `port`, and `owned` selects whether it writes to this state's log.
+function recordLegacyProxy(t, dir, stateDir, { port, owned }) {
+  const linux = process.platform === "linux";
+  const pid = linux ? startLiveProcess(t) : stubProxyPid;
+  const recorded = recordOutdatedProxy(dir, stateDir, pid);
+  writeFileSync(join(stateDir, "proxy.port"), String(port), { mode: 0o600 });
+  const otherLog = join(dir, "other-state", "proxy.log");
+  mkdirSync(dirname(otherLog), { recursive: true });
+  writeFileSync(otherLog, "");
+  return {
+    ...recorded,
+    proxyLog: owned === "log" ? recorded.proxyLog : otherLog,
+    startTime: fixtureStartTime(pid),
+    listenPort: port,
+  };
+}
+
+const ownershipEvent = "portless_proxy_ownership_unverified";
+
+function events(result) {
+  return result.stderr
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line));
+}
+
+test(
+  "root dev does not stop a legacy proxy that another state directory owns",
+  { skip: psSkip },
+  async (t) => {
+    for (const [name, { port, mode, event }] of Object.entries({
+      "default port": {
+        port: 443,
+        event: "portless_proxy_state_mismatch",
+      },
+      "requested port": {
+        port: 15443,
+        mode: { PORTLESS_PORT: "15443" },
+        event: "portless_proxy_state_mismatch",
+      },
+      // Nothing answers on the default port, so only the stop check remains.
+      "recorded port": { port: 1355, event: ownershipEvent },
+    })) {
+      await t.test(name, (t) => {
+        const repo = versionedProxyFixture(t);
+        if (repo === null) return;
+        const { dir } = repo;
+        const stateDir = join(dir, ".portless");
+        const psOptions = recordLegacyProxy(t, dir, stateDir, { port });
+
+        const result = run(dir, {
+          script: launcher,
+          mode,
+          probe: { [port]: "portless" },
+          psOptions,
+        });
+        assert.equal(result.status, 1, result.stderr);
+        // Neither `proxy stop`, `proxy start` nor a Turbo task runs.
+        assert.deepEqual(result.calls, []);
+        assert.deepEqual(
+          events(result).map((record) => record.event),
+          [event],
+        );
+      });
+    }
+  },
+);
+
+test(
+  "root dev starts the proxy without a stop for a stale legacy record at a free port",
+  { skip: psSkip },
+  (t) => {
+    const repo = versionedProxyFixture(t);
+    if (repo === null) return;
+    const { dir, appDir, siblingDir } = repo;
+    const stateDir = join(dir, ".portless");
+    const psOptions = recordLegacyProxy(t, dir, stateDir, { port: 1355 });
+
+    const result = run(dir, { script: launcher, psOptions });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [
+      ...startOnly(appDir),
+      ...appCalls(appDir, siblingDir, null),
+    ]);
+    const [unverified] = events(result);
+    assert.equal(unverified.event, ownershipEvent);
+    assert.equal(unverified.answering, false);
+  },
+);
+
+test(
+  "root dev replaces a legacy proxy that the state directory owns",
+  { skip: psSkip },
+  async (t) => {
+    for (const port of [443, 1355]) {
+      // The log shows ownership, and so does the CA where `lsof` cannot read
+      // the process, as for a proxy that runs as root.
+      for (const owned of ["log", "CA"]) {
+        await t.test(`port ${port}, ${owned}`, (t) => {
+          const repo = versionedProxyFixture(t);
+          if (repo === null) return;
+          const { dir, appDir, siblingDir } = repo;
+          const stateDir = join(dir, ".portless");
+          const psOptions = recordLegacyProxy(t, dir, stateDir, {
+            port,
+            owned,
+          });
+          if (owned === "CA") {
+            writeFileSync(join(stateDir, "ca.pem"), "state CA", {
+              mode: 0o600,
+            });
+          }
+
+          const result = run(dir, {
+            script: launcher,
+            probe: { [port]: "portless" },
+            psOptions,
+          });
+          assert.equal(result.status, 0, result.stderr);
+          assert.deepEqual(result.calls, [
+            ...stopThenStart(appDir),
+            ...appCalls(appDir, siblingDir, null),
+          ]);
+        });
+      }
+    }
+  },
+);
+
+test(
+  "root dev reuses a compatible legacy proxy that the state directory owns",
+  { skip: psSkip },
+  (t) => {
+    const repo = versionedProxyFixture(t);
+    if (repo === null) return;
+    const { dir, appDir, siblingDir } = repo;
+    const stateDir = join(dir, ".portless");
+    const psOptions = recordLegacyProxy(t, dir, stateDir, {
+      port: 443,
+      owned: "log",
+    });
+    writeFileSync(
+      join(dirname(proxyCliPath(dir)), "..", "package.json"),
+      JSON.stringify({ name: "portless", version: pinnedVersion }),
+    );
+
+    const result = run(dir, {
+      script: launcher,
+      probe: "portless",
+      psOptions,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [
+      ...startOnly(appDir),
+      ...appCalls(appDir, siblingDir, null),
+    ]);
   },
 );
 

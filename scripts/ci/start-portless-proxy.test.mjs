@@ -116,7 +116,14 @@ function recordProxy(dir, version) {
   );
   writeFileSync(cli, "");
   recordProxyPid(dir);
-  return { pid: proxyPid, command: `node ${cli} proxy start --foreground` };
+  // The proxy writes its log, which shows that the state directory owns it.
+  const proxyLog = join(dir, "state", "proxy.log");
+  writeFileSync(proxyLog, "");
+  return {
+    pid: proxyPid,
+    command: `node ${cli} proxy start --foreground`,
+    proxyLog,
+  };
 }
 
 function run(dir, env = {}, psOptions) {
