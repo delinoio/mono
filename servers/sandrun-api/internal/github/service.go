@@ -134,6 +134,14 @@ func (h *Handler) LinkGitHubInstallation(ctx context.Context, req *connect.Reque
 	if found == nil || found.AppID != l.gh.AppID() {
 		return nil, api.ErrPermission("the GitHub user cannot access this installation of the SandRun GitHub App")
 	}
+	// The numeric account ID identifies the organization across login changes.
+	// A link without it could never check that the installation still belongs
+	// to the linked account, so a response that omits it establishes no link.
+	if found.Account.ID <= 0 {
+		s.Logger.WarnContext(ctx, "github_installation_account_id_missing", slog.String("organization_id", c.OrganizationID),
+			slog.Int64("github_installation_id", ghID))
+		return nil, l.gitHubUnavailable(ctx, "list user installations")
+	}
 	if !found.IsOrganization() {
 		return nil, api.ErrPrecondition("the installation is on a personal account; SandRun registers only organization runners, so install the app on a GitHub organization")
 	}

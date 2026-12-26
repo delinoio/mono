@@ -23,19 +23,30 @@ var errRunnerAbsenceUnconfirmed = errors.New("github answered 404 for a runner t
 // not describe the account that owns the runners any more.
 var errInstallationAccountChanged = errors.New("the GitHub installation reports another account than the stored link")
 
+// errInstallationAccountUnknown stops a removal whose stored link has no
+// account ID: nothing then proves that the installation still belongs to the
+// linked account.
+var errInstallationAccountUnknown = errors.New("the stored GitHub installation link has no account ID")
+
 // currentRunnerLogin returns the login that GitHub currently gives the
 // organization of the installation. It reads the installation with the app JWT
 // by its numeric ID, and checks that the account is still the one that the
 // link stored by its numeric ID, so a renamed organization resolves to its new
-// login and an account that merely took over the old login does not.
+// login and an account that merely took over the old login does not. A link
+// without an account ID resolves no login.
 func (l *Layer) currentRunnerLogin(ctx context.Context, inst *Installation) (string, error) {
+	if inst.AccountID <= 0 {
+		l.svc.Logger.WarnContext(ctx, "github_installation_account_id_unknown", slog.String("organization_id", inst.OrganizationID),
+			slog.Int64("github_installation_id", inst.GitHubID))
+		return "", errInstallationAccountUnknown
+	}
 	lookupCtx, cancel := context.WithTimeout(ctx, installationStateTimeout)
 	defer cancel()
 	state, err := l.gh.InstallationState(lookupCtx, inst.GitHubID)
 	if err != nil {
 		return "", fmt.Errorf("resolve the GitHub organization login: %w", err)
 	}
-	if inst.AccountID != 0 && state.AccountID != inst.AccountID {
+	if state.AccountID != inst.AccountID {
 		return "", errInstallationAccountChanged
 	}
 	return state.Login, nil
