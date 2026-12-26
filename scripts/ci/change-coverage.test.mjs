@@ -42,6 +42,59 @@ test("changeset front matter lists package names", () => {
   assert.equal(changesetPackages("no front matter"), null);
 });
 
+// Forms of `"sandcrew-console": patch` that the release parser accepts.
+const releaseForms = [
+  '"sandcrew-console": patch # website copy',
+  "sandcrew-console: patch # website copy",
+  '{"sandcrew-console": patch}',
+  '"sandcrew-console": "patch"',
+  "sandcrew-console: 'patch'",
+];
+
+test("a commented, flow or quoted changeset is not empty", () => {
+  const paths = [
+    "cmds/ownsand/internal/cli/sandbox.go",
+    "cmds/ownsand/internal/cli/sandbox_test.go",
+    "apps/sandcrew/src/pages/session-chat.tsx",
+    "apps/sandcrew/src/console.test.tsx",
+  ];
+  for (const line of releaseForms) {
+    const text = `---\n${line}\n---\n\nText.\n`;
+    assert.deepEqual(changesetPackages(text), ["sandcrew-console"], line);
+    assert.deepEqual(
+      kinds(
+        coverageProblems({
+          paths,
+          packages,
+          changesets: { ".changeset/x.md": text },
+        }),
+      ),
+      [`${CoverageProblem.MissingChangeset} ownsand-cli`],
+      line,
+    );
+  }
+});
+
+test("genuinely empty changesets exempt, unreadable ones do not", () => {
+  for (const text of ["---\n---\n", "---\n{}\n---\n", "---\n# none\n---\n"]) {
+    assert.deepEqual(changesetPackages(text), [], text);
+  }
+  assert.equal(changesetPackages('---\n"ownsand-cli": pathc\n---\n'), null);
+  assert.deepEqual(
+    kinds(
+      coverageProblems({
+        paths: [
+          "cmds/ownsand/internal/cli/sandbox.go",
+          "cmds/ownsand/internal/cli/sandbox_test.go",
+        ],
+        packages,
+        changesets: { ".changeset/x.md": '---\n"ownsand-cli": [\n---\n' },
+      }),
+    ),
+    [`${CoverageProblem.MissingChangeset} ownsand-cli`],
+  );
+});
+
 test("a source change needs a changeset and a test change", () => {
   assert.deepEqual(
     kinds(
