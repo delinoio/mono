@@ -32,6 +32,8 @@ Apply the tool name and type policies of the guard to every tool call block in r
 
 Accept the envelopes that the supported coding agents send on ordinary calls and forward them unchanged: the `beta` query parameter, `context_management` and `safeguards` for `/v1/messages`, `beta` and `context_management` for its token count, and `client_metadata` for `/v1/responses`. Equal credentials in more than one header identify one caller. Reject different credentials.
 
+Tool policies also cover a provider tool that a request enables without a tool list. A non-null `web_search_options` of `/v1/chat/completions`, including an empty object, is the tool with name and type `web_search`. Decide it before a provider call.
+
 The URL alias is the only model selector of a native Gemini request. A body may repeat it as `models/{alias}` only in an `embedContent` request, in a `batchEmbedContents` item and in the `generateContentRequest` of `countTokens`, where it is required. Reject any other value before a provider call, and rewrite the value to the resolved provider model with the path. `countTokens` accepts `contents` or `generateContentRequest`, never both. Apply the same field rules, guard policies, capability requirements and input estimate to the wrapped request as to top-level fields.
 
 Guard rules apply to the content, not to its JSON spelling, also in tool call arguments that protocols encode as a JSON document inside a string. A `\u` or `\/` escape in such a document does not change what a rule masks or blocks, in complete payloads and in assembled stream fragments.

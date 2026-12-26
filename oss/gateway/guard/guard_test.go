@@ -88,6 +88,36 @@ func TestNativeToolChecks(t *testing.T) {
 	}
 }
 
+func TestChatWebSearchOption(t *testing.T) {
+	for _, value := range []string{`{}`, `{"search_context_size":"low"}`} {
+		body := []byte(`{"messages":[{"role":"user","content":"hello"}],"web_search_options":` + value + `}`)
+		for rule, policy := range map[string]Policy{
+			"tool.deny_name":  {DenyNames: []string{"web_search"}},
+			"tool.deny_type":  {DenyTypes: []string{"web_search"}},
+			"tool.allow_name": {AllowNames: []string{}},
+			"tool.allow_type": {AllowTypes: []string{"function"}},
+		} {
+			out, events, err := Request(body, policy)
+			if err != ErrBlocked || out != nil || len(events) != 1 || events[0] != (Event{Rule: rule, Tool: "web_search", Outcome: "blocked"}) {
+				t.Fatalf("%s %s => %v %v", rule, value, events, err)
+			}
+		}
+		allowed := Policy{AllowNames: []string{"web_search"}, AllowTypes: []string{"web_search"}}
+		if out, events, err := Request(body, allowed); err != nil || len(events) != 0 || !bytes.Equal(out, body) {
+			t.Fatal(value, events, err)
+		}
+	}
+	// A request that does not enable web search stays unaffected.
+	for _, payload := range []string{
+		`{"messages":[{"role":"user","content":"web_search_options"}],"temperature":0}`,
+		`{"messages":[{"role":"user","content":"hello"}],"web_search_options":null}`,
+	} {
+		if out, events, err := Request([]byte(payload), Policy{AllowNames: []string{}}); err != nil || len(events) != 0 || string(out) != payload {
+			t.Fatal(payload, events, err)
+		}
+	}
+}
+
 func TestMalformedProtectedPayload(t *testing.T) {
 	for _, raw := range []string{
 		`{"tools":[{"name":"erase","name":"ok"}]}`,

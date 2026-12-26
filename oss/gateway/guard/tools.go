@@ -185,6 +185,13 @@ func (g *inspector) checkTools(obj map[string]any) error {
 			if err := g.geminiTool("codeExecution"); err != nil {
 				return err
 			}
+		case "web_search_options":
+			// Chat Completions enables the web search of the provider with this
+			// option instead of a tool list entry, even when it is empty. It
+			// has the same identity as the web_search built-in tool.
+			if err := g.tool("web_search", "web_search"); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
