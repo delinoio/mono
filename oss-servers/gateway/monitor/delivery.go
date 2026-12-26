@@ -32,6 +32,7 @@ type Delivery struct {
 	Attempts     int
 	Next         time.Time
 	Held         bool
+	HeldAt       time.Time `json:",omitzero"`
 	Acknowledged time.Time `json:",omitzero"`
 	Lease        string    `json:",omitempty"`
 }
@@ -155,7 +156,7 @@ func (s *State) Claim(now time.Time) (Job, bool) {
 				continue
 			}
 			if d.Attempts >= d.Event.Rule.MaxAttempts {
-				d.hold()
+				d.hold(now)
 				continue
 			}
 			d.Attempts++
@@ -167,9 +168,10 @@ func (s *State) Claim(now time.Time) (Job, bool) {
 	return Job{}, false
 }
 
-func (d *Delivery) hold() {
+func (d *Delivery) hold(now time.Time) {
 	d.Lease = ""
 	d.Held = true
+	d.HeldAt = now
 	slog.Warn("webhook delivery held", "event_id", d.Event.ID, "attempts", d.Attempts)
 }
 
@@ -188,7 +190,7 @@ func (s *State) Finish(job Job, success bool, now time.Time) {
 		case success:
 			d.Acknowledged = now
 		case d.Attempts >= d.Event.Rule.MaxAttempts:
-			d.hold()
+			d.hold(now)
 		default:
 			d.Next = now.Add(time.Second << min(d.Attempts-1, 10))
 		}

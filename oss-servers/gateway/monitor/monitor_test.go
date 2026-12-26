@@ -455,3 +455,109 @@ func TestPendingDeliveryKeepsID(t *testing.T) {
 		t.Fatal("lost or replaced the pending delivery", ids, sent)
 	}
 }
+
+// view is the delivery part of the monitor.get result.
+func view(t *testing.T, s *State) (deliveries []Delivery, discarded int) {
+	t.Helper()
+	result, err := s.Execute("tenant", "monitor.get", nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Deliveries []Delivery
+		Discarded  int
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.Deliveries, out.Discarded
+}
+
+func failAll(s *State, at time.Time) {
+	for {
+		j, ok := s.Claim(at)
+		if !ok {
+			return
+		}
+		s.Finish(j, false, at)
+	}
+}
+
+func TestHeldDeliveryRetention(t *testing.T) {
+	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80})
+	s.Notify("tenant", Budget, "acknowledged", 90, now)
+	deliverAll(s, now)
+	s.Notify("tenant", Budget, "replayed", 90, now)
+	s.Notify("tenant", Budget, "expired", 90, now)
+	failAll(s, now)
+	held := now.Add(time.Second)
+	failAll(s, held)
+	s.Notify("tenant", Budget, "pending", 90, held)
+	deliveries, discarded := view(t, s)
+	if len(deliveries) != 4 || discarded != 0 || !deliveries[1].Held || !deliveries[1].HeldAt.Equal(held) {
+		t.Fatal("hold", deliveries, discarded)
+	}
+
+	// The retention ends for the acknowledged record only.
+	w := s.Workspaces["tenant"]
+	w.purge(held.Add(latchRetention))
+	if deliveries, discarded = view(t, s); len(deliveries) != 3 || discarded != 0 {
+		t.Fatal("retained records", deliveries, discarded)
+	}
+
+	// A record in the retention period can be replayed. A replay ends the hold.
+	payload := []byte(fmt.Sprintf(`{"ID":%q}`, deliveries[0].Event.ID))
+	if _, err := s.Execute("tenant", "monitor.replay", payload, held.Add(latchRetention)); err != nil {
+		t.Fatal(err)
+	}
+	if !w.Deliveries[0].HeldAt.IsZero() {
+		t.Fatal("kept the hold time after a replay")
+	}
+
+	// The pending records stay, however old they are.
+	later := held.Add(latchRetention + 2*time.Hour)
+	w.purge(later)
+	deliveries, discarded = view(t, s)
+	if len(deliveries) != 2 || discarded != 1 || deliveries[0].Event.Scope != "replayed" || deliveries[1].Event.Scope != "pending" {
+		t.Fatal("discard", deliveries, discarded)
+	}
+	w.purge(later.Add(365 * 24 * time.Hour))
+	if deliveries, discarded = view(t, s); len(deliveries) != 2 || discarded != 1 {
+		t.Fatal("discarded a pending delivery", deliveries, discarded)
+	}
+}
+
+func TestHeldDeliveryWithoutHoldTime(t *testing.T) {
+	s := setup(t, Rule{Name: "limits", Kind: Budget, Threshold: 80})
+	s.Notify("tenant", Budget, "old", 90, now)
+	w := s.Workspaces["tenant"]
+	// An older version set Held without a hold time.
+	w.Deliveries[0].Held = true
+	upgraded := now.Add(90 * 24 * time.Hour)
+	w.purge(upgraded)
+	if len(w.Deliveries) != 1 || !w.Deliveries[0].HeldAt.Equal(upgraded) || w.Discarded != 0 {
+		t.Fatal("upgrade", w.Deliveries, w.Discarded)
+	}
+	w.purge(upgraded.Add(latchRetention + time.Hour))
+	if len(w.Deliveries) != 0 || w.Discarded != 1 {
+		t.Fatal("kept an expired held delivery", w.Deliveries, w.Discarded)
+	}
+}
+
+func TestDiscardedIncidentNotAnnouncedAgain(t *testing.T) {
+	s, v := openIncident(t)
+	failAll(s, now.Add(time.Minute))
+	failAll(s, now.Add(2*time.Minute))
+	if deliveries, _ := view(t, s); len(deliveries) != 1 || !deliveries[0].Held {
+		t.Fatal("not held", deliveries)
+	}
+	at := now.Add(31 * 24 * time.Hour)
+	s.Observe(v, at)
+	if deliveries, discarded := view(t, s); len(deliveries) != 0 || discarded != 1 {
+		t.Fatal("announced the incident again after the discard", deliveries, discarded)
+	}
+}

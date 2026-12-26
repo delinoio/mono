@@ -595,6 +595,8 @@ printf '%s\n' '{"Rules":[{"Name":"pool half down","Kind":"pool","Threshold":50},
 
 For `anomaly`, set a multiplier greater than 1, `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Compare the current UTC hour with populated matching hours in the previous four weeks. Inspect `monitor.get` before replaying held deliveries with `monitor.replay` and `ID`. Verify `X-Delino-Gateway-Signature` against the HMAC-SHA256 of the raw body and deduplicate by `X-Delino-Gateway-Event-ID`. A replay keeps the original ID.
 
+The gateway keeps a held delivery for 30 days from the time it held the delivery. Then it discards the record, and you can no longer replay it. `monitor.get` shows in `Discarded` how many held deliveries of the workspace the gateway discarded. A replay ends the hold. If the delivery is held again, a new 30-day period starts. For a delivery that an earlier version held, the period starts at the first cleanup after the upgrade.
+
 Use `status.get` to check private status. Only add approved public labels in `Publish`. Each entry needs `Provider, Model, Label` and a `Fields` selection from `health`, `availability`, `incidents` and `updated`. Never include internal names or endpoint details in labels.
 
 ### Hybrid installations
