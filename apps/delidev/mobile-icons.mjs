@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -10,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { crc32, deflateSync, inflateSync } from "node:zlib";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 
 // The pinned Tauri CLI 3.0.0-alpha.7 initializes the Android and iOS host
 // projects from its own templates, which carry the Tauri artwork. `tauri icon`
@@ -370,13 +371,39 @@ function missingFiles(directory, files) {
   return files.filter((file) => !existsSync(join(directory, file)));
 }
 
+// Returns the `files` below `source` that have no Git index entry, when
+// `tauriDir` is in a Git checkout. Only the metadata at the root of this
+// repository counts, three directories above `src-tauri/`, so a source tree
+// without its own metadata (for example an archive) is not judged by an
+// unrelated repository that encloses it.
+function unindexedSources(tauriDir, source, files) {
+  if (!existsSync(join(tauriDir, "..", "..", "..", ".git"))) return [];
+  const env = { ...process.env };
+  // A caller such as a Git hook can point Git at another repository or index.
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  const { error, status, stdout, stderr } = spawnSync(
+    "git",
+    ["-C", source, "ls-files", "--cached", "-z"],
+    { encoding: "utf8", env },
+  );
+  if (error || status !== 0) {
+    throw new Error(
+      `Cannot read the Git index for ${source}: ${error?.message ?? stderr.trim()}`,
+    );
+  }
+  const indexed = new Set(stdout.split("\0"));
+  return files.filter((file) => !indexed.has(file.split(sep).join("/")));
+}
+
 // Verifies that the host the icons were copied into names only files that now
 // exist, and that the repository tracks each of them. The destination alone
 // cannot prove the second: the Tauri template ships files with the same names,
 // so a missing tracked icon would otherwise leave the template artwork in the
 // installed project. Android's manifest selects `@mipmap/ic_launcher`; iOS lists
 // its files in the asset catalog's Contents.json.
-function verifyInstalledIcons(platform, source, target) {
+function verifyInstalledIcons(platform, tauriDir, source, target) {
   // `required` is the set the generated project names; the destination check
   // covers it. `tracked` additionally covers the adaptive icon's resources.
   let required;
@@ -391,7 +418,8 @@ function verifyInstalledIcons(platform, source, target) {
     required = JSON.parse(readFileSync(catalog, "utf8")).images.flatMap(
       (image) => (image.filename ? [image.filename] : []),
     );
-    tracked = required;
+    // The marketing icon is required even when the catalog does not name it.
+    tracked = [...new Set([IOS_MARKETING_ICON, ...required])];
   } else {
     const densities = readdirSync(target).filter((entry) =>
       /^mipmap-(?!anydpi)/.test(entry),
@@ -419,10 +447,16 @@ function verifyInstalledIcons(platform, source, target) {
       `The ${platform} project at ${target} still lacks the launcher icons ${missing.join(", ")}; add them under ${platform === "ios" ? IOS_ICON_SOURCE : ANDROID_ICON_SOURCE}`,
     );
   }
-  const untracked = missingFiles(source, tracked);
-  if (untracked.length > 0) {
+  const absent = missingFiles(source, tracked);
+  if (absent.length > 0) {
     throw new Error(
-      `The tracked ${platform} icons lack the launcher icons ${untracked.map((file) => join(source, file)).join(", ")} that the generated ${platform} project at ${target} names; add them under ${source}`,
+      `The tracked ${platform} icons lack the launcher icons ${absent.map((file) => join(source, file)).join(", ")} that the generated ${platform} project at ${target} names; add them under ${source}`,
+    );
+  }
+  const unindexed = unindexedSources(tauriDir, source, tracked);
+  if (unindexed.length > 0) {
+    throw new Error(
+      `Git does not track the launcher icons ${unindexed.map((file) => join(source, file)).join(", ")} that the generated ${platform} project at ${target} names; add them with \`git add\``,
     );
   }
 }
@@ -467,6 +501,6 @@ export function syncMobileIcons(platform, tauriDir) {
     }
     flattenIosMarketingIcon(target);
   }
-  verifyInstalledIcons(platform, source, target);
+  verifyInstalledIcons(platform, tauriDir, source, target);
   return files.length;
 }

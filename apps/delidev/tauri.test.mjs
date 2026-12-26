@@ -2884,6 +2884,52 @@ test("fails Android init when the tracked adaptive launcher is missing", (t) => 
   );
 });
 
+for (const [platform, icon] of [
+  ["android", join("mipmap-hdpi", "ic_launcher_round.png")],
+  ["ios", "AppIcon-512@2x.png"],
+]) {
+  test(`requires a Git index entry for each ${platform} launcher source`, (t) => {
+    const { root, workspace, icons, invoke } = mobileIconFixture(t);
+    const source = join(icons, platform, icon);
+    const marker = join(
+      root,
+      "src-tauri",
+      "gen",
+      `.delidev-pending-icons-${platform}`,
+    );
+    // A Git hook that runs the tests must not redirect these commands.
+    const env = { ...process.env };
+    delete env.GIT_DIR;
+    delete env.GIT_WORK_TREE;
+    delete env.GIT_INDEX_FILE;
+    const git = (...args) =>
+      execFileSync("git", ["-C", workspace, ...args], { env, stdio: "pipe" });
+    git("init", "--quiet");
+    git("add", "--force", icons);
+    git("rm", "--cached", "--quiet", source);
+
+    const untracked = invoke([platform, "init"]);
+    assert.equal(untracked.status, 1);
+    assert.match(untracked.stderr, /Git does not track/);
+    assert.ok(untracked.stderr.includes(source), untracked.stderr);
+    assert.equal(existsSync(marker), true);
+
+    git("add", "--force", source);
+    const tracked = invoke([platform, "init"]);
+    assert.equal(tracked.status, 0, tracked.stderr);
+    assert.equal(existsSync(marker), false);
+
+    // An index entry does not stand in for the file.
+    rmSync(source);
+    const missing = invoke([platform, "init"], {
+      DELIDEV_REFRESH_LAUNCHER_ICONS: "1",
+    });
+    assert.equal(missing.status, 1);
+    assert.ok(missing.stderr.includes(source), missing.stderr);
+    assert.equal(existsSync(marker), true);
+  });
+}
+
 test("changes no mobile project for commands other than init", (t) => {
   const { invoke, root, appiconset, res } = mobileIconFixture(t);
   for (const args of [
