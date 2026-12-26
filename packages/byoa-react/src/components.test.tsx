@@ -422,7 +422,11 @@ describe("RunView", () => {
         diffs: [{ path: "/work/c", unifiedDiff: "+x" }],
         truncated: true,
       }),
-    ).toEqual(["Patch", "c", "This was too long and is not complete."]);
+    ).toEqual([
+      "Patch",
+      "c",
+      "This was too long, so only part of it is shown.",
+    ]);
   });
 
   test("stops a run", async () => {
