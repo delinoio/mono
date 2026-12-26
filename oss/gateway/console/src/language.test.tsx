@@ -98,7 +98,14 @@ test("a selection translates an open page and keeps its data and route", async (
   sessionStorage.setItem("delino.gateway.session", "s");
   await open();
   expect(await screen.findByText("1,234")).toBeTruthy();
-  const requests = rs.mocked(fetch).mock.calls.length;
+  // Each load of a page starts with the directory.
+  const loads = () =>
+    rs
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) =>
+        String(init?.body).includes('"identity.list"'),
+      ).length;
+  expect(loads()).toBe(1);
   fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
     target: { value: "ko" },
   });
@@ -116,7 +123,7 @@ test("a selection translates an open page and keeps its data and route", async (
     expect(document.title).toBe(`${korean["page.overview"]} · Delino Gateway`),
   );
   // The selection does not load the page again.
-  expect(rs.mocked(fetch).mock.calls.length).toBe(requests);
+  expect(loads()).toBe(1);
 
   fireEvent.click(
     screen.getByRole("button", { name: korean["page.virtualKeys"] }),
