@@ -37,8 +37,7 @@ ln -s ownsand-guest "$root/usr/sbin/init"
 install -D -m 0755 /input/sje "$root/usr/local/bin/sje"
 mkdir -p "$root/usr/share/licenses"
 cp -a /input/licenses/. "$root/usr/share/licenses/"
-chroot "$root" /bin/sh -ec 'test -x /sbin/init && test -s /etc/ssl/certs/ca-certificates.crt && git --version'
-chroot "$root" /usr/local/bin/sje -e '1+1'
+bash /scripts/release-check.sh "$root"
 truncate -s 1G /out/rootfs.ext4
 mkfs.ext4 -q -F -d "$root" /out/rootfs.ext4
 e2fsck -fn /out/rootfs.ext4
