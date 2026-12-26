@@ -141,6 +141,8 @@ export interface CreateSandboxInput {
    * retries. If the callback throws or its promise rejects, the create fails
    * with that error before any request. If `signal` aborts while the promise
    * is pending, the create fails with the abort reason before any request.
+   * This is the `signal` that the input had when `createSandbox` was called:
+   * a later change of the property, also in the callback, has no effect.
    */
   onCreateRequest?: (request: CreateSandboxRequest) => void | PromiseLike<void>;
 }
@@ -329,7 +331,7 @@ export class OwnSandClient {
       // A hook that returns a promise (or another thenable) finishes before
       // the first request. `abortable` also consumes a later rejection, so it
       // is never unhandled, and ends the wait if the caller aborts.
-      await abortable(Promise.resolve(hookResult), input.signal);
+      await abortable(Promise.resolve(hookResult), callerSignal);
     }
     // The retry window of the contract: it starts with the first retried
     // failure, lasts 60 seconds (`FixedBudget`) and also bounds each retry in

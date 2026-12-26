@@ -1,5 +1,12 @@
 # @delino/byoa-react
 
+## 0.1.2
+
+### Patch Changes
+
+- f5aba16: Rewrite the messages for an empty agent list, a login in another window and shortened output so that they read naturally.
+- @delino/byoa-protocol@0.1.2
+
 ## 0.1.1
 
 ### Patch Changes

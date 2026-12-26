@@ -8,6 +8,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/go/sandrun"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
@@ -29,7 +30,7 @@ func (a *app) memberList(ctx context.Context, name string, args []string) error 
 	}
 	rows := make([][]string, 0, len(ms))
 	for _, m := range ms {
-		rows = append(rows, []string{m.GetUserId(), m.GetDisplayName(), enumName(m.GetRole()), ts(m.GetJoinTime())})
+		rows = append(rows, []string{m.GetUserId(), m.GetDisplayName(), protoview.EnumName(m.GetRole()), protoview.Time(m.GetJoinTime())})
 	}
 	return a.printList(&sandrunv1.ListMembersResponse{Members: ms}, []string{"user", "name", "role", "joined"}, rows)
 }

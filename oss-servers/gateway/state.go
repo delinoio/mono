@@ -69,6 +69,8 @@ type state struct {
 	Spaces    map[string]*space
 	Requests  map[string]*trace
 	Audit     []audit
+	// Batches attributes the usage that a running batch will report.
+	Batches map[string]metering.Record `json:",omitempty"`
 	// Refusals holds the totals of refused management calls by action and outcome.
 	Refusals map[string]map[string]refusalCount `json:",omitempty"`
 }

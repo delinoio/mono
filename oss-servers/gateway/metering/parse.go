@@ -18,6 +18,17 @@ func (o object) nested(name string) object {
 	return v
 }
 
+// ReportsMedia says which input media quantities the usage summary of an
+// object names. Parse reads an absent quantity as zero.
+func ReportsMedia(body []byte) (images, audio bool) {
+	var root object
+	if json.Unmarshal(body, &root) != nil {
+		return false, false
+	}
+	data := root.nested("usage")
+	return data["images"] != nil || data["image_count"] != nil, data["audio_ms"] != nil
+}
+
 // Parse reads a native usage summary, including the final summary in a
 // Responses stream. It deliberately never infers usage from response text.
 func Parse(body []byte) (Usage, bool) {

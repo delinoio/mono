@@ -198,6 +198,35 @@ func TestExecIDRequiresLowercase(t *testing.T) {
 	}
 }
 
+// TestGuestPathUNCEmptyComponents covers the root local device UNC form, whose
+// volume is `UNC`, a host and a share. An empty host or share still has its
+// separators, so counting separators alone accepts it.
+func TestGuestPathUNCEmptyComponents(t *testing.T) {
+	read := &ownsandv1.ReadFileRequest{OrganizationId: orgID, SandboxId: sandboxID, ReadId: opID, BindingSalt: make([]byte, 32)}
+	write := &ownsandv1.WriteFileRequest{OrganizationId: orgID, SandboxId: sandboxID, WriteId: opID, BindingSalt: make([]byte, 32)}
+	for _, path := range []string{
+		`\??\UNC\\\file`,
+		`\??\UNC\server\\`,
+		`\??\UNC\\server\share\file`,
+		`\??\UNC\\\`,
+		`\??\unc//share/file`,
+		`\??\UNC\server/\file`,
+	} {
+		read.Path, write.Path = path, path
+		wantInvalid(t, "guest path "+path, GuestPath(path), "path")
+		wantInvalid(t, "read "+path, ReadFileRequest(read), "path")
+		wantInvalid(t, "write "+path, WriteFileRequest(write, true), "path")
+	}
+	if err := GuestPath(`\??\UNC\\\file`); err == nil || strings.Contains(err.Error(), "file") {
+		t.Errorf("UNC path error must exist and omit the value: %v", err)
+	}
+	for _, path := range []string{`\??\UNC\server\share\file`, `\??\UNC\server\share\`} {
+		if err := GuestPath(path); err != nil {
+			t.Errorf("path %q: %v", path, err)
+		}
+	}
+}
+
 func TestAttachReadWrite(t *testing.T) {
 	if err := AttachExecRequest(&ownsandv1.AttachExecRequest{OrganizationId: orgID, SandboxId: sandboxID, ExecId: opID}); err != nil {
 		t.Fatal(err)

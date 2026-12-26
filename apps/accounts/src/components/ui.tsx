@@ -83,10 +83,13 @@ export function Loading({ label }: { label?: string }) {
  */
 export function ErrorNotice({
   error,
+  message,
   onRetry,
   onSignIn,
 }: {
   error: unknown;
+  /** Replaces the default text of the error. */
+  message?: string;
   onRetry?: () => Promise<unknown> | void;
   onSignIn?: () => Promise<void> | void;
 }) {
@@ -95,7 +98,7 @@ export function ErrorNotice({
     error instanceof ConnectError && error.code === Code.Unauthenticated;
   return (
     <div className="notice notice-error" role="alert">
-      <p>{errorMessage(error, i18n)}</p>
+      <p>{message ?? errorMessage(error, i18n)}</p>
       {unauthenticated ? (
         <SignInAgainButton onSignIn={onSignIn} />
       ) : onRetry ? (
@@ -466,6 +469,7 @@ export function FormDialog({
   onOpenChange,
   children,
   wide = false,
+  errorText,
 }: {
   open: boolean;
   title: string;
@@ -476,6 +480,11 @@ export function FormDialog({
   onSubmit: () => Promise<FormSubmission>;
   onOpenChange: (open: boolean) => void;
   children: ReactNode;
+  /**
+   * The text of a failed submission for a form that knows more about the
+   * failure than the default text says. Nothing keeps the default.
+   */
+  errorText?: (error: unknown) => string | undefined;
 }) {
   const { error, pending, clearError, submit } = useDialogSubmission(open);
   const { t } = useI18n();
@@ -502,7 +511,9 @@ export function FormDialog({
         ) : null}
         <form className="form" onSubmit={handleSubmit} noValidate>
           {children}
-          {error !== undefined ? <ErrorNotice error={error} /> : null}
+          {error !== undefined ? (
+            <ErrorNotice error={error} message={errorText?.(error)} />
+          ) : null}
           <DialogActions>
             <DialogClose>{t("common.cancel")}</DialogClose>
             <Button type="submit" disabled={pending}>

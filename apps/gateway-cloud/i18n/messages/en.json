@@ -2,6 +2,8 @@
   "cloud.accessDenied": "Access denied. Your account cannot manage installations.",
   "cloud.installationNotAvailable": "This installation is not available. It may have been revoked. Refresh the list.",
   "cloud.installationChanged": "The installation changed. Close this dialog, refresh the list and review the current policy.",
+  "cloud.installationNameInUse": "An installation already uses this name. Choose another name, or rotate its credentials if you lost them.",
+  "cloud.installationLimitReached": "You reached the installation limit. Revoked installations also count.",
   "cloud.signInIncomplete": "Could not complete sign-in. Try again.",
   "cloud.signInDocumentTitle": "Sign in · Delino Gateway Cloud",
   "cloud.storageBlocked": "Your browser is blocking storage for this site. Allow it and reload the page.",

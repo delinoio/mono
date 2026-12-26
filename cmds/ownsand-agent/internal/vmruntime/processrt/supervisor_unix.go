@@ -304,7 +304,9 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 		// Runs on every path, because the helper can also die while the
 		// supervisor handles the control pipe. The helper is not reaped yet,
 		// so its PID, which names its session, cannot be reused.
-		sessionErr := cleanup.killSession(ctx, cmd.Process.Pid)
+		sessionCtx, cancelSession := cleanup.sessionContext(ctx)
+		defer cancelSession()
+		sessionErr := cleanup.killSession(sessionCtx, cmd.Process.Pid)
 		_ = cmd.Wait()
 		if err := errors.Join(workerErr, sessionErr); err != nil {
 			slog.Error("guest supervisor could not clean up exec workers", "helper_pid", cmd.Process.Pid, "helper_exited", exited, "error", err)
@@ -379,10 +381,14 @@ func superviseGuest(args []string, control, replies *os.File, cleanup guestClean
 // workers. Production uses defaultGuestCleanup; tests inject slow or failing
 // steps to check that the helper is killed whatever happens to the workers.
 type guestCleanup struct {
-	// budget bounds the stop confirmations and the process listings together.
+	// budget bounds the stop confirmations and the process listings together;
+	// only the session kill can run past it, by at most sessionReserve.
 	// The agent's reaper (supervisorReapGrace) gives the supervisor longer
 	// than this budget before it kills the supervisor.
 	budget time.Duration
+	// sessionReserve is the least time that the session kill gets, also after
+	// the budget ended; see sessionContext.
+	sessionReserve time.Duration
 	// observeStopped reports whether the process is stopped (processStopped).
 	observeStopped func(ctx context.Context, pid int) (bool, error)
 	// list lists the process table (listProcesses).
@@ -393,7 +399,7 @@ type guestCleanup struct {
 }
 
 func defaultGuestCleanup() guestCleanup {
-	return guestCleanup{budget: supervisorCleanupBudget, observeStopped: processStopped, list: listProcesses, start: processStart}
+	return guestCleanup{budget: supervisorCleanupBudget, sessionReserve: supervisorSessionKillReserve, observeStopped: processStopped, list: listProcesses, start: processStart}
 }
 
 // killWorkers runs while the supervisor still owns the unreaped helper.
@@ -437,6 +443,18 @@ func (c guestCleanup) killWorkers(ctx context.Context, pid int) error {
 		err = fmt.Errorf("list guest exec process groups: %w", err)
 	}
 	return errors.Join(err, killErr)
+}
+
+// sessionContext returns the context of the session kill that follows the
+// cleanup steps that run under ctx. Those steps can use the whole budget, for
+// example on a stop that is never confirmed, and only a listing finds the
+// session members outside the helper's group. So when ctx leaves less than
+// c.sessionReserve, the session kill gets that much time of its own.
+func (c guestCleanup) sessionContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < c.sessionReserve {
+		return context.WithTimeout(context.WithoutCancel(ctx), c.sessionReserve)
+	}
+	return ctx, func() {}
 }
 
 // killSession kills every process that is still in the session of the helper:

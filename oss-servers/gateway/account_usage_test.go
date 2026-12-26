@@ -876,7 +876,7 @@ func TestPlanUsageRecheck(t *testing.T) { //nolint:paralleltest // Not parallel:
 			}))
 			defer secretStore.Close()
 			t.Setenv("STORE_TEST_TOKEN", "store")
-			t.Setenv("SECRET_STORES", fmt.Sprintf(`[{"Workspace":%q,"Ref":"read","Purpose":"provider","Backend":"vault","Secret":"source","TokenEnv":"STORE_TEST_TOKEN","Endpoint":%q,"Mount":"kv","Field":"key"}]`, ws, secretStore.URL))
+			t.Setenv("SECRET_STORES", fmt.Sprintf(`[{"Workspace":%q,"Ref":"read","Purpose":"provider","Origin":"https://opencode.ai","Backend":"vault","Secret":"source","TokenEnv":"STORE_TEST_TOKEN","Endpoint":%q,"Mount":"kv","Field":"key"}]`, ws, secretStore.URL))
 			// The secret client has no transport of its own.
 			old := http.DefaultTransport
 			http.DefaultTransport = secretStore.Client().Transport

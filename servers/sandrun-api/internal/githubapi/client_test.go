@@ -534,6 +534,60 @@ func TestOAuth(t *testing.T) {
 	}
 }
 
+func TestCheckOrganizationAdmin(t *testing.T) {
+	c, f, logs := newClient(t)
+	inst := f.AddInstallation(1, "acme", "Organization", "octo", "reader")
+	f.Update(func() { inst.NonAdmins = []string{"reader"} })
+	ctx := context.Background()
+	token := func(user string) string {
+		t.Helper()
+		f.AddCode("code-"+user, user)
+		token, err := c.ExchangeCode(ctx, "code-"+user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	admin, reader := token("octo"), token("reader")
+	if err := c.CheckOrganizationAdmin(ctx, admin, "acme"); err != nil {
+		t.Fatalf("admin: %v", err)
+	}
+	if err := c.CheckOrganizationAdmin(ctx, reader, "acme"); githubapi.StatusOf(err) != http.StatusForbidden {
+		t.Fatalf("reader: %v", err)
+	}
+	if err := c.CheckOrganizationAdmin(ctx, admin, "other"); !githubapi.IsNotFound(err) {
+		t.Fatalf("unknown organization: %v", err)
+	}
+	if strings.Contains(logs.String(), admin) || strings.Contains(logs.String(), reader) {
+		t.Fatal("logs contain a secret")
+	}
+}
+
+// TestCheckOrganizationAdminAnswer checks the request of the administrator
+// check, and that a 200 without a runner listing is no positive answer.
+func TestCheckOrganizationAdminAnswer(t *testing.T) {
+	for body, wantErr := range map[string]bool{
+		`{"total_count":0,"runners":[]}`: false,
+		`{}`:                             true,
+		`null`:                           true,
+		`[]`:                             true,
+		``:                               true,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/orgs/acme/actions/runners" || r.URL.RawQuery != "per_page=1" ||
+				r.Header.Get("Authorization") != "Bearer user-token" {
+				t.Errorf("request %s %s", r.Method, r.URL)
+			}
+			_, _ = io.WriteString(w, body)
+		}))
+		c := githubapi.New(githubapi.Config{APIOrigin: server.URL}, nil, slog.New(slog.DiscardHandler), nil)
+		if err := c.CheckOrganizationAdmin(t.Context(), "user-token", "acme"); (err != nil) != wantErr {
+			t.Errorf("body %q: %v", body, err)
+		}
+		server.Close()
+	}
+}
+
 func TestListDeliveries(t *testing.T) {
 	now := time.Now()
 	c, f, _ := newClient(t)

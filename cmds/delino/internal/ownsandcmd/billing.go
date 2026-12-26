@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
 	ownsand "github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -107,11 +108,11 @@ func (a *app) billingStatus(ctx context.Context, name string, args []string) err
 	a.logger.Debug("ownsand billing status", "organization_id", org, "phase", billing.GetPhase().String(), "linked", billing.GetLinked(), "usage", usage != nil)
 	if a.fmt == FormatJSON {
 		out := billingStatusJSON{}
-		if out.Status, err = protoValue(st); err != nil {
+		if out.Status, err = protoview.Value(st); err != nil {
 			return err
 		}
 		if usage != nil {
-			if out.Usage, err = protoValue(usage); err != nil {
+			if out.Usage, err = protoview.Value(usage); err != nil {
 				return err
 			}
 		}
@@ -135,9 +136,9 @@ func (a *app) billingStatus(ctx context.Context, name string, args []string) err
 func (a *app) printBillingText(w *term.StickyWriter, org string, billing *ownsandv1.OrganizationBilling, usage *ownsandv1.GetBillingUsageResponse) {
 	line := func(k, v string) { fmt.Fprintf(w, "%s: %s\n", a.paint(term.Cyan, term.SafeText(k)), term.SafeText(v)) }
 	line("organization", org)
-	line("status", enumName(billing.GetPhase()))
+	line("status", protoview.EnumName(billing.GetPhase()))
 	if r := billing.GetReason(); r != ownsandv1.BillingReason_BILLING_REASON_UNSPECIFIED {
-		line("reason", enumName(r))
+		line("reason", protoview.EnumName(r))
 	}
 	if billing.GetLinked() {
 		if usage != nil {
@@ -149,20 +150,20 @@ func (a *app) printBillingText(w *term.StickyWriter, org string, billing *ownsan
 		line("billing account", "not linked")
 	}
 	if billing.GetBlockedSince() != nil {
-		line("blocked since", ts(billing.GetBlockedSince()))
+		line("blocked since", protoview.Time(billing.GetBlockedSince()))
 	}
 	if billing.GetSuspendTime() != nil {
 		label := "suspension time"
 		if billing.GetPhase() == ownsandv1.BillingPhase_BILLING_PHASE_SUSPENDED {
 			label = "suspended since"
 		}
-		line(label, ts(billing.GetSuspendTime()))
+		line(label, protoview.Time(billing.GetSuspendTime()))
 	}
 	if usage == nil {
 		return
 	}
 	line("balance", formatUSD(usage.GetBalanceUsdMicros()))
-	line("month start", ts(usage.GetMonthStart()))
+	line("month start", protoview.Time(usage.GetMonthStart()))
 	fmt.Fprintln(w)
 	headers := []string{"meter", "usage", "cost"}
 	if a.color {
@@ -213,7 +214,7 @@ func meterLabel(m ownsandv1.BillingMeter) string {
 	case ownsandv1.BillingMeter_BILLING_METER_CLASS_B_RPC:
 		return "Class B RPCs"
 	}
-	return enumName(m)
+	return protoview.EnumName(m)
 }
 
 // meterQuantity shows a meter quantity in its display unit: GiB for relay

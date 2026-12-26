@@ -81,6 +81,10 @@ export function errorMessage(error: unknown, t: Translate): string {
       return t("form.checkYourInputAndTry");
     case Code.FailedPrecondition:
       return t("cloud.installationChanged");
+    case Code.AlreadyExists:
+      return t("cloud.installationNameInUse");
+    case Code.ResourceExhausted:
+      return t("cloud.installationLimitReached");
     default:
       return t("form.couldNotVerifyTheResult");
   }

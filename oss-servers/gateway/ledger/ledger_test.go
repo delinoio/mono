@@ -217,6 +217,91 @@ func TestReroute(t *testing.T) {
 	}
 }
 
+func TestRerouteKeepsTheRateOfDispatchedAttempts(t *testing.T) {
+	workspace := Scope{"workspace", Limits{RPM: 2}}
+	upstream := func(id, provider, credential string) Request {
+		r := request(id, 1, workspace, Scope{provider, Limits{RPM: 2}}, Scope{credential, Limits{RPM: 1}})
+		r.Candidates[0].Upstream = []string{provider, credential}
+		return r
+	}
+	samples := func(s *State, scope string) int { return len(s.Accounts[scope].Rates) }
+	for _, sent := range []bool{false, true} {
+		var s State
+		admit(t, &s, upstream("try", "provider1", "key1"), now, nil)
+		if sent {
+			if err := s.MarkDispatched("try"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s = restart(t, s)
+		if _, err := s.Reroute(upstream("try", "provider2", "key2"), now); err != nil {
+			t.Fatal(err)
+		}
+		kept := 0
+		if sent {
+			kept = 1
+		}
+		if samples(&s, "workspace") != 1 || samples(&s, "provider1") != kept || samples(&s, "key1") != kept || samples(&s, "provider2") != 1 || s.Active["try"].Dispatched {
+			t.Fatal(sent, s.Accounts, s.Active)
+		}
+		if a := s.Accounts["key1"]; a.Running != 0 || a.Requests != 0 || a.Reserved != 0 || a.PendingTokens != 0 {
+			t.Fatal(a)
+		}
+		settle(t, &s, "try", 1, 1)
+		var want error
+		if sent {
+			want = ErrRate
+		}
+		admit(t, &s, upstream("next", "provider1", "key1"), now.Add(time.Minute-time.Nanosecond), want)
+		if sent {
+			admit(t, &s, upstream("next", "provider1", "key1"), now.Add(time.Minute), nil)
+		}
+	}
+}
+
+// Another credential of the same provider shares the limit of the provider.
+func TestRerouteCountsEachAttemptOnASharedProvider(t *testing.T) {
+	candidate := func(rpm int64, credential string) Request {
+		r := request("try", 1, Scope{"provider", Limits{RPM: rpm}}, Scope{credential, Limits{}})
+		r.Candidates[0].Upstream = []string{"provider", credential}
+		return r
+	}
+	for _, rpm := range []int64{1, 3} {
+		var s State
+		admit(t, &s, candidate(rpm, "key1"), now, nil)
+		if err := s.MarkDispatched("try"); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := json.Marshal(s)
+		preview := s.Preview(candidate(rpm, "key2"), now)[0]
+		_, err := s.Reroute(candidate(rpm, "key2"), now)
+		if rpm == 1 {
+			if after, _ := json.Marshal(s); preview != ErrRate || err != ErrRate || string(after) != string(before) {
+				t.Fatal(preview, err, s)
+			}
+			continue
+		}
+		if preview != nil || err != nil {
+			t.Fatal(preview, err)
+		}
+		if err := s.MarkDispatched("try"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Reroute(candidate(rpm, "key3"), now); err != nil {
+			t.Fatal(err)
+		}
+		settle(t, &s, "try", 1, 9)
+		var tokens int64
+		for _, sample := range s.Accounts["provider"].Rates {
+			tokens += sample.Tokens
+		}
+		// Two sent attempts keep their estimates. The last one has its usage.
+		if len(s.Accounts["provider"].Rates) != 3 || tokens != 5+5+9 {
+			t.Fatal(s.Accounts["provider"].Rates)
+		}
+	}
+}
+
 func TestPreviewMatchesTheAdmission(t *testing.T) {
 	shared := Scope{"workspace", Limits{Budget: 10, Concurrency: 1, RPM: 1, Windows: []Window{{Period: Daily, Amount: 10, Reset: "00:00", TimeZone: "UTC", Action: Block}}}}
 	var s State

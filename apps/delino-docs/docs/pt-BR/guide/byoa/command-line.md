@@ -4,7 +4,7 @@ O comando `byoa` mostra os agentes de programação disponíveis na sua máquina
 
 ## Instalação
 
-Baixe o executável para sua plataforma na [versão `byoa@0.2.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0). Não há pacotes para Homebrew, npm ou outros gerenciadores de pacotes.
+Baixe o executável para sua plataforma na [versão `byoa@0.2.3`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.3). Não há pacotes para Homebrew, npm ou outros gerenciadores de pacotes.
 
 | Plataforma           | Arquivo                  |
 | -------------------- | ------------------------ |
@@ -20,8 +20,8 @@ No macOS ou Linux:
 1. Baixe o arquivo e o `SHA256SUMS`. Este exemplo é para Linux em `amd64`:
 
    ```sh
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/byoa-linux-amd64
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/SHA256SUMS
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.3/byoa-linux-amd64
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.3/SHA256SUMS
    ```
 
 2. Verifique o arquivo baixado. No Linux:
@@ -51,7 +51,7 @@ No macOS ou Linux:
    byoa version
    ```
 
-   O comando exibe `0.2.0`.
+   O comando exibe `0.2.3`.
 
 No Windows, renomeie o arquivo para `byoa.exe` e mova-o para um diretório incluído no seu `PATH`. Os arquivos do macOS são assinados e notarizados. Os arquivos do Windows não têm assinatura, por isso o Windows pode exibir um aviso antes da primeira execução.
 

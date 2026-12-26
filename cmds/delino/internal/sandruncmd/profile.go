@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/go/sandrun"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
@@ -229,8 +230,8 @@ func (a *app) profileList(ctx context.Context, name string, args []string) error
 	rows := make([][]string, 0, len(items))
 	for _, p := range items {
 		r := p.GetResources()
-		rows = append(rows, []string{p.GetRunnerProfileId(), p.GetName(), enumName(p.GetWorkloadKind()), enumName(p.GetGuestOs()),
-			fmt.Sprintf("%d vCPU, %d MiB, %d GiB", r.GetVcpuCount(), r.GetMemoryMib(), r.GetDiskGib()), enumName(p.GetPriority()), strconv.Itoa(int(p.GetWarmCount()))})
+		rows = append(rows, []string{p.GetRunnerProfileId(), p.GetName(), protoview.EnumName(p.GetWorkloadKind()), protoview.EnumName(p.GetGuestOs()),
+			fmt.Sprintf("%d vCPU, %d MiB, %d GiB", r.GetVcpuCount(), r.GetMemoryMib(), r.GetDiskGib()), protoview.EnumName(p.GetPriority()), strconv.Itoa(int(p.GetWarmCount()))})
 	}
 	return a.printList(&sandrunv1.ListRunnerProfilesResponse{Profiles: items}, []string{"id", "name", "kind", "os", "resources", "priority", "warm"}, rows)
 }

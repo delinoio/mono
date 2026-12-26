@@ -3478,6 +3478,100 @@ test("check validates the content of the entitlements plist", async (t) => {
       message: `${prefix}is not a well-formed XML property list (unexpected </string>)`,
     },
     {
+      name: "literal ]]> in a string",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string>a]]>b</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list ("]]>" is not allowed in text; write ]]&gt;)`,
+    },
+    {
+      name: "literal ]]> in a key",
+      content: wrap(`<dict>${key}<true/><key>a]]>b</key><true/></dict>`),
+      message: `${prefix}is not a well-formed XML property list ("]]>" is not allowed in text; write ]]&gt;)`,
+    },
+    {
+      name: "literal ]]> after a CDATA section",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string><![CDATA[a]]>]]></string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list ("]]>" is not allowed in text; write ]]&gt;)`,
+    },
+    {
+      name: "escaped ]]> in a string",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string>a]]&gt;b</string></dict>`,
+      ),
+    },
+    {
+      name: "text that only resembles ]]>",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string>]] > ]]<!---->> ]]<![CDATA[>]]></string></dict>`,
+      ),
+    },
+    {
+      name: "]]> in a comment",
+      content: wrap(
+        `<dict>${key}<true/><!-- ]]> --><key>note</key><string>x</string></dict>`,
+      ),
+    },
+    {
+      name: "literal U+0000 in a string",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string>a\u0000b</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (character U+0000 is not an XML character)`,
+    },
+    {
+      name: "literal U+0001 in a string",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string>a\u0001b</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (character U+0001 is not an XML character)`,
+    },
+    {
+      name: "literal U+000C in a string",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string>a\fb</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (character U+000C is not an XML character)`,
+    },
+    {
+      name: "literal U+FFFE in a string",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string>a\uFFFEb</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (character U+FFFE is not an XML character)`,
+    },
+    {
+      name: "literal U+0001 in a key",
+      content: wrap(`<dict>${key}<true/><key>a\u0001b</key><true/></dict>`),
+      message: `${prefix}is not a well-formed XML property list (character U+0001 is not an XML character)`,
+    },
+    {
+      name: "literal U+0001 in a comment",
+      content: wrap(`<dict>${key}<true/><!--\u0001--></dict>`),
+      message: `${prefix}is not a well-formed XML property list (character U+0001 is not an XML character)`,
+    },
+    {
+      name: "literal U+0001 in a CDATA section",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string><![CDATA[\u0001]]></string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (character U+0001 is not an XML character)`,
+    },
+    {
+      name: "literal tab, line breaks and U+007F in a string",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string>a\tb\nc\rd\u007Fe</string></dict>`,
+      ),
+    },
+    {
+      name: "literal character outside the basic plane",
+      content: wrap(
+        `<dict>${key}<true/><key>note</key><string>\u{1F600}</string></dict>`,
+      ),
+    },
+    {
       name: "binary",
       content: "bplist00\u0000",
       message: `${prefix}a binary property list is not supported; use an XML property list`,

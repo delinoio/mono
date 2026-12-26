@@ -66,6 +66,8 @@ const expectedPassThroughEnv = {
     "DATABASE_URL",
     "LOGTO_ISSUER",
     "MASTER_KEY",
+    "MAX_INSTALLATIONS_PER_USER",
+    "MAX_RECEIPTS_PER_INSTALLATION",
     "MODELS_DEV_URL",
     "OTEL_*",
     "PROVIDER_ORIGINS",

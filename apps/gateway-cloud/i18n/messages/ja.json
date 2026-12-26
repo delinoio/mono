@@ -2,6 +2,8 @@
   "cloud.accessDenied": "アクセスが拒否されました。お使いのアカウントではインストールを管理できません。",
   "cloud.installationNotAvailable": "このインストールは利用できません。失効している可能性があります。一覧を更新してください。",
   "cloud.installationChanged": "インストールが変更されました。このダイアログを閉じて一覧を更新し、現在のポリシーを確認してください。",
+  "cloud.installationNameInUse": "この名前はすでに別のインストールで使われています。別の名前を選ぶか、認証情報を紛失した場合はローテーションしてください。",
+  "cloud.installationLimitReached": "インストール数の上限に達しました。失効させたインストールも数に含まれます。",
   "cloud.signInIncomplete": "サインインを完了できませんでした。もう一度お試しください。",
   "cloud.signInDocumentTitle": "サインイン · Delino Gateway Cloud",
   "cloud.storageBlocked": "ブラウザーがこのサイトのストレージをブロックしています。許可してから、ページを再読み込みしてください。",

@@ -26,6 +26,19 @@ function isXmlChar(code) {
   );
 }
 
+// Throws on the first literal character that XML 1.0 forbids. The rule applies
+// to the whole document, so it also covers comments, CDATA sections and
+// attribute values, not only the text of an element.
+function checkCharacters(source) {
+  for (const character of source) {
+    const code = character.codePointAt(0);
+    if (!isXmlChar(code)) {
+      const hex = code.toString(16).toUpperCase().padStart(4, "0");
+      throw new Error(`character U+${hex} is not an XML character`);
+    }
+  }
+}
+
 // Decodes the five predefined entities and numeric character references.
 // Throws on every other `&`: a bare ampersand, an undeclared entity (the
 // doctype internal subset that could declare one is rejected) and a numeric
@@ -86,7 +99,9 @@ const doctypeDeclaration =
 
 // Checks the text of a scalar element against the form that `plistlib`
 // accepts, so a value that a property list parser rejects fails the check. A
-// `string` takes any text. Returns false for a value that breaks the rule.
+// `string` takes any text that passes the XML rules for literal text, which
+// `checkCharacters` and `tokenize` apply. Returns false for a value that breaks
+// the rule.
 function validScalar(tag, text) {
   const value = text.trim();
   switch (tag) {
@@ -133,7 +148,8 @@ function validScalar(tag, text) {
 // Splits the document into tags and text, dropping the XML declaration, the
 // doctype and comments. A CDATA section becomes a text token with `cdata`
 // set: its content is literal, so `decodeTokens` does not decode it and an
-// `&` in it is valid. Throws on an unterminated construct.
+// `&` in it is valid. Throws on an unterminated construct and on a literal
+// `]]>` in text outside a CDATA section, which XML forbids.
 function tokenize(source) {
   const tokens = [];
   let hasDoctype = false;
@@ -142,7 +158,11 @@ function tokenize(source) {
     if (source[i] !== "<") {
       const end = source.indexOf("<", i);
       const stop = end === -1 ? source.length : end;
-      tokens.push({ text: source.slice(i, stop) });
+      const text = source.slice(i, stop);
+      if (text.includes("]]>")) {
+        throw new Error('"]]>" is not allowed in text; write ]]&gt;');
+      }
+      tokens.push({ text });
       i = stop;
     } else if (source.startsWith("<!--", i)) {
       const end = source.indexOf("-->", i + 4);
@@ -328,6 +348,7 @@ export function entitlementsPlistProblem(source) {
   let tokens;
   let root;
   try {
+    checkCharacters(text);
     tokens = tokenize(text);
     let index = 0;
     const state = {

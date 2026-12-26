@@ -294,6 +294,40 @@ func TestUnsupportedReferences(t *testing.T) {
 	}
 }
 
+// A conversation or container ID grants provider state that the gateway has no
+// record of, so a request cannot name one.
+func TestUnmappedResponsesConversationAndContainer(t *testing.T) {
+	var s State
+	for _, path := range []string{"/v1/responses", "/v1/responses/input_tokens"} {
+		for _, raw := range []string{
+			`{"conversation":"conv_x"}`,
+			`{"conversation":{"id":"conv_x"}}`,
+			`{"tools":[{"type":"code_interpreter","container":"cntr_x"}]}`,
+			`{"input":[{"type":"additional_tools","role":"developer","tools":[{"type":"code_interpreter","container":"cntr_x"}]}]}`,
+			`{"input":[{"type":"tool_search_output","tools":[{"type":"code_interpreter","container":"cntr_x"}]}]}`,
+			`{"conversation_id":"conv_x"}`,
+			`{"tools":[{"type":"shell","environment":{"type":"container_reference","container_id":"cntr_x"}}]}`,
+			`{"previous_response_id":"resp_x"}`,
+		} {
+			if _, err := s.Prepare(alice, "POST", path, "", []byte(raw), now); err != ErrUnavailable {
+				t.Fatal(path, raw, err)
+			}
+		}
+		for _, raw := range []string{
+			`{"conversation":null,"tools":[{"type":"code_interpreter","container":{"type":"auto"}}]}`,
+			`{"input":[{"type":"additional_tools","role":"developer","tools":[{"type":"code_interpreter","container":{"type":"auto"}}]}]}`,
+			`{"metadata":{"conversation":"x","container":"y"}}`,
+			`{"input":[{"type":"function_call","call_id":"c","name":"f","arguments":"{\"conversation\":\"x\",\"container\":\"y\"}"}]}`,
+			`{"tools":[{"type":"function","name":"f","parameters":{"type":"object","properties":{"conversation":{"type":"string"},"container":{"type":"string"}}}}]}`,
+		} {
+			q, err := s.Prepare(alice, "POST", path, "", []byte(raw), now)
+			if err != nil || string(q.Body) != raw {
+				t.Fatal(path, raw, string(q.Body), err)
+			}
+		}
+	}
+}
+
 func TestStaleBatchDoesNotRegrantDeletedOutput(t *testing.T) {
 	var s State
 	input := create(t, &s, alice, File, "a", "raw")
@@ -496,5 +530,106 @@ func TestUnmanagedResponseRechecksReferences(t *testing.T) {
 	}
 	if out, err := s.Response(alice, plain, "shared", body, now); err != nil || !bytes.Equal(out, body) {
 		t.Fatal(string(out), err)
+	}
+}
+
+// A response with many references must resolve each one to the same handle as a
+// direct lookup, before and after it indexes the records.
+func TestRepeatedReferencesShareOneHandle(t *testing.T) {
+	var s State
+	input := create(t, &s, alice, File, "a", "raw")
+	// Provider IDs identify a resource only within one account and kind.
+	otherAccount := create(t, &s, alice, File, "b", "late")
+	otherKind := create(t, &s, alice, Response, "a", "late")
+	create(t, &s, bob, File, "a", "foreign")
+	batches := make([]string, 3*maxRecordScans)
+	rows := make([]string, len(batches))
+	outputs := map[int]string{0: "early", 1: "early", len(batches) - 3: "foreign", len(batches) - 2: "late", len(batches) - 1: "late"}
+	for i := range batches {
+		upstream := fmt.Sprintf("batch-%d", i)
+		submit := prepare(t, &s, alice, "POST", "/v1/batches", fmt.Sprintf(`{"input_file_id":%q}`, input))
+		batches[i] = result(t, &s, alice, submit, "a", fmt.Sprintf(`{"id":%q,"input_file_id":"raw"}`, upstream))["id"].(string)
+		rows[i] = fmt.Sprintf(`{"id":%q,"input_file_id":"raw"}`, upstream)
+		if output := outputs[i]; output != "" {
+			rows[i] = fmt.Sprintf(`{"id":%q,"input_file_id":"raw","output_file_id":%q}`, upstream, output)
+		}
+	}
+	before := len(s.Records)
+	// The first row of each output grants the file. The second row, in the same
+	// response, must find that new grant.
+	list := prepare(t, &s, alice, "GET", "/v1/batches", "")
+	data := result(t, &s, alice, list, "a", `{"data":[`+strings.Join(rows, ",")+`]}`)["data"].([]any)
+	// The row that names another workspace's file stays hidden.
+	if len(data) != len(rows)-1 || len(s.Records) != before+2 {
+		t.Fatal(data, len(s.Records))
+	}
+	got := make(map[string]any)
+	for _, row := range data {
+		item := row.(map[string]any)
+		if item["input_file_id"] != input {
+			t.Fatal(item)
+		}
+		got[item["id"].(string)] = item["output_file_id"]
+	}
+	for _, pair := range [][2]int{{0, 1}, {len(batches) - 2, len(batches) - 1}} {
+		output, _ := got[batches[pair[0]]].(string)
+		if _, ok := s.Records[output]; !ok || output == otherAccount || output == otherKind || got[batches[pair[1]]] != output {
+			t.Fatal(pair, got)
+		}
+	}
+}
+
+// BenchmarkResponse rewrites provider results in a state that holds many
+// records that the results do not name.
+func BenchmarkResponse(b *testing.B) {
+	const unrelated, references = 10_000, 100
+	var s State
+	s.Records = make(map[string]Record)
+	for i := range unrelated {
+		s.Records[newID(File, now)] = Record{Workspace: "other", Key: "other", Account: "a", Kind: File, Upstream: fmt.Sprintf("unrelated-%d", i), Expires: alice.Expires}
+	}
+	grant := func(k Kind, upstream string) {
+		if _, err := (&stateRewriter{State: &s}).proxy(alice, "a", k, upstream, true, now); err != nil {
+			b.Fatal(err)
+		}
+	}
+	grant(Response, "previous")
+	grant(Response, "current")
+	grant(File, "input")
+	var rows []string
+	for i := range references {
+		batch := fmt.Sprintf("batch-%d", i)
+		grant(Batch, batch)
+		rows = append(rows, fmt.Sprintf(`{"id":%q,"input_file_id":"input"}`, batch))
+	}
+	list, err := s.Prepare(alice, "GET", "/v1/batches", "", nil, now)
+	if err != nil {
+		b.Fatal(err)
+	}
+	post, err := s.Prepare(alice, "POST", "/v1/responses", "", []byte(`{"stream":true}`), now)
+	if err != nil {
+		b.Fatal(err)
+	}
+	const event = "data: {\"type\":\"response.in_progress\",\"response\":{\"id\":\"current\",\"previous_response_id\":\"previous\"}}\n\n"
+	for _, tc := range []struct {
+		name string
+		q    Request
+		body string
+	}{
+		{"one-reference", post, `{"id":"current"}`},
+		{"ordinary", post, `{"id":"current","previous_response_id":"previous","output":[{"content":[{"file_id":"input"}]}]}`},
+		{"batch-list", list, `{"data":[` + strings.Join(rows, ",") + `]}`},
+		{"stream-event", post, event},
+		{"stream-chunk", post, strings.Repeat(event, references)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			body := []byte(tc.body)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := s.Response(alice, tc.q, "a", body, now); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

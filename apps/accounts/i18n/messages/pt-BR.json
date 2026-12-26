@@ -220,6 +220,7 @@
   "invitations.dialog.roleViewer": "Visualizador: consulta saldo, uso e configurações",
   "invitations.dialog.roleAdmin": "Administrador: gerencia pagamentos e membros",
   "invitations.sent": "Convite enviado para {email}.",
+  "invitations.unconfirmed": "Não foi possível confirmar que o convite foi enviado. Se o endereço estiver na lista de convites pendentes, revogue o convite antes de convidar esse endereço novamente.",
   "organizations.title": "Organizações vinculadas",
   "organizations.description": "Esta conta de faturamento paga pelas organizações abaixo. Vincule ou desvincule uma organização no serviço correspondente, por exemplo, no console da OwnSand.",
   "organizations.loading": "Carregando organizações vinculadas",

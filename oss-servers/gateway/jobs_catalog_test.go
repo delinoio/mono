@@ -458,7 +458,7 @@ func TestScheduledModelSyncRecheck(t *testing.T) { //nolint:paralleltest // Not 
 			}))
 			defer up.Close()
 			t.Setenv("STORE_TEST_TOKEN", "store")
-			t.Setenv("SECRET_STORES", fmt.Sprintf(`[{"Workspace":%q,"Ref":"read","Purpose":"provider","Backend":"vault","Secret":"source","TokenEnv":"STORE_TEST_TOKEN","Endpoint":%q,"Mount":"kv","Field":"key"}]`, ws, secretStore.URL))
+			t.Setenv("SECRET_STORES", fmt.Sprintf(`[{"Workspace":%q,"Ref":"read","Purpose":"provider","Origin":%q,"Backend":"vault","Secret":"source","TokenEnv":"STORE_TEST_TOKEN","Endpoint":%q,"Mount":"kv","Field":"key"}]`, ws, up.URL, secretStore.URL))
 			// The secret client has no transport of its own.
 			old := http.DefaultTransport
 			http.DefaultTransport = secretStore.Client().Transport

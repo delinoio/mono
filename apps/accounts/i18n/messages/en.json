@@ -222,6 +222,7 @@
   "invitations.dialog.roleViewer": "Viewer: reads balance, usage and settings",
   "invitations.dialog.roleAdmin": "Admin: manages payments and members",
   "invitations.sent": "Invitation sent to {email}.",
+  "invitations.unconfirmed": "We could not confirm that the invitation was sent. If the address is in the pending list, revoke it before you invite it again.",
   "organizations.title": "Linked organizations",
   "organizations.description": "This billing account pays for these organizations. Link or unlink an organization in its service, for example in the OwnSand console.",
   "organizations.loading": "Loading linked organizations",

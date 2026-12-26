@@ -2807,6 +2807,82 @@ describe("NumberInput", () => {
     },
   );
 
+  // An integer that is too long to parse, typed with ASCII spaces between its
+  // digit groups. The SDK parser removes the spaces before it parses.
+  const spaced = (digits: string) => digits.replace(/.{3}(?=.)/g, "$& ");
+  const spaced310 = spaced("1234567890".repeat(31));
+
+  describe.each(["en-US", "fr-FR", "de-CH", "ru-RU"])(
+    "spaced integer drafts in %s",
+    (locale) => {
+      const renderHours = () => {
+        const boundsDraft = createRef<NumberInputIntegerBoundsDraft>();
+        render(
+          <NumberInput
+            label="Hours"
+            locale={locale}
+            defaultValue={24}
+            min={1}
+            max={168}
+            integerBoundsDraftRef={boundsDraft}
+          />,
+        );
+        const input = screen.getByRole<HTMLInputElement>("textbox", {
+          name: "Hours",
+        });
+        return { boundsDraft, input };
+      };
+      const enterText = async (input: HTMLInputElement, text: string) => {
+        await act(async () => {
+          fireEvent.input(input, { target: { value: text } });
+        });
+      };
+      const commit = async (input: HTMLInputElement) => {
+        await act(async () => {
+          fireEvent.keyDown(input, { key: "Enter" });
+        });
+        await act(async () => {
+          fireEvent.blur(input);
+        });
+      };
+
+      test.each([
+        { name: "310 digits", text: spaced310, outside: Infinity },
+        { name: "-310 digits", text: `-${spaced310}`, outside: -Infinity },
+        {
+          name: "309 nines",
+          text: spaced("9".repeat(309)),
+          outside: Infinity,
+        },
+        { name: "308 nines", text: spaced("9".repeat(308)), outside: 1e308 },
+      ])("keeps a pasted draft of $name", async ({ text, outside }) => {
+        const { boundsDraft, input } = renderHours();
+        await enterText(input, text);
+        expect(boundsDraft.current?.valueOutsideBounds()).toBe(outside);
+        await commit(input);
+        expect(input.value).toBe(text);
+        expect(boundsDraft.current?.valueOutsideBounds()).toBe(outside);
+      });
+
+      test("keeps a draft typed key by key", async () => {
+        const { boundsDraft, input } = renderHours();
+        for (let length = 1; length <= spaced310.length; length++) {
+          await enterText(input, spaced310.slice(0, length));
+        }
+        expect(boundsDraft.current?.valueOutsideBounds()).toBe(Infinity);
+        await commit(input);
+        expect(input.value).toBe(spaced310);
+        expect(boundsDraft.current?.valueOutsideBounds()).toBe(Infinity);
+      });
+
+      test("reads a spaced integer within the bounds as null", async () => {
+        const { boundsDraft, input } = renderHours();
+        await enterText(input, "1 6 8");
+        expect(boundsDraft.current?.valueOutsideBounds()).toBeNull();
+      });
+    },
+  );
+
   test.each(["help", "a b"])(
     "puts a caller aria-describedby %j before the description id on the input",
     async (callerIds) => {

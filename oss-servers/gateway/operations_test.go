@@ -144,7 +144,7 @@ func TestOperationModelSync(t *testing.T) {
 		io.WriteString(w, `{"data":[{"id":"verified","context_length":128}]}`)
 	}))
 	defer server.Close()
-	c, err := secrets.Seal(g.key, ws, "upstream", "fixture", "")
+	c, err := secrets.Seal(g.key, ws, "upstream", "", "fixture", "")
 	if err != nil {
 		t.Fatal(err)
 	}

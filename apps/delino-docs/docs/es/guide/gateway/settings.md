@@ -46,6 +46,7 @@ La puerta de enlace solo exporta trazas y únicamente si se ha definido una de e
     "Workspace": "<workspace-id>",
     "Ref": "team-inference",
     "Purpose": "provider",
+    "Origin": "https://api.openai.com",
     "Backend": "vault",
     "Endpoint": "https://vault.example.org",
     "Mount": "kv",
@@ -61,6 +62,7 @@ La puerta de enlace solo exporta trazas y únicamente si se ha definido una de e
 | `Workspace` | ID del espacio de trabajo que puede usar la entrada.                                                                                                                                                                     |
 | `Ref`       | Nombre de la entrada. Es único en el espacio de trabajo.                                                                                                                                                                 |
 | `Purpose`   | `provider`: la puerta de enlace lee una [clave de proveedor](/es/guide/gateway/providers#secret-reference). `delivery`: la puerta de enlace escribe una [clave virtual rotada](/es/guide/gateway/virtual-keys#schedule). |
+| `Origin`    | Obligatorio para `provider`: el origen del proveedor que puede recibir la clave, como `https://api.openai.com`. Consulte [Orígenes aprobados](#secret-origin).                                                           |
 | `Backend`   | `vault`, `infisical`, `aws`, `google` o `azure`.                                                                                                                                                                         |
 | `Secret`    | Nombre o ruta del secreto en el almacén.                                                                                                                                                                                 |
 | `TokenEnv`  | Nombre de la variable de entorno que contiene el token del almacén. Solo es opcional para `aws`, donde corresponde al token de sesión.                                                                                   |
@@ -76,6 +78,14 @@ La puerta de enlace solo exporta trazas y únicamente si se ha definido una de e
 - La puerta de enlace usa el token tal cual y no lo renueva. Si el token tiene una vigencia corta, otro proceso debe proporcionar uno nuevo y reiniciar la puerta de enlace.
 - Use una identidad que solo tenga permisos de lectura para `provider` y otra que solo tenga permisos de escritura para `delivery`.
 - Una sola entrada incorrecta inutiliza todas las entradas. El servidor se inicia de todos modos y cada intento de usar una referencia falla.
+
+### Orígenes aprobados {#secret-origin}
+
+Una entrada `provider` indica el único origen de proveedor que puede recibir su clave. Establezca `Origin` con el esquema, el host y el puerto, si lo hay, de la URL base del proveedor, sin ruta. Para la URL base `https://api.openai.com/v1`, el origen es `https://api.openai.com`. Escriba el puerto solo si la URL base lo incluye. HTTP sin cifrar solo es válido para `localhost` o una dirección de bucle invertido.
+
+Solo puede usar la referencia con un proveedor de ese origen. La puerta de enlace comprueba el origen cuando usted guarda la clave y de nuevo antes de leer el almacén. Una entrada `delivery` no usa `Origin`.
+
+Si actualiza desde una versión sin `Origin`, añada este campo a cada entrada `provider` y reinicie la puerta de enlace. Hasta entonces, la puerta de enlace no lee el secreto. No es necesario guardar la clave de nuevo.
 
 ## Destinos de webhooks {#webhooks}
 

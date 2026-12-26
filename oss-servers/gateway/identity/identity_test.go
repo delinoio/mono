@@ -160,6 +160,43 @@ func TestServiceBoundToOwnerAndPermissions(t *testing.T) {
 	}
 }
 
+// A direct team binding lowers the effective role of an organization owner, but
+// only a team owner can change the team memberships of that person.
+func TestInheritedOwnerProtectionWithTeamBinding(t *testing.T) {
+	s, owner := setup(t)
+	team := s.Workspaces[owner.Workspace].Team
+	org := s.Teams[team].Organization
+	other := run(t, s, owner.Actor, "team.create", input{Organization: org, Name: "Other"}, nil).(Team)
+	join := func(email, scope string, role Role) string {
+		ticket := run(t, s, owner.Actor, "invite", input{Email: email, Scope: scope, Role: role}, nil).(Ticket)
+		return run(t, s, "", "accept", input{Token: ticket.Token, Password: password}, nil).(Session).Actor
+	}
+	peer := join("peer@example.test", org, Owner)
+	admin := join("admin@example.test", team, Admin)
+	orgAdmin := join("organization-admin@example.test", org, Admin)
+	run(t, s, owner.Actor, "role.bind", input{User: peer, Scope: team, Role: Member}, nil)
+	for _, actor := range []string{admin, orgAdmin} {
+		run(t, s, actor, "role.bind", input{User: peer, Scope: team, Role: Viewer}, ErrDenied)
+		run(t, s, actor, "role.bind", input{User: peer, Scope: team, Role: Member}, ErrDenied)
+		run(t, s, actor, "role.remove", input{User: peer, Scope: team}, ErrDenied)
+		run(t, s, actor, "team.transfer", input{User: peer, Scope: team, Team: other.ID, Role: Viewer}, ErrDenied)
+	}
+	if s.Bindings[peer][team] != Member || s.role(peer, org) != Owner {
+		t.Fatal("denied change altered grants")
+	}
+
+	// An organization admin role does not protect the team binding.
+	run(t, s, owner.Actor, "role.bind", input{User: orgAdmin, Scope: team, Role: Member}, nil)
+	run(t, s, admin, "role.bind", input{User: orgAdmin, Scope: team, Role: Viewer}, nil)
+	run(t, s, admin, "role.remove", input{User: orgAdmin, Scope: team}, nil)
+
+	run(t, s, owner.Actor, "role.bind", input{User: peer, Scope: team, Role: Viewer}, nil)
+	run(t, s, owner.Actor, "role.remove", input{User: peer, Scope: team}, nil)
+	if s.role(peer, team) != Owner {
+		t.Fatal("organization owner role not restored")
+	}
+}
+
 func TestInvalidAndExpired(t *testing.T) {
 	s, owner := setup(t)
 	if _, err := s.Execute(owner.Actor, "invite", json.RawMessage("{"), now); !errors.Is(err, ErrInvalid) {

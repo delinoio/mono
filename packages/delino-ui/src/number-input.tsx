@@ -180,7 +180,10 @@ function unparseableIntegerSign(
   });
   const parts = formatter.formatToParts(-12345.6);
   const group = parts.find((part) => part.type === "group")?.value;
-  const compact = (group ? text.split(group).join("") : text).trim();
+  const ungrouped = group ? text.split(group).join("") : text;
+  // `parseNumber` also removes spaces inside a number, so remove them here to
+  // read the same integer from a draft that only overflows.
+  const compact = ungrouped.replaceAll(" ", "").trim();
   const sign = /^[-\u2212]/.test(compact) ? -1 : 1;
   const unsigned = compact.replace(/^[-+\u2212]/, "");
   return /^\p{Nd}+$/u.test(unsigned) ? sign : null;

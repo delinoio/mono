@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
 import { ConnectAccountForm, OwnAccountCheck, PoolForm } from "./account-forms";
 import {
   asArray,
@@ -740,13 +746,135 @@ function CredentialForm({
   );
 }
 
+/** The inputs of the policy form. */
+interface PolicyDraft {
+  Budget: string;
+  RPM: string;
+  Concurrency: string;
+  Requests: string;
+  Tokens: string;
+  Models: string;
+  Providers: string;
+  Limits: string;
+  Access: string;
+  Guard: string;
+}
+
+const guidedLimits = [
+  "Budget",
+  "RPM",
+  "Concurrency",
+  "Requests",
+  "Tokens",
+] as const;
+const guidedLists = ["Models", "Providers"] as const;
+
+function policyDraft(stored: Values): PolicyDraft {
+  const limits = asRecord(stored.Limits);
+  const access = asRecord(stored.Access);
+  // Zero is no limit, which the form shows as an empty input.
+  const limit = (name: string) => (limits[name] ? String(limits[name]) : "");
+  const list = (name: string) => asArray<string>(access[name]).join(", ");
+  return {
+    Budget: limit("Budget"),
+    RPM: limit("RPM"),
+    Concurrency: limit("Concurrency"),
+    Requests: limit("Requests"),
+    Tokens: limit("Tokens"),
+    Models: list("Models"),
+    Providers: list("Providers"),
+    Limits: JSON.stringify(limits, null, 2),
+    Access: JSON.stringify(access, null, 2),
+    // A guard pattern can contain the text that it matches, so the form never
+    // shows the stored rules. An empty input keeps them.
+    Guard: "",
+  };
+}
+
+/** Reads the stored record that `policy.set` replaces. */
+async function readPolicy(
+  session: Session,
+  key: string,
+  signal: AbortSignal,
+): Promise<Values> {
+  const { data } = await execute(
+    session,
+    "policy.get",
+    key ? { Key: key } : {},
+    signal,
+  );
+  const reply = asRecord(data);
+  // The workspace policy is the first inherited layer.
+  const stored = key ? reply.Direct : asArray(reply.Inherited)[0];
+  // Without the record, a submission would reset each field that the person
+  // did not change.
+  if (!stored || typeof stored !== "object") {
+    throw Error("policy.get returned no stored policy");
+  }
+  return stored as Values;
+}
+
+/**
+ * Checks the inputs that the person changed and returns how to apply them to
+ * the stored record. `policy.set` replaces the whole record, so each other field
+ * keeps its stored value, also a field that the form does not show.
+ */
+function policyChange(
+  draft: PolicyDraft,
+  initial: PolicyDraft,
+  advanced: boolean,
+): (stored: Values) => Values {
+  const changed = (field: keyof PolicyDraft) => draft[field] !== initial[field];
+  const Guard = draft.Guard.trim()
+    ? (JSON.parse(draft.Guard) as Values)
+    : undefined;
+  let apply: (stored: Values) => Values;
+  if (advanced) {
+    const parsed: Values = {};
+    for (const field of ["Limits", "Access"] as const) {
+      if (changed(field)) parsed[field] = JSON.parse(draft[field] || "{}");
+    }
+    apply = (stored) => ({ ...stored, ...parsed });
+  } else {
+    const limits: [string, number | undefined][] = [];
+    for (const field of guidedLimits) {
+      if (!changed(field)) continue;
+      const raw = draft[field].trim();
+      const value = raw === "" ? undefined : Number(raw);
+      if (value !== undefined && (!Number.isSafeInteger(value) || value < 0))
+        throw Error(t("policyForm.enterAWholeNumberFor", { field }));
+      limits.push([field, value]);
+    }
+    const lists: [string, string[] | undefined][] = guidedLists
+      .filter(changed)
+      .map((field) => [
+        field,
+        draft[field].trim()
+          ? draft[field]
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : undefined,
+      ]);
+    // JSON omits an undefined value, which removes the limit or restriction.
+    apply = (stored) => ({
+      ...stored,
+      Limits: { ...asRecord(stored.Limits), ...Object.fromEntries(limits) },
+      Access: { ...asRecord(stored.Access), ...Object.fromEntries(lists) },
+    });
+  }
+  return (stored) => ({ ...apply(stored), ...(Guard && { Guard }) });
+}
+
 function PolicyForm({
+  session,
   initial,
   pending,
   statusFeedback,
   onCancel,
   onSubmitParams,
 }: {
+  session: Session;
   initial?: Record<string, string>;
   pending: boolean;
   statusFeedback: React.ReactNode;
@@ -755,74 +883,108 @@ function PolicyForm({
 }) {
   const [advanced, setAdvanced] = useState(false);
   const [keyId, setKeyId] = useState(initial?.["Key?"] ?? "");
-  const [budget, setBudget] = useState(initial?.Budget ?? "1000000");
-  const [rpm, setRpm] = useState(initial?.RPM ?? "60");
-  const [concurrency, setConcurrency] = useState(initial?.Concurrency ?? "5");
-  const [requestsCap, setRequestsCap] = useState(initial?.Requests ?? "");
-  const [tokensCap, setTokensCap] = useState(initial?.Tokens ?? "");
-  const [models, setModels] = useState(initial?.Models ?? "");
-  const [providers, setProviders] = useState(initial?.Providers ?? "");
-  const [limitsJson, setLimitsJson] = useState(
-    initial?.Limits ?? '{"Budget":1000000,"RPM":60,"Concurrency":5}',
-  );
-  const [accessJson, setAccessJson] = useState(initial?.Access ?? "{}");
-  const [guardJson, setGuardJson] = useState(initial?.Guard ?? "{}");
+  // The key whose policy the form edits. It follows the input when the person
+  // leaves it, so that a partly typed ID is not requested.
+  const [target, setTarget] = useState(keyId.trim());
+  const [loaded, setLoaded] = useState<{
+    key: string;
+    stored: Values;
+    draft: PolicyDraft;
+  }>();
+  const [loadError, setLoadError] = useState("");
+  const [reading, setReading] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [localError, setLocalError] = useState("");
+  // Cancels the reads of the shown policy when the key changes or the form
+  // closes, so that a late reply changes and submits nothing.
+  const reader = useRef<AbortController | null>(null);
 
-  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+  useEffect(() => {
+    const controller = new AbortController();
+    reader.current = controller;
+    setLoaded(undefined);
+    setLoadError("");
+    setLocalError("");
+    setReading(false);
+    readPolicy(session, target, controller.signal).then(
+      (stored) => {
+        if (controller.signal.aborted) return;
+        setLoaded({ key: target, stored, draft: policyDraft(stored) });
+      },
+      (error) => {
+        if (!controller.signal.aborted) setLoadError(friendly(error));
+      },
+    );
+    return () => controller.abort();
+  }, [target]);
+
+  const ready = loaded?.key === target ? loaded : undefined;
+  // An empty stored list denies everything, which an empty input cannot show.
+  const listPlaceholder = (name: string, example: string) => {
+    const list = asRecord(ready?.stored.Access)[name];
+    return Array.isArray(list) && list.length === 0
+      ? t("keys.grantsNothing")
+      : example;
+  };
+
+  function input(field: keyof PolicyDraft) {
+    return {
+      value: ready?.draft[field] ?? "",
+      onChange: (e: { target: { value: string } }) => {
+        const { value } = e.target;
+        setLoaded(
+          (current) =>
+            current && {
+              ...current,
+              draft: { ...current.draft, [field]: value },
+            },
+        );
+      },
+    };
+  }
+
+  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setLocalError("");
+    const key = keyId.trim();
+    // Enter can submit from the key input. Show that policy first.
+    if (key !== target) return setTarget(key);
+    const controller = reader.current;
+    if (!ready || reading || !controller) return;
     if (!confirmed) {
       setLocalError(t("policyForm.checkReplaceTheSelectedPolicy"));
       return;
     }
+    let change: (stored: Values) => Values;
     try {
-      let Limits: Values;
-      let Access: Values;
-      const Guard = JSON.parse(guardJson || "{}") as Values;
-      if (advanced) {
-        Limits = JSON.parse(limitsJson || "{}") as Values;
-        Access = JSON.parse(accessJson || "{}") as Values;
-      } else {
-        Limits = {};
-        for (const [k, raw] of [
-          ["Budget", budget],
-          ["RPM", rpm],
-          ["Concurrency", concurrency],
-          ["Requests", requestsCap],
-          ["Tokens", tokensCap],
-        ] as const) {
-          if (raw.trim() !== "") {
-            const n = Number(raw.trim());
-            if (!Number.isSafeInteger(n) || n < 0)
-              throw Error(t("policyForm.enterAWholeNumberFor", { field: k }));
-            Limits[k] = n;
-          }
-        }
-        Access = {};
-        if (models.trim()) {
-          Access.Models = models
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
-        }
-        if (providers.trim()) {
-          Access.Providers = providers
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean);
-        }
-      }
-      const params: Values = { Limits, Access, Guard };
-      if (keyId.trim()) params.Key = keyId.trim();
-      onSubmitParams(params);
+      const shown = policyDraft(ready.stored);
+      change = policyChange(ready.draft, shown, advanced);
     } catch (error) {
       setLocalError(
         error instanceof Error
           ? error.message
           : t("policyForm.checkTheJsonValues"),
       );
+      return;
+    }
+    setReading(true);
+    try {
+      // Read again, so that an unchanged field keeps a value that another
+      // operator stored while the form was open.
+      const stored = await readPolicy(session, key, controller.signal);
+      if (controller.signal.aborted) return;
+      const params = change(stored);
+      // The record of the workspace policy must not name another target.
+      if (key) params.Key = key;
+      else {
+        delete params.Key;
+        delete params.Customer;
+      }
+      onSubmitParams(params);
+    } catch (error) {
+      if (!controller.signal.aborted) setLocalError(friendly(error));
+    } finally {
+      if (!controller.signal.aborted) setReading(false);
     }
   }
 
@@ -837,7 +999,9 @@ function PolicyForm({
             spellCheck={false}
             placeholder={t("policyForm.leaveBlankForWorkspaceDefault")}
             value={keyId}
+            readOnly={pending || reading}
             onChange={(e) => setKeyId(e.target.value)}
+            onBlur={() => setTarget(keyId.trim())}
           />
         </label>
         <div
@@ -864,7 +1028,14 @@ function PolicyForm({
         </div>
       </div>
 
-      {!advanced ? (
+      {!ready ? (
+        <p
+          className={loadError ? "notice" : "notice notice-info"}
+          role={loadError ? "alert" : "status"}
+        >
+          {loadError || t("policies.loadingPolicy")}
+        </p>
+      ) : !advanced ? (
         <>
           <div className="form-grid-3">
             <label>
@@ -872,8 +1043,8 @@ function PolicyForm({
               <input
                 type="number"
                 min={0}
-                value={budget}
-                onChange={(e) => setBudget(e.target.value)}
+                placeholder={t("common.unlimited")}
+                {...input("Budget")}
               />
             </label>
             <label>
@@ -881,8 +1052,8 @@ function PolicyForm({
               <input
                 type="number"
                 min={0}
-                value={rpm}
-                onChange={(e) => setRpm(e.target.value)}
+                placeholder={t("common.unlimited")}
+                {...input("RPM")}
               />
             </label>
             <label>
@@ -890,8 +1061,8 @@ function PolicyForm({
               <input
                 type="number"
                 min={0}
-                value={concurrency}
-                onChange={(e) => setConcurrency(e.target.value)}
+                placeholder={t("common.unlimited")}
+                {...input("Concurrency")}
               />
             </label>
           </div>
@@ -902,8 +1073,7 @@ function PolicyForm({
                 type="number"
                 min={0}
                 placeholder={t("common.unlimited")}
-                value={requestsCap}
-                onChange={(e) => setRequestsCap(e.target.value)}
+                {...input("Requests")}
               />
             </label>
             <label>
@@ -912,8 +1082,7 @@ function PolicyForm({
                 type="number"
                 min={0}
                 placeholder={t("common.unlimited")}
-                value={tokensCap}
-                onChange={(e) => setTokensCap(e.target.value)}
+                {...input("Tokens")}
               />
             </label>
           </div>
@@ -922,9 +1091,11 @@ function PolicyForm({
               <span>{t("policyForm.allowedModelsCommaSeparatedOptional")}</span>
               <input
                 spellCheck={false}
-                placeholder="coding-primary, fast-triage"
-                value={models}
-                onChange={(e) => setModels(e.target.value)}
+                placeholder={listPlaceholder(
+                  "Models",
+                  "coding-primary, fast-triage",
+                )}
+                {...input("Models")}
               />
             </label>
             <label>
@@ -933,9 +1104,8 @@ function PolicyForm({
               </span>
               <input
                 spellCheck={false}
-                placeholder="openai, anthropic"
-                value={providers}
-                onChange={(e) => setProviders(e.target.value)}
+                placeholder={listPlaceholder("Providers", "openai, anthropic")}
+                {...input("Providers")}
               />
             </label>
           </div>
@@ -944,8 +1114,8 @@ function PolicyForm({
             <textarea
               className="code-input"
               spellCheck={false}
-              value={guardJson}
-              onChange={(e) => setGuardJson(e.target.value)}
+              placeholder={t("policyForm.leaveBlankToKeepTheStoredRules")}
+              {...input("Guard")}
             />
           </label>
         </>
@@ -956,8 +1126,7 @@ function PolicyForm({
             <textarea
               className="code-input"
               spellCheck={false}
-              value={limitsJson}
-              onChange={(e) => setLimitsJson(e.target.value)}
+              {...input("Limits")}
             />
           </label>
           <label>
@@ -965,8 +1134,7 @@ function PolicyForm({
             <textarea
               className="code-input"
               spellCheck={false}
-              value={accessJson}
-              onChange={(e) => setAccessJson(e.target.value)}
+              {...input("Access")}
             />
           </label>
           <label>
@@ -974,8 +1142,8 @@ function PolicyForm({
             <textarea
               className="code-input"
               spellCheck={false}
-              value={guardJson}
-              onChange={(e) => setGuardJson(e.target.value)}
+              placeholder={t("policyForm.leaveBlankToKeepTheStoredRules")}
+              {...input("Guard")}
             />
           </label>
         </>
@@ -1005,7 +1173,7 @@ function PolicyForm({
         >
           {t("common.cancel")}
         </button>
-        <button className="primary" disabled={pending}>
+        <button className="primary" disabled={pending || reading || !ready}>
           {t("common.replacePolicy")}
         </button>
       </div>
@@ -1362,6 +1530,7 @@ export function OperationDialog({
             />
           ) : view.action === "policy.set" ? (
             <PolicyForm
+              session={session}
               initial={view.initial}
               pending={pending}
               statusFeedback={statusFeedback}

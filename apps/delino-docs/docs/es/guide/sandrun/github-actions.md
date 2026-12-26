@@ -6,7 +6,7 @@ SandRun ejecuta trabajos de GitHub Actions en sus dispositivos. Cuando GitHub po
 
 Necesita:
 
-- Una organización de GitHub en github.com y una cuenta con permisos para instalar aplicaciones de GitHub en ella. No se admiten las cuentas personales ni GitHub Enterprise Server.
+- Una organización de GitHub en github.com y una cuenta de GitHub con acceso de administrador a ella, por ejemplo, la de un propietario de la organización. SandRun solo conecta la organización para una cuenta de este tipo. No se admiten las cuentas personales ni GitHub Enterprise Server.
 - El rol de propietario o administrador en la organización de SandRun y un [vínculo con OwnSand](/es/guide/sandrun/ownsand-link) activo.
 - Una imagen que cumpla los [requisitos para los trabajos de GitHub Actions](/es/guide/sandrun/images). La imagen base de BusyBox no los cumple.
 
@@ -22,11 +22,11 @@ El enlace que abre **Conectar GitHub** es de un solo uso y caduca a los 10 minut
 
 La aplicación tiene estos permisos:
 
-| Permiso                                            | Uso                                                                    |
-| -------------------------------------------------- | ---------------------------------------------------------------------- |
-| Organización, ejecutores autohospedados: escritura | Crear y eliminar ejecutores y enumerar los grupos de ejecutores        |
-| Repositorio, acciones: lectura                     | Recibir un evento cuando un trabajo se pone en cola, empieza o termina |
-| Repositorio, metadatos: lectura                    | GitHub lo exige para todas las aplicaciones                            |
+| Permiso                                            | Uso                                                                                                               |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Organización, ejecutores autohospedados: escritura | Crear y eliminar ejecutores, enumerar los grupos de ejecutores y comprobar su acceso de administrador al conectar |
+| Repositorio, acciones: lectura                     | Recibir un evento cuando un trabajo se pone en cola, empieza o termina                                            |
+| Repositorio, metadatos: lectura                    | GitHub lo exige para todas las aplicaciones                                                                       |
 
 La aplicación no puede leer su código. Cada trabajo obtiene acceso al repositorio mediante su propio `GITHUB_TOKEN`, como en cualquier ejecutor.
 

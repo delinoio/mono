@@ -220,6 +220,7 @@
   "invitations.dialog.roleViewer": "Lecteur : consulte le solde, l’utilisation et les paramètres",
   "invitations.dialog.roleAdmin": "Administrateur : gère les paiements et les membres",
   "invitations.sent": "Une invitation a été envoyée à {email}.",
+  "invitations.unconfirmed": "Nous n’avons pas pu confirmer l’envoi de l’invitation. Si l’adresse figure dans la liste des invitations en attente, révoquez l’invitation avant d’inviter à nouveau cette adresse.",
   "organizations.title": "Organisations associées",
   "organizations.description": "Ce compte de facturation paie pour ces organisations. Pour associer ou dissocier une organisation, accédez au service correspondant, par exemple à la console OwnSand.",
   "organizations.loading": "Chargement des organisations associées",

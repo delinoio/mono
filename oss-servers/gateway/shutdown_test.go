@@ -70,7 +70,9 @@ func newDrainFixture(t *testing.T, window time.Duration) *drainFixture {
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
-		f.done <- g.serve(ctx, listener, g.handler(http.NotFoundHandler()), window)
+		// Serve through the entry point of an embedding server, so that these
+		// cases cover its drain as well.
+		f.done <- (&Managed{g}).Serve(ctx, listener, g.handler(http.NotFoundHandler()), window)
 	}()
 	// Runs before the database closes, so that no handler outlives it.
 	t.Cleanup(func() {

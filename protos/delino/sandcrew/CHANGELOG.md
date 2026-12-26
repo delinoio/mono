@@ -1,5 +1,12 @@
 # @delino/sandcrew-protos
 
+## 0.0.4
+
+### Patch Changes
+
+- d230657: Store personal memory, run delegated follow-ups, prepare briefings and accept mobile shares for Lino. Recheck retrieved sources before starting a model session. Keep a slot for conversation while specialists work.
+- c80ead8: Allow trusted services to start scoped sessions for one user and enforce read-only sessions from the first turn.
+
 ## 0.0.3
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # @apps/ownsand
 
+## 0.3.5
+
+### Patch Changes
+
+- 81eca3a: Open web links in an external browser from supported mobile apps. Offer a manual retry or let people stay in the app when the launch is blocked.
+- f76a9b0: Complete the message for a sandbox with too many labels: `invalid labels: must have at most 32 entries`.
+- d94298e: Share the pending sign-in session check of the web consoles' sign-in callback through `delino-auth`. No behavior changes.
+- Updated dependencies [81eca3a]
+- Updated dependencies [acbbff1]
+- Updated dependencies [d94298e]
+  - delino-ui@0.0.4
+  - @delino/ownsand-protos@0.4.1
+  - delino-auth@0.0.3
+
 ## 0.3.4
 
 ### Patch Changes

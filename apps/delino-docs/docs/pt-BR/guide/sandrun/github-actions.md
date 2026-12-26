@@ -6,7 +6,7 @@ O SandRun executa jobs do GitHub Actions nos seus dispositivos. Quando o GitHub 
 
 Você precisa de:
 
-- Uma organização do GitHub em github.com e uma conta que possa instalar GitHub Apps nela. Não há suporte para contas pessoais nem para o GitHub Enterprise Server.
+- Uma organização do GitHub em github.com e uma conta do GitHub com acesso de administrador a ela, como a de um proprietário da organização. O SandRun só conecta a organização para uma conta assim. Não há suporte para contas pessoais nem para o GitHub Enterprise Server.
 - A função de proprietário ou administrador na organização do SandRun e um [vínculo com o OwnSand](/pt-BR/guide/sandrun/ownsand-link) ativo.
 - Uma imagem que atenda aos [requisitos para jobs do GitHub Actions](/pt-BR/guide/sandrun/images). A imagem base do BusyBox não atende a esses requisitos.
 
@@ -22,11 +22,11 @@ O link aberto por **Conectar GitHub** só pode ser usado uma vez e expira após 
 
 O aplicativo tem as seguintes permissões:
 
-| Permissão                                         | Uso                                                              |
-| ------------------------------------------------- | ---------------------------------------------------------------- |
-| Organização, executores auto-hospedados: gravação | Criar e remover executores e listar grupos de executores         |
-| Repositório, ações: leitura                       | Receber um evento quando um job entra na fila, começa ou termina |
-| Repositório, metadados: leitura                   | O GitHub exige essa permissão de todos os aplicativos            |
+| Permissão                                         | Uso                                                                                                         |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Organização, executores auto-hospedados: gravação | Criar e remover executores, listar grupos de executores e verificar seu acesso de administrador ao conectar |
+| Repositório, ações: leitura                       | Receber um evento quando um job entra na fila, começa ou termina                                            |
+| Repositório, metadados: leitura                   | O GitHub exige essa permissão de todos os aplicativos                                                       |
 
 O aplicativo não pode ler seu código. Cada job obtém acesso ao repositório com seu próprio `GITHUB_TOKEN`, como em qualquer executor.
 

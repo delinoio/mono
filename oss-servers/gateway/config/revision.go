@@ -45,6 +45,9 @@ type Revision struct {
 	Version   uint64
 	AppliedAt time.Time
 	Document  json.RawMessage
+	// Actor is the identity that applied the revision. It is empty for a
+	// baseline and for a revision stored before actors were recorded.
+	Actor string `json:",omitempty"`
 }
 
 type Operation string
@@ -76,9 +79,10 @@ type request struct {
 }
 
 // Execute returns a new active document only after successful confirmation.
+// The actor is the authenticated caller, which a new revision records.
 // A validator must reject unknown fields and check all credential references.
 // It runs again at apply time, including during rollback.
-func (s *State) Execute(workspace, action string, input json.RawMessage, now time.Time, current json.RawMessage, validate func(json.RawMessage) error) (any, json.RawMessage, error) {
+func (s *State) Execute(workspace, actor, action string, input json.RawMessage, now time.Time, current json.RawMessage, validate func(json.RawMessage) error) (any, json.RawMessage, error) {
 	if workspace == "" || (s.Workspace != "" && s.Workspace != workspace) {
 		return nil, nil, ErrInvalid
 	}
@@ -146,7 +150,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 	if baseline {
 		s.Revisions = append(s.Revisions, Revision{Version: 1, Document: bytes.Clone(current)})
 	}
-	s.Revisions = append(s.Revisions, Revision{Version: version, AppliedAt: now.UTC(), Document: bytes.Clone(next)})
+	s.Revisions = append(s.Revisions, Revision{Version: version, AppliedAt: now.UTC(), Document: bytes.Clone(next), Actor: actor})
 	return preview, bytes.Clone(next), nil
 }
 

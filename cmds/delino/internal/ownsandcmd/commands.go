@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
 	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -263,7 +264,7 @@ func (a *app) orgList(ctx context.Context, name string, args []string) error {
 	}
 	var rows [][]string
 	for _, o := range res.GetOrganizations() {
-		rows = append(rows, []string{o.GetOrganizationId(), o.GetName(), enumName(o.GetCallerRole()), ts(o.GetCreateTime())})
+		rows = append(rows, []string{o.GetOrganizationId(), o.GetName(), protoview.EnumName(o.GetCallerRole()), protoview.Time(o.GetCreateTime())})
 	}
 	return a.printList(res, res.GetNextPageToken(), []string{"ID", "NAME", "ROLE", "CREATED"}, rows)
 }
@@ -376,7 +377,7 @@ func (a *app) memberList(ctx context.Context, name string, args []string) error 
 	}
 	var rows [][]string
 	for _, m := range res.GetMembers() {
-		rows = append(rows, []string{m.GetUserId(), enumName(m.GetRole()), m.GetDisplayName(), ts(m.GetJoinTime())})
+		rows = append(rows, []string{m.GetUserId(), protoview.EnumName(m.GetRole()), m.GetDisplayName(), protoview.Time(m.GetJoinTime())})
 	}
 	return a.printList(res, res.GetNextPageToken(), []string{"USER", "ROLE", "NAME", "JOINED"}, rows)
 }
@@ -418,7 +419,7 @@ func (a *app) memberInvitations(ctx context.Context, name string, args []string)
 	}
 	var rows [][]string
 	for _, i := range res.GetInvitations() {
-		rows = append(rows, []string{i.GetInvitationId(), enumName(i.GetRole()), enumName(i.GetState()), i.GetSecretPrefix(), ts(i.GetExpireTime())})
+		rows = append(rows, []string{i.GetInvitationId(), protoview.EnumName(i.GetRole()), protoview.EnumName(i.GetState()), i.GetSecretPrefix(), protoview.Time(i.GetExpireTime())})
 	}
 	return a.printList(res, res.GetNextPageToken(), []string{"ID", "ROLE", "STATE", "PREFIX", "EXPIRES"}, rows)
 }
@@ -575,7 +576,7 @@ func deviceRows(ds []*ownsandv1.Device) [][]string {
 	for _, d := range ds {
 		l := d.GetLimits()
 		rows = append(rows, []string{
-			d.GetDeviceId(), d.GetName(), enumName(d.GetState()), enumName(d.GetHostOs()) + "/" + enumName(d.GetArch()),
+			d.GetDeviceId(), d.GetName(), protoview.EnumName(d.GetState()), protoview.EnumName(d.GetHostOs()) + "/" + protoview.EnumName(d.GetArch()),
 			fmt.Sprintf("%d/%d vCPU %d/%d MiB %d/%d GiB", allocatedVCPU(d.GetAllocation()), d.GetEffectiveVcpuLimitCount(), d.GetAllocation().GetMemoryMib(), l.GetMemoryMib(), d.GetAllocation().GetDiskGib(), l.GetDiskGib()),
 			d.GetAgentVersion(),
 		})
@@ -759,7 +760,7 @@ func (a *app) enrollmentList(ctx context.Context, name string, args []string) er
 	}
 	var rows [][]string
 	for _, t := range res.GetTokens() {
-		rows = append(rows, []string{t.GetEnrollmentTokenId(), enumName(t.GetState()), t.GetTokenPrefix(), ts(t.GetExpireTime()), t.GetDeviceId()})
+		rows = append(rows, []string{t.GetEnrollmentTokenId(), protoview.EnumName(t.GetState()), t.GetTokenPrefix(), protoview.Time(t.GetExpireTime()), t.GetDeviceId()})
 	}
 	return a.printList(res, res.GetNextPageToken(), []string{"ID", "STATE", "PREFIX", "EXPIRES", "DEVICE"}, rows)
 }
@@ -822,7 +823,7 @@ func (a *app) apiKeyList(ctx context.Context, name string, args []string) error 
 	}
 	var rows [][]string
 	for _, k := range res.GetApiKeys() {
-		rows = append(rows, []string{k.GetApiKeyId(), k.GetName(), enumName(k.GetState()), k.GetKeyPrefix(), ts(k.GetCreateTime())})
+		rows = append(rows, []string{k.GetApiKeyId(), k.GetName(), protoview.EnumName(k.GetState()), k.GetKeyPrefix(), protoview.Time(k.GetCreateTime())})
 	}
 	return a.printList(res, res.GetNextPageToken(), []string{"ID", "NAME", "STATE", "PREFIX", "CREATED"}, rows)
 }
@@ -957,7 +958,7 @@ func (a *app) snapshotList(ctx context.Context, name string, args []string) erro
 	}
 	var rows [][]string
 	for _, s := range res.GetSnapshots() {
-		rows = append(rows, []string{s.GetSnapshotId(), enumName(s.GetState()), enumName(s.GetExportState()), s.GetSourceSandboxId(), s.GetDeviceId(), ts(s.GetCreateTime())})
+		rows = append(rows, []string{s.GetSnapshotId(), protoview.EnumName(s.GetState()), protoview.EnumName(s.GetExportState()), s.GetSourceSandboxId(), s.GetDeviceId(), protoview.Time(s.GetCreateTime())})
 	}
 	return a.printList(res, res.GetNextPageToken(), []string{"ID", "STATE", "EXPORT", "SANDBOX", "DEVICE", "CREATED"}, rows)
 }
@@ -1042,7 +1043,7 @@ func (a *app) templateList(ctx context.Context, name string, args []string) erro
 	}
 	var rows [][]string
 	for _, t := range res.GetTemplates() {
-		rows = append(rows, []string{t.GetTemplateId(), t.GetName(), t.GetSnapshotId(), ts(t.GetCreateTime())})
+		rows = append(rows, []string{t.GetTemplateId(), t.GetName(), t.GetSnapshotId(), protoview.Time(t.GetCreateTime())})
 	}
 	return a.printList(res, res.GetNextPageToken(), []string{"ID", "NAME", "SNAPSHOT", "CREATED"}, rows)
 }

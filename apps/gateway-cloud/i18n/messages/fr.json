@@ -2,6 +2,8 @@
   "cloud.accessDenied": "Accès refusé. Votre compte ne peut pas gérer les installations.",
   "cloud.installationNotAvailable": "Cette installation n’est pas disponible. Elle a peut-être été révoquée. Actualisez la liste.",
   "cloud.installationChanged": "L’installation a changé. Fermez cette boîte de dialogue, actualisez la liste et vérifiez la politique actuelle.",
+  "cloud.installationNameInUse": "Une installation utilise déjà ce nom. Choisissez un autre nom ou, si vous avez perdu ses identifiants, renouvelez-les.",
+  "cloud.installationLimitReached": "Vous avez atteint la limite d’installations. Les installations révoquées comptent aussi.",
   "cloud.signInIncomplete": "Impossible de terminer la connexion. Réessayez.",
   "cloud.signInDocumentTitle": "Connexion · Delino Gateway Cloud",
   "cloud.storageBlocked": "Votre navigateur bloque le stockage pour ce site. Autorisez-le et rechargez la page.",

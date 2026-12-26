@@ -46,6 +46,7 @@
     "Workspace": "<workspace-id>",
     "Ref": "team-inference",
     "Purpose": "provider",
+    "Origin": "https://api.openai.com",
     "Backend": "vault",
     "Endpoint": "https://vault.example.org",
     "Mount": "kv",
@@ -61,6 +62,7 @@
 | `Workspace` | 可以使用该条目的工作区 ID。                                                                                                                                                 |
 | `Ref`       | 条目名称，在工作区内唯一。                                                                                                                                                  |
 | `Purpose`   | `provider`：网关读取[提供商密钥](/zh-Hans/guide/gateway/providers#secret-reference)。`delivery`：网关写入[轮换后的虚拟密钥](/zh-Hans/guide/gateway/virtual-keys#schedule)。 |
+| `Origin`    | `provider` 必填：可以接收该密钥的提供商源，例如 `https://api.openai.com`。请参阅[已批准的源](#secret-origin)。                                                              |
 | `Backend`   | `vault`、`infisical`、`aws`、`google` 或 `azure`。                                                                                                                          |
 | `Secret`    | 密钥在存储中的名称或路径。                                                                                                                                                  |
 | `TokenEnv`  | 存放密钥存储访问令牌的环境变量名称。仅在使用 `aws` 时为可选项，此时令牌为会话令牌。                                                                                         |
@@ -76,6 +78,14 @@
 - 网关直接使用所提供的令牌，不会续期。如果令牌有效期较短，必须由其他进程提供新令牌并重启网关。
 - 为 `provider` 使用仅有读取权限的身份，为 `delivery` 使用另一个仅有写入权限的身份。
 - 只要有一个条目不正确，所有条目都将无法使用。服务器仍会启动，但每次使用引用都会失败。
+
+### 已批准的源 {#secret-origin}
+
+`provider` 条目指定一个可以接收其密钥的提供商源。将 `Origin` 设置为提供商基础 URL 的协议、主机和端口（如有），不包含路径。对于基础 URL `https://api.openai.com/v1`，源为 `https://api.openai.com`。仅当基础 URL 写明端口时才填写端口。纯 HTTP 仅适用于 `localhost` 或回环地址。
+
+只能将该引用用于此源上的提供商。网关会在保存密钥时检查源，并在读取密钥存储之前再次检查。`delivery` 条目不使用 `Origin`。
+
+如果从没有 `Origin` 的版本升级，请为每个 `provider` 条目添加该字段并重启网关。在此之前，网关不会读取密钥值。无需重新保存密钥。
 
 ## Webhook 目标 {#webhooks}
 
