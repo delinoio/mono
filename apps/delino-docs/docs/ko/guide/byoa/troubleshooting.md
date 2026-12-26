@@ -94,16 +94,16 @@ TypeScript에서 오류 코드는 `ErrorCode` 열거형의 값입니다. 프로�
 
 에이전트의 오류 출력에는 프롬프트와 경로가 포함될 수 있으므로 `byoa`는 이를 폐기합니다. `byoa`의 메시지에는 실패한 단계만 표시됩니다.
 
-| 메시지                                                      | 원인                                                                                                                             |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `<program> did not start`                                   | 운영 체제가 프로그램을 시작하지 못했습니다. 프로그램의 권한을 확인하고 npm으로 설치한 경우 `node`를 사용할 수 있는지 확인하세요. |
-| `the agent did not answer <step> in time`                   | 프로그램이 시작되었지만 응답하지 않았습니다. 예를 들어 초기 설정을 기다리는 중일 수 있습니다.                                    |
-| `the agent rejected <step> with error <number>`             | 에이전트가 오류를 반환했습니다. Grok, Antigravity 및 OpenCode는 사용량 한도에 도달한 경우에도 이 방식으로 알립니다.              |
-| `the agent process ended during <step>`                     | 프로그램이 중지되었습니다. 예를 들어 충돌이나 업데이트 후에 중지될 수 있습니다.                                                  |
-| `claude ended without a result`                             | Claude Code가 턴을 마치기 전에 중지되었습니다. 설정 파일이 잘못되었을 수 있습니다.                                               |
-| `codex failed the turn`, `claude failed the turn`           | 네트워크 문제 등의 이유로 모델 요청이 실패했습니다.                                                                              |
-| `the agent ended the turn before it was complete`           | 에이전트가 결과를 반환하지 않고 턴을 종료했습니다.                                                                               |
-| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration` | 이 환경 변수를 수정하거나 삭제하세요.                                                                                            |
+| 메시지                                                                    | 원인                                                                                                                             |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `<program> did not start`                                                 | 운영 체제가 프로그램을 시작하지 못했습니다. 프로그램의 권한을 확인하고 npm으로 설치한 경우 `node`를 사용할 수 있는지 확인하세요. |
+| `the agent did not answer <step> in time`                                 | 프로그램이 시작되었지만 응답하지 않았습니다. 예를 들어 초기 설정을 기다리는 중일 수 있습니다.                                    |
+| `the agent rejected <step> with error <number>`                           | 에이전트가 오류를 반환했습니다. Grok, Antigravity 및 OpenCode는 사용량 한도에 도달한 경우에도 이 방식으로 알립니다.              |
+| `the agent process ended during <step>`                                   | 프로그램이 중지되었습니다. 예를 들어 충돌이나 업데이트 후에 중지될 수 있습니다.                                                  |
+| `claude ended without a result`                                           | Claude Code가 턴을 마치기 전에 중지되었습니다. 설정 파일이 잘못되었을 수 있습니다.                                               |
+| `codex could not complete the turn`, `claude could not complete the turn` | 네트워크 문제 등의 이유로 모델 요청이 실패했습니다.                                                                              |
+| `the agent ended the turn before it was complete`                         | 에이전트가 결과를 반환하지 않고 턴을 종료했습니다.                                                                               |
+| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration`               | 이 환경 변수를 수정하거나 삭제하세요.                                                                                            |
 
 원인을 찾으려면 같은 디렉터리에서 같은 프롬프트로 에이전트 자체를 실행하세요.
 
@@ -125,7 +125,7 @@ BYOA는 실행을 자동으로 재시도하지 않습니다. 에이전트가 일
 ## 빌드 실패
 
 - **Cargo가 `tauri` 버전을 선택하지 못합니다.** 플러그인에는 정확히 `tauri` `3.0.0-alpha.7` 버전이 필요합니다. `Cargo.toml`에 이 버전을 지정하세요. Tauri 2는 작동하지 않습니다.
-- **npm이 `@tauri-apps/api`의 버전 충돌을 보고합니다.** `@tauri-apps/api@3.0.0-alpha.4`을 설치하세요. `latest` 버전은 Tauri 2용입니다.
+- **npm이 `@tauri-apps/api`의 버전 충돌을 보고합니다.** `@tauri-apps/api@3.0.0-alpha.4`를 설치하세요. `latest` 버전은 Tauri 2용입니다.
 - **빌드 중 `binaries/`의 리소스 경로가 존재하지 않는다는 오류가 발생합니다.** 빌드 대상에 맞는 `byoa` 파일을 받으세요. 파일 이름은 대상 이름으로 끝나야 합니다.
 - **Rust가 지원되지 않는 에디션 또는 버전이라는 오류를 표시합니다.** Rust를 1.95 이상으로 업데이트하세요.
 - **TypeScript가 `@delino/byoa-react`를 찾지 못합니다.** `moduleResolution`을 `bundler` 또는 `nodenext`로 설정하세요.

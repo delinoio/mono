@@ -105,7 +105,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
    .\ownsand-agent.exe image build --iso C:\iso\windows.iso --edition 2 --guest-binary .\ownsand-guest.exe
    ```
 
-명령 실행이 완료되면 `Built the GUEST_OS_WINDOWS base image`가 출력됩니다. 실행 중인 에이전트가 새 이미지를 OwnSand에 보고하므로 에이전트를 다시 시작할 필요는 없습니다.
+명령 실행이 완료되면 `Built the Windows base image`가 출력됩니다. 실행 중인 에이전트가 새 이미지를 OwnSand에 보고하므로 에이전트를 다시 시작할 필요는 없습니다.
 
 | 플래그           | 기본값                                                                 | 설명                                           |
 | ---------------- | ---------------------------------------------------------------------- | ---------------------------------------------- |

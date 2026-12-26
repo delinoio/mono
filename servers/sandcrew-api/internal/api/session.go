@@ -172,9 +172,36 @@ func (s sessionAPI) ListSessions(ctx context.Context, r *connect.Request[pb.List
 }
 
 func (s sessionAPI) DeleteSession(ctx context.Context, r *connect.Request[pb.DeleteSessionRequest]) (*connect.Response[pb.DeleteSessionResponse], error) {
-	cur, err := s.session(ctx, r.Msg.OrganizationId, r.Msg.SessionId, true)
-	if err != nil {
-		return nil, err
+	var cur *sessions.Session
+	var err error
+	if r.Msg.ClientRequestId != "" {
+		actor := from(ctx)
+		if actor.clientID == "" || !actor.readOnly {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only a read-only delegate can cancel a creation"))
+		}
+		if r.Msg.SessionId != "" {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("supply only one session identifier"))
+		}
+		user, org, err := s.authorize(ctx, r.Msg.OrganizationId, membership.Member)
+		if err != nil {
+			return nil, err
+		}
+		id, err := canonical("client_request_id", r.Msg.ClientRequestId)
+		if err != nil {
+			return nil, err
+		}
+		cur, err = s.Sessions.CancelCreation(ctx, org, user, actor.clientID, id)
+		if err != nil {
+			return nil, err
+		}
+		if cur == nil {
+			return connect.NewResponse(&pb.DeleteSessionResponse{}), nil
+		}
+	} else {
+		cur, err = s.session(ctx, r.Msg.OrganizationId, r.Msg.SessionId, true)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := s.Sessions.Delete(ctx, cur); err != nil {
 		return nil, err

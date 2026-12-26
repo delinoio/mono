@@ -189,7 +189,7 @@ func (p *Process) ReadLine() ([]byte, error) {
 	}
 }
 
-// CloseInput closes stdin. The agent then ends itself.
+// CloseInput closes stdin. The agent then exits on its own.
 func (p *Process) CloseInput() {
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()

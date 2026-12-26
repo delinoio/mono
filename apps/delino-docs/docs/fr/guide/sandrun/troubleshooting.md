@@ -75,15 +75,15 @@ SandRun a effectué trois tentatives. La console n’affiche pas la cause détai
 
 ## Synchronisation et téléchargement
 
-| Message                                                                  | Cause et solution                                                                                                                                          |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `the local directory is not in a Git working tree`                       | `sync` fonctionne uniquement dans un dépôt Git. Pour un nouveau répertoire, exécutez `git init`. Vous n’avez pas besoin de créer de commit.                |
-| `sandrun: sync needs git on the local machine`                           | Installez Git et vérifiez qu’il figure dans le `PATH`.                                                                                                     |
-| `another sync runs in this dev session (the sync lock exists); ...`      | Attendez la fin de l’autre opération `sync`. Si aucune n’est en cours, ajoutez `--force`.                                                                  |
-| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...` | Ajoutez le fichier à `.gitignore` ou téléchargez-le dans la session à l’aide d’une commande.                                                               |
-| `paths differ only in case, and the guest file system ignores case: ...` | Renommez l’un des fichiers. macOS ne peut pas enregistrer les deux.                                                                                        |
-| Un fichier manque dans l’espace de travail                               | Git l’ignore ou il se trouve dans un sous-module. La commande `git status --ignored` affiche les fichiers ignorés.                                         |
-| `the guest path ... does not exist`                                      | Les chemins relatifs ont pour point de départ le chemin de l’espace de travail. Vérifiez le fichier avec `delino sandrun session exec <session-id> -- ls`. |
+| Message                                                                   | Cause et solution                                                                                                                                          |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the local directory is not in a Git working tree`                        | `sync` fonctionne uniquement dans un dépôt Git. Pour un nouveau répertoire, exécutez `git init`. Vous n’avez pas besoin de créer de commit.                |
+| `sandrun: sync needs git on the local machine`                            | Installez Git et vérifiez qu’il figure dans le `PATH`.                                                                                                     |
+| `another sync is running in this dev session (the sync lock exists); ...` | Attendez la fin de l’autre opération `sync`. Si aucune n’est en cours, ajoutez `--force`.                                                                  |
+| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | Ajoutez le fichier à `.gitignore` ou téléchargez-le dans la session à l’aide d’une commande.                                                               |
+| `paths differ only in case, and the guest file system ignores case: ...`  | Renommez l’un des fichiers. macOS ne peut pas enregistrer les deux.                                                                                        |
+| Un fichier manque dans l’espace de travail                                | Git l’ignore ou il se trouve dans un sous-module. La commande `git status --ignored` affiche les fichiers ignorés.                                         |
+| `the guest path ... does not exist`                                       | Les chemins relatifs ont pour point de départ le chemin de l’espace de travail. Vérifiez le fichier avec `delino sandrun session exec <session-id> -- ls`. |
 
 ## Serveur MCP
 

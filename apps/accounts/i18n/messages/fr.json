@@ -293,5 +293,8 @@
   "organizations.callout": "Pour associer une nouvelle organisation ou en dissocier une, ouvrez ses paramètres de facturation dans {service}.",
   "members.pageDescription": "Personnes ayant accès à ce compte de facturation, à ses factures et aux paramètres de crédit.",
   "settings.description": "Gérez le nom du compte, la recharge automatique, les alertes de solde et la suppression du compte.",
-  "invitation.signedInAs": "Connecté en tant que {account}."
+  "invitation.signedInAs": "Connecté en tant que {account}.",
+  "browser.open": "Ouvrir dans le navigateur",
+  "browser.continue": "Continuer ici",
+  "browser.help": "Si la page ne s’ouvre pas, sélectionnez « Ouvrir dans le navigateur » dans le menu de l’application."
 }

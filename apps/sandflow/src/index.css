@@ -1,0 +1,362 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+* {
+  box-sizing: border-box;
+}
+:root {
+  color-scheme: light dark;
+  font: 15px/1.55 var(--dui-font-family);
+  color: var(--dui-color-text);
+  background: var(--dui-color-canvas);
+}
+body,
+h1,
+h2,
+h3,
+p,
+ol,
+fieldset,
+pre {
+  margin: 0;
+}
+h1,
+h2,
+h3,
+strong {
+  text-wrap: pretty;
+  letter-spacing: -0.025em;
+}
+h1 {
+  font-size: clamp(24px, 3vw, 32px);
+  line-height: 1.3;
+}
+h2 {
+  font-size: 18px;
+}
+h3 {
+  font-size: 16px;
+}
+label {
+  display: grid;
+  gap: 7px;
+  font-weight: 600;
+  font-size: 14px;
+}
+small {
+  display: block;
+  font-size: 13px;
+  color: var(--dui-color-text-muted);
+}
+a {
+  color: var(--dui-color-accent-text);
+  font-weight: 600;
+  text-underline-offset: 3px;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+select,
+summary {
+  cursor: pointer;
+}
+button:not(.dui-button) {
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  padding: 9px 14px;
+  font-weight: 600;
+  color: var(--dui-color-text-muted);
+}
+button:not(.dui-button):hover,
+summary:hover {
+  background: var(--dui-color-neutral);
+}
+button[aria-current="true"],
+button[aria-pressed="true"] {
+  background: var(--dui-color-accent-subtle);
+  color: var(--dui-color-accent-text);
+}
+:focus-visible {
+  outline: 3px solid var(--dui-color-focus-ring);
+  outline-offset: 2px;
+}
+input:not([type="checkbox"]),
+textarea,
+select {
+  min-width: 0;
+  max-width: 100%;
+  font-weight: 400;
+  padding: 10px 12px;
+  border: 1px solid var(--dui-color-border);
+  border-radius: 10px;
+  background: var(--dui-color-surface);
+}
+input:not([type="checkbox"]),
+select {
+  height: 44px;
+}
+.check {
+  display: flex;
+  align-items: center;
+}
+.check input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+textarea {
+  resize: vertical;
+}
+:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+hr {
+  border: 0;
+  border-top: 1px solid var(--dui-color-border-subtle);
+  width: 100%;
+  margin: 6px 0;
+}
+[role="alert"] {
+  color: var(--dui-color-danger-text);
+  background: var(--dui-color-danger-subtle);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.code,
+code,
+pre {
+  font:
+    13px/1.65 ui-monospace,
+    monospace;
+  tab-size: 2;
+}
+pre {
+  background: var(--dui-color-canvas);
+  padding: 14px;
+  border-radius: 10px;
+  max-height: 32rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.notice {
+  margin: 15vh auto;
+  max-width: 420px;
+  text-align: center;
+  display: grid;
+  gap: 18px;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(210px, 260px) minmax(0, 1fr);
+  align-items: start;
+  gap: 22px;
+  max-width: 1400px;
+  margin: auto;
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.workspace * {
+  min-width: 0;
+}
+.library,
+.main,
+.notice {
+  background: var(--dui-color-surface);
+  border-radius: var(--dui-radius-panel);
+  padding: 22px;
+}
+.main {
+  padding: clamp(20px, 3vw, 42px);
+}
+.main > h1 {
+  margin-bottom: 24px;
+}
+.library h2 {
+  margin-left: 8px;
+}
+.stack,
+.library,
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.stack.compact {
+  gap: 9px;
+}
+.choices {
+  gap: 4px;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 5px;
+}
+.choices button {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+  text-align: start;
+}
+.choices small {
+  font-weight: 400;
+}
+.choices code {
+  font-size: 11px;
+}
+.row,
+.tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.spread {
+  justify-content: space-between;
+}
+.grow {
+  flex: 1 1 180px;
+}
+.tabs {
+  border-bottom: 1px solid var(--dui-color-border-subtle);
+  gap: 3px;
+  padding-bottom: 16px;
+  margin-bottom: 22px;
+}
+fieldset {
+  padding: 0;
+  border: 0;
+}
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 14px;
+}
+.start {
+  align-items: end;
+}
+.history {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.timeline {
+  border-left: 1px solid var(--dui-color-border-subtle);
+  padding-left: 20px;
+}
+.steps {
+  list-style: none;
+  padding: 0 0 0 14px;
+  margin: 4px 0;
+  border-left: 2px solid var(--dui-color-border-subtle);
+}
+.steps li + li,
+.step + .step {
+  margin-top: 10px;
+}
+.step {
+  border: 1px solid var(--dui-color-border-subtle);
+  border-radius: 14px;
+  padding: 5px;
+}
+summary {
+  padding: 10px;
+  border-radius: 9px;
+}
+summary small {
+  display: inline;
+  margin: 0 6px;
+}
+details > .stack {
+  padding: 6px 12px 12px;
+}
+.number {
+  font:
+    600 12px ui-monospace,
+    monospace;
+  color: var(--dui-color-accent-text);
+  margin-right: 8px;
+}
+.state {
+  font-size: 12px;
+  display: inline-block;
+  font-weight: 600;
+  padding: 4px 9px;
+  background: var(--dui-color-neutral);
+  border-radius: 8px;
+}
+.state[data-state="running"] {
+  color: var(--dui-color-accent-text);
+  background: var(--dui-color-accent-subtle);
+}
+.state[data-state="paused"] {
+  color: var(--dui-color-danger-text);
+  background: var(--dui-color-danger-subtle);
+}
+.state[data-state="waiting"] {
+  color: var(--dui-color-warning-text);
+  background: var(--dui-color-warning-bg);
+}
+.state[data-state="succeeded"] {
+  color: var(--dui-color-success-text);
+  background: var(--dui-color-success-bg);
+}
+.attempt {
+  display: grid;
+  gap: 5px;
+  border-top: 1px solid var(--dui-color-border-subtle);
+  padding-top: 10px;
+}
+@media (max-width: 1000px) {
+  .history {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .timeline {
+    padding-left: 0;
+    border: 0;
+  }
+  .history .choices {
+    flex-direction: row;
+  }
+  .history .choices button {
+    flex: 0 0 165px;
+  }
+}
+@media (max-width: 760px) {
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px;
+    gap: 12px;
+  }
+  .library,
+  .main {
+    padding: 16px;
+  }
+  .library {
+    gap: 8px;
+  }
+  .library .choices {
+    flex-direction: row;
+  }
+  .library .choices button {
+    flex: 0 0 170px;
+  }
+  .steps {
+    padding-left: 5px;
+  }
+  .steps .steps .steps {
+    border: 0;
+    padding-left: 0;
+  }
+  .steps .steps .step {
+    padding: 0;
+    border: 0;
+  }
+  .dui-topbar select {
+    max-width: 124px;
+  }
+}

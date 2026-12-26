@@ -13,7 +13,7 @@ hero:
       text: GitHub
       link: https://github.com/delinoio
   image:
-    src: /icon.svg
+    src: /delino-logo.png
     alt: Delino 로고
 features:
   - title: Delino Gateway
@@ -23,6 +23,6 @@ features:
     details: 보유한 Linux, macOS, Windows 기기를 프라이빗 샌드박스 클라우드로 바꾸세요. 각 샌드박스는 가상 머신이며, 디스크는 내 기기에 남습니다.
     link: https://docs.delino.io/guide/ownsand
   - title: SandRun
-    details: GitHub Actions 작업, 개발 세션을 하나의 대기열에서 실행하세요. 작업과 세션마다 내 OwnSand 기기에 새 샌드박스가 만들어집니다.
+    details: GitHub Actions 작업과 개발 세션을 하나의 대기열에서 실행하세요. 작업과 세션마다 내 OwnSand 기기에 새 샌드박스가 만들어집니다.
     link: https://docs.delino.io/guide/sandrun
 ---

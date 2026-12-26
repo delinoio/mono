@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -32,6 +33,24 @@ func TestSourcesCoverCommandImports(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSourcesCoverConsoleDependencies(t *testing.T) {
+	var manifest struct {
+		Dependencies map[string]string
+	}
+	data, err := os.ReadFile("../../../apps/gateway/package.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	for name, version := range manifest.Dependencies {
+		if strings.HasPrefix(version, "workspace:") && !slices.Contains(sources, "packages/"+name) {
+			t.Errorf("the release archive has no source for console dependency %s", name)
+		}
 	}
 }
 

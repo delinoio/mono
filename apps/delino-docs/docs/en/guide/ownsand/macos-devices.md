@@ -83,7 +83,7 @@ The agent installs macOS into a new disk image. Unless you provide a restore ima
    sudo ownsand-agent image build --guest-binary ./ownsand-guest
    ```
 
-The build prints its progress as JSON lines. At the end, it prints `Built the GUEST_OS_MACOS base image`. The running agent reports the new image to OwnSand. You do not need to restart it.
+The build prints its progress as JSON lines. At the end, it prints `Built the macOS base image`. The running agent reports the new image to OwnSand. You do not need to restart it.
 
 | Flag             | Default                                           | Meaning                                     |
 | ---------------- | ------------------------------------------------- | ------------------------------------------- |

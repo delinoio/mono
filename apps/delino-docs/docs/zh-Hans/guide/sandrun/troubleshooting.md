@@ -75,15 +75,15 @@ SandRun 已尝试三次。控制台不显示具体原因。请在 OwnSand 中使
 
 ## 同步和下载
 
-| 消息                                                                     | 原因和解决方法                                                                                 |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `the local directory is not in a Git working tree`                       | `sync` 只能在 Git 仓库中使用。对于新目录，请运行 `git init`。无需提交文件。                    |
-| `sandrun: sync needs git on the local machine`                           | 请安装 Git，并确保它在 `PATH` 中。                                                             |
-| `another sync runs in this dev session (the sync lock exists); ...`      | 请等待另一个 `sync` 完成。如果没有其他同步操作正在运行，请添加 `--force`。                     |
-| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...` | 请将该文件添加到 `.gitignore`，或在会话中使用命令下载该文件。                                  |
-| `paths differ only in case, and the guest file system ignores case: ...` | 请重命名其中一个文件。macOS 无法同时保存这两个文件。                                           |
-| 工作区中缺少某个文件                                                     | Git 忽略了该文件，或该文件位于子模块中。`git status --ignored` 会显示被忽略的文件。            |
-| `the guest path ... does not exist`                                      | 相对路径以工作区路径为起点。请使用 `delino sandrun session exec <session-id> -- ls` 检查文件。 |
+| 消息                                                                      | 原因和解决方法                                                                                 |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `the local directory is not in a Git working tree`                        | `sync` 只能在 Git 仓库中使用。对于新目录，请运行 `git init`。无需提交文件。                    |
+| `sandrun: sync needs git on the local machine`                            | 请安装 Git，并确保它在 `PATH` 中。                                                             |
+| `another sync is running in this dev session (the sync lock exists); ...` | 请等待另一个 `sync` 完成。如果没有其他同步操作正在运行，请添加 `--force`。                     |
+| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | 请将该文件添加到 `.gitignore`，或在会话中使用命令下载该文件。                                  |
+| `paths differ only in case, and the guest file system ignores case: ...`  | 请重命名其中一个文件。macOS 无法同时保存这两个文件。                                           |
+| 工作区中缺少某个文件                                                      | Git 忽略了该文件，或该文件位于子模块中。`git status --ignored` 会显示被忽略的文件。            |
+| `the guest path ... does not exist`                                       | 相对路径以工作区路径为起点。请使用 `delino sandrun session exec <session-id> -- ls` 检查文件。 |
 
 ## MCP 服务器
 

@@ -594,5 +594,8 @@
   "devSessions.quickStart.profileHint": "Replace {placeholder} with a dev session profile ({link}), or list profiles with {command}.",
   "apiKeys.empty.activeLoadedTitle": "No active keys in the loaded pages",
   "apiKeys.empty.activeLoadedDescription": "More API keys are available. Use Show more below to load more pages, or create a new key above.",
-  "devSessions.quickStart.profilesLink": "View runner profiles"
+  "devSessions.quickStart.profilesLink": "View runner profiles",
+  "browser.open": "Open in browser",
+  "browser.continue": "Continue here",
+  "browser.help": "If the page doesn’t open, choose “Open in browser” from the app menu."
 }

@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+dialog.dui-browser[open] {
+  color-scheme: light dark;
+  box-sizing: border-box;
+  width: min(22rem, calc(100vw - 2rem));
+  margin: auto;
+  padding: 1.5rem;
+  border: 0;
+  border-radius: 1rem;
+  overflow: auto;
+  background: Canvas;
+  color: CanvasText;
+  font:
+    1rem/1.5 system-ui,
+    sans-serif;
+  text-align: center;
+}
+
+.dui-browser::backdrop {
+  background: rgb(0 0 0 / 48%);
+}
+
+.dui-browser p {
+  margin: 0 0 1.25rem;
+}
+
+.dui-browser :is(a, button) {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.75rem;
+  border: 0;
+  border-radius: 0.75rem;
+  background: #1954cc;
+  color: white;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.dui-browser button {
+  margin-top: 0.5rem;
+  background: transparent;
+  color: inherit;
+}

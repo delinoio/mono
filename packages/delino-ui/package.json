@@ -22,6 +22,7 @@
     "./dialog": "./src/dialog.tsx",
     "./drawer": "./src/drawer.tsx",
     "./empty-state": "./src/empty-state.tsx",
+    "./in-app-browser": "./src/in-app-browser.ts",
     "./menu": "./src/menu.tsx",
     "./meter": "./src/meter.tsx",
     "./number-input": "./src/number-input.tsx",

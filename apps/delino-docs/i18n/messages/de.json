@@ -39,5 +39,8 @@
   "theme.promptCopiedText": "Kopiert",
   "theme.promptExpandText": "Aufklappen",
   "theme.promptCollapseText": "Zuklappen",
-  "sidebar.overview": "Übersicht"
+  "sidebar.overview": "Übersicht",
+  "browser.open": "Im Browser öffnen",
+  "browser.continue": "Hier fortfahren",
+  "browser.help": "Falls sich die Seite nicht öffnet, wählen Sie im App-Menü „Im Browser öffnen“."
 }

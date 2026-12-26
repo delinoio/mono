@@ -106,6 +106,7 @@ export default defineConfig({
   outDir: "dist",
   base: "/",
   builderConfig: {
+    output: { copy: ["../../assets/delino-logo.png"] },
     server: {
       // Loopback port that `devPort` selects for `rspress dev` and `rspress
       // preview`; fail instead of picking another port on conflict. The
@@ -159,6 +160,16 @@ export default defineConfig({
     }
     return {
       ...defaults,
+      ...Object.fromEntries(
+        Object.keys(source)
+          .filter((key) => key.startsWith("browser."))
+          .map((key) => [
+            key,
+            Object.fromEntries(
+              catalogs.map(({ lang, messages }) => [lang, messages[key]]),
+            ),
+          ]),
+      ),
       navMenuLabel: Object.fromEntries(
         catalogs.map(({ lang, messages }) => [lang, messages["nav.menuLabel"]]),
       ),
@@ -181,8 +192,9 @@ export default defineConfig({
   title: "Delino",
   description: "Delino",
   llms: { llmsTxt: renderLlmsTxt },
-  icon: "/icon.svg",
-  logo: "/icon.svg",
+  icon: "../../assets/delino-logo-96.png",
+  head: [["link", { rel: "apple-touch-icon", href: "/delino-logo.png" }]],
+  logo: "/delino-logo-96.png",
   logoText: "Delino",
   // The marketing site has no documentation search; docs.delino.io owns it.
   // This type-valid option still stops Rspress from indexing pages for search,

@@ -590,5 +590,8 @@
   "devices.kpi.online": "在线设备",
   "devices.kpi.offline": "离线设备",
   "devices.kpi.vcpus": "已用 vCPU",
-  "devices.kpi.memory": "已用内存"
+  "devices.kpi.memory": "已用内存",
+  "browser.open": "在浏览器中打开",
+  "browser.continue": "在此处继续",
+  "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。"
 }

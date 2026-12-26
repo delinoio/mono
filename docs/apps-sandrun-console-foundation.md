@@ -19,6 +19,8 @@ Organization owners, admins and members who sign in with Logto.
 
 ## Interfaces and Contracts
 
+Before automatic sign-in, run the [in-app browser script](packages-delino-ui-foundation.md#in-app-browsers). Sign-in callbacks stay in the original browser. Capture invitation and GitHub setup inputs before loading the language and skip the script on both routes.
+
 - The console calls the control plane only through its absolute origin. It reads the origin from `PUBLIC_API_ORIGIN` and uses `https://sandrun.api.delino.io` when the value is not set. It must not import source from `servers/`.
 - On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in once if the SDK finds no session. Leave the callback, invitation and GitHub setup to their existing handlers.
 - Authentication: the console is a Logto single-page application (`@logto/react`) that requests access tokens for the API resource `https://sandrun.api.delino.io`. The Logto SDK keeps its session in the browser. The console reports loading to its pages only until the SDK has restored the session for the first time, so a token request never unmounts the page that made it. Until then, the home, organization, invitation and GitHub setup routes show a "Loading" status (`role="status"`) instead of a blank page, and the callback route keeps its "Signing in" status.

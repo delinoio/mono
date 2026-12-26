@@ -169,3 +169,65 @@ func TestDelegatedCreationRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDelegatedCancellationByRequest(t *testing.T) {
+	e := newEnv(t).setup()
+	ctx := t.Context()
+	lino := e.delegate("lino", auth.ReadOnlyScope)
+	req := e.creation("temporary task")
+	req.PermissionMode = pb.PermissionMode_PERMISSION_MODE_READ_ONLY
+	del := &pb.DeleteSessionRequest{OrganizationId: e.org, ClientRequestId: req.ClientRequestId}
+	created, err := lino.CreateSession(ctx, actingFor(carol, req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.delegate("other", auth.ReadOnlyScope).DeleteSession(ctx, actingFor(carol, del)); err != nil {
+		t.Fatal(err)
+	}
+	get := &pb.GetSessionRequest{OrganizationId: e.org, SessionId: created.Msg.Session.SessionId}
+	if _, err := lino.GetSession(ctx, actingFor(carol, get)); err != nil {
+		t.Fatal("other client canceled session", err)
+	}
+	for range 2 {
+		if _, err := lino.DeleteSession(ctx, actingFor(carol, del)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := lino.GetSession(ctx, actingFor(carol, get)); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatal("session not removed", err)
+	}
+	if _, err := lino.CreateSession(ctx, actingFor(carol, req)); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatal("late request recreated work", err)
+	}
+	if len(e.fake.Calls("CreateDevSession")) != 1 {
+		t.Fatal("duplicate allocation")
+	}
+}
+
+func TestCancelPendingDelegatedCreation(t *testing.T) {
+	e := newEnv(t).setup()
+	ctx := t.Context()
+	lino := e.delegate("lino", auth.ReadOnlyScope)
+	e.fake.After("CreateDevSession", lost)
+	req := e.creation("pending")
+	req.PermissionMode = pb.PermissionMode_PERMISSION_MODE_READ_ONLY
+	if _, err := lino.CreateSession(ctx, actingFor(carol, req)); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatal(err)
+	}
+	del := &pb.DeleteSessionRequest{OrganizationId: e.org, ClientRequestId: req.ClientRequestId}
+	if _, err := lino.DeleteSession(ctx, actingFor(carol, del)); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Fatal("cleanup completed too early", err)
+	}
+	e.stop()
+	e.settle()
+	recovering(e)
+	e.start()
+	e.eventually("canceled creation cleanup", func() bool { return e.count("session_creation_intents") == 0 })
+	lino = e.delegate("lino", auth.ReadOnlyScope)
+	if _, err := lino.DeleteSession(ctx, actingFor(carol, del)); err != nil {
+		t.Fatal(err)
+	}
+	if e.count("sessions") != 0 || len(e.fake.Calls("CreateDevSession")) != 1 {
+		t.Fatal("failed recovery")
+	}
+}

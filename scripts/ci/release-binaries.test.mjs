@@ -1250,6 +1250,103 @@ function artifacts(f) {
   return dir;
 }
 
+test("the publication job downloads only the signed installer artifacts selected by the plan", () => {
+  const both = "needs.plan.outputs.ownsand_installers == 'true'";
+  const mac = both + " || needs.plan.outputs.ownsand_installers == 'macos'";
+  assert.ok(
+    deployJob("plan").includes("vars.OWNSAND_INSTALLERS == 'macos' && 'macos'"),
+  );
+  for (const step of deploySteps("build-binaries").filter((step) =>
+    step.includes("windows-setup"),
+  )) {
+    assert.ok(step.includes("if: " + both + "\n"));
+  }
+  const downloads = publishSteps().filter(
+    (step) =>
+      step.startsWith("uses: actions/download-artifact@") &&
+      step.includes("if: needs.plan.outputs.ownsand_installers == 'true'"),
+  );
+  assert.equal(downloads.length, 2);
+  for (const platform of ["macos", "windows"]) {
+    const job = `sign-ownsand-${platform}`;
+    const output = `needs.${job}.outputs.artifact_id`;
+    const condition = platform === "macos" ? mac : both;
+    assert.ok(deployJob(job).includes("if: " + condition + "\n"));
+    assert.ok(deployJob(job).includes("environment: releases"));
+    assert.ok(deployJob(job).includes("retention-days: 30"));
+    const guard = platform === "macos" ? `(${mac})` : both;
+    assert.ok(
+      deployJob("publish-binaries").includes(`${guard} && ${output} == ''`),
+    );
+    assert.ok(
+      downloads.some(
+        (step) =>
+          step.includes("if: " + condition + "\n") &&
+          step.includes("artifact-ids: ${{ " + output + " }}") &&
+          step.includes(
+            "path: ${{ runner.temp }}/artifacts/" + platform + "-installers",
+          ),
+      ),
+    );
+  }
+});
+
+test(
+  "macOS-only releases require the signed package and retain Windows update binaries",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const dir = artifacts(f);
+    const assets = join(f.dir, "assets");
+    const env = { OWNSAND_INSTALLERS: "macos" };
+    const pkg = "ownsand-agent-darwin-arm64.pkg";
+    assert.notEqual(f.run(["assemble", dir, assets], env).status, 0);
+    assert.ok(!existsSync(assets));
+    write(join(dir, "macos-installers", agent.name, pkg), pkg);
+    const assembled = f.run(["assemble", dir, assets], env);
+    assert.equal(assembled.status, 0, assembled.stderr);
+    const sums = readFileSync(join(assets, agent.name, "SHA256SUMS"), "utf8");
+    assert.ok(sums.includes("  " + pkg + "\n"));
+    assert.ok(sums.includes("  ownsand-agent-windows-arm64.exe\n"));
+    assert.ok(!sums.includes("-setup.exe"));
+    const prepared = f.run(
+      ["prepare-manifests", join(f.dir, "manifests"), assets],
+      env,
+    );
+    assert.equal(prepared.status, 0, prepared.stderr);
+    const [args] = loggedArgs(prepared, "release-manifest", "add-release");
+    assert.ok(args.includes("--macos-installer"));
+    assert.ok(!args.includes("--installers"));
+  },
+);
+
+test(
+  "assembly checks all installer files before hashing the signed packages",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const dir = artifacts(f);
+    const assets = join(f.dir, "assets");
+    const env = { OWNSAND_INSTALLERS: "true" };
+    const packages = [
+      ["macos", "ownsand-agent-darwin-arm64.pkg"],
+      ["windows", "ownsand-agent-windows-arm64-setup.exe"],
+      ["windows", "ownsand-agent-windows-amd64-setup.exe"],
+    ];
+    for (const [platform, file] of packages) {
+      assert.notEqual(f.run(["assemble", dir, assets], env).status, 0);
+      assert.ok(!existsSync(assets));
+      write(join(dir, platform + "-installers", agent.name, file), file);
+    }
+    const result = f.run(["assemble", dir, assets], env);
+    assert.equal(result.status, 0, result.stderr);
+    const sums = readFileSync(join(assets, agent.name, "SHA256SUMS"), "utf8");
+    for (const [, file] of packages) {
+      assert.ok(sums.includes("  " + file + "\n"));
+    }
+  },
+);
+
 test(
   "assemble collects the planned assets, the license files and SHA256SUMS",
   { skip },
@@ -3318,8 +3415,10 @@ test("binary artifact retries select only successful producer outputs", async (t
     );
     return { id, files };
   });
-  const publishDownloads = publishSteps().filter((step) =>
-    step.startsWith("uses: actions/download-artifact@"),
+  const publishDownloads = publishSteps().filter(
+    (step) =>
+      step.startsWith("uses: actions/download-artifact@") &&
+      !step.includes("if: needs.plan.outputs.ownsand_installers == 'true'"),
   );
   const artifactDir = "${{ runner.temp }}/artifacts";
   const destinations = ["release", "signed"];
@@ -3533,7 +3632,7 @@ test("publish-binaries runs no file that another job built", () => {
     if (step.startsWith("uses: actions/download-artifact@")) {
       assert.match(
         step,
-        /^ {10}path: \$\{\{ runner\.temp \}\}\/artifacts\/(release|signed)$/m,
+        /^ {10}path: \$\{\{ runner\.temp \}\}\/artifacts\/(release|signed|macos-installers|windows-installers)$/m,
       );
     }
   }

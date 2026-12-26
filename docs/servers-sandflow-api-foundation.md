@@ -1,0 +1,58 @@
+# SandFlow control plane
+
+## Scope
+
+`servers/sandflow-api/` owns the hosted workflow service. It stores private workflow definitions, triggers, memory and runs. The [engine](servers-sandflow-engine.md) decides each next step. The [executor](servers-sandflow-executor.md) sends work to public sandbox and agent APIs.
+
+## Runtime and Language
+
+The Go service runs behind Caddy on the shared VPS at `https://sandflow.api.delino.io`. It serves Connect RPC, HTTP/1.1 and h2c on `ADDR` (development default `127.0.0.1:8095`), `GET /healthz` and optional Prometheus metrics on a separate `METRICS_ADDR`. The image listens on port 8080 with the deployment settings. Use Infisical folder `/servers/sandflow-api`.
+
+Set `DATABASE_URL`, `LOGTO_ISSUER`, `LOGTO_TOKEN_ENDPOINT`, `LOGTO_M2M_CLIENT_ID` and `LOGTO_M2M_CLIENT_SECRET`. The issuer's `/jwks` path supplies signing keys. `LOGTO_JWKS_URL` overrides it. `CORS_ORIGINS` lists comma-separated browser origins and defaults to `https://sandflow.delino.io`. `SANDRUN_API_URL` and `SANDCREW_API_URL` default to the public service origins. Use the standard telemetry settings. The server applies embedded goose migrations at startup.
+
+## Users and Operators
+
+Each Logto user manages their own workflows. Organization membership and permission to use the selected Linux dev session profile are enforced by the downstream services on the user's behalf.
+
+## Interfaces and Contracts
+
+The [Connect contract](protos-sandflow-api-contract.md) defines `WorkflowService`. Every operation requires a Logto user access token for the API resource `https://sandflow.api.delino.io` with scope `sandflow:use`. Never accept an acting-user header at this API.
+
+- ListRunnerProfiles without an organization returns the caller's SandRun organizations. An organization ID selects its Linux dev session profiles. The service forwards the SandRun page token. SandCrew checks eligibility before it creates a session.
+- SaveWorkflow creates a workflow or replaces a specified revision. Choose a TypeScript module or a goal, constraints, an organization, a runner profile and an agent vendor. Unattended delegation needs explicit opt-in. Edits affect future runs. ListWorkflows returns the owner's definitions.
+- StartRun accepts a manual request or an authenticated event matching the workflow's event name. The caller supplies a unique request UUID per delivery. Retrying that delivery returns the original run. An interval from 60 seconds to 365 days enables scheduled runs. A delayed scheduler coalesces missed intervals into one run. Manual starts remain available.
+- ListRuns returns recent summaries. GetRun returns the complete execution history. Intervene targets a run and, where required, a specific step. Retry, manual resolution of paused commands or agents, approval, rejection, event delivery and cancellation follow the engine's state machine. A worker currently advancing a step may briefly prevent an intervention.
+- ListMemory returns revisions newest first and supports PostgreSQL full-text search. SaveMemory replaces the current Markdown document at the expected revision. An empty document deletes the revision history and leaves an empty revision marker. Runs pin their starting memory. A successful manager can publish a nonempty replacement for the revision the run started from. Only an owner edit can delete history. Deleting memory does not erase evidence already included in a run.
+
+ListWorkflows, ListRuns and ListMemory return up to 20 entries per page, newest first. Pass the response's `next_page_token` unchanged as `page_token` with the same filters. An empty token ends the list. Workflow names and event names allow 200 UTF-8 bytes. The source allows 128 KiB, constraints 16 KiB and JSON inputs, manual values and Markdown documents 64 KiB each. Search queries allow 512 bytes.
+
+## Storage
+
+PlanetScale Postgres stores definitions, memory revisions and run histories. New workflow and run IDs use UUID v7. Client delivery UUIDs also support random browser UUIDs. A run stores the exact definition and execution settings needed after restart. Serialized state uses binary columns to preserve JSON values without PostgreSQL numeric conversion. A transaction creates a scheduled run and advances its due time. Workers claim due runs with expiring, fenced leases and save the engine state after each turn. A crash releases a run for recovery when its lease expires. The worker never holds a database transaction across an external call.
+
+## Security
+
+Every user query filters by the authenticated subject. No workflow may supply a machine credential, acting identity or service origin. The service grants the executor only the saved profile, organization, agent vendor and authenticated owner. SandRun and SandCrew receive separate Logto machine tokens with the respective `sandrun:act-for-user` and `sandcrew:act-for-user` scopes. Customer code runs only in a sandbox.
+
+## Logging
+
+Log RPC names, request IDs, statuses, worker failures and run IDs through the shared OpenTelemetry log bridge. Keep bearer tokens, prompts, outputs, memory and database connection details out of logs.
+
+## Build and Test
+
+Run `pnpm --filter @servers/sandflow-api dev` to start development. Run `go test ./servers/sandflow-api/...` and `go vet ./servers/sandflow-api/...`. Database integration tests use `SANDFLOW_TEST_DATABASE_URL` and isolated test databases. Build with `pnpm --filter @servers/sandflow-api build`.
+
+## Dependencies and Integrations
+
+Use the repository's Connect, pgx, goose, Logto and telemetry packages. The public SandCrew and SandRun APIs own authorization for each delegated operation.
+
+## Change Triggers
+
+Update the protocol, execution contracts and console together when behavior changes.
+
+## References
+
+- [Project](project-sandflow.md)
+- [Repository defaults](repository-defaults.md)
+- [Authentication](repository-auth-contract.md)
+- [Environment](repository-environment-contract.md)

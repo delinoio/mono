@@ -15,6 +15,7 @@
 //	release-manifest add-release [--current <manifest> --current-signature <sig>]
 //	    --version <version> --binary <name> --platforms <list>
 //	    --artifacts <dir> --url-prefix <url> --out <manifest>
+//	    [--installers | --macos-installer]
 //	release-manifest sign-linux-image --arch <arch> --artifacts <dir>
 //	release-manifest sign --manifest <manifest> --out <sig>
 //	release-manifest verify --manifest <manifest> --signature <sig>
@@ -334,10 +335,21 @@ func runAddRelease(args []string, logger *slog.Logger) error {
 	binary := fs.String("binary", "", "executable name")
 	platformList := fs.String("platforms", "", "comma-separated <GOOS>-<GOARCH> list")
 	artifacts := fs.String("artifacts", "", "directory with the executables")
+	installers := fs.Bool("installers", false, "include signed macOS and Windows installers")
+	macInstaller := fs.Bool("macos-installer", false, "include only the signed macOS installer")
 	urlPrefix := fs.String("url-prefix", "", "download URL of the release assets")
 	out := fs.String("out", "", "new manifest")
 	if err := parseFlags(fs, args, "version", "binary", "platforms", "artifacts", "url-prefix", "out"); err != nil {
 		return err
+	}
+	var selection installerSelection
+	switch {
+	case *installers && *macInstaller:
+		return usageError{errors.New("add-release: --installers and --macos-installer are mutually exclusive")}
+	case *installers:
+		selection = allInstallers
+	case *macInstaller:
+		selection = macOSInstaller
 	}
 	if (*current == "") != (*currentSig == "") {
 		return usageError{errors.New("add-release: give --current and --current-signature together")}
@@ -382,6 +394,7 @@ func runAddRelease(args []string, logger *slog.Logger) error {
 		Binary:      *binary,
 		Platforms:   ps,
 		ArtifactDir: *artifacts,
+		Installers:  selection,
 		URLPrefix:   *urlPrefix,
 	})
 	if err != nil {

@@ -30,7 +30,7 @@ var versionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+(
 // the command or the console compiles.
 var sources = []string{
 	"apps/gateway", "cmds/delino-gateway", gatewayDir, "protos/delino/gateway",
-	"internal/atomicfile", "internal/logto", "packages/delino-i18n",
+	"internal/atomicfile", "internal/logto", "packages/delino-i18n", "packages/delino-ui",
 }
 
 type candidate struct {

@@ -19,8 +19,8 @@ import (
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 
-// Executable is an installed program. Two values are equal while the file did
-// not change.
+// Executable is an installed program. Two values are equal as long as the file
+// has not changed.
 type Executable struct {
 	Path     string
 	size     int64

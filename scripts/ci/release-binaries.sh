@@ -550,7 +550,7 @@ assemble() {
 assemble_pass() {
   local pass="$1" artifacts="$2" assets="$3"
   local name version dir binary platform asset file entry output inventory status
-  local -a executables licenses inventory_dirs notices
+  local -a executables licenses inventory_dirs notices installers
   local -A expected_artifacts expected_output
   while IFS=$'\t' read -r -u 3 name version dir binary; do
     output="$assets/$name"
@@ -579,6 +579,20 @@ assemble_pass() {
       expected_artifacts["$file"]=1
       expected_output["$asset"]=1
     done 4< <(platforms_of "$name" 'true')
+    if [[ "$name" == ownsand-agent && ( "${OWNSAND_INSTALLERS:-}" == true || "${OWNSAND_INSTALLERS:-}" == macos ) ]]; then
+      inventory_dirs+=("macos-installers/$name")
+      installers=("macos-installers/$name/$binary-darwin-arm64.pkg")
+      if [[ "$OWNSAND_INSTALLERS" == true ]]; then
+        inventory_dirs+=("windows-installers/$name")
+        installers+=("windows-installers/$name/$binary-windows-amd64-setup.exe"
+          "windows-installers/$name/$binary-windows-arm64-setup.exe")
+      fi
+      for file in "${installers[@]}"; do
+        executables+=("$file")
+        expected_artifacts["$file"]=1
+        expected_output["${file##*/}"]=1
+      done
+    fi
     for file in "${notices[@]}"; do
       expected_artifacts["release/$name/$file"]=1
       expected_output["$file"]=1
@@ -715,7 +729,7 @@ sha256_of() {
 # asset name is the last segment of the recorded download URL.
 signed_assets() {
   local manifest="$1" version="$2"
-  jq -r --arg version "$version" '.releases[] | select(.version == $version) | .artifacts[] | [(.url | split("/") | last), .sha256] | @tsv' "$manifest"
+  jq -r --arg version "$version" '.releases[] | select(.version == $version) | (.artifacts[], .installers[]?) | [(.url | split("/") | last), .sha256] | @tsv' "$manifest"
 }
 
 # Prints the staged assets of a release directory, one path per line in sorted
@@ -1029,6 +1043,12 @@ prepare_manifests() {
     args=(add-release --version "$version" --binary "$binary" --platforms "$(field_of "$name" platforms)"
       --artifacts "$assets/$name" --url-prefix "https://github.com/$REPOSITORY/releases/download/$name%40$version"
       --out "$dir/$name/manifest.json")
+    if [[ "$name" == ownsand-agent ]]; then
+      case "${OWNSAND_INSTALLERS:-}" in
+        true) args+=(--installers) ;;
+        macos) args+=(--macos-installer) ;;
+      esac
+    fi
     if [[ -f "$dir/$name/current.json" ]]; then
       args+=(--current "$dir/$name/current.json" --current-signature "$dir/$name/current.json.sig")
     fi

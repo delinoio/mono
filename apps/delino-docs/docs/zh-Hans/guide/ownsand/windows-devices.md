@@ -105,7 +105,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
    .\ownsand-agent.exe image build --iso C:\iso\windows.iso --edition 2 --guest-binary .\ownsand-guest.exe
    ```
 
-构建完成后，命令会输出 `Built the GUEST_OS_WINDOWS base image`。正在运行的代理会向 OwnSand 报告新镜像，无需重启代理。
+构建完成后，命令会输出 `Built the Windows base image`。正在运行的代理会向 OwnSand 报告新镜像，无需重启代理。
 
 | 参数             | 默认值                                                         | 含义                                   |
 | ---------------- | -------------------------------------------------------------- | -------------------------------------- |

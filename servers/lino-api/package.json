@@ -1,0 +1,24 @@
+{
+  "name": "@servers/lino-api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "license": "FSL-1.1-ALv2",
+  "deploy": {
+    "target": "vps",
+    "service": "lino-api",
+    "hostname": "lino.api.delino.io",
+    "port": 8080,
+    "upstreamProtocol": "h2c",
+    "needs": [
+      "@servers/sandcrew-api"
+    ]
+  },
+  "scripts": {
+    "build": "go build -buildvcs=false -o dist/lino-api ./cmd/lino-api",
+    "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/lino-api -- node scripts/dev.mjs",
+    "lint": "go vet ./...",
+    "test": "go test -count=1 ./... && pnpm run test:launcher",
+    "test:launcher": "node --test scripts/dev.test.mjs internal/share/share.test.mjs"
+  }
+}

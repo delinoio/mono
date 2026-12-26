@@ -424,7 +424,7 @@ func (a *Agent) importSnapshot(ctx context.Context, cmd *ownsandv1.ImportSnapsho
 	}
 	// total > free/2 means free < 2*total, without a product that can wrap.
 	if free, err := a.opts.FreeDisk(); err == nil && total > free/2 {
-		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: "free disk does not fit the snapshot import"}
+		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: "not enough free disk space for the snapshot import"}
 	}
 	dir, err := a.Sandboxes.ImportDir(snapshotID)
 	if err != nil {

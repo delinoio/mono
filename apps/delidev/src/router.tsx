@@ -70,22 +70,17 @@ export function useScreenFocus(hash: string) {
     previous.current = hash;
     const main = document.querySelector("main");
     const active = document.activeElement;
-    // A list next to its item keeps the focus, and so does a form that takes
-    // it.
-    if (
-      active &&
-      main?.contains(active) &&
-      isVisible(active) &&
-      !active.matches(".detail-pane")
-    ) {
+    // A form or control that already took focus inside main keeps it.
+    if (active && main?.contains(active) && isVisible(active)) {
       return;
     }
-    // Not the link back, which also names the screen that the user leaves.
-    const item = [...(main?.querySelectorAll<HTMLElement>("a.row") ?? [])].find(
-      (link) => link.getAttribute("href") === left && isVisible(link),
-    );
+    const item = [
+      ...(main?.querySelectorAll<HTMLElement>("a.list-link") ?? []),
+    ].find((link) => link.getAttribute("href") === left && isVisible(link));
     const title = [
-      ...document.querySelectorAll<HTMLElement>("[data-screen-title]"),
+      ...document.querySelectorAll<HTMLElement>(
+        "[data-screen-title], .dui-page-title",
+      ),
     ]
       .filter(isVisible)
       .at(-1);

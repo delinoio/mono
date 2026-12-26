@@ -75,15 +75,15 @@ SandRun は起動を 3 回試みました。コンソールには詳しい原因
 
 ## 同期とダウンロード
 
-| メッセージ                                                               | 原因と対処方法                                                                                                                                    |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `the local directory is not in a Git working tree`                       | `sync` は Git リポジトリ内でのみ使用できます。新しいディレクトリの場合は、`git init` を実行してください。ファイルをコミットする必要はありません。 |
-| `sandrun: sync needs git on the local machine`                           | Git をインストールし、`PATH` に含まれていることを確認してください。                                                                               |
-| `another sync runs in this dev session (the sync lock exists); ...`      | もう一方の `sync` が終了するまでお待ちください。実行中のものがない場合は、`--force` を追加してください。                                          |
-| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...` | ファイルを `.gitignore` に追加するか、セッション内でコマンドを使ってダウンロードしてください。                                                    |
-| `paths differ only in case, and the guest file system ignores case: ...` | いずれかのファイルの名前を変更してください。macOS では両方を保存できません。                                                                      |
-| ワークスペースにファイルがない                                           | Git がファイルを無視しているか、ファイルがサブモジュール内にあります。`git status --ignored` で無視されているファイルを確認できます。             |
-| `the guest path ... does not exist`                                      | 相対パスの起点はワークスペースのパスです。`delino sandrun session exec <session-id> -- ls` でファイルを確認してください。                         |
+| メッセージ                                                                | 原因と対処方法                                                                                                                                    |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the local directory is not in a Git working tree`                        | `sync` は Git リポジトリ内でのみ使用できます。新しいディレクトリの場合は、`git init` を実行してください。ファイルをコミットする必要はありません。 |
+| `sandrun: sync needs git on the local machine`                            | Git をインストールし、`PATH` に含まれていることを確認してください。                                                                               |
+| `another sync is running in this dev session (the sync lock exists); ...` | もう一方の `sync` が終了するまでお待ちください。実行中のものがない場合は、`--force` を追加してください。                                          |
+| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | ファイルを `.gitignore` に追加するか、セッション内でコマンドを使ってダウンロードしてください。                                                    |
+| `paths differ only in case, and the guest file system ignores case: ...`  | いずれかのファイルの名前を変更してください。macOS では両方を保存できません。                                                                      |
+| ワークスペースにファイルがない                                            | Git がファイルを無視しているか、ファイルがサブモジュール内にあります。`git status --ignored` で無視されているファイルを確認できます。             |
+| `the guest path ... does not exist`                                       | 相対パスの起点はワークスペースのパスです。`delino sandrun session exec <session-id> -- ls` でファイルを確認してください。                         |
 
 ## MCP サーバー
 

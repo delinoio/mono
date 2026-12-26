@@ -91,6 +91,8 @@ Desktop bundles contain the [`byoa` command](cmds-byoa-foundation.md) as a Tauri
 
 ### Third-party licenses
 
+The license generator also accepts an explicit app directory, crate and product name for [Lino Desktop](apps-lino-desktop.md). It selects the linked crates and writes notices separately for each app.
+
 Every bundle contains the license texts of the code that the app consists of. The build generates these files as resources, next to the licenses of the [`byoa` sidecar](#byoa-sidecar):
 
 | Resource                              | Content                                                                                                                                    |

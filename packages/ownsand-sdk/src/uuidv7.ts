@@ -68,8 +68,8 @@ const UUID_V7_ANY_CASE_PATTERN =
 /**
  * Returns the canonical lowercase text form of a UUID v7 that is spelled in
  * either hex case, and the value unchanged when it is not a UUID v7. The
- * control plane and the agent spell every UUID in lowercase, so a caller
- * named identifier must be lowercased before it reaches a request, a relay
+ * control plane and the agent spell every UUID in lowercase, so a
+ * caller-named identifier must be lowercased before it reaches a request, a relay
  * request digest or a data channel frame.
  */
 export function canonicalizeUuidV7(value: string): string {

@@ -1,3 +1,5 @@
+[![Delino logo](assets/delino-logo-96.png)](assets/delino-logo.png)
+
 # Delino
 
 Delino is the monorepo for Delino services. It contains web apps, a desktop and mobile app, Go servers, SDKs, command-line tools, Connect RPC schemas and shared tooling.

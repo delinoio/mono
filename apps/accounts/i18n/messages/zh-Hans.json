@@ -293,5 +293,8 @@
   "organizations.callout": "要关联新组织或取消关联现有组织，请在 {service} 中打开该组织的账单设置。",
   "members.pageDescription": "有权访问此账单账户、发票和额度设置的成员。",
   "settings.description": "管理账户名称、自动充值规则、余额提醒和账户删除。",
-  "invitation.signedInAs": "当前登录账户：{account}。"
+  "invitation.signedInAs": "当前登录账户：{account}。",
+  "browser.open": "在浏览器中打开",
+  "browser.continue": "在此处继续",
+  "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。"
 }

@@ -125,7 +125,7 @@ func (w *SendWindow) Add(increment int64) error {
 }
 
 // ReceiveWindow tracks one stream's receive buffer on the receiving side. The
-// receiver grants a window equal to its buffer capacity, accounts each
+// receiver grants a window equal to its buffer capacity, counts each
 // received payload frame against the outstanding credit and, when its
 // consumer frees buffered bytes, returns exactly those bytes to the sender
 // with a window update. Outstanding credit plus buffered bytes always equal
@@ -153,9 +153,9 @@ func (w *ReceiveWindow) InitialWindow() int64 {
 	return w.capacity
 }
 
-// Receive accounts a received frame of cost bytes (FrameCost). It returns
-// ErrWindowExceeded when the sender had less credit than cost; the frame
-// must then not be buffered.
+// Receive counts a received frame of cost bytes (FrameCost) against the
+// outstanding credit. It returns ErrWindowExceeded when the sender had less
+// credit than cost; the frame must then not be buffered.
 func (w *ReceiveWindow) Receive(cost int64) error {
 	if cost < 0 {
 		return fmt.Errorf("datapath: invalid frame cost %d", cost)
@@ -170,7 +170,7 @@ func (w *ReceiveWindow) Receive(cost int64) error {
 	return nil
 }
 
-// Release accounts bytes that the consumer freed and returns the increment
+// Release records bytes that the consumer freed and returns the increment
 // of the window update to send, which equals freed. A zero increment needs
 // no window update.
 func (w *ReceiveWindow) Release(freed int64) (int64, error) {

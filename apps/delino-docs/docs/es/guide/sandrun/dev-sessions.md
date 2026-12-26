@@ -8,7 +8,7 @@ Las sesiones de desarrollo se usan con la [CLI](/es/guide/sandrun/cli), el [serv
 
 - Un administrador debe crear un perfil de ejecutor con el tipo de carga de trabajo **Sesión de desarrollo**. Su imagen debe contener las herramientas de su proyecto. Consulte [Perfiles de ejecutor](/es/guide/sandrun/profiles) e [Imágenes de ejecutor](/es/guide/sandrun/images).
 - Necesita la CLI de Delino y una clave de API personal. La [Guía de inicio rápido](/es/guide/sandrun/quickstart) explica cómo obtener ambas.
-- `sync` requiere que tenga `git` en su equipo y un directorio en un repositorio de Git.
+- `sync` requiere que usted tenga `git` en su equipo y un directorio en un repositorio de Git.
 
 Los ejemplos usan el perfil `macos-dev` con la ruta del espacio de trabajo `/Users/Shared/work`.
 
@@ -34,7 +34,7 @@ Una sesión puede tener los siguientes estados:
 | `running`       | Usted puede ejecutar comandos y copiar archivos.                                                                                                            |
 | `pausing`       | SandRun está pausando la sesión.                                                                                                                            |
 | `paused`        | La sesión está en pausa. Conserva sus archivos y procesos, pero no puede ejecutar comandos ni copiar archivos.                                              |
-| `resume-queued` | Ha reanudado la sesión y esta espera a que su dispositivo pueda continuarla.                                                                                |
+| `resume-queued` | Usted ha reanudado la sesión y esta espera a que el dispositivo que la contiene pueda continuarla.                                                          |
 | `resuming`      | La sesión se está reanudando.                                                                                                                               |
 | `ended`         | Usted eliminó la sesión o esta alcanzó un límite de tiempo.                                                                                                 |
 | `canceled`      | La sesión se eliminó antes de iniciarse o se eliminó su perfil o el vínculo con OwnSand.                                                                    |

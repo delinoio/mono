@@ -1,0 +1,53 @@
+# Lino Desktop host
+
+## Scope
+
+The Rust host in `apps/lino/src-tauri/` serves the bundled Lino frontend. It owns sign-in, the tray, the system save dialog and management of the independent OwnSand installation. It cannot run assistant code.
+
+## Runtime and Language
+
+Rust 2024 and Tauri 3 use the system webview on macOS and Windows. The app does not include the OwnSand service. The UI bundle runs locally and does not deploy to Pages.
+
+## Users and Operators
+
+A person signs in from a normal user account. The operating system requests administrator approval for service installation, repair or removal. Other local users do not inherit permission to manage the service.
+
+## Interfaces and Contracts
+
+- Closing the window hides it. The UI sends localized tray labels with `lino_tray` and asks for a system notification with `lino_notify` when the user should act. The tray shows readiness, work, paused intake, offline or setup state. It reopens Lino and My computer. Quitting the client leaves OwnSand and its current jobs running.
+- Register Lino Desktop as a Logto native application with [device flow](https://docs.logto.io/quick-starts/device-flow). Supply public build settings `LINO_LOGTO_ENDPOINT` (the tenant HTTPS origin) and `LINO_LOGTO_APP_ID` (the application ID). An unconfigured build disables sign-in. Request `openid`, `offline_access`, `lino:use`, `ownsand:use`, `sandrun:use` and `sandcrew:use`. Request each product's API origin as the resource, for example `https://lino.api.delino.io`.
+- `lino_status`, `lino_sign_in` and `lino_sign_out` manage a local session. The host opens the tenant verification page in the system browser. The UI receives a user code and an opaque session ID. `lino_rpc` accepts only listed unary Connect procedures, a session ID and a JSON message. It adds a token for the corresponding API and caps responses at 32 MiB. `lino_open` opens an HTTPS link after a user request. `lino_save_file` asks the user to select the destination for an original.
+- `ownsand` accepts status, install, repair, enroll, image, pause, resume, impact and uninstall actions. For a service without compatible management IPC, offer repair or adoption. Never install a second agent. A different organization allows chat only. Ask for a fresh impact review if the local jobs or data changed after confirmation. By default, uninstalling Lino leaves OwnSand installed. A user can remove it separately from My computer before removing Lino. After confirmation, `lino_uninstall` moves the running application bundle to the Trash on macOS or opens the Windows uninstaller. An interactive Windows uninstall also offers to review removal of the service, with No as the default. Silent removal and updates always keep the service. A user who removes the macOS bundle directly in Finder keeps the service.
+
+- On macOS, a user can opt into local text extraction for shared PNG and JPEG screenshots or a PDF. The `lino_recognize` command accepts only the selected bytes and MIME type. It uses Vision or reads the text of up to 32 pages with PDFKit. It accepts files up to 16 MiB, rejects images larger than 32 megapixels and returns up to 8192 bytes of text. An unreadable file, missing text or unsupported platform returns an explicit error. No file name, URL, network request or assistant tool is involved. A Windows NSIS installation lacks the package identity required by [Windows OCR](https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr), so it offers original sharing without this option.
+
+## Storage
+
+Keep Logto credentials in process memory. Keep one pending OwnSand enrollment in macOS Keychain or Windows Credential Manager for retries across restarts. Clear it on success or rejection of an expired or revoked token. A timeout keeps the same token for retry. The agent also binds the pending enrollment to its original organization. The operating system protects the service state. Lino reads only the local management response.
+
+## Security
+
+Allow local UI content only. Do not expose shell or filesystem commands to assistant messages. Check the owner of the local socket or pipe before sending enrollment data. Use the fixed release origin and verify the detached Ed25519 manifest signature and the installer SHA-256 digest. Only the default non-revoked package for this host can run. OwnSand handles its own upgrades. Desktop requires at least 0.3.4, the first package version with local management. Neither enrollment secrets nor user data enter installer arguments.
+
+## Logging
+
+Use tracing events for RPC status, installation outcomes and local management failures. Never log credentials, message content, file data or local service responses.
+
+## Build and Test
+
+Run `cargo test --locked -p lino` and `cargo clippy --locked -p lino --all-targets -- -D warnings` on macOS and Windows. Run `pnpm --filter @apps/lino tauri build` on each native build host to package the UI and the host together. Validate a clean install, canceled elevation, reconnect after enrollment, a different organization, paused intake, window close and service removal on each supported OS before distribution. The packaging wrapper adds the Apache license, NOTICE and third-party notices from the [shared license generator](apps-delidev-foundation.md#third-party-licenses). The macOS build produces a DMG and Windows uses NSIS. Production packages need platform signing before distribution.
+
+## Dependencies and Integrations
+
+The existing `cc` build dependency compiles the macOS Objective-C adapter to the system Vision, ImageIO, Foundation and PDFKit frameworks. Tauri provides application lifecycle, menu events, webview and the system opener. The `tray-icon` crate supplies the native macOS and Windows tray menus on the UI thread with Linux backends disabled. Rustls and reqwest transport HTTPS. The native save dialog uses rfd. The OwnSand local service owns authorization and execution. The Delino APIs enforce authorization and billing.
+
+## Change Triggers
+
+Update the frontend and onboarding contracts with changes to command names, authorization, packaging or local management. Coordinate release key rotation with OwnSand.
+
+## References
+
+- [Lino](project-lino.md)
+- [OwnSand](project-ownsand.md)
+- [Authentication](repository-auth-contract.md)
+- [Repository defaults](repository-defaults.md)

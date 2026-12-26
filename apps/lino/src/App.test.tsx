@@ -1,0 +1,550 @@
+// SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import {
+  GetHomeResponseSchema,
+  LinoService,
+} from "@delino/lino-protos/v1/lino_pb";
+import { afterEach, beforeEach, expect, test } from "@rstest/core";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import {
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { StrictMode } from "react";
+import source from "../i18n/messages/en.json";
+import { App, notifyUrgent } from "./App.tsx";
+import { linkOnly, sharedLink } from "./Chat.tsx";
+import { I18nProvider } from "./i18n.ts";
+import { linoTransport, uuidV7 } from "./ipc.ts";
+import { httpsUrl } from "./shared.tsx";
+
+configure({ asyncUtilTimeout: 5000 });
+beforeEach(() => {
+  Object.assign(globalThis, { isTauri: true });
+  localStorage.clear();
+});
+afterEach(async () => {
+  cleanup();
+  await Promise.resolve();
+  clearMocks();
+  Reflect.deleteProperty(globalThis, "isTauri");
+});
+
+type Call = {
+  sessionId: string;
+  procedure: string;
+  message: Record<string, unknown>;
+};
+const home = {
+  userId: "owner",
+  settings: {
+    dailyModelTurns: 50,
+    dailyResearchTurns: 2,
+    maxConcurrent: 2,
+    timeZone: "UTC",
+  },
+  execution: { organizationId: "workspace" },
+};
+
+function mount(
+  rpc: (name: string, message: Call["message"]) => unknown,
+  cmd?: (name: string, args: unknown) => unknown,
+) {
+  mockIPC(
+    (name, args) => {
+      if (name === "lino_status")
+        return { configured: true, sessionId: "session", platform: "macos" };
+      if (name !== "lino_rpc") return cmd?.(name, args);
+      const { sessionId, procedure, message } = args as Call;
+      expect(sessionId).toBe("session");
+      expect(procedure.startsWith("/delino.")).toBe(true);
+      return rpc(procedure.split("/").at(-1)!, message);
+    },
+    { shouldMockEvents: true },
+  );
+  render(
+    <StrictMode>
+      <I18nProvider initial={{ lang: "en", messages: source }}>
+        <App />
+      </I18nProvider>
+    </StrictMode>,
+  );
+}
+
+test("Connect JSON uses the native session and preserves typed errors", async () => {
+  let sent: unknown;
+  mockIPC((_name, args) => {
+    sent = args;
+    throw { code: "permission_denied", message: "denied" };
+  });
+  const api = createClient(LinoService, linoTransport("handle"));
+  const result = await api
+    .getMemory({ memoryId: "m" })
+    .catch((e) => e as ConnectError);
+  expect(result).toBeInstanceOf(ConnectError);
+  expect((result as ConnectError).code).toEqual(Code.PermissionDenied);
+  expect(sent).toEqual({
+    sessionId: "handle",
+    procedure: "/delino.lino.v1.LinoService/GetMemory",
+    message: { memoryId: "m" },
+  });
+});
+
+test("request IDs are v7, link-only saves do not make executable links", () => {
+  expect(uuidV7(1)).toMatch(
+    /^00000000-0001-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/,
+  );
+  expect(linkOnly("https://example.com/one\n")).toBe(true);
+  expect(linkOnly("please check https://example.com")).toBe(false);
+  expect(httpsUrl("javascript:alert(1)")).toBeUndefined();
+  expect(httpsUrl("https://someone:password@example.com/")).toBeUndefined();
+  expect(httpsUrl("https://example.com")).toBe("https://example.com/");
+  expect(sharedLink("#Kyoto\r\nhttps://example.com/onsen")).toEqual({
+    title: "Kyoto",
+    url: "https://example.com/onsen",
+  });
+  expect(
+    sharedLink("https://example.com/one\nhttps://example.com/two"),
+  ).toBeUndefined();
+});
+
+test("a link alone is saved without starting work and retries keep the request ID", async () => {
+  const calls: Call["message"][] = [];
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    calls.push({ method, ...message });
+    if (calls.length === 1) throw { code: "unavailable" };
+    return { memory: { memoryId: "saved", title: "Link" } };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Chat" }));
+  const input = await screen.findByLabelText(source["chat.prompt"]);
+  fireEvent.input(input, { target: { value: "https://example.com/kyoto" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Save only" }));
+  await screen.findByText(source["chat.saved"]);
+  expect(calls).toHaveLength(2);
+  expect(calls[0]).toMatchObject({
+    method: "SaveMemory",
+    url: "https://example.com/kyoto",
+  });
+  expect(calls[0].requestId).toBeTruthy();
+  expect(calls[1]).toEqual(calls[0]);
+});
+
+test("a dropped original is saved before a message and the same reference survives retry", async () => {
+  const sent: Call["message"][] = [];
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    sent.push({ method, ...message });
+    if (method === "SaveMemory") return { memory: { memoryId: "memory-1" } };
+    if (sent.length === 2) throw { code: "unavailable" };
+    return {};
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Chat" }));
+  const input = await screen.findByLabelText(source["chat.prompt"]);
+  fireEvent.drop(input, {
+    dataTransfer: {
+      files: [new File(["abc"], "Tokyo.txt", { type: "text/plain" })],
+    },
+  });
+  fireEvent.input(input, { target: { value: "Find a route" } });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(sent).toHaveLength(4));
+  expect(sent[0]).toMatchObject({
+    method: "SaveMemory",
+    name: "Tokyo.txt",
+    content: "YWJj",
+  });
+  expect(sent[1]).toMatchObject({
+    method: "SendMessage",
+    memoryIds: ["memory-1"],
+    text: "Find a route",
+  });
+  expect(sent[2]).toEqual(sent[0]);
+  expect(sent[3]).toEqual(sent[1]);
+});
+
+test("show failed checks separately and confirm stop without deleting memory", async () => {
+  const actions: unknown[] = [];
+  mount((method, message) => {
+    if (method === "GetHome")
+      return {
+        ...home,
+        tasks: [
+          {
+            taskId: "task",
+            condition: "Price below 300",
+            status: "TASK_STATUS_ACTIVE",
+            blockedReason: "Computer offline",
+            lastResult: "320",
+            lastSuccess: "2026-03-01T12:00:00Z",
+          },
+        ],
+      };
+    actions.push([method, message]);
+    return {};
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Tasks" }));
+  expect(screen.getByText("Computer offline")).toBeTruthy();
+  expect(screen.getByText("320")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(actions).toHaveLength(0);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
+  await waitFor(() =>
+    expect(actions).toEqual([
+      ["UpdateTask", { taskId: "task", action: "TASK_ACTION_STOP" }],
+    ]),
+  );
+});
+
+test("urgent alerts contain no content and are deduplicated per account", async () => {
+  const alerts: unknown[] = [];
+  mockIPC((name, args) => {
+    if (name === "lino_notify") alerts.push(args);
+  });
+  const data = create(GetHomeResponseSchema, {
+    userId: "one",
+    briefings: [
+      { briefingId: "urgent", text: "private detail", urgent: true },
+      { briefingId: "read", urgent: true, read: true },
+      { briefingId: "routine" },
+    ],
+  });
+  notifyUrgent(data, "Alert");
+  notifyUrgent(data, "Alert");
+  notifyUrgent({ ...data, userId: "two" }, "Alert");
+  expect(alerts).toEqual([
+    { title: "Lino", body: "Alert" },
+    { title: "Lino", body: "Alert" },
+  ]);
+  await waitFor(() => expect(localStorage.length).toBe(2));
+});
+
+test("a refresh retries failed urgent alerts without repeating delivered ones", async () => {
+  let attempts = 0;
+  let requests = 0;
+  const data = {
+    ...home,
+    briefings: [{ briefingId: "retry", urgent: true }],
+  };
+  mount(
+    (method) => {
+      if (method !== "GetHome") return {};
+      requests++;
+      return data;
+    },
+    (name) => {
+      if (name === "lino_notify" && ++attempts === 1)
+        return Promise.reject("temporarily unavailable");
+    },
+  );
+  const refresh = await screen.findByRole("button", { name: "Refresh" });
+  await waitFor(() => expect(attempts).toBe(1));
+  fireEvent.click(refresh);
+  const key = JSON.stringify(["lino.notified", home.userId, "retry"]);
+  await waitFor(() => expect(localStorage.getItem(key)).toBe("1"));
+  const previous = requests;
+  fireEvent.click(refresh);
+  await waitFor(() => expect(requests).toBeGreaterThan(previous));
+  expect(attempts).toBe(2);
+});
+
+test("a mismatched registration only offers chat and never enrolls", async () => {
+  const actions: unknown[] = [];
+  mount(
+    (method) =>
+      method === "GetHome"
+        ? { ...home, execution: undefined }
+        : { organizations: [] },
+    (name, args) => {
+      if (name !== "ownsand") return;
+      actions.push(args);
+      return {
+        supported: true,
+        installed: true,
+        organizationId: "someone-else",
+        deviceId: "old",
+      };
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: source["setup.both"] }),
+  );
+  await screen.findByText(source["setup.conflict"]);
+  fireEvent.click(screen.getByRole("button", { name: source["setup.chat"] }));
+  await screen.findByLabelText(source["chat.prompt"]);
+  expect(actions).toEqual([{ action: "status" }]);
+});
+
+test("an expired session discards the draft and does not show the previous user's data", async () => {
+  let expired = false;
+  mount(() => {
+    if (expired) throw { code: "unauthenticated" };
+    return {
+      ...home,
+      messages: [
+        { messageId: "m", text: "Private transcript", role: "ROLE_USER" },
+      ],
+    };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Chat" }));
+  const input = screen.getByLabelText(source["chat.prompt"]);
+  fireEvent.input(input, { target: { value: "private draft" } });
+  expired = true;
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(source["auth.expired"]);
+  expect(screen.queryByText("Private transcript")).toBeNull();
+  expect(screen.queryByDisplayValue("private draft")).toBeNull();
+});
+
+test("Refresh loads mobile shares and external changes without losing local edits", async () => {
+  let memory = {
+    memoryId: "travel",
+    title: "Phone share",
+    original: "Photo",
+    userNote: "Initial note",
+  };
+  let shared = false;
+  mount((method) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories") return { memories: shared ? [memory] : [] };
+    return { memory };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  await screen.findByText(source["memory.empty"]);
+  const refresh = screen.getByRole("button", { name: "Refresh" });
+  shared = true;
+  fireEvent.click(refresh);
+  fireEvent.click(await screen.findByText("Phone share"));
+  fireEvent.input(await screen.findByLabelText("Your note"), {
+    target: { value: "My unsaved draft" },
+  });
+  memory = { ...memory, title: "Other computer", userNote: "Remote note" };
+  fireEvent.click(refresh);
+  await screen.findByRole("heading", { name: "Other computer" });
+  expect(screen.getByDisplayValue("Other computer")).toBeTruthy();
+  expect(screen.getByDisplayValue("My unsaved draft")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "← Memories" }));
+  expect(await screen.findByText("Other computer")).toBeTruthy();
+  expect(screen.getByText("Remote note")).toBeTruthy();
+});
+
+test("memory edits keep the source separate and unlink only the selected related record", async () => {
+  const memory = {
+    title: "Trip",
+    memoryId: "one",
+    original: "Original note",
+    userNote: "Corrected note",
+    inference: "Past price",
+    relatedIds: ["two"],
+  };
+  let update: unknown;
+  mount((method, message) => {
+    if (method === "GetHome") return home;
+    if (method === "ListMemories")
+      return { memories: [memory, { memoryId: "two", title: "Other trip" }] };
+    if (method === "UpdateMemory") update = message;
+    return { memory };
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Memories" }));
+  fireEvent.click(await screen.findByText("Trip"));
+  expect(await screen.findByText("Original note")).toBeTruthy();
+  expect(screen.getByText("Past price")).toBeTruthy();
+  fireEvent.input(screen.getByLabelText("Your note"), {
+    target: { value: "New note" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(update).toEqual({
+      memoryId: "one",
+      title: "Trip",
+      text: "New note",
+    }),
+  );
+});
+
+test("Refresh replaces saved settings and keeps only unsaved fields on the next save", async () => {
+  let settings: Call["message"] = home.settings;
+  const saves: unknown[] = [];
+  mount((method, message) => {
+    if (method === "GetHome") return { ...home, settings };
+    if (method === "UpdateSettings") {
+      settings = message.settings as Call["message"];
+      saves.push(settings);
+      return { settings };
+    }
+    return {};
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const proactive = screen.getByLabelText<HTMLInputElement>(
+    source["settings.proactive"],
+  );
+  const model = screen.getByLabelText<HTMLInputElement>(
+    source["settings.model"],
+  );
+  const topics = screen.getByLabelText<HTMLTextAreaElement>(
+    source["settings.topics"],
+  );
+  const zone = screen.getByRole<HTMLInputElement>("textbox", {
+    name: /Time zone/,
+  });
+  const concurrent = screen.getByLabelText<HTMLInputElement>(
+    source["settings.concurrent"],
+  );
+  const save = screen.getByRole("button", { name: "Save" });
+  fireEvent.click(proactive);
+  fireEvent.input(model, { target: { value: "75" } });
+  fireEvent.input(topics, { target: { value: "Local topic" } });
+  fireEvent.input(zone, { target: { value: "Asia/Seoul" } });
+  fireEvent.click(save);
+  await screen.findByText("Saved");
+  expect(saves[0]).toMatchObject({ proactive: true, dailyModelTurns: 75 });
+
+  fireEvent.input(concurrent, { target: { value: "4" } });
+  settings = {
+    dailyModelTurns: 10,
+    dailyResearchTurns: 0,
+    maxConcurrent: 3,
+    proactive: false,
+    topics: ["New topic", "Other topic"],
+    timeZone: "Europe/Paris",
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(proactive.checked).toBe(false));
+  expect(model.value).toBe("10");
+  expect(topics.value).toBe("New topic\nOther topic");
+  expect(zone.value).toBe("Europe/Paris");
+  expect(concurrent.value).toBe("4");
+  fireEvent.click(save);
+  await screen.findByText("Saved");
+  // Proto3 omits the disabled proactive flag and zero research budget.
+  expect(saves[1]).toEqual({
+    dailyModelTurns: 10,
+    maxConcurrent: 4,
+    topics: ["New topic", "Other topic"],
+    timeZone: "Europe/Paris",
+  });
+});
+
+test("settings keep a confirmed opt-out when the following refresh fails", async () => {
+  let saved = false;
+  mount((method) => {
+    if (method === "GetHome") {
+      if (saved) throw { code: "unavailable" };
+      return { ...home, settings: { ...home.settings, proactive: true } };
+    }
+    if (method === "UpdateSettings") {
+      saved = true;
+      return { settings: home.settings };
+    }
+    return {};
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  const proactive = screen.getByLabelText<HTMLInputElement>(
+    source["settings.proactive"],
+  );
+  fireEvent.click(proactive);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Saved");
+  expect(proactive.checked).toBe(false);
+});
+
+test("settings can stop autonomous work and apply zero model budgets", async () => {
+  let value: unknown;
+  mount((method, message) => {
+    if (method === "GetHome")
+      return { ...home, settings: { ...home.settings, proactive: true } };
+    if (method === "UpdateSettings") value = message.settings;
+    return {};
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  fireEvent.click(screen.getByLabelText(source["settings.proactive"]));
+  for (const label of ["settings.model", "settings.research"] as const) {
+    fireEvent.input(screen.getByLabelText(source[label]), {
+      target: { value: "0" },
+    });
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText("Saved");
+  // Proto3 leaves false and zero at their implicit defaults.
+  expect(value).toEqual({ maxConcurrent: 2, timeZone: "UTC" });
+});
+
+test("opting out after a failed upload never resends recognized text", async () => {
+  const saved: Call["message"][] = [];
+  let recognized = 0;
+  mount(
+    (method, message) => {
+      if (method === "GetHome") return home;
+      saved.push(message);
+      if (saved.length === 1) throw { code: "unavailable" };
+      return { memory: { memoryId: "photo" } };
+    },
+    (name) => {
+      if (name === "lino_recognize") {
+        recognized++;
+        return "Recognized words";
+      }
+    },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Chat" }));
+  const input = screen.getByLabelText(source["chat.prompt"]);
+  fireEvent.drop(input, {
+    dataTransfer: {
+      files: [new File(["photo"], "Kyoto.png", { type: "image/png" })],
+    },
+  });
+  const toggle = (await screen.findByRole("checkbox")) as HTMLInputElement;
+  expect(toggle.checked).toBe(false);
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("button", { name: "Save only" }));
+  await screen.findByRole("alert");
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("button", { name: "Save only" }));
+  await screen.findByText(source["chat.saved"]);
+  expect(recognized).toBe(1);
+  expect(saved[0].extractedText).toBe("Recognized words");
+  expect(saved[1].extractedText).toBeUndefined();
+  expect(saved[1].requestId).not.toBe(saved[0].requestId);
+});
+
+test("desktop removal waits for confirmation and preserves the service", async () => {
+  const changes: string[] = [];
+  mount(
+    () => home,
+    (name) => {
+      if (name === "ownsand" || name === "lino_uninstall") changes.push(name);
+    },
+  );
+  const uninstall = await screen.findByText(source["setup.uninstall"], {
+    selector: "summary",
+  });
+  fireEvent.click(uninstall);
+  fireEvent.click(
+    screen.getByRole("button", { name: source["setup.uninstall"] }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }),
+  );
+  expect(changes).toEqual([]);
+  fireEvent.click(
+    screen.getByRole("button", { name: source["setup.uninstall"] }),
+  );
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: source["setup.keepAction"],
+    }),
+  );
+  await waitFor(() => expect(changes).toEqual(["lino_uninstall"]));
+});

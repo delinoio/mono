@@ -7,7 +7,7 @@
 - **게스트 OS의 OwnSand 기본 이미지:** 기기에 설치한 이미지입니다.
 - **OwnSand 템플릿:** 도구를 설치한 샌드박스의 디스크를 저장한 것입니다.
 
-OwnSand용으로 빌드하는 Linux 기본 이미지에는 BusyBox만 있습니다. 개발 세션을 시험해 보기에는 충분하지만 GitHub Actions 작업, 일반적인 빌드에는 부족합니다. 먼저 Debian이나 Ubuntu 같은 [더 큰 Linux 이미지를 준비하세요](/ko/guide/ownsand/larger-linux-image). 그런 다음 템플릿으로 도구를 추가하세요.
+OwnSand용으로 빌드하는 Linux 기본 이미지에는 BusyBox만 있습니다. 개발 세션을 시험해 보기에는 충분하지만 GitHub Actions 작업이나 일반적인 빌드에는 부족합니다. 먼저 Debian이나 Ubuntu 같은 [더 큰 Linux 이미지를 준비하세요](/ko/guide/ownsand/larger-linux-image). 그런 다음 템플릿으로 도구를 추가하세요.
 
 ## 작업 유형별 요구 사항
 

@@ -197,7 +197,7 @@ func (d *Driver) Logout(ctx context.Context) error {
 	}
 	defer d.retire()
 	if _, _, err := agent.Output(ctx, executable.Path, d.profile.logout...); err != nil {
-		return agent.Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED, "%s failed the logout", d.profile.name)
+		return agent.Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED, "%s could not log out", d.profile.name)
 	}
 	return nil
 }

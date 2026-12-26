@@ -1,0 +1,46 @@
+{
+  "name": "@apps/lino",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "rsbuild build",
+    "dev": "rsbuild dev",
+    "preview": "rsbuild preview",
+    "tauri": "node tauri.mjs",
+    "test": "delino-i18n check && rstest run",
+    "typecheck": "tsc --noEmit",
+    "i18n:check": "delino-i18n check",
+    "i18n:translate": "delino-i18n translate"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.16.0",
+    "@connectrpc/connect": "2.3.0",
+    "@connectrpc/connect-query": "2.3.1",
+    "@connectrpc/connect-web": "2.3.0",
+    "@delino/lino-protos": "workspace:*",
+    "@delino/ownsand-protos": "workspace:*",
+    "@delino/sandcrew-protos": "workspace:*",
+    "@delino/sandrun-protos": "workspace:*",
+    "@tanstack/react-query": "5.106.1",
+    "@tauri-apps/api": "3.0.0-alpha.4",
+    "delino-i18n": "workspace:*",
+    "delino-ui": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@rsbuild/core": "2.3.10",
+    "@rsbuild/plugin-react": "2.1.1",
+    "@rstest/core": "0.12.6",
+    "@tauri-apps/cli": "3.0.0-alpha.7",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "happy-dom": "21.0.4",
+    "typescript": "6.0.3"
+  }
+}

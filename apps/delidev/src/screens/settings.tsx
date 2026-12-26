@@ -1,26 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useQuery } from "@tanstack/react-query";
+import { Banner, BannerVariant } from "delino-ui/banner";
+import { PageHeader } from "delino-ui/page-header";
 import { Select, SelectOption } from "delino-ui/select";
+import { Skeleton } from "delino-ui/skeleton";
 import { useState } from "react";
 import { loadAppInfo, PlatformFamily, WebviewRuntime } from "../app-info.ts";
 import { useI18n } from "../i18n.ts";
 import { createLatestSelection } from "../latest-selection.ts";
-import { Facts, Screen, Section } from "../ui/screen.tsx";
+import { Facts, SectionCard } from "../ui/screen.tsx";
 import { TelemetrySettings } from "./consent.tsx";
+
 export function SettingsScreen() {
   const { t } = useI18n();
   return (
-    <Screen title={t("settings.title")} back={{ to: "#/", narrowOnly: true }}>
-      <Section title={t("settings.general")}>
-        <LanguageSelect />
-      </Section>
-      <Section title={t("settings.privacy")}>
+    <div className="section-stack">
+      <PageHeader title={t("settings.title")} />
+      <SectionCard title={t("settings.general")}>
+        <div className="settings-language">
+          <LanguageSelect />
+        </div>
+      </SectionCard>
+      <SectionCard title={t("settings.privacy")}>
         <TelemetrySettings />
-      </Section>
-      <Section title={t("settings.about")}>
+      </SectionCard>
+      <SectionCard title={t("settings.about")}>
         <About />
-      </Section>
-    </Screen>
+      </SectionCard>
+    </div>
   );
 }
 
@@ -65,8 +72,22 @@ function About() {
     queryFn: loadAppInfo,
     staleTime: Number.POSITIVE_INFINITY,
   });
-  if (info.isLoading) return <p aria-busy="true">{t("appInfo.loading")}</p>;
-  if (!info.data) return <p role="alert">{t("appInfo.failed")}</p>;
+  if (info.isLoading) {
+    return (
+      <div className="loading-stack" aria-busy="true">
+        <span className="sr-only">{t("appInfo.loading")}</span>
+        <Skeleton width="45%" height="16px" />
+        <Skeleton width="65%" height="16px" />
+      </div>
+    );
+  }
+  if (!info.data) {
+    return (
+      <Banner variant={BannerVariant.Danger} role="alert">
+        {t("appInfo.failed")}
+      </Banner>
+    );
+  }
   const { version, runtime, platform, os } = info.data;
   return (
     <Facts

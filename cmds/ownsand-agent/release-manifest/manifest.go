@@ -51,9 +51,10 @@ type manifest struct {
 }
 
 type release struct {
-	Version   string     `json:"version"`
-	Default   bool       `json:"default"`
-	Artifacts []artifact `json:"artifacts"`
+	Version    string     `json:"version"`
+	Default    bool       `json:"default"`
+	Artifacts  []artifact `json:"artifacts"`
+	Installers []artifact `json:"installers,omitempty"`
 }
 
 type artifact struct {
@@ -183,19 +184,22 @@ func (m *manifest) validate() error {
 			return fmt.Errorf("release %s has no artifacts", r.Version)
 		}
 		platformsSeen := map[string]bool{}
-		for _, a := range r.Artifacts {
-			if _, err := parsePlatform(a.Platform); err != nil {
-				return fmt.Errorf("release %s: %w", r.Version, err)
-			}
-			if platformsSeen[a.Platform] {
-				return fmt.Errorf("release %s lists platform %s twice", r.Version, a.Platform)
-			}
-			platformsSeen[a.Platform] = true
-			if err := checkHTTPSURL(a.URL); err != nil {
-				return fmt.Errorf("release %s: artifact URL %s: %w", r.Version, quoteURL(a.URL), err)
-			}
-			if !sha256Hex.MatchString(a.SHA256) {
-				return fmt.Errorf("release %s: artifact SHA-256 %q is not lowercase hex", r.Version, a.SHA256)
+		for _, group := range [][]artifact{r.Artifacts, r.Installers} {
+			clear(platformsSeen)
+			for _, a := range group {
+				if _, err := parsePlatform(a.Platform); err != nil {
+					return fmt.Errorf("release %s: %w", r.Version, err)
+				}
+				if platformsSeen[a.Platform] {
+					return fmt.Errorf("release %s lists platform %s twice", r.Version, a.Platform)
+				}
+				platformsSeen[a.Platform] = true
+				if err := checkHTTPSURL(a.URL); err != nil {
+					return fmt.Errorf("release %s: artifact URL %s: %w", r.Version, quoteURL(a.URL), err)
+				}
+				if !sha256Hex.MatchString(a.SHA256) {
+					return fmt.Errorf("release %s: artifact SHA-256 %q is not lowercase hex", r.Version, a.SHA256)
+				}
 			}
 		}
 	}
@@ -268,6 +272,14 @@ func emptyManifest() *manifest {
 	return &manifest{Schema: manifestSchema, Releases: []release{}, RevokedVersions: []string{}}
 }
 
+type installerSelection uint8
+
+const (
+	noInstallers installerSelection = iota
+	macOSInstaller
+	allInstallers
+)
+
 // releaseInput is one new release.
 type releaseInput struct {
 	Version   string
@@ -275,6 +287,7 @@ type releaseInput struct {
 	Platforms []Platform
 	// ArtifactDir holds the executables, named by assetName.
 	ArtifactDir string
+	Installers  installerSelection
 	// URLPrefix is the download URL of the release assets, without a
 	// trailing slash.
 	URLPrefix string
@@ -309,31 +322,60 @@ func newRelease(in releaseInput) (release, error) {
 			return release{}, fmt.Errorf("platform %s is listed twice", p)
 		}
 		seen[p] = true
-		name := assetName(in.Binary, p)
-		path := filepath.Join(in.ArtifactDir, name)
-		info, err := os.Lstat(path)
-		if err != nil {
-			return release{}, fmt.Errorf("artifact of %s: %w", p, err)
-		}
-		size := info.Size()
-		if !info.Mode().IsRegular() || size == 0 {
-			return release{}, fmt.Errorf("artifact of %s (%s) is not a nonempty regular file", p, path)
-		}
-		if size > maxArtifactBytes {
-			return release{}, fmt.Errorf("artifact of %s (%q) is %d bytes, exceeds the %d-byte update limit", p, path, size, maxArtifactBytes)
-		}
-		data, err := os.ReadFile(path)
+		executable, err := hashArtifact(in, p, prefix, assetName(in.Binary, p))
 		if err != nil {
 			return release{}, err
 		}
-		sum := sha256.Sum256(data)
-		r.Artifacts = append(r.Artifacts, artifact{
-			Platform: string(p),
-			URL:      prefix + "/" + name,
-			SHA256:   hex.EncodeToString(sum[:]),
-		})
+		r.Artifacts = append(r.Artifacts, executable)
+		if in.Installers != noInstallers {
+			var suffix string
+			switch p {
+			case PlatformDarwinArm64:
+				suffix = ".pkg"
+			case PlatformWindowsAmd64, PlatformWindowsArm64:
+				if in.Installers != allInstallers {
+					continue
+				}
+				suffix = "-setup.exe"
+			default:
+				continue
+			}
+			installer, err := hashArtifact(in, p, prefix, in.Binary+"-"+string(p)+suffix)
+			if err != nil {
+				return release{}, err
+			}
+			r.Installers = append(r.Installers, installer)
+		}
+	}
+	if in.Installers == macOSInstaller && !seen[PlatformDarwinArm64] {
+		return release{}, errors.New("the macOS installer requires the darwin-arm64 executable")
 	}
 	return r, nil
+}
+
+func hashArtifact(in releaseInput, p Platform, prefix, name string) (artifact, error) {
+	path := filepath.Join(in.ArtifactDir, name)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return artifact{}, fmt.Errorf("artifact of %s: %w", p, err)
+	}
+	size := info.Size()
+	if !info.Mode().IsRegular() || size == 0 {
+		return artifact{}, fmt.Errorf("artifact of %s (%s) is not a nonempty regular file", p, path)
+	}
+	if size > maxArtifactBytes {
+		return artifact{}, fmt.Errorf("artifact of %s (%q) is %d bytes, exceeds the %d-byte update limit", p, path, size, maxArtifactBytes)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return artifact{}, err
+	}
+	sum := sha256.Sum256(data)
+	return artifact{
+		Platform: string(p),
+		URL:      prefix + "/" + name,
+		SHA256:   hex.EncodeToString(sum[:]),
+	}, nil
 }
 
 // addRelease adds r to m and makes it the only default release. It is
@@ -358,7 +400,7 @@ func addRelease(m *manifest, r release) error {
 		case c > 0:
 			return fmt.Errorf("%s is newer than %s: %w", existing.Version, r.Version, errNewerRelease)
 		case c == 0:
-			if !sameArtifacts(existing.Artifacts, r.Artifacts) {
+			if !sameArtifacts(existing.Artifacts, r.Artifacts) || !sameArtifacts(existing.Installers, r.Installers) {
 				return fmt.Errorf("%s: %w", r.Version, errChangedRelease)
 			}
 			index = i

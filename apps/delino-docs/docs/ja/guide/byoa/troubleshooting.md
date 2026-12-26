@@ -94,16 +94,16 @@ TypeScript では、コードは列挙型 `ErrorCode` の値です。プロト�
 
 エージェントのエラー出力にはプロンプトやパスが含まれる可能性があるため、`byoa` はこの出力を破棄します。`byoa` のメッセージには、失敗したステップだけが示されます。
 
-| メッセージ                                                  | 原因                                                                                                                                  |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `<program> did not start`                                   | OS がプログラムを起動できませんでした。実行権限を確認し、npm でインストールした場合は `node` が使用可能であることも確認してください。 |
-| `the agent did not answer <step> in time`                   | プログラムは起動しましたが、初期設定の完了を待っているなどの理由で応答しませんでした。                                                |
-| `the agent rejected <step> with error <number>`             | エージェントがエラーを返しました。Grok、Antigravity、OpenCode は、利用上限に達した場合もこの方法で通知します。                        |
-| `the agent process ended during <step>`                     | クラッシュや更新などにより、プログラムが停止しました。                                                                                |
-| `claude ended without a result`                             | Claude Code がターンの終了前に停止しました。設定ファイルに誤りがある可能性があります。                                                |
-| `codex failed the turn`、`claude failed the turn`           | ネットワークの問題などにより、モデルへのリクエストが失敗しました。                                                                    |
-| `the agent ended the turn before it was complete`           | エージェントが結果を返さずにターンを終了しました。                                                                                    |
-| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration` | この環境変数を修正または削除してください。                                                                                            |
+| メッセージ                                                                | 原因                                                                                                                                  |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `<program> did not start`                                                 | OS がプログラムを起動できませんでした。実行権限を確認し、npm でインストールした場合は `node` が使用可能であることも確認してください。 |
+| `the agent did not answer <step> in time`                                 | プログラムは起動しましたが、初期設定の完了を待っているなどの理由で応答しませんでした。                                                |
+| `the agent rejected <step> with error <number>`                           | エージェントがエラーを返しました。Grok、Antigravity、OpenCode は、利用上限に達した場合もこの方法で通知します。                        |
+| `the agent process ended during <step>`                                   | クラッシュや更新などにより、プログラムが停止しました。                                                                                |
+| `claude ended without a result`                                           | Claude Code がターンの終了前に停止しました。設定ファイルに誤りがある可能性があります。                                                |
+| `codex could not complete the turn`、`claude could not complete the turn` | ネットワークの問題などにより、モデルへのリクエストが失敗しました。                                                                    |
+| `the agent ended the turn before it was complete`                         | エージェントが結果を返さずにターンを終了しました。                                                                                    |
+| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration`               | この環境変数を修正または削除してください。                                                                                            |
 
 原因を特定するには、同じディレクトリで同じプロンプトを使ってエージェント自体を実行してください。
 
