@@ -32,11 +32,20 @@ import {
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const gitEnv = isolateGitEnvironment({ ...process.env });
 
+const fslText = "FSL text\n";
+
 // A fixture repository that passes every rule. `files` adds or replaces
 // tracked files; a `null` value removes one.
 const baseFiles = {
   "AGENTS.md": "# Root\n\nSee [the catalog](docs/README.md#catalog).\n",
-  "docs/README.md": "# Docs\n\n## Catalog\n\n- [Demo](project-demo.md)\n",
+  "docs/README.md":
+    "# Docs\n\n## Catalog\n\n- [Demo](project-demo.md)\n- [License](repository-license-contract.md)\n",
+  "docs/repository-license-contract.md":
+    "# License\n\n`cmds/ownsand-agent/` and `cmds/ownsand-guest/`.\n",
+  "servers/LICENSE": fslText,
+  "cmds/ownsand-agent/LICENSE": fslText,
+  "cmds/ownsand-guest/LICENSE": fslText,
+  "LICENSE-FSL": `SCOPE\n\n${fslText}`,
   "docs/project-demo.md": "# Demo\n\nOwns `apps/demo/` and `internal/util/`.\n",
   "apps/demo/main.ts":
     "// SPDX-License-Identifier: Apache-2.0\nexport const value = 1;\n",
@@ -398,7 +407,7 @@ test("catalog membership follows the document that a link reaches", (t) => {
   const problemsOf = (target) =>
     rulesOf(
       fixture(t, {
-        "docs/README.md": `# Docs\n\n## Catalog\n\n- [Demo](${target})\n`,
+        "docs/README.md": `# Docs\n\n## Catalog\n\n- [Demo](${target})\n- [License](repository-license-contract.md)\n`,
       }),
     ).sort();
   for (const target of [
@@ -1014,15 +1023,27 @@ test("Objective-C and C header files carry the license zone header", (t) => {
 
 test("FSL license copies equal servers/LICENSE", (t) => {
   const root = fixture(t, {
-    "servers/LICENSE": "FSL text\n",
     "cmds/ownsand-agent/LICENSE": "other\n",
-    "LICENSE-FSL": "SCOPE: servers\n\nFSL text\n",
-    "docs/project-demo.md":
-      "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/ownsand-agent/`.\n",
+    "LICENSE-FSL": "SCOPE: servers\n\nother\n",
   });
   assert.deepEqual(rulesOf(root), [
     `${RuleKind.FslLicenseCopy} cmds/ownsand-agent/LICENSE`,
+    `${RuleKind.FslLicenseCopy} LICENSE-FSL`,
   ]);
+});
+
+test("every required FSL license file is present", (t) => {
+  for (const path of [
+    "servers/LICENSE",
+    "cmds/ownsand-agent/LICENSE",
+    "cmds/ownsand-guest/LICENSE",
+    "LICENSE-FSL",
+  ]) {
+    for (const content of [null, ""]) {
+      const root = fixture(t, { [path]: content });
+      assert.deepEqual(rulesOf(root), [`${RuleKind.FslLicenseCopy} ${path}`]);
+    }
+  }
 });
 
 test("Go imports respect license, internal and release-signing boundaries", (t) => {

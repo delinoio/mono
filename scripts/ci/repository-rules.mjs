@@ -1296,28 +1296,44 @@ export function checkOssProjects(repo) {
 }
 
 export function checkFslLicenseCopies(repo) {
-  if (!repo.tracked.has("servers/LICENSE")) return [];
-  const source = repo.read("servers/LICENSE");
-  const problems = [];
-  for (const copy of [
-    "cmds/ownsand-agent/LICENSE",
-    "cmds/ownsand-guest/LICENSE",
-  ]) {
-    if (repo.tracked.has(copy) && repo.read(copy) !== source) {
+  const reference = "servers/LICENSE";
+  const summary = "LICENSE-FSL";
+  const required = [
+    ...FslDirectories.map((directory) => `${directory}LICENSE`),
+    summary,
+  ];
+  // An empty file carries no terms, so it counts as missing.
+  const present = new Set(
+    required.filter(
+      (path) => repo.tracked.has(path) && repo.read(path).trim() !== "",
+    ),
+  );
+  const problems = required
+    .filter((path) => !present.has(path))
+    .map((path) =>
+      problem(
+        RuleKind.FslLicenseCopy,
+        path,
+        "add this file with the complete FSL-1.1-ALv2 terms (see the license contract)",
+      ),
+    );
+  // Without the reference there is nothing to compare with.
+  if (!present.has(reference)) return problems;
+  const source = repo.read(reference);
+  for (const path of required) {
+    if (path === reference || path === summary || !present.has(path)) continue;
+    if (repo.read(path) !== source) {
       problems.push(
-        problem(RuleKind.FslLicenseCopy, copy, "must equal servers/LICENSE"),
+        problem(RuleKind.FslLicenseCopy, path, `must equal ${reference}`),
       );
     }
   }
-  if (
-    repo.tracked.has("LICENSE-FSL") &&
-    !repo.read("LICENSE-FSL").endsWith(source)
-  ) {
+  if (present.has(summary) && !repo.read(summary).endsWith(source)) {
     problems.push(
       problem(
         RuleKind.FslLicenseCopy,
-        "LICENSE-FSL",
-        "the text after the scope statement must equal servers/LICENSE",
+        summary,
+        `the text after the scope statement must equal ${reference}`,
       ),
     );
   }
