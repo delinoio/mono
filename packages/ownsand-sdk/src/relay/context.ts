@@ -45,7 +45,7 @@ export const Timing = {
   /** SDK-side deadline of one WriteFile attempt. */
   writeAttemptDeadlineMs: 5 * 60_000 + 30_000,
   /** First and largest back-off delay between recovery attempts. */
-  backoffInitialMs: 500,
+  backoffInitialMs: 250,
   backoffMaxMs: 5_000,
   /** Poll interval while the SDK waits for a paused sandbox. */
   pausedPollInitialMs: 2_000,
