@@ -176,6 +176,7 @@ func TestSessionCommands(t *testing.T) {
 		// inherit the isolation.
 		t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+		unsetRepositoryLocalGitEnv(t)
 		cmd := exec.Command("git", "-C", repo, "init", "-q", "--template=")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git init: %s", out)
