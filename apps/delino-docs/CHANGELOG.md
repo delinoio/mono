@@ -1,5 +1,18 @@
 # @apps/delino-docs
 
+## 0.5.4
+
+### Patch Changes
+
+- f76a9b0: Reword the messages for a failed turn and a failed logout. `codex failed the turn` and `claude failed the turn` are now `codex could not complete the turn` and `claude could not complete the turn`.
+- 5e393af: Use the Delino logo for the favicon, Apple touch icon, navigation bar and home page on delino.io and docs.delino.io.
+- 81eca3a: Open web links in an external browser from supported mobile apps. Offer a manual retry or let people stay in the app when the launch is blocked.
+- daee061: The device guides quote the corrected image build message.
+- 75b795d: Correct awkward and wrong phrases in newly translated guide and home page text.
+- f76a9b0: Reword the message of a `delino sandrun sync` that finds the sync lock. It now starts with `another sync is running in this dev session`.
+- Updated dependencies [81eca3a]
+  - delino-ui@0.0.4
+
 ## 0.5.3
 
 ### Patch Changes

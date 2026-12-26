@@ -1,5 +1,11 @@
 # @servers/sandrun-api
 
+## 0.5.2
+
+### Patch Changes
+
+- c2c44a1: Share the CORS handling of the OwnSand, SandCrew, SandFlow and SandRun APIs. The responses do not change.
+
 ## 0.5.1
 
 ### Patch Changes

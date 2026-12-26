@@ -77,6 +77,9 @@ func (s *State) item(g Grant, q Request, account string, data map[string]any, no
 		return ErrUnavailable
 	}
 	r := s.Records[id]
+	if create && q.kind == File {
+		r.Input = q.Input
+	}
 	data["id"] = id
 	if q.method == http.MethodDelete && data["deleted"] == true {
 		delete(s.Records, id)

@@ -1,5 +1,12 @@
 # delino-gateway
 
+## 0.6.4
+
+### Patch Changes
+
+- 7398ec5: Include the shared UI package when building the embedded Gateway console for Linux releases.
+- 81eca3a: Open web links in an external browser from supported mobile apps. Offer a manual retry or let people stay in the app when the launch is blocked.
+
 ## 0.6.3
 
 ### Patch Changes

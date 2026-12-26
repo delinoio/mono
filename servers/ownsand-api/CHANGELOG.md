@@ -1,5 +1,15 @@
 # @servers/ownsand-api
 
+## 0.6.3
+
+### Patch Changes
+
+- acbbff1: Place new sandboxes using available host memory, CPU usage and local admission settings. Bind device enrollment to the selected organization.
+- f76a9b0: Complete the message for a sandbox with too many labels: `invalid labels: must have at most 32 entries`.
+- b7c44fa: Refresh agent release policy from the signed distribution manifest.
+- c2c44a1: Share the CORS handling of the OwnSand, SandCrew, SandFlow and SandRun APIs. The responses do not change.
+- 910f5eb: Move agent command results and agent update decisions out of the agent channel file.
+
 ## 0.6.2
 
 ### Patch Changes

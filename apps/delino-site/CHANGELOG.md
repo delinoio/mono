@@ -1,5 +1,15 @@
 # @apps/delino-site
 
+## 0.2.5
+
+### Patch Changes
+
+- 5e393af: Use the Delino logo for the favicon, Apple touch icon, navigation bar and home page on delino.io and docs.delino.io.
+- 81eca3a: Open web links in an external browser from supported mobile apps. Offer a manual retry or let people stay in the app when the launch is blocked.
+- 75b795d: Correct awkward and wrong phrases in newly translated guide and home page text.
+- Updated dependencies [81eca3a]
+  - delino-ui@0.0.4
+
 ## 0.2.4
 
 ### Patch Changes
