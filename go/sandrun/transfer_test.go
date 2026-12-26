@@ -162,6 +162,7 @@ func writeAcknowledgement(req *sandrunv1.WriteDevSessionFileRequest) *sandrunv1.
 }
 
 func TestTransferWriteAllocatesIDAfterPreparingFirstChunk(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		dataSize int
@@ -211,6 +212,7 @@ func TestTransferWriteAllocatesIDAfterPreparingFirstChunk(t *testing.T) {
 }
 
 func TestTransferWriteSourceErrorBeforeFirstRequest(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		prefixSize int
@@ -246,6 +248,7 @@ func TestTransferWriteSourceErrorBeforeFirstRequest(t *testing.T) {
 }
 
 func TestTransferWriteAcknowledgement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		dataSize    int
@@ -290,6 +293,7 @@ func TestTransferWriteAcknowledgement(t *testing.T) {
 }
 
 func TestTransferWriteRejectsInvalidAcknowledgement(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		field  string
@@ -342,6 +346,7 @@ func TestTransferWriteRejectsInvalidAcknowledgement(t *testing.T) {
 }
 
 func TestTransferWriteRejectsMissingAcknowledgement(t *testing.T) {
+	t.Parallel()
 	for _, reply := range []*connect.Response[sandrunv1.WriteDevSessionFileResponse]{nil, {}} {
 		err := checkWriteAcknowledgement(&sandrunv1.WriteDevSessionFileRequest{WriteId: "test"}, reply)
 		if connect.CodeOf(err) != connect.CodeDataLoss || connect.IsWireError(err) || !strings.Contains(err.Error(), "missing") {
@@ -358,6 +363,7 @@ func requireTransferDeadline(t *testing.T, caller context.Context, err error) {
 }
 
 func TestTransferWriteDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		backoff bool
@@ -431,6 +437,7 @@ func TestTransferWriteDeadline(t *testing.T) {
 }
 
 func TestTransferWriteResumeAndNextChunkBudget(t *testing.T) {
+	t.Parallel()
 	// Each chunk uses most of the budget, and both chunks together use more
 	// than it. Fake time keeps connection setup and scheduling out of the
 	// chunk windows, so only the handler delays and the backoff count.
@@ -475,6 +482,7 @@ func TestTransferWriteResumeAndNextChunkBudget(t *testing.T) {
 }
 
 func TestTransferReadDeadline(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		partial bool
@@ -535,6 +543,7 @@ func TestTransferReadDeadline(t *testing.T) {
 }
 
 func TestTransferReadProgressRenewsIdleBudget(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		// Each 350 ms gap fits in the idle budget, and the two gaps exceed it.
 		const budget = 600 * time.Millisecond
@@ -566,6 +575,7 @@ func TestTransferReadProgressRenewsIdleBudget(t *testing.T) {
 }
 
 func TestTransferReadReconnectKeepsIdleBudget(t *testing.T) {
+	t.Parallel()
 	// Fake time keeps connection setup and scheduling out of the idle budget.
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
@@ -603,6 +613,7 @@ func TestTransferReadReconnectKeepsIdleBudget(t *testing.T) {
 }
 
 func TestReadGuestFileClosesStreamAtLimit(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	// The deferred clean-up of readGuestFile cancels the RPC context too, so
 	// the handler seeing a cancellation cannot show that the SDK closed the
@@ -646,6 +657,7 @@ func TestReadGuestFileClosesStreamAtLimit(t *testing.T) {
 }
 
 func TestTransferReadEndAndTerminalError(t *testing.T) {
+	t.Parallel()
 	for _, code := range []connect.Code{0, connect.CodePermissionDenied} {
 		t.Run(code.String(), func(t *testing.T) {
 			var calls atomic.Int32
@@ -675,6 +687,7 @@ func TestTransferReadEndAndTerminalError(t *testing.T) {
 }
 
 func TestSyncUploadDeadlineReleasesLock(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	setup, srv, org := newTestClient(t, "")
 	ds := newSession(t, setup, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -703,6 +716,7 @@ func TestSyncUploadDeadlineReleasesLock(t *testing.T) {
 }
 
 func TestSyncRejectsInvalidWriteAcknowledgement(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, target := range []string{"archive", "manifest"} {
 		t.Run(target, func(t *testing.T) {
@@ -774,6 +788,7 @@ func TestSyncRejectsInvalidWriteAcknowledgement(t *testing.T) {
 }
 
 func TestSyncRetainsPendingUpdatesWhenManifestAcknowledgementIsInvalid(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	upstream, srv, org := newTestClient(t, "")
 	ds := newSession(t, upstream, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -815,6 +830,7 @@ func TestSyncRetainsPendingUpdatesWhenManifestAcknowledgementIsInvalid(t *testin
 }
 
 func TestDownloadReadDeadlineKeepsDestination(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	setup, srv, org := newTestClient(t, "")
 	ds := newSession(t, setup, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -871,6 +887,7 @@ func (w *blockingWriter) Write(p []byte) (int, error) {
 }
 
 func TestReadGuestFileWriteErrorKeepsContext(t *testing.T) {
+	t.Parallel()
 	writeErr := errors.New("disk failure")
 	for _, tc := range []struct {
 		name  string
@@ -972,6 +989,7 @@ func (w *failAfterWriter) Write(p []byte) (int, error) {
 // "chunk over the limit" is the control: the read limit rejects that chunk
 // before the write, so it stays out of the progress.
 func TestReadGuestFileCountsChunkWhenWriteFails(t *testing.T) {
+	t.Parallel()
 	writeErr := errors.New("disk failure")
 	for _, tc := range []struct {
 		name         string

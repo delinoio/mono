@@ -37,6 +37,7 @@ func needDistinctUnicodeNames(t *testing.T) {
 }
 
 func TestSyncNormalizationCollisions(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	needDistinctUnicodeNames(t)
 	c, srv, org := newTestClient(t, "")
@@ -102,6 +103,7 @@ func TestSyncNormalizationCollisions(t *testing.T) {
 }
 
 func TestSyncNormalizationKeepsOriginalPaths(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ctx := context.Background()

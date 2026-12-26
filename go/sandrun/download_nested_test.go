@@ -16,6 +16,7 @@ import (
 // destination is replaced, and that an independent sibling still publishes
 // while the descendant is paused.
 func TestReplacePathSerializesNestedDestinations(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ancestor := filepath.Join(root, "tree")
 	descendant := filepath.Join(ancestor, "inner", "file.txt")

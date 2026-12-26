@@ -32,6 +32,7 @@ type revokedTokenError struct{}
 func (*revokedTokenError) Error() string { return "revoked refresh token" }
 
 func TestTerminalTokenSourceFailure(t *testing.T) {
+	t.Parallel()
 	c, srv, org := newTestClient(t, "")
 	session := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	wait := WaitDevSessionParams{OrganizationID: org, DevSessionID: session.GetDevSessionId()}
@@ -167,6 +168,7 @@ func TestExecKeepsTokenSourceErrorWhenCanceledDuringLookup(t *testing.T) {
 }
 
 func TestExecRejectsMalformedCredentialsBeforeSend(t *testing.T) {
+	t.Parallel()
 	const firstFragment, secondFragment = "fixture-credential-start", "fixture-credential-end"
 	bad := firstFragment + "\n" + secondFragment
 	for _, source := range []string{"API key", "token source"} {
@@ -233,6 +235,7 @@ func TestExecRejectsMalformedCredentialsBeforeSend(t *testing.T) {
 }
 
 func TestExecReturnsTokenSourceInterruptionBeforeSend(t *testing.T) {
+	t.Parallel()
 	c, srv, org := newTestClient(t, "")
 	session := newSession(t, c, srv, org, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	cause := &net.OpError{Op: "read", Net: "tcp", Err: errors.New("network interrupted")}
@@ -264,6 +267,7 @@ func TestExecReturnsTokenSourceInterruptionBeforeSend(t *testing.T) {
 }
 
 func TestWaitAndWatchRecoverAfterTokenSourceInterruption(t *testing.T) {
+	t.Parallel()
 	for _, cause := range []error{
 		&net.OpError{Op: "read", Net: "tcp", Err: errors.New("network interrupted")},
 		nestedConnectionError("dial", syscall.ECONNREFUSED),
@@ -330,6 +334,7 @@ func (e timeoutStubError) Error() string { return "stub timeout" }
 func (e timeoutStubError) Timeout() bool { return e.timeout }
 
 func TestTokenSourceFailureClassification(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name      string
 		err       error

@@ -63,6 +63,7 @@ func endedRequestBody(r testing.TB, callerCtx context.Context, end func(), reque
 }
 
 func TestWaitDevSessionPollResult(t *testing.T) {
+	t.Parallel()
 	const (
 		empty    = sandrunv1.RequestState_REQUEST_STATE_UNSPECIFIED
 		queued   = sandrunv1.RequestState_REQUEST_STATE_QUEUED
@@ -225,6 +226,7 @@ func (c lateDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, t
 // the context's absolute deadline, before the context timer is observed, does
 // not replace the last on-time state or end the wait with success.
 func TestWaitDevSessionIgnoresReplyAtDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const (
 			interval = time.Millisecond
@@ -279,6 +281,7 @@ func TestWaitDevSessionIgnoresReplyAtDeadline(t *testing.T) {
 // passes between two polls, before ctx.Err() reports it, ends the pause on time
 // and starts no new poll.
 func TestWaitDevSessionStopsAtUnpublishedDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const (
 			interval = time.Second
@@ -329,6 +332,7 @@ func TestWaitDevSessionStopsAtUnpublishedDeadline(t *testing.T) {
 // TestWaitDevSessionEndedContext checks that a context that ended before the
 // call neither calls the token source nor sends a request.
 func TestWaitDevSessionEndedContext(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		end  func(t *testing.T) (context.Context, context.CancelFunc)

@@ -28,6 +28,7 @@ func (f *failingStageRemoval) remove(stage string) error {
 }
 
 func TestDownloadReportsStageRemovalFailureAsWarning(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())
@@ -63,6 +64,7 @@ func TestDownloadReportsStageRemovalFailureAsWarning(t *testing.T) {
 }
 
 func TestDownloadKeepsOriginalErrorWhenStageRemovalFails(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())
@@ -105,6 +107,7 @@ func TestDownloadKeepsOriginalErrorWhenStageRemovalFails(t *testing.T) {
 }
 
 func TestDownloadKeepsConnectCodeWhenStageRemovalFails(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())
@@ -136,6 +139,7 @@ func TestDownloadKeepsConnectCodeWhenStageRemovalFails(t *testing.T) {
 }
 
 func TestDownloadRemovesStageOnNormalRuns(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())

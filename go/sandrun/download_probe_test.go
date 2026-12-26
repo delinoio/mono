@@ -23,7 +23,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
-func TestDownloadProbeCleanup(t *testing.T) {
+func TestDownloadProbeCleanup(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	needPOSIX(t)
 	for _, tc := range []struct {
 		name    string
@@ -290,6 +290,7 @@ func TestDownloadRejectsMissingDirectoryArchive(t *testing.T) {
 }
 
 func TestDownloadPreservesWindowsUNCProbePath(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{
 		`\??\C:\out\results.txt`,
 		`\??\D:/out/results.txt`,

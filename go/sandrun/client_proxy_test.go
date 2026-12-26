@@ -72,7 +72,7 @@ func newProxyTestClient(t *testing.T, opts Options) (*Client, *sandruntest.Serve
 	return c, srv
 }
 
-func TestDefaultClientRejectsProxyForCleartextOrigin(t *testing.T) {
+func TestDefaultClientRejectsProxyForCleartextOrigin(t *testing.T) { //nolint:paralleltest // Not parallel: replaces proxyFromEnvironment.
 	for _, scheme := range []string{"https", "http"} {
 		t.Run(scheme+" proxy", func(t *testing.T) {
 			addr, accepted := countingListener(t)
@@ -107,7 +107,7 @@ func TestDefaultClientRejectsProxyForCleartextOrigin(t *testing.T) {
 
 // A selected proxy is a permanent setting, so Exec must stop at once and not
 // retry for its recovery window.
-func TestExecStopsAtOnceOnCleartextProxy(t *testing.T) {
+func TestExecStopsAtOnceOnCleartextProxy(t *testing.T) { //nolint:paralleltest // Not parallel: replaces proxyFromEnvironment.
 	setProxyFromEnvironment(t, func(*http.Request) (*url.URL, error) {
 		return &url.URL{Scheme: "http", Host: "proxy.invalid:3128"}, nil
 	})
@@ -124,7 +124,7 @@ func TestExecStopsAtOnceOnCleartextProxy(t *testing.T) {
 	}
 }
 
-func TestDefaultClientKeepsProxySelectionError(t *testing.T) {
+func TestDefaultClientKeepsProxySelectionError(t *testing.T) { //nolint:paralleltest // Not parallel: replaces proxyFromEnvironment.
 	want := errors.New("synthetic proxy selection failure")
 	setProxyFromEnvironment(t, func(*http.Request) (*url.URL, error) { return nil, want })
 	c, _ := newProxyTestClient(t, Options{})
@@ -135,7 +135,7 @@ func TestDefaultClientKeepsProxySelectionError(t *testing.T) {
 	}
 }
 
-func TestDefaultClientUsesH2CWhenNoProxyApplies(t *testing.T) {
+func TestDefaultClientUsesH2CWhenNoProxyApplies(t *testing.T) { //nolint:paralleltest // Not parallel: replaces proxyFromEnvironment.
 	var selected atomic.Int64
 	setProxyFromEnvironment(t, func(*http.Request) (*url.URL, error) {
 		selected.Add(1)
@@ -159,7 +159,7 @@ func TestDefaultClientUsesH2CWhenNoProxyApplies(t *testing.T) {
 	}
 }
 
-func TestExplicitHTTPClientKeepsItsOwnProxy(t *testing.T) {
+func TestExplicitHTTPClientKeepsItsOwnProxy(t *testing.T) { //nolint:paralleltest // Not parallel: replaces proxyFromEnvironment.
 	setProxyFromEnvironment(t, func(*http.Request) (*url.URL, error) {
 		t.Error("the SDK selected a proxy for a custom transport")
 		return nil, nil
@@ -184,7 +184,7 @@ func TestExplicitHTTPClientKeepsItsOwnProxy(t *testing.T) {
 	}
 }
 
-func TestDefaultClientKeepsProxyForHTTPSOrigin(t *testing.T) {
+func TestDefaultClientKeepsProxyForHTTPSOrigin(t *testing.T) { //nolint:paralleltest // Not parallel: replaces proxyFromEnvironment.
 	proxy := &url.URL{Scheme: "http", Host: "proxy.invalid:3128"}
 	setProxyFromEnvironment(t, func(*http.Request) (*url.URL, error) { return proxy, nil })
 	origin, err := url.Parse("https://api.example.test")

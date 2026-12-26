@@ -143,6 +143,7 @@ func requireExecRetryError(t *testing.T, err error, id string, stdout, stderr in
 }
 
 func TestExecCancelAndReplay(t *testing.T) {
+	t.Parallel()
 	const execID = "exec"
 	const output = "hello\nworld\n"
 	for _, tc := range []struct {
@@ -213,6 +214,7 @@ func TestExecCancelAndReplay(t *testing.T) {
 }
 
 func TestExecRetryBudgetWithoutProgress(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		attach      bool
@@ -279,6 +281,7 @@ func TestExecRetryBudgetWithoutProgress(t *testing.T) {
 }
 
 func TestExecRetryBudgetBoundsStalledAttach(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		sendFrame bool
@@ -348,6 +351,7 @@ func TestExecRetryBudgetBoundsStalledAttach(t *testing.T) {
 }
 
 func TestExecRetryBudgetAtDispatch(t *testing.T) {
+	t.Parallel()
 	const (
 		budget      = time.Second
 		execID      = "exec"
@@ -484,6 +488,7 @@ func TestExecRetryBudgetAtDispatch(t *testing.T) {
 // replace the last timely retryable error. A timely status keeps its
 // existing handling.
 func TestExecRetryLateAttachStatus(t *testing.T) {
+	t.Parallel()
 	const (
 		budget      = time.Second
 		execID      = "exec"
@@ -584,6 +589,7 @@ func (body *countedExecRetryBody) Close() error {
 }
 
 func TestExecRetryBudgetBoundsBackoff(t *testing.T) {
+	t.Parallel()
 	// Fake time makes the elapsed time of Exec exactly the recovery window that
 	// bounds the longer backoff.
 	synctest.Test(t, func(t *testing.T) {
@@ -619,6 +625,7 @@ func execRetryStdout(offset int64, data string) *sandrunv1.DevSessionExecEvent {
 }
 
 func TestExecRetryProgressResetsBackoff(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name        string
 		firstStart  bool
@@ -692,6 +699,7 @@ func TestExecRetryProgressResetsBackoff(t *testing.T) {
 }
 
 func TestExecRetryHealthyIdleRotation(t *testing.T) {
+	t.Parallel()
 	budget := 160 * time.Millisecond
 	for _, tc := range []struct {
 		name          string
@@ -747,6 +755,7 @@ func TestExecRetryHealthyIdleRotation(t *testing.T) {
 }
 
 func TestExecRetryProgressLeavesStreamOpen(t *testing.T) {
+	t.Parallel()
 	// The attach must deliver its start before the recovery window that the
 	// first failure opened ends. Fake time keeps the RPC round trips out of
 	// that window.
@@ -778,6 +787,7 @@ func TestExecRetryProgressLeavesStreamOpen(t *testing.T) {
 }
 
 func TestExecInitialErrorAfterKeepalive(t *testing.T) {
+	t.Parallel()
 	for _, keepalive := range []bool{false, true} {
 		name := "before any frame"
 		if keepalive {
@@ -821,6 +831,7 @@ func (b *execStatusBody) Close() error {
 }
 
 func TestExecInitialStatusKeepsCallerCancellation(t *testing.T) {
+	t.Parallel()
 	const execID = "exec"
 	status := []byte(`{"error":{"code":"failed_precondition","message":"dev session is stopped"}}`)
 	for _, tc := range []struct {

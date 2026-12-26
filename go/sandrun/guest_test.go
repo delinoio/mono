@@ -15,6 +15,7 @@ import (
 )
 
 func TestRunGuestStderr(t *testing.T) {
+	t.Parallel()
 	const message = "sandrun: the guest probe command exited with code 1"
 	const marker = "FINAL-TRANSFER-ERROR"
 	exactLimit := "é" + strings.Repeat("a", 1998)
@@ -222,6 +223,7 @@ func TestRunGuestStderr(t *testing.T) {
 }
 
 func TestGuestCommandsAndPathsWorkingDirectory(t *testing.T) {
+	t.Parallel()
 	windows := sandrunv1.GuestOs_GUEST_OS_WINDOWS
 	for _, tc := range []struct {
 		os        sandrunv1.GuestOs
@@ -245,6 +247,7 @@ func TestGuestCommandsAndPathsWorkingDirectory(t *testing.T) {
 }
 
 func TestGuestCommandsAndPathsResolve(t *testing.T) {
+	t.Parallel()
 	windows := &sandrunv1.DevSession{GuestOs: sandrunv1.GuestOs_GUEST_OS_WINDOWS, WorkspacePath: `C:\work`}
 	linux := &sandrunv1.DevSession{GuestOs: sandrunv1.GuestOs_GUEST_OS_LINUX, WorkspacePath: "/work"}
 	for _, tc := range []struct {
@@ -282,6 +285,7 @@ func TestGuestCommandsAndPathsResolve(t *testing.T) {
 // System attribute as not found unless it has -Force, so the size reads
 // must use it. The Windows tests run the script against a hidden file.
 func TestWindowsProbeScriptReadsHiddenEntries(t *testing.T) {
+	t.Parallel()
 	script := windowsScripts[opProbe]
 	var reads int
 	for _, line := range strings.Split(script, "\n") {
@@ -302,6 +306,7 @@ func TestWindowsProbeScriptReadsHiddenEntries(t *testing.T) {
 // command fits in the 32,767 characters of a CreateProcessW command line,
 // which the base64 form of a script reaches at about 12,000 characters.
 func TestGuestCommandsFitWindowsCommandLine(t *testing.T) {
+	t.Parallel()
 	const limit = 32767
 	for op := range windowsScripts {
 		cmd, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, op)

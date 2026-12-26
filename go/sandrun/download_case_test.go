@@ -20,6 +20,7 @@ import (
 )
 
 func TestDownloadDestinationCaseCollision(t *testing.T) {
+	t.Parallel()
 	const first, second = "Report.txt", "report.txt"
 	probe := t.TempDir()
 	caseSensitive := caseSensitiveDir(t, probe)
@@ -42,6 +43,7 @@ func TestDownloadDestinationCaseCollision(t *testing.T) {
 }
 
 func TestDownloadDestinationNormalizationCollision(t *testing.T) {
+	t.Parallel()
 	const nfc, nfd = "caf\u00e9", "cafe\u0301"
 	parent := t.TempDir()
 	probe := filepath.Join(parent, "probe")
@@ -119,6 +121,7 @@ func TestDownloadDestinationNormalizationCollision(t *testing.T) {
 }
 
 func TestDownloadDestinationHardLinkCaseCollision(t *testing.T) {
+	t.Parallel()
 	const anchor, first, second = "anchor.txt", "Report.txt", "report.txt"
 	parent := t.TempDir()
 	probeDir := filepath.Join(parent, "probe")
@@ -236,6 +239,7 @@ func TestDownloadDestinationHardLinkCaseCollision(t *testing.T) {
 }
 
 func TestDownloadArchiveSeparatorCollision(t *testing.T) {
+	t.Parallel()
 	const first, second = "folder/report.txt", `./folder\report.txt`
 	slashPath, backslashPath := filepath.FromSlash(first), filepath.FromSlash(strings.TrimPrefix(second, "./"))
 	aliases := slashPath == backslashPath
@@ -269,6 +273,7 @@ func TestDownloadArchiveSeparatorCollision(t *testing.T) {
 // symbolic link whose archive names differ only in separator spelling. They map
 // to one local path only on a host that converts a backslash to a separator.
 func TestDownloadArchiveMixedSeparatorCollision(t *testing.T) {
+	t.Parallel()
 	const slashName, backslashName, target = "dir/entry", `dir\entry`, "anchor.txt"
 	aliases := filepath.FromSlash(slashName) == filepath.FromSlash(backslashName)
 	probe := t.TempDir()
@@ -307,6 +312,7 @@ func TestDownloadArchiveMixedSeparatorCollision(t *testing.T) {
 }
 
 func TestDownloadArchiveCollisionBelowAliasedDirectory(t *testing.T) {
+	t.Parallel()
 	const first, second = "./Reports/output.txt", "./reports/output.txt"
 	const firstDir, secondDir = "Reports", "reports"
 	for _, existing := range []bool{false, true} {
@@ -331,6 +337,7 @@ func TestDownloadArchiveCollisionBelowAliasedDirectory(t *testing.T) {
 }
 
 func TestDownloadArchiveMixedCaseCollision(t *testing.T) {
+	t.Parallel()
 	const regular, link, target = "Report.txt", "report.txt", "anchor.txt"
 	parent := t.TempDir()
 	probe := filepath.Join(parent, "probe")
@@ -389,6 +396,7 @@ func TestDownloadArchiveMixedCaseCollision(t *testing.T) {
 }
 
 func TestDownloadArchiveMixedParentAliasCollision(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, dir, parentLink string }{
 		{"case", "folder", "Folder"},
 		{"normalization", "caf\u00e9", "cafe\u0301"},
@@ -522,6 +530,7 @@ func checkArchiveCollision(t *testing.T, dest string, result *DownloadResult, er
 }
 
 func TestDownloadDirectoryCaseCollision(t *testing.T) {
+	t.Parallel()
 	const first, second = "Reports", "reports"
 	parent := t.TempDir()
 	probe := filepath.Join(parent, "probe")
@@ -612,6 +621,7 @@ func TestDownloadDirectoryCaseCollision(t *testing.T) {
 }
 
 func TestDownloadDirectorySeparatorCollision(t *testing.T) {
+	t.Parallel()
 	const slashDir, backslashDir = "outer/inner", `outer\inner`
 	aliases := filepath.FromSlash(slashDir) == filepath.FromSlash(backslashDir)
 	t.Logf("the local path rules alias %+q and %+q: %t", slashDir, backslashDir, aliases)
@@ -732,6 +742,7 @@ func TestDownloadDirectorySeparatorCollision(t *testing.T) {
 }
 
 func TestDownloadArchiveRepeatedDirectoryName(t *testing.T) {
+	t.Parallel()
 	for _, dir := range []string{"Reports/nested", `Reports\nested`} {
 		t.Run(dir, func(t *testing.T) {
 			dest, result, err := downloadCaseArchive(t, t.TempDir(), false,
@@ -813,6 +824,7 @@ func TestDownloadArchiveUnavailableSymlink(t *testing.T) {
 }
 
 func TestDownloadArchiveRepeatedName(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
 	_, err := extractor.extractArchive(t.Context(), tarOf(t,
@@ -826,6 +838,7 @@ func TestDownloadArchiveRepeatedName(t *testing.T) {
 }
 
 func TestDownloadArchiveMixedRepeatedName(t *testing.T) {
+	t.Parallel()
 	const name, target = "report.txt", "anchor.txt"
 	probe := t.TempDir()
 	if err := os.WriteFile(filepath.Join(probe, target), []byte("x"), 0o644); err != nil {
@@ -857,6 +870,7 @@ func TestDownloadArchiveMixedRepeatedName(t *testing.T) {
 }
 
 func TestDownloadArchiveRepeatedHardLinkName(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
 	_, err := extractor.extractArchive(t.Context(), tarOf(t,
@@ -873,6 +887,7 @@ func TestDownloadArchiveRepeatedHardLinkName(t *testing.T) {
 // A hard-link entry whose source is the staged entry of its own name keeps
 // that entry: removing the destination first would remove the source too.
 func TestDownloadArchiveSameNameHardLink(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, linkName, linkname string }{
 		{"dot-name", "./file", "file"},
 		{"dot-linkname", "file", "./file"},
@@ -903,6 +918,7 @@ func TestDownloadArchiveSameNameHardLink(t *testing.T) {
 // A later entry of the same name must still replace the entry that a same-name
 // hard link kept, which shows that the name bookkeeping stays consistent.
 func TestDownloadArchiveSameNameHardLinkThenReplace(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	extractor := archiveExtractor{fileLimit: 100, totalLimit: 1000, link: (*os.Root).Link}
 	_, err := extractor.extractArchive(t.Context(), tarOf(t,
@@ -917,6 +933,7 @@ func TestDownloadArchiveSameNameHardLinkThenReplace(t *testing.T) {
 }
 
 func TestDownloadArchiveDistinctHardLink(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, first, second string }{
 		{"case", "Report.txt", "report.txt"},
 		{"normalization", "cafe\u0301.txt", "caf\u00e9.txt"},
@@ -963,7 +980,7 @@ func TestDownloadArchiveDistinctHardLink(t *testing.T) {
 // entry cannot overlap backup, publication or restore when the volume is not
 // provably distinct, that the wait stays cancellable, and that a separate
 // parent directory publishes independently.
-func TestReplacePathSerializesAliasedSpellings(t *testing.T) {
+func TestReplacePathSerializesAliasedSpellings(t *testing.T) { //nolint:paralleltest // Not parallel: replaces probeDistinctNames.
 	const first, second = "Report.txt", "report.txt"
 	for _, aliased := range []bool{true, false} {
 		t.Run(fmt.Sprintf("aliased=%t", aliased), func(t *testing.T) {
