@@ -393,7 +393,7 @@ A plain `metadata.user_id` names a person and does not select a session. The gat
 
 The gateway does not forward these headers. A provider with a `SessionHeader`, or at `opencode.ai`, gets a pseudonym of the session instead, which is different for each account. No other provider receives a session header. Identifiers in the request body stay in the forwarded body.
 
-Use a unique `Idempotency-Key` for a logical request. Reusing it for a different payload causes a conflict. The default retention after completion is 24 hours across APIs. Pending or uncertain work can outlive that period. A repeated request can report status or an unavailable result if no permitted copy exists. Do not replay a disconnected stream or an ambiguous submission. Check the original Request ID before deciding whether a new request is safe.
+Use a unique `Idempotency-Key` for a logical request. Reusing it for a different payload causes a conflict. The default retention after completion is 24 hours across APIs. Pending or uncertain work can outlive that period. A repeated request can report status or an unavailable result if no permitted copy exists. Do not replay a disconnected stream or an ambiguous submission. A stream that closes before the final event of its API, including an image or audio stream, is uncertain. Check the original Request ID before deciding whether a new request is safe.
 
 Read `X-Request-ID`, `X-Delino-Gateway-Code`, `X-Delino-Gateway-Retryable` and any `Retry-After` on native errors. Automatic fallback stops after downstream commitment, including a stream comment. A keepalive does not restart the first-output timer.
 
