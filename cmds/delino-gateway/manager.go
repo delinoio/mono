@@ -92,7 +92,7 @@ func (m *manager) Call(ctx context.Context, action string, input, result any) er
 			p.Message = "The gateway refused " + action + " (" + refused.code + "): " + refused.reason + "."
 		default:
 			// The gateway can have run the action before the answer failed.
-			p.Message = "The gateway did not confirm " + action + " (" + refused.code + "). A change can be complete, so check the present state before you repeat it."
+			p.Message = "The gateway did not confirm " + action + " (" + refused.code + "). A change may have gone through, so check the current state before you repeat it."
 		}
 		return p
 	}

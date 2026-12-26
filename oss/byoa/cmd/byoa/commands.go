@@ -228,10 +228,10 @@ func (a *app) runTurn(ctx context.Context, arguments []string) error {
 	set := a.flags("run", "<prompt>")
 	name := set.String("agent", "codex", "the `agent` to run")
 	directory := set.String("dir", ".", "the working `directory`")
-	model := set.String("model", "", "the `model` of the agent (default: the default of the agent)")
+	model := set.String("model", "", "the `model` to use (default: the agent's default)")
 	sessionID := set.String("session", "", "continue the session with this `ID`")
 	autoApprove := set.Bool("auto-approve", false, "let the agent act without asking")
-	set.BoolVar(&a.noColor, "no-color", os.Getenv("NO_COLOR") != "", "print no color (also: NO_COLOR)")
+	set.BoolVar(&a.noColor, "no-color", os.Getenv("NO_COLOR") != "", "disable color (also: NO_COLOR)")
 	positional, err := a.parse(set, arguments)
 	if err != nil {
 		return err

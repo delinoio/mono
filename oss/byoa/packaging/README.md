@@ -1,8 +1,8 @@
 # Packaging
 
-The command `byoa` is released on GitHub Releases as `byoa@<version>`. To release it, add a changeset that names `byoa` and run the Deploy workflow. The [release section](../../../docs/cmds-byoa-foundation.md#release) of the command contract lists the platforms and files.
+The `byoa` command is released on GitHub Releases as `byoa@<version>`. To release it, add a changeset that names `byoa` and run the Deploy workflow. The [release section](../../../docs/cmds-byoa-foundation.md#release) of the command contract lists the platforms and files.
 
-The packages `@delino/byoa-protocol`, `@delino/byoa-react` and `@delino/byoa-tauri` are released on npm with one version. To release them, add a changeset that names the changed packages and run the Deploy workflow. See [npm packages](../../../docs/repository-workflow-contract.md#npm-packages).
+The packages `@delino/byoa-protocol`, `@delino/byoa-react` and `@delino/byoa-tauri` are released on npm and share one version. To release them, add a changeset that names the changed packages and run the Deploy workflow. See [npm packages](../../../docs/repository-workflow-contract.md#npm-packages).
 
 The Rust crate has no release yet. See the [open decisions](../../../docs/project-byoa.md#open-decisions).
 
