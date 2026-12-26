@@ -229,8 +229,10 @@ func confirmUnreadable(p process, groups map[int]bool) error {
 
 // pendingWorker returns the first worker whose stop still needs confirmation.
 // A zero process and a nil error mean that no workers remain unconfirmed.
+// It adds to groups the groups that a listing shows below the helper.
 func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, error) {
-	if len(groups) == 0 {
+	// Without a helper there is no process tree to find more groups in.
+	if len(groups) == 0 && v.helper.pid == 0 {
 		return process{}, nil
 	}
 	list := v.listProcesses
@@ -243,6 +245,9 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 	}
 	procs, err := list(ctx)
 	if err != nil {
+		return process{}, err
+	}
+	if err := v.trackDescendants(ctx, procs, groups); err != nil {
 		return process{}, err
 	}
 	confirmed := make(map[int]int)
@@ -296,6 +301,9 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 	if err != nil {
 		return process{}, err
 	}
+	if err := v.trackDescendants(ctx, procs, groups); err != nil {
+		return process{}, err
+	}
 	for _, p := range procs {
 		if p.unreadable {
 			// A worker that became unreadable after the first listing is
@@ -314,6 +322,35 @@ func (v *vm) pendingWorker(ctx context.Context, groups map[int]bool) (process, e
 		}
 	}
 	return process{}, nil
+}
+
+// trackDescendants adds to groups the process group of every process that
+// procs shows below the helper. A worker can move to a group that the first
+// enumeration did not see, and the scans confirm only tracked groups; the
+// scan then sends the stop to a new group like to any group with a running
+// member. A descendant can also move to the group of the helper, which was
+// stopped before it arrived, so that group is tracked then too.
+//
+// An incomplete inventory (see descendantGroups) is returned as an error,
+// after the groups that were found are added.
+func (v *vm) trackDescendants(ctx context.Context, procs []process, groups map[int]bool) error {
+	helper := v.helper.pid
+	// The PID of a reaped helper, or of one whose supervisor ended, can belong
+	// to another process now, whose descendants are not the workers.
+	if helper == 0 || v.hasExited() || v.exitUnconfirmed() {
+		return nil
+	}
+	found, err := descendantGroups(ctx, helper, func(context.Context) ([]process, error) { return procs, nil })
+	for _, pgid := range found {
+		groups[pgid] = true
+	}
+	_, below := walkGroups(procs, []int{helper}, nil)
+	for _, p := range procs {
+		if p.pid != helper && p.pgid == helper && below[p.pid] {
+			groups[helper] = true
+		}
+	}
+	return err
 }
 
 // processStopped reports whether the process pid is stopped (by SIGSTOP) or

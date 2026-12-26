@@ -17,10 +17,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -796,7 +798,8 @@ func (r *Runtime) lookup(id string) (*vm, error) {
 // the helper's group first and waits until the helper is observed stopped, so
 // that the helper cannot start another worker while Pause enumerates the
 // process tree. Pause signals each worker group and waits until all its
-// live members have stopped.
+// live members have stopped, also the members of a group that the process
+// tree shows only after the first enumeration.
 //
 // After a partial pause, rollback continues the helper and every enumerated
 // worker group. Rollback can run after the caller's context ends. If rollback
@@ -832,7 +835,9 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 		err = r.signalGroups(v, groups, sigStop)
 	}
 	if err == nil {
-		err = v.waitWorkersStopped(ctx, groups)
+		// The confirmation can find more groups, and the rollback below must
+		// continue those too.
+		groups, err = v.waitWorkersStopped(ctx, groups)
 	}
 	if err != nil {
 		// groups is empty when the wait or the enumeration failed, so only
@@ -856,7 +861,11 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 // the caller's deadline and the worker stop budget. A scan that finishes after
 // that instant does not confirm the stop, even when the context's timer has not
 // published the cancellation yet.
-func (v *vm) waitWorkersStopped(ctx context.Context, groups []int) error {
+//
+// Every scan also walks the process tree below the helper again and adds the
+// groups that are not in groups yet (see trackDescendants). It returns all
+// tracked groups, also with an error, so that the caller can signal them.
+func (v *vm) waitWorkersStopped(ctx context.Context, groups []int) ([]int, error) {
 	timeout := workerStopTimeout
 	if v.workerStopWait > 0 {
 		timeout = v.workerStopWait
@@ -895,14 +904,14 @@ func (v *vm) waitWorkersStopped(ctx context.Context, groups []int) error {
 			err = context.DeadlineExceeded
 		}
 		if err != nil {
-			return confirmationError(err)
+			return slices.Sorted(maps.Keys(groupIDs)), confirmationError(err)
 		}
 		if worker.pid == 0 {
-			return nil
+			return slices.Sorted(maps.Keys(groupIDs)), nil
 		}
 		select {
 		case <-ctx.Done():
-			return confirmationError(ctx.Err())
+			return slices.Sorted(maps.Keys(groupIDs)), confirmationError(ctx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -968,20 +977,35 @@ func (v *vm) confirmRollbackStopped(ctx context.Context, groups []int) error {
 	defer cancel()
 	// Wait for the helper first: it stops the rest of its own group once it is
 	// stopped. Always check the workers, so one failure does not hide the other.
-	return errors.Join(v.waitHelperStopped(ctx), v.waitWorkersStopped(ctx, groups))
+	helperErr := v.waitHelperStopped(ctx)
+	_, workerErr := v.waitWorkersStopped(ctx, groups)
+	return errors.Join(helperErr, workerErr)
 }
 
-// signalDescendants sends sig to the process group of every process below
-// the helper, except the helper's own group.
+// killDescendants kills the process group of every process below the helper,
+// except the helper's own group, which the caller kills with the helper.
 //
-// execGroups returns the groups it discovered together with an error when a
-// member of one of them is unreadable. Signal those groups anyway and report
-// the error afterwards: Delete keeps the helper alive after an error, but the
-// workers that it found must not outlive a failed attempt, like the supervisor
-// cleanup (killWorkers) does.
-func (r *Runtime) signalDescendants(ctx context.Context, v *vm, sig syscall.Signal) error {
+// It stops the groups and confirms the stop before it kills them. The
+// confirmation walks the process tree again, so it also finds a worker that
+// moved to another group after the first listing. The stopped parents keep
+// such a worker in the tree; after a kill, it would no longer be below the
+// helper.
+//
+// execGroups and waitWorkersStopped return the groups they know together with
+// an error when the inventory or the stop is not confirmed. Kill those groups
+// anyway and report the error afterwards: Delete keeps the helper alive after
+// an error, but the workers that it found must not outlive a failed attempt,
+// like the supervisor cleanup (killWorkers) does.
+func (r *Runtime) killDescendants(ctx context.Context, v *vm) error {
 	groups, err := r.execGroups(ctx, v)
-	return errors.Join(err, r.signalGroups(v, groups, sig))
+	if err == nil {
+		err = r.signalGroups(v, groups, sigStop)
+	}
+	if err == nil && !v.hasExited() {
+		groups, err = v.waitWorkersStopped(ctx, groups)
+	}
+	groups = slices.DeleteFunc(groups, func(pgid int) bool { return pgid == v.helper.pid })
+	return errors.Join(err, r.signalGroups(v, groups, sigKill))
 }
 
 // execGroups returns the process groups of the processes below the helper,
@@ -1011,7 +1035,7 @@ func (r *Runtime) execGroups(ctx context.Context, v *vm) ([]int, error) {
 	// The groups that the walk found come back with the error when a member
 	// of a discovered group is unreadable. A caller that must not act on an
 	// inventory with an unconfirmed member (Pause, Resume) drops them whenever
-	// the error is not nil. A cleanup (signalDescendants for Delete, and the
+	// the error is not nil. A cleanup (killDescendants for Delete, and the
 	// supervisor's killWorkers) signals them, or the workers stay orphaned.
 	groups, err := descendantGroups(ctx, v.helper.pid, v.listProcesses)
 	if err != nil {
@@ -1228,7 +1252,7 @@ func (r *Runtime) stopHelper(ctx context.Context, v *vm) error {
 		// another process now, so do not enumerate or signal below it.
 		return errHelperExitUnconfirmed
 	}
-	if err := r.signalDescendants(context.WithoutCancel(ctx), v, sigKill); err != nil {
+	if err := r.killDescendants(context.WithoutCancel(ctx), v); err != nil {
 		r.logger.Error("process sandbox exec workers may keep running; delete can be retried", "sandbox_id", v.id, "error", err)
 		return err
 	}
