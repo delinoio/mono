@@ -663,7 +663,7 @@ assemble_pass() {
   done 3< <(binary_rows)
 }
 
-# Checks that the tag exists, is annotated and sits on a commit whose first
+# Checks that the tag exists, is annotated and sits on a commit whose only
 # parent is the deployed revision, which the release job created.
 check_tag() {
   local tag="$1" ref object commit parent
@@ -679,7 +679,7 @@ check_tag() {
   commit="$(gh api "repos/$REPOSITORY/git/tags/$object" --jq 'select(.object.type == "commit") | .object.sha' < /dev/null)"
   parent=""
   if [[ -n "$commit" ]]; then
-    parent="$(gh api "repos/$REPOSITORY/commits/$commit" --jq '.parents[0].sha' < /dev/null)"
+    parent="$(gh api "repos/$REPOSITORY/commits/$commit" --jq '.parents | map(.sha) | join(" ")' < /dev/null)"
   fi
   if [[ -z "$commit" || "$parent" != "$SHA" ]]; then
     echo "::error::Tag $tag is not on the version commit of the deployed revision $SHA (commit ${commit:-none}, parent ${parent:-none})." >&2
