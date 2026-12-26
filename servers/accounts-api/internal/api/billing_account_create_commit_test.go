@@ -55,18 +55,23 @@ func createCounts(t *testing.T, env *testenv.Env, name string) (accounts, owners
 
 // TestCreateBillingAccountUncertainCommit loses or prevents the COMMIT of
 // CreateBillingAccount and checks that the response matches what PostgreSQL
-// stored, so a client retry cannot create a duplicate billing account.
+// stored, so a client retry cannot create a duplicate billing account. A
+// lookup that read the account still returns it when ending the lookup
+// transaction fails.
 func TestCreateBillingAccountUncertainCommit(t *testing.T) {
 	t.Parallel()
 	const marker = "create-billing-account-commit-fault"
 	for _, tc := range []struct {
 		name      string
 		mode      dbtest.CommitFaultMode
+		followUp  dbtest.CommitFaultFollowUp
+		wantFired int
 		wantStore int
 		wantLog   string
 	}{
-		{name: "lost commit reply returns the committed account", mode: dbtest.CommitFaultLoseReply, wantStore: 1, wantLog: "billing_account_create_commit_recovered"},
-		{name: "connection lost before commit reports the failure", mode: dbtest.CommitFaultDropBeforeCommit, wantLog: "billing_account_create_commit_not_found"},
+		{name: "lost commit reply returns the committed account", mode: dbtest.CommitFaultLoseReply, wantFired: 1, wantStore: 1, wantLog: "billing_account_create_commit_recovered"},
+		{name: "lookup that fails to end returns the account it read", mode: dbtest.CommitFaultLoseReply, followUp: dbtest.CommitFaultFollowUpDropCommit, wantFired: 2, wantStore: 1, wantLog: "billing_account_create_commit_recovered"},
+		{name: "connection lost before commit reports the failure", mode: dbtest.CommitFaultDropBeforeCommit, wantFired: 1, wantLog: "billing_account_create_commit_not_found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -75,9 +80,10 @@ func TestCreateBillingAccountUncertainCommit(t *testing.T) {
 			announceBillingAccountTrigger(t, env, marker)
 			owner := newPerson(env, "owner")
 			fault.Arm(tc.mode)
+			fault.ArmFollowUp(tc.followUp)
 			resp, err := owner.Client.CreateBillingAccount(ctx(), connect.NewRequest(&accountsv1.CreateBillingAccountRequest{Name: "Acme"}))
-			if fault.Fired() != 1 {
-				t.Fatalf("faults fired = %d, want 1", fault.Fired())
+			if fault.Fired() != tc.wantFired {
+				t.Fatalf("faults fired = %d, want %d", fault.Fired(), tc.wantFired)
 			}
 			stored, owners, audits, storedID := createCounts(t, env, "Acme")
 			if stored != tc.wantStore || owners != tc.wantStore || audits != tc.wantStore {
@@ -101,6 +107,10 @@ func TestCreateBillingAccountUncertainCommit(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("CreateBillingAccount after a lost COMMIT reply: %v", err)
+			}
+			wantEndError := tc.followUp == dbtest.CommitFaultFollowUpDropCommit
+			if got := strings.Contains(logs, `"lookup_end_error":`); got != wantEndError {
+				t.Fatalf("recovery record has lookup_end_error = %t, want %t:\n%s", got, wantEndError, logs)
 			}
 			account := resp.Msg.GetBillingAccount()
 			if account.GetBillingAccountId() != storedID || account.GetName() != "Acme" || account.GetCallerRole() != roleOwner {
@@ -126,6 +136,38 @@ func TestCreateBillingAccountUncertainCommit(t *testing.T) {
 				t.Fatalf("%d billing_account_created log records, want 1", n)
 			}
 		})
+	}
+}
+
+// TestCreateBillingAccountUnreadCommit loses the COMMIT reply and then fails
+// the recovery lookup before it reads the account. The outcome stays
+// unresolved although PostgreSQL stored the account.
+func TestCreateBillingAccountUnreadCommit(t *testing.T) {
+	t.Parallel()
+	const marker = "create-billing-account-unread-commit"
+	fault := dbtest.NewCommitFault(marker)
+	env := testenv.New(t, testenv.WithCommitFault(fault))
+	announceBillingAccountTrigger(t, env, marker)
+	owner := newPerson(env, "owner")
+	fault.Arm(dbtest.CommitFaultLoseReply)
+	fault.ArmFollowUp(dbtest.CommitFaultFollowUpDropBegin)
+	_, err := owner.Client.CreateBillingAccount(ctx(), connect.NewRequest(&accountsv1.CreateBillingAccountRequest{Name: "Acme"}))
+	wantCode(t, err, connect.CodeInternal)
+	if fault.Fired() != 2 {
+		t.Fatalf("faults fired = %d, want 2", fault.Fired())
+	}
+	if stored, owners, audits, _ := createCounts(t, env, "Acme"); stored != 1 || owners != 1 || audits != 1 {
+		t.Fatalf("stored accounts/owners/audit rows = %d/%d/%d, want 1 each", stored, owners, audits)
+	}
+	logs := env.Logs.String()
+	if !strings.Contains(logs, `"msg":"billing_account_create_commit_lookup_failed"`) || !strings.Contains(logs, `"outcome":"unresolved"`) {
+		t.Fatalf("missing the unresolved lookup record:\n%s", logs)
+	}
+	if strings.Contains(logs, "billing_account_create_commit_recovered") || strings.Contains(logs, "billing_account_create_commit_not_found") {
+		t.Fatalf("a failed lookup reported an outcome:\n%s", logs)
+	}
+	if n := auditRecordCount(logs, api.AuditBillingAccountCreated); n != 0 {
+		t.Fatalf("%d billing_account_created log records for an unresolved create, want 0", n)
 	}
 }
 
