@@ -394,6 +394,35 @@ test("docs must be catalogued, well named and register every component", (t) => 
   ]);
 });
 
+test("catalog membership follows the document that a link reaches", (t) => {
+  const problemsOf = (target) =>
+    rulesOf(
+      fixture(t, {
+        "docs/README.md": `# Docs\n\n## Catalog\n\n- [Demo](${target})\n`,
+      }),
+    ).sort();
+  for (const target of [
+    "project-demo.md",
+    "./project-demo.md",
+    "../docs/project-demo.md",
+    "/docs/project-demo.md",
+    "project%2Ddemo.md#demo",
+  ]) {
+    assert.deepEqual(problemsOf(target), [], target);
+  }
+  const unlisted = `${RuleKind.DocsCatalog} docs/project-demo.md`;
+  assert.deepEqual(problemsOf("#catalog"), [unlisted]);
+  // A file of the same name in another directory is not the document.
+  assert.deepEqual(problemsOf("../project-demo.md"), [
+    unlisted,
+    `${RuleKind.MarkdownLink} docs/README.md`,
+  ]);
+  assert.deepEqual(problemsOf("bad%ZZ.md"), [
+    unlisted,
+    `${RuleKind.MarkdownLink} docs/README.md`,
+  ]);
+});
+
 test("app and server package names match their workspace paths", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":
@@ -607,6 +636,32 @@ test("root-relative Markdown links resolve from the repository root", (t) => {
     [
       "link target /nested.txt does not exist",
       "link target /README.md#catalog has no such heading",
+    ],
+  );
+});
+
+test("relative Markdown links can end at the repository root", (t) => {
+  const links = [
+    "../",
+    "..",
+    "../docs/..",
+    "../docs/",
+    "../missing-directory/",
+    "../../",
+  ]
+    .map((target) => `[link](${target})`)
+    .join(" ");
+  const root = fixture(t, {
+    "README.md": "# Demo\n",
+    "docs/project-demo.md": `${baseFiles["docs/project-demo.md"]}\n${links}\n`,
+    // From a document at the root, `.` and `./` end there.
+    "AGENTS.md": "[a](.) [b](./)\n",
+  });
+  assert.deepEqual(
+    verifyRepositoryRules(root).map((problem) => problem.message),
+    [
+      "link target ../missing-directory/ does not exist",
+      "link target ../../ does not exist",
     ],
   );
 });

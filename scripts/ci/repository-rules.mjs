@@ -874,6 +874,19 @@ export function markdownAnchors(text) {
   return anchors;
 }
 
+// The repository path that a link in `document` reaches with the file part
+// `file`, which has no percent escapes. As on GitHub, a destination that starts
+// with `/` is relative to the repository root, not to the directory of the
+// document. The root itself is `.` or `./`.
+function resolveLinkPath(document, file) {
+  if (file === "") return document;
+  return posix.normalize(
+    file.startsWith("/")
+      ? `.${file}`
+      : posix.join(posix.dirname(document), file),
+  );
+}
+
 export function checkMarkdownLinks(repo) {
   const problems = [];
   const anchorCache = new Map();
@@ -902,21 +915,12 @@ export function checkMarkdownLinks(repo) {
         );
         continue;
       }
-      // As on GitHub, a destination that starts with `/` is relative to the
-      // repository root, not to the directory of the document.
-      const rootRelative = decodedFile.startsWith("/");
-      const resolved =
-        file === ""
-          ? path
-          : posix.normalize(
-              rootRelative
-                ? `.${decodedFile}`
-                : posix.join(posix.dirname(path), decodedFile),
-            );
+      const resolved = resolveLinkPath(path, decodedFile);
       // The repository root is not a prefix of any listed path, so `/` needs
-      // its own existence case.
+      // its own existence case, as does a relative path that ends at the root.
       const exists =
-        (rootRelative && resolved === "./") ||
+        resolved === "./" ||
+        resolved === "." ||
         repo.tracked.has(resolved) ||
         repo.files.some((candidate) =>
           candidate.startsWith(`${resolved.replace(/\/$/, "")}/`),
@@ -952,13 +956,19 @@ export function checkMarkdownLinks(repo) {
 export function checkDocsCatalog(repo) {
   const problems = [];
   const docs = repo.entries.filter((path) => /^docs\/[^/]+$/.test(path));
-  const catalog = repo.tracked.has("docs/README.md")
-    ? new Set(
-        markdownLinks(repo.read("docs/README.md")).map((target) =>
-          posix.normalize(target.split("#")[0]),
-        ),
-      )
-    : new Set();
+  // The documents that the catalog links reach, however the path is written.
+  const catalog = new Set();
+  if (repo.tracked.has("docs/README.md")) {
+    for (const target of markdownLinks(repo.read("docs/README.md"))) {
+      try {
+        const file = decodeURIComponent(target.split("#")[0]);
+        catalog.add(resolveLinkPath("docs/README.md", file));
+      } catch (error) {
+        // The relative-link check reports the malformed escape.
+        if (!(error instanceof URIError)) throw error;
+      }
+    }
+  }
   for (const path of docs) {
     const name = posix.basename(path);
     if (!DocsFileNamePattern.test(name)) {
@@ -970,7 +980,7 @@ export function checkDocsCatalog(repo) {
         ),
       );
     }
-    if (name !== "README.md" && !catalog.has(name)) {
+    if (name !== "README.md" && !catalog.has(path)) {
       problems.push(
         problem(
           RuleKind.DocsCatalog,
