@@ -95,7 +95,7 @@ func TestSettingsCredentialScope(t *testing.T) {
 	if !slices.Equal(c.Users, []string{"u"}) {
 		t.Error("lost restrictions")
 	}
-	value, err := secrets.Resolve(t.Context(), make([]byte, 32), "w", "k", c.Value)
+	value, err := secrets.Resolve(t.Context(), make([]byte, 32), "w", "k", "", c.Value)
 	if err != nil || value != "sample-rotated" {
 		t.Fatal("rotation failed")
 	}

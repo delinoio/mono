@@ -84,7 +84,7 @@ func (g *gateway) syncModels(ctx context.Context, actor, ws, name, key string) (
 	var token string
 	var refreshErr error
 	if key != "" {
-		token, refreshErr = secrets.Resolve(ctx, g.key, ws, key, cred.Value)
+		token, refreshErr = secrets.Resolve(ctx, g.key, ws, key, p.BaseURL, cred.Value)
 	}
 	refreshed := time.Now()
 	var updates []catalog.Update

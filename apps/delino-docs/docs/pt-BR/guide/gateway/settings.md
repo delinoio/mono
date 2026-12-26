@@ -46,6 +46,7 @@ O gateway exporta apenas rastreamentos e somente se uma dessas variáveis estive
     "Workspace": "<workspace-id>",
     "Ref": "team-inference",
     "Purpose": "provider",
+    "Origin": "https://api.openai.com",
     "Backend": "vault",
     "Endpoint": "https://vault.example.org",
     "Mount": "kv",
@@ -61,6 +62,7 @@ O gateway exporta apenas rastreamentos e somente se uma dessas variáveis estive
 | `Workspace` | ID do espaço de trabalho que pode usar a entrada.                                                                                                                                                              |
 | `Ref`       | Nome da entrada. É exclusivo no espaço de trabalho.                                                                                                                                                            |
 | `Purpose`   | `provider`: o gateway lê uma [chave de provedor](/pt-BR/guide/gateway/providers#secret-reference). `delivery`: o gateway grava uma [chave virtual após a rotação](/pt-BR/guide/gateway/virtual-keys#schedule). |
+| `Origin`    | Obrigatório para `provider`: a origem do provedor que pode receber a chave, como `https://api.openai.com`. Consulte [Origens aprovadas](#secret-origin).                                                       |
 | `Backend`   | `vault`, `infisical`, `aws`, `google` ou `azure`.                                                                                                                                                              |
 | `Secret`    | Nome ou caminho do segredo no armazenamento.                                                                                                                                                                   |
 | `TokenEnv`  | Nome da variável de ambiente que contém o token do armazenamento. É opcional apenas para `aws`, em que o token é o de sessão.                                                                                  |
@@ -76,6 +78,14 @@ O gateway exporta apenas rastreamentos e somente se uma dessas variáveis estive
 - O gateway usa o token como está e não o renova. Se o token tiver validade curta, outro processo deverá fornecer um novo token e reiniciar o gateway.
 - Use uma identidade com permissão apenas de leitura para `provider` e outra com permissão apenas de gravação para `delivery`.
 - Uma única entrada incorreta torna todas as entradas inutilizáveis. O servidor ainda inicia, mas toda tentativa de usar uma referência falha.
+
+### Origens aprovadas {#secret-origin}
+
+Uma entrada `provider` indica a única origem de provedor que pode receber a sua chave. Defina `Origin` com o esquema, o host e a porta, se houver, da URL base do provedor, sem caminho. Para a URL base `https://api.openai.com/v1`, a origem é `https://api.openai.com`. Informe a porta somente se a URL base a incluir. HTTP sem criptografia é válido apenas para `localhost` ou um endereço de loopback.
+
+Você só pode usar a referência para um provedor nessa origem. O gateway verifica a origem quando você salva a chave e novamente antes de ler o armazenamento. Uma entrada `delivery` não usa `Origin`.
+
+Se você atualizar de uma versão sem `Origin`, adicione o campo a cada entrada `provider` e reinicie o gateway. Até lá, o gateway não lê o segredo. Não é necessário salvar a chave novamente.
 
 ## Destinos de webhooks {#webhooks}
 

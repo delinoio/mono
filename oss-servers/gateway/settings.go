@@ -423,9 +423,14 @@ func (g *gateway) register(s *state, sp *space, actor, ws string, raw json.RawMe
 	if err := c.setPlan(sp.Config, in.Plan, in.ExpiresAt, now); err != nil {
 		return nil, err
 	}
-	value, err := secrets.Seal(g.key, ws, in.Name, in.Secret, in.Ref)
+	// validEndpoints keeps every other provider of the credential on this origin.
+	value, err := secrets.Seal(g.key, ws, in.Name, p.BaseURL, in.Secret, in.Ref)
 	switch {
 	case err == nil:
+	case errors.Is(err, secrets.ErrOriginMissing):
+		return nil, schema.New(err, "/Ref", "This secret reference has no approved origin.", "Ask the operator to add Origin, the origin of the provider's base URL, to the SECRET_STORES entry on the gateway host.")
+	case errors.Is(err, secrets.ErrOriginMismatch):
+		return nil, schema.New(err, "/Ref", "This secret reference is not approved for the origin of this provider.", "Use a provider on the Origin of the SECRET_STORES entry, or ask the operator for an entry that approves this origin.")
 	case (in.Secret == "") == (in.Ref == ""):
 		return nil, schema.New(err, "/Secret", "Set exactly one of Secret and Ref.", "Secret holds the provider key. Ref names an entry of SECRET_STORES on the gateway host.")
 	case in.Ref != "":

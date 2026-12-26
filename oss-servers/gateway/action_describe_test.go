@@ -42,7 +42,14 @@ func newDescribeState(t *testing.T) describeState {
 	}
 	ws := f.owner.Workspace
 	f.team = f.s.Identity.Workspaces[ws].Team
-	stores, _ := json.Marshal([]map[string]string{{"Workspace": ws, "Ref": "delivery", "Purpose": "delivery", "Backend": "vault", "Endpoint": "https://vault.example.test", "Mount": "kv", "Secret": "s", "Field": "value", "TokenEnv": "DELIVERY_TOKEN"}})
+	binding := func(ref, purpose, origin string) map[string]string {
+		return map[string]string{"Workspace": ws, "Ref": ref, "Purpose": purpose, "Origin": origin, "Backend": "vault", "Endpoint": "https://vault.example.test", "Mount": "kv", "Secret": "s", "Field": "value", "TokenEnv": "DELIVERY_TOKEN"}
+	}
+	stores, _ := json.Marshal([]map[string]string{
+		binding("delivery", "delivery", ""),
+		binding("legacy", "provider", ""),
+		binding("elsewhere", "provider", "https://other.example.test"),
+	})
 	t.Setenv("SECRET_STORES", string(stores))
 	f.keyID = f.must(t, "key.issue", `{}`).(keys.Issued).KeyID
 	f.runID = f.must(t, "run.start", `{"KeyID":"`+f.keyID+`"}`).(*keys.Run).ID
@@ -350,6 +357,8 @@ func TestInputProblems(t *testing.T) { //nolint:paralleltest // Not parallel: th
 		{"provider.delete", `{}`, "invalid_input", "/Name", "This provider does not exist in the workspace.", "provider.list"},
 		{"credential.set", `{"Name":"c","Provider":"real"}`, "invalid_input", "/Secret", "Set exactly one of Secret and Ref.", "SECRET_STORES"},
 		{"credential.set", `{"Name":"c","Provider":"real","Ref":"absent"}`, "invalid_input", "/Ref", "This secret reference is not configured for the workspace.", "SECRET_STORES"},
+		{"credential.set", `{"Name":"c","Provider":"real","Ref":"legacy"}`, "invalid_input", "/Ref", "This secret reference has no approved origin.", "Origin"},
+		{"credential.set", `{"Name":"c","Provider":"real","Ref":"elsewhere"}`, "invalid_input", "/Ref", "This secret reference is not approved for the origin of this provider.", "Origin"},
 		{"credential.set", `{"Name":"c","Provider":"mock","Secret":"x"}`, "invalid_input", "/Provider", "A Mock provider does not use credentials.", describe},
 		{"policy.set", `{"Limits":{"Windows":[{"Period":"daily","Reset":"24:00","TimeZone":"UTC","Action":"block"}]}}`, "invalid_input", "/Limits/Windows/0/Reset", "The reset time must use the 24-hour format HH:MM.", "00:00"},
 		{"policy.set", `{"Guard":{"Rules":[{"ID":"r","Pattern":"(","Action":"mask"}]}}`, "invalid_input", "/Guard/Rules/0/Pattern", "The pattern must be a Go (RE2) regular expression that does not match empty text.", "RE2"},

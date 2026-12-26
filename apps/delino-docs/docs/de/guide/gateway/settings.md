@@ -46,6 +46,7 @@ Das Gateway exportiert ausschließlich Traces und nur dann, wenn eine dieser Var
     "Workspace": "<workspace-id>",
     "Ref": "team-inference",
     "Purpose": "provider",
+    "Origin": "https://api.openai.com",
     "Backend": "vault",
     "Endpoint": "https://vault.example.org",
     "Mount": "kv",
@@ -61,6 +62,7 @@ Das Gateway exportiert ausschließlich Traces und nur dann, wenn eine dieser Var
 | `Workspace` | ID des Arbeitsbereichs, der den Eintrag verwenden kann.                                                                                                                                                                  |
 | `Ref`       | Name des Eintrags. Er ist innerhalb des Arbeitsbereichs eindeutig.                                                                                                                                                       |
 | `Purpose`   | `provider`: Das Gateway liest einen [Anbieterschlüssel](/de/guide/gateway/providers#secret-reference). `delivery`: Das Gateway schreibt einen [rotierten virtuellen Schlüssel](/de/guide/gateway/virtual-keys#schedule). |
+| `Origin`    | Erforderlich für `provider`: der Anbieter-Ursprung, der den Schlüssel empfangen darf, zum Beispiel `https://api.openai.com`. Siehe [Genehmigte Ursprünge](#secret-origin).                                               |
 | `Backend`   | `vault`, `infisical`, `aws`, `google` oder `azure`.                                                                                                                                                                      |
 | `Secret`    | Name oder Pfad des Secrets im Secret-Store.                                                                                                                                                                              |
 | `TokenEnv`  | Name der Umgebungsvariablen, die das Token für den Secret-Store enthält. Diese Angabe ist nur bei `aws` optional, wo es sich um das Sitzungstoken handelt.                                                               |
@@ -76,6 +78,14 @@ Das Gateway exportiert ausschließlich Traces und nur dann, wenn eine dieser Var
 - Das Gateway verwendet das Token unverändert und erneuert es nicht. Ist das Token nur kurz gültig, muss ein anderer Prozess ein neues bereitstellen und das Gateway neu starten.
 - Verwenden Sie für `provider` eine Identität mit ausschließlich Leserechten und für `delivery` eine andere Identität mit ausschließlich Schreibrechten.
 - Ein einziger fehlerhafter Eintrag macht alle Einträge unbrauchbar. Der Server startet trotzdem, aber jede Verwendung einer Referenz schlägt fehl.
+
+### Genehmigte Ursprünge {#secret-origin}
+
+Ein `provider`-Eintrag nennt den einen Anbieter-Ursprung, der seinen Schlüssel empfangen darf. Setzen Sie `Origin` auf Schema, Host und gegebenenfalls Port der Basis-URL des Anbieters, ohne Pfad. Für die Basis-URL `https://api.openai.com/v1` lautet der Ursprung `https://api.openai.com`. Geben Sie den Port nur an, wenn die Basis-URL ihn enthält. Unverschlüsseltes HTTP ist nur für `localhost` oder eine Loopback-Adresse gültig.
+
+Sie können die Referenz nur für einen Anbieter mit diesem Ursprung verwenden. Das Gateway prüft den Ursprung, wenn Sie den Schlüssel speichern, und erneut, bevor es den Secret-Store liest. Ein `delivery`-Eintrag verwendet `Origin` nicht.
+
+Wenn Sie von einer Version ohne `Origin` aktualisieren, ergänzen Sie das Feld in jedem `provider`-Eintrag und starten Sie das Gateway neu. Bis dahin liest das Gateway das Secret nicht. Sie müssen den Schlüssel nicht erneut speichern.
 
 ## Webhook-Ziele {#webhooks}
 

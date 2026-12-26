@@ -110,7 +110,7 @@ func (g *gateway) probe(ctx context.Context) error {
 	var key string
 	var refreshErr error
 	if c.Key != "" {
-		key, refreshErr = secrets.Resolve(call, g.key, c.Namespace, c.Key, p.key.Value)
+		key, refreshErr = secrets.Resolve(call, g.key, c.Namespace, c.Key, p.provider.BaseURL, p.key.Value)
 	}
 	started := time.Now()
 	var outcome routing.Outcome
