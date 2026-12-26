@@ -195,7 +195,7 @@
   "setup.linkOwnSand.detail": "Verknüpfe mithilfe eines API-Schlüssels der OwnSand-Organisation die Organisation, auf deren Geräten deine Aufgaben ausgeführt werden.",
   "setup.linkOwnSand.next": "Nächster Schritt: OwnSand verknüpfen.",
   "setup.connectWorkSource.title": "GitHub verbinden oder eine Agenten-Integration erstellen",
-  "setup.connectWorkSource.detail": "Installiere die SandRun-App für GitHub, um Jobs aus GitHub Actions auszuführen, oder füge für Agentensitzungen eine Integration für Claude Code, Cursor, OpenAI Codex oder Devin hinzu.",
+  "setup.connectWorkSource.detail": "Installieren Sie die SandRun GitHub App für GitHub Actions-Jobs oder fügen Sie eine Integration für Cursor, OpenAI Codex oder Devin für Agentensitzungen hinzu.",
   "setup.connectWorkSource.next": "Nächster Schritt: GitHub verbinden oder eine Agenten-Integration erstellen.",
   "setup.createRunnerProfile.title": "Runner-Profil erstellen",
   "setup.createRunnerProfile.detail": "Ein Runner-Profil beschreibt einen Runner-Typ: seine Arbeitslast, sein Gastbetriebssystem, seine Ressourcen und seine Priorität.",
@@ -578,7 +578,7 @@
   "integrations.agent.create": "Agentenintegration erstellen",
   "integrations.agent.description": "Eine Agentenintegration hinterlegt das Konto oder den Pool eines einzelnen Anbieters von Coding-Agenten. Jedes Runner-Profil für Agentensitzungen gibt eine Integration an.",
   "integrations.agent.empty.title": "Keine Agentenintegrationen",
-  "integrations.agent.empty.admin": "Erstellen Sie eine Integration für Claude Code, Cursor, OpenAI Codex oder Devin, um deren Sitzungen auszuführen, oder verbinden Sie oben GitHub.",
+  "integrations.agent.empty.admin": "Erstellen Sie eine Integration für Cursor, OpenAI Codex oder Devin, um deren Sitzungen auszuführen, oder verbinden Sie oben GitHub.",
   "integrations.agent.empty.member": "Bitten Sie einen Administrator, eine Agentenintegration zu erstellen.",
   "integrations.agent.settingValue": "{label}: {value}",
   "integrations.agent.credentialState": "{credential}: {state}",
@@ -660,5 +660,6 @@
   "devSessions.quickStart.profileHint": "Ersetzen Sie {placeholder} durch ein Entwicklungssitzungsprofil ({link}), oder listen Sie Profile mit {command} auf.",
   "apiKeys.empty.activeLoadedTitle": "Keine aktiven Schlüssel auf den geladenen Seiten",
   "apiKeys.empty.activeLoadedDescription": "Weitere API-Schlüssel sind verfügbar. Verwenden Sie unten „Mehr anzeigen“, um weitere Seiten zu laden, oder erstellen Sie oben einen neuen Schlüssel.",
-  "devSessions.quickStart.profilesLink": "Runner-Profile anzeigen"
+  "devSessions.quickStart.profilesLink": "Runner-Profile anzeigen",
+  "integrations.agent.claudeCodeUnsupported": "SandRun führt keine Claude Code-Sitzungen mehr aus. Löschen Sie diese Integration."
 }

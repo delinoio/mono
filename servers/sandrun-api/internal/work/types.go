@@ -41,7 +41,7 @@ const (
 	SourceUnspecified Source = iota
 	SourceDevSession
 	SourceGitHub
-	SourceClaudeCode
+	SourceClaudeCode // No new requests; see package agent/claude.
 	SourceCursor
 	SourceOpenAICodex
 	SourceDevin

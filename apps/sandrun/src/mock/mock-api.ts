@@ -175,14 +175,14 @@ export const MOCK_IDS = {
   linuxProfile: "0193b000-0000-7000-8000-0000000000b1",
   codexProfile: "0193b000-0000-7000-8000-0000000000b2",
   devProfile: "0193b000-0000-7000-8000-0000000000b3",
-  claudeProfile: "0193b000-0000-7000-8000-0000000000b4",
+  cursorProfile: "0193b000-0000-7000-8000-0000000000b4",
   /**
    * The last profile of a list longer than three profiles. Its ID sorts after
    * every generated UUID v7, so it stays on the last page of the ID cursor.
    */
   lastProfile: "ffffffff-ffff-7fff-8fff-ffffffffffff",
   codexIntegration: "0193b000-0000-7000-8000-0000000000c1",
-  claudeIntegration: "0193b002-0000-7000-8000-0000000000c2",
+  cursorIntegration: "0193b002-0000-7000-8000-0000000000c2",
   installation: "0193b000-0000-7000-8000-0000000000d1",
   queuedJob: "0193b000-0000-7000-8000-0000000000e1",
   queuedAgent: "0193b000-0000-7000-8000-0000000000e2",
@@ -467,7 +467,7 @@ function seed(
       updateTime: ts(-8 * 86400),
     }),
   );
-  // Put claude-team on the second page of the console's integration list.
+  // Put cursor-team on the second page of the console's integration list.
   const firstIntegrationPageSize = agentIntegrationPageSize ?? 1;
   for (let index = 2; index <= firstIntegrationPageSize; index += 1) {
     acme.integrations.push(
@@ -482,14 +482,14 @@ function seed(
   }
   acme.integrations.push(
     create(AgentIntegrationSchema, {
-      agentIntegrationId: MOCK_IDS.claudeIntegration,
+      agentIntegrationId: MOCK_IDS.cursorIntegration,
       organizationId: MOCK_IDS.acme,
-      vendor: AgentVendor.CLAUDE_CODE,
-      name: "claude-team",
-      settings: { case: "claudeCode", value: {} },
+      vendor: AgentVendor.CURSOR,
+      name: "cursor-team",
+      settings: { case: "cursor", value: { poolName: "team-pool" } },
       credentials: [
         {
-          credential: AgentCredential.ENVIRONMENT_KEY,
+          credential: AgentCredential.SERVICE_ACCOUNT_API_KEY,
           credentialSet: true,
           credentialSetAt: ts(-6 * 86400),
         },
@@ -534,10 +534,10 @@ function seed(
   if (agentIntegrationPageSize !== undefined) {
     acme.profiles.push(
       profile(MOCK_IDS.acme, {
-        runnerProfileId: MOCK_IDS.claudeProfile,
-        name: "claude-linux",
+        runnerProfileId: MOCK_IDS.cursorProfile,
+        name: "cursor-linux",
         workloadKind: WorkloadKind.AGENT_SESSION,
-        agentIntegrationId: MOCK_IDS.claudeIntegration,
+        agentIntegrationId: MOCK_IDS.cursorIntegration,
         guestOs: GuestOs.LINUX,
         source: { case: "baseImage", value: GuestOs.LINUX },
         priority: Priority.NORMAL,
@@ -866,9 +866,9 @@ function seed(
     create(AgentIntegrationSchema, {
       agentIntegrationId: "0193b000-0000-7000-8000-0000000000c3",
       organizationId: MOCK_IDS.northwind,
-      vendor: AgentVendor.CLAUDE_CODE,
+      vendor: AgentVendor.CURSOR,
       name: "W".repeat(64),
-      settings: { case: "claudeCode", value: {} },
+      settings: { case: "cursor", value: { poolName: "northwind-pool" } },
     }),
   );
   orgs.set(MOCK_IDS.northwind, northwind);
@@ -1556,12 +1556,6 @@ export function createMockTransport(
     }
     const supplied: [AgentCredential, string][] = [];
     switch (c.case) {
-      case "claudeCodeCredentials":
-        supplied.push([
-          AgentCredential.ENVIRONMENT_KEY,
-          c.value.environmentKey,
-        ]);
-        break;
       case "cursorCredentials":
         supplied.push([
           AgentCredential.SERVICE_ACCOUNT_API_KEY,
@@ -2346,10 +2340,16 @@ export function createMockTransport(
             "an agent integration with this name exists",
             Code.AlreadyExists,
           );
-        if (req.vendor === AgentVendor.UNSPECIFIED)
-          throw new ConnectError("vendor is required", Code.InvalidArgument);
+        if (
+          req.vendor === AgentVendor.UNSPECIFIED ||
+          req.vendor === AgentVendor.CLAUDE_CODE
+        )
+          throw new ConnectError(
+            "invalid vendor: must be one of CURSOR, OPENAI_CODEX and DEVIN",
+            Code.InvalidArgument,
+          );
         // Mirror the production service: settings must be present and match
-        // the vendor (an explicit empty Claude Code member is valid).
+        // the vendor (an explicit empty OpenAI Codex member is valid).
         if (
           req.settings.case === undefined ||
           req.settings.case !== VENDOR_SETTINGS_CASE[req.vendor]
@@ -2410,6 +2410,12 @@ export function createMockTransport(
           );
         }
         const i = findIntegration(org, req.agentIntegrationId);
+        if (i.vendor === AgentVendor.CLAUDE_CODE) {
+          throw new ConnectError(
+            "SandRun no longer runs Claude Code sessions; delete this agent integration",
+            Code.FailedPrecondition,
+          );
+        }
         let updateName = false;
         let updateSettings = false;
         let replaceCredentials = false;
@@ -3436,7 +3442,7 @@ const VENDOR_SETTINGS_CASE: Record<
   AgentIntegration["settings"]["case"]
 > = {
   [AgentVendor.UNSPECIFIED]: undefined,
-  [AgentVendor.CLAUDE_CODE]: "claudeCode",
+  [AgentVendor.CLAUDE_CODE]: undefined,
   [AgentVendor.CURSOR]: "cursor",
   [AgentVendor.OPENAI_CODEX]: "openaiCodex",
   [AgentVendor.DEVIN]: "devin",
@@ -3447,7 +3453,7 @@ const VENDOR_CREDENTIAL_CASE: Record<
   CreateAgentIntegrationRequest["credentials"]["case"]
 > = {
   [AgentVendor.UNSPECIFIED]: undefined,
-  [AgentVendor.CLAUDE_CODE]: "claudeCodeCredentials",
+  [AgentVendor.CLAUDE_CODE]: undefined,
   [AgentVendor.CURSOR]: "cursorCredentials",
   [AgentVendor.OPENAI_CODEX]: "openaiCodexCredentials",
   [AgentVendor.DEVIN]: "devinCredentials",
@@ -3475,8 +3481,6 @@ function checkGuestOs(guestOs: GuestOs): void {
  */
 function agentGuestOses(vendor: AgentVendor): readonly GuestOs[] {
   switch (vendor) {
-    case AgentVendor.CLAUDE_CODE:
-      return [GuestOs.LINUX, GuestOs.MACOS];
     case AgentVendor.CURSOR:
     case AgentVendor.DEVIN:
       return [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS];

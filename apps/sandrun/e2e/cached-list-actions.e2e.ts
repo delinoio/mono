@@ -79,23 +79,23 @@ const actions = [
     page: "agent-integrations",
     label: "agent integration edit",
     rowRole: "listitem",
-    row: "claude-team · Claude Code",
+    row: "cursor-team · Cursor",
     opener: "Edit",
     role: "dialog",
-    title: "Edit claude-team",
+    title: "Edit cursor-team",
     confirm: "Save changes",
     mutation: "UpdateAgentIntegration",
-    originalName: "claude-team",
+    originalName: "cursor-team",
     terminalFailures,
   },
   {
     page: "agent-integrations",
     label: "agent integration deletion",
     rowRole: "listitem",
-    row: "claude-team · Claude Code",
+    row: "cursor-team · Cursor",
     opener: "Delete",
     role: "alertdialog",
-    title: "Delete claude-team?",
+    title: "Delete cursor-team?",
     confirm: "Delete integration",
     mutation: "DeleteAgentIntegration",
     terminalFailures,
@@ -330,7 +330,7 @@ describe("cached list actions", () => {
       const name = dialog.getByLabel("Name", { exact: true });
       async function openAndDraft() {
         await opener.tap();
-        if (action.opener === "Edit") await name.fill("claude-team-updated");
+        if (action.opener === "Edit") await name.fill("cursor-team-updated");
         await expect(confirm).toBeEnabled();
       }
 
@@ -354,7 +354,7 @@ describe("cached list actions", () => {
       // A complete refresh that omits the record closes the dialog.
       await browser.evaluate(
         (id) => window.sandrunCachedListActions.omitAgentIntegration(id),
-        MOCK_IDS.claudeIntegration,
+        MOCK_IDS.cursorIntegration,
       );
       await expect(dialog).toHaveCount(0);
       await expect(opener).toHaveCount(0);
@@ -387,7 +387,7 @@ describe("cached list actions", () => {
       return null;
     });
     await expect(
-      screen.getByText("claude-team · Claude Code", { exact: true }),
+      screen.getByText("cursor-team · Cursor", { exact: true }),
     ).toBeVisible();
     await expect(name).toHaveValue("new integration draft");
   });

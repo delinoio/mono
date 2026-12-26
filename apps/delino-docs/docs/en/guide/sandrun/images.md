@@ -16,12 +16,11 @@ All runners need access to the internet. SandRun creates every sandbox with outb
 | Work                | The image must contain                                                                                                                                             | SandRun installs when it is missing            |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
 | GitHub Actions jobs | `/bin/sh`, `curl` or `wget`, `tar` with gzip, `sha256sum` or `shasum`. On Linux: a distribution that the GitHub Actions runner supports, with its package manager. | GitHub Actions runner in `/opt/actions-runner` |
-| Claude Code         | `/bin/sh`, `git` 2.24 or later, `curl`, `bash`                                                                                                                     | Claude Code 2.1.224 or later                   |
 | Cursor              | `/bin/sh`, `curl`, `bash`                                                                                                                                          | Cursor CLI (`agent`)                           |
 | Devin               | `/bin/sh`, `git`, `curl`, `bash`                                                                                                                                   | Devin CLI (`devin`)                            |
 | Dev sessions        | `/bin/sh`, `tar`, `xargs`, and the tools of your project                                                                                                           | Nothing                                        |
 
-- If the image already has the GitHub Actions runner in `/opt/actions-runner`, SandRun uses it. The same applies to `claude`, `agent` and `devin` on the `PATH` or in `~/.local/bin`. SandRun installs `claude` again only when it is older than 2.1.224.
+- If the image already has the GitHub Actions runner in `/opt/actions-runner`, SandRun uses it. The same applies to `agent` and `devin` on the `PATH` or in `~/.local/bin`.
 - SandRun installs these programs each time a runner starts. If your image contains them, runners start faster and do not depend on the download.
 - `curl` and `bash` are necessary for an agent only when SandRun must install its program. The installers of the vendors also use common commands such as `tar`, `mktemp` and `sha256sum`.
 - Cursor does not need `git` to start, but its agent needs `git` to clone a repository.
@@ -50,10 +49,10 @@ You need the [OwnSand CLI](/guide/ownsand) or the OwnSand console, and an OwnSan
    ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
-3. Optional: Install an agent program, so that runners start faster. This example installs Claude Code.
+3. Optional: Install an agent program, so that runners start faster. This example installs the Cursor CLI.
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- bash -c 'curl -fsSL https://claude.ai/install.sh | bash'
+   ownsand sandbox exec --timeout 30m <sandbox-id> -- bash -c 'curl -fsS https://cursor.com/install | bash'
    ```
 
 4. Save a snapshot, and copy its ID. Repeat the second command until the state is `SNAPSHOT_STATE_READY`.

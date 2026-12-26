@@ -32,7 +32,10 @@ describe("first work-source setup", () => {
             .getByLabel("Name", { exact: true })
             .fill("first-integration");
           await dialog
-            .getByLabel("Environment key", { exact: true })
+            .getByLabel("Cursor self-hosted pool name", { exact: true })
+            .fill("fixture-pool");
+          await dialog
+            .getByLabel("Service account API key", { exact: true })
             .fill("fixture-key");
           await dialog.getByRole("button", "Create integration").tap();
           await expect

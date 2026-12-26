@@ -30,7 +30,7 @@ type AgentCredential int32
 
 const (
 	AgentCredential_AGENT_CREDENTIAL_UNSPECIFIED AgentCredential = 0
-	// CLAUDE_CODE and OPENAI_CODEX.
+	// OPENAI_CODEX, and stored CLAUDE_CODE integrations.
 	AgentCredential_AGENT_CREDENTIAL_ENVIRONMENT_KEY AgentCredential = 1
 	// CURSOR.
 	AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY AgentCredential = 2
@@ -96,6 +96,10 @@ func (AgentCredential) EnumDescriptor() ([]byte, []int) {
 	return file_delino_sandrun_v1_agent_integration_proto_rawDescGZIP(), []int{0}
 }
 
+// The settings of a stored CLAUDE_CODE integration. The server accepts no new
+// ones.
+//
+// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 type ClaudeCodeSettings struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -258,7 +262,10 @@ func (x *DevinSettings) GetOutpostName() string {
 	return ""
 }
 
-// Credentials of a CLAUDE_CODE integration. Secrets: never log.
+// Credentials of a CLAUDE_CODE integration. The server accepts no new ones.
+// Secrets: never log.
+//
+// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 type ClaudeCodeCredentials struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	EnvironmentKey string                 `protobuf:"bytes,1,opt,name=environment_key,json=environmentKey,proto3" json:"environment_key,omitempty"`
@@ -616,6 +623,7 @@ func (x *AgentIntegration) GetSettings() isAgentIntegration_Settings {
 	return nil
 }
 
+// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 func (x *AgentIntegration) GetClaudeCode() *ClaudeCodeSettings {
 	if x != nil {
 		if x, ok := x.Settings.(*AgentIntegration_ClaudeCode); ok {
@@ -685,6 +693,7 @@ type isAgentIntegration_Settings interface {
 }
 
 type AgentIntegration_ClaudeCode struct {
+	// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 	ClaudeCode *ClaudeCodeSettings `protobuf:"bytes,5,opt,name=claude_code,json=claudeCode,proto3,oneof"`
 }
 
@@ -793,6 +802,7 @@ func (x *CreateAgentIntegrationRequest) GetSettings() isCreateAgentIntegrationRe
 	return nil
 }
 
+// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 func (x *CreateAgentIntegrationRequest) GetClaudeCode() *ClaudeCodeSettings {
 	if x != nil {
 		if x, ok := x.Settings.(*CreateAgentIntegrationRequest_ClaudeCode); ok {
@@ -836,6 +846,7 @@ func (x *CreateAgentIntegrationRequest) GetCredentials() isCreateAgentIntegratio
 	return nil
 }
 
+// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 func (x *CreateAgentIntegrationRequest) GetClaudeCodeCredentials() *ClaudeCodeCredentials {
 	if x != nil {
 		if x, ok := x.Credentials.(*CreateAgentIntegrationRequest_ClaudeCodeCredentials); ok {
@@ -877,6 +888,7 @@ type isCreateAgentIntegrationRequest_Settings interface {
 }
 
 type CreateAgentIntegrationRequest_ClaudeCode struct {
+	// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 	ClaudeCode *ClaudeCodeSettings `protobuf:"bytes,4,opt,name=claude_code,json=claudeCode,proto3,oneof"`
 }
 
@@ -905,6 +917,7 @@ type isCreateAgentIntegrationRequest_Credentials interface {
 }
 
 type CreateAgentIntegrationRequest_ClaudeCodeCredentials struct {
+	// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 	ClaudeCodeCredentials *ClaudeCodeCredentials `protobuf:"bytes,8,opt,name=claude_code_credentials,json=claudeCodeCredentials,proto3,oneof"`
 }
 
@@ -1277,6 +1290,7 @@ func (x *UpdateAgentIntegrationRequest) GetSettings() isUpdateAgentIntegrationRe
 	return nil
 }
 
+// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 func (x *UpdateAgentIntegrationRequest) GetClaudeCode() *ClaudeCodeSettings {
 	if x != nil {
 		if x, ok := x.Settings.(*UpdateAgentIntegrationRequest_ClaudeCode); ok {
@@ -1320,6 +1334,7 @@ func (x *UpdateAgentIntegrationRequest) GetCredentials() isUpdateAgentIntegratio
 	return nil
 }
 
+// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 func (x *UpdateAgentIntegrationRequest) GetClaudeCodeCredentials() *ClaudeCodeCredentials {
 	if x != nil {
 		if x, ok := x.Credentials.(*UpdateAgentIntegrationRequest_ClaudeCodeCredentials); ok {
@@ -1368,6 +1383,7 @@ type isUpdateAgentIntegrationRequest_Settings interface {
 }
 
 type UpdateAgentIntegrationRequest_ClaudeCode struct {
+	// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 	ClaudeCode *ClaudeCodeSettings `protobuf:"bytes,4,opt,name=claude_code,json=claudeCode,proto3,oneof"`
 }
 
@@ -1396,6 +1412,7 @@ type isUpdateAgentIntegrationRequest_Credentials interface {
 }
 
 type UpdateAgentIntegrationRequest_ClaudeCodeCredentials struct {
+	// Deprecated: Marked as deprecated in delino/sandrun/v1/agent_integration.proto.
 	ClaudeCodeCredentials *ClaudeCodeCredentials `protobuf:"bytes,8,opt,name=claude_code_credentials,json=claudeCodeCredentials,proto3,oneof"`
 }
 
@@ -1559,15 +1576,15 @@ var File_delino_sandrun_v1_agent_integration_proto protoreflect.FileDescriptor
 
 const file_delino_sandrun_v1_agent_integration_proto_rawDesc = "" +
 	"\n" +
-	")delino/sandrun/v1/agent_integration.proto\x12\x11delino.sandrun.v1\x1a\x1edelino/sandrun/v1/common.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x14\n" +
-	"\x12ClaudeCodeSettings\"-\n" +
+	")delino/sandrun/v1/agent_integration.proto\x12\x11delino.sandrun.v1\x1a\x1edelino/sandrun/v1/common.proto\x1a google/protobuf/field_mask.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x18\n" +
+	"\x12ClaudeCodeSettings:\x02\x18\x01\"-\n" +
 	"\x0eCursorSettings\x12\x1b\n" +
 	"\tpool_name\x18\x01 \x01(\tR\bpoolName\"\x15\n" +
 	"\x13OpenAiCodexSettings\"2\n" +
 	"\rDevinSettings\x12!\n" +
-	"\foutpost_name\x18\x01 \x01(\tR\voutpostName\"@\n" +
+	"\foutpost_name\x18\x01 \x01(\tR\voutpostName\"D\n" +
 	"\x15ClaudeCodeCredentials\x12'\n" +
-	"\x0fenvironment_key\x18\x01 \x01(\tR\x0eenvironmentKey\"J\n" +
+	"\x0fenvironment_key\x18\x01 \x01(\tR\x0eenvironmentKey:\x02\x18\x01\"J\n" +
 	"\x11CursorCredentials\x125\n" +
 	"\x17service_account_api_key\x18\x01 \x01(\tR\x14serviceAccountApiKey\"\x81\x01\n" +
 	"\x16OpenAiCodexCredentials\x12'\n" +
@@ -1582,13 +1599,13 @@ const file_delino_sandrun_v1_agent_integration_proto_rawDesc = "" +
 	"credential\x18\x01 \x01(\x0e2\".delino.sandrun.v1.AgentCredentialR\n" +
 	"credential\x12%\n" +
 	"\x0ecredential_set\x18\x02 \x01(\bR\rcredentialSet\x12F\n" +
-	"\x11credential_set_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x0fcredentialSetAt\"\xb9\x05\n" +
+	"\x11credential_set_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x0fcredentialSetAt\"\xbd\x05\n" +
 	"\x10AgentIntegration\x120\n" +
 	"\x14agent_integration_id\x18\x01 \x01(\tR\x12agentIntegrationId\x12'\n" +
 	"\x0forganization_id\x18\x02 \x01(\tR\x0eorganizationId\x126\n" +
 	"\x06vendor\x18\x03 \x01(\x0e2\x1e.delino.sandrun.v1.AgentVendorR\x06vendor\x12\x12\n" +
-	"\x04name\x18\x04 \x01(\tR\x04name\x12H\n" +
-	"\vclaude_code\x18\x05 \x01(\v2%.delino.sandrun.v1.ClaudeCodeSettingsH\x00R\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\x12L\n" +
+	"\vclaude_code\x18\x05 \x01(\v2%.delino.sandrun.v1.ClaudeCodeSettingsB\x02\x18\x01H\x00R\n" +
 	"claudeCode\x12;\n" +
 	"\x06cursor\x18\x06 \x01(\v2!.delino.sandrun.v1.CursorSettingsH\x00R\x06cursor\x12K\n" +
 	"\fopenai_codex\x18\a \x01(\v2&.delino.sandrun.v1.OpenAiCodexSettingsH\x00R\vopenaiCodex\x128\n" +
@@ -1602,17 +1619,17 @@ const file_delino_sandrun_v1_agent_integration_proto_rawDesc = "" +
 	"\vupdate_time\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"updateTimeB\n" +
 	"\n" +
-	"\bsettings\"\xb3\x06\n" +
+	"\bsettings\"\xbb\x06\n" +
 	"\x1dCreateAgentIntegrationRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x126\n" +
 	"\x06vendor\x18\x02 \x01(\x0e2\x1e.delino.sandrun.v1.AgentVendorR\x06vendor\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\x12H\n" +
-	"\vclaude_code\x18\x04 \x01(\v2%.delino.sandrun.v1.ClaudeCodeSettingsH\x00R\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12L\n" +
+	"\vclaude_code\x18\x04 \x01(\v2%.delino.sandrun.v1.ClaudeCodeSettingsB\x02\x18\x01H\x00R\n" +
 	"claudeCode\x12;\n" +
 	"\x06cursor\x18\x05 \x01(\v2!.delino.sandrun.v1.CursorSettingsH\x00R\x06cursor\x12K\n" +
 	"\fopenai_codex\x18\x06 \x01(\v2&.delino.sandrun.v1.OpenAiCodexSettingsH\x00R\vopenaiCodex\x128\n" +
-	"\x05devin\x18\a \x01(\v2 .delino.sandrun.v1.DevinSettingsH\x00R\x05devin\x12b\n" +
-	"\x17claude_code_credentials\x18\b \x01(\v2(.delino.sandrun.v1.ClaudeCodeCredentialsH\x01R\x15claudeCodeCredentials\x12U\n" +
+	"\x05devin\x18\a \x01(\v2 .delino.sandrun.v1.DevinSettingsH\x00R\x05devin\x12f\n" +
+	"\x17claude_code_credentials\x18\b \x01(\v2(.delino.sandrun.v1.ClaudeCodeCredentialsB\x02\x18\x01H\x01R\x15claudeCodeCredentials\x12U\n" +
 	"\x12cursor_credentials\x18\t \x01(\v2$.delino.sandrun.v1.CursorCredentialsH\x01R\x11cursorCredentials\x12e\n" +
 	"\x18openai_codex_credentials\x18\n" +
 	" \x01(\v2).delino.sandrun.v1.OpenAiCodexCredentialsH\x01R\x16openaiCodexCredentials\x12R\n" +
@@ -1634,17 +1651,17 @@ const file_delino_sandrun_v1_agent_integration_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"\x90\x01\n" +
 	"\x1dListAgentIntegrationsResponse\x12G\n" +
 	"\fintegrations\x18\x01 \x03(\v2#.delino.sandrun.v1.AgentIntegrationR\fintegrations\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xea\x06\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xf2\x06\n" +
 	"\x1dUpdateAgentIntegrationRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x120\n" +
 	"\x14agent_integration_id\x18\x02 \x01(\tR\x12agentIntegrationId\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\x12H\n" +
-	"\vclaude_code\x18\x04 \x01(\v2%.delino.sandrun.v1.ClaudeCodeSettingsH\x00R\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12L\n" +
+	"\vclaude_code\x18\x04 \x01(\v2%.delino.sandrun.v1.ClaudeCodeSettingsB\x02\x18\x01H\x00R\n" +
 	"claudeCode\x12;\n" +
 	"\x06cursor\x18\x05 \x01(\v2!.delino.sandrun.v1.CursorSettingsH\x00R\x06cursor\x12K\n" +
 	"\fopenai_codex\x18\x06 \x01(\v2&.delino.sandrun.v1.OpenAiCodexSettingsH\x00R\vopenaiCodex\x128\n" +
-	"\x05devin\x18\a \x01(\v2 .delino.sandrun.v1.DevinSettingsH\x00R\x05devin\x12b\n" +
-	"\x17claude_code_credentials\x18\b \x01(\v2(.delino.sandrun.v1.ClaudeCodeCredentialsH\x01R\x15claudeCodeCredentials\x12U\n" +
+	"\x05devin\x18\a \x01(\v2 .delino.sandrun.v1.DevinSettingsH\x00R\x05devin\x12f\n" +
+	"\x17claude_code_credentials\x18\b \x01(\v2(.delino.sandrun.v1.ClaudeCodeCredentialsB\x02\x18\x01H\x01R\x15claudeCodeCredentials\x12U\n" +
 	"\x12cursor_credentials\x18\t \x01(\v2$.delino.sandrun.v1.CursorCredentialsH\x01R\x11cursorCredentials\x12e\n" +
 	"\x18openai_codex_credentials\x18\n" +
 	" \x01(\v2).delino.sandrun.v1.OpenAiCodexCredentialsH\x01R\x16openaiCodexCredentials\x12R\n" +

@@ -45,6 +45,13 @@ const (
 	maxCredentialLength = 8 << 10
 )
 
+// Retired reports whether SandRun no longer runs sessions of a vendor. A
+// client can read and delete an integration that an earlier release stored
+// for it, but cannot create or change one.
+func Retired(v sandrunv1.AgentVendor) bool {
+	return v == sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE
+}
+
 // Credentials returns the credentials of each vendor, in response order.
 func Credentials(v sandrunv1.AgentVendor) []sandrunv1.AgentCredential {
 	switch v {
@@ -232,8 +239,6 @@ type settingsValue struct {
 
 func settingsFrom(v any) (settingsValue, bool) {
 	switch s := v.(type) {
-	case *sandrunv1.CreateAgentIntegrationRequest_ClaudeCode, *sandrunv1.UpdateAgentIntegrationRequest_ClaudeCode:
-		return settingsValue{vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE}, true
 	case *sandrunv1.CreateAgentIntegrationRequest_OpenaiCodex, *sandrunv1.UpdateAgentIntegrationRequest_OpenaiCodex:
 		return settingsValue{vendor: sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX}, true
 	case *sandrunv1.CreateAgentIntegrationRequest_Cursor:
@@ -272,12 +277,6 @@ func credentialsFrom(v any) (sandrunv1.AgentVendor, map[sandrunv1.AgentCredentia
 		}
 	}
 	switch c := v.(type) {
-	case *sandrunv1.CreateAgentIntegrationRequest_ClaudeCodeCredentials:
-		put(sandrunv1.AgentCredential_AGENT_CREDENTIAL_ENVIRONMENT_KEY, c.ClaudeCodeCredentials.GetEnvironmentKey())
-		return sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, m, true
-	case *sandrunv1.UpdateAgentIntegrationRequest_ClaudeCodeCredentials:
-		put(sandrunv1.AgentCredential_AGENT_CREDENTIAL_ENVIRONMENT_KEY, c.ClaudeCodeCredentials.GetEnvironmentKey())
-		return sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, m, true
 	case *sandrunv1.CreateAgentIntegrationRequest_CursorCredentials:
 		put(sandrunv1.AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY, c.CursorCredentials.GetServiceAccountApiKey())
 		return sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, m, true
@@ -404,8 +403,8 @@ func (h *Handler) CreateAgentIntegration(ctx context.Context, req *connect.Reque
 			return err
 		}
 		vendor := m.GetVendor()
-		if len(Credentials(vendor)) == 0 {
-			return api.ErrInvalidf("invalid vendor: must be one of CLAUDE_CODE, CURSOR, OPENAI_CODEX and DEVIN")
+		if len(Credentials(vendor)) == 0 || Retired(vendor) {
+			return api.ErrInvalidf("invalid vendor: must be one of CURSOR, OPENAI_CODEX and DEVIN")
 		}
 		if err := api.ValidateName("name", m.GetName(), maxNameLength); err != nil {
 			return err
@@ -561,6 +560,9 @@ func (h *Handler) UpdateAgentIntegration(ctx context.Context, req *connect.Reque
 		}
 		if err != nil {
 			return err
+		}
+		if Retired(in.Vendor) {
+			return api.ErrPrecondition("SandRun no longer runs Claude Code sessions; delete this agent integration")
 		}
 		var setName, setSettings, setCredentials bool
 		message := m.ProtoReflect()

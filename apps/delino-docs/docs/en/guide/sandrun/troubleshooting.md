@@ -41,7 +41,7 @@ No device can run the profile, also when it is idle. The usual causes are:
 SandRun tried three times. The console does not show the detailed cause. Create a sandbox from the same source in OwnSand, and check these items:
 
 1. The image has all [tools for this type of work](/guide/sandrun/images). The Linux base image with only BusyBox cannot run GitHub Actions jobs or agent sessions.
-2. The sandbox can connect to the internet, and can download from `github.com`, `claude.ai`, `cursor.com` or `cli.devin.ai`.
+2. The sandbox can connect to the internet, and can download from `github.com`, `cursor.com` or `cli.devin.ai`.
 3. The disk of the profile is at least as large as the disk of the template, and has space for the runner program.
 4. For dev sessions, the workspace path is not the path of an existing file.
 5. For an OwnSand template, the template still exists.
@@ -63,7 +63,6 @@ SandRun tried three times. The console does not show the detailed cause. Create 
 | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | No request appears for a session                                 | The integration has no runner profile, the OwnSand link is not active, the credential is not valid, or the pool or outpost name is not correct. Check them, and enter the credential again. |
 | `invalid guest_os: no guest OS is verified for OPENAI_CODEX yet` | OpenAI Codex is not available in this version.                                                                                                                                              |
-| Claude Code requests end with **Expired**                        | No runner was ready in 15 minutes. Add capacity, increase the priority, or set a warm count.                                                                                                |
 | The session starts, but cannot clone the repository              | The image has no Git credential for the private repository. See the section of your vendor in [Agent sessions](/guide/sandrun/agent-sessions).                                              |
 | **Runner lost** during a session                                 | The sandbox reached a time limit, or the agent program stopped. Examine the end reason of the runner.                                                                                       |
 | You cannot delete the integration                                | A runner profile still uses it, or a session is still active.                                                                                                                               |

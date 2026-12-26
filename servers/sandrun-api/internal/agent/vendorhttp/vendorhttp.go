@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package vendorhttp is the HTTP client that the agent vendor adapters
-// (Cursor, Devin, and later Claude Code and OpenAI Codex) share: JSON
+// (Cursor, Devin and OpenAI Codex) share: JSON
 // requests and responses, Server-Sent Event streams, a base URL per vendor
 // (the production origin, or an httptest server in tests) and typed status
 // errors.

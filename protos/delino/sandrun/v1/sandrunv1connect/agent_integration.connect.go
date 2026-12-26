@@ -61,7 +61,9 @@ type AgentIntegrationServiceClient interface {
 	GetAgentIntegration(context.Context, *connect.Request[v1.GetAgentIntegrationRequest]) (*connect.Response[v1.GetAgentIntegrationResponse], error)
 	// List integrations without credentials.
 	ListAgentIntegrations(context.Context, *connect.Request[v1.ListAgentIntegrationsRequest]) (*connect.Response[v1.ListAgentIntegrationsResponse], error)
-	// Change the name or settings, or replace credentials.
+	// Change the name or settings, or replace credentials. Fails with
+	// `failed_precondition` for a CLAUDE_CODE integration, which only
+	// DeleteAgentIntegration can change.
 	UpdateAgentIntegration(context.Context, *connect.Request[v1.UpdateAgentIntegrationRequest]) (*connect.Response[v1.UpdateAgentIntegrationResponse], error)
 	// Delete an integration. Fails with `failed_precondition` while a runner
 	// profile names it, while SandRun holds a vendor claim of it, or while a
@@ -157,7 +159,9 @@ type AgentIntegrationServiceHandler interface {
 	GetAgentIntegration(context.Context, *connect.Request[v1.GetAgentIntegrationRequest]) (*connect.Response[v1.GetAgentIntegrationResponse], error)
 	// List integrations without credentials.
 	ListAgentIntegrations(context.Context, *connect.Request[v1.ListAgentIntegrationsRequest]) (*connect.Response[v1.ListAgentIntegrationsResponse], error)
-	// Change the name or settings, or replace credentials.
+	// Change the name or settings, or replace credentials. Fails with
+	// `failed_precondition` for a CLAUDE_CODE integration, which only
+	// DeleteAgentIntegration can change.
 	UpdateAgentIntegration(context.Context, *connect.Request[v1.UpdateAgentIntegrationRequest]) (*connect.Response[v1.UpdateAgentIntegrationResponse], error)
 	// Delete an integration. Fails with `failed_precondition` while a runner
 	// profile names it, while SandRun holds a vendor claim of it, or while a

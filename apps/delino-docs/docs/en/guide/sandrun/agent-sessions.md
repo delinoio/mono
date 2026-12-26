@@ -2,20 +2,22 @@
 
 SandRun runs cloud sessions of coding agents on your devices. The agent service of the vendor still controls the session and calls the model. The commands, the file changes and the repository are in a sandbox on your device.
 
-SandRun supports Claude Code, Cursor and Devin on Linux and macOS guests. OpenAI Codex is not available: the console lists it, but you cannot save a runner profile for it.
+SandRun supports Cursor and Devin on Linux and macOS guests. OpenAI Codex is not available: the console lists it, but you cannot save a runner profile for it.
+
+SandRun no longer runs Claude Code sessions. If you have a Claude Code integration, delete its runner profiles and then the integration, and revoke the environment key at Claude.
 
 To let an agent on your own computer use another system, you do not need this page. Use the [MCP server](/guide/sandrun/mcp).
 
 ## Requirements of each vendor
 
-| Item                    | Claude Code                                                                                         | Cursor                                                                    | Devin                                                     |
-| ----------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Vendor feature          | [Self-hosted environments](https://code.claude.com/docs/en/self-hosted-environments), a public beta | [Self-hosted pools](https://cursor.com/docs/cloud-agent/self-hosted/pool) | [Outposts](https://docs.devin.ai/cloud/outposts/overview) |
-| Vendor plan             | Team or Enterprise                                                                                  | Enterprise                                                                | Pro, Max or Teams                                         |
-| Vendor role             | Owner                                                                                               | Team admin                                                                | Account admin, or a role with Outposts write              |
-| Credentials for SandRun | Environment key                                                                                     | Service account API key                                                   | API token and outpost token                               |
-| Setting in SandRun      | —                                                                                                   | Name of the pool                                                          | Name of the outpost                                       |
-| Program in the runner   | `claude`                                                                                            | `agent`                                                                   | `devin`                                                   |
+| Item                    | Cursor                                                                    | Devin                                                     |
+| ----------------------- | ------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Vendor feature          | [Self-hosted pools](https://cursor.com/docs/cloud-agent/self-hosted/pool) | [Outposts](https://docs.devin.ai/cloud/outposts/overview) |
+| Vendor plan             | Enterprise                                                                | Pro, Max or Teams                                         |
+| Vendor role             | Team admin                                                                | Account admin, or a role with Outposts write              |
+| Credentials for SandRun | Service account API key                                                   | API token and outpost token                               |
+| Setting in SandRun      | Name of the pool                                                          | Name of the outpost                                       |
+| Program in the runner   | `agent`                                                                   | `devin`                                                   |
 
 Vendor plans and prices can change. Check the documentation of the vendor.
 
@@ -38,32 +40,6 @@ The steps are the same for each vendor. First prepare the vendor as the sections
 4. Start a session at the vendor. The **Requests** page shows a request of the kind **Agent session**.
 
 SandRun accepts sessions only while the integration has a runner profile and the OwnSand link is **Active**. If an integration has more than one profile, all sessions go to the oldest profile. To use different sizes or systems, create one environment, pool or outpost for each, with one integration for each.
-
-## Claude Code
-
-Prepare Claude Code:
-
-1. An owner of the Claude organization opens the [Cloud environments page](https://claude.ai/admin-settings/cloud-environments) and turns on **Allow self-hosted environments**.
-2. Under **Self-hosted environments**, select **New** and enter a name.
-3. Select **Copy environment key**. Claude shows the key once. The key expires 365 days after its creation.
-
-In SandRun, create an integration with the vendor Claude Code and the **Environment key**.
-
-To start a session, open [claude.ai/code](https://claude.ai/code) and select your environment. Sessions from the mobile and desktop apps, from scheduled tasks and from `claude --cloud` also work.
-
-**Repositories.** The runner clones the repository over HTTPS. SandRun gives the runner no Git credential. Public repositories work without more setup. For a private repository, or to push, the image must supply a credential that works without a prompt, for example a credential helper. The image must also have a Git identity:
-
-```sh
-git config --system user.name "Claude"
-git config --system user.email "noreply@anthropic.com"
-```
-
-**Limits.**
-
-- Windows guests are not supported by Claude Code.
-- A session request is valid for 15 minutes. If no runner is ready in this time, the request ends with **Expired**, and Claude Code sends a new one. Set a **Warm count** or a high priority if this occurs frequently.
-- After 30 minutes without activity, the runner ends. The next message of the user starts a new runner.
-- The runner stops 5 minutes before the **Maximum TTL** of the profile, so that the session can continue in a new runner.
 
 ## Cursor
 
@@ -117,11 +93,10 @@ You can delete an integration only when no runner profile uses it. Delete the pr
 
 The agent and all code that it runs are in the sandbox. They can read the credential that SandRun gives to the runner:
 
-| Vendor      | Credential in the sandbox         | Credential that stays in SandRun |
-| ----------- | --------------------------------- | -------------------------------- |
-| Claude Code | A credential for this one session | Environment key                  |
-| Cursor      | The service account API key       | —                                |
-| Devin       | The outpost token                 | API token                        |
+| Vendor | Credential in the sandbox   | Credential that stays in SandRun |
+| ------ | --------------------------- | -------------------------------- |
+| Cursor | The service account API key | —                                |
+| Devin  | The outpost token           | API token                        |
 
 **Warning:** For Cursor and Devin, code in a session can read a credential that connects workers to your pool or outpost. Use a separate service account and a separate outpost for SandRun, with the smallest possible permissions.
 

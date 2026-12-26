@@ -34,7 +34,7 @@ func TestIntegrationUpdateVendorSettingsFlags(t *testing.T) {
 	}{
 		{name: "cursor rejects outpost", vendor: cursor, flags: []string{"--outpost-name", "outpost", "--credentials-stdin"}, wantErr: "--outpost-name applies only to devin"},
 		{name: "devin rejects pool", vendor: devin, flags: []string{"--pool-name", "pool", "--credentials-stdin"}, wantErr: "--pool-name applies only to cursor"},
-		{name: "claude rejects pool", vendor: claude, flags: []string{"--pool-name="}, wantErr: "--pool-name applies only to cursor"},
+		{name: "claude rejects every update", vendor: claude, flags: []string{"--name", "new"}, wantErr: "SandRun no longer runs Claude Code sessions"},
 		{name: "nothing to update", vendor: cursor, wantErr: "nothing to update"},
 		{name: "cursor pool", vendor: cursor, flags: []string{"--pool-name", "pool"}, want: &sandrunv1.UpdateAgentIntegrationRequest{
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"settings"}},
@@ -80,6 +80,7 @@ func TestIntegrationCreateVendorSettingsFlags(t *testing.T) {
 		{name: "devin rejects pool", vendor: "devin", flags: []string{"--pool-name", "pool"}, wantErr: "--pool-name applies only to cursor"},
 		{name: "codex rejects outpost", vendor: "openai-codex", flags: []string{"--outpost-name="}, wantErr: "--outpost-name applies only to devin"},
 		{name: "cursor rejects both flags", vendor: "cursor", flags: []string{"--pool-name", "pool", "--outpost-name", "outpost"}, wantErr: "--outpost-name applies only to devin"},
+		{name: "claude code is not a vendor", vendor: "claude-code", wantErr: "vendor"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newIntegrationFixture(t, sandrunv1.AgentVendor_AGENT_VENDOR_UNSPECIFIED)

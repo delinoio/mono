@@ -1582,7 +1582,7 @@ describe("runner profile form", () => {
   });
 
   test.each([GuestOs.LINUX, GuestOs.MACOS])(
-    "accepts guest OS %s for Claude Code",
+    "rejects guest OS %s for a stored Claude Code integration",
     (guestOs) => {
       const claude = {
         ...emptyProfileForm(),
@@ -1593,21 +1593,21 @@ describe("runner profile form", () => {
       };
       expect(
         profileErrors(claude, AgentVendor.CLAUDE_CODE).guestOs,
-      ).toBeUndefined();
+      ).toBeDefined();
     },
   );
 
   // The generic Windows rule runs before the vendor allowlist, so Windows is
-  // asserted by its own message and not as a Claude Code vendor error.
-  test("rejects Windows for Claude Code with the generic Windows error", () => {
-    const claude = {
+  // asserted by its own message and not as a vendor error.
+  test("rejects Windows for Cursor with the generic Windows error", () => {
+    const cursor = {
       ...emptyProfileForm(),
-      name: "claude",
+      name: "cursor",
       workloadKind: WorkloadKind.AGENT_SESSION,
       agentIntegrationId: "i1",
       guestOs: GuestOs.WINDOWS,
     };
-    expect(profileErrors(claude, AgentVendor.CLAUDE_CODE)).toEqual({
+    expect(profileErrors(cursor, AgentVendor.CURSOR)).toEqual({
       guestOs:
         "Windows runner profiles are not supported yet. Select Linux or macOS.",
     });

@@ -360,17 +360,6 @@ type NewRequest struct {
 	PoolKey string
 	// RequestID is the ID of the new request; empty selects a new UUID v7.
 	RequestID string
-	// QueueTime is when the demand reached SandRun, when that is earlier
-	// than the insert of the request (for example, the Claude Code spawn
-	// request that waited in intake). Zero, or a time after the insert,
-	// selects the insert time. It becomes the queue time of the request.
-	QueueTime time.Time
-	// MaxQueueWait, when greater than zero, caps the queue wait of this
-	// request (for example, the lifetime of a Claude Code work order). The
-	// cap runs from QueueTime, so time that the demand already spent before
-	// the insert counts. The profile's maximum queue wait still runs from the
-	// insert; the earlier deadline of the two applies.
-	MaxQueueWait time.Duration
 }
 
 // CreateRequest creates a QUEUED request in tx, or returns the existing
@@ -389,16 +378,7 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 		key = id
 	}
 	now := e.svc.NowUTC()
-	queueTime := now
-	if !n.QueueTime.IsZero() && n.QueueTime.Before(now) {
-		queueTime = n.QueueTime.UTC()
-	}
 	deadline := now.Add(p.MaxQueueWait)
-	if n.MaxQueueWait > 0 {
-		if capped := queueTime.Add(n.MaxQueueWait); capped.Before(deadline) {
-			deadline = capped
-		}
-	}
 	var pool any
 	if n.PoolKey != "" {
 		pool = n.PoolKey
@@ -411,10 +391,10 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 	}
 	r, err := scanRequest(tx.QueryRow(ctx, `INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key, state, priority,
 		queue_time, queue_deadline, owner_user_id, label, pool_key, dev_profile_name, dev_guest_os, dev_workspace_path, create_time, update_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $17, $10, $11, $12, $13, $14, $15, $16, $9, $9)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $9, $9)
 		ON CONFLICT (organization_id, source, source_key) DO NOTHING RETURNING `+requestColumns,
 		id, p.OrganizationID, p.ID, int16(p.Kind), int16(n.Source), key, int16(reqQueued), int16(p.Priority),
-		now, deadline, n.OwnerUserID, n.Label, pool, devName, devGuest, devWorkspace, queueTime))
+		now, deadline, n.OwnerUserID, n.Label, pool, devName, devGuest, devWorkspace))
 	if errors.Is(err, pgx.ErrNoRows) {
 		existing, err := scanRequest(tx.QueryRow(ctx, "SELECT "+requestColumns+" FROM requests WHERE organization_id = $1 AND source = $2 AND source_key = $3",
 			p.OrganizationID, int16(n.Source), key))
@@ -429,7 +409,7 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 
 // endRequestTx ends an open request of tx. It returns the ended request, or
 // nil when the request was already terminal. It queues telemetry for commit
-// and clears the stored work order. Call releaseClaim after commit when
+// and clears a work order that an earlier release stored. Call releaseClaim after commit when
 // the request ended before a runner took its work.
 func (e *Engine) endRequestTx(ctx context.Context, tx pgx.Tx, id string, end RequestEnd) (*Request, sandrunv1.RequestState, error) {
 	r, err := e.LockRequest(ctx, tx, id)
@@ -463,16 +443,6 @@ func (e *Engine) EndRequestTx(ctx context.Context, tx pgx.Tx, id string, end Req
 // a source reports that the work completed). It returns nil when the
 // request was already terminal. A runner of the request is not changed.
 func (e *Engine) EndRequest(ctx context.Context, orgID, id string, end RequestEnd) (*Request, error) {
-	return e.endRequest(ctx, orgID, id, end, true)
-}
-
-// EndAgentRequestForClaimPoller ends a request within the caller's context.
-// The agent claim poller releases the held claim after the transaction commits.
-func (e *Engine) EndAgentRequestForClaimPoller(ctx context.Context, orgID, id string, end RequestEnd) (*Request, error) {
-	return e.endRequest(ctx, orgID, id, end, false)
-}
-
-func (e *Engine) endRequest(ctx context.Context, orgID, id string, end RequestEnd, releaseClaim bool) (*Request, error) {
 	var out *Request
 	var prev sandrunv1.RequestState
 	err := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -486,7 +456,7 @@ func (e *Engine) endRequest(ctx context.Context, orgID, id string, end RequestEn
 	if err != nil {
 		return nil, err
 	}
-	if releaseClaim && out != nil && prev != reqRunning {
+	if out != nil && prev != reqRunning {
 		e.releaseClaim(context.WithoutCancel(ctx), out)
 	}
 	e.Kick(orgID)

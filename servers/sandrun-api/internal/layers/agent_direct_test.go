@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude/claudefake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex/codexfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
@@ -47,8 +45,7 @@ func directAdmissionSession(t *testing.T, database *db.DB) *pgx.Conn {
 }
 
 // holdDirectAdmission pauses the first transaction at commit, after it has
-// written the request, claim and any work order. A Claude hook can also ask
-// the fixture to fail the commit so another hook must create the request.
+// written the request and the claim.
 func holdDirectAdmission(t *testing.T, database *db.DB) heldTx {
 	t.Helper()
 	conn := directAdmissionSession(t, database)
@@ -59,9 +56,6 @@ func holdDirectAdmission(t *testing.T, database *db.DB) heldTx {
 		BEGIN
 			IF NEW.vendor_request_id = TG_ARGV[0] THEN
 				PERFORM pg_advisory_xact_lock(42);
-				IF NEW.demand_marker = 'rollback' THEN
-					RAISE EXCEPTION 'fixture failed direct admission at commit';
-				END IF;
 			END IF;
 			RETURN NULL;
 		END;
@@ -107,7 +101,7 @@ func observeDirectAdmission(ctx context.Context, observer *pgx.Conn, blockerPID 
 	}
 }
 
-// waitForDirectAdmission waits for a lock waiter. A hook or delivery worker
+// waitForDirectAdmission waits for a lock waiter. A delivery worker
 // sends its error to setupErrs (nil for no workers); the wait then ends at
 // once and the test reports that error instead of timing out.
 func waitForDirectAdmission(t *testing.T, observer *pgx.Conn, blockerPID int32, query string, setupErrs <-chan error) int32 {
@@ -163,132 +157,6 @@ func directAdmissionResult[T any](t *testing.T, done <-chan T, description strin
 		t.Fatal(err)
 	}
 	return result
-}
-
-// claudeHookResult is the outcome of one Claude spawn-runner hook worker.
-// err is a fixture setup error; the hook did not run when it is set.
-type claudeHookResult struct {
-	code    int
-	message string
-	err     error
-}
-
-// startClaudeHook runs run in a goroutine that hooks joins. The worker never
-// fails the test. It always sends one result, with the setup error in err,
-// so a test goroutine that took the early notification on setupErrs, or
-// that only receives the result, still finds the error. It then sends the
-// error to setupErrs, without blocking, so a test goroutine that waits for a
-// lock the hook never reached can select on it.
-func startClaudeHook(hooks *sync.WaitGroup, setupErrs chan<- error, run func() (int, string, error)) <-chan claudeHookResult {
-	done := make(chan claudeHookResult, 1)
-	hooks.Go(func() {
-		defer close(done)
-		code, message, err := run()
-		done <- claudeHookResult{code: code, message: message, err: err}
-		if err != nil {
-			select {
-			case setupErrs <- err:
-			default:
-			}
-		}
-	})
-	return done
-}
-
-// receiveClaudeHook waits for a hook result and returns the setup error of
-// the worker whether the test goroutine finds it on setupErrs or in the result.
-func receiveClaudeHook(done <-chan claudeHookResult, description string, setupErrs <-chan error) (claudeHookResult, error) {
-	r, err := receiveDirectAdmission(done, description, setupErrs)
-	if err != nil {
-		return claudeHookResult{}, err
-	}
-	if r.err != nil {
-		return claudeHookResult{}, directAdmissionWorkerError(description, r.err)
-	}
-	return r, nil
-}
-
-// claudeHookOutcome waits for a hook result and fails the test with the
-// worker setup error, from either channel, instead of a result without a code.
-func claudeHookOutcome(t *testing.T, done <-chan claudeHookResult, description string, setupErrs <-chan error) claudeHookResult {
-	t.Helper()
-	r, err := receiveClaudeHook(done, description, setupErrs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
-func TestClaudeDirectAdmission(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"commit", "rollback"} {
-		t.Run(name, func(t *testing.T) {
-			// Two matching hooks wait while the unrelated hook needs its own transaction.
-			w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, 0, testenv.WithPoolCapacityAtLeast(t, 3))
-			w.full()
-			proc := w.proc(t)
-			var hooks sync.WaitGroup
-			t.Cleanup(hooks.Wait)
-			holder := holdDirectAdmission(t, w.env.DB)
-			observer := directAdmissionSession(t, w.env.DB)
-			// Workers never fail the test; they send fixture setup errors here.
-			setupErrs := make(chan error, 3)
-			spawn := func(orderID, reason string) <-chan claudeHookResult {
-				return startClaudeHook(&hooks, setupErrs, func() (int, string, error) {
-					return proc.SpawnErr(claudefake.Spawn{
-						OrderID: orderID, SessionID: "session_concurrent", Reason: reason, WorkOrder: claudeWorkOrder,
-					})
-				})
-			}
-			first := spawn(concurrentDemandID, name)
-			firstPID := waitForDirectAdmission(t, observer, holder.pid, "commit", setupErrs)
-			second := spawn(concurrentDemandID, "redelivery")
-			waitForDirectAdmission(t, observer, firstPID, "SELECT pg_advisory_xact_lock(", setupErrs)
-
-			// A different order in the same organization and profile can
-			// finish while both calls for the shared order are waiting.
-			other := claudeHookOutcome(t, spawn("other_order", "session_created"), "the unrelated hook", setupErrs)
-			if other.code != 0 || !strings.Contains(other.message, "queued") {
-				t.Fatalf("unrelated hook = %+v, want a queued request", other)
-			}
-			select {
-			case <-first:
-				t.Fatal("the first hook finished before the unrelated hook")
-			case <-second:
-				t.Fatal("the second hook finished before the unrelated hook")
-			default:
-			}
-			requireDirectAdmissionRows(t, observer, w.agentWorld, 1, 1)
-
-			holder.commit()
-			a := claudeHookOutcome(t, first, "the first hook", setupErrs)
-			b := claudeHookOutcome(t, second, "the second hook", setupErrs)
-			if name == "rollback" {
-				if a.code != 1 || b.code != 0 || !strings.Contains(b.message, "queued") {
-					t.Fatalf("hook results = %+v and %+v, want retry and queued", a, b)
-				}
-			} else if a.code != 0 || !strings.Contains(a.message, "queued") || b.code != 0 || !strings.Contains(b.message, "already") {
-				t.Fatalf("hook results = %+v and %+v, want queued and duplicate", a, b)
-			}
-			requireDirectAdmissionRows(t, observer, w.agentWorld, 2, 2)
-			req := w.requestBySource(t, concurrentDemandID)
-			// The stored and duplicate results must both name the same request.
-			want := 2
-			if name == "rollback" {
-				want = 1
-			}
-			got := 0
-			for line := range strings.SplitSeq(w.env.Logs.String(), "\n") {
-				if strings.Contains(line, `"msg":"claude_spawn_request"`) &&
-					strings.Contains(line, `"request_id":"`+req.GetRequestId()+`"`) {
-					got++
-				}
-			}
-			if got != want {
-				t.Fatalf("hook results naming request %s = %d, want %d", req.GetRequestId(), got, want)
-			}
-		})
-	}
 }
 
 func TestCodexDirectAdmission(t *testing.T) {

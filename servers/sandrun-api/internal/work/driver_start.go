@@ -231,17 +231,6 @@ func (e *Engine) stepPreparing(ctx context.Context, client ownsandclient.Client,
 		return e.retryGuestRead(ctx, r, err)
 	}
 	if err := a.Prepare(ctx, g); err != nil {
-		if errors.Is(err, ErrPreparationExpired) {
-			_, err := e.EndAgentRequestForClaimPoller(ctx, g.Request.OrganizationID, g.Request.ID, RequestEnd{
-				State: reqExpired, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT,
-			})
-			if err != nil {
-				e.svc.Logger.WarnContext(ctx, "request_update_failed", slog.String("request_id", g.Request.ID), slog.Any("error", err))
-				return e.timing.SandboxPoll
-			}
-			// The next driver pass cleans up the runner of the ended request.
-			return 0
-		}
 		if ctx.Err() == nil {
 			e.svc.Logger.WarnContext(ctx, "runner_prepare_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
 			return e.failStart(ctx, r, "prepare_failed")
@@ -275,17 +264,6 @@ func (e *Engine) stepStart(ctx context.Context, client ownsandclient.Client, r *
 	g, err := e.guest(ctx, client, r, false)
 	if err != nil {
 		return e.retryGuestRead(ctx, r, err)
-	}
-	if r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION {
-		req, err := e.storedCreateRequest(ctx, r.ID)
-		if err == nil {
-			err = req.GetMaxTtl().CheckValid()
-		}
-		if err != nil {
-			e.svc.Logger.WarnContext(ctx, "runner_create_request_load_failed", slog.String("runner_id", r.ID), slog.Any("error", err))
-		} else {
-			g.SandboxMaxTTL = req.GetMaxTtl().AsDuration()
-		}
 	}
 	switch {
 	case r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB:

@@ -34,7 +34,6 @@ The commands, output and files of dev sessions go through the SandRun service to
 | Credential                      | Who can read it                                                                          |
 | ------------------------------- | ---------------------------------------------------------------------------------------- |
 | OwnSand API key                 | Nobody, after you save it. SandRun uses it to create sandboxes. It is never in a runner. |
-| Claude Code environment key     | Nobody. A runner gets a credential for only one session.                                 |
 | Devin API token                 | Nobody. It is never in a runner.                                                         |
 | Cursor service account API key  | Code in a Cursor session                                                                 |
 | Devin outpost token             | Code in a Devin session                                                                  |
@@ -55,7 +54,7 @@ A dev session gets no credential from SandRun. It contains only what you copy or
 2. Do not save credentials in templates. All work that uses the template can read them.
 3. Use short expiry times for personal API keys, and one key for each program.
 4. Do not run jobs for public repositories, unless you accept that a fork can run code on your devices. See [GitHub Actions](/guide/sandrun/github-actions).
-5. For Claude Code, Cursor and Devin, limit who can start sessions in the settings of the vendor.
+5. For Cursor and Devin, limit who can start sessions in the settings of the vendor.
 6. Read the [audit events](/guide/sandrun/organization) regularly.
 
 ## Replace a credential

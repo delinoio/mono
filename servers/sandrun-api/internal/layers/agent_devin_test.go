@@ -450,7 +450,7 @@ func TestDevinClaimLossAfterRequestEnds(t *testing.T) {
 			fake.AddSession(sid, true)
 			id := w.requestBySource(t, sid).GetRequestId()
 			ctx := t.Context()
-			_, err := w.l.Engine.EndAgentRequestForClaimPoller(ctx, w.org.ID, id, work.RequestEnd{
+			_, err := w.endHeldRequest(ctx, id, work.RequestEnd{
 				State:  sandrunv1.RequestState_REQUEST_STATE_CANCELED,
 				Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_USER,
 			})

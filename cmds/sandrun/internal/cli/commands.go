@@ -232,7 +232,7 @@ var (
 		"high": sandrunv1.Priority_PRIORITY_HIGH, "normal": sandrunv1.Priority_PRIORITY_NORMAL, "low": sandrunv1.Priority_PRIORITY_LOW,
 	}
 	vendorValues = map[string]sandrunv1.AgentVendor{
-		"claude-code": sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, "cursor": sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR,
+		"cursor":       sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR,
 		"openai-codex": sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, "devin": sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN,
 	}
 	requestStateValues = map[string]sandrunv1.RequestState{

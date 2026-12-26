@@ -141,7 +141,8 @@ const VENDOR_GUEST_OSES: Readonly<
   Record<Exclude<AgentVendor, AgentVendor.OPENAI_CODEX>, readonly GuestOs[]>
 > = {
   [AgentVendor.UNSPECIFIED]: [],
-  [AgentVendor.CLAUDE_CODE]: [GuestOs.LINUX, GuestOs.MACOS],
+  // SandRun no longer runs Claude Code sessions.
+  [AgentVendor.CLAUDE_CODE]: [],
   [AgentVendor.CURSOR]: [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS],
   [AgentVendor.DEVIN]: [GuestOs.LINUX, GuestOs.MACOS, GuestOs.WINDOWS],
 };

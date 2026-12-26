@@ -1369,8 +1369,8 @@ describe("display name validation", () => {
       method: "UpdateAgentIntegration",
       path: `/orgs/${ACME}/integrations`,
       button: "Edit",
-      row: "claude-team · Claude Code",
-      dialog: "Edit claude-team",
+      row: "cursor-team · Cursor",
+      dialog: "Edit cursor-team",
       label: "Name",
       submit: "Save changes",
     },
@@ -1398,7 +1398,10 @@ describe("display name validation", () => {
       const dialog = screen.getByRole("dialog", scenario.dialog);
       if (scenario.method === "CreateAgentIntegration") {
         await dialog
-          .getByLabel("Environment key", { exact: true })
+          .getByLabel("Cursor self-hosted pool name", { exact: true })
+          .fill("fixture-pool");
+        await dialog
+          .getByLabel("Service account API key", { exact: true })
           .fill("fixture-key");
       }
       const input = dialog.getByLabel(scenario.label, { exact: true });
@@ -4623,7 +4626,7 @@ describe("integrations", () => {
         ).toBeFocused();
       }
       await expect(screen.getByText("acme-robotics · Active")).toBeVisible();
-      await expect(screen.getByText("claude-team · Claude Code")).toBeVisible();
+      await expect(screen.getByText("cursor-team · Cursor")).toBeVisible();
       await app.screenshot(`integration-member-${opening.mutation}`);
 
       await refreshRole(Role.ADMIN);
@@ -4665,12 +4668,16 @@ describe("integrations", () => {
     );
     await integration.getByLabel("Name").tap();
     await browser.keyboard.type("first-integration");
-    await integration.getByLabel("Environment key", { exact: true }).tap();
+    await integration
+      .getByLabel("Cursor self-hosted pool name", { exact: true })
+      .tap();
+    await browser.keyboard.type("fixture-pool");
+    await integration
+      .getByLabel("Service account API key", { exact: true })
+      .tap();
     await browser.keyboard.type("fixture-key");
     await integration.getByRole("button", "Create integration").tap();
-    await expect(
-      screen.getByText("first-integration · Claude Code"),
-    ).toBeVisible();
+    await expect(screen.getByText("first-integration · Cursor")).toBeVisible();
     await waitForDialogExit(browser);
 
     await screen.getByRole("link", "Runner profiles").tap();
@@ -4680,7 +4687,7 @@ describe("integrations", () => {
     await screen.getByRole("option", "Agent session").tap();
     await profile.getByRole("combobox", "Agent integration").tap();
     await expect(
-      screen.getByRole("option", "first-integration (Claude Code)"),
+      screen.getByRole("option", "first-integration (Cursor)"),
     ).toBeVisible();
   });
 
@@ -4692,7 +4699,7 @@ describe("integrations", () => {
     const longName = "W".repeat(64);
     const list = screen.getByRole("list", "Agent integrations");
     const measureTitle = async (name: string) => {
-      const titleText = `${name} · Claude Code`;
+      const titleText = `${name} · Cursor`;
       await expect(list.getByText(titleText, { exact: true })).toBeVisible();
       return browser.evaluate(
         ({ name, titleText }) => {
@@ -4775,10 +4782,10 @@ describe("integrations", () => {
     await app.open(`/orgs/${ACME}/integrations`);
     const shortRow = list
       .getByRole("listitem")
-      .filter({ hasText: "claude-team · Claude Code" });
+      .filter({ hasText: "cursor-team · Cursor" });
     await expect(shortRow.getByRole("button", "Edit")).toBeVisible();
     await expect(shortRow.getByRole("button", "Delete")).toBeVisible();
-    const short = await measureTitle("claude-team");
+    const short = await measureTitle("cursor-team");
     expect(short.titleLines).toBe(1);
     expect(short.titleFits).toBe(true);
 
@@ -4792,7 +4799,10 @@ describe("integrations", () => {
       const create = screen.getByRole("dialog", "Create an agent integration");
       await create.getByLabel("Name", { exact: true }).fill(longName);
       await create
-        .getByLabel("Environment key", { exact: true })
+        .getByLabel("Cursor self-hosted pool name", { exact: true })
+        .fill("fixture-pool");
+      await create
+        .getByLabel("Service account API key", { exact: true })
         .fill("fixture-key");
       await create.getByRole("button", "Create integration").tap();
       await expect(create).toBeHidden();
@@ -4809,7 +4819,7 @@ describe("integrations", () => {
 
       const row = list
         .getByRole("listitem")
-        .filter({ hasText: `${longName} · Claude Code` });
+        .filter({ hasText: `${longName} · Cursor` });
       const edit = screen.getByRole("dialog", `Edit ${longName}`);
       await row.getByRole("button", "Edit", { exact: true }).tap();
       await expect(edit.getByLabel("Name", { exact: true })).toHaveValue(
@@ -4834,7 +4844,7 @@ describe("integrations", () => {
     expect(member.documentFits, "member: document fits").toBe(true);
     const memberRow = list
       .getByRole("listitem")
-      .filter({ hasText: `${longName} · Claude Code` });
+      .filter({ hasText: `${longName} · Cursor` });
     await expect(
       memberRow.getByRole("button", "Edit", { exact: true }),
     ).toHaveCount(0);
@@ -4899,16 +4909,16 @@ describe("integrations", () => {
     const integration = screen
       .getByRole("list", "Agent integrations")
       .getByRole("listitem")
-      .filter({ hasText: "claude-team · Claude Code" });
+      .filter({ hasText: "cursor-team · Cursor" });
 
     await integration.getByRole("button", "Edit").tap();
-    await expect(screen.getByRole("dialog", "Edit claude-team")).toBeVisible();
+    await expect(screen.getByRole("dialog", "Edit cursor-team")).toBeVisible();
     await browser.keyboard.press("Escape");
     await waitForDialogExit(browser);
 
     await integration.getByRole("button", "Delete").tap();
     await expect(
-      screen.getByRole("alertdialog", "Delete claude-team?"),
+      screen.getByRole("alertdialog", "Delete cursor-team?"),
     ).toBeVisible();
   });
 
@@ -4922,7 +4932,7 @@ describe("integrations", () => {
     await app.open(`/orgs/${ACME}/integrations`);
     await screen
       .getByRole("listitem")
-      .filter({ hasText: "claude-team" })
+      .filter({ hasText: "cursor-team" })
       .getByRole("button", "Edit")
       .tap();
     await screen.getByLabel("Name").tap();
@@ -4930,12 +4940,12 @@ describe("integrations", () => {
     await browser.keyboard.type("codex-prod");
     await screen.getByRole("button", "Save changes").tap();
 
-    await expect(screen.getByRole("dialog", "Edit claude-team")).toBeVisible();
+    await expect(screen.getByRole("dialog", "Edit cursor-team")).toBeVisible();
     await expect(
       screen.getByText("an agent integration with this name exists"),
     ).toBeVisible();
     await expect(screen.getByText("codex-prod · OpenAI Codex")).toBeVisible();
-    await expect(screen.getByText("claude-team · Claude Code")).toBeVisible();
+    await expect(screen.getByText("cursor-team · Cursor")).toBeVisible();
   });
 
   test("renames an integration without replacing its credentials", async ({
@@ -4949,21 +4959,21 @@ describe("integrations", () => {
     const integrations = screen.getByRole("list", "Agent integrations");
     await integrations
       .getByRole("listitem")
-      .filter({ hasText: "claude-team · Claude Code" })
+      .filter({ hasText: "cursor-team · Cursor" })
       .getByRole("button", "Edit")
       .tap();
-    const dialog = screen.getByRole("dialog", "Edit claude-team");
+    const dialog = screen.getByRole("dialog", "Edit cursor-team");
     await dialog.getByLabel("Name").tap();
     await browser.keyboard.press("ControlOrMeta+A");
-    await browser.keyboard.type("claude-renamed");
+    await browser.keyboard.type("cursor-renamed");
     await dialog.getByRole("button", "Save changes").tap();
 
     await expect(dialog).toBeHidden();
     await expect(
       integrations
         .getByRole("listitem")
-        .filter({ hasText: "claude-renamed · Claude Code" }),
-    ).toContainText("Environment key: Set at");
+        .filter({ hasText: "cursor-renamed · Cursor" }),
+    ).toContainText("Service account API key: Set at");
   });
 
   test("clears Cursor settings, credentials, and errors through a vendor without settings", async ({
@@ -6989,22 +6999,22 @@ describe("runner profiles", () => {
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/profiles`);
     await expect(
-      screen.getByText("Integration: claude-team (Claude Code)"),
+      screen.getByText("Integration: cursor-team (Cursor)"),
     ).toBeVisible();
     await screen.getByRole("button", "Create runner profile").tap();
     await expect(screen.getByLabel("Name")).toBeFocused();
-    await browser.keyboard.type("claude-later");
+    await browser.keyboard.type("cursor-later");
     await screen.getByRole("combobox", "Workload kind").tap();
     await screen.getByRole("option", "Agent session").tap();
     await screen.getByRole("combobox", "Agent integration").tap();
-    await screen.getByRole("option", "claude-team (Claude Code)").tap();
+    await screen.getByRole("option", "cursor-team (Cursor)").tap();
 
     await screen.getByRole("combobox", "Guest OS").tap();
     await screen.getByRole("option", "Linux").tap();
     await screen.getByRole("button", "Create profile").tap();
     await expect(
-      screen.getByRole("listitem").filter({ hasText: "claude-later" }),
-    ).toContainText("Integration: claude-team (Claude Code)");
+      screen.getByRole("listitem").filter({ hasText: "cursor-later" }),
+    ).toContainText("Integration: cursor-team (Cursor)");
   });
 });
 
@@ -7080,7 +7090,10 @@ describe("runner profile integration names", () => {
     );
     await integration.getByLabel("Name", { exact: true }).fill(integrationName);
     await integration
-      .getByLabel("Environment key", { exact: true })
+      .getByLabel("Cursor self-hosted pool name", { exact: true })
+      .fill("fixture-pool");
+    await integration
+      .getByLabel("Service account API key", { exact: true })
       .fill("fixture-key");
     await integration.getByRole("button", "Create integration").tap();
     await expect(integration).toBeHidden();
@@ -7093,7 +7106,7 @@ describe("runner profile integration names", () => {
     await profile.getByRole("combobox", "Workload kind").tap();
     await screen.getByRole("option", "Agent session").tap();
     await profile.getByRole("combobox", "Agent integration").tap();
-    await screen.getByRole("option", `${integrationName} (Claude Code)`).tap();
+    await screen.getByRole("option", `${integrationName} (Cursor)`).tap();
     await profile.getByRole("combobox", "Guest OS").tap();
     await screen.getByRole("option", "Linux").tap();
     await profile.getByRole("button", "Create profile").tap();

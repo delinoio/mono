@@ -209,7 +209,7 @@ func WriteCredential(ctx context.Context, g *work.Guest, value string) (dir stri
 // HomeArg is a program argument that the start script replaces with the
 // guest user's home directory. An argument that starts with HomeArg is the
 // home directory followed by the rest of the argument (for example
-// HomeArg + "/claude-workspace").
+// HomeArg + "/workspace").
 const HomeArg = "\x00home"
 
 // Program is a runner program start.

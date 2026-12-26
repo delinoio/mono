@@ -15,6 +15,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
 )
 
 // Rules of the Runner profiles table of the contract.
@@ -161,8 +162,6 @@ func AgentGuestOSes(vendor sandrunv1.AgentVendor) []sandrunv1.GuestOs {
 func (r Rules) AgentGuestOSes(vendor sandrunv1.AgentVendor) []sandrunv1.GuestOs {
 	all := []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS, sandrunv1.GuestOs_GUEST_OS_WINDOWS}
 	switch vendor {
-	case sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE:
-		return []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS}
 	case sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN:
 		return all
 	case sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX:
@@ -308,6 +307,9 @@ func (rules Rules) Validate(p *Profile, vendor sandrunv1.AgentVendor) error {
 	if p.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION {
 		if p.AgentIntegrationID == "" {
 			return api.ErrInvalidf("invalid agent_integration_id: is required for AGENT_SESSION")
+		}
+		if integration.Retired(vendor) {
+			return api.ErrInvalidf("invalid agent_integration_id: SandRun no longer runs Claude Code sessions")
 		}
 		if !slices.Contains(rules.AgentGuestOSes(vendor), p.GuestOS) {
 			if vendor == sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX {

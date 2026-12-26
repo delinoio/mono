@@ -9,7 +9,7 @@ SandRun is for teams that already own a few machines and want to use all of them
 | Work                | How it starts                                                                     |
 | ------------------- | --------------------------------------------------------------------------------- |
 | GitHub Actions jobs | A workflow job uses the label of a runner profile.                                |
-| Agent sessions      | Claude Code, Cursor or Devin requests a runner for a session.                     |
+| Agent sessions      | Cursor or Devin requests a runner for a session.                                  |
 | Dev sessions        | A member or a coding agent creates a sandbox to build and test on another system. |
 
 ## Concepts
@@ -59,7 +59,7 @@ SandRun does not charge you in this version. OwnSand charges its usual [usage pr
 | Build an image with the tools that your work needs  | [Runner images](/guide/sandrun/images)            |
 | Set resources, time limits and priorities           | [Runner profiles](/guide/sandrun/profiles)        |
 | Run CI jobs                                         | [GitHub Actions](/guide/sandrun/github-actions)   |
-| Run Claude Code, Cursor or Devin                    | [Agent sessions](/guide/sandrun/agent-sessions)   |
+| Run Cursor or Devin                                 | [Agent sessions](/guide/sandrun/agent-sessions)   |
 | Build and test on another system from your computer | [Dev sessions](/guide/sandrun/dev-sessions)       |
 | Let a coding agent use dev sessions                 | [MCP server](/guide/sandrun/mcp)                  |
 | Understand why work waits or ended                  | [Queue and runners](/guide/sandrun/queue)         |

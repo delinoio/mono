@@ -5,7 +5,6 @@ package work
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -46,8 +45,8 @@ type Adapter interface {
 
 	// Prepare runs in PREPARING (lifecycle step 2) when the sandbox is
 	// RUNNING: check the runner program and install it when it is missing,
-	// or (DEV_SESSION) create the workspace. An error other than
-	// ErrPreparationExpired is a start failure.
+	// or (DEV_SESSION) create the workspace. An error is a start
+	// failure.
 	Prepare(ctx context.Context, g *Guest) error
 
 	// Start runs in lifecycle step 3 when the runner has its request (or,
@@ -77,10 +76,6 @@ type Adapter interface {
 	// example to release a Cursor or Devin claim. Errors are logged.
 	ReleaseClaim(ctx context.Context, req *Request) error
 }
-
-// ErrPreparationExpired tells the driver to expire a bound request before
-// guest preparation and clean up its sandbox.
-var ErrPreparationExpired = errors.New("the work order expired before runner preparation")
 
 // RegistrationRemover is an optional interface of an Adapter whose runners
 // have a registration outside OwnSand (GITHUB_JOB: the GitHub runner
@@ -201,11 +196,8 @@ type Guest struct {
 	Request *Request // nil for a runner without a request
 	// Profile is the runner's profile, or nil when it was deleted.
 	Profile *profile.Profile
-	// SandboxMaxTTL is the stored creation-time TTL for an agent session
-	// at Start, or zero if it could not be read.
-	SandboxMaxTTL time.Duration
-	// ProgramExecID is the reserved program exec ID of a Claude Code, Cursor,
-	// OpenAI Codex or Devin start, which the engine reserves before Start.
+	// ProgramExecID is the reserved program exec ID of a Cursor, OpenAI
+	// Codex or Devin start, which the engine reserves before Start.
 	ProgramExecID string
 	// ReserveProgramExec is set for an adapter that reserves the exec ID
 	// itself right before it sends the exec (GITHUB_JOB). It stores the ID

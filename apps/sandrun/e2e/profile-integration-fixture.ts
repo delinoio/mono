@@ -47,7 +47,7 @@ export function recordProfileSaves(base: Transport) {
 
 export function pagedProfileIntegrations(
   base: Transport,
-  mode: "codex" | "claude" | "missing",
+  mode: "codex" | "cursor" | "missing",
 ) {
   const integrations = createClient(AgentIntegrationService, base);
   const updates: UpdateRunnerProfileRequest[] = [];
@@ -82,7 +82,7 @@ export function pagedProfileIntegrations(
               organizationId: request.organizationId,
               agentIntegrationId:
                 token === ""
-                  ? MOCK_IDS.claudeIntegration
+                  ? MOCK_IDS.cursorIntegration
                   : MOCK_IDS.codexIntegration,
             },
             { signal },

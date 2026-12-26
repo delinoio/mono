@@ -30,9 +30,7 @@ type Metrics struct {
 	// webhookDeliveries is sandrun_webhook_deliveries_total.
 	webhookDeliveries metric.Int64Counter
 	vendorWatch       metric.Int64Counter
-	// claudeRestarts is sandrun_claude_orchestrator_restarts_total.
-	claudeRestarts metric.Int64Counter
-	workGauges     atomic.Pointer[workGaugeSource]
+	workGauges        atomic.Pointer[workGaugeSource]
 }
 
 // New creates the instruments with provider; nil selects a no-op provider.
@@ -54,7 +52,6 @@ func New(provider metric.MeterProvider) (*Metrics, error) {
 	m.webhookDeliveries = counter("sandrun_webhook_deliveries", "Webhook deliveries by sender and result.")
 	m.transferBytes = counter("sandrun_dev_session_transfer_bytes", "File bytes that sandrun-api relays for dev sessions, by direction and guest OS.")
 	m.vendorWatch = counter("sandrun_vendor_watch_reconnects", "Reconnects of a vendor watch stream after an error or an unexpected end, by vendor.")
-	m.claudeRestarts = counter("sandrun_claude_orchestrator_restarts", "Restarts of a Claude Code orchestrator child process after it exited or failed to start.")
 	gauge := func(name, help string) metric.Int64ObservableGauge {
 		g, err := meter.Int64ObservableGauge(name, metric.WithDescription(help))
 		errs = append(errs, err)
@@ -174,13 +171,5 @@ func (m *Metrics) WebhookDelivery(sender, result string) {
 func (m *Metrics) VendorWatchReconnect(vendor string) {
 	if m != nil {
 		m.vendorWatch.Add(context.Background(), 1, metric.WithAttributes(attribute.String("vendor", vendor)))
-	}
-}
-
-// ClaudeOrchestratorRestart counts one restart of a Claude Code
-// orchestrator after it exited or failed to start.
-func (m *Metrics) ClaudeOrchestratorRestart() {
-	if m != nil {
-		m.claudeRestarts.Add(context.Background(), 1)
 	}
 }

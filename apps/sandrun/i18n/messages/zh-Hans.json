@@ -195,7 +195,7 @@
   "setup.linkOwnSand.detail": "使用 OwnSand 组织 API 密钥，关联其设备将用于运行您的工作负载的 OwnSand 组织。",
   "setup.linkOwnSand.next": "下一步：关联 OwnSand。",
   "setup.connectWorkSource.title": "连接 GitHub 或创建智能体集成",
-  "setup.connectWorkSource.detail": "安装 SandRun GitHub 应用以运行 GitHub Actions 作业，或添加 Claude Code、Cursor、OpenAI Codex 或 Devin 集成以运行智能体会话。",
+  "setup.connectWorkSource.detail": "安装 SandRun GitHub App 以运行 GitHub Actions 作业，或添加 Cursor、OpenAI Codex 或 Devin 集成以运行智能体会话。",
   "setup.connectWorkSource.next": "下一步：连接 GitHub 或创建智能体集成。",
   "setup.createRunnerProfile.title": "创建运行器配置",
   "setup.createRunnerProfile.detail": "运行器配置定义一种运行器的工作负载、来宾操作系统、资源和优先级。",
@@ -578,7 +578,7 @@
   "integrations.agent.create": "创建智能体集成",
   "integrations.agent.description": "每个智能体集成保存一家编程智能体供应商的账号或资源池信息。每个智能体会话运行器配置指定一个集成。",
   "integrations.agent.empty.title": "暂无智能体集成",
-  "integrations.agent.empty.admin": "为 Claude Code、Cursor、OpenAI Codex 或 Devin 创建集成以运行其会话，或在上方连接 GitHub。",
+  "integrations.agent.empty.admin": "创建 Cursor、OpenAI Codex 或 Devin 集成以运行相应的会话，或在上方连接 GitHub。",
   "integrations.agent.empty.member": "请管理员创建智能体集成。",
   "integrations.agent.settingValue": "{label}：{value}",
   "integrations.agent.credentialState": "{credential}：{state}",
@@ -660,5 +660,6 @@
   "devSessions.quickStart.profileHint": "将 {placeholder} 替换为开发会话配置文件（{link}），或使用 {command} 列出配置文件。",
   "apiKeys.empty.activeLoadedTitle": "已加载页面中没有有效密钥",
   "apiKeys.empty.activeLoadedDescription": "还有更多 API 密钥。请使用下方的“显示更多”加载其余页面，或在上方创建新密钥。",
-  "devSessions.quickStart.profilesLink": "查看运行器配置文件"
+  "devSessions.quickStart.profilesLink": "查看运行器配置文件",
+  "integrations.agent.claudeCodeUnsupported": "SandRun 不再运行 Claude Code 会话。请删除此集成。"
 }

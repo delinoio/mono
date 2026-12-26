@@ -693,7 +693,7 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     window.sandrunAgentIntegrationCycleFixture = fixture;
     return transport;
   }
-  if (mode !== "codex" && mode !== "claude" && mode !== "missing") {
+  if (mode !== "codex" && mode !== "cursor" && mode !== "missing") {
     return omitOrganizationResponse(
       observeDisplayNameWrites(createSettingsMock(options)),
       () => sessionStorage.getItem(OMIT_ORGANIZATION_FIXTURE) === "true",

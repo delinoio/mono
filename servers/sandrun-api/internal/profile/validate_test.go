@@ -211,6 +211,7 @@ func TestValidateRejects(t *testing.T) {
 
 func TestAgentGuestOSes(t *testing.T) {
 	const (
+		retired        = "invalid_argument: invalid agent_integration_id: SandRun no longer runs Claude Code sessions"
 		codexNoGuestOS = "invalid_argument: invalid guest_os: no guest OS is verified for OPENAI_CODEX yet"
 		// Codex profiles accept at most five minutes of queue wait. The
 		// shared dev profile waits ten minutes, so a Codex row that kept it
@@ -224,9 +225,9 @@ func TestAgentGuestOSes(t *testing.T) {
 		// wantErr is the exact error of a rejected row.
 		wantErr string
 	}{
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, linux, true, ""},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, macos, true, ""},
-		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, windows, false, "invalid_argument: invalid guest_os: " + sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE.String() + " does not support " + windows.String()},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, linux, false, retired},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, macos, false, retired},
+		{sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, windows, false, retired},
 		// Cursor and Devin support Linux, macOS and Windows workers.
 		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, linux, true, ""},
 		{sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, macos, true, ""},

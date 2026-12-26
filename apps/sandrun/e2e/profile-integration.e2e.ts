@@ -11,7 +11,7 @@ type Fixtures = WebFixtures & Pick<TestFixtures, "screen">;
 
 async function openIntegrationFixture(
   { app, browser, screen }: Fixtures,
-  mode: "claude" | "missing" | "repeat" | "cycle",
+  mode: "cursor" | "missing" | "repeat" | "cycle",
   page: "profiles" | "integrations",
 ) {
   await app.open("/");
@@ -28,15 +28,15 @@ async function openIntegrationFixture(
 
 async function openProfile(
   fixtures: Fixtures,
-  mode: "claude" | "missing" | "cycle",
+  mode: "cursor" | "missing" | "cycle",
 ) {
   await openIntegrationFixture(fixtures, mode, "profiles");
   const { screen } = fixtures;
   const row = screen
     .getByRole("listitem")
-    .filter({ hasText: "claude-linux ·" });
+    .filter({ hasText: "cursor-linux ·" });
   await row.getByRole("button", "Edit").tap();
-  return screen.getByRole("dialog", "Edit claude-linux");
+  return screen.getByRole("dialog", "Edit cursor-linux");
 }
 
 const activeContinuations = (browser: Browser) =>
@@ -82,10 +82,10 @@ test("blocks profile updates until a failed integration page is retried", async 
   browser,
   screen,
 }) => {
-  const dialog = await openProfile({ app, browser, screen }, "claude");
+  const dialog = await openProfile({ app, browser, screen }, "cursor");
   const save = dialog.getByRole("button", "Save changes");
   const name = dialog.getByLabel("Name");
-  await name.fill("claude-retry");
+  await name.fill("cursor-retry");
   await expect(save).toBeDisabled();
   await submitForm(browser);
   expect(await updateCount(browser)).toBe(0);
@@ -101,11 +101,11 @@ test("blocks profile updates until a failed integration page is retried", async 
 
   await retry.tap();
   await releasePage(browser, (await waitForContinuation(browser)).id);
-  await expect(name).toHaveValue("claude-retry");
+  await expect(name).toHaveValue("cursor-retry");
   await expect(save).toBeEnabled();
   await save.tap();
   await expect(
-    screen.getByText("claude-retry · Agent session · Linux"),
+    screen.getByText("cursor-retry · Agent session · Linux"),
   ).toBeVisible();
   expect(await updateCount(browser)).toBe(1);
 });
@@ -134,7 +134,7 @@ test("releases only the new profile integration continuation after navigation", 
   browser,
   screen,
 }) => {
-  await openIntegrationFixture({ app, browser, screen }, "claude", "profiles");
+  await openIntegrationFixture({ app, browser, screen }, "cursor", "profiles");
   const first = await waitForContinuation(browser);
   await screen.getByRole("link", "Overview", { exact: true }).tap();
   await expect.poll(() => activeContinuations(browser)).toEqual([]);
@@ -145,12 +145,12 @@ test("releases only the new profile integration continuation after navigation", 
   expect(replacement.id).not.toBe(first.id);
   await screen
     .getByRole("listitem")
-    .filter({ hasText: "claude-linux ·" })
+    .filter({ hasText: "cursor-linux ·" })
     .getByRole("button", "Edit")
     .tap();
-  const dialog = screen.getByRole("dialog", "Edit claude-linux");
+  const dialog = screen.getByRole("dialog", "Edit cursor-linux");
   const save = dialog.getByRole("button", "Save changes");
-  await dialog.getByLabel("Name").fill("claude-after-navigation");
+  await dialog.getByLabel("Name").fill("cursor-after-navigation");
   await expect(save).toBeDisabled();
   expect(await activeContinuations(browser)).toEqual([replacement]);
   await app.screenshot("profile-integration-replacement-pending");
@@ -160,7 +160,7 @@ test("releases only the new profile integration continuation after navigation", 
   expect(await activeContinuations(browser)).toEqual([]);
   await save.tap();
   await expect(
-    screen.getByText("claude-after-navigation · Agent session · Linux"),
+    screen.getByText("cursor-after-navigation · Agent session · Linux"),
   ).toBeVisible();
   await app.screenshot("profile-integration-replacement-released");
 });
@@ -194,7 +194,7 @@ for (const mode of ["repeat", "cycle"] as const) {
     const alert = section.getByRole("alert").getByText(incompleteList);
     const list = section.getByRole("list", "Agent integrations");
     const codex = list.getByText("codex-prod · OpenAI Codex");
-    const claude = list.getByText("claude-team · Claude Code");
+    const cursor = list.getByText("cursor-team · Cursor");
     const initialTokens = mode === "repeat" ? ["", "1"] : ["", "1", "2"];
 
     await expect(alert).toBeVisible();
@@ -209,7 +209,7 @@ for (const mode of ["repeat", "cycle"] as const) {
 
     await repairIntegrationList(browser);
     await section.getByRole("button", "Try again").tap();
-    await expect(claude).toHaveCount(1);
+    await expect(cursor).toHaveCount(1);
     await expect(alert).toBeHidden();
     await expect(list.getByRole("listitem")).toHaveCount(2);
     expect(await cycleTokens(browser)).toEqual([
@@ -235,7 +235,7 @@ test("keeps an agent-session profile draft until the integration list recovers f
     );
 
   await expect(alert).toBeVisible();
-  await name.fill("claude-cycle-retry");
+  await name.fill("cursor-cycle-retry");
   await expect(save).toBeDisabled();
   await expect(dialog.getByText(missingIntegration)).toBeHidden();
   await submitForm(browser);
@@ -246,13 +246,13 @@ test("keeps an agent-session profile draft until the integration list recovers f
   await repairIntegrationList(browser);
   await dialog.getByRole("button", "Try again").tap();
   await expect(alert).toBeHidden();
-  await expect(name).toHaveValue("claude-cycle-retry");
+  await expect(name).toHaveValue("cursor-cycle-retry");
   await expect(save).toBeEnabled();
   expect(await cycleTokens(browser)).toEqual(["", "1", "2", "2"]);
   await app.screenshot("profile-integration-token-cycle-recovered");
   await save.tap();
   await expect(
-    screen.getByText("claude-cycle-retry · Agent session · Linux"),
+    screen.getByText("cursor-cycle-retry · Agent session · Linux"),
   ).toBeVisible();
   expect(await updates()).toBe(1);
 });

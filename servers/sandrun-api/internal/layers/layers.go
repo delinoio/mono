@@ -52,9 +52,6 @@ type Options struct {
 	Cursor cursor.Options
 	// Devin configures the Devin vendor (API origin, release grace).
 	Devin devin.Options
-	// Claude configures the Claude Code vendor (binaries, orchestrator
-	// process starter, expected spawn time).
-	Claude claude.Options
 	// Codex configures the OpenAI Codex vendor (API origin, lookup
 	// timeout).
 	Codex codex.Options
@@ -80,7 +77,6 @@ type Layers struct {
 	Agents       *agent.Hub
 	Cursor       *cursor.Vendor
 	Devin        *devin.Vendor
-	Claude       *claude.Vendor
 	Codex        *codex.Vendor
 }
 
@@ -115,7 +111,7 @@ func Extensions(opts Options, out *Layers) []app.Extension {
 			out.Agents = agent.Register(r, out.Engine, out.Integrations, opts.AgentTiming)
 			out.Cursor = cursor.Register(out.Agents, opts.Cursor)
 			out.Devin = devin.Register(out.Agents, opts.Devin)
-			out.Claude = claude.Register(out.Agents, opts.Claude)
+			claude.Register(out.Agents)
 			out.Codex = codex.Register(r, out.Agents, m, opts.Codex)
 			return nil
 		},

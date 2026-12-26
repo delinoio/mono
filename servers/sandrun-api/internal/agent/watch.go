@@ -236,8 +236,7 @@ func (h *Hub) runWatchers(ctx context.Context) error {
 
 // syncWatchers reconciles the running watchers with the desired set. It never
 // waits for a stopping watcher: a vendor watch can take its whole drain budget
-// to return (the Claude orchestrator takes up to 55 seconds), and waiting here
-// would delay the start or update of every unrelated watcher by that time.
+// to return, and waiting here would delay the start or update of every unrelated watcher by that time.
 // A stopped watcher stays in h.draining until it returns. The integration of a
 // draining watcher gets no replacement until then, so one integration never
 // has two watchers; finishWatcher schedules the sync that starts it. Callers
@@ -327,12 +326,8 @@ func (w *Watch) Run(ctx context.Context, session func() error) {
 			continue
 		}
 		delay := b.Next()
-		if rs, ok := w.v.(Restarter); ok {
-			rs.Restarted(ctx, w.Logger, delay, err)
-		} else {
-			w.h.engine.Metrics().VendorWatchReconnect(VendorLabel(w.In.Vendor))
-			w.Logger.WarnContext(ctx, "vendor_watch_reconnect", slog.String("cause", "error"), slog.Duration("backoff", delay), slog.Any("error", err))
-		}
+		w.h.engine.Metrics().VendorWatchReconnect(VendorLabel(w.In.Vendor))
+		w.Logger.WarnContext(ctx, "vendor_watch_reconnect", slog.String("cause", "error"), slog.Duration("backoff", delay), slog.Any("error", err))
 		if backoff.Sleep(ctx, delay) != nil {
 			return
 		}

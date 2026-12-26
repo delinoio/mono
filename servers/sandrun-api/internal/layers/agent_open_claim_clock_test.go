@@ -35,7 +35,7 @@ func TestDevinOpenClaimAfterBackwardsClockStep(t *testing.T) {
 	// The claim of the follow-up sorts behind the claim of the first request.
 	// The release returns the session to the queue, which admits the follow-up.
 	w.env.Clock.Rewind(time.Hour)
-	if _, err := w.l.Engine.EndAgentRequestForClaimPoller(t.Context(), w.org.ID, first, work.RequestEnd{
+	if _, err := w.endHeldRequest(t.Context(), first, work.RequestEnd{
 		State:  sandrunv1.RequestState_REQUEST_STATE_CANCELED,
 		Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE,
 	}); err != nil {
@@ -83,7 +83,7 @@ func TestDevinDeclinedEntryAfterBackwardsClockStep(t *testing.T) {
 	first := w.requestBySource(t, sid).GetRequestId()
 
 	w.env.Clock.Rewind(time.Hour)
-	if _, err := w.l.Engine.EndAgentRequestForClaimPoller(t.Context(), w.org.ID, first, work.RequestEnd{
+	if _, err := w.endHeldRequest(t.Context(), first, work.RequestEnd{
 		State:  sandrunv1.RequestState_REQUEST_STATE_CANCELED,
 		Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE,
 	}); err != nil {

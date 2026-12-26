@@ -49,8 +49,8 @@ import {
 import { can, Permission } from "../roles.ts";
 import { useOpenerFocus } from "../use-opener-focus.ts";
 
+/** The vendors that the form can create and edit. */
 const VENDORS = [
-  AgentVendor.CLAUDE_CODE,
   AgentVendor.CURSOR,
   AgentVendor.OPENAI_CODEX,
   AgentVendor.DEVIN,
@@ -71,15 +71,7 @@ export const VENDOR_CREDENTIALS: Record<
   }[]
 > = {
   [AgentVendor.UNSPECIFIED]: [],
-  [AgentVendor.CLAUDE_CODE]: [
-    {
-      key: "environmentKey",
-      credential: AgentCredential.ENVIRONMENT_KEY,
-      label: "enum.credential.environmentKey",
-      show: "integrations.agent.credential.environmentKeyShow",
-      required: "integrations.agent.credential.environmentKeyRequired",
-    },
-  ],
+  [AgentVendor.CLAUDE_CODE]: [],
   [AgentVendor.CURSOR]: [
     {
       key: "serviceAccountApiKey",
@@ -153,8 +145,6 @@ export function vendorSettings(
   settingName: string,
 ): Settings {
   switch (vendor) {
-    case AgentVendor.CLAUDE_CODE:
-      return { case: "claudeCode", value: {} };
     case AgentVendor.CURSOR:
       return { case: "cursor", value: { poolName: settingName } };
     case AgentVendor.OPENAI_CODEX:
@@ -172,11 +162,6 @@ export function vendorCredentials(
   values: CredentialValues,
 ): Credentials {
   switch (vendor) {
-    case AgentVendor.CLAUDE_CODE:
-      return {
-        case: "claudeCodeCredentials",
-        value: { environmentKey: values.environmentKey ?? "" },
-      };
     case AgentVendor.CURSOR:
       return {
         case: "cursorCredentials",
@@ -344,6 +329,11 @@ export function AgentIntegrationsSection({ admin }: { admin: boolean }) {
                             })}
                           </span>
                         ))}
+                        {i.vendor === AgentVendor.CLAUDE_CODE ? (
+                          <span className="muted">
+                            {t("integrations.agent.claudeCodeUnsupported")}
+                          </span>
+                        ) : null}
                         {i.vendor === AgentVendor.OPENAI_CODEX &&
                         i.webhookUrl !== "" ? (
                           <span>
@@ -365,7 +355,7 @@ export function AgentIntegrationsSection({ admin }: { admin: boolean }) {
                       </div>
                       {admin ? (
                         <div className="list-actions">
-                          {/* An unrecognized vendor has no credential form, so it can only be deleted. */}
+                          {/* A Claude Code integration or an unrecognized vendor has no form, so it can only be deleted. */}
                           {VENDORS.includes(i.vendor) ? (
                             <Button
                               variant={ButtonVariant.Secondary}
@@ -449,7 +439,7 @@ function IntegrationDialog({
   const transport = useTransport();
   const creating = integration === undefined;
   const [vendor, setVendor] = useState(
-    integration?.vendor ?? AgentVendor.CLAUDE_CODE,
+    integration?.vendor ?? AgentVendor.CURSOR,
   );
   const [name, setName] = useState(integration?.name ?? "");
   const initialSetting =

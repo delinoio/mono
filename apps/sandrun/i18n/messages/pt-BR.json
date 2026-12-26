@@ -195,7 +195,7 @@
   "setup.linkOwnSand.detail": "Use uma chave de API da organização do OwnSand cujos dispositivos executam suas tarefas para vinculá-la.",
   "setup.linkOwnSand.next": "Próxima etapa: vincular o OwnSand.",
   "setup.connectWorkSource.title": "Conectar o GitHub ou criar uma integração de agente",
-  "setup.connectWorkSource.detail": "Instale o app do SandRun para GitHub para executar jobs do GitHub Actions ou adicione uma integração com Claude Code, Cursor, OpenAI Codex ou Devin para sessões de agentes.",
+  "setup.connectWorkSource.detail": "Instale o GitHub App do SandRun para executar jobs do GitHub Actions ou adicione uma integração com o Cursor, o OpenAI Codex ou o Devin para executar sessões de agentes.",
   "setup.connectWorkSource.next": "Próxima etapa: conectar o GitHub ou criar uma integração de agente.",
   "setup.createRunnerProfile.title": "Criar um perfil de executor",
   "setup.createRunnerProfile.detail": "Um perfil de executor descreve um tipo de executor: carga de trabalho, sistema operacional convidado, recursos e prioridade.",
@@ -578,7 +578,7 @@
   "integrations.agent.create": "Criar integração de agente",
   "integrations.agent.description": "Uma integração de agente armazena a conta ou o pool de um único fornecedor de agentes de programação. Cada perfil de executor de sessões de agente especifica uma integração.",
   "integrations.agent.empty.title": "Nenhuma integração de agente",
-  "integrations.agent.empty.admin": "Crie uma integração com Claude Code, Cursor, OpenAI Codex ou Devin para executar as sessões desses agentes ou conecte o GitHub acima.",
+  "integrations.agent.empty.admin": "Crie uma integração com o Cursor, o OpenAI Codex ou o Devin para executar as sessões desses agentes ou conecte o GitHub acima.",
   "integrations.agent.empty.member": "Peça a um administrador para criar uma integração de agente.",
   "integrations.agent.settingValue": "{label}: {value}",
   "integrations.agent.credentialState": "{credential}: {state}",
@@ -660,5 +660,6 @@
   "devSessions.quickStart.profileHint": "Substitua {placeholder} por um perfil de sessão de desenvolvimento ({link}), ou liste os perfis com {command}.",
   "apiKeys.empty.activeLoadedTitle": "Nenhuma chave ativa nas páginas carregadas",
   "apiKeys.empty.activeLoadedDescription": "Há mais chaves de API disponíveis. Use Mostrar mais abaixo para carregar páginas adicionais ou crie uma nova chave acima.",
-  "devSessions.quickStart.profilesLink": "Ver perfis de runner"
+  "devSessions.quickStart.profilesLink": "Ver perfis de runner",
+  "integrations.agent.claudeCodeUnsupported": "O SandRun não executa mais sessões do Claude Code. Exclua esta integração."
 }

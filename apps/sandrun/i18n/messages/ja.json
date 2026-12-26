@@ -195,7 +195,7 @@
   "setup.linkOwnSand.detail": "ジョブやセッションを実行するデバイスが所属する OwnSand 組織を、その組織の API キーで連携します。",
   "setup.linkOwnSand.next": "次のステップ：OwnSand と連携します。",
   "setup.connectWorkSource.title": "GitHub と接続するか、エージェント連携を作成",
-  "setup.connectWorkSource.detail": "GitHub Actions のジョブを実行するには SandRun GitHub App をインストールします。エージェントセッションを実行するには、Claude Code、Cursor、OpenAI Codex、Devin のいずれかの連携を追加します。",
+  "setup.connectWorkSource.detail": "GitHub Actions のジョブを実行するには SandRun GitHub App をインストールし、エージェントセッションを実行するには Cursor、OpenAI Codex、Devin のいずれかの連携を追加してください。",
   "setup.connectWorkSource.next": "次のステップ：GitHub と接続するか、エージェント連携を作成します。",
   "setup.createRunnerProfile.title": "ランナープロファイルを作成",
   "setup.createRunnerProfile.detail": "ランナープロファイルでは、1種類のランナーのワークロード、ゲスト OS、リソース、優先度を定義します。",
@@ -578,7 +578,7 @@
   "integrations.agent.create": "エージェント連携を作成",
   "integrations.agent.description": "エージェント連携には、1 つのコーディングエージェントベンダーのアカウントまたはプールが登録されます。エージェントセッションのランナープロファイルでは、使用する連携を 1 つ指定します。",
   "integrations.agent.empty.title": "エージェント連携がありません",
-  "integrations.agent.empty.admin": "Claude Code、Cursor、OpenAI Codex、Devin のセッションを実行するには、対応するエージェント連携を作成してください。または、上で GitHub を接続してください。",
+  "integrations.agent.empty.admin": "Cursor、OpenAI Codex、Devin のいずれかのセッションを実行するための連携を作成するか、上で GitHub に接続してください。",
   "integrations.agent.empty.member": "管理者にエージェント連携の作成を依頼してください。",
   "integrations.agent.settingValue": "{label}：{value}",
   "integrations.agent.credentialState": "{credential}：{state}",
@@ -660,5 +660,6 @@
   "devSessions.quickStart.profileHint": "{placeholder} を開発セッションプロファイルに置き換えるか（{link}）、{command} でプロファイル一覧を確認してください。",
   "apiKeys.empty.activeLoadedTitle": "読み込んだページに有効なキーはありません",
   "apiKeys.empty.activeLoadedDescription": "さらに API キーがあります。下の「さらに表示」で追加のページを読み込むか、上から新しいキーを作成してください。",
-  "devSessions.quickStart.profilesLink": "ランナープロファイルを見る"
+  "devSessions.quickStart.profilesLink": "ランナープロファイルを見る",
+  "integrations.agent.claudeCodeUnsupported": "SandRun は Claude Code のセッションの実行をサポートしなくなりました。この連携を削除してください。"
 }

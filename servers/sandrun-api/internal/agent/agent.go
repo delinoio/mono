@@ -25,11 +25,11 @@
 //     attempt immediate release with Adapter.ReleaseClaim. The poller reports
 //     runners as BUSY when the vendor says the runner program took its session.
 //   - Pushed demand (direct.go): a vendor that pushes its demand to SandRun
-//     (the Claude Code spawn-runner hook, OpenAI webhooks) creates the
+//     (OpenAI webhooks) creates the
 //     request and its claim row with CreateDirectTx in its own
 //     transaction, without a claim at the vendor; optional interfaces let
-//     a vendor skip the watcher (Pusher), count its own restarts
-//     (Restarter) and map a sandbox end (SandboxEnder).
+//     a vendor skip the watcher (Pusher) and map a sandbox end
+//     (SandboxEnder).
 //   - Guest helpers (guest.go): a runner directory that only the guest user
 //     reads, the credential file, install scripts and the runner program
 //     start with its output in a guest log file.

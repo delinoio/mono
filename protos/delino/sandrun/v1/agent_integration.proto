@@ -19,7 +19,9 @@ service AgentIntegrationService {
   rpc GetAgentIntegration(GetAgentIntegrationRequest) returns (GetAgentIntegrationResponse);
   // List integrations without credentials.
   rpc ListAgentIntegrations(ListAgentIntegrationsRequest) returns (ListAgentIntegrationsResponse);
-  // Change the name or settings, or replace credentials.
+  // Change the name or settings, or replace credentials. Fails with
+  // `failed_precondition` for a CLAUDE_CODE integration, which only
+  // DeleteAgentIntegration can change.
   rpc UpdateAgentIntegration(UpdateAgentIntegrationRequest) returns (UpdateAgentIntegrationResponse);
   // Delete an integration. Fails with `failed_precondition` while a runner
   // profile names it, while SandRun holds a vendor claim of it, or while a
@@ -31,7 +33,7 @@ service AgentIntegrationService {
 // One credential of an agent integration.
 enum AgentCredential {
   AGENT_CREDENTIAL_UNSPECIFIED = 0;
-  // CLAUDE_CODE and OPENAI_CODEX.
+  // OPENAI_CODEX, and stored CLAUDE_CODE integrations.
   AGENT_CREDENTIAL_ENVIRONMENT_KEY = 1;
   // CURSOR.
   AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY = 2;
@@ -48,7 +50,11 @@ enum AgentCredential {
   AGENT_CREDENTIAL_API_KEY = 6;
 }
 
-message ClaudeCodeSettings {}
+// The settings of a stored CLAUDE_CODE integration. The server accepts no new
+// ones.
+message ClaudeCodeSettings {
+  option deprecated = true;
+}
 
 message CursorSettings {
   // Name of the Cursor self-hosted pool.
@@ -62,8 +68,11 @@ message DevinSettings {
   string outpost_name = 1;
 }
 
-// Credentials of a CLAUDE_CODE integration. Secrets: never log.
+// Credentials of a CLAUDE_CODE integration. The server accepts no new ones.
+// Secrets: never log.
 message ClaudeCodeCredentials {
+  option deprecated = true;
+
   string environment_key = 1;
 }
 
@@ -102,7 +111,7 @@ message AgentIntegration {
   string name = 4;
   // Exactly the settings of `vendor`.
   oneof settings {
-    ClaudeCodeSettings claude_code = 5;
+    ClaudeCodeSettings claude_code = 5 [deprecated = true];
     CursorSettings cursor = 6;
     OpenAiCodexSettings openai_codex = 7;
     DevinSettings devin = 8;
@@ -121,14 +130,14 @@ message CreateAgentIntegrationRequest {
   string name = 3;
   // Exactly the settings of `vendor`.
   oneof settings {
-    ClaudeCodeSettings claude_code = 4;
+    ClaudeCodeSettings claude_code = 4 [deprecated = true];
     CursorSettings cursor = 5;
     OpenAiCodexSettings openai_codex = 6;
     DevinSettings devin = 7;
   }
   // Exactly the credentials of `vendor`. Every credential is required.
   oneof credentials {
-    ClaudeCodeCredentials claude_code_credentials = 8;
+    ClaudeCodeCredentials claude_code_credentials = 8 [deprecated = true];
     CursorCredentials cursor_credentials = 9;
     OpenAiCodexCredentials openai_codex_credentials = 10;
     DevinCredentials devin_credentials = 11;
@@ -167,7 +176,7 @@ message UpdateAgentIntegrationRequest {
   // New settings of the integration's vendor. Mask the active member or use
   // the legacy alias `settings`.
   oneof settings {
-    ClaudeCodeSettings claude_code = 4;
+    ClaudeCodeSettings claude_code = 4 [deprecated = true];
     CursorSettings cursor = 5;
     OpenAiCodexSettings openai_codex = 6;
     DevinSettings devin = 7;
@@ -176,7 +185,7 @@ message UpdateAgentIntegrationRequest {
   // or use the legacy alias `credentials`. At least one field must be non-empty.
   // Only non-empty fields replace stored credentials.
   oneof credentials {
-    ClaudeCodeCredentials claude_code_credentials = 8;
+    ClaudeCodeCredentials claude_code_credentials = 8 [deprecated = true];
     CursorCredentials cursor_credentials = 9;
     OpenAiCodexCredentials openai_codex_credentials = 10;
     DevinCredentials devin_credentials = 11;

@@ -45,6 +45,7 @@ import {
   DeleteAgentIntegrationRequestSchema,
   ListAgentIntegrationsRequestSchema,
   type ListAgentIntegrationsResponse,
+  AgentIntegrationSchema,
   ListAgentIntegrationsResponseSchema,
   UpdateAgentIntegrationRequestSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
@@ -351,7 +352,7 @@ const UNMOUNTED_ON_DISMISSAL: ReadonlySet<string> = new Set([
   editProfile.title,
   "Change the runner group",
   "Create an agent integration",
-  "Edit claude-team",
+  "Edit cursor-team",
 ]);
 
 async function type(element: HTMLElement, value: string) {
@@ -3708,7 +3709,7 @@ describe("integrations", () => {
         ),
       ).toBeTruthy();
       expect(screen.getByText("acme-robotics · Active")).toBeTruthy();
-      expect(screen.getByText("claude-team · Claude Code")).toBeTruthy();
+      expect(screen.getByText("cursor-team · Cursor")).toBeTruthy();
       expect(mutations).toEqual([]);
 
       await refreshRole(Role.ADMIN);
@@ -3807,20 +3808,20 @@ describe("integrations", () => {
     const stale = [
       {
         action: "Edit",
-        title: "Edit claude-team",
+        title: "Edit cursor-team",
         role: "dialog",
         submit: "Save changes",
         mutation: "UpdateAgentIntegration",
       },
       {
         action: "Delete",
-        title: "Delete claude-team?",
+        title: "Delete cursor-team?",
         role: "alertdialog",
         submit: "Delete integration",
         mutation: "DeleteAgentIntegration",
       },
     ] as const;
-    const claudeRow = "claude-team · Claude Code";
+    const cursorRow = "cursor-team · Cursor";
 
     /** Renders the integrations page over a list that tests can change. */
     function renderChangingIntegrationList(
@@ -3896,13 +3897,13 @@ describe("integrations", () => {
     }
 
     async function openStaleDialog(opening: (typeof stale)[number]) {
-      const row = (await screen.findByText(claudeRow)).closest("li")!;
+      const row = (await screen.findByText(cursorRow)).closest("li")!;
       await click(within(row).getByRole("button", { name: opening.action }));
       const dialog = await screen.findByRole(opening.role, {
         name: opening.title,
       });
       if (opening.action === "Edit") {
-        await type(within(dialog).getByLabelText("Name"), "claude-renamed");
+        await type(within(dialog).getByLabelText("Name"), "cursor-renamed");
       }
       return dialog;
     }
@@ -3914,12 +3915,12 @@ describe("integrations", () => {
           renderChangingIntegrationList();
         const dialog = await openStaleDialog(opening);
 
-        hide(MOCK_IDS.claudeIntegration);
+        hide(MOCK_IDS.cursorIntegration);
         await refetch(queryClient);
 
         await waitFor(() => expect(dialog.isConnected).toBe(false));
         expect(screen.queryByRole(opening.role)).toBeNull();
-        expect(screen.queryByText(claudeRow)).toBeNull();
+        expect(screen.queryByText(cursorRow)).toBeNull();
         expect(screen.getByText("codex-prod · OpenAI Codex")).toBeTruthy();
         expect(mutations).toEqual([]);
       },
@@ -3945,7 +3946,7 @@ describe("integrations", () => {
                   ...page,
                   integrations: page.integrations.filter(
                     ({ agentIntegrationId }) =>
-                      agentIntegrationId !== MOCK_IDS.claudeIntegration,
+                      agentIntegrationId !== MOCK_IDS.cursorIntegration,
                   ),
                 })),
               },
@@ -3982,7 +3983,7 @@ describe("integrations", () => {
             );
           });
           await settle();
-          expect(screen.queryByText(claudeRow)).toBeNull();
+          expect(screen.queryByText(cursorRow)).toBeNull();
           expect(dialog.isConnected).toBe(true);
 
           await click(
@@ -4038,7 +4039,11 @@ describe("integrations", () => {
       form.getByRole("textbox", { name: "Name" }),
       "first-integration",
     );
-    await type(form.getByLabelText("Environment key"), "fixture-key");
+    await type(
+      form.getByLabelText("Cursor self-hosted pool name"),
+      "fixture-pool",
+    );
+    await type(form.getByLabelText("Service account API key"), "fixture-key");
     await click(form.getByRole("button", { name: "Create integration" }));
     return form;
   }
@@ -4058,7 +4063,7 @@ describe("integrations", () => {
       expect(calls).toHaveLength(1);
       await act(async () => calls[0].settle());
 
-      await screen.findByText("first-integration · Claude Code");
+      await screen.findByText("first-integration · Cursor");
       expect(listRequested.mock.calls).toEqual([
         [firstIntegrationPage],
         [firstIntegrationPage],
@@ -4066,7 +4071,7 @@ describe("integrations", () => {
     } finally {
       await act(async () => releaseFirstPage());
     }
-    expect(screen.getByText("first-integration · Claude Code")).toBeTruthy();
+    expect(screen.getByText("first-integration · Cursor")).toBeTruthy();
     expect(window.location.pathname).toBe(
       `/orgs/${MOCK_IDS.globex}/integrations`,
     );
@@ -4079,7 +4084,7 @@ describe("integrations", () => {
     expect(calls).toHaveLength(1);
     await act(async () => calls[0].settle());
 
-    await screen.findByText("first-integration · Claude Code");
+    await screen.findByText("first-integration · Cursor");
     expect(listRequested.mock.calls).toEqual([
       [firstIntegrationPage],
       [firstIntegrationPage],
@@ -4094,7 +4099,7 @@ describe("integrations", () => {
     await click(await screen.findByRole("option", { name: "Agent session" }));
     await click(form.getByRole("combobox", { name: "Agent integration" }));
     await screen.findByRole("option", {
-      name: "first-integration (Claude Code)",
+      name: "first-integration (Cursor)",
     });
     expect(listRequested).toHaveBeenCalledTimes(2);
   });
@@ -4148,9 +4153,9 @@ describe("integrations", () => {
     const retry = await screen.findByRole("button", { name: "Try again" });
     const list = screen.getByRole("list", { name: "Agent integrations" });
     expect(list.children).toHaveLength(1);
-    expect(screen.queryByText("claude-team · Claude Code")).toBeNull();
+    expect(screen.queryByText("cursor-team · Cursor")).toBeNull();
     await click(retry);
-    expect(await screen.findByText("claude-team · Claude Code")).toBeTruthy();
+    expect(await screen.findByText("cursor-team · Cursor")).toBeTruthy();
     expect(list.children).toHaveLength(2);
     expect(within(list).getAllByText("codex-prod · OpenAI Codex")).toHaveLength(
       1,
@@ -4159,10 +4164,8 @@ describe("integrations", () => {
 
     await click(screen.getByRole("combobox", { name: "Organization" }));
     await click(await screen.findByRole("option", { name: /Northwind Labs/ }));
-    expect(
-      await screen.findByText(`${"W".repeat(64)} · Claude Code`),
-    ).toBeTruthy();
-    expect(screen.queryByText("claude-team · Claude Code")).toBeNull();
+    expect(await screen.findByText(`${"W".repeat(64)} · Cursor`)).toBeTruthy();
+    expect(screen.queryByText("cursor-team · Cursor")).toBeNull();
     expect(requests).toEqual([
       [MOCK_IDS.acme, MAX_PAGE_SIZE, ""],
       [MOCK_IDS.acme, MAX_PAGE_SIZE, "1"],
@@ -4243,7 +4246,7 @@ describe("integrations", () => {
           },
         },
       });
-      const label = await screen.findByText("claude-team · Claude Code");
+      const label = await screen.findByText("cursor-team · Cursor");
       const row = within(label.closest("li")!);
       if (role === Role.MEMBER) {
         expect(row.queryByRole("button", { name: "Edit" })).toBeNull();
@@ -4256,19 +4259,17 @@ describe("integrations", () => {
 
       await click(row.getByRole("button", { name: "Edit" }));
       const edit = within(
-        await screen.findByRole("dialog", { name: "Edit claude-team" }),
+        await screen.findByRole("dialog", { name: "Edit cursor-team" }),
       );
       await type(
         edit.getByRole("textbox", { name: "Name" }),
-        "claude-team-renamed",
+        "cursor-team-renamed",
       );
       await click(edit.getByRole("button", { name: "Save changes" }));
-      const renamed = await screen.findByText(
-        "claude-team-renamed · Claude Code",
-      );
+      const renamed = await screen.findByText("cursor-team-renamed · Cursor");
       expect(update).toHaveBeenCalledExactlyOnceWith(
         MOCK_IDS.acme,
-        MOCK_IDS.claudeIntegration,
+        MOCK_IDS.cursorIntegration,
       );
 
       await click(
@@ -4276,7 +4277,7 @@ describe("integrations", () => {
       );
       const confirmation = within(
         await screen.findByRole("alertdialog", {
-          name: "Delete claude-team-renamed?",
+          name: "Delete cursor-team-renamed?",
         }),
       );
       await click(
@@ -4284,19 +4285,19 @@ describe("integrations", () => {
       );
       expect(remove).toHaveBeenCalledExactlyOnceWith(
         MOCK_IDS.acme,
-        MOCK_IDS.claudeIntegration,
+        MOCK_IDS.cursorIntegration,
       );
     },
   );
 
-  async function editClaudeIntegration() {
+  async function editCursorIntegration() {
     renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`);
     const list = within(
       await screen.findByRole("list", { name: "Agent integrations" }),
     );
-    const row = list.getByText("claude-team · Claude Code").closest("li")!;
+    const row = list.getByText("cursor-team · Cursor").closest("li")!;
     await click(within(row).getByRole("button", { name: "Edit" }));
-    const dialog = screen.getByRole("dialog", { name: "Edit claude-team" });
+    const dialog = screen.getByRole("dialog", { name: "Edit cursor-team" });
     const form = within(dialog);
     const name = form.getByRole("textbox", { name: "Name" });
     const save = () =>
@@ -4305,36 +4306,36 @@ describe("integrations", () => {
   }
 
   test("keeps the edit dialog open when the name already exists", async () => {
-    const { list, dialog, form, name, save } = await editClaudeIntegration();
+    const { list, dialog, form, name, save } = await editCursorIntegration();
     await type(name, "codex-prod");
     await save();
 
     expect(
       await form.findByText("an agent integration with this name exists"),
     ).toBeTruthy();
-    expect(screen.getByRole("dialog", { name: "Edit claude-team" })).toBe(
+    expect(screen.getByRole("dialog", { name: "Edit cursor-team" })).toBe(
       dialog,
     );
     expect(list.getAllByText(/^codex-prod · /)).toHaveLength(1);
-    expect(list.getAllByText(/^claude-team · /)).toHaveLength(1);
+    expect(list.getAllByText(/^cursor-team · /)).toHaveLength(1);
   });
 
   test("renames an integration to an unused name", async () => {
-    const { list, name, save } = await editClaudeIntegration();
-    await type(name, "claude-renamed");
+    const { list, name, save } = await editCursorIntegration();
+    await type(name, "cursor-renamed");
     await save();
 
-    expect(await list.findByText("claude-renamed · Claude Code")).toBeTruthy();
-    expect(list.queryByText("claude-team · Claude Code")).toBeNull();
+    expect(await list.findByText("cursor-renamed · Cursor")).toBeTruthy();
+    expect(list.queryByText("cursor-team · Cursor")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   test("closes the edit dialog when the integration name is unchanged", async () => {
-    const { list, save } = await editClaudeIntegration();
+    const { list, save } = await editCursorIntegration();
     await save();
 
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(list.getByText("claude-team · Claude Code")).toBeTruthy();
+    expect(list.getByText("cursor-team · Cursor")).toBeTruthy();
   });
 
   async function openCodexIntegrationEdit() {
@@ -4458,7 +4459,56 @@ describe("integrations", () => {
     expect(screen.getAllByText(/Webhook secret: Set at/).length).toBe(1);
   });
 
-  test("creates a Claude Code integration with a password credential field", async () => {
+  test("offers only deletion for a stored Claude Code integration", async () => {
+    const mock = createMockTransport();
+    renderConsole(`/orgs/${MOCK_IDS.globex}/integrations`, {
+      transport: {
+        ...mock,
+        async unary(method, signal, timeout, header, input, context) {
+          const response = await mock.unary(
+            method,
+            signal,
+            timeout,
+            header,
+            input,
+            context,
+          );
+          const list = response.message;
+          if (isMessage(list, ListAgentIntegrationsResponseSchema)) {
+            list.integrations.push(
+              create(AgentIntegrationSchema, {
+                agentIntegrationId: "0193b000-0000-7000-8000-0000000000c9",
+                organizationId: MOCK_IDS.globex,
+                vendor: AgentVendor.CLAUDE_CODE,
+                name: "stored",
+                settings: { case: "claudeCode", value: {} },
+              }),
+            );
+          }
+          return response;
+        },
+      },
+    });
+    const row = within(
+      (await screen.findByText("stored · Claude Code")).closest("li")!,
+    );
+    expect(
+      row.getByText(
+        "SandRun no longer runs Claude Code sessions. Delete this integration.",
+      ),
+    ).toBeTruthy();
+    expect(row.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(row.getByRole("button", { name: "Delete" })).toBeTruthy();
+
+    await click(
+      screen.getByRole("button", { name: "Create agent integration" }),
+    );
+    await click(screen.getByRole("combobox", { name: "Vendor" }));
+    await screen.findByRole("option", { name: "Cursor" });
+    expect(screen.queryByRole("option", { name: "Claude Code" })).toBeNull();
+  });
+
+  test("creates a Cursor integration with a password credential field", async () => {
     const { transport, calls } = gatedTransport("CreateAgentIntegration");
     const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
       transport,
@@ -4473,11 +4523,15 @@ describe("integrations", () => {
     expect(document.activeElement).toBe(
       within(dialog).getByRole("textbox", { name: "Name" }),
     );
-    // Claude Code is the default vendor: one environment key.
+    // Cursor is the default vendor: one service account API key.
     expect(dialog.querySelectorAll('input[type="password"]').length).toBe(1);
     await type(
       within(dialog).getByRole("textbox", { name: "Name" }),
-      "claude-2",
+      "cursor-2",
+    );
+    await type(
+      within(dialog).getByLabelText("Cursor self-hosted pool name"),
+      "fixture-pool",
     );
     const credential = dialog.querySelector<HTMLInputElement>(
       'input[type="password"]',
@@ -4485,7 +4539,7 @@ describe("integrations", () => {
     const submit = within(dialog).getByRole("button", {
       name: "Create integration",
     });
-    await type(credential, "fixture-create-environment-key");
+    await type(credential, "fixture-create-api-key");
     await click(submit);
     expect(credential.value).toBe("");
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
@@ -4497,10 +4551,10 @@ describe("integrations", () => {
     expect(await within(dialog).findByText("Create failed")).toBeTruthy();
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
 
-    await type(credential, "fixture-create-environment-key");
+    await type(credential, "fixture-create-api-key");
     await click(submit);
     await act(async () => calls[1].settle());
-    expect(await screen.findByText(/claude-2/)).toBeTruthy();
+    expect(await screen.findByText(/cursor-2/)).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
   });
@@ -4510,17 +4564,19 @@ describe("integrations", () => {
     const queryClient = renderConsole(`/orgs/${MOCK_IDS.acme}/integrations`, {
       transport,
     });
-    const row = (await screen.findByText("claude-team · Claude Code")).closest(
+    const row = (await screen.findByText("cursor-team · Cursor")).closest(
       "li",
     )!;
     await click(within(row).getByRole("button", { name: "Edit" }));
     const form = within(
-      screen.getByRole("dialog", { name: "Edit claude-team" }),
+      screen.getByRole("dialog", { name: "Edit cursor-team" }),
     );
-    const credential = form.getByLabelText<HTMLInputElement>("Environment key");
+    const credential = form.getByLabelText<HTMLInputElement>(
+      "Service account API key",
+    );
     const submit = form.getByRole("button", { name: "Save changes" });
-    await type(form.getByRole("textbox", { name: "Name" }), "claude-replaced");
-    await type(credential, "fixture-replacement-environment-key");
+    await type(form.getByRole("textbox", { name: "Name" }), "cursor-replaced");
+    await type(credential, "fixture-replacement-api-key");
     await click(submit);
     expect(credential.value).toBe("");
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
@@ -4532,12 +4588,10 @@ describe("integrations", () => {
     expect(await form.findByText("Replace failed")).toBeTruthy();
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
 
-    await type(credential, "fixture-replacement-environment-key");
+    await type(credential, "fixture-replacement-api-key");
     await click(submit);
     await act(async () => calls[1].settle());
-    expect(
-      await screen.findByText("claude-replaced · Claude Code"),
-    ).toBeTruthy();
+    expect(await screen.findByText("cursor-replaced · Cursor")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(queryClient.getMutationCache().getAll()).toHaveLength(0);
   });
@@ -6071,7 +6125,7 @@ describe("runner profiles", () => {
   }
 
   function renderPagedIntegrationProfiles(
-    mode: "codex" | "claude" | "missing",
+    mode: "codex" | "cursor" | "missing",
   ) {
     const fixture = pagedProfileIntegrations(
       createMockTransport({ agentIntegrationPageSize: 1 }),
@@ -6144,15 +6198,15 @@ describe("runner profiles", () => {
     );
   });
 
-  test("retains a Claude Code edit through a failed continuation and validates it after retry", async () => {
+  test("retains a Cursor edit through a failed continuation and validates it after retry", async () => {
     const { updates, pageTokens, continuations } =
-      renderPagedIntegrationProfiles("claude");
-    const dialog = await editProfile("claude-linux");
+      renderPagedIntegrationProfiles("cursor");
+    const dialog = await editProfile("cursor-linux");
     const form = within(dialog);
     const save = form.getByRole("button", { name: "Save changes" });
     await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
     // An invalid name is the retained edit that validation rejects later.
-    await type(form.getByRole("textbox", { name: "Name" }), "Claude Renamed");
+    await type(form.getByRole("textbox", { name: "Name" }), "Cursor Renamed");
     expect(save).toHaveProperty("disabled", true);
     await submitProfileForm(dialog);
     expect(updates).toHaveLength(0);
@@ -6174,18 +6228,18 @@ describe("runner profiles", () => {
     await waitFor(() => expect(save).toHaveProperty("disabled", false));
     expect(
       (form.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value,
-    ).toBe("Claude Renamed");
+    ).toBe("Cursor Renamed");
     await click(save);
     expect(form.getByText(/^Use 1 to 40 lowercase letters/)).toBeTruthy();
     expect(updates).toHaveLength(0);
 
-    await type(form.getByRole("textbox", { name: "Name" }), "claude-renamed");
+    await type(form.getByRole("textbox", { name: "Name" }), "cursor-renamed");
     await click(save);
-    await screen.findByText("claude-renamed · Agent session · Linux");
+    await screen.findByText("cursor-renamed · Agent session · Linux");
     expect(updates).toHaveLength(1);
   });
 
-  test.each(["claude-linux", "linux-build"])(
+  test.each(["cursor-linux", "linux-build"])(
     "saves %s while an unrelated integration page is pending",
     async (name) => {
       const { updates, pageTokens, continuations } =
@@ -6207,10 +6261,10 @@ describe("runner profiles", () => {
   test("explains a missing saved integration only after a successful final page", async () => {
     const { updates, pageTokens, continuations } =
       renderPagedIntegrationProfiles("missing");
-    const dialog = await editProfile("claude-linux");
+    const dialog = await editProfile("cursor-linux");
     const form = within(dialog);
     const name = form.getByRole("textbox", { name: "Name" });
-    await type(name, "claude-renamed");
+    await type(name, "cursor-renamed");
     await waitFor(() => expect(pageTokens).toEqual(["", "1"]));
     expect(form.queryByText(missingIntegration)).toBeNull();
 
@@ -6219,7 +6273,7 @@ describe("runner profiles", () => {
       "textContent",
       missingIntegration,
     );
-    expect(name).toHaveProperty("value", "claude-renamed");
+    expect(name).toHaveProperty("value", "cursor-renamed");
     expect(form.getByRole("button", { name: "Save changes" })).toHaveProperty(
       "disabled",
       true,
@@ -6448,36 +6502,36 @@ describe("runner profiles", () => {
       },
     });
     expect(
-      await screen.findByText("Integration: claude-team (Claude Code)"),
+      await screen.findByText("Integration: cursor-team (Cursor)"),
     ).toBeTruthy();
     await click(screen.getByRole("button", { name: "Create runner profile" }));
     const form = within(
       await screen.findByRole("dialog", { name: "Create a runner profile" }),
     );
-    await type(form.getByRole("textbox", { name: "Name" }), "claude-later");
+    await type(form.getByRole("textbox", { name: "Name" }), "cursor-later");
     await click(form.getByRole("combobox", { name: "Workload kind" }));
     await click(await screen.findByRole("option", { name: "Agent session" }));
     await click(form.getByRole("combobox", { name: "Agent integration" }));
     await click(
-      await screen.findByRole("option", { name: "claude-team (Claude Code)" }),
+      await screen.findByRole("option", { name: "cursor-team (Cursor)" }),
     );
     await click(form.getByRole("combobox", { name: "Guest OS" }));
     await click(await screen.findByRole("option", { name: "Linux" }));
     await click(form.getByRole("button", { name: "Create profile" }));
     expect(
-      await screen.findByText("claude-later · Agent session · Linux"),
+      await screen.findByText("cursor-later · Agent session · Linux"),
     ).toBeTruthy();
     expect(createProfile).toHaveBeenCalledExactlyOnceWith(
       MOCK_IDS.acme,
-      MOCK_IDS.claudeIntegration,
+      MOCK_IDS.cursorIntegration,
     );
 
     const profile = screen
-      .getByText("claude-later · Agent session · Linux")
+      .getByText("cursor-later · Agent session · Linux")
       .closest("li")!;
     await click(within(profile).getByRole("button", { name: "Edit" }));
     const edit = within(
-      await screen.findByRole("dialog", { name: "Edit claude-later" }),
+      await screen.findByRole("dialog", { name: "Edit cursor-later" }),
     );
     expect(
       edit.getByRole("combobox", { name: "Agent integration" }),
@@ -10801,6 +10855,10 @@ describe("display name validation", () => {
         const submit = form.getByRole("button", { name: fixture.submit });
         if (fixture.method === "CreateAgentIntegration") {
           await type(
+            form.getByLabelText("Cursor self-hosted pool name"),
+            "synthetic-pool",
+          );
+          await type(
             dialog.querySelector<HTMLInputElement>('input[type="password"]')!,
             "synthetic-agent-key",
           );
@@ -10843,6 +10901,10 @@ describe("display name validation", () => {
       });
       const submit = form.getByRole("button", { name: fixture.submit });
       if (fixture.method === "CreateAgentIntegration") {
+        await type(
+          form.getByLabelText("Cursor self-hosted pool name"),
+          "synthetic-pool",
+        );
         await type(
           dialog.querySelector<HTMLInputElement>('input[type="password"]')!,
           "synthetic-agent-key",

@@ -86,34 +86,28 @@ func TestAgentIntegrations(t *testing.T) {
 		}
 		return resp.Msg.GetIntegration(), nil
 	}
-	secretsUsed := []string{"env-key-claude", "cursor-key", "codex-env", "codex-hook", "devin-token", "outpost-token", "codex-api-key"}
-	claude, err := create(&sandrunv1.CreateAgentIntegrationRequest{Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
-		Settings:    &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
-		Credentials: &sandrunv1.CreateAgentIntegrationRequest_ClaudeCodeCredentials{ClaudeCodeCredentials: &sandrunv1.ClaudeCodeCredentials{EnvironmentKey: secretsUsed[0]}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	secretsUsed := []string{"cursor-key", "codex-env", "codex-hook", "devin-token", "outpost-token", "codex-api-key"}
 	cursor, err := create(&sandrunv1.CreateAgentIntegrationRequest{Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, Name: "cursor",
 		Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{PoolName: "pool-a"}},
-		Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: secretsUsed[1]}}})
+		Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: secretsUsed[0]}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	codex, err := create(&sandrunv1.CreateAgentIntegrationRequest{Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, Name: "codex",
 		Settings: &sandrunv1.CreateAgentIntegrationRequest_OpenaiCodex{OpenaiCodex: &sandrunv1.OpenAiCodexSettings{}},
 		Credentials: &sandrunv1.CreateAgentIntegrationRequest_OpenaiCodexCredentials{OpenaiCodexCredentials: &sandrunv1.OpenAiCodexCredentials{
-			EnvironmentKey: secretsUsed[2], WebhookSecret: secretsUsed[3], ApiKey: secretsUsed[6]}}})
+			EnvironmentKey: secretsUsed[1], WebhookSecret: secretsUsed[2], ApiKey: secretsUsed[5]}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	devin, err := create(&sandrunv1.CreateAgentIntegrationRequest{Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, Name: "devin",
 		Settings: &sandrunv1.CreateAgentIntegrationRequest_Devin{Devin: &sandrunv1.DevinSettings{OutpostName: "outpost-a"}},
 		Credentials: &sandrunv1.CreateAgentIntegrationRequest_DevinCredentials{DevinCredentials: &sandrunv1.DevinCredentials{
-			ApiToken: secretsUsed[4], OutpostToken: secretsUsed[5]}}})
+			ApiToken: secretsUsed[3], OutpostToken: secretsUsed[4]}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if codex.GetWebhookUrl() != "https://sandrun.test/webhooks/openai/"+codex.GetAgentIntegrationId() || claude.GetWebhookUrl() != "" {
+	if codex.GetWebhookUrl() != "https://sandrun.test/webhooks/openai/"+codex.GetAgentIntegrationId() || cursor.GetWebhookUrl() != "" {
 		t.Fatalf("webhook URL %q", codex.GetWebhookUrl())
 	}
 	if c := codex.GetCredentials(); len(c) != 3 || c[2].GetCredential() != sandrunv1.AgentCredential_AGENT_CREDENTIAL_API_KEY || !c[2].GetCredentialSet() {
@@ -125,7 +119,7 @@ func TestAgentIntegrations(t *testing.T) {
 	}
 	// Reads never return credentials, and the database holds them encrypted.
 	member := w.env.User(w.org.Member).Integration
-	expected := []*sandrunv1.AgentIntegration{claude, cursor, codex, devin}
+	expected := []*sandrunv1.AgentIntegration{cursor, codex, devin}
 	slices.SortFunc(expected, func(a, b *sandrunv1.AgentIntegration) int {
 		return strings.Compare(a.GetAgentIntegrationId(), b.GetAgentIntegrationId())
 	})
@@ -186,7 +180,7 @@ func TestAgentIntegrations(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatalf("iterate stored credentials: %v", err)
 	}
-	if n != 7 {
+	if n != 6 {
 		t.Fatalf("%d stored credentials", n)
 	}
 	for _, s := range secretsUsed {
@@ -203,9 +197,9 @@ func TestAgentIntegrations(t *testing.T) {
 
 	// Validation.
 	for name, req := range map[string]*sandrunv1.CreateAgentIntegrationRequest{
-		"no vendor": {Name: "x", Settings: &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}}},
+		"no vendor": {Name: "x", Settings: &sandrunv1.CreateAgentIntegrationRequest_OpenaiCodex{OpenaiCodex: &sandrunv1.OpenAiCodexSettings{}}},
 		"wrong settings": {Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, Name: "x",
-			Settings:    &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
+			Settings:    &sandrunv1.CreateAgentIntegrationRequest_OpenaiCodex{OpenaiCodex: &sandrunv1.OpenAiCodexSettings{}},
 			Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: "k"}}},
 		"missing credential": {Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN, Name: "x",
 			Settings:    &sandrunv1.CreateAgentIntegrationRequest_Devin{Devin: &sandrunv1.DevinSettings{OutpostName: "o"}},
@@ -213,16 +207,19 @@ func TestAgentIntegrations(t *testing.T) {
 		"empty pool": {Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, Name: "x",
 			Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{}},
 			Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: "k"}}},
-		"long name": {Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: strings.Repeat("n", 65),
+		"long name": {Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, Name: strings.Repeat("n", 65),
+			Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{PoolName: "p"}},
+			Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: "k"}}},
+		"retired vendor": {Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "x",
 			Settings:    &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
 			Credentials: &sandrunv1.CreateAgentIntegrationRequest_ClaudeCodeCredentials{ClaudeCodeCredentials: &sandrunv1.ClaudeCodeCredentials{EnvironmentKey: "k"}}},
 	} {
 		_, err := create(req)
 		wantCode(t, name, err, connect.CodeInvalidArgument)
 	}
-	_, err = create(&sandrunv1.CreateAgentIntegrationRequest{Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, Name: "claude",
-		Settings:    &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
-		Credentials: &sandrunv1.CreateAgentIntegrationRequest_ClaudeCodeCredentials{ClaudeCodeCredentials: &sandrunv1.ClaudeCodeCredentials{EnvironmentKey: "k"}}})
+	_, err = create(&sandrunv1.CreateAgentIntegrationRequest{Vendor: sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR, Name: "cursor",
+		Settings:    &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: &sandrunv1.CursorSettings{PoolName: "p"}},
+		Credentials: &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: &sandrunv1.CursorCredentials{ServiceAccountApiKey: "k"}}})
 	wantCode(t, "duplicate name", err, connect.CodeAlreadyExists)
 	_, err = w.env.User(w.org.Member).Integration.CreateAgentIntegration(ctx, connect.NewRequest(&sandrunv1.CreateAgentIntegrationRequest{OrganizationId: w.org.ID}))
 	wantCode(t, "member creates", err, connect.CodePermissionDenied)
@@ -261,7 +258,7 @@ func TestAgentIntegrations(t *testing.T) {
 	wantCode(t, "unknown path", err, connect.CodeInvalidArgument)
 	if countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_AGENT_INTEGRATION_UPDATED) != 1 ||
 		countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_AGENT_INTEGRATION_CREDENTIALS_REPLACED) != 1 ||
-		countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_AGENT_INTEGRATION_CREATED) != 4 {
+		countAudit(t, w.env, w.org.ID, sandrunv1.AuditAction_AUDIT_ACTION_AGENT_INTEGRATION_CREATED) != 3 {
 		t.Fatal("audit events")
 	}
 
@@ -332,11 +329,6 @@ func TestAgentIntegrations(t *testing.T) {
 		settingsPath, credentialsPath string
 		req                           *sandrunv1.UpdateAgentIntegrationRequest
 	}{
-		{claude, "claude_code", "claude_code_credentials", &sandrunv1.UpdateAgentIntegrationRequest{
-			Settings: &sandrunv1.UpdateAgentIntegrationRequest_ClaudeCode{ClaudeCode: &sandrunv1.ClaudeCodeSettings{}},
-			Credentials: &sandrunv1.UpdateAgentIntegrationRequest_ClaudeCodeCredentials{
-				ClaudeCodeCredentials: &sandrunv1.ClaudeCodeCredentials{EnvironmentKey: newEnvironmentKey}},
-		}},
 		{codex, "openai_codex", "openai_codex_credentials", &sandrunv1.UpdateAgentIntegrationRequest{
 			Settings: &sandrunv1.UpdateAgentIntegrationRequest_OpenaiCodex{OpenaiCodex: &sandrunv1.OpenAiCodexSettings{}},
 			Credentials: &sandrunv1.UpdateAgentIntegrationRequest_OpenaiCodexCredentials{
@@ -450,7 +442,7 @@ func TestAgentIntegrations(t *testing.T) {
 		})
 	}
 
-	if v, err := w.l.Integrations.Credential(ctx, w.org.ID, cursor.GetAgentIntegrationId(), cursorCredential); err != nil || v != secretsUsed[1] {
+	if v, err := w.l.Integrations.Credential(ctx, w.org.ID, cursor.GetAgentIntegrationId(), cursorCredential); err != nil || v != secretsUsed[0] {
 		t.Fatalf("rejected update changed the stored Cursor credential: %v", err)
 	}
 
@@ -498,11 +490,11 @@ func TestAgentIntegrations(t *testing.T) {
 		return plain
 	}
 	plainBefore := openCredentials(oldOnlyRing)
-	if len(plainBefore) != 12 {
-		t.Fatalf("opened %d credentials before the rotation, want 12", len(plainBefore))
+	if len(plainBefore) != 11 {
+		t.Fatalf("opened %d credentials before the rotation, want 11", len(plainBefore))
 	}
 	changed, err := w.l.Integrations.Reencrypt(ctx, ring)
-	if err != nil || changed != 12 {
+	if err != nil || changed != 11 {
 		t.Fatalf("resealed %d, %v", changed, err)
 	}
 	after := openCredentials(newOnlyRing)

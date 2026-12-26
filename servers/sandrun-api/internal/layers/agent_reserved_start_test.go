@@ -7,13 +7,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude/claudefake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex/codexfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
@@ -23,8 +20,7 @@ import (
 )
 
 // reservedStartWorld is an agent world whose runner program start is reserved
-// under a durable exec ID: the Claude Code or the OpenAI Codex fixture with
-// one request source.
+// under a durable exec ID: the OpenAI Codex fixture with one request source.
 type reservedStartWorld struct {
 	*agentWorld
 	// submit sends one demand and returns the ID of its request.
@@ -35,36 +31,6 @@ type reservedStartWorld struct {
 	// confirmed waits for the state after the guest start is confirmed, and
 	// checks the vendor-specific gate of the later state.
 	confirmed func(t *testing.T, requestID, runnerID string)
-}
-
-func newReservedClaudeWorld(t *testing.T) *reservedStartWorld {
-	t.Helper()
-	w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, 0)
-	p := w.proc(t)
-	return &reservedStartWorld{
-		agentWorld: w.agentWorld,
-		submit: func(t *testing.T) string {
-			t.Helper()
-			if code, stderr := p.Spawn(claudefake.Spawn{OrderID: "order-1", SessionID: "session_01", Reason: "session_created", WorkOrder: claudeWorkOrder}); code != 0 {
-				t.Fatalf("hook exit %d: %s", code, stderr)
-			}
-			return w.requestBySource(t, "order-1").GetRequestId()
-		},
-		successor: func(t *testing.T) *testenv.Env {
-			t.Helper()
-			return w.env.NewReplica(t, testenv.WithLayerOptions(layers.Options{
-				OwnSand: w.fake, AgentTiming: fastAgentTiming(),
-				Claude: claude.Options{Start: w.orch.Start, HookPath: claudeHookPath, StopTimeout: time.Second},
-			}, &layers.Layers{}))
-		},
-		confirmed: func(t *testing.T, requestID, runnerID string) {
-			t.Helper()
-			// The Claude Code work order binds the runner to its session, so
-			// the claim poll takes the confirmed start as the session start.
-			w.waitRunner(t, runnerID, sandrunv1.RunnerState_RUNNER_STATE_BUSY)
-			w.waitRequest(t, requestID, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
-		},
-	}
 }
 
 func newReservedCodexWorld(t *testing.T) *reservedStartWorld {
@@ -106,7 +72,6 @@ var reservedStartVendors = []struct {
 	name string
 	new  func(t *testing.T) *reservedStartWorld
 }{
-	{"Claude Code", newReservedClaudeWorld},
 	{"Codex", newReservedCodexWorld},
 }
 
@@ -332,9 +297,7 @@ func TestReservedAgentStartDefinitiveFailure(t *testing.T) {
 			first := w.requireOneProgramStart(t)
 
 			w.fake.Update(w.osOrg, func(org *ownsandfake.Org) { org.DeletePending = false })
-			// A Claude Code work order is single-use and the failed exec
-			// consumed it, so its retry ends the request at once. Codex
-			// retries up to the attempt limit.
+			// Codex retries up to the attempt limit.
 			ended := w.waitRequest(t, requestID, sandrunv1.RequestState_REQUEST_STATE_FAILED)
 			if ended.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED ||
 				ended.GetStartAttempts() < 1 || ended.GetStartAttempts() > work.MaxStartAttempts {

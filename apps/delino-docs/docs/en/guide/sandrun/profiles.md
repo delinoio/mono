@@ -36,7 +36,7 @@ The resources must also fit in the limits of at least one device. If no device c
 
 - **Maximum TTL** is the longest life of a sandbox. It counts from the creation of the sandbox, and includes the preparation and the time that a warm runner waits. When it ends, OwnSand deletes the sandbox and the work in it stops. Set it to more than the longest job or session.
 - **Idle TTL** deletes a sandbox in which nothing runs. A running job, agent or command keeps the sandbox active. For a dev session, each command and file transfer starts the time again.
-- **Maximum queue wait** is the longest time that a request waits for a runner. Then the request ends with **Expired**. For Claude Code, the wait is at most 15 minutes, also when the profile has a higher value.
+- **Maximum queue wait** is the longest time that a request waits for a runner. Then the request ends with **Expired**.
 
 ## Priority
 
@@ -61,7 +61,7 @@ If a warm runner cannot start, SandRun waits and tries again. When OwnSand rejec
 | ---------------------------------- | ------------- | ---------------------- | -------------------------- | -------- | ----------- | ---------- | -------- | ---------- |
 | Pull request checks                | GitHub job    | Template `linux-ci`    | 4 vCPUs, 8192 MiB, 40 GiB  | 30 min   | 12 h        | 60 min     | High     | 1          |
 | Nightly builds that can wait       | GitHub job    | Template `linux-ci`    | 8 vCPUs, 16384 MiB, 80 GiB | 30 min   | 12 h        | 1440 min   | Low      | 0          |
-| Claude Code sessions               | Agent session | Template `linux-agent` | 4 vCPUs, 8192 MiB, 40 GiB  | 60 min   | 24 h        | 15 min     | Normal   | 1          |
+| Cursor sessions                    | Agent session | Template `linux-agent` | 4 vCPUs, 8192 MiB, 40 GiB  | 60 min   | 24 h        | 60 min     | Normal   | 1          |
 | macOS builds from a Linux computer | Dev session   | Template `macos-dev`   | 4 vCPUs, 8192 MiB, 80 GiB  | 60 min   | 8 h         | 30 min     | Normal   | 0          |
 
 ## Change a profile

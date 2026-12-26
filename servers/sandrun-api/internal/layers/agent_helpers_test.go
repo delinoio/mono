@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/go/ownsand"
@@ -22,6 +23,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
 // fastAgentTiming returns watcher and poller intervals for tests.
@@ -429,4 +431,16 @@ func (w *agentWorld) cancel(t *testing.T, id string) {
 	if _, err := w.env.User(w.org.Admin).Work.CancelRequest(context.Background(), connect.NewRequest(&sandrunv1.CancelRequestRequest{OrganizationId: w.org.ID, RequestId: id})); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// endHeldRequest ends an open request without a release of its vendor claim,
+// so the claim poller must release it.
+func (w *agentWorld) endHeldRequest(ctx context.Context, id string, end work.RequestEnd) (*work.Request, error) {
+	var ended *work.Request
+	err := w.env.DB.InTx(ctx, func(tx pgx.Tx) error {
+		var err error
+		ended, err = w.l.Engine.EndRequestTx(ctx, tx, id, end)
+		return err
+	})
+	return ended, err
 }

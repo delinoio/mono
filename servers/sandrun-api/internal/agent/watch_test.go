@@ -9,17 +9,27 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
-type watchVendor = Vendor
-
-type restartRecorder struct {
-	watchVendor
+// backoffRecorder is a log handler that records the backoff of each
+// vendor_watch_reconnect record.
+type backoffRecorder struct {
+	slog.Handler
 	delays []time.Duration
 }
 
-func (r *restartRecorder) Restarted(_ context.Context, _ *slog.Logger, delay time.Duration, _ error) {
-	r.delays = append(r.delays, delay)
+func (*backoffRecorder) Enabled(context.Context, slog.Level) bool { return true }
+
+func (r *backoffRecorder) Handle(_ context.Context, rec slog.Record) error {
+	rec.Attrs(func(a slog.Attr) bool {
+		if rec.Message == "vendor_watch_reconnect" && a.Key == "backoff" {
+			r.delays = append(r.delays, a.Value.Duration())
+		}
+		return true
+	})
+	return nil
 }
 
 func TestWatchRunBackoff(t *testing.T) {
@@ -28,11 +38,10 @@ func TestWatchRunBackoff(t *testing.T) {
 		const initial, maximum = time.Second, 3 * time.Second
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		v := &restartRecorder{}
+		v := &backoffRecorder{Handler: slog.DiscardHandler}
 		w := &Watch{
-			h:      &Hub{timing: Timing{BackoffMin: initial, BackoffMax: maximum}},
-			v:      v,
-			Logger: slog.New(slog.DiscardHandler),
+			h:      &Hub{timing: Timing{BackoffMin: initial, BackoffMax: maximum}, engine: &work.Engine{}},
+			Logger: slog.New(v),
 		}
 		failure := errors.New("watch failed")
 		var starts []time.Time
@@ -58,12 +67,12 @@ func TestWatchRunBackoff(t *testing.T) {
 		})
 		steps := []time.Duration{initial, 2 * initial, maximum, initial, initial, 2 * initial}
 		if len(v.delays) != len(steps) || len(starts) != 7 {
-			t.Fatalf("got %d restart callbacks and %d sessions, want %d callbacks and seven sessions", len(v.delays), len(starts), len(steps))
+			t.Fatalf("got %d reconnects and %d sessions, want %d reconnects and seven sessions", len(v.delays), len(starts), len(steps))
 		}
 		for i, step := range steps {
 			minimum := step - step/5
 			if delay := v.delays[i]; delay < minimum || delay > step {
-				t.Errorf("restart %d got delay %s, want %s–%s", i+1, delay, minimum, step)
+				t.Errorf("reconnect %d got delay %s, want %s–%s", i+1, delay, minimum, step)
 			}
 		}
 		waited := []time.Duration{

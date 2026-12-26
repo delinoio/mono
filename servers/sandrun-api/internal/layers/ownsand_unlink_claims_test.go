@@ -19,7 +19,6 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude/claudefake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/cursor/cursorfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/devin"
@@ -145,59 +144,6 @@ func TestDevinAdmissionDuringOwnSandUnlink(t *testing.T) {
 		t.Fatalf("Devin releases = %d, want one per successful claim", n)
 	}
 	t.Log("The replacement watcher admitted the session. The next unlink canceled it and released its claim.")
-}
-
-func TestOwnSandUnlinkDuringClaudeAdmission(t *testing.T) {
-	t.Parallel()
-	tracer := &watchSyncTracer{}
-	workTiming := testenv.FastWorkTiming()
-	workTiming.PassInterval = time.Hour
-	profile := agentProfileProto("claude-agents", "", sandrunv1.GuestOs_GUEST_OS_LINUX, time.Hour)
-	w := startClaudeWorld(t, profile, 0, layers.Options{WorkTiming: &workTiming}, tracer.option(t))
-	w.full()
-	proc := w.proc(t)
-	resumeSync := tracer.hold(t)
-	const orderID = "order_unlink"
-	spawn := claudefake.Spawn{OrderID: orderID, SessionID: "session_unlink", WorkOrder: claudeWorkOrder}
-	var hooks sync.WaitGroup
-	t.Cleanup(hooks.Wait)
-	holder := holdTxOn(t, directAdmissionSession(t, w.env.DB).Begin, `SELECT pg_advisory_xact_lock(
-		hashtextextended('sandrun.direct-demand:' || $1::uuid::text || ':' || $2::smallint::text || ':' || $3::text, 0))`,
-		w.org.ID, int16(sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE), orderID)
-	// The worker never fails the test. A work-order setup error reaches this
-	// goroutine through setupErrs, before the hook could take the lock, and
-	// through the result.
-	setupErrs := make(chan error, 1)
-	done := startClaudeHook(&hooks, setupErrs, func() (int, string, error) { return proc.SpawnErr(spawn) })
-	waitForLockWaiterOrError(t, w.env, lockWait{blockerPID: holder.pid, query: "SELECT pg_advisory_xact_lock("}, setupErrs)
-	if err := unlinkOwnSand(t.Context(), w.env, w.org); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.setLink(w.org.Admin, w.osOrg, ownsandKey('a')); err != nil {
-		t.Fatal(err)
-	}
-	holder.commit()
-	if got := claudeHookOutcome(t, done, "the hook from the removed link", setupErrs); got.code != 1 || !strings.Contains(got.message, "OwnSand link") {
-		t.Fatalf("stale Claude hook = %+v, want retry due to the missing link", got)
-	}
-	w.assertNoRequestsOrClaims(t)
-	t.Log("The Claude hook from the old orchestrator returned retry and created no request or claim.")
-
-	resumeSync()
-	eventually(t, "the replacement Claude orchestrator", func() bool {
-		running := w.orch.Running()
-		return len(running) == 1 && running[0] != proc
-	})
-	if code, message := w.proc(t).Spawn(spawn); code != 0 || !strings.Contains(message, "queued") {
-		t.Fatalf("replacement Claude hook = %d: %s, want queued", code, message)
-	}
-	req := w.requestBySource(t, orderID)
-	w.waitForUnlinkClaimDispatch(t, orderID, 0)
-	if err := unlinkOwnSand(t.Context(), w.env, w.org); err != nil {
-		t.Fatal(err)
-	}
-	w.assertRequestCanceledByUnlink(t, req.GetRequestId())
-	t.Log("The replacement orchestrator admitted the order. The next unlink canceled it.")
 }
 
 func (w *agentWorld) assertRequestCanceledByUnlink(t *testing.T, requestID string) {

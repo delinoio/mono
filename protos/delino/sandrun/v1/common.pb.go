@@ -192,7 +192,12 @@ func (WorkloadKind) EnumDescriptor() ([]byte, []int) {
 type AgentVendor int32
 
 const (
-	AgentVendor_AGENT_VENDOR_UNSPECIFIED  AgentVendor = 0
+	AgentVendor_AGENT_VENDOR_UNSPECIFIED AgentVendor = 0
+	// No longer supported: SandRun runs no Claude Code sessions. Only an
+	// integration that an earlier release stored has this vendor. A client can
+	// read and delete it.
+	//
+	// Deprecated: Marked as deprecated in delino/sandrun/v1/common.proto.
 	AgentVendor_AGENT_VENDOR_CLAUDE_CODE  AgentVendor = 1
 	AgentVendor_AGENT_VENDOR_CURSOR       AgentVendor = 2
 	AgentVendor_AGENT_VENDOR_OPENAI_CODEX AgentVendor = 3
@@ -1066,10 +1071,10 @@ const file_delino_sandrun_v1_common_proto_rawDesc = "" +
 	"\x19WORKLOAD_KIND_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18WORKLOAD_KIND_GITHUB_JOB\x10\x01\x12\x1f\n" +
 	"\x1bWORKLOAD_KIND_AGENT_SESSION\x10\x02\x12\x1d\n" +
-	"\x19WORKLOAD_KIND_DEV_SESSION\x10\x03*\x99\x01\n" +
+	"\x19WORKLOAD_KIND_DEV_SESSION\x10\x03*\x9d\x01\n" +
 	"\vAgentVendor\x12\x1c\n" +
-	"\x18AGENT_VENDOR_UNSPECIFIED\x10\x00\x12\x1c\n" +
-	"\x18AGENT_VENDOR_CLAUDE_CODE\x10\x01\x12\x17\n" +
+	"\x18AGENT_VENDOR_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x18AGENT_VENDOR_CLAUDE_CODE\x10\x01\x1a\x02\b\x01\x12\x17\n" +
 	"\x13AGENT_VENDOR_CURSOR\x10\x02\x12\x1d\n" +
 	"\x19AGENT_VENDOR_OPENAI_CODEX\x10\x03\x12\x16\n" +
 	"\x12AGENT_VENDOR_DEVIN\x10\x04*a\n" +

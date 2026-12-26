@@ -24,13 +24,14 @@ import (
 var ErrStartUnconfirmed = errors.New("OwnSand has no guest start time for the reserved exec yet")
 
 // reservesProgramStart reports whether a source starts its runner program
-// under a durable exec ID reservation. Claude Code, Cursor, OpenAI Codex,
-// Devin and GitHub launch a program whose exec may outlive the driver that
+// under a durable exec ID reservation. Cursor, OpenAI Codex, Devin
+// and GitHub launch a program whose exec may outlive the driver that
 // sent it, so a successor must attach to the original exec instead of
 // launching a second program. A paused attach can also acknowledge the
 // admitted exec before the guest starts it, and only the reservation lets the
-// start stay unconfirmed instead of being taken as the guest start. Other
-// sources keep the single in-memory start.
+// start stay unconfirmed instead of being taken as the guest start. Claude
+// Code starts no new runner, but a runner of an earlier release can still
+// have a reservation. Other sources keep the single in-memory start.
 func reservesProgramStart(source Source) bool {
 	switch source {
 	case SourceClaudeCode, SourceCursor, SourceOpenAICodex, SourceDevin, SourceGitHub:

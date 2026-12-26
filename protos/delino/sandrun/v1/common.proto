@@ -41,7 +41,10 @@ enum WorkloadKind {
 // Coding-agent vendor of an agent integration.
 enum AgentVendor {
   AGENT_VENDOR_UNSPECIFIED = 0;
-  AGENT_VENDOR_CLAUDE_CODE = 1;
+  // No longer supported: SandRun runs no Claude Code sessions. Only an
+  // integration that an earlier release stored has this vendor. A client can
+  // read and delete it.
+  AGENT_VENDOR_CLAUDE_CODE = 1 [deprecated = true];
   AGENT_VENDOR_CURSOR = 2;
   AGENT_VENDOR_OPENAI_CODEX = 3;
   AGENT_VENDOR_DEVIN = 4;

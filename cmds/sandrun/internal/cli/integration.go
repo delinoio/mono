@@ -26,7 +26,7 @@ type integrationFlags struct {
 func addIntegrationFlags(fs *flag.FlagSet, create bool) *integrationFlags {
 	f := &integrationFlags{}
 	if create {
-		fs.Var(&f.vendor, "vendor", "vendor: claude-code, cursor, openai-codex or devin")
+		fs.Var(&f.vendor, "vendor", "vendor: cursor, openai-codex or devin")
 	}
 	fs.Var(&f.name, "name", "integration name")
 	fs.Var(&f.poolName, "pool-name", "Cursor self-hosted pool name")
@@ -51,8 +51,6 @@ func (f *integrationFlags) validateVendorSettings(v sandrunv1.AgentVendor) error
 // integrationSettings returns the settings oneof value for the vendor.
 func integrationSettings(v sandrunv1.AgentVendor, f *integrationFlags) any {
 	switch v {
-	case sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE:
-		return &sandrunv1.ClaudeCodeSettings{}
 	case sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR:
 		return &sandrunv1.CursorSettings{PoolName: f.poolName.v}
 	case sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX:
@@ -76,12 +74,6 @@ func (a *app) readIntegrationCredentials(v sandrunv1.AgentVendor, file string) (
 		return usageErr("the integration credentials must be a JSON object with the credential fields of the vendor (for example {\"environment_key\": \"...\"})")
 	}
 	switch v {
-	case sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE:
-		m := &sandrunv1.ClaudeCodeCredentials{}
-		if err := opts.Unmarshal([]byte(raw), m); err != nil {
-			return nil, parseErr(err)
-		}
-		return m, nil
 	case sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR:
 		m := &sandrunv1.CursorCredentials{}
 		if err := opts.Unmarshal([]byte(raw), m); err != nil {
@@ -135,8 +127,6 @@ func (a *app) integrationCreate(ctx context.Context, name string, args []string)
 	}
 	req := &sandrunv1.CreateAgentIntegrationRequest{OrganizationId: org, Vendor: vendor, Name: f.name.v}
 	switch s := integrationSettings(vendor, f).(type) {
-	case *sandrunv1.ClaudeCodeSettings:
-		req.Settings = &sandrunv1.CreateAgentIntegrationRequest_ClaudeCode{ClaudeCode: s}
 	case *sandrunv1.CursorSettings:
 		req.Settings = &sandrunv1.CreateAgentIntegrationRequest_Cursor{Cursor: s}
 	case *sandrunv1.OpenAiCodexSettings:
@@ -145,8 +135,6 @@ func (a *app) integrationCreate(ctx context.Context, name string, args []string)
 		req.Settings = &sandrunv1.CreateAgentIntegrationRequest_Devin{Devin: s}
 	}
 	switch m := creds.(type) {
-	case *sandrunv1.ClaudeCodeCredentials:
-		req.Credentials = &sandrunv1.CreateAgentIntegrationRequest_ClaudeCodeCredentials{ClaudeCodeCredentials: m}
 	case *sandrunv1.CursorCredentials:
 		req.Credentials = &sandrunv1.CreateAgentIntegrationRequest_CursorCredentials{CursorCredentials: m}
 	case *sandrunv1.OpenAiCodexCredentials:
@@ -228,6 +216,9 @@ func (a *app) integrationUpdate(ctx context.Context, name string, args []string)
 		return err
 	}
 	vendor := cur.Msg.GetIntegration().GetVendor()
+	if vendor == sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE {
+		return usageErr("SandRun no longer runs Claude Code sessions; delete this integration")
+	}
 	if err := f.validateVendorSettings(vendor); err != nil {
 		return err
 	}
@@ -253,8 +244,6 @@ func (a *app) integrationUpdate(ctx context.Context, name string, args []string)
 			return err
 		}
 		switch m := creds.(type) {
-		case *sandrunv1.ClaudeCodeCredentials:
-			req.Credentials = &sandrunv1.UpdateAgentIntegrationRequest_ClaudeCodeCredentials{ClaudeCodeCredentials: m}
 		case *sandrunv1.CursorCredentials:
 			req.Credentials = &sandrunv1.UpdateAgentIntegrationRequest_CursorCredentials{CursorCredentials: m}
 		case *sandrunv1.OpenAiCodexCredentials:

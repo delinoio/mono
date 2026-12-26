@@ -14,7 +14,7 @@ Success criterion: a SandRun organization is linked to an OwnSand organization t
 
 - GitHub Actions jobs with Linux, macOS and Windows guests run in SandRun runners.
   - Temporary limitation: OwnSand supports Windows guests only without outbound networking, so SandRun rejects Windows runner profiles until OwnSand adds Windows `OUTBOUND` support. See [Runner profiles](servers-sandrun-api-foundation.md#runner-profiles). The Windows criteria stay open until that support exists and a native Windows run is accepted.
-- Sessions of Claude Code, Cursor, OpenAI Codex and Devin run in SandRun runners on guest OSes that each vendor supports. For OpenAI Codex, SandRun accepts a guest OS for a runner profile only after an acceptance run verifies it; see the Runner programs decision.
+- Sessions of Cursor, OpenAI Codex and Devin run in SandRun runners on guest OSes that each vendor supports. For OpenAI Codex, SandRun accepts a guest OS for a runner profile only after an acceptance run verifies it; see the Runner programs decision.
 - When the free capacity is not sufficient, requests wait in the SandRun queue and start in priority order when capacity becomes free.
 
 ## Project ID
@@ -25,7 +25,7 @@ Success criterion: a SandRun organization is linked to an OwnSand organization t
 
 Every path below exists. A new path starts as `planned` and changes to an actual path in the change that creates it, together with its workspace membership and its validation scripts.
 
-- `servers/sandrun-api/`: Go control plane on the shared VPS, served at `https://sandrun.api.delino.io`. It owns the queue, the dispatcher, the GitHub App integration, the agent vendor adapters and the Claude Code orchestrator processes.
+- `servers/sandrun-api/`: Go control plane on the shared VPS, served at `https://sandrun.api.delino.io`. It owns the queue, the dispatcher, the GitHub App integration, and the agent vendor adapters.
 - `apps/sandrun/`: Rsbuild React web console (workspace package `@apps/sandrun`) served at `https://sandrun.delino.io`.
 - `cmds/sandrun/`: Go command-line interface. The same binary serves the `sandrun mcp` MCP server for coding agents. Both use `cmds/sandrun/internal/syncpath` for local sync sources.
 - `protos/delino/sandrun/`: the workspace package `@delino/sandrun-protos` with the Connect RPC schemas in `v1/`, the committed Go bindings and the committed TypeScript bindings.
@@ -66,7 +66,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 ### Workloads
 
 - Workload kinds use the enum `WorkloadKind`: `GITHUB_JOB`, `AGENT_SESSION` and `DEV_SESSION`.
-- Agent vendors use the enum `AgentVendor`: `CLAUDE_CODE`, `CURSOR`, `OPENAI_CODEX` and `DEVIN`.
+- Agent vendors use the enum `AgentVendor`: `CURSOR`, `OPENAI_CODEX` and `DEVIN`. The value `CLAUDE_CODE` is deprecated: SandRun does not run Claude Code sessions ([control plane contract](servers-sandrun-api-foundation.md#claude-code)).
 - A **runner profile** is an admin-defined description of one kind of runner: its name, workload kind, agent vendor (for `AGENT_SESSION`), guest OS, OwnSand source (base image or template), resources, network mode, TTLs, priority, maximum queue wait and warm count. The [control plane contract](servers-sandrun-api-foundation.md#runner-profiles) owns the fields and their validation.
 - A **request** is one unit of demand: one queued GitHub Actions job, one agent session that a vendor asks to run, or one dev session that a SandRun user asks for.
 - A **dev session** is a runner of kind `DEV_SESSION` that one SandRun user owns. The user, or a coding agent with the user's credential, runs commands in it and copies files into it and out of it through `sandrun-api`. Unlike `AGENT_SESSION`, no vendor sends the demand and SandRun starts no runner program in it. The [control plane contract](servers-sandrun-api-foundation.md#dev-sessions) owns its rules. The owner can pause and resume a dev session ([dev session pause and resume](servers-sandrun-api-foundation.md#dev-session-pause-and-resume)), and a `DEV_SESSION` runner profile can have no maximum lifetime.
@@ -127,7 +127,6 @@ The project has one hosted server deployable (the control plane on the shared VP
 ### Platform and vendor constraints
 
 - GitHub: only github.com and GitHub Enterprise Cloud organizations. SandRun registers organization-level runners only, so repositories of personal accounts and GitHub Enterprise Server are out of scope.
-- Claude Code self-hosted runners run on Linux and macOS, not on Windows. Self-hosted environments are a beta feature of the Claude Team and Enterprise plans. A Claude Code work order is single-use and expires with its spawn request, so SandRun hands it to at most one runner and does not keep a request in the queue after the work order expired; Anthropic then sends a new spawn request ([control plane contract](servers-sandrun-api-foundation.md#claude-code)).
 - Cursor Self-Hosted Pools need a Cursor Enterprise plan and a service account API key.
 - Devin Outposts need a Devin plan that includes Outposts.
 - OpenAI Codex self-hosted sandboxes need an OpenAI environment key, an OpenAI webhook for the project and an OpenAI API key of the project with `api.agents.read`: the webhook carries only the session ID, so SandRun reads the session's environment with that key. The API key and the webhook secret stay in SandRun; only the environment key enters a runner.
@@ -139,7 +138,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 The owning domain contracts hold the details:
 
 - Metrics: the retention that the self-hosted Grafana configuration sets, one SandRun dashboard committed as Grafana dashboard JSON, and Grafana alerts to the operators' contact point ([control plane contract](servers-sandrun-api-foundation.md#metrics)).
-- Runner programs: SandRun installs them on the guest OSes that each workload kind and vendor allows (Linux, macOS and Windows; Claude Code and OpenAI Codex on Linux and macOS only). For OpenAI Codex, Linux and macOS are only the candidate guest OSes that the install and start scripts target. The list of verified guest OSes that a runner profile can use is empty at this revision, so SandRun rejects every `AGENT_SESSION` profile of an `OPENAI_CODEX` integration until an acceptance run on a real device adds a verified guest OS ([guest OS acceptance rule](servers-sandrun-api-foundation.md#agent-integrations)). It pins the GitHub Actions runner, `codex` and Node.js, and Renovate updates the pins. It installs `claude`, Cursor `agent` and `devin` at the version of the official installer, with a minimum version only for `claude` ([control plane contract](servers-sandrun-api-foundation.md#runner-installation)).
+- Runner programs: SandRun installs them on the guest OSes that each workload kind and vendor allows (Linux, macOS and Windows; OpenAI Codex on Linux and macOS only). For OpenAI Codex, Linux and macOS are only the candidate guest OSes that the install and start scripts target. The list of verified guest OSes that a runner profile can use is empty at this revision, so SandRun rejects every `AGENT_SESSION` profile of an `OPENAI_CODEX` integration until an acceptance run on a real device adds a verified guest OS ([guest OS acceptance rule](servers-sandrun-api-foundation.md#agent-integrations)). It pins the GitHub Actions runner, `codex` and Node.js, and Renovate updates the pins. It installs Cursor `agent` and `devin` at the version of the official installer ([control plane contract](servers-sandrun-api-foundation.md#runner-installation)).
 - Storage: ended requests and runners are kept for at least 30 days. SandRun keeps an ended request longer if its vendor claim is still held, and runner retention waits for pending sandbox cleanup to clear. Audit events are kept for 90 days. SandRun uses goose for migrations and the PlanetScale Postgres defaults for backups ([control plane contract](servers-sandrun-api-foundation.md#storage)).
 - Rate limits: the same values as OwnSand ([control plane contract](servers-sandrun-api-foundation.md#security)).
 - TypeScript SDK package: the workspace package `sandrun-sdk` is private and unpublished, like `ownsand-sdk` ([SDK contract](packages-sandrun-sdk-foundation.md#dependencies-and-integrations)).
@@ -178,7 +177,6 @@ Record each decision in the owning domain contract before the implementation tha
 - [project-template.md](project-template.md)
 - [GitHub REST API: self-hosted runners](https://docs.github.com/en/rest/actions/self-hosted-runners)
 - [GitHub webhook events: `workflow_job`](https://docs.github.com/en/webhooks/webhook-events-and-payloads#workflow_job)
-- [Claude Code self-hosted environments](https://code.claude.com/docs/en/self-hosted-environments)
 - [Cursor self-hosted machines](https://cursor.com/docs/cloud-agent/self-hosted)
 - [OpenAI self-hosted sandboxes](https://developers.openai.com/api/docs/guides/agents-api/environments/self-hosted)
 - [Devin Outposts](https://docs.devin.ai/cloud/outposts/overview)

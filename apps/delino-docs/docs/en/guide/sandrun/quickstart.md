@@ -137,5 +137,5 @@ If a step does not give this result, see [Troubleshooting](/guide/sandrun/troubl
 
 - [Runner images](/guide/sandrun/images) explains how to add your tools to the image.
 - [GitHub Actions](/guide/sandrun/github-actions) connects a GitHub organization.
-- [Agent sessions](/guide/sandrun/agent-sessions) connects Claude Code, Cursor or Devin.
+- [Agent sessions](/guide/sandrun/agent-sessions) connects Cursor or Devin.
 - [MCP server](/guide/sandrun/mcp) lets a coding agent use dev sessions.
