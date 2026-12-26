@@ -38,9 +38,9 @@ SandRun 适合已经拥有几台机器、希望将所有机器用于各类工作
 
 ## 当前限制
 
-- 运行器不能使用 Windows。控制台将 Windows 列为客户机系统选项，但你无法保存使用该系统的配置。
+- 运行器不能使用 Windows。控制台将 Windows 列为客户机系统选项，但您无法保存使用该系统的配置。
 - GitHub Actions 作业需要 github.com 上的 GitHub 组织。SandRun 不支持个人账号的仓库或 GitHub Enterprise Server。
-- 智能体会话需要使用包含自托管运行器的供应商套餐。目前不支持 OpenAI Codex 会话。控制台将 OpenAI Codex 列为供应商，但你无法为其保存运行器配置。
+- 智能体会话需要使用包含自托管运行器的供应商套餐。目前不支持 OpenAI Codex 会话。控制台将 OpenAI Codex 列为供应商，但您无法为其保存运行器配置。
 - CLI 使用个人 API 密钥，而此类密钥仅适用于开发会话。其他所有任务请使用控制台完成。参见 [CLI 参考](/zh-Hans/guide/sandrun/cli)。
 - 开发会话不提供交互式终端，也不支持标准输入。您也无法转发端口。
 - SandRun 不会停止正在运行的工作来为优先级更高的工作腾出资源。
@@ -60,7 +60,7 @@ SandRun 适合已经拥有几台机器、希望将所有机器用于各类工作
 | 设置资源、时间限制和优先级                      | [运行器配置](/zh-Hans/guide/sandrun/profiles)           |
 | 运行 CI 作业                                    | [GitHub Actions](/zh-Hans/guide/sandrun/github-actions) |
 | 运行 Claude Code、Cursor 或 Devin               | [智能体会话](/zh-Hans/guide/sandrun/agent-sessions)     |
-| 从你的计算机在另一个系统上进行构建和测试        | [开发会话](/zh-Hans/guide/sandrun/dev-sessions)         |
+| 从您的计算机在另一个系统上进行构建和测试        | [开发会话](/zh-Hans/guide/sandrun/dev-sessions)         |
 | 让编程智能体使用开发会话                        | [MCP 服务器](/zh-Hans/guide/sandrun/mcp)                |
 | 了解工作等待或结束的原因                        | [队列和运行器](/zh-Hans/guide/sandrun/queue)            |
 | 管理成员、密钥和设置                            | [组织](/zh-Hans/guide/sandrun/organization)             |

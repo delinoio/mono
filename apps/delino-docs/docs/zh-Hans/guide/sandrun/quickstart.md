@@ -4,7 +4,7 @@
 
 ## 开始之前
 
-你需要：
+您需要：
 
 - 一个拥有在线 Linux 设备的 OwnSand 组织。设备必须具有 Linux 基础镜像，且其资源限制必须允许使用 2 个 vCPU、2048 MiB 内存和 10 GiB 磁盘空间。[OwnSand 快速入门](/zh-Hans/guide/ownsand/quickstart)介绍了如何添加设备和关联结算账户。
 - 在 OwnSand 组织中拥有所有者或管理员角色，以便创建 API 密钥。
@@ -15,7 +15,7 @@
 1. 打开 [SandRun 控制台](https://sandrun.delino.io)，选择**使用 Delino 登录**。
 2. 选择**创建组织**，输入名称，然后选择**创建**。
 
-你是新组织的所有者。**概览**页面上的**设置 SandRun** 卡片会显示后续步骤。
+您是新组织的所有者。**概览**页面上的**设置 SandRun** 卡片会显示后续步骤。
 
 ## 2. 关联 OwnSand
 
@@ -23,7 +23,7 @@
 2. 在 SandRun 控制台中，打开**集成**，选择**关联 OwnSand**。
 3. 输入 **OwnSand 组织 ID** 和 **OwnSand API 密钥**，然后选择**关联**。组织 ID 是 OwnSand 控制台地址中 `/orgs/` 后面的 UUID。
 
-关联状态显示为**有效**，**概览**页面的**设备池**中会列出你的设备。
+关联状态显示为**有效**，**概览**页面的**设备池**中会列出您的设备。
 
 ## 3. 创建运行器配置
 
@@ -53,7 +53,7 @@ OwnSand 的 Linux 基础镜像仅包含 BusyBox 的基本命令。这足以完�
 
 ## 5. 安装 CLI
 
-从 [SandRun CLI 发布页面](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)下载适用于你计算机的文件。文件名格式为 `sandrun-<system>-<architecture>`。发布包还包含 `SHA256SUMS`，可用于校验下载的文件。
+从 [SandRun CLI 发布页面](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)下载适用于您计算机的文件。文件名格式为 `sandrun-<system>-<architecture>`。发布包还包含 `SHA256SUMS`，可用于校验下载的文件。
 
 在 Linux 和 macOS 上，运行以下命令安装文件：
 
@@ -119,7 +119,7 @@ sandrun org use <organization-id>
 
    输出的最后一行会显示文件数量，例如 `Uploaded 12, deleted 0 and skipped 0 files; sent 40960 bytes.`
 
-4. 运行命令。该命令从工作区启动，因此会列出你的文件。
+4. 运行命令。该命令从工作区启动，因此会列出您的文件。
 
    ```sh
    sandrun session exec <session-id> -- ls -l
@@ -135,7 +135,7 @@ sandrun org use <organization-id>
 
 ## 后续步骤
 
-- [运行器镜像](/zh-Hans/guide/sandrun/images)介绍了如何将你的工具添加到镜像中。
+- [运行器镜像](/zh-Hans/guide/sandrun/images)介绍了如何将您的工具添加到镜像中。
 - [GitHub Actions](/zh-Hans/guide/sandrun/github-actions)介绍了如何连接 GitHub 组织。
 - [智能体会话](/zh-Hans/guide/sandrun/agent-sessions)介绍了如何连接 Claude Code、Cursor 或 Devin。
 - [MCP 服务器](/zh-Hans/guide/sandrun/mcp)让编程智能体能够使用开发会话。
