@@ -1,13 +1,13 @@
 # Cuando se agota el crédito
 
-Una organización de OwnSand necesita una cuenta de facturación vinculada con una suscripción activa y un saldo superior a $0. Si falta alguno de estos requisitos, OwnSand aplica restricciones a la organización en dos fases y las retira cuando se regulariza la facturación.
+Una organización de OwnSand necesita vincularse a una cuenta de facturación con una suscripción activa y un saldo superior a $0. Si falta alguno de estos requisitos, OwnSand restringe la organización en dos fases y retira las restricciones cuando se resuelve el problema de facturación.
 
 ## Fases
 
-| Fase           | Inicio                                    | Efecto                                                                                                                            |
-| -------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Bloqueada**  | De inmediato                              | OwnSand rechaza la creación de sandboxes, instantáneas, plantillas y dispositivos. Los sandboxes en ejecución siguen funcionando. |
-| **Suspendida** | 3 días después de que comience el bloqueo | OwnSand también pausa los sandboxes en ejecución y rechaza los comandos y las transferencias de archivos.                         |
+| Fase           | Inicio                                    | Efecto                                                                                                                    |
+| -------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **Bloqueada**  | De inmediato                              | OwnSand rechaza nuevos sandboxes, instantáneas, plantillas y dispositivos. Los sandboxes en ejecución siguen funcionando. |
+| **Suspendida** | 3 días después de que comience el bloqueo | OwnSand también pausa los sandboxes en ejecución y rechaza los comandos y las transferencias de archivos.                 |
 
 Esta tabla muestra lo que puedes hacer en cada fase:
 
@@ -24,20 +24,20 @@ Esta tabla muestra lo que puedes hacer en cada fase:
 
 - Una organización nueva sin cuenta de facturación queda bloqueada desde su creación y se suspende 3 días después.
 - Si desvinculas la cuenta de facturación o vinculas otra que tampoco tiene crédito, el plazo de 3 días no se reinicia.
-- Un sandbox en pausa conserva su disco. Si tiene un tiempo de vida máximo, el plazo sigue corriendo y OwnSand elimina el sandbox cuando vence.
+- Un sandbox en pausa conserva su disco. Si tiene un tiempo de vida máximo, el tiempo sigue corriendo y OwnSand elimina el sandbox cuando se agota.
 - OwnSand no elimina las instantáneas exportadas por falta de pago. Su almacenamiento sigue generando costes y aumenta la deuda. Elimina las instantáneas que no necesites.
 - Un dispositivo sin conexión pausa sus sandboxes cuando vuelve a conectarse.
 
-SandRun no puede iniciar runners durante estas fases. Las nuevas solicitudes permanecen en la cola y se inician cuando regularizas la facturación, a menos que antes se agote su tiempo máximo de espera en la cola.
+SandRun no puede iniciar ejecutores durante estas fases. Las nuevas solicitudes permanecen en la cola y se inician cuando resuelves el problema de facturación, a menos que antes se agote su tiempo máximo de espera en la cola.
 
 ## Consultar el estado
 
 - **Consola de OwnSand:** Todos los miembros ven un aviso con el motivo y la fecha y hora de la suspensión.
-- **Delino Accounts:** En **Organizaciones** se muestra el estado **Activa**, **Bloqueada** o **Suspendida** de cada organización, con el motivo **Sin suscripción activa** o **Crédito agotado**.
+- **Delino Accounts:** En **Organizaciones** se muestra el estado **Activo**, **Bloqueado** o **Suspendido** de cada organización, con el motivo **Sin suscripción activa** o **Sin crédito disponible**.
 - **Correo electrónico:** El propietario y los administradores de la cuenta de facturación reciben un correo cuando se bloquea una organización y otro cuando se suspende. Si la organización no tiene una cuenta de facturación, no se envía ningún correo.
 - **Línea de comandos:** Ejecuta `ownsand billing status`. El comando requiere `OWNSAND_API_KEY` y el ID de la organización en `OWNSAND_ORG` o `--org`.
 
-Si la organización está bloqueada, el comando muestra una salida como la de este ejemplo:
+Si la organización está bloqueada, el comando muestra una salida como esta:
 
 ```text
 organization: 0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
@@ -67,7 +67,7 @@ A continuación, OwnSand retira las restricciones y reanuda los sandboxes que pu
 ## Evitar interrupciones
 
 - Activa la [recarga automática](/es/guide/accounts-billing/credit#automatic-top-up) con un límite mensual superior a tu consumo habitual.
-- Si no utilizas la recarga automática, configura la alerta de saldo bajo con un umbral equivalente al coste de varios días de uso.
+- Si no utilizas la recarga automática, configura la alerta de saldo bajo con un umbral equivalente al coste de unos días de uso.
 - Añade a otra persona como administradora de la cuenta de facturación para que más de una persona reciba los correos y pueda pagar.
 - Antes de transferir la propiedad de una organización, prepara una cuenta de facturación para el nuevo propietario. La transferencia elimina la vinculación.
 

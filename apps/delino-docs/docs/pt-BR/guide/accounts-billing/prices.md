@@ -1,6 +1,6 @@
 # Preços e uso
 
-O OwnSand cobra por quatro tipos de uso. Esta página apresenta os preços, as regras de contabilização, exemplos e onde consultar o uso mensal.
+O OwnSand cobra por quatro tipos de uso. Esta página lista os preços, explica como o uso é contabilizado, traz exemplos e mostra onde consultar o uso mensal.
 
 ## Preços {#prices}
 
@@ -20,20 +20,20 @@ Não há cobrança pelos seguintes itens:
 - Discos dos sandboxes e snapshots que permanecem em um dispositivo
 - A conexão entre o agente de um dispositivo e o OwnSand
 
-Não há plano gratuito nem período de avaliação. O SandRun não cobra pelo uso nesta versão, mas as chamadas que ele faz à API do OwnSand são contabilizadas como uso da organização do OwnSand vinculada. A Delino não cobra pelo Delino Gateway que você hospeda.
+Não há plano gratuito nem período de avaliação. O SandRun não cobra nada nesta versão, mas as chamadas que ele faz à API do OwnSand são contabilizadas como uso da organização do OwnSand vinculada. A Delino não cobra pelo Delino Gateway que você hospeda.
 
-A conta de cobrança também precisa da [assinatura de US$ 10 por mês](/pt-BR/guide/accounts-billing/credit), que adiciona até US$ 10 em créditos a cada pagamento.
+A conta de faturamento também precisa da [assinatura de US$ 10 por mês](/pt-BR/guide/accounts-billing/credit), que adiciona até US$ 10 em créditos a cada pagamento.
 
 ## Como o uso é contabilizado
 
 ### Tráfego de saída do relay
 
-O OwnSand conecta seu computador diretamente ao dispositivo quando a rede permite. Quando isso não é possível, os dados passam pelo relay. O relay contabiliza os dados que envia:
+O OwnSand conecta seu computador diretamente ao dispositivo quando a rede permite. Caso contrário, os dados passam pelo relay, que contabiliza os dados que envia:
 
 - Ao seu computador: a saída dos comandos e os arquivos que você lê.
 - Ao dispositivo: os arquivos que você grava.
 
-Os dados de entrada dos comandos não são contabilizados. Uma pequena parte do volume contabilizado corresponde a dados de protocolo. Se você selecionar o relay manualmente com `--transport relay` ou `OWNSAND_TRANSPORT=relay`, todos esses dados serão contabilizados.
+A entrada dos comandos não é contabilizada. Uma pequena parte do volume contabilizado são dados de protocolo. Se você mesmo selecionar o relay com `--transport relay` ou `OWNSAND_TRANSPORT=relay`, todos esses dados serão contabilizados.
 
 ### Armazenamento de snapshots
 
@@ -57,7 +57,7 @@ O console do OwnSand, a ferramenta de linha de comando, os SDKs e o SandRun faze
 - Cada execução de `ownsand sandbox exec`, `ownsand file read` ou `ownsand file write` abre uma nova conexão. Um programa que usa um SDK pode usar uma única conexão para vários comandos.
 - Se uma tentativa de conexão direta falhar e o relay for usado, as chamadas da tentativa malsucedida também serão contabilizadas.
 - Operações demoradas pelo relay geram chamadas adicionais de classe A, pois o OwnSand abre um novo fluxo aproximadamente a cada 14 minutos.
-- Não há cobrança pelas seguintes chamadas: criar uma organização, listar suas organizações, aceitar um convite e consultar ou alterar o vínculo de cobrança.
+- Não há cobrança pelas seguintes chamadas: criar uma organização, listar suas organizações, aceitar um convite e consultar ou alterar o vínculo da conta de faturamento.
 
 ### Arredondamento
 
@@ -94,18 +94,18 @@ Você exporta um snapshot de 100 GiB e o exclui após 10 dias: 100 × (240 ÷ 73
 
 ## Consultar o uso de um mês {#monthly-usage}
 
-Todos os membros da conta de cobrança podem ver o uso de todas as organizações vinculadas:
+Todos os membros da conta de faturamento podem ver o uso de todas as organizações vinculadas:
 
-1. No [Delino Accounts](https://accounts.delino.io), abra a conta de cobrança e, em seguida, **Uso**.
-2. Selecione o mês com as setas. Selecione **Mês atual** para voltar ao mês vigente. Cada mês começa e termina à meia-noite UTC.
+1. No [Delino Accounts](https://accounts.delino.io), abra a conta de faturamento e, em seguida, **Uso**.
+2. Selecione o mês com as setas. **Mês atual** leva você de volta ao mês em curso. Cada mês começa e termina à meia-noite UTC.
 
 A tabela mostra o serviço, a organização, o tipo de uso, a quantidade e o custo, e a página mostra o total do mês. O tráfego de saída do relay é expresso em bytes, e o armazenamento de snapshots, em bytes-segundo. Para converter bytes-segundo em GiB-mês, divida o valor por 2.821.793.513.472.000.
 
-O **Extrato** na mesma página mostra cada alteração do saldo, da mais recente para a mais antiga: cobranças por uso, pagamentos, créditos expirados e reembolsos.
+O **Extrato** na mesma página mostra todas as alterações do saldo, da mais recente para a mais antiga: cobranças por uso, pagamentos, créditos expirados e reembolsos.
 
 Os proprietários e administradores de uma organização do OwnSand também podem ver o uso da organização no mês atual:
 
-- No [console do OwnSand](https://ownsand.delino.io), abra **Configurações** e, em seguida, **Cobrança e uso**. Essa página mostra os valores em GiB e GiB-mês.
+- No [console do OwnSand](https://ownsand.delino.io), abra **Configurações** e, em seguida, **Faturamento e uso**. Essa página mostra os valores em GiB e GiB-mês.
 - O comando `ownsand billing status` mostra se a organização está autorizada, bloqueada ou suspensa. Quando executado com uma chave de API, ele não mostra o saldo nem o uso.
 
 O uso dos últimos 10 minutos, aproximadamente, ainda não está incluído. Os valores são exibidos com 2 casas decimais, e os custos de uso inferiores a US$ 0,01, com até 6. O saldo em si sempre considera o valor exato.
@@ -123,9 +123,9 @@ Os mesmos tipos de uso têm nomes diferentes nas ferramentas:
 
 - Permita conexões diretas entre seus computadores e os dispositivos. O [guia do OwnSand](/pt-BR/guide/ownsand) descreve a rede.
 - Exclua os snapshots exportados de que você não precisa. Não há cobrança pelos snapshots que permanecem em um dispositivo.
-- Nos programas, use uma única conexão para vários comandos e evite listar recursos em um loop de alta frequência.
+- Nos programas, use uma única conexão para vários comandos e evite listar recursos em um loop rápido.
 
 ## Próximas etapas
 
 - [Configurar a recarga automática](/pt-BR/guide/accounts-billing/credit#automatic-top-up).
-- [O que acontece quando os créditos acabam](/pt-BR/guide/accounts-billing/non-payment).
+- [Quando o crédito acaba](/pt-BR/guide/accounts-billing/non-payment).

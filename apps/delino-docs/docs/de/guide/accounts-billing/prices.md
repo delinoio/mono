@@ -1,15 +1,15 @@
 # Preise und Nutzung
 
-OwnSand berechnet Gebühren für vier Nutzungsarten. Auf dieser Seite finden Sie die Preise, die Abrechnungsregeln und Beispiele. Außerdem erfahren Sie, wo Sie die monatliche Nutzung einsehen können.
+OwnSand berechnet Gebühren für vier Nutzungsarten. Auf dieser Seite finden Sie die Preise, die Zählregeln und Beispiele und erfahren, wo Sie Ihre monatliche Nutzung einsehen.
 
 ## Preise {#prices}
 
-| Nutzungsart          | Preis                      | Was zählt                                                                                                    |
-| -------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Relay-Datenausgang   | 0,09 $ pro GiB             | Daten, die das Delino-Relay an Ihren Computer oder ein Gerät sendet                                          |
-| Snapshot-Speicher    | 0,03 $ pro GiB und Monat   | Exportierte Snapshots für die Dauer ihrer Speicherung                                                        |
-| API-Aufrufe Klasse A | 4,50 $ pro Million Aufrufe | Aufrufe, die einen Befehl starten, eine Datei lesen oder schreiben oder eine Ressource erstellen oder ändern |
-| API-Aufrufe Klasse B | 0,36 $ pro Million Aufrufe | Aufrufe, die Ressourcen wie Geräte und Sandboxes nur abrufen oder auflisten                                  |
+| Nutzungsart                    | Preis                      | Was zählt                                                                                                    |
+| ------------------------------ | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Ausgehender Relay-Datenverkehr | 0,09 $ pro GiB             | Daten, die das Delino-Relay an Ihren Computer oder ein Gerät sendet                                          |
+| Snapshot-Speicher              | 0,03 $ pro GiB und Monat   | Exportierte Snapshots für die Dauer ihrer Speicherung                                                        |
+| API-Aufrufe der Klasse A       | 4,50 $ pro Million Aufrufe | Aufrufe, die einen Befehl starten, eine Datei lesen oder schreiben oder eine Ressource erstellen oder ändern |
+| API-Aufrufe der Klasse B       | 0,36 $ pro Million Aufrufe | Aufrufe, die Ressourcen wie Geräte und Sandboxes nur abrufen oder auflisten                                  |
 
 Ein GiB entspricht 1.073.741.824 Byte. Ein Speichermonat entspricht 730 Stunden. Die Preise verstehen sich zuzüglich Steuern.
 
@@ -26,18 +26,18 @@ Für das Abrechnungskonto ist außerdem das [Abonnement für 10 $ pro Monat](/de
 
 ## So wird die Nutzung erfasst
 
-### Relay-Datenausgang
+### Ausgehender Relay-Datenverkehr
 
-OwnSand verbindet Ihren Computer direkt mit dem Gerät, wenn das Netzwerk dies zulässt. Ist das nicht möglich, werden die Daten über das Relay übertragen. Das Relay zählt die Daten, die es sendet:
+OwnSand verbindet Ihren Computer direkt mit dem Gerät, wenn das Netzwerk dies zulässt. Andernfalls laufen die Daten über das Relay, das die Daten zählt, die es sendet:
 
 - An Ihren Computer: Befehlsausgaben und Dateien, die Sie lesen.
 - An das Gerät: Dateien, die Sie schreiben.
 
-Die Eingabe für einen Befehl wird nicht mitgezählt. Ein kleiner Teil der erfassten Daten entfällt auf Protokolldaten. Wenn Sie das Relay mit `--transport relay` oder `OWNSAND_TRANSPORT=relay` selbst auswählen, werden alle diese Daten gezählt.
+Befehlseingaben werden nicht gezählt. Ein kleiner Teil der gezählten Daten sind Protokolldaten. Wenn Sie das Relay mit `--transport relay` oder `OWNSAND_TRANSPORT=relay` selbst auswählen, werden alle diese Daten gezählt.
 
 ### Snapshot-Speicher
 
-OwnSand misst die Größe der exportierten Snapshots einmal pro 5-Minuten-Intervall. Wenn Sie einen exportierten Snapshot löschen, wird er im nächsten Intervall nicht mehr gezählt. Der Speicherplatz einer gesperrten oder ausgesetzten Organisation wird weiterhin berechnet.
+OwnSand misst die Größe der exportierten Snapshots einmal pro 5-Minuten-Intervall. Wenn Sie einen exportierten Snapshot löschen, wird er im nächsten Intervall nicht mehr gezählt. Der Speicher einer gesperrten oder ausgesetzten Organisation zählt weiterhin.
 
 ### API-Aufrufe
 
@@ -69,13 +69,13 @@ OwnSand zählt Byte und Aufrufe in 5-Minuten-Intervallen exakt. Für jedes Inter
 
 In einem Monat mit 30 Tagen überträgt eine Organisation 25 GiB über das Relay, speichert einen Snapshot von 100 GiB für den gesamten Monat und führt 200.000 Aufrufe der Klasse A und 1.000.000 Aufrufe der Klasse B aus.
 
-| Nutzungsart          | Berechnung                 | Kosten     |
-| -------------------- | -------------------------- | ---------- |
-| Relay-Datenausgang   | 25 × 0,09 $                | 2,25 $     |
-| Snapshot-Speicher    | 100 × (720 ÷ 730) × 0,03 $ | 2,96 $     |
-| API-Aufrufe Klasse A | 0,2 × 4,50 $               | 0,90 $     |
-| API-Aufrufe Klasse B | 1 × 0,36 $                 | 0,36 $     |
-| **Gesamt**           |                            | **6,47 $** |
+| Nutzungsart                    | Berechnung                 | Kosten     |
+| ------------------------------ | -------------------------- | ---------- |
+| Ausgehender Relay-Datenverkehr | 25 × 0,09 $                | 2,25 $     |
+| Snapshot-Speicher              | 100 × (720 ÷ 730) × 0,03 $ | 2,96 $     |
+| API-Aufrufe der Klasse A       | 0,2 × 4,50 $               | 0,90 $     |
+| API-Aufrufe der Klasse B       | 1 × 0,36 $                 | 0,36 $     |
+| **Gesamt**                     |                            | **6,47 $** |
 
 Das Guthaben von 10 $ aus der Abonnementzahlung deckt diese Nutzung ab.
 
@@ -83,7 +83,7 @@ Das Guthaben von 10 $ aus der Abonnementzahlung deckt diese Nutzung ab.
 
 Sie schreiben eine Datei von 10 GiB in eine Sandbox. Eine Direktverbindung ist nicht möglich.
 
-- Relay-Datenausgang: 10 × 0,09 $ = 0,90 $
+- Ausgehender Relay-Datenverkehr: 10 × 0,09 $ = 0,90 $
 - Aufrufe der Klasse A: etwa 10.241 Aufrufe, die rund 0,05 $ kosten
 
 Ist eine Direktverbindung möglich, liegen die Kosten unter 0,00001 $, da nur die Aufrufe zum Öffnen der Verbindung zählen.
@@ -99,25 +99,25 @@ Alle Mitglieder des Abrechnungskontos können die Nutzung aller verknüpften Org
 1. Öffnen Sie in [Delino Accounts](https://accounts.delino.io) das Abrechnungskonto und dann **Nutzung**.
 2. Wählen Sie den Monat mit den Pfeilen aus. Mit **Aktueller Monat** kehren Sie zum laufenden Monat zurück. Ein Monat beginnt und endet um Mitternacht UTC.
 
-Die Tabelle zeigt den Dienst, die Organisation, die Nutzungsart, die Menge und die Kosten an. Auf der Seite sehen Sie außerdem die Gesamtkosten des Monats. Der Relay-Datenausgang wird in Byte und der Snapshot-Speicher in Byte-Sekunden angegeben. Um Byte-Sekunden in GiB-Monate umzurechnen, teilen Sie den Wert durch 2.821.793.513.472.000.
+Die Tabelle zeigt den Dienst, die Organisation, die Nutzungsart, die Menge und die Kosten an. Auf der Seite sehen Sie außerdem die Gesamtkosten des Monats. Der ausgehende Relay-Datenverkehr wird in Byte und der Snapshot-Speicher in Byte-Sekunden angegeben. Um Byte-Sekunden in GiB-Monate umzurechnen, teilen Sie den Wert durch 2.821.793.513.472.000.
 
-Unter **Buchungen** auf derselben Seite sehen Sie alle Änderungen des Kontostands, beginnend mit der neuesten: Nutzungsgebühren, Zahlungen, verfallenes Guthaben und Rückerstattungen.
+Unter **Kontoverlauf** auf derselben Seite sehen Sie alle Änderungen des Kontostands, beginnend mit der neuesten: Nutzungsgebühren, Zahlungen, verfallenes Guthaben und Rückerstattungen.
 
 Inhaber und Administratoren einer OwnSand-Organisation können auch die Nutzung ihrer Organisation im laufenden Monat einsehen:
 
-- Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) **Einstellungen** und dann **Abrechnung und Nutzung**. Auf dieser Seite werden GiB und GiB-Monate angezeigt.
+- Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) **Einstellungen** und dann **Abrechnung & Nutzung**. Auf dieser Seite werden GiB und GiB-Monate angezeigt.
 - Der Befehl `ownsand billing status` zeigt an, ob die Organisation zugelassen, gesperrt oder ausgesetzt ist. Bei Verwendung eines API-Schlüssels zeigt er weder den Kontostand noch die Nutzung an.
 
 Die Nutzung der letzten etwa 10 Minuten ist noch nicht enthalten. Beträge werden mit 2 Dezimalstellen angezeigt, Nutzungskosten unter 0,01 $ mit bis zu 6. Für den Kontostand selbst wird immer der exakte Betrag verwendet.
 
 Die gleichen Nutzungsarten haben in den einzelnen Tools unterschiedliche Bezeichnungen:
 
-| Delino Accounts          | OwnSand-Konsole          | `ownsand billing status` |
-| ------------------------ | ------------------------ | ------------------------ |
-| **Relay-Datenausgang**   | **Relay-Datenausgang**   | `relay egress`           |
-| **Snapshot-Speicher**    | **R2-Snapshot-Speicher** | `R2 storage`             |
-| **API-Aufrufe Klasse A** | **RPCs der Klasse A**    | `Class A RPCs`           |
-| **API-Aufrufe Klasse B** | **RPCs der Klasse B**    | `Class B RPCs`           |
+| Delino Accounts                    | OwnSand-Konsole                    | `ownsand billing status` |
+| ---------------------------------- | ---------------------------------- | ------------------------ |
+| **Ausgehender Relay-Datenverkehr** | **Ausgehender Relay-Datenverkehr** | `relay egress`           |
+| **Snapshot-Speicher**              | **R2-Snapshot-Speicher**           | `R2 storage`             |
+| **API-Aufrufe der Klasse A**       | **RPCs der Klasse A**              | `Class A RPCs`           |
+| **API-Aufrufe der Klasse B**       | **RPCs der Klasse B**              | `Class B RPCs`           |
 
 ## Kosten senken
 
@@ -127,5 +127,5 @@ Die gleichen Nutzungsarten haben in den einzelnen Tools unterschiedliche Bezeich
 
 ## Nächste Schritte
 
-- [Automatisches Aufladen einrichten](/de/guide/accounts-billing/credit#automatic-top-up).
+- [Automatische Aufladung einrichten](/de/guide/accounts-billing/credit#automatic-top-up).
 - [Wenn das Guthaben aufgebraucht ist](/de/guide/accounts-billing/non-payment).

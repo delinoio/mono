@@ -1,6 +1,6 @@
 # Membres et rôles
 
-Un compte de facturation a un seul propriétaire et peut avoir d’autres membres. Les membres d’un compte de facturation sont indépendants de ceux des organisations dont il prend en charge les frais.
+Un compte de facturation a un seul propriétaire et peut avoir d’autres membres. Ses membres sont indépendants de ceux des organisations dont il prend en charge les frais.
 
 ## Créer un compte de facturation
 
@@ -8,25 +8,25 @@ Un compte de facturation a un seul propriétaire et peut avoir d’autres membre
 2. Saisissez un nom de 1 à 100 caractères. Le nom n’a pas besoin d’être unique.
 3. Sélectionnez **Créer**.
 
-Vous devenez propriétaire du compte. Un nouveau compte de facturation ne dispose d’aucun crédit et ne peut pas couvrir les frais d’utilisation tant que vous n’avez pas [activé l’abonnement](/fr/guide/accounts-billing/credit#start). Vous pouvez créer plusieurs comptes de facturation, mais chacun doit avoir son propre abonnement.
+Vous devenez propriétaire du compte. Un nouveau compte de facturation ne dispose d’aucun crédit et ne peut pas couvrir les frais d’utilisation tant que vous n’avez pas [souscrit l’abonnement](/fr/guide/accounts-billing/credit#start). Vous pouvez créer plusieurs comptes de facturation, mais chacun doit avoir son propre abonnement.
 
 Les propriétaires et les administrateurs peuvent modifier le nom dans **Paramètres**.
 
 ## Rôles {#roles}
 
-| Action                                                                                                                        | Propriétaire | Administrateur | Lecteur |
-| ----------------------------------------------------------------------------------------------------------------------------- | ------------ | -------------- | ------- |
-| Consulter le solde, le crédit, le registre des transactions, l’utilisation, l’abonnement, les paramètres et les organisations | Oui          | Oui            | Oui     |
-| Voir les membres                                                                                                              | Oui          | Oui            | Oui     |
-| Ouvrir les factures                                                                                                           | Oui          | Oui            | Non     |
-| Activer, résilier et réactiver l’abonnement                                                                                   | Oui          | Oui            | Non     |
-| Ajouter du crédit et modifier la recharge automatique et l’alerte de solde faible                                             | Oui          | Oui            | Non     |
-| Associer une organisation dont on est propriétaire                                                                            | Oui          | Oui            | Non     |
-| Modifier le nom                                                                                                               | Oui          | Oui            | Non     |
-| Inviter des personnes, modifier les rôles et retirer des administrateurs et des lecteurs                                      | Oui          | Oui            | Non     |
-| Quitter le compte de facturation                                                                                              | Non          | Oui            | Oui     |
-| Transférer la propriété                                                                                                       | Oui          | Non            | Non     |
-| Supprimer le compte de facturation                                                                                            | Oui          | Non            | Non     |
+| Action                                                                                                       | Propriétaire | Administrateur | Lecteur |
+| ------------------------------------------------------------------------------------------------------------ | ------------ | -------------- | ------- |
+| Consulter le solde, le crédit, le registre, l’utilisation, l’abonnement, les paramètres et les organisations | Oui          | Oui            | Oui     |
+| Voir les membres                                                                                             | Oui          | Oui            | Oui     |
+| Ouvrir les factures                                                                                          | Oui          | Oui            | Non     |
+| Souscrire, résilier et reprendre l’abonnement                                                                | Oui          | Oui            | Non     |
+| Ajouter du crédit et modifier la recharge automatique et l’alerte de solde faible                            | Oui          | Oui            | Non     |
+| Associer une organisation dont on est propriétaire                                                           | Oui          | Oui            | Non     |
+| Modifier le nom                                                                                              | Oui          | Oui            | Non     |
+| Inviter des personnes, modifier les rôles et retirer des administrateurs et des lecteurs                     | Oui          | Oui            | Non     |
+| Quitter le compte de facturation                                                                             | Non          | Oui            | Oui     |
+| Transférer la propriété                                                                                      | Oui          | Non            | Non     |
+| Supprimer le compte de facturation                                                                           | Oui          | Non            | Non     |
 
 Les propriétaires et les administrateurs reçoivent également les [e-mails de facturation](/fr/guide/accounts-billing/credit#emails).
 
@@ -37,7 +37,7 @@ Les propriétaires et les administrateurs reçoivent également les [e-mails de 
 3. Saisissez l’adresse e-mail. Il doit s’agir de l’adresse e-mail principale du compte Delino que la personne utilisera.
 4. Choisissez le rôle **Lecteur** ou **Administrateur**, puis sélectionnez **Envoyer l’invitation**.
 
-La personne reçoit un e-mail contenant un lien. L’invitation apparaît dans **Invitations en attente** jusqu’à ce que la personne l’accepte.
+La personne reçoit un e-mail contenant un lien. L’invitation apparaît dans **Invitations en attente** jusqu’à ce qu’elle soit acceptée.
 
 - Le lien est à usage unique et expire au bout de 7 jours.
 - Une adresse e-mail ne peut avoir qu’une seule invitation en attente par compte de facturation.
@@ -57,18 +57,18 @@ Le compte de facturation s’ouvre. Si vous vous êtes connecté avec un compte 
 
 Dans **Membres**, les propriétaires et les administrateurs peuvent sélectionner **Administrateur** ou **Lecteur** pour chacun des autres membres. La modification prend effet immédiatement. Pour retirer une personne, sélectionnez **Retirer**, puis **Retirer le membre**.
 
-Les changements apportés à la liste des membres n’ont aucune incidence sur les organisations associées. Elles restent associées, même lorsque la personne qui les a associées quitte le compte.
+Les changements apportés à la liste des membres n’ont aucune incidence sur les organisations associées. Elles restent associées, même si la personne qui les a associées quitte le compte.
 
 Personne ne peut modifier le rôle du propriétaire ni le retirer du compte.
 
 ## Quitter un compte de facturation {#leave}
 
-Les administrateurs et les lecteurs peuvent sélectionner **Quitter le compte de facturation** dans **Membres**. Vous perdez immédiatement l’accès au compte. Un propriétaire ou un administrateur peut vous inviter à nouveau. Le propriétaire doit d’abord transférer la propriété du compte.
+Les administrateurs et les lecteurs peuvent sélectionner **Quitter le compte de facturation** dans **Membres**. Vous perdez immédiatement l’accès au compte, mais un propriétaire ou un administrateur peut vous inviter à nouveau. Le propriétaire doit transférer la propriété du compte avant de le quitter.
 
 ## Transférer la propriété {#transfer}
 
-1. Invitez le nouveau propriétaire s’il n’est pas encore membre.
-2. Dans **Membres**, sélectionnez **Désigner comme propriétaire** à côté de la personne, puis **Transférer la propriété**.
+1. Si le nouveau propriétaire n’est pas encore membre, invitez-le.
+2. Dans **Membres**, sélectionnez **Nommer comme propriétaire** à côté de la personne, puis **Transférer la propriété**.
 
 La personne devient immédiatement propriétaire et vous devenez administrateur. Seul le nouveau propriétaire peut vous rendre la propriété du compte.
 
@@ -76,15 +76,15 @@ La personne devient immédiatement propriétaire et vous devenez administrateur.
 
 **Avertissement :** La suppression est irréversible. L’abonnement prend fin immédiatement et Delino ne rembourse pas le crédit restant.
 
-Seul le propriétaire peut supprimer un compte de facturation. Les conditions suivantes doivent être remplies :
+Seul le propriétaire peut supprimer un compte de facturation. Toutes les conditions suivantes doivent être remplies :
 
 - Le solde est supérieur ou égal à 0 $.
-- Aucune organisation n’est associée au compte. Dissociez chaque organisation dans la console OwnSand : ouvrez **Paramètres**, puis **Facturation et utilisation**, et sélectionnez **Dissocier le compte de facturation**. OwnSand bloque toute organisation qui n’a pas de compte de facturation.
+- Aucune organisation n’est associée au compte. Dissociez chaque organisation dans la console OwnSand : ouvrez **Paramètres**, puis **Facturation et consommation**, et sélectionnez **Dissocier le compte de facturation**. OwnSand bloque toute organisation qui n’a pas de compte de facturation.
 - Aucune recharge n’est en attente de confirmation de paiement.
 
 Pour supprimer le compte de facturation, ouvrez **Paramètres**, sélectionnez **Supprimer le compte de facturation** et confirmez. Tous les membres perdent l’accès au compte et les invitations en attente cessent de fonctionner. Téléchargez les factures dont vous avez besoin avant de supprimer le compte de facturation, car ses pages ne seront plus accessibles après la suppression.
 
 ## Étapes suivantes
 
-- [Activer l’abonnement](/fr/guide/accounts-billing/credit#start).
+- [Souscrire l’abonnement](/fr/guide/accounts-billing/credit#start).
 - [Associer une organisation](/fr/guide/accounts-billing#set-up-billing).

@@ -23,12 +23,12 @@ features:
     details: Transformez vos appareils Linux, macOS et Windows en un cloud privé de bacs à sable. Ajoutez des appareils et créez des bacs à sable.
     link: /fr/guide/ownsand
   - title: SandRun
-    details: Exécutez des tâches GitHub Actions, des sessions d’agents de codage et des sessions de développement sur les appareils de votre organisation OwnSand.
+    details: Exécutez des tâches GitHub Actions, des sessions d’agents de programmation et des sessions de développement sur les appareils de votre organisation OwnSand.
     link: /fr/guide/sandrun
   - title: BYOA
-    details: Intégrez un agent de codage à votre application Tauri. L’utilisateur exécute l’agent avec ses propres identifiants et son propre abonnement.
+    details: Intégrez un agent de programmation à votre application Tauri. Vos utilisateurs exécutent l’agent avec leur propre compte et leur propre abonnement.
     link: /fr/guide/byoa
   - title: Comptes et facturation
-    details: Gérez votre compte Delino, vos comptes de facturation, vos membres, votre crédit et vos factures. Consultez les tarifs et votre consommation.
+    details: Gérez votre compte Delino, vos comptes de facturation, leurs membres, votre crédit et vos factures. Consultez les tarifs et votre utilisation.
     link: /fr/guide/accounts-billing
 ---

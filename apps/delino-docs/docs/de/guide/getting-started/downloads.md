@@ -4,9 +4,9 @@ Die Befehlszeilentools und der OwnSand-Geräteagent stehen auf GitHub Releases j
 
 ## Datei auswählen
 
-Diese Seite behandelt den Befehl `byoa` nicht. Die Installation ist im [BYOA-Leitfaden](/de/guide/byoa/command-line) beschrieben.
+Der Befehl `byoa` wird auf dieser Seite nicht behandelt. Seine Installation ist im [BYOA-Leitfaden](/de/guide/byoa/command-line) beschrieben.
 
-Jedes Tool hat eigene Releases. Der Name eines Releases besteht aus dem Namen des Tools, dem Zeichen `@` und der Versionsnummer, zum Beispiel `ownsand-cli@<version>`. Die Kennzeichnung **Latest** auf GitHub zeigt nur das neueste Release aller Tools an. Wählen Sie daher das Release des Tools aus, das Sie benötigen.
+Jedes Tool hat eigene Releases. Der Name eines Releases besteht aus dem Namen des Tools, dem Zeichen `@` und der Versionsnummer, zum Beispiel `ownsand-cli@<version>`. Das Label **Latest** auf GitHub kennzeichnet nur das neueste Release aller Tools. Wählen Sie daher das Release des Tools aus, das Sie benötigen.
 
 | Tool                | Releases                                                                                   | Lizenz                                     |
 | ------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------ |
@@ -123,7 +123,7 @@ Wenn das Terminal `permission denied` anzeigt, ist die Datei nicht ausführbar. 
 
 ## Unter Windows installieren
 
-Diese Befehle installieren die OwnSand CLI für Ihr Benutzerkonto und fügen ihr Verzeichnis zu Ihrer Umgebungsvariablen `Path` hinzu:
+Diese Befehle installieren die OwnSand CLI für Ihr Benutzerkonto und fügen ihr Verzeichnis zu Ihrem `Path` hinzu:
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\Delino"
@@ -153,11 +153,11 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-Die Tools bieten auch die Befehle `ownsand login` und `sandrun login`. Diese funktionieren mit den veröffentlichten Dateien noch nicht: Sie brechen mit einer Fehlermeldung ab, die mit `logto: the tenant endpoint and the application ID are required` beginnt. Verwenden Sie einen API-Schlüssel oder führen Sie die Aufgabe in der Konsole aus.
+Die Tools bieten auch die Befehle `ownsand login` und `sandrun login`, die in den veröffentlichten Dateien aber noch nicht funktionieren. Sie brechen mit einer Fehlermeldung ab, die mit `logto: the tenant endpoint and the application ID are required` beginnt. Verwenden Sie einen API-Schlüssel oder führen Sie die Aufgabe in der Konsole aus.
 
 ## Aktualisieren {#update}
 
-Die Befehlszeilentools aktualisieren sich nicht selbst und benachrichtigen Sie nicht über neue Versionen. Um ein Tool zu aktualisieren, laden Sie die neue Datei herunter, überprüfen Sie sie und überschreiben Sie bei der Installation die alte Datei.
+Die Befehlszeilentools aktualisieren sich nicht selbst und benachrichtigen Sie nicht über neue Versionen. Um ein Tool zu aktualisieren, laden Sie die neue Datei herunter, überprüfen Sie sie und installieren Sie sie über die alte Datei.
 
 Um den Geräteagenten unter Linux zu aktualisieren, installieren Sie die neue Datei und starten Sie den Dienst neu:
 
@@ -166,7 +166,7 @@ sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
 sudo systemctl restart ownsand-agent
 ```
 
-**Warnung:** Ein Neustart des Agenten beendet alle laufenden Sandboxes auf dem Gerät. Warten Sie, bis auf dem Gerät keine Sandbox mehr läuft. Die **Versionsrichtlinie für Agenten** in den Einstellungen der OwnSand-Organisation legt fest, welche Version die Geräte der Organisation installieren. Der Agent ist im [OwnSand-Leitfaden](/de/guide/ownsand) beschrieben.
+**Warnung:** Ein Neustart des Agenten beendet alle laufenden Sandboxes auf dem Gerät. Warten Sie, bis auf dem Gerät keine Sandbox mehr läuft. Die **Richtlinie für die Agent-Version** in den Einstellungen der OwnSand-Organisation legt fest, welche Version die Geräte der Organisation installieren. Mehr zum Agenten finden Sie im [OwnSand-Leitfaden](/de/guide/ownsand).
 
 Lesen Sie vor der Aktualisierung von Delino Gateway den [Leitfaden zu Delino Gateway](/de/guide/gateway).
 
@@ -191,7 +191,7 @@ Lesen Sie vor der Aktualisierung von Delino Gateway den [Leitfaden zu Delino Gat
 
 3. Öffnen Sie in der Konsole **API-Schlüssel** und widerrufen Sie den Schlüssel, den das Tool verwendet hat.
 
-Entfernen Sie vor der Deinstallation des Geräteagenten das Gerät in der OwnSand-Konsole. Die Geräte sind im [OwnSand-Leitfaden](/de/guide/ownsand) beschrieben.
+Entfernen Sie vor der Deinstallation des Geräteagenten das Gerät in der OwnSand-Konsole. Mehr zu Geräten finden Sie im [OwnSand-Leitfaden](/de/guide/ownsand).
 
 ## Nächste Schritte
 

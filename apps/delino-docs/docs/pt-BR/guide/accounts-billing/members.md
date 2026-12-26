@@ -1,11 +1,11 @@
 # Membros e funções
 
-Uma conta de faturamento tem um proprietário e pode ter outros membros. Os membros de uma conta de faturamento são independentes dos membros das organizações pelas quais ela paga.
+Uma conta de faturamento tem um proprietário e pode ter outros membros. Os membros dela são independentes dos membros das organizações pelas quais ela paga.
 
 ## Criar uma conta de faturamento
 
-1. No [Delino Accounts](https://accounts.delino.io), abra **Faturamento** e selecione **Criar conta de faturamento**.
-2. Insira um nome de 1 a 100 caracteres. O nome não precisa ser exclusivo.
+1. No [Delino Accounts](https://accounts.delino.io), abra **Cobrança** e selecione **Criar conta de faturamento**.
+2. Insira um nome de 1 a 100 caracteres. Ele não precisa ser exclusivo.
 3. Selecione **Criar**.
 
 Você se torna o proprietário. Uma nova conta de faturamento não tem crédito e não pode pagar pelo uso até que você [inicie a assinatura](/pt-BR/guide/accounts-billing/credit#start). Você pode criar mais de uma conta de faturamento, mas cada uma precisa de uma assinatura própria.
@@ -55,19 +55,19 @@ A conta de faturamento será aberta. Se você entrou com uma conta que tem outro
 
 ## Alterar uma função ou remover um membro
 
-Em **Membros**, proprietários e administradores podem selecionar **Administrador** ou **Visualizador** para cada um dos demais membros. A alteração entra em vigor imediatamente. Para remover uma pessoa, selecione **Remover** e depois **Remover membro**.
+Em **Membros**, proprietários e administradores podem selecionar **Administrador** ou **Visualizador** para qualquer outro membro. A alteração entra em vigor imediatamente. Para remover uma pessoa, selecione **Remover** e depois **Remover membro**.
 
-Alterações nos membros não afetam as organizações vinculadas. Elas permanecem vinculadas mesmo quando a pessoa que as vinculou sai da conta.
+Alterações nos membros não afetam as organizações vinculadas. Elas permanecem vinculadas mesmo que a pessoa que as vinculou saia da conta.
 
 Ninguém pode alterar a função do proprietário nem removê-lo.
 
 ## Sair de uma conta de faturamento {#leave}
 
-Administradores e visualizadores podem selecionar **Sair da conta de faturamento** em **Membros**. Você perde o acesso imediatamente. Um proprietário ou administrador pode convidar você novamente. O proprietário precisa transferir a propriedade antes de sair.
+Administradores e visualizadores podem selecionar **Sair da conta de faturamento** em **Membros**. Você perde o acesso imediatamente, mas um proprietário ou administrador pode convidar você novamente. O proprietário precisa transferir a propriedade antes de sair.
 
 ## Transferir a propriedade {#transfer}
 
-1. Convide o novo proprietário se ele ainda não for membro.
+1. Se o novo proprietário ainda não for membro, convide-o.
 2. Em **Membros**, selecione **Tornar proprietário** ao lado da pessoa e depois **Transferir propriedade**.
 
 A pessoa se torna a proprietária imediatamente, e você passa a ser administrador. Somente o novo proprietário pode transferir a propriedade de volta para você.
@@ -76,7 +76,7 @@ A pessoa se torna a proprietária imediatamente, e você passa a ser administrad
 
 **Aviso:** A exclusão não pode ser desfeita. A assinatura termina imediatamente, e a Delino não reembolsa o crédito restante.
 
-Somente o proprietário pode excluir uma conta de faturamento. As seguintes condições devem ser atendidas:
+Somente o proprietário pode excluir uma conta de faturamento. Todas as condições a seguir devem ser atendidas:
 
 - O saldo é de $0 ou mais.
 - Nenhuma organização está vinculada. Desvincule cada organização no console do OwnSand: abra **Configurações**, depois **Faturamento e uso** e selecione **Desvincular conta de faturamento**. O OwnSand bloqueia organizações que não têm uma conta de faturamento.

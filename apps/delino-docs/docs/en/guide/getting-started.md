@@ -1,26 +1,26 @@
 # Getting started
 
-Select the product for your task, prepare your account and your hardware, and then continue with the guide of the product.
+Select the product for your task, prepare your account and hardware, and then continue with that product's guide.
 
 ## Select a product
 
-| Task                                                  | Product                                                             |
-| ----------------------------------------------------- | ------------------------------------------------------------------- |
-| Send model requests through one endpoint              | [Delino Gateway](/guide/gateway)                                    |
-| Create isolated sandboxes on your devices             | [OwnSand](/guide/ownsand)                                           |
-| Run CI jobs, coding agents or dev sessions on devices | [OwnSand](/guide/ownsand) first, and then [SandRun](/guide/sandrun) |
-| Add a coding agent to a desktop application           | [BYOA](/guide/byoa)                                                 |
+| Task                                                  | Product                                                         |
+| ----------------------------------------------------- | --------------------------------------------------------------- |
+| Send model requests through one endpoint              | [Delino Gateway](/guide/gateway)                                |
+| Create isolated sandboxes on your devices             | [OwnSand](/guide/ownsand)                                       |
+| Run CI jobs, coding agents or dev sessions on devices | [OwnSand](/guide/ownsand) first, then [SandRun](/guide/sandrun) |
+| Add a coding agent to a desktop application           | [BYOA](/guide/byoa)                                             |
 
 ## Check the requirements
 
-| Product        | Delino account | Billing account | Other requirements                                                                                    |
-| -------------- | -------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
-| Delino Gateway | No             | No              | A Linux host and a PostgreSQL database                                                                |
-| OwnSand        | Yes            | Yes             | A Linux, macOS or Windows computer that supports hardware virtualization                              |
-| SandRun        | Yes            | Through OwnSand | An OwnSand organization with at least one device. For GitHub Actions jobs, a GitHub organization too. |
-| BYOA           | No             | No              | An installed coding agent. For an application, Rust, Node.js and Tauri 3                              |
+| Product        | Delino account | Billing account | Other requirements                                                                                     |
+| -------------- | -------------- | --------------- | ------------------------------------------------------------------------------------------------------ |
+| Delino Gateway | No             | No              | A Linux host and a PostgreSQL database                                                                 |
+| OwnSand        | Yes            | Yes             | A Linux, macOS or Windows computer that supports hardware virtualization                               |
+| SandRun        | Yes            | Through OwnSand | An OwnSand organization with at least one device. GitHub Actions jobs also need a GitHub organization. |
+| BYOA           | No             | No              | An installed coding agent. Building an application also requires Rust, Node.js and Tauri 3.            |
 
-A billing account needs a subscription of $10 per month. [Accounts and billing](/guide/accounts-billing) describes the billing account, and [Prices and usage](/guide/accounts-billing/prices) lists the prices.
+A billing account needs a subscription that costs $10 per month. [Accounts and billing](/guide/accounts-billing) describes the billing account, and [Prices and usage](/guide/accounts-billing/prices) lists the prices.
 
 If you selected Delino Gateway or BYOA, go to the [Delino Gateway guide](/guide/gateway) or the [BYOA guide](/guide/byoa) now. The next sections apply to OwnSand and SandRun.
 
@@ -34,27 +34,27 @@ After you sign in, the console shows your organizations. See [Delino account](/g
 
 ## Create or join an organization {#organization}
 
-An organization holds the devices or the runners and their members. OwnSand and SandRun have separate organizations and separate member lists.
+An organization holds devices or runners, and its members. OwnSand and SandRun have separate organizations and member lists.
 
 - **To create an organization:** Select **Create organization** and enter a name. You become its owner.
-- **To join an organization:** Open the invitation link from an admin, and accept the invitation. You can also paste the link in the organization list of the console.
+- **To join an organization:** Open the invitation link from an admin and accept the invitation. You can also paste the link into the console's organization list.
 
-For OwnSand, the organization needs a billing account immediately. Without one, OwnSand rejects new devices, sandboxes and snapshots. To prepare it:
+An OwnSand organization needs a billing account from the start. Without one, OwnSand rejects new devices, sandboxes and snapshots. To prepare it:
 
 1. In [Delino Accounts](https://accounts.delino.io), create a billing account and start the subscription.
-2. In the OwnSand console, open **Settings**, and then **Billing & Usage**. Select **Link a billing account**.
+2. In the OwnSand console, open **Settings**, then **Billing & Usage**, and select **Link a billing account**.
 
-[Accounts and billing](/guide/accounts-billing#set-up-billing) gives the full procedure.
+See [Accounts and billing](/guide/accounts-billing#set-up-billing) for the full procedure.
 
 ## Install the command-line tools
 
-The consoles do most tasks without a command-line tool. You need a download in these cases:
+You can do most tasks in the consoles, without a command-line tool. You need a download in these cases:
 
 - **OwnSand device agent:** On each computer that runs sandboxes.
-- **OwnSand CLI and SandRun CLI:** For scripts, file transfers, dev sessions and the MCP server of SandRun.
+- **OwnSand CLI and SandRun CLI:** For scripts, file transfers, dev sessions and the SandRun MCP server.
 - **Delino Gateway:** On the server that runs the gateway.
 
-[Downloads](/guide/getting-started/downloads) lists the files and gives the steps to check, install, update and remove them.
+[Downloads](/guide/getting-started/downloads) lists the files and explains how to check, install, update and remove them.
 
 ## Continue with a product
 

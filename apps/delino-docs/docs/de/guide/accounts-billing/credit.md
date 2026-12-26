@@ -1,6 +1,6 @@
 # Abonnement und Guthaben
 
-Ein Abrechnungskonto bezahlt die Nutzung aus einem im Voraus bezahlten Guthaben. Das monatliche Abonnement erhöht das Guthaben. Sie können es durch Aufladungen weiter erhöhen. Diese Aufgaben erledigen Sie in [Delino Accounts](https://accounts.delino.io) als Inhaber oder Administrator des Abrechnungskontos.
+Ein Abrechnungskonto bezahlt die Nutzung aus Prepaid-Guthaben. Das monatliche Abonnement erhöht das Guthaben, und durch Aufladungen können Sie es weiter erhöhen. Beides verwalten Sie in [Delino Accounts](https://accounts.delino.io) als Inhaber oder Administrator des Abrechnungskontos.
 
 | Kauf                   | Betrag                                   | Guthaben                |
 | ---------------------- | ---------------------------------------- | ----------------------- |
@@ -8,7 +8,7 @@ Ein Abrechnungskonto bezahlt die Nutzung aus einem im Voraus bezahlten Guthaben.
 | Aufladung              | 25 $ bis 10.000 $ in ganzen Cent         | Der volle Betrag        |
 | Automatische Aufladung | Jeweils 25 $ bis 10.000 $ in ganzen Cent | Der volle Betrag        |
 
-Zu diesen Beträgen kommen Steuern hinzu. Sie erhöhen das Guthaben nicht. Alle Preise und Kontostände sind in US-Dollar angegeben.
+Zu diesen Beträgen kommen Steuern hinzu, die das Guthaben nicht erhöhen. Alle Preise und Kontostände sind in US-Dollar angegeben.
 
 ## Abonnement abschließen {#start}
 
@@ -16,21 +16,21 @@ Zu diesen Beträgen kommen Steuern hinzu. Sie erhöhen das Guthaben nicht. Alle 
 2. Wählen Sie **Abonnement abschließen**.
 3. Schließen Sie die Zahlung im Checkout von Polar ab. Polar speichert die Zahlungsmethode für die nächsten Zahlungen und für Aufladungen.
 
-Der Status lautet **Warten auf Zahlung**, bis Polar die Zahlung bestätigt, und danach **Aktiv**. Das Guthaben kann kurz nach der Statusänderung erscheinen. Wenn Sie den Checkout vor der Zahlung geschlossen haben, wählen Sie **Checkout fortsetzen**.
+Der Status lautet **Zahlung ausstehend**, bis Polar die Zahlung bestätigt, und danach **Aktiv**. Das Guthaben kann kurz nach der Statusänderung erscheinen. Wenn Sie den Checkout vor der Zahlung geschlossen haben, wählen Sie **Kaufabwicklung fortsetzen**.
 
 Das Guthaben aus einer Abonnementzahlung entspricht dem Betrag, den Sie vor Steuern und nach Abzug von Rabatten bezahlt haben, höchstens jedoch 10 $. Bei einem Rabatt von 100 % wird kein Guthaben gutgeschrieben.
 
 | Status                 | Bedeutung                                                                  | Verknüpfte Organisationen                   |
 | ---------------------- | -------------------------------------------------------------------------- | ------------------------------------------- |
 | **Kein Abonnement**    | Sie haben kein Abonnement abgeschlossen.                                   | Gesperrt                                    |
-| **Warten auf Zahlung** | Die erste Zahlung ist noch nicht bestätigt.                                | Gesperrt                                    |
+| **Zahlung ausstehend** | Die erste Zahlung ist noch nicht bestätigt.                                | Gesperrt                                    |
 | **Aktiv**              | Das Abonnement ist bezahlt.                                                | Nutzbar, wenn der Kontostand über 0 $ liegt |
 | **Abonnement inaktiv** | Das Abonnement ist pausiert oder eine Verlängerungszahlung ist überfällig. | Gesperrt                                    |
 | **Gekündigt**          | Das Abonnement ist beendet. Sie können ein neues abschließen.              | Gesperrt                                    |
 
 ## Abonnement kündigen oder fortsetzen {#cancel}
 
-Um zu kündigen, wählen Sie in der **Übersicht** die Option **Abonnement kündigen** und bestätigen Sie die Kündigung. Das Abonnement bleibt bis zum Ende des bezahlten Zeitraums aktiv. Auf der Seite wird unter **Endet am** das Datum angezeigt. Vor diesem Datum können Sie **Abonnement fortsetzen** wählen, um das Abonnement beizubehalten.
+Um zu kündigen, wählen Sie in der **Übersicht** die Option **Abonnement kündigen** und bestätigen Sie die Kündigung. Das Abonnement bleibt bis zum Ende des bezahlten Zeitraums aktiv, und die Seite zeigt das Enddatum an. Vor diesem Datum können Sie **Abonnement fortsetzen** wählen, um das Abonnement beizubehalten.
 
 Nach dem Enddatum werden die verknüpften Organisationen gesperrt, auch wenn das Abrechnungskonto noch Guthaben hat. Das Guthaben bleibt bis zum Ablauf auf dem Abrechnungskonto. Sie können es wieder nutzen, wenn Sie ein neues Abonnement abschließen.
 
@@ -42,11 +42,11 @@ Für Aufladungen benötigen Sie ein aktives Abonnement. Bei einer Aufladung wird
 2. Geben Sie einen Betrag zwischen 25 $ und 10.000 $ in ganzen Cent ein.
 3. Wählen Sie **Aufladen**, um zu bezahlen.
 
-Die Seite bestätigt, dass Polar die Aufladung angenommen hat. Das Guthaben erscheint unter **Kontostand**, sobald Polar die Zahlung bestätigt.
+Die Seite bestätigt, dass Polar die Aufladung angenommen hat. Der Betrag erscheint unter **Guthaben**, sobald Polar die Zahlung bestätigt.
 
-Wenn die Seite meldet, dass Ihre Bank eine Bestätigung der Zahlung verlangt, wurde noch nichts abgebucht. Wählen Sie **Zahlung bestätigen** und bestätigen Sie die Zahlung auf der Polar-Seite, die sich öffnet. Danach erscheint das Guthaben unter **Kontostand**. Der Link ist eine Stunde lang gültig. Wenn er nicht mehr funktioniert, wählen Sie **Aufladung erneut versuchen**, um einen neuen Link zu erhalten.
+Wenn die Seite meldet, dass Ihre Bank eine Bestätigung der Zahlung verlangt, wurde noch nichts abgebucht. Wählen Sie **Zahlung bestätigen** und bestätigen Sie die Zahlung auf der Polar-Seite, die sich öffnet. Danach erscheint der Betrag unter **Guthaben**. Der Link ist eine Stunde lang gültig. Wenn er nicht mehr funktioniert, wählen Sie **Aufladung erneut versuchen**, um einen neuen Link zu erhalten.
 
-Wenn der Ausgang der Zahlung unbekannt ist, öffnen Sie erneut **Aufladen** und wählen Sie **Aufladung erneut versuchen**. Beim erneuten Versuch wird dieselbe Aufladung überprüft, ohne dass Sie erneut belastet werden. Die Seite bietet diese Option 24 Stunden lang und nur so lange an, wie Sie auf der Seite bleiben. Prüfen Sie danach die **Rechnungen**, bevor Sie **Weitere Aufladung vornehmen** wählen, da eine weitere Aufladung eine neue Zahlung auslöst.
+Wenn der Ausgang der Zahlung unbekannt ist, öffnen Sie erneut **Aufladen** und wählen Sie **Aufladung erneut versuchen**. Beim erneuten Versuch wird dieselbe Aufladung überprüft, ohne dass Sie erneut belastet werden. Diese Option steht 24 Stunden lang zur Verfügung, und nur solange Sie auf der Seite bleiben. Prüfen Sie danach die **Rechnungen**, bevor Sie **Weitere Aufladung vornehmen** wählen, da eine weitere Aufladung eine neue Zahlung auslöst.
 
 ## Automatische Aufladung einrichten {#automatic-top-up}
 
@@ -55,17 +55,17 @@ Die automatische Aufladung kauft Guthaben, wenn der Kontostand durch die Nutzung
 1. Öffnen Sie die **Einstellungen** des Abrechnungskontos.
 2. Aktivieren Sie **Automatische Aufladung** und geben Sie folgende Werte ein:
 
-   | Einstellung                 | Grenzwert                    | Wirkung                                                                                                    |
-   | --------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------- |
-   | **Schwellenwert (USD)**     | Mindestens 10 $              | Eine Aufladung beginnt, wenn der Kontostand nach Abbuchung einer Nutzungsgebühr unter diesem Betrag liegt. |
-   | **Aufladebetrag (USD)**     | 25 $ bis 10.000 $            | Das Guthaben, das bei jeder Aufladung gekauft wird. Steuern kommen hinzu.                                  |
-   | **Monatliches Limit (USD)** | Mindestens der Aufladebetrag | Der Höchstbetrag für alle automatischen Aufladungen in einem Kalendermonat (UTC) vor Steuern.              |
+   | Einstellung             | Grenzwert                    | Wirkung                                                                                          |
+   | ----------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------ |
+   | **Schwellenwert (USD)** | Mindestens 10 $              | Eine Aufladung beginnt, wenn der Kontostand nach einer Nutzungsgebühr unter diesem Betrag liegt. |
+   | **Aufladebetrag (USD)** | 25 $ bis 10.000 $            | Das Guthaben, das bei jeder Aufladung gekauft wird. Steuern kommen hinzu.                        |
+   | **Monatslimit (USD)**   | Mindestens der Aufladebetrag | Der Höchstbetrag für alle automatischen Aufladungen in einem Kalendermonat (UTC) vor Steuern.    |
 
 3. Wählen Sie **Speichern**.
 
 **Beispiel:** Der Schwellenwert beträgt 20 $, der Aufladebetrag 50 $ und das Limit 150 $. Wenn eine Nutzungsgebühr den Kontostand von 20,10 $ auf 19,90 $ senkt, kauft Delino 50 $ Guthaben und der Kontostand steigt auf 69,90 $. Das ist dreimal im Monat möglich. Eine vierte Aufladung würde das Limit überschreiten und wird daher nicht gestartet. Der Kontostand kann dann auf 0 $ und darunter fallen.
 
-- Das Abonnement und manuelle Aufladungen werden nicht auf das Limit angerechnet. **Auslastung des monatlichen Limits** zeigt den Betrag für den laufenden Monat an.
+- Das Abonnement und manuelle Aufladungen werden nicht auf das Limit angerechnet. **Auslastung des Monatslimits** zeigt den Betrag für den laufenden Monat an.
 - Es läuft immer nur eine automatische Aufladung gleichzeitig.
 - Nach 2 fehlgeschlagenen Aufladungen in Folge deaktiviert Delino die automatische Aufladung und sendet eine E-Mail. Korrigieren Sie die Zahlungsmethode und aktivieren Sie die automatische Aufladung anschließend wieder.
 
@@ -74,20 +74,20 @@ Die automatische Aufladung kauft Guthaben, wenn der Kontostand durch die Nutzung
 Guthaben verfällt 12 Monate nach der Zahlung. Unter **Guthaben** in der **Übersicht** finden Sie für jeden Kauf das Datum der Gutschrift, das Ablaufdatum und den verbleibenden Betrag.
 
 - Für die Nutzung wird zuerst das Guthaben verbraucht, das am frühesten verfällt.
-- Wenn Guthaben verfällt, wird der nicht verbrauchte Teil vom Kontostand abgezogen. Im Buchungsjournal erscheint er als **Verfallenes Guthaben**.
+- Wenn Guthaben verfällt, wird der nicht verbrauchte Teil vom Kontostand abgezogen. Im Kontoverlauf erscheint er als **Abgelaufenes Guthaben**.
 - Inhaber und Administratoren erhalten in den 7 Tagen vor dem Verfall des Guthabens eine E-Mail.
 
 **Beispiel:** Sie erhalten am 10. Januar 10 $ Guthaben und kaufen am 20. Januar weitere 25 $. Bis März fallen Nutzungsgebühren von 18 $ an. Dafür werden zuerst die 10 $ vom 10. Januar und dann 8 $ vom 20. Januar verbraucht. Die verbleibenden 17 $ verfallen am 20. Januar des nächsten Jahres.
 
-Durch die Nutzung kann der Kontostand auch negativ werden, da OwnSand die Nutzung erst einige Minuten später meldet. Ein negativer Kontostand ist ein offener Schuldbetrag. Das nächste Guthaben gleicht zuerst die Schulden aus: Bei einem Kontostand von −4 $ und einer Aufladung von 25 $ beträgt der neue Kontostand 21 $.
+Der Kontostand kann auch negativ werden, da OwnSand die Nutzung erst einige Minuten später meldet. Ein negativer Kontostand ist eine Schuld. Neues Guthaben gleicht zuerst diese Schuld aus. Beispiel: Bei einem Kontostand von −4 $ und einer Aufladung von 25 $ beträgt der neue Kontostand 21 $.
 
 ## Zahlungsmethode {#payment-method}
 
-Delino Accounts hat keine Seite zum Ändern der Zahlungsmethode. Polar verwaltet die Zahlungsmethode. Die E-Mails von Polar zu Ihrem Abonnement enthalten einen Link zum Kundenportal von Polar, in dem Sie eine Zahlungsmethode hinzufügen und als Standard festlegen können. Polar sendet diese E-Mails an die Person, die das Abonnement abgeschlossen hat.
+Delino Accounts hat keine Seite zum Ändern der Zahlungsmethode, denn sie ist bei Polar gespeichert. Die E-Mails von Polar zu Ihrem Abonnement enthalten einen Link zum Kundenportal von Polar, in dem Sie eine Zahlungsmethode hinzufügen und als Standard festlegen können. Polar sendet diese E-Mails an die Person, die das Abonnement abgeschlossen hat.
 
 ## Rechnungen und Zahlungsbelege {#invoices}
 
-Inhaber und Administratoren können unter **Rechnungen** die Zahlungen einsehen, beginnend mit der neuesten. Jede Zeile zeigt die Art der Zahlung, den Betrag ohne Steuern, das Datum und die Transaktions-ID. Wählen Sie **Rechnung öffnen**, um die PDF-Datei von Polar abzurufen. Der Link ist nur kurz gültig. Öffnen Sie ihn daher jedes Mal über diese Seite.
+Inhaber und Administratoren können unter **Rechnungen** die Zahlungen einsehen, beginnend mit der neuesten. Jede Zeile zeigt die Art der Zahlung, den Betrag ohne Steuern, das Datum und die Transaktions-ID. Wählen Sie **Rechnung öffnen**, um die PDF-Datei von Polar abzurufen. Der Link ist nur kurz gültig, öffnen Sie ihn daher jedes Mal über diese Seite.
 
 Wenn der Browser das neue Fenster blockiert, öffnet sich die PDF-Datei im aktuellen Tab.
 
@@ -95,7 +95,7 @@ Wenn der Browser das neue Fenster blockiert, öffnet sich die PDF-Datei im aktue
 
 Guthaben ist nicht erstattungsfähig. Das gilt auch für Guthaben, das bei der Kündigung des Abonnements oder beim Löschen des Abrechnungskontos übrig bleibt.
 
-Wenn eine Zahlung dennoch erstattet oder zurückgebucht wird, wird das Guthaben aus diesem Kauf vom Kontostand abgezogen und im Buchungsjournal als **Rückerstattung** ausgewiesen. Der Kontostand kann dadurch negativ werden. In diesem Fall werden die verknüpften Organisationen gesperrt. Wenn eine Rückbuchung zugunsten von Delino entschieden wird, wird das Guthaben als **Stornierung der Rückbuchung** wieder gutgeschrieben. Solange eine Rückbuchung offen ist, können Sie kein Guthaben aufladen.
+Wenn eine Zahlung dennoch erstattet oder zurückgebucht wird, wird das Guthaben aus diesem Kauf vom Kontostand abgezogen und im Kontoverlauf als **Rückerstattung** ausgewiesen. Der Kontostand kann dadurch negativ werden. In diesem Fall werden die verknüpften Organisationen gesperrt. Wenn eine Rückbuchung zugunsten von Delino entschieden wird, wird das Guthaben als **Aufhebung der Rückbuchung** wieder gutgeschrieben. Solange eine Rückbuchung offen ist, können Sie kein Guthaben aufladen.
 
 ## E-Mails zur Abrechnung {#emails}
 
@@ -115,4 +115,4 @@ Um den Betrag für die Warnung bei niedrigem Kontostand zu ändern, öffnen Sie 
 ## Nächste Schritte
 
 - [Preise und Nutzung](/de/guide/accounts-billing/prices) hilft Ihnen, das benötigte Guthaben abzuschätzen.
-- [Wenn das Guthaben aufgebraucht ist](/de/guide/accounts-billing/non-payment) beschreibt, welche Funktionen nicht mehr verfügbar sind und wie Sie den Zugriff wiederherstellen.
+- [Wenn das Guthaben aufgebraucht ist](/de/guide/accounts-billing/non-payment) beschreibt, was dann nicht mehr funktioniert und wie Sie den Zugriff wiederherstellen.
