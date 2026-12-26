@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the server in `servers/delidev-api/` that Delino hosts. `delidev-api` runs the relay and has no other feature now. It is not deployed yet. The relay is implemented, and people can [host it](../oss/delidev/packaging/README.md) from source. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
+This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/` with its schema in `protos/delino/delidev/`, and `delidev-api`, the server in `servers/delidev-api/` that Delino hosts. `delidev-api` runs the relay and has no other feature now. It is not deployed yet. The relay is implemented, and people can [host it](../oss/delidev/packaging/README.md) from source. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
 
 ## Runtime and Language
 
@@ -20,7 +20,7 @@ Host of `delidev-api`: `https://delidev.api.delino.io`.
 
 ### Relay service
 
-The app calls the relay with Connect RPC. `oss/delidev/proto/v1/relay.proto` defines `delino.delidev.v1.RelayService`:
+The app calls the relay with Connect RPC. `protos/delino/delidev/v1/relay.proto` defines `delino.delidev.v1.RelayService`:
 
 | RPC                   | Credential                                | Purpose                                                                                   |
 | --------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -39,7 +39,7 @@ The app calls the relay with Connect RPC. `oss/delidev/proto/v1/relay.proto` def
 - `CreateEndpoint` names the event source: a webhook or a check request. The relay accepts only the sources of the [event sources](#event-sources) table. An endpoint for check requests accepts no webhook.
 - The error for an endpoint that the device does not subscribe to is the same as for an endpoint that does not exist.
 - An iOS or Android device can register without a push token and set it later. One device owns a push token: a registration or an update with a token removes it from the device that had it before, so that a reinstalled app receives each event one time.
-- Commit the Go bindings next to the schema, as the [Gateway API](protos-delino-gateway-contract.md) does. `scripts/protos.sh` generates and checks them under the logical schema path `delino/delidev/v1/`. The Rust shell of the app calls the service, because the frontend never receives the device credential. The [service connections contract](apps-delidev-services-contract.md#dependencies-and-integrations) describes the Rust client.
+- Commit the Go bindings next to the schema, as the [Gateway API](protos-delino-gateway-contract.md) does. `scripts/protos.sh` generates and checks them. The Rust shell of the app calls the service, because the frontend never receives the device credential. The [service connections contract](apps-delidev-services-contract.md#dependencies-and-integrations) describes the Rust client.
 - Preserve existing field numbers and RPC names after the first release. Installed app versions keep calling the hosted relay.
 
 ### Plain HTTP routes

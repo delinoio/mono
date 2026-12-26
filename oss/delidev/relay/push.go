@@ -12,7 +12,7 @@ import (
 
 	"github.com/delinoio/mono/oss/delidev/internal/push"
 	"github.com/delinoio/mono/oss/delidev/internal/store"
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
 )
 
 // eventLifetime is how long a platform keeps an event for a device that is

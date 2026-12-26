@@ -5,7 +5,7 @@ package hooks
 import (
 	"encoding/json"
 
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
 )
 
 // firebaseVersion is the version of the body that this relay reads.

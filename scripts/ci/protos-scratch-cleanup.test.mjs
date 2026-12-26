@@ -15,6 +15,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -85,6 +86,10 @@ if [[ "$subcommand" == "breaking" ]]; then
   fi
   if [[ ! -f "$against/delino/delidev/v1/gen.pb.go" ]]; then
     comparison_fixture_error "missing DeliDev schemas in the comparison tree"
+  fi
+  if [[ -n "\${FAKE_GO_RELAY_SCHEMA:-}" ]] &&
+    ! cmp -s "$FAKE_GO_RELAY_SCHEMA" "$against/delino/delidev/v1/relay.proto"; then
+    comparison_fixture_error "relay schema differs from the expected schema"
   fi
   if ! cmp -s "$FAKE_GO_BASE_SCHEMA" "$against/${schemaPath}"; then
     comparison_fixture_error "archived schema differs from the base schema"
@@ -195,7 +200,7 @@ function fixture(t, scratchName, relativeScratch = false) {
   write(join(repo, "protos", schemaPath), baseSchema);
   write(join(repo, "protos", "delino", "ownsand", "v1", "gen.pb.go"), "go\n");
   // The relay schema has Go bindings only.
-  write(join(repo, "oss", "delidev", "proto", "v1", "gen.pb.go"), "go\n");
+  write(join(repo, "protos", "delino", "delidev", "v1", "gen.pb.go"), "go\n");
   for (const pkg of [
     "ownsand",
     "accounts",
@@ -247,6 +252,27 @@ function assertRun(f, args, extraEnv, { status, stderr }) {
   assert.doesNotMatch(result.stderr, /unexpected EOF|syntax error/);
   assert.deepEqual(readdirSync(f.scratch), []);
 }
+
+test(
+  "breaking maps the DeliDev schema of a base with the former layout",
+  { skip },
+  (t) => {
+    const f = fixture(t, scratchNames[0]);
+    const schema = (directory) =>
+      `syntax = "proto3";\noption go_package = "github.com/delinoio/mono/${directory}/v1;delidevv1";\n`;
+    const former = join(f.repo, "oss", "delidev", "proto");
+    const current = join(f.repo, "protos", "delino", "delidev");
+    mkdirSync(dirname(former), { recursive: true });
+    renameSync(current, former);
+    write(join(former, "v1", "relay.proto"), schema("oss/delidev/proto"));
+    const base = commitFixture(f.repo, f.env, "former layout");
+    f.env.FAKE_GO_BASE_SCHEMA = join(f.repo, "protos", schemaPath);
+    f.env.FAKE_GO_RELAY_SCHEMA = join(f.dir, "expected-relay.proto");
+    write(f.env.FAKE_GO_RELAY_SCHEMA, schema("protos/delino/delidev"));
+    renameSync(former, current);
+    assertRun(f, ["breaking", base], {}, { status: 0, stderr: /^$/ });
+  },
+);
 
 for (const scratchName of scratchNames) {
   const label = `TMPDIR "${scratchName}"`;

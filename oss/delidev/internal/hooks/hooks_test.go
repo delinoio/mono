@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
 )
 
 // The files follow the documentation or the source that each parser names.

@@ -12,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/delinoio/mono/oss/delidev/proto/v1/delidevv1connect"
+	"github.com/delinoio/mono/protos/delino/delidev/v1/delidevv1connect"
 )
 
 // deleteReason says why the relay deleted a device.
