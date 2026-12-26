@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
+	"github.com/delinoio/mono/oss-servers/gateway/ledger"
 	"github.com/delinoio/mono/oss-servers/gateway/native"
 	"github.com/delinoio/mono/oss-servers/gateway/resources"
 	"github.com/delinoio/mono/oss-servers/gateway/routing"
@@ -195,6 +196,20 @@ func TestAccountFailover(t *testing.T) {
 				t.Fatal("next request used", attempts)
 			}
 		})
+	}
+}
+
+// The provider received the first attempt, so it still counts against the rate
+// limit of that account after the request moved to another one.
+func TestFallbackKeepsRateOfSentAttempt(t *testing.T) {
+	t.Parallel()
+	p := newAccountPool(t, "first", "second")
+	p.configure(t, "credential.set", map[string]any{"Name": "first", "Provider": "pool", "Secret": "secret-first", "Limits": ledger.Limits{RPM: 1}})
+	p.answer("first", answer{status: 500})
+	for _, want := range [][]string{{"first", "second"}, {"second"}} {
+		if w, attempts := p.chat(t); w.Code != 200 || !slices.Equal(attempts, want) {
+			t.Fatal(w.Code, attempts, "want", want)
+		}
 	}
 }
 

@@ -314,7 +314,11 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		if c.Key != "" {
 			limits = append(limits, ledger.Scope{ID: ws + "/credential/" + c.Key, Limits: sp.Credentials[c.Key].Limits})
 		}
-		return ledger.Candidate{Account: c.Account, Scopes: limits, Cost: quote.Expected, Tokens: quote.Tokens(), UnknownPrice: !quote.Known}
+		var upstream []string
+		for _, scope := range limits[len(scopes):] {
+			upstream = append(upstream, scope.ID)
+		}
+		return ledger.Candidate{Account: c.Account, Scopes: limits, Upstream: upstream, Cost: quote.Expected, Tokens: quote.Tokens(), UnknownPrice: !quote.Known}
 	}
 	// refusals asks the ledger with the same limits as the admission.
 	refusals := func(candidates ...ledger.Candidate) []error {

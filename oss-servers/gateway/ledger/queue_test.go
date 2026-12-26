@@ -157,3 +157,63 @@ func TestIndependentQueueVacancies(t *testing.T) {
 	admit(t, &s, job("b-wait", "", shared, b), now, nil)
 	admit(t, &s, job("a-wait", "", shared, a), now, nil)
 }
+
+// A fallback takes capacity that it does not hold in the same order as an
+// admission: after waiting requests of a higher or the same priority.
+func TestRerouteRespectsQueueOrder(t *testing.T) {
+	workspace := Scope{"workspace", Limits{Budget: 100}}
+	a := Scope{"a", Limits{Concurrency: 1}}
+	b := Scope{"b", Limits{Concurrency: 1}}
+	for _, tc := range []struct {
+		name, fallback, waiting string
+		after                   time.Duration
+		want                    error
+	}{
+		{"arrival order", "", "", 0, ErrCapacity},
+		{"lower priority", "", "urgent", 0, ErrCapacity},
+		{"higher priority", "urgent", "", 0, nil},
+		{"expired peer", "", "", 5 * time.Second, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s State
+			admit(t, &s, job("b-running", "", workspace, b), now, nil)
+			admit(t, &s, job("try", tc.fallback, workspace, a), now, nil)
+			admit(t, &s, job("waiting", tc.waiting, workspace, b), now, ErrQueued)
+			settle(t, &s, "b-running", 1, 1)
+			fallback := job("try", tc.fallback, workspace, b)
+			at := now.Add(tc.after)
+			if got := s.Preview(fallback, at)[0]; got != tc.want {
+				t.Fatal("preview", got)
+			}
+			if _, err := s.Reroute(fallback, at); err != tc.want {
+				t.Fatal(err)
+			}
+			held := "a"
+			if tc.want == nil {
+				held = "b"
+			}
+			if s.Accounts[held].Running != 1 || s.Accounts["workspace"].Running != 1 || s.Accounts["workspace"].Reserved != 2 {
+				t.Fatal(s.Accounts)
+			}
+		})
+	}
+}
+
+// Waiting requests go first only in scopes that the fallback does not hold.
+func TestRerouteKeepsHeldScopes(t *testing.T) {
+	workspace := Scope{"workspace", Limits{Budget: 100}}
+	b := Scope{"b", Limits{Concurrency: 1}}
+	var s State
+	admit(t, &s, job("b-running", "", b), now, nil)
+	admit(t, &s, job("try", "", workspace, Scope{"a", Limits{}}), now, nil)
+	admit(t, &s, job("waiting", "urgent", workspace, b), now, ErrQueued)
+	settle(t, &s, "b-running", 1, 1)
+	// The waiting request can run and shares the spending scope of the workspace.
+	fallback := job("try", "", workspace, Scope{"c", Limits{}})
+	if got := s.Preview(fallback, now)[0]; got != nil {
+		t.Fatal(got)
+	}
+	if _, err := s.Reroute(fallback, now); err != nil {
+		t.Fatal(err)
+	}
+}

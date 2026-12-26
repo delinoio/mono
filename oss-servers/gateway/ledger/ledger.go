@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 )
 
@@ -14,6 +15,8 @@ type Reservation struct {
 	At        time.Time
 	Candidate Candidate
 	Uncertain bool
+	// Dispatched reports that the current attempt started toward its provider.
+	Dispatched bool `json:",omitempty"`
 }
 
 type AlertKind string
@@ -83,16 +86,14 @@ func (s *State) Preview(r Request, now time.Time) []error {
 	view := State{Accounts: s.Accounts}
 	view.Queue = slices.DeleteFunc(slices.Clone(s.Queue), func(t Ticket) bool { return !now.Before(t.Until) })
 	var ahead map[string]int64
+	priority, priorityErr := r.priority(r.Queue)
 	if old, active := s.Active[r.ID]; active {
-		// Reroute first releases the hold of the failed attempt.
-		view.Accounts = maps.Clone(s.Accounts)
-		for _, scope := range old.Candidate.Scopes {
-			a := *s.Accounts[scope.ID]
-			a.Windows, a.Rates = maps.Clone(a.Windows), maps.Clone(a.Rates)
-			a.release(r.ID, old, scope.Limits)
-			view.Accounts[scope.ID] = &a
+		if priorityErr == nil {
+			ahead = view.aheadOfReroute(r, old, priority, now)
 		}
-	} else if priority, err := r.priority(r.Queue); err == nil && r.Queue.Enabled {
+		// Reroute first releases the hold of the failed attempt.
+		view.Accounts = s.released(r.ID, old)
+	} else if priorityErr == nil && r.Queue.Enabled {
 		position := slices.IndexFunc(view.Queue, func(t Ticket) bool { return t.Request.ID == r.ID })
 		if position < 0 {
 			position = len(view.Queue)
@@ -119,6 +120,51 @@ func (a *Account) release(id string, old Reservation, limits Limits) {
 		b.Reserved -= old.Candidate.Cost
 		b.Pending--
 		a.Windows[key] = b
+	}
+}
+
+// aheadOfReroute returns the virtual slots that a fallback leaves to waiting
+// requests. It joins the queue order after its own priority. It keeps the
+// capacity that it holds, so waiting requests go first only in other scopes.
+func (s *State) aheadOfReroute(r Request, old Reservation, priority int, now time.Time) map[string]int64 {
+	if !r.Queue.Enabled {
+		return nil
+	}
+	ahead := s.ahead(r, len(s.Queue), priority, now)
+	for _, scope := range old.Candidate.Scopes {
+		delete(ahead, scope.ID)
+	}
+	return ahead
+}
+
+// released returns the accounts as they are after a request gave up the hold
+// of a failed attempt to move to another route. It changes nothing.
+func (s *State) released(id string, old Reservation) map[string]*Account {
+	accounts := maps.Clone(s.Accounts)
+	for _, scope := range old.Candidate.Scopes {
+		a := *s.Accounts[scope.ID]
+		a.Windows, a.Rates = maps.Clone(a.Windows), maps.Clone(a.Rates)
+		sample, sampled := a.Rates[id]
+		a.release(id, old, scope.Limits)
+		// The provider and the credential received a dispatched attempt, so it
+		// stays in their rate window. The other scopes count the client
+		// request, which the next reservation counts again.
+		if sampled && old.Dispatched && slices.Contains(old.Candidate.Upstream, scope.ID) {
+			a.Rates[attemptKey(a.Rates, id)] = sample
+		}
+		accounts[scope.ID] = &a
+	}
+	return accounts
+}
+
+// attemptKey returns an unused rate sample key for a finished attempt. The key
+// of the request ID belongs to the attempt that holds the reservation.
+func attemptKey(rates map[string]Sample, id string) string {
+	for n := 1; ; n++ {
+		key := id + "/" + strconv.Itoa(n)
+		if _, used := rates[key]; !used {
+			return key
+		}
 	}
 }
 
@@ -201,9 +247,24 @@ func (s *State) dispatch(r Request, i int, now time.Time) {
 	}
 }
 
+// MarkDispatched records that the current attempt of a request goes to its
+// provider. Commit it before the first upstream byte.
+func (s *State) MarkDispatched(id string) error {
+	res, ok := s.Active[id]
+	if !ok || res.Uncertain {
+		return ErrInactive
+	}
+	res.Dispatched = true
+	s.Active[id] = res
+	return nil
+}
+
 // Reroute atomically moves the logical hold on a known-safe retry. The
 // caller must supply only fresh, permitted, untried candidates. A failed
 // transfer leaves the prior reservation active for the caller to settle.
+// A dispatched attempt stays in the rate window of its upstream scopes.
+// A fallback never waits: it fails when the queue order gives the capacity to a
+// waiting request.
 func (s *State) Reroute(r Request, now time.Time) (int, error) {
 	old, ok := s.Active[r.ID]
 	if !ok || old.Uncertain || old.Workspace != r.Workspace {
@@ -212,14 +273,19 @@ func (s *State) Reroute(r Request, now time.Time) (int, error) {
 	if err := r.validate(); err != nil {
 		return -1, err
 	}
-	for _, scope := range old.Candidate.Scopes {
-		s.Accounts[scope.ID].release(r.ID, old, scope.Limits)
-	}
-	i, err := s.choose(r, now, nil)
+	priority, err := r.priority(r.Queue)
 	if err != nil {
-		s.reserve(r.ID, old)
 		return -1, err
 	}
+	s.expire(now)
+	// Order the waiting requests while the failed attempt still holds its slots.
+	ahead := s.aheadOfReroute(r, old, priority, now)
+	view := State{Accounts: s.released(r.ID, old)}
+	i, err := view.choose(r, now, ahead)
+	if err != nil {
+		return -1, err
+	}
+	s.Accounts = view.Accounts
 	s.dispatch(r, i, now)
 	return i, nil
 }
