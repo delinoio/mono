@@ -460,7 +460,7 @@
   "profiles.deleteDialog.confirm": "Profil löschen",
   "profiles.dialog.createTitle": "Runner-Profil erstellen",
   "profiles.dialog.editTitle": "{name} bearbeiten",
-  "profiles.dialog.createDescription": "Workload-Typ kann später nicht geändert werden.",
+  "profiles.dialog.createDescription": "Der Workload-Typ kann später nicht geändert werden.",
   "profiles.dialog.editDescription": "Änderungen gelten für Runner, die danach starten.",
   "profiles.dialog.createSubmit": "Profil erstellen",
   "profiles.dialog.name": "Name",
