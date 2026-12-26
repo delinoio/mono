@@ -1,5 +1,16 @@
 # @servers/sandcrew-api
 
+## 0.1.4
+
+### Patch Changes
+
+- 51108b8: SandCrew now keeps a Codex sign-in refresh that happens while a session starts, also when the start stops or fails before the session is ready.
+- 51108b8: SandCrew now asks for permission as soon as you switch a session to ask mode, also while the agent has not confirmed the switch yet.
+- 9646fc9: Do not show an unchanged line as removed and added again in the diff of a text replacement.
+- d230657: Store personal memory, run delegated follow-ups, prepare briefings and accept mobile shares for Lino. Recheck retrieved sources before starting a model session. Keep a slot for conversation while specialists work.
+- c80ead8: Allow trusted services to start scoped sessions for one user and enforce read-only sessions from the first turn.
+- c2c44a1: Share the CORS handling of the OwnSand, SandCrew, SandFlow and SandRun APIs. The responses do not change.
+
 ## 0.1.3
 
 ### Patch Changes

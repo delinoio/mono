@@ -1,5 +1,13 @@
 # @apps/gateway
 
+## 0.4.2
+
+### Patch Changes
+
+- 81eca3a: Open web links in an external browser from supported mobile apps. Offer a manual retry or let people stay in the app when the launch is blocked.
+- Updated dependencies [81eca3a]
+  - delino-ui@0.0.4
+
 ## 0.4.1
 
 ### Patch Changes

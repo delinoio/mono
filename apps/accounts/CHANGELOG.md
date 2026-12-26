@@ -1,5 +1,15 @@
 # @apps/accounts
 
+## 0.2.7
+
+### Patch Changes
+
+- 81eca3a: Open web links in an external browser from supported mobile apps. Offer a manual retry or let people stay in the app when the launch is blocked.
+- Updated dependencies [81eca3a]
+- Updated dependencies [d94298e]
+  - delino-ui@0.0.4
+  - delino-auth@0.0.3
+
 ## 0.2.6
 
 ### Patch Changes

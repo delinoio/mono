@@ -1,6 +1,6 @@
 {
   "name": "@delino/byoa-protocol",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Message types and the Transport interface of the BYOA protocol",
   "license": "Apache-2.0",
   "homepage": "https://github.com/delinoio/mono/tree/main/cmds/byoa",

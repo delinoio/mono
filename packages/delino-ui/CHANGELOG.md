@@ -1,5 +1,11 @@
 # delino-ui
 
+## 0.0.4
+
+### Patch Changes
+
+- 81eca3a: Open web links in an external browser from supported mobile apps. Offer a manual retry or let people stay in the app when the launch is blocked.
+
 ## 0.0.3
 
 ### Patch Changes
