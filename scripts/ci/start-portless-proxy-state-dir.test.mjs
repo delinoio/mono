@@ -122,7 +122,12 @@ function fixture(t, turboCli = fakeTurbo) {
     join(root, "scripts", "ci", "workspace-node.mjs"),
     join(dir, "scripts", "ci", "workspace-node.mjs"),
   );
-  for (const script of [preflight, launcher, "with-infisical.mjs"]) {
+  for (const script of [
+    preflight,
+    launcher,
+    "with-infisical.mjs",
+    "turbo-signal-hold.cjs",
+  ]) {
     copyFileSync(
       join(root, "scripts", "dev", script),
       join(dir, "scripts", "dev", script),
@@ -2180,6 +2185,129 @@ for (const { signal, group } of [
     },
   );
 }
+
+// Sends SIGTERM to the launcher PID alone at one boundary of the Turbo startup:
+// when the preflight removes its listeners, or around the Turbo child creation.
+const startupSignalPreload = `
+import { ChildProcess } from "node:child_process";
+const boundary = process.env.FAKE_STARTUP_SIGNAL_BOUNDARY;
+let sent = false;
+function send() {
+  if (sent) return;
+  sent = true;
+  process.kill(process.pid, "SIGTERM");
+}
+const off = process.off;
+process.off = function (event, listener) {
+  if (boundary === "preflight-end" && event === "SIGTERM") send();
+  return off.call(this, event, listener);
+};
+const spawn = ChildProcess.prototype.spawn;
+ChildProcess.prototype.spawn = function (options) {
+  const turbo = options.args.some((arg) => arg.endsWith("cli.mjs"));
+  if (turbo && boundary === "before-turbo") send();
+  const result = spawn.call(this, options);
+  if (turbo && boundary === "after-turbo") send();
+  return result;
+};
+`;
+
+// A fake Turbo CLI that completes late unless a signal stops it.
+const lingeringTurbo = `
+setTimeout(() => console.log("Turbo completed"), 2000);
+`;
+
+test(
+  "root dev stops Turbo after a PID-directed SIGTERM during its startup",
+  {
+    skip: process.platform === "win32" && "needs POSIX signals",
+    timeout: 15_000,
+  },
+  async (t) => {
+    for (const boundary of ["preflight-end", "before-turbo", "after-turbo"]) {
+      await t.test(boundary, async (t) => {
+        const { dir } = fixture(t, lingeringTurbo);
+        const preload = join(dir, "startup-signal.mjs");
+        writeFileSync(preload, startupSignalPreload);
+        const { done } = spawnProcessGroup(
+          t,
+          process.execPath,
+          ["--import", preload, join(dir, "scripts", "dev", launcher)],
+          {
+            cwd: dir,
+            env: {
+              ...shellEnvWithoutPortless(),
+              HOME: dir,
+              PORTLESS: "0",
+              FAKE_STARTUP_SIGNAL_BOUNDARY: boundary,
+              ...createPsFixture(dir).env,
+            },
+          },
+        );
+        // The captured streams end only after Turbo also ends.
+        const result = await done;
+        assert.equal(result.stdout, "", result.stderr);
+        assert.equal(result.status, 143, result.stderr);
+        assert.match(result.stderr, /"signal":"SIGTERM"/);
+      });
+    }
+  },
+);
+
+// A fake Turbo wrapper with the order of the installed `turbo` CLI: it creates
+// the native process before it registers its relay, and raises the signal of the
+// native process on itself. It signals itself in between, as the launcher relay.
+const unprotectedTurboWrapper = `
+const { spawn } = require("node:child_process");
+const child = spawn(
+  process.execPath,
+  ["-e", "setTimeout(() => console.log('Turbo completed'), 2000)"],
+  { stdio: "inherit" },
+);
+process.kill(process.pid, "SIGTERM");
+const relay = () => child.kill("SIGTERM");
+process.on("SIGTERM", relay);
+child.once("exit", (code, signal) => {
+  process.off("SIGTERM", relay);
+  if (signal) process.kill(process.pid, signal);
+  else process.exitCode = code;
+});
+`;
+
+test(
+  "root dev keeps a SIGTERM that the Turbo wrapper cannot yet relay",
+  {
+    skip: process.platform === "win32" && "needs POSIX signals",
+    timeout: 15_000,
+  },
+  async (t) => {
+    const { dir } = fixture(t);
+    const turboDir = join(dir, "node_modules", "turbo");
+    writeFileSync(
+      join(turboDir, "package.json"),
+      JSON.stringify({ bin: { turbo: "./cli.cjs" } }),
+    );
+    writeFileSync(join(turboDir, "cli.cjs"), unprotectedTurboWrapper);
+    const { done } = spawnProcessGroup(
+      t,
+      process.execPath,
+      [join(dir, "scripts", "dev", launcher)],
+      {
+        cwd: dir,
+        env: {
+          ...shellEnvWithoutPortless(),
+          HOME: dir,
+          PORTLESS: "0",
+          ...createPsFixture(dir).env,
+        },
+      },
+    );
+    // The captured streams end only after the native process also ends.
+    const result = await done;
+    assert.equal(result.stdout, "", result.stderr);
+    assert.equal(result.status, 143, result.stderr);
+  },
+);
 
 // Records a proxy as Portless does on Windows: no process start time.
 function recordWindowsProxy(stateDir, port, pid = stubProxyPid) {
