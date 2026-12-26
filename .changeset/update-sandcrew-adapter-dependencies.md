@@ -1,5 +1,5 @@
 ---
-"sandcrew-bridge": patch
+"@servers/sandcrew-api": patch
 ---
 
 Update the ACP adapter lockfiles to `cross-spawn` 7.1.1 (GHSA-ghv9-86vm-4v8m,
