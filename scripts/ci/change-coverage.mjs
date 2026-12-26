@@ -18,9 +18,9 @@
 // - a changeset added or changed in the comparison names the package, or an
 //   empty changeset (no packages in its front matter) states that nothing is
 //   released;
-// - a test file of the package changed. `--allow-untested` skips this rule
-//   for a change that cannot have a test, such as a rename; say why in the
-//   pull request.
+// - a test file of the package was added or changed; a deleted test file does
+//   not count. `--allow-untested` skips this rule for a change that cannot
+//   have a test, such as a rename; say why in the pull request.
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { posix } from "node:path";
@@ -73,10 +73,12 @@ export function changesetPackages(text) {
   }
 }
 
-// `packages` is [{ dir, name }] of the deployed packages; `changesets` maps a
-// changed changeset path to its text (null when deleted).
+// `packages` is [{ dir, name }] of the deployed packages; `deleted` holds the
+// changed paths that the head no longer has; `changesets` maps a changed
+// changeset path to its text (null when deleted).
 export function coverageProblems({
   paths,
+  deleted = [],
   packages,
   changesets,
   allowUntested = false,
@@ -107,13 +109,16 @@ export function coverageProblems({
     if (names.length === 0) empty = true;
     for (const name of names) named.add(name);
   }
+  const removed = new Set(deleted);
   const touched = new Map();
   for (const path of paths) {
     const pkg = owner(path);
     if (!pkg) continue;
     const entry = touched.get(pkg.name) ?? { pkg, source: [], tests: [] };
-    if (isTestPath(path)) entry.tests.push(path);
-    else if (isSourcePath(path)) entry.source.push(path);
+    if (isTestPath(path)) {
+      // A deleted test cannot fail without the source change.
+      if (!removed.has(path)) entry.tests.push(path);
+    } else if (isSourcePath(path)) entry.source.push(path);
     touched.set(pkg.name, entry);
   }
   const problems = [];
@@ -130,7 +135,7 @@ export function coverageProblems({
       problems.push({
         kind: CoverageProblem.MissingTest,
         name: pkg.name,
-        message: `${source[0]} changes ${pkg.name} without a test change; add a test that fails without the change, or pass --allow-untested when no test is possible and say why in the pull request`,
+        message: `${source[0]} changes ${pkg.name} without an added or changed test; add a test that fails without the change, or pass --allow-untested when no test is possible and say why in the pull request`,
       });
     }
   }
@@ -157,17 +162,21 @@ export function main(
       maxBuffer: 64 * 1024 * 1024,
     });
   const root = git(["rev-parse", "--show-toplevel"]).trim();
-  const paths = git([
-    "diff",
-    "--name-only",
-    "--no-renames",
-    "-z",
-    values.base,
-    values.head,
-    "--",
-  ])
-    .split("\0")
-    .filter(Boolean);
+  const changedPaths = (...filters) =>
+    git([
+      "diff",
+      "--name-only",
+      "--no-renames",
+      ...filters,
+      "-z",
+      values.base,
+      values.head,
+      "--",
+    ])
+      .split("\0")
+      .filter(Boolean);
+  const paths = changedPaths();
+  const deleted = changedPaths("--diff-filter=D");
   const packages = readWorkspacePackages(root, {
     skipUnreadableManifests: true,
   })
@@ -196,6 +205,7 @@ export function main(
   }
   const problems = coverageProblems({
     paths,
+    deleted,
     packages,
     changesets,
     allowUntested: values["allow-untested"] ?? false,
