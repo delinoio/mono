@@ -10,6 +10,22 @@ Every app uses English (`en`) as its source language and registers the same targ
 
 Keep every user-visible text in the source catalog, not in components: headings, labels, buttons, descriptions, empty states, errors shown to users, accessible names and document titles. These stay unchanged and untranslated: product and company names (Delino, DeliDev, AnyDash, OwnSand, Sandrun, SandCrew, Logto, Polar, GitHub, ChatGPT and other third-party names), identifiers, code, commands, URLs, enum values sent to APIs, values from the server and user content. Error text that a server returns is shown as received. As an exception, an app can show its own catalog text for an error that has a machine-readable reason, as the [OwnSand console](apps-ownsand-console-foundation.md#localization) does for billing errors. Prices stay in USD as the [billing contract](repository-billing-contract.md) requires; numbers, dates and currency amounts are formatted with `Intl` for the selected language.
 
+## Form of address
+
+Translations always address the reader in the polite or formal form of the target language, in every app and guide. This also applies to translations that a person or an agent writes by hand.
+
+| Language  | Form                                                                                   |
+| --------- | -------------------------------------------------------------------------------------- |
+| `ko`      | `합니다` endings for statements and `-세요` for requests, never plain or casual speech |
+| `ja`      | `です`/`ます` endings                                                                  |
+| `zh-Hans` | `您`, never `你`                                                                       |
+| `es`      | `usted`, never `tú`, also in imperatives (`Seleccione`, not `Selecciona`)              |
+| `fr`      | `vous`, never `tu`                                                                     |
+| `de`      | `Sie`, never `du`                                                                      |
+| `pt-BR`   | `você` with the matching imperatives (`Selecione`), never `tu`                         |
+
+Labels, buttons, headings and table fragments can stay noun phrases or infinitives. A sample message that the reader writes to someone else, such as a prompt for an AI agent, keeps its natural form. A new language gets a row in this table and an entry in `packages/delino-i18n/cli/instructions.mjs`, which passes the form to the translation model.
+
 ## Language selection
 
 ### Rspress apps
@@ -38,7 +54,7 @@ Run these commands from the repository root:
 
 Each app also provides `pnpm i18n:check` and `pnpm i18n:translate [lang]` in its directory, and its `test` script runs the offline check, so CI fails when a translation is missing or stale.
 
-To change text, edit the source catalog or the English page, run `pnpm i18n:translate`, review the generated changes and commit them together. To remove text, remove the key or page from the source and remove its translations and state entries explicitly. To add a language, add its `lang` and native `label` to every app registry, run `pnpm i18n:translate`, review the generated files and run the app tests. Structural validation cannot establish linguistic accuracy; review translations for meaning. A maintainer may correct a generated translation by hand; the tool keeps it until its source text changes.
+To change text, edit the source catalog or the English page, run `pnpm i18n:translate`, review the generated changes and commit them together. To remove text, remove the key or page from the source and remove its translations and state entries explicitly. To add a language, add its `lang` and native `label` to every app registry, define its [form of address](#form-of-address), run `pnpm i18n:translate`, review the generated files and run the app tests. Structural validation cannot establish linguistic accuracy; review translations for meaning and for the [form of address](#form-of-address). A maintainer may correct a generated translation by hand; the tool keeps it until its source text changes.
 
 ## Validation
 
