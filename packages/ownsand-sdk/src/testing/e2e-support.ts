@@ -365,6 +365,38 @@ async function runBody<T>(
   }
 }
 
+/** Counts the API requests of a client by URL path. */
+export class RequestCounter {
+  readonly #paths: string[] = [];
+  readonly #send: typeof globalThis.fetch;
+
+  /** `send` makes the request after it is counted. */
+  constructor(send?: typeof globalThis.fetch) {
+    this.#send = send ?? ((input, init) => globalThis.fetch(input, init));
+  }
+
+  readonly fetch: typeof globalThis.fetch = (input, init) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    this.#paths.push(new URL(url).pathname);
+    return this.#send(input, init);
+  };
+
+  /** Forgets the requests counted so far. */
+  reset(): void {
+    this.#paths.length = 0;
+  }
+
+  /** The number of requests whose path starts with the prefix. */
+  count(prefix: string): number {
+    return this.#paths.filter((path) => path.startsWith(prefix)).length;
+  }
+}
+
 export const CLEANUP_STEP_TIMEOUT_MS = 15_000;
 
 /** Pause between two lookups of a sandbox whose create has not committed. */
@@ -399,6 +431,12 @@ export interface CreateWithinBudgetOptions<S> {
     onRequest: (request: CreateSandboxRequest) => void,
   ): Promise<S>;
   /**
+   * Whether a create request reached the transport of the client, for example
+   * as counted by a `RequestCounter`. `onRequest` runs before the client reads
+   * its credential, so the captured request alone does not prove a send.
+   */
+  createSent(): boolean;
+  /**
    * Reads the sandbox that the original create request committed. It rejects
    * with a `not_found` Connect error while the create has not committed.
    */
@@ -427,7 +465,8 @@ export interface CreateWithinBudgetOptions<S> {
  * ends, and deletes only a sandbox that the lookup confirms. A lookup that
  * stays `not_found` is reported as an unresolved allocation. The original
  * create error is always the one that is thrown. A create that fails before
- * it sends a request, or with a definite rejection, runs no recovery.
+ * it sends a request (for example on a local credential failure), or with a
+ * definite rejection, runs no recovery.
  */
 export async function createSandboxWithinBudget<S>(
   options: CreateWithinBudgetOptions<S>,
@@ -443,9 +482,16 @@ export async function createSandboxWithinBudget<S>(
       { bodyDeadline: options.bodyDeadline, clock, stepTimeoutMs: 0 },
     );
   } catch (failure) {
-    const sent = request;
-    if (sent !== undefined && isUncertainCreate(failure)) {
-      for (const error of await recoverCreatedSandbox(sent, options, clock)) {
+    const captured = request;
+    // A retry can fail on the credential after an earlier attempt was sent, so
+    // the error alone cannot tell that nothing was sent.
+    if (
+      captured !== undefined &&
+      options.createSent() &&
+      isUncertainCreate(failure)
+    ) {
+      const errors = await recoverCreatedSandbox(captured, options, clock);
+      for (const error of errors) {
         try {
           options.onCleanupError?.(error);
         } catch {
