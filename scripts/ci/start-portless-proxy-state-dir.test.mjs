@@ -28,6 +28,10 @@ import {
 import { createPsFixture } from "./fixture-portless-ps.mjs";
 import { spawnProcessGroup } from "./fixture-process.mjs";
 
+// Preflight ignores state that a group can write to. Keep the fixture
+// directories private where the developer's umask is 0002.
+process.umask(0o022);
+
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const preflight = "start-portless-proxy.mjs";
 const launcher = "start-dev.mjs";
@@ -1213,6 +1217,49 @@ test("root dev starts the proxy when the custom-state ports are free", async (t)
     });
   }
 });
+
+// A PID record that the trust check rejects is no evidence. At free ports it
+// must not make preflight ask Portless to stop a proxy, because a refused stop
+// ends the launch.
+test(
+  "root dev ignores a rejected custom-state PID record at free ports",
+  { skip: psSkip },
+  async (t) => {
+    for (const rejection of [
+      "writable directory",
+      "directory symlink",
+      "writable PID file",
+      "PID file symlink",
+    ]) {
+      await t.test(rejection, (t) => {
+        const repo = versionedProxyFixture(t);
+        if (repo === null) return;
+        const { dir, appDir, siblingDir } = repo;
+        const stateDir = join(dir, "state");
+        const otherDir = join(dir, "other-state");
+        const recordDir = rejection.endsWith("symlink") ? otherDir : stateDir;
+        const psOptions = recordOutdatedProxy(dir, recordDir);
+        if (rejection === "writable directory") chmodSync(stateDir, 0o777);
+        if (rejection === "writable PID file") {
+          chmodSync(join(stateDir, "proxy.pid"), 0o666);
+        }
+        if (rejection === "directory symlink") symlinkSync(otherDir, stateDir);
+        if (rejection === "PID file symlink") {
+          mkdirSync(stateDir, { mode: 0o700 });
+          symlinkSync(join(otherDir, "proxy.pid"), join(stateDir, "proxy.pid"));
+        }
+
+        const result = run(dir, { script: launcher, stateDir, psOptions });
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(result.psCalls, []);
+        assert.deepEqual(result.calls, [
+          ...startOnly(appDir, stateDir),
+          ...appCalls(appDir, siblingDir, stateDir),
+        ]);
+      });
+    }
+  },
+);
 
 test(
   "root dev ignores an unrelated listener on the unused mode default of a verified custom state",

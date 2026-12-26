@@ -671,7 +671,9 @@ function discoveryPortOf(stateDir) {
 //     does not answer as Portless, stops the preflight before Turbo. It does
 //     not select the mode default for Portless: the user chooses a free port
 //     with `PORTLESS_PORT` or a different state directory.
-//   - Free ports start the proxy with the pinned CLI as before.
+//   - Free ports start the proxy with the pinned CLI as before. A PID record
+//     that the trust check rejects is ignored there too, so the outdated
+//     proxy check does not act on it.
 // Remove this check once the pinned CLI verifies listener ownership.
 async function checkCustomStateProxy(stateDir, modeDefaultPort, signal) {
   const readState = readTrustedState(stateDir);
@@ -710,7 +712,8 @@ async function checkCustomStateProxy(stateDir, modeDefaultPort, signal) {
     });
     return null;
   }
-  return { pid: recordedProxyPid(stateDir) };
+  // Only the trusted read: a rejected record must not select a proxy to stop.
+  return { pid };
 }
 
 export async function startPortlessProxy({ signal } = {}) {
