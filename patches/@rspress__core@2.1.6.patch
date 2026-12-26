@@ -638,7 +638,7 @@ index a357f3947ddab6e382aa118d0874bf06d4d4f892..6d44a3a76499d4397ae72b3b15e1795f
  }
  export declare function SearchPanel({ focused, setFocused }: SearchPanelProps): import("react").JSX.Element | null;
 diff --git a/dist/theme/components/Search/SearchPanel.js b/dist/theme/components/Search/SearchPanel.js
-index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..a39dbc529e85b671fad3777e00f33edf4abc2a0d 100644
+index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..39bed0634ec4421025335c53ace20721c4a34b44 100644
 --- a/dist/theme/components/Search/SearchPanel.js
 +++ b/dist/theme/components/Search/SearchPanel.js
 @@ -1,28 +1,41 @@
@@ -691,7 +691,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..a39dbc529e85b671fad3777e00f33edf
      const searchResultRef = useRef(null);
      const searchResultTabRef = useRef(null);
      const mousePositionRef = useRef({
-@@ -51,72 +64,86 @@ function SearchPanel({ focused, setFocused }) {
+@@ -51,72 +64,90 @@ function SearchPanel({ focused, setFocused }) {
          focused,
          searchInputRef
      });
@@ -719,12 +719,16 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..a39dbc529e85b671fad3777e00f33edf
 +            // only after dismissal, so a result link can manage route focus.
 +            // Leave focus alone when it already moved to another control.
 +            if (dismissal && (!document.activeElement || document.activeElement === document.body)) {
-+                // The opener can be hidden (viewport resize) or removed by now; fall
-+                // back to the visible Search button so focus does not fall to BODY.
-+                const target = dismissal.opener && isVisible(dismissal.opener)
-+                    ? dismissal.opener
-+                    : Array.from(document.querySelectorAll('button.rp-search-button, button.rp-search-button--mobile')).find(isVisible);
-+                target?.focus({ preventScroll: true });
++                // The opener can be hidden (viewport resize) or removed by now, or
++                // be the page body because the shortcut came from a page without
++                // a focused control. The body passes the visibility check but
++                // takes no focus, so fall back to the visible Search button
++                // whenever focus is still on the body after the restore.
++                const { opener: origin } = dismissal;
++                if (origin && isVisible(origin)) origin.focus({ preventScroll: true });
++                if (!document.activeElement || document.activeElement === document.body) {
++                    Array.from(document.querySelectorAll('button.rp-search-button, button.rp-search-button--mobile')).find(isVisible)?.focus({ preventScroll: true });
++                }
 +            }
 +        }
 +    }, [focused, searchEnabled]);
@@ -835,7 +839,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..a39dbc529e85b671fad3777e00f33edf
      const renderSearchResult = (result)=>{
          if (1 === result.length) {
              const currentSearchResult = result[0].result;
-@@ -149,17 +176,26 @@ function SearchPanel({ focused, setFocused }) {
+@@ -149,17 +180,26 @@ function SearchPanel({ focused, setFocused }) {
          });
          const normalizedSuggestions = normalizeSuggestions(suggestionList);
          let accumulateIndex = -1;
@@ -862,7 +866,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..a39dbc529e85b671fad3777e00f33edf
                                  isCurrent: suggestionIndex === currentSuggestionIndex,
                                  setCurrentSuggestionIndex: (event)=>{
                                      if (mousePositionRef.current.pageX === event.pageX && mousePositionRef.current.pageY === event.pageY) return;
-@@ -192,17 +228,44 @@ function SearchPanel({ focused, setFocused }) {
+@@ -192,17 +232,44 @@ function SearchPanel({ focused, setFocused }) {
                      href: searchIndexURL
                  })
              }),
@@ -914,7 +918,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..a39dbc529e85b671fad3777e00f33edf
                      children: [
                          /*#__PURE__*/ jsxs("div", {
                              className: "rp-search-panel__header",
-@@ -210,7 +273,8 @@ function SearchPanel({ focused, setFocused }) {
+@@ -210,7 +277,8 @@ function SearchPanel({ focused, setFocused }) {
                                  /*#__PURE__*/ jsxs("div", {
                                      className: "rp-search-panel__input-form",
                                      children: [
@@ -924,7 +928,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..a39dbc529e85b671fad3777e00f33edf
                                              children: /*#__PURE__*/ jsx(SvgWrapper, {
                                                  icon: IconSearch,
                                                  className: `rp-search-panel__search-icon${'initing' === initStatus || isSearching ? ' rp-search-panel__search-icon--loading' : ''}`
-@@ -220,43 +284,53 @@ function SearchPanel({ focused, setFocused }) {
+@@ -220,43 +288,53 @@ function SearchPanel({ focused, setFocused }) {
                                              className: "rp-search-panel__input",
                                              ref: searchInputRef,
                                              placeholder: t('searchPlaceholderText'),

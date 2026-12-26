@@ -470,6 +470,39 @@ describe("search keyboard", () => {
     await expect(browser.locator("button.rp-search-button")).toBeFocused();
   });
 
+  for (const width of [375, 1440]) {
+    test(`focuses the visible Search button after a shortcut from an unfocused page at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/");
+      const dialog = screen.getByRole("dialog", "Search", { exact: true });
+      const trigger = browser.locator(
+        width === 375
+          ? "button.rp-search-button--mobile"
+          : "button.rp-search-button",
+      );
+      const activeTag = () =>
+        browser.evaluate(() => document.activeElement?.tagName ?? null);
+
+      for (const dismiss of ["Escape", "ControlOrMeta+k"]) {
+        // No control has focus, so the shortcut has no control to return to.
+        await browser.evaluate(() => {
+          (document.activeElement as HTMLElement | null)?.blur();
+          return true;
+        });
+        expect(await activeTag()).toBe("BODY");
+        await pressSearchShortcut(browser);
+        await expect(dialog).toBeVisible();
+        await browser.keyboard.press(dismiss);
+        await expect(dialog).not.toBeVisible();
+        await expect(trigger).toBeFocused();
+      }
+    });
+  }
+
   test("restores the exact control the shortcut was pressed on", async ({
     app,
     browser,
