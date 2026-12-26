@@ -182,10 +182,12 @@ func (g *inspector) filter(text string, protected bool) (string, error) {
 // content cannot skip them. A text mask over a number, a key or a structural
 // character would release a call that the SDK or tool executor cannot
 // decode. Keep masks that leave a JSON document decodable and block the
-// others. Text that is not a JSON document keeps plain text masking.
+// others. The decoder also refuses some JSON documents, for example one with
+// duplicate keys, so block every mask over such a document. Text that is not a
+// JSON document keeps plain text masking.
 func (g *inspector) filterJSON(text string) (string, error) {
-	literal := text
-	if json.Valid([]byte(text)) {
+	literal, document := text, json.Valid([]byte(text))
+	if document {
 		literal = literalJSON(text)
 	}
 	recorded := len(g.events)
@@ -196,7 +198,7 @@ func (g *inspector) filterJSON(text string) (string, error) {
 	if value == literal {
 		return text, nil
 	}
-	if _, err := decode([]byte(text)); err != nil {
+	if !document {
 		return value, nil
 	}
 	if _, err := decode([]byte(value)); err == nil {
