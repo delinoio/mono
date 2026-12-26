@@ -87,7 +87,11 @@ export function installationState(
 
 /** Renders the caller again when the lease of a shown installation expires. */
 function useLeaseExpiry(installations: readonly Installation[]) {
-  const [now, setNow] = useState(Date.now);
+  // A browser timer can fire before `Date.now()` reaches `next`. Count the
+  // fired timers instead of storing the time: React skips an update to an equal
+  // value, so two early timers in one millisecond would leave no next timer.
+  const [fired, setFired] = useState(0);
+  const now = Date.now();
   const next = Math.min(
     ...installations
       .map(({ status }) => Number(status?.expiresUnix ?? 0n) * 1000)
@@ -97,9 +101,12 @@ function useLeaseExpiry(installations: readonly Installation[]) {
     if (next === Infinity) return;
     // Longer delays overflow the browser timer. A lease lasts five minutes.
     const delay = Math.min(Math.max(next - Date.now(), 0), 2 ** 31 - 1);
-    const timer = window.setTimeout(() => setNow(Date.now()), delay);
+    const timer = window.setTimeout(
+      () => setFired((count) => count + 1),
+      delay,
+    );
     return () => window.clearTimeout(timer);
-  }, [next, now]);
+  }, [next, fired]);
 }
 
 export function InstallationsPage({

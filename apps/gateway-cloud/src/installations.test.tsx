@@ -14,7 +14,7 @@ import {
   InstallationSchema,
 } from "@delino/gateway-protos/v1/cloud_pb";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, expect, test } from "@rstest/core";
+import { afterEach, expect, rs, test } from "@rstest/core";
 import {
   cleanup,
   fireEvent,
@@ -119,6 +119,29 @@ test("an open page marks a lease that expires as expired", async () => {
     expect(screen.getAllByText("Lease expired")).toHaveLength(2),
   );
   expect(screen.queryByText("Serving")).toBeNull();
+});
+
+// A browser timer can fire before `Date.now()` reaches the time that it was
+// set for, and twice in the same millisecond.
+test("an expiry timer that fires early runs again", async () => {
+  const expiresUnix = BigInt(Math.floor(Date.now() / 1000) + 300);
+  const expiry = Number(expiresUnix) * 1000;
+  let clock = expiry - 20;
+  const dateNow = rs.spyOn(Date, "now").mockImplementation(() => clock);
+  try {
+    open({
+      listInstallations: () => ({
+        installations: [installation({ status: { ...serving, expiresUnix } })],
+      }),
+    });
+    await screen.findByText("Serving");
+    // Let the timer of 20 ms fire while the clock still stands before expiry.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    clock = expiry;
+    await screen.findByText("Lease expired");
+  } finally {
+    dateNow.mockRestore();
+  }
 });
 
 test("registration shows the credentials once and reloads the list", async () => {
