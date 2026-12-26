@@ -507,12 +507,13 @@ const maxRunnerListPages = 100
 
 // ListRunners lists every runner of the installation's organization. It
 // returns an error unless it read the whole listing, so a caller can treat the
-// absence of an ID in the result as complete.
+// absence of an ID in the result as complete. The listing is whole only when
+// it holds at least as many runners as the total_count of its last page.
 func (c *Client) ListRunners(ctx context.Context, installationID int64, org string) ([]Runner, error) {
 	var all []Runner
 	for page := 1; page <= maxRunnerListPages; page++ {
 		var out struct {
-			TotalCount int      `json:"total_count"`
+			TotalCount *int     `json:"total_count"`
 			Runners    []Runner `json:"runners"`
 		}
 		q := url.Values{"per_page": {"100"}, "page": {strconv.Itoa(page)}}
@@ -520,9 +521,15 @@ func (c *Client) ListRunners(ctx context.Context, installationID int64, org stri
 			url: c.api(orgPath(org) + "/runners?" + q.Encode()), ok: []int{http.StatusOK}, out: &out}); err != nil {
 			return nil, err
 		}
+		if out.TotalCount == nil {
+			return nil, errors.New("github list_runners: the response has no total_count")
+		}
 		all = append(all, out.Runners...)
-		if len(out.Runners) < 100 || len(all) >= out.TotalCount {
+		if len(all) >= *out.TotalCount {
 			return all, nil
+		}
+		if len(out.Runners) < 100 {
+			return nil, fmt.Errorf("github list_runners: incomplete listing: %d of %d reported runners on %d pages", len(all), *out.TotalCount, page)
 		}
 	}
 	return nil, errors.New("github list_runners: the organization has more runners than SandRun lists")
