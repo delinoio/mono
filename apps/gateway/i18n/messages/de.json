@@ -434,6 +434,8 @@
   "models.checkingRetirements": "Abschaltungen werden geprüft…",
   "models.noRetirementsInThisWindow": "Keine Abschaltungen in diesem Zeitraum",
   "models.noConfiguredModelsAreScheduled": "Für kein konfiguriertes Modell ist eine Abschaltung innerhalb von {days} Tagen geplant.",
+  "models.noProviderModelsAreScheduled": "Für kein konfiguriertes Modell von {provider} ist eine Abschaltung innerhalb von {days} Tagen geplant.",
+  "models.showingOnlyProvider": "Es wird nur {provider} angezeigt. Sie können den Anbieterfilter auf der Registerkarte „Katalog“ ändern.",
   "models.catalogSyncStatus": "Status der Katalogsynchronisierung",
   "models.inspectLastSyncAttemptAnd": "Prüfen Sie für jeden Anbieter den letzten Synchronisierungsversuch und die Aktualität der Daten.",
   "models.checkProvider": "Anbieter prüfen",

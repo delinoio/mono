@@ -936,6 +936,8 @@ export function ModelsPage({
     const request = ++retireRequest.current;
     setRetireBusy(true);
     setRetireError("");
+    // Rows of an earlier window or provider must not survive a failed request.
+    setRetirements(null);
     try {
       const n = Number(lookahead);
       const input: Values = {
@@ -983,9 +985,9 @@ export function ModelsPage({
   ]);
 
   useEffect(() => {
-    if (tab === "retirements" && retirements === null && !retireBusy) {
-      void loadRetirements(days);
-    }
+    // Each visit reads the list again, because the provider filter that
+    // scopes it changes on another tab.
+    if (tab === "retirements") void loadRetirements(days);
     if (
       tab === "sync" &&
       Object.keys(syncStatuses).length === 0 &&
@@ -1308,6 +1310,13 @@ export function ModelsPage({
               <p className="card-subtitle">
                 {t("models.checkScheduledModelRetirementsAnd")}
               </p>
+              {providerFilter !== "all" && (
+                <p className="caption">
+                  {t("models.showingOnlyProvider", {
+                    provider: providerFilter,
+                  })}
+                </p>
+              )}
             </div>
             <div className="row">
               <FilterPills
@@ -1384,7 +1393,14 @@ export function ModelsPage({
             // Only a successful reply can report that nothing retires.
             <EmptyState
               title={t("models.noRetirementsInThisWindow")}
-              description={t("models.noConfiguredModelsAreScheduled", { days })}
+              description={
+                providerFilter === "all"
+                  ? t("models.noConfiguredModelsAreScheduled", { days })
+                  : t("models.noProviderModelsAreScheduled", {
+                      provider: providerFilter,
+                      days,
+                    })
+              }
             />
           ) : null}
         </article>

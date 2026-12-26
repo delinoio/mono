@@ -434,6 +434,8 @@
   "models.checkingRetirements": "Checking retirements…",
   "models.noRetirementsInThisWindow": "No retirements in this window",
   "models.noConfiguredModelsAreScheduled": "No configured models are scheduled to retire within {days} days.",
+  "models.noProviderModelsAreScheduled": "No configured {provider} models are scheduled to retire within {days} days.",
+  "models.showingOnlyProvider": "Showing only {provider}. You can change the provider filter on the Catalog tab.",
   "models.catalogSyncStatus": "Catalog sync status",
   "models.inspectLastSyncAttemptAnd": "Check the last sync attempt and data freshness for each provider.",
   "models.checkProvider": "Check provider",

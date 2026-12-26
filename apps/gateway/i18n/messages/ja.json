@@ -434,6 +434,8 @@
   "models.checkingRetirements": "提供終了予定を確認中…",
   "models.noRetirementsInThisWindow": "この期間に提供終了するモデルはありません",
   "models.noConfiguredModelsAreScheduled": "設定済みのモデルに、{days}日以内に提供終了予定のものはありません。",
+  "models.noProviderModelsAreScheduled": "{provider}の設定済みモデルに、{days}日以内に提供終了予定のものはありません。",
+  "models.showingOnlyProvider": "{provider}のみを表示しています。プロバイダーの絞り込みは「カタログ」タブで変更できます。",
   "models.catalogSyncStatus": "カタログの同期ステータス",
   "models.inspectLastSyncAttemptAnd": "プロバイダーごとに、前回の同期試行とデータの鮮度を確認します。",
   "models.checkProvider": "プロバイダーを確認",

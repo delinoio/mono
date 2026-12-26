@@ -434,6 +434,8 @@
   "models.checkingRetirements": "正在检查停用计划…",
   "models.noRetirementsInThisWindow": "此时间范围内没有停用计划",
   "models.noConfiguredModelsAreScheduled": "没有已配置的模型计划在 {days} 天内停用。",
+  "models.noProviderModelsAreScheduled": "没有已配置的 {provider} 模型计划在 {days} 天内停用。",
+  "models.showingOnlyProvider": "仅显示 {provider}。您可以在“目录”标签页中更改提供商筛选条件。",
   "models.catalogSyncStatus": "目录同步状态",
   "models.inspectLastSyncAttemptAnd": "查看各提供商的上次同步尝试和数据时效。",
   "models.checkProvider": "检查提供商",

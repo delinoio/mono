@@ -191,3 +191,88 @@ test("an empty result shows the empty state", async () => {
   expect(empty()).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+function openTab(name: RegExp) {
+  fireEvent.click(screen.getByRole("tab", { name }));
+}
+
+/** Selects a provider on the Catalog tab and opens the retirements again. */
+function reopenWithProvider(provider: string) {
+  openTab(/^Catalog/);
+  fireEvent.change(screen.getByLabelText("Filter by provider"), {
+    target: { value: provider },
+  });
+  openTab(/^Upcoming retirements/);
+}
+
+const scope = (provider: string) =>
+  screen.queryByText(
+    `Showing only ${provider}. You can change the provider filter on the Catalog tab.`,
+  );
+
+test("each visit reads the list for the current provider filter", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release(["all-model"]);
+  expect(scope("alpha")).toBeNull();
+
+  reopenWithProvider("alpha");
+  const alpha = await request(requests, 1);
+  expect(alpha.input).toEqual({ Days: 30, Provider: "alpha" });
+  expect(row("all-model")).toBeNull();
+  await alpha.release([]);
+  expect(scope("alpha")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "No configured alpha models are scheduled to retire within 30 days.",
+    ),
+  ).toBeTruthy();
+
+  reopenWithProvider("all");
+  const all = await request(requests, 2);
+  expect(all.input).toEqual({ Days: 30 });
+  await all.release(["all-model", "other-model"]);
+  expect(scope("alpha")).toBeNull();
+  expect(row("all-model")).toBeTruthy();
+  expect(row("other-model")).toBeTruthy();
+});
+
+test("each window of a filtered list keeps the provider", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release([]);
+  reopenWithProvider("alpha");
+  await (await request(requests, 1)).release([]);
+
+  fireEvent.click(pill("90 days"));
+  await (await request(requests, 2)).release(["ninety-model"]);
+  fireEvent.click(pill("365 days"));
+  await (await request(requests, 3)).release(["year-model"]);
+
+  expect(requests.slice(2).map((r) => r.input)).toEqual([
+    { Days: 90, Provider: "alpha" },
+    { Days: 365, Provider: "alpha" },
+  ]);
+  expect(row("year-model")).toBeTruthy();
+  expect(row("ninety-model")).toBeNull();
+});
+
+test("a late reply for an earlier provider changes nothing", async () => {
+  const requests = openRetirements();
+  const all = await request(requests, 0);
+  reopenWithProvider("beta");
+  await (await request(requests, 1)).release(["beta-model"]);
+  await all.release(["all-model"]);
+
+  expect(row("beta-model")).toBeTruthy();
+  expect(row("all-model")).toBeNull();
+});
+
+test("a failed reload keeps no rows of the previous provider", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release(["all-model"]);
+  reopenWithProvider("beta");
+  await (await request(requests, 1)).release(new Error("failed"));
+
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(row("all-model")).toBeNull();
+  expect(empty()).toBeNull();
+});
