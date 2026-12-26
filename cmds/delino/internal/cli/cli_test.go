@@ -56,6 +56,11 @@ func TestHelpAndVersion(t *testing.T) {
 	if r := run(t.Context(), env, "version", "--output=json"); r.stdout != `{"version":"`+version.Version+"\"}\n" {
 		t.Fatalf("version JSON: %+v", r)
 	}
+	for _, s := range services {
+		if r := run(t.Context(), env, s.name, "help"); r.code != ExitOK || !strings.HasPrefix(r.stdout, "Usage: delino "+s.name+" ") {
+			t.Fatalf("%s help: %+v", s.name, r)
+		}
+	}
 	if r := run(t.Context(), env, "login", "--help"); r.code != ExitOK || !strings.HasPrefix(r.stdout, "Usage: delino login [flags]\n") {
 		t.Fatalf("login help: %+v", r)
 	}
