@@ -49,6 +49,10 @@
     "test": {
       "cache": false,
       "passThroughEnv": ["OWNSAND_TEST_DATABASE_URL", "TMPDIR"]
+    },
+    "test:launcher": {
+      "cache": false,
+      "passThroughEnv": ["TMPDIR"]
     }
   }
 }

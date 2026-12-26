@@ -150,14 +150,18 @@ jobs:
           # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Build, lint, typecheck and test server packages
-        # Every selected package runs: `--affected` selects no package when
-        # only a root input such as `package.json`, `turbo.json` or `go.mod`
-        # changes. The workspace-packages and workspace-servers filters are
-        # complements, so together they select every package, including a
-        # package added under a new workspace root. `--continue` reports the
-        # failures of every package in one run.
-        run: pnpm exec turbo run build lint typecheck test --continue '--filter=./servers/*'
+      - name: Build server packages and test their development launchers
+        # The go-vet and go-test jobs own the Go checks of these packages:
+        # their `lint` and `test` scripts would repeat `go vet` and the Go
+        # tests, without a database. ci-workflows.test.mjs fails when a server
+        # package gets a check that no CI job runs. Every selected package
+        # runs: `--affected` selects no package when only a root input such as
+        # `package.json`, `turbo.json` or `go.mod` changes. The
+        # workspace-packages and workspace-servers filters are complements, so
+        # together they select every package, including a package added under a
+        # new workspace root. `--continue` reports the failures of every
+        # package in one run.
+        run: pnpm exec turbo run build test:launcher --continue '--filter=./servers/*'
       - name: Record validation result
         if: always()
         env:
@@ -167,7 +171,7 @@ jobs:
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
-            echo "Commands: pnpm install --frozen-lockfile --ignore-scripts; pnpm exec turbo run build lint typecheck test --continue '--filter=./servers/*'"
+            echo "Commands: pnpm install --frozen-lockfile --ignore-scripts; pnpm exec turbo run build test:launcher --continue '--filter=./servers/*'"
             echo "Result: $RESULT"
-            echo 'Scope: package build output, lint, typecheck and unit tests without a database. Deployment, Tauri bundles, app launch and release acceptance: not performed.'
+            echo 'Scope: package build output and development launcher tests. The go-vet and go-test jobs check the Go code. Deployment and release acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"

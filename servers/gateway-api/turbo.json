@@ -24,6 +24,9 @@
     "test": {
       "cache": false,
       "passThroughEnv": ["GATEWAY_API_TEST_DATABASE_URL"]
+    },
+    "test:launcher": {
+      "cache": false
     }
   }
 }
