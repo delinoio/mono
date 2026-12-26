@@ -49,6 +49,11 @@ export function AccessPage({
   const [sessions, setSessions] = useState<Values[] | null>(null);
   const [sessionsBusy, setSessionsBusy] = useState(false);
   const [sessionsError, setSessionsError] = useState("");
+  // Hides sessions revoked here, also from a list that was requested earlier.
+  const [revokedSessions, setRevokedSessions] = useState<ReadonlySet<unknown>>(
+    () => new Set(),
+  );
+  const activeSessions = sessions?.filter((s) => !revokedSessions.has(s.ID));
 
   // Hybrid state (InstallationOwner only)
   const [hybrid, setHybrid] = useState<Values | null>(null);
@@ -113,6 +118,15 @@ export function AccessPage({
     }
   }, [tab]);
 
+  function revokeSession(initial?: Record<string, string>) {
+    open({
+      action: "session.revoke",
+      initial,
+      onSuccess: ({ ID }) =>
+        setRevokedSessions((revoked) => new Set(revoked).add(ID)),
+    });
+  }
+
   const query = memberFilter.trim().toLowerCase();
   const filteredUsers = users.filter((user) => {
     const userBindings = bindings.filter((b) => b.User === user.ID);
@@ -160,10 +174,7 @@ export function AccessPage({
         </div>
         <div className="page-primary-action">
           {canAccess("session.revoke", directory) && (
-            <button
-              type="button"
-              onClick={() => open({ action: "session.revoke" })}
-            >
+            <button type="button" onClick={() => revokeSession()}>
               {t("access.revokeSession")}
             </button>
           )}
@@ -660,12 +671,7 @@ export function AccessPage({
                   <button
                     type="button"
                     className="danger-subtle small"
-                    onClick={() =>
-                      open({
-                        action: "session.revoke",
-                        initial: { ID: session.ID },
-                      })
-                    }
+                    onClick={() => revokeSession({ ID: session.ID })}
                   >
                     {t("access.revokeCurrentSession")}
                   </button>
@@ -700,9 +706,9 @@ export function AccessPage({
                 {sessionsError}
               </p>
             )}
-            {sessions && sessions.length > 0 ? (
+            {activeSessions && activeSessions.length > 0 ? (
               <div className="inset-list">
-                {sessions.map((s) => {
+                {activeSessions.map((s) => {
                   const id = String(s.ID ?? "");
                   const isCurrent = id === session.ID;
                   return (
@@ -727,12 +733,7 @@ export function AccessPage({
                       <button
                         type="button"
                         className="danger-subtle small"
-                        onClick={() =>
-                          open({
-                            action: "session.revoke",
-                            initial: { ID: id },
-                          })
-                        }
+                        onClick={() => revokeSession({ ID: id })}
                       >
                         {t("common.revoke")}
                       </button>
