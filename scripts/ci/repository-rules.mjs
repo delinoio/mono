@@ -1063,6 +1063,47 @@ function frontMatter(text) {
   return match ? match[1] : "";
 }
 
+// A `key:` line of a block or one-line flow mapping.
+const yamlEntryPattern =
+  /^(?:"([^"]*)"|'([^']*)'|([^\s"'#{}[\],&*!|>-][^:#{}[\],]*?))\s*:(?:\s+(.*))?$/;
+
+function yamlEntry(text) {
+  const match = yamlEntryPattern.exec(text.trim());
+  if (!match) return null;
+  return {
+    key: match[1] ?? match[2] ?? match[3],
+    value: (match[4] ?? "").replace(/(^|\s)#.*$/, "").trim(),
+  };
+}
+
+// The value that `text` sets at `key` of its top-level mapping, or at `child`
+// below that key, and "" otherwise. This rule runs without installed packages,
+// so it reads only block mappings and, below `key`, a one-line flow mapping
+// without nesting. Any other form reads as unset.
+function yamlValue(text, key, child) {
+  const lines = text.split(/\r?\n/).filter((line) => !/^\s*(#|$)/.test(line));
+  const start = lines.findIndex(
+    (line) => !line.startsWith(" ") && yamlEntry(line)?.key === key,
+  );
+  if (start < 0) return "";
+  const { value } = yamlEntry(lines[start]);
+  if (child === undefined) return value;
+  let entries = [];
+  if (value === "") {
+    const block = lines.slice(start + 1);
+    const end = block.findIndex((line) => !line.startsWith(" "));
+    const nested = end < 0 ? block : block.slice(0, end);
+    const indent = nested[0]?.search(/\S/);
+    entries = nested.filter((line) => line.search(/\S/) === indent);
+  } else {
+    const flow = /^\{([^{}[\]]*)\}$/.exec(value);
+    if (flow) entries = flow[1].split(",");
+  }
+  return (
+    entries.map(yamlEntry).find((entry) => entry?.key === child)?.value ?? ""
+  );
+}
+
 export function checkSkillInvocationPolicy(repo) {
   const imported = importedSkillNames(repo);
   const skills = new Set();
@@ -1084,12 +1125,18 @@ export function checkSkillInvocationPolicy(repo) {
       );
       continue;
     }
-    const claudeExplicit = /^disable-model-invocation:\s*true\s*$/m.test(
-      frontMatter(repo.read(skillFile)),
-    );
+    const claudeExplicit =
+      yamlValue(
+        frontMatter(repo.read(skillFile)),
+        "disable-model-invocation",
+      ) === "true";
     const openaiExplicit =
       repo.tracked.has(openaiFile) &&
-      /^\s*allow_implicit_invocation:\s*false\s*$/m.test(repo.read(openaiFile));
+      yamlValue(
+        repo.read(openaiFile),
+        "policy",
+        "allow_implicit_invocation",
+      ) === "false";
     if (claudeExplicit !== openaiExplicit) {
       problems.push(
         problem(
