@@ -41,3 +41,14 @@ test("a language without a defined form still gets the general rule", () => {
   );
   assert.doesNotMatch(instructions, /Context:/);
 });
+
+test("the instructions keep the number of code spans and links", () => {
+  const instructions = translationInstructions(
+    { sourceLang: "en" },
+    { lang: "ko", label: "한국어" },
+  );
+  assert.match(
+    instructions,
+    /Use each code span and each link exactly as many times as the source does\./,
+  );
+});
