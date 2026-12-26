@@ -241,6 +241,7 @@ This section owns the release channels, the signing decisions and the setup of t
 - A changeset for `@apps/delidev` selects the app, and `.github/workflows/deploy.yml` builds and releases it together with the other packages. DeliDev has no separate release workflow.
 - One version applies to every target. The [native version step](repository-workflow-contract.md#native-app-versions) updates `apps/delidev/package.json`, `apps/delidev/src-tauri/Cargo.toml`, the root `Cargo.lock`, `apps/delidev/src-tauri/tauri.conf.json` and the iOS host project together.
 - Tauri derives the iOS bundle version and the Android version code from the version in `tauri.conf.json`. Do not set them separately.
+- The maintainer has declared that DeliDev uses only exempt encryption. The iOS target sets [`ITSAppUsesNonExemptEncryption`](https://developer.apple.com/documentation/bundleresources/information-property-list/itsappusesnonexemptencryption) to `false` in both `project.yml` and `delidev_iOS/Info.plist` so App Store Connect receives the declaration with each build. The maintainer must review this declaration when the app or its dependencies change how they use encryption.
 - When a DeliDev build, a signature or a store check fails, the run deploys nothing and creates no version commit and no tag for any package.
 - Store uploads and the GitHub Release start after the version commit and the tags exist. Each store upload can be retried separately, also when the store already has the build of that version.
 
@@ -287,10 +288,7 @@ The maintainer does these steps once. All steps except the Android steps are com
 6. Create a Google Cloud service account with a JSON key, and enable the Google Play Android Developer API in its project. Invite the account in the Google Play Console with the permission to release this app to testing tracks. Store the JSON key.
 7. In one pull request, write the content of the `.pub` file to `plugins.updater.pubkey` in `tauri.conf.json` and remove `@apps/delidev` from `ignore` in `.changeset/config.json`. The pending changesets of the app then select its first release.
 
-Check these points with the first release:
-
-- An update from one version to the next works on every desktop target.
-- App Store Connect asks for the export compliance of each build. The answer is a legal statement of the maintainer, so the app does not contain it. Add `ITSAppUsesNonExemptEncryption` to the iOS `Info.plist` only after the maintainer decides the answer.
+With the first release, check that an update from one version to the next works on every desktop target.
 
 ### Open decisions
 
