@@ -361,7 +361,11 @@ func (c *Client) Login(ctx context.Context, prompt func(url, code string) error,
 	defer unlock()
 	// Take over the keychain entry of the previous sign-in, so that save
 	// deletes it. An unreadable file has none that can be found.
-	if old, err := load(ctx, st); err == nil {
+	old, err := load(ctx, st)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return Session{}, ctxErr
+	}
+	if err == nil {
 		r.KeychainEntry = old.KeychainEntry
 	}
 	if err := c.save(st, r, tok.RefreshToken, storage); err != nil {

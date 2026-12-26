@@ -361,6 +361,40 @@ func TestLogoutRevokesWhenTheKeychainKeepsTheEntry(t *testing.T) {
 	}
 }
 
+// canceledAt is a context that ends when the file at path exists.
+type canceledAt struct {
+	context.Context
+	path string
+}
+
+func (c canceledAt) Err() error {
+	if _, err := os.Stat(c.path); err == nil {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+// An interrupt that ends the read of the previous sign-in must not look like
+// a computer without one: its keychain entry would stay forever.
+func TestCanceledLoginKeepsThePreviousSignIn(t *testing.T) {
+	keyring.MockInit()
+	f := newFixture(t)
+	delete(f.env, signin.EnvLoginStore)
+	f.login(t)
+	before := f.file(t)
+	lock := filepath.Join(f.dir, credstore.RefreshLockFileName)
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	ctx := canceledAt{t.Context(), lock}
+	if _, err := f.client().Login(ctx, func(string, string) error { return nil }, time.Millisecond); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error %v, want canceled", err)
+	}
+	if f.file(t) != before {
+		t.Fatal("a canceled login replaced the stored sign-in")
+	}
+}
+
 func TestCanceledLogoutKeepsTheSignInUntilTheDeletion(t *testing.T) {
 	keyring.MockInit()
 	f := newFixture(t)
