@@ -129,7 +129,7 @@ BYOA never repeats a failed run, because the agent could already have changed fi
 
 - `byoa` shortens the output and the changes of a tool call when the tool call is larger than 3 MiB, and sets the field `truncated` to true.
 - A prompt and its request must fit in one message of 4 MiB.
-- A session ID and a model name are at most 256 characters long. They contain only letters, digits and `. _ : / @ + [ ] -`, and start with a letter or a digit.
+- A session ID is at most 1024 characters long, and a model name at most 256. They contain only letters, digits and `. _ : / @ + [ ] -`, and start with a letter or a digit.
 
 ## Next steps
 

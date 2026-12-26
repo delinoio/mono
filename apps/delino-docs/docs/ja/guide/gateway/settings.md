@@ -46,6 +46,7 @@
     "Workspace": "<workspace-id>",
     "Ref": "team-inference",
     "Purpose": "provider",
+    "Origin": "https://api.openai.com",
     "Backend": "vault",
     "Endpoint": "https://vault.example.org",
     "Mount": "kv",
@@ -61,6 +62,7 @@
 | `Workspace` | エントリを使用できるワークスペースの ID。                                                                                                                                                                                 |
 | `Ref`       | エントリ名。ワークスペース内で一意である必要があります。                                                                                                                                                                  |
 | `Purpose`   | `provider`：ゲートウェイが[プロバイダーキー](/ja/guide/gateway/providers#secret-reference)を読み取ります。`delivery`：ゲートウェイが[ローテーション後の仮想キー](/ja/guide/gateway/virtual-keys#schedule)を書き込みます。 |
+| `Origin`    | `provider` では必須です。キーを受け取れるプロバイダーのオリジンで、例は `https://api.openai.com` です。[承認済みオリジン](#secret-origin)を参照してください。                                                             |
 | `Backend`   | `vault`、`infisical`、`aws`、`google`、`azure` のいずれか。                                                                                                                                                               |
 | `Secret`    | ストア内のシークレットの名前またはパス。                                                                                                                                                                                  |
 | `TokenEnv`  | ストアのトークンを格納する環境変数の名前。`aws` の場合のみ省略可能で、その場合のトークンはセッショントークンです。                                                                                                        |
@@ -76,6 +78,14 @@
 - ゲートウェイはトークンをそのまま使用し、更新しません。トークンの有効期間が短い場合は、別のプロセスで新しいトークンを提供し、ゲートウェイを再起動する必要があります。
 - `provider` には読み取りのみが可能な ID を使用し、`delivery` には書き込みのみが可能な別の ID を使用してください。
 - 1 つでも不正なエントリがあると、すべてのエントリが使用できなくなります。サーバーは起動しますが、参照を使用するたびに処理が失敗します。
+
+### 承認済みオリジン {#secret-origin}
+
+`provider` エントリには、そのキーを受け取れるプロバイダーのオリジンを 1 つ指定します。`Origin` には、プロバイダーのベース URL のスキーム、ホスト、ポート（指定がある場合）を、パスを付けずに設定します。ベース URL が `https://api.openai.com/v1` の場合、オリジンは `https://api.openai.com` です。ポートは、ベース URL に記述されている場合にのみ記述します。プレーン HTTP は `localhost` またはループバックアドレスでのみ使用できます。
+
+参照は、そのオリジンのプロバイダーでのみ使用できます。ゲートウェイは、キーの保存時にオリジンを確認し、ストアを読み取る前にも再度確認します。`delivery` エントリは `Origin` を使用しません。
+
+`Origin` がないリリースからアップグレードする場合は、すべての `provider` エントリにこのフィールドを追加して、ゲートウェイを再起動してください。それまで、ゲートウェイはシークレットを読み取りません。キーを保存し直す必要はありません。
 
 ## Webhook の送信先 {#webhooks}
 

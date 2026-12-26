@@ -1,6 +1,6 @@
 # Référence des commandes
 
-Cette page répertorie les commandes, les options, les codes de sortie et les variables d’environnement de `byoa` 0.2.0. Pour les tâches courantes, consultez la page [Ligne de commande](/fr/guide/byoa/command-line).
+Cette page répertorie les commandes, les options, les codes de sortie et les variables d’environnement de `byoa` 0.2.3. Pour les tâches courantes, consultez la page [Ligne de commande](/fr/guide/byoa/command-line).
 
 `byoa <command> --help` affiche les options d’une commande. Les options peuvent précéder ou suivre les arguments. Les syntaxes `--flag value` et `--flag=value` sont équivalentes. Après `--`, tout est considéré comme un argument.
 
@@ -94,7 +94,7 @@ Met le [protocole](/fr/guide/byoa/protocol) à la disposition d’une applicatio
 byoa version
 ```
 
-Affiche uniquement la version, par exemple `0.2.0`. `byoa --version` fait de même.
+Affiche uniquement la version, par exemple `0.2.3`. `byoa --version` fait de même.
 
 ## Codes de sortie {#exit-codes}
 

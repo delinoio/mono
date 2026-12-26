@@ -802,6 +802,58 @@ test(
   },
 );
 
+// PID 1 runs for as long as the system does. It is a live process that the test
+// user cannot signal unless the tests run as root or as the user of PID 1.
+function cannotSignalInit() {
+  try {
+    process.kill(1, 0);
+    return false;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+for (const { label, seed } of [
+  {
+    label: "owner",
+    seed: (lock) => write(join(lock, "pid"), "1\n"),
+  },
+  {
+    label: "takeover owner",
+    seed: (lock) => {
+      write(join(lock, "pid"), "999999999\n");
+      symlinkSync("1", join(lock, "takeover.1.999999999"));
+    },
+  },
+]) {
+  test(
+    `a generate run refuses a live lock ${label} that it cannot signal`,
+    {
+      skip: skip || (!cannotSignalInit() && "the test user can signal PID 1"),
+    },
+    (t) => {
+      const f = fixture(t);
+      const lock = lockPath(f);
+      seed(lock);
+      const entries = readdirSync(lock).sort();
+      const before = bindings(f.repo);
+
+      const refused = run(f, "generate");
+      assert.equal(refused.status, 1, refused.stderr);
+      assert.match(
+        refused.stderr,
+        /another scripts\/protos\.sh generate is running/,
+      );
+      assert.ok(refused.stderr.includes(`lock: ${lock}`), refused.stderr);
+      assert.ok(refused.stderr.includes("pid 1)"), refused.stderr);
+      // No takeover link and no change of the lock or a binding.
+      assert.deepEqual(readdirSync(lock).sort(), entries);
+      assert.deepEqual(bindings(f.repo), before);
+      assert.deepEqual(readdirSync(f.scratch), []);
+    },
+  );
+}
+
 // Fake `mkdir` and `ln`. The real command runs first. When the path is the lock
 // or lies in it, $FAKE_LOCK_SIGNAL then goes to the generator shell and to this
 // process, as a signal to the whole process group does. The generator has to
@@ -939,6 +991,28 @@ test(
     assert.equal(result.status, 0, result.stderr);
     assert.equal(existsSync(lock), false);
     assert.doesNotThrow(() => process.kill(unrelated.pid, 0));
+  },
+);
+
+test(
+  "a generate run takes over a reused PID that it cannot signal",
+  {
+    skip: skip || (!cannotSignalInit() && "the test user can signal PID 1"),
+  },
+  (t) => {
+    const f = fixture(t);
+    const lock = lockPath(f);
+    // The record names a start time that PID 1 does not have, so PID 1 is not
+    // the owner, although the run cannot signal it.
+    const token = unusedStartToken.startsWith("proc:")
+      ? "proc:999999999999"
+      : unusedStartToken;
+    write(join(lock, "start.1"), `${token}\n`);
+    write(join(lock, "pid"), "1\n");
+
+    const result = run(f, "generate");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(lock), false);
   },
 );
 

@@ -270,6 +270,43 @@ func walkRefsIn(v any, parent string, visit func(Kind, string) (string, error)) 
 	return nil
 }
 
+// authorizeResponses rejects the Responses API references to a provider
+// conversation or container. The gateway records neither object, so no grant
+// can cover one. Only client requests are checked, not walkRefs, because
+// provider responses echo both fields.
+func authorizeResponses(data map[string]any) error {
+	switch conversation := data["conversation"].(type) {
+	case string:
+		if conversation != "" {
+			return ErrUnavailable
+		}
+	case map[string]any:
+		if id, _ := conversation["id"].(string); id != "" {
+			return ErrUnavailable
+		}
+	}
+	// Input items such as additional_tools and tool_search_output also
+	// declare tools.
+	declarations := []any{data["tools"]}
+	input, _ := data["input"].([]any)
+	for _, raw := range input {
+		if item, ok := raw.(map[string]any); ok {
+			declarations = append(declarations, item["tools"])
+		}
+	}
+	for _, raw := range declarations {
+		tools, _ := raw.([]any)
+		for _, raw := range tools {
+			tool, _ := raw.(map[string]any)
+			// An object container, such as {"type":"auto"}, creates a new one.
+			if _, named := tool["container"].(string); named && tool["type"] == "code_interpreter" {
+				return ErrUnavailable
+			}
+		}
+	}
+	return nil
+}
+
 // Prepare authorizes each path, pagination cursor and nested reference.
 // The returned Account, when present, is a required routing constraint.
 func (s *State) Prepare(g Grant, method, path, query string, body []byte, now time.Time) (Request, error) {
@@ -355,6 +392,11 @@ func (s *State) Prepare(g Grant, method, path, query string, body []byte, now ti
 		// facts of a file without it.
 		file, _ := data["input_file_id"].(string)
 		q.Input = s.Records[file].Input
+	}
+	if path == string(Response) || path == "/v1/responses/input_tokens" {
+		if err := authorizeResponses(data); err != nil {
+			return Request{}, err
+		}
 	}
 	if err := walkRefs(data, func(k Kind, id string) (string, error) {
 		if k == Video && s.Records[id].Status != Completed {

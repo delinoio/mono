@@ -193,6 +193,11 @@ func (s *State) changeRole(actor, action string, in input) (any, error) {
 	if current := s.role(in.User, in.Scope); current != "" && !s.canGrant(actor, in.Scope, current) {
 		return nil, ErrDenied
 	}
+	// A direct team binding hides the organization role from s.role. An
+	// organization owner keeps owner protection, so check that role separately.
+	if s.Bindings[in.User][s.Teams[in.Scope].Organization] == Owner && !s.canGrant(actor, in.Scope, Owner) {
+		return nil, ErrDenied
+	}
 	if old == Owner && s.Organizations[in.Scope].ID != "" && (action != "role.bind" || in.Role != Owner) {
 		another := false
 		for user, roles := range s.Bindings {

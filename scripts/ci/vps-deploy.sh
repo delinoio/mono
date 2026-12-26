@@ -1299,7 +1299,11 @@ wait_healthy() {
     fi
     [[ "$mode" == startup ]] || break
     health_budget || break
-    run_with_health_limit "$remaining" sleep 2 2> /dev/null || break
+    # A deadline kill makes Bash print `Killed` for this pause, so its stderr is
+    # discarded. The redirection must apply to a subshell: on the function call,
+    # Bash keeps it while it runs a trap that a signal deferred during the sleep,
+    # and the diagnostics of `interrupted` are lost.
+    ( run_with_health_limit "$remaining" sleep 2 ) 2> /dev/null || break
   done
   echo "::error::$container did not pass the health check within $timeout seconds." >&2
   return 1

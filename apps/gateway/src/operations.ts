@@ -789,19 +789,29 @@ export function presetProvider(
 
 export const secretMask = "••••••";
 
+const secretName =
+  /^(password|secret|ref|authorization|ciphertext|credential|hash|digest)$/i;
+
 export function isSecretKey(key: string, oneTime = false) {
+  return secretName.test(key) || (!oneTime && /token$/i.test(key));
+}
+
+// A secret name hides its whole value. A name that only ends in "token" can also
+// be a numeric setting such as BytesPerToken, or a provider or alias that the
+// user named, such as "my-token". Under such a name, hide only text and lists.
+// JSON.stringify still visits the fields of an object, so secrets in it stay
+// hidden.
+function isMasked(key: string, item: unknown, oneTime: boolean) {
+  if (!isSecretKey(key, oneTime)) return false;
   return (
-    /^(password|secret|ref|authorization|ciphertext|credential|hash|digest)$/i.test(
-      key,
-    ) ||
-    (!oneTime && /token$/i.test(key))
+    secretName.test(key) || typeof item === "string" || Array.isArray(item)
   );
 }
 
 export function display(value: unknown, oneTime = false) {
   return JSON.stringify(
     value,
-    (key, item) => (isSecretKey(key, oneTime) ? secretMask : item),
+    (key, item) => (isMasked(key, item, oneTime) ? secretMask : item),
     2,
   );
 }

@@ -613,6 +613,7 @@
   "policyForm.allowedModelsCommaSeparatedOptional": "允许的模型，以逗号分隔（可选）",
   "policyForm.allowedProvidersCommaSeparatedOptional": "允许的提供商，以逗号分隔（可选）",
   "policyForm.contentAndToolRulesJson": "内容与工具规则（JSON）",
+  "policyForm.leaveBlankToKeepTheStoredRules": "留空可保留已存储的规则。输入 {} 可删除这些规则。",
   "policyForm.limitsJson": "限制（JSON）",
   "policyForm.accessRulesJson": "访问规则（JSON）",
   "policyForm.replaceTheSelectedPolicy": "替换所选策略",

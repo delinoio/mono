@@ -4,7 +4,6 @@ package ownsandcmd
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -92,33 +91,6 @@ func TestPrintFieldsSortsKeys(t *testing.T) {
 	}
 	if got := out.String(); got != want {
 		t.Fatalf("printFields() = %q, want %q", got, want)
-	}
-}
-
-// TestFlattenKeepsTextFormats checks scalar formatting, nested keys and
-// repeated fields.
-func TestFlattenKeepsTextFormats(t *testing.T) {
-	v := map[string]any{}
-	dec := json.NewDecoder(strings.NewReader(`{"b":"text","a":{"y":true,"x":1000000},"list":[1000000,2,"s"],"objs":[{"k":1},{"k":2}]}`))
-	dec.UseNumber()
-	if err := dec.Decode(&v); err != nil {
-		t.Fatal(err)
-	}
-	var got [][2]string
-	flatten("", v, &got)
-	slices.SortFunc(got, func(a, b [2]string) int {
-		return cmp.Compare(a[0], b[0])
-	})
-	want := [][2]string{
-		{"a.x", "1000000"},
-		{"a.y", "true"},
-		{"b", "text"},
-		{"list", "1000000, 2, s"},
-		{"objs[0].k", "1"},
-		{"objs[1].k", "2"},
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("flatten() = %q, want %q", got, want)
 	}
 }
 

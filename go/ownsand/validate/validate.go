@@ -314,14 +314,16 @@ func isAbsoluteGuestPath(path string) bool {
 
 // hasRootedSuffix reports whether rest, the part of a root local device path
 // after `\??\`, has a separator after the volume. The volume is the first
-// component (`C:`), or `UNC` with a host and a share. A path that is all volume,
-// such as `\??\foo`, is not absolute for the Windows guest.
+// component (`C:`), or `UNC` with a non-empty host and a non-empty share. A path
+// that is all volume, such as `\??\foo`, is not absolute for the Windows guest.
 func hasRootedSuffix(rest string) bool {
-	need := 1
-	if len(rest) >= 3 && strings.EqualFold(rest[:3], "UNC") && (len(rest) == 3 || rest[3] == '\\' || rest[3] == '/') {
-		need = 3
+	// Windows accepts both separators. Four parts keep `UNC`, the host, the
+	// share and the suffix after the share apart, including empty ones.
+	parts := strings.SplitN(strings.ReplaceAll(rest, "/", `\`), `\`, 4)
+	if strings.EqualFold(parts[0], "UNC") {
+		return len(parts) == 4 && parts[1] != "" && parts[2] != ""
 	}
-	return strings.Count(rest, `\`)+strings.Count(rest, "/") >= need
+	return len(parts) > 1
 }
 
 func isLetter(c byte) bool {

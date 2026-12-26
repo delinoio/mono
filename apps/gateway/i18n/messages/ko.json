@@ -613,6 +613,7 @@
   "policyForm.allowedModelsCommaSeparatedOptional": "허용 모델, 쉼표로 구분 (선택)",
   "policyForm.allowedProvidersCommaSeparatedOptional": "허용 제공업체, 쉼표로 구분 (선택)",
   "policyForm.contentAndToolRulesJson": "콘텐츠 및 도구 규칙(JSON)",
+  "policyForm.leaveBlankToKeepTheStoredRules": "저장된 규칙을 유지하려면 비워 두세요. 삭제하려면 {}를 입력해 주세요.",
   "policyForm.limitsJson": "제한(JSON)",
   "policyForm.accessRulesJson": "접근 규칙(JSON)",
   "policyForm.replaceTheSelectedPolicy": "선택한 정책 바꾸기",

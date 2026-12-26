@@ -2,6 +2,8 @@
   "cloud.accessDenied": "Zugriff verweigert. Ihr Konto kann keine Installationen verwalten.",
   "cloud.installationNotAvailable": "Diese Installation ist nicht verfügbar. Möglicherweise wurde sie widerrufen. Aktualisieren Sie die Liste.",
   "cloud.installationChanged": "Die Installation hat sich geändert. Schließen Sie diesen Dialog, aktualisieren Sie die Liste und prüfen Sie die aktuelle Richtlinie.",
+  "cloud.installationNameInUse": "Eine Installation verwendet diesen Namen bereits. Wählen Sie einen anderen Namen oder rotieren Sie ihre Anmeldedaten, falls Sie diese verloren haben.",
+  "cloud.installationLimitReached": "Sie haben das Installationslimit erreicht. Widerrufene Installationen zählen ebenfalls.",
   "cloud.signInIncomplete": "Die Anmeldung konnte nicht abgeschlossen werden. Versuchen Sie es erneut.",
   "cloud.signInDocumentTitle": "Anmelden · Delino Gateway Cloud",
   "cloud.storageBlocked": "Ihr Browser blockiert den Speicher für diese Website. Erlauben Sie ihn und laden Sie die Seite neu.",

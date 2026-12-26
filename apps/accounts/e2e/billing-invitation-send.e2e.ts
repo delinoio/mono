@@ -210,7 +210,10 @@ describe("sending a billing invitation", () => {
           ).toBeVisible();
           await expect(email).toHaveValue(invitee);
           await expect(screen.getByRole("listitem", sentMessage)).toBeHidden();
-          expect(listRequests).toEqual([initialRequest]);
+          // A failed send can leave a saved invitation, so it rereads the list.
+          await expect
+            .poll(() => listRequests)
+            .toEqual([initialRequest, initialRequest]);
           return;
         }
 

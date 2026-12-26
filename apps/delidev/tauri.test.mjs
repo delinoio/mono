@@ -1823,7 +1823,9 @@ function writeNoGroupKillShim(root) {
     join(root, "no-group-kill.cjs"),
     `const kill = process.kill;
 process.kill = (pid, signal) => {
-  if (process.env.DELIDEV_TEST_NO_GROUP_KILL && pid < 0 && signal === "SIGKILL") {
+  // "all" also refuses the first signal of a cancellation, not the probe.
+  const refused = process.env.DELIDEV_TEST_NO_GROUP_KILL;
+  if (refused && pid < 0 && (signal === "SIGKILL" || (refused === "all" && signal !== 0))) {
     throw Object.assign(new Error("EPERM: not permitted"), { code: "EPERM" });
   }
   return kill.call(process, pid, signal);
@@ -2099,12 +2101,14 @@ test(
 // while the CLI is still open. Waiting for its "close" would keep the staging
 // diagnostic and the signal status pending, and a referenced child handle would
 // keep the wrapper process alive.
-for (const [signal, status] of [
-  ["SIGTERM", 143],
-  ["SIGINT", 130],
+for (const [signal, status, refused] of [
+  ["SIGTERM", 143, "SIGKILL"],
+  ["SIGINT", 130, "SIGKILL"],
+  ["SIGTERM", 143, "all"],
+  ["SIGINT", 130, "all"],
 ]) {
   test(
-    `finishes ${signal} cancellation with the staging directory kept when the CLI stays open`,
+    `finishes ${signal} cancellation with the staging directory kept when the CLI stays open and ${refused === "all" ? "no group signal" : "no SIGKILL"} can be delivered`,
     { ...linuxOnly, timeout: 20000 },
     async (t) => {
       const { root, staging, start } = fixture(t, process.platform, {
@@ -2120,7 +2124,7 @@ console.log(JSON.stringify({ cliPid: process.pid }));
       );
       const wrapper = start(
         debianArgs("bundle"),
-        { DELIDEV_TEST_NO_GROUP_KILL: "1" },
+        { DELIDEV_TEST_NO_GROUP_KILL: refused },
         { stdio: ["ignore", "pipe", "pipe"] },
       );
       let stderr = "";
@@ -2333,9 +2337,10 @@ setInterval(() => {}, 1000);
 // Simulate a process group for stopProcessGroup. The clock only advances
 // through delay() and through a ps probe that times out, so the one-second
 // escalation and the bounded verification phase run instantly. `diesOn` lists
-// the signals that end the group.
+// the signals that end the group, and `refused` the signals that fail with EPERM.
 function groupDoubles({
   diesOn = ["SIGKILL"],
+  refused = [],
   diesAfterMs,
   platform = "linux",
   procfs = "readable",
@@ -2420,6 +2425,9 @@ function groupDoubles({
       }
       if (!state.alive || (signal === 0 && !live())) {
         throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+      }
+      if (refused.includes(signal)) {
+        throw Object.assign(new Error("EPERM"), { code: "EPERM" });
       }
       if (diesOn.includes(signal)) {
         if (diesAfterMs === undefined) end();
@@ -2613,6 +2621,27 @@ test("process group stop reports a group that survives SIGKILL", async () => {
   const { group, state, operations } = groupDoubles({ diesOn: [] });
   assert.equal(await stopProcessGroup(group, "SIGTERM", operations), false);
   assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+});
+
+for (const [name, refused] of [
+  ["the first signal cannot be delivered", ["SIGTERM"]],
+  ["SIGKILL cannot be delivered", ["SIGKILL"]],
+  ["no signal can be delivered", ["SIGTERM", "SIGKILL"]],
+]) {
+  test(`process group stop reports an unverified group when ${name}`, async () => {
+    const { group, state, operations } = groupDoubles({ refused, diesOn: [] });
+    assert.equal(await stopProcessGroup(group, "SIGTERM", operations), false);
+    assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+    assert.equal(state.killedAt, 1000);
+    assert.ok(state.time >= 6000 && state.time < 6100, `${state.time} ms`);
+  });
+}
+
+test("process group stop verifies a group that ends after the first signal cannot be delivered", async () => {
+  const { group, state, operations } = groupDoubles({ refused: ["SIGTERM"] });
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), true);
+  assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+  assert.equal(state.killedAt, 1000);
 });
 
 test("process group stop does not escalate for a group that is already gone", async () => {

@@ -613,6 +613,7 @@
   "policyForm.allowedModelsCommaSeparatedOptional": "許可するモデル (カンマ区切り、任意)",
   "policyForm.allowedProvidersCommaSeparatedOptional": "許可するプロバイダー (カンマ区切り、任意)",
   "policyForm.contentAndToolRulesJson": "コンテンツとツールのルール (JSON)",
+  "policyForm.leaveBlankToKeepTheStoredRules": "保存されているルールを維持するには空欄のままにします。削除するには {} を入力します。",
   "policyForm.limitsJson": "制限 (JSON)",
   "policyForm.accessRulesJson": "アクセスルール (JSON)",
   "policyForm.replaceTheSelectedPolicy": "選択中のポリシーを置き換える",
