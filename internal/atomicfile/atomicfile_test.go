@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -1281,7 +1282,8 @@ func TestReplaceWithRetryReturnsContextErrorWhenContextEndsAfterTimerStarts(t *t
 
 // TestReplaceWithRetryDoesNotStartRenameAfterDeadline covers a retry that is
 // reached on time but whose context check returns after the deadline: rename
-// must not start then.
+// must not start then. It runs on the fake clock of testing/synctest, so a
+// scheduling delay cannot use up the budget before that check starts.
 func TestReplaceWithRetryDoesNotStartRenameAfterDeadline(t *testing.T) {
 	t.Parallel()
 	const budget = 50 * time.Millisecond
@@ -1302,25 +1304,31 @@ func TestReplaceWithRetryDoesNotStartRenameAfterDeadline(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := newScriptedContext(tc.errAt)
-			// The second Err call is the one before the second attempt; it
-			// returns only after the budget is gone.
-			ctx.onErr = func(n int) {
-				if n == 2 {
-					time.Sleep(3 * budget)
+			synctest.Test(t, func(t *testing.T) {
+				ctx := newScriptedContext(tc.errAt)
+				// The second Err call is the one before the second attempt; it
+				// returns only after the budget is gone.
+				ctx.onErr = func(n int) {
+					if n == 2 {
+						time.Sleep(3 * budget)
+					}
 				}
-			}
-			attempts := 0
-			err := replaceWithRetry(ctx, "a", "b", budget, func(string, string) error {
-				attempts++
-				return errTestSharing
-			}, isTestSharing, time.Millisecond)
-			if !errors.Is(err, tc.want) || (tc.want != errTestSharing && errors.Is(err, errTestSharing)) {
-				t.Fatalf("err = %v, want %v", err, tc.want)
-			}
-			if attempts != 1 {
-				t.Fatalf("attempts = %d, want 1: rename started after the deadline", attempts)
-			}
+				attempts := 0
+				err := replaceWithRetry(ctx, "a", "b", budget, func(string, string) error {
+					attempts++
+					return errTestSharing
+				}, isTestSharing, time.Millisecond)
+				if !errors.Is(err, tc.want) || (tc.want != errTestSharing && errors.Is(err, errTestSharing)) {
+					t.Fatalf("err = %v, want %v", err, tc.want)
+				}
+				if attempts != 1 {
+					t.Fatalf("attempts = %d, want 1: rename started after the deadline", attempts)
+				}
+				// The first check, the late check and the check at exhaustion.
+				if calls := ctx.calls.Load(); calls != 3 {
+					t.Fatalf("context checks = %d, want 3: the late check did not run", calls)
+				}
+			})
 		})
 	}
 }
