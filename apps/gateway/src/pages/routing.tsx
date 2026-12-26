@@ -886,11 +886,15 @@ export function ModelsPage({
   // state above, so that a reply for an earlier window cannot replace it.
   const retireRequest = useRef(0);
 
-  // Sync status state
+  // Sync status state. A provider has an entry once its request settled and is
+  // pending while a request is in flight.
   const [syncStatuses, setSyncStatuses] = useState<
     Record<string, Values | string>
   >({});
-  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncPending, setSyncPending] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const syncBusy = syncPending.size > 0;
 
   const rows = asArray<Values>(data);
   const providers = Array.from(
@@ -954,10 +958,9 @@ export function ModelsPage({
     }
   }
 
-  async function loadSyncStatus() {
-    setSyncBusy(true);
+  async function loadSyncStatus(targets = providers) {
+    setSyncPending((prev) => new Set([...prev, ...targets]));
     const next: Record<string, Values | string> = {};
-    const targets = providers.length > 0 ? providers : [];
     const results = await Promise.allSettled(
       targets.map((Provider) => execute(session, "model.status", { Provider })),
     );
@@ -969,8 +972,11 @@ export function ModelsPage({
         next[p] = friendly(res.reason);
       }
     });
-    setSyncStatuses(next);
-    setSyncBusy(false);
+    // Merge, because requests for other providers can settle separately.
+    setSyncStatuses((prev) => ({ ...prev, ...next }));
+    setSyncPending(
+      (prev) => new Set([...prev].filter((p) => !targets.includes(p))),
+    );
   }
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
@@ -988,15 +994,17 @@ export function ModelsPage({
     // Each visit reads the list again, because the provider filter that
     // scopes it changes on another tab.
     if (tab === "retirements") void loadRetirements(days);
-    if (
-      tab === "sync" &&
-      Object.keys(syncStatuses).length === 0 &&
-      !syncBusy &&
-      providers.length > 0
-    ) {
-      void loadSyncStatus();
-    }
   }, [tab]);
+
+  // A workspace refresh can add providers while this page stays open.
+  const providerSet = providers.join("\0");
+  useEffect(() => {
+    if (tab !== "sync") return;
+    const missing = providers.filter(
+      (p) => !Object.hasOwn(syncStatuses, p) && !syncPending.has(p),
+    );
+    if (missing.length > 0) void loadSyncStatus(missing);
+  }, [tab, providerSet]);
 
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
@@ -1472,7 +1480,9 @@ export function ModelsPage({
                                 lastSuccess: formatDateTime(record.LastSuccess),
                                 lastAttempt: formatDateTime(record.LastAttempt),
                               })
-                            : t("models.loadingStatus")}
+                            : syncPending.has(provider)
+                              ? t("models.loadingStatus")
+                              : null}
                       </span>
                     </div>
                     {canOperate("model.sync", permissions) && (
