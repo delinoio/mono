@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type MessageKey, t } from "./i18n";
+import { formatUSD } from "./format";
+import { language, type MessageKey, t } from "./i18n";
 
 // The parts of `account.usage`, `pool.list` and `catalog.search` that the
 // Accounts page and its forms read.
@@ -115,20 +116,20 @@ export function subscriptions(presets: Preset[]): Preset[] {
   );
 }
 
-const money = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 2,
-  trailingZeroDisplay: "stripIfInteger",
-});
-
 export function formatMoney(amount: number): string {
-  return amount > 0 && amount < 0.01 ? "<$0.01" : money.format(amount);
+  const small = amount > 0 && amount < 0.01;
+  return (
+    (small ? "<" : "") +
+    formatUSD(small ? 0.01 : amount, {
+      maximumFractionDigits: 2,
+      trailingZeroDisplay: "stripIfInteger",
+    })
+  );
 }
 
 /** The day of a billing cycle, which the gateway counts in UTC. */
 export function formatRenewal(value: string): string {
-  return new Date(value).toLocaleDateString(undefined, {
+  return new Date(value).toLocaleDateString(language(), {
     month: "short",
     day: "numeric",
     timeZone: "UTC",
@@ -148,8 +149,11 @@ export function formatWait(value: string, now: number): string {
     });
   // The name of a day is ambiguous from the same weekday of the next week.
   if (minutes < 6 * 24 * 60)
-    return date.toLocaleDateString(undefined, { weekday: "short" });
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    return date.toLocaleDateString(language(), { weekday: "short" });
+  return date.toLocaleDateString(language(), {
+    month: "short",
+    day: "numeric",
+  });
 }
 
 /** The whole percentage that remains. Zero only when nothing remains. */

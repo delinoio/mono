@@ -1,20 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type MessageKey, t } from "./i18n";
+import { language, type MessageKey, t } from "./i18n";
 import { display, isSecretKey, secretMask, type Values } from "./operations";
 
-const usd = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 6,
-});
+const formats = new Map<string, Intl.NumberFormat>();
 
-const usdShort = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 4,
-});
+/** A number format for the selected language. */
+function numberFormat(options?: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const key = language() + JSON.stringify(options);
+  let format = formats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(language(), options);
+    formats.set(key, format);
+  }
+  return format;
+}
+
+/** Formats an amount in US dollars. */
+export function formatUSD(
+  amount: number,
+  options: Intl.NumberFormatOptions,
+): string {
+  return numberFormat({
+    style: "currency",
+    currency: "USD",
+    ...options,
+  }).format(amount);
+}
 
 export enum BadgeTone {
   Neutral = "neutral",
@@ -31,35 +42,49 @@ export function isZeroTime(value: unknown): boolean {
 
 export function formatMicroUSD(value: unknown): string {
   if (typeof value !== "number" || Number.isNaN(value)) return "—";
-  return usd.format(value / 1_000_000);
+  return formatUSD(value / 1_000_000, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  });
 }
 
 export function formatNumber(value: unknown): string {
   if (typeof value !== "number" || Number.isNaN(value)) return "—";
-  return value.toLocaleString("en-US");
+  return numberFormat().format(value);
+}
+
+/** A number with a fixed count of decimals. */
+export function formatDecimal(value: number, digits: number): string {
+  return numberFormat({
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
 }
 
 export function formatCompactTokens(value: unknown): string {
   if (typeof value !== "number" || Number.isNaN(value) || value <= 0)
     return "—";
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${Math.round(value / 1_000)}K`;
-  return String(value);
+  return numberFormat({
+    notation: "compact",
+    maximumFractionDigits: value >= 1_000_000 ? 1 : 0,
+  }).format(value);
 }
 
 export function formatPerMillionUSD(perToken: unknown): string {
   if (perToken == null || perToken === "") return "—";
   const parsed = Number(perToken);
   if (!Number.isFinite(parsed)) return String(perToken);
-  if (parsed === 0) return "$0.00";
-  return usdShort.format(parsed * 1_000_000);
+  return formatUSD(parsed * 1_000_000, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  });
 }
 
 export function formatDateTime(value: unknown): string {
   if (isZeroTime(value)) return "—";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(language(), {
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -71,7 +96,7 @@ export function formatDateShort(value: unknown): string {
   if (isZeroTime(value)) return "—";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(language(), {
     month: "short",
     day: "numeric",
   });
@@ -108,7 +133,7 @@ export function formatRelativeTime(value: unknown, inline = false): string {
 
 export function formatDuration(ms: unknown): string {
   if (typeof ms !== "number" || Number.isNaN(ms)) return "—";
-  if (ms >= 1000) return t("common.ms", { value: ms.toLocaleString("en-US") });
+  if (ms >= 1000) return t("common.ms", { value: formatNumber(ms) });
   return t("common.msValue", { ms: Math.round(ms) });
 }
 

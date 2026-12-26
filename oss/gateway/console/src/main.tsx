@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createRoot } from "react-dom/client";
 import { Console } from "./console";
+import { LanguageProvider, loadInitialLanguage } from "./language";
 
-createRoot(document.getElementById("root")!).render(<Console />);
+const root = createRoot(document.getElementById("root")!);
+
+// Load the selected catalog first, so that the first render uses it.
+void loadInitialLanguage().then((initial) =>
+  root.render(
+    <LanguageProvider initial={initial}>
+      <Console />
+    </LanguageProvider>,
+  ),
+);

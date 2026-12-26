@@ -6,7 +6,7 @@ The web console lives in `oss/gateway/console/`.
 
 ## Runtime and Language
 
-The private workspace package `@apps/delino-gateway` uses React and strict TypeScript. Rsbuild compiles the entry point in `src/main.tsx` with the React plugin. The Go handler serves the document at `/` and the JavaScript bundle, stylesheet and runtime license notices under `/console/`. The executable requires no external asset host, Pages deployment or Node.js runtime.
+The private workspace package `@apps/delino-gateway` uses React and strict TypeScript. Rsbuild compiles the entry point in `src/main.tsx` with the React plugin. The Go handler serves the document at `/`, the JavaScript bundle, stylesheet and runtime license notices under `/console/`, and one text catalog for each language besides English under `/console/messages/`. The executable requires no external asset host, Pages deployment or Node.js runtime.
 
 The development and distribution builds use the `gateway_console` build tag. Missing generated assets must fail compilation. A Go-only build without that tag provides the CLI and API and returns an installation notice with HTTP 503 at `/`. Never serve directory listings, source maps or package metadata.
 
@@ -69,11 +69,15 @@ The self-hosted build sets no host. Its pages and same-origin requests stay as t
 
 ## Localization
 
-Keep every user-visible text of the console in the source catalog `i18n/messages/en.json`, not in components. `src/i18n.ts` returns the texts. Page names in routes, `Page` values, action names, field names, permissions, roles and values from the gateway are identifiers. They stay in English.
+The console follows the [localization contract](repository-localization-contract.md#react-apps) for the languages, the selection and the translation workflow. The language menu is in the top bar, also on the sign-in card. It lists each language by its native name. If a catalog cannot load, the current language stays and the menu names the language that failed. A message that is already on the screen, such as the reason of a failed request, stays in its language until the next action.
+
+Keep every user-visible text of the console in the source catalog `i18n/messages/en.json`, not in components. `src/i18n.ts` returns the texts. Page names in routes, `Page` values, action names, field names, permissions, roles and values from the gateway are identifiers. They stay in English. Text that the gateway returns is shown as received. Format numbers, dates and amounts with `Intl` for the selected language. Amounts stay in US dollars.
+
+A [host](#hosted-use) wraps the pages in `ConsoleLanguage` with its own language state, whose catalogs include the catalogs of the console. Without it, the pages are in English and show no language menu.
 
 ## Storage
 
-For local password login, store only the session ID in the tab's session storage. The browser sends the matching HttpOnly cookie to the management endpoint. On reload or history restoration, fetch the current directory and permissions with `identity.list`. Clear the ID on sign-out, self-revocation or authentication failure. If tab storage is unavailable, keep the ID in memory for the current page.
+The browser keeps the selected language under the `localStorage` keys of the localization contract. For local password login, store only the session ID in the tab's session storage. The browser sends the matching HttpOnly cookie to the management endpoint. On reload or history restoration, fetch the current directory and permissions with `identity.list`. Clear the ID on sign-out, self-revocation or authentication failure. If tab storage is unavailable, keep the ID in memory for the current page.
 
 Keep bearer tokens and temporary secrets in memory only. Never cache authenticated responses.
 

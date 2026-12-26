@@ -18,7 +18,7 @@ import {
   WindowKind,
   windowLabels,
 } from "../accounts";
-import { asArray, asRecord, BadgeTone } from "../format";
+import { asArray, asRecord, BadgeTone, formatDecimal } from "../format";
 import {
   canOperate,
   execute,
@@ -116,7 +116,7 @@ function usedVersusPaid(accounts: Account[]) {
   return {
     value: `${formatMoney(used)} / ${formatMoney(paid)}`,
     caption: [
-      t(period, { ratio: (used / paid).toFixed(1) }),
+      t(period, { ratio: formatDecimal(used / paid, 1) }),
       missing && t("accounts.withoutFeeOrValue", { count: missing }),
     ]
       .filter(Boolean)

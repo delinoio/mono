@@ -5,6 +5,7 @@ import {
   asRecord,
   BadgeTone,
   formatDateTime,
+  formatDecimal,
   formatDuration,
   formatMicroUSD,
   formatNumber,
@@ -480,11 +481,11 @@ export function UsagePage({
                                 value={pct}
                                 aria-label={t("usage.shareValue", {
                                   key: row.key,
-                                  value: pct.toFixed(1),
+                                  value: formatDecimal(pct, 1),
                                 })}
                               />
                               <span className="caption tabular">
-                                {pct.toFixed(1)}%
+                                {formatDecimal(pct, 1)}%
                               </span>
                             </div>
                           </td>
@@ -1973,7 +1974,7 @@ export function HealthPage({
                         {[
                           avgAvail !== null
                             ? t("monitoring.availability", {
-                                value: avgAvail.toFixed(2),
+                                value: formatDecimal(avgAvail, 2),
                               })
                             : t("monitoring.noDailySamples"),
                           t("monitoring.updated", {
@@ -2002,7 +2003,7 @@ export function HealthPage({
                                 : "uptime-bar uptime-bar-bad";
                         const label =
                           typeof pct === "number"
-                            ? `${day}: ${pct.toFixed(2)}%`
+                            ? `${day}: ${formatDecimal(pct, 2)}%`
                             : t("monitoring.noData", { day });
                         return (
                           <span

@@ -1,4 +1,38 @@
 {
   "sourceLang": "en",
-  "locales": [{ "lang": "en", "label": "English" }]
+  "context": "User interface text of the web console of Delino Gateway, a self-hosted AI gateway. Operators route model requests to upstream model providers with aliases, virtual keys, budgets and policies, and inspect usage, requests, agent runs and health. Keep product and vendor names (Delino, Delino Gateway, Gateway Cloud, Hybrid, LiteLLM, OpenAI, Anthropic, Bedrock), technical terms such as API, SDK, OIDC, YAML, JSON, RPM, TTFT and USD, permission names (view, use, manage, manage_keys), paths and field names unchanged. A virtual key is an API key that the gateway issues to a client. A provider key is the credential of an upstream provider. An alias is the model name that clients send. A text in quotation marks such as “Add provider” names a button, so translate it like that button.",
+  "locales": [
+    {
+      "lang": "en",
+      "label": "English"
+    },
+    {
+      "lang": "ko",
+      "label": "한국어"
+    },
+    {
+      "lang": "ja",
+      "label": "日本語"
+    },
+    {
+      "lang": "zh-Hans",
+      "label": "简体中文"
+    },
+    {
+      "lang": "es",
+      "label": "Español"
+    },
+    {
+      "lang": "fr",
+      "label": "Français"
+    },
+    {
+      "lang": "de",
+      "label": "Deutsch"
+    },
+    {
+      "lang": "pt-BR",
+      "label": "Português (Brasil)"
+    }
+  ]
 }

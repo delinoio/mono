@@ -1,4 +1,6 @@
 {
+  "common.language": "Language",
+  "common.languageLoadFailed": "Could not load {language}.",
   "common.yes": "Yes",
   "common.no": "No",
   "common.rawJson": "Raw JSON",
