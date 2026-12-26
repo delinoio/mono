@@ -191,7 +191,7 @@ func (o options) saveLogin(ctx context.Context, in io.Reader, out, notice io.Wri
 		return err
 	}
 	if token := map[login.Kind]string{login.Installation: "DELINO_GATEWAY_TOKEN", login.Cloud: "DELINO_GATEWAY_CLOUD_TOKEN"}[l.Kind]; os.Getenv(token) != "" {
-		if _, err := fmt.Fprintln(notice, token+" is set and wins over the saved login."); err != nil {
+		if _, err := fmt.Fprintln(notice, token+" is set and takes precedence over the saved login."); err != nil {
 			return err
 		}
 	}
@@ -236,7 +236,7 @@ func (o options) logout(ctx context.Context, out, notice io.Writer) error {
 		return err
 	}
 	if !removed.Revoked {
-		text := "The server did not confirm the revocation. The login can stay valid until it expires."
+		text := "The server did not confirm the revocation. The login may stay valid until it expires."
 		if removed.LogtoEndpoint == "" && removed.SessionID == "" {
 			text = "The service token stays valid. Revoke it with service.revoke if you no longer need it."
 		}

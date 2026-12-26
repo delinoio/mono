@@ -1,6 +1,6 @@
 # Go SDK
 
-Go SDK를 사용하면 Go 프로그램에서 CLI와 동일한 기능을 사용할 수 있습니다. 샌드박스를 생성하고, 명령을 실행하고, 파일을 복사하고, 디바이스와 스냅샷 정보를 조회할 수 있습니다. Go SDK에는 Apache License 2.0이 적용됩니다.
+Go SDK를 사용하면 Go 프로그램에서 CLI와 같은 일을 할 수 있습니다. 샌드박스를 만들고, 명령을 실행하고, 파일을 복사하고, 기기와 스냅샷 정보를 조회합니다. Go SDK에는 Apache License 2.0이 적용됩니다.
 
 소스 저장소에 TypeScript SDK도 있지만, 이 버전에서는 npm에 게시되지 않았습니다.
 
@@ -25,22 +25,22 @@ client, err := ownsand.New(ownsand.Options{})
 
 옵션을 지정하지 않으면 클라이언트는 `OWNSAND_API_KEY`에서 API 키를, `OWNSAND_ORG`에서 조직 ID를 읽습니다. 둘 중 하나가 없으면 `ownsand.ErrNoCredential` 또는 `ownsand.ErrNoOrganization` 오류가 발생합니다.
 
-| 옵션             | 기본값                          | 설명                                                           |
-| ---------------- | ------------------------------- | -------------------------------------------------------------- |
-| `APIKey`         | `OWNSAND_API_KEY`               | 조직의 API 키                                                  |
-| `OrganizationID` | `OWNSAND_ORG`                   | 모든 호출에 사용할 조직                                        |
-| `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`, `TransportPeerToPeer` 또는 `TransportRelay`   |
-| `Logger`         | 로깅 안 함                      | `*slog.Logger`. 인증 정보, 명령 또는 파일 내용은 전달되지 않음 |
-| `HTTPClient`     | SDK의 클라이언트                | 직접 지정하는 `*http.Client`                                   |
-| `BaseURL`        | `https://ownsand.api.delino.io` | OwnSand API 주소                                               |
+| 옵션             | 기본값                          | 설명                                                         |
+| ---------------- | ------------------------------- | ------------------------------------------------------------ |
+| `APIKey`         | `OWNSAND_API_KEY`               | 조직의 API 키                                                |
+| `OrganizationID` | `OWNSAND_ORG`                   | 모든 호출에 사용할 조직                                      |
+| `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`, `TransportPeerToPeer` 또는 `TransportRelay` |
+| `Logger`         | 로깅 안 함                      | `*slog.Logger`. 인증 정보, 명령, 파일 내용은 전달되지 않음   |
+| `HTTPClient`     | SDK의 클라이언트                | 직접 지정하는 `*http.Client`                                 |
+| `BaseURL`        | `https://ownsand.api.delino.io` | OwnSand API 주소                                             |
 
-클라이언트는 동시에 사용해도 안전합니다. 프로그램에서 사용할 클라이언트를 하나만 생성하세요.
+클라이언트는 동시에 사용해도 안전합니다. 프로그램마다 클라이언트 하나를 만드세요.
 
 SDK는 `OWNSAND_TRANSPORT`를 읽지 않습니다. CLI만 이 값을 읽습니다.
 
 ## 전체 예제 {#example}
 
-이 프로그램은 샌드박스를 생성하고, 파일을 쓰고, 명령을 실행한 다음 샌드박스를 삭제합니다. Linux 기본 이미지가 있는 디바이스가 필요합니다.
+이 프로그램은 샌드박스를 생성하고, 파일을 쓰고, 명령을 실행한 다음 샌드박스를 삭제합니다. Linux 기본 이미지가 있는 기기가 필요합니다.
 
 ```go
 package main
@@ -140,7 +140,7 @@ go run .
 - 항상 상태를 `SANDBOX_STATE_RUNNING`과 비교하세요. 샌드박스가 실패 상태여도 `WaitStable`은 오류를 반환하지 않습니다.
 - `client.Sandbox("", sandboxID)`는 기존 샌드박스의 핸들을 반환합니다.
 - `Pause`, `Resume`, `Snapshot`, `Get`, `Delete`는 핸들의 메서드입니다.
-- `Close`는 디바이스와의 연결을 닫습니다. 샌드박스를 삭제하거나 명령을 중지하지는 않습니다.
+- `Close`는 기기와의 연결을 닫습니다. 샌드박스를 삭제하거나 명령을 중지하지는 않습니다.
 
 하나의 핸들로 여러 명령과 파일 작업을 동시에 실행할 수 있습니다.
 
@@ -158,7 +158,7 @@ go run .
 - `Incomplete`가 true이면 출력의 일부가 유실된 것입니다.
 - 컨텍스트를 취소하거나 `OnEvent`가 오류를 반환하면 `Exec`는 종료되지만 명령은 샌드박스에서 계속 실행됩니다. 명령을 중지하려면 `Timeout`을 사용하세요.
 
-다른 프로세스에서 명령 실행을 이어서 처리하려면 `ExecID`를 버전 7 UUID로 설정하고 이 ID를 저장하세요. 그런 다음 이 ID와 이미 받은 바이트 수를 지정해 `AttachExec`를 호출하세요. 디바이스는 명령 종료 후 10분 동안 실행 결과와 각 출력 스트림의 마지막 8 MiB를 보관합니다.
+다른 프로세스에서 명령 실행을 이어서 처리하려면 `ExecID`를 UUID 버전 7로 설정하고 이 ID를 저장하세요. 그런 다음 이 ID와 이미 받은 바이트 수를 지정해 `AttachExec`를 호출하세요. 기기는 명령 종료 후 10분 동안 실행 결과와 각 출력 스트림의 마지막 8 MiB를 보관합니다.
 
 ## 파일 {#files}
 
@@ -173,16 +173,16 @@ go run .
 
 ## 기타 리소스 {#services}
 
-클라이언트를 통해 각 API 호출 그룹에도 접근할 수 있습니다. 요청과 응답은 `github.com/delinoio/mono/protos/delino/ownsand/v1` 패키지에 정의되어 있습니다.
+클라이언트로 각 API 호출 그룹도 사용할 수 있습니다. 요청과 응답은 `github.com/delinoio/mono/protos/delino/ownsand/v1` 패키지에 정의되어 있습니다.
 
-| 메서드               | 리소스                         | API 키             |
-| -------------------- | ------------------------------ | ------------------ |
-| `client.Sandboxes()` | 샌드박스                       | 사용 가능          |
-| `client.Snapshots()` | 스냅샷 및 템플릿               | 사용 가능          |
-| `client.Devices()`   | 디바이스 및 에이전트 버전 정책 | 읽기 전용          |
-| `client.Billing()`   | 결제 상태                      | `GetStatus`만 가능 |
+| 메서드               | 리소스                     | API 키             |
+| -------------------- | -------------------------- | ------------------ |
+| `client.Sandboxes()` | 샌드박스                   | 사용 가능          |
+| `client.Snapshots()` | 스냅샷 및 템플릿           | 사용 가능          |
+| `client.Devices()`   | 기기 및 에이전트 버전 정책 | 읽기 전용          |
+| `client.Billing()`   | 결제 상태                  | `GetStatus`만 가능 |
 
-다음 예제는 디바이스 목록의 모든 페이지를 읽습니다.
+다음 예제는 기기 목록의 모든 페이지를 읽습니다.
 
 ```go
 var pageToken string
@@ -218,11 +218,11 @@ default:
 }
 ```
 
-- 매개변수가 잘못된 경우 `github.com/delinoio/mono/go/ownsand/validate`의 `validate.IsValidationError(err)`는 true를 반환합니다. 이 경우 SDK는 요청을 보내지 않은 상태입니다.
-- `DataPathError`가 발생한 후에는 확인 없이 명령을 다시 실행하지 마세요. `OutcomeUnknown`이 true이면 SDK는 명령이 종료되었는지 알 수 없습니다.
+- 매개변수가 잘못된 경우 `github.com/delinoio/mono/go/ownsand/validate`의 `validate.IsValidationError(err)`가 true를 반환합니다. 이 경우 SDK는 요청을 보내지 않았습니다.
+- `DataPathError`가 발생하면 명령을 다시 실행하기 전에 먼저 확인하세요. `OutcomeUnknown`이 true이면 SDK는 명령이 종료되었는지 알 수 없습니다.
 - 오류 메시지에 대한 설명은 [문제 해결](/ko/guide/ownsand/troubleshooting)을 참조하세요.
 
 ## 다음 단계
 
-- [명령 및 파일](/ko/guide/ownsand/commands-and-files): 명령 동작 방식 및 제한 사항.
-- [네트워킹](/ko/guide/ownsand/networking): 직접 연결 및 릴레이.
+- [명령 및 파일](/ko/guide/ownsand/commands-and-files): 명령 동작 방식과 제한 사항.
+- [네트워킹](/ko/guide/ownsand/networking): 직접 연결과 릴레이.

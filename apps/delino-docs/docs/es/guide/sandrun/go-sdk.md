@@ -6,19 +6,19 @@ En esta versión no hay ningún paquete npm para SandRun.
 
 ## Instalación
 
-Necesitas Go 1.26.1 o posterior.
+Necesita Go 1.26.1 o posterior.
 
 ```sh
 go get github.com/delinoio/mono/go/sandrun
 ```
 
-El paquete no tiene etiquetas de versión. `go get` selecciona el commit más reciente y escribe su versión exacta en tu archivo `go.mod`, por ejemplo, `v0.0.0-20261225032732-2846e2f89c48`. La compilación no cambia hasta que vuelvas a ejecutar `go get`. Un commit más reciente puede incluir cambios incompatibles, así que prueba tu programa después de cada actualización.
+El paquete no tiene etiquetas de versión. `go get` selecciona el commit más reciente y escribe su versión exacta en su archivo `go.mod`, por ejemplo, `v0.0.0-20261225032732-2846e2f89c48`. La compilación no cambia hasta que usted vuelva a ejecutar `go get`. Un commit más reciente puede incluir cambios incompatibles, así que pruebe su programa después de cada actualización.
 
 `Sync` también requiere que `git` esté instalado en el equipo que ejecuta el programa.
 
 ## Credenciales
 
-Asigna una [clave de API personal](/es/guide/sandrun/organization) a `APIKey`. La clave sirve para las sesiones de desarrollo de una sola organización. Los demás servicios del cliente, por ejemplo, el de perfiles de ejecutor, la rechazan con el código `permission_denied`.
+Asigne una [clave de API personal](/es/guide/sandrun/organization) a `APIKey`. La clave sirve para las sesiones de desarrollo de una sola organización. Los demás servicios del cliente, por ejemplo, el de perfiles de ejecutor, la rechazan con el código `permission_denied`.
 
 ## Ejemplo
 
@@ -121,32 +121,32 @@ func run(ctx context.Context) error {
 }
 ```
 
-Ejecuta `go mod tidy` después de añadir las importaciones.
+Ejecute `go mod tidy` después de añadir las importaciones.
 
 ## Funciones
 
-| Función                                                 | Uso                                                                                                                                                                       |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sandrun.New(Options)`                                  | Crea un cliente. Configura `APIKey`. `Logger` acepta un registrador de `slog` para los mensajes de depuración.                                                            |
-| `client.DevSessions()`                                  | Devuelve el cliente generado con todas las llamadas para las sesiones de desarrollo, por ejemplo, `CreateDevSession` y `DeleteDevSession`                                 |
-| `client.AllDevSessionProfiles`, `client.AllDevSessions` | Recorren todas las páginas de una lista                                                                                                                                   |
-| `client.WaitDevSession`                                 | Espera hasta que la sesión esté en ejecución o finalice. Consulta el estado cada 2 segundos, a menos que configures `Interval`. Establece un plazo límite en el contexto. |
-| `client.Sync`                                           | Copia un árbol de trabajo de Git en el espacio de trabajo                                                                                                                 |
-| `client.Exec`                                           | Ejecuta un comando, envía la salida a `OnEvent` y devuelve el resultado                                                                                                   |
-| `client.AttachExec`                                     | Reanuda la lectura de la salida de un comando a partir de las posiciones indicadas                                                                                        |
-| `client.Download`                                       | Copia un archivo o directorio en una ruta local y reemplaza el contenido de esa ruta                                                                                      |
+| Función                                                 | Uso                                                                                                                                                                             |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandrun.New(Options)`                                  | Crea un cliente. Configure `APIKey`. `Logger` acepta un registrador de `slog` para los mensajes de depuración.                                                                  |
+| `client.DevSessions()`                                  | Devuelve el cliente generado con todas las llamadas para las sesiones de desarrollo, por ejemplo, `CreateDevSession` y `DeleteDevSession`                                       |
+| `client.AllDevSessionProfiles`, `client.AllDevSessions` | Recorren todas las páginas de una lista                                                                                                                                         |
+| `client.WaitDevSession`                                 | Espera hasta que la sesión esté en ejecución o finalice. Consulta el estado cada 2 segundos, a menos que usted configure `Interval`. Establezca un plazo límite en el contexto. |
+| `client.Sync`                                           | Copia un árbol de trabajo de Git en el espacio de trabajo                                                                                                                       |
+| `client.Exec`                                           | Ejecuta un comando, envía la salida a `OnEvent` y devuelve el resultado                                                                                                         |
+| `client.AttachExec`                                     | Reanuda la lectura de la salida de un comando a partir de las posiciones indicadas                                                                                              |
+| `client.Download`                                       | Copia un archivo o directorio en una ruta local y reemplaza el contenido de esa ruta                                                                                            |
 
 La [documentación del paquete](https://pkg.go.dev/github.com/delinoio/mono/go/sandrun) enumera todos los tipos y campos.
 
 ## Resultados y errores
 
-- `Exec` solo devuelve un error cuando no puede proporcionar el resultado. Si un comando falla, no se devuelve ningún error. Comprueba los campos `Kind` y `ExitCode` del resultado.
+- `Exec` solo devuelve un error cuando no puede obtener el resultado. Un comando que falla no produce ningún error, así que compruebe los campos `Kind` y `ExitCode` del resultado.
 - `ExecResult.Incomplete` es verdadero cuando se ha perdido parte de la salida.
 - Si se interrumpe la conexión, `Exec` vuelve a conectarse y continúa desde la posición correcta. Si no puede continuar, devuelve un error de tipo `*sandrun.ExecStreamError` con el `ExecID` y las posiciones para `AttachExec`. Es posible que el comando siga ejecutándose en la sesión.
-- Los errores del servidor tienen un código. Consúltalo con `connect.CodeOf(err)`, por ejemplo, `connect.CodeFailedPrecondition` para una sesión que no está en ejecución.
+- Los errores del servidor tienen un código. Consúltelo con `connect.CodeOf(err)`, por ejemplo, `connect.CodeFailedPrecondition` para una sesión que no está en ejecución.
 - `sandrun.ErrSyncLocked` y `sandrun.ErrNotGitWorkTree` identifican errores habituales de `Sync`. `*sandrun.LimitError` enumera los archivos demasiado grandes.
 
-Cuando finaliza el contexto, `Exec` deja de leer la salida, pero el comando sigue ejecutándose en la sesión. Configura `Timeout` para detener el comando o elimina la sesión.
+Cuando finaliza el contexto, `Exec` deja de leer la salida, pero el comando sigue ejecutándose en la sesión. Configure `Timeout` para detener el comando o elimine la sesión.
 
 ## Próximos pasos
 

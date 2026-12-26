@@ -94,7 +94,7 @@ La commande affiche la progression de la création de l’image sous forme de li
 | `--cpus`         | `4`                                                                   | vCPU de la machine virtuelle utilisée pour créer l’image    |
 | `--memory-mib`   | `8192`, sans dépasser la moitié de la mémoire de l’hôte               | Mémoire de la machine virtuelle utilisée pour créer l’image |
 
-La taille du disque de l’image détermine la taille minimale du disque d’un bac à sable macOS. Avec la valeur par défaut, créez des bacs à sable macOS disposant d’au moins 64 Gio d’espace disque. L’image de restauration peut également exiger un nombre minimal de vCPU et une quantité minimale de mémoire.
+Le disque d’un bac à sable macOS ne peut pas être plus petit que celui de l’image. Avec la valeur par défaut, créez des bacs à sable macOS disposant d’au moins 64 Gio d’espace disque. L’image de restauration peut également exiger un nombre minimal de vCPU et une quantité minimale de mémoire.
 
 Un bac à sable macOS exécute les commandes en tant que root et ne dispose d’aucun compte utilisateur permettant d’ouvrir une session. La création de l’image désactive la mise en veille, l’indexation Spotlight et la recherche automatique de mises à jour de macOS. Vous ne pouvez pas mettre à jour macOS dans le système invité. Pour obtenir une nouvelle version, recréez l’image.
 
@@ -114,11 +114,11 @@ Le service démarre au démarrage du Mac, avant l’ouverture d’une session ut
 
 ## Limites
 
-- Un même Mac ne peut héberger que deux bacs à sable macOS à la fois. Les bacs à sable en pause sont comptabilisés. Les bacs à sable Linux ne le sont pas.
-- L’agent utilise son propre programme réseau pour fournir un accès au réseau aux bacs à sable. Il ne crée ni interface ni règle de pare-feu sur le Mac.
+- Un même Mac ne peut héberger que deux bacs à sable macOS à la fois. Les bacs à sable en pause sont comptabilisés, mais pas les bacs à sable Linux.
+- L’agent connecte les bacs à sable au réseau avec son propre programme réseau. Il ne crée ni interface ni règle de pare-feu sur le Mac.
 - Un instantané macOS ne peut s’exécuter que sur un Mac qui prend en charge le modèle matériel de l’instantané.
 
 ## Étapes suivantes
 
-- [Gérer les appareils](/fr/guide/ownsand/manage-devices) : limites, mises à jour et suppression.
+- [Gérer les appareils](/fr/guide/ownsand/manage-devices) : limites, mises à jour et retrait.
 - [Instantanés et modèles](/fr/guide/ownsand/snapshots-and-templates) : conserver un disque macOS préparé.

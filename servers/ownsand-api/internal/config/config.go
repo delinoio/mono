@@ -81,7 +81,7 @@ const (
 	// attribute and an 8-byte FINGERPRINT. The 1500-byte maxDatagram limit
 	// in package stun allows up to 370 distinct unknown required attributes.
 	MinSTUNRateBurstBytes = 800
-	// DefaultAccountsAPIOrigin is the production origin of the delino-accounts
+	// DefaultAccountsAPIOrigin is the production origin of the Delino Accounts
 	// API.
 	DefaultAccountsAPIOrigin = "https://accounts.api.delino.io"
 	// DefaultSnapshotPartSizeBytes is the snapshot export part size (64 MiB).
@@ -179,7 +179,7 @@ type R2 struct {
 	SecretAccessKey string
 }
 
-// Accounts is the delino-accounts client configuration of usage reporting.
+// Accounts is the Delino Accounts client configuration of usage reporting.
 // Enabled is false when the machine-to-machine credential is not configured
 // (development and tests); usage is then still metered into the outbox,
 // and the reporter stays idle.
@@ -245,7 +245,7 @@ type Config struct {
 	STUNRateBytesPerSecond int
 	STUNRateBurstBytes     int
 
-	// Accounts configures usage reporting to delino-accounts.
+	// Accounts configures usage reporting to Delino Accounts.
 	Accounts Accounts
 	// MetricsAddr is the listen address of the internal Prometheus
 	// listener; empty turns it off.

@@ -4,11 +4,11 @@ Una cuenta de facturación tiene un propietario y puede tener más miembros. Sus
 
 ## Crear una cuenta de facturación
 
-1. En [Delino Accounts](https://accounts.delino.io), abre **Facturación** y selecciona **Crear cuenta de facturación**.
-2. Introduce un nombre de entre 1 y 100 caracteres. No tiene que ser único.
-3. Selecciona **Crear**.
+1. En [Delino Accounts](https://accounts.delino.io), abra **Facturación** y seleccione **Crear cuenta de facturación**.
+2. Introduzca un nombre de entre 1 y 100 caracteres. No tiene que ser único.
+3. Seleccione **Crear**.
 
-Te conviertes en el propietario. Una cuenta de facturación nueva no tiene crédito y no puede cubrir los gastos de uso hasta que [inicies la suscripción](/es/guide/accounts-billing/credit#start). Puedes crear más de una cuenta de facturación, pero cada una necesita su propia suscripción.
+Usted se convierte en el propietario. Una cuenta de facturación nueva no tiene crédito y no puede cubrir los gastos de uso hasta que usted [inicie la suscripción](/es/guide/accounts-billing/credit#start). Puede crear más de una cuenta de facturación, pero cada una necesita su propia suscripción.
 
 Los propietarios y administradores pueden cambiar el nombre en **Configuración**.
 
@@ -32,30 +32,30 @@ Los propietarios y administradores también reciben los [correos electrónicos d
 
 ## Invitar a una persona {#invite}
 
-1. Abre la cuenta de facturación y luego **Miembros**.
-2. Selecciona **Invitar por correo electrónico**.
-3. Introduce la dirección de correo electrónico. Debe ser la dirección de correo electrónico principal de la cuenta de Delino que usará la persona.
-4. Selecciona el rol, **Solo lectura** o **Administrador**, y selecciona **Enviar invitación**.
+1. Abra la cuenta de facturación y luego **Miembros**.
+2. Seleccione **Invitar por correo electrónico**.
+3. Introduzca la dirección de correo electrónico. Debe ser la dirección de correo electrónico principal de la cuenta de Delino que usará la persona.
+4. Seleccione el rol, **Solo lectura** o **Administrador**, y seleccione **Enviar invitación**.
 
 La persona recibe un correo electrónico con un enlace. La invitación aparece en **Invitaciones pendientes** hasta que la acepte.
 
 - El enlace solo se puede usar una vez y caduca a los 7 días.
 - Una dirección de correo electrónico solo puede tener una invitación pendiente por cuenta de facturación.
-- Puedes crear un máximo de 30 invitaciones en 24 horas. Una dirección de correo electrónico puede recibir un máximo de 5 invitaciones en 24 horas. Estos límites incluyen las invitaciones a todas las cuentas de facturación, incluso las que hayas revocado.
+- Puede crear un máximo de 30 invitaciones en 24 horas. Una dirección de correo electrónico puede recibir un máximo de 5 invitaciones en 24 horas. Estos límites incluyen las invitaciones a todas las cuentas de facturación, incluso las que usted haya revocado.
 
-Para cancelar una invitación, selecciona **Revocar** junto a ella. Para enviar un nuevo enlace a la misma persona, revoca primero la invitación pendiente.
+Para cancelar una invitación, seleccione **Revocar** junto a ella. Para enviar un nuevo enlace a la misma persona, revoque primero la invitación pendiente.
 
 ## Aceptar una invitación {#accept}
 
-1. Abre el enlace del correo electrónico de invitación.
-2. Selecciona **Iniciar sesión para aceptar** e inicia sesión con la dirección de correo electrónico que recibió la invitación.
-3. Selecciona **Aceptar invitación**.
+1. Abra el enlace del correo electrónico de invitación.
+2. Seleccione **Iniciar sesión para aceptar** e inicie sesión con la dirección de correo electrónico que recibió la invitación.
+3. Seleccione **Aceptar invitación**.
 
-Se abre la cuenta de facturación. Si has iniciado sesión con una cuenta que tiene otra dirección de correo electrónico, cierra la sesión, vuelve a abrir el enlace y usa la cuenta correcta.
+Se abre la cuenta de facturación. Si ha iniciado sesión con una cuenta que tiene otra dirección de correo electrónico, cierre la sesión, vuelva a abrir el enlace y use la cuenta correcta.
 
 ## Cambiar un rol o eliminar a un miembro
 
-En **Miembros**, los propietarios y administradores pueden seleccionar **Administrador** o **Solo lectura** para cualquier otro miembro. El cambio se aplica de inmediato. Para eliminar a una persona, selecciona **Eliminar** y luego **Eliminar miembro**.
+En **Miembros**, los propietarios y administradores pueden seleccionar **Administrador** o **Solo lectura** para cualquier otro miembro. El cambio se aplica de inmediato. Para eliminar a una persona, seleccione **Eliminar** y luego **Eliminar miembro**.
 
 Los cambios en la lista de miembros no afectan a las organizaciones vinculadas. Siguen vinculadas aunque la persona que las vinculó salga de la cuenta.
 
@@ -63,14 +63,14 @@ Nadie puede cambiar el rol del propietario ni eliminarlo.
 
 ## Salir de una cuenta de facturación {#leave}
 
-Los administradores y los miembros de solo lectura pueden seleccionar **Salir de la cuenta de facturación** en **Miembros**. Pierdes el acceso de inmediato, pero el propietario o un administrador puede volver a invitarte. El propietario debe transferir la propiedad antes de salir.
+Los administradores y los miembros de solo lectura pueden seleccionar **Salir de la cuenta de facturación** en **Miembros**. Usted pierde el acceso de inmediato, pero el propietario o un administrador puede volver a invitarle. El propietario debe transferir la propiedad antes de salir.
 
 ## Transferir la propiedad {#transfer}
 
-1. Si el nuevo propietario aún no es miembro, invítalo.
-2. En **Miembros**, selecciona **Asignar la titularidad** junto a la persona y luego **Transferir titularidad**.
+1. Si el nuevo propietario aún no es miembro, invítelo.
+2. En **Miembros**, seleccione **Asignar la titularidad** junto a la persona y luego **Transferir titularidad**.
 
-La persona se convierte en propietaria de inmediato y tú pasas a ser administrador. Solo el nuevo propietario puede devolverte la propiedad.
+La persona se convierte en propietaria de inmediato y usted pasa a ser administrador. Solo el nuevo propietario puede devolverle la propiedad.
 
 ## Eliminar una cuenta de facturación {#delete}
 
@@ -79,10 +79,10 @@ La persona se convierte en propietaria de inmediato y tú pasas a ser administra
 Solo el propietario puede eliminar una cuenta de facturación. Deben cumplirse todas estas condiciones:
 
 - El saldo es de $0 o más.
-- No hay ninguna organización vinculada. Desvincula cada organización en la consola de OwnSand: abre **Configuración**, luego **Facturación y uso** y selecciona **Desvincular cuenta de facturación**. OwnSand bloquea las organizaciones que no tienen una cuenta de facturación.
+- No hay ninguna organización vinculada. Desvincule cada organización en la consola de OwnSand: abra **Configuración**, luego **Facturación y uso** y seleccione **Desvincular cuenta de facturación**. OwnSand bloquea las organizaciones que no tienen una cuenta de facturación.
 - No hay ninguna recarga pendiente de confirmación del pago.
 
-Para eliminar la cuenta de facturación, abre **Configuración**, selecciona **Eliminar cuenta de facturación** y confirma la eliminación. Todos los miembros pierden el acceso y las invitaciones pendientes dejan de funcionar. Descarga las facturas que necesites antes de eliminar la cuenta de facturación, ya que sus páginas dejarán de estar disponibles.
+Para eliminar la cuenta de facturación, abra **Configuración**, seleccione **Eliminar cuenta de facturación** y confirme la eliminación. Todos los miembros pierden el acceso y las invitaciones pendientes dejan de funcionar. Descargue las facturas que necesite antes de eliminar la cuenta de facturación, ya que sus páginas dejarán de estar disponibles.
 
 ## Próximos pasos
 

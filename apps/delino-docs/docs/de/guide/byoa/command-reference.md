@@ -1,6 +1,6 @@
 # Befehlsreferenz
 
-Diese Seite listet die Befehle, Optionen, Exitcodes und Umgebungsvariablen von `byoa` 0.1.0 auf. Informationen zu den gängigen Aufgaben findest du unter [Befehlszeile](/de/guide/byoa/command-line).
+Diese Seite listet die Befehle, Optionen, Exitcodes und Umgebungsvariablen von `byoa` 0.1.0 auf. Informationen zu den gängigen Aufgaben finden Sie unter [Befehlszeile](/de/guide/byoa/command-line).
 
 `byoa <command> --help` zeigt die Optionen eines Befehls an. Optionen können vor oder nach den Argumenten stehen. `--flag value` und `--flag=value` sind gleichwertig. Nach `--` wird alles als Argument behandelt.
 
@@ -10,10 +10,10 @@ Die Agentennamen sind `codex`, `claude-code`, `grok`, `antigravity` und `opencod
 
 Diese Optionen funktionieren mit `status`, `login`, `logout`, `run` und `serve`:
 
-| Option                        | Standardwert                          | Zweck                                                                                                                     |
-| ----------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `--agent-path <agent>=<path>` | [Suche](/de/guide/byoa/agents#search) | Verwendet diese ausführbare Datei für den Agenten. Der Pfad muss absolut sein. Wiederhole die Option für weitere Agenten. |
-| `--log-level <level>`         | `warn`, bei `serve` hingegen `info`   | Die Protokollstufe für die Ausgabe auf stderr: `debug`, `info`, `warn` oder `error`.                                      |
+| Option                        | Standardwert                          | Zweck                                                                                                                          |
+| ----------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `--agent-path <agent>=<path>` | [Suche](/de/guide/byoa/agents#search) | Verwendet diese ausführbare Datei für den Agenten. Der Pfad muss absolut sein. Wiederholen Sie die Option für weitere Agenten. |
+| `--log-level <level>`         | `warn`, bei `serve` hingegen `info`   | Die Protokollstufe für die Ausgabe auf stderr: `debug`, `info`, `warn` oder `error`.                                           |
 
 ## byoa status
 
@@ -57,7 +57,7 @@ Meldet den Agenten für alle Programme ab, die dieselbe Installation verwenden. 
 byoa run [flags] <prompt>
 ```
 
-Führt eine Interaktionsrunde aus. Die Antwort wird auf stdout ausgegeben, alles andere auf stderr. Mehrere Argumente werden durch Leerzeichen getrennt zu einem Prompt zusammengefügt. Beim Prompt `-` wird stdin bis zum Ende gelesen.
+Führt eine Gesprächsrunde aus. Die Antwort wird auf stdout ausgegeben, alles andere auf stderr. Mehrere Argumente werden durch Leerzeichen getrennt zu einem Prompt zusammengefügt. Beim Prompt `-` wird stdin bis zum Ende gelesen.
 
 | Option           | Standardwert                 | Zweck                                               |
 | ---------------- | ---------------------------- | --------------------------------------------------- |
@@ -80,11 +80,11 @@ byoa serve --stdio [flags]
 
 Stellt einer Anwendung das [Protokoll](/de/guide/byoa/protocol) über stdin und stdout bereit, bis stdin geschlossen wird.
 
-| Option                    | Standardwert                              | Zweck                                                                                                                                                   |
-| ------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--stdio`                 | Erforderlich                              | Verwendet stdin und stdout.                                                                                                                             |
-| `--allow-dir <directory>` | Keiner. Es kann keine Ausführung starten. | Erlaubt Ausführungen in diesem Verzeichnis und seinen Unterverzeichnissen. Der Pfad muss absolut sein. Wiederhole die Option für weitere Verzeichnisse. |
-| `--allow-auto-approve`    | Aus                                       | Erlaubt Ausführungen, bei denen der Agent ohne Rückfrage handelt.                                                                                       |
+| Option                    | Standardwert                              | Zweck                                                                                                                                                        |
+| ------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--stdio`                 | Erforderlich                              | Verwendet stdin und stdout.                                                                                                                                  |
+| `--allow-dir <directory>` | Keiner. Es kann keine Ausführung starten. | Erlaubt Ausführungen in diesem Verzeichnis und seinen Unterverzeichnissen. Der Pfad muss absolut sein. Wiederholen Sie die Option für weitere Verzeichnisse. |
+| `--allow-auto-approve`    | Aus                                       | Erlaubt Ausführungen, bei denen der Agent ohne Rückfrage handelt.                                                                                            |
 
 `byoa serve --help` zeigt `WARN` als Standardwert für `--log-level` an. Der tatsächliche Standardwert für `serve` ist `info`.
 
@@ -98,12 +98,12 @@ Gibt nur die Version aus, zum Beispiel `0.1.0`. `byoa --version` bewirkt dasselb
 
 ## Exitcodes {#exit-codes}
 
-| Code | Bedeutung                                                                                                                                                                                            |
-| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | Der Befehl war erfolgreich.                                                                                                                                                                          |
-| 1    | Der Befehl ist fehlgeschlagen. Bei `run` umfasst dies auch eine verweigerte Anfrage, das Erreichen eines agenteneigenen Limits und eine Interaktionsrunde, die nach einer abgelehnten Aktion endete. |
-| 2    | Die Argumente sind ungültig.                                                                                                                                                                         |
-| 130  | Du hast den Befehl abgebrochen, zum Beispiel mit Strg+C.                                                                                                                                             |
+| Code | Bedeutung                                                                                                                                                                                         |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Der Befehl war erfolgreich.                                                                                                                                                                       |
+| 1    | Der Befehl ist fehlgeschlagen. Bei `run` umfasst dies auch eine verweigerte Anfrage, das Erreichen eines agenteneigenen Limits und eine Gesprächsrunde, die nach einer abgelehnten Aktion endete. |
+| 2    | Die Argumente sind ungültig.                                                                                                                                                                      |
+| 130  | Sie haben den Befehl abgebrochen, zum Beispiel mit Strg+C.                                                                                                                                        |
 
 Beim ersten Drücken von Strg+C wird zuerst der Agent und dann `byoa` beendet. Beim zweiten Drücken wird `byoa` sofort beendet.
 
@@ -116,4 +116,4 @@ Beim ersten Drücken von Strg+C wird zuerst der Agent und dann `byoa` beendet. B
 
 `byoa` hat keine Konfigurationsdatei und keine eigenen Variablen. Es gibt seine gesamte Umgebung an den Agenten weiter, sodass eine Variable des Agenten wie `ANTHROPIC_API_KEY` auch bei einer Ausführung funktioniert. Es ergänzt `PATH` um das Verzeichnis des Agenten und die [üblichen Installationsverzeichnisse](/de/guide/byoa/agents#search).
 
-BYOA setzt für [OpenCode](/de/guide/byoa/agents#opencode) die Variablen `OPENCODE_PERMISSION` oder `OPENCODE_CONFIG_CONTENT`.
+BYOA setzt für [OpenCode](/de/guide/byoa/agents#opencode) die Variable `OPENCODE_PERMISSION` oder `OPENCODE_CONFIG_CONTENT`.

@@ -186,9 +186,10 @@ func TestLeaseRunShutdownWhileAcquisitionLogBlocks(t *testing.T) {
 			free := sync.OnceFunc(func() { close(h.release) })
 			var acquired atomic.Int32
 			a := &Lease{DB: database, InstanceID: "a", Logger: slog.New(h),
-				OnAcquire:             func(context.Context) { acquired.Add(1) },
-				OnDrain:               closedDrain,
-				componentDrainTimeout: 100 * time.Millisecond}
+				OnAcquire: func(context.Context) { acquired.Add(1) },
+				OnDrain:   closedDrain,
+				// Long enough for the delete to complete in the release reserve.
+				componentDrainTimeout: 2 * time.Second}
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan struct{})
 			go func() { defer close(done); a.Run(ctx) }()
@@ -209,6 +210,73 @@ func TestLeaseRunShutdownWhileAcquisitionLogBlocks(t *testing.T) {
 			}
 			// The release deleted the row, so a successor takes it at once.
 			b := &Lease{DB: database, InstanceID: "b", Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+			if held, err := b.TryAcquire(t.Context()); err != nil || !held {
+				t.Fatalf("the released row blocked the successor: held=%v err=%v", held, err)
+			}
+		})
+	}
+}
+
+// gatedRecordWriter is a log sink that blocks the write of one record, as a
+// full stdout pipe does. The JSON handler holds its lock during the write, so
+// every later record of the same logger waits behind it.
+type gatedRecordWriter struct {
+	record  []byte
+	block   bool
+	reached chan struct{}
+	free    chan struct{}
+}
+
+func (w *gatedRecordWriter) Write(p []byte) (int, error) {
+	if bytes.Contains(p, w.record) {
+		w.reached <- struct{}{}
+		if w.block {
+			<-w.free
+		}
+	}
+	return len(p), nil
+}
+
+// TestLeaseRunDrainTimeoutDoesNotWaitForBlockedLog checks that a drain timeout
+// warning that blocks holds neither the release of the lease nor the return of
+// Run, which the public HTTP drain waits for. An available sink still receives
+// the warning.
+func TestLeaseRunDrainTimeoutDoesNotWaitForBlockedLog(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		block bool
+	}{
+		{name: "blocked sink", block: true},
+		{name: "available sink"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			database := dbtest.New(t)
+			w := &gatedRecordWriter{record: []byte(`"msg":"lease_component_drain_timed_out"`), block: tc.block,
+				reached: make(chan struct{}, 1), free: make(chan struct{})}
+			free := sync.OnceFunc(func() { close(w.free) })
+			t.Cleanup(free)
+			// The components never report that they stopped.
+			never := make(chan struct{})
+			a := &Lease{DB: database, InstanceID: "a", Logger: slog.New(slog.NewJSONHandler(w, nil)),
+				OnDrain: func() <-chan struct{} { return never },
+				// Long enough for the delete to complete in the release reserve.
+				componentDrainTimeout: 2 * time.Second, renewEvery: 20 * time.Millisecond, poll: 5 * time.Millisecond}
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); a.Run(ctx) }()
+			t.Cleanup(func() { free(); cancel(); <-done })
+			waitForHeld(t, ctx, a, done)
+
+			cancel()
+			awaitLeaseEvent(t, done, "Run to return after the component drain deadline")
+			select {
+			case <-w.reached:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the drain timeout warning never reached the sink")
+			}
+			b := &Lease{DB: database, InstanceID: "b", Logger: slog.New(slog.DiscardHandler)}
 			if held, err := b.TryAcquire(t.Context()); err != nil || !held {
 				t.Fatalf("the released row blocked the successor: held=%v err=%v", held, err)
 			}

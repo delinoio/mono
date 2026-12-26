@@ -1,6 +1,6 @@
 # Security and data
 
-SandRun controls the work, and your devices run it. This page explains which data goes where, who can read it, and how to replace credentials.
+SandRun controls the work, and your devices run it. This page explains where data goes, who can read it and how to replace credentials.
 
 ## Where work runs
 
@@ -21,25 +21,25 @@ SandRun controls the work, and your devices run it. This page explains which dat
 | Audit events                                                              | 90 days                                          |
 | Commands, environment variables, output and files                         | Not stored                                       |
 
-The commands, output and files of dev sessions go through the SandRun service to the device and back. The connections are encrypted, but SandRun processes the data in its memory to send it on. SandRun does not store or log it. Do not put secrets in names or labels.
+The commands, output and files of dev sessions go through the SandRun service to the device and back. The connections are encrypted, but SandRun handles the data in memory to forward it. SandRun does not store or log it. Do not put secrets in names or labels.
 
 ## Data at other services
 
 - **GitHub Actions:** The runner sends the logs, caches and artifacts of a job directly to GitHub.
-- **Agent sessions:** The agent program sends the content of the session, for example files, command output and screenshots, to its vendor. The policies of the vendor apply.
-- **OwnSand:** Exported snapshots are in the storage of Delino. All other sandbox data stays on the devices.
+- **Agent sessions:** The agent program sends the content of the session, for example files, command output and screenshots, to its vendor. The vendor's policies apply.
+- **OwnSand:** Exported snapshots are kept in Delino's storage. All other sandbox data stays on the devices.
 
 ## Credentials
 
-| Credential                      | Who can read it                                                                          |
-| ------------------------------- | ---------------------------------------------------------------------------------------- |
-| OwnSand API key                 | Nobody, after you save it. SandRun uses it to create sandboxes. It is never in a runner. |
-| Claude Code environment key     | Nobody. A runner gets a credential for only one session.                                 |
-| Devin API token                 | Nobody. It is never in a runner.                                                         |
-| Cursor service account API key  | Code in a Cursor session                                                                 |
-| Devin outpost token             | Code in a Devin session                                                                  |
-| GitHub registration of a runner | Code in the job. It is valid for one runner and one job.                                 |
-| Personal API key                | The person who created it, at the time of its creation                                   |
+| Credential                      | Who can read it                                                                               |
+| ------------------------------- | --------------------------------------------------------------------------------------------- |
+| OwnSand API key                 | Nobody, once you have saved it. SandRun uses it to create sandboxes. It is never in a runner. |
+| Claude Code environment key     | Nobody. A runner gets a credential for only one session.                                      |
+| Devin API token                 | Nobody. It is never in a runner.                                                              |
+| Cursor service account API key  | Code in a Cursor session                                                                      |
+| Devin outpost token             | Code in a Devin session                                                                       |
+| GitHub registration of a runner | Code in the job. It is valid for one runner and one job.                                      |
+| Personal API key                | The person who created it, only when it is created                                            |
 
 A dev session gets no credential from SandRun. It contains only what you copy or pass to it.
 
@@ -47,15 +47,15 @@ A dev session gets no credential from SandRun. It contains only what you copy or
 
 - All members of the SandRun organization can see the requests, the repository and job names, the labels of dev sessions and the audit events.
 - Only the owner of a dev session can run commands and read files in it. This rule also applies to admins.
-- Members and API keys of the **OwnSand** organization can run commands in every sandbox. A person with administrator access to a device can read the sandboxes on it. Give this access only to people whom you trust with all work.
+- Members and API keys of the **OwnSand** organization can run commands in every sandbox. A person with administrator access to a device can read the sandboxes on it. Give this access only to people you trust with all work.
 
 ## Recommendations
 
 1. Use a separate OwnSand API key, vendor account and outpost for SandRun.
 2. Do not save credentials in templates. All work that uses the template can read them.
 3. Use short expiry times for personal API keys, and one key for each program.
-4. Do not run jobs for public repositories, unless you accept that a fork can run code on your devices. See [GitHub Actions](/guide/sandrun/github-actions).
-5. For Claude Code, Cursor and Devin, limit who can start sessions in the settings of the vendor.
+4. Do not run jobs for public repositories unless you accept that a fork can run code on your devices. See [GitHub Actions](/guide/sandrun/github-actions).
+5. For Claude Code, Cursor and Devin, use the vendor's settings to limit who can start sessions.
 6. Read the [audit events](/guide/sandrun/organization) regularly.
 
 ## Replace a credential
@@ -63,11 +63,11 @@ A dev session gets no credential from SandRun. It contains only what you copy or
 | Credential        | Steps                                                                                                                                                      |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | OwnSand API key   | Create a new key in OwnSand, select **Replace API key** in **Integrations**, and then revoke the old key. See [OwnSand link](/guide/sandrun/ownsand-link). |
-| Vendor credential | Create a new credential at the vendor, select **Edit** for the integration, enter the value, and then revoke the old one.                                  |
-| Personal API key  | Create a new key, change your programs, and then revoke the old key. See [Organization](/guide/sandrun/organization).                                      |
+| Vendor credential | Create a new credential with the vendor, select **Edit** for the integration, enter the value, and then revoke the old one.                                |
+| Personal API key  | Create a new key, switch your programs to it, and then revoke the old key. See [Organization](/guide/sandrun/organization).                                |
 | GitHub App        | Nothing to do. SandRun creates a new registration for each runner.                                                                                         |
 
-If a credential became known to other people, revoke it first. Work stops until you enter the new one.
+If a credential has leaked, revoke it first. Work then stops until you enter the new one.
 
 ## Network access
 
@@ -78,7 +78,7 @@ If a credential became known to other people, revoke it first. Work stops until 
 | Runner for GitHub Actions     | GitHub, and the servers that your jobs use                                               |
 | Runner for agent sessions     | The vendor, your Git host, and the servers that the session uses                         |
 
-SandRun never connects to your network directly. It uses the connection that the OwnSand device agent opened.
+SandRun never connects to your network directly. It uses the connection that the OwnSand device agent opens.
 
 ## Report a security problem
 

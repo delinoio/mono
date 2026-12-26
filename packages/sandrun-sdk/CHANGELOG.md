@@ -1,5 +1,11 @@
 # sandrun-sdk
 
+## 0.1.1
+
+### Patch Changes
+
+- 888ac73: Fix `client.watchQueue` with an options object that has accessor properties. It threw a `TypeError` for a getter backed by a private field and opened no stream.
+
 ## 0.1.0
 
 ### Minor Changes

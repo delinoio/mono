@@ -1,6 +1,6 @@
 # Início rápido
 
-Este guia mostra como configurar o SandRun e executar um comando em uma sessão de desenvolvimento. Uma sessão de desenvolvimento não requer uma organização do GitHub nem um provedor de agentes, por isso é a maneira mais rápida de verificar todo o fluxo.
+Este guia mostra como configurar o SandRun e executar um comando em uma sessão de desenvolvimento. Uma sessão de desenvolvimento não requer uma organização do GitHub nem um fornecedor de agentes, por isso é a maneira mais rápida de verificar todo o fluxo.
 
 ## Antes de começar
 
@@ -12,7 +12,7 @@ Você precisa de:
 
 ## 1. Crie uma organização
 
-1. Abra o [console do SandRun](https://sandrun.delino.io) e selecione **Entrar com Delino**.
+1. Abra o [console do SandRun](https://sandrun.delino.io) e selecione **Entrar com o Delino**.
 2. Selecione **Criar organização**, insira um nome e selecione **Criar**.
 
 Você é o proprietário da nova organização. A página **Visão geral** exibe o cartão **Configurar o SandRun** com as próximas etapas.
@@ -21,34 +21,34 @@ Você é o proprietário da nova organização. A página **Visão geral** exibe
 
 1. No [console do OwnSand](https://ownsand.delino.io), abra **Chaves de API**, selecione **Criar chave de API** e copie a chave. Ela começa com `osk_`.
 2. No console do SandRun, abra **Integrações** e selecione **Vincular OwnSand**.
-3. Insira o **ID da organização do OwnSand** e a **Chave de API do OwnSand** e selecione **Vincular**. O ID da organização é o UUID que aparece após `/orgs/` no endereço do console do OwnSand.
+3. Insira o **ID da organização OwnSand** e a **Chave de API do OwnSand** e selecione **Vincular**. O ID da organização é o UUID que aparece após `/orgs/` no endereço do console do OwnSand.
 
 O vínculo aparece como **Ativo**, e a página **Visão geral** lista seus dispositivos em **Pool de dispositivos**.
 
-## 3. Crie um perfil de runner
+## 3. Crie um perfil de executor
 
-1. Abra **Perfis de runner** e selecione **Criar perfil de runner**.
+1. Abra **Perfis de executores** e selecione **Criar perfil de executor**.
 2. Insira os valores a seguir e mantenha os demais valores padrão:
 
-   | Campo                             | Valor                                          |
-   | --------------------------------- | ---------------------------------------------- |
-   | **Nome**                          | `linux-dev`                                    |
-   | **Tipo de carga de trabalho**     | **Sessão de desenvolvimento**                  |
-   | **SO convidado**                  | **Linux**                                      |
-   | **Caminho do espaço de trabalho** | `/root/work`                                   |
-   | **Origem**                        | **Imagem base do OwnSand para o SO convidado** |
-   | **vCPUs**                         | `2`                                            |
-   | **Memória (MiB)**                 | `2048`                                         |
-   | **Disco (GiB)**                   | `10`                                           |
+   | Campo                           | Valor                                                           |
+   | ------------------------------- | --------------------------------------------------------------- |
+   | **Nome**                        | `linux-dev`                                                     |
+   | **Tipo de carga de trabalho**   | **Sessão de desenvolvimento**                                   |
+   | **SO convidado**                | **Linux**                                                       |
+   | **Caminho da área de trabalho** | `/root/work`                                                    |
+   | **Origem**                      | **Imagem base do OwnSand para o sistema operacional convidado** |
+   | **vCPUs**                       | `2`                                                             |
+   | **Memória (MiB)**               | `2048`                                                          |
+   | **Disco (GiB)**                 | `10`                                                            |
 
 3. Selecione **Criar perfil**.
 
-A imagem base do Linux do OwnSand contém apenas os comandos básicos do BusyBox. Isso é suficiente para este guia. Para trabalhar em projetos reais, [crie uma imagem maior](/pt-BR/guide/sandrun/images).
+A imagem base do Linux do OwnSand contém apenas os comandos básicos do BusyBox. Isso é suficiente para este guia. Para o trabalho do dia a dia, [crie uma imagem maior](/pt-BR/guide/sandrun/images).
 
 ## 4. Crie uma chave de API pessoal
 
 1. Abra **Chaves de API** e selecione **Criar chave de API**.
-2. Insira um nome, selecione um período em **Expira em** e selecione **Criar chave**.
+2. Insira um nome, selecione um período em **Expira após** e selecione **Criar chave**.
 3. Copie a chave. O console a exibe apenas uma vez. Ela começa com `sandrun_`.
 
 ## 5. Instale a CLI
@@ -93,7 +93,7 @@ $env:SANDRUN_API_KEY = Read-Host -Prompt 'API key' -MaskInput
 sandrun org use <organization-id>
 ```
 
-O comando `sandrun org use` salva o ID da organização como padrão. A variável que contém a chave fica disponível apenas no terminal atual.
+O comando `sandrun org use` salva o ID da organização como padrão. A variável com a chave fica disponível apenas no terminal atual.
 
 ## 7. Execute um comando
 
@@ -119,7 +119,7 @@ O comando `sandrun org use` salva o ID da organização como padrão. A variáve
 
    A última linha da saída mostra o número de arquivos, por exemplo, `Uploaded 12, deleted 0 and skipped 0 files; sent 40960 bytes.`
 
-4. Execute um comando. Ele é iniciado no espaço de trabalho, portanto lista seus arquivos.
+4. Execute um comando. Ele é iniciado na área de trabalho, portanto lista seus arquivos.
 
    ```sh
    sandrun session exec <session-id> -- ls -l
@@ -135,7 +135,7 @@ Se alguma etapa não produzir o resultado esperado, consulte [Solução de probl
 
 ## Próximas etapas
 
-- [Imagens de runner](/pt-BR/guide/sandrun/images) explica como adicionar suas ferramentas à imagem.
+- [Imagens de executor](/pt-BR/guide/sandrun/images) explica como adicionar suas ferramentas à imagem.
 - [GitHub Actions](/pt-BR/guide/sandrun/github-actions) mostra como conectar uma organização do GitHub.
 - [Sessões de agentes](/pt-BR/guide/sandrun/agent-sessions) mostra como conectar o Claude Code, o Cursor ou o Devin.
 - [Servidor MCP](/pt-BR/guide/sandrun/mcp) permite que um agente de programação use sessões de desenvolvimento.

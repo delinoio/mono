@@ -15,7 +15,7 @@ const LOCAL = "https://accounts.delino.localhost";
 
 describe("accountsUrl", () => {
   test.each(["ownsand.delino.localhost", "OwnSand.Delino.Localhost"])(
-    "uses the local delino-accounts on %s",
+    "uses the local Delino Accounts on %s",
     (hostname) => {
       expect(accountsUrl(hostname)).toBe(LOCAL);
     },
@@ -48,7 +48,7 @@ describe("a console on a .delino.localhost host", () => {
     rs.resetModules();
   });
 
-  test("links the production address of a server message to the local delino-accounts", async () => {
+  test("links the production address of a server message to the local Delino Accounts", async () => {
     const { TextWithAccountsLink } = await import("./components/ui.tsx");
     render(
       <TextWithAccountsLink
@@ -60,7 +60,7 @@ describe("a console on a .delino.localhost host", () => {
     expect(document.body.textContent).not.toContain(PRODUCTION);
   });
 
-  test("names the local delino-accounts host in billing links", async () => {
+  test("names the local Delino Accounts host in billing links", async () => {
     const { ACCOUNTS_HOST } = await import("./components/billing.tsx");
     expect(ACCOUNTS_HOST).toBe("accounts.delino.localhost");
   });

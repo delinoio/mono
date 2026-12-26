@@ -16,7 +16,7 @@ describe("preview", () => {
       bin: { rsbuild: string };
     };
     const rsbuildBin = resolve(dirname(manifestPath), bin.rsbuild);
-    const directory = mkdtempSync(join(tmpdir(), "delino-accounts-preview-"));
+    const directory = mkdtempSync(join(tmpdir(), "accounts-preview-"));
     try {
       const result = spawnSync(
         process.execPath,

@@ -77,10 +77,10 @@ const accountHelp = `Connect your own AI subscriptions to a gateway
 The key (the first available way is the default):
   DELINO_GATEWAY_PROVIDER_KEY, or one key on standard input (--stdin)
   --batch         Several accounts on standard input: NAME=KEY or one JSON object per line
-  --open          Open the key page of the provider and read the key in the terminal without echo
+  --open          Open the provider's key page and read the key in the terminal without echo
   --local-form    Open a one-time page on this computer where the person pastes the key
   --oauth         Sign in at OpenRouter. Add --no-callback to enter the code by hand
-  --no-browser    Print the address and do not open a browser
+  --no-browser    Print the address instead of opening a browser
 
 The account:
   --own-account   State that the account is yours and that the provider's terms allow this use
@@ -589,7 +589,7 @@ func (i keyInput) read(ctx context.Context) (keyEntry, error) {
 				return keyEntry{key: key, own: i.args.own}, err
 			}
 			if !connect.BrowserAvailable() {
-				return keyEntry{}, errors.New("supply the key in " + providerKeyVariable + " or on standard input. To paste it into a page of this computer, use --local-form")
+				return keyEntry{}, errors.New("supply the key in " + providerKeyVariable + " or on standard input. To paste it into a page on this computer, use --local-form")
 			}
 			source = sourceForm
 			if i.service.ID == connect.OpenRouterService && !i.replace {
@@ -669,7 +669,7 @@ func (i keyInput) attest(ctx context.Context) (bool, error) {
 	}
 	policy := ""
 	if i.service.PolicyURL != "" {
-		policy = "Policy of the provider: " + i.service.PolicyURL + "\n"
+		policy = "The provider's policy: " + i.service.PolicyURL + "\n"
 	}
 	ok, err := confirm(ctx, i.in, i.notice, policy+"Does this "+escaped(cmp.Or(i.service.Name, "provider"))+" account belong to you, and do the provider's terms allow you to use it through a gateway? Type yes to confirm: ")
 	if err == nil && !ok {

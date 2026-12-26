@@ -650,12 +650,22 @@ if [[ "$STUB_PARTIAL_NOTICE_OUTPUT" == 1 ]]; then head -n 1 -- "$2"; fi`,
   {
     command: "sort",
     operation: "license path sorting",
-    script: `[[ "$1" == -z ]] || exec sort "$@"
+    script: `[[ "$1" == -z && $# == 1 ]] || exec sort "$@"
 if [[ "$STUB_PARTIAL_NOTICE_OUTPUT" == 1 ]]; then
   IFS= read -r -d '' file
   printf '%s\\0' "$file"
 fi`,
     error: /Could not enumerate license files for module example\.com\/a/,
+  },
+  {
+    command: "sort",
+    operation: "final license path sorting",
+    script: `[[ "$1" == -z && $# == 2 ]] || exec sort "$@"
+if [[ "$STUB_PARTIAL_NOTICE_OUTPUT" == 1 ]]; then
+  IFS= read -r -d '' file < "$2"
+  printf '%s\\0' "$file"
+fi`,
+    error: /Could not sort the license files for module example\.com\/a/,
   },
   {
     command: "find",
@@ -3792,26 +3802,10 @@ test("malformed plans and arguments fail", { skip }, async (t) => {
   });
 });
 
-test("build accepts the byoa command outside cmds/", { skip }, (t) => {
+test("build rejects a command outside cmds/", { skip }, (t) => {
   const f = fixture(t);
-  const byoa = {
-    ...cli,
-    name: "byoa",
-    dir: "oss/byoa/cmd/byoa",
-    binary: "byoa",
-    licenseFiles: ["oss/byoa/LICENSE", "oss/byoa/NOTICE"],
-  };
-  const out = join(f.dir, "out");
-  let result = f.run(["build", "cross", out], {}, [byoa]);
-  assert.equal(result.status, 0, result.stderr);
-  assert.ok(
-    loggedArgs(result, "go", "build").some(
-      (args) => args.at(-1) === "./oss/byoa/cmd/byoa",
-    ),
-    result.log,
-  );
-  result = f.run(["build", "cross", out], {}, [
-    { ...byoa, dir: "oss/byoa/cmd/other" },
+  const result = f.run(["build", "cross", join(f.dir, "out")], {}, [
+    { ...cli, dir: "oss/tool/cmd/tool" },
   ]);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /BINARIES is not a nonempty list/);

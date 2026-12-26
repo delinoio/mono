@@ -1,16 +1,16 @@
-# Aliase und Routing
+# Aliasse und Routing
 
-Ein Alias ist der Modellname, den Anwendungen senden. Seine Routen geben dem Gateway vor, welche Anbieter und Modelle Anfragen beantworten können, in welcher Reihenfolge und zu welchem Preis.
+Ein Alias ist der Modellname, den Anwendungen senden. Seine Routen legen fest, welche Anbieter und Modelle antworten können, in welcher Reihenfolge und zu welchem Preis.
 
-Um Aliase zu ändern, benötigen Sie im Arbeitsbereich die Berechtigung `manage`.
+Um Aliasse zu ändern, benötigen Sie im Arbeitsbereich die Berechtigung `manage`.
 
 ## Einen Alias binden {#bind}
 
 In der Konsole:
 
-1. Öffnen Sie **Aliase** und wählen Sie **Alias binden**.
-2. Geben Sie den **Aliasnamen** und die Werte für die erste Route ein. Um einen [Pool aus eigenen Konten](/de/guide/gateway/account-pools) zu verwenden, wählen Sie unter **Route to** die Option **Account pool** und geben Sie den Namen des Pools ein.
-3. Um eine weitere Route hinzuzufügen, wählen Sie **+ Ausweichroute hinzufügen**. Mit **Nach oben** und **Nach unten** ändern Sie die Reihenfolge.
+1. Öffnen Sie **Aliasse** und wählen Sie **Alias binden**.
+2. Geben Sie den **Alias-Name** und die Werte für die erste Route ein. Um einen [Pool aus eigenen Konten](/de/guide/gateway/account-pools) zu verwenden, wählen Sie unter **Weiterleiten an** die Option **Konto-Pool** und geben Sie den Namen des Pools ein.
+3. Um eine weitere Route hinzuzufügen, wählen Sie **+ Fallback-Route hinzufügen**. Mit **Nach oben** und **Nach unten** ändern Sie die Reihenfolge.
 4. Wählen Sie **Alias binden**.
 
 Mit der CLI:
@@ -53,27 +53,27 @@ Bei den Gemini-Pfaden ist der Aliasname Teil der URL. Verwenden Sie in einem sol
 | `Model`                                        | Modell-ID beim Anbieter. Erforderlich.                                                                                                                                                                    |
 | `Key`                                          | Name des Anbieterschlüssels. Erforderlich, wenn der Anbieter einen Schlüssel verlangt.                                                                                                                    |
 | `Pool`                                         | Name eines [Pools aus eigenen Konten](/de/guide/gateway/account-pools#pool). Er ersetzt `Provider` und `Key`.                                                                                             |
-| `Context`                                      | Kontextgröße in Token. Legen Sie sie bei einem echten Anbieter hier oder im Modellkatalog fest. Ohne Angabe lehnt das Gateway die Route mit `context_limit` ab. Eine Mock-Route verwendet 8192.           |
+| `Context`                                      | Kontextgröße in Tokens. Legen Sie sie bei einem echten Anbieter hier oder im Modellkatalog fest. Ohne Angabe lehnt das Gateway die Route mit `context_limit` ab. Eine Mock-Route verwendet 8192.          |
 | `Features`                                     | Vom Modell unterstützte Funktionen: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Benötigt eine Anfrage eine Funktion, die nicht in der Liste steht, lehnt das Gateway die Route ab. |
 | `InputUSD`, `OutputUSD`                        | Preis in USD pro Token.                                                                                                                                                                                   |
-| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Preis für Cache-Lesevorgänge, Cache-Schreibvorgänge und Reasoning-Token. Standardmäßig gilt für den Cache der Eingabepreis und für Reasoning der Ausgabepreis.                                            |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Preis für Cache-Lesevorgänge, Cache-Schreibvorgänge und Reasoning-Tokens. Standardmäßig gilt für den Cache der Eingabepreis und für Reasoning der Ausgabepreis.                                           |
 | `Tiers`                                        | [Höhere Preise](#price-tiers) für Anfragen mit großer Eingabe.                                                                                                                                            |
 | `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Preis pro Bild, pro Sekunde Audio und pro Sekunde Video.                                                                                                                                                  |
 | `Free`                                         | `true`, wenn die Route kostenlos ist. Sie können diese Einstellung nicht mit einer Preisangabe kombinieren.                                                                                               |
 | `Priority`, `KeyPriority`                      | Reihenfolge der Routen. Die niedrigere Zahl kommt zuerst. Der Standardwert ist 0.                                                                                                                         |
 | `Weight`                                       | Anteil der Anfragen, der bei gleicher Priorität auf die jeweilige Route entfällt.                                                                                                                         |
 | `TimeoutSeconds`                               | Zeitlimit für einen Versuch auf dieser Route. Der Standardwert beträgt 120 Sekunden. Zusätzlich gilt das Zeitlimit des Arbeitsbereichs.                                                                   |
-| `Region`, `RetentionDays`                      | Angaben zur Route, die [Zugriffsregeln](/de/guide/gateway/policies#access) prüfen können. Das Gateway überprüft diese Angaben nicht.                                                                      |
+| `Region`, `RetentionDays`                      | Angaben zur Route, die [Zugriffsregeln](/de/guide/gateway/policies#access) auswerten können. Das Gateway überprüft sie nicht.                                                                             |
 | `Version`                                      | Bezeichnung der Modellversion. Der [Ergebnis-Cache](/de/guide/gateway/configuration#cache) benötigt sie.                                                                                                  |
-| `ExpectedOutput`, `BytesPerToken`              | Werte für die Kostenschätzung. Die Standardwerte sind 256 Ausgabetoken und 4 Byte pro Token.                                                                                                              |
+| `ExpectedOutput`, `BytesPerToken`              | Werte für die Kostenschätzung. Die Standardwerte sind 256 Ausgabetokens und 4 Byte pro Token.                                                                                                             |
 
 **Eine Route ohne bekannten Preis funktioniert nicht.** Ohne Preis kann das Gateway kein Budget prüfen und antwortet daher mit `price_unknown`. Für viele Anbieter liefert der [Modellkatalog](/de/guide/gateway/providers#models) die Preise. Legen Sie für die anderen die Preise fest oder kennzeichnen Sie die Route als kostenlos. Ein Administrator kann unbekannte Preise mit `AllowUnknownPrice` in der [Konfiguration des Arbeitsbereichs](/de/guide/gateway/configuration#settings) zulassen.
 
-`Free` und die Funktionsliste beruhen auf Ihren Angaben. Gleichen Sie sie mit der Dokumentation des Anbieters ab.
+Bei `Free` und der Funktionsliste verlässt sich das Gateway auf Ihre Angaben. Gleichen Sie sie mit der Dokumentation des Anbieters ab.
 
 ### Preise für große Eingaben {#price-tiers}
 
-Bei einigen Modellen gelten ab einer bestimmten Eingabegröße höhere Preise. `Tiers` beschreibt diese Preise. In diesem Beispiel gelten bei einer Anfrage mit mehr als 200.000 Eingabetoken die höheren Preise für alle Token der Anfrage:
+Einige Modelle kosten ab einer bestimmten Eingabegröße mehr. `Tiers` beschreibt diese Preise. In diesem Beispiel gelten bei einer Anfrage mit mehr als 200.000 Eingabetokens die höheren Preise für alle Token der Anfrage:
 
 ```json
 {
@@ -94,16 +94,16 @@ Bei einigen Modellen gelten ab einer bestimmten Eingabegröße höhere Preise. `
 - Die Eingabegröße umfasst auch Cache-Lese- und -Schreibvorgänge. Das Gateway verwendet die höchste Preisstufe, deren Schwellenwert die Anfrage überschreitet.
 - Eine Route kann höchstens 16 Preisstufen mit aufsteigenden Werten für `AboveInput` haben.
 - Fehlt in einer Preisstufe `InputUSD` oder `OutputUSD`, bleibt für die jeweilige Seite der übliche Preis bestehen. Bei einer Preisstufe mit Eingabepreis, aber ohne Cache-Preis gilt der Eingabepreis auch für den Cache.
-- `CacheWriteUSD` legt einen einheitlichen Preis für alle Cache-Laufzeiten fest. Wenn Ihre Anwendungen eine längere Laufzeit mit einem höheren Preis verwenden, geben Sie den höheren Preis ein.
+- `CacheWriteUSD` ist ein einziger Preis für alle Cache-Laufzeiten. Wenn Ihre Anwendungen eine längere Laufzeit mit einem höheren Preis verwenden, geben Sie den höheren Preis ein.
 - `CacheWriteUSD` und `Tiers` erfordern eine neuere Version als 0.3.0.
 
 Die Preise einer Route haben Vorrang vor den Preisen im Modellkatalog. Wenn eine Route `InputUSD` festlegt, verwendet das Gateway für diese Route weder die Cache-Preise noch die Preisstufen des Katalogs.
 
-## Die Route vor dem Einsatz testen {#simulate}
+## Eine Route vor dem Einsatz testen {#simulate}
 
-Eine Simulation trifft dieselbe Entscheidung wie bei einer echten Anfrage, sendet aber nichts und reserviert nichts.
+Eine Simulation trifft dieselbe Entscheidung wie eine echte Anfrage, sendet und reserviert aber nichts.
 
-Öffnen Sie in der Konsole **Aliase** und dann die Registerkarte **Simulator & Kostenschätzung**. Geben Sie die ID des virtuellen Schlüssels (nicht das Token), den Alias und eine Eingabe ein. Wählen Sie **Routing simulieren** oder **Kosten schätzen**.
+Öffnen Sie in der Konsole **Aliasse** und dann die Registerkarte **Simulator & Kostenschätzer**. Geben Sie die ID des virtuellen Schlüssels (nicht das Token), den Alias und eine Eingabe ein. Wählen Sie **Routing simulieren** oder **Kosten schätzen**.
 
 Mit der CLI:
 
@@ -121,7 +121,7 @@ Um eine vollständige Anfrage zu simulieren, senden Sie `Path` und `Body` anstel
 
 ## So wählt das Gateway eine Route aus {#order}
 
-Für jede Anfrage entfernt das Gateway die Routen, die für diese Anfrage nicht infrage kommen. Anschließend sortiert es die übrigen Routen nach den folgenden Kriterien in dieser Reihenfolge:
+Für jede Anfrage entfernt das Gateway die Routen, die nicht infrage kommen. Die übrigen Routen sortiert es nach diesen Regeln, in dieser Reihenfolge:
 
 1. Das Modell der ersten zutreffenden [Routing-Regel](#rules).
 2. Der Anbieterschlüssel, der zuletzt dieselbe [Sitzung](#sessions) bedient hat.
@@ -148,18 +148,18 @@ Eine Route zu einem Pool kann mehrere Konten nutzen. Die [Strategie des Pools](/
 
 ### Sitzungen {#sessions}
 
-Eine Sitzung entspricht einer Unterhaltung eines Clients. Das Gateway behält für eine Sitzung den Anbieterschlüssel bei, der sie zuletzt bedient hat, damit der Anbieter seinen Prompt-Cache wiederverwenden kann. Kann dieser Schlüssel eine Anfrage nicht bedienen, verwendet das Gateway eine andere zulässige Route. Die Sitzung wechselt zu dem Schlüssel, mit dem die Anfrage erfolgreich ist. Eine Sitzung endet nach 24 Stunden ohne erfolgreiche Anfrage.
+Eine Sitzung ist eine Unterhaltung eines Clients. Das Gateway behält für eine Sitzung den Anbieterschlüssel bei, der sie zuletzt bedient hat, damit der Anbieter seinen Prompt-Cache wiederverwenden kann. Kann dieser Schlüssel eine Anfrage nicht bedienen, verwendet das Gateway eine andere zulässige Route, und die Sitzung wechselt zu dem Schlüssel, der erfolgreich ist. Eine Sitzung endet nach 24 Stunden ohne erfolgreiche Anfrage.
 
-Das Gateway verwendet die erste der folgenden Kennungen:
+Das Gateway verwendet die erste dieser Kennungen, die es findet:
 
-| Client                              | Kennung                                                                                        |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Ihre Anwendung                      | Header `X-Delino-Gateway-Session`                                                              |
-| Claude Code                         | Header `X-Claude-Code-Session-Id`                                                              |
-| OpenCode                            | Header `X-OpenCode-Session`                                                                    |
-| Codex                               | Header `Session-Id` oder `Session_id`                                                          |
-| Claude Code                         | `session_id` in der JSON-Zeichenfolge von `metadata.user_id` im Anfragetext für `/v1/messages` |
-| Codex und andere Clients für OpenAI | `prompt_cache_key` im Anfragetext für `/v1/responses` oder `/v1/chat/completions`              |
+| Client                          | Kennung                                                                                        |
+| ------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Ihre Anwendung                  | Header `X-Delino-Gateway-Session`                                                              |
+| Claude Code                     | Header `X-Claude-Code-Session-Id`                                                              |
+| OpenCode                        | Header `X-OpenCode-Session`                                                                    |
+| Codex                           | Header `Session-Id` oder `Session_id`                                                          |
+| Claude Code                     | `session_id` in der JSON-Zeichenfolge von `metadata.user_id` im Anfragetext für `/v1/messages` |
+| Codex und andere OpenAI-Clients | `prompt_cache_key` im Anfragetext für `/v1/responses` oder `/v1/chat/completions`              |
 
 - Sitzungen sind für jeden Arbeitsbereich, jeden virtuellen Schlüssel und jeden Alias getrennt. Das Gateway speichert nur einen Hash der Kennung.
 - Das Gateway ignoriert Kennungen mit mehr als 512 Byte. Ein einfacher Wert für `metadata.user_id` wählt keine Sitzung aus.
@@ -168,7 +168,7 @@ Das Gateway verwendet die erste der folgenden Kennungen:
 
 ### Routing-Regeln {#rules}
 
-Eine Regel bevorzugt ein Modell des Alias, wenn alle Bedingungen der Regel erfüllt sind. Die anderen Routen bleiben als Ausweichrouten verfügbar.
+Eine Regel bevorzugt ein Modell des Alias, wenn alle Bedingungen der Regel erfüllt sind. Die anderen Routen bleiben als Fallback verfügbar.
 
 ```json
 {
@@ -185,34 +185,34 @@ Eine Regel bevorzugt ein Modell des Alias, wenn alle Bedingungen der Regel erfü
 }
 ```
 
-- `Task` vergleicht den Wert mit dem Header `X-Delino-Gateway-Task`.
+- `Task` wird mit dem Header `X-Delino-Gateway-Task` verglichen.
 - `Keywords` trifft zu, wenn die Eingabe eines der Wörter enthält. Die Groß- und Kleinschreibung spielt keine Rolle.
-- `MinComplexity` ist die Mindesteingabegröße in geschätzten Token, wobei 4 Byte pro Token angesetzt werden.
+- `MinComplexity` ist die Mindesteingabegröße in geschätzten Tokens, mit 4 Byte pro Token.
 
 Das Gateway wertet die Regeln in der Reihenfolge der Liste aus. Das Formular in der Konsole zeigt weder Regeln noch Strategien an. Legen Sie diese mit der CLI oder in der [YAML-Konfiguration](/de/guide/gateway/configuration) fest.
 
-### Rein lokale Aliase {#local-only}
+### Rein lokale Aliasse {#local-only}
 
-Mit `"LocalOnly": true` akzeptiert das Gateway nur Routen zu Anbietern, die als lokal gekennzeichnet sind, sowie zu Mock-Anbietern. Es verweigert das Speichern eines Alias mit einer anderen Route.
+Mit `"LocalOnly": true` akzeptiert das Gateway nur Routen zu Anbietern, die als lokal gekennzeichnet sind, sowie zu Mock-Anbietern. Einen Alias mit einer anderen Route speichert es nicht.
 
 ## Fallback {#fallback}
 
-Bei den folgenden Fehlern versucht das Gateway die nächste Route:
+Bei den folgenden Fehlern versucht es das Gateway mit der nächsten Route:
 
 - Der Anbieter antwortet mit dem Status 401, 402, 403 oder 429 oder mit einem Status von 500 bis 599.
 - Das Gateway kann keine Verbindung zum Anbieter herstellen.
-- Das Gateway kann den Anbieterschlüssel nicht aus seinem Speicher für Geheimnisse lesen.
+- Das Gateway kann den Anbieterschlüssel nicht aus seinem Secret-Store lesen.
 
 Nach einem Status 401, 402 oder 403 verwendet das Gateway für die Anfrage nicht noch einmal denselben Anbieterschlüssel. Dasselbe gilt, wenn ein Status 429 darauf hinweist, dass das Kontingent des Kontos ausgeschöpft ist. Nach einem anderen Status 429 oder einem Serverfehler kann es ein anderes Modell mit demselben Schlüssel verwenden.
 
-In den folgenden Fällen versucht es keine andere Route:
+In den folgenden Fällen versucht es das Gateway mit keiner anderen Route:
 
 - Der Anbieter lehnt die Anfrage mit einem anderen Status ab, etwa 400, 404 oder 422. Das Gateway gibt den Status mit dem Code `upstream_failure` zurück.
-- Die Anfrage bezieht sich auf eine gespeicherte Antwort, eine Datei, einen Batch oder ein Video. Sie bleibt an den Anbieterschlüssel gebunden, dem dieses Objekt gehört.
+- Die Anfrage bezieht sich auf eine gespeicherte Antwort, eine Datei, einen Batch oder ein Video. Sie bleibt an den Anbieterschlüssel gebunden, dem das Objekt gehört.
 - Die Übertragung der Antwort hat bereits begonnen, selbst wenn nur ein Stream-Kommentar gesendet wurde.
-- Das Gateway hat die Anfrage gesendet, aber die Verbindung ist abgebrochen oder das Zeitlimit wurde überschritten. Der Anbieter hat die Arbeit möglicherweise bereits erledigt, sodass eine zweite Anfrage doppelte Kosten verursachen könnte. Der Code lautet `uncertain` oder `timeout`. Siehe [Eine Anfrage mit ungewissem Ausgang abrechnen](/de/guide/gateway/usage#settle).
+- Das Gateway hat die Anfrage gesendet, aber die Verbindung ist abgebrochen oder das Zeitlimit wurde überschritten. Der Anbieter hat die Arbeit möglicherweise bereits erledigt, sodass eine zweite Anfrage doppelte Kosten verursachen könnte. Der Code lautet `uncertain` oder `timeout`. Siehe [Eine Anfrage mit ungewissen Kosten abrechnen](/de/guide/gateway/usage#settle).
 
-Wenn alle zulässigen Routen fehlschlagen, erhält die Anwendung den hilfreichsten Fehler in dieser Reihenfolge: ein Ratenlimit, ein Ausfall, ein Konto ohne Guthaben oder Kontingent, eine Ablehnung und ein zurückgewiesener Anbieterschlüssel. Bei einem Ratenlimit oder einem Konto ohne Kontingent gibt `Retry-After` an, wie viele Sekunden es dauert, bis die erste Route wieder verfügbar ist. Wenn für alle Routen lediglich eine solche Wartezeit gilt, antwortet das Gateway mit dem Status 429 und `Retry-After`, ohne einen Anbieter aufzurufen.
+Wenn alle zulässigen Routen fehlschlagen, erhält die Anwendung den hilfreichsten Fehler in dieser Reihenfolge: ein Ratenlimit, ein Ausfall, ein Konto ohne Guthaben oder Kontingent, eine Ablehnung und ein zurückgewiesener Anbieterschlüssel. Bei einem Ratenlimit oder einem Konto ohne Kontingent gibt `Retry-After` an, wie viele Sekunden es dauert, bis die erste Route wieder verfügbar ist. Wenn alle Routen nur auf einen solchen Zeitpunkt warten, antwortet das Gateway mit dem Status 429 und `Retry-After`, ohne einen Anbieter aufzurufen.
 
 Das Anfrageprotokoll zeigt für jeden Versuch den Status, die Dauer und den nächsten Anbieter an.
 
@@ -221,10 +221,10 @@ Das Anfrageprotokoll zeigt für jeden Versuch den Status, die Dauer und den näc
 Das Gateway zeichnet das Ergebnis jedes echten Versuchs für jeden Anbieter und jedes Modell auf.
 
 - Nach 3 aufeinanderfolgenden Fehlern (Serverfehlern oder Zeitüberschreitungen) gilt das Modell als nicht funktionsfähig. Das Gateway lehnt seine Routen mit dem Grund `provider_unhealthy` ab.
-- Nach der Zurückweisung eines Anbieterschlüssels oder der Ausschöpfung eines Kontos [sperrt das Gateway den Schlüssel](#blocked-keys) für einige Zeit. Der Grund lautet `key_unavailable`. Diese Ergebnisse zählen nicht als Fehler des Modells.
-- Wenn der Anbieter sein verbleibendes Kontingent in den Antwortheadern meldet, lehnt das Gateway eine Route mit unzureichendem Kontingent bis zum Zeitpunkt der Zurücksetzung ab. Der Grund lautet `quota_exhausted`. Kann das Gateway den Zeitpunkt der Zurücksetzung nicht auslesen, ignoriert es die Kontingentangabe nach einer Minute.
+- Wird ein Anbieterschlüssel zurückgewiesen oder ist ein Konto ausgeschöpft, [sperrt das Gateway den Schlüssel](#blocked-keys) für einige Zeit. Der Grund lautet `key_unavailable`. Diese Ergebnisse zählen nicht als Fehler des Modells.
+- Wenn der Anbieter sein verbleibendes Kontingent in den Antwortheadern meldet, lehnt das Gateway eine Route ohne ausreichendes Kontingent bis zum Zeitpunkt der Zurücksetzung ab. Der Grund lautet `quota_exhausted`. Kann das Gateway den Zeitpunkt der Zurücksetzung nicht auslesen, ignoriert es die Kontingentangabe nach einer Minute.
 
-**Ein nicht funktionsfähiges Modell wird nur durch eine erfolgreiche Zustandsprüfung wieder verfügbar.** Der reine Zeitablauf führt nicht zur Wiederherstellung. Ohne Prüfungen bleibt das Modell nicht verfügbar. Zustandsprüfungen sind standardmäßig deaktiviert. Aktivieren Sie sie, bevor Sie einen Alias im Produktivbetrieb verwenden:
+**Ein nicht funktionsfähiges Modell wird nur durch eine erfolgreiche Zustandsprüfung wieder verfügbar.** Abwarten allein genügt nicht, und ohne Prüfungen bleibt das Modell nicht verfügbar. Zustandsprüfungen sind standardmäßig deaktiviert. Aktivieren Sie sie, bevor Sie einen Alias im Produktivbetrieb verwenden:
 
 1. Fügen Sie `/v1/models` zu den `Operations` des Anbieters hinzu. Die Zustandsprüfung ruft diesen Pfad ab und sucht in der Liste nach der Modell-ID.
 2. Legen Sie in der [Konfiguration des Arbeitsbereichs](/de/guide/gateway/configuration) ein Prüfintervall fest. Zeitspannen werden in Nanosekunden angegeben. In diesem Beispiel wird jedes Modell alle 30 Sekunden geprüft:
@@ -237,13 +237,13 @@ Das Gateway zeichnet das Ergebnis jedes echten Versuchs für jeden Anbieter und 
      KeyCooldown: 60000000000
    ```
 
-Eine Zustandsprüfung benötigt eine Modellliste im OpenAI-Format mit Bearer-Authentifizierung. Sie verwendet niemals einen Anbieterschlüssel mit einer Einschränkung für `Users` oder `Keys`. Wenn die Richtlinie des Arbeitsbereichs die `CIDRs` einschränkt, muss die Liste `127.0.0.1` enthalten, da die Zustandsprüfung diese Adresse verwendet. Die nativen APIs von Anthropic und Gemini bieten keine solche Liste. Fügen Sie bei diesen Anbietern `/v1/models` nicht hinzu: Die abgelehnte Zustandsprüfung würde die weitere Verwendung des Schlüssels verhindern. Setzen Sie `Failures` stattdessen auf einen hohen Wert, beispielsweise `1000000`.
+Eine Zustandsprüfung benötigt eine Modellliste im OpenAI-Format mit Bearer-Authentifizierung. Sie verwendet niemals einen Anbieterschlüssel mit einer Einschränkung für `Users` oder `Keys`. Wenn die Richtlinie des Arbeitsbereichs die `CIDRs` einschränkt, muss die Liste `127.0.0.1` enthalten, da die Zustandsprüfung diese Adresse verwendet. Die nativen APIs von Anthropic und Gemini bieten keine solche Liste. Fügen Sie bei diesen Anbietern `/v1/models` nicht hinzu, da die abgelehnte Zustandsprüfung den Schlüssel sperren würde. Setzen Sie `Failures` stattdessen auf einen hohen Wert, beispielsweise `1000000`.
 
-Wenn ein Modell bereits als nicht funktionsfähig gilt und Sie keine Zustandsprüfungen verwenden können, registrieren Sie denselben Endpunkt als Anbieter mit einem neuen Namen, fügen Sie dessen Schlüssel hinzu und binden Sie die Routen an diesen Anbieter.
+Wenn ein Modell bereits als nicht funktionsfähig gilt und Sie keine Zustandsprüfungen verwenden können, registrieren Sie denselben Endpunkt als Anbieter mit einem neuen Namen, fügen Sie dessen Schlüssel hinzu und binden Sie die Routen an ihn.
 
 ### Gesperrte Anbieterschlüssel {#blocked-keys}
 
-Die Antwort eines Anbieters kann dazu führen, dass ein Anbieterschlüssel für alle Anfragen gesperrt wird. `credential.list` zeigt die Ursache unter `Block.Reason` und das Ende der Sperre unter `Block.Until` an:
+Die Antwort eines Anbieters kann einen Anbieterschlüssel für alle Anfragen sperren. `credential.list` zeigt die Ursache unter `Block.Reason` und das Ende der Sperre unter `Block.Until` an:
 
 | Grund          | Antwort des Anbieters                                                                                                                       | Dauer                                                                                                                                          |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -251,9 +251,9 @@ Die Antwort eines Anbieters kann dazu führen, dass ein Anbieterschlüssel für 
 | `unauthorized` | 401                                                                                                                                         | Eine Minute.                                                                                                                                   |
 | `exhausted`    | 402 oder 403 bzw. 429 mit einem bekannten Fehlercode für fehlendes Guthaben, ein ausgeschöpftes Kontingent oder ein abgelaufenes Abonnement | Die in `Retry-After` angegebene Zeit. Ohne Angabe 10 Minuten. Nach jeder weiteren Ablehnung verdoppelt sich die Dauer auf höchstens 6 Stunden. |
 
-- Bei einer Zeitangabe des Anbieters setzt das Gateway höchstens 24 Stunden an.
+- Gibt der Anbieter eine längere Zeit an, verwendet das Gateway höchstens 24 Stunden.
 - Mit `Health.KeyCooldown` in der [Konfiguration des Arbeitsbereichs](/de/guide/gateway/configuration) ändern Sie die Dauer von einer Minute. Die erste Sperre mit dem Grund `exhausted` dauert das Zehnfache dieses Werts.
-- Ein anderer Status 403 führt nur zur Ablehnung der jeweiligen Anfrage. Er sperrt den Schlüssel nicht.
+- Jeder andere Status 403 lehnt nur die jeweilige Anfrage ab und sperrt den Schlüssel nicht.
 - Eine erfolgreiche Anfrage beendet die Sperre. Nachdem Sie Guthaben aufgeladen oder ein Abonnement verlängert haben, [speichern Sie den Anbieterschlüssel erneut](/de/guide/gateway/providers#rotate) unter demselben Namen, um die Sperre sofort aufzuheben.
 
 ### Zustand anzeigen
@@ -262,5 +262,5 @@ Um den Zustand anzuzeigen, öffnen Sie **Anbieter**. Verwenden Sie in der CLI `p
 
 ## Nächste Schritte
 
-- [Richtlinien und Budgets](/de/guide/gateway/policies) schränken ein, wer die Routen verwenden darf.
-- [Virtuelle Schlüssel](/de/guide/gateway/virtual-keys) gewähren Anwendungen Zugriff.
+- [Richtlinien und Budgets](/de/guide/gateway/policies) erklärt, wie Sie den Zugriff auf die Routen einschränken.
+- [Virtuelle Schlüssel](/de/guide/gateway/virtual-keys) erklärt, wie Sie Anwendungen Zugriff geben.

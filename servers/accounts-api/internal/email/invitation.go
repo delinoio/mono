@@ -13,7 +13,7 @@ import (
 
 // InvitationPath is the web app page that accepts an invitation. The token
 // goes into the URL fragment, so it never reaches the web server logs
-// (docs/apps-delino-accounts-foundation.md).
+// (docs/apps-accounts-foundation.md).
 const InvitationPath = "/billing/invitations/accept"
 
 // InvitationLink returns `<webOrigin>/billing/invitations/accept#token=<token>`.

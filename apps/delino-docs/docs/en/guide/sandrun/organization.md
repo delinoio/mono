@@ -9,27 +9,28 @@ An organization in SandRun has its own members, keys, settings and history. You 
 | See members, profiles, integrations, requests, runners, devices and audit events | Yes   | Yes   | Yes      |
 | Create dev sessions and personal API keys                                        | Yes   | Yes   | Yes      |
 | Run commands and copy files in a dev session                                     | Own   | Own   | Own      |
+| Pause and resume a dev session                                                   | Own   | Own   | Own      |
 | Delete a dev session                                                             | All   | All   | Own only |
 | Cancel requests and delete runners                                               | Yes   | Yes   | No       |
 | Change runner profiles                                                           | Yes   | Yes   | No       |
 | Change the OwnSand link, GitHub installations and agent integrations             | Yes   | Yes   | No       |
 | Invite and remove members, and change roles                                      | Yes   | Yes   | No       |
 | Change the dev session limit                                                     | Yes   | Yes   | No       |
-| Transfer the ownership, and delete the organization                              | Yes   | No    | No       |
+| Transfer ownership, and delete the organization                                  | Yes   | No    | No       |
 
 Each organization has exactly one owner. The role in OwnSand has no effect on the role in SandRun.
 
-Nobody can read a saved credential. The console shows only when it was set.
+Nobody can read a saved credential. The console only shows when it was set.
 
 ## Invite a member
 
 1. Open **Members** and select **Invite someone**.
 2. Select the **Role**: **Admin** or **Member**. Select **Create link**.
-3. Copy the link and send it to the person. The console shows the link only once.
+3. Copy the link and send it to the person you want to invite. The console shows the link only once.
 
-The link works for one person and for 7 days. The person opens it, signs in with a Delino account and selects **Join organization**. SandRun sends no email.
+The link works for one person and expires after 7 days. The person opens it, signs in with a Delino account and selects **Join organization**. SandRun does not send an email.
 
-To cancel an invitation, select **Revoke** in the list of pending invitations. SandRun also revokes the pending invitations of a person who leaves, or who is no longer an admin or owner.
+To cancel an invitation, select **Revoke** in the list of pending invitations. SandRun also revokes the pending invitations that a person created when that person leaves or is no longer an admin or owner.
 
 ## Change a role or remove a member
 
@@ -37,12 +38,12 @@ On the **Members** page, select a role in the row of the member, or select **Rem
 
 When a person leaves or is removed, SandRun immediately does the following:
 
-- It revokes the personal API keys and the pending invitations of the person in this organization.
-- It ends the dev sessions of the person and deletes their sandboxes.
+- It revokes the person's personal API keys and pending invitations in this organization.
+- It ends the person's dev sessions and deletes their sandboxes.
 
-Runner profiles, integrations and other work do not change. If the person knew the OwnSand API key or a vendor credential, replace it.
+Runner profiles, integrations and other work are not affected. If the person knew the OwnSand API key or a vendor credential, replace it.
 
-The owner cannot leave and cannot be removed. Transfer the ownership first.
+The owner cannot leave and cannot be removed. Transfer ownership first.
 
 ## Personal API keys
 
@@ -53,36 +54,36 @@ A personal API key lets a program use dev sessions as you, for example the [CLI]
 3. Select 30 days, 90 days, 365 days or **Never** in **Expires after**. The default is 90 days.
 4. Select **Create key**, and copy the key. The console shows it only once.
 
-You see only your own keys. An admin cannot see or revoke the keys of other members, but the removal of a member revokes all keys of that member. The list shows when each key was last used.
+You see only your own keys. An admin cannot see or revoke other members' keys, but removing a member revokes all of that member's keys. The list shows when each key was last used.
 
-To replace a key, create a new key, change your programs, and then select **Revoke** for the old one. Programs cannot use a revoked key.
+To replace a key, create a new key, switch your programs to it, and then select **Revoke** for the old one. Programs cannot use a revoked key.
 
 ## Limit the dev sessions of each user
 
-By default, a member can create any number of dev sessions. To set a limit, open **Settings**, enter a number in **Limit per user** and select **Save limit**. The limit counts sessions that are queued, starting or running. A lower limit does not end existing sessions. To remove the limit, clear the field and save.
+By default, a member can create any number of dev sessions. To set a limit, open **Settings**, enter a number in **Limit per user** and select **Save limit**. The limit counts all sessions that have not ended, including queued and paused ones. Lowering it does not end existing sessions. To remove the limit, clear the field and save.
 
 ## Audit events
 
-**Audit events** shows the changes in the organization, newest first. All members can read them. SandRun keeps them for 90 days. Each event has the time, the action, the person, the target and, if necessary, the affected user. For actions with an API key, it also shows the key.
+**Audit events** shows changes in the organization, newest first. All members can read them. SandRun keeps them for 90 days. Each event shows the time, the action, the person, the target and, where relevant, the affected user. For actions with an API key, it also shows the key.
 
 SandRun records these actions:
 
-- the creation and deletion of the organization, a transfer of the ownership and changes of the settings
+- creating and deleting the organization, transferring ownership and changing settings
 - invitations, new members, role changes and removals
-- changes of the OwnSand link, GitHub installations, agent integrations and their credentials
-- changes of runner profiles
+- changes to the OwnSand link, GitHub installations, agent integrations and their credentials
+- changes to runner profiles
 - requests that a user canceled and runners that a user deleted
-- the creation and revocation of personal API keys
-- the creation and deletion of dev sessions
+- creating and revoking personal API keys
+- creating and deleting dev sessions
 
-SandRun does not record the commands and file transfers of dev sessions. Audit events never contain credentials, commands, output or files.
+SandRun does not record the commands or file transfers of dev sessions. Audit events never contain credentials, commands, output or files.
 
 ## Transfer the ownership
 
 1. The new owner must be a member of the organization.
 2. Open **Settings**, select the person in **New owner**, and select **Transfer**.
 
-You become an admin. Only the new owner can give the ownership back.
+You become an admin. Only the new owner can transfer ownership back.
 
 ## Delete the organization
 
@@ -92,9 +93,9 @@ You become an admin. Only the new owner can give the ownership back.
 2. In each GitHub organization, uninstall the SandRun GitHub App. SandRun cannot uninstall it.
 3. Revoke the OwnSand API key in the OwnSand console, and the vendor credentials at the vendors.
 
-If a device is offline or a vendor does not answer, the deletion can fail because SandRun must first delete the sandboxes and give back the sessions. Try again later.
+If a device is offline or a vendor does not answer, the deletion can fail, because SandRun must first delete the sandboxes and return the sessions to the vendor. Try again later.
 
-The OwnSand organization, its devices and its templates do not change.
+The OwnSand organization, its devices and its templates are not affected.
 
 ## Next steps
 

@@ -1,6 +1,6 @@
 # Démarrage rapide
 
-Créez une petite application Tauri qui répertorie les agents de programmation installés sur votre machine, vous permet de vous y connecter et exécute une instruction. Vous n’avez pas besoin de compte Delino.
+Créez une petite application Tauri qui répertorie les agents de programmation installés sur votre machine, vous permet de vous y connecter et exécute une invite. Vous n’avez pas besoin de compte Delino.
 
 ## Avant de commencer
 
@@ -30,7 +30,7 @@ Le plugin prend uniquement en charge Tauri `3.0.0-alpha.6`. Utilisez les version
      --before-dev-command "npm run dev" --before-build-command "npm run build"
    ```
 
-   Vous disposez maintenant du répertoire `src-tauri`, qui contient la partie Rust de l’application.
+   La partie Rust de l’application se trouve maintenant dans le répertoire `src-tauri`.
 
 ## 2. Ajouter les paquets
 
@@ -150,7 +150,7 @@ Conservez les autres clés du fichier.
 
 ## 5. Ajouter l’interface
 
-Supprimez le contenu de `src/index.css`. Les styles du modèle de projet modifient également les composants BYOA.
+Supprimez le contenu de `src/index.css`. Les styles du modèle de projet s’appliquent aussi aux composants BYOA.
 
 Remplacez ensuite le contenu de `src/App.tsx` :
 
@@ -222,18 +222,18 @@ function Prompt({ agent }: { agent: AgentId }) {
    npx tauri dev
    ```
 
-3. La fenêtre affiche **Choisir un agent** ainsi que les cinq agents. Pour un agent prêt à l’emploi, elle affiche son forfait ou son compte. Pour les autres agents, elle indique l’étape suivante, par exemple **Configurer** ou **Se connecter**.
-4. Sélectionnez un agent prêt à l’emploi. Le champ de saisie de l’instruction apparaît.
-5. Saisissez `Create the file hello.txt with a short greeting` et sélectionnez **Exécuter**. L’état indique que l’agent démarre, puis qu’il est en train de travailler.
-6. Lorsque l’agent souhaite modifier le fichier, une demande d’autorisation affiche le chemin et la modification. Sélectionnez **Autoriser une fois**. Les options exactes dépendent de l’agent.
-7. L’état passe à **Terminé**. Le fichier se trouve dans `~/byoa-demo`.
+3. La fenêtre affiche **Choose an agent** ainsi que les cinq agents. Pour un agent prêt à l’emploi, elle affiche son forfait ou son compte. Pour les autres agents, elle indique l’étape suivante, par exemple **Set up** ou **Log in**.
+4. Sélectionnez un agent prêt à l’emploi. Le champ de saisie de l’invite apparaît.
+5. Saisissez `Create the file hello.txt with a short greeting` et sélectionnez **Run**. L’état indique que l’agent démarre, puis qu’il est en train de travailler.
+6. Lorsque l’agent souhaite modifier le fichier, une demande d’autorisation affiche le chemin et la modification. Sélectionnez **Allow once**. Les options exactes dépendent de l’agent.
+7. L’état passe à **Finished**. Le fichier se trouve dans `~/byoa-demo`.
 
 **Attention :** l’exécution utilise le forfait ou la clé API de l’agent que vous avez sélectionné. Le répertoire n’est pas un bac à sable : l’agent travaille avec vos droits d’accès.
 
-Si la fenêtre affiche **BYOA n’est pas installé** ou **BYOA s’est arrêté**, consultez la page [Dépannage](/fr/guide/byoa/troubleshooting).
+Si la fenêtre affiche **BYOA is not installed** ou **BYOA stopped**, consultez la page [Dépannage](/fr/guide/byoa/troubleshooting).
 
 ## Étapes suivantes
 
-- [Intégration à Tauri](/fr/guide/byoa/tauri) permet à l’utilisateur de sélectionner le répertoire.
+- [Intégration à Tauri](/fr/guide/byoa/tauri) explique comment permettre à l’utilisateur de sélectionner le répertoire.
 - [Exécutions et autorisations](/fr/guide/byoa/runs) décrit les sessions, l’annulation et les demandes d’autorisation.
-- [Distribuer votre application](/fr/guide/byoa/distribution) vous explique comment préparer les programmes d’installation.
+- [Distribuer votre application](/fr/guide/byoa/distribution) explique comment préparer les programmes d’installation.

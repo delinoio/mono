@@ -1,6 +1,6 @@
 # Dépannage
 
-Recherchez le message, le statut ou le code qui s’affiche. Chaque entrée indique la cause et la solution.
+Recherchez le message, le statut ou le code que vous voyez. Chaque entrée indique la cause et la solution.
 
 Deux outils répondent à la plupart des questions concernant les requêtes refusées :
 
@@ -30,29 +30,29 @@ Deux outils répondent à la plupart des questions concernant les requêtes refu
 | `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login` | Les paramètres sont incorrects, le mot de passe contient moins de 12 octets, l’adresse e-mail n’est pas valide ou un propriétaire existe déjà.   |
 | `This Gateway build includes the API and CLI only.`                                                      | L’exécutable a été compilé sans la console. Utilisez une version publiée ou [compilez-le avec la console](/fr/guide/gateway/installation#build). |
 
-`GET /readyz` renvoie le statut 503 si la passerelle ne peut pas lire sa base de données. Avec le [mode hybride](/fr/guide/gateway/cloud#hybrid), il renvoie également le statut 503 en l’absence de politique valide.
+`GET /readyz` renvoie le statut 503 si la passerelle ne peut pas lire sa base de données. Avec [Hybrid](/fr/guide/gateway/cloud#hybrid), il renvoie également le statut 503 en l’absence de politique valide.
 
 ## Erreurs de la CLI
 
 | Message                                                                       | Cause et solution                                                                                                                                                                                                                                                                                                                                                                         |
 | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `gateway connection failed. Check the URL and action outcome before retrying` | L’adresse est incorrecte, le serveur ne fonctionne pas ou l’appel a pris plus de deux minutes. Avant de répéter une modification, vérifiez si elle a été enregistrée.                                                                                                                                                                                                                     |
-| `use HTTPS or a local HTTP URL with a loopback IP address`                    | Utilisez `http://127.0.0.1:8080` et non `http://localhost:8080`. Pour un autre hôte, utilisez HTTPS.                                                                                                                                                                                                                                                                                      |
+| `use HTTPS or a local HTTP URL with a loopback IP address`                    | Utilisez `http://127.0.0.1:8080` au lieu de `http://localhost:8080`. Pour un autre hôte, utilisez HTTPS.                                                                                                                                                                                                                                                                                  |
 | `pipe a password or set DELINO_GATEWAY_PASSWORD to avoid terminal echo`       | La commande ne demande pas de mot de passe. [Transmettez-le par un tube](/fr/guide/gateway/cli#session).                                                                                                                                                                                                                                                                                  |
 | `sign in again or check the service account token`                            | La session a expiré au bout de 12 heures, `DELINO_GATEWAY_TOKEN` est vide ou le jeton a été révoqué.                                                                                                                                                                                                                                                                                      |
-| `access denied. Check the workspace and role grants`                          | Votre [rôle](/fr/guide/gateway/access#roles) n’autorise pas l’action, ou `DELINO_GATEWAY_WORKSPACE` est absent ou incorrect. Lorsque le mode hybride est actif, les modifications locales de la politique sont également refusées.                                                                                                                                                        |
+| `access denied. Check the workspace and role grants`                          | Votre [rôle](/fr/guide/gateway/access#roles) n’autorise pas l’action, ou `DELINO_GATEWAY_WORKSPACE` est absent ou incorrect. Lorsque Hybrid est actif, les modifications locales de la politique sont également refusées.                                                                                                                                                                 |
 | `check the action name and input fields`                                      | L’action n’existe pas, un nom de champ ou une valeur est incorrect, ou le JSON fait référence à un objet qui n’existe pas. Les noms de champs commencent par une majuscule. Sur la même ligne, `message`, `field` et `hint` décrivent le problème. `field` est le chemin dans l’entrée, par exemple `/Routes/0/Provider`. `delino-gateway actions <action>` affiche les champs autorisés. |
 | `refresh the current state before submitting changes`                         | L’objet existe déjà ou la configuration a changé depuis l’aperçu. Consultez l’état actuel, puis réessayez.                                                                                                                                                                                                                                                                                |
 | `input must be one JSON object`                                               | L’entrée est vide, n’est pas au format JSON ou est une liste.                                                                                                                                                                                                                                                                                                                             |
 
-Dans une version ultérieure à la 0.4.0, une erreur `invalid_argument` indique le champ et le problème si vous pouvez corriger l’entrée. Voici les causes fréquentes :
+Dans les versions ultérieures à la 0.4.0, une erreur `invalid_argument` indique le champ et le problème si vous pouvez corriger l’entrée. Voici les causes fréquentes :
 
 - `provider.set` : l’URL de base utilise HTTP pour un hôte non local ou contient une chaîne de requête. Il se peut aussi que vous ayez modifié l’URL de base alors que le fournisseur possède une clé.
 - `provider.delete` : une route ou une clé de fournisseur utilise encore le fournisseur.
 - `alias.set` : le fournisseur n’existe pas, le fournisseur exige une clé et la route n’en a pas, la clé de fournisseur appartient à un autre fournisseur ou l’alias mélange des routes simulées et réelles. Deux routes ayant le même fournisseur, la même clé, le même modèle et la même version sont également refusées.
 - `policy.set` : une fenêtre n’a pas de `TimeZone`, ou `Reset` ne respecte pas le format `HH:MM`. Il se peut aussi que `Priorities` contienne une classe que la file d’attente ne définit pas.
 - `monitor.configure` : la destination ne figure pas dans `WEBHOOKS` pour cet espace de travail.
-- `config.preview` : le document contient un champ portant le nom d’un secret, tel que `api_key`, ou un champ inconnu.
+- `config.preview` : le document contient un champ dont le nom évoque un secret, tel que `api_key`, ou un champ inconnu.
 
 ## Une application reçoit une erreur
 
@@ -63,7 +63,7 @@ La passerelle connaît les champs de chaque API et refuse les autres. Supprimez 
 ### 401 `authentication`
 
 - La clé virtuelle est incorrecte, a expiré ou a été révoquée. Les jetons émis commencent par `dgv_` ou `dge_`.
-- L’application envoie deux identifiants d’authentification différents, par exemple dans `Authorization` et `X-Api-Key`.
+- L’application envoie deux identifiants d’accès différents, par exemple dans `Authorization` et `X-Api-Key`.
 - Une clé éphémère associée à une exécution nécessite l’en-tête `X-Delino-Gateway-Run`. Une exécution arrêtée n’accepte aucune requête.
 - Un jeton de gestion (`dgs_` ou `dgsa_`) ne fonctionne pas pour l’inférence.
 
@@ -73,18 +73,18 @@ Le fournisseur a refusé la clé de fournisseur ou la requête, et aucune autre 
 
 ### `credential_exhausted`
 
-Le compte auprès du fournisseur n’a plus de solde, de quota ou d’abonnement. Il ne s’agit pas d’un budget de la passerelle. Régularisez le compte auprès du fournisseur, puis enregistrez à nouveau la clé de fournisseur sous le même nom. La passerelle l’utilisera alors immédiatement.
+Le compte auprès du fournisseur n’a plus de solde, de quota ou d’abonnement. Il ne s’agit pas d’un budget de la passerelle. Corrigez la situation du compte auprès du fournisseur, puis enregistrez à nouveau la clé de fournisseur sous le même nom. La passerelle l’utilisera alors immédiatement.
 
 ### 402 `budget_exhausted`
 
-Un budget est épuisé ou un plafond cumulé sur toute la durée de vie a été atteint. Utilisez `policy.get` avec la clé et consultez les **Alertes budgétaires** dans **État de santé**. Les requêtes au résultat incertain immobilisent une partie du budget : [régularisez-les](/fr/guide/gateway/usage#settle). Augmentez la limite ou attendez la période suivante.
+Un budget est épuisé ou un plafond cumulé sur toute la durée de vie a été atteint. Utilisez `policy.get` avec la clé et consultez les **Alertes budgétaires** dans **Santé**. Les requêtes à l’issue incertaine immobilisent une partie du budget, [régularisez-les](/fr/guide/gateway/usage#settle) donc. Augmentez la limite ou attendez la période suivante.
 
 ### 403 `permission_denied`
 
 - Le propriétaire de la clé virtuelle n’a plus l’autorisation `use` dans l’espace de travail.
 - Une règle relative au contenu ou aux outils a bloqué la requête. Les `Events` de la requête indiquent la règle.
 - La politique de la clé ne définit pas de `TrustedCustomer` pour l’en-tête client ou n’autorise pas la classe de priorité.
-- En mode hybride, la politique a expiré.
+- Avec Hybrid, la politique a expiré.
 
 ### 422 `no_eligible_route` {#denied}
 
@@ -101,18 +101,18 @@ L’alias n’existe pas ou aucune route ne peut traiter la requête. Simulez la
 | `ip_denied`                                            | L’adresse du client ne figure pas dans `CIDRs`. Derrière un proxy, il s’agit de l’adresse du proxy.                                                                                                     |
 | `credential_grant_denied`                              | La clé de fournisseur est réservée à d’autres utilisateurs, clés virtuelles ou modèles.                                                                                                                 |
 | `credential_unavailable`                               | La clé de fournisseur est absente ou son coffre de secrets n’a pas répondu au cours des 30 dernières secondes.                                                                                          |
-| `pool_owner_denied`, `account_owner_denied`            | La clé virtuelle appartient à une autre personne que le [pool ou le compte](/fr/guide/gateway/account-pools#rules).                                                                                     |
-| `key_holder_denied`                                    | Une autre personne a créé, renouvelé ou dérivé la clé virtuelle, ou une ancienne version l’a créée. [Renouvelez la clé](/fr/guide/gateway/virtual-keys#rotate) vous-même.                               |
+| `pool_owner_denied`, `account_owner_denied`            | La clé virtuelle et le [pool ou le compte](/fr/guide/gateway/account-pools#rules) appartiennent à des personnes différentes.                                                                            |
+| `key_holder_denied`                                    | Une autre personne a émis, renouvelé ou dérivé la clé virtuelle, ou une ancienne version l’a émise. [Renouvelez la clé](/fr/guide/gateway/virtual-keys#rotate) vous-même.                               |
 | `account_owner_unavailable`                            | Le propriétaire n’a pas l’autorisation `use` dans l’espace de travail ou a récupéré son mot de passe. Après une récupération, [confirmez de nouveau le compte](/fr/guide/gateway/account-pools#manage). |
-| `model_not_offered`                                    | Le fournisseur du compte ne propose pas le modèle. Consultez `model.list` ou ajoutez le nom aux `Models` du [pool](/fr/guide/gateway/account-pools#pool).                                               |
+| `model_not_offered`                                    | Le fournisseur du compte ne répertorie pas le modèle. Consultez `model.list` ou ajoutez le nom aux `Models` du [pool](/fr/guide/gateway/account-pools#pool).                                            |
 | `pool_without_accounts`                                | Le pool est vide. [Connectez un compte](/fr/guide/gateway/account-pools#connect).                                                                                                                       |
 | `key_unavailable`                                      | La clé de fournisseur est [bloquée](/fr/guide/gateway/routing#blocked-keys). `Block` dans `credential.list` indique la cause et la fin du blocage.                                                      |
 | `quota_exhausted`                                      | Le fournisseur a signalé que son quota était épuisé. Attendez l’heure de réinitialisation indiquée dans **Clés de fournisseur**.                                                                        |
-| `provider_unhealthy`                                   | Le modèle a échoué plusieurs fois de suite. Un [test de santé](/fr/guide/gateway/routing#health) doit réussir.                                                                                          |
+| `provider_unhealthy`                                   | Le modèle a échoué plusieurs fois de suite. Une [sonde de santé](/fr/guide/gateway/routing#health) doit réussir.                                                                                        |
 | `stale_model`                                          | La dernière synchronisation de la liste des modèles a échoué ou le modèle n’y figure plus. [Synchronisez](/fr/guide/gateway/providers#models) à nouveau la liste.                                       |
 | `retired_model`                                        | La date de retrait est passée. Associez un autre modèle.                                                                                                                                                |
 
-Si la simulation trouve une route, mais que `Denial` contient un texte tel que `budget exhausted` ou `rate limit reached`, une limite empêche le traitement de la requête.
+Si la simulation trouve une route, mais que `Denial` contient un texte tel que `budget exhausted` ou `rate limit reached`, c’est une limite qui refuse la requête.
 
 ### 429
 
@@ -120,7 +120,7 @@ Si la simulation trouve une route, mais que `Denial` contient un texte tel que `
 
 ### 502 `uncertain` et 504 `timeout`
 
-Le fournisseur a peut-être effectué le travail. Consultez ses données d’utilisation avant de renvoyer la requête et [régularisez la requête](/fr/guide/gateway/usage#settle).
+Le fournisseur a peut-être effectué le travail. Consultez les données d’utilisation chez le fournisseur avant de renvoyer la requête et [régularisez la requête](/fr/guide/gateway/usage#settle).
 
 Si les réponses longues s’interrompent toujours au bout de 120 secondes, augmentez `TimeoutSeconds` dans l’[espace de travail](/fr/guide/gateway/configuration#settings) ainsi que dans chaque route de l’alias.
 
@@ -145,22 +145,22 @@ La passerelle ne peut pas utiliser sa base de données ou elle est en cours d’
 
 ## Les alertes n’arrivent pas
 
-1. Ouvrez **État de santé**, puis **Règles d’alerte et webhooks**. Une livraison suspendue a épuisé toutes ses tentatives. Corrigez le problème du côté du destinataire, puis relancez l’envoi de l’événement.
+1. Ouvrez **Santé**, puis **Règles d’alerte et Webhooks**. Une livraison suspendue a épuisé toutes ses tentatives. Corrigez le problème du côté du destinataire, puis relancez l’envoi de l’événement.
 2. S’il n’y a aucune livraison, la condition ne s’est pas produite ou la règle a été activée après sa survenue. Une règle budgétaire envoie un événement par période budgétaire.
 3. Assurez-vous que `WEBHOOKS` est identique sur tous les processus.
 4. Le destinataire doit répondre avec un statut compris entre 200 et 299 dans un délai de 10 secondes.
 
-## Comptes personnels et agents d’IA {#accounts}
+## Vos propres comptes et agents d’IA {#accounts}
 
-| Problème                                                            | Cause et solution                                                                                                                                                                                                        |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Result: unverified` après `account connect`                        | La clé est enregistrée, mais rien n’indique encore que le fournisseur l’accepte. Consultez `delino-gateway account status` plus tard, ou ajoutez `--test` pour envoyer une requête réelle, qui peut entraîner des frais. |
-| `Result: rejected`, ou l’état `reconnect_needed`                    | Le fournisseur a refusé la clé ou la clé a expiré. Créez une nouvelle clé et utilisez `delino-gateway account reconnect <name>`.                                                                                         |
-| La commande demande une déclaration et n’enregistre rien            | Lisez les conditions du fournisseur. Si la déclaration est exacte pour votre compte, ajoutez `--own-account`.                                                                                                            |
-| La page locale ne s’ouvre pas                                       | La page n’est accessible que sur l’ordinateur où la commande s’exécute, pendant 10 minutes. Sur un ordinateur distant, utilisez un terminal ou `--stdin`.                                                                |
-| Un compte personnel n’affiche aucune valeur ou aucune part utilisée | Le modèle n’a pas de tarif, ou le forfait n’a ni prix ni `LimitUSD`. [Décrivez le forfait](/fr/guide/gateway/account-pools#plan).                                                                                        |
-| L’agent ne voit pas les outils de la passerelle                     | Redémarrez le client après `mcp install`. Vérifiez la connexion avec `delino-gateway whoami`. Le serveur utilise la connexion enregistrée et ne reçoit une variable d’environnement que si le client la transmet.        |
-| `this action needs a server with --allow <level>`                   | Le [niveau](/fr/guide/gateway/ai-agents#levels) du serveur MCP est trop bas. Si vous acceptez la modification, exécutez de nouveau `mcp install` avec ce niveau.                                                         |
+| Problème                                                            | Cause et solution                                                                                                                                                                                                               |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Result: unverified` après `account connect`                        | La clé est enregistrée, mais il n’est pas encore confirmé que le fournisseur l’accepte. Consultez `delino-gateway account status` plus tard, ou ajoutez `--test` pour envoyer une requête réelle, qui peut entraîner des frais. |
+| `Result: rejected`, ou l’état `reconnect_needed`                    | Le fournisseur a refusé la clé ou la clé a expiré. Créez une nouvelle clé et utilisez `delino-gateway account reconnect <name>`.                                                                                                |
+| La commande demande une déclaration et n’enregistre rien            | Lisez les conditions du fournisseur. Si la déclaration est exacte pour votre compte, ajoutez `--own-account`.                                                                                                                   |
+| La page locale ne s’ouvre pas                                       | La page n’est accessible que sur l’ordinateur où la commande s’exécute, pendant 10 minutes. Sur un ordinateur distant, utilisez un terminal ou `--stdin`.                                                                       |
+| L’un de vos comptes n’affiche aucune valeur ou aucune part utilisée | Le modèle n’a pas de tarif, ou le forfait n’a ni prix ni `LimitUSD`. [Décrivez le forfait](/fr/guide/gateway/account-pools#plan).                                                                                               |
+| L’agent ne voit pas les outils de la passerelle                     | Redémarrez le client après `mcp install`. Vérifiez la connexion avec `delino-gateway whoami`. Le serveur utilise la connexion enregistrée et ne reçoit une variable d’environnement que si le client la transmet.               |
+| `this action needs a server with --allow <level>`                   | Le [niveau](/fr/guide/gateway/ai-agents#levels) du serveur MCP est trop bas. Si vous acceptez la modification, exécutez de nouveau `mcp install` avec ce niveau.                                                                |
 
 ## Obtenir de l’aide
 

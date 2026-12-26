@@ -726,12 +726,13 @@ func (h hookHandler) Handle(_ context.Context, record slog.Record) error {
 func (h hookHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
 func (h hookHandler) WithGroup(string) slog.Handler      { return h }
 
+// The install can end after the extraction, both before the check of the
+// staged files and between that check and the publication.
 func TestInstallEndedAfterExtractionPublishesNothing(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
-		// newContext returns the Install context and the hook that ends it
-		// after the extraction.
+		// newContext returns the Install context and the hook that ends it.
 		newContext func(t *testing.T) (context.Context, func())
 		want       error
 	}{
@@ -752,57 +753,59 @@ func TestInstallEndedAfterExtractionPublishesNothing(t *testing.T) {
 			want: context.DeadlineExceeded,
 		},
 	} {
-		for _, existing := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s existing=%t", name, existing), func(t *testing.T) {
-				t.Parallel()
+		for _, at := range []string{"extracted runtime archive", "staged runtime is ready to publish"} {
+			for _, existing := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s at %s existing=%t", name, at, existing), func(t *testing.T) {
+					t.Parallel()
 
-				archive := nodeZip(t, "node-win")
-				srv := newServer(t, archive, 0)
-				installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetWindowsAMD64, &fakeRunner{})
-				final := filepath.Join(installer.AgentsDir, "node", testVersion)
-				nodeExe := filepath.Join(final, "node-win", "node.exe")
-				npmCli := filepath.Join(final, "node-win", "node_modules", "npm", "bin", "npm-cli.js")
-				var wantMarker string
-				if existing {
-					// A cache with a complete marker whose node.exe is gone must be
-					// rebuilt; a stopped rebuild must leave it as it was.
-					if _, err := installer.Install(context.Background(), claude); err != nil {
-						t.Fatal(err)
+					archive := nodeZip(t, "node-win")
+					srv := newServer(t, archive, 0)
+					installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetWindowsAMD64, &fakeRunner{})
+					final := filepath.Join(installer.AgentsDir, "node", testVersion)
+					nodeExe := filepath.Join(final, "node-win", "node.exe")
+					npmCli := filepath.Join(final, "node-win", "node_modules", "npm", "bin", "npm-cli.js")
+					var wantMarker string
+					if existing {
+						// A cache with a complete marker whose node.exe is gone must be
+						// rebuilt; a stopped rebuild must leave it as it was.
+						if _, err := installer.Install(context.Background(), claude); err != nil {
+							t.Fatal(err)
+						}
+						if err := os.Remove(nodeExe); err != nil {
+							t.Fatal(err)
+						}
+						wantMarker = digest(archive)
 					}
-					if err := os.Remove(nodeExe); err != nil {
-						t.Fatal(err)
-					}
-					wantMarker = digest(archive)
-				}
 
-				ctx, hook := tc.newContext(t)
-				installer.Logger = slog.New(hookHandler{msg: "extracted runtime archive", hook: hook})
-				_, err := installer.Install(ctx, claude)
-				if !errors.Is(err, tc.want) {
-					t.Fatalf("Install error %v, want %v", err, tc.want)
-				}
-				if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
-					t.Fatalf("kind %s", kind)
-				}
-				if leftovers := installerLeftovers(t, installer.AgentsDir); len(leftovers) != 0 {
-					t.Fatalf("temporary files remain: %v", leftovers)
-				}
-				if !existing {
-					if _, err := os.Lstat(final); !errors.Is(err, os.ErrNotExist) {
-						t.Fatalf("the stopped install published %s: %v", final, err)
+					ctx, hook := tc.newContext(t)
+					installer.Logger = slog.New(hookHandler{msg: at, hook: hook})
+					_, err := installer.Install(ctx, claude)
+					if !errors.Is(err, tc.want) {
+						t.Fatalf("Install error %v, want %v", err, tc.want)
 					}
-					return
-				}
-				if got := marker(final); got != wantMarker {
-					t.Fatalf("marker %q, want the old %q", got, wantMarker)
-				}
-				if _, err := os.Stat(npmCli); err != nil {
-					t.Fatalf("the existing destination was replaced: %v", err)
-				}
-				if _, err := os.Lstat(nodeExe); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("the stopped install restored node.exe: %v", err)
-				}
-			})
+					if kind := installKind(t, err); kind != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_INSTALL_FAILED {
+						t.Fatalf("kind %s", kind)
+					}
+					if leftovers := installerLeftovers(t, installer.AgentsDir); len(leftovers) != 0 {
+						t.Fatalf("temporary files remain: %v", leftovers)
+					}
+					if !existing {
+						if _, err := os.Lstat(final); !errors.Is(err, os.ErrNotExist) {
+							t.Fatalf("the stopped install published %s: %v", final, err)
+						}
+						return
+					}
+					if got := marker(final); got != wantMarker {
+						t.Fatalf("marker %q, want the old %q", got, wantMarker)
+					}
+					if _, err := os.Stat(npmCli); err != nil {
+						t.Fatalf("the existing destination was replaced: %v", err)
+					}
+					if _, err := os.Lstat(nodeExe); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("the stopped install restored node.exe: %v", err)
+					}
+				})
+			}
 		}
 	}
 }

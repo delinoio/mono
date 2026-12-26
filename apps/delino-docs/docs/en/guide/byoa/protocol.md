@@ -1,6 +1,6 @@
 # Protocol and transports
 
-`byoa serve --stdio` serves an application on stdin and stdout. Use the protocol directly when you do not use Tauri, for example in Electron, in an editor extension or in a program in another language.
+`byoa serve --stdio` serves an application on stdin and stdout. Use the protocol directly when you do not use Tauri, for example in Electron, in an editor extension or in a program written in another language.
 
 The protocol version is `1.0`. The package name of the messages is `delino.byoa.v1`. The [message definitions](https://github.com/delinoio/mono/tree/byoa%400.1.0/protos/delino/byoa/v1) are Protocol Buffers files.
 
@@ -10,27 +10,27 @@ The protocol version is `1.0`. The package name of the messages is `delino.byoa.
 byoa serve --stdio --allow-dir /home/user/project
 ```
 
-- `--allow-dir` permits runs in a directory and its subdirectories. The path must be absolute, and the directory must exist. Repeat the flag for more directories. Without it, no run can start.
-- `--allow-auto-approve` permits runs with automatic approval.
+- `--allow-dir` allows runs in a directory and its subdirectories. The path must be absolute, and the directory must exist. Repeat the flag for more directories. Without it, no run can start.
+- `--allow-auto-approve` allows runs with automatic approval.
 - `--agent-path <agent>=<path>` selects the executable of an agent.
 
 These arguments are the policy. No message can change them. Never let untrusted code select them.
 
-`byoa` writes only messages to stdout. Its log goes to stderr, as one JSON object on each line. Read stderr or discard it, so that it does not fill.
+`byoa` writes only messages to stdout. Its log goes to stderr, as one JSON object on each line. Read stderr or discard it, so that it does not fill up.
 
 ## Message format
 
 - Each message is one JSON object in UTF-8 on one line that ends with a line feed. You write a `ClientMessage`, and `byoa` writes a `ServerMessage`.
 - The JSON is the standard JSON format of Protocol Buffers: field names in lower camel case, enum values as their full names, and times as RFC 3339 strings.
-- Fields with an empty or zero value are missing. The spaces in the JSON can change, so use a JSON parser.
-- A line has at most 4 MiB. `byoa` answers a longer line with `ERROR_CODE_INVALID_REQUEST`.
+- Fields with an empty or zero value are omitted. The whitespace in the JSON can change, so use a JSON parser.
+- A line is at most 4 MiB long. `byoa` answers a longer line with `ERROR_CODE_INVALID_REQUEST`.
 - Ignore fields, enum values and messages that you do not know. A later minor version can add them.
 
 ## Requests
 
-Each request has an `id` that you choose. It is unique for the connection and has at most 128 bytes. Each answer has the same value in `requestId`. Requests can run at the same time, and their answers can be mixed.
+Each request has an `id` that you choose. It is unique within the connection and at most 128 bytes long. Each answer has the same value in `requestId`. Requests can run at the same time, and their answers can be interleaved.
 
-Each request gets exactly one final message: its answer or `error`. Only `login` and `startRun` get progress messages before it.
+Each request gets exactly one final message: its answer or `error`. Only `login` and `startRun` get progress messages before the final one.
 
 | Request            | Fields                                                                        | Progress        | Final message      |
 | ------------------ | ----------------------------------------------------------------------------- | --------------- | ------------------ |
@@ -42,14 +42,14 @@ Each request gets exactly one final message: its answer or `error`. Only `login`
 | `answerPermission` | `runId`, `permissionRequestId`, `optionId`                                    | None            | `answerPermission` |
 | `cancel`           | `targetId`                                                                    | None            | `cancel`           |
 
-- `hello` must be the first request. `byoa` rejects each earlier request.
+- `hello` must be the first request. `byoa` rejects any request that comes before it.
 - `runId` and `targetId` are the `id` of the `startRun` or `login` request.
 - After a `cancel`, the target ends with `ERROR_CODE_CANCELLED`, unless it ended first.
 - `requestId` is missing in an error only when `byoa` could not use the ID of your line.
 
 ## Example
 
-These lines start a run and permit one command. `>` marks a line that you write, and `<` marks a line of `byoa`:
+These lines start a run and allow one command. `>` marks a line that you write, and `<` marks a line from `byoa`:
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
@@ -67,7 +67,7 @@ These lines start a run and permit one command. `>` marks a line that you write,
 
 ## Agent status {#agent-status}
 
-`listAgents` returns one entry in `agents` for each supported agent, also when it is not installed:
+`listAgents` returns one entry in `agents` for each supported agent, even when it is not installed:
 
 | Field            | Values                                                                                                             |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -80,7 +80,7 @@ These lines start a run and permit one command. `>` marks a line that you write,
 | `loginMethods`   | `LOGIN_METHOD_BROWSER`, `LOGIN_METHOD_DEVICE_CODE`. Missing when the user logs in with the agent itself.           |
 | `capabilities`   | `AGENT_CAPABILITY_PERMISSION_REQUESTS`, `AGENT_CAPABILITY_RESUME_SESSION`, `AGENT_CAPABILITY_LOGOUT`               |
 
-An agent is ready when it is installed and logged in. `byoa` sends no message when a state changes. Ask again after an action of the user.
+An agent is ready when it is installed and logged in. `byoa` sends no message when a state changes. Ask again after the user takes an action.
 
 A `loginProgress` message has one of these steps. A later step replaces the earlier one:
 
@@ -111,20 +111,20 @@ The `outcome` of the final `run` message is `RUN_OUTCOME_COMPLETED`, `RUN_OUTCOM
 
 ## Agent processes
 
-- Codex, Grok, Antigravity and OpenCode have one process for all sessions of a connection. OpenCode has a second one for automatic approval. Claude Code has one process for each run.
-- `byoa` stops a process that had no work for 5 minutes. The next run starts it again.
+- Codex, Grok, Antigravity and OpenCode have one process for all sessions of a connection, and OpenCode has a second one for automatic approval. Claude Code has one process for each run.
+- `byoa` stops a process that has had no work for 5 minutes. The next run starts it again.
 - When a process ends unexpectedly, its other active runs and logins end with `ERROR_CODE_AGENT_FAILED`.
-- When a process is not active, `listAgents` starts it again, so that it sees a login from another program.
+- When a process is not active, `listAgents` starts it again, so that it picks up a login from another program.
 
 ## End the connection
 
-Close stdin. `byoa` then cancels the runs and the logins, stops the agents and exits in at most 25 seconds. This also happens when your application crashes.
+Close stdin. `byoa` then cancels the runs and the logins, stops the agents and exits within 25 seconds. This also happens when your application crashes.
 
-Continue to read stdout while the connection is open. When you do not read it and also send many requests, `byoa` stops after 30 seconds.
+Keep reading stdout while the connection is open. If you do not read it and also send many requests, `byoa` stops after 30 seconds.
 
 ## Write a transport
 
-`@delino/byoa-react` works with each object that implements `Transport`. A transport opens a connection, sends the messages in their order and reports the end:
+`@delino/byoa-react` works with any object that implements `Transport`. A transport opens a connection, sends the messages in order and reports when the connection ends:
 
 ```ts
 interface Transport {
@@ -140,16 +140,16 @@ interface TransportConnection {
 }
 ```
 
-- When the connection cannot open, reject `connect` with a `TransportError`, and do not call a handler.
-- Call `onClose` exactly one time for an opened connection. Send no message after it.
-- Reject `send` when the connection is closed.
+- If the connection cannot be opened, reject `connect` with a `TransportError`, and do not call a handler.
+- Call `onClose` exactly once for an opened connection. Do not pass on any message after it.
+- Reject `send` if the connection is closed.
 
-| `TransportCloseReason` | Use it when                                     | `AgentSetup` shows        |
-| ---------------------- | ----------------------------------------------- | ------------------------- |
-| `CommandNotFound`      | The `byoa` executable is missing.               | **BYOA is not installed** |
-| `StartFailed`          | `byoa` did not start.                           | **BYOA stopped**          |
-| `UnexpectedExit`       | The connection ended, and you did not close it. | **BYOA stopped**          |
-| `Closed`               | Your code called `close`.                       | Nothing                   |
+| `TransportCloseReason` | Use it when                                  | `AgentSetup` shows        |
+| ---------------------- | -------------------------------------------- | ------------------------- |
+| `CommandNotFound`      | The `byoa` executable is missing.            | **BYOA is not installed** |
+| `StartFailed`          | `byoa` did not start.                        | **BYOA stopped**          |
+| `UnexpectedExit`       | The connection ended without you closing it. | **BYOA stopped**          |
+| `Closed`               | Your code called `close`.                    | Nothing                   |
 
 ### Example for Node.js
 
@@ -239,7 +239,7 @@ export function createStdioTransport(
 }
 ```
 
-This program uses the transport without React. It prints the answer of Codex and rejects each permission request:
+This program uses the transport without React. It prints Codex's answer and rejects each permission request:
 
 ```ts
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
@@ -302,7 +302,7 @@ await send({
 });
 ```
 
-Save it as `run.ts`, and start it with `node run.ts` in Node.js 24 or later.
+Save it as `run.ts` and start it with `node run.ts` in Node.js 24 or later.
 
 In an application with a web interface, such as Electron, keep this code in the main process. The web content must not select the command or the directories.
 

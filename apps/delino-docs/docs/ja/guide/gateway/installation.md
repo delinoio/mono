@@ -2,7 +2,7 @@
 
 サーバー、Web コンソール、コマンドラインツールを含む単一の実行ファイルをインストールします。Linux 用アーカイブ、コンテナイメージ、ソースコードのいずれかを利用できます。
 
-Docker があり、PostgreSQL サーバーがない場合は、代わりに [Docker Compose](/ja/guide/gateway/docker-compose) を使用してください。データベースとインストールキーが自動的に作成されます。
+Docker はあるが PostgreSQL サーバーがない場合は、代わりに [Docker Compose](/ja/guide/gateway/docker-compose) を使用してください。データベースとインストールキーが自動的に作成されます。
 
 ## 始める前に
 
@@ -72,7 +72,7 @@ Go の実行ファイル用ディレクトリを `PATH` に追加します。`go
 
 ## インストールキーを作成する {#master-key}
 
-ゲートウェイは、インストールキーという 1 つのキーで保存済みの状態を暗号化します。インストールごとに 1 回だけ作成してください。
+ゲートウェイは、インストールキーという 1 つのキーで保存済みの状態を暗号化します。インストール環境ごとに 1 回だけ作成してください。
 
 ```sh
 openssl rand -base64 32
@@ -80,7 +80,7 @@ openssl rand -base64 32
 
 生成された値をシークレットマネージャーに保存し、すべてのゲートウェイプロセスに `MASTER_KEY` として渡してください。
 
-**警告:** インストールキーを紛失すると、誰も保存済みの状態を読み取れなくなります。ゲートウェイでは、既存のインストールのキーを置き換えることはできません。
+**警告:** インストールキーを紛失すると、誰も保存済みの状態を読み取れなくなります。ゲートウェイでは、既存のインストール環境のキーを置き換えることはできません。
 
 ## オーナーを作成する {#bootstrap}
 
@@ -92,7 +92,7 @@ openssl rand -base64 32
    export DATABASE_URL MASTER_KEY
    ```
 
-   データベース URL の形式は `postgres://<user>:<password>@<host>:5432/<database>?sslmode=verify-full` です。同じホスト上のデータベースに TLS を使用せずに接続する場合は、`sslmode=disable` を使用してください。
+   データベース URL の形式は `postgres://<user>:<password>@<host>:5432/<database>?sslmode=verify-full` です。同じホスト上のデータベースに TLS なしで接続する場合は、`sslmode=disable` を使用してください。
 
 2. オーナーを作成します。パスワードは 12～1024 バイトである必要があります。
 
@@ -112,9 +112,9 @@ openssl rand -base64 32
    unset password
    ```
 
-このコマンドは、テーブル、オーナーアカウント、および `Default` という名前の組織、チーム、ワークスペースを作成します。また、認証情報である個人セッションも出力します。上記の例では、この出力を破棄しています。
+このコマンドは、テーブル、オーナーアカウント、およびいずれも `Default` という名前の組織、チーム、ワークスペースを作成します。認証情報である個人セッションも出力します。上記の例では、この出力を破棄しています。
 
-`bootstrap` を実行できるのはデータベースごとに 1 回だけです。2 回目は `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login` というメッセージが表示され、失敗します。
+`bootstrap` を実行できるのはデータベースごとに 1 回だけです。2 回目以降は `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login` というメッセージが表示され、失敗します。
 
 ## サーバーを起動する
 
@@ -129,7 +129,7 @@ docker run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL -e MASTER_KEY \
   ghcr.io/delinoio/mono/delino-gateway:v<version>
 ```
 
-サーバーが標準エラー出力に `gateway started` と出力したら、`http://127.0.0.1:8080` を開きます。**Delino Gateway にサインイン**のページが表示されます。
+サーバーが標準エラー出力に `gateway started` と出力したら、`http://127.0.0.1:8080` を開きます。**Delino Gatewayにサインイン**のページが表示されます。
 
 コンテナ内では、`localhost` はコンテナ自体を指します。コンテナから接続できるデータベースアドレスを使用してください。
 

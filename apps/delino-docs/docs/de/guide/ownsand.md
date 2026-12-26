@@ -4,16 +4,16 @@ OwnSand macht aus den Geräten Ihres Teams eine private Sandbox-Cloud. Benutzer 
 
 ## Für wen sich OwnSand eignet
 
-Verwenden Sie OwnSand, wenn Sie kurzlebige, isolierte Maschinen benötigen und diese auf Ihrer eigenen Hardware betreiben möchten. Beispiele sind Testumgebungen, Programmieragenten und Jobs, die nicht vertrauenswürdigen Code ausführen. [SandRun](/de/guide/sandrun) nutzt OwnSand, um GitHub-Actions-Jobs und Agentensitzungen auszuführen.
+Verwenden Sie OwnSand, wenn Sie kurzlebige, isolierte Maschinen auf Ihrer eigenen Hardware benötigen, zum Beispiel für Testumgebungen, Programmieragenten oder Jobs, die nicht vertrauenswürdigen Code ausführen. [SandRun](/de/guide/sandrun) nutzt OwnSand, um GitHub-Actions-Jobs und Agentensitzungen auszuführen.
 
 OwnSand stellt keine Rechner bereit. Sie müssen mindestens ein Linux-, macOS- oder Windows-Gerät hinzufügen, bevor Sie eine Sandbox erstellen können.
 
 ## So funktioniert OwnSand
 
-- Eine **Organisation** umfasst Geräte, Sandboxes, Mitglieder und API-Schlüssel. Organisationen teilen keine Ressourcen miteinander.
+- Eine **Organisation** umfasst Geräte, Sandboxes, Mitglieder und API-Schlüssel. Zwischen Organisationen wird nichts geteilt.
 - Ein **Gerät** ist ein Rechner, auf dem der OwnSand-Geräteagent läuft. Es gehört zu genau einer Organisation.
 - Die **Steuerungsebene** ist der Dienst, den Delino hostet. Sie wählt für jede Sandbox ein Gerät aus und prüft die Zugriffsberechtigungen. Sie führt selbst keine Sandboxes aus.
-- Ein **Basis-Image** ist das Festplattenabbild, von dem eine neue Sandbox startet. Sie erstellen es selbst und es verbleibt auf dem Gerät.
+- Ein **Basis-Image** ist die Festplatte, von der eine neue Sandbox startet. Sie erstellen es selbst, und es bleibt auf dem Gerät.
 - Eine **Sandbox** ist eine virtuelle Maschine auf einem Gerät. Sie verbleibt auf diesem Gerät, bis sie beendet wird.
 - Ein **Snapshot** sichert den Inhalt der Festplatte einer Sandbox. Eine **Vorlage** gibt einem Snapshot einen Namen, damit Sie daraus Sandboxes erstellen können.
 
@@ -46,7 +46,7 @@ Beim Erstellen einer Sandbox legen Sie deren Zeitlimits fest. Die **Leerlauf-TTL
 
 ## OwnSand einrichten
 
-- [Schnellstart](/de/guide/ownsand/quickstart): Mit einem Linux-Gerät vom leeren Konto bis zum ersten Befehl in einer Sandbox.
+- [Schnellstart](/de/guide/ownsand/quickstart): Vom leeren Konto bis zum Befehl in einer Sandbox auf einem Linux-Gerät.
 - [Linux-Geräte](/de/guide/ownsand/linux-devices), [macOS-Geräte](/de/guide/ownsand/macos-devices) und [Windows-Geräte](/de/guide/ownsand/windows-devices): Anforderungen und Installation.
 - [Basis-Images](/de/guide/ownsand/base-images): Was die einzelnen Images enthalten und wie Sie sie erstellen oder ersetzen.
 - [Größere Linux-Images](/de/guide/ownsand/larger-linux-image): Eine Linux-Distribution mit Paketmanager verwenden.

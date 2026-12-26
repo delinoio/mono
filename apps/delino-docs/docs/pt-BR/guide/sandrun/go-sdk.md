@@ -131,7 +131,7 @@ Execute `go mod tidy` após adicionar as importações.
 | `client.DevSessions()`                                  | Retorna o cliente gerado com todas as chamadas para sessões de desenvolvimento, como `CreateDevSession` e `DeleteDevSession`                                         |
 | `client.AllDevSessionProfiles`, `client.AllDevSessions` | Percorrem todas as páginas de uma lista                                                                                                                              |
 | `client.WaitDevSession`                                 | Aguarda até que a sessão esteja em execução ou seja encerrada. Consulta o estado a cada 2 segundos, a menos que você defina `Interval`. Defina um prazo no contexto. |
-| `client.Sync`                                           | Copia uma árvore de trabalho do Git para o espaço de trabalho                                                                                                        |
+| `client.Sync`                                           | Copia uma árvore de trabalho do Git para a área de trabalho                                                                                                          |
 | `client.Exec`                                           | Executa um comando, envia a saída para `OnEvent` e retorna o resultado                                                                                               |
 | `client.AttachExec`                                     | Retoma a leitura da saída de um comando a partir das posições especificadas                                                                                          |
 | `client.Download`                                       | Copia um arquivo ou diretório para um caminho local, substituindo o conteúdo desse caminho                                                                           |
@@ -140,7 +140,7 @@ A [documentação do pacote](https://pkg.go.dev/github.com/delinoio/mono/go/sand
 
 ## Resultados e erros
 
-- `Exec` retorna um erro apenas quando não consegue fornecer o resultado. A falha de um comando não gera um erro. Verifique os campos `Kind` e `ExitCode` do resultado.
+- `Exec` retorna um erro apenas quando não consegue obter o resultado. A falha de um comando não gera um erro, por isso verifique os campos `Kind` e `ExitCode` do resultado.
 - `ExecResult.Incomplete` é verdadeiro quando parte da saída foi perdida.
 - Se a conexão for interrompida, `Exec` se reconecta e retoma a leitura na posição correta. Se não conseguir continuar, retorna um `*sandrun.ExecStreamError` com o `ExecID` e as posições para `AttachExec`. O comando ainda pode estar em execução na sessão.
 - Os erros do servidor têm um código. Use `connect.CodeOf(err)` para consultá-lo. Por exemplo, o código de uma sessão que não está em execução é `connect.CodeFailedPrecondition`.

@@ -54,6 +54,7 @@ export const Step = Object.freeze({
   Workspace: "workspace",
   E2e: "e2e",
   Workflows: "workflows",
+  DependencyLicenses: "dependency-licenses",
 });
 
 export const GolangciLint =
@@ -461,6 +462,12 @@ export function selectSteps(
   }
   if (selection.workflows)
     steps.push({ step: Step.Workflows, command: ["go", "run", Actionlint] });
+  if (selection.licenses) {
+    steps.push({
+      step: Step.DependencyLicenses,
+      command: ["node", "scripts/ci/dependency-licenses.mjs"],
+    });
+  }
   return steps;
 }
 

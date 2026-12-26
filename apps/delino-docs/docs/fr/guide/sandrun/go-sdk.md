@@ -12,13 +12,13 @@ Vous avez besoin de Go 1.26.1 ou d’une version ultérieure.
 go get github.com/delinoio/mono/go/sandrun
 ```
 
-Le package ne possède pas de tags de version. `go get` sélectionne le commit le plus récent et inscrit sa version exacte dans votre fichier `go.mod`, par exemple `v0.0.0-20261225032732-2846e2f89c48`. Votre build ne change pas tant que vous ne relancez pas `go get`. Un commit plus récent peut contenir des modifications incompatibles. Testez donc votre programme après une mise à jour.
+Le package n’a pas de tags de version. `go get` sélectionne le commit le plus récent et inscrit sa version exacte dans votre fichier `go.mod`, par exemple `v0.0.0-20261225032732-2846e2f89c48`. Votre build ne change pas tant que vous ne relancez pas `go get`. Un commit plus récent peut contenir des modifications incompatibles. Testez donc votre programme après une mise à jour.
 
 `Sync` nécessite également `git` sur l’ordinateur qui exécute le programme.
 
 ## Identifiants
 
-Définissez `APIKey` sur une [clé API personnelle](/fr/guide/sandrun/organization). La clé permet d’utiliser les sessions de développement d’une seule organisation. Les autres services du client, par exemple celui des profils de runners, la refusent avec le code `permission_denied`.
+Définissez `APIKey` sur une [clé API personnelle](/fr/guide/sandrun/organization). La clé permet d’utiliser les sessions de développement d’une seule organisation. Les autres services du client, par exemple celui des profils d’exécuteur, la refusent avec le code `permission_denied`.
 
 ## Exemple
 
@@ -140,7 +140,7 @@ La [documentation du package](https://pkg.go.dev/github.com/delinoio/mono/go/san
 
 ## Résultats et erreurs
 
-- `Exec` ne renvoie une erreur que lorsqu’il ne peut pas fournir le résultat. L’échec d’une commande ne génère pas d’erreur. Vérifiez les champs `Kind` et `ExitCode` du résultat.
+- `Exec` ne renvoie une erreur que lorsqu’il ne peut pas obtenir le résultat. L’échec d’une commande ne génère pas d’erreur : vérifiez donc les champs `Kind` et `ExitCode` du résultat.
 - `ExecResult.Incomplete` vaut true lorsqu’une partie de la sortie a été perdue.
 - Si la connexion est interrompue, `Exec` se reconnecte et reprend la lecture à la bonne position. S’il ne peut pas reprendre la lecture, il renvoie une erreur `*sandrun.ExecStreamError` contenant l’`ExecID` et les positions à utiliser avec `AttachExec`. La commande peut toujours être en cours d’exécution dans la session.
 - Les erreurs du serveur comportent un code. Lisez-le avec `connect.CodeOf(err)`, par exemple `connect.CodeFailedPrecondition` pour une session qui n’est pas en cours d’exécution.

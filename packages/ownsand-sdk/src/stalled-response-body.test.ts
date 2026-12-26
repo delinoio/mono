@@ -11,7 +11,15 @@ import { Timing } from "./relay/context.ts";
 import { AttemptDeadlineError, StreamIdleError } from "./relay/stream.ts";
 import type { WriteFileRequest } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
-import { SANDBOX, setup } from "./testing/harness.ts";
+import {
+  attachMsg,
+  ev,
+  execMsg,
+  SANDBOX,
+  setup,
+  text,
+} from "./testing/harness.ts";
+import { Hang } from "./testing/fake-api.ts";
 
 /**
  * A response whose headers arrived and whose body never delivers data and
@@ -132,6 +140,80 @@ describe("a relay response body that stalls after its headers", () => {
     ).resolves.toMatchObject({ sizeBytes: 5n });
     expect(h.api.callsOf("WriteFile")).toHaveLength(1);
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+  });
+});
+
+describe("a relay response body that only supplies empty chunks", () => {
+  /**
+   * Passes every chunk of `source` through and, after `source` has no chunk
+   * left for now, supplies an empty chunk every 10 virtual seconds. Like a
+   * custom fetch that does not wire the request signal to its body.
+   */
+  function padded(
+    source: ReadableStream<Uint8Array>,
+    sleep: (ms: number) => Promise<void>,
+    chunks: number,
+    state: { emptyChunks: number; cancels: number },
+  ): Response {
+    const reader = source.getReader();
+    let left = chunks;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          if (left > 0) {
+            left--;
+            const { value } = await reader.read();
+            controller.enqueue(value!);
+            return;
+          }
+          await sleep(10_000);
+          if (state.cancels > 0) return;
+          state.emptyChunks++;
+          controller.enqueue(new Uint8Array(0));
+        },
+        cancel: () => {
+          state.cancels++;
+          void reader.cancel().catch(() => {});
+        },
+      }),
+      { status: 200, headers: { "content-type": "application/connect+proto" } },
+    );
+  }
+
+  test("ends the silent attempt at the idle limit and continues from the delivered offset", async () => {
+    const state = { emptyChunks: 0, cancels: 0 };
+    const h = setup({
+      fetch: async (input, init): Promise<Response> => {
+        const response = await h.api.fetch(input, init);
+        if (!String(input).endsWith("/Exec")) return response;
+        // The fake relay sends `started` and `stdout`, then stays silent.
+        return padded(response.body!, (ms) => h.clock.sleep(ms), 2, state);
+      },
+    });
+    h.api.stream(RelayService, "Exec", function* () {
+      yield execMsg(ev.started());
+      yield execMsg(ev.stdout(0, "one"));
+      yield new Hang();
+    });
+    h.api.stream(RelayService, "AttachExec", function* () {
+      yield attachMsg(ev.stdout(3, "two"));
+      yield attachMsg(ev.exited(0));
+    });
+
+    const outcome = h.client.sandbox(SANDBOX).run({ command: ["x"] });
+    await h.clock.advance(Timing.streamIdleMs - 1);
+    expect(state.emptyChunks).toBeGreaterThan(0);
+    expect(state.cancels).toBe(0);
+    expect(h.api.callsOf("AttachExec")).toHaveLength(0);
+
+    await h.clock.advance(1);
+    expect(state.cancels).toBe(1);
+
+    const result = await h.clock.run(outcome);
+    expect(text(result.stdout)).toBe("onetwo");
+    const attaches = h.api.callsOf("AttachExec");
+    expect(attaches).toHaveLength(1);
+    expect(attaches[0]!.request).toMatchObject({ stdoutOffset: 3n });
   });
 });
 
@@ -276,6 +358,33 @@ describe("guardedFetch body ownership", () => {
     });
     await response.arrayBuffer();
     expect(notified).toBe(2);
+  });
+
+  test("does not count an empty chunk as byte activity", async () => {
+    const registry = new ActivityRegistry();
+    let notified = 0;
+    const { id } = registry.register(() => notified++);
+    const fetch = guardedFetch({
+      origin: ORIGIN,
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array(0));
+              controller.enqueue(new Uint8Array([1]));
+              controller.enqueue(new Uint8Array(0));
+              controller.close();
+            },
+          }),
+        ),
+      activity: registry,
+    } as never);
+    const response = await fetch(STREAM_URL, {
+      signal: new AbortController().signal,
+      headers: { [ACTIVITY_HEADER]: id },
+    });
+    expect((await response.arrayBuffer()).byteLength).toBe(1);
+    expect(notified).toBe(1);
   });
 
   test("the end of the body delivers it in full and unlocks the source", async () => {

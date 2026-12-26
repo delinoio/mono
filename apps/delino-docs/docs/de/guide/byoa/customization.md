@@ -84,7 +84,7 @@ export function GermanSetup() {
 
 Der TypeScript-Typ `Messages` listet alle Einträge auf. Definieren Sie das Objekt `messages` außerhalb der Komponente.
 
-Die Beschriftungen der Berechtigungsoptionen, zum Beispiel **Einmal erlauben**, sind nicht in `messages` enthalten. Sie stammen von `byoa` oder vom Agenten. Um sie zu übersetzen, rendern Sie die Optionen selbst und wählen Sie anhand von `option.kind` einen Text aus: `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` oder `REJECT_ALWAYS`. Behalten Sie für `ALLOW_ALWAYS` die ursprüngliche Beschriftung bei, da sie beschreiben kann, was erlaubt wird.
+Die Beschriftungen der Berechtigungsoptionen, zum Beispiel **Allow once**, sind nicht in `messages` enthalten. Sie stammen von `byoa` oder vom Agenten. Um sie zu übersetzen, rendern Sie die Optionen selbst und wählen Sie anhand von `option.kind` einen Text aus: `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` oder `REJECT_ALWAYS`. Behalten Sie für `ALLOW_ALWAYS` die ursprüngliche Beschriftung bei, da sie beschreiben kann, was erlaubt wird.
 
 ## Ungestylte Komponenten
 
@@ -186,7 +186,7 @@ export const StopButton = () => (
 );
 ```
 
-Ihre Eigenschaften haben Vorrang. Ihr Event-Handler wird zuerst ausgeführt. Wenn er `preventDefault()` aufruft, führt die Komponente ihre eigene Aktion nicht aus.
+Ihre Eigenschaften haben Vorrang und Ihr Event-Handler wird zuerst ausgeführt. Wenn er `preventDefault()` aufruft, führt die Komponente ihre eigene Aktion nicht aus.
 
 ### Stile nach Zustand festlegen
 

@@ -129,7 +129,8 @@ export class Sandbox {
     // A reply can arrive after the caller canceled: a custom fetch may ignore
     // the signal, and the signal can abort while the reply is decoded. Reject
     // with the cancellation instead of caching a reply that the caller no
-    // longer waits for. This also stops a `waitUntilStable()` poll.
+    // longer waits for. This also stops a `waitUntilStable()` poll. The other
+    // lifecycle methods check their replies in the same way.
     signal?.throwIfAborted();
     return this.#keep(res.sandbox);
   }
@@ -139,8 +140,10 @@ export class Sandbox {
       signal,
     });
     // Close only after the delete succeeded: a failed delete leaves the
-    // sandbox and its handle usable.
+    // sandbox and its handle usable. An acknowledged delete closes the handle
+    // even when the caller canceled, because the server deletes the sandbox.
     this.#selector.close();
+    signal?.throwIfAborted();
     return this.#keep(res.sandbox);
   }
 
@@ -148,6 +151,7 @@ export class Sandbox {
     const res = await this.#ctx.sandboxes.pauseSandbox(this.#ids(), {
       signal,
     });
+    signal?.throwIfAborted();
     return this.#keep(res.sandbox);
   }
 
@@ -155,12 +159,14 @@ export class Sandbox {
     const res = await this.#ctx.sandboxes.resumeSandbox(this.#ids(), {
       signal,
     });
+    signal?.throwIfAborted();
     return this.#keep(res.sandbox);
   }
 
   /** Takes a snapshot. It returns at once with the snapshot in `CREATING`. */
   async snapshot(signal?: AbortSignal): Promise<Snapshot> {
     const res = await this.#snapshots.createSnapshot(this.#ids(), { signal });
+    signal?.throwIfAborted();
     if (res.snapshot === undefined) {
       throw new OwnSandError("CreateSnapshot returned no snapshot");
     }

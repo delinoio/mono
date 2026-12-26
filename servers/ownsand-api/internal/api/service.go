@@ -46,7 +46,7 @@ const (
 	snapshotObjectsSegment = "/snapshots/"
 )
 
-// DisplayNameSource reads member display names from the delino-accounts
+// DisplayNameSource reads member display names from the Delino Accounts
 // API. A nil source, or an error, gives members without display names.
 type DisplayNameSource interface {
 	DisplayNames(ctx context.Context, userIDs []string) (map[string]string, error)

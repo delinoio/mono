@@ -134,7 +134,7 @@ const e2eInputs = new Set([
 // `packages/ownsand-sdk/` is not an app dependency and stays out.
 export const e2eWorkspacePackages = [
   "apps/gateway/",
-  "oss/byoa/react/",
+  "packages/byoa-react/",
   "packages/delino-auth/",
   "packages/delino-i18n/",
   "packages/delino-ui/",
@@ -172,7 +172,8 @@ const e2eApiDirectories = [
   "cmds/ownsand/",
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
-  "go/",
+  "go/ownsand/",
+  "go/uuidv7/",
   "internal/",
   "packages/delino-auth/",
   "packages/delino-i18n/",
@@ -433,7 +434,7 @@ export function isRustInput(path) {
     rustInputs.has(path) ||
     path.endsWith(".rs") ||
     /(^|\/)Cargo\.(toml|lock)$/.test(path) ||
-    /(^|\/)(src-tauri|tauri-plugin)\//.test(path)
+    /(^|\/)src-tauri\/|^crates\/tauri-plugin-[^/]+\//.test(path)
   );
 }
 
@@ -454,13 +455,34 @@ const delidevBuildInputs = new Set([
 export function isDelidevBuildInput(path) {
   return (
     delidevBuildInputs.has(path) ||
-    // The shared Go packages and the generated protocol of the `byoa` command.
-    (/^(?:internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
+    // The Go packages and the generated protocol of the `byoa` command.
+    (/^(?:go\/byoa|internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
       !path.endsWith("_test.go")) ||
-    (/^(?:apps\/delidev|oss\/byoa)\//.test(path) &&
-      !/\.md$|\.test\.mjs$|_test\.go$/.test(path) &&
-      // The npm packages are not part of the app.
-      !/^oss\/byoa\/(?:react|tauri)\//.test(path))
+    (/^(?:apps\/delidev|cmds\/byoa|crates\/tauri-plugin-byoa)\//.test(path) &&
+      !/\.md$|\.test\.mjs$|_test\.go$/.test(path))
+  );
+}
+
+// The dependency license check: the manifests and lockfiles that select the
+// dependencies of the npm workspace, the root Go module and the Cargo workspace,
+// and the check with its policy, its Apache-2.0 reference text and its workflow.
+const licenseInputs = new Set([
+  ".github/workflows/ci-licenses.yml",
+  "LICENSE-APACHE",
+  "go.mod",
+  "go.sum",
+  "package.json",
+  "pnpm-lock.yaml",
+  "pnpm-workspace.yaml",
+  "scripts/ci/dependency-licenses.json",
+  "scripts/ci/dependency-licenses.mjs",
+]);
+
+export function isLicenseInput(path) {
+  return (
+    licenseInputs.has(path) ||
+    isWorkspaceManifest(path) ||
+    /(^|\/)Cargo\.(toml|lock)$/.test(path)
   );
 }
 
@@ -561,6 +583,7 @@ export function plan(cwd, base, head) {
   const workspace = paths.some(isWorkspaceInput);
   const workflows = paths.some(isWorkflowInput);
   const delidev = paths.some(isDelidevBuildInput);
+  const licenses = paths.some(isLicenseInput);
   return {
     format,
     ...planFixtures(paths),
@@ -572,6 +595,7 @@ export function plan(cwd, base, head) {
     workspace,
     workflows,
     delidev,
+    licenses,
   };
 }
 
@@ -658,6 +682,7 @@ export function main(env = process.env, cwd) {
     // The app builds use macOS and Windows runners, so they follow the rule of
     // the platform jobs below.
     delidev: scheduled || (diffPlan.delidev && !mainPush),
+    licenses: diffPlan.licenses || mainPush,
     goPlatforms: scheduled || (diffPlan.go && !mainPush),
     rustPlatforms: scheduled || (diffPlan.rust && !mainPush),
     flakyTest: runners.length > 0,
@@ -690,6 +715,7 @@ export function main(env = process.env, cwd) {
     workspaceReason: reasonOf(diffPlan.workspace),
     workflowsReason: reasonOf(diffPlan.workflows),
     delidevReason: platformReasonOf(diffPlan.delidev),
+    licensesReason: reasonOf(diffPlan.licenses),
     goPlatformsReason: platformReasonOf(diffPlan.go),
     rustPlatformsReason: platformReasonOf(diffPlan.rust),
   };

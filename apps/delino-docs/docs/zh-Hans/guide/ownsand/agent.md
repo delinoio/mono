@@ -36,7 +36,7 @@
 
 ### status
 
-`status` 读取本地文件，因此即使服务未运行也能使用。`Connection` 行显示其数据的时间戳。Linux 设备上的输出如下所示：
+`status` 读取本地文件，因此即使服务未运行也能使用。`Connection` 行显示其数据的记录时间。Linux 设备上的输出如下所示：
 
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
@@ -83,7 +83,7 @@ Snapshots: 1
 | 代理日志 | systemd 日志                                | `/Library/Logs/ownsand-agent.log`                      | 代理数据目录中的 `agent.log`   |
 | 服务     | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | 服务 `ownsand-agent`           |
 
-代理数据包含设备密钥、沙箱磁盘、快照和基础镜像。只有 root（在 Windows 上为 `SYSTEM` 和管理员）可以读取这些数据。请勿备份 `identity.json` 并将其恢复到另一台机器上：两台机器不能共用一个设备身份。
+代理数据包含设备密钥、沙箱磁盘、快照和基础镜像。只有 root（在 Windows 上为 `SYSTEM` 和管理员）可以读取这些数据。两台机器不能共用一个设备身份，因此请勿备份 `identity.json` 并将其恢复到另一台机器上。
 
 日志采用 JSON 格式，不包含命令、命令输出、文件内容或凭据。
 

@@ -1,24 +1,24 @@
 # Users and access
 
-People and programs manage the gateway with accounts of the installation. These accounts are local to your installation. They are not Delino accounts.
+People and programs manage the gateway with accounts that are local to your installation. They are not Delino accounts.
 
 ## Scopes
 
-- The **installation owner** is the account that `bootstrap` created. Only this account can create organizations, create recovery tokens, see the audit log of the complete installation and see the Hybrid status. You cannot transfer this position.
+- The **installation owner** is the account that `bootstrap` created. Only this account can create organizations, create recovery tokens, see the audit log of the whole installation and see the Hybrid status. You cannot transfer this role.
 - An **organization** contains teams, and a **team** contains workspaces.
-- You assign a role on an organization or on a team. A role on an organization applies to all its teams. If a person also has a role on the team, the role on the team applies there.
+- You assign a role on an organization or a team. A role on an organization applies to all its teams. If a person also has a role on a team, the team role applies there.
 
 A workspace has no roles of its own. To separate access, use a different team.
 
 ## Roles {#roles}
 
-| Permission     | `viewer` | `member` | `admin` | `owner` | Allows                                                                                                   |
-| -------------- | -------- | -------- | ------- | ------- | -------------------------------------------------------------------------------------------------------- |
-| `view`         | Yes      | Yes      | Yes     | Yes     | Read the configuration, requests, usage and health.                                                      |
-| `use`          | No       | Yes      | Yes     | Yes     | Own a virtual key that works, simulate, use the Playground, start runs.                                  |
-| `manage`       | No       | No       | Yes     | Yes     | Change aliases, policies, virtual keys, models and alerts. Read the audit log.                           |
-| `manage_keys`  | No       | No       | Yes     | Yes     | Change providers and provider keys, connect own accounts and change own pools, make and restore backups. |
-| `manage_roles` | No       | No       | Yes     | Yes     | Invite people and assign roles.                                                                          |
+| Permission     | `viewer` | `member` | `admin` | `owner` | Allows                                                                                                                |
+| -------------- | -------- | -------- | ------- | ------- | --------------------------------------------------------------------------------------------------------------------- |
+| `view`         | Yes      | Yes      | Yes     | Yes     | View the configuration, requests, usage and health.                                                                   |
+| `use`          | No       | Yes      | Yes     | Yes     | Own a working virtual key, run simulations, use the Playground and start runs.                                        |
+| `manage`       | No       | No       | Yes     | Yes     | Change aliases, policies, virtual keys, models and alerts. Read the audit log.                                        |
+| `manage_keys`  | No       | No       | Yes     | Yes     | Change providers and provider keys, connect your own accounts, change your own pools, and create and restore backups. |
+| `manage_roles` | No       | No       | Yes     | Yes     | Invite people and assign roles.                                                                                       |
 
 An admin can assign only the roles `viewer` and `member`. An owner can assign all roles. You cannot change your own role, and an organization must keep at least one owner.
 
@@ -35,9 +35,9 @@ printf '%s\n' '{"Name":"Staging","Team":"<team-id>"}' |
   delino-gateway rpc workspace.create --input -
 ```
 
-A new team contains a workspace with the name `Default`. In this version, you cannot rename or delete an organization, a team or a workspace.
+A new team contains a workspace named `Default`. In this version, you cannot rename or delete an organization, a team or a workspace.
 
-To work in another workspace, select it in the **Workspace** list of the console, or set `DELINO_GATEWAY_WORKSPACE` or `--workspace`.
+To work in another workspace, select it in the **Workspace** list in the console, or set `DELINO_GATEWAY_WORKSPACE` or `--workspace`.
 
 ## Invite a person
 
@@ -48,14 +48,14 @@ To work in another workspace, select it in the **Workspace** list of the console
      delino-gateway rpc invite --input - --json
    ```
 
-2. The result contains an invitation token that starts with `dgi_`. The gateway sends no email. Give the token to the person through a private channel.
+2. The result contains an invitation token that starts with `dgi_`. The gateway sends no email. Give the token to the person over a private channel.
 3. Within 24 hours, the person opens the console, selects **Accept an invitation token**, and enters the token and a password of at least 12 characters.
 
 An invitation works only for an email address that has no account. For a person who already has one, assign a role instead.
 
 ## Change or remove a role
 
-In the **Members & Roles** tab, use **Assign role**, **Transfer** or **Remove role** in the row of the person. With the CLI:
+In the **Members & Roles** tab, use **Assign role**, **Transfer** or **Remove role** in the person's row. With the CLI:
 
 ```bash
 printf '%s\n' '{"User":"<user-id>","Scope":"<team-id>","Role":"admin"}' |
@@ -66,7 +66,7 @@ printf '%s\n' '{"User":"<user-id>","Scope":"<team-id>"}' |
 
 `team.transfer` moves a person to another team in one step. It needs `User`, the current team in `Scope`, the new team in `Team`, and `Role`. It fails if the person also has a role on the organization or already has access to the new team.
 
-When a person loses the `use` permission, the virtual keys that the person owns stop. Issue new keys with another owner before you remove the role.
+When a person loses the `use` permission, the virtual keys that they own stop working. Issue new keys with another owner before you remove the role.
 
 ## Service accounts {#service-accounts}
 
@@ -84,43 +84,43 @@ Use a service account for CI, automation, [AI agents](/guide/gateway/ai-agents) 
    ```
 
 2. Copy the token, which starts with `dgsa_`. The gateway does not show it again.
-3. Supply it to the program as `DELINO_GATEWAY_TOKEN`, together with `DELINO_GATEWAY_WORKSPACE`.
+3. Pass it to the program as `DELINO_GATEWAY_TOKEN`, together with `DELINO_GATEWAY_WORKSPACE`.
 
-- `Permissions` can contain `view`, `use`, `manage` and `manage_keys`, if the role has them and you have them. Select only what the program needs. A service account cannot manage people, roles, teams, workspaces, sessions or other service accounts.
-- The service account belongs to you. If you lose a permission, it also loses it.
+- `Permissions` can contain `view`, `use`, `manage` and `manage_keys`, if both the role and you have them. Include only what the program needs. A service account cannot manage people, roles, teams, workspaces, sessions or other service accounts.
+- The service account belongs to you. If you lose a permission, the service account loses it too.
 - `Scope` is the ID of an organization, a team or one workspace.
-- `ExpiresAt` is optional: a time such as `2027-01-31T00:00:00Z`, at most 365 days away. Without it, the token has no end date. `identity.list` shows the end date.
-- You cannot rotate the token. To replace it, create a new service account, change the program and revoke the old one with `service.revoke` and its `ID`. Virtual keys that the old account owns stop at the same time.
+- `ExpiresAt` is optional: a time such as `2027-01-31T00:00:00Z`, at most 365 days away. Without it, the token does not expire. `identity.list` shows the expiration date.
+- You cannot rotate the token. To replace it, create a new service account, update the program and revoke the old one with `service.revoke` and its `ID`. Virtual keys that the old account owns stop working at the same time.
 
 ## Sessions and passwords
 
-- A personal session lasts 12 hours. A reload of the console page does not extend it. After a sign-in with a password, the console keeps the session during a reload. After an invitation, a password reset or an OIDC sign-in, a reload opens the sign-in page again.
-- The **My sessions** tab lists your sessions. Select **Revoke** to stop one. The CLI actions are `session.list` and `session.revoke`.
-- You cannot change a password directly. The installation owner creates a recovery token with **Recover** or `recover`, and the token starts with `dgr_`. Within 15 minutes, the person selects **Reset password with recovery token** on the sign-in page. The reset ends all sessions of the person, and removes the OIDC link. After it, the person must [confirm the own accounts](/guide/gateway/account-pools#manage) again.
-- The installation owner can create a recovery token also for the own account, while signed in. Without a session and without the password, there is no recovery. Keep this password in a password manager.
+- A personal session lasts 12 hours. Reloading the console page does not extend it. If you signed in with a password, the console keeps the session when you reload. After an invitation, a password reset or an OIDC sign-in, reloading opens the sign-in page again.
+- The **My sessions** tab lists your sessions. Select **Revoke** to end one. The CLI actions are `session.list` and `session.revoke`.
+- You cannot change a password directly. The installation owner creates a recovery token with **Recover** or `recover`, which starts with `dgr_`. Within 15 minutes, the person selects **Reset password with recovery token** on the sign-in page. The reset ends all of the person's sessions and removes the OIDC link. Afterward, the person must [confirm their own accounts](/guide/gateway/account-pools#manage) again.
+- While signed in, the installation owner can also create a recovery token for their own account. Without a session or the password, recovery is not possible. Keep this password in a password manager.
 
 ## Sign in with OpenID Connect {#oidc}
 
-The operator can permit sign-in with an ID token of your identity provider:
+The operator can allow sign-in with an ID token from your identity provider:
 
-1. Set `OIDC_ISSUER` to the HTTPS issuer, and `OIDC_CLIENT_ID` to the client ID, on every gateway process. Restart the gateway.
-2. Each person signs in with the password once, and links the account: in **My sessions**, select **Link OIDC** and paste an ID token. The CLI action is `oidc.link`.
+1. Set `OIDC_ISSUER` to the HTTPS issuer, and `OIDC_CLIENT_ID` to the client ID, on every gateway process, and restart the gateway.
+2. Each person signs in once with their password and links the account: in **My sessions**, select **Link OIDC** and paste an ID token. The CLI action is `oidc.link`.
 3. After that, the person can select **OIDC** on the sign-in page and paste a new ID token. The CLI action is `oidc.login`.
 
-The token must be for this client ID only, and must contain a verified email address that is the same as the address of the account. The gateway has no redirect to the identity provider: you must get the ID token yourself. OIDC does not create accounts.
+The token must be for this client ID only, and must contain a verified email address that matches the account's address. The gateway does not redirect to the identity provider, so you must get the ID token yourself. OIDC does not create accounts.
 
 ## Audit log {#audit}
 
-The gateway records each management operation, also the read operations and the refused ones, with the time, the actor, the action, the target, the outcome and the request ID. It does not record the input.
+The gateway records every management operation, including read operations and refused ones, with the time, the actor, the action, the target, the outcome and the request ID. It does not record the input.
 
 - In the console, open **Health**, and then **Audit log**. With the CLI, use `audit.list`. You need the `manage` permission.
-- For the complete installation, the installation owner uses `audit.list` without a workspace:
+- For the whole installation, the installation owner uses `audit.list` without a workspace:
 
   ```bash
   env -u DELINO_GATEWAY_WORKSPACE delino-gateway rpc audit.list --json
   ```
 
-The gateway keeps the entries for 365 days. The [`AUDIT_TTL` setting](/guide/gateway/settings) changes this time.
+The gateway keeps the entries for 365 days. Use the [`AUDIT_TTL` setting](/guide/gateway/settings) to change this period.
 
 ## Next steps
 

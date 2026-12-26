@@ -15,7 +15,7 @@ import (
 )
 
 // TestLinkCallBudget checks the dispatch admission rule: a call is admitted
-// only when it, and the time that delino-accounts can still need after the
+// only when it, and the time that Delino Accounts can still need after the
 // client gave up, end before the persisted call deadline.
 func TestLinkCallBudget(t *testing.T) {
 	t.Parallel()

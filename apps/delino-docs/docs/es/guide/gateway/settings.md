@@ -1,27 +1,27 @@
 # Referencia de ajustes
 
-El servidor lee sus ajustes de las variables de entorno al iniciarse. Usa los mismos valores en todos los procesos de una instalación y reinicia los procesos después de cada cambio. Las variables de la herramienta de línea de comandos se encuentran en la [referencia de comandos](/es/guide/gateway/cli).
+El servidor lee sus ajustes de las variables de entorno al iniciarse. Use los mismos valores en todos los procesos de una instalación y reinicie los procesos después de cada cambio. Las variables de la herramienta de línea de comandos se encuentran en la [referencia de comandos](/es/guide/gateway/cli).
 
-Los ajustes de un espacio de trabajo, como los alias y los presupuestos, no son variables de entorno. Consulta [Configuración del espacio de trabajo](/es/guide/gateway/configuration).
+Los ajustes de un espacio de trabajo, como los alias y los presupuestos, no son variables de entorno. Consulte [Configuración del espacio de trabajo](/es/guide/gateway/configuration).
 
 ## Servidor
 
 | Variable                                       | Valor predeterminado          | Descripción                                                                                                                                                        |
 | ---------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DATABASE_URL`                                 | Obligatoria                   | URL de conexión a PostgreSQL. Para un servidor remoto, añade `sslmode=verify-full`.                                                                                |
+| `DATABASE_URL`                                 | Obligatoria                   | URL de conexión a PostgreSQL. Para un servidor remoto, añada `sslmode=verify-full`.                                                                                |
 | `MASTER_KEY`                                   | Obligatoria                   | [Clave de instalación](/es/guide/gateway/installation#master-key): 32 bytes aleatorios en Base64.                                                                  |
 | `ADDR`                                         | `127.0.0.1:8080`              | Dirección de escucha. La imagen del contenedor establece `:8080`.                                                                                                  |
 | `REQUEST_TTL`                                  | `720h`                        | Tiempo de retención de los detalles de las solicitudes y las trazas de ejecución.                                                                                  |
-| `USAGE_TTL`                                    | `8760h`                       | Tiempo de retención de los registros de uso, los estados de cuenta y las alertas de presupuesto.                                                                   |
+| `USAGE_TTL`                                    | `8760h`                       | Tiempo de retención de los registros de uso, los extractos y las alertas de presupuesto.                                                                           |
 | `AUDIT_TTL`                                    | `8760h`                       | Tiempo de retención del registro de auditoría.                                                                                                                     |
 | `IDEMPOTENCY_TTL`                              | `24h`                         | Tiempo de retención de una [`Idempotency-Key`](/es/guide/gateway/inference-api#idempotency) una vez finalizada la solicitud.                                       |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | Desactivado                   | [Inicio de sesión con OpenID Connect](/es/guide/gateway/access#oidc). Define ambas variables. El emisor debe usar HTTPS y estar disponible al iniciar el servidor. |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | Desactivado                   | [Inicio de sesión con OpenID Connect](/es/guide/gateway/access#oidc). Defina ambas variables. El emisor debe usar HTTPS y estar disponible al iniciar el servidor. |
 | `SECRET_STORES`                                | Ninguno                       | Matriz JSON de [almacenes de secretos](#secret-stores).                                                                                                            |
 | `WEBHOOKS`                                     | Ninguno                       | Matriz JSON de [destinos de webhooks](#webhooks).                                                                                                                  |
 | `STOP_ATTEMPTS`                                | `1`                           | Número de intentos de entrega de la notificación de detención de una [ejecución de agente](/es/guide/gateway/agent-runs#stop), de 1 a 20.                          |
 | `OPENAI_BILLING`                               | Ninguno                       | Matriz JSON para la [importación de costes de OpenAI](/es/guide/gateway/usage#openai-billing).                                                                     |
-| `MODELS_DEV_URL`                               | `https://models.dev/api.json` | Origen del [catálogo de modelos](/es/guide/gateway/providers#models) diario. Indica la URL HTTPS de una réplica, u `off` para detener la descarga.                 |
-| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | Desactivada                   | Conexión a [Gateway Cloud](/es/guide/gateway/cloud#hybrid). Define las tres variables.                                                                             |
+| `MODELS_DEV_URL`                               | `https://models.dev/api.json` | Origen del [catálogo de modelos](/es/guide/gateway/providers#models) diario. Indique la URL HTTPS de una réplica, u `off` para detener la descarga.                |
+| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | Desactivada                   | Conexión a [Gateway Cloud](/es/guide/gateway/cloud#hybrid). Defina las tres variables.                                                                             |
 
 Los valores de retención son duraciones de Go con las unidades `h`, `m` y `s`, como `720h`. Los días no son una unidad válida. La puerta de enlace conserva las solicitudes activas y pendientes de liquidación durante más tiempo del indicado.
 
@@ -34,11 +34,11 @@ Los valores de retención son duraciones de Go con las unidades `h`, `m` y `s`, 
 | `OTEL_EXPORTER_OTLP_ENDPOINT`        | URL base de un recopilador OTLP/HTTP.                            |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | URL completa para las trazas. Tiene prioridad sobre la URL base. |
 
-La puerta de enlace solo exporta trazas y únicamente si se ha definido una de estas variables. La URL no puede contener un nombre de usuario, una cadena de consulta ni un fragmento. Para obtener métricas, recopila los datos de [`/metrics`](/es/guide/gateway/monitoring#metrics).
+La puerta de enlace solo exporta trazas y únicamente si se ha definido una de estas variables. La URL no puede contener un nombre de usuario, una cadena de consulta ni un fragmento. Para obtener métricas, recopile los datos de [`/metrics`](/es/guide/gateway/monitoring#metrics).
 
 ## Almacenes de secretos {#secret-stores}
 
-`SECRET_STORES` registra los secretos que la puerta de enlace puede leer o escribir. La API de gestión solo acepta el nombre de una entrada, nunca una dirección ni una ruta.
+`SECRET_STORES` registra los secretos que la puerta de enlace puede leer o escribir. La API de administración solo acepta el nombre de una entrada, nunca una dirección ni una ruta.
 
 ```json
 [
@@ -74,7 +74,7 @@ La puerta de enlace solo exporta trazas y únicamente si se ha definido una de e
 | `azure`     | `Vault`, el nombre de Key Vault.                                                                                                |
 
 - La puerta de enlace usa el token tal cual y no lo renueva. Si el token tiene una vigencia corta, otro proceso debe proporcionar uno nuevo y reiniciar la puerta de enlace.
-- Usa una identidad que solo tenga permisos de lectura para `provider` y otra que solo tenga permisos de escritura para `delivery`.
+- Use una identidad que solo tenga permisos de lectura para `provider` y otra que solo tenga permisos de escritura para `delivery`.
 - Una sola entrada incorrecta inutiliza todas las entradas. El servidor se inicia de todos modos y cada intento de usar una referencia falla.
 
 ## Destinos de webhooks {#webhooks}
@@ -93,10 +93,10 @@ La puerta de enlace solo exporta trazas y únicamente si se ha definido una de e
 ```
 
 - `URL` debe usar HTTPS. El valor de `Name` es único en el espacio de trabajo.
-- `Secret` se usa para firmar los eventos. Debe tener al menos 32 bytes. Créalo con `openssl rand -hex 32`.
-- Esta variable contiene secretos, por lo que debes proporcionarla desde un gestor de secretos.
+- `Secret` se usa para firmar los eventos. Debe tener al menos 32 bytes. Créelo con `openssl rand -hex 32`.
+- Esta variable contiene secretos, por lo que usted debe proporcionarla desde un gestor de secretos.
 
-Un valor incorrecto no impide que el servidor se inicie. El error aparece al guardar una regla de alerta que usa el destino.
+Un valor incorrecto no impide que el servidor se inicie. El error aparece al guardar una regla de alerta que usa ese destino.
 
 ## Ajustes incorrectos
 

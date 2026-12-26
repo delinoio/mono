@@ -4,7 +4,7 @@ O gateway aceita as APIs HTTP nativas dos provedores em seu próprio endereço. 
 
 ## Autenticação
 
-Envie exatamente uma chave virtual, em um destes locais:
+Envie uma única chave virtual, em um destes locais:
 
 - `Authorization: Bearer <virtual-key>`
 - `X-Api-Key: <virtual-key>`, para clientes da Anthropic
@@ -39,7 +39,7 @@ O gateway encaminha a solicitação em seu formato nativo. Consulte a documenta�
 
 - Envie o alias no campo `model`. No Gemini, o alias fica na URL: `/v1beta/models/<alias>:generateContent`.
 - Se o espaço de trabalho tiver um `DefaultAlias`, estes caminhos funcionarão sem especificar um modelo: `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` e `/v1/audio/speech`. Sem um alias padrão, a solicitação recebe o status 400.
-- As operações que não especificam um modelo usam as rotas do alias padrão. Alguns exemplos são `GET /v1/models`, arquivos e lotes. Defina um `DefaultAlias` na [configuração do espaço de trabalho](/pt-BR/guide/gateway/configuration#settings) antes de usá-las.
+- As operações que não especificam um modelo, como `GET /v1/models`, arquivos e lotes, usam as rotas do alias padrão. Defina um `DefaultAlias` na [configuração do espaço de trabalho](/pt-BR/guide/gateway/configuration#settings) antes de usá-las.
 - `GET /v1/models` retorna a lista de modelos do provedor associado ao alias padrão. Não lista os aliases.
 
 Se o corpo de uma solicitação do Gemini repetir o modelo, o valor deverá ser `models/<alias>`. O gateway permite esse campo apenas em `embedContent`, nos itens de `batchEmbedContents` e em `generateContentRequest` de `countTokens`.
@@ -124,7 +124,7 @@ Envie uma `Idempotency-Key` exclusiva para cada solicitação lógica. Assim, o 
 | O resultado da primeira solicitação é incerto | 409 `uncertain`                                                                                                  |
 | A solicitação é diferente                     | 409 `idempotency_conflict`                                                                                       |
 
-O `X-Request-ID` da segunda resposta é o ID da primeira solicitação, exceto em caso de conflito. O gateway mantém a chave por 24 horas após o término da solicitação. Se o resultado da solicitação for incerto, a chave será mantida até que você [acerte as contas da solicitação](/pt-BR/guide/gateway/usage#settle). A chave também se aplica às chamadas recusadas pelo provedor, portanto use uma nova chave para uma nova tentativa.
+O `X-Request-ID` da segunda resposta é o ID da primeira solicitação, exceto em caso de conflito. O gateway mantém a chave por 24 horas após o término da solicitação. Se o resultado da solicitação for incerto, a chave será mantida até que você [liquide a solicitação](/pt-BR/guide/gateway/usage#settle). A chave também se aplica às chamadas recusadas pelo provedor, portanto use uma nova chave para uma nova tentativa.
 
 ## Arquivos, lotes, vídeos e respostas armazenadas {#resources}
 

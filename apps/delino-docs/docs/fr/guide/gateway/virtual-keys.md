@@ -6,7 +6,7 @@ Pour émettre, renouveler ou dériver une clé, vous devez disposer des autorisa
 
 ## Émettre une clé
 
-Dans la console, ouvrez **Clés virtuelles** et sélectionnez **Émettre une clé virtuelle**. Saisissez un nom et les limites facultatives, puis sélectionnez **Émettre une clé virtuelle**.
+Dans la console, ouvrez **Clés virtuelles** et sélectionnez **Émettre une clé virtuelle**. Saisissez un nom et, si vous le souhaitez, des limites, puis sélectionnez **Émettre une clé virtuelle**.
 
 Avec la CLI :
 
@@ -19,18 +19,18 @@ printf '%s\n' '{
 }' | delino-gateway rpc key.issue --input - --json
 ```
 
-Le résultat contient `KeyID`, `VersionID` et `Token`. La passerelle ne conserve qu’une empreinte du jeton. Copiez donc le jeton dès maintenant. Le jeton commence par `dgv_`.
+Le résultat contient `KeyID`, `VersionID` et `Token`. La passerelle ne conserve qu’une empreinte du jeton, copiez-le donc dès maintenant. Le jeton commence par `dgv_`.
 
-| Champ       | Libellé dans la console                   | Signification                                                                           |
-| ----------- | ----------------------------------------- | --------------------------------------------------------------------------------------- |
-| `Name`      | **Nom**                                   | Un nom lisible par les utilisateurs.                                                    |
-| `Owner`     | **ID du compte de service**               | Utilisateur ou compte de service propriétaire de la clé. Par défaut, vous.              |
-| `ExpiresAt` | **Expiration**                            | Fin de validité, au format RFC 3339. Par défaut, aucune date de fin.                    |
-| `Models`    | **Modèles séparés par des virgules**      | Modèles autorisés.                                                                      |
-| `Providers` | **Fournisseurs séparés par des virgules** | Fournisseurs autorisés.                                                                 |
-| `Requests`  | **Plafond de requêtes**                   | Nombre maximal de requêtes sur toute la durée de vie de la clé.                         |
-| `Tokens`    | **Plafond de jetons**                     | Nombre maximal de jetons sur toute la durée de vie de la clé.                           |
-| `MicroUSD`  | **Budget en micro-USD**                   | Coût maximal sur toute la durée de vie de la clé. 1 USD équivaut à 1 000 000 micro-USD. |
+| Champ       | Libellé dans la console                    | Signification                                                                           |
+| ----------- | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| `Name`      | **Nom**                                    | Un nom pour la reconnaître.                                                             |
+| `Owner`     | **ID du compte de service**                | Utilisateur ou compte de service propriétaire de la clé. Par défaut, vous.              |
+| `ExpiresAt` | **Expiration**                             | Fin de validité, au format RFC 3339. Par défaut, la clé n’expire pas.                   |
+| `Models`    | **Modèles, séparés par des virgules**      | Modèles autorisés.                                                                      |
+| `Providers` | **Fournisseurs, séparés par des virgules** | Fournisseurs autorisés.                                                                 |
+| `Requests`  | **Plafond de requêtes**                    | Nombre maximal de requêtes sur toute la durée de vie de la clé.                         |
+| `Tokens`    | **Plafond de tokens**                      | Nombre maximal de jetons sur toute la durée de vie de la clé.                           |
+| `MicroUSD`  | **Budget en micro-USD**                    | Coût maximal sur toute la durée de vie de la clé. 1 USD équivaut à 1 000 000 micro-USD. |
 
 - `Models` compare l’ID du modèle chez le fournisseur, et non le nom de l’alias. Une clé dont la liste contient le nom de l’alias ne peut pas utiliser cet alias.
 - Si vous omettez `Models` ou `Providers`, la clé n’ajoute aucune restriction. Une liste vide n’autorise rien.
@@ -38,7 +38,7 @@ Le résultat contient `KeyID`, `VersionID` et `Token`. La passerelle ne conserve
 
 Une clé fonctionne uniquement tant que son propriétaire dispose de l’autorisation `use` dans l’espace de travail. Si le propriétaire quitte l’équipe, les requêtes effectuées avec la clé reçoivent le code d’état 403. Pour les applications, utilisez un [compte de service](/fr/guide/gateway/access#service-accounts) comme propriétaire. Le compte de service doit disposer de l’autorisation `use`.
 
-Pour utiliser vos [propres comptes](/fr/guide/gateway/account-pools), créez et renouvelez la clé vous-même. Si une autre personne a créé, renouvelé ou dérivé la clé pour vous, celle-ci ne peut pas les utiliser.
+Pour utiliser vos [propres comptes](/fr/guide/gateway/account-pools), émettez et renouvelez la clé vous-même. Si une autre personne a émis, renouvelé ou dérivé la clé pour vous, celle-ci ne peut pas les utiliser.
 
 ## Modifier une clé
 
@@ -49,13 +49,13 @@ printf '%s\n' '{"KeyID":"<key-id>","MicroUSD":80000000}' |
   delino-gateway rpc key.update --input -
 ```
 
-Les champs omis conservent leur valeur. La passerelle vérifie les nouvelles valeurs lors de la requête suivante. Vous ne pouvez pas modifier une clé révoquée, expirée ou éphémère.
+Les champs omis conservent leur valeur. Les nouvelles valeurs s’appliquent dès la requête suivante. Vous ne pouvez pas modifier une clé révoquée, expirée ou éphémère.
 
 Pour définir des limites de débit, des règles d’accès et des règles de contenu propres à une clé, configurez une [politique de clé](/fr/guide/gateway/policies).
 
 ## Renouveler une clé {#rotate}
 
-Le renouvellement crée un nouveau jeton pour la même clé. L’ID de la clé, les limites et la consommation enregistrée sont conservés.
+Le renouvellement crée un nouveau jeton pour la même clé. L’ID de la clé, les limites et l’utilisation enregistrée sont conservés.
 
 1. Sur la ligne de la clé, sélectionnez **Renouveler**. Saisissez une durée de chevauchement en secondes, pendant laquelle l’ancien jeton fonctionne également. Avec la CLI :
 
@@ -80,7 +80,7 @@ printf '%s\n' '{"KeyID":"<key-id>","VersionID":"<old-version-id>"}' |
 
 La passerelle peut renouveler une clé à une heure donnée et écrire le nouveau jeton dans un coffre de secrets. L’opérateur enregistre la destination dans le [paramètre `SECRET_STORES`](/fr/guide/gateway/settings#secret-stores) en indiquant `delivery` comme finalité.
 
-Dans la console, sélectionnez **Inspecter** sur la ligne de la clé, puis **Planifier un renouvellement**. Avec la CLI :
+Dans la console, sélectionnez **Examiner** sur la ligne de la clé, puis **Planifier la rotation**. Avec la CLI :
 
 ```bash
 printf '%s\n' '{
@@ -101,7 +101,7 @@ printf '%s\n' '{
 | `failed`      | La transmission a échoué. L’ancien jeton fonctionne toujours, mais pas le nouveau.                                                    |
 | `cancelled`   | Quelqu’un a annulé le renouvellement ou la clé n’était plus active.                                                                   |
 
-La passerelle n’envoie jamais deux fois le même jeton. Après un échec (`failed`), corrigez le problème du coffre et planifiez un nouveau renouvellement. Si l’état reste `unconfirmed`, annulez d’abord le renouvellement avec **Annuler le renouvellement** ou `key.cancel`. La valeur enregistrée dans le coffre n’est alors pas valide : renouvelez la clé et enregistrez le nouveau jeton.
+La passerelle n’envoie jamais deux fois le même jeton. Après un échec (`failed`), corrigez le problème du coffre et planifiez un nouveau renouvellement. Si l’état reste `unconfirmed`, annulez d’abord le renouvellement avec **Annuler la rotation** ou `key.cancel`. La valeur enregistrée dans le coffre n’est alors plus valide, renouvelez donc la clé et enregistrez le nouveau jeton.
 
 ## Révoquer une clé
 
@@ -111,13 +111,13 @@ Sur la ligne de la clé, sélectionnez **Révoquer**. Avec la CLI :
 printf '%s\n' '{"KeyID":"<key-id>"}' | delino-gateway rpc key.revoke --input -
 ```
 
-Tous les jetons de la clé et toutes ses clés éphémères cessent immédiatement de fonctionner et renvoient le code d’état 401. La révocation est irréversible. La clé reste dans la liste et ses données de consommation restent disponibles.
+Tous les jetons de la clé et toutes ses clés éphémères cessent immédiatement de fonctionner et reçoivent le code d’état 401. La révocation est irréversible. La clé reste dans la liste et ses données d’utilisation restent disponibles.
 
 ## Clés éphémères {#ephemeral}
 
-Une clé éphémère est une clé enfant d’une clé virtuelle. Pour une tâche de courte durée, fournissez-lui cette clé plutôt que la clé parente. Son jeton commence par `dge_`.
+Une clé éphémère est une clé enfant d’une clé virtuelle. Donnez-la à une tâche de courte durée plutôt que la clé parente. Son jeton commence par `dge_`.
 
-Dans la console, sélectionnez **Inspecter** sur la ligne de la clé, puis **Émettre une clé éphémère**. Avec la CLI :
+Dans la console, sélectionnez **Examiner** sur la ligne de la clé, puis **Émettre une clé éphémère**. Avec la CLI :
 
 ```bash
 printf '%s\n' '{
@@ -129,7 +129,7 @@ printf '%s\n' '{
 
 - `ExpiresAt` est obligatoire et ne peut pas être postérieur à la date d’expiration de la clé parente.
 - La clé enfant ne peut pas autoriser davantage de modèles ou de fournisseurs que sa clé parente.
-- La consommation de la clé enfant est également comptabilisée dans les limites de la clé parente.
+- L’utilisation de la clé enfant est également comptabilisée dans les limites de la clé parente.
 - Avec un `RunID`, la clé ne fonctionne que pour une seule [exécution d’agent](/fr/guide/gateway/agent-runs).
 - Vous ne pouvez pas modifier ou renouveler une clé éphémère, ni en dériver une autre clé. Vous pouvez la révoquer.
 

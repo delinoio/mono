@@ -1,6 +1,6 @@
 # Tauri 集成
 
-Rust 插件 `tauri-plugin-byoa` 为窗口启动 `byoa` 命令，并在该命令与网页内容之间传递消息。策略由应用的 Rust 代码设置，网页内容无法更改。
+Rust 插件 `tauri-plugin-byoa` 为窗口启动 `byoa` 命令，并在该命令与 Web 内容之间传递消息。策略由应用的 Rust 代码设置，Web 内容无法更改。
 
 如需了解如何创建完整的首个应用，请参阅[快速入门](/zh-Hans/guide/byoa/quickstart)。
 
@@ -33,9 +33,9 @@ tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.
 - 首次构建会下载完整的 `delinoio/mono` 仓库，但 Cargo 只编译该插件及其依赖项。
 - `Cargo.lock` 会记录确切的提交。请将此文件提交到版本库。
 - 如需使用提交而非标签，请将 `tag` 替换为 `rev = "581f3c9ea380c28d94bb4d3b737602476c54aa40"`。这是 `byoa@0.1.0` 对应的提交。
-- 该 crate 的版本为 `0.0.0`。你使用的发行版由标签标明。
+- 该 crate 的版本为 `0.0.0`。您使用的发行版由标签标明。
 
-为网页内容安装 npm 包：
+为 Web 内容安装 npm 包：
 
 ```sh
 npm install --save-exact @tauri-apps/api@3.0.0-alpha.3
@@ -57,7 +57,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 ### 让用户选择目录
 
-请在 Rust 代码中处理目录选择。如果网页内容可以将路径发送给你自定义的命令，它就可以允许使用任意目录。
+请在 Rust 代码中处理目录选择。如果 Web 内容可以将路径发送给您自定义的命令，它就能把任意目录设为允许。
 
 此示例使用对话框插件（`tauri-plugin-dialog = "=3.0.0-alpha.3"`）：
 
@@ -117,7 +117,7 @@ pub fn run() {
 }
 ```
 
-新策略不会影响已建立的连接。目录更改时，请建立新连接。在 React 中，将目录用作提供程序的 `key`：
+新策略不会影响已建立的连接。目录更改时，请建立新连接。在 React 中，将目录用作 Provider 的 `key`：
 
 ```tsx
 import { AgentSetup, ByoaProvider } from "@delino/byoa-react";
@@ -151,11 +151,11 @@ export default function App() {
 }
 ```
 
-随后，React 会移除旧的提供程序，从而停止其运行并关闭连接。新的提供程序则会使用新策略建立连接。
+随后，React 会移除旧的 Provider，从而停止其运行并关闭连接。新的 Provider 则会使用新策略建立连接。
 
 ## 权限
 
-网页内容需要 `byoa:default` 权限。请将其添加到 `src-tauri/capabilities/` 中的某个能力配置文件，例如 `desktop.json`：
+Web 内容需要 `byoa:default` 权限。请将其添加到 `src-tauri/capabilities/` 中的某个能力配置文件，例如 `desktop.json`：
 
 ```json
 {
@@ -192,15 +192,15 @@ export default function App() {
 2. `~/.local/bin` 和 `~/go/bin`。
 3. 在 macOS 和 Linux 上：`/opt/homebrew/bin`、`/usr/local/bin` 和 `/home/linuxbrew/.linuxbrew/bin`。在 Windows 上：`%LOCALAPPDATA%\Microsoft\WinGet\Links`。
 
-发布应用时，请[将 `byoa` 随应用一起分发](/zh-Hans/guide/byoa/distribution)，并设置 `command_path`。这样，应用就会始终使用你测试过的版本。
+发布应用时，请[将 `byoa` 随应用一起分发](/zh-Hans/guide/byoa/distribution)，并设置 `command_path`。这样，应用就会始终使用您测试过的版本。
 
 ## 连接的生命周期
 
 - 每个连接都有自己的 `byoa` 进程。连接归建立它的 WebView 所有，其他 WebView 无法使用该连接。
-- `ByoaProvider` 会建立一个连接，并在 React 移除该提供程序时关闭连接。
+- `ByoaProvider` 会建立一个连接，并在 React 移除该 Provider 时关闭连接。
 - 当 WebView 加载其他页面、其所在窗口关闭或应用退出时，连接也会关闭。
-- 连接关闭时，`byoa` 会取消其运行和登录操作，停止智能体并退出。如果它在 30 秒内未退出，插件会强制终止该进程。应用退出后，`byoa` 最多会在 25 秒内自行停止。
-- 如果 `byoa` 意外终止，正在进行的运行会失败，React 组件会显示 **BYOA 已停止**。点击**再次检查**可建立新连接。BYOA 绝不会自动重复执行某次运行。
+- 连接关闭时，`byoa` 会取消其运行和登录操作，停止智能体并退出。如果它在 30 秒内未退出，插件会强制终止该进程。应用退出后，`byoa` 会在 25 秒内自行停止。
+- 如果 `byoa` 意外终止，正在进行的运行会失败，React 组件会显示 **BYOA stopped**。点击 **Check again** 可建立新连接。BYOA 绝不会自动重试运行。
 
 ## 日志 {#logs}
 
@@ -214,9 +214,9 @@ tracing_subscriber::fmt().init();
 
 ## 不使用 React 的情况下使用插件
 
-`createTauriTransport()` 返回 `@delino/byoa-protocol` 包中的 `Transport`。你可以将其与自己的客户端搭配使用。请参阅[协议与传输](/zh-Hans/guide/byoa/protocol)。
+`createTauriTransport()` 返回 `@delino/byoa-protocol` 包中的 `Transport`。您可以将其与自己的客户端搭配使用。请参阅[协议和传输](/zh-Hans/guide/byoa/protocol)。
 
 ## 后续步骤
 
-- [分发应用](/zh-Hans/guide/byoa/distribution)介绍如何将 `byoa` 添加到安装程序中。
+- [发布应用](/zh-Hans/guide/byoa/distribution)介绍如何将 `byoa` 添加到安装程序中。
 - [React 组件](/zh-Hans/guide/byoa/react-components)介绍了用户界面。

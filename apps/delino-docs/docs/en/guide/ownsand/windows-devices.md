@@ -82,13 +82,13 @@ New-Item -ItemType Directory -Force $images | Out-Null
 Copy-Item .\vmlinux, .\rootfs.ext4 $images
 ```
 
-Enroll the device before you create this folder. The enrollment creates the state directory with the correct access rights.
+Enroll the device before you create this folder, because enrollment creates the state directory with the correct access rights.
 
 To use a full Linux distribution, make a [larger Linux image](/guide/ownsand/larger-linux-image).
 
 ## Add the Windows base image {#windows-base-image}
 
-The agent builds the image from a Windows installation ISO for x64. You supply the ISO. Your organization is responsible for the license terms of Windows. Delino supplies no ISO and no product key.
+The agent builds the image from a Windows installation ISO for x64. You provide the ISO. Your organization is responsible for the license terms of Windows. Delino does not provide an ISO or a product key.
 
 1. On a computer with Git and Go 1.26 or later, build the guest helper from the source of your agent version. In a `bash` shell:
 
@@ -105,7 +105,7 @@ The agent builds the image from a Windows installation ISO for x64. You supply t
    .\ownsand-agent.exe image build --iso C:\iso\windows.iso --edition 2 --guest-binary .\ownsand-guest.exe
    ```
 
-At the end, the command prints `Built the GUEST_OS_WINDOWS base image`. The running agent reports the new image to OwnSand. You do not have to restart it.
+At the end, the command prints `Built the GUEST_OS_WINDOWS base image`. The running agent reports the new image to OwnSand. You do not need to restart it.
 
 | Flag             | Default                                               | Meaning                                         |
 | ---------------- | ----------------------------------------------------- | ----------------------------------------------- |
@@ -117,7 +117,7 @@ At the end, the command prints `Built the GUEST_OS_WINDOWS base image`. The runn
 | `--cpus`         | `2`                                                   | vCPUs of the virtual machine for the build      |
 | `--memory-mib`   | `4096`                                                | Memory of the virtual machine for the build     |
 
-One ISO can contain more than one edition. For example, it can have an edition with a desktop and an edition without one. To list the indexes, mount the ISO and run this command with its drive letter:
+One ISO can contain several editions, for example one with a desktop and one without. To list the indexes, mount the ISO and run this command with its drive letter:
 
 ```powershell
 Get-WindowsImage -ImagePath D:\sources\install.wim
@@ -136,14 +136,14 @@ A Windows sandbox runs commands as `LocalSystem`. A sandbox from an image of a W
 | Read the log         | `Get-Content -Wait $env:ProgramData\ownsand-agent\agent.log` |
 | Read the agent state | `.\ownsand-agent.exe status`                                 |
 
-The service starts with Windows, and it starts again 5 seconds after a failure. If it cannot open its log, it writes an error to the Windows Application event log with the source `ownsand-agent`.
+The service starts with Windows and restarts 5 seconds after a failure. If it cannot open its log, it writes an error to the Windows Application event log with the source `ownsand-agent`.
 
-**Warning:** A stop or restart of the service ends every sandbox on the device. Before planned work, [drain the device](/guide/ownsand/manage-devices#drain).
+**Warning:** Stopping or restarting the service ends every sandbox on the device. Before planned work, [drain the device](/guide/ownsand/manage-devices#drain).
 
 ## Limits
 
-- The disk of a Linux sandbox has at most 2040 GiB.
-- Hyper-V needs an even number of MiB. If you request an odd memory size, OwnSand counts 1 MiB more against the device limit.
+- A Linux sandbox's disk can be at most 2040 GiB.
+- Hyper-V needs a memory size with an even number of MiB. If you request an odd memory size, OwnSand counts 1 MiB more against the device limit.
 - Snapshots of sandboxes on Windows devices contain only the disk, not the memory.
 
 ## Next steps

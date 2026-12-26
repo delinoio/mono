@@ -1,4 +1,4 @@
-# Kommandozeilentool
+# Befehlszeilentool
 
 Mit `ownsand` können Sie Sandboxes über ein Terminal, ein Skript oder einen CI-Job erstellen und verwenden.
 
@@ -136,7 +136,7 @@ Eine Option hat Vorrang vor der zugehörigen Variable. Die Diagnosemeldungen von
 
 - Mit `--format json` gibt die CLI ein einzelnes JSON-Objekt aus. Feldnamen haben die Form `sandbox_id`, Zustände die Form `SANDBOX_STATE_RUNNING`. Große Ganzzahlen wie `memory_mib` sind Zeichenfolgen.
 - Listen enthalten höchstens 50 Einträge, mit `--page-size` bis zu 200. Wenn es weitere Ergebnisse gibt, enthält das JSON-Objekt das Feld `next_page_token`. Im Textformat gibt die CLI `More results: pass --page-token <token>` aus. Übergeben Sie diesen Wert an `--page-token`.
-- Ergebnisse werden auf die Standardausgabe geschrieben. Meldungen und Fehler werden auf die Standardfehlerausgabe geschrieben.
+- Ergebnisse gehen an die Standardausgabe, Meldungen und Fehler an die Standardfehlerausgabe.
 
 Dieses Beispiel löscht alle laufenden Sandboxes mit dem Label `owner=ci` auf der ersten Seite der Liste:
 

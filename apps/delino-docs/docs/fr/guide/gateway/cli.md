@@ -1,6 +1,6 @@
 # Référence des commandes
 
-`delino-gateway` regroupe le serveur et l’outil de gestion dans un seul exécutable. `init` et le champ `ExpiresAt` de `service.create` sont disponibles dans la version 0.3.0. Ces fonctions nécessitent la version 0.4.0 ou une version ultérieure : `setup`, `whoami`, `logout`, les options `--save` et `--token`, les actions relatives à l’examen des tarifs, ainsi que les champs `CachedUSD`, `CacheWriteUSD`, `Tiers` et `Clear`. Ces fonctions nécessitent une version ultérieure à la 0.4.0 : `account`, `mcp`, `skill`, `actions`, ainsi que les actions relatives aux comptes et aux pools.
+`delino-gateway` regroupe le serveur et l’outil de gestion dans un seul exécutable. `init` et le champ `ExpiresAt` de `service.create` ont été ajoutés dans la version 0.3.0. Ces fonctionnalités nécessitent la version 0.4.0 ou une version ultérieure : `setup`, `whoami`, `logout`, les options `--save` et `--token`, les actions relatives à l’examen des tarifs, ainsi que les champs `CachedUSD`, `CacheWriteUSD`, `Tiers` et `Clear`. Ces fonctionnalités nécessitent une version ultérieure à la 0.4.0 : `account`, `mcp`, `skill`, `actions`, ainsi que les actions relatives aux comptes et aux pools.
 
 ## Commandes
 
@@ -9,7 +9,7 @@
 | `delino-gateway serve`                                                 | Démarre le serveur. Lit les [paramètres](/fr/guide/gateway/settings).                                                  |
 | `delino-gateway bootstrap <email>`                                     | Crée le compte propriétaire d’une nouvelle installation, une seule fois. Se connecte directement à la base de données. |
 | `delino-gateway init [<directory>]`                                    | Écrit les fichiers d’une [installation Docker Compose](/fr/guide/gateway/docker-compose).                              |
-| `delino-gateway login <email>`                                         | Ouvre une session personnelle et en affiche les informations.                                                          |
+| `delino-gateway login <email>`                                         | Vous connecte et affiche une session personnelle.                                                                      |
 | `delino-gateway whoami`                                                | Vérifie la [connexion enregistrée](#saved-login) et affiche le compte et l’espace de travail associés.                 |
 | `delino-gateway logout`                                                | Met fin à la session et supprime la connexion enregistrée.                                                             |
 | `delino-gateway rpc <action> [--input <file>]`                         | Exécute une [action de gestion](#actions).                                                                             |
@@ -29,7 +29,7 @@
 | `delino-gateway cloud whoami`                                          | Vérifie la connexion enregistrée à Gateway Cloud.                                                                      |
 | `delino-gateway cloud logout`                                          | Révoque et supprime la connexion enregistrée à Gateway Cloud.                                                          |
 | `delino-gateway cloud rpc <action> [--input <file>]`                   | Exécute une action de gestion dans Gateway Cloud.                                                                      |
-| `delino-gateway cloud register <name>`                                 | Enregistre une installation pour le mode hybride.                                                                      |
+| `delino-gateway cloud register <name>`                                 | Enregistre une installation pour Hybrid.                                                                               |
 | `delino-gateway cloud list`                                            | Répertorie vos installations.                                                                                          |
 | `delino-gateway cloud get <id> [<before-unix>]`                        | Affiche la politique, l’état et l’utilisation d’une installation.                                                      |
 | `delino-gateway cloud publish <id> <expected-version> --input <file>`  | Publie une politique.                                                                                                  |
@@ -38,7 +38,7 @@
 | `delino-gateway version`                                               | Affiche la version.                                                                                                    |
 | `delino-gateway help`                                                  | Affiche la liste des commandes.                                                                                        |
 
-Après une commande, `-h`, `--help` et `--version` affichent uniquement l’aide ou la version. La commande n’est pas exécutée.
+Après une commande, `-h`, `--help` et `--version` affichent uniquement l’aide ou la version, et la commande n’est pas exécutée.
 
 `<client>` est `claude-code`, `codex` ou `opencode`. Pour Gateway Cloud, ajoutez `--cloud` à `setup`, `account`, `mcp` et `mcp install`.
 
@@ -100,7 +100,7 @@ delino-gateway login --token --save --url https://gateway.example.org < <token-f
 - La CLI envoie le jeton uniquement à l’URL pour laquelle vous l’avez enregistré. `DELINO_GATEWAY_TOKEN` est prioritaire sur une connexion enregistrée.
 - `whoami` vérifie la connexion et affiche le serveur, le compte, l’espace de travail et la date d’expiration. Cette commande n’affiche jamais de jeton.
 - `logout` met fin à la session sur le serveur et supprime la connexion enregistrée. Cette commande ne révoque pas le jeton d’un compte de service.
-- `cloud login`, `cloud whoami` et `cloud logout` remplissent les mêmes fonctions pour [Gateway Cloud](/fr/guide/gateway/cloud#sign-in).
+- `cloud login`, `cloud whoami` et `cloud logout` font la même chose pour [Gateway Cloud](/fr/guide/gateway/cloud#sign-in).
 
 ## Conserver une session dans le terminal {#session}
 
@@ -119,7 +119,7 @@ La session expire au bout de 12 heures. `login` sélectionne votre premier espac
 
 - Les résultats sont écrits sur la sortie standard et les erreurs sur la sortie d’erreur standard.
 - Sans `--json`, la sortie commence par le `Request ID` de l’opération et affiche un champ par ligne. Une liste vide affiche `No results.`
-- Si une entrée est incorrecte, l’erreur contient un `message`, le `field` et souvent un `hint`. Le champ est un chemin dans l’entrée, tel que `/Routes/0/Provider`.
+- Si une entrée est incorrecte, l’erreur contient un `message`, le `field` et souvent un `hint`. `field` est un chemin dans l’entrée, tel que `/Routes/0/Provider`.
 - Le code de sortie est 0 en cas de réussite et 1 pour toute erreur.
 - Chaque appel est limité à deux minutes. La commande ne répète jamais un appel.
 
@@ -127,11 +127,11 @@ Si la connexion est interrompue pendant une modification, consultez l’état ac
 
 ## Actions de gestion {#actions}
 
-Envoyez les champs dans un seul objet JSON. Les noms des champs commencent par une majuscule. Une action de liste renvoie toutes les entrées de l’espace de travail. Il n’y a pas de pagination.
+Envoyez les champs dans un seul objet JSON. Les noms des champs commencent par une majuscule. Une action de liste renvoie toutes les entrées de l’espace de travail, sans pagination.
 
 La colonne **Autorisation** indique l’[autorisation](/fr/guide/gateway/access#roles) requise dans l’espace de travail.
 
-La passerelle décrit elle-même ses actions. Les deux commandes utilisent votre [connexion enregistrée](#saved-login) ou `DELINO_GATEWAY_TOKEN`. La première commande répertorie toutes les actions avec leur autorisation, et la seconde affiche le schéma d’entrée et un exemple d’une action :
+La passerelle peut décrire ses propres actions. Les deux commandes utilisent votre [connexion enregistrée](#saved-login) ou `DELINO_GATEWAY_TOKEN`. La première commande répertorie toutes les actions avec leur autorisation, et la seconde affiche le schéma d’entrée et un exemple d’une action :
 
 ```bash
 delino-gateway actions
@@ -271,7 +271,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 | `invalid_argument`    | `invalid_input`           | Action ou champ inconnu, ou valeur non autorisée.                                 |
 | `unauthenticated`     | `authentication_required` | Le jeton est manquant, incorrect ou expiré.                                       |
 | `permission_denied`   | `permission_denied`       | Le rôle ne permet pas l’action ou l’objet appartient à un autre périmètre.        |
-| `already_exists`      | `conflict`                | L’objet existe ou son état ne permet pas la modification.                         |
+| `already_exists`      | `conflict`                | L’objet existe déjà ou son état ne permet pas la modification.                    |
 | `failed_precondition` | `preview_required`        | La confirmation ne correspond pas à l’état actuel.                                |
 | `not_found`           | `resource_unavailable`    | L’objet n’existe pas.                                                             |
 | `unavailable`         | `provider_unavailable`    | Impossible de lire la liste des modèles du fournisseur.                           |

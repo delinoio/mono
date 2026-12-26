@@ -9,8 +9,8 @@ import "google/protobuf/timestamp.proto";
 option go_package = "github.com/delinoio/mono/protos/delino/accounts/v1;accountsv1";
 
 // Billing accounts, their members and email invitations of the
-// delino-accounts API. The owning contract is
-// docs/protos-delino-accounts-api-contract.md.
+// Delino Accounts API. The owning contract is
+// docs/protos-accounts-api-contract.md.
 //
 // Rules for every service of the package `delino.accounts.v1`:
 //
@@ -45,7 +45,7 @@ option go_package = "github.com/delinoio/mono/protos/delino/accounts/v1;accounts
 //   empty `next_page_token` means that no more results exist.
 //   `ListBillingStatusChanges` takes the same `page_size` but polls with
 //   `after_sequence` and `next_sequence` instead of `page_token` and
-//   `next_page_token`; see `docs/protos-delino-accounts-api-contract.md`.
+//   `next_page_token`; see `docs/protos-accounts-api-contract.md`.
 // - For a request that names a billing account, a caller that is not a member
 //   of that account gets `not_found`, also when the account exists, so that
 //   callers cannot discover other billing accounts. A member whose role does

@@ -1,45 +1,45 @@
 # Inicio rápido
 
-En esta guía, añadirás un dispositivo Linux, crearás un sandbox en él y ejecutarás un comando. Para otro sistema operativo, sigue los pasos 1 y 2 de esta guía y luego consulta la página de [dispositivos macOS](/es/guide/ownsand/macos-devices) o [dispositivos Windows](/es/guide/ownsand/windows-devices).
+En esta guía, añadirá un dispositivo Linux, creará un sandbox en él y ejecutará un comando. Para otro sistema operativo, siga los pasos 1 y 2 de esta guía y luego consulte la página de [dispositivos macOS](/es/guide/ownsand/macos-devices) o [dispositivos Windows](/es/guide/ownsand/windows-devices).
 
 ## Antes de empezar
 
-Necesitas:
+Necesita:
 
 - Un equipo Linux con un procesador `amd64` o `arm64`, `systemd`, acceso de administrador (root) y virtualización por hardware. Una máquina virtual en la nube solo funciona si admite la virtualización anidada.
-- Git, Docker y Go 1.26 o posterior para compilar la imagen base. Puedes compilar la imagen en otro equipo y copiarla.
-- Una cuenta de Delino. La crearás al iniciar sesión.
+- Git, Docker y Go 1.26 o posterior para compilar la imagen base. Puede compilar la imagen en otro equipo y copiarla.
+- Una cuenta de Delino. Puede crearla al iniciar sesión.
 
-Comprueba que el equipo permite el acceso a KVM:
+Compruebe que el equipo tiene acceso a KVM:
 
 ```sh
 test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 ```
 
-Ejecuta la comprobación como root. Si no aparece ningún mensaje, habilita la virtualización en el firmware del equipo o en la configuración de su hipervisor.
+Ejecute la comprobación como root. Si no aparece ningún mensaje, habilite la virtualización en el firmware del equipo o en la configuración de su hipervisor.
 
 ## 1. Crear una organización {#create-an-organization}
 
-1. Inicia sesión en la [consola de OwnSand](https://ownsand.delino.io).
-2. Selecciona **Crear organización**, introduce un nombre y selecciona **Crear**. Pasarás a ser el propietario de la organización.
-3. Abre **Configuración** y copia el **ID de la organización**. Lo necesitarás más adelante.
+1. Inicie sesión en la [consola de OwnSand](https://ownsand.delino.io).
+2. Seleccione **Crear organización**, introduzca un nombre y seleccione **Crear**. Pasará a ser el propietario de la organización.
+3. Abra **Configuración** y copie el **ID de la organización**. Lo necesitará más adelante.
 
 ## 2. Vincular una cuenta de facturación {#link-billing}
 
-Las organizaciones nuevas permanecen bloqueadas hasta que se les vincula una cuenta de facturación. Mientras la organización esté bloqueada, no podrás crear tokens de registro ni sandboxes.
+Las organizaciones nuevas permanecen bloqueadas hasta que se les vincula una cuenta de facturación. Mientras la organización esté bloqueada, no podrá crear tokens de registro ni sandboxes.
 
-1. Prepara una [cuenta de facturación](/es/guide/accounts-billing) con una suscripción activa y crédito disponible.
-2. En la consola de OwnSand, abre **Configuración** y luego **Facturación y uso**.
-3. Selecciona **Vincular una cuenta de facturación**, elige la cuenta y selecciona **Vincular**.
+1. Prepare una [cuenta de facturación](/es/guide/accounts-billing) con una suscripción activa y crédito disponible.
+2. En la consola de OwnSand, abra **Configuración** y luego **Facturación y uso**.
+3. Seleccione **Vincular una cuenta de facturación**, elija la cuenta y seleccione **Vincular**.
 
 El mensaje de bloqueo de la parte superior de la consola desaparecerá.
 
 ## 3. Instalar el agente del dispositivo {#install-the-agent}
 
-Sigue estos pasos en el equipo Linux.
+Siga estos pasos en el equipo Linux.
 
-1. Instala `ip` y `nft`. En la mayoría de las distribuciones, se incluyen en los paquetes `iproute2` (o `iproute`) y `nftables`.
-2. Instala [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`. Si el equipo es `arm64`, sustituye `x86_64` por `aarch64`.
+1. Instale `ip` y `nft`. En la mayoría de las distribuciones, se incluyen en los paquetes `iproute2` (o `iproute`) y `nftables`.
+2. Instale [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`. Si el equipo es `arm64`, sustituya `x86_64` por `aarch64`.
 
    ```sh
    curl -fLO https://github.com/firecracker-microvm/firecracker/releases/download/v1.17.0/firecracker-v1.17.0-x86_64.tgz
@@ -47,8 +47,8 @@ Sigue estos pasos en el equipo Linux.
    sudo install -m 0755 release-v1.17.0-x86_64/firecracker-v1.17.0-x86_64 /usr/local/bin/firecracker
    ```
 
-3. Descarga `ownsand-agent-linux-amd64` u `ownsand-agent-linux-arm64`, junto con `SHA256SUMS`, desde la [versión más reciente del agente del dispositivo](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
-4. Verifica el archivo e instálalo:
+3. Descargue `ownsand-agent-linux-amd64` u `ownsand-agent-linux-arm64`, junto con `SHA256SUMS`, desde la [versión más reciente del agente del dispositivo](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
+4. Verifique el archivo e instálelo:
 
    ```sh
    sha256sum --check --ignore-missing SHA256SUMS
@@ -67,21 +67,21 @@ cd mono
 cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 ```
 
-Para un dispositivo `arm64`, usa `arm64` como primer argumento. La última línea de la salida empieza por `wrote` e indica los nombres de los archivos `vmlinux`, `vmlinux.config` y `rootfs.ext4`.
+Para un dispositivo `arm64`, use `arm64` como primer argumento. La última línea de la salida empieza por `wrote` e indica los nombres de los archivos `vmlinux`, `vmlinux.config` y `rootfs.ext4`.
 
-Esta imagen es pequeña. Incluye un intérprete de comandos y los comandos básicos de BusyBox, pero no tiene gestor de paquetes. Es suficiente para esta guía. Para trabajar en proyectos reales, crea una [imagen de Linux más grande](/es/guide/ownsand/larger-linux-image).
+Esta imagen pequeña incluye un intérprete de comandos y los comandos básicos de BusyBox, pero no tiene gestor de paquetes. Es suficiente para esta guía. Para el trabajo real, cree una [imagen de Linux más grande](/es/guide/ownsand/larger-linux-image).
 
 ## 5. Registrar el dispositivo {#enroll-the-device}
 
-1. En la consola, abre **Tokens de registro** y selecciona **Crear token**. Elige cuándo caducará, vuelve a seleccionar **Crear token** y copia el token. La consola solo lo muestra una vez.
-2. En el dispositivo, inicia el registro:
+1. En la consola, abra **Tokens de registro** y seleccione **Crear token**. Elija cuándo caducará, vuelva a seleccionar **Crear token** y copie el token. La consola solo lo muestra una vez.
+2. En el dispositivo, inicie el registro:
 
    ```sh
    sudo ownsand-agent enroll
    ```
 
-3. Pega el token y pulsa Intro. El comando muestra `Enrolled device <device-id> in organization <organization-id>`.
-4. Instala la imagen base y el servicio:
+3. Pegue el token y pulse Intro. El comando muestra `Enrolled device <device-id> in organization <organization-id>`.
+4. Instale la imagen base y el servicio:
 
    ```sh
    sudo install -d -m 0700 /var/lib/ownsand-agent/images/linux
@@ -91,29 +91,29 @@ Esta imagen es pequeña. Incluye un intérprete de comandos y los comandos bási
    sudo systemctl enable --now ownsand-agent
    ```
 
-5. Comprueba el estado del dispositivo:
+5. Compruebe el estado del dispositivo:
 
    ```sh
    sudo ownsand-agent status
    ```
 
-   El estado de la conexión es `connected`, el campo `base images` muestra `BASE_IMAGE_LINUX` y el resultado de cada comprobación es `passed`. Si falla alguna comprobación, consulta [Solución de problemas](/es/guide/ownsand/troubleshooting#device-checks).
+   El estado de la conexión es `connected`, el campo `base images` muestra `BASE_IMAGE_LINUX` y el resultado de cada comprobación es `passed`. Si falla alguna comprobación, consulte [Solución de problemas](/es/guide/ownsand/troubleshooting#device-checks).
 
 ## 6. Establecer los límites del dispositivo {#set-the-limits}
 
-En la lista de dispositivos, los dispositivos nuevos aparecen con el estado **Requiere límites**. Todavía no ejecutan ningún sandbox.
+En la lista de dispositivos, los dispositivos nuevos aparecen como **Requiere límites** y todavía no pueden ejecutar sandboxes.
 
-1. En la consola, abre **Dispositivos** y selecciona el dispositivo.
-2. En **Límites**, introduce el número de vCPU, la memoria en MiB y el espacio en disco en GiB que pueden usar los sandboxes en conjunto. Reserva parte de los recursos para el sistema operativo del dispositivo.
-3. Selecciona **Guardar límites**.
+1. En la consola, abra **Dispositivos** y seleccione el dispositivo.
+2. En **Límites**, introduzca el número de vCPU, la memoria en MiB y el espacio en disco en GiB que pueden usar los sandboxes en conjunto. Reserve parte de los recursos para el sistema operativo del dispositivo.
+3. Seleccione **Guardar límites**.
 
 ## 7. Ejecutar un comando en un sandbox {#run-a-command}
 
-Sigue estos pasos en tu propio equipo. Los comandos usan `bash`.
+Siga estos pasos en su propio equipo. Los comandos usan `bash`.
 
-1. Descarga la [CLI de OwnSand](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) para tu sistema y colócala en tu `PATH` con el nombre `ownsand`. Encontrarás los pasos en la página de la [herramienta de línea de comandos](/es/guide/ownsand/cli#install).
-2. En la consola, abre **Claves de API**, selecciona **Crear clave de API**, introduce un nombre y selecciona **Crear clave**. Copia la clave. La consola solo la muestra una vez.
-3. Proporciona a la CLI la clave y el ID de la organización:
+1. Descargue la [CLI de OwnSand](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) para su sistema y colóquela en su `PATH` con el nombre `ownsand`. Encontrará los pasos en la página de la [herramienta de línea de comandos](/es/guide/ownsand/cli#install).
+2. En la consola, abra **Claves de API**, seleccione **Crear clave de API**, introduzca un nombre y seleccione **Crear clave**. Copie la clave. La consola solo la muestra una vez.
+3. Proporcione a la CLI la clave y el ID de la organización:
 
    ```bash
    read -rs -p 'API key: ' OWNSAND_API_KEY
@@ -121,7 +121,7 @@ Sigue estos pasos en tu propio equipo. Los comandos usan `bash`.
    export OWNSAND_ORG=<organization-id>
    ```
 
-4. Crea un sandbox. La memoria se expresa en MiB y el espacio en disco en GiB.
+4. Cree un sandbox. La memoria se expresa en MiB y el espacio en disco en GiB.
 
    ```sh
    ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
@@ -129,20 +129,20 @@ Sigue estos pasos en tu propio equipo. Los comandos usan `bash`.
 
    El comando espera hasta que el sandbox esté listo. La salida incluye una línea con `sandbox_id` y la línea `state: SANDBOX_STATE_RUNNING`.
 
-5. Ejecuta un comando:
+5. Ejecute un comando:
 
    ```sh
    ownsand sandbox exec <sandbox-id> -- uname -a
    ```
 
-6. Copia un archivo al sandbox y vuelve a leerlo:
+6. Copie un archivo al sandbox y vuelva a leerlo:
 
    ```sh
    echo 'hello from my computer' | ownsand file write <sandbox-id> /root/hello.txt
    ownsand file read <sandbox-id> /root/hello.txt
    ```
 
-7. Elimina el sandbox:
+7. Elimine el sandbox:
 
    ```sh
    ownsand sandbox delete <sandbox-id>
@@ -152,6 +152,6 @@ Sigue estos pasos en tu propio equipo. Los comandos usan `bash`.
 
 ## Siguientes pasos
 
-- [Imágenes de Linux más grandes](/es/guide/ownsand/larger-linux-image): sandboxes con un gestor de paquetes y tus herramientas.
+- [Imágenes de Linux más grandes](/es/guide/ownsand/larger-linux-image): sandboxes con un gestor de paquetes y sus herramientas.
 - [Sandboxes](/es/guide/ownsand/sandboxes): todas las opciones de creación y los límites de tiempo.
-- [Organizaciones y acceso](/es/guide/ownsand/organizations): invita a tu equipo.
+- [Organizaciones y acceso](/es/guide/ownsand/organizations): invite a su equipo.

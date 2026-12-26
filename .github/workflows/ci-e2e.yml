@@ -280,5 +280,5 @@ jobs:
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
             echo "Command: OWNSAND_CONSOLE_E2E=1 OWNSAND_E2E=1 go test -run '^TestConsole$' ./servers/ownsand-api/e2e"
             echo "Result: $RESULT"
-            echo 'Scope: the console development server in headless Chromium, the real control plane with Postgres and a device agent with the process test runtime. Logto and delino-accounts are fakes. Production build, sign-in redirect and release acceptance: not performed.'
+            echo 'Scope: the console development server in headless Chromium, the real control plane with Postgres and a device agent with the process test runtime. Logto and Delino Accounts are fakes. Production build, sign-in redirect and release acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"

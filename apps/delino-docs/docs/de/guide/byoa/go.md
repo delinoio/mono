@@ -2,14 +2,14 @@
 
 Ein Go-Programm kann die Agenten direkt ausführen, ohne den Befehl `byoa` zu verwenden. Die Pakete befinden sich im Modul `github.com/delinoio/mono`.
 
-| Paket                                            | Inhalt                                                                           |
-| ------------------------------------------------ | -------------------------------------------------------------------------------- |
-| `github.com/delinoio/mono/oss/byoa/agent`        | Die Schnittstelle `Driver`, der Typ `Execution` für einen Lauf und der Fehlertyp |
-| `github.com/delinoio/mono/oss/byoa/codex`        | Der Treiber für Codex                                                            |
-| `github.com/delinoio/mono/oss/byoa/claude`       | Der Treiber für Claude Code                                                      |
-| `github.com/delinoio/mono/oss/byoa/acp`          | Die Treiber für Grok Build, Antigravity CLI und OpenCode                         |
-| `github.com/delinoio/mono/oss/byoa/serve`        | Der Protokollserver und seine Richtlinie                                         |
-| `github.com/delinoio/mono/protos/delino/byoa/v1` | Die Nachrichten mit dem Paketnamen `byoav1`                                      |
+| Paket                                            | Inhalt                                                                                |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `github.com/delinoio/mono/oss/byoa/agent`        | Die Schnittstelle `Driver`, der Typ `Execution` für eine Ausführung und der Fehlertyp |
+| `github.com/delinoio/mono/oss/byoa/codex`        | Der Treiber für Codex                                                                 |
+| `github.com/delinoio/mono/oss/byoa/claude`       | Der Treiber für Claude Code                                                           |
+| `github.com/delinoio/mono/oss/byoa/acp`          | Die Treiber für Grok Build, Antigravity CLI und OpenCode                              |
+| `github.com/delinoio/mono/oss/byoa/serve`        | Der Protokollserver und seine Richtlinie                                              |
+| `github.com/delinoio/mono/protos/delino/byoa/v1` | Die Nachrichten mit dem Paketnamen `byoav1`                                           |
 
 ## Installation
 
@@ -92,7 +92,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 - Das erste Argument von `claude.New` ist der absolute Pfad zur ausführbaren Datei. Ist es leer, [sucht der Treiber nach dem Programm](/de/guide/byoa/agents#search).
 - Die anderen Treiber sind `codex.New`, `acp.NewGrok`, `acp.NewAntigravity` und `acp.NewOpenCode`. Sie haben dieselben Argumente.
 - Die Ereignisfunktion empfängt die Ereignisse einzeln und der Reihe nach. Sie darf keine Methoden von `Execution` aufrufen. Deshalb beantwortet das Beispiel die Anfragen in einer anderen Goroutine.
-- Brechen Sie den Kontext ab, um den Lauf zu stoppen. `Run` gibt dann `context.Canceled` zurück.
+- Brechen Sie den Kontext ab, um die Ausführung zu stoppen. `Run` gibt dann `context.Canceled` zurück.
 - Rufen Sie `Close` für den Treiber auf, wenn Sie ihn nicht mehr benötigen. Dadurch werden die Prozesse des Agenten beendet.
 
 ## RunRequest
@@ -119,5 +119,5 @@ Ein Treiberfehler ist vom Typ `*agent.Error` mit den Feldern `Code`, `Message` u
 
 ## Nächste Schritte
 
-- [Läufe und Berechtigungen](/de/guide/byoa/runs) beschreibt das Verhalten eines Laufs.
-- [Protokoll und Transportmechanismen](/de/guide/byoa/protocol) beschreibt die Ereignisse.
+- [Ausführungen und Berechtigungen](/de/guide/byoa/runs) beschreibt das Verhalten einer Ausführung.
+- [Protokoll und Transporte](/de/guide/byoa/protocol) beschreibt die Ereignisse.

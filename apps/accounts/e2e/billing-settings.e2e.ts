@@ -445,31 +445,31 @@ describe("billing settings language changes", () => {
         form: screen.getByRole("form", "Nombre", { exact: true }),
         label: "Nombre de la cuenta de facturación",
         value: "",
-        message: "Introduce un nombre.",
+        message: "Introduzca un nombre.",
       },
       {
         form: screen.getByRole("form", "Recarga automática"),
         label: "Umbral (USD)",
         value: "",
-        message: "Introduce un importe.",
+        message: "Introduzca un importe.",
       },
       {
         form: screen.getByRole("form", "Recarga automática"),
         label: "Importe de la recarga (USD)",
         value: "1",
-        message: `Introduce un importe de al menos ${formatUsdInputSyntax(25_000_000n)}.`,
+        message: `Introduzca un importe de al menos ${formatUsdInputSyntax(25_000_000n)}.`,
       },
       {
         form: screen.getByRole("form", "Recarga automática"),
         label: "Límite mensual (USD)",
         value: "",
-        message: "Introduce un importe.",
+        message: "Introduzca un importe.",
       },
       {
         form: screen.getByRole("form", "Alerta de saldo bajo"),
         label: "Umbral de alerta (USD)",
         value: "-1",
-        message: "Introduce un importe en USD, por ejemplo, 25.00.",
+        message: "Introduzca un importe en USD, por ejemplo, 25.00.",
       },
     ];
     for (const { form, label, value, message } of invalidFields) {
@@ -525,7 +525,7 @@ describe("billing settings language changes", () => {
     const alert = screen.getByRole("form", "Alerta de saldo bajo");
     const threshold = alert.getByRole("textbox", "Umbral de alerta (USD)");
     const error = alert.getByText(
-      "Introduce un importe en USD, por ejemplo, 25.00.",
+      "Introduzca un importe en USD, por ejemplo, 25.00.",
     );
     await expect(threshold).toHaveValue("-1");
     await expect(error).toBeHidden();

@@ -1,6 +1,6 @@
 # Protokoll und Transporte
 
-`byoa serve --stdio` kommuniziert über stdin und stdout mit einer Anwendung. Verwenden Sie das Protokoll direkt, wenn Sie Tauri nicht verwenden, zum Beispiel in Electron, in einer Editor-Erweiterung oder in einem Programm in einer anderen Sprache.
+`byoa serve --stdio` kommuniziert über stdin und stdout mit einer Anwendung. Verwenden Sie das Protokoll direkt, wenn Sie Tauri nicht verwenden, zum Beispiel in Electron, in einer Editor-Erweiterung oder in einem Programm, das in einer anderen Sprache geschrieben ist.
 
 Die Protokollversion ist `1.0`. Der Paketname der Nachrichten ist `delino.byoa.v1`. Die [Nachrichtendefinitionen](https://github.com/delinoio/mono/tree/byoa%400.1.0/protos/delino/byoa/v1) liegen als Protocol-Buffers-Dateien vor.
 
@@ -16,13 +16,13 @@ byoa serve --stdio --allow-dir /home/user/project
 
 Diese Argumente legen die Richtlinie fest. Keine Nachricht kann sie ändern. Lassen Sie diese Argumente niemals von nicht vertrauenswürdigem Code festlegen.
 
-`byoa` schreibt ausschließlich Nachrichten nach stdout. Das Protokoll wird nach stderr geschrieben, mit einem JSON-Objekt pro Zeile. Lesen Sie stderr aus oder verwerfen Sie die Ausgabe, damit der Puffer nicht vollläuft.
+`byoa` schreibt ausschließlich Nachrichten nach stdout. Das Log wird nach stderr geschrieben, mit einem JSON-Objekt pro Zeile. Lesen Sie stderr aus oder verwerfen Sie die Ausgabe, damit der Puffer nicht vollläuft.
 
 ## Nachrichtenformat
 
 - Jede Nachricht besteht aus einem JSON-Objekt in UTF-8 in einer einzigen Zeile, die mit einem Zeilenvorschub endet. Sie schreiben eine `ClientMessage` und `byoa` schreibt eine `ServerMessage`.
 - Das JSON entspricht dem Standard-JSON-Format von Protocol Buffers: Feldnamen in lowerCamelCase, Enum-Werte mit ihrem vollständigen Namen und Zeitangaben als RFC-3339-Zeichenfolgen.
-- Felder mit einem leeren Wert oder dem Wert null werden weggelassen. Die Leerzeichen im JSON können variieren. Verwenden Sie daher einen JSON-Parser.
+- Felder mit einem leeren Wert oder dem Wert 0 werden weggelassen. Die Leerzeichen im JSON können variieren. Verwenden Sie daher einen JSON-Parser.
 - Eine Zeile darf höchstens 4 MiB lang sein. Auf eine längere Zeile antwortet `byoa` mit `ERROR_CODE_INVALID_REQUEST`.
 - Ignorieren Sie unbekannte Felder, Enum-Werte und Nachrichten. Sie können in einer späteren Nebenversion hinzukommen.
 
@@ -118,7 +118,7 @@ Das Feld `outcome` der abschließenden `run`-Nachricht hat den Wert `RUN_OUTCOME
 
 ## Verbindung beenden
 
-Schließen Sie stdin. `byoa` bricht dann die Ausführungen und Anmeldevorgänge ab, beendet die Agenten und wird innerhalb von höchstens 25 Sekunden beendet. Dies geschieht auch, wenn Ihre Anwendung abstürzt.
+Schließen Sie stdin. `byoa` bricht dann die Ausführungen und Anmeldevorgänge ab, beendet die Agenten und beendet sich innerhalb von 25 Sekunden. Dies geschieht auch, wenn Ihre Anwendung abstürzt.
 
 Lesen Sie stdout fortlaufend aus, solange die Verbindung geöffnet ist. Wenn Sie stdout nicht auslesen und gleichzeitig viele Anfragen senden, beendet sich `byoa` nach 30 Sekunden.
 
@@ -141,15 +141,15 @@ interface TransportConnection {
 ```
 
 - Wenn die Verbindung nicht geöffnet werden kann, lehnen Sie `connect` mit einem `TransportError` ab und rufen Sie keinen Handler auf.
-- Rufen Sie `onClose` für eine geöffnete Verbindung genau einmal auf. Senden Sie danach keine Nachrichten mehr.
+- Rufen Sie `onClose` für eine geöffnete Verbindung genau einmal auf. Leiten Sie danach keine Nachrichten mehr weiter.
 - Lehnen Sie `send` ab, wenn die Verbindung geschlossen ist.
 
-| `TransportCloseReason` | Verwenden, wenn                                                    | Anzeige in `AgentSetup`        |
-| ---------------------- | ------------------------------------------------------------------ | ------------------------------ |
-| `CommandNotFound`      | Die ausführbare Datei von `byoa` fehlt.                            | **BYOA ist nicht installiert** |
-| `StartFailed`          | `byoa` wurde nicht gestartet.                                      | **BYOA wurde beendet**         |
-| `UnexpectedExit`       | Die Verbindung wurde beendet, ohne dass Sie sie geschlossen haben. | **BYOA wurde beendet**         |
-| `Closed`               | Ihr Code hat `close` aufgerufen.                                   | Keine Anzeige                  |
+| `TransportCloseReason` | Verwenden, wenn                                                    | Anzeige in `AgentSetup`   |
+| ---------------------- | ------------------------------------------------------------------ | ------------------------- |
+| `CommandNotFound`      | Die ausführbare Datei von `byoa` fehlt.                            | **BYOA is not installed** |
+| `StartFailed`          | `byoa` wurde nicht gestartet.                                      | **BYOA stopped**          |
+| `UnexpectedExit`       | Die Verbindung wurde beendet, ohne dass Sie sie geschlossen haben. | **BYOA stopped**          |
+| `Closed`               | Ihr Code hat `close` aufgerufen.                                   | Keine Anzeige             |
 
 ### Beispiel für Node.js
 

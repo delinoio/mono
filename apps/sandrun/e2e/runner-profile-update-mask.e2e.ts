@@ -156,7 +156,7 @@ describe("runner profile source edits", () => {
 
     await expect(
       dialog.getByText(
-        "Windows is not available yet: Windows guests cannot use the outbound networking that SandRun requires.",
+        "Windows is not available yet because Windows guests cannot use the outbound networking that SandRun requires.",
       ),
     ).toBeVisible();
     await dialog.getByRole("combobox", "Guest OS").tap();

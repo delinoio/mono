@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	console "github.com/delinoio/mono/apps/gateway"
@@ -63,10 +64,10 @@ const help = `Delino Gateway
 Options: --json, --url URL, --workspace ID
 Account commands read a provider key from DELINO_GATEWAY_PROVIDER_KEY, stdin or a local page.
 Use DELINO_GATEWAY_PASSWORD or pipe a password for bootstrap and login.
-Add --save to keep a login in the OS keychain, or in a private file without one.
-Use --token to read a service token from stdin in place of a sign-in.
+Add --save to keep a login in the OS keychain, or in a private file if there is no keychain.
+Use --token to read a service token from stdin instead of signing in.
 RPC reads DELINO_GATEWAY_TOKEN, DELINO_GATEWAY_WORKSPACE and DELINO_GATEWAY_URL.
-These variables win over a saved login.
+These variables take precedence over a saved login.
 Cloud uses DELINO_GATEWAY_CLOUD_TOKEN and https://gateway.api.delino.io.
 Set DELINO_GATEWAY_LOGTO_ENDPOINT and DELINO_GATEWAY_LOGTO_APP_ID for cloud login.
 Input defaults to {}. Use --input - for a JSON object on stdin.
@@ -357,7 +358,7 @@ func (o options) display(out io.Writer, data []byte) error {
 func displayRecord(out io.Writer, data []byte) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
-		_, err = fmt.Fprintln(out, string(data))
+		_, err = fmt.Fprintln(out, visibleJSON(compacted(data)))
 		return err
 	}
 	if len(fields) == 0 {
@@ -370,12 +371,12 @@ func displayRecord(out io.Writer, data []byte) error {
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		value := string(fields[key])
-		if strings.HasPrefix(value, `"`) {
-			var s string
-			if json.Unmarshal(fields[key], &s) == nil {
-				value = escaped(s)
-			}
+		var value string
+		var s string
+		if bytes.HasPrefix(fields[key], []byte(`"`)) && json.Unmarshal(fields[key], &s) == nil {
+			value = escaped(s)
+		} else {
+			value = visibleJSON(compacted(fields[key]))
 		}
 		if _, err := fmt.Fprintf(out, "%s: %s\n", escaped(key), value); err != nil {
 			return err
@@ -387,4 +388,33 @@ func displayRecord(out io.Writer, data []byte) error {
 func escaped(s string) string {
 	q := strconv.Quote(s)
 	return q[1 : len(q)-1]
+}
+
+// compacted removes the formatting whitespace of a valid JSON text.
+func compacted(data []byte) []byte {
+	var b bytes.Buffer
+	if json.Compact(&b, data) != nil {
+		return data
+	}
+	return b.Bytes()
+}
+
+// visibleJSON prepares a JSON text for a terminal. It writes each character
+// that a terminal does not show, such as a control or format character, as a
+// \u escape, so that a string keeps its value. A literal line feed is only
+// formatting in JSON and stays.
+func visibleJSON(data []byte) string {
+	var b strings.Builder
+	for _, r := range string(data) {
+		switch {
+		case r == '\n' || strconv.IsPrint(r):
+			b.WriteRune(r)
+		case r <= 0xffff:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			high, low := utf16.EncodeRune(r)
+			fmt.Fprintf(&b, `\u%04x\u%04x`, high, low)
+		}
+	}
+	return b.String()
 }

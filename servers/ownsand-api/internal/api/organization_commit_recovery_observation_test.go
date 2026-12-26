@@ -154,7 +154,7 @@ func runOrgRecoveryCase(t *testing.T, rpc orgRecoveryRPC, tc orgRecoveryCase) {
 		o.Timing.ExportApplyRetryBackoff = 20 * time.Millisecond
 		fault.install(t, o)
 	})
-	// The organization has a billing link at delino-accounts, so each RPC
+	// The organization has a billing link at Delino Accounts, so each RPC
 	// owes one immediate unlink call after its commit.
 	org := linkedOrg(t, env, fake, "recover-"+rpc.String(), billingAccountA)
 	devices := []string{

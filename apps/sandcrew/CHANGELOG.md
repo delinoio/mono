@@ -1,5 +1,30 @@
 # @apps/sandcrew
 
+## 0.1.5
+
+### Patch Changes
+
+- 35aa4a0: Make the SandCrew console text easier to read in every language.
+- 74e1e0e: Use BYOA React for permission choices, cancellation and tool diffs in SandCrew. Applications can now use these controls with a remote session.
+- 2081a4f: Address users formally ("Sie") in the German console.
+- 6d7abd0: Adding a session secret no longer replaces an existing secret with the same name when the settings page shows an older list. The console now reports that the name is in use.
+- Updated dependencies [48be7d4]
+- Updated dependencies [f146801]
+- Updated dependencies [52f0aab]
+- Updated dependencies [a5d347b]
+- Updated dependencies [8b0d814]
+- Updated dependencies [1743a24]
+- Updated dependencies [20ff96b]
+- Updated dependencies [0954341]
+- Updated dependencies [e6885d5]
+- Updated dependencies [f28f1a9]
+- Updated dependencies [c27377f]
+- Updated dependencies [74e1e0e]
+- Updated dependencies [6d7abd0]
+  - @delino/byoa-react@0.1.1
+  - delino-i18n@0.1.5
+  - @delino/sandcrew-protos@0.0.3
+
 ## 0.1.4
 
 ### Patch Changes

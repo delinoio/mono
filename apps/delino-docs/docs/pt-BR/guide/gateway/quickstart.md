@@ -1,6 +1,6 @@
 # Início rápido
 
-Este procedimento inicia um gateway no seu computador e envia uma solicitação por meio de um provedor simulado. Um provedor simulado retorna uma resposta fixa, portanto você não precisa de uma conta de provedor e não paga nada.
+Este procedimento inicia um gateway no seu computador e envia uma solicitação por meio de um provedor simulado. Um provedor simulado retorna uma resposta fixa, portanto você não precisa de uma conta de provedor e não tem nenhum custo.
 
 ## Antes de começar
 
@@ -54,14 +54,14 @@ Os comandos desta página são para Bash.
    | -------------------------------- | ----------- |
    | **Nome do alias**                | `coding`    |
    | **Nome do provedor**             | `demo`      |
-   | **Modelo do provedor**           | `demo-v1`   |
+   | **Modelo upstream**              | `demo-v1`   |
    | **Limite de contexto em tokens** | `8192`      |
    | **Este modelo é gratuito**       | Selecionado |
 
 4. Abra **Chaves virtuais** e selecione **Emitir chave virtual**. Digite o nome `local-demo` e selecione **Emitir chave virtual**.
-5. A caixa de diálogo **Copie seu token agora** exibe o token. Copie-o. O gateway não o exibirá novamente.
+5. A caixa de diálogo **Copie seu token agora** exibe o token. Copie-o, pois o gateway não o exibirá novamente.
 
-A próxima seção apresenta as mesmas etapas com a ferramenta de linha de comando. Use um dos dois métodos.
+A próxima seção apresenta as mesmas etapas com a ferramenta de linha de comando. Use apenas um dos dois métodos.
 
 ## Configure um modelo simulado com a CLI
 
@@ -91,7 +91,7 @@ A próxima seção apresenta as mesmas etapas com a ferramenta de linha de coman
      delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
    ```
 
-   Se você criou a chave no console, use o comando a seguir em vez do anterior e cole o token:
+   Se você criou a chave no console, use este comando em vez do anterior e cole o token:
 
    ```bash
    read -rs -p 'Virtual key: ' virtual_key
@@ -127,7 +127,7 @@ O modelo na resposta é `demo-v1`, embora a aplicação tenha enviado `coding`.
 
 ## Examine a solicitação
 
-No console, abra **Solicitações** e selecione a solicitação. A página mostra o alias, o modelo selecionado, o status e cada tentativa.
+No console, abra **Requisições** e selecione a solicitação. A página mostra o alias, o modelo selecionado, o status e cada tentativa.
 
 Com a CLI, liste as solicitações:
 
@@ -150,7 +150,7 @@ Agora a resposta contém `"model":"demo-v2"`.
 
 ## Limpeza
 
-1. No segundo terminal, revogue suas sessões se quiser impedir o uso delas antes que expirem. No console, selecione **Sair**. Uma sessão expira após 12 horas.
+1. No segundo terminal, revogue suas sessões se quiser encerrá-las antes que expirem. No console, selecione **Sair**. Uma sessão expira após 12 horas.
 2. Remova as credenciais do terminal:
 
    ```bash
@@ -167,6 +167,6 @@ Agora a resposta contém `"model":"demo-v2"`.
 ## Próximas etapas
 
 - [Provedores e chaves](/pt-BR/guide/gateway/providers) explica como conectar um provedor real.
-- [Conectar uma aplicação](/pt-BR/guide/gateway/applications) mostra as configurações do SDK.
-- [Conectar um agente de programação](/pt-BR/guide/gateway/applications#coding-agents) configura o Claude Code, o Codex ou o OpenCode.
+- [Conectar um aplicativo](/pt-BR/guide/gateway/applications) explica como configurar o SDK.
+- [Conectar um agente de programação](/pt-BR/guide/gateway/applications#coding-agents) explica como configurar o Claude Code, o Codex ou o OpenCode.
 - [Políticas e orçamentos](/pt-BR/guide/gateway/policies) explica como definir limites antes de começar a gastar.

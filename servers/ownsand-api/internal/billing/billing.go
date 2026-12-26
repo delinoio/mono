@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package billing meters the billable usage of the control plane and
-// reports it to delino-accounts: the four OwnSand meters, the aligned
+// reports it to Delino Accounts: the four OwnSand meters, the aligned
 // 5-minute UTC windows, the amounts in micro-USD, the RPC classification,
 // the shared usage counters and the usage outbox with its reporter. The
 // owning contracts are the Billing section of
@@ -28,7 +28,7 @@ const (
 	SealDelay = time.Minute
 )
 
-// ServiceID is the delino-accounts service ID of OwnSand usage reports.
+// ServiceID is the Delino Accounts service ID of OwnSand usage reports.
 const ServiceID = accountsv1.ServiceId_SERVICE_ID_OWNSAND
 
 // windowSeconds is WindowLength in seconds.
@@ -59,7 +59,7 @@ var Meters = []ownsandv1.BillingMeter{
 	ownsandv1.BillingMeter_BILLING_METER_CLASS_B_RPC,
 }
 
-// AccountsMeter returns the delino-accounts meter of an OwnSand meter, or
+// AccountsMeter returns the Delino Accounts meter of an OwnSand meter, or
 // METER_UNSPECIFIED for a value that is not an OwnSand meter.
 func AccountsMeter(m ownsandv1.BillingMeter) accountsv1.Meter {
 	switch m {

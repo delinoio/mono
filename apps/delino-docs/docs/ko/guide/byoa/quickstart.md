@@ -30,7 +30,7 @@
      --before-dev-command "npm run dev" --before-build-command "npm run build"
    ```
 
-   이제 애플리케이션의 Rust 코드가 들어 있는 `src-tauri` 디렉터리가 생성됩니다.
+   애플리케이션의 Rust 코드가 들어 있는 `src-tauri` 디렉터리가 생성됩니다.
 
 ## 2. 패키지 추가하기
 
@@ -222,15 +222,15 @@ function Prompt({ agent }: { agent: AgentId }) {
    npx tauri dev
    ```
 
-3. 창에 **에이전트 선택**과 에이전트 5개가 표시됩니다. 사용 준비가 된 에이전트에는 요금제나 계정이 표시됩니다. 그 외의 에이전트에는 **설정**이나 **로그인** 등 다음 단계가 표시됩니다.
+3. 창에 **Choose an agent**와 에이전트 5개가 표시됩니다. 사용 준비가 된 에이전트에는 요금제나 계정이 표시됩니다. 그 외의 에이전트에는 **Set up**이나 **Log in** 등 다음 단계가 표시됩니다.
 4. 사용 준비가 된 에이전트를 선택합니다. 프롬프트 입력란이 나타납니다.
-5. `Create the file hello.txt with a short greeting`을 입력하고 **실행**을 선택합니다. 상태 표시가 에이전트 시작 중에서 작업 중으로 바뀝니다.
-6. 에이전트가 파일을 변경하려고 하면 경로와 변경 내용이 포함된 권한 요청이 표시됩니다. **한 번 허용**을 선택합니다. 구체적인 선택지는 에이전트에 따라 다릅니다.
-7. 상태가 **완료**로 바뀝니다. 파일은 `~/byoa-demo`에 있습니다.
+5. `Create the file hello.txt with a short greeting`을 입력하고 **Run**을 선택합니다. 상태 표시가 에이전트 시작 중에서 작업 중으로 바뀝니다.
+6. 에이전트가 파일을 변경하려고 하면 경로와 변경 내용이 포함된 권한 요청이 표시됩니다. **Allow once**를 선택합니다. 구체적인 선택지는 에이전트에 따라 다릅니다.
+7. 상태가 **Finished**로 바뀝니다. 파일은 `~/byoa-demo`에 있습니다.
 
 **경고:** 실행 시 선택한 에이전트의 요금제 또는 API 키가 사용됩니다. 이 디렉터리는 샌드박스가 아닙니다. 에이전트는 사용자의 권한으로 작업합니다.
 
-창에 **BYOA가 설치되어 있지 않습니다** 또는 **BYOA가 중지되었습니다**가 표시되면 [문제 해결](/ko/guide/byoa/troubleshooting)을 참조하세요.
+창에 **BYOA is not installed** 또는 **BYOA stopped**가 표시되면 [문제 해결](/ko/guide/byoa/troubleshooting)을 참조하세요.
 
 ## 다음 단계
 

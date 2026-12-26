@@ -47,7 +47,7 @@ button { min-height: 2.75rem; margin-top: 1.25rem; padding: .5rem 1.25rem; borde
 {{if .OAuth}}
 <p>You approve the new key at OpenRouter. The gateway then stores it encrypted.</p>
 {{else}}
-{{with .KeyURL}}<p>Create an API key on <a href="{{.}}" target="_blank" rel="noopener noreferrer">the key page of the provider</a>, then paste it here.</p>{{end}}
+{{with .KeyURL}}<p>Create an API key on <a href="{{.}}" target="_blank" rel="noopener noreferrer">the provider's key page</a>, then paste it here.</p>{{end}}
 <label for="key">API key</label>
 <input id="key" name="key" type="password" required autofocus autocomplete="off" autocapitalize="off" spellcheck="false">
 {{end}}

@@ -8,8 +8,8 @@
 // the last renewal, so a crashed holder loses it. A holder that cannot
 // confirm a renewal stops owning the lease at its last confirmed local
 // deadline, whether or not the renewal call has returned. A draining
-// instance renews its existing lease while the registered components stop,
-// up to ComponentDrainTimeout, and then releases it. A loss callback does not
+// instance renews its existing lease while the registered components stop and
+// then releases it, both within ComponentDrainTimeout. A loss callback does not
 // hold the transition lock, so a shutdown that starts while the cleanup of a
 // lost lease runs observes that cleanup with the same deadline. The owning contract
 // is the Runtime and Language section of docs/servers-sandrun-api-foundation.md.
@@ -41,7 +41,15 @@ const (
 	// ComponentDrainTimeout allows 55 seconds for the Claude Code
 	// orchestrator and its spawn hooks, plus one second to propagate the
 	// stop signal through the supervisor, within the container stop budget.
+	// The last ReleaseReserve of that second belongs to the release.
 	ComponentDrainTimeout = 56 * time.Second
+	// ReleaseReserve is the end of the shared shutdown window that Run keeps
+	// for the deletion of its row. The waits for the components end this much
+	// earlier, so a cleanup that uses its whole share still leaves time to
+	// release the lease.
+	ReleaseReserve = 500 * time.Millisecond
+	// releaseTimeout bounds a Release call without an earlier deadline.
+	releaseTimeout = 5 * time.Second
 )
 
 // Reasons of the lease_lost log.
@@ -565,8 +573,9 @@ func (l *Lease) confirmRenewal(ctx, callCtx context.Context, renew func(context.
 
 // Run keeps the lease while ctx is active. On shutdown it starts draining
 // the components, renews only the current lease, and then releases it. The
-// whole shutdown, including a wait for a loss cleanup that is already running,
-// ends at the component drain deadline.
+// whole shutdown, including a wait for a loss cleanup that is already running
+// and the release, ends at the component drain deadline. The waits for the
+// components end ReleaseReserve before it.
 func (l *Lease) Run(ctx context.Context) { l.RunAfterStartup(context.Background(), ctx) }
 
 // RunAfterStartup is Run for a process that can still be starting: it starts
@@ -631,15 +640,32 @@ func (l *Lease) RunAfterStartup(startup, ctx context.Context) {
 	// give up at the deadline instead of waiting for the cleanup.
 	shutdown, cancelShutdown := context.WithTimeout(context.WithoutCancel(ctx), l.drainTimeout())
 	defer cancelShutdown()
-	if !l.awaitUntil(loopDone, shutdown) {
-		l.Logger.Warn("lease_renewal_loop_abandoned", slog.Duration("timeout", l.drainTimeout()))
+	end, _ := shutdown.Deadline()
+	// A short test window keeps at least three quarters for the components.
+	components, cancelComponents := context.WithDeadline(shutdown, end.Add(-min(ReleaseReserve, l.drainTimeout()/4)))
+	defer cancelComponents()
+	if !l.awaitUntil(loopDone, components) {
+		l.warnDetached("lease_renewal_loop_abandoned", slog.Duration("timeout", l.drainTimeout()))
 	}
-	l.drain(shutdown, interval)
-	l.Release()
+	l.drain(components, interval)
+	l.release(shutdown)
 	stopWatch()
 	if !l.awaitUntil(watcherDone, shutdown) {
-		l.Logger.Warn("lease_expiry_watcher_abandoned", slog.Duration("timeout", l.drainTimeout()))
+		l.warnDetached("lease_expiry_watcher_abandoned", slog.Duration("timeout", l.drainTimeout()))
 	}
+}
+
+// warnDetached writes a warning of the shutdown path without waiting for the
+// log sink.
+//
+// Workaround for a log sink that blocks (a full stdout pipe). The handler
+// also holds every later record behind the blocked one, so no record that the
+// shutdown writes around or after the drain deadline may hold its caller. The
+// goroutine is abandoned when the sink never returns. It holds no lock of the
+// lease, so the only cost is the lost record. Scope: the warnings of Run and
+// Release. Remove it when the logger can no longer block its caller.
+func (l *Lease) warnDetached(msg string, attrs ...any) {
+	go l.Logger.Warn(msg, attrs...)
 }
 
 // awaitUntil waits until done closes or ctx ends, and reports whether done
@@ -722,7 +748,7 @@ func (l *Lease) drain(ctx context.Context, interval time.Duration) {
 			return
 		case <-drainCtx.Done():
 			if errors.Is(drainCtx.Err(), context.DeadlineExceeded) {
-				l.Logger.Warn("lease_component_drain_timed_out", slog.Duration("timeout", timeout))
+				l.warnDetached("lease_component_drain_timed_out", slog.Duration("timeout", timeout))
 			}
 			return
 		default:
@@ -778,12 +804,17 @@ func afterEnd(ctx context.Context, grace time.Duration) (context.Context, contex
 // TTL ends. The delete is scoped to this holder, so the row of another
 // instance stays. The lease_lost log of a release during a drain runs in the
 // background and does not delay the delete or the shutdown that waits for the
-// release, so a blocked log sink cannot hold either.
-func (l *Lease) Release() {
+// release, so a blocked log sink cannot hold either. The delete ends after
+// releaseTimeout. A row that the delete could not remove expires with the TTL.
+func (l *Lease) Release() { l.release(context.Background()) }
+
+// release is Release with the delete also bounded by ctx, which carries the
+// shutdown deadline of Run.
+func (l *Lease) release(ctx context.Context) {
 	l.loseWith(reasonReleased, true)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, releaseTimeout)
 	defer cancel()
 	if _, err := l.DB.Pool.Exec(ctx, "DELETE FROM instance_leases WHERE lease_name = $1 AND holder = $2", Name, l.InstanceID); err != nil {
-		l.Logger.Warn("lease_release_failed", slog.Any("error", err))
+		l.warnDetached("lease_release_failed", slog.Any("error", err))
 	}
 }

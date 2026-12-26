@@ -50,7 +50,7 @@ const (
 // DefaultAudience is the Logto API resource indicator of accounts-api.
 const DefaultAudience = "https://accounts.api.delino.io"
 
-// DefaultWebOrigin is the production origin of the delino-accounts web app. It
+// DefaultWebOrigin is the production origin of the Delino Accounts web app. It
 // is the default browser origin for CORS and the origin of invitation links.
 const DefaultWebOrigin = "https://accounts.delino.io"
 

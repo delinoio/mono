@@ -117,7 +117,7 @@ func (o options) executeWithToken(ctx context.Context, out io.Writer, action str
 		return err
 	}
 	if !o.json && requestID != "" {
-		if _, err := io.WriteString(out, "Request ID: "+requestID+"\n"); err != nil {
+		if _, err := io.WriteString(out, "Request ID: "+escaped(requestID)+"\n"); err != nil {
 			return err
 		}
 	}

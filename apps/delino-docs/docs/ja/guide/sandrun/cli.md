@@ -2,7 +2,7 @@
 
 `sandrun` コマンドを使うと、ターミナルやスクリプトから開発セッションを利用できます。コーディングエージェント向けの [MCP サーバー](/ja/guide/sandrun/mcp)も含まれています。
 
-このページではバージョン `0.0.3` について説明します。
+このページではバージョン `0.1` について説明します。
 
 ## インストールと更新
 
@@ -32,9 +32,9 @@ CLI は自動更新されません。更新するには、新しいリリース�
 
 ## 認証
 
-CLI を使用するには、環境変数 `SANDRUN_API_KEY` に[個人 API キー](/ja/guide/sandrun/organization)を設定する必要があります。同じコンピューターのほかのユーザーがコマンドラインを読み取れるため、キーを指定するフラグはありません。
+CLI を使用するには、環境変数 `SANDRUN_API_KEY` に[個人用 API キー](/ja/guide/sandrun/organization)を設定する必要があります。同じコンピューターのほかのユーザーがコマンドラインを読み取れるため、キーを指定するフラグはありません。
 
-個人 API キーを使用できるのは `sandrun session` と `sandrun mcp` のみです。データの読み取りや変更を行うほかのコマンドはすべて、`sandrun login` でサインインする必要があります。サインインにはアプリケーション ID が必要ですが、このバージョンでは Delino がその ID を公開していないため、`sandrun login` は次のエラーで停止します。
+個人用 API キーを使用できるのは `sandrun session` と `sandrun mcp` のみです。データの読み取りや変更を行うほかのコマンドはすべて、`sandrun login` でサインインする必要があります。サインインにはアプリケーション ID が必要ですが、このバージョンでは Delino がその ID を公開していないため、`sandrun login` は次のエラーで停止します。
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (SANDRUN_LOGTO_ENDPOINT and SANDRUN_LOGTO_APP_ID)
@@ -87,6 +87,8 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | コマンドを実行します。                                                               |
 | `sandrun session attach [flags] <session-id> <exec-id>`              | `exec` で開始したコマンドの出力と実行結果を表示します。                              |
 | `sandrun session download <session-id> <guest-path> <local-path>`    | ファイルまたはディレクトリを自分のコンピューターにコピーします。                     |
+| `sandrun session pause <session-id>`                                 | セッションを一時停止します。                                                         |
+| `sandrun session resume <session-id>`                                | 一時停止中のセッションをキューに入れて再開します。                                   |
 | `sandrun session delete <session-id>`                                | セッションを削除します。待機中の場合はキャンセルします。                             |
 
 | コマンド | フラグ                    | デフォルト     | 効果                                               |
@@ -120,7 +122,7 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 
 | 変数                 | 用途                                 |
 | -------------------- | ------------------------------------ |
-| `SANDRUN_API_KEY`    | 個人 API キー                        |
+| `SANDRUN_API_KEY`    | 個人用 API キー                      |
 | `SANDRUN_ORG`        | 組織 ID                              |
 | `SANDRUN_API_URL`    | API アドレス。`--api-url` と同じです |
 | `SANDRUN_CONFIG_DIR` | 設定の保存先ディレクトリ             |
@@ -147,7 +149,7 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 | `128` + n | シグナル n によりコマンドが終了しました。                            |
 | `255`     | 接続に失敗したか、出力の一部が失われました。                         |
 
-コマンド自体がこれらの番号を使用することもあります。スクリプトで正確な結果を確認するには、JSON 形式を使用してください。
+コマンド自体がこれらのコードを返すこともあります。スクリプトで正確な結果を確認するには、JSON 形式を使用してください。
 
 ## JSON 出力
 
@@ -167,12 +169,12 @@ sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id
 {"event":"exited","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6","exit_code":0,"incomplete":false,"stderr_offset":0,"stdout_offset":3,"timed_out":false}
 ```
 
-| イベント           | 意味                                                                                                           |
-| ------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `started`          | コマンドが開始されました。                                                                                     |
-| `stdout`, `stderr` | 出力の一部が `data` に、その位置が `offset` に格納されています。                                               |
-| `output_truncated` | 出力の一部が取得できなくなりました。                                                                           |
-| `exited`           | コマンドが終了しました。`exit_code` または `signal` と、`timed_out` が含まれます。                             |
-| `failed`           | コマンドを開始できませんでした。`reason` と `message` に原因が示されます。                                     |
-| `sandbox_ended`    | コマンドが終了する前にセッションが終了しました。                                                               |
-| `stream_error`     | 接続に失敗しました。コマンドはまだ実行中の可能性があります。オフセットを指定して `attach` を使用してください。 |
+| イベント           | 意味                                                                                                             |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `started`          | コマンドが開始されました。                                                                                       |
+| `stdout`, `stderr` | 出力の一部が `data` に、その位置が `offset` に格納されています。                                                 |
+| `output_truncated` | 出力の一部が取得できなくなりました。                                                                             |
+| `exited`           | コマンドが終了しました。`exit_code` または `signal` と、`timed_out` が含まれます。                               |
+| `failed`           | コマンドを開始できませんでした。`reason` と `message` に原因が示されます。                                       |
+| `sandbox_ended`    | コマンドが終了する前にセッションが終了しました。                                                                 |
+| `stream_error`     | 接続に失敗しましたが、コマンドはまだ実行中の可能性があります。オフセットを指定して `attach` を使用してください。 |

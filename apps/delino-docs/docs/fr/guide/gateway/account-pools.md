@@ -1,8 +1,8 @@
 # Pools de vos propres comptes
 
-Un pool réunit plusieurs comptes de fournisseur qui vous appartiennent, par exemple deux abonnements. Un seul alias les utilise tous. Si un compte atteint une limite, la passerelle continue avec un autre compte du pool.
+Un pool réunit derrière un seul alias plusieurs comptes de fournisseur qui vous appartiennent, par exemple deux abonnements. Si un compte atteint une limite, la passerelle continue avec un autre compte du pool.
 
-Les fonctions de cette page nécessitent une version ultérieure à la 0.4.0. Elles fonctionnent dans votre propre installation et dans [Gateway Cloud](/fr/guide/gateway/cloud). Pour Gateway Cloud, ajoutez `--cloud` aux commandes `account` et utilisez `cloud rpc` au lieu de `rpc`.
+Les fonctionnalités de cette page nécessitent une version ultérieure à la 0.4.0. Elles fonctionnent dans votre propre installation et dans [Gateway Cloud](/fr/guide/gateway/cloud). Pour Gateway Cloud, ajoutez `--cloud` aux commandes `account` et utilisez `cloud rpc` au lieu de `rpc`.
 
 ## Règles applicables à un compte {#rules}
 
@@ -11,9 +11,9 @@ Un compte placé dans un pool doit être le vôtre. Lorsque vous le connectez, v
 - Le compte vous appartient.
 - Les conditions du fournisseur vous autorisent à utiliser le compte par l’intermédiaire d’une passerelle.
 
-La passerelle enregistre l’heure et l’auteur de cette déclaration. Elle ne peut pas la vérifier : lisez donc d’abord les conditions. Le fournisseur peut modifier ses règles ou suspendre un compte qui ne les respecte pas.
+La passerelle enregistre l’auteur et la date de cette déclaration. Elle ne peut pas la vérifier, alors lisez d’abord les conditions. Le fournisseur peut modifier ses règles ou suspendre un compte qui ne les respecte pas.
 
-- Seules vos propres clés virtuelles et celles des comptes de service que vous avez créés peuvent utiliser le compte. Personne d’autre ne peut l’utiliser, pas même un administrateur ou le propriétaire de l’installation. Ils peuvent seulement voir son état et le supprimer.
+- Seules vos propres clés virtuelles et celles des comptes de service que vous avez créés peuvent utiliser le compte. Personne d’autre ne peut l’utiliser, pas même un administrateur ou le propriétaire de l’installation. Ils peuvent seulement consulter son état et le supprimer.
 - La passerelle utilise uniquement des API documentées du fournisseur, avec une clé d’API que vous créez à cet effet. Elle n’utilise jamais la connexion enregistrée par un autre outil.
 
 ### Abonnements avec un préréglage {#subscriptions}
@@ -52,25 +52,25 @@ Pour connecter un compte, vous n’avez besoin que de l’autorisation `manage_k
    La commande ajoute les fournisseurs manquants, enregistre la clé une seule fois pour tous les formats d’API du service et ajoute le compte au pool. Si une étape échoue, rien ne change. La commande attend ensuite jusqu’à 30 secondes le résultat d’une vérification gratuite de la clé.
 
 3. Répétez l’étape 2 avec un `--name` différent pour chaque compte.
-4. Liez un alias au pool. Si vous connectez un autre compte plus tard, l’alias l’utilise sans modification.
+4. Associez un alias au pool. Si vous connectez un autre compte plus tard, l’alias l’utilise sans que vous ayez rien à modifier.
 
    ```bash
    printf '%s\n' '{"Name":"coding","Routes":[{"Pool":"plans","Model":"glm-5.3"}]}' |
      delino-gateway rpc alias.set --input -
    ```
 
-5. [Connectez un agent de programmation](/fr/guide/gateway/applications#coding-agents) à l’alias, ou [créez une clé virtuelle](/fr/guide/gateway/virtual-keys). Créez la clé vous-même : une clé qu’une autre personne a créée pour vous ne peut pas utiliser vos comptes.
+5. [Connectez un agent de programmation](/fr/guide/gateway/applications#coding-agents) à l’alias, ou [émettez une clé virtuelle](/fr/guide/gateway/virtual-keys). Émettez la clé vous-même : une clé qu’une autre personne a émise pour vous ne peut pas utiliser vos comptes.
 
-Dans la console, ouvrez **Accounts** et sélectionnez **+ Connect account**. Le formulaire propose les abonnements. Pour les autres services, utilisez la CLI. Pour lier un alias au pool, sélectionnez **Account pool** dans **Route to** du [formulaire d’alias](/fr/guide/gateway/routing#bind).
+Dans la console, ouvrez **Comptes** et sélectionnez **+ Connecter un compte**. Le formulaire ne propose que les abonnements. Pour les autres services, utilisez la CLI. Pour associer un alias au pool, sélectionnez **Pool de comptes** sous **Router vers** dans le [formulaire d’alias](/fr/guide/gateway/routing#bind).
 
 ### Résultat de la vérification {#result}
 
-| Résultat     | Signification                                                                                                                                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `connected`  | Le fournisseur a accepté la clé.                                                                                                                                                                                   |
-| `unverified` | La clé est enregistrée, mais rien n’indique encore que le fournisseur l’accepte. Consultez `account status` plus tard. Sans l’autorisation `view`, la commande ne peut pas vérifier la clé et affiche ce résultat. |
-| `rejected`   | La clé est enregistrée, mais le fournisseur l’a refusée. [Remplacez la clé](#manage).                                                                                                                              |
-| `failed`     | La passerelle n’a rien enregistré. La sortie en indique la raison.                                                                                                                                                 |
+| Résultat     | Signification                                                                                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connected`  | Le fournisseur a accepté la clé.                                                                                                                                                                                          |
+| `unverified` | La clé est enregistrée, mais il n’est pas encore confirmé que le fournisseur l’accepte. Consultez `account status` plus tard. Sans l’autorisation `view`, la commande ne peut pas vérifier la clé et affiche ce résultat. |
+| `rejected`   | La clé est enregistrée, mais le fournisseur l’a refusée. [Remplacez la clé](#manage).                                                                                                                                     |
+| `failed`     | La passerelle n’a rien enregistré. La sortie en indique la raison.                                                                                                                                                        |
 
 `--test` envoie une courte requête réelle avec le compte. Cela peut entraîner des frais et nécessite les autorisations `view`, `manage` et `use`. Sélectionnez le modèle avec `--test-model`. Si le fournisseur refuse la clé, le résultat est `rejected` et l’étape suivante est `reconnect`.
 
@@ -78,19 +78,19 @@ La sortie indique aussi les étapes suivantes. `add_models` signifie que la pass
 
 ### Façons de fournir la clé {#key-input}
 
-La commande n’accepte jamais la clé en argument, ne l’affiche jamais et ne l’écrit jamais dans un fichier. Sans option, elle utilise la première façon disponible dans ce tableau :
+La commande n’accepte jamais la clé en argument, ne l’affiche jamais et ne l’écrit jamais dans un fichier. Sans option, elle utilise la première méthode disponible dans ce tableau :
 
-| Façon                         | Comportement                                                                                                                                                                       |
+| Méthode                       | Comportement                                                                                                                                                                       |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DELINO_GATEWAY_PROVIDER_KEY` | Lit la clé dans la variable d’environnement.                                                                                                                                       |
 | Terminal, ou `--open`         | Affiche l’adresse de la page où vous créez la clé, puis lit la clé sans l’afficher. `--open` ouvre aussi la page.                                                                  |
 | `--stdin`                     | Lit une clé depuis un tube, par exemple depuis un gestionnaire de secrets.                                                                                                         |
-| `--oauth`                     | Uniquement pour `openrouter` : vous approuvez une nouvelle clé chez OpenRouter, sans copier de clé.                                                                                |
+| `--oauth`                     | Uniquement pour `openrouter` : vous approuvez une nouvelle clé chez OpenRouter, au lieu d’en copier une.                                                                           |
 | `--local-form`                | Ouvre sur `127.0.0.1` une page où vous collez la clé. Son adresse est aléatoire, elle accepte un seul envoi et se ferme après 10 minutes. Un agent d’IA ne peut pas y voir la clé. |
 
-Dans le terminal ou sur la page, vous confirmez vous-même la déclaration relative au compte. Avec les autres façons, ajoutez `--own-account`. `--no-browser` affiche une adresse sans l’ouvrir.
+Dans le terminal ou sur la page, vous confirmez vous-même la déclaration relative au compte. Avec les autres méthodes, ajoutez `--own-account`. `--no-browser` affiche une adresse sans l’ouvrir.
 
-Pour OpenRouter, vous pouvez proposer une limite de dépenses et une durée de validité pour la nouvelle clé :
+Pour OpenRouter, vous pouvez proposer une limite de dépenses et une date d’expiration pour la nouvelle clé :
 
 ```bash
 delino-gateway account connect openrouter --name router --pool plans --oauth \
@@ -118,7 +118,7 @@ Créez le fichier dans un emplacement protégé et supprimez-le ensuite.
 
 ## Modifier un pool {#pool}
 
-Dans la console, ouvrez **Accounts** et sélectionnez **Edit pool**. Avec la CLI, `pool.set` remplace l’intégralité du pool :
+Dans la console, ouvrez **Comptes** et sélectionnez **Modifier le pool**. Avec la CLI, `pool.set` remplace l’intégralité du pool :
 
 ```bash
 printf '%s\n' '{
@@ -135,15 +135,15 @@ printf '%s\n' '{
 
 `Strategy` sélectionne le compte d’un niveau pour une nouvelle session :
 
-| Stratégie                    | Libellé dans la console | Compte utilisé en premier                                                                                                                                                                |
-| ---------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reset_soonest` (par défaut) | **Reset soonest first** | Le compte dont la [fenêtre d’utilisation](#usage) se réinitialise le plus tôt et qui dispose encore d’un quota. Un compte dont une fenêtre est épuisée vient en dernier dans son niveau. |
-| `balanced`                   | **Balanced**            | Le compte inutilisé depuis le plus longtemps.                                                                                                                                            |
-| `ordered`                    | **Listed order**        | Le premier compte de la liste.                                                                                                                                                           |
+| Stratégie                    | Libellé dans la console                     | Compte utilisé en premier                                                                                                                                                                |
+| ---------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reset_soonest` (par défaut) | **Réinitialisation la plus proche d’abord** | Le compte dont la [fenêtre d’utilisation](#usage) se réinitialise le plus tôt et qui dispose encore d’un quota. Un compte dont une fenêtre est épuisée vient en dernier dans son niveau. |
+| `balanced`                   | **Équilibrée**                              | Le compte inutilisé depuis le plus longtemps.                                                                                                                                            |
+| `ordered`                    | **Ordre de la liste**                       | Le premier compte de la liste.                                                                                                                                                           |
 
 Une [session](/fr/guide/gateway/routing#sessions) existante reste sur son compte tant que celui-ci peut répondre. Le [basculement](/fr/guide/gateway/routing#fallback) et les [clés bloquées](/fr/guide/gateway/routing#blocked-keys) fonctionnent comme pour les autres routes. Tous les formats d’API d’un compte partagent son quota et son blocage.
 
-Un compte peut avoir plusieurs fournisseurs, un pour chaque URL de base du service. La passerelle utilise le premier fournisseur qui propose le modèle, que la clé virtuelle et les limites autorisent et qui est en bon état. Après une défaillance de ce fournisseur, le fournisseur suivant du même compte peut répondre à la requête.
+Un compte peut avoir plusieurs fournisseurs, un pour chaque URL de base du service. La passerelle utilise le premier fournisseur opérationnel qui propose le modèle et que la clé virtuelle et les limites autorisent. Si ce fournisseur échoue, le fournisseur suivant du même compte peut répondre à la requête.
 
 Une route avec `Pool` peut aussi définir `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` et des tarifs. Elle ne peut pas définir `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` ni `RetentionDays`. Un alias avec `LocalOnly` ne peut pas utiliser de pool.
 
@@ -156,15 +156,15 @@ delino-gateway account list
 delino-gateway account status go-1
 ```
 
-Dans la console, **Accounts** affiche les mêmes données : les comptes disponibles, la prochaine réinitialisation, l’utilisation de chaque fenêtre et la comparaison avec le prix du forfait.
+Dans la console, **Comptes** affiche les mêmes données : les comptes disponibles, la prochaine réinitialisation, l’utilisation de chaque fenêtre et la comparaison avec le prix du forfait.
 
-| État                | Signification                                                                                                              |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `active`            | Le compte peut répondre aux requêtes.                                                                                      |
-| `waiting_for_reset` | Une limite du fournisseur prend fin à l’heure indiquée dans `Until`.                                                       |
-| `exhausted`         | Le quota est épuisé et le fournisseur n’a pas indiqué d’heure. La passerelle réessaie à l’heure indiquée dans `Until`.     |
-| `reconnect_needed`  | Le fournisseur a refusé la clé, la clé a expiré ou vous devez confirmer de nouveau le compte. [Remplacez la clé](#manage). |
-| `unknown`           | Le compte n’a pas encore été utilisé et le fournisseur n’a transmis aucun rapport.                                         |
+| État                | Signification                                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `active`            | Le compte peut répondre aux requêtes.                                                                                                      |
+| `waiting_for_reset` | Une limite du fournisseur prend fin à l’heure indiquée dans `Until`.                                                                       |
+| `exhausted`         | Le quota est épuisé et le fournisseur n’a pas indiqué d’heure de réinitialisation. La passerelle réessaie à l’heure indiquée dans `Until`. |
+| `reconnect_needed`  | Le fournisseur a refusé la clé, la clé a expiré ou vous devez confirmer de nouveau le compte. [Remplacez la clé](#manage).                 |
+| `unknown`           | Le compte n’a pas encore été utilisé et le fournisseur n’a transmis aucun rapport.                                                         |
 
 ### Fenêtres officielles et estimées {#windows}
 
@@ -175,7 +175,7 @@ Une fenêtre d’utilisation est une limite du forfait sur 5 heures, une journé
 
 ### Décrire le forfait {#plan}
 
-La passerelle a besoin du forfait et d’une date de renouvellement pour comparer son prix à votre utilisation. Ajoutez `--plan Go --renews 2027-01-15` à `account connect`, ou modifiez le forfait plus tard. Cet appel ne nécessite pas de clé :
+La passerelle a besoin du forfait et d’une date de renouvellement pour comparer le prix à votre utilisation. Ajoutez `--plan Go --renews 2027-01-15` à `account connect`, ou modifiez le forfait plus tard. Cet appel ne nécessite pas de clé :
 
 ```bash
 printf '%s\n' '{
@@ -208,7 +208,7 @@ delino-gateway rpc account.usage --json
 
 ## Recevoir une alerte {#alerts}
 
-Ces règles enregistrent une alerte lorsque la moitié d’un pool ne peut pas répondre, lorsque le quota devrait être épuisé dans les 24 heures, 7 jours avant l’expiration d’une clé et 3 jours avant un renouvellement :
+Ces règles enregistrent une alerte lorsque la moitié d’un pool ne peut pas répondre, lorsque le quota sera épuisé dans les 24 heures, 7 jours avant l’expiration d’une clé et 3 jours avant un renouvellement :
 
 ```bash
 printf '%s\n' '{"Rules": [
@@ -219,7 +219,7 @@ printf '%s\n' '{"Rules": [
 ]}' | delino-gateway rpc monitor.configure --input -
 ```
 
-`monitor.configure` remplace toutes les règles et toutes les entrées de la page d’état publique. Consultez-les d’abord avec `monitor.get`, puis ajoutez vos entrées `Rules` et `Publish` existantes aux données envoyées. Lisez les alertes avec `monitor.get`, ou ajoutez un [webhook](/fr/guide/gateway/monitoring#alerts). La règle de type `credential` enregistre aussi une alerte lorsqu’un compte a besoin d’une nouvelle clé.
+`monitor.configure` remplace toutes les règles et toutes les entrées d’état publiques. Consultez-les d’abord avec `monitor.get`, puis ajoutez vos entrées `Rules` et `Publish` existantes aux données envoyées. Lisez les alertes avec `monitor.get`, ou ajoutez un [webhook](/fr/guide/gateway/monitoring#alerts). La règle de type `credential` enregistre aussi une alerte lorsqu’un compte a besoin d’une nouvelle clé.
 
 ## Remplacer une clé ou supprimer un compte {#manage}
 
@@ -228,12 +228,12 @@ delino-gateway account reconnect go-1
 delino-gateway account remove go-1
 ```
 
-- `reconnect` remplace la clé, met fin au blocage et conserve le pool et le forfait. Les [façons de fournir la clé](#key-input) sont les mêmes, sauf `--batch`. Dans la console, sélectionnez **Reconnect**.
-- `remove` supprime la clé de la passerelle et retire le compte de ses pools. La clé reste valide chez le fournisseur : supprimez-la également chez lui.
+- `reconnect` remplace la clé, met fin au blocage et conserve le pool et le forfait. Les [façons de fournir la clé](#key-input) sont les mêmes, sauf `--batch`. Dans la console, sélectionnez **Reconnecter**.
+- `remove` supprime la clé de la passerelle et retire le compte de ses pools. La clé reste valide chez le fournisseur, supprimez-la donc aussi chez lui.
 - Après une récupération de mot de passe, la passerelle vous demande de confirmer de nouveau chaque compte. Utilisez `reconnect` avec `--own-account`.
 
 ## Étapes suivantes
 
-- [Connecter un agent de programmation](/fr/guide/gateway/applications#coding-agents) utilise l’alias dans Claude Code, Codex ou OpenCode.
-- [Exploiter avec un agent d’IA](/fr/guide/gateway/ai-agents) permet à un agent de connecter des comptes sans voir les clés.
+- [Connecter un agent de programmation](/fr/guide/gateway/applications#coding-agents) explique comment utiliser l’alias dans Claude Code, Codex ou OpenCode.
+- [Exploiter avec un agent d’IA](/fr/guide/gateway/ai-agents) explique comment laisser un agent connecter des comptes sans voir les clés.
 - [Dépannage](/fr/guide/gateway/troubleshooting#denied) explique pourquoi un compte ou un pool n’a pas répondu à une requête.

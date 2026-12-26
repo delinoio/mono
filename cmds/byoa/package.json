@@ -1,0 +1,23 @@
+{
+  "name": "byoa",
+  "version": "0.2.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "deploy": {
+    "target": "github-release",
+    "binary": "byoa",
+    "platforms": [
+      "linux-amd64",
+      "linux-arm64",
+      "darwin-amd64",
+      "darwin-arm64",
+      "windows-amd64",
+      "windows-arm64"
+    ],
+    "versionVariable": "github.com/delinoio/mono/cmds/byoa/internal/version.Version",
+    "licenseFiles": [
+      "cmds/byoa/LICENSE",
+      "cmds/byoa/NOTICE"
+    ]
+  }
+}

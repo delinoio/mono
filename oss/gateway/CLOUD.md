@@ -26,7 +26,7 @@ DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 export DELINO_GATEWAY_CLOUD_TOKEN
 ```
 
-Sign in again after expiry. Run `unset DELINO_GATEWAY_CLOUD_TOKEN` when finished. Manage your account at [Delino Accounts](https://accounts.delino.io).
+Sign in again after the token expires. Run `unset DELINO_GATEWAY_CLOUD_TOKEN` when finished. Manage your account at [Delino Accounts](https://accounts.delino.io).
 
 ## Give an agent its own access
 
@@ -39,9 +39,9 @@ jq -n --arg scope "$workspace" --arg expires "$(date -u -d '+30 days' +%Y-%m-%dT
   delino-gateway cloud rpc service.create --input - --json > service.json
 ```
 
-On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the expiry. The file contains the token. Move `Token` to the secret manager of the agent as `DELINO_GATEWAY_CLOUD_TOKEN` and delete the file. The token works only with `cloud rpc` and with `setup --cloud --issue-key` in the selected workspace. It cannot create teams, workspaces or other service tokens, change Hybrid installations or run inference. Find active service accounts under `Services` in `identity.list`. Revoke one with `service.revoke` and its `ID`. Keys that the account issued for itself stop with it. Revoke keys with another `Owner` separately with `key.revoke`.
+On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the expiry. The file contains the token. Move `Token` to the agent's secret manager as `DELINO_GATEWAY_CLOUD_TOKEN` and delete the file. The token works only with `cloud rpc` and with `setup --cloud --issue-key` in the selected workspace. It cannot create teams, workspaces or other service tokens, change Hybrid installations or run inference. Find active service accounts under `Services` in `identity.list`. Revoke one with `service.revoke` and its `ID`. Keys that the account issued for itself stop when it does. Revoke keys with another `Owner` separately with `key.revoke`.
 
-An agent that has its own user account on a computer can save the token instead of a variable. Pipe it there from your secret manager or from the file.
+An agent that has its own user account on a computer can save the token instead of using a variable. Pipe it in from your secret manager or from the file.
 
 ```bash
 jq -er '.Token' service.json | delino-gateway cloud login --token --save
@@ -85,13 +85,13 @@ An AI agent can operate your workspace with the [MCP server](../../cmds/delino-g
 
 Run `cloud rpc action.describe` to list the actions with their input schemas. `Available` shows whether the hosted service supports an action. Send `{"Action":"alias.set"}` as input to see one action.
 
-To connect Claude Code, Codex or OpenCode 2, run `delino-gateway setup CLIENT --cloud --model ALIAS --issue-key` with the saved login or the token from [Sign in](#sign-in), or with a service token that has `manage` and `use`. A key that a service account issued stops with that account. Add `--workspace ID` to select another workspace than the one of the saved login. Without a saved login, add it if you have more than one workspace. See [coding agents](OPERATIONS.md#coding-agents) for the requirements of the alias.
+To connect Claude Code, Codex or OpenCode 2, run `delino-gateway setup CLIENT --cloud --model ALIAS --issue-key` with the saved login or the token from [Sign in](#sign-in), or with a service token that has `manage` and `use`. A key that a service account issued stops when that account does. Add `--workspace ID` to select a workspace other than the saved login's. Without a saved login, add it if you have more than one workspace. See [coding agents](OPERATIONS.md#coding-agents) for the alias requirements.
 
 You can also manage the complete workspace document with `config.preview`, `config.apply`, `config.history` and `config.rollback`, as in the [configuration guide](OPERATIONS.md#workspace-configuration-and-migration). Each provider in the document must be Mock or use an approved origin with `RequiresKey`. Set `Health.ProbeInterval` to zero or at least one minute. `config.import` drops endpoints that are not approved and reports a warning.
 
-To use several of your own subscriptions through one alias, follow [Pools of your own accounts](OPERATIONS.md#pools-of-your-own-accounts) with `cloud rpc ACTION --workspace "$workspace"`. The hosted service accepts every service with a public base URL and does not accept `Ref`. Only your own virtual keys can use an owned account, also in a workspace with other people. `account.usage` shows the [plan windows and the value of your use](OPERATIONS.md#plan-windows-and-usage).
+To use several of your own subscriptions through one alias, follow [Pools of your own accounts](OPERATIONS.md#pools-of-your-own-accounts) with `cloud rpc ACTION --workspace "$workspace"`. The hosted service accepts every service with a public base URL and does not accept `Ref`. Only your own virtual keys can use an owned account, even in a workspace with other people. `account.usage` shows the [plan windows and the value of your usage](OPERATIONS.md#plan-windows-and-usage).
 
-For alerts, call `monitor.configure` with rules that have no `Destination` and read them with `monitor.get` under `Alerts`. Webhooks and a public status page are unavailable. Use `status.get` for the health of your providers. See [alerts](OPERATIONS.md#alerts-and-delivery) for the rule fields.
+For alerts, call `monitor.configure` with rules that have no `Destination` and read them with `monitor.get` under `Alerts`. Webhooks and a public status page are unavailable. Use `status.get` to check your providers' health. See [alerts](OPERATIONS.md#alerts-and-delivery) for the rule fields.
 
 ## Hybrid
 

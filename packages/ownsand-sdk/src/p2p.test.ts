@@ -5753,6 +5753,30 @@ describe("peer-to-peer data path", () => {
         h.clock.run(sandbox.run({ command: ["c"] })),
       ).rejects.toBeInstanceOf(OwnSandHandleClosedError);
     });
+
+    test("an acknowledged delete closes the handle even when the caller canceled", async () => {
+      const reason = new Error("caller gave up");
+      const abort = new AbortController();
+      const { h, rtc } = p2pSetup(exiting, {
+        logger: (record) => {
+          if (record.rpc?.endsWith("/DeleteSandbox")) {
+            abort.abort(reason);
+          }
+        },
+      });
+      h.api.unary(SandboxService, "DeleteSandbox", (req) => ({
+        sandbox: { sandboxId: req.sandboxId },
+      }));
+      const sandbox = h.client.sandbox(SANDBOX);
+      await h.clock.run(sandbox.run({ command: ["a"] }));
+      await expect(h.clock.run(sandbox.delete(abort.signal))).rejects.toBe(
+        reason,
+      );
+      expect(rtc.channels[0]!.readyState).toBe("closed");
+      await expect(
+        h.clock.run(sandbox.run({ command: ["b"] })),
+      ).rejects.toBeInstanceOf(OwnSandHandleClosedError);
+    });
   });
 
   describe("write_id allocation while the peer setup is slow", () => {

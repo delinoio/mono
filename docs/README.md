@@ -47,12 +47,12 @@
 - [Project index](project-delino-docs.md)
 - [Documentation site foundation](apps-delino-docs-foundation.md)
 
-### delino-accounts
+### accounts
 
-- [Project index](project-delino-accounts.md)
-- [Web app foundation](apps-delino-accounts-foundation.md)
+- [Project index](project-accounts.md)
+- [Web app foundation](apps-accounts-foundation.md)
 - [API server foundation](servers-accounts-api-foundation.md)
-- [Connect RPC API contract](protos-delino-accounts-api-contract.md)
+- [Connect RPC API contract](protos-accounts-api-contract.md)
 
 ### delino-auth
 

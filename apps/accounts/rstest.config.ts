@@ -21,7 +21,7 @@ export default defineConfig({
   // Workaround: raise the default per-test timeout from 5 s to 30 s. The
   // billing paging tests render 200-row lists in happy-dom, which is slow
   // under CI load: even after the row-counting query fix, the 5 s default
-  // timed out at 5.1 to 7.2 s in CI. Scope: every test in the delino-accounts
+  // timed out at 5.1 to 7.2 s in CI. Scope: every test in the Delino Accounts
   // project; individual tests may still pass a larger explicit timeout (for
   // example HEAVY_LIST_TEST_TIMEOUT_MS in src/billing.test.tsx). Remove it
   // when those paging tests render fewer rows or the tests run reliably under

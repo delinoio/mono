@@ -1782,7 +1782,7 @@ test("repository deployables use the documented targets", () => {
     [
       [
         "byoa",
-        "oss/byoa/cmd/byoa",
+        "cmds/byoa",
         "byoa",
         [
           "linux-amd64",
@@ -1794,7 +1794,7 @@ test("repository deployables use the documented targets", () => {
         ],
         [],
         "",
-        ["oss/byoa/LICENSE", "oss/byoa/NOTICE"],
+        ["cmds/byoa/LICENSE", "cmds/byoa/NOTICE"],
         "",
       ],
       [
@@ -2067,14 +2067,14 @@ test("invalid github-release fields fail", async (t) => {
   }
 });
 
-test("a github-release deployable must be under cmds/ or a listed oss command", () => {
-  for (const dir of ["apps/tool", "oss/byoa/cmd/other"]) {
+test("a github-release deployable must be under cmds/", () => {
+  for (const dir of ["apps/tool", "oss/tool/cmd/tool"]) {
     assert.throws(
       () =>
         plan(status(["tool", "1.0.0"]), [
           pkg(dir, { name: "tool", deploy: githubRelease("tool") }),
         ]),
-      /deploy\.target github-release is allowed only under cmds\/ or in oss\/byoa\/cmd\/byoa/,
+      /deploy\.target github-release is allowed only under cmds\/$/,
     );
   }
 });

@@ -14,11 +14,11 @@ Para cada solicitação, o gateway verifica estes escopos:
 4. Os limites da chave efêmera e da execução do agente, se a solicitação os utilizar.
 5. Os limites do provedor e da chave do provedor que a rota utiliza.
 
-As listas de acesso são combinadas por interseção: um provedor deve constar em todas as listas existentes. Cada escopo tem seus próprios contadores, e cada limite se aplica separadamente. Nenhuma política pode conceder mais acesso do que outra permite.
+As listas de acesso são combinadas por interseção, portanto um provedor deve constar em todas as listas existentes. Cada escopo tem seus próprios contadores, e cada limite se aplica separadamente. Nenhuma política pode conceder mais acesso do que outra permite.
 
 ## Consultar a política efetiva
 
-No console, abra **Políticas**. Selecione **Padrão do espaço de trabalho** ou **Política efetiva da chave virtual**. A página mostra os limites, as regras de acesso, as regras de conteúdo e de ferramentas e as camadas herdadas.
+No console, abra **Políticas**. Selecione **Padrão do workspace** ou **Efetiva da chave virtual**. A página mostra os limites, as regras de acesso, as regras de conteúdo e de ferramentas e as camadas herdadas.
 
 Com a CLI:
 
@@ -31,7 +31,7 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 ## Substituir uma política
 
-**Aviso:** tanto `policy.set` quanto o console substituem a política inteira. Os campos que você omitir ficarão sem restrições após a substituição. Leia a política atual primeiro.
+**Aviso:** tanto `policy.set` quanto o console substituem a política inteira. Os campos que você omitir ficarão sem restrições depois disso. Leia a política atual primeiro.
 
 No console, selecione **Substituir política**. O formulário **Guiado** começa com um orçamento de US$ 1, 60 solicitações por minuto e um limite de simultaneidade de 5. Ele não inclui janelas de orçamento, limites de tokens por minuto nem regras de rede. Se a política atual tiver algum desses itens, use **JSON avançado** ou a CLI.
 
@@ -61,7 +61,7 @@ printf '%s\n' '{
 
 O valor zero ou a omissão de um campo significa que não há limite.
 
-| Campo         | Limite                                                                          | Código de uma solicitação recusada                 |
+| Campo         | Limite                                                                          | Código das solicitações recusadas                  |
 | ------------- | ------------------------------------------------------------------------------- | -------------------------------------------------- |
 | `RPM`         | Solicitações nos últimos 60 segundos.                                           | 429 `rate_limit`                                   |
 | `TPM`         | Tokens nos últimos 60 segundos, com uma estimativa para as solicitações ativas. | 429 `rate_limit`                                   |
@@ -90,8 +90,8 @@ Uma janela é um orçamento que se renova a cada período. Um escopo pode ter um
 
 Antes de enviar uma solicitação, o gateway estima o custo e reserva esse valor. Ele recusa a solicitação se a soma dos custos já incorridos, reservados e estimados ultrapassar o orçamento. Após a resposta, ele substitui a reserva pelo custo real.
 
-- A estimativa considera 4 bytes por token de entrada e até 256 tokens de saída. Uma resposta real pode custar mais, de modo que o total pode ultrapassar o orçamento em até o valor do custo das solicitações ativas. Nesse caso, as próximas solicitações são recusadas.
-- Uma solicitação com resultado incerto mantém a reserva até que você [liquide o custo](/pt-BR/guide/gateway/usage#settle).
+- A estimativa considera 4 bytes por token de entrada e até 256 tokens de saída. Uma resposta real pode custar mais, de modo que o total pode ultrapassar o orçamento em até o valor do custo das solicitações ativas. A partir daí, novas solicitações são recusadas.
+- Uma solicitação com resultado incerto mantém a reserva até que você [a liquide](/pt-BR/guide/gateway/usage#settle).
 - As solicitações simuladas não têm custo, mas contam como solicitações.
 
 Para ver os alertas, abra **Integridade** e, em seguida, **Alertas de orçamento**, ou use `budget.alerts`. Os tipos são `threshold`, `overage` e `unknown_price`. Para receber uma notificação, adicione uma [regra de alerta](/pt-BR/guide/gateway/monitoring#alerts).
@@ -144,7 +144,7 @@ printf '%s\n' '{
 Estas limitações se aplicam a uma política com regras de conteúdo ou de ferramentas:
 
 - O gateway recusa uploads multipart, geração de fala, downloads de arquivos e vídeos e conexões Realtime porque não consegue examiná-los.
-- O gateway retém partes de um fluxo até conseguir verificá-las. O primeiro trecho de texto pode demorar mais para chegar.
+- O gateway retém partes de um fluxo até conseguir verificá-las, portanto o primeiro texto pode demorar mais para chegar.
 - Se uma regra bloquear uma resposta, o provedor já terá realizado o trabalho. A solicitação passa para o estado `uncertain`, e você precisa [liquidar o custo](/pt-BR/guide/gateway/usage#settle).
 
 O gateway nunca executa ferramentas. O programa que executa a ferramenta deve fazer sua própria verificação de autorização. O log de solicitações registra o ID da regra e o resultado, mas não o texto correspondente.
@@ -188,9 +188,9 @@ Se uma aplicação atende a vários clientes, ela pode identificar o cliente no 
      delino-gateway rpc policy.set --input -
    ```
 
-Uma chave sem `TrustedCustomer` recebe o status 403 se enviar o cabeçalho. O gateway não verifica se o cliente existe: um cliente sem política não tem limites próprios.
+Uma chave sem `TrustedCustomer` recebe o status 403 se enviar o cabeçalho. O gateway não verifica se o cliente existe. Um cliente sem política não tem limites próprios.
 
 ## Próximas etapas
 
-- [Solicitações e monitoramento](/pt-BR/guide/gateway/monitoring) envia alertas de orçamento.
-- [Solução de problemas](/pt-BR/guide/gateway/troubleshooting) explica as solicitações recusadas.
+- [Solicitações e monitoramento](/pt-BR/guide/gateway/monitoring) explica como enviar alertas de orçamento.
+- [Solução de problemas](/pt-BR/guide/gateway/troubleshooting) explica por que as solicitações são recusadas.

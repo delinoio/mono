@@ -1,19 +1,19 @@
 # Inicio rápido
 
-Crea una pequeña aplicación de Tauri que muestre los agentes de programación de tu equipo, inicie sesión en ellos y ejecute una instrucción. No necesitas una cuenta de Delino.
+Cree una pequeña aplicación de Tauri que muestre los agentes de programación de su equipo, inicie sesión en ellos y ejecute una instrucción. Usted no necesita una cuenta de Delino.
 
 ## Antes de empezar
 
-- Instala [Rust](https://rustup.rs) 1.95 o posterior, Node.js 24 o posterior y los [paquetes del sistema que necesita Tauri](https://v2.tauri.app/start/prerequisites/).
-- Instala uno de los [agentes compatibles](/es/guide/byoa/agents), por ejemplo Codex o Claude Code, e inicia sesión en él.
+- Instale [Rust](https://rustup.rs) 1.95 o posterior, Node.js 24 o posterior y los [paquetes del sistema que necesita Tauri](https://v2.tauri.app/start/prerequisites/).
+- Instale uno de los [agentes compatibles](/es/guide/byoa/agents), por ejemplo Codex o Claude Code, e inicie sesión en él.
 
 Los comandos de terminal de esta página son para macOS y Linux. En Windows, los paquetes, las versiones y el contenido de los archivos son los mismos.
 
-El complemento solo es compatible con Tauri `3.0.0-alpha.6`. Usa las versiones exactas que se indican en esta página. Con otra versión, Cargo no puede resolver las dependencias.
+El plugin solo es compatible con Tauri `3.0.0-alpha.6`. Use las versiones exactas que se indican en esta página. Con otra versión, Cargo no puede resolver las dependencias.
 
-## 1. Crea la aplicación
+## 1. Cree la aplicación
 
-1. Crea un proyecto de React:
+1. Cree un proyecto de React:
 
    ```sh
    npm create vite@latest my-app -- --template react-ts --no-interactive
@@ -21,7 +21,7 @@ El complemento solo es compatible con Tauri `3.0.0-alpha.6`. Usa las versiones e
    npm install
    ```
 
-2. Añade Tauri:
+2. Añada Tauri:
 
    ```sh
    npm install --save-dev --save-exact @tauri-apps/cli@3.0.0-alpha.6
@@ -30,18 +30,18 @@ El complemento solo es compatible con Tauri `3.0.0-alpha.6`. Usa las versiones e
      --before-dev-command "npm run dev" --before-build-command "npm run build"
    ```
 
-   Ahora tienes el directorio `src-tauri` con la parte de la aplicación escrita en Rust.
+   La parte de la aplicación escrita en Rust está ahora en el directorio `src-tauri`.
 
-## 2. Añade los paquetes
+## 2. Añada los paquetes
 
-1. Instala los paquetes de npm:
+1. Instale los paquetes de npm:
 
    ```sh
    npm install --save-exact @tauri-apps/api@3.0.0-alpha.3 @tauri-apps/plugin-opener@3.0.0-alpha.3
    npm install @delino/byoa-react @delino/byoa-tauri
    ```
 
-2. En `src-tauri/Cargo.toml`, sustituye las secciones `[build-dependencies]` y `[dependencies]`:
+2. En `src-tauri/Cargo.toml`, sustituya las secciones `[build-dependencies]` y `[dependencies]`:
 
    ```toml
    [build-dependencies]
@@ -56,19 +56,19 @@ El complemento solo es compatible con Tauri `3.0.0-alpha.6`. Usa las versiones e
    tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.0" }
    ```
 
-   El complemento no está disponible en crates.io, por lo que Cargo lo obtiene de Git.
+   El plugin no está disponible en crates.io, por lo que Cargo lo obtiene de Git.
 
-## 3. Añade el comando byoa
+## 3. Añada el comando byoa
 
 La aplicación incluye su propio ejecutable `byoa`, por lo que los usuarios no tienen que instalarlo. Tauri denomina _sidecar_ a este tipo de programa. El nombre del archivo debe terminar con el identificador de la plataforma de destino de Rust.
 
-1. Averigua el identificador de tu plataforma de destino de Rust:
+1. Averigüe el identificador de su plataforma de destino de Rust:
 
    ```sh
    rustc --print host-tuple
    ```
 
-2. Descarga el archivo correspondiente a tu plataforma. Este ejemplo es para un Mac con chip de Apple:
+2. Descargue el archivo correspondiente a su plataforma. Este ejemplo es para un Mac con chip de Apple:
 
    ```sh
    mkdir -p src-tauri/binaries
@@ -77,9 +77,9 @@ La aplicación incluye su propio ejecutable `byoa`, por lo que los usuarios no t
    chmod +x src-tauri/binaries/my-app-byoa-aarch64-apple-darwin
    ```
 
-   Para otra plataforma, usa [el archivo y el identificador de destino correspondientes a tu plataforma](/es/guide/byoa/distribution#files).
+   Para otra plataforma, use [el archivo y el identificador de destino correspondientes a su plataforma](/es/guide/byoa/distribution#files).
 
-3. En `src-tauri/tauri.conf.json`, establece tu propio `identifier` y añade `externalBin` al objeto `bundle`:
+3. En `src-tauri/tauri.conf.json`, establezca su propio `identifier` y añada `externalBin` al objeto `bundle`:
 
    ```json
    {
@@ -90,11 +90,11 @@ La aplicación incluye su propio ejecutable `byoa`, por lo que los usuarios no t
    }
    ```
 
-   Conserva las demás claves del archivo.
+   Conserve las demás claves del archivo.
 
-## 4. Registra el complemento
+## 4. Registre el plugin
 
-Sustituye el contenido de `src-tauri/src/lib.rs`. La política solo permite ejecuciones en el directorio `byoa-demo` de tu directorio personal:
+Sustituya el contenido de `src-tauri/src/lib.rs`. La política solo permite ejecuciones en el directorio `byoa-demo` de su directorio personal:
 
 ```rust
 use std::path::PathBuf;
@@ -138,7 +138,7 @@ pub fn run() {
 }
 ```
 
-A continuación, permite que la ventana use los dos complementos. En `src-tauri/capabilities/default.json`, modifica `permissions`:
+A continuación, permita que la ventana use los dos plugins. En `src-tauri/capabilities/default.json`, modifique `permissions`:
 
 ```json
 {
@@ -146,13 +146,13 @@ A continuación, permite que la ventana use los dos complementos. En `src-tauri/
 }
 ```
 
-Conserva las demás claves del archivo.
+Conserve las demás claves del archivo.
 
-## 5. Añade la interfaz
+## 5. Añada la interfaz
 
-Borra el contenido de `src/index.css`. Los estilos de la plantilla del proyecto también modifican los componentes de BYOA.
+Borre el contenido de `src/index.css`. Los estilos de la plantilla del proyecto también afectan a los componentes de BYOA.
 
-A continuación, sustituye el contenido de `src/App.tsx`:
+A continuación, sustituya el contenido de `src/App.tsx`:
 
 ```tsx
 import {
@@ -208,32 +208,32 @@ function Prompt({ agent }: { agent: AgentId }) {
 }
 ```
 
-## 6. Ejecuta la aplicación
+## 6. Ejecute la aplicación
 
-1. Crea el directorio para el agente. El directorio debe existir antes de que se inicie la aplicación:
+1. Cree el directorio para el agente. El directorio debe existir antes de que se inicie la aplicación:
 
    ```sh
    mkdir -p ~/byoa-demo
    ```
 
-2. Inicia la aplicación. La primera compilación tarda unos minutos porque Cargo descarga y compila todas las dependencias.
+2. Inicie la aplicación. La primera compilación tarda unos minutos porque Cargo descarga y compila todas las dependencias.
 
    ```sh
    npx tauri dev
    ```
 
-3. La ventana muestra **Elige un agente** y los cinco agentes. Los agentes que están listos muestran su plan o su cuenta. Los demás muestran el siguiente paso, por ejemplo, **Configurar** o **Iniciar sesión**.
-4. Selecciona un agente que esté listo. Aparece el campo de instrucciones.
-5. Introduce `Create the file hello.txt with a short greeting` y selecciona **Ejecutar**. El estado indica que el agente se está iniciando y, a continuación, que está trabajando.
-6. Cuando el agente quiere modificar el archivo, aparece una solicitud de permiso que muestra la ruta y el cambio. Selecciona **Permitir una vez**. Las opciones exactas dependen del agente.
-7. El estado cambia a **Finalizado**. El archivo está en `~/byoa-demo`.
+3. La ventana muestra **Choose an agent** y los cinco agentes. Los agentes que están listos muestran su plan o su cuenta. Los demás muestran el siguiente paso, por ejemplo, **Set up** o **Log in**.
+4. Seleccione un agente que esté listo. Aparece el campo de instrucciones.
+5. Introduzca `Create the file hello.txt with a short greeting` y seleccione **Run**. El estado indica que el agente se está iniciando y, a continuación, que está trabajando.
+6. Cuando el agente quiere modificar el archivo, aparece una solicitud de permiso que muestra la ruta y el cambio. Seleccione **Allow once**. Las opciones exactas dependen del agente.
+7. El estado cambia a **Finished**. El archivo está en `~/byoa-demo`.
 
-**Advertencia:** La ejecución usa el plan o la clave de API del agente que hayas seleccionado. El directorio no es un entorno aislado: el agente trabaja con tus permisos.
+**Advertencia:** La ejecución usa el plan o la clave de API del agente que usted haya seleccionado. El directorio no es un entorno aislado: el agente trabaja con los permisos que usted tiene.
 
-Si la ventana muestra **BYOA no está instalado** o **BYOA se ha detenido**, consulta [Solución de problemas](/es/guide/byoa/troubleshooting).
+Si la ventana muestra **BYOA is not installed** o **BYOA stopped**, consulte [Solución de problemas](/es/guide/byoa/troubleshooting).
 
 ## Siguientes pasos
 
-- [Integración con Tauri](/es/guide/byoa/tauri) permite al usuario seleccionar el directorio.
+- [Integración con Tauri](/es/guide/byoa/tauri) explica cómo permitir que el usuario seleccione el directorio.
 - [Ejecuciones y permisos](/es/guide/byoa/runs) describe las sesiones, la cancelación y las solicitudes de permiso.
-- [Distribuye tu aplicación](/es/guide/byoa/distribution) explica cómo preparar los instaladores.
+- [Distribuya su aplicación](/es/guide/byoa/distribution) explica cómo preparar los instaladores.

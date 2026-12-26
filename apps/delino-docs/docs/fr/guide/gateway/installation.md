@@ -37,7 +37,7 @@ Vous n’avez pas besoin de compte Delino.
    delino-gateway version
    ```
 
-L’archive contient également les fichiers `LICENSE`, `NOTICE` et `THIRD_PARTY_NOTICES`. Conservez-les si vous distribuez l’exécutable à d’autres personnes.
+L’archive contient également les fichiers `LICENSE`, `NOTICE` et `THIRD_PARTY_NOTICES`. Conservez-les si vous transmettez l’exécutable à d’autres personnes.
 
 ## Utilisation de l’image de conteneur
 
@@ -66,7 +66,7 @@ pnpm exec turbo run build --filter=@apps/gateway
 go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
-Ajoutez le répertoire des exécutables Go à votre `PATH`. La commande `go env GOPATH` affiche son répertoire parent ; les exécutables se trouvent dans `bin`.
+Ajoutez le répertoire des exécutables Go à votre `PATH`. La commande `go env GOPATH` affiche son répertoire parent, et les exécutables se trouvent dans `bin`.
 
 Sans `-tags=gateway_console`, l’exécutable contient uniquement l’API et l’outil en ligne de commande. Sa page web renvoie le code d’état 503 et le texte `This Gateway build includes the API and CLI only.` Un exécutable compilé à partir du code source indique la version `dev`.
 
@@ -78,7 +78,7 @@ La passerelle chiffre son état enregistré à l’aide d’une seule clé, la c
 openssl rand -base64 32
 ```
 
-Enregistrez la valeur dans un gestionnaire de secrets et transmettez-la à chaque processus de la passerelle au moyen de la variable `MASTER_KEY`.
+Enregistrez la valeur dans un gestionnaire de secrets et transmettez-la à chaque processus de la passerelle dans la variable `MASTER_KEY`.
 
 **Avertissement :** Si vous perdez la clé d’installation, personne ne pourra lire l’état enregistré. La passerelle ne peut pas remplacer la clé d’une installation existante.
 
@@ -112,9 +112,9 @@ Enregistrez la valeur dans un gestionnaire de secrets et transmettez-la à chaqu
    unset password
    ```
 
-La commande crée les tables, le compte propriétaire, ainsi qu’une organisation, une équipe et un espace de travail portant tous le nom `Default`. Elle affiche également une session personnelle qui sert d’identifiant d’authentification. Les exemples ignorent cette sortie.
+La commande crée les tables, le compte propriétaire, ainsi qu’une organisation, une équipe et un espace de travail portant tous le nom `Default`. Elle affiche également une session personnelle, qui est un identifiant d’accès. Les exemples ne la conservent pas.
 
-Vous ne pouvez exécuter `bootstrap` qu’une seule fois par base de données. À la deuxième exécution, la commande échoue avec le message `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login`.
+Vous ne pouvez exécuter `bootstrap` qu’une seule fois par base de données. Si vous l’exécutez de nouveau, la commande échoue avec le message `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login`.
 
 ## Démarrage du serveur
 
@@ -131,11 +131,11 @@ docker run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL -e MASTER_KEY \
 
 Le serveur écrit `gateway started` sur la sortie d’erreur standard. Ouvrez ensuite `http://127.0.0.1:8080`. La page **Connexion à Delino Gateway** s’ouvre.
 
-Depuis un conteneur, `localhost` désigne le conteneur lui-même. Utilisez une adresse de base de données accessible depuis le conteneur.
+Dans un conteneur, `localhost` désigne le conteneur lui-même. Utilisez une adresse de base de données accessible depuis le conteneur.
 
 Par défaut, le serveur accepte uniquement les connexions provenant du même hôte. Avant d’autoriser les connexions provenant d’autres hôtes, consultez la section [Déploiement](/fr/guide/gateway/deployment).
 
 ## Étapes suivantes
 
-- Le [guide de démarrage rapide](/fr/guide/gateway/quickstart) vous explique comment envoyer votre première requête.
+- Le [démarrage rapide](/fr/guide/gateway/quickstart) vous explique comment envoyer votre première requête.
 - La [référence des paramètres](/fr/guide/gateway/settings) répertorie toutes les variables d’environnement.

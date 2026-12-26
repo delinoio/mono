@@ -2,7 +2,7 @@
 
 O plugin Rust `tauri-plugin-byoa` inicia o comando `byoa` para uma janela e transmite as mensagens entre o comando e o conteúdo web. O código Rust do seu aplicativo define a política. O conteúdo web não pode alterá-la.
 
-Para criar seu primeiro aplicativo completo, consulte o [Guia de início rápido](/pt-BR/guide/byoa/quickstart).
+Para criar seu primeiro aplicativo completo, consulte [Início rápido](/pt-BR/guide/byoa/quickstart).
 
 ## Versões
 
@@ -53,7 +53,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 | `command_path(path)`      | Usa este executável do `byoa`. O caminho deve ser absoluto. Nenhuma outra busca é feita.                                                                      | O plugin [procura o `byoa`](#search).                                                  |
 | `agent_path(agent, path)` | Usa este executável para um agente específico. `agent` pode ser `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` ou `OpenCode`.                            | O `byoa` [procura o agente](/pt-BR/guide/byoa/agents#search).                          |
 
-**Aviso:** Um diretório permitido não é um ambiente isolado. Ele limita apenas onde uma execução pode começar. O agente pode acessar todos os arquivos aos quais o usuário tem acesso.
+**Aviso:** Um diretório permitido não é um sandbox. Ele limita apenas onde uma execução pode começar. O agente pode acessar todos os arquivos aos quais o usuário tem acesso.
 
 ### Deixe o usuário selecionar o diretório
 
@@ -200,7 +200,7 @@ Ao lançar uma versão, [distribua o `byoa` com seu aplicativo](/pt-BR/guide/byo
 - O `ByoaProvider` abre uma conexão e a encerra quando o React remove o provedor.
 - A conexão também é encerrada quando a webview carrega outra página, quando a janela é fechada e quando o aplicativo é encerrado.
 - Quando uma conexão é encerrada, o `byoa` cancela suas execuções e seus logins, interrompe os agentes e encerra o processo. Se o processo não terminar em 30 segundos, o plugin força seu encerramento. Após o encerramento do aplicativo, o `byoa` para por conta própria em até 25 segundos.
-- Quando o `byoa` é encerrado inesperadamente, as execuções ativas falham e os componentes React exibem **O BYOA parou**. A opção **Verificar novamente** abre uma nova conexão. O BYOA nunca repete uma execução por conta própria.
+- Quando o `byoa` é encerrado inesperadamente, as execuções ativas falham e os componentes React exibem **BYOA stopped**. A opção **Check again** abre uma nova conexão. O BYOA nunca repete uma execução automaticamente.
 
 ## Logs {#logs}
 

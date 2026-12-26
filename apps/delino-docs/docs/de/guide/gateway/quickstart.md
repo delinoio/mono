@@ -1,6 +1,6 @@
 # Schnellstart
 
-Mit dieser Anleitung starten Sie ein Gateway auf Ihrem Computer und senden eine Anfrage über einen Mock-Anbieter. Ein Mock-Anbieter gibt eine festgelegte Antwort zurück. Sie benötigen daher kein Konto bei einem Anbieter und zahlen nichts.
+Mit dieser Anleitung starten Sie ein Gateway auf Ihrem Computer und senden eine Anfrage über einen Mock-Anbieter. Ein Mock-Anbieter gibt eine vordefinierte Antwort zurück. Sie brauchen daher kein Konto bei einem Anbieter und zahlen nichts.
 
 ## Voraussetzungen
 
@@ -15,7 +15,7 @@ Mit dieser Anleitung starten Sie ein Gateway auf Ihrem Computer und senden eine 
 
   Diese Datenbank akzeptiert Verbindungen ohne Passwort. Verwenden Sie sie nur für diesen Test.
 
-Die Befehle auf dieser Seite sind für Bash vorgesehen.
+Die Befehle auf dieser Seite sind für Bash geschrieben.
 
 ## Gateway starten
 
@@ -28,7 +28,7 @@ Die Befehle auf dieser Seite sind für Bash vorgesehen.
 
    Lassen Sie dieses Terminal geöffnet. Wenn Sie das Gateway mit einem anderen Schlüssel neu starten, kann es die Datenbank nicht mehr lesen.
 
-2. Erstellen Sie das Inhaberkonto. Verwenden Sie ein Passwort mit mindestens 12 Zeichen.
+2. Erstellen Sie das Eigentümerkonto. Verwenden Sie ein Passwort mit mindestens 12 Zeichen.
 
    ```bash
    read -rs -p 'Owner password: ' password
@@ -48,20 +48,20 @@ Die Befehle auf dieser Seite sind für Bash vorgesehen.
 
 1. Öffnen Sie `http://127.0.0.1:8080`. Melden Sie sich mit `owner@example.org` und Ihrem Passwort an. Die Seite **Übersicht** wird geöffnet.
 2. Öffnen Sie **Anbieter** und wählen Sie **Mock-Anbieter hinzufügen** aus. Geben Sie den Namen `demo` ein und wählen Sie **Mock-Anbieter hinzufügen** aus.
-3. Öffnen Sie **Aliasse** und wählen Sie **Alias zuordnen** aus. Geben Sie die folgenden Werte ein und wählen Sie **Alias zuordnen** aus:
+3. Öffnen Sie **Aliasse** und wählen Sie **Alias binden** aus. Geben Sie die folgenden Werte ein und wählen Sie **Alias binden** aus:
 
    | Feld                            | Wert       |
    | ------------------------------- | ---------- |
-   | **Aliasname**                   | `coding`   |
+   | **Alias-Name**                  | `coding`   |
    | **Anbietername**                | `demo`     |
    | **Upstream-Modell**             | `demo-v1`  |
-   | **Kontextlimit in Token**       | `8192`     |
+   | **Kontextlimit in Tokens**      | `8192`     |
    | **Dieses Modell ist kostenlos** | Ausgewählt |
 
 4. Öffnen Sie **Virtuelle Schlüssel** und wählen Sie **Virtuellen Schlüssel ausstellen** aus. Geben Sie den Namen `local-demo` ein und wählen Sie **Virtuellen Schlüssel ausstellen** aus.
-5. Im Dialogfeld **Token jetzt kopieren** wird das Token angezeigt. Kopieren Sie es. Das Gateway zeigt es nicht erneut an.
+5. Im Dialogfeld **Kopieren Sie jetzt Ihr Token** wird das Token angezeigt. Kopieren Sie es. Das Gateway zeigt es nicht erneut an.
 
-Im nächsten Abschnitt führen Sie dieselben Schritte mit dem Befehlszeilentool aus. Verwenden Sie eine der beiden Methoden.
+Im nächsten Abschnitt führen Sie dieselben Schritte auf der Befehlszeile aus. Sie brauchen nur eine der beiden Methoden.
 
 ## Mock-Modell mit der CLI konfigurieren
 
@@ -150,7 +150,7 @@ Die Antwort enthält jetzt `"model":"demo-v2"`.
 
 ## Aufräumen
 
-1. Widerrufen Sie im zweiten Terminal Ihre Sitzungen, wenn Sie deren Nutzung vor Ablauf verhindern möchten. Wählen Sie in der Konsole **Abmelden** aus. Eine Sitzung läuft nach 12 Stunden ab.
+1. Widerrufen Sie im zweiten Terminal Ihre Sitzungen, wenn sie nicht bis zu ihrem Ablauf gültig bleiben sollen. Wählen Sie in der Konsole **Abmelden** aus. Eine Sitzung läuft nach 12 Stunden ab.
 2. Entfernen Sie die Anmeldedaten aus dem Terminal:
 
    ```bash
@@ -167,6 +167,6 @@ Die Antwort enthält jetzt `"model":"demo-v2"`.
 ## Nächste Schritte
 
 - Unter [Anbieter und Schlüssel](/de/guide/gateway/providers) erfahren Sie, wie Sie einen echten Anbieter anbinden.
-- Unter [Anwendung verbinden](/de/guide/gateway/applications) finden Sie die SDK-Einstellungen.
+- Unter [Eine Anwendung verbinden](/de/guide/gateway/applications) finden Sie die SDK-Einstellungen.
 - [Coding-Agenten verbinden](/de/guide/gateway/applications#coding-agents) richtet Claude Code, Codex oder OpenCode ein.
 - Unter [Richtlinien und Budgets](/de/guide/gateway/policies) erfahren Sie, wie Sie Limits festlegen, bevor Kosten entstehen.

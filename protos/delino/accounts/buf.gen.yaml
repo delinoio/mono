@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# TypeScript code generation for the delino-accounts schemas, the bindings
+# TypeScript code generation for the Delino Accounts schemas, the bindings
 # of the workspace package @delino/accounts-protos. scripts/protos.sh runs
 # this template from protos/ with `--path delino/accounts` and `--output` set
 # to a temporary directory, then copies the generated `*_pb.ts` files next to

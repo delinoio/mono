@@ -1,6 +1,6 @@
 # Démarrage rapide
 
-Cette procédure permet de démarrer une passerelle sur votre ordinateur et d’envoyer une requête via un fournisseur simulé. Un fournisseur simulé renvoie une réponse fixe. Vous n’avez donc pas besoin de compte chez un fournisseur et vous ne payez rien.
+Cette procédure permet de démarrer une passerelle sur votre ordinateur et d’envoyer une requête à un fournisseur simulé. Un fournisseur simulé renvoie une réponse fixe : vous n’avez pas besoin de compte chez un fournisseur et cela ne vous coûte rien.
 
 ## Avant de commencer
 
@@ -15,7 +15,7 @@ Cette procédure permet de démarrer une passerelle sur votre ordinateur et d’
 
   Cette base de données accepte les connexions sans mot de passe. Utilisez-la uniquement pour ce test.
 
-Les commandes de cette page sont conçues pour Bash.
+Les commandes de cette page s’utilisent avec Bash.
 
 ## Démarrer la passerelle
 
@@ -47,7 +47,7 @@ Les commandes de cette page sont conçues pour Bash.
 ## Configurer un modèle simulé dans la console
 
 1. Ouvrez `http://127.0.0.1:8080`. Connectez-vous avec `owner@example.org` et votre mot de passe. La page **Vue d’ensemble** s’ouvre.
-2. Ouvrez **Fournisseurs**, puis sélectionnez **Ajouter un fournisseur simulé**. Saisissez le nom `demo`, puis sélectionnez **Ajouter un fournisseur simulé**.
+2. Ouvrez **Fournisseurs**, puis sélectionnez **Ajouter un fournisseur fictif**. Saisissez le nom `demo`, puis sélectionnez **Ajouter un fournisseur fictif**.
 3. Ouvrez **Alias**, puis sélectionnez **Associer un alias**. Saisissez les valeurs suivantes, puis sélectionnez **Associer un alias** :
 
    | Champ                            | Valeur    |
@@ -55,13 +55,13 @@ Les commandes de cette page sont conçues pour Bash.
    | **Nom de l’alias**               | `coding`  |
    | **Nom du fournisseur**           | `demo`    |
    | **Modèle en amont**              | `demo-v1` |
-   | **Limite de contexte en jetons** | `8192`    |
+   | **Limite de contexte en tokens** | `8192`    |
    | **Ce modèle est gratuit**        | Coché     |
 
 4. Ouvrez **Clés virtuelles**, puis sélectionnez **Émettre une clé virtuelle**. Saisissez le nom `local-demo`, puis sélectionnez **Émettre une clé virtuelle**.
-5. La boîte de dialogue **Copiez votre jeton maintenant** affiche le jeton. Copiez-le. La passerelle ne l’affichera plus.
+5. La boîte de dialogue **Copiez votre jeton maintenant** affiche le jeton. Copiez-le, car la passerelle ne l’affichera plus.
 
-La section suivante décrit les mêmes étapes avec l’outil en ligne de commande. Utilisez l’une des deux méthodes.
+La section suivante décrit les mêmes étapes avec l’outil en ligne de commande. Utilisez une seule des deux méthodes.
 
 ## Configurer un modèle simulé avec la CLI
 
@@ -150,7 +150,7 @@ La réponse contient désormais `"model":"demo-v2"`.
 
 ## Nettoyage
 
-1. Dans le deuxième terminal, révoquez vos sessions si vous souhaitez empêcher leur utilisation avant leur expiration. Dans la console, sélectionnez **Se déconnecter**. Une session expire au bout de 12 heures.
+1. Dans le deuxième terminal, révoquez vos sessions si vous souhaitez y mettre fin avant leur expiration. Dans la console, sélectionnez **Se déconnecter**. Une session expire au bout de 12 heures.
 2. Effacez les informations d’identification du terminal :
 
    ```bash
@@ -167,6 +167,6 @@ La réponse contient désormais `"model":"demo-v2"`.
 ## Étapes suivantes
 
 - [Fournisseurs et clés](/fr/guide/gateway/providers) explique comment connecter un fournisseur réel.
-- [Connecter une application](/fr/guide/gateway/applications) présente les paramètres du SDK.
-- [Connecter un agent de programmation](/fr/guide/gateway/applications#coding-agents) configure Claude Code, Codex ou OpenCode.
+- [Connecter une application](/fr/guide/gateway/applications) explique comment configurer le SDK.
+- [Connecter un agent de programmation](/fr/guide/gateway/applications#coding-agents) explique comment configurer Claude Code, Codex ou OpenCode.
 - [Politiques et budgets](/fr/guide/gateway/policies) explique comment définir des limites avant d’engager des dépenses.

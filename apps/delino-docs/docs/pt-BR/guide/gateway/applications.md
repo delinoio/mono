@@ -10,7 +10,7 @@ Um aplicativo precisa de três valores: o endereço do gateway, uma chave virtua
 | Anthropic                 | `https://gateway.example.org`    | Chave virtual como chave de API | Nome do alias |
 | Google Gen AI             | `https://gateway.example.org`    | Chave virtual como chave de API | Nome do alias |
 
-O formato da solicitação deve ser o formato nativo do provedor por trás do alias. O gateway não converte formatos. Para o SDK da Anthropic, use um alias com rotas para um provedor que permita `/v1/messages`. Para o SDK do Google, use um alias com rotas para um provedor que permita as operações do Gemini.
+A solicitação deve usar o formato nativo do provedor por trás do alias. O gateway não converte formatos. Para o SDK da Anthropic, use um alias com rotas para um provedor que permita `/v1/messages`. Para o SDK do Google, use um alias com rotas para um provedor que permita as operações do Gemini.
 
 Mantenha a chave virtual no seu gerenciador de segredos e forneça-a como variável de ambiente. Não a inclua no código de um aplicativo para navegador ou dispositivo móvel.
 
@@ -103,7 +103,7 @@ print(response.text)
    | Codex       | `codex`       | `/v1/responses`        | `~/.codex/config.toml`              |
    | OpenCode 2  | `opencode`    | `/v1/chat/completions` | `~/.config/opencode/opencode.jsonc` |
 
-2. [Salve um login](/pt-BR/guide/gateway/cli#saved-login). Depois, veja as alterações e aplique-as:
+2. [Salve um login](/pt-BR/guide/gateway/cli#saved-login). Depois, confira as alterações e aplique-as:
 
    ```bash
    delino-gateway setup claude-code --model coding --issue-key --dry-run
@@ -121,10 +121,10 @@ O comando altera somente as configurações do seu usuário e mantém as outras 
 | `--issue-key`        | Emite uma chave virtual com o seu login. Se você repetir o comando, ele manterá a chave já emitida. Precisa das permissões `manage` e `use`.    |
 | `--cloud`            | Usa o [Gateway Cloud](/pt-BR/guide/gateway/cloud) e o login dele.                                                                               |
 | `--url <url>`        | Endereço do gateway. Com `--issue-key`, o padrão é o servidor do seu login salvo.                                                               |
-| `--dry-run`          | Mostra as alterações. O comando não grava nenhum arquivo nem emite nenhuma chave.                                                               |
+| `--dry-run`          | Mostra as alterações sem gravar nenhum arquivo nem emitir nenhuma chave.                                                                        |
 | `--undo`             | Restaura as configurações anteriores. Uma configuração que você alterou depois é mantida.                                                       |
 
-Para voltar atrás:
+Para desfazer as alterações:
 
 ```bash
 delino-gateway setup claude-code --undo
@@ -140,7 +140,7 @@ Para que o agente também gerencie o gateway, consulte [Operar com um agente de 
 
 ## Streaming
 
-Use a função de streaming do SDK. Duas condições se aplicam:
+Use o recurso de streaming do SDK. Duas condições se aplicam:
 
 - O provedor deve permitir a operação.
 - A rota deve ter o [recurso](/pt-BR/guide/gateway/routing#route-fields) `streaming`. Sem ele, a solicitação recebe o status 422 com o código `no_eligible_route`.
@@ -151,7 +151,7 @@ Se a conexão cair durante o streaming, o gateway não retoma a transmissão nem
 
 ## Novas tentativas {#retries}
 
-Muitos SDKs reenviam solicitações que falham. O gateway já tenta as outras rotas, portanto, novas tentativas podem multiplicar a carga e o custo. Desative as novas tentativas automáticas do SDK, como nos exemplos, e decida o que fazer com base na resposta:
+Muitos SDKs reenviam solicitações que falham. O gateway já tenta as outras rotas, portanto, novas tentativas podem multiplicar a carga e o custo. Desative as novas tentativas automáticas do SDK, como nos exemplos, e use a resposta para decidir:
 
 - Leia `X-Delino-Gateway-Retryable`. Se o valor for `true`, você poderá reenviar a solicitação. Se a resposta tiver um cabeçalho `Retry-After`, aguarde o tempo indicado.
 - Se o valor for `false`, não reenvie a solicitação. No caso do código `uncertain`, é possível que o provedor já tenha executado a tarefa.
@@ -160,7 +160,7 @@ Se precisar garantir que uma solicitação seja executada apenas uma vez, envie 
 
 ## Guarde o ID da solicitação
 
-Cada resposta tem um cabeçalho `X-Request-ID`. Registre-o no log do seu aplicativo. Ele identifica a solicitação em **Solicitações** no console e em `request.get`.
+Cada resposta tem um cabeçalho `X-Request-ID`. Registre-o no log do seu aplicativo. Ele identifica a solicitação em **Requisições** no console e em `request.get`.
 
 ```python
 raw = client.chat.completions.with_raw_response.create(
@@ -188,7 +188,7 @@ O gateway armazena os rótulos junto com os dados de uso. Não inclua dados pess
 
 O Playground envia uma mesma entrada para até 16 aliases e mostra as respostas, a latência, os tokens e o custo.
 
-1. Abra **Solicitações** e, em seguida, a aba **Playground**.
+1. Abra **Requisições** e, em seguida, a aba **Playground**.
 2. Cole o token de uma chave virtual. Insira os aliases e a entrada.
 3. Selecione **Autorizo estas chamadas e cobranças** e, em seguida, **Comparar modelos**.
 
@@ -197,4 +197,4 @@ O Playground envia uma mesma entrada para até 16 aliases e mostra as respostas,
 ## Próximas etapas
 
 - A [API de inferência](/pt-BR/guide/gateway/inference-api) lista as operações, os cabeçalhos e os códigos de erro.
-- A seção [Solução de problemas](/pt-BR/guide/gateway/troubleshooting) ajuda a resolver problemas com solicitações recusadas.
+- [Solução de problemas](/pt-BR/guide/gateway/troubleshooting) ajuda com solicitações recusadas.

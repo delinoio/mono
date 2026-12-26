@@ -15,7 +15,7 @@ import (
 
 // TestBillingRepeatLinkGatewayRefusalIsUnavailable checks that a repeated link
 // of the linked account treats a refusal that a gateway in front of
-// delino-accounts sends (an HTTP 403 with no RPC status) as a failed call and
+// Delino Accounts sends (an HTTP 403 with no RPC status) as a failed call and
 // not as an Accounts decision, while an explicit Accounts permission_denied
 // keeps its status. The cached link stays the same in both cases.
 func TestBillingRepeatLinkGatewayRefusalIsUnavailable(t *testing.T) {

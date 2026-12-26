@@ -82,9 +82,9 @@ New-Item -ItemType Directory -Force $images | Out-Null
 Copy-Item .\vmlinux, .\rootfs.ext4 $images
 ```
 
-Registre o dispositivo antes de criar essa pasta. O registro cria o diretório de estado com as permissões de acesso corretas.
+Registre o dispositivo antes de criar essa pasta, pois o registro cria o diretório de estado com as permissões de acesso corretas.
 
-Para usar uma distribuição Linux completa, crie uma [imagem maior do Linux](/pt-BR/guide/ownsand/larger-linux-image).
+Para usar uma distribuição Linux completa, crie uma [imagem Linux maior](/pt-BR/guide/ownsand/larger-linux-image).
 
 ## Adicionar a imagem base do Windows {#windows-base-image}
 
@@ -117,7 +117,7 @@ Ao final, o comando exibe `Built the GUEST_OS_WINDOWS base image`. O agente em e
 | `--cpus`         | `2`                                                      | vCPUs da máquina virtual usada para criar a imagem        |
 | `--memory-mib`   | `4096`                                                   | Memória da máquina virtual usada para criar a imagem      |
 
-Uma ISO pode conter mais de uma edição. Por exemplo, pode ter uma edição com ambiente de área de trabalho e outra sem ele. Para listar os índices, monte a ISO e execute este comando com a letra da unidade correspondente:
+Uma ISO pode conter várias edições, por exemplo, uma com ambiente de área de trabalho e outra sem ele. Para listar os índices, monte a ISO e execute este comando com a letra da unidade correspondente:
 
 ```powershell
 Get-WindowsImage -ImagePath D:\sources\install.wim
@@ -143,7 +143,7 @@ O serviço é iniciado com o Windows e reiniciado 5 segundos após uma falha. Se
 ## Limites
 
 - O disco de um sandbox Linux tem no máximo 2040 GiB.
-- O Hyper-V exige um número par de MiB. Se você solicitar uma quantidade ímpar de memória, o OwnSand contabilizará 1 MiB a mais no limite do dispositivo.
+- O Hyper-V exige um tamanho de memória com um número par de MiB. Se você solicitar uma quantidade ímpar de memória, o OwnSand contabilizará 1 MiB a mais no limite do dispositivo.
 - Os snapshots de sandboxes em dispositivos Windows contêm apenas o disco, não a memória.
 
 ## Próximas etapas

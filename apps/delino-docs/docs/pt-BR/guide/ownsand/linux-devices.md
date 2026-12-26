@@ -12,9 +12,9 @@ Um dispositivo Linux executa cada sandbox como uma microVM do Firecracker sobre 
 | Ferramentas de rede     | `ip` e `nft`, para sandboxes com acesso de saída à rede                                                         |
 | Permissões              | O serviço é executado como root. Ele precisa de acesso ao KVM, aos dispositivos de rede e às regras de firewall |
 | Gerenciador de serviços | `systemd`, para a definição de serviço fornecida                                                                |
-| Disco                   | Espaço para a imagem base e para o tamanho total do disco de cada sandbox em execução simultânea                |
+| Disco                   | Espaço para a imagem base e para os discos completos de todos os sandboxes ao mesmo tempo                       |
 
-O agente também inicia com outra versão do Firecracker, mas informa no status que foi testado com a versão `v1.17.0`.
+O agente também inicia com outra versão do Firecracker, mas o status dele informa que ele foi testado com a `v1.17.0`.
 
 O disco de cada sandbox é uma cópia da imagem base. Um sistema de arquivos que oferece cópia na gravação (copy-on-write) para arquivos, como o XFS com reflinks ou o Btrfs, torna essa cópia rápida. Em outros sistemas de arquivos, o agente copia os dados.
 
@@ -38,13 +38,13 @@ O comando `sudo ownsand-agent service install` grava o arquivo `/etc/systemd/sys
 | Consultar o log              | `sudo journalctl -u ownsand-agent`          |
 | Consultar o estado do agente | `sudo ownsand-agent status`                 |
 
-O `systemd` reinicia o agente 5 segundos após a interrupção. Ele não reinicia o agente quando o dispositivo não está registrado.
+O `systemd` reinicia o agente 5 segundos após a interrupção, a menos que o dispositivo não esteja registrado.
 
 **Aviso:** Parar ou reiniciar o serviço encerra todos os sandboxes do dispositivo. Antes de uma manutenção programada, [drene o dispositivo](/pt-BR/guide/ownsand/manage-devices#drain).
 
 ## Usar outros caminhos
 
-O agente lê as configurações das variáveis de ambiente. Defina-as para o comando `service install`, que as copia para a definição do serviço. Este exemplo mantém todos os dados do agente em outro disco:
+O agente lê as configurações das variáveis de ambiente. Defina-as ao executar `service install`, que as copia para a definição do serviço. Este exemplo mantém todos os dados do agente em outro disco:
 
 ```sh
 sudo OWNSAND_AGENT_STATE_DIR=/srv/ownsand-agent ownsand-agent enroll

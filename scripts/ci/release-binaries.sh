@@ -94,7 +94,7 @@ require_binaries() {
   if ! jq -es 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
       type == "object"
       and (.name | type == "string" and test("^[a-z0-9][a-z0-9._-]*$"))
-      and (.dir | type == "string" and test("^(cmds/[a-z0-9][a-z0-9-]*|oss/byoa/cmd/byoa)$"))
+      and (.dir | type == "string" and test("^cmds/[a-z0-9][a-z0-9-]*$"))
       and (.version | type == "string" and test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))
       and (.binary | type == "string" and test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"))
       and (.platforms | type == "array" and length > 0 and all(.[]; type == "string" and test("^(linux|darwin|windows)-(amd64|arm64)$")))
@@ -181,6 +181,8 @@ sha256_line() {
 write_notices() (
   local name="$1" dir="$2" out="$3"
   local platform cgo module version module_dir file goroot work
+  # shellcheck source=scripts/ci/nested-license-files.sh
+  source "$here/nested-license-files.sh"
   # A retry must not leave an earlier notice available for assembly if it fails.
   rm -f -- "$out/THIRD-PARTY-LICENSES.txt"
   work="$(mktemp -d "$out/.notices.XXXXXXXX")"
@@ -198,8 +200,10 @@ write_notices() (
     <<< "$BINARIES" > "$work/platforms"
   while IFS=$'\t' read -r -u 3 platform cgo; do
     GOOS="${platform%-*}" GOARCH="${platform#*-}" CGO_ENABLED="$cgo" \
-      go list -deps -buildvcs=false -f '{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{end}}{{end}}' "./$dir" < /dev/null
-  done 3< "$work/platforms" > "$work/modules"
+      go list -deps -buildvcs=false -f '{{with .Module}}{{if not .Main}}{{.Path}}{{"\t"}}{{.Version}}{{"\t"}}{{.Dir}}{{"\t"}}{{$.Dir}}{{end}}{{end}}' "./$dir" < /dev/null
+  done 3< "$work/platforms" > "$work/listed"
+  cut -f 1-3 "$work/listed" > "$work/modules"
+  cut -f 1,4 "$work/listed" > "$work/packages"
   if ! sort -u "$work/modules" > "$work/sorted-modules"; then
     echo "::error::Could not sort the linked modules for $name." >&2
     exit 1
@@ -225,6 +229,16 @@ write_notices() (
       echo "::error::Module $module $version that $name links has no license file in $module_dir." >&2
       exit 1
     fi
+    if ! nested_license_files "$module" "$module_dir" "$work/packages" > "$work/nested-license-paths"; then
+      echo "::error::Could not enumerate nested license files for module $module $version that $name links." >&2
+      exit 1
+    fi
+    cat "$work/nested-license-paths" >> "$work/license-paths"
+    # A process substitution would hide the exit status of this sort.
+    if ! sort -z "$work/license-paths" > "$work/sorted-license-paths"; then
+      echo "::error::Could not sort the license files for module $module $version that $name links." >&2
+      exit 1
+    fi
     while IFS= read -r -d '' file; do
       {
         echo
@@ -234,7 +248,7 @@ write_notices() (
         echo
         cat -- "$module_dir/$file"
       } >> "$work/THIRD-PARTY-LICENSES.txt"
-    done < "$work/license-paths"
+    done < "$work/sorted-license-paths"
   done 3< "$work/sorted-modules"
   mv -- "$work/THIRD-PARTY-LICENSES.txt" "$out/THIRD-PARTY-LICENSES.txt"
 )

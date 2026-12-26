@@ -1,10 +1,10 @@
 # Runner-Images
 
-Ein Runner startet mit einem OwnSand-Image. Das Image muss die für die Arbeit erforderlichen Tools enthalten, da jeder Runner als neue Sandbox startet und SandRun diese nach Abschluss der Arbeit löscht.
+Ein Runner startet mit einem OwnSand-Image. Das Image muss die für die Arbeit erforderlichen Tools enthalten, da jeder Runner als neue Sandbox startet, die SandRun nach Abschluss der Arbeit löscht.
 
-Für ein Runner-Profil gibt es zwei mögliche Quellen:
+Ein Runner-Profil kann eine von zwei Quellen verwenden:
 
-- **OwnSand-Basis-Image des Gastbetriebssystems:** das Image, das Sie auf den Geräten installiert haben.
+- **OwnSand-Basis-Image für das Gastbetriebssystem:** das Image, das Sie auf den Geräten installiert haben.
 - **OwnSand-Vorlage:** der gespeicherte Datenträger einer Sandbox, in der Sie Ihre Tools installiert haben.
 
 Das Linux-Basis-Image, das Sie für OwnSand erstellen, enthält nur BusyBox. Es reicht zum Testen von Entwicklungssitzungen aus, aber nicht für GitHub Actions-Jobs, Agentensitzungen oder übliche Builds. Stellen Sie zunächst ein [größeres Linux-Image bereit](/de/guide/ownsand/larger-linux-image), beispielsweise eines von Debian oder Ubuntu. Fügen Sie dann Ihre Tools über eine Vorlage hinzu.
@@ -23,15 +23,15 @@ Alle Runner benötigen Internetzugang. SandRun erstellt jede Sandbox mit ausgehe
 
 - Wenn das Image den GitHub Actions-Runner bereits in `/opt/actions-runner` enthält, verwendet SandRun ihn. Dasselbe gilt für `claude`, `agent` und `devin` im `PATH` oder in `~/.local/bin`. SandRun installiert `claude` nur dann erneut, wenn die Version älter als 2.1.224 ist.
 - SandRun installiert diese Programme bei jedem Start eines Runners. Wenn Ihr Image sie bereits enthält, starten die Runner schneller und sind nicht auf den Download angewiesen.
-- `curl` und `bash` sind für einen Agenten nur erforderlich, wenn SandRun dessen Programm installieren muss. Die Installationsprogramme der Anbieter verwenden außerdem gängige Befehle wie `tar`, `mktemp` und `sha256sum`.
+- Ein Agent benötigt `curl` und `bash` nur, wenn SandRun sein Programm installieren muss. Die Installationsprogramme der Anbieter verwenden außerdem gängige Befehle wie `tar`, `mktemp` und `sha256sum`.
 - Cursor benötigt zum Starten kein `git`, aber sein Agent benötigt `git`, um ein Repository zu klonen.
 - Für GitHub Actions unterstützt GitHub unter anderem folgende Linux-Distributionen: Debian 10, Ubuntu 20.04, Fedora 29 und Red Hat Enterprise Linux 8 oder jeweils neuere Versionen. Alpine Linux steht nicht auf der Liste.
 
 ## Eigenschaften eines Runners
 
 - Befehle, Jobs und Sitzungen werden in Linux- und macOS-Gastsystemen als `root` ausgeführt. Einige Tools, beispielsweise Homebrew, lassen sich nicht als `root` ausführen. Verwenden Sie für diese Tools in Ihren Skripten einen anderen Benutzer.
-- Ein Linux-Gastsystem hat keinen Dienstmanager wie `systemd`. Ein Dienst, den Sie installieren, startet nicht von selbst. Starten Sie ihn im Job oder in der Sitzung.
-- SandRun installiert oder startet Docker nicht. Container-Jobs, Dienstcontainer und Docker-Aktionen von GitHub Actions benötigen Docker. Verwenden Sie diese daher nur, wenn Sie sie mit Ihrem Image getestet haben.
+- Ein Linux-Gastsystem hat keinen Dienstmanager wie `systemd`. Dienste, die Sie installieren, starten nicht von selbst. Starten Sie sie daher im Job oder in der Sitzung.
+- SandRun installiert und startet Docker nicht. Container-Jobs, Dienstcontainer und Docker-Aktionen von GitHub Actions benötigen Docker. Verwenden Sie diese daher nur, wenn Sie sie mit Ihrem Image getestet haben.
 - Die Architektur des Images muss mit der des Geräts übereinstimmen. Eine `amd64`-Vorlage läuft nicht auf einem `arm64`-Gerät.
 
 ## Vorlage erstellen
@@ -85,15 +85,15 @@ Sie benötigen die [OwnSand CLI](/de/guide/ownsand) oder die OwnSand-Konsole sow
 
 8. Erstellen oder bearbeiten Sie in der SandRun-Konsole ein Runner-Profil. Wählen Sie unter **Quelle** die Option **OwnSand-Vorlage** aus und geben Sie die **Vorlagen-ID** ein.
 
-Wenn die Verbindung aktiv ist, prüft SandRun die Vorlage beim Speichern des Profils. SandRun lehnt eine Vorlage ab, die nicht existiert oder ein anderes Gastsystem hat.
+Wenn die Verknüpfung aktiv ist, prüft SandRun die Vorlage beim Speichern des Profils. SandRun lehnt eine Vorlage ab, die nicht existiert oder ein anderes Gastsystem hat.
 
 **Warnung:** Der gesamte Inhalt der Vorlage steht jedem Job und jeder Sitzung zur Verfügung, die diese Vorlage verwenden. Speichern Sie darin keine langlebigen Zugangsdaten. Wenn ein Tool Zugangsdaten benötigt, verwenden Sie solche mit möglichst wenigen Zugriffsrechten.
 
 ## macOS-Vorlagen
 
 - Erstellen Sie zunächst das macOS-Basis-Image auf dem Mac. Die [OwnSand-Anleitung](/de/guide/ownsand) erklärt, wie das geht.
-- Auf einem Mac können höchstens zwei macOS-Sandboxen gleichzeitig laufen. Diese Beschränkung stammt von Apple und schließt auch Sandboxen ein, die nicht von SandRun erstellt wurden.
-- OwnSand führt höchstens eine Sandbox mit demselben macOS-Ursprung gleichzeitig aus. Alle Sandboxen und Vorlagen, die Sie aus derselben macOS-Sandbox erstellt haben, haben denselben Ursprung. Daher kann ein Profil mit einer macOS-Vorlage nur einen Runner gleichzeitig ausführen, auch wenn Sie mehrere Macs haben.
+- Auf einem Mac können höchstens zwei macOS-Sandboxes gleichzeitig laufen. Diese Beschränkung stammt von Apple und schließt auch Sandboxes ein, die nicht von SandRun erstellt wurden.
+- OwnSand führt höchstens eine Sandbox mit demselben macOS-Ursprung gleichzeitig aus. Alle Sandboxes und Vorlagen, die Sie aus derselben macOS-Sandbox erstellt haben, haben denselben Ursprung. Daher kann ein Profil mit einer macOS-Vorlage nur einen Runner gleichzeitig ausführen, auch wenn Sie mehrere Macs haben.
 - Löschen Sie die ursprüngliche Sandbox, nachdem Sie die Vorlage erstellt haben. Solange sie existiert, kann kein Runner mit der Vorlage starten.
 
 Um zwei macOS-Runner gleichzeitig auszuführen, verwenden Sie das Basis-Image als Quelle oder erstellen Sie eine zweite Vorlage aus einer anderen Sandbox und verwenden Sie diese in einem zweiten Profil.
@@ -108,10 +108,10 @@ Bereits gestartete Runner behalten das alte Image. Neue Runner verwenden das neu
 
 ## Image testen
 
-SandRun löscht einen Runner, wenn dessen Start fehlschlägt. Daher können Sie ihn nicht untersuchen. Testen Sie das Image stattdessen in OwnSand. Erstellen Sie aus der Vorlage eine Sandbox mit denselben Ressourcen wie im Profil und führen Sie die für Ihre Arbeit erforderlichen Befehle aus:
+SandRun löscht einen Runner, dessen Start fehlschlägt. Sie können ihn daher nicht untersuchen. Testen Sie das Image stattdessen in OwnSand. Erstellen Sie aus der Vorlage eine Sandbox mit denselben Ressourcen wie im Profil und führen Sie die für Ihre Arbeit erforderlichen Befehle aus:
 
 ```sh
 ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
-Der Befehl gibt den Pfad jedes Tools, die Architektur und den HTTP-Status von GitHub aus. Ein fehlender Pfad zeigt an, welches Tool Sie installieren müssen.
+Der Befehl gibt den Pfad jedes Tools, die Architektur und den HTTP-Status von GitHub aus. Wenn ein Pfad fehlt, installieren Sie das betreffende Tool.

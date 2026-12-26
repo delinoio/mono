@@ -1,28 +1,28 @@
 # Imágenes de Linux más grandes
 
-La imagen base pequeña de Linux no tiene gestor de paquetes ni bibliotecas compartidas. En esta página aprenderás a crear un sistema de archivos raíz a partir de una distribución de Linux, con los paquetes que elijas, y a instalarlo en un dispositivo. [SandRun](/es/guide/sandrun) necesita una imagen de este tipo.
+La imagen base pequeña de Linux no tiene gestor de paquetes ni bibliotecas compartidas. En esta página aprenderá a crear un sistema de archivos raíz a partir de una distribución de Linux, con los paquetes que elija, y a instalarlo en un dispositivo. [SandRun](/es/guide/sandrun) necesita una imagen de este tipo.
 
-Solo tienes que crear el archivo `rootfs.ext4`. El kernel sigue siendo el archivo `vmlinux` de la imagen pequeña.
+Solo tiene que crear el archivo `rootfs.ext4`. El kernel sigue siendo el archivo `vmlinux` de la imagen pequeña.
 
 ## Requisitos de la imagen
 
 - Un único sistema de archivos ext4 en un archivo, sin tabla de particiones.
-- El asistente de invitado de OwnSand como `/sbin/init`. OwnSand lo usa para ejecutar comandos y copiar archivos. Es un ejecutable estático de Linux, por lo que funciona en todas las distribuciones.
+- El programa auxiliar del sistema invitado de OwnSand como `/sbin/init`. OwnSand lo usa para ejecutar comandos y copiar archivos. Es un ejecutable estático de Linux, por lo que funciona en todas las distribuciones.
 - La misma arquitectura que el dispositivo: `amd64` o `arm64`.
-- `/etc/resolv.conf` como archivo normal, no como enlace simbólico. El asistente de invitado escribe en él el servidor de nombres en cada arranque.
+- `/etc/resolv.conf` como archivo normal, no como enlace simbólico. El programa auxiliar del sistema invitado escribe en él el servidor de nombres en cada arranque.
 - Una entrada para `localhost` en `/etc/hosts`.
 
-El ejemplo cumple todos estos requisitos. No necesitas acceso de superusuario en tu equipo.
+El ejemplo de esta página cumple todos estos requisitos y no necesita acceso de superusuario en su equipo.
 
 ## Antes de empezar
 
-Necesitas Git, Docker y Go 1.26 o una versión posterior. Si el dispositivo aún no tiene una imagen de Linux, primero [crea la imagen pequeña](/es/guide/ownsand/base-images#linux-image) e instálala. Necesitas su archivo `vmlinux`.
+Necesita Git, Docker y Go 1.26 o una versión posterior. Si el dispositivo aún no tiene una imagen de Linux, primero [cree la imagen pequeña](/es/guide/ownsand/base-images#linux-image) e instálela. Necesita su archivo `vmlinux`.
 
-Los comandos usan `amd64`. Si el dispositivo es `arm64`, sustituye `amd64` en cada comando.
+Los comandos usan `amd64`. Si el dispositivo es `arm64`, sustituya `amd64` por `arm64` en cada comando.
 
-## 1. Compila el asistente de invitado {#build-the-guest-helper}
+## 1. Compile el programa auxiliar del sistema invitado {#build-the-guest-helper}
 
-Usa el código fuente de la versión del agente que se ejecuta en el dispositivo. `ownsand-agent version` muestra esa versión.
+Use el código fuente de la versión del agente que se ejecuta en el dispositivo. `ownsand-agent version` muestra esa versión.
 
 ```sh
 git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source
@@ -33,11 +33,11 @@ cp cmds/ownsand-guest/LICENSE ../ownsand-rootfs/LICENSE
 cd ../ownsand-rootfs
 ```
 
-`CGO_ENABLED=0` hace que el ejecutable sea estático. El asistente de invitado usa la licencia Functional Source License y su archivo de licencia debe permanecer en la imagen.
+`CGO_ENABLED=0` hace que el ejecutable sea estático. El programa auxiliar del sistema invitado usa la licencia Functional Source License y su archivo de licencia debe permanecer en la imagen.
 
-## 2. Escribe el Dockerfile {#write-the-dockerfile}
+## 2. Escriba el Dockerfile {#write-the-dockerfile}
 
-Guarda este archivo como `Dockerfile` en el directorio `ownsand-rootfs`. Modifica la lista de paquetes según tus necesidades.
+Guarde este archivo como `Dockerfile` en el directorio `ownsand-rootfs`. Modifique la lista de paquetes según sus necesidades.
 
 ```dockerfile
 FROM debian:trixie AS rootfs
@@ -65,25 +65,25 @@ COPY --from=image /rootfs.ext4 /
 
 La primera etapa define el contenido de la imagen. La segunda lo coloca en un sistema de archivos ext4. La última contiene solo el resultado.
 
-Para usar otra distribución, modifica la primera etapa. En Debian, Ubuntu y Fedora, `/sbin` es un enlace a `/usr/sbin`, por lo que `/usr/sbin/init` también es `/sbin/init`. En una distribución donde `/sbin` sea un directorio independiente, crea en su lugar el enlace `/sbin/init`.
+Para usar otra distribución, modifique la primera etapa. En Debian, Ubuntu y Fedora, `/sbin` es un enlace a `/usr/sbin`, por lo que `/usr/sbin/init` también es `/sbin/init`. En una distribución donde `/sbin` sea un directorio independiente, cree en su lugar el enlace `/sbin/init`.
 
-## 3. Crea la imagen {#build-the-image}
+## 3. Cree la imagen {#build-the-image}
 
 ```sh
 docker build --platform linux/amd64 --output type=local,dest=out .
 ```
 
-El resultado es `out/rootfs.ext4`. Si `mkfs.ext4` muestra el mensaje `Could not allocate block`, el contenido no cabe. Especifica un tamaño mayor:
+El resultado es `out/rootfs.ext4`. Si `mkfs.ext4` muestra el mensaje `Could not allocate block`, el contenido no cabe. Especifique un tamaño mayor:
 
 ```sh
 docker build --platform linux/amd64 --build-arg IMAGE_SIZE=8G --output type=local,dest=out .
 ```
 
-`IMAGE_SIZE` también determina el tamaño mínimo del disco de un sandbox creado a partir de esta imagen. Mantén este valor bajo. El sistema de archivos de cada sandbox se amplía hasta alcanzar el tamaño de disco que solicites.
+`IMAGE_SIZE` también determina el tamaño mínimo del disco de un sandbox creado a partir de esta imagen, así que use un valor bajo. El sistema de archivos de cada sandbox se amplía hasta alcanzar el tamaño de disco que usted solicite.
 
-## 4. Instala la imagen en el dispositivo {#install-the-image}
+## 4. Instale la imagen en el dispositivo {#install-the-image}
 
-Copia `out/rootfs.ext4` al dispositivo e instálalo. Las rutas para macOS y Windows se indican en [Imágenes base](/es/guide/ownsand/base-images#linux-image).
+Copie `out/rootfs.ext4` al dispositivo e instálelo. Las rutas para macOS y Windows se indican en [Imágenes base](/es/guide/ownsand/base-images#linux-image).
 
 En un dispositivo Linux:
 
@@ -93,11 +93,11 @@ sudo install -m 0600 rootfs.ext4 /var/lib/ownsand-agent/images/linux/rootfs.ext4
 sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-agent/images/linux/rootfs.ext4
 ```
 
-No tienes que reiniciar el agente. Los nuevos sandboxes usan la nueva imagen.
+No es necesario reiniciar el agente. Los nuevos sandboxes usan la nueva imagen.
 
-## 5. Prueba la imagen {#test-the-image}
+## 5. Pruebe la imagen {#test-the-image}
 
-Crea un sandbox con un disco de tamaño igual o superior al de la imagen. El valor de `--disk` se expresa en GiB.
+Cree un sandbox con un disco de tamaño igual o superior al de la imagen. El valor de `--disk` se expresa en GiB.
 
 ```sh
 ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
@@ -110,24 +110,24 @@ La salida muestra el nombre de la distribución, un sistema de archivos raíz de
 ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
-Si el sandbox termina en el estado `failed`, consulta [Solución de problemas](/es/guide/ownsand/troubleshooting#create-failed).
+Si el sandbox termina en el estado `failed`, consulte [Solución de problemas](/es/guide/ownsand/troubleshooting#create-failed).
 
 ## Diferencias con respecto a un sistema instalado
 
-- `systemd` no se ejecuta. Los comandos como `systemctl` fallan y los paquetes no inician sus servicios. Para iniciar un servicio, usa su propio comando.
-- `HOME` es `/`. Si un programa necesita el directorio personal del superusuario, usa `--env HOME=/root`.
-- Los comandos se ejecutan como `root`. Para ejecutar un programa como otro usuario, crea el usuario en el Dockerfile y usa un comando como `runuser`.
+- `systemd` no se ejecuta. Los comandos como `systemctl` fallan y los paquetes no inician sus servicios. Para iniciar un servicio, use su propio comando.
+- `HOME` es `/`. Si un programa necesita el directorio personal del superusuario, use `--env HOME=/root`.
+- Los comandos se ejecutan como `root`. Para ejecutar un programa como otro usuario, cree el usuario en el Dockerfile y use un comando como `runuser`.
 - El kernel procede de la imagen pequeña y no tiene módulos. Docker, los sistemas de archivos FUSE y los programas de VPN que necesitan un módulo del kernel no funcionan.
-- `/tmp` reside en la memoria y puede ocupar como máximo la mitad de la memoria del sandbox. Para archivos temporales grandes, configura `TMPDIR` para que apunte a un directorio del disco, como `/var/tmp`.
+- `/tmp` reside en la memoria y puede ocupar como máximo la mitad de la memoria del sandbox. Para archivos temporales grandes, configure `TMPDIR` para que apunte a un directorio del disco, como `/var/tmp`.
 
-## Añade herramientas más adelante
+## Añada herramientas más adelante
 
 Hay dos formas de añadir herramientas:
 
-- **Modifica el Dockerfile** e instala la nueva imagen. Usa este método para las herramientas que necesitan todos los sandboxes. Puedes repetir el proceso de creación de la imagen.
-- **Crea una plantilla.** Crea un sandbox, instala las herramientas con `ownsand sandbox exec`, toma una instantánea y crea una [plantilla](/es/guide/ownsand/snapshots-and-templates). Para ello no necesitas acceso al dispositivo.
+- **Modifique el Dockerfile** e instale la nueva imagen. Use este método para las herramientas que necesitan todos los sandboxes. Puede repetir el proceso de creación de la imagen.
+- **Cree una plantilla.** Cree un sandbox, instale las herramientas con `ownsand sandbox exec`, tome una instantánea y cree una [plantilla](/es/guide/ownsand/snapshots-and-templates). Para ello no necesita acceso al dispositivo.
 
 ## Pasos siguientes
 
-- [Instantáneas y plantillas](/es/guide/ownsand/snapshots-and-templates): inicia sandboxes con tus herramientas ya instaladas.
-- [SandRun](/es/guide/sandrun): usa la imagen o una plantilla para trabajos de GitHub Actions y sesiones de agentes.
+- [Instantáneas y plantillas](/es/guide/ownsand/snapshots-and-templates): inicie sandboxes con sus herramientas ya instaladas.
+- [SandRun](/es/guide/sandrun): use la imagen o una plantilla para trabajos de GitHub Actions y sesiones de agentes.

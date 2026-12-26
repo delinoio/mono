@@ -189,7 +189,7 @@ func insertOutbox(ctx context.Context, tx pgx.Tx, rows []outboxRow, now time.Tim
 }
 
 // supportedMeters returns the stored values of the OwnSand meters, the only
-// meters that can be reported to delino-accounts (AccountsMeter maps every
+// meters that can be reported to Delino Accounts (AccountsMeter maps every
 // other value to METER_UNSPECIFIED, which accounts-api rejects for the whole
 // request). The outbox queries of the reporter filter on it, so a row with
 // another meter value neither fails nor delays the reports of supported rows.

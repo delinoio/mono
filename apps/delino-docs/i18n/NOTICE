@@ -6,11 +6,13 @@ These entries, including their translations, remain under the MIT License in
 RSPRESS-LICENSE.
 
 The navigation component in ../theme/nav-hamburger.tsx is adapted from the
-Rspress 2.1.6 NavHamburger. The Markdown home layout in ../theme/index.tsx is
+Rspress 2.1.6 NavHamburger. The appearance switch in
+../theme/switch-appearance.tsx is adapted from the Rspress 2.1.6
+SwitchAppearance. The Markdown home layout in ../theme/index.tsx is
 adapted from the Rspress 2.1.6 HomeLayout. The search changes in the
 version-pinned Rspress patch are derived from the Rspress 2.1.6 Search
-components. The adapted navigation component, the adapted home layout and the
-search changes use the MIT License in RSPRESS-LICENSE.
+components. The adapted navigation component, the adapted appearance switch,
+the adapted home layout and the search changes use the MIT License in RSPRESS-LICENSE.
 
 The other catalog entries, the translations of the pages in ../docs and the
 rest of this app are licensed under the Apache License, Version 2.0; see the

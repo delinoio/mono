@@ -10,8 +10,8 @@
 byoa serve --stdio --allow-dir /home/user/project
 ```
 
-- `--allow-dir` 允许在指定目录及其子目录中执行任务。路径必须是绝对路径，且目录必须存在。可重复使用此标志来指定更多目录。如果不指定此标志，则无法启动任何任务。
-- `--allow-auto-approve` 允许以自动批准模式执行任务。
+- `--allow-dir` 允许在指定目录及其子目录中启动运行。路径必须是绝对路径，且目录必须存在。可重复使用此选项来指定更多目录。如果不指定此选项，则无法启动任何运行。
+- `--allow-auto-approve` 允许使用自动批准的运行。
 - `--agent-path <agent>=<path>` 指定智能体的可执行文件。
 
 这些参数决定了策略。任何消息都无法更改它们。切勿让不受信任的代码指定这些参数。
@@ -20,7 +20,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 ## 消息格式
 
-- 每条消息都是一个采用 UTF-8 编码的 JSON 对象，独占一行，以换行符（LF）结尾。你写入 `ClientMessage`，而 `byoa` 写入 `ServerMessage`。
+- 每条消息都是一个采用 UTF-8 编码的 JSON 对象，独占一行，以换行符（LF）结尾。您写入 `ClientMessage`，而 `byoa` 写入 `ServerMessage`。
 - JSON 采用 Protocol Buffers 的标准 JSON 格式：字段名使用小驼峰命名法，枚举值使用完整名称，时间使用 RFC 3339 字符串。
 - 值为空或零的字段会被省略。JSON 中的空格可能会变化，因此请使用 JSON 解析器。
 - 每行最多 4 MiB。如果某行超过此限制，`byoa` 会返回 `ERROR_CODE_INVALID_REQUEST`。
@@ -28,7 +28,7 @@ byoa serve --stdio --allow-dir /home/user/project
 
 ## 请求
 
-每个请求都有一个由你指定的 `id`。它在当前连接中必须唯一，长度不得超过 128 字节。每条响应的 `requestId` 都与此值相同。多个请求可以并发执行，响应也可能交错到达。
+每个请求都有一个由您指定的 `id`。它在当前连接中必须唯一，长度不得超过 128 字节。每条响应的 `requestId` 都与此值相同。多个请求可以并发执行，响应也可能交错到达。
 
 每个请求恰好收到一条最终消息：对应的响应或 `error`。只有 `login` 和 `startRun` 会在最终消息之前收到进度消息。
 
@@ -45,11 +45,11 @@ byoa serve --stdio --allow-dir /home/user/project
 - `hello` 必须是第一个请求。`byoa` 会拒绝在此之前收到的所有请求。
 - `runId` 和 `targetId` 的值为 `startRun` 或 `login` 请求的 `id`。
 - 发送 `cancel` 后，目标请求会以 `ERROR_CODE_CANCELLED` 结束，除非它已先行结束。
-- 只有当 `byoa` 无法使用你所发送行中的 ID 时，错误消息才会省略 `requestId`。
+- 只有当 `byoa` 无法使用您所发送行中的 ID 时，错误消息才会省略 `requestId`。
 
 ## 示例
 
-以下各行启动一个任务并允许执行一条命令。`>` 表示你写入的行，`<` 表示 `byoa` 写入的行：
+以下各行启动一次运行并允许执行一条命令。`>` 表示您写入的行，`<` 表示 `byoa` 写入的行：
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
@@ -87,13 +87,13 @@ byoa serve --stdio --allow-dir /home/user/project
 - `browser` 包含 `url` 和 `openedByAgent`。如果智能体尚未打开该页面，请打开它。
 - `deviceCode` 包含 `verificationUrl`、`userCode`，以及智能体提供的 `expireTime`（如有）。
 
-## 任务事件
+## 运行事件
 
 每条 `runEvent` 消息都包含从 1 开始且连续递增的 `sequence`、`time` 和以下事件之一：
 
 | 事件                 | 内容                                                                                                      |
 | -------------------- | --------------------------------------------------------------------------------------------------------- |
-| `started`            | `sessionId` 和 `model`。这是任务到达智能体后的第一个事件。                                                |
+| `started`            | `sessionId` 和 `model`。这是运行到达智能体后的第一个事件。                                                |
 | `messageChunk`       | `textId` 和 `text`。将具有相同 `textId` 的片段依次拼接起来。                                              |
 | `reasoningChunk`     | 推理内容的 `textId` 和 `text`。                                                                           |
 | `toolCall`           | 工具调用的完整当前状态。它会替换具有相同 `toolCallId` 的先前状态。                                        |
@@ -107,18 +107,18 @@ byoa serve --stdio --allow-dir /home/user/project
 
 `permissionMode` 必须为 `PERMISSION_MODE_ASK` 或 `PERMISSION_MODE_AUTO_APPROVE`。没有默认值。
 
-最终的 `run` 消息中的 `outcome` 为 `RUN_OUTCOME_COMPLETED`、`RUN_OUTCOME_REFUSED`、`RUN_OUTCOME_LIMIT_REACHED` 或 `RUN_OUTCOME_REJECTED`。任务失败或取消时，以 `error` 结束。错误消息包含 `code`、面向开发者的 `message`，以及智能体提供的 `retryTime`（如有）。请参阅[所有错误代码](/zh-Hans/guide/byoa/troubleshooting#error-codes)。
+最终的 `run` 消息中的 `outcome` 为 `RUN_OUTCOME_COMPLETED`、`RUN_OUTCOME_REFUSED`、`RUN_OUTCOME_LIMIT_REACHED` 或 `RUN_OUTCOME_REJECTED`。运行失败或取消时，以 `error` 结束。错误消息包含 `code`、面向开发者的 `message`，以及智能体提供的 `retryTime`（如有）。请参阅[所有错误代码](/zh-Hans/guide/byoa/troubleshooting#error-codes)。
 
 ## 智能体进程
 
-- 在同一连接中，Codex、Grok、Antigravity 和 OpenCode 各自使用一个进程处理所有会话。OpenCode 另有一个进程用于自动批准。Claude Code 为每个任务使用一个进程。
-- `byoa` 会停止空闲达 5 分钟的进程。下次执行任务时会重新启动该进程。
-- 如果某个进程意外结束，该进程中其他正在进行的任务和登录操作都会以 `ERROR_CODE_AGENT_FAILED` 结束。
+- 在同一连接中，Codex、Grok、Antigravity 和 OpenCode 各自使用一个进程处理所有会话。OpenCode 另有一个进程用于自动批准。Claude Code 为每次运行使用一个进程。
+- `byoa` 会停止空闲达 5 分钟的进程。下次运行时会重新启动该进程。
+- 如果某个进程意外结束，该进程中其他正在进行的运行和登录操作都会以 `ERROR_CODE_AGENT_FAILED` 结束。
 - 如果某个进程未处于活动状态，`listAgents` 会重新启动它，以便检测到在其他程序中进行的登录。
 
 ## 结束连接
 
-关闭标准输入。随后，`byoa` 会取消任务和登录操作，停止智能体，并在 25 秒内退出。应用程序崩溃时也会如此。
+关闭标准输入。随后，`byoa` 会取消运行和登录操作，停止智能体，并在 25 秒内退出。应用程序崩溃时也会如此。
 
 连接保持打开时，请持续读取标准输出。如果不读取标准输出，同时又发送大量请求，`byoa` 会在 30 秒后停止。
 
@@ -141,15 +141,15 @@ interface TransportConnection {
 ```
 
 - 如果无法打开连接，请让 `connect` 以 `TransportError` 拒绝，且不要调用任何处理程序。
-- 对于已打开的连接，必须且只能调用一次 `onClose`。调用后不要再发送任何消息。
+- 对于已打开的连接，必须且只能调用一次 `onClose`。调用后不要再传递任何消息。
 - 如果连接已关闭，请拒绝 `send`。
 
-| `TransportCloseReason` | 使用场景                         | `AgentSetup` 显示的内容 |
-| ---------------------- | -------------------------------- | ----------------------- |
-| `CommandNotFound`      | 找不到 `byoa` 可执行文件。       | **未安装 BYOA**         |
-| `StartFailed`          | `byoa` 启动失败。                | **BYOA 已停止**         |
-| `UnexpectedExit`       | 连接已结束，但并非由你主动关闭。 | **BYOA 已停止**         |
-| `Closed`               | 你的代码调用了 `close`。         | 不显示任何内容          |
+| `TransportCloseReason` | 使用场景                         | `AgentSetup` 显示的内容   |
+| ---------------------- | -------------------------------- | ------------------------- |
+| `CommandNotFound`      | 找不到 `byoa` 可执行文件。       | **BYOA is not installed** |
+| `StartFailed`          | `byoa` 启动失败。                | **BYOA stopped**          |
+| `UnexpectedExit`       | 连接已结束，但并非由您主动关闭。 | **BYOA stopped**          |
+| `Closed`               | 您的代码调用了 `close`。         | 不显示任何内容            |
 
 ### Node.js 示例
 
@@ -304,9 +304,9 @@ await send({
 
 将其保存为 `run.ts`，然后在 Node.js 24 或更高版本中使用 `node run.ts` 启动。
 
-在具有 Web 界面的应用程序（例如 Electron 应用程序）中，请将此代码保留在主进程中。不得让网页内容指定命令或目录。
+在具有 Web 界面的应用程序（例如 Electron 应用程序）中，请将此代码保留在主进程中。不得让 Web 内容指定命令或目录。
 
 ## 后续步骤
 
-- [安全与数据](/zh-Hans/guide/byoa/security)介绍了你的代码与网页内容之间的边界。
-- [故障排除](/zh-Hans/guide/byoa/troubleshooting)列出了错误代码。
+- [安全与数据](/zh-Hans/guide/byoa/security)介绍了您的代码与 Web 内容之间的边界。
+- [故障排查](/zh-Hans/guide/byoa/troubleshooting)列出了错误代码。

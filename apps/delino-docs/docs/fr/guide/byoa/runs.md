@@ -47,7 +47,7 @@ Si vous créez votre propre interface :
 
 Il n’y a pas de délai de réponse. Une demande sans réponse reste en attente jusqu’à la fin de l’exécution.
 
-Une demande d’autorisation n’offre pas une protection complète. [Chaque agent effectue certaines actions sans demander d’autorisation](/fr/guide/byoa/agents#permissions).
+Les demandes d’autorisation n’offrent pas une protection complète. [Chaque agent effectue certaines actions sans demander d’autorisation](/fr/guide/byoa/agents#permissions).
 
 ## Approbation automatique {#automatic-approval}
 
@@ -90,7 +90,7 @@ Ce mode n’est valable que pour une seule exécution. Lors d’une exécution u
 
 ## Annuler une exécution
 
-Appelez la méthode `cancel()` de `useRun`, sélectionnez **Arrêter** dans `RunView` ou appuyez sur Ctrl+C dans le terminal.
+Appelez la méthode `cancel()` de `useRun`, sélectionnez **Stop** dans `RunView` ou appuyez sur Ctrl+C dans le terminal.
 
 - `byoa` demande à l’agent d’interrompre son tour. Si l’agent ne s’arrête pas dans les 10 secondes, `byoa` met fin à son processus. Les autres exécutions actives du même agent sur cette connexion échouent alors avec l’erreur `AGENT_FAILED`, car elles partagent le même processus. Claude Code utilise un processus par exécution. Ses autres exécutions se poursuivent donc.
 - Toutes les demandes d’autorisation en attente pour cette exécution sont fermées.

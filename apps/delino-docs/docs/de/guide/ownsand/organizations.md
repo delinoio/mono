@@ -21,7 +21,7 @@ Eine Organisation umfasst Geräte, Sandboxes, Snapshots, Mitglieder und API-Schl
 
 Eine Organisation hat genau einen Inhaber. Ein Admin kann den Inhaber weder entfernen noch dessen Rolle ändern.
 
-Sandboxes, Snapshots und Vorlagen gehören der Organisation, nicht der Person, die sie erstellt hat. Jedes Mitglied kann sie verwenden und löschen. Wenn Personen die Sandboxes der jeweils anderen nicht sehen dürfen, verwenden Sie separate Organisationen.
+Sandboxes, Snapshots und Vorlagen gehören der Organisation, nicht der Person, die sie erstellt hat. Jedes Mitglied kann sie verwenden und löschen. Wenn Personen die Sandboxes der anderen nicht sehen dürfen, verwenden Sie separate Organisationen.
 
 ## Ein Mitglied einladen {#invite}
 
@@ -45,14 +45,14 @@ Wenn Sie ein Mitglied entfernen:
 
 ## API-Schlüssel {#api-keys}
 
-Programme, CI-Jobs und die CLI verwenden einen API-Schlüssel. Ein Schlüssel gehört der Organisation, nicht einer Person. Er kann Geräte, Sandboxes, Snapshots und Vorlagen verwenden. Er kann keine Mitglieder, Geräte oder anderen Schlüssel verwalten.
+Programme, CI-Jobs und die CLI verwenden einen API-Schlüssel. Ein Schlüssel gehört der Organisation, nicht einer Person. Er kann Geräte, Sandboxes, Snapshots und Vorlagen verwenden, aber keine Mitglieder, Geräte oder anderen Schlüssel verwalten.
 
 1. Öffnen Sie in der Konsole **API-Schlüssel** und wählen Sie **API-Schlüssel erstellen**.
 2. Geben Sie einen Namen ein, der erkennen lässt, welches Programm den Schlüssel verwendet, und wählen Sie **Schlüssel erstellen**.
 3. Kopieren Sie den Schlüssel. Er beginnt mit `osk_`. Die Konsole zeigt ihn nur einmal an.
 4. Speichern Sie ihn im Geheimnisspeicher des Programms und stellen Sie ihn als `OWNSAND_API_KEY` bereit.
 
-Ein Schlüssel hat kein Ablaufdatum und seine Berechtigungen lassen sich nicht einschränken. Verwenden Sie für jedes Programm einen eigenen Schlüssel, damit Sie einzelne Schlüssel unabhängig voneinander ersetzen können.
+Ein Schlüssel läuft nicht ab, und seine Berechtigungen lassen sich nicht einschränken. Verwenden Sie für jedes Programm einen eigenen Schlüssel, damit Sie einen ersetzen können, ohne die anderen zu beeinträchtigen.
 
 So ersetzen Sie einen Schlüssel:
 
@@ -66,7 +66,7 @@ Sie können einen widerrufenen Schlüssel nicht wiederherstellen.
 
 | Registerkarte unter **Einstellungen** | Inhalt                                                                                                              |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Allgemein & Richtlinien**           | Organisations-ID, Ihre Rolle und die [Versionsrichtlinie für den Agenten](/de/guide/ownsand/manage-devices#updates) |
+| **Allgemein & Richtlinie**            | Organisations-ID, Ihre Rolle und die [Versionsrichtlinie für den Agenten](/de/guide/ownsand/manage-devices#updates) |
 | **Abrechnung & Nutzung**              | Abrechnungskonto, Kontostand und Nutzung im laufenden Monat. Für Inhaber und Admins                                 |
 | **Gefahrenbereich**                   | Inhaberschaft übertragen und Organisation löschen. Für den Inhaber                                                  |
 
@@ -74,7 +74,7 @@ Sie können einen widerrufenen Schlüssel nicht wiederherstellen.
 
 Der neue Inhaber muss bereits Mitglied sein. Wählen Sie im **Gefahrenbereich** unter **Neuer Inhaber** das Mitglied und dann **Übertragen**. Sie werden zum Admin.
 
-**Warnung:** Bei der Übertragung wird die Verknüpfung mit dem Abrechnungskonto aufgehoben. Die Organisation bleibt gesperrt, bis der neue Inhaber ein Abrechnungskonto verknüpft. Wenn nach 3 Tagen noch keine Verknüpfung besteht, pausiert OwnSand die laufenden Sandboxes.
+**Warnung:** Beim Übertragen der Inhaberschaft wird die Verknüpfung mit dem Abrechnungskonto aufgehoben. Die Organisation bleibt gesperrt, bis der neue Inhaber ein Abrechnungskonto verknüpft. Wenn nach 3 Tagen noch keine Verknüpfung besteht, pausiert OwnSand die laufenden Sandboxes.
 
 ### Organisation löschen
 

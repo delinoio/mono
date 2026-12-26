@@ -38,7 +38,7 @@ Configure o proxy com estas regras:
 
 - Não armazene as respostas em buffer. Os fluxos de dados devem chegar ao cliente imediatamente. Permita conexões WebSocket se você usar o Realtime.
 - Defina os tempos limite do proxy com valores superiores ao [tempo limite do gateway](/pt-BR/guide/gateway/inference-api#limits).
-- Permita corpos de requisição de até 64 MiB se suas aplicações enviarem arquivos ou imagens.
+- Permita corpos de solicitação de até 64 MiB se suas aplicações enviarem arquivos ou imagens.
 - Não registre nos logs os corpos das mensagens, as strings de consulta nem os cabeçalhos `Authorization`, `X-Api-Key` e `X-Goog-Api-Key`.
 - Se precisar restringir as redes dos clientes, faça isso no proxy. O gateway vê apenas o [endereço do proxy](/pt-BR/guide/gateway/policies#access).
 
@@ -71,9 +71,9 @@ Se usar contêineres, forneça as configurações por meio do recurso de gerenci
 
 ## Pare o gateway {#stop}
 
-Ao receber SIGTERM ou SIGINT, o gateway recusa novas conexões e dá às requisições ativas 15 segundos para serem concluídas. Uma requisição que ainda não chegou a um provedor recebe o status 503.
+Ao receber SIGTERM ou SIGINT, o gateway recusa novas conexões e dá às solicitações ativas 15 segundos para serem concluídas. Uma solicitação que ainda não chegou a um provedor recebe o status 503.
 
-Após 15 segundos, o gateway cancela as requisições restantes, registra-as como `uncertain` e encerra o processo com o status 1. [Faça o acerto dessas requisições](/pt-BR/guide/gateway/usage#settle). Se todas as requisições forem concluídas a tempo, o status de saída será 0.
+Após 15 segundos, o gateway cancela as solicitações restantes, registra-as como `uncertain` e encerra o processo com o status 1. [Liquide essas solicitações](/pt-BR/guide/gateway/usage#settle). Se todas as solicitações forem concluídas a tempo, o status de saída será 0.
 
 Dê ao processo pelo menos 35 segundos antes que o gerenciador de serviços force seu encerramento:
 
@@ -85,11 +85,11 @@ Dê ao processo pelo menos 35 segundos antes que o gerenciador de serviços forc
 
 Você pode executar vários processos do gateway com o mesmo banco de dados. Todos os processos compartilham os orçamentos, os limites de taxa, as sessões e a fila.
 
-- Use a mesma versão, os mesmos valores de `DATABASE_URL` e `MASTER_KEY` e as mesmas configurações em todos os processos. Os armazenamentos de segredos e os webhooks são configurados por processo, portanto, uma divergência causa erros em apenas algumas requisições.
+- Use a mesma versão, os mesmos valores de `DATABASE_URL` e `MASTER_KEY` e as mesmas configurações em todos os processos. Os armazenamentos de segredos e os webhooks são configurados por processo, portanto, uma divergência causa erros em apenas algumas solicitações.
 - O balanceador de carga não precisa de afinidade de sessão.
 - Colete as métricas de `/metrics` em cada processo.
 
-Mais processos melhoram a disponibilidade. Eles não aumentam o número de operações de gravação por segundo, pois todos os processos gravam na mesma linha do banco de dados. Cada requisição de inferência gera várias operações de gravação, e o tempo de cada operação aumenta conforme cresce a quantidade de requisições, registros de uso e entradas de auditoria retidos. Se o gateway ficar lento, reduza os valores de [`REQUEST_TTL`, `USAGE_TTL` e `AUDIT_TTL`](/pt-BR/guide/gateway/settings) e faça testes com uma carga realista.
+Mais processos melhoram a disponibilidade. Eles não aumentam o número de operações de gravação por segundo, pois todos os processos gravam na mesma linha do banco de dados. Cada solicitação de inferência gera várias operações de gravação, e o tempo de cada operação aumenta conforme cresce a quantidade de solicitações, registros de uso e entradas de auditoria retidos. Se o gateway ficar lento, reduza os valores de [`REQUEST_TTL`, `USAGE_TTL` e `AUDIT_TTL`](/pt-BR/guide/gateway/settings) e faça testes com uma carga realista.
 
 ## Verifique a integridade do processo {#health}
 
@@ -98,7 +98,7 @@ Mais processos melhoram a disponibilidade. Eles não aumentam o número de opera
 | `GET /livez`  | 204     | O processo está em execução. Use este endpoint para decidir se deve reiniciá-lo.                                                                               |
 | `GET /readyz` | 204     | O gateway consegue ler o banco de dados e, com o Hybrid, tem uma política válida. Use este endpoint no balanceador de carga. Em caso de falha, o status é 503. |
 
-O estado dos provedores não altera esses resultados. [Requisições e monitoramento](/pt-BR/guide/gateway/monitoring) descreve as métricas, os rastreamentos e os alertas.
+O estado dos provedores não altera esses resultados. [Solicitações e monitoramento](/pt-BR/guide/gateway/monitoring) descreve as métricas, os rastreamentos e os alertas.
 
 ## Lista de verificação para produção
 
@@ -106,14 +106,14 @@ O estado dos provedores não altera esses resultados. [Requisições e monitoram
 2. O banco de dados tem backups diários e você testou uma [restauração](/pt-BR/guide/gateway/backup-upgrade#disaster).
 3. O TLS está ativo e `/metrics` não está acessível ao público.
 4. O espaço de trabalho tem um [orçamento](/pt-BR/guide/gateway/policies#budgets) e cada chave virtual tem limites.
-5. As [sondagens de integridade](/pt-BR/guide/gateway/routing#health) estão ativadas ou você definiu `Failures` para os provedores sem lista de modelos.
+5. As [verificações de integridade](/pt-BR/guide/gateway/routing#health) estão ativadas ou você definiu `Failures` para os provedores sem lista de modelos.
 6. Sua equipe recebe [alertas](/pt-BR/guide/gateway/monitoring#alerts) de orçamento e de incidentes.
-7. As aplicações não fazem [novas tentativas](/pt-BR/guide/gateway/applications#retries) automáticas para requisições com resultado incerto.
+7. As aplicações não [tentam novamente](/pt-BR/guide/gateway/applications#retries) de forma automática as solicitações de resultado incerto.
 
 ## Remova o gateway {#removal}
 
 1. Configure suas aplicações para usar outro endpoint e revogue as chaves virtuais.
-2. Revogue as chaves de cada provedor junto ao respectivo provedor.
+2. Revogue as chaves de provedor em cada provedor.
 3. Pare o gateway e remova o executável ou a imagem do contêiner.
 4. Exclua o banco de dados e seus backups se não precisar mais dos registros de uso e de auditoria. Em seguida, exclua a chave de instalação.
 

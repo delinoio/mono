@@ -170,7 +170,7 @@ describe(
           "La limite de sessions de développement a été enregistrée.",
         ),
       ).toHaveLength(1);
-      expect(screen.queryByText("The dev session limit is saved.")).toBeNull();
+      expect(screen.queryByText("Dev session limit saved.")).toBeNull();
     });
 
     test("shows the clear notice in the language selected while Settings stays open", async () => {
@@ -197,7 +197,7 @@ describe(
           "La limite de sessions de développement a été enregistrée.",
         ),
       ).toHaveLength(1);
-      expect(screen.queryByText("The dev session limit is saved.")).toBeNull();
+      expect(screen.queryByText("Dev session limit saved.")).toBeNull();
     });
 
     test("shows the save notice in English when the language does not change", async () => {
@@ -206,7 +206,7 @@ describe(
       await click(screen.getByRole("link", { name: "Overview" }));
       await releaseAndSettle(release);
       expect(
-        await screen.findAllByText("The dev session limit is saved."),
+        await screen.findAllByText("Dev session limit saved."),
       ).toHaveLength(1);
     });
   },

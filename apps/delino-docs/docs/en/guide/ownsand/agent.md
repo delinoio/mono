@@ -11,7 +11,7 @@ This page lists the commands, settings, files and exit codes of `ownsand-agent`.
 | `ownsand-agent status`          | Show the enrollment, connection, checks, sandboxes, snapshots and update     |
 | `ownsand-agent image build`     | Build the macOS or Windows base image                                        |
 | `ownsand-agent reset --yes`     | Delete all local data and the device key                                     |
-| `ownsand-agent service print`   | Print the service definition and change nothing                              |
+| `ownsand-agent service print`   | Print the service definition without changing anything                       |
 | `ownsand-agent service install` | Install the service definition                                               |
 | `ownsand-agent service migrate` | Windows only: change a service from an old agent version to the current form |
 | `ownsand-agent version`         | Print the version                                                            |
@@ -26,17 +26,17 @@ All commands accept `--state-dir <directory>` and `--no-color`. The variable `NO
 | `--name`       | Host name of the machine              | Name of the device in OwnSand |
 | `--api-url`    | `https://ownsand-relay.api.delino.io` | Address of the control plane  |
 
-You cannot give the token as an argument, because other local users can read the arguments of a process. If the network fails during the enrollment, run the command again with the same token. A token adds one device.
+You cannot pass the token as an argument, because other local users can read a process's arguments. If the network fails during enrollment, run the command again with the same token. A token adds one device.
 
-You cannot change the name of a device after the enrollment.
+You cannot change a device's name after enrollment.
 
 ### image build
 
-The flags are in [macOS devices](/guide/ownsand/macos-devices#macos-base-image) and [Windows devices](/guide/ownsand/windows-devices#windows-base-image).
+The flags are listed in [macOS devices](/guide/ownsand/macos-devices#macos-base-image) and [Windows devices](/guide/ownsand/windows-devices#windows-base-image).
 
 ### status
 
-`status` reads local files, so it also works when the service does not run. The line `Connection` shows the time of its data. The output on a Linux device looks like this:
+`status` reads local files, so it works even when the service is not running. The `Connection` line shows when its data was recorded. The output on a Linux device looks like this:
 
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
@@ -57,7 +57,7 @@ Snapshots: 1
 
 ## Environment variables {#environment-variables}
 
-Set a variable when you run `service install`. The command copies the variables with a value into the service definition. After a later change, run `service install` again and restart the service. On Windows, an installed service blocks a second `service install`, so remove the service first.
+Set the variables when you run `service install`. The command copies every variable that has a value into the service definition. If you change a variable later, run `service install` again and restart the service. On Windows, an installed service blocks a second `service install`, so remove the service first.
 
 | Variable                             | Default                                                                | Meaning                                                 |
 | ------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------- |
@@ -71,9 +71,9 @@ Set a variable when you run `service install`. The command copies the variables 
 | `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`               | List of releases for updates                            |
 | `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | none                                                                   | Additional public keys for updates, separated by commas |
 
-You do not need to change the last four variables. The value `process` for `OWNSAND_AGENT_RUNTIME` is for tests of OwnSand itself.
+You do not need to change the last four variables. The value `process` for `OWNSAND_AGENT_RUNTIME` is for testing OwnSand itself.
 
-**Warning:** Never use the runtime `process` on a real device. It runs commands directly on the host, without isolation.
+**Warning:** Never use the `process` runtime on a real device. It runs commands directly on the host, without isolation.
 
 ## Files {#files}
 
@@ -83,15 +83,15 @@ You do not need to change the last four variables. The value `process` for `OWNS
 | Agent log  | systemd journal                             | `/Library/Logs/ownsand-agent.log`                      | `agent.log` in the agent data  |
 | Service    | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | Service `ownsand-agent`        |
 
-The agent data contains the device key, sandbox disks, snapshots and base images. Only root, or `SYSTEM` and administrators on Windows, can read it. Do not make a backup of `identity.json` and restore it on another machine: two machines cannot use one device identity.
+The agent data contains the device key, sandbox disks, snapshots and base images. Only root, or `SYSTEM` and administrators on Windows, can read it. Do not back up `identity.json` and restore it on another machine, because two machines cannot share one device identity.
 
 The log is JSON. It does not contain commands, command output, file contents or credentials.
 
 ## Exit codes
 
-| Code | Meaning                                                                    |
-| ---- | -------------------------------------------------------------------------- |
-| `0`  | Success                                                                    |
-| `1`  | Error                                                                      |
-| `2`  | Incorrect command, flag or setting                                         |
-| `3`  | The device is not enrolled. The service does not start again for this code |
+| Code | Meaning                                                                  |
+| ---- | ------------------------------------------------------------------------ |
+| `0`  | Success                                                                  |
+| `1`  | Error                                                                    |
+| `2`  | Invalid command, flag or setting                                         |
+| `3`  | The device is not enrolled. The service does not restart after this code |

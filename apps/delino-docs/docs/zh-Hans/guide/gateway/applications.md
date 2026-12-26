@@ -112,17 +112,17 @@ print(response.text)
 
 3. 重启客户端正在运行的会话。
 
-该命令只更改你的用户设置，并保留其他设置和一份备份。`--issue-key` 会签发一个以客户端和计算机命名的虚拟密钥，并将其写入只有你能读取的私有文件。要使用已有的密钥，请设置 `DELINO_GATEWAY_KEY`，或通过管道将密钥传给该命令。
+该命令只更改您的用户设置，并保留其他设置和一份备份。`--issue-key` 会签发一个以客户端和计算机命名的虚拟密钥，并将其写入只有您能读取的私有文件。要使用已有的密钥，请设置 `DELINO_GATEWAY_KEY`，或通过管道将密钥传给该命令。
 
 | 选项                 | 含义                                                                                                |
 | -------------------- | --------------------------------------------------------------------------------------------------- |
 | `--model <alias>`    | 客户端所有工作（包括后台工作）使用的别名。                                                          |
-| `--context <tokens>` | 别名的上下文大小。如果不指定，客户端会使用自己对未知模型的设定值。Claude Code 使用一百万令牌。      |
-| `--issue-key`        | 使用你的登录信息签发虚拟密钥。如果重复执行该命令，则保留已签发的密钥。需要 `manage` 和 `use` 权限。 |
+| `--context <tokens>` | 别名的上下文大小。如果不指定，客户端会按未知模型使用自己的默认值。Claude Code 使用一百万令牌。      |
+| `--issue-key`        | 使用您的登录信息签发虚拟密钥。如果重复执行该命令，则保留已签发的密钥。需要 `manage` 和 `use` 权限。 |
 | `--cloud`            | 使用 [Gateway Cloud](/zh-Hans/guide/gateway/cloud) 及其登录信息。                                   |
 | `--url <url>`        | 网关的地址。使用 `--issue-key` 时，默认值为已保存登录信息中的服务器。                               |
 | `--dry-run`          | 显示更改。命令不会写入文件，也不会签发密钥。                                                        |
-| `--undo`             | 恢复以前的设置。你之后自行更改的设置会保留。                                                        |
+| `--undo`             | 恢复以前的设置。您之后自行更改的设置会保留。                                                        |
 
 要恢复原状：
 
@@ -130,7 +130,7 @@ print(response.text)
 delino-gateway setup claude-code --undo
 ```
 
-- 执行 `--undo` 后，虚拟密钥仍然有效。命令会显示其 ID，方便你[撤销该密钥](/zh-Hans/guide/gateway/virtual-keys)。
+- 执行 `--undo` 后，虚拟密钥仍然有效。命令会显示其 ID，方便您[吊销该密钥](/zh-Hans/guide/gateway/virtual-keys)。
 - 较长的回答需要更长的[时间限制](/zh-Hans/guide/gateway/inference-api#limits)。请在工作区和每条路由中设置 `TimeoutSeconds`，例如 `1800`。
 - Claude Code 使用自适应思考（adaptive thinking）。请选择支持该功能的模型。
 - 请勿开启客户端的模型发现功能，因为 `GET /v1/models` 不会列出别名。Codex 会自行请求该列表，网关拒绝后它仍会继续工作。
@@ -151,7 +151,7 @@ delino-gateway setup claude-code --undo
 
 ## 重试 {#retries}
 
-许多 SDK 会重新发送失败的请求。网关已经会尝试其他路由，因此额外的重试可能会使负载和成本成倍增加。请按照示例关闭 SDK 的自动重试功能，并根据响应决定是否重试：
+许多 SDK 会重新发送失败的请求。网关已经会尝试其他路由，因此额外的重试可能会使负载和费用成倍增加。请按照示例关闭 SDK 的自动重试功能，并根据响应决定是否重试：
 
 - 读取 `X-Delino-Gateway-Retryable`。如果值为 `true`，则可以重新发送请求。如果响应包含 `Retry-After` 响应头，请等待指定的时长。
 - 如果值为 `false`，则不要重新发送请求。如果错误代码为 `uncertain`，提供商可能已经完成了处理。
@@ -160,7 +160,7 @@ delino-gateway setup claude-code --undo
 
 ## 保留请求 ID
 
-每个响应都包含 `X-Request-ID` 响应头。请将其写入应用程序日志。你可以通过它在控制台的**请求**页面和 `request.get` 中识别该请求。
+每个响应都包含 `X-Request-ID` 响应头。请将其写入应用程序日志。您可以通过它在控制台的**请求**页面和 `request.get` 中找到该请求。
 
 ```python
 raw = client.chat.completions.with_raw_response.create(
@@ -170,9 +170,9 @@ raw = client.chat.completions.with_raw_response.create(
 print(raw.headers["x-request-id"], raw.parse().choices[0].message.content)
 ```
 
-## 添加成本标签 {#labels}
+## 添加费用标签 {#labels}
 
-通过 `X-Delino-Gateway-Tags` 发送一个值均为文本的 JSON 对象。然后，你就可以按各个标签[对成本进行分组](/zh-Hans/guide/gateway/usage#group)。
+在 `X-Delino-Gateway-Tags` 中发送一个值均为文本的 JSON 对象，之后就可以按每个标签[汇总费用](/zh-Hans/guide/gateway/usage#group)。
 
 ```python
 response = client.chat.completions.create(
@@ -182,19 +182,19 @@ response = client.chat.completions.create(
 )
 ```
 
-网关会将标签与用量数据一起存储。请勿在标签中包含个人数据或敏感凭据。
+网关会将标签与用量数据一起存储。请勿在标签中包含个人数据或机密信息。
 
-## 在试验场中比较模型 {#playground}
+## 在 Playground 中比较模型 {#playground}
 
-试验场会将同一份输入发送给最多 16 个别名，并显示回答、延迟、Token 数量和成本。
+Playground 会将同一份输入发送给最多 16 个别名，并显示回答、延迟、令牌数和费用。
 
-1. 打开**请求**，然后切换到**试验场**选项卡。
+1. 打开**请求**，然后切换到 **Playground** 选项卡。
 2. 粘贴虚拟密钥的令牌。输入别名和输入内容。
-3. 勾选**我授权这些调用及相关扣费**，然后选择**比较模型**。
+3. 勾选**我授权这些调用和费用**，然后选择**比较模型**。
 
-**警告：** 试验场会发送真实请求。提供商会对这些请求收费。
+**警告：** Playground 会发送真实请求。提供商会对这些请求收费。
 
 ## 后续步骤
 
 - [推理 API](/zh-Hans/guide/gateway/inference-api) 列出了操作、请求头和响应头以及错误代码。
-- [故障排查](/zh-Hans/guide/gateway/troubleshooting) 可帮助你排查请求被拒绝的问题。
+- [故障排查](/zh-Hans/guide/gateway/troubleshooting) 可帮助您排查请求被拒绝的问题。

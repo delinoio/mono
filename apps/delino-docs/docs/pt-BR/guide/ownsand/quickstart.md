@@ -8,9 +8,9 @@ Você precisa de:
 
 - Uma máquina Linux com processador `amd64` ou `arm64`, `systemd`, acesso root e virtualização de hardware. Uma máquina virtual na nuvem só funciona se for compatível com a virtualização aninhada.
 - Git, Docker e Go 1.26 ou posterior para compilar a imagem base. Você pode compilar a imagem em outro computador e copiá-la.
-- Uma conta Delino. Você a cria ao fazer login.
+- Uma conta Delino. Você pode criá-la ao fazer login.
 
-Verifique se a máquina permite o acesso ao KVM:
+Verifique se a máquina tem acesso ao KVM:
 
 ```sh
 test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
@@ -26,7 +26,7 @@ Execute a verificação como root. Se o comando não exibir nada, habilite a vir
 
 ## 2. Vincule uma conta de faturamento {#link-billing}
 
-Uma nova organização fica bloqueada até que tenha uma conta de faturamento. Enquanto estiver bloqueada, você não poderá criar tokens de registro nem sandboxes.
+Uma nova organização fica bloqueada até que tenha uma conta de faturamento. Enquanto ela estiver bloqueada, você não poderá criar tokens de registro nem sandboxes.
 
 1. Prepare uma [conta de faturamento](/pt-BR/guide/accounts-billing) com uma assinatura ativa e saldo disponível.
 2. No console do OwnSand, abra **Configurações** e depois **Faturamento e uso**.
@@ -69,7 +69,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 Para um dispositivo `arm64`, use `arm64` como primeiro argumento. A última linha da saída começa com `wrote` e lista os arquivos `vmlinux`, `vmlinux.config` e `rootfs.ext4`.
 
-Essa imagem é pequena. Ela inclui um shell e os comandos básicos do BusyBox, mas não tem gerenciador de pacotes. É suficiente para este guia. Para uso em tarefas reais, crie uma [imagem Linux maior](/pt-BR/guide/ownsand/larger-linux-image).
+Essa imagem pequena inclui um shell e os comandos básicos do BusyBox, mas não tem gerenciador de pacotes. Ela é suficiente para este guia. Para trabalho real, crie uma [imagem Linux maior](/pt-BR/guide/ownsand/larger-linux-image).
 
 ## 5. Registre o dispositivo {#enroll-the-device}
 
@@ -101,7 +101,7 @@ Essa imagem é pequena. Ela inclui um shell e os comandos básicos do BusyBox, m
 
 ## 6. Defina os limites do dispositivo {#set-the-limits}
 
-A lista de dispositivos exibe **Limites necessários** para um novo dispositivo. Ele ainda não executa sandboxes.
+A lista de dispositivos exibe **Requer limites** para um novo dispositivo, que ainda não pode executar sandboxes.
 
 1. No console, abra **Dispositivos** e selecione o dispositivo.
 2. Em **Limites**, informe o número de vCPUs, a quantidade de memória em MiB e o espaço em disco em GiB que os sandboxes podem usar no total. Reserve parte da capacidade para o sistema operacional do dispositivo.
@@ -113,7 +113,7 @@ Siga estas etapas no seu próprio computador. Os comandos usam `bash`.
 
 1. Baixe a [CLI do OwnSand](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) para o seu sistema e coloque-a em um diretório do seu `PATH` com o nome `ownsand`. A página da [ferramenta de linha de comando](/pt-BR/guide/ownsand/cli#install) contém as instruções.
 2. No console, abra **Chaves de API**, selecione **Criar chave de API**, insira um nome e selecione **Criar chave**. Copie a chave. O console a exibe apenas uma vez.
-3. Informe a chave e a organização à CLI:
+3. Informe a chave e o ID da organização à CLI:
 
    ```bash
    read -rs -p 'API key: ' OWNSAND_API_KEY
