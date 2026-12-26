@@ -48,7 +48,7 @@ error: logto: the tenant endpoint and the application ID are required (SANDRUN_L
 | `org-settings`                         | **设置**                       |
 | `member`                               | **成员**                       |
 | `ownsand`、`github`、`integration`     | **集成**                       |
-| `profile`                              | **运行器配置文件**             |
+| `profile`                              | **运行器配置**                 |
 | `request`、`runner`、`status`          | **请求**、**运行器**、**概览** |
 | `api-key`                              | **API 密钥**                   |
 
@@ -78,7 +78,7 @@ CLI 按以下顺序使用第一个可用的值：
 
 | 命令                                                                 | 功能                                          |
 | -------------------------------------------------------------------- | --------------------------------------------- |
-| `sandrun session profiles`                                           | 列出可用于开发会话的运行器配置文件。          |
+| `sandrun session profiles`                                           | 列出可用于开发会话的运行器配置。              |
 | `sandrun session create [flags] <profile-name>`                      | 创建会话并输出会话信息。                      |
 | `sandrun session wait [flags] <session-id>`                          | 等待会话开始运行或结束。                      |
 | `sandrun session list [flags]`                                       | 列出你尚未结束的会话。                        |
@@ -147,7 +147,7 @@ CLI 按以下顺序使用第一个可用的值：
 | `128` + n | 信号 n 终止了命令。             |
 | `255`     | 连接失败，或部分输出丢失。      |
 
-命令本身也可能使用这些退出码。要在脚本中获取确切的执行结果，请使用 JSON 格式。
+命令本身也可能返回这些退出码。要在脚本中获取确切的执行结果，请使用 JSON 格式。
 
 ## JSON 输出
 
@@ -175,4 +175,4 @@ sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id
 | `exited`           | 命令已结束，事件包含 `exit_code` 或 `signal`，以及 `timed_out`。 |
 | `failed`           | 命令无法启动。`reason` 和 `message` 说明了原因。                 |
 | `sandbox_ended`    | 会话在命令结束之前结束。                                         |
-| `stream_error`     | 连接失败。命令可能仍在运行。请使用 `attach` 并指定偏移量。       |
+| `stream_error`     | 连接失败，但命令可能仍在运行。请使用 `attach` 并指定偏移量。     |

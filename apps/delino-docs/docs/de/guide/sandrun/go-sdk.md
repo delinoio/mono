@@ -1,24 +1,24 @@
 # Go-SDK
 
-Mit dem Go-Paket `github.com/delinoio/mono/go/sandrun` kannst du [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions) aus einem Go-Programm heraus nutzen. Es bietet dieselben Funktionen wie die CLI: eine Sitzung erstellen, warten, Dateien kopieren, Befehle ausführen und Ergebnisse herunterladen.
+Mit dem Go-Paket `github.com/delinoio/mono/go/sandrun` nutzen Sie [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions) aus einem Go-Programm heraus. Es bietet dieselben Funktionen wie die CLI: eine Sitzung erstellen, warten, Dateien kopieren, Befehle ausführen und Ergebnisse herunterladen.
 
 In dieser Version gibt es kein npm-Paket für SandRun.
 
 ## Installation
 
-Du benötigst Go 1.26.1 oder höher.
+Sie benötigen Go 1.26.1 oder höher.
 
 ```sh
 go get github.com/delinoio/mono/go/sandrun
 ```
 
-Das Paket hat keine Versions-Tags. `go get` wählt den neuesten Commit aus und trägt dessen genaue Version in deine `go.mod` ein, zum Beispiel `v0.0.0-20261225032732-2846e2f89c48`. Dein Build bleibt unverändert, bis du `go get` erneut ausführst. Ein neuerer Commit kann inkompatible Änderungen enthalten. Teste dein Programm daher nach einem Update.
+Das Paket hat keine Versions-Tags. `go get` wählt den neuesten Commit aus und trägt dessen genaue Version in Ihre `go.mod` ein, zum Beispiel `v0.0.0-20261225032732-2846e2f89c48`. Ihr Build bleibt unverändert, bis Sie `go get` erneut ausführen. Ein neuerer Commit kann inkompatible Änderungen enthalten. Testen Sie Ihr Programm daher nach einem Update.
 
 `Sync` benötigt außerdem `git` auf dem Computer, auf dem das Programm ausgeführt wird.
 
 ## Zugangsdaten
 
-Setze `APIKey` auf einen [persönlichen API-Schlüssel](/de/guide/sandrun/organization). Der Schlüssel gilt für Entwicklungssitzungen in einer einzigen Organisation. Die anderen Dienste des Clients, etwa der Dienst für Runner-Profile, lehnen ihn mit `permission_denied` ab.
+Setzen Sie `APIKey` auf einen [persönlichen API-Schlüssel](/de/guide/sandrun/organization). Der Schlüssel gilt für Entwicklungssitzungen in einer einzigen Organisation. Die anderen Dienste des Clients, etwa der Dienst für Runner-Profile, lehnen ihn mit `permission_denied` ab.
 
 ## Beispiel
 
@@ -121,33 +121,33 @@ func run(ctx context.Context) error {
 }
 ```
 
-Führe `go mod tidy` aus, nachdem du die Importe hinzugefügt hast.
+Führen Sie `go mod tidy` aus, nachdem Sie die Importe hinzugefügt haben.
 
 ## Funktionen
 
-| Funktion                                                | Verwendung                                                                                                                                            |
-| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sandrun.New(Options)`                                  | Erstellt einen Client. Setze `APIKey`. `Logger` akzeptiert einen `slog`-Logger für Debugmeldungen.                                                    |
-| `client.DevSessions()`                                  | Gibt den generierten Client mit allen Aufrufen für Entwicklungssitzungen zurück, zum Beispiel `CreateDevSession` und `DeleteDevSession`               |
-| `client.AllDevSessionProfiles`, `client.AllDevSessions` | Durchlaufen alle Seiten einer Liste                                                                                                                   |
-| `client.WaitDevSession`                                 | Wartet, bis die Sitzung läuft oder endet. Fragt den Status alle 2 Sekunden ab, sofern du `Interval` nicht festlegst. Lege im Kontext eine Frist fest. |
-| `client.Sync`                                           | Kopiert einen Git-Arbeitsbaum in den Arbeitsbereich                                                                                                   |
-| `client.Exec`                                           | Führt einen Befehl aus, sendet die Ausgabe an `OnEvent` und gibt das Ergebnis zurück                                                                  |
-| `client.AttachExec`                                     | Setzt das Lesen der Befehlsausgabe ab den angegebenen Positionen fort                                                                                 |
-| `client.Download`                                       | Kopiert eine Datei oder ein Verzeichnis an einen lokalen Pfad und ersetzt dabei den lokalen Pfad                                                      |
+| Funktion                                                | Verwendung                                                                                                                                                  |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandrun.New(Options)`                                  | Erstellt einen Client. Setzen Sie `APIKey`. `Logger` akzeptiert einen `slog`-Logger für Debugmeldungen.                                                     |
+| `client.DevSessions()`                                  | Gibt den generierten Client mit allen Aufrufen für Entwicklungssitzungen zurück, zum Beispiel `CreateDevSession` und `DeleteDevSession`                     |
+| `client.AllDevSessionProfiles`, `client.AllDevSessions` | Durchlaufen alle Seiten einer Liste                                                                                                                         |
+| `client.WaitDevSession`                                 | Wartet, bis die Sitzung läuft oder endet. Fragt den Status alle 2 Sekunden ab, sofern Sie `Interval` nicht festlegen. Legen Sie im Kontext eine Frist fest. |
+| `client.Sync`                                           | Kopiert einen Git-Arbeitsbaum in den Arbeitsbereich                                                                                                         |
+| `client.Exec`                                           | Führt einen Befehl aus, sendet die Ausgabe an `OnEvent` und gibt das Ergebnis zurück                                                                        |
+| `client.AttachExec`                                     | Setzt das Lesen der Befehlsausgabe ab den angegebenen Positionen fort                                                                                       |
+| `client.Download`                                       | Kopiert eine Datei oder ein Verzeichnis an einen lokalen Pfad und ersetzt dabei den lokalen Pfad                                                            |
 
 Die [Paketdokumentation](https://pkg.go.dev/github.com/delinoio/mono/go/sandrun) führt alle Typen und Felder auf.
 
 ## Ergebnisse und Fehler
 
-- `Exec` gibt nur dann einen Fehler zurück, wenn die Funktion kein Ergebnis liefern kann. Ein fehlgeschlagener Befehl führt nicht zur Rückgabe eines Fehlers. Prüfe `Kind` und `ExitCode` im Ergebnis.
+- `Exec` gibt nur dann einen Fehler zurück, wenn die Funktion das Ergebnis nicht abrufen kann. Ein fehlgeschlagener Befehl löst keinen Fehler aus. Prüfen Sie daher `Kind` und `ExitCode` im Ergebnis.
 - `ExecResult.Incomplete` ist wahr, wenn ein Teil der Ausgabe verloren gegangen ist.
 - Wenn die Verbindung abbricht, stellt `Exec` sie wieder her und fährt an der richtigen Position fort. Ist das nicht möglich, gibt die Funktion einen Fehler vom Typ `*sandrun.ExecStreamError` mit der `ExecID` und den Positionen für `AttachExec` zurück. Der Befehl kann in der Sitzung weiterhin laufen.
-- Fehler vom Server haben einen Code. Lies ihn mit `connect.CodeOf(err)` aus, zum Beispiel `connect.CodeFailedPrecondition` für eine Sitzung, die nicht läuft.
+- Fehler vom Server haben einen Code. Lesen Sie ihn mit `connect.CodeOf(err)` aus, zum Beispiel `connect.CodeFailedPrecondition` für eine Sitzung, die nicht läuft.
 - `sandrun.ErrSyncLocked` und `sandrun.ErrNotGitWorkTree` kennzeichnen häufige Fehler bei `Sync`. `*sandrun.LimitError` listet Dateien auf, die zu groß sind.
 
-Wenn der Kontext endet, hört `Exec` auf, die Ausgabe zu lesen, aber der Befehl läuft in der Sitzung weiter. Setze `Timeout`, um den Befehl zu stoppen, oder lösche die Sitzung.
+Wenn der Kontext endet, hört `Exec` auf, die Ausgabe zu lesen, aber der Befehl läuft in der Sitzung weiter. Setzen Sie `Timeout`, um den Befehl zu stoppen, oder löschen Sie die Sitzung.
 
 ## Nächste Schritte
 
-- Unter [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions) findest du die Regeln und Beschränkungen für Dateien und Befehle.
+- Unter [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions) finden Sie die Regeln und Beschränkungen für Dateien und Befehle.

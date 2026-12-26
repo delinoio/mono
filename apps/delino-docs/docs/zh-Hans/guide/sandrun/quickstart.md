@@ -23,11 +23,11 @@
 2. 在 SandRun 控制台中，打开**集成**，选择**关联 OwnSand**。
 3. 输入 **OwnSand 组织 ID** 和 **OwnSand API 密钥**，然后选择**关联**。组织 ID 是 OwnSand 控制台地址中 `/orgs/` 后面的 UUID。
 
-关联状态显示为**已激活**，**概览**页面的**设备池**中会列出你的设备。
+关联状态显示为**有效**，**概览**页面的**设备池**中会列出你的设备。
 
-## 3. 创建运行器配置文件
+## 3. 创建运行器配置
 
-1. 打开**运行器配置文件**，选择**创建运行器配置文件**。
+1. 打开**运行器配置**，选择**创建运行器配置**。
 2. 输入以下值，其他设置保留默认值：
 
    | 字段               | 值                                    |
@@ -38,12 +38,12 @@
    | **工作区路径**     | `/root/work`                          |
    | **来源**           | **客户机操作系统的 OwnSand 基础镜像** |
    | **vCPU 数量**      | `2`                                   |
-   | **内存 (MiB)**     | `2048`                                |
-   | **磁盘 (GiB)**     | `10`                                  |
+   | **内存（MiB）**    | `2048`                                |
+   | **磁盘（GiB）**    | `10`                                  |
 
-3. 选择**创建配置文件**。
+3. 选择**创建配置**。
 
-OwnSand 的 Linux 基础镜像仅包含 BusyBox 的基本命令。这足以完成本指南中的操作。如需开展实际工作，请[构建更大的镜像](/zh-Hans/guide/sandrun/images)。
+OwnSand 的 Linux 基础镜像仅包含 BusyBox 的基本命令。这足以完成本指南中的操作。用于实际工作时，请[构建更大的镜像](/zh-Hans/guide/sandrun/images)。
 
 ## 4. 创建个人 API 密钥
 
@@ -93,11 +93,11 @@ $env:SANDRUN_API_KEY = Read-Host -Prompt 'API key' -MaskInput
 sandrun org use <organization-id>
 ```
 
-`sandrun org use` 会将该组织 ID 保存为默认值。存储密钥的变量仅在当前终端中可用。
+`sandrun org use` 会将该组织 ID 保存为默认值。保存密钥的变量仅在当前终端中可用。
 
 ## 7. 运行命令
 
-1. 列出开发会话的配置文件。输出中包含 `linux-dev`。
+1. 列出可用于开发会话的配置。输出中包含 `linux-dev`。
 
    ```sh
    sandrun session profiles

@@ -18,11 +18,11 @@ go get github.com/delinoio/mono/go/sandrun
 
 ## 凭据
 
-将 `APIKey` 设为[个人 API 密钥](/zh-Hans/guide/sandrun/organization)。该密钥可用于一个组织内的开发会话。客户端的其他服务（例如运行器配置文件服务）会拒绝该密钥，并返回 `permission_denied`。
+将 `APIKey` 设为[个人 API 密钥](/zh-Hans/guide/sandrun/organization)。该密钥可用于一个组织内的开发会话。客户端的其他服务（例如运行器配置服务）会拒绝该密钥，并返回 `permission_denied`。
 
 ## 示例
 
-此程序使用 `linux-dev` 配置文件创建会话，复制当前目录，运行测试，然后下载 `dist` 目录。它从环境变量中读取密钥和组织 ID。
+此程序使用 `linux-dev` 配置创建会话，复制当前目录，运行测试，然后下载 `dist` 目录。它从环境变量中读取密钥和组织 ID。
 
 ```go
 package main
@@ -140,7 +140,7 @@ func run(ctx context.Context) error {
 
 ## 结果和错误
 
-- `Exec` 仅在无法提供结果时返回错误。命令执行失败不会导致它返回错误。请检查结果中的 `Kind` 和 `ExitCode`。
+- `Exec` 仅在无法取得结果时返回错误。命令失败不会产生错误，因此请检查结果中的 `Kind` 和 `ExitCode`。
 - 如果丢失了部分输出，`ExecResult.Incomplete` 为 true。
 - 如果连接中断，`Exec` 会重新连接并从正确的位置继续读取。如果无法继续，它会返回一个 `*sandrun.ExecStreamError`，其中包含 `ExecID` 和供 `AttachExec` 使用的位置信息。命令可能仍在会话中运行。
 - 服务器返回的错误带有错误码。使用 `connect.CodeOf(err)` 读取错误码，例如，会话未运行时的错误码为 `connect.CodeFailedPrecondition`。

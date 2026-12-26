@@ -1,10 +1,10 @@
 # Sessões de agentes
 
-O SandRun executa sessões na nuvem de agentes de programação nos seus dispositivos. O serviço de agentes do fornecedor continua controlando a sessão e fazendo as chamadas ao modelo. Os comandos, as alterações nos arquivos e o repositório ficam em uma sandbox no seu dispositivo.
+O SandRun executa sessões na nuvem de agentes de programação nos seus dispositivos. O serviço de agentes do fornecedor continua controlando a sessão e chamando o modelo, mas os comandos, as alterações nos arquivos e o repositório ficam em um sandbox no seu dispositivo.
 
 O SandRun oferece suporte ao Claude Code, ao Cursor e ao Devin em sistemas convidados Linux e macOS. O OpenAI Codex não está disponível: ele aparece na lista do console, mas não é possível salvar um perfil de executor para ele.
 
-Se você quiser permitir que um agente no seu próprio computador use outro sistema, não precisa desta página. Use o [servidor MCP](/pt-BR/guide/sandrun/mcp).
+Para permitir que um agente no seu próprio computador use outro sistema, use o [servidor MCP](/pt-BR/guide/sandrun/mcp).
 
 ## Requisitos de cada fornecedor
 
@@ -17,16 +17,16 @@ Se você quiser permitir que um agente no seu próprio computador use outro sist
 | Configuração no SandRun    | —                                                                                                             | Nome do pool                                                                  | Nome do outpost                                                        |
 | Programa no executor       | `claude`                                                                                                      | `agent`                                                                       | `devin`                                                                |
 
-Os planos e preços dos fornecedores podem mudar. Consulte a documentação do fornecedor.
+Os planos e preços dos fornecedores podem mudar, por isso consulte a documentação do fornecedor.
 
 ## Como uma sessão é executada
 
 1. Um usuário inicia uma sessão na plataforma do fornecedor e seleciona seu ambiente, pool ou outpost.
 2. O fornecedor informa ao SandRun que há uma sessão em espera. O SandRun cria uma solicitação para o perfil de executor da integração.
-3. O SandRun cria uma sandbox, instala o programa do agente se ele ainda não estiver instalado e o inicia exclusivamente para essa sessão.
-4. O agente trabalha até que a sessão termine ou fique ociosa. Em seguida, o programa é encerrado, a solicitação passa para o estado **Encerrada** com o resultado **Concluída**, e o SandRun exclui a sandbox.
+3. O SandRun cria um sandbox, instala o programa do agente se ele ainda não estiver instalado e o inicia exclusivamente para essa sessão.
+4. O agente trabalha até que a sessão termine ou fique ociosa. Em seguida, o programa é encerrado, a solicitação passa para o estado **Encerrada** com o resultado **Concluída**, e o SandRun exclui o sandbox.
 
-**Aviso:** Tudo o que estiver na sandbox será perdido quando a sessão terminar. Peça ao agente que faça o push do trabalho antes do fim da sessão. Se um usuário retomar uma sessão antiga, ela receberá uma nova sandbox.
+**Aviso:** Tudo o que estiver no sandbox será perdido quando a sessão terminar. Peça ao agente que faça o push do trabalho antes do fim da sessão. Se um usuário retomar uma sessão antiga, ela receberá uma novo sandbox.
 
 ## Configurar uma integração
 
@@ -34,7 +34,7 @@ As etapas são as mesmas para todos os fornecedores. Primeiro, prepare a platafo
 
 1. No [console do SandRun](https://sandrun.delino.io), abra **Integrações** e selecione **Criar integração de agente**.
 2. Selecione o **Fornecedor**, insira um **Nome** e preencha as credenciais e configurações. Selecione **Criar integração**.
-3. Abra **Perfis de executor** e selecione **Criar perfil de executor**. Defina **Tipo de carga de trabalho** como **Sessão de agente** e selecione a integração em **Integração de agente**. Use uma imagem com as [ferramentas para esse fornecedor](/pt-BR/guide/sandrun/images).
+3. Abra **Perfis de executores** e selecione **Criar perfil de executor**. Defina **Tipo de carga de trabalho** como **Sessão de agente** e selecione a integração em **Integração de agente**. Use uma imagem com as [ferramentas para esse fornecedor](/pt-BR/guide/sandrun/images).
 4. Inicie uma sessão na plataforma do fornecedor. A página **Solicitações** mostra uma solicitação do tipo **Sessão de agente**.
 
 O SandRun só aceita sessões enquanto a integração tiver um perfil de executor e o vínculo com o OwnSand estiver **Ativo**. Se uma integração tiver mais de um perfil, todas as sessões serão direcionadas ao perfil mais antigo. Para usar tamanhos ou sistemas diferentes, crie um ambiente, pool ou outpost para cada um, com uma integração para cada um deles.
@@ -47,7 +47,7 @@ Prepare o Claude Code:
 2. Em **Ambientes auto-hospedados**, selecione **Novo** e insira um nome.
 3. Selecione **Copiar chave do ambiente**. O Claude exibe a chave apenas uma vez. A chave expira 365 dias após a criação.
 
-No SandRun, crie uma integração com o fornecedor Claude Code e a **Chave do ambiente**.
+No SandRun, crie uma integração com o fornecedor Claude Code e a **Chave de ambiente**.
 
 Para iniciar uma sessão, abra [claude.ai/code](https://claude.ai/code) e selecione seu ambiente. Também é possível iniciar sessões pelos aplicativos para dispositivos móveis e para desktop, por tarefas agendadas e pelo comando `claude --cloud`.
 
@@ -61,13 +61,13 @@ git config --system user.email "noreply@anthropic.com"
 **Limites.**
 
 - O Claude Code não oferece suporte a sistemas convidados Windows.
-- Uma solicitação de sessão é válida por 15 minutos. Se nenhum executor estiver pronto nesse intervalo, a solicitação será encerrada com o resultado **Expirada**, e o Claude Code enviará uma nova solicitação. Defina a **Quantidade de executores pré-aquecidos** ou uma prioridade alta se isso ocorrer com frequência.
+- Uma solicitação de sessão é válida por 15 minutos. Se nenhum executor estiver pronto nesse intervalo, a solicitação será encerrada com o resultado **Expirada**, e o Claude Code enviará uma nova solicitação. Se isso ocorrer com frequência, defina a **Quantidade de sandboxes prontas** ou uma prioridade alta.
 - Após 30 minutos de inatividade, o executor é encerrado. A próxima mensagem do usuário inicia um novo executor.
 - O executor é interrompido 5 minutos antes de atingir o **TTL máximo** do perfil para que a sessão possa continuar em um novo executor.
 
 ## Cursor
 
-A documentação do Cursor também usa o nome Grok Build para esse produto.
+A documentação do Cursor também chama esse produto de Grok Build.
 
 Prepare o Cursor:
 
@@ -95,7 +95,7 @@ Prepare o Devin:
 2. Copie o token do outpost. O Devin exibe o token apenas uma vez.
 3. Crie um usuário de serviço com a permissão **Gravação em Outposts** e um token de API para ele. O SandRun usa esse token para receber as sessões.
 
-No SandRun, crie uma integração com o fornecedor Devin, o **Token de API**, o **Token do outpost** e o **Nome do outpost do Devin**.
+No SandRun, crie uma integração com o fornecedor Devin, o **Token de API**, o **Token do Outpost** e o **Nome do Outpost do Devin**.
 
 Para iniciar uma sessão, abra **Configuração** e, em seguida, **Ambiente virtual** em uma nova sessão e selecione o outpost. No Slack, use `!outpost <name>`. O outpost deve ser compartilhado.
 
@@ -103,21 +103,21 @@ Para iniciar uma sessão, abra **Configuração** e, em seguida, **Ambiente virt
 
 **Limites.**
 
-- A plataforma do outpost deve ser a mesma do sistema convidado do perfil.
+- A plataforma do outpost deve corresponder ao sistema convidado do perfil.
 - O SandRun se conecta a `api.devin.ai`. Ele não oferece suporte a uma implantação dedicada do Devin com outro endereço.
-- Os recursos do navegador exigem que a imagem tenha o Chrome ou o Chromium, e as gravações de tela exigem o `ffmpeg`.
+- Os recursos de navegador exigem que a imagem tenha o Chrome ou o Chromium, e as gravações de tela exigem o `ffmpeg`.
 
 ## Alterar ou excluir uma integração
 
-Para substituir uma credencial, abra **Integrações** e selecione **Editar**. Deixar um campo em branco mantém o valor salvo. Após a substituição, o SandRun se conecta novamente ao fornecedor com o novo valor. Os executores que já foram iniciados mantêm a credencial antiga até serem encerrados.
+Para substituir uma credencial, abra **Integrações** e selecione **Editar**. Deixar um campo em branco mantém o valor salvo. Ao substituir uma credencial, o SandRun se conecta novamente ao fornecedor com o novo valor. Os executores que já foram iniciados mantêm a credencial antiga até serem encerrados.
 
 Você só pode excluir uma integração quando nenhum perfil de executor a utiliza. Exclua o perfil primeiro. Se o SandRun ainda mantiver uma sessão do fornecedor, a exclusão falhará. Tente novamente após o fim das sessões. Após a exclusão, revogue as credenciais na plataforma do fornecedor.
 
 ## Segurança
 
-O agente e todo o código que ele executa ficam na sandbox. Eles podem ler a credencial que o SandRun fornece ao executor:
+O agente e todo o código que ele executa ficam no sandbox. Eles podem ler a credencial que o SandRun fornece ao executor:
 
-| Fornecedor  | Credencial na sandbox                     | Credencial que permanece no SandRun |
+| Fornecedor  | Credencial no sandbox                     | Credencial que permanece no SandRun |
 | ----------- | ----------------------------------------- | ----------------------------------- |
 | Claude Code | Uma credencial exclusiva para essa sessão | Chave do ambiente                   |
 | Cursor      | A chave de API da conta de serviço        | —                                   |

@@ -140,7 +140,7 @@ func run(ctx context.Context) error {
 
 ## 結果とエラー
 
-- `Exec` がエラーを返すのは、結果を返せない場合だけです。コマンドが失敗してもエラーは返されません。結果の `Kind` と `ExitCode` を確認してください。
+- `Exec` がエラーを返すのは、結果を取得できない場合だけです。コマンドが失敗してもエラーは返されません。結果の `Kind` と `ExitCode` を確認してください。
 - 出力の一部が失われた場合、`ExecResult.Incomplete` は true になります。
 - 接続が切れると、`Exec` は再接続し、正しい位置から読み取りを再開します。再開できない場合は、`ExecID` と `AttachExec` に必要な位置情報を含む `*sandrun.ExecStreamError` を返します。コマンドはセッション内で引き続き実行されている可能性があります。
 - サーバーから返されるエラーにはコードがあります。`connect.CodeOf(err)` で取得できます。たとえば、セッションが実行状態にない場合は `connect.CodeFailedPrecondition` です。

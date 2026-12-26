@@ -1,6 +1,6 @@
 # GitHub Actions
 
-SandRun ejecuta los trabajos de los flujos de trabajo de GitHub Actions en tus dispositivos. Cuando GitHub pone en cola un trabajo con una etiqueta de SandRun, SandRun inicia un nuevo entorno aislado, lo registra como ejecutor autohospedado para un solo trabajo y lo elimina cuando termina el trabajo.
+SandRun ejecuta trabajos de GitHub Actions en tus dispositivos. Cuando GitHub pone en cola un trabajo con una etiqueta de SandRun, SandRun inicia un nuevo entorno aislado, lo registra como ejecutor autohospedado para un solo trabajo y lo elimina cuando termina el trabajo.
 
 ## Antes de empezar
 
@@ -13,12 +13,12 @@ Necesitas:
 ## Conectar una organización de GitHub
 
 1. En la [consola de SandRun](https://sandrun.delino.io), abre **Integraciones** y selecciona **Conectar GitHub**.
-2. En GitHub, selecciona la organización. Selecciona todos los repositorios o solo aquellos cuyos trabajos deba ejecutar SandRun. Instala la aplicación y aprueba la solicitud.
+2. En GitHub, selecciona la organización. Selecciona todos los repositorios o solo aquellos cuyos trabajos quieras ejecutar con SandRun. Instala la aplicación y aprueba la solicitud.
 3. GitHub te devuelve a la consola de SandRun y la consola vincula la instalación. Si la consola te pide que elijas una organización, selecciona la organización de SandRun en la que iniciaste el proceso y selecciona **Vincular instalación**.
 
 La sección **GitHub** de **Integraciones** muestra la organización con el estado **Activa** y su grupo de ejecutores.
 
-El enlace que abre **Conectar GitHub** es de un solo uso y tiene una validez de 10 minutos. Si ya no es válido, vuelve a empezar desde **Integraciones**. Una organización de GitHub solo puede vincularse a una organización de SandRun. Una organización de SandRun puede conectar varias organizaciones de GitHub.
+El enlace que abre **Conectar GitHub** es de un solo uso y caduca a los 10 minutos. Si ha caducado, vuelve a empezar desde **Integraciones**. Una organización de GitHub solo puede vincularse a una organización de SandRun. Una organización de SandRun puede conectar varias organizaciones de GitHub.
 
 La aplicación tiene estos permisos:
 
@@ -45,7 +45,7 @@ Para usar otro grupo de ejecutores, créalo primero en GitHub. GitHub solo permi
 2. En **Tipo de carga de trabajo**, selecciona **Trabajo de GitHub** y completa los demás campos. Encontrarás una explicación de cada uno en [Perfiles de ejecutor](/es/guide/sandrun/profiles).
 3. Guarda el perfil. La lista muestra la etiqueta para `runs-on` con un botón para copiarla.
 
-La etiqueta se compone del prefijo `sandrun-` y el nombre del perfil. Establece un **TTL máximo** superior a la duración del trabajo más largo. Si un entorno aislado alcanza ese límite, se detiene en mitad del trabajo.
+La etiqueta se compone del prefijo `sandrun-` y el nombre del perfil. Configura un **TTL máximo** superior a la duración de tu trabajo más largo, porque un entorno aislado que alcanza ese límite se detiene en mitad del trabajo.
 
 ## Usar la etiqueta en un flujo de trabajo
 
@@ -75,7 +75,7 @@ Reglas para `runs-on`:
 - No añadas otras etiquetas, como `linux` o `x64`. SandRun ignora los trabajos que las incluyen y estos permanecen en la cola de GitHub.
 - La etiqueta debe corresponder al nombre de un perfil existente. SandRun ignora cualquier otro nombre.
 
-Para ejecutar un trabajo en dos sistemas, usa las etiquetas en una matriz:
+Para ejecutar un trabajo en dos sistemas, pon ambas etiquetas en una matriz:
 
 ```yaml
 jobs:
@@ -91,10 +91,10 @@ jobs:
 
 ## Qué verás cuando se ejecute un trabajo
 
-1. GitHub muestra el trabajo en cola. Las páginas **Resumen** y **Solicitudes** de SandRun muestran una solicitud con el estado **En cola**, el repositorio y el nombre del trabajo.
-2. SandRun crea un entorno aislado e inicia el programa del ejecutor. La página **Ejecutores** muestra los estados **Creando**, **Preparando** y **En espera de trabajo**. El primer inicio de una imagen que no incluye el programa del ejecutor tarda más porque SandRun lo instala.
+1. GitHub muestra el trabajo en cola. Las páginas **Vista general** y **Solicitudes** de SandRun muestran una solicitud con el estado **En cola**, el repositorio y el nombre del trabajo.
+2. SandRun crea un entorno aislado e inicia el programa del ejecutor. La página **Ejecutores** muestra los estados **Creando**, **Preparando** y **A la espera de tareas**. El primer inicio de una imagen que no incluye el programa del ejecutor tarda más porque SandRun lo instala.
 3. GitHub asigna el trabajo a un ejecutor. La solicitud pasa al estado **En ejecución** y el ejecutor al estado **Ocupado**. El nombre del ejecutor en GitHub se compone del prefijo `sandrun-` y su ID de ejecutor.
-4. El trabajo termina. La solicitud pasa al estado **Finalizada** con el motivo **Completado**, tanto si el trabajo se completó correctamente como si falló. Los registros y el resultado del trabajo están disponibles en GitHub.
+4. El trabajo termina. La solicitud pasa al estado **Finalizada** con el motivo **Completada**, tanto si el trabajo se completó correctamente como si falló. Los registros y el resultado del trabajo están disponibles en GitHub.
 
 Es GitHub, no SandRun, quien selecciona el ejecutor de cada trabajo. Cuando hay dos trabajos en espera con la misma etiqueta, el ejecutor que SandRun inició para uno de ellos puede hacerse cargo del otro. SandRun inicia un ejecutor por cada trabajo en espera, de modo que todos los trabajos tienen un ejecutor.
 
@@ -112,7 +112,7 @@ Es GitHub, no SandRun, quien selecciona el ejecutor de cada trabajo. Cuando hay 
 
 ## Datos entre trabajos
 
-Cada trabajo se inicia en un nuevo entorno aislado. Los archivos, los contenedores y las cachés de herramientas del trabajo anterior no están disponibles. Usa estos métodos:
+Cada trabajo se inicia en un nuevo entorno aislado. Los archivos, los contenedores y las cachés de herramientas del trabajo anterior no están disponibles. Para conservar datos entre trabajos, usa estos métodos:
 
 - `actions/cache` y `actions/upload-artifact` guardan los datos en GitHub.
 - Una [plantilla](/es/guide/sandrun/images) contiene las herramientas y dependencias que necesitan todos los trabajos.
@@ -120,13 +120,13 @@ Cada trabajo se inicia en un nuevo entorno aislado. Los archivos, los contenedor
 ## Funciones que requieren configuración adicional
 
 - **Trabajos en contenedores, contenedores de servicios y acciones de Docker:** GitHub solo los admite en Linux con Docker. SandRun no instala ni inicia Docker. No los uses a menos que los hayas probado con tu imagen.
-- **Acciones de configuración**, como `actions/setup-node`: descargan la herramienta en cada trabajo. Instala la herramienta en la imagen para ahorrar ese tiempo.
+- **Acciones de configuración**, como `actions/setup-node`: descargan la herramienta en cada trabajo. Para ahorrar ese tiempo, instala la herramienta en la imagen.
 - **Homebrew en macOS:** los trabajos se ejecutan como `root` y Homebrew no permite su ejecución como `root`. Instala los paquetes en la imagen.
 - **Trabajos de Windows:** no disponibles.
 
 ## Repositorios públicos y bifurcaciones
 
-**Advertencia:** Una solicitud de incorporación de cambios procedente de una bifurcación puede ejecutar su propio código en un ejecutor autohospedado. Cada trabajo dispone de una máquina virtual nueva y no puede conectarse a tu red local, pero puede usar los recursos de tu dispositivo e Internet. GitHub recomienda usar ejecutores autohospedados solo en repositorios privados.
+**Advertencia:** Una pull request procedente de una bifurcación puede ejecutar su propio código en un ejecutor autohospedado. Cada trabajo dispone de una máquina virtual nueva y no puede conectarse a tu red local, pero puede usar los recursos de tu dispositivo e Internet. GitHub recomienda usar ejecutores autohospedados solo en repositorios privados.
 
 - Cada grupo de ejecutores de GitHub tiene una opción que permite el uso de repositorios públicos. Mantenla desactivada a menos que aceptes el riesgo.
 - En la configuración de Actions de la organización de GitHub, exige aprobación para los flujos de trabajo de colaboradores externos.

@@ -1,10 +1,10 @@
-# CLI 참조
+# CLI 레퍼런스
 
-`sandrun` 명령어를 사용하면 터미널이나 스크립트에서 개발 세션을 이용할 수 있습니다. 코딩 에이전트용 [MCP 서버](/ko/guide/sandrun/mcp)도 포함되어 있습니다.
+`sandrun` 명령어로 터미널이나 스크립트에서 개발 세션을 사용합니다. 코딩 에이전트용 [MCP 서버](/ko/guide/sandrun/mcp)도 들어 있습니다.
 
 이 페이지에서는 버전 `0.0.3`을 설명합니다.
 
-## 설치 및 업데이트
+## 설치와 업데이트
 
 [SandRun CLI 릴리스](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)에서 시스템에 맞는 파일을 다운로드하세요.
 
@@ -14,7 +14,7 @@
 | macOS   | `sandrun-darwin-amd64`, `sandrun-darwin-arm64`           |
 | Windows | `sandrun-windows-amd64.exe`, `sandrun-windows-arm64.exe` |
 
-각 릴리스에는 `SHA256SUMS`도 포함되어 있습니다. Linux에서는 다운로드한 파일이 있는 디렉터리에서 다음 명령어로 파일을 검증하세요.
+각 릴리스에는 `SHA256SUMS`도 있습니다. Linux에서는 다운로드한 파일이 있는 디렉터리에서 다음 명령어로 파일을 검증하세요.
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS
@@ -34,7 +34,7 @@ CLI는 자동으로 업데이트되지 않습니다. 업데이트하려면 최�
 
 CLI를 사용하려면 `SANDRUN_API_KEY` 환경 변수에 [개인 API 키](/ko/guide/sandrun/organization)를 설정해야 합니다. 컴퓨터의 다른 사용자가 명령줄을 볼 수 있으므로 키를 지정하는 플래그는 없습니다.
 
-개인 API 키는 `sandrun session`과 `sandrun mcp`에서만 사용할 수 있습니다. 데이터를 읽거나 변경하는 다른 모든 명령어를 사용하려면 `sandrun login`으로 로그인해야 합니다. 로그인에는 애플리케이션 ID가 필요하지만 Delino는 이 버전에서 해당 ID를 공개하지 않으므로 `sandrun login`은 다음 오류와 함께 중단됩니다.
+개인 API 키는 `sandrun session`과 `sandrun mcp`에서만 사용할 수 있습니다. 데이터를 읽거나 변경하는 다른 명령어는 모두 `sandrun login`으로 로그인해야 합니다. 로그인에 필요한 애플리케이션 ID를 Delino가 이 버전에서 공개하지 않으므로, `sandrun login`은 다음 오류와 함께 중단됩니다.
 
 ```text
 error: logto: the tenant endpoint and the application ID are required (SANDRUN_LOGTO_ENDPOINT and SANDRUN_LOGTO_APP_ID)
@@ -44,23 +44,23 @@ error: logto: the tenant endpoint and the application ID are required (SANDRUN_L
 
 | 명령어                                 | 콘솔 페이지                  |
 | -------------------------------------- | ---------------------------- |
-| `org create`, `org list`, `org delete` | **조직** 및 **설정**         |
+| `org create`, `org list`, `org delete` | **조직**, **설정**           |
 | `org-settings`                         | **설정**                     |
 | `member`                               | **멤버**                     |
-| `ownsand`, `github`, `integration`     | **통합**                     |
+| `ownsand`, `github`, `integration`     | **연동**                     |
 | `profile`                              | **러너 프로필**              |
 | `request`, `runner`, `status`          | **요청**, **러너**, **개요** |
 | `api-key`                              | **API 키**                   |
 
 ## 조직 선택
 
-CLI는 다음 순서로 가장 먼저 지정된 값을 사용합니다.
+CLI는 다음 중 가장 먼저 찾은 값을 사용합니다.
 
 1. `--org <organization-id>` 플래그
 2. `SANDRUN_ORG` 환경 변수
 3. `sandrun org use <organization-id>`로 저장한 ID
 
-API 키를 사용하는 경우 키를 생성한 조직을 지정하세요. 다른 조직을 지정하면 CLI에 `not_found: organization not found`가 표시됩니다.
+API 키를 사용할 때는 키를 만든 조직을 지정하세요. 다른 조직을 지정하면 CLI에 `not_found: organization not found`가 표시됩니다.
 
 ## 전역 플래그
 
@@ -79,7 +79,7 @@ API 키를 사용하는 경우 키를 생성한 조직을 지정하세요. 다�
 | 명령어                                                               | 기능                                                                  |
 | -------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | `sandrun session profiles`                                           | 개발 세션용 러너 프로필 목록을 표시합니다.                            |
-| `sandrun session create [flags] <profile-name>`                      | 세션을 생성하고 해당 세션 정보를 출력합니다.                          |
+| `sandrun session create [flags] <profile-name>`                      | 세션을 만들고 정보를 출력합니다.                                      |
 | `sandrun session wait [flags] <session-id>`                          | 세션이 실행되거나 종료될 때까지 기다립니다.                           |
 | `sandrun session list [flags]`                                       | 아직 종료되지 않은 내 세션 목록을 표시합니다.                         |
 | `sandrun session get <session-id>`                                   | 세션 하나의 정보를 출력합니다.                                        |
@@ -103,18 +103,18 @@ API 키를 사용하는 경우 키를 생성한 조직을 지정하세요. 다�
 | `attach` | `--stdout-offset <bytes>` | `0`        | 표준 출력에서 표시할 첫 번째 바이트 위치              |
 | `attach` | `--stderr-offset <bytes>` | `0`        | 표준 오류에서 표시할 첫 번째 바이트 위치              |
 
-시간은 `30s`, `10m`, `2h`, `1h30m`과 같이 숫자에 단위를 붙여 지정합니다. 일 단위로 지정할 때는 `2d`와 같이 정수를 사용하세요.
+시간은 `30s`, `10m`, `2h`, `1h30m`처럼 숫자에 단위를 붙여 지정합니다. 일 단위는 `2d`처럼 정수로 지정하세요.
 
 명령어 사용 방법은 [개발 세션](/ko/guide/sandrun/dev-sessions)에서 설명합니다.
 
 ## 기타 명령어
 
-| 명령어                              | 기능                                                                                                                     |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `sandrun mcp [--pass-env <name>]`   | [MCP 서버](/ko/guide/sandrun/mcp)를 시작합니다.                                                                          |
-| `sandrun org use <organization-id>` | 기본 조직을 저장합니다. API 키를 사용하는 경우 CLI는 ID를 확인하지 않고 저장합니다.                                      |
-| `sandrun version`                   | 버전을 출력합니다.                                                                                                       |
-| `sandrun help`                      | 모든 명령어 목록을 표시합니다. 특정 명령어의 플래그를 보려면 `sandrun session exec --help`와 같이 `--help`를 사용하세요. |
+| 명령어                              | 기능                                                                                                                |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `sandrun mcp [--pass-env <name>]`   | [MCP 서버](/ko/guide/sandrun/mcp)를 시작합니다.                                                                     |
+| `sandrun org use <organization-id>` | 기본 조직을 저장합니다. API 키를 사용하면 CLI가 ID를 확인하지 않고 저장합니다.                                      |
+| `sandrun version`                   | 버전을 출력합니다.                                                                                                  |
+| `sandrun help`                      | 모든 명령어 목록을 표시합니다. 한 명령어의 플래그를 보려면 `sandrun session exec --help`처럼 `--help`를 사용하세요. |
 
 ## 환경 변수
 
@@ -139,27 +139,27 @@ API 키를 사용하는 경우 키를 생성한 조직을 지정하세요. 다�
 
 텍스트 형식에서 `session exec`와 `session attach`는 실행한 명령어의 종료 코드 또는 다음 코드 중 하나로 종료됩니다.
 
-| 코드      | 의미                                                                |
-| --------- | ------------------------------------------------------------------- |
-| `124`     | `--timeout`으로 인해 명령어가 중지되었습니다.                       |
-| `125`     | 명령어가 끝나기 전에 세션이 종료되었습니다.                         |
-| `127`     | 프로그램이 존재하지 않는 등의 이유로 명령어를 시작할 수 없었습니다. |
-| `128` + n | 시그널 n으로 인해 명령어가 종료되었습니다.                          |
-| `255`     | 연결에 실패했거나 출력의 일부가 손실되었습니다.                     |
+| 코드      | 의미                                                      |
+| --------- | --------------------------------------------------------- |
+| `124`     | `--timeout`이 명령어를 중지했습니다.                      |
+| `125`     | 명령어가 끝나기 전에 세션이 종료되었습니다.               |
+| `127`     | 프로그램이 없는 등의 이유로 명령어가 시작되지 못했습니다. |
+| `128` + n | 시그널 n이 명령어를 종료했습니다.                         |
+| `255`     | 연결에 실패했거나 출력의 일부가 유실되었습니다.           |
 
-명령어 자체에서도 이 번호를 사용할 수 있습니다. 스크립트에서 정확한 결과를 확인하려면 JSON 형식을 사용하세요.
+명령어가 직접 이 코드를 반환할 수도 있습니다. 스크립트에서 정확한 결과를 알려면 JSON 형식을 사용하세요.
 
 ## JSON 출력
 
 `--output json`을 지정하면 각 명령어는 JSON을 표준 출력으로 내보냅니다. 오류는 텍스트 형식으로 표준 오류에 출력됩니다.
 
-목록에는 배열을 값으로 갖는 필드가 하나 있습니다.
+목록에는 배열이 담긴 필드가 하나 있습니다.
 
 ```sh
 sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
-`session exec`와 `session attach`는 한 줄에 객체 하나를 출력합니다. 이 형식에서는 명령어가 실행되면 CLI가 `0`으로 종료됩니다. 실행 결과를 확인하려면 `exit_code`를 읽으세요.
+`session exec`와 `session attach`는 한 줄에 객체 하나를 출력합니다. 이 형식에서는 명령어가 실행되기만 하면 CLI가 `0`으로 종료됩니다. 명령어의 결과는 `exit_code`에서 확인하세요.
 
 ```text
 {"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}
@@ -167,12 +167,12 @@ sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id
 {"event":"exited","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6","exit_code":0,"incomplete":false,"stderr_offset":0,"stdout_offset":3,"timed_out":false}
 ```
 
-| 이벤트             | 의미                                                                                             |
-| ------------------ | ------------------------------------------------------------------------------------------------ |
-| `started`          | 명령어가 시작되었습니다.                                                                         |
-| `stdout`, `stderr` | `data`에 출력의 일부가, `offset`에 해당 부분의 위치가 포함됩니다.                                |
-| `output_truncated` | 출력의 일부를 더 이상 사용할 수 없습니다.                                                        |
-| `exited`           | 명령어가 종료되었습니다. `exit_code` 또는 `signal`과 함께 `timed_out`이 제공됩니다.              |
-| `failed`           | 명령어를 시작할 수 없었습니다. `reason`과 `message`에서 원인을 확인할 수 있습니다.               |
-| `sandbox_ended`    | 명령어가 끝나기 전에 세션이 종료되었습니다.                                                      |
-| `stream_error`     | 연결에 실패했습니다. 명령어는 계속 실행 중일 수 있습니다. 오프셋을 지정해 `attach`를 사용하세요. |
+| 이벤트             | 의미                                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------- |
+| `started`          | 명령어가 시작되었습니다.                                                                      |
+| `stdout`, `stderr` | `data`에 출력의 일부가, `offset`에 그 위치가 들어 있습니다.                                   |
+| `output_truncated` | 출력의 일부가 더 이상 남아 있지 않습니다.                                                     |
+| `exited`           | 명령어가 종료되었습니다. `exit_code` 또는 `signal`과 함께 `timed_out`이 있습니다.             |
+| `failed`           | 명령어가 시작되지 못했습니다. `reason`과 `message`가 원인을 알려 줍니다.                      |
+| `sandbox_ended`    | 명령어가 끝나기 전에 세션이 종료되었습니다.                                                   |
+| `stream_error`     | 연결에 실패했지만 명령어는 계속 실행 중일 수 있습니다. 오프셋을 지정해 `attach`를 사용하세요. |

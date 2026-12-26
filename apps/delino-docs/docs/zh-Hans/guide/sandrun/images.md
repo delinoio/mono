@@ -7,7 +7,7 @@
 - **OwnSand 客户机操作系统基础镜像：** 你在设备上安装的镜像。
 - **OwnSand 模板：** 你在沙箱中安装工具后保存的沙箱磁盘。
 
-你为 OwnSand 构建的 Linux 基础镜像仅包含 BusyBox。它足以用于测试开发会话，但无法满足 GitHub Actions 作业、智能体会话或常规构建的需求。请先[提供更完整的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)，例如 Debian 或 Ubuntu 镜像。然后通过模板添加所需的工具。
+你为 OwnSand 构建的 Linux 基础镜像仅包含 BusyBox。它足以用于测试开发会话，但无法满足 GitHub Actions 作业、智能体会话或常规构建的需求。请先[提供更完整的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)，例如 Debian 或 Ubuntu 镜像。然后用模板添加所需的工具。
 
 ## 各类工作的要求
 
@@ -23,14 +23,14 @@
 
 - 如果镜像的 `/opt/actions-runner` 中已有 GitHub Actions 运行器，SandRun 会直接使用它。对于位于 `PATH` 所列目录或 `~/.local/bin` 中的 `claude`、`agent` 和 `devin`，SandRun 也会直接使用。只有当 `claude` 的版本低于 2.1.224 时，SandRun 才会重新安装它。
 - 每次运行器启动时，SandRun 都会安装这些程序。如果镜像中已包含这些程序，运行器就能更快启动，也无需依赖下载。
-- 只有在 SandRun 需要安装智能体程序时，智能体才需要 `curl` 和 `bash`。各厂商的安装程序还会使用 `tar`、`mktemp` 和 `sha256sum` 等常用命令。
+- 只有在 SandRun 需要安装智能体程序时，智能体才需要 `curl` 和 `bash`。各供应商的安装程序还会使用 `tar`、`mktemp` 和 `sha256sum` 等常用命令。
 - Cursor 启动时不需要 `git`，但其智能体克隆仓库时需要 `git`。
 - 对于 GitHub Actions，GitHub 支持的 Linux 发行版包括 Debian 10、Ubuntu 20.04、Fedora 29 和 Red Hat Enterprise Linux 8 或这些发行版的更高版本。Alpine Linux 不在支持列表中。
 
 ## 运行器的特性
 
 - 在 Linux 和 macOS 客户机中，命令、作业和会话均以 `root` 身份运行。某些工具（例如 Homebrew）拒绝以 `root` 身份运行。请在脚本中使用其他用户运行这些工具。
-- Linux 客户机没有 `systemd` 之类的服务管理器。你安装的服务不会自行启动。请在作业或会话中启动它。
+- Linux 客户机没有 `systemd` 之类的服务管理器。你安装的服务不会自行启动，请在作业或会话中启动它。
 - SandRun 不会安装或启动 Docker。GitHub Actions 的容器作业、服务容器和 Docker 操作都需要 Docker，因此除非你已使用自己的镜像测试过这些功能，否则请勿使用。
 - 镜像的架构必须与设备匹配。`amd64` 模板无法在 `arm64` 设备上运行。
 
@@ -85,7 +85,7 @@
 
 8. 在 SandRun 控制台中，创建或编辑运行器配置。在**来源**中选择 **OwnSand 模板**，然后输入**模板 ID**。
 
-连接处于活动状态时，SandRun 会在你保存配置时检查模板。如果模板不存在或客户机操作系统不匹配，SandRun 会拒绝该模板。
+关联有效时，SandRun 会在你保存配置时检查模板。如果模板不存在或客户机操作系统不匹配，SandRun 会拒绝该模板。
 
 **警告：** 使用该模板的每个作业或会话都能访问模板中的所有内容。请勿在模板中保存长期有效的凭据。如果某个工具需要凭据，请使用权限尽可能小的凭据。
 

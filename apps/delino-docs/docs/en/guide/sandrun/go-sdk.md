@@ -1,6 +1,6 @@
 # Go SDK
 
-The Go package `github.com/delinoio/mono/go/sandrun` uses [dev sessions](/guide/sandrun/dev-sessions) from a Go program. It has the same functions as the CLI: create a session, wait, copy files, run commands and download results.
+Use the Go package `github.com/delinoio/mono/go/sandrun` to work with [dev sessions](/guide/sandrun/dev-sessions) from a Go program. Like the CLI, it can create a session, wait for it, copy files, run commands and download results.
 
 There is no npm package for SandRun in this version.
 
@@ -12,7 +12,7 @@ You need Go 1.26.1 or later.
 go get github.com/delinoio/mono/go/sandrun
 ```
 
-The package has no version tags. `go get` selects the newest commit and writes its exact version to your `go.mod`, for example `v0.0.0-20261225032732-2846e2f89c48`. Your build does not change until you run `go get` again. A newer commit can contain incompatible changes, so test your program after an update.
+The package has no version tags. `go get` selects the newest commit and writes its exact version to your `go.mod`, for example `v0.0.0-20261225032732-2846e2f89c48`. Your build does not change until you run `go get` again. A newer commit can contain incompatible changes, so test your program after you update.
 
 `Sync` also needs `git` on the computer that runs the program.
 
@@ -125,25 +125,25 @@ Run `go mod tidy` after you add the imports.
 
 ## Functions
 
-| Function                                                | Use                                                                                                                      |
-| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `sandrun.New(Options)`                                  | Creates a client. Set `APIKey`. `Logger` accepts an `slog` logger for debug messages.                                    |
-| `client.DevSessions()`                                  | Gives the generated client with all calls for dev sessions, for example `CreateDevSession` and `DeleteDevSession`        |
-| `client.AllDevSessionProfiles`, `client.AllDevSessions` | Go through all pages of a list                                                                                           |
-| `client.WaitDevSession`                                 | Waits until the session runs or ends. It asks every 2 seconds, unless you set `Interval`. Set a deadline in the context. |
-| `client.Sync`                                           | Copies a Git working tree into the workspace                                                                             |
-| `client.Exec`                                           | Runs a command, sends the output to `OnEvent` and returns the result                                                     |
-| `client.AttachExec`                                     | Continues to read the output of a command from given positions                                                           |
-| `client.Download`                                       | Copies a file or directory to a local path, and replaces the local path                                                  |
+| Function                                                | Use                                                                                                                       |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `sandrun.New(Options)`                                  | Creates a client. Set `APIKey`. `Logger` accepts an `slog` logger for debug messages.                                     |
+| `client.DevSessions()`                                  | Returns the generated client with all calls for dev sessions, for example `CreateDevSession` and `DeleteDevSession`       |
+| `client.AllDevSessionProfiles`, `client.AllDevSessions` | Iterate over all pages of a list                                                                                          |
+| `client.WaitDevSession`                                 | Waits until the session runs or ends. It checks every 2 seconds unless you set `Interval`. Set a deadline in the context. |
+| `client.Sync`                                           | Copies a Git working tree into the workspace                                                                              |
+| `client.Exec`                                           | Runs a command, sends the output to `OnEvent` and returns the result                                                      |
+| `client.AttachExec`                                     | Continues reading the output of a command from given positions                                                            |
+| `client.Download`                                       | Copies a file or directory to a local path, and replaces the local path                                                   |
 
 The [package documentation](https://pkg.go.dev/github.com/delinoio/mono/go/sandrun) lists all types and fields.
 
 ## Results and errors
 
-- `Exec` returns an error only when it cannot give the result. A command that fails gives no error. Check `Kind` and `ExitCode` of the result.
+- `Exec` returns an error only when it cannot get the result. A command that fails does not cause an error, so check `Kind` and `ExitCode` of the result.
 - `ExecResult.Incomplete` is true when a part of the output was lost.
-- If the connection breaks, `Exec` connects again and continues at the correct position. If it cannot continue, it returns a `*sandrun.ExecStreamError` with the `ExecID` and the positions for `AttachExec`. The command can still run in the session.
-- Errors from the server have a code. Read it with `connect.CodeOf(err)`, for example `connect.CodeFailedPrecondition` for a session that does not run.
+- If the connection breaks, `Exec` reconnects and continues at the correct position. If it cannot continue, it returns a `*sandrun.ExecStreamError` with the `ExecID` and the positions for `AttachExec`. The command may still be running in the session.
+- Errors from the server have a code. Read it with `connect.CodeOf(err)`, for example `connect.CodeFailedPrecondition` for a session that is not running.
 - `sandrun.ErrSyncLocked` and `sandrun.ErrNotGitWorkTree` identify common errors of `Sync`. `*sandrun.LimitError` lists files that are too large.
 
 When the context ends, `Exec` stops reading, but the command continues in the session. Set `Timeout` to stop the command, or delete the session.

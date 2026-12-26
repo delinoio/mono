@@ -15,31 +15,31 @@ Necesitas:
 1. Abre la [consola de SandRun](https://sandrun.delino.io) y selecciona **Iniciar sesión con Delino**.
 2. Selecciona **Crear organización**, introduce un nombre y selecciona **Crear**.
 
-Eres el propietario de la nueva organización. La página **Resumen** muestra la tarjeta **Configurar SandRun** con los siguientes pasos.
+Eres el propietario de la nueva organización. La página **Vista general** muestra la tarjeta **Configurar SandRun** con los siguientes pasos.
 
 ## 2. Vincular OwnSand
 
 1. En la [consola de OwnSand](https://ownsand.delino.io), abre **Claves de API**, selecciona **Crear clave de API** y copia la clave. Empieza por `osk_`.
 2. En la consola de SandRun, abre **Integraciones** y selecciona **Vincular OwnSand**.
-3. Introduce el **ID de la organización de OwnSand** y la **clave de API de OwnSand**, y selecciona **Vincular**. El ID de la organización es el UUID que aparece en la dirección de la consola de OwnSand después de `/orgs/`.
+3. Introduce el **ID de la organización de OwnSand** y la **Clave de API de OwnSand**, y selecciona **Vincular**. El ID de la organización es el UUID que aparece en la dirección de la consola de OwnSand después de `/orgs/`.
 
-El vínculo muestra el estado **Activo** y la página **Resumen** muestra tus dispositivos en **Grupo de dispositivos**.
+El vínculo muestra el estado **Activo** y la página **Vista general** muestra tus dispositivos en **Grupo de dispositivos**.
 
 ## 3. Crear un perfil de ejecutor
 
 1. Abre **Perfiles de ejecutor** y selecciona **Crear perfil de ejecutor**.
 2. Introduce estos valores y conserva los demás valores predeterminados:
 
-   | Campo                           | Valor                                      |
-   | ------------------------------- | ------------------------------------------ |
-   | **Nombre**                      | `linux-dev`                                |
-   | **Tipo de carga de trabajo**    | **Sesión de desarrollo**                   |
-   | **SO invitado**                 | **Linux**                                  |
-   | **Ruta del espacio de trabajo** | `/root/work`                               |
-   | **Origen**                      | **Imagen base de OwnSand del SO invitado** |
-   | **vCPU**                        | `2`                                        |
-   | **Memoria (MiB)**               | `2048`                                     |
-   | **Disco (GiB)**                 | `10`                                       |
+   | Campo                           | Valor                                                         |
+   | ------------------------------- | ------------------------------------------------------------- |
+   | **Nombre**                      | `linux-dev`                                                   |
+   | **Tipo de carga de trabajo**    | **Sesión de desarrollo**                                      |
+   | **SO invitado**                 | **Linux**                                                     |
+   | **Ruta del espacio de trabajo** | `/root/work`                                                  |
+   | **Origen**                      | **Imagen base de OwnSand para el sistema operativo invitado** |
+   | **vCPU**                        | `2`                                                           |
+   | **Memoria (MiB)**               | `2048`                                                        |
+   | **Disco (GiB)**                 | `10`                                                          |
 
 3. Selecciona **Crear perfil**.
 
@@ -93,7 +93,7 @@ $env:SANDRUN_API_KEY = Read-Host -Prompt 'API key' -MaskInput
 sandrun org use <organization-id>
 ```
 
-`sandrun org use` guarda el ID de la organización como predeterminado. La variable que contiene la clave solo está disponible en la terminal actual.
+`sandrun org use` guarda el ID de la organización como predeterminado. La variable con la clave solo está disponible en la terminal actual.
 
 ## 7. Ejecutar un comando
 

@@ -1,6 +1,6 @@
 # Serveur MCP
 
-La CLI SandRun intègre un serveur pour le protocole MCP (Model Context Protocol). Grâce à lui, un agent de programmation sur votre ordinateur peut créer une [session de développement](/fr/guide/sandrun/dev-sessions), copier vos fichiers, puis compiler et tester votre projet sur un autre système. Par exemple, un agent sous Linux peut exécuter les tests macOS.
+La CLI SandRun intègre un serveur MCP (Model Context Protocol). Grâce à lui, un agent de programmation sur votre ordinateur peut créer une [session de développement](/fr/guide/sandrun/dev-sessions), copier vos fichiers, puis compiler et tester votre projet sur un autre système. Par exemple, un agent sous Linux peut exécuter les tests macOS.
 
 `sandrun mcp` s’exécute en tant que processus local de l’agent et utilise l’entrée et la sortie standard. Il n’ouvre aucun port réseau.
 
@@ -17,11 +17,11 @@ La CLI SandRun intègre un serveur pour le protocole MCP (Model Context Protocol
 
    Le [guide de démarrage rapide](/fr/guide/sandrun/quickstart) présente les commandes pour zsh et PowerShell.
 
-N’inscrivez pas la clé dans un fichier de configuration que vous enregistrez dans le dépôt.
+N’inscrivez pas la clé dans un fichier de configuration que vous comptez committer.
 
 ## Configurer Claude Code
 
-Créez le fichier `.mcp.json` à la racine du projet. Claude Code remplace `${SANDRUN_API_KEY}` par la valeur de la variable dans son environnement. Vous pouvez donc enregistrer ce fichier dans le dépôt.
+Créez le fichier `.mcp.json` à la racine du projet. Claude Code remplace `${SANDRUN_API_KEY}` par la valeur de la variable dans son environnement. Vous pouvez donc committer ce fichier.
 
 ```json
 {
@@ -39,7 +39,7 @@ Lancez Claude Code et approuvez le serveur. La commande `/mcp` affiche son état
 
 ## Configurer Codex
 
-Ajoutez cette table à `~/.codex/config.toml` ou à `.codex/config.toml` dans le projet. La propriété `env_vars` autorise Codex à transmettre la variable au serveur.
+Ajoutez cette table à `~/.codex/config.toml` ou à `.codex/config.toml` dans le projet. Avec `env_vars`, Codex transmet la variable au serveur.
 
 ```toml
 [mcp_servers.sandrun]
@@ -83,7 +83,7 @@ Sous Windows, utilisez le chemin complet de `sandrun.exe` si l’agent ne trouve
 | `--pass-env <name>` | Transmet une variable d’environnement du serveur à chaque commande de la session. Vous pouvez utiliser cette option plusieurs fois. |
 | `--verbose`         | Écrit davantage de journaux sur la sortie d’erreur standard.                                                                        |
 
-Utilisez `--pass-env` pour les secrets nécessaires à la compilation, par exemple `--pass-env NPM_TOKEN`. La variable doit aussi figurer dans l’environnement du serveur. Ajoutez-la donc à `env` ou à `env_vars` dans la configuration. L’agent ne peut pas sélectionner d’autres variables et les résultats des outils ne contiennent pas la valeur. Toutefois, une commande peut afficher cette valeur, auquel cas l’agent la voit.
+Utilisez `--pass-env` pour les secrets nécessaires à la compilation, par exemple `--pass-env NPM_TOKEN`. La variable doit aussi figurer dans l’environnement du serveur. Ajoutez-la donc à `env` ou à `env_vars` dans la configuration. L’agent ne peut pas sélectionner d’autres variables et les résultats des outils ne contiennent pas la valeur. Toutefois, si une commande affiche cette valeur, l’agent la voit.
 
 ## Outils
 
@@ -105,8 +105,8 @@ Tous les outils utilisent l’organisation du serveur. Un appel attend au maximu
 
 - `wait_seconds` est un nombre entier compris entre 0 et 50. La valeur par défaut est 50.
 - `command` est une liste qui contient le programme et ses arguments, par exemple `["npm", "test"]`. Pour utiliser des tubes ou des variables, l’agent lance un interpréteur de commandes : `["sh", "-c", "npm test | tail"]`.
-- `timeout_seconds` interrompt la commande une fois ce délai écoulé. Par défaut, la durée est illimitée.
-- `local_path` est relatif au répertoire dans lequel le serveur s’exécute. Il s’agit généralement de la racine du projet. Si l’argument est absent, `sync` utilise ce répertoire.
+- `timeout_seconds` arrête la commande une fois ce délai écoulé. Par défaut, il n’y a pas de limite.
+- `local_path` est relatif au répertoire dans lequel le serveur s’exécute, généralement la racine du projet. Si vous omettez l’argument, `sync` utilise ce répertoire.
 - `exec` renvoie les 8 premiers Kio et les 24 derniers Kio de la nouvelle sortie. Le champ `omitted` indique les positions du reste de la sortie, que `exec_output` permet de lire.
 
 Les règles et les limites applicables aux fichiers et aux commandes sont les mêmes que pour les [sessions de développement](/fr/guide/sandrun/dev-sessions).
@@ -123,7 +123,7 @@ Fix the test, run it there until it passes, and delete the session at the end.
 L’agent procède comme suit :
 
 1. Il appelle `create_session` avec le profil `macos-dev`, puis `wait_session` jusqu’à ce que l’état soit `running`.
-2. Il appelle `sync` pour copier vos fichiers de travail. Vous n’avez pas besoin de les enregistrer dans le dépôt.
+2. Il appelle `sync` pour copier vos fichiers de travail. Vous n’avez pas besoin de faire un commit au préalable.
 3. Il appelle `exec` avec `["make", "test-keychain"]`. Le résultat montre l’échec du test :
 
    ```json

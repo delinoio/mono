@@ -1,14 +1,14 @@
 # MCP-Server
 
-Die SandRun-CLI enthält einen Server für das Model Context Protocol (MCP). Damit kann ein Coding-Agent auf deinem Computer eine [Entwicklungssitzung](/de/guide/sandrun/dev-sessions) erstellen, deine Dateien kopieren und dein Projekt auf einem anderen System bauen und testen. Beispielsweise kann ein Agent unter Linux die macOS-Tests ausführen.
+Die SandRun-CLI enthält einen Server für das Model Context Protocol (MCP). Damit kann ein Coding-Agent auf Ihrem Computer eine [Entwicklungssitzung](/de/guide/sandrun/dev-sessions) erstellen, Ihre Dateien kopieren und Ihr Projekt auf einem anderen System bauen und testen. Beispielsweise kann ein Agent unter Linux die macOS-Tests ausführen.
 
 `sandrun mcp` läuft als lokaler Prozess des Agenten und verwendet die Standardein- und -ausgabe. Er öffnet keinen Netzwerkport.
 
-## Bevor du beginnst
+## Bevor Sie beginnen
 
-1. Installiere die CLI und erstelle einen persönlichen API-Schlüssel, wie im [Schnellstart](/de/guide/sandrun/quickstart) beschrieben.
-2. Stelle sicher, dass `sandrun session profiles` ein Profil mit den Werkzeugen für dein Projekt auflistet.
-3. Setze `SANDRUN_API_KEY` in dem Terminal, aus dem du den Agenten startest. In Bash:
+1. Installieren Sie die CLI und erstellen Sie einen persönlichen API-Schlüssel, wie im [Schnellstart](/de/guide/sandrun/quickstart) beschrieben.
+2. Stellen Sie sicher, dass `sandrun session profiles` ein Profil mit den Tools für Ihr Projekt auflistet.
+3. Setzen Sie `SANDRUN_API_KEY` in dem Terminal, aus dem Sie den Agenten starten. In Bash:
 
    ```bash
    read -rs -p 'API key: ' SANDRUN_API_KEY
@@ -17,11 +17,11 @@ Die SandRun-CLI enthält einen Server für das Model Context Protocol (MCP). Dam
 
    Der [Schnellstart](/de/guide/sandrun/quickstart) zeigt die Befehle für zsh und PowerShell.
 
-Schreibe den Schlüssel nicht in eine Konfigurationsdatei, die du eincheckst.
+Schreiben Sie den Schlüssel nicht in eine Konfigurationsdatei, die Sie einchecken.
 
 ## Claude Code konfigurieren
 
-Erstelle die Datei `.mcp.json` im Stammverzeichnis des Projekts. Claude Code ersetzt `${SANDRUN_API_KEY}` durch den Wert aus seiner Umgebung, sodass du die Datei einchecken kannst.
+Erstellen Sie die Datei `.mcp.json` im Stammverzeichnis des Projekts. Claude Code ersetzt `${SANDRUN_API_KEY}` durch den Wert aus seiner Umgebung, sodass Sie die Datei einchecken können.
 
 ```json
 {
@@ -35,11 +35,11 @@ Erstelle die Datei `.mcp.json` im Stammverzeichnis des Projekts. Claude Code ers
 }
 ```
 
-Starte Claude Code und genehmige den Server. `/mcp` zeigt seinen Status an.
+Starten Sie Claude Code und genehmigen Sie den Server. `/mcp` zeigt seinen Status an.
 
 ## Codex konfigurieren
 
-Füge diese Tabelle zu `~/.codex/config.toml` oder zu `.codex/config.toml` im Projekt hinzu. Mit `env_vars` erlaubst du Codex, die Variable an den Server weiterzugeben.
+Fügen Sie diese Tabelle zu `~/.codex/config.toml` oder zu `.codex/config.toml` im Projekt hinzu. Mit `env_vars` gibt Codex die Variable an den Server weiter.
 
 ```toml
 [mcp_servers.sandrun]
@@ -48,11 +48,11 @@ args = ["mcp", "--org", "<organization-id>"]
 env_vars = ["SANDRUN_API_KEY"]
 ```
 
-Codex bricht einen Werkzeugaufruf standardmäßig nach 60 Sekunden ab. Die SandRun-Werkzeuge geben spätestens nach 50 Sekunden eine Antwort zurück, sodass du `tool_timeout_sec` nicht ändern musst. `/mcp` in Codex zeigt den Status des Servers an.
+Codex bricht einen Tool-Aufruf standardmäßig nach 60 Sekunden ab. Die SandRun-Tools antworten spätestens nach 50 Sekunden, sodass Sie `tool_timeout_sec` nicht ändern müssen. `/mcp` in Codex zeigt den Status des Servers an.
 
 ## Cursor konfigurieren
 
-Erstelle `.cursor/mcp.json` im Projekt oder `~/.cursor/mcp.json` für alle Projekte:
+Erstellen Sie `.cursor/mcp.json` im Projekt oder `~/.cursor/mcp.json` für alle Projekte:
 
 ```json
 {
@@ -67,34 +67,34 @@ Erstelle `.cursor/mcp.json` im Projekt oder `~/.cursor/mcp.json` für alle Proje
 }
 ```
 
-Starte Cursor aus einem Terminal, in dem die Variable gesetzt ist, oder setze die Variable für dein Benutzerkonto.
+Starten Sie Cursor aus einem Terminal, in dem die Variable gesetzt ist, oder setzen Sie die Variable für Ihr Benutzerkonto.
 
 ## Einen anderen Agenten konfigurieren
 
-Jeder MCP-Client, der lokale Server startet, kann SandRun verwenden. Der Befehl lautet `sandrun mcp`. Wenn du die Organisation mit `sandrun org use` gespeichert hast, kannst du `--org` weglassen.
+Jeder MCP-Client, der lokale Server startet, kann SandRun verwenden. Der Befehl lautet `sandrun mcp`. Wenn Sie die Organisation mit `sandrun org use` gespeichert haben, können Sie `--org` weglassen.
 
-Verwende unter Windows den vollständigen Pfad zu `sandrun.exe`, wenn der Agent den Befehl nicht findet.
+Verwenden Sie unter Windows den vollständigen Pfad zu `sandrun.exe`, wenn der Agent den Befehl nicht findet.
 
 ## Optionen
 
-| Option              | Wirkung                                                                                                                 |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `--org <id>`        | Die SandRun-Organisation. Standardmäßig wird zuerst `SANDRUN_ORG` und dann die gespeicherte Organisation verwendet.     |
-| `--pass-env <name>` | Gibt eine Umgebungsvariable des Servers an jeden Befehl in der Sitzung weiter. Du kannst die Option mehrfach verwenden. |
-| `--verbose`         | Schreibt zusätzliche Protokollmeldungen in die Standardfehlerausgabe.                                                   |
+| Option              | Wirkung                                                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `--org <id>`        | Die SandRun-Organisation. Standardmäßig wird zuerst `SANDRUN_ORG` und dann die gespeicherte Organisation verwendet.      |
+| `--pass-env <name>` | Gibt eine Umgebungsvariable des Servers an jeden Befehl in der Sitzung weiter. Sie können die Option mehrfach verwenden. |
+| `--verbose`         | Schreibt zusätzliche Protokollmeldungen in die Standardfehlerausgabe.                                                    |
 
-Verwende `--pass-env` für Geheimnisse, die ein Build benötigt, zum Beispiel `--pass-env NPM_TOKEN`. Die Variable muss auch in der Umgebung des Servers vorhanden sein. Füge sie daher in der Konfiguration zu `env` oder `env_vars` hinzu. Der Agent kann keine anderen Variablen auswählen, und die Werkzeugergebnisse enthalten den Wert nicht. Ein Befehl kann den Wert jedoch ausgeben, sodass der Agent ihn sieht.
+Verwenden Sie `--pass-env` für Geheimnisse, die ein Build benötigt, zum Beispiel `--pass-env NPM_TOKEN`. Die Variable muss auch in der Umgebung des Servers vorhanden sein. Fügen Sie sie daher in der Konfiguration zu `env` oder `env_vars` hinzu. Der Agent kann keine anderen Variablen auswählen, und die Tool-Ergebnisse enthalten den Wert nicht. Wenn jedoch ein Befehl den Wert ausgibt, sieht der Agent ihn.
 
-## Werkzeuge
+## Tools
 
-Alle Werkzeuge verwenden die Organisation des Servers. Ein Aufruf wartet höchstens 50 Sekunden. Dauert der Vorgang länger, läuft er weiter und der Agent fragt den Status erneut ab.
+Alle Tools verwenden die Organisation des Servers. Ein Aufruf wartet höchstens 50 Sekunden. Dauert der Vorgang länger, läuft er weiter, und der Agent fragt den Status erneut ab.
 
-| Werkzeug          | Argumente                                                                                                 | Ergebnis                                                                                                |
+| Tool              | Argumente                                                                                                 | Ergebnis                                                                                                |
 | ----------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `list_profiles`   | —                                                                                                         | Die Profile für Entwicklungssitzungen: Name, Gastsystem, Ressourcen, Arbeitsbereichspfad und Zeitlimits |
-| `create_session`  | `profile`, `label` (optional)                                                                             | Die Sitzungs-ID und der Status. Das Werkzeug wartet nicht.                                              |
+| `create_session`  | `profile`, `label` (optional)                                                                             | Die Sitzungs-ID und der Status. Das Tool wartet nicht.                                                  |
 | `wait_session`    | `session_id`, `wait_seconds` (optional)                                                                   | Der Status, sobald die Sitzung läuft oder endet oder die Wartezeit abgelaufen ist                       |
-| `list_sessions`   | `include_ended` (optional)                                                                                | Deine eigenen Sitzungen                                                                                 |
+| `list_sessions`   | `include_ended` (optional)                                                                                | Ihre eigenen Sitzungen                                                                                  |
 | `get_session`     | `session_id`                                                                                              | Eine einzelne Sitzung                                                                                   |
 | `delete_session`  | `session_id`                                                                                              | Der endgültige Status                                                                                   |
 | `sync`            | `session_id`, `local_path`, `force`, `wait_seconds` (die letzten drei sind optional)                      | Die Anzahl der kopierten, gelöschten und übersprungenen Dateien oder eine `transfer_id`                 |
@@ -106,14 +106,14 @@ Alle Werkzeuge verwenden die Organisation des Servers. Ein Aufruf wartet höchst
 - `wait_seconds` ist eine ganze Zahl zwischen 0 und 50. Der Standardwert ist 50.
 - `command` ist eine Liste mit dem Programm und seinen Argumenten, zum Beispiel `["npm", "test"]`. Für Pipes oder Variablen startet der Agent eine Shell: `["sh", "-c", "npm test | tail"]`.
 - `timeout_seconds` beendet den Befehl nach der angegebenen Zeit. Standardmäßig gibt es kein Zeitlimit.
-- `local_path` ist relativ zu dem Verzeichnis, in dem der Server läuft. In der Regel ist das das Stammverzeichnis des Projekts. `sync` verwendet dieses Verzeichnis, wenn das Argument fehlt.
+- `local_path` ist relativ zu dem Verzeichnis, in dem der Server läuft, in der Regel also zum Stammverzeichnis des Projekts. `sync` verwendet dieses Verzeichnis, wenn Sie das Argument weglassen.
 - `exec` gibt die ersten 8 KiB und die letzten 24 KiB der neuen Ausgabe zurück. Das Feld `omitted` gibt die Positionen des übrigen Teils an, den `exec_output` lesen kann.
 
 Für Dateien und Befehle gelten dieselben Regeln und Beschränkungen wie für [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions).
 
 ## Beispiel: Einen macOS-Test unter Linux korrigieren
 
-Du bittest den Agenten auf deinem Linux-Computer um Folgendes:
+Sie bitten den Agenten auf Ihrem Linux-Computer um Folgendes:
 
 ```text
 The test "keychain" fails on macOS. Use the sandrun tools with the profile macos-dev.
@@ -123,7 +123,7 @@ Fix the test, run it there until it passes, and delete the session at the end.
 Der Agent führt diese Schritte aus:
 
 1. Er ruft `create_session` mit dem Profil `macos-dev` und anschließend `wait_session` auf, bis der Status `running` ist.
-2. Mit `sync` kopiert er deine Arbeitsdateien. Du musst sie nicht einchecken.
+2. Mit `sync` kopiert er Ihre Arbeitsdateien. Sie müssen sie nicht vorher committen.
 3. Er ruft `exec` mit `["make", "test-keychain"]` auf. Das Ergebnis zeigt den Fehler:
 
    ```json
@@ -138,11 +138,11 @@ Der Agent führt diese Schritte aus:
    }
    ```
 
-4. Er ändert den Code auf deinem Computer, ruft erneut `sync` auf und wiederholt den Test. `sync` überträgt nur die geänderten Dateien.
+4. Er ändert den Code auf Ihrem Computer, ruft erneut `sync` auf und wiederholt den Test. `sync` überträgt nur die geänderten Dateien.
 5. Mit `download` kopiert er bei Bedarf ein Ergebnis.
 6. Er ruft `delete_session` auf, sobald der Test bestanden ist.
 
-Wenn du diesen Ablauf häufig verwendest, beschreibe ihn in der Anweisungsdatei des Projekts, etwa `CLAUDE.md` oder `AGENTS.md`. Gib das Profil und die Befehle an und weise den Agenten an, die Sitzung zu löschen.
+Wenn Sie diesen Ablauf häufig verwenden, beschreiben Sie ihn in der Anweisungsdatei des Projekts, etwa `CLAUDE.md` oder `AGENTS.md`. Geben Sie das Profil und die Befehle an und weisen Sie den Agenten an, die Sitzung zu löschen.
 
 ## Wenn der Agent beendet wird
 
@@ -152,9 +152,9 @@ Ein noch laufender `sync`- oder `download`-Vorgang wird zusammen mit dem Server 
 
 ## Sicherheit
 
-- Der Agent handelt in der Organisation in deinem Namen, aber nur im Rahmen von Entwicklungssitzungen. Er kann keine Profile, Mitglieder oder Integrationen ändern.
-- Der Agent kann alle Dateien hochladen, die `sync` auswählt, und Downloads unter jedem lokalen Pfad speichern, für den dein Benutzerkonto Schreibrechte hat.
-- Erstelle für jeden Computer oder Agenten einen eigenen API-Schlüssel mit Ablaufdatum. So kannst du einen Schlüssel widerrufen, ohne dass sich das auf die anderen auswirkt.
+- Der Agent handelt in der Organisation in Ihrem Namen, aber nur bei Entwicklungssitzungen. Er kann keine Profile, Mitglieder oder Integrationen ändern.
+- Der Agent kann alle Dateien hochladen, die `sync` auswählt, und Downloads unter jedem lokalen Pfad speichern, für den Ihr Benutzerkonto Schreibrechte hat.
+- Erstellen Sie für jeden Computer oder Agenten einen eigenen API-Schlüssel mit Ablaufdatum. So können Sie einen Schlüssel widerrufen, ohne die anderen zu beeinträchtigen.
 
 ## Nächste Schritte
 
