@@ -1911,7 +1911,7 @@ describe("createSandbox", () => {
       const sandbox = await h.clock.run(h.client.createSandbox(validCreate));
       expect(sandbox.sandboxId).toBe(SANDBOX);
       expect(times).toHaveLength(7);
-      expect(gaps(times)).toEqual([500, 1000, 2000, 4000, 5000, 5000]);
+      expect(gaps(times)).toEqual([250, 500, 1000, 2000, 4000, 5000]);
       expect(keysOf(h).size).toBe(1);
     });
 
@@ -1990,16 +1990,16 @@ describe("createSandbox", () => {
           return result;
         });
       await h.clock.advance(700);
-      expect(times).toEqual([0, 500]);
+      expect(times).toEqual([0, 250]);
       expect(settled).toBe(false);
       // The abort must end the call at once, with no virtual time passing.
       abort.abort(reason);
       await h.clock.settle();
       expect(settled).toBe(true);
       expect(await outcome).toBe(reason);
-      expect(times).toEqual([0, 500]);
+      expect(times).toEqual([0, 250]);
       await h.clock.advance(60_000);
-      expect(times).toEqual([0, 500]);
+      expect(times).toEqual([0, 250]);
     });
 
     test("keeps the signal of each create when the caller reuses and changes one input", async () => {
