@@ -57,6 +57,9 @@ func (m *Manager) saveRecordLocked(rec *Record) error {
 		return fmt.Errorf("sandboxes: save record: %w", err)
 	}
 	delete(m.recordRemovals, rec.SandboxID)
+	if sb := m.sandboxes[rec.SandboxID]; sb != nil {
+		sb.savedIdleDeadline = rec.IdleDeadline
+	}
 	return nil
 }
 
@@ -68,6 +71,9 @@ var errSandboxGone = errors.New("sandboxes: sandbox is gone or no longer live")
 // m.mu. When the guard rejects, updateIf commits nothing and returns
 // errSandboxGone. A caller can use the guard to verify that the sandbox is
 // still the one in m.sandboxes, so it cannot recreate a dropped record.
+//
+// When the record save fails, updateIf restores the previous record, so that
+// no report shows the unsaved revision. The revision stays consumed.
 func (m *Manager) updateIf(sb *sandbox, guard func() bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
 	return m.updateIfRecheck(sb, guard, false, nil, change)
 }
@@ -126,10 +132,20 @@ func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheck bool, 
 			// record is not published, and the Tick that ends the sandbox
 			// does not save it again. Reports to the control plane keep the
 			// last published record until that end commits a newer revision.
-			sb.withheld = &withheldRecord{revision: sb.rec.Revision, published: published}
+			sb.withheld = &withheldRecord{revision: sb.rec.Revision, published: published, cause: withholdUnpublishedSave}
 			m.mu.Unlock()
 			return nil, errSandboxGone
 		}
+	}
+	// A rechecked pause or resume keeps its new state after a failed save,
+	// because the VM already changed; see saveCurrentRecordLocked.
+	if !recheck && stage == recordCommitSave {
+		// Activity moved the idle deadline of the previous record in memory,
+		// so reports use the saved deadline until a retry saves the new one.
+		saved := previous
+		saved.IdleDeadline = sb.savedIdleDeadline
+		sb.rec = previous
+		sb.withheld = &withheldRecord{revision: previous.Revision, published: saved, cause: withholdFailedIdleSave}
 	}
 	if err == nil {
 		sb.pauseResumeSavePending = false

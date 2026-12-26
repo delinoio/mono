@@ -4,6 +4,7 @@ package sandboxes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -447,6 +448,107 @@ func TestIdleReportRetriesAfterRevisionWriteFailure(t *testing.T) {
 	}
 	if deadline := e.out.lastEntry(id).GetIdleDeadline().AsTime(); !deadline.Equal(wantDeadline) {
 		t.Fatalf("idle deadline %v, want %v", deadline, wantDeadline)
+	}
+}
+
+// TestIdleReportRetriesAfterRecordSaveFailure checks that an idle report whose
+// record save fails leaves the previous revision, idle deadline and
+// acknowledgement state visible, and that a later tick publishes the current
+// deadline with a newer revision.
+func TestIdleReportRetriesAfterRecordSaveFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		acked bool
+	}{
+		{name: "acknowledged", acked: true},
+		{name: "unacknowledged", acked: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			const idleTTL = 10 * time.Minute
+			id := e.create(idleTTL, 2*time.Hour).GetSandboxId()
+			previous := e.out.lastEntry(id)
+			if tc.acked {
+				e.m.AckSandboxUpdate(&ownsandv1.SandboxUpdateAck{SandboxId: id, Revision: previous.GetRevision()})
+			}
+			n := e.out.count()
+
+			e.clk.Advance(30 * time.Second)
+			e.m.Touch(id)
+			wantDeadline := e.clk.Now().Add(idleTTL)
+
+			// A directory in place of the record file makes the record save
+			// fail, while the revision counter in agent.json still persists.
+			recordFile := e.st.Path(store.SandboxesDir, id+".json")
+			if err := os.Remove(recordFile); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(recordFile, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			checkPrevious := func(name string, got *ownsandv1.SandboxStateEntry) {
+				t.Helper()
+				if got.GetRevision().GetCounter() != previous.GetRevision().GetCounter() || got.GetState() != previous.GetState() ||
+					!got.GetIdleDeadline().AsTime().Equal(previous.GetIdleDeadline().AsTime()) {
+					t.Errorf("%s: revision %d, state %v, idle deadline %v; want %d, %v, %v", name,
+						got.GetRevision().GetCounter(), got.GetState(), got.GetIdleDeadline().AsTime(),
+						previous.GetRevision().GetCounter(), previous.GetState(), previous.GetIdleDeadline().AsTime())
+				}
+			}
+			// Two failed attempts: a retry keeps the same record visible.
+			e.m.Tick(context.Background(), false)
+			e.m.Tick(context.Background(), false)
+			if e.out.count() != n {
+				t.Fatalf("idle deadline reported although the record save failed: %v", e.out.lastEntry(id))
+			}
+			e.m.Tick(context.Background(), true)
+			wantResent := 0
+			if !tc.acked {
+				wantResent = 1
+				checkPrevious("resend", e.out.lastEntry(id))
+			}
+			if got := e.out.count() - n; got != wantResent {
+				t.Fatalf("resend sent %d entries, want %d", got, wantResent)
+			}
+			checkPrevious("state entry", e.m.StateEntry(id))
+			report := e.m.StateReport(1, nil)
+			if len(report.GetSandboxes()) != 1 {
+				t.Fatalf("state report %v", report)
+			}
+			checkPrevious("state report", report.GetSandboxes()[0])
+			if t.Failed() {
+				return
+			}
+			n = e.out.count()
+
+			// Storage recovered; no new Touch. The next tick retries once.
+			if err := os.Remove(recordFile); err != nil {
+				t.Fatal(err)
+			}
+			e.m.Tick(context.Background(), false)
+			if e.out.count() != n+1 {
+				t.Fatalf("idle deadline not retried after recovery: %d entries, want %d", e.out.count(), n+1)
+			}
+			got := e.out.lastEntry(id)
+			if got.GetRevision().GetCounter() <= previous.GetRevision().GetCounter() || !got.GetIdleDeadline().AsTime().Equal(wantDeadline) {
+				t.Fatalf("retried report: revision %d, idle deadline %v; want newer than %d, %v",
+					got.GetRevision().GetCounter(), got.GetIdleDeadline().AsTime(), previous.GetRevision().GetCounter(), wantDeadline)
+			}
+			data, err := os.ReadFile(recordFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var saved Record
+			if err := json.Unmarshal(data, &saved); err != nil {
+				t.Fatal(err)
+			}
+			if saved.Revision != got.GetRevision().GetCounter() || !saved.IdleDeadline.Equal(wantDeadline) {
+				t.Fatalf("saved record: revision %d, idle deadline %v", saved.Revision, saved.IdleDeadline)
+			}
+			if entry := e.m.StateEntry(id); entry.GetRevision().GetCounter() != saved.Revision {
+				t.Fatalf("state entry after recovery: revision %d, want %d", entry.GetRevision().GetCounter(), saved.Revision)
+			}
+		})
 	}
 }
 
