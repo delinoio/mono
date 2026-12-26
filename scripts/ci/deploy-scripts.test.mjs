@@ -8228,6 +8228,66 @@ test(
   },
 );
 
+// A service snapshot directory that an earlier run or a maintainer left with a
+// wider mode than a new one.
+const wideSnapshotDir = (hex, content) => (deployRoot) => {
+  const dir = join(deployRoot, "env", "api");
+  mkdirSync(dir);
+  chmodSync(dir, 0o755);
+  if (content !== undefined) {
+    writeFileSync(join(dir, `${hex}.env`), content);
+  }
+};
+
+test(
+  "vps deploy and rollback restrict an existing env snapshot directory",
+  { skip: skipVps },
+  (t) => {
+    const hex = envDigest(snapshotEnv);
+    for (const [name, payload, stored] of [
+      ["deployment", snapshotEnv, undefined],
+      ["rollback", undefined, snapshotEnv],
+    ]) {
+      const result = runVps(t, snapshotArgs(), {
+        old: ["old1"],
+        envFile: null,
+        payload,
+        prepare: wideSnapshotDir(hex, stored),
+      });
+      assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+      const dir = join(result.deployRoot, "env", "api");
+      assert.equal(statSync(dir).mode & 0o777, 0o700, name);
+      assert.equal(statSync(join(dir, `${hex}.env`)).mode & 0o777, 0o600, name);
+    }
+  },
+);
+
+test(
+  "vps deploy fails when it cannot restrict the env snapshot directory",
+  { skip: skipVps },
+  (t) => {
+    const hex = envDigest(snapshotEnv);
+    const result = runVps(t, snapshotArgs(), {
+      old: ["old1"],
+      envFile: null,
+      payload: snapshotEnv,
+      prepare: wideSnapshotDir(hex),
+      stubs: { chmod: '[[ "$1" != 0700 ]] || exit 1\nexec /bin/chmod "$@"' },
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(
+      result.stderr,
+      /could not restrict the access to .*env\/api; nothing was changed/,
+    );
+    assert.ok(
+      !result.calls.some((call) => call.startsWith("docker")),
+      result.calls.join("\n"),
+    );
+    assert.deepEqual(readdirSync(join(result.deployRoot, "env", "api")), []);
+    assert.equal(result.read("state/api.current"), undefined);
+  },
+);
+
 test(
   "vps deploy deletes the env snapshots that the state files no longer name",
   { skip: skipVps },
