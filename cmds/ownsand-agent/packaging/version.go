@@ -41,7 +41,7 @@ func CheckVersion(st *store.Store, candidate string, requireKnown bool, versions
 		return err
 	}
 	if requireKnown && len(versions) == 0 {
-		return errors.New("Unable to verify the installed version. Check the existing service before repair")
+		return errors.New("Unable to verify the installed version. Check the existing service before you repair OwnSand")
 	}
 	for _, v := range versions {
 		cmp, err := semver.CompareStrings(candidate, v)
