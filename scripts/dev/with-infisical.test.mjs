@@ -830,33 +830,41 @@ test(
   "the command receives a variable named __proto__ over an inherited one",
   posixOnly,
   async (t) => {
-    const f = fixture(t, {
-      config: ProjectConfigFile.Yaml,
-      env: {
-        // A computed key creates an own property; a literal `__proto__` key
-        // would set the prototype of the object instead.
-        ["__proto__"]: "from-shell",
-        FAKE_INFISICAL_OUTPUT: exported([
-          { key: "__proto__", value: secretValue },
-        ]),
+    for (const { exports, expected } of [
+      // The launcher observes the inherited value: without an exported value,
+      // the command receives it.
+      { exports: [], expected: "from-shell" },
+      {
+        exports: [{ key: "__proto__", value: secretValue }],
+        expected: secretValue,
       },
-    });
-    const result = await startLauncher(f, [
-      "--path=/api",
-      ...commandArgs(0),
-    ]).exit("the __proto__ launch");
-    assert.equal(result.code, 0, result.stderr);
-    const start = started(f);
-    assert.equal(start.PROTO_OWN, true);
-    assert.equal(start.PROTO_VALUE, secretValue);
-    assert.deepEqual(
-      records(result.stderr).map(({ variables, invalidSkipped }) => ({
-        variables,
-        invalidSkipped,
-      })),
-      [{ variables: 1, invalidSkipped: 0 }],
-    );
-    assert.equal(result.stderr.includes(secretValue), false);
+    ]) {
+      const f = fixture(t, {
+        config: ProjectConfigFile.Yaml,
+        env: {
+          // A computed key creates an own property; a literal `__proto__` key
+          // would set the prototype of the object instead.
+          ["__proto__"]: "from-shell",
+          FAKE_INFISICAL_OUTPUT: exported(exports),
+        },
+      });
+      const result = await startLauncher(f, [
+        "--path=/api",
+        ...commandArgs(0),
+      ]).exit("the __proto__ launch");
+      assert.equal(result.code, 0, result.stderr);
+      const start = started(f);
+      assert.equal(start.PROTO_OWN, true);
+      assert.equal(start.PROTO_VALUE, expected);
+      assert.deepEqual(
+        records(result.stderr).map(({ variables, invalidSkipped }) => ({
+          variables,
+          invalidSkipped,
+        })),
+        [{ variables: exports.length, invalidSkipped: 0 }],
+      );
+      assert.equal(result.stderr.includes(secretValue), false);
+    }
   },
 );
 

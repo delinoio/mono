@@ -163,13 +163,15 @@ async function capture(stream) {
 
 // Match the native spawn environment conversion: skip undefined values and
 // stringify every other value, so the owner receives only JSON-safe strings.
+// `Object.fromEntries` defines own properties. An assignment to `__proto__`
+// calls the inherited accessor instead, which drops the variable.
 function normalizeEnv(env) {
   if (env === undefined || env === null) return env;
-  const normalized = {};
-  for (const key of Object.keys(env)) {
-    if (env[key] !== undefined) normalized[key] = `${env[key]}`;
-  }
-  return normalized;
+  return Object.fromEntries(
+    Object.keys(env)
+      .filter((key) => env[key] !== undefined)
+      .map((key) => [key, `${env[key]}`]),
+  );
 }
 
 // The command PID and direct signal target belong to the command. Group
