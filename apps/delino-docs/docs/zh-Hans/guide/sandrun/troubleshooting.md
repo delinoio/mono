@@ -4,18 +4,19 @@
 
 ## 设置
 
-| 消息或问题                                                                                      | 原因和解决方法                                                                       |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `invalid ownsand_api_key: must be an OwnSand organization API key (osk_...)`                    | 您输入了其他类型的密钥。请在 OwnSand 控制台中创建密钥，而不是在 SandRun 中创建。     |
-| `invalid ownsand_api_key: OwnSand rejected the key`                                             | 密钥不正确或已被撤销。请创建新密钥。                                                 |
-| `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | 组织 ID 和密钥属于不同的组织。                                                       |
-| `another SandRun organization links this OwnSand organization`                                  | 一个 OwnSand 组织只能关联一个 SandRun 组织。请先解除另一项关联。                     |
-| **调度已停止**                                                                                  | OwnSand 拒绝了已保存的 API 密钥。请[更换密钥](/zh-Hans/guide/sandrun/ownsand-link)。 |
-| **设备池**中显示**无设备**                                                                      | OwnSand 组织中没有设备。请[添加设备](/zh-Hans/guide/ownsand/quickstart)。            |
-| `invalid state: unknown, expired, already used or created by another user or organization; ...` | GitHub 安装链接已生成超过 10 分钟或已被使用。请再次选择**连接 GitHub**。             |
-| `the installation is on a personal account; ...`                                                | 请在 GitHub 组织中安装该应用。                                                       |
-| `the installation is linked to another SandRun organization`                                    | 请先在另一个 SandRun 组织中解除关联。                                                |
-| `invalid source.ownsand_template_id: the linked OwnSand organization has no such template`      | 模板 ID 不正确，或者模板位于另一个 OwnSand 组织中。请输入模板 ID，而不是快照 ID。    |
+| 消息或问题                                                                                      | 原因和解决方法                                                                                                              |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `invalid ownsand_api_key: must be an OwnSand organization API key (osk_...)`                    | 您输入了其他类型的密钥。请在 OwnSand 控制台中创建密钥，而不是在 SandRun 中创建。                                            |
+| `invalid ownsand_api_key: OwnSand rejected the key`                                             | 密钥不正确或已被撤销。请创建新密钥。                                                                                        |
+| `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | 组织 ID 和密钥属于不同的组织。                                                                                              |
+| `another SandRun organization links this OwnSand organization`                                  | 一个 OwnSand 组织只能关联一个 SandRun 组织。请先解除另一项关联。                                                            |
+| **调度已停止**                                                                                  | OwnSand 拒绝了已保存的 API 密钥。请[更换密钥](/zh-Hans/guide/sandrun/ownsand-link)。                                        |
+| **设备池**中显示**无设备**                                                                      | OwnSand 组织中没有设备。请[添加设备](/zh-Hans/guide/ownsand/quickstart)。                                                   |
+| `invalid state: unknown, expired, already used or created by another user or organization; ...` | GitHub 安装链接已生成超过 10 分钟或已被使用。请再次选择**连接 GitHub**。                                                    |
+| 从 GitHub 返回控制台后显示 **您没有权限执行此操作。**                                           | 您的 GitHub 账号对该 GitHub 组织没有管理员访问权限。请让具有此权限的人员先在 GitHub 中卸载该应用，然后选择**连接 GitHub**。 |
+| `the installation is on a personal account; ...`                                                | 请在 GitHub 组织中安装该应用。                                                                                              |
+| `the installation is linked to another SandRun organization`                                    | 请先在另一个 SandRun 组织中解除关联。                                                                                       |
+| `invalid source.ownsand_template_id: the linked OwnSand organization has no such template`      | 模板 ID 不正确，或者模板位于另一个 OwnSand 组织中。请输入模板 ID，而不是快照 ID。                                           |
 
 ## 请求一直在排队
 

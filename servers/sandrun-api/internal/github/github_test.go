@@ -3103,3 +3103,93 @@ func warningLines(logs string) string {
 	}
 	return strings.Join(out, "\n")
 }
+
+// TestLinkGitHubInstallationOrganizationAdmin checks that visibility of an
+// installation alone creates no link. GitHub must also confirm that the user
+// has admin access to the organization.
+func TestLinkGitHubInstallationOrganizationAdmin(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	const installationID = 501
+	inst := w.gh.AddInstallation(installationID, "acme", "Organization", "octo")
+	linkCount := func(t *testing.T) (count int) {
+		t.Helper()
+		if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM github_installations").Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	attempts := 0
+	attempt := func(t *testing.T) error {
+		t.Helper()
+		attempts++
+		client, req := newGitHubLinkAttempt(t, t.Context(), w, w.org, installationID, fmt.Sprintf("admin-%d", attempts))
+		_, err := client.LinkGitHubInstallation(t.Context(), req)
+		return err
+	}
+
+	for _, tc := range []struct {
+		name      string
+		nonAdmins []string
+		status    int
+		headers   http.Header
+		message   string
+		want      connect.Code
+	}{
+		{name: "visibility only", nonAdmins: []string{"octo"}, want: connect.CodePermissionDenied},
+		{name: "organization not found", status: http.StatusNotFound, want: connect.CodePermissionDenied},
+		{name: "primary rate limit", status: http.StatusForbidden, headers: http.Header{"X-Ratelimit-Remaining": {"0"}}, want: connect.CodeUnavailable},
+		{name: "secondary rate limit", status: http.StatusForbidden, message: "You have exceeded a secondary rate limit.", want: connect.CodeUnavailable},
+		{name: "unclassified refusal", status: http.StatusForbidden, message: strings.Repeat("x", 16<<10), want: connect.CodeUnavailable},
+		{name: "too many requests", status: http.StatusTooManyRequests, want: connect.CodeUnavailable},
+		{name: "rejected token", status: http.StatusUnauthorized, want: connect.CodeUnavailable},
+		{name: "server error", status: http.StatusBadGateway, want: connect.CodeUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w.gh.Update(func() {
+				inst.NonAdmins = tc.nonAdmins
+				w.gh.FailAdminCheck, w.gh.AdminCheckErrorHeaders, w.gh.AdminCheckErrorMessage = tc.status, tc.headers, tc.message
+			})
+			checks := w.gh.Calls("check_organization_admin")
+			wantCode(t, "link installation", attempt(t), tc.want)
+			if got := w.gh.Calls("check_organization_admin"); got != checks+1 {
+				t.Fatalf("administrator checks: got %d, want %d", got, checks+1)
+			}
+			if got := linkCount(t); got != 0 {
+				t.Fatalf("installation rows: got %d, want 0", got)
+			}
+		})
+	}
+	// The same user links after GitHub grants admin access.
+	w.gh.Update(func() { inst.NonAdmins, w.gh.FailAdminCheck = nil, 0 })
+	if err := attempt(t); err != nil {
+		t.Fatal(err)
+	}
+	if got := linkCount(t); got != 1 {
+		t.Fatalf("installation rows: got %d, want 1", got)
+	}
+}
+
+// TestLinkGitHubInstallationRenameAfterAdminCheck checks that an
+// administrator check of one organization login does not authorize a link
+// after the installation's account takes another login.
+func TestLinkGitHubInstallationRenameAfterAdminCheck(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	const installationID = 501
+	w.gh.AddInstallation(installationID, "acme", "Organization", "octo")
+	// The installation lookup follows the administrator check.
+	w.gh.Update(func() {
+		w.gh.InstallationLookupGate = func() { w.gh.SetAccountLogin(installationID, "renamed") }
+	})
+	client, req := newGitHubLinkAttempt(t, t.Context(), w, w.org, installationID, "rename")
+	_, err := client.LinkGitHubInstallation(t.Context(), req)
+	wantCode(t, "link installation", err, connect.CodeFailedPrecondition)
+	var count int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM github_installations").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("installation rows: got %d, want 0", count)
+	}
+}
