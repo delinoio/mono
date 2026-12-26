@@ -906,6 +906,67 @@ test("invocation policies are read with LF and CRLF line endings", (t) => {
   }
 });
 
+test("an invocation policy counts only at its required location", (t) => {
+  const claude = "---\nname: demo\ndisable-model-invocation: true\n---\n";
+  const codex = "policy:\n  allow_implicit_invocation: false\n";
+  const implicit = "---\nname: demo\n---\n";
+  const skills = {
+    // Valid explicit-only declarations.
+    comment: [
+      claude,
+      `# c\npolicy: # c\n  # c\n  allow_implicit_invocation: false # c\n`,
+    ],
+    flow: [claude, "policy: {allow_implicit_invocation: false}\n"],
+    "after-sibling": [
+      claude,
+      "interface:\n  display_name: Demo\npolicy:\n  other: |\n    text\n  allow_implicit_invocation: false\n",
+    ],
+    // A skill that agents may start, with the same names elsewhere.
+    "implicit-misplaced": [
+      "---\nname: demo\nmetadata:\n  disable-model-invocation: true\n---\n",
+      "other:\n  allow_implicit_invocation: false\n",
+    ],
+    // The Codex setting is not under `policy`.
+    "codex-other": [claude, "other:\n  allow_implicit_invocation: false\n"],
+    "codex-top-level": [claude, "allow_implicit_invocation: false\n"],
+    "codex-deeper": [
+      claude,
+      "policy:\n  other:\n    allow_implicit_invocation: false\n",
+    ],
+    "codex-nested-flow": [
+      claude,
+      "policy: {other: {allow_implicit_invocation: false}}\n",
+    ],
+    "codex-after-policy": [
+      claude,
+      "policy:\n  other: 1\nmore:\n  allow_implicit_invocation: false\n",
+    ],
+    // The Claude setting is not top-level.
+    "claude-nested": [
+      "---\nname: demo\nmetadata:\n  disable-model-invocation: true\n---\n",
+      codex,
+    ],
+    "claude-missing": [implicit, codex],
+  };
+  const files = {};
+  for (const [name, [skill, openai]] of Object.entries(skills)) {
+    files[`.agents/skills/${name}/SKILL.md`] = skill;
+    files[`.agents/skills/${name}/agents/openai.yaml`] = openai;
+  }
+  assert.deepEqual(
+    rulesOf(fixture(t, files)),
+    [
+      "claude-missing",
+      "claude-nested",
+      "codex-after-policy",
+      "codex-deeper",
+      "codex-nested-flow",
+      "codex-other",
+      "codex-top-level",
+    ].map((name) => `${RuleKind.SkillInvocationPolicy} .agents/skills/${name}`),
+  );
+});
+
 test("SPDX headers match the license zone", (t) => {
   const root = fixture(t, {
     "apps/demo/main.ts": "export const value = 1;\n",
