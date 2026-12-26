@@ -77,8 +77,9 @@ const (
 // ErrNotFound reports a missing record.
 var ErrNotFound = errors.New("store: record not found")
 
-// ErrUntrustedStateDir reports a state path that fails the trust checks of the
-// host operating system.
+// ErrUntrustedStateDir reports a state path that the agent refuses to use: it
+// fails the trust checks of the host operating system, or it names a filesystem
+// or volume root.
 var ErrUntrustedStateDir = errors.New("store: untrusted state path")
 
 // StatePathReason identifies why the agent rejected a state path.
@@ -91,6 +92,7 @@ const (
 	StatePathNotRegularFile StatePathReason = "not a regular file"
 	StatePathMultipleLinks  StatePathReason = "multiple hard links"
 	StatePathVolumeRoot     StatePathReason = "volume root"
+	StatePathFilesystemRoot StatePathReason = "filesystem root"
 )
 
 // StatePathError describes a rejected state path. OwnerSID is set only on
@@ -106,7 +108,7 @@ func (e *StatePathError) Error() string {
 	if e.Reason == StatePathUntrustedOwner {
 		return fmt.Sprintf("%v: %q is owned by %s, but it must be owned by a trusted principal; take its ownership as an administrator or remove it", ErrUntrustedStateDir, e.Path, e.ownerDescription)
 	}
-	if e.Reason == StatePathVolumeRoot {
+	if e.Reason == StatePathVolumeRoot || e.Reason == StatePathFilesystemRoot {
 		return fmt.Sprintf("%v: %q is a %s; configure a dedicated directory below it", ErrUntrustedStateDir, e.Path, e.Reason)
 	}
 	return fmt.Sprintf("%v: %q: %s", ErrUntrustedStateDir, e.Path, e.Reason)
