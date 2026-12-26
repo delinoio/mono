@@ -9,6 +9,7 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
 - `apps/delidev/mobile-icons.mjs`: the helper that applies the tracked DeliDev icons to the generated Android and iOS projects and makes the iOS marketing icon opaque.
 - `apps/delidev/byoa-sidecar.mjs`: the build of the [`byoa` sidecar](#byoa-sidecar) and its license file.
 - `apps/delidev/third-party-licenses.mjs` and `apps/delidev/license-texts/`: the generator of the [third-party license files](#third-party-licenses) and the license texts that it adds for packages without a license file.
+- `apps/delidev/appimage-licenses.mjs`: the program that adds the [license file of the system libraries](#licenses-in-the-appimage) to an AppImage.
 - `apps/delidev/cef-notices.mjs`: the Debian, macOS and Windows CEF notice staging hook.
 - `apps/delidev/notice-destinations.mjs`: the Windows notice destinations and the check that no caller resource mapping conflicts with them.
 - `apps/delidev/rsbuild.config.ts`, `apps/delidev/index.html`, `apps/delidev/src/` and `apps/delidev/public/`: the `delidev-frontend` web frontend.
@@ -103,8 +104,19 @@ Every bundle contains the license texts of the code that the app consists of. Th
 - When a package has no license file, the build uses the license file of its repository from `license-texts/`, if a maintainer reviewed the package, or else the standard text of Apache-2.0 or MPL-2.0, if the package offers that license. The entry names the source of the text. In all other cases, the build fails. To fix it, copy the license file of the repository to `license-texts/` without changes and add it to `upstreamTexts`. Never write a copyright notice yourself.
 - For `@bufbuild/protobuf`, include both the Apache license of the repository and the BSD notice from the header of `packages/protobuf/src/wire/varint.ts`.
 - A caller `--config` that clears `bundle.resources` or replaces it with a list removes these files, so do not distribute such a bundle.
-- Each `delidev-*` CI job checks that its bundle contains the files. The Linux job checks only the Debian package.
-- The files do not contain the Java and Kotlin libraries of the Android host project and the system libraries that the AppImage tool copies into the AppImage. Add the Android libraries before the first Google Play release.
+- Each `delidev-*` CI job checks that its bundle contains the files. The Linux job checks the AppImage and the Debian package.
+- The files do not contain the Java and Kotlin libraries of the Android host project. Add these libraries before the first Google Play release.
+
+#### Licenses in the AppImage
+
+The [AppImage script](#build-and-test) copies system libraries, for example GTK, GLib and Pango, and data files of the build host into the AppImage. It adds no license files for them. The resource `licenses/appimage/LICENSES.txt` lists every Debian or Ubuntu package that owns a copied file, with its version, its copyright file, the common license texts that this file names and the address of the exact source package.
+
+- The wrapper sets `APPIMAGETOOL` to `appimage-licenses.mjs`. The script starts this program after it copied all files and before it makes the image. The program writes the license file and then calls the script again with `--make-appimage`, which downloads and runs the real `appimagetool`.
+- `dpkg-query` gives the owner of each file. Build the AppImage on Debian or Ubuntu. The build fails when a library or program has no owner, or when a package has no copyright file.
+- The source addresses point to Launchpad for Ubuntu and to `snapshot.debian.org` for Debian, because the archives remove old versions. They are correct only for packages of the distribution. Do not install libraries from another package archive on the build host.
+- The list also contains the tools that the script adds: its hooks, `sharun`, `dash`, `cross-libc-dlopen` and the runtime of the image with DwarFS and `libfuse`. A maintainer reviewed them for one version of the script. The build fails when the bundler downloads a different script, and `bundle.useLocalToolsDir` is not supported. When a Tauri update changes the script, review its downloads and update `tools`, `toolFiles`, `scriptCommit` and `scriptHash`.
+- The script copies the complete `hicolor` icon theme of the build host, with the icons of unrelated programs. The program keeps only the `index.theme` file, which GTK needs.
+- The list does not contain the smaller libraries that are compiled into `sharun` and the runtime of the image, except `libfuse`.
 
 ### Product analytics and error reports
 

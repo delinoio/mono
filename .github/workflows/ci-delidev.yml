@@ -289,6 +289,14 @@ jobs:
             echo "::warning::The AppImage script download failed. Next attempt in ${delay}s."
             sleep "$delay"
           done
+          # The AppImage unpacks itself, without FUSE and without a start of
+          # the app.
+          image=("$PWD"/target/release/bundle/appimage/*.AppImage)
+          mkdir "$RUNNER_TEMP/appimage"
+          (cd "$RUNNER_TEMP/appimage" && "${image[0]}" --appimage-extract > /dev/null)
+          for file in appimage/LICENSES.txt npm/LICENSES.txt rust/LICENSES.txt rust/STANDARD-LIBRARY.html; do
+            find "$RUNNER_TEMP/appimage" -path "*/lib/DeliDev/licenses/$file" -size +0 | grep .
+          done
           ls -l target/release/bundle/appimage/*.AppImage \
             target/release/bundle/deb/*.deb target/release/bundle/rpm/*.rpm
       - name: Collect the build output
