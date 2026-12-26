@@ -277,6 +277,12 @@ func escapedRune(escape string) rune {
 }
 
 func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
+	return payload(body, false, policies)
+}
+
+// payload filters one JSON document. Set response for provider output, which
+// can carry audio that no rule reads.
+func payload(body []byte, response bool, policies []Policy) ([]byte, []Event, error) {
 	g, err := compile(policies)
 	if err != nil {
 		return nil, nil, err
@@ -287,6 +293,11 @@ func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {
 	obj, err := decode(body)
 	if err != nil {
 		return nil, nil, err
+	}
+	if response && carriesAudio(obj) {
+		if err := g.audio(); err != nil {
+			return nil, g.events, err
+		}
 	}
 	if value, ok := obj.(string); ok {
 		obj, err = g.filter(value, false)
@@ -317,7 +328,7 @@ func Response(body []byte, policies ...Policy) ([]byte, []Event, error) {
 		}
 		return s.Finish()
 	}
-	return Request(body, policies...)
+	return payload(body, true, policies)
 }
 
 // Reject duplicate keys before filtering. Consumers that interpret the first
