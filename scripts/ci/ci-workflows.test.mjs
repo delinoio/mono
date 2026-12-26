@@ -947,6 +947,28 @@ test("platform Go jobs split the full suite and propagate errors", (t) => {
   assert.equal(goTestRunner(job, agent)("other").status, 1);
 });
 
+// The gateway-api PostgreSQL tests skip, and the job stays green, when a job
+// that runs them does not set their database URL.
+test("the nightly and repeat jobs run the gateway-api PostgreSQL tests", () => {
+  const url = "postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable";
+  const nightly = readFileSync(
+    join(root, ".github/workflows/nightly-tests.yml"),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  assert.ok(
+    workflowJobs(nightly)
+      .get("go-linux")
+      .includes(`\n          GATEWAY_API_TEST_DATABASE_URL: ${url}\n`),
+  );
+  assert.ok(
+    validationJobs()
+      .get("flaky-test")
+      .includes(
+        `\n          GATEWAY_API_TEST_DATABASE_URL: \${{ contains(inputs.flakyRunners, 'go') && '${url}' || '' }}\n`,
+      ),
+  );
+});
+
 test("the repeat job runs both test groups against the planned comparison", () => {
   const jobs = validationJobs();
   const job = jobs.get("flaky-test");
