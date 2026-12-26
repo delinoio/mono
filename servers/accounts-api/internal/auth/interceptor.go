@@ -155,32 +155,34 @@ func (i *Interceptor) authenticate(ctx context.Context, procedure string, header
 		i.reject(ctx, procedure, reason, "")
 		return Caller{}, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid access token"))
 	}
+	// The subject of a machine-to-machine token is an application ID, not a
+	// user ID, so the log record of its rejection names no user.
+	kind, userID := TokenKindUser, token.Subject
+	if token.MachineToMachine() {
+		kind, userID = TokenKindMachineToMachine, ""
+	}
 	requirement, ok := i.policy[serviceOf(procedure)]
 	if !ok {
-		i.reject(ctx, procedure, RejectNoPolicy, token.Subject)
+		i.reject(ctx, procedure, RejectNoPolicy, userID)
 		return Caller{}, connect.NewError(connect.CodePermissionDenied, errors.New("the procedure is not available"))
 	}
-	kind := TokenKindUser
-	if token.MachineToMachine() {
-		kind = TokenKindMachineToMachine
-	}
 	if kind != requirement.Kind {
-		i.reject(ctx, procedure, RejectTokenKind, token.Subject)
+		i.reject(ctx, procedure, RejectTokenKind, userID)
 		return Caller{}, connect.NewError(connect.CodePermissionDenied, errors.New("this service does not accept this kind of access token"))
 	}
 	if !token.HasScope(requirement.Scope) {
-		i.reject(ctx, procedure, RejectMissingScope, token.Subject)
+		i.reject(ctx, procedure, RejectMissingScope, userID)
 		return Caller{}, connect.NewError(connect.CodePermissionDenied, errors.New("the access token lacks the scope "+requirement.Scope))
 	}
 	return Caller{Token: token, Kind: kind}, nil
 }
 
-func (i *Interceptor) reject(ctx context.Context, procedure string, reason RejectReason, subject string) {
+func (i *Interceptor) reject(ctx context.Context, procedure string, reason RejectReason, userID string) {
 	i.logger.LogAttrs(ctx, slog.LevelInfo, "auth_rejected",
 		slog.String("procedure", procedure),
 		slog.String("api_resource", i.resource),
 		slog.String("reason", string(reason)),
-		slog.String("user_id", subject))
+		slog.String("user_id", userID))
 }
 
 // WrapUnary implements connect.Interceptor.

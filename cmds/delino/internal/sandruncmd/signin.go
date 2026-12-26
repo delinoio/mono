@@ -47,7 +47,7 @@ func (a *app) tokenSource() (sandrun.TokenSource, error) {
 // token, and the CLI only needs the ID to name itself in RemoveMember.
 func (a *app) callerUserID(ctx context.Context) (string, error) {
 	if a.getenv(EnvAPIKey) != "" {
-		return "", errors.New("leaving an organization needs the sign-in of 'delino login'; a personal API key works only for 'delino sandrun session' and 'delino sandrun mcp'")
+		return "", errors.New("leaving an organization needs the sign-in from 'delino login'; a personal API key works only for 'delino sandrun session' and 'delino sandrun mcp'")
 	}
 	// Use the token source of the client, so that a refresh here is not
 	// repeated by the client with the old refresh token.

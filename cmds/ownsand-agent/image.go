@@ -15,6 +15,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/imagebuild"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/linuximage"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
 type imageBuildFlags struct {
@@ -37,6 +38,18 @@ func validateImageResources(f imageBuildFlags) (int32, error) {
 		return 0, err
 	}
 	return int32(f.cpus), nil
+}
+
+// buildOSName is the product name of a guest OS that `image build` can build.
+func buildOSName(guestOS ownsandv1.GuestOs) string {
+	switch guestOS {
+	case ownsandv1.GuestOs_GUEST_OS_MACOS:
+		return "macOS"
+	case ownsandv1.GuestOs_GUEST_OS_WINDOWS:
+		return "Windows"
+	default:
+		return guestOS.String()
+	}
 }
 
 // imageBuild runs `ownsand-agent image build`. The running agent sees the
@@ -95,7 +108,7 @@ func imageBuild(cfg config.Config, f imageBuildFlags, stdout, stderr io.Writer, 
 		}
 		return exitError
 	}
-	fmt.Fprintln(stdout, c.ok("Built"), "the", guestOS.String(), "base image")
+	fmt.Fprintln(stdout, c.ok("Built"), "the", buildOSName(guestOS), "base image")
 	return exitOK
 }
 

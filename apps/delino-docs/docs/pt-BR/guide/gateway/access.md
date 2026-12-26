@@ -122,6 +122,8 @@ O gateway registra cada operação de gerenciamento, inclusive as operações de
 
 O gateway mantém os registros por 365 dias. A [configuração `AUDIT_TTL`](/pt-BR/guide/gateway/settings) altera esse período.
 
+O gateway mantém no máximo 1.000 registros de chamadas sem um autor conectado, como falhas de login, e no máximo 1.000 registros de chamadas recusadas de autores conectados. Quando um limite é atingido, ele remove o registro mais antigo desse tipo. Sem um espaço de trabalho, `audit.list` também retorna o número total de chamadas recusadas para cada ação e resultado, em registros com `Count`.
+
 ## Próximos passos
 
 - [Chaves virtuais](/pt-BR/guide/gateway/virtual-keys) explica como conceder às aplicações acesso aos modelos.

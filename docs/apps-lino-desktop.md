@@ -37,6 +37,10 @@ Use tracing events for RPC status, installation outcomes and local management fa
 
 Run `cargo test --locked -p lino` and `cargo clippy --locked -p lino --all-targets -- -D warnings` on macOS and Windows. Run `pnpm --filter @apps/lino tauri build` on each native build host to package the UI and the host together. Validate a clean install, canceled elevation, reconnect after enrollment, a different organization, paused intake, window close and service removal on each supported OS before distribution. The packaging wrapper adds the Apache license, NOTICE and third-party notices from the [shared license generator](apps-delidev-foundation.md#third-party-licenses). The macOS build produces a DMG and Windows uses NSIS. Production packages need platform signing before distribution.
 
+### Apple silicon release
+
+After the version tag lands, run `gh workflow run lino-macos.yml --ref main` to prepare the [draft release](repository-workflow-contract.md#lino-macos-releases). Download the draft with `gh release download '@apps/lino@<version>'` into an empty directory. Verify `shasum -a 256 -c SHA256SUMS` and `xcrun stapler validate Lino_<version>_macos-arm64.dmg`. Run the macOS acceptance checks above on a disposable Apple silicon Mac with the signed disk image and the matching OwnSand installer. Leave the draft unpublished if any check fails. Once the checks pass, publish the tested files unchanged with `gh release edit '@apps/lino@<version>' --draft=false --latest=false`. Windows and Intel Mac installers are outside this workflow.
+
 ## Dependencies and Integrations
 
 The existing `cc` build dependency compiles the macOS Objective-C adapter to the system Vision, ImageIO, Foundation and PDFKit frameworks. Tauri provides application lifecycle, menu events, webview and the system opener. The `tray-icon` crate supplies the native macOS and Windows tray menus on the UI thread with Linux backends disabled. Rustls and reqwest transport HTTPS. The native save dialog uses rfd. The OwnSand local service owns authorization and execution. The Delino APIs enforce authorization and billing.

@@ -670,8 +670,6 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 			base = "/Policy"
 		}
 		result = p
-	case "backup.create", "backup.restore":
-		return restoreSettings(s, actor, ws, action, raw, now)
 	default:
 		current, err := json.Marshal(cfg)
 		if err != nil {

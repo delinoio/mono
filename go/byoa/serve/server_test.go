@@ -5,6 +5,7 @@ package serve
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -32,6 +33,8 @@ type driver struct {
 	account *byoav1.Account
 	// page is the page of a login.
 	page string
+	// session is the ID of a new session, when it is not empty.
+	session string
 }
 
 func (d *driver) Agent() byoav1.Agent { return byoav1.Agent_AGENT_CODEX }
@@ -65,7 +68,7 @@ func (d *driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	d.request = request
 	session := request.SessionID
 	if session == "" {
-		session = "new"
+		session = cmp.Or(d.session, "new")
 	}
 	sink.Started(session, "m")
 	switch request.Prompt {
@@ -343,6 +346,74 @@ func startRun(id, directory, mode, prompt, session string) string {
 	}}}
 	line, _ := protojson.Marshal(message)
 	return string(line)
+}
+
+func TestReportedSessionIDContinuesTheSession(t *testing.T) {
+	directory := t.TempDir()
+	policy, err := NewPolicy([]string{directory}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// run returns the session ID that byoa reports.
+	run := func(c *client, id, session string) (reported string) {
+		t.Helper()
+		c.send(startRun(id, directory, "ASK", "go", session))
+		for {
+			message := c.receive()
+			switch {
+			case message.GetRunEvent().GetStarted() != nil:
+				reported = message.GetRunEvent().GetStarted().GetSessionId()
+			case message.GetRun() != nil:
+				return reported
+			default:
+				t.Fatalf("message = %v", message)
+			}
+		}
+	}
+	for _, test := range []struct{ length, reported int }{{256, 256}, {257, 257}, {1024, 1024}, {1025, 0}} {
+		c := connect(t, policy).hello()
+		c.driver.session = "a" + strings.Repeat("x", test.length-1)
+		reported := run(c, "1", "")
+		if len(reported) != test.reported || reported != "" && reported != c.driver.session {
+			t.Fatalf("%d bytes: reported %d bytes", test.length, len(reported))
+		}
+		if reported == "" {
+			continue
+		}
+		run(c, "2", reported)
+		if got := c.driver.request.SessionID; got != reported {
+			t.Errorf("%d bytes: the driver got %d bytes", test.length, len(got))
+		}
+	}
+}
+
+func TestMalformedSessionAndModel(t *testing.T) {
+	directory := t.TempDir()
+	policy, err := NewPolicy([]string{directory}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connect(t, policy).hello()
+	long := strings.Repeat("x", 256)
+	model := protojson.Format(&byoav1.ClientMessage{Id: "model", Request: &byoav1.ClientMessage_StartRun{StartRun: &byoav1.StartRunRequest{
+		Agent: byoav1.Agent_AGENT_CODEX, Prompt: "go", WorkingDirectory: directory, Model: "a" + long,
+		PermissionMode: byoav1.PermissionMode_PERMISSION_MODE_ASK,
+	}}})
+	for _, test := range []struct{ id, line, want string }{
+		{"dash", startRun("dash", directory, "ASK", "go", "-"+long), "the session ID is malformed"},
+		{"space", startRun("space", directory, "ASK", "go", "abcd efghi"), "the session ID is malformed"},
+		{"above", startRun("above", directory, "ASK", "go", strings.Repeat("x", 1025)), "the session ID is malformed"},
+		{"model", strings.ReplaceAll(model, "\n", ""), "the model name is malformed"},
+	} {
+		c.send(test.line)
+		got := c.receive()
+		if got.GetRequestId() != test.id || got.GetError().GetCode() != invalidRequest || got.GetError().GetMessage() != test.want {
+			t.Errorf("%s: %v", test.id, got)
+		}
+	}
+	if c.driver.request.Prompt != "" {
+		t.Error("the driver ran a rejected request")
+	}
 }
 
 func TestRunPolicy(t *testing.T) {

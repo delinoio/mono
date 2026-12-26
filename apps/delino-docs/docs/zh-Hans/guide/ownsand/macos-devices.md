@@ -83,7 +83,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
    sudo ownsand-agent image build --guest-binary ./ownsand-guest
    ```
 
-构建过程中会以 JSON 行格式输出进度。构建完成后，会输出 `Built the GUEST_OS_MACOS base image`。正在运行的代理会向 OwnSand 报告新镜像，无需重启代理。
+构建过程中会以 JSON 行格式输出进度。构建完成后，会输出 `Built the macOS base image`。正在运行的代理会向 OwnSand 报告新镜像，无需重启代理。
 
 | 参数             | 默认值                                                       | 含义                                  |
 | ---------------- | ------------------------------------------------------------ | ------------------------------------- |

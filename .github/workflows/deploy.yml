@@ -45,7 +45,7 @@ jobs:
       servers: ${{ steps.plan.outputs.servers }}
       static_sites: ${{ steps.plan.outputs.static_sites }}
       binaries: ${{ steps.plan.outputs.binaries }}
-      ownsand_installers: ${{ vars.OWNSAND_INSTALLERS == 'true' && contains(steps.plan.outputs.binaries, '"ownsand-agent"') }}
+      ownsand_installers: ${{ contains(steps.plan.outputs.binaries, '"ownsand-agent"') && (vars.OWNSAND_INSTALLERS == 'macos' && 'macos' || vars.OWNSAND_INSTALLERS == 'true') }}
       npm_packages: ${{ steps.plan.outputs.npm_packages }}
       changeset_plan_artifact_id: ${{ steps.changeset-plan.outputs.artifact-id }}
       has_changesets: ${{ steps.plan.outputs.has_changesets }}
@@ -924,7 +924,7 @@ jobs:
   sign-ownsand-macos:
     name: Package and notarize the OwnSand service
     needs: [plan, build-binaries, sign-macos-binaries]
-    if: needs.plan.outputs.ownsand_installers == 'true'
+    if: needs.plan.outputs.ownsand_installers == 'true' || needs.plan.outputs.ownsand_installers == 'macos'
     runs-on: macos-15
     timeout-minutes: 60
     environment: releases
@@ -1049,7 +1049,8 @@ jobs:
         if: >-
           needs.build-binaries.outputs.release_artifact_id == ''
           || (needs.plan.outputs.has_darwin_binaries == 'true' && needs.sign-macos-binaries.outputs.signed_darwin_artifact_id == '')
-          || (needs.plan.outputs.ownsand_installers == 'true' && (needs.sign-ownsand-macos.outputs.artifact_id == '' || needs.sign-ownsand-windows.outputs.artifact_id == ''))
+          || ((needs.plan.outputs.ownsand_installers == 'true' || needs.plan.outputs.ownsand_installers == 'macos') && needs.sign-ownsand-macos.outputs.artifact_id == '')
+          || (needs.plan.outputs.ownsand_installers == 'true' && needs.sign-ownsand-windows.outputs.artifact_id == '')
         run: |
           echo "::error::A required binary release artifact ID is missing."
           exit 1
@@ -1063,7 +1064,7 @@ jobs:
           artifact-ids: ${{ needs.sign-macos-binaries.outputs.signed_darwin_artifact_id }}
           path: ${{ runner.temp }}/artifacts/signed
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.plan.outputs.ownsand_installers == 'true'
+        if: needs.plan.outputs.ownsand_installers == 'true' || needs.plan.outputs.ownsand_installers == 'macos'
         with:
           artifact-ids: ${{ needs.sign-ownsand-macos.outputs.artifact_id }}
           path: ${{ runner.temp }}/artifacts/macos-installers

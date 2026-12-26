@@ -27,12 +27,6 @@ var fixture = dbfixture.Fixture{
 	Migrate:    migrate,
 }
 
-// URL returns the admin URL or skips the test.
-func URL(t testing.TB) string {
-	t.Helper()
-	return fixture.AdminURL(t)
-}
-
 // EnvPreparedDatabaseURL names the URL of a migrated database that a
 // supervising parent test created and owns. A child test process that the
 // parent starts sets it, and NewURL then returns that URL once instead of

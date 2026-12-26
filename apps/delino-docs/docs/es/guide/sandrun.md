@@ -39,7 +39,7 @@ Todos los tipos de trabajo siguen estos pasos:
 - Los ejecutores no pueden usar Windows. La consola muestra Windows como sistema invitado, pero usted no puede guardar un perfil con ese sistema.
 - Los trabajos de GitHub Actions necesitan una organización de GitHub en github.com. SandRun no admite repositorios de cuentas personales ni GitHub Enterprise Server.
 - La CLI funciona con una clave de API personal y este tipo de clave solo sirve para las sesiones de desarrollo. Use la consola para todas las demás tareas. Consulte la [referencia de la CLI](/es/guide/sandrun/cli).
-- Las sesiones de desarrollo no tienen terminal interactivo ni entrada estándar. Tampoco puede redirigir puertos.
+- Las sesiones de desarrollo no tienen terminal interactivo ni entrada estándar. Tampoco es posible redirigir puertos.
 - SandRun no detiene los trabajos en ejecución para dar paso a otros con mayor prioridad.
 - SandRun no envía notificaciones ni ofrece un webhook público.
 

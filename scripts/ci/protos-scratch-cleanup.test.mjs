@@ -14,6 +14,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmSync,
   writeFileSync,
@@ -121,11 +122,21 @@ fi
 // Fake `mktemp`. It delegates to the real `mktemp` and, when
 // FAKE_MKTEMP_UNENTERABLE is set, removes all permissions from the directory
 // that it created, so the script cannot resolve the directory to an absolute
+// path. When FAKE_MKTEMP_DARWIN_DIR is set, a call without a template creates
+// the directory there, as macOS `mktemp` does with the Darwin user directory
+// instead of TMPDIR. FAKE_MKTEMP_LOG names a file that receives each created
 // path. FAKE_MKTEMP_PATH is the PATH without the fake bin directory.
 const fakeMktemp = `#!/usr/bin/env bash
 set -euo pipefail
 real="$(PATH="$FAKE_MKTEMP_PATH" command -v mktemp)"
-created="$("$real" "$@")"
+if [[ -n "\${FAKE_MKTEMP_DARWIN_DIR:-}" && "$*" == "-d" ]]; then
+  created="$("$real" -d "$FAKE_MKTEMP_DARWIN_DIR/tmp.XXXXXXXXXX")"
+else
+  created="$("$real" "$@")"
+fi
+if [[ -n "\${FAKE_MKTEMP_LOG:-}" ]]; then
+  printf '%s\\n' "$created" >>"$FAKE_MKTEMP_LOG"
+fi
 if [[ -n "\${FAKE_MKTEMP_UNENTERABLE:-}" ]]; then
   chmod 000 "$created"
 fi
@@ -215,6 +226,8 @@ function fixture(t, scratchName, relativeScratch = false) {
   chmodSync(join(bin, "mktemp"), 0o755);
   env.FAKE_MKTEMP_PATH = process.env.PATH;
   delete env.FAKE_MKTEMP_UNENTERABLE;
+  delete env.FAKE_MKTEMP_DARWIN_DIR;
+  delete env.FAKE_MKTEMP_LOG;
   const baseSha = commitFixture(repo, env, "fixture base");
   return { dir, repo, scratch, env, baseSha };
 }
@@ -451,6 +464,36 @@ for (const command of ["generate", "check", "breaking"]) {
       const result = run(f, args, { FAKE_MKTEMP_UNENTERABLE: "1" });
       assert.notEqual(result.status, 0, `${result.stdout}${result.stderr}`);
       assert.deepEqual(readdirSync(f.scratch), []);
+    },
+  );
+}
+
+// The staging directory and the recovery copies must stay under the caller's
+// TMPDIR also where `mktemp` does not read it for its own template.
+for (const command of ["generate", "check", "breaking"]) {
+  test(
+    `${command} creates its scratch directory under TMPDIR with macOS mktemp`,
+    { skip },
+    (t) => {
+      const f =
+        command === "breaking"
+          ? breakingFixture(t, scratchNames[0])
+          : fixture(t, scratchNames[0]);
+      const darwinDir = join(f.dir, "darwin-user-dir");
+      mkdirSync(darwinDir);
+      const log = join(f.dir, "mktemp.log");
+      const args = command === "breaking" ? [command, f.baseSha] : [command];
+      assertRun(
+        f,
+        args,
+        { FAKE_MKTEMP_DARWIN_DIR: darwinDir, FAKE_MKTEMP_LOG: log },
+        { status: 0, stderr: /^$/ },
+      );
+      const created = readFileSync(log, "utf8").trimEnd().split("\n");
+      assert.deepEqual(
+        created.map((path) => dirname(path)),
+        created.map(() => f.scratch),
+      );
     },
   );
 }

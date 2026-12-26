@@ -127,19 +127,26 @@ func (s *State) invite(actor string, in input, now time.Time) (Ticket, error) {
 	return ticket, nil
 }
 
-func (s *State) accept(in input, now time.Time) (Session, error) {
-	key := digest(in.Token)
-	i, ok := s.Invitations[key]
-	if !ok || !now.Before(i.Expires) || !s.canGrant(i.Issuer, i.Scope, i.Role) || s.find(i.Email).ID != "" {
+func (s *State) redeemableInvitation(token string, now time.Time) (invitation, bool) {
+	i, ok := s.Invitations[digest(token)]
+	return i, ok && now.Before(i.Expires) && s.canGrant(i.Issuer, i.Scope, i.Role) && s.find(i.Email).ID == ""
+}
+
+func (s *State) accept(token string, work *PasswordWork, now time.Time) (Session, error) {
+	i, ok := s.redeemableInvitation(token, now)
+	if !ok || work == nil {
 		return Session{}, ErrUnauthenticated
 	}
-	a, err := newAccount(i.Email, in.Password, now)
-	if err != nil {
-		return Session{}, err
+	if i.Email == "" {
+		return Session{}, ErrInvalid
 	}
+	if work.err != nil {
+		return Session{}, work.err
+	}
+	a := account{User: User{id(now), i.Email}, Salt: work.salt, Digest: work.hash}
 	s.Accounts[a.ID] = a
 	s.bind(a.ID, i.Scope, i.Role)
-	delete(s.Invitations, key)
+	delete(s.Invitations, digest(token))
 	return s.session(a.ID, now), nil
 }
 
@@ -155,23 +162,25 @@ func (s *State) recover(actor, user string, now time.Time) (Ticket, error) {
 	return ticket, nil
 }
 
-func (s *State) reset(in input, now time.Time) (Session, error) {
-	key := digest(in.Token)
-	r, ok := s.Recoveries[key]
+func (s *State) redeemableRecovery(token string, now time.Time) (account, bool) {
+	r, ok := s.Recoveries[digest(token)]
 	a := s.Accounts[r.User]
-	if !ok || !now.Before(r.Expires) || a.ID == "" {
+	return a, ok && now.Before(r.Expires) && a.ID != ""
+}
+
+func (s *State) reset(token string, work *PasswordWork, now time.Time) (Session, error) {
+	a, ok := s.redeemableRecovery(token, now)
+	if !ok || work == nil {
 		return Session{}, ErrUnauthenticated
 	}
-	a.Salt = rand.Text()
-	hash, err := derive(in.Password, a.Salt)
-	if err != nil {
-		return Session{}, err
+	if work.err != nil {
+		return Session{}, work.err
 	}
-	a.Digest = hash
+	a.Salt, a.Digest = work.salt, work.hash
 	a.Issuer, a.Subject = "", ""
 	a.Recovered = now
 	s.Accounts[a.ID] = a
-	delete(s.Recoveries, key)
+	delete(s.Recoveries, digest(token))
 	maps.DeleteFunc(s.Sessions, func(_ string, session Session) bool { return session.Actor == a.ID })
 	return s.session(a.ID, now), nil
 }
@@ -225,7 +234,18 @@ func (s *State) changeRole(actor, action string, in input) (any, error) {
 
 // Execute never trusts the actor in the payload. Empty actor is valid only for
 // signing in or redeeming a one-time ticket. Bootstrap has no RPC action.
+// It derives passwords inline. A caller that holds a lock on the State must use
+// PreparePassword and ExecutePrepared instead.
 func (s *State) Execute(actor, action string, raw json.RawMessage, now time.Time) (any, error) {
+	work := s.PreparePassword(action, raw, now)
+	work.Derive()
+	return s.ExecutePrepared(actor, action, raw, work, now)
+}
+
+// ExecutePrepared is Execute with the derivation that the caller already did.
+// The work must come from the same action and input. It is nil for actions
+// without a password.
+func (s *State) ExecutePrepared(actor, action string, raw json.RawMessage, work *PasswordWork, now time.Time) (any, error) {
 	var in input
 	if err := schema.DecodeLoose(raw, &in, ErrInvalid); err != nil {
 		return nil, err
@@ -233,11 +253,11 @@ func (s *State) Execute(actor, action string, raw json.RawMessage, now time.Time
 	s.Purge(now)
 	switch action {
 	case "login":
-		return s.login(in.Email, in.Password, now)
+		return s.login(in.Email, work, now)
 	case "accept":
-		return s.accept(in, now)
+		return s.accept(in.Token, work, now)
 	case "reset":
-		return s.reset(in, now)
+		return s.reset(in.Token, work, now)
 	}
 	if actor == "" || (s.Accounts[actor].ID == "" && s.Services[actor].ID == "") {
 		return nil, ErrUnauthenticated

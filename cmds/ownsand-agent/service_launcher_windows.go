@@ -39,7 +39,7 @@ func servicePayloads(dir string) service.Payloads {
 func runServiceLauncher(cfg config.Config, args []string, stderr io.Writer) int {
 	isService, err := svc.IsWindowsService()
 	if err != nil || !isService {
-		fmt.Fprintln(stderr, "ownsand-agent: the service control manager starts the launcher")
+		fmt.Fprintln(stderr, "ownsand-agent: only the service control manager can start the launcher")
 		return exitUsage
 	}
 	return runServiceLauncherWith(cfg, args, svc.Run, writeStartupEvent)

@@ -11,12 +11,7 @@
 // `systemctl`), and `deploy-release.sh` and `release-recovery.sh`
 // (against a local bare remote).
 import assert from "node:assert/strict";
-import {
-  ChildProcess,
-  execFileSync,
-  spawn,
-  spawnSync,
-} from "node:child_process";
+import { ChildProcess, execFileSync, spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import {
@@ -13531,8 +13526,6 @@ test(
 // caller's proxy lock. Each query stops at the 25-second limit; the stub
 // `timeout` records the requested limit and applies a short one instead.
 const logQueryLimit = "--signal=KILL 25s";
-const guardCall = (dir) =>
-  `start-caddy.sh --check-routes-before-restart ${dir}`;
 
 test(
   "configure-docker-logs bounds every driver query with a KILL deadline",
@@ -14025,8 +14018,6 @@ test(
 // proxy reload of every service on the VPS. The tests below pause the
 // first deployment inside the admin POST (STUB_BLOCK_ON, released by the
 // `release-docker` file) and start the deployment of another service.
-const skipProxyLock =
-  skipVps || (!hasPgrep && "pgrep is not installed (procps is missing)");
 // Waits until the run waits for the proxy lock: its `flock` child process is
 // alive only while the lock is held by another process, because the service
 // lock of the run was free.

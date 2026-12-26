@@ -75,15 +75,15 @@ SandRun이 세 번 시도했습니다. 콘솔은 자세한 원인을 보여 주�
 
 ## 동기화와 다운로드
 
-| 메시지                                                                   | 원인 및 해결 방법                                                                                                |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `the local directory is not in a Git working tree`                       | `sync`는 Git 저장소에서만 작동합니다. 새 디렉터리라면 `git init`을 실행하세요. 파일을 커밋하지 않아도 됩니다.    |
-| `sandrun: sync needs git on the local machine`                           | Git을 설치하고 `PATH`에 있는지 확인하세요.                                                                       |
-| `another sync runs in this dev session (the sync lock exists); ...`      | 다른 `sync`가 끝날 때까지 기다리세요. 실행 중인 것이 없다면 `--force`를 추가하세요.                              |
-| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...` | 파일을 `.gitignore`에 추가하거나 세션에서 명령으로 다운로드하세요.                                               |
-| `paths differ only in case, and the guest file system ignores case: ...` | 파일 중 하나의 이름을 변경하세요. macOS는 두 파일을 모두 저장할 수 없습니다.                                     |
-| 작업 공간에 파일이 없음                                                  | Git이 무시하는 파일이거나 서브모듈에 있는 파일입니다. `git status --ignored`로 무시된 파일을 확인할 수 있습니다. |
-| `the guest path ... does not exist`                                      | 상대 경로는 작업 공간 경로에서 시작합니다. `delino sandrun session exec <session-id> -- ls`로 파일을 확인하세요. |
+| 메시지                                                                    | 원인 및 해결 방법                                                                                                |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `the local directory is not in a Git working tree`                        | `sync`는 Git 저장소에서만 작동합니다. 새 디렉터리라면 `git init`을 실행하세요. 파일을 커밋하지 않아도 됩니다.    |
+| `sandrun: sync needs git on the local machine`                            | Git을 설치하고 `PATH`에 있는지 확인하세요.                                                                       |
+| `another sync is running in this dev session (the sync lock exists); ...` | 다른 `sync`가 끝날 때까지 기다리세요. 실행 중인 것이 없다면 `--force`를 추가하세요.                              |
+| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | 파일을 `.gitignore`에 추가하거나 세션에서 명령으로 다운로드하세요.                                               |
+| `paths differ only in case, and the guest file system ignores case: ...`  | 파일 중 하나의 이름을 변경하세요. macOS는 두 파일을 모두 저장할 수 없습니다.                                     |
+| 작업 공간에 파일이 없음                                                   | Git이 무시하는 파일이거나 서브모듈에 있는 파일입니다. `git status --ignored`로 무시된 파일을 확인할 수 있습니다. |
+| `the guest path ... does not exist`                                       | 상대 경로는 작업 공간 경로에서 시작합니다. `delino sandrun session exec <session-id> -- ls`로 파일을 확인하세요. |
 
 ## MCP 서버
 

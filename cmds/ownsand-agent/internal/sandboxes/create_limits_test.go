@@ -293,7 +293,7 @@ func TestCreateRejectsDiskThatOverflowsBytes(t *testing.T) {
 func TestCreateDiskLimitWithoutIntegerOverflow(t *testing.T) {
 	const (
 		message = "device disk limit reached"
-		free    = "free disk of the state directory does not fit the sandbox disk"
+		free    = "the state directory does not have enough free disk space for the sandbox disk"
 	)
 	for _, tc := range []struct {
 		name      string

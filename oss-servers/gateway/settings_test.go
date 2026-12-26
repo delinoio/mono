@@ -25,8 +25,13 @@ func settingsCall(t *testing.T, s *state, ws, action string, params any, ok bool
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := gateway{key: make([]byte, 32)}
-	result, err := g.configure(s, "operator", ws, action, input, time.Unix(1000, 0))
+	var result any
+	if action == "backup.create" || action == "backup.restore" {
+		result, err = restoreSettings(s, "operator", ws, action, input, inlineArchiveKey(action, input), time.Unix(1000, 0))
+	} else {
+		g := gateway{key: make([]byte, 32)}
+		result, err = g.configure(s, "operator", ws, action, input, time.Unix(1000, 0))
+	}
 	if (err == nil) != ok {
 		t.Fatalf("%s: expected success %t, error %v", action, ok, err)
 	}

@@ -72,7 +72,7 @@ type service struct {
 
 // services are the command groups of the delino services, in help order.
 var services = []service{
-	{"ownsand", "sandboxes on the devices of your team", runOwnSand},
+	{"ownsand", "sandboxes on your team's devices", runOwnSand},
 	{"sandrun", "dev sessions and runners for agents and GitHub jobs", runSandRun},
 }
 
@@ -245,7 +245,7 @@ func usage(out io.Writer) error {
 		fmt.Fprintf(w, "  %-12s %s\n", s.name, s.summary)
 	}
 	fmt.Fprint(w, "\nRun 'delino <service> help' for the commands of a service.\n")
-	fmt.Fprint(w, "\nFlags of the commands:\n", flagHelp)
+	fmt.Fprint(w, "\nCommand flags:\n", flagHelp)
 	return w.Err
 }
 

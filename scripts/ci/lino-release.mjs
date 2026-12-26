@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: Apache-2.0
+// Prepare a release candidate for the current Lino tag. Publishing the draft
+// is a separate action after acceptance on a disposable Mac.
+import { createHash } from "node:crypto";
+import {
+  appendFileSync,
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import {
+  notarize,
+  requireSecrets,
+  requireVersion,
+  run,
+  withIdentity,
+  withWorkDirectory,
+} from "./delidev-release.mjs";
+import { isWorkspaceCli } from "./workspace-node.mjs";
+
+const packageName = "@apps/lino";
+const tagName = (version) => `${packageName}@${version}`;
+const diskImage = (version) => `Lino_${version}_macos-arm64.dmg`;
+const licenses = ["LICENSE-APACHE", "NOTICE"];
+
+// deploy-release.sh can replay the version commit onto a newer main. The
+// annotated tag still points at the original commit. Build its sole parent,
+// which must be on main, and apply the release version as DeliDev does.
+export function plan(root = process.cwd()) {
+  const git = (...args) => run("git", args, { cwd: root });
+  const manifest = (ref) =>
+    JSON.parse(git("show", `${ref}:apps/lino/package.json`));
+  const version = requireVersion({ VERSION: manifest("HEAD").version });
+  const tag = tagName(version);
+  const ref = "refs/tags/" + tag;
+  const tag_id = git("rev-parse", "--verify", ref + "^{tag}");
+  const tagged = manifest(ref);
+  const revision = git("log", "-1", "--format=%P", ref);
+  const message = git("log", "-1", "--format=%B", ref);
+  const record = git(
+    "log",
+    "--first-parent",
+    "-1",
+    "--format=%B",
+    "--fixed-strings",
+    "--grep=Deployed revision: " + revision,
+    "HEAD",
+  );
+  if (
+    tagged.name !== packageName ||
+    tagged.version !== version ||
+    !/^[a-f0-9]{40}$/.test(revision) ||
+    git("for-each-ref", "--format=%(contents:subject)", ref) !==
+      `${tag} deployed from ${revision}` ||
+    !message.startsWith("chore(release): version deployed packages\n") ||
+    !message.split("\n").includes("- " + tag) ||
+    !message.split("\n").includes("Deployed revision: " + revision) ||
+    !/^Deployment run: [0-9]+$/m.test(message) ||
+    message !== record
+  )
+    throw new Error("Lino tag does not match a deployment record on main");
+  git("merge-base", "--is-ancestor", revision, "HEAD");
+  return { version, revision, tag_id };
+}
+
+export function checkApp(app, version, runner = run) {
+  const contents = join(app, "Contents");
+  const plist = (field) =>
+    runner("plutil", [
+      "-extract",
+      field,
+      "raw",
+      "-o",
+      "-",
+      join(contents, "Info.plist"),
+    ]);
+  if (
+    plist("CFBundleIdentifier") !== "io.delino.lino" ||
+    plist("CFBundleExecutable") !== "lino" ||
+    plist("CFBundleShortVersionString") !== version ||
+    plist("CFBundleVersion") !== version ||
+    runner("lipo", ["-archs", join(contents, "MacOS/lino")]) !== "arm64"
+  )
+    throw new Error("Unexpected Lino application, version or architecture");
+  const directory = join(contents, "Resources/licenses");
+  for (const name of [
+    ...licenses,
+    "npm/LICENSES.txt",
+    "rust/LICENSES.txt",
+    "rust/STANDARD-LIBRARY.html",
+  ]) {
+    if (!readFileSync(join(directory, name)).length)
+      throw new Error(`Empty notice: ${name}`);
+  }
+  return directory;
+}
+
+async function sign(env) {
+  const version = requireVersion(env);
+  const [certificate, password, key, keyId, issuer] = requireSecrets(
+    env,
+    "APPLE_DEVELOPER_ID_CERTIFICATE_P12",
+    "APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD",
+    "APPLE_NOTARY_API_KEY",
+    "APPLE_NOTARY_API_KEY_ID",
+    "APPLE_NOTARY_API_ISSUER_ID",
+  );
+  const out = join(env.RUNNER_TEMP, "signed");
+  mkdirSync(out);
+  await withWorkDirectory(env, async (work) => {
+    const stage = join(work, "stage");
+    mkdirSync(stage);
+    run("tar", [
+      "-xf",
+      join(env.RUNNER_TEMP, "unsigned/Lino.tar"),
+      "-C",
+      stage,
+    ]);
+    const app = join(stage, "Lino.app");
+    if (
+      readdirSync(stage).length !== 1 ||
+      readdirSync(stage, { recursive: true, withFileTypes: true }).some(
+        (e) => !e.isFile() && !e.isDirectory(),
+      )
+    )
+      throw new Error("Unexpected entry in the unsigned app archive");
+    const licenseDir = checkApp(app, version);
+    for (const name of licenses)
+      copyFileSync(join(licenseDir, name), join(out, name));
+    await withIdentity(
+      { certificate, password, kind: "Developer ID Application", work },
+      ({ identity, keychain }) => {
+        const keyFile = join(work, "notary-key.p8");
+        writeFileSync(keyFile, key + "\n", { mode: 0o600 });
+        const options = [
+          "--sign",
+          identity,
+          "--keychain",
+          keychain,
+          "--timestamp",
+        ];
+        run("codesign", ["--force", "--options", "runtime", ...options, app]);
+        run("codesign", ["--verify", "--deep", "--strict", app]);
+        const zip = join(work, "Lino.zip");
+        run("ditto", ["-c", "-k", "--keepParent", app, zip]);
+        notarize(zip, { keyFile, keyId, issuer });
+        run("xcrun", ["stapler", "staple", app]);
+        run("spctl", ["--assess", "--type", "execute", app]);
+        symlinkSync("/Applications", join(stage, "Applications"));
+        const image = join(out, diskImage(version));
+        run("hdiutil", [
+          "create",
+          "-volname",
+          "Lino",
+          "-srcfolder",
+          stage,
+          "-fs",
+          "HFS+",
+          "-format",
+          "UDZO",
+          image,
+        ]);
+        run("codesign", [...options, image]);
+        notarize(image, { keyFile, keyId, issuer });
+        run("xcrun", ["stapler", "staple", image]);
+        run("xcrun", ["stapler", "validate", image]);
+        run("codesign", ["--verify", "--strict", image]);
+      },
+    );
+  });
+}
+
+export function draft(env, runner = run) {
+  const version = requireVersion(env);
+  const [repo, tagId] = requireSecrets(
+    env,
+    "GITHUB_REPOSITORY",
+    "TAG_ID",
+    "GH_TOKEN",
+  );
+  const tag = tagName(version);
+  const gh = (...args) => runner("gh", args);
+  const ref = JSON.parse(gh("api", `repos/${repo}/git/ref/tags/${tag}`));
+  if (ref.object.type !== "tag" || ref.object.sha !== tagId)
+    throw new Error("Lino release tag changed");
+  const pages = JSON.parse(
+    gh("api", `repos/${repo}/releases?per_page=100`, "--paginate", "--slurp"),
+  );
+  if (pages.flat().some((r) => r.tag_name === tag))
+    throw new Error("A Lino release or draft already exists for this version");
+  const dir = join(env.RUNNER_TEMP, "signed");
+  const files = [diskImage(version), ...licenses];
+  const checksums = files.map((name) => {
+    const digest = createHash("sha256")
+      .update(readFileSync(join(dir, name)))
+      .digest("hex");
+    return `${digest}  ${name}\n`;
+  });
+  writeFileSync(join(dir, "SHA256SUMS"), checksums.join(""));
+  const assets = [...files, "SHA256SUMS"].map((name) => join(dir, name));
+  const url = gh(
+    "release",
+    "create",
+    tag,
+    "--repo",
+    repo,
+    "--draft",
+    "--verify-tag",
+    "--latest=false",
+    "--title",
+    `Lino ${version}`,
+    "--notes",
+    "Lino for Apple silicon requires macOS 13 or later. Open the disk image and drag Lino to Applications.",
+    ...assets,
+  );
+  console.log(url);
+}
+
+if (isWorkspaceCli(import.meta)) {
+  switch (process.argv[2]) {
+    case "plan":
+      for (const [key, value] of Object.entries(plan()))
+        appendFileSync(process.env.GITHUB_OUTPUT, `${key}=${value}\n`);
+      break;
+    case "sign":
+      await sign(process.env);
+      break;
+    case "draft":
+      draft(process.env);
+      break;
+    default:
+      throw new Error("Expected plan, sign or draft");
+  }
+}

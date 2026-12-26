@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { Console } from "./console";
@@ -18,7 +19,14 @@ afterEach(() => {
 });
 
 // Signs in as an owner and opens the Usage page with the loaded records only.
-function openUsage(records: Values[]) {
+function openUsage(
+  records: Values[],
+  report: (input: Values) => Values = () => ({
+    Requests: 3,
+    Tokens: 12,
+    MicroUSD: 812500,
+  }),
+) {
   const results: Values = {
     "identity.list": {
       Actor: "owner",
@@ -31,16 +39,17 @@ function openUsage(records: Values[]) {
       Bindings: [],
       Permissions: { w: ["manage", "view"] },
     },
-    "usage.get": { Requests: 3, Tokens: 12, MicroUSD: 812500 },
     "usage.list": records,
     "status.get": [],
     "monitor.get": { Config: { Rules: [], Publish: [] }, Deliveries: [] },
   };
   rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
-    const { action } = JSON.parse(String(options?.body));
+    const { action, inputJson } = JSON.parse(String(options?.body));
+    const result =
+      action === "usage.get" ? report(JSON.parse(inputJson)) : results[action];
     return Response.json({
       requestId: "request-1",
-      resultJson: JSON.stringify(results[action] ?? null),
+      resultJson: JSON.stringify(result ?? null),
     });
   });
   rememberSession(window, { ID: "local" });
@@ -115,4 +124,68 @@ test("the Usage breakdown groups loaded records by the selected dimension", asyn
   ]);
   expectGroups("provider", [["local", "4", "65", "$0.0065"]]);
   expectGroups("account", [["main", "4", "65", "$0.0065"]]);
+});
+
+test("the rows follow Group by after Apply", async () => {
+  const record = (ID: string, Model: string, Provider: string) => ({
+    ID,
+    Model,
+    Provider,
+    Usage: { Input: 1, Output: 0 },
+    MicroUSD: 1000,
+  });
+  const records = [
+    record("r1", "m1", "openai"),
+    record("r2", "m2", "anthropic"),
+    record("r3", "m2", ""),
+  ];
+  const total = (requests: number) => ({
+    Requests: requests,
+    Tokens: requests,
+    MicroUSD: requests * 1000,
+  });
+  // The reply is keyed by the requested dimension. A `Customer` group shows
+  // that the rows come from the report and not from the loaded records.
+  openUsage(records, (input) => ({
+    ...total(3),
+    Groups:
+      input.GroupBy === "customer"
+        ? { "from-report": total(3) }
+        : { m1: total(1), m2: total(2) },
+  }));
+  // A tab switch renders a new select, so each change looks it up again.
+  const select = (dimension: string) =>
+    fireEvent.change(screen.getByLabelText("Group by"), {
+      target: { value: dimension },
+    });
+  const keys = () =>
+    within(screen.getByRole("region", { name: "Usage breakdown table" }))
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => within(row).getAllByRole("cell")[0].textContent);
+  const expectProviders = () => {
+    expect(keys()).toEqual(["openai", "anthropic", "unknown"]);
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+      "Spend by provider",
+    );
+    expect(screen.getAllByRole("columnheader")[0].textContent).toBe("Provider");
+    expect(screen.getByText("Across 3 providers")).toBeTruthy();
+    expect(screen.getByText("3 groups")).toBeTruthy();
+  };
+
+  await screen.findByRole("region", { name: "Usage breakdown table" });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  // The model groups of the reply sort m2 first.
+  await waitFor(() => expect(keys()).toEqual(["m2", "m1"]));
+
+  select("provider");
+  expectProviders();
+  fireEvent.click(screen.getByRole("tab", { name: /^Usage records/ }));
+  fireEvent.click(screen.getByRole("tab", { name: "Breakdown" }));
+  expectProviders();
+
+  select("customer");
+  expect(keys()).toEqual(["unknown"]);
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  await waitFor(() => expect(keys()).toEqual(["from-report"]));
 });

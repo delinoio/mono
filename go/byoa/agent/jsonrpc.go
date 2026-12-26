@@ -89,7 +89,7 @@ type Conn struct {
 	wake     chan struct{}
 }
 
-// NewConn starts to read the process. handle gets each notification and
+// NewConn starts reading from the process. handle gets each notification and
 // request in the order of the agent, and a reply is delivered only after all
 // messages before it were handled. handle must not wait for a reply.
 // version is the value of the `jsonrpc` field. Codex does not use the field.

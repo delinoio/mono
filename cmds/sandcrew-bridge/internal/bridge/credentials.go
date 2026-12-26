@@ -11,6 +11,15 @@ import (
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
+// holdCredential records watcher, which does not run yet, so that
+// flushCredential can check the file when the start ends before
+// watchCredential runs it. A nil watcher (the first read failed) is ignored.
+func (b *Bridge) holdCredential(watcher *credwatch.Watcher) {
+	b.credMu.Lock()
+	defer b.credMu.Unlock()
+	b.credWatch = watcher
+}
+
 // watchCredential runs watcher, which was created with err before the
 // agent started.
 func (b *Bridge) watchCredential(ctx context.Context, watcher *credwatch.Watcher, err error) {
@@ -51,9 +60,10 @@ func (b *Bridge) emitCredentialUpdate(revision uint64) {
 	}
 }
 
-// flushCredential stops the credential watcher and checks the file once more,
-// so a completed change that the watcher still held in its quiet period (or
-// had not seen yet) reaches stdout before agent_exited seals the log. It
+// flushCredential stops the credential watcher, when it runs, and checks the
+// file once more, so a completed change that the watcher still held in its
+// quiet period (or had not seen yet, also because it did not run yet) reaches
+// stdout before agent_exited or a start failure. It
 // publishes at most one credential_update, with the next revision, and none
 // when the content is unchanged, already announced or, after an interrupted
 // write of the ended agent, not a complete JSON object. The whole step is
@@ -67,14 +77,17 @@ func (b *Bridge) flushCredential() {
 	if watcher == nil {
 		return
 	}
-	stop()
 	timeout := time.NewTimer(credentialFlushTimeout)
 	defer timeout.Stop()
-	select {
-	case <-stopped:
-	case <-timeout.C:
-		b.logger.Warn("the credential watcher did not stop in time; skipping the final credential check")
-		return
+	// stop is nil for a held watcher: there is nothing to wait for.
+	if stop != nil {
+		stop()
+		select {
+		case <-stopped:
+		case <-timeout.C:
+			b.logger.Warn("the credential watcher did not stop in time; skipping the final credential check")
+			return
+		}
 	}
 	type checkResult struct {
 		changed  bool
@@ -93,7 +106,8 @@ func (b *Bridge) flushCredential() {
 			return
 		}
 		if r.err != nil {
-			// The watcher reported the first failure with CREDENTIAL_WATCH_FAILED.
+			// A running watcher reported its first failure with
+			// CREDENTIAL_WATCH_FAILED.
 			b.logger.Warn("the final credential check failed", "error", r.err)
 			return
 		}
