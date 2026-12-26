@@ -159,7 +159,7 @@ func (k *Connector) dropKey(ctx context.Context, r *Result, name, id string) {
 			RevokedAt time.Time
 		}
 		if k.Caller.Call(ctx, "key.list", struct{}{}, &keys) != nil {
-			r.step(StepCleanUp, "The temporary virtual key "+name+" can exist, and it is then valid for ten minutes. If you do not want to wait, find the ID of the key with this name in the result of key.list, and revoke it with key.revoke.", k.Commands.rpc("key.list", nil))
+			r.step(StepCleanUp, "The temporary virtual key "+name+" may exist. If it does, it is valid for ten minutes. If you do not want to wait, find the ID of the key with this name in the result of key.list, and revoke it with key.revoke.", k.Commands.rpc("key.list", nil))
 			return
 		}
 		for _, key := range keys {

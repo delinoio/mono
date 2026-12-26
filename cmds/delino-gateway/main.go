@@ -63,10 +63,10 @@ const help = `Delino Gateway
 Options: --json, --url URL, --workspace ID
 Account commands read a provider key from DELINO_GATEWAY_PROVIDER_KEY, stdin or a local page.
 Use DELINO_GATEWAY_PASSWORD or pipe a password for bootstrap and login.
-Add --save to keep a login in the OS keychain, or in a private file without one.
-Use --token to read a service token from stdin in place of a sign-in.
+Add --save to keep a login in the OS keychain, or in a private file if there is no keychain.
+Use --token to read a service token from stdin instead of signing in.
 RPC reads DELINO_GATEWAY_TOKEN, DELINO_GATEWAY_WORKSPACE and DELINO_GATEWAY_URL.
-These variables win over a saved login.
+These variables take precedence over a saved login.
 Cloud uses DELINO_GATEWAY_CLOUD_TOKEN and https://gateway.api.delino.io.
 Set DELINO_GATEWAY_LOGTO_ENDPOINT and DELINO_GATEWAY_LOGTO_APP_ID for cloud login.
 Input defaults to {}. Use --input - for a JSON object on stdin.

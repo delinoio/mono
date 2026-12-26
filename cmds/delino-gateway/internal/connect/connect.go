@@ -210,7 +210,7 @@ func (r *Result) settle(k *Connector, service Service, a Account, answer saved, 
 	if err != nil {
 		r.Status, r.Error = Failed, problem(err)
 		if !r.Error.Refused() {
-			r.NextSteps = append(r.NextSteps, Step{Code: StepRetry, Text: "The outcome is not known. List the accounts before you try again. To repeat the command with the same name is safe, because it replaces the key of the same account.", Command: k.Commands.account("list")})
+			r.NextSteps = append(r.NextSteps, Step{Code: StepRetry, Text: "The outcome is unknown. List the accounts before you try again. Repeating the command with the same name is safe, because it replaces the key of the same account.", Command: k.Commands.account("list")})
 		}
 		if a.Issued {
 			// Only this process had the key, so nobody can use it any more.

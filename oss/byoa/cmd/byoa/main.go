@@ -56,7 +56,7 @@ const usage = `BYOA runs the coding agents that you installed, with your own log
 
 Usage:
   byoa status [--json]                 Show the agents and their login state
-  byoa login [--device-code] <agent>   Log in with the program of the agent
+  byoa login [--device-code] <agent>   Log in with the agent's own program
   byoa logout <agent>                  Log the agent out for all programs
   byoa run [flags] <prompt>            Run one turn ("-" reads the prompt from stdin)
   byoa serve --stdio [flags]           Serve the BYOA protocol to an application
@@ -64,7 +64,7 @@ Usage:
 
 Agents: codex, claude-code, grok, antigravity, opencode
 
-Run "byoa <command> --help" for the flags of a command.
+Run "byoa <command> --help" for a command's flags.
 `
 
 // errUsage marks an error that the flag package or a command already printed.
