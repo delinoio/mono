@@ -52,7 +52,16 @@ func TestFindExecAnchor(t *testing.T) {
 		t.Errorf("findExecAnchor with only a PATH cat = %q, %v; want %q", got, err, pathCat)
 	}
 
+	unusable := writeNonExecutableAnchor(t)
+	if got, err := findExecAnchor(unusable); err != nil || got != pathCat {
+		t.Errorf("findExecAnchor with a preferred anchor that cannot run = %q, %v; want %q", got, err, pathCat)
+	}
+
 	t.Setenv("PATH", t.TempDir())
+	var unusableErr *execAnchorError
+	if _, err := findExecAnchor(unusable); !errors.As(err, &unusableErr) {
+		t.Errorf("findExecAnchor without any usable cat = %v, want an anchor error", err)
+	}
 	_, err := findExecAnchor(filepath.Join(t.TempDir(), "missing"))
 	var anchorErr *execAnchorError
 	if !errors.As(err, &anchorErr) || !strings.Contains(err.Error(), `"cat"`) {
@@ -60,6 +69,40 @@ func TestFindExecAnchor(t *testing.T) {
 	}
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
 		t.Errorf("anchor error %v matches a requested-program failure", err)
+	}
+}
+
+// writeNonExecutableAnchor returns a regular file without execute permission,
+// which stands for a preferred anchor that the host cannot run.
+func writeNonExecutableAnchor(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "preferred-cat")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestExecWithNonExecutablePreferredAnchor runs a command on a host whose
+// preferred anchor exists but cannot run.
+func TestExecWithNonExecutablePreferredAnchor(t *testing.T) {
+	pathDir := t.TempDir()
+	installFakeCat(t, pathDir)
+	t.Setenv("PATH", pathDir)
+	preferred := writeNonExecutableAnchor(t)
+	s := New()
+	t.Cleanup(s.Close)
+	s.guest.resolveExecAnchor = func() (string, error) { return findExecAnchor(preferred) }
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client, ds := createExecTestSession(t, ctx, s, t.TempDir())
+	stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
+		OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: s.newID(),
+		Command: []string{"/bin/sh", "-c", "exit 3"},
+	}))
+	events := receiveExecEvents(t, stream, err)
+	if events[0].GetStarted() == nil || events[len(events)-1].GetExited().GetExitCode() != 3 {
+		t.Fatalf("events = %v, want Started and exit code 3", events)
 	}
 }
 

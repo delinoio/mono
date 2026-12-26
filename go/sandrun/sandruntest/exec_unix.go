@@ -35,14 +35,17 @@ const defaultExecAnchor = "/bin/cat"
 // resolveExecAnchor finds a program that blocks on stdin and keeps a process
 // group alive. It prefers /bin/cat and falls back to a cat on the test host
 // PATH, not on the request environment, so hosts that keep cat elsewhere (for
-// example Nix-style layouts) still run the fixture.
+// example Nix-style layouts) or cannot execute /bin/cat still run the fixture.
 func resolveExecAnchor() (string, error) { return findExecAnchor(defaultExecAnchor) }
 
-// findExecAnchor returns preferred when it is a regular file, and otherwise
-// the cat that the PATH of this process finds.
+// findExecAnchor returns preferred when it is a regular file that this process
+// can execute, and otherwise the cat that the PATH of this process finds.
 func findExecAnchor(preferred string) (string, error) {
 	if info, err := os.Stat(preferred); err == nil && info.Mode().IsRegular() {
-		return preferred, nil
+		// LookPath checks execute permission for a path that has a separator.
+		if _, err := exec.LookPath(preferred); err == nil {
+			return preferred, nil
+		}
 	}
 	path, err := exec.LookPath("cat")
 	if err != nil {
