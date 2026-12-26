@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { OperationDialog, type DialogView } from "./dialog";
-import { type MessageKey, t } from "./i18n";
+import { language, type MessageKey, t, useLanguage } from "./i18n";
+import { LanguageSelect } from "./language";
 import {
   execute,
   friendly,
@@ -120,6 +121,7 @@ function LoadingSkeleton({ overview }: { overview: boolean }) {
 export function Workspace({ session, onSignOut, onReset }: Props) {
   const [route, setRoute] = useState(readRoute);
   const { page, tab } = route;
+  const lang = useLanguage()?.lang;
   const [revision, setRevision] = useState(0);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [loading, setLoading] = useState(true);
@@ -174,9 +176,12 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   }, []);
 
   useEffect(() => {
-    document.title = pageLabel(page) + " · Delino Gateway";
     document.getElementById("title")?.focus();
   }, [page, snapshot?.updated]);
+
+  useEffect(() => {
+    document.title = pageLabel(page) + " · Delino Gateway";
+  }, [page, lang]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -260,7 +265,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
           ? t("workspace.noWorkspaceSelectedOpenAccess")
           : snapshot?.updated
             ? t("workspace.updatedAt", {
-                time: snapshot.updated.toLocaleTimeString(),
+                time: snapshot.updated.toLocaleTimeString(language()),
               })
             : "";
 
@@ -316,6 +321,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
               <span>{activity}</span>
             </div>
           )}
+          <LanguageSelect />
           <button
             id="refresh"
             type="button"

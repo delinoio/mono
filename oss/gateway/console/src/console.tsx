@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { flushSync } from "react-dom";
-import { t } from "./i18n";
+import { t, useLanguage } from "./i18n";
 import {
   execute,
   friendly,
@@ -60,10 +60,12 @@ function SignIn({
   const login = mode === "login";
   const primaryFlow = mode === "login" || mode === "oidc.login";
 
+  const lang = useLanguage()?.lang;
   useEffect(() => {
     document.title = t("signIn.delinoGatewayConsole");
-    return () => request.current?.abort();
-  }, []);
+  }, [lang]);
+
+  useEffect(() => () => request.current?.abort(), []);
 
   function switchMode(next: Mode) {
     setMode(next);
@@ -243,6 +245,7 @@ function SignIn({
 }
 
 export function Console() {
+  useLanguage();
   const [session, setSession] = useState(() => restoreSession(window));
   const [notice, setNotice] = useState("");
   const [hidden, setHidden] = useState(false);

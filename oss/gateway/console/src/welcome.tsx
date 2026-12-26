@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { t } from "./i18n";
+import { t, useLanguage } from "./i18n";
+import { LanguageSelect } from "./language";
 import { getHost } from "./operations";
 
 export function Brand({ compact = false }: { compact?: boolean }) {
@@ -29,12 +30,14 @@ export function Brand({ compact = false }: { compact?: boolean }) {
 }
 
 export function SignInTopBar() {
+  useLanguage();
   return (
     <header className="topbar topbar-minimal">
       <div className="topbar-left">
         <Brand />
       </div>
       <div className="topbar-controls">
+        <LanguageSelect />
         {!getHost() && <span className="topbar-meta">Apache-2.0</span>}
       </div>
     </header>

@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { Console } from "./console";
+import {
+  formatCompactTokens,
+  formatDecimal,
+  formatMicroUSD,
+  formatNumber,
+  formatRelativeTime,
+} from "./format";
+import { registry, t } from "./i18n";
+import { LanguageProvider, loadInitialLanguage } from "./language";
+import { Workspace } from "./workspace";
+
+const korean: Record<string, string> =
+  await import("../i18n/messages/ko.json").then((module) => module.default);
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+});
+
+afterEach(() => {
+  cleanup();
+  rs.restoreAllMocks();
+});
+
+async function open(requested: string[] = ["en"]) {
+  const initial = await loadInitialLanguage(requested);
+  return render(
+    <LanguageProvider initial={initial}>
+      <Console />
+    </LanguageProvider>,
+  );
+}
+
+function mockGateway() {
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, init) => {
+    const { action } = JSON.parse(String(init?.body));
+    const data =
+      action === "identity.list"
+        ? {
+            Actor: "u",
+            Users: [{ ID: "u" }],
+            Workspaces: [{ ID: "w", Name: "Main" }],
+            Permissions: { w: ["view"] },
+          }
+        : action === "usage.get"
+          ? { Requests: 1234, Tokens: 5, MicroUSD: 1_500_000 }
+          : [];
+    return Response.json({ resultJson: JSON.stringify(data) });
+  });
+}
+
+test("the menu lists every language by its native name and applies a selection", async () => {
+  await open();
+  const menu = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "Language",
+  });
+  expect([...menu.options].map((option) => option.text)).toEqual(
+    registry.locales.map((locale) => locale.label),
+  );
+  fireEvent.change(menu, { target: { value: "ko" } });
+  expect(
+    await screen.findByRole("heading", {
+      name: korean["signIn.signInToDelinoGateway"],
+    }),
+  ).toBeTruthy();
+  expect(document.documentElement.lang).toBe("ko");
+  await waitFor(() =>
+    expect(document.title).toBe(korean["signIn.delinoGatewayConsole"]),
+  );
+  expect(localStorage.getItem("delino.language")).toBe("ko");
+});
+
+test("the browser language selects the first language, and a stored one wins", async () => {
+  await open(["ko-KR"]);
+  const heading = korean["signIn.signInToDelinoGateway"];
+  expect(screen.getByRole("heading", { name: heading })).toBeTruthy();
+  cleanup();
+  localStorage.setItem("delino.language", "en");
+  await open(["ko-KR"]);
+  expect(
+    screen.getByRole("heading", { name: "Sign in to Delino Gateway" }),
+  ).toBeTruthy();
+});
+
+test("a selection translates an open page and keeps its data and route", async () => {
+  mockGateway();
+  sessionStorage.setItem("delino.gateway.session", "s");
+  await open();
+  expect(await screen.findByText("1,234")).toBeTruthy();
+  // Each load of a page starts with the directory.
+  const loads = () =>
+    rs
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) =>
+        String(init?.body).includes('"identity.list"'),
+      ).length;
+  expect(loads()).toBe(1);
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "ko" },
+  });
+  expect(
+    await screen.findByRole("heading", {
+      level: 1,
+      name: korean["overview.overview"],
+    }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: korean["page.virtualKeys"] }),
+  ).toBeTruthy();
+  expect(screen.getByText("1,234")).toBeTruthy();
+  await waitFor(() =>
+    expect(document.title).toBe(`${korean["page.overview"]} · Delino Gateway`),
+  );
+  // The selection does not load the page again.
+  expect(loads()).toBe(1);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: korean["page.virtualKeys"] }),
+  );
+  expect(window.location.hash).toBe("#!/virtual-keys");
+});
+
+test("numbers, amounts and times use the selected language", async () => {
+  await open(["de"]);
+  expect(formatNumber(1234.5)).toBe("1.234,5");
+  expect(formatDecimal(12.345, 1)).toBe("12,3");
+  expect(formatMicroUSD(1_500_000)).toMatch(/^1,50\s\$$/u);
+  expect(formatRelativeTime(new Date(Date.now() - 300_000).toISOString())).toBe(
+    t("time.minutesAgo", { count: 5 }),
+  );
+  cleanup();
+  await open(["en"]);
+  expect(formatMicroUSD(1_500_000)).toBe("$1.50");
+  expect(formatCompactTokens(1_500_000)).toBe("1.5M");
+  expect(formatCompactTokens(12_345)).toBe("12K");
+});
+
+test("a page without a language provider is in English and has no menu", () => {
+  mockGateway();
+  render(
+    <Workspace session={{ ID: "s" }} onReset={() => {}} onSignOut={() => {}} />,
+  );
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+    "Overview",
+  );
+  expect(screen.queryByRole("combobox", { name: "Language" })).toBeNull();
+});

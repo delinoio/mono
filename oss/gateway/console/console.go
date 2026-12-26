@@ -21,6 +21,10 @@ func Handler() http.Handler {
 				http.ServeFileFS(w, r, files, "dist/console/"+name)
 			})
 		}
+		// One text catalog for each language besides English.
+		mux.HandleFunc("GET /console/messages/{name}", func(w http.ResponseWriter, r *http.Request) {
+			http.ServeFileFS(w, r, files, "dist/console/messages/"+r.PathValue("name"))
+		})
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

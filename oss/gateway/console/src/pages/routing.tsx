@@ -8,6 +8,7 @@ import {
   formatCompactTokens,
   formatDateShort,
   formatDateTime,
+  formatDecimal,
   formatDuration,
   formatNumber,
   formatPerMillionUSD,
@@ -304,7 +305,10 @@ export function ProvidersPage({
                             const rate =
                               typeof h.SuccessRate === "number"
                                 ? t("providers.success", {
-                                    value: (h.SuccessRate * 100).toFixed(1),
+                                    value: formatDecimal(
+                                      h.SuccessRate * 100,
+                                      1,
+                                    ),
                                   })
                                 : t("providers.noSamples");
                             const latency =
