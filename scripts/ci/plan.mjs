@@ -248,6 +248,7 @@ export function isWorkspaceInput(path) {
     workspaceTaskInputs.has(path) ||
     // The Gateway workspace test inspects the CLI's transitive Linux imports.
     path.startsWith("oss/gateway/") ||
+    path.startsWith("internal/atomicfile/") ||
     path.startsWith("internal/logto/") ||
     isPnpmPatchInput(path) ||
     path === workspaceNodeHelper ||
