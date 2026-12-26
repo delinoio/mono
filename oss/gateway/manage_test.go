@@ -22,6 +22,7 @@ import (
 )
 
 func TestManagementGrants(t *testing.T) {
+	t.Parallel()
 	if len(actionSpecs)+1 != v1.ManagementAction(0).Descriptor().Values().Len() {
 		t.Fatal("missing action spec")
 	}
@@ -43,6 +44,7 @@ func TestManagementGrants(t *testing.T) {
 }
 
 func TestManagementConnect(t *testing.T) {
+	t.Parallel()
 	url := os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("requires isolated PostgreSQL")

@@ -28,6 +28,7 @@ type drainFixture struct {
 	g                *gateway
 	person           identity.Session
 	token, url, addr string
+	installation     string
 	entered          chan struct{}
 	release          chan struct{}
 	stop             context.CancelFunc
@@ -38,9 +39,10 @@ const drainCompletion = `{"choices":[],"usage":{"prompt_tokens":3,"completion_to
 
 func newDrainFixture(t *testing.T, window time.Duration) *drainFixture {
 	t.Helper()
-	g, person, token := operationTestDB(t)
+	installation := newID()
+	g, person, token := operationTestInstallation(t, installation)
 	g.idempotencyTTL = 24 * time.Hour
-	f := &drainFixture{g: g, person: person, token: token, entered: make(chan struct{}, 4), release: make(chan struct{}), done: make(chan error, 1)}
+	f := &drainFixture{g: g, installation: installation, person: person, token: token, entered: make(chan struct{}, 4), release: make(chan struct{}), done: make(chan error, 1)}
 	up := httptest.NewServer(http.HandlerFunc(f.provider))
 	t.Cleanup(up.Close)
 	if err := g.db.Update(t.Context(), func(s *state) error {
@@ -221,6 +223,7 @@ func (f *drainFixture) assertUncertain(t *testing.T, id string) {
 }
 
 func TestShutdownFinishesRequestsInFlight(t *testing.T) {
+	t.Parallel()
 	for name, stream := range map[string]bool{"body": false, "stream": true} {
 		t.Run(name, func(t *testing.T) {
 			f := newDrainFixture(t, 20*time.Second)
@@ -252,6 +255,7 @@ func TestShutdownFinishesRequestsInFlight(t *testing.T) {
 }
 
 func TestShutdownWindowLeavesRequestsUncertain(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, 300*time.Millisecond)
 	response := f.send(t.Context(), "slow", false)
 	await(t, f.entered, "provider request")
@@ -279,6 +283,7 @@ func TestShutdownWindowLeavesRequestsUncertain(t *testing.T) {
 }
 
 func TestShutdownReleasesQueuedRequests(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, 20*time.Second)
 	if err := f.g.db.Update(t.Context(), func(s *state) error {
 		cfg := &s.space(f.person.Workspace).Config
@@ -329,6 +334,7 @@ func TestShutdownReleasesQueuedRequests(t *testing.T) {
 }
 
 func TestShutdownReleasesRequestsInAdmission(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, 20*time.Second)
 	ctx := t.Context()
 	conn, err := pgx.Connect(ctx, os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL"))
@@ -341,8 +347,9 @@ func TestShutdownReleasesRequestsInAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
-	// Hold the installation rows so that admission waits for its transaction.
-	if _, err := tx.Exec(ctx, "SELECT 1 FROM delino_gateway_state FOR UPDATE"); err != nil {
+	// Hold the installation row so that admission waits for its transaction.
+	// The rows of other installations belong to tests that run at the same time.
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM delino_gateway_state WHERE installation=$1 FOR UPDATE", f.installation); err != nil {
 		t.Fatal(err)
 	}
 	response := f.send(ctx, "admitting", false)
@@ -378,6 +385,7 @@ func TestShutdownReleasesRequestsInAdmission(t *testing.T) {
 }
 
 func TestShutdownKeepsClientDisconnectCancellation(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, 20*time.Second)
 	ctx, disconnect := context.WithCancel(t.Context())
 	defer disconnect()
@@ -413,6 +421,7 @@ func TestShutdownKeepsClientDisconnectCancellation(t *testing.T) {
 // Shutdown does not track hijacked connections. The server must still record
 // their outcome before it returns.
 func TestShutdownRecordsOpenRealtimeSessions(t *testing.T) {
+	t.Parallel()
 	f := newDrainFixture(t, 300*time.Millisecond)
 	client, _, err := websocket.Dial(t.Context(), f.url+"/v1/realtime?model=coding", &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + f.token}}, Subprotocols: []string{"realtime"},

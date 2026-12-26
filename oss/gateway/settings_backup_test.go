@@ -16,6 +16,7 @@ import (
 )
 
 func TestPortableBalances(t *testing.T) {
+	t.Parallel()
 	var s state
 	now := time.Now().UTC()
 	limits := ledger.Limits{Windows: []ledger.Window{{Period: ledger.Daily, TimeZone: "UTC", Reset: "00:00", Amount: 100, Action: ledger.Block}}}
@@ -58,6 +59,7 @@ func TestPortableBalances(t *testing.T) {
 }
 
 func TestPortableGrants(t *testing.T) {
+	t.Parallel()
 	var s state
 	now := time.Now().UTC()
 	const password = "example-password"
@@ -120,6 +122,7 @@ func TestPortableGrants(t *testing.T) {
 // Inference records caller labels as sent, so every one of them must survive an
 // archive, including those that look like inline secrets.
 func TestBackupKeepsUsageLabels(t *testing.T) {
+	t.Parallel()
 	const page = "https://app.example.com/page"
 	for name, record := range map[string]metering.Record{
 		"query":         {Tags: map[string]string{"source": page + "?utm=1"}},
@@ -136,6 +139,7 @@ func TestBackupKeepsUsageLabels(t *testing.T) {
 		"untagged":      {},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			record.ID, record.Workspace, record.At = "r", "src", time.Unix(900, 0).UTC()
 			record.Usage = metering.Usage{Input: 10, Output: 5}
 			record.Price = metering.Price{InputUSD: "0.001", OutputUSD: "0.002"}

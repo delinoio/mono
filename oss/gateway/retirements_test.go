@@ -15,6 +15,7 @@ import (
 )
 
 func TestRetirementImpact(t *testing.T) {
+	t.Parallel()
 	var s state
 	now := time.Now().UTC()
 	owner, err := s.Identity.Bootstrap("owner@example.org", "example-password", now)

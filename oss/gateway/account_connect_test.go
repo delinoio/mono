@@ -22,6 +22,7 @@ import (
 )
 
 func TestConnectAccount(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	p.g.reference.current = catalog.EmbeddedReference()
 	in := func(extra map[string]any) map[string]any {
@@ -103,6 +104,7 @@ func TestConnectAccount(t *testing.T) {
 // More than one provider can have the base URL of a preset. A new one must not
 // move an account or prevent a new key for it.
 func TestReconnectKeepsTheProviders(t *testing.T) {
+	t.Parallel()
 	p := newPeople(t)
 	in := func(service, name string) map[string]any {
 		return map[string]any{"Service": service, "Name": name, "Pool": "mine", "Secret": "secret", "OwnAccount": true}
@@ -144,6 +146,7 @@ func TestReconnectKeepsTheProviders(t *testing.T) {
 }
 
 func TestManagedAccounts(t *testing.T) {
+	t.Parallel()
 	approved := func(url string) bool { return strings.HasPrefix(url, "https://opencode.ai/") }
 	p := newPeople(t)
 	p.g.approved = approved
@@ -267,6 +270,7 @@ func (p *accountPool) manage(t *testing.T, action string, in any) string {
 }
 
 func TestPooledRequests(t *testing.T) {
+	t.Parallel()
 	p, v := ownedPool(t, "one", "two")
 	v.refuse("one", http.StatusTooManyRequests)
 	if w, _ := p.chat(t); w.Code != 200 {
@@ -306,6 +310,7 @@ func TestPooledRequests(t *testing.T) {
 
 // The strategy of a pool prefers another account for the repeated request.
 func TestPooledJobReplay(t *testing.T) {
+	t.Parallel()
 	p, v := ownedPool(t, "one", "two")
 	const op = "/api/v1/videos"
 	p.manage(t, "provider.set", map[string]any{"Name": "chat", "RequiresKey": true, "BaseURL": v.URL + "/openai", "Operations": []string{op}})
@@ -356,6 +361,7 @@ func TestPooledJobReplay(t *testing.T) {
 
 // Another API base of the same account does not have the stored response.
 func TestPooledResourceStaysAtItsProvider(t *testing.T) {
+	t.Parallel()
 	p, v := ownedPool(t, "one")
 	const op = "/v1/responses"
 	for _, name := range []string{"first", "second"} {
@@ -397,6 +403,7 @@ func TestPooledResourceStaysAtItsProvider(t *testing.T) {
 // An owner change between admission and dispatch must stop the request. Run
 // with the race detector: many requests use the pool while its accounts change.
 func TestPoolChangesDuringRequests(t *testing.T) {
+	t.Parallel()
 	p, _ := ownedPool(t, "one", "two")
 	handler := p.g.handler(http.NotFoundHandler())
 	var wg sync.WaitGroup
