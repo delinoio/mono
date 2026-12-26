@@ -230,9 +230,20 @@ func TestDrainManualTopUpsWaitsForCommittedCharge(t *testing.T) {
 func TestDrainManualTopUpsReportsTimeout(t *testing.T) {
 	t.Parallel()
 	f, acct, hold := drainFixture(t)
-
-	topUpErr := make(chan error, 1)
-	go func() { topUpErr <- f.manualTopUp(acct, topUpKey) }()
+	// topUpDone is closed, not sent to, so the cleanup below can wait on it
+	// after the normal path already did.
+	var topUpErr error
+	topUpDone := make(chan struct{})
+	go func() {
+		defer close(topUpDone)
+		topUpErr = f.manualTopUp(acct, topUpKey)
+	}()
+	// Registered after the fixture, so it runs before the fake provider and
+	// the database close, also after a failed assertion below.
+	t.Cleanup(func() {
+		hold.releaseCharge()
+		waitDrainTestGoroutine(t, "the held CreateTopUp", topUpDone)
+	})
 	hold.waitStarted(t)
 
 	drainCtx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
@@ -246,9 +257,10 @@ func TestDrainManualTopUpsReportsTimeout(t *testing.T) {
 		t.Fatalf("CreateTopUp during the drain = %v, want unavailable", other)
 	}
 
-	close(hold.release)
-	if err := <-topUpErr; err != nil {
-		t.Fatalf("held CreateTopUp: %v", err)
+	hold.releaseCharge()
+	<-topUpDone
+	if topUpErr != nil {
+		t.Fatalf("held CreateTopUp: %v", topUpErr)
 	}
 	wantStatuses(t, "after the release", f.topUpStatuses(acct), "charged")
 	if err := f.s.DrainManualTopUps(context.Background()); err != nil {
