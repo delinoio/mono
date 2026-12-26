@@ -112,7 +112,7 @@ Construye la ruta a partir de la de tu propio ejecutable y pásasela a `command_
 
 Con el entorno de ejecución `tauri-runtime-cef`, los paquetes de Debian o RPM colocan tu ejecutable en `/usr/share/<product-name>`, pero el sidecar en `/usr/bin`. En ese caso, en Linux busca también el sidecar en `/usr/bin`.
 
-Instala cada paquete en un equipo con una instalación limpia y comprueba que aparezca la lista de agentes. Si la ruta es incorrecta, la aplicación muestra **BYOA no está instalado**.
+Instala cada paquete en un equipo con una instalación limpia y comprueba que aparezca la lista de agentes. Si la ruta es incorrecta, la aplicación muestra **BYOA is not installed**.
 
 ## Firma la aplicación
 
@@ -123,7 +123,7 @@ Instala cada paquete en un equipo con una instalación limpia y comprueba que ap
 
 BYOA no incluye ni instala ningún agente. Tienes estas opciones:
 
-- **El usuario instala el agente.** El componente de React `AgentSetup` muestra el comando de instalación oficial con un botón para copiarlo y otro para **Volver a comprobar**. No necesitas escribir código.
+- **El usuario instala el agente.** El componente de React `AgentSetup` muestra el comando de instalación oficial con un botón para copiarlo y el botón **Check again**. No necesitas escribir código.
 - **Tu aplicación instala el agente.** Ejecuta el instalador oficial del proveedor desde tu propia pantalla de configuración. Después, vuelve a consultar la lista de agentes.
 - **Conoces la ruta.** Especifica la ruta absoluta en `agent_path` dentro de la política. De este modo, BYOA no usará ninguna otra instalación de este agente.
 
@@ -135,7 +135,7 @@ Usa siempre el programa del proveedor sin modificar y lee primero [las condicion
 2. Actualiza los tres paquetes de npm a la vez. Siempre tienen la misma versión.
 3. Compila tu aplicación y prueba la lista de agentes, un inicio de sesión, una ejecución con una solicitud de permiso y una ejecución cancelada.
 
-El comando, el complemento y los paquetes de npm pueden tener versiones distintas. Son compatibles entre sí cuando usan la misma versión principal del protocolo. De lo contrario, la aplicación muestra **Es necesario actualizar BYOA**.
+El comando, el plugin y los paquetes de npm pueden tener versiones distintas. Son compatibles entre sí cuando usan la misma versión principal del protocolo. De lo contrario, la aplicación muestra **BYOA needs an update**.
 
 ## Próximos pasos
 

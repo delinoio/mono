@@ -199,8 +199,8 @@ Für ein Release sollten Sie [`byoa` mit Ihrer Anwendung ausliefern](/de/guide/b
 - Jede Verbindung hat einen eigenen `byoa`-Prozess. Die Verbindung gehört dem Webview, das sie geöffnet hat, und kann von keinem anderen Webview verwendet werden.
 - `ByoaProvider` öffnet eine Verbindung und schließt sie, wenn React den Provider entfernt.
 - Eine Verbindung wird auch geschlossen, wenn das Webview eine andere Seite lädt, wenn sein Fenster geschlossen wird oder wenn die Anwendung beendet wird.
-- Wenn eine Verbindung geschlossen wird, bricht `byoa` seine Ausführungen und Anmeldevorgänge ab, stoppt die Agenten und beendet sich. Beendet sich der Prozess nicht innerhalb von 30 Sekunden, erzwingt das Plugin seine Beendigung. Nach dem Beenden der Anwendung beendet sich `byoa` innerhalb von höchstens 25 Sekunden selbst.
-- Wenn `byoa` unerwartet beendet wird, schlagen die aktiven Ausführungen fehl und die React-Komponenten zeigen **BYOA wurde beendet** an. **Erneut prüfen** öffnet eine neue Verbindung. BYOA wiederholt eine Ausführung niemals von selbst.
+- Wenn eine Verbindung geschlossen wird, bricht `byoa` seine Ausführungen und Anmeldevorgänge ab, stoppt die Agenten und beendet sich. Beendet sich der Prozess nicht innerhalb von 30 Sekunden, erzwingt das Plugin seine Beendigung. Nach dem Beenden der Anwendung beendet sich `byoa` innerhalb von 25 Sekunden selbst.
+- Wenn `byoa` unerwartet beendet wird, schlagen die aktiven Ausführungen fehl und die React-Komponenten zeigen **BYOA stopped** an. **Check again** öffnet eine neue Verbindung. BYOA wiederholt eine Ausführung niemals von selbst.
 
 ## Protokolle {#logs}
 
@@ -218,5 +218,5 @@ Fügen Sie `tracing-subscriber = "0.3"` zu den Abhängigkeiten hinzu. Die Ereign
 
 ## Nächste Schritte
 
-- [Anwendung ausliefern](/de/guide/byoa/distribution) zeigt, wie Sie `byoa` zu Ihren Installationsprogrammen hinzufügen.
+- [Ihre Anwendung ausliefern](/de/guide/byoa/distribution) zeigt, wie Sie `byoa` zu Ihren Installationsprogrammen hinzufügen.
 - [React-Komponenten](/de/guide/byoa/react-components) beschreibt die Benutzeroberfläche.

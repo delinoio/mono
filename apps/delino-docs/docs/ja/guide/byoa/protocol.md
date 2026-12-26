@@ -14,7 +14,7 @@ byoa serve --stdio --allow-dir /home/user/project
 - `--allow-auto-approve` は、自動承認での実行を許可します。
 - `--agent-path <agent>=<path>` は、エージェントの実行ファイルを指定します。
 
-これらの引数がポリシーを定めます。どのメッセージでも変更できません。信頼できないコードにこれらの引数を選択させないでください。
+これらの引数がポリシーを定めます。どのメッセージを使っても変更できません。信頼できないコードにこれらの引数を選択させないでください。
 
 `byoa` は標準出力にメッセージのみを書き込みます。ログは標準エラー出力に、1 行につき 1 つの JSON オブジェクトとして出力されます。バッファーがいっぱいにならないように、標準エラー出力を読み取るか破棄してください。
 
@@ -98,7 +98,7 @@ byoa serve --stdio --allow-dir /home/user/project
 | `reasoningChunk`     | 推論の `textId` と `text`。                                                                                          |
 | `toolCall`           | ツール呼び出しの現在の状態全体。同じ `toolCallId` を持つ以前の状態を置き換えます。                                   |
 | `permissionRequest`  | `permissionRequestId`、`toolCall`、`reason`、`options`。`optionId` を 1 つ指定して `answerPermission` を送信します。 |
-| `permissionResolved` | 許可リクエストは終了しました。回答なしで終了した場合、`optionId` は省略されます。                                    |
+| `permissionResolved` | 権限リクエストは終了しました。回答なしで終了した場合、`optionId` は省略されます。                                    |
 
 `toolCall` には `toolCallId`、`title`、`kind`、`status`、`command`、`paths`、`diffs`（`path` と `unifiedDiff`）、`output`、`truncated` が含まれます。
 
@@ -141,15 +141,15 @@ interface TransportConnection {
 ```
 
 - 接続を開けない場合は、`TransportError` で `connect` を拒否し、ハンドラーを呼び出さないでください。
-- 開いた接続ごとに `onClose` を必ず 1 回だけ呼び出します。その後はメッセージを送信しないでください。
+- 開いた接続ごとに `onClose` を必ず 1 回だけ呼び出します。その後はメッセージを渡さないでください。
 - 接続が閉じている場合は `send` を拒否します。
 
-| `TransportCloseReason` | 使用する状況                             | `AgentSetup` の表示                   |
-| ---------------------- | ---------------------------------------- | ------------------------------------- |
-| `CommandNotFound`      | `byoa` の実行ファイルが見つからない。    | **BYOA がインストールされていません** |
-| `StartFailed`          | `byoa` が起動しなかった。                | **BYOA が停止しました**               |
-| `UnexpectedExit`       | コードで閉じていないのに接続が終了した。 | **BYOA が停止しました**               |
-| `Closed`               | コードが `close` を呼び出した。          | 表示なし                              |
+| `TransportCloseReason` | 使用する状況                             | `AgentSetup` の表示       |
+| ---------------------- | ---------------------------------------- | ------------------------- |
+| `CommandNotFound`      | `byoa` の実行ファイルが見つからない。    | **BYOA is not installed** |
+| `StartFailed`          | `byoa` が起動しなかった。                | **BYOA stopped**          |
+| `UnexpectedExit`       | コードで閉じていないのに接続が終了した。 | **BYOA stopped**          |
+| `Closed`               | コードが `close` を呼び出した。          | 表示なし                  |
 
 ### Node.js の例
 
@@ -239,7 +239,7 @@ export function createStdioTransport(
 }
 ```
 
-次のプログラムは、React を使わずにトランスポートを使用します。Codex の応答を出力し、すべての許可リクエストを拒否します。
+次のプログラムは、React を使わずにトランスポートを使用します。Codex の応答を出力し、すべての権限リクエストを拒否します。
 
 ```ts
 import { create, type MessageInitShape } from "@bufbuild/protobuf";

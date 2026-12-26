@@ -8,7 +8,7 @@ O pacote `@delino/byoa-react` tem dois componentes completos: `AgentSetup` lista
 npm install @delino/byoa-react
 ```
 
-O pacote requer o React 19. Ele não depende do Tauri. Você fornece uma conexão, por exemplo, `createTauriTransport()` do pacote `@delino/byoa-tauri`.
+O pacote requer o React 19 e não depende do Tauri. Você fornece uma conexão, por exemplo, `createTauriTransport()` do pacote `@delino/byoa-tauri`.
 
 Importe os estilos uma única vez:
 
@@ -81,25 +81,25 @@ export function AgentSettings() {
 | --------------- | -------------------------- | -------------------------------------------------------------------------- |
 | `value`         | `AgentId`                  | O agente selecionado. Sem essa propriedade, o componente mantém a seleção. |
 | `defaultValue`  | `AgentId`                  | A seleção inicial, quando você não define `value`.                         |
-| `onValueChange` | `(agent: AgentId) => void` | O usuário selecionou um agente.                                            |
+| `onValueChange` | `(agent: AgentId) => void` | Chamada quando o usuário seleciona um agente.                              |
 | `className`     | `string`                   | Uma classe adicional para o elemento raiz.                                 |
 
 `AgentId` é uma enumeração com os valores `CODEX`, `CLAUDE_CODE`, `GROK`, `ANTIGRAVITY` e `OPENCODE`. O BYOA não armazena a seleção. Quando um agente selecionado deixa de estar pronto para uso, `value` não muda, mas o componente não exibe nenhum botão selecionado.
 
 ### O que o usuário vê
 
-| Estado do agente   | Texto                                                                         | Controles                                                                                             |
-| ------------------ | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Pronto             | O plano e a conta, `Subscription`, `API key` ou `Ready`                       | O botão de opção. **Sair** para Codex, Grok e Antigravity.                                            |
-| Não instalado      | Não instalado                                                                 | **Configurar** exibe o comando de instalação, **Copiar** e **Verificar novamente**.                   |
-| Desatualizado      | A versão 0.150.0 é muito antiga. Atualize para a versão 0.160.0 ou posterior. | **Atualizar** exibe o comando de atualização.                                                         |
-| Desconectado       | Login não efetuado                                                            | **Entrar** inicia o login. Para o Claude Code, exibe o comando `claude auth login`.                   |
-| Login em andamento | Aguardando seu login                                                          | **Abrir página de login**, **Cancelar** e, no caso de login com código, o código e **Copiar código**. |
-| Desconhecido       | O estado do login é desconhecido                                              | Nenhum. **Verificar novamente**, no topo da lista, consulta o estado outra vez.                       |
+| Estado do agente   | Texto                                                   | Controles                                                                                 |
+| ------------------ | ------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Pronto             | O plano e a conta, `Subscription`, `API key` ou `Ready` | O botão de opção. **Log out** para Codex, Grok e Antigravity.                             |
+| Não instalado      | Not installed                                           | **Set up** exibe o comando de instalação, **Copy** e **Check again**.                     |
+| Desatualizado      | Version 0.150.0 is too old. Update to 0.160.0 or later. | **Update** exibe o comando de atualização.                                                |
+| Desconectado       | Not logged in                                           | **Log in** inicia o login. Para o Claude Code, exibe o comando `claude auth login`.       |
+| Login em andamento | Waiting for your login                                  | **Open login page**, **Cancel** e, no caso de login com código, o código e **Copy code**. |
+| Desconhecido       | The login state is unknown                              | Nenhum. **Check again**, no topo da lista, consulta o estado outra vez.                   |
 
-- **Sair** primeiro explica que a sessão também será encerrada no terminal e em outros aplicativos. O usuário deve confirmar a ação ou selecionar **Manter minha sessão**.
-- O componente não é atualizado automaticamente quando o usuário instala um agente ou faz login nele pelo terminal. O usuário deve selecionar **Verificar novamente**.
-- Quando há um problema com o próprio `byoa`, o componente exibe o problema no lugar da lista: **O BYOA não está instalado**, **O BYOA precisa de uma atualização** ou **O BYOA parou**.
+- **Log out** primeiro explica que a sessão também será encerrada no terminal e em outros aplicativos. O usuário deve confirmar a ação ou selecionar **Keep me logged in**.
+- O componente não é atualizado automaticamente quando o usuário instala um agente ou faz login nele pelo terminal. O usuário deve selecionar **Check again**.
+- Quando há um problema com o próprio `byoa`, o componente exibe o problema no lugar da lista: **BYOA is not installed**, **BYOA needs an update** ou **BYOA stopped**.
 
 ## RunView
 
@@ -144,10 +144,10 @@ export function Explain({
 
 O componente exibe os seguintes elementos:
 
-- O texto do agente e seu raciocínio em uma seção recolhida chamada **Raciocínio**.
+- O texto do agente e seu raciocínio em uma seção recolhida chamada **Reasoning**.
 - Cada chamada de ferramenta com seu status, suas alterações e sua saída. Os caminhos dentro do diretório de trabalho são relativos.
 - Cada solicitação de permissão pendente, com o comando ou os arquivos, as alterações, o motivo e as opções do agente. A solicitação desaparece após a resposta.
-- O status da execução, uma explicação em caso de falha e **Parar** enquanto a execução está ativa.
+- O status da execução, uma explicação em caso de falha e **Stop** enquanto a execução está ativa.
 
 **Aviso:** O texto de um agente não é confiável. Ele pode conter conteúdo de arquivos e páginas da Web. Se você usar `renderMessage` com Markdown, não permita HTML bruto ou faça a sanitização do resultado.
 
@@ -160,5 +160,5 @@ O componente exibe os seguintes elementos:
 
 ## Próximas etapas
 
-- [Hooks do React](/pt-BR/guide/byoa/react-hooks) fornece o mesmo estado sem marcação.
-- [Estilos e texto](/pt-BR/guide/byoa/customization) permite alterar a aparência e o idioma.
+- [Hooks do React](/pt-BR/guide/byoa/react-hooks) fornecem o mesmo estado sem marcação.
+- [Estilos e textos](/pt-BR/guide/byoa/customization) explica como alterar a aparência e o idioma.

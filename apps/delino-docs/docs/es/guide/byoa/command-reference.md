@@ -114,6 +114,6 @@ La primera vez que pulsas Ctrl+C, se detiene el agente y luego `byoa`. Si lo pul
 | `NO_COLOR` | Si no está vacía, `byoa run` muestra la salida sin colores. |
 | `PATH`     | El primer lugar donde `byoa` busca los agentes.             |
 
-`byoa` no tiene archivo de configuración ni variables propias. Pasa todo su entorno al agente, por lo que una variable del agente, como `ANTHROPIC_API_KEY`, también funciona durante una ejecución. A `PATH` añade el directorio del agente y los [directorios de instalación habituales](/es/guide/byoa/agents#search).
+`byoa` no tiene archivo de configuración ni variables propias. Pasa todo su entorno al agente, por lo que una variable del agente, como `ANTHROPIC_API_KEY`, también funciona durante una ejecución. Además, añade a `PATH` el directorio del agente y los [directorios de instalación habituales](/es/guide/byoa/agents#search).
 
-BYOA establece las variables `OPENCODE_PERMISSION` u `OPENCODE_CONFIG_CONTENT` para [OpenCode](/es/guide/byoa/agents#opencode).
+BYOA establece la variable `OPENCODE_PERMISSION` u `OPENCODE_CONFIG_CONTENT` para [OpenCode](/es/guide/byoa/agents#opencode).

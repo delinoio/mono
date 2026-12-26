@@ -93,7 +93,7 @@ lipo -create -output my-app-byoa-universal-apple-darwin \
 }
 ```
 
-许可证文件不可省略。包含 `byoa` 的应用还必须包含 `LICENSE`、`NOTICE`、`GO-LICENSE` 和 `THIRD-PARTY-LICENSES.txt`。
+许可证文件是必需的。包含 `byoa` 的应用还必须包含 `LICENSE`、`NOTICE`、`GO-LICENSE` 和 `THIRD-PARTY-LICENSES.txt`。
 
 如果缺少目标平台的可执行文件，`tauri build` 和 `cargo build` 都会失败。
 
@@ -110,9 +110,9 @@ Tauri 会将边车程序放在应用可执行文件所在的目录中，并从�
 
 根据应用自身的可执行文件路径构造边车程序路径，并将其传给 `command_path`，具体请参阅 [Tauri 示例](/zh-Hans/guide/byoa/tauri#set-the-policy)。
 
-使用 `tauri-runtime-cef` 运行时时，Debian 或 RPM 软件包会将应用的可执行文件放在 `/usr/share/<product-name>` 中，而将边车程序放在 `/usr/bin` 中。因此在这种情况下，在 Linux 上还要到 `/usr/bin` 中查找边车程序。
+如果使用 `tauri-runtime-cef` 运行时，Debian 或 RPM 软件包会将应用的可执行文件放在 `/usr/share/<product-name>` 中，而将边车程序放在 `/usr/bin` 中。因此在这种情况下，在 Linux 上还要到 `/usr/bin` 中查找边车程序。
 
-在干净的机器上安装每个应用包，并检查智能体列表是否显示。如果路径不正确，应用会显示 **未安装 BYOA**。
+在干净的机器上安装每个应用包，并检查智能体列表是否显示。如果路径不正确，应用会显示 **BYOA is not installed**。
 
 ## 为应用签名
 
@@ -123,7 +123,7 @@ Tauri 会将边车程序放在应用可执行文件所在的目录中，并从�
 
 BYOA 不包含智能体，也不会安装智能体。你可以选择以下方式：
 
-- **由用户安装智能体。** React 组件 `AgentSetup` 会显示官方安装命令，并提供复制按钮和**重新检查**按钮。你无需编写代码。
+- **由用户安装智能体。** React 组件 `AgentSetup` 会显示官方安装命令，并提供复制按钮和 **Check again** 按钮。你无需编写代码。
 - **由应用安装智能体。** 在自己的设置界面中运行供应商的官方安装程序，然后重新获取智能体列表。
 - **已知智能体路径。** 在策略中将绝对路径传给 `agent_path`。这样，BYOA 就不会使用该智能体的其他安装副本。
 
@@ -135,7 +135,7 @@ BYOA 不包含智能体，也不会安装智能体。你可以选择以下方式
 2. 同时更新三个 npm 包。它们的版本号始终相同。
 3. 构建应用，并测试智能体列表、登录、包含权限请求的运行以及取消运行。
 
-命令行程序、插件和 npm 包的版本号可以不同。只要它们使用的协议主版本号相同，就能协同工作。如果协议主版本号不同，应用会显示 **BYOA 需要更新**。
+命令行程序、插件和 npm 包的版本号可以不同。只要它们使用的协议主版本号相同，就能协同工作。如果协议主版本号不同，应用会显示 **BYOA needs an update**。
 
 ## 后续步骤
 

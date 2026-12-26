@@ -141,15 +141,15 @@ interface TransportConnection {
 ```
 
 - Si no se puede abrir la conexión, rechaza `connect` con un `TransportError` y no llames a ningún controlador.
-- Llama a `onClose` exactamente una vez por cada conexión abierta. No envíes ningún mensaje después.
+- Llama a `onClose` exactamente una vez por cada conexión abierta. No entregues ningún mensaje después.
 - Rechaza `send` cuando la conexión esté cerrada.
 
-| `TransportCloseReason` | Cuándo usarlo                                      | Qué muestra `AgentSetup`   |
-| ---------------------- | -------------------------------------------------- | -------------------------- |
-| `CommandNotFound`      | No se encuentra el ejecutable de `byoa`.           | **BYOA no está instalado** |
-| `StartFailed`          | `byoa` no se ha iniciado.                          | **BYOA se ha detenido**    |
-| `UnexpectedExit`       | La conexión ha terminado sin que la hayas cerrado. | **BYOA se ha detenido**    |
-| `Closed`               | Tu código ha llamado a `close`.                    | Nada                       |
+| `TransportCloseReason` | Cuándo usarlo                                      | Qué muestra `AgentSetup`  |
+| ---------------------- | -------------------------------------------------- | ------------------------- |
+| `CommandNotFound`      | No se encuentra el ejecutable de `byoa`.           | **BYOA is not installed** |
+| `StartFailed`          | `byoa` no se ha iniciado.                          | **BYOA stopped**          |
+| `UnexpectedExit`       | La conexión ha terminado sin que la hayas cerrado. | **BYOA stopped**          |
+| `Closed`               | Tu código ha llamado a `close`.                    | Nada                      |
 
 ### Ejemplo para Node.js
 

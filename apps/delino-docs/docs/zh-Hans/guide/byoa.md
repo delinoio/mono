@@ -1,14 +1,14 @@
 # BYOA
 
-Delino 推出的 BYOA（“Bring Your Own Agent”，即“自带智能体”）让桌面应用能够使用用户已有的登录凭据和订阅套餐，运行用户已有的编程智能体。它支持 Codex、Claude Code、Grok Build、Antigravity CLI 和 OpenCode。
+Delino 推出的 BYOA（“Bring Your Own Agent”，即“自带智能体”）让桌面应用能够使用用户自己的登录状态和订阅套餐，运行用户已有的编程智能体。它支持 Codex、Claude Code、Grok Build、Antigravity CLI 和 OpenCode。
 
-BYOA 本身不是智能体。它不调用模型，没有工具，也没有智能体循环。它会查找已安装的智能体程序，启动程序，将其消息转换为统一的协议格式，并将其权限请求转交给用户。
+BYOA 本身不是智能体。它不调用模型，没有工具，也没有智能体循环。它会查找已安装的智能体程序，启动该程序，把它的消息转换为统一的协议格式，并把它的权限请求转交给用户。
 
 ## 适用人群
 
 - **应用开发者：** 无需自备智能体、模型账号或 API 密钥，即可为 Tauri 桌面应用添加编程智能体。
-- **终端用户：** 只需使用一个 `byoa` 命令，即可查看、登录和运行本机上的智能体。
-- **Go 和 TypeScript 开发者：** 通过协议或 Go 包，在自己的程序中控制智能体。
+- **在终端中工作的用户：** 只需一个 `byoa` 命令，即可查看、登录和运行本机上的智能体。
+- **Go 和 TypeScript 开发者：** 在自己的程序中使用协议或 Go 包控制智能体。
 
 ## 组成部分
 
@@ -64,13 +64,13 @@ BYOA 与 OpenAI、Anthropic、xAI、Google 或 OpenCode 项目均无关联。
 | 安装 `byoa` 并在终端中使用                     | [命令行](/zh-Hans/guide/byoa/command-line)         |
 | 了解各智能体的要求和允许的操作                 | [支持的智能体](/zh-Hans/guide/byoa/agents)         |
 | 添加插件并设置策略                             | [Tauri 集成](/zh-Hans/guide/byoa/tauri)            |
-| 将 `byoa` 打包到安装程序中                     | [分发应用](/zh-Hans/guide/byoa/distribution)       |
+| 将 `byoa` 打包到安装程序中                     | [发布应用](/zh-Hans/guide/byoa/distribution)       |
 | 使用完整组件                                   | [React 组件](/zh-Hans/guide/byoa/react-components) |
 | 构建自己的界面                                 | [React Hook](/zh-Hans/guide/byoa/react-hooks)      |
 | 更改颜色、文本或标记                           | [样式和文本](/zh-Hans/guide/byoa/customization)    |
 | 处理权限、取消操作和会话                       | [运行与权限](/zh-Hans/guide/byoa/runs)             |
-| 不使用 Tauri 编写客户端或连接                  | [协议与传输](/zh-Hans/guide/byoa/protocol)         |
+| 不使用 Tauri 编写客户端或连接                  | [协议和传输](/zh-Hans/guide/byoa/protocol)         |
 | 从 Go 程序运行智能体                           | [Go 包](/zh-Hans/guide/byoa/go)                    |
-| 查阅命令或标志                                 | [命令参考](/zh-Hans/guide/byoa/command-reference)  |
+| 查阅命令或选项                                 | [命令参考](/zh-Hans/guide/byoa/command-reference)  |
 | 了解哪些数据会被存储，哪些数据会发送到本机之外 | [安全与数据](/zh-Hans/guide/byoa/security)         |
-| 查找错误原因                                   | [故障排除](/zh-Hans/guide/byoa/troubleshooting)    |
+| 查找错误原因                                   | [故障排查](/zh-Hans/guide/byoa/troubleshooting)    |

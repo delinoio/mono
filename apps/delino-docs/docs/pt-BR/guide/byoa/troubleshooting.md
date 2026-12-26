@@ -1,6 +1,6 @@
 # Solução de problemas
 
-Encontre o texto ou o código de erro que você vê e consulte a causa e a solução.
+Procure o texto ou o código de erro exibido e consulte a causa e a solução.
 
 ## Verificações iniciais
 
@@ -8,11 +8,11 @@ Encontre o texto ou o código de erro que você vê e consulte a causa e a solu�
 2. Inicie o próprio agente, por exemplo, `claude` ou `codex`, e envie um prompt curto. Se isso falhar, o problema está no agente.
 3. Em um aplicativo, consulte o [log do plugin](/pt-BR/guide/byoa/tauri#logs).
 
-Se o agente funcionar no terminal, mas não no aplicativo, é provável que o aplicativo use outro `PATH`. Consulte [O agente está no estado "Não instalado"](#not-found-in-application).
+Se o agente funcionar no terminal, mas não no aplicativo, é provável que o aplicativo use outro `PATH`. Consulte [O agente está no estado "Not installed"](#not-found-in-application).
 
 ## Mensagens no aplicativo
 
-### O BYOA não está instalado
+### BYOA is not installed (o BYOA não está instalado)
 
 O plugin não encontrou o executável `byoa`. O log contém o evento `byoa_command_not_found`.
 
@@ -20,13 +20,13 @@ O plugin não encontrou o executável `byoa`. O log contém o evento `byoa_comma
 - Verifique se `externalBin` em `tauri.conf.json` contém o nome do seu sidecar e se o código Rust usa o mesmo nome, com `.exe` no Windows.
 - Se você não definiu `command_path`, instale o `byoa` em um [diretório em que o plugin faz a busca](/pt-BR/guide/byoa/tauri#search).
 
-### O BYOA precisa de uma atualização
+### BYOA needs an update (o BYOA precisa de uma atualização)
 
 O `byoa` e o `@delino/byoa-react` usam versões principais diferentes do protocolo. Atualize o `byoa`, o plugin e os pacotes npm para a versão atual. Se você distribui o `byoa` com o aplicativo, verifique se `command_path` aponta para esse arquivo e não para uma instalação antiga.
 
-### O BYOA parou
+### BYOA stopped (o BYOA parou)
 
-O `byoa` não iniciou ou foi encerrado. Selecione **Verificar novamente** para iniciá-lo de novo. Se a mensagem reaparecer, verifique se a causa é uma das seguintes:
+O `byoa` não iniciou ou foi encerrado. Selecione **Check again** para iniciá-lo de novo. Se a mensagem reaparecer, verifique se a causa é uma das seguintes:
 
 - **Um diretório permitido não existe.** Nesse caso, `byoa serve` é encerrado imediatamente com a mensagem `permitted directory: the directory does not exist`. Crie o diretório ou permita apenas diretórios existentes.
 - **O caminho de um diretório permitido não é absoluto.** A mensagem é `permitted directory: the path is not absolute`.
@@ -36,28 +36,28 @@ O `byoa` não iniciou ou foi encerrado. Selecione **Verificar novamente** para i
 
 O log contém a mensagem do `byoa`. Você também pode executar o mesmo comando em um terminal: `byoa serve --stdio --allow-dir <directory>`.
 
-### O agente está no estado "Não instalado" {#not-found-in-application}
+### O agente está no estado "Not installed" {#not-found-in-application}
 
 O programa não está em nenhum dos [locais em que o `byoa` faz a busca](/pt-BR/guide/byoa/agents#search). No macOS, um aplicativo de desktop não recebe o `PATH` do seu shell.
 
 - Execute `command -v codex` em um terminal, usando o nome do programa do seu agente. Se o diretório não estiver na lista, instale o agente com o instalador oficial ou defina o caminho com `agent_path`.
-- O caminho definido com `agent_path` ou `--agent-path` deve ser absoluto. Se estiver incorreto, o `byoa` informa que o agente está "não instalado" e não procura em outro local.
+- O caminho definido com `agent_path` ou `--agent-path` deve ser absoluto. Se estiver incorreto, o `byoa` informa "not installed" e não procura em outro local.
 
-### A versão ... é muito antiga
+### Version ... is too old (a versão é muito antiga)
 
-Execute o [comando de atualização do agente](/pt-BR/guide/byoa/agents#install) e selecione **Verificar novamente**. Se houver duas instalações, o `byoa` usa a primeira que aparece em `PATH`. Atualize essa instalação ou selecione a outra com `agent_path`.
+Execute o [comando de atualização do agente](/pt-BR/guide/byoa/agents#install) e selecione **Check again**. Se houver duas instalações, o `byoa` usa a primeira que aparece em `PATH`. Atualize essa instalação ou selecione a outra com `agent_path`.
 
-### O agente indica que você não fez login, embora já tenha feito
+### Aparece "Not logged in", embora você já tenha feito login
 
-- Selecione **Verificar novamente**. A lista não é atualizada automaticamente.
+- Selecione **Check again**. A lista não é atualizada automaticamente.
 - Verifique se você fez login na mesma instalação e com a mesma conta de usuário do sistema operacional.
 - Uma variável de ambiente do seu shell, como uma chave de API ou um diretório de configuração alternativo, não fica disponível para um aplicativo iniciado pela área de trabalho.
 
-### O estado do login é desconhecido
+### The login state is unknown (o estado do login é desconhecido)
 
-O agente não respondeu à consulta sobre o login a tempo ou forneceu uma resposta que o `byoa` não consegue ler. Inicie o próprio agente e conclua a configuração inicial. Depois, selecione **Verificar novamente**.
+O agente não respondeu à consulta sobre o login a tempo ou forneceu uma resposta que o `byoa` não consegue ler. Inicie o próprio agente e conclua a configuração inicial. Depois, selecione **Check again**.
 
-### A opção Abrir página de login não faz nada
+### Open login page não faz nada
 
 Em uma janela do Tauri, `window.open` não tem efeito. Passe `openUrl` para `ByoaProvider`, usando, por exemplo, a função de `@tauri-apps/plugin-opener`, e adicione a permissão `opener:default`. O BYOA abre apenas páginas `https`.
 

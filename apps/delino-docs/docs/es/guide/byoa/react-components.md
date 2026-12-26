@@ -8,7 +8,7 @@ El paquete `@delino/byoa-react` incluye dos componentes completos: `AgentSetup` 
 npm install @delino/byoa-react
 ```
 
-El paquete necesita React 19. No depende de Tauri. Debes proporcionarle una conexión, por ejemplo, `createTauriTransport()` de `@delino/byoa-tauri`.
+El paquete necesita React 19 y no depende de Tauri. Debes proporcionarle una conexión, por ejemplo, `createTauriTransport()` de `@delino/byoa-tauri`.
 
 Importa los estilos una sola vez:
 
@@ -88,18 +88,18 @@ export function AgentSettings() {
 
 ### Lo que ve el usuario
 
-| Estado del agente         | Texto                                                                                | Controles                                                                                                               |
-| ------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| Listo                     | El plan y la cuenta, `Subscription`, `API key` o `Ready`                             | El botón de opción. **Cerrar sesión** para Codex, Grok y Antigravity.                                                   |
-| No instalado              | No instalado                                                                         | **Configurar** muestra el comando de instalación, **Copiar** y **Volver a comprobar**.                                  |
-| Versión obsoleta          | La versión 0.150.0 es demasiado antigua. Actualiza a la versión 0.160.0 o posterior. | **Actualizar** muestra el comando de actualización.                                                                     |
-| Sesión cerrada            | No se ha iniciado sesión                                                             | **Iniciar sesión** inicia el proceso de inicio de sesión. Para Claude Code, muestra el comando `claude auth login`.     |
-| Inicio de sesión en curso | Esperando a que inicies sesión                                                       | **Abrir página de inicio de sesión**, **Cancelar** y, si se inicia sesión con un código, el código y **Copiar código**. |
-| Desconocido               | Se desconoce el estado de la sesión                                                  | Ninguno. **Volver a comprobar**, en la parte superior de la lista, vuelve a consultar el estado.                        |
+| Estado del agente         | Texto                                                    | Controles                                                                                                   |
+| ------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Listo                     | El plan y la cuenta, `Subscription`, `API key` o `Ready` | El botón de opción. **Log out** para Codex, Grok y Antigravity.                                             |
+| No instalado              | Not installed                                            | **Set up** muestra el comando de instalación, **Copy** y **Check again**.                                   |
+| Versión obsoleta          | Version 0.150.0 is too old. Update to 0.160.0 or later.  | **Update** muestra el comando de actualización.                                                             |
+| Sesión cerrada            | Not logged in                                            | **Log in** inicia el proceso de inicio de sesión. Para Claude Code, muestra el comando `claude auth login`. |
+| Inicio de sesión en curso | Waiting for your login                                   | **Open login page**, **Cancel** y, si se inicia sesión con un código, el código y **Copy code**.            |
+| Desconocido               | The login state is unknown                               | Ninguno. **Check again**, en la parte superior de la lista, vuelve a consultar el estado.                   |
 
-- **Cerrar sesión** primero explica que la sesión también se cerrará en la terminal y en otras aplicaciones. El usuario debe confirmarlo o seleccionar **Mantener la sesión iniciada**.
-- El componente no se actualiza automáticamente cuando el usuario instala un agente o inicia sesión en él desde una terminal. El usuario debe seleccionar **Volver a comprobar**.
-- Cuando el propio `byoa` tiene un problema, el componente muestra el problema en lugar de la lista: **BYOA no está instalado**, **BYOA necesita una actualización** o **BYOA se ha detenido**.
+- **Log out** primero explica que la sesión también se cerrará en la terminal y en otras aplicaciones. El usuario debe confirmarlo o seleccionar **Keep me logged in**.
+- El componente no se actualiza automáticamente cuando el usuario instala un agente o inicia sesión en él desde una terminal. El usuario debe seleccionar **Check again**.
+- Cuando el propio `byoa` tiene un problema, el componente muestra el problema en lugar de la lista: **BYOA is not installed**, **BYOA needs an update** o **BYOA stopped**.
 
 ## RunView
 
@@ -144,10 +144,10 @@ export function Explain({
 
 Muestra los siguientes elementos:
 
-- El texto del agente y su razonamiento en una sección contraída titulada **Razonamiento**.
+- El texto del agente y su razonamiento en una sección contraída titulada **Reasoning**.
 - Cada llamada a una herramienta con su estado, sus cambios y su salida. Las rutas dentro del directorio de trabajo son relativas.
 - Cada solicitud de permiso pendiente, con el comando o los archivos, los cambios, el motivo y las opciones que ofrece el agente. La solicitud desaparece cuando se responde.
-- El estado de la ejecución, una explicación si la ejecución falla y el botón **Detener** mientras la ejecución está activa.
+- El estado de la ejecución, una explicación si la ejecución falla y el botón **Stop** mientras la ejecución está activa.
 
 **Advertencia:** El texto de un agente no es de confianza. Puede incluir contenido de archivos y páginas web. Si usas `renderMessage` con Markdown, no permitas HTML sin procesar o sanea el resultado.
 
@@ -160,5 +160,5 @@ Muestra los siguientes elementos:
 
 ## Próximos pasos
 
-- [Hooks de React](/es/guide/byoa/react-hooks) proporciona el mismo estado sin marcado.
-- [Estilos y texto](/es/guide/byoa/customization) permite cambiar la apariencia y el idioma.
+- [Hooks de React](/es/guide/byoa/react-hooks) proporcionan el mismo estado sin marcado.
+- [Estilos y texto](/es/guide/byoa/customization) explica cómo cambiar la apariencia y el idioma.

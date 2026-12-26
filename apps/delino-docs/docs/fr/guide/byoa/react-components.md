@@ -1,6 +1,6 @@
 # Composants React
 
-Le package `@delino/byoa-react` propose deux composants complets : `AgentSetup` répertorie les agents et guide l’utilisateur jusqu’à ce qu’un agent soit prêt, et `RunView` affiche une exécution. Les deux nécessitent `ByoaProvider`.
+Le paquet `@delino/byoa-react` propose deux composants complets : `AgentSetup` répertorie les agents et guide l’utilisateur jusqu’à ce qu’un agent soit prêt, et `RunView` affiche une exécution. Les deux nécessitent `ByoaProvider`.
 
 ## Installation
 
@@ -8,7 +8,7 @@ Le package `@delino/byoa-react` propose deux composants complets : `AgentSetup` 
 npm install @delino/byoa-react
 ```
 
-Le package nécessite React 19. Il ne dépend pas de Tauri. Vous lui fournissez une connexion, par exemple `createTauriTransport()` de `@delino/byoa-tauri`.
+Le paquet nécessite React 19 et ne dépend pas de Tauri. Vous lui fournissez une connexion, par exemple `createTauriTransport()` de `@delino/byoa-tauri`.
 
 Importez les styles une seule fois :
 
@@ -88,22 +88,22 @@ export function AgentSettings() {
 
 ### Ce que voit l’utilisateur
 
-| État de l’agent       | Texte                                                                            | Commandes                                                                                                    |
-| --------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Prêt                  | Le forfait et le compte, `Subscription`, `API key` ou `Ready`                    | Le bouton radio. **Se déconnecter** pour Codex, Grok et Antigravity.                                         |
-| Non installé          | Non installé                                                                     | **Configurer** affiche la commande d’installation, **Copier** et **Vérifier à nouveau**.                     |
-| Version trop ancienne | La version 0.150.0 est trop ancienne. Passez à la version 0.160.0 ou ultérieure. | **Mettre à jour** affiche la commande de mise à jour.                                                        |
-| Déconnecté            | Non connecté                                                                     | **Se connecter** lance la connexion. Pour Claude Code, ce bouton affiche la commande `claude auth login`.    |
-| Connexion en cours    | En attente de votre connexion                                                    | **Ouvrir la page de connexion**, **Annuler** et, pour une connexion par code, le code et **Copier le code**. |
-| Inconnu               | L’état de la connexion est inconnu                                               | Aucune. **Vérifier à nouveau**, en haut de la liste, permet de consulter à nouveau l’état.                   |
+| État de l’agent       | Texte                                                         | Commandes                                                                                           |
+| --------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Prêt                  | Le forfait et le compte, `Subscription`, `API key` ou `Ready` | Le bouton radio. **Log out** pour Codex, Grok et Antigravity.                                       |
+| Non installé          | Not installed                                                 | **Set up** affiche la commande d’installation, **Copy** et **Check again**.                         |
+| Version trop ancienne | Version 0.150.0 is too old. Update to 0.160.0 or later.       | **Update** affiche la commande de mise à jour.                                                      |
+| Déconnecté            | Not logged in                                                 | **Log in** lance la connexion. Pour Claude Code, ce bouton affiche la commande `claude auth login`. |
+| Connexion en cours    | Waiting for your login                                        | **Open login page**, **Cancel** et, pour une connexion par code, le code et **Copy code**.          |
+| Inconnu               | The login state is unknown                                    | Aucune. **Check again**, en haut de la liste, permet de consulter à nouveau l’état.                 |
 
-- **Se déconnecter** indique d’abord que la déconnexion s’applique aussi au terminal et aux autres applications. L’utilisateur doit la confirmer ou sélectionner **Rester connecté**.
-- Le composant ne se met pas à jour automatiquement lorsque l’utilisateur installe un agent ou s’y connecte dans un terminal. L’utilisateur doit sélectionner **Vérifier à nouveau**.
-- Lorsque `byoa` lui-même rencontre un problème, le composant affiche le problème à la place de la liste : **BYOA n’est pas installé**, **BYOA doit être mis à jour** ou **BYOA s’est arrêté**.
+- **Log out** indique d’abord que la déconnexion s’applique aussi au terminal et aux autres applications. L’utilisateur doit la confirmer ou sélectionner **Keep me logged in**.
+- Le composant ne se met pas à jour automatiquement lorsque l’utilisateur installe un agent ou s’y connecte dans un terminal. L’utilisateur doit sélectionner **Check again**.
+- Lorsque `byoa` lui-même rencontre un problème, le composant affiche le problème à la place de la liste : **BYOA is not installed**, **BYOA needs an update** ou **BYOA stopped**.
 
 ## RunView
 
-`RunView` affiche une seule exécution. Il n’affiche rien avant la première exécution. Votre application fournit le champ de saisie du prompt et lance l’exécution à l’aide du hook `useRun`.
+`RunView` affiche une seule exécution. Il n’affiche rien avant la première exécution. Votre application fournit le champ de saisie de l’invite et lance l’exécution à l’aide du hook `useRun`.
 
 ```tsx
 import { type AgentId, RunView, useRun } from "@delino/byoa-react";
@@ -144,10 +144,10 @@ export function Explain({
 
 Le composant affiche les éléments suivants :
 
-- Le texte de l’agent et son raisonnement dans une section **Raisonnement** repliée par défaut.
+- Le texte de l’agent et son raisonnement dans une section **Reasoning** repliée par défaut.
 - Chaque appel d’outil avec son état, ses modifications et sa sortie. Les chemins situés dans le répertoire de travail sont relatifs.
 - Chaque demande d’autorisation en attente, avec la commande ou les fichiers, les modifications, le motif et les options proposées par l’agent. La demande disparaît une fois la réponse donnée.
-- L’état de l’exécution, une explication en cas d’échec et le bouton **Arrêter** tant que l’exécution est en cours.
+- L’état de l’exécution, une explication en cas d’échec et le bouton **Stop** tant que l’exécution est en cours.
 
 **Avertissement :** Le texte d’un agent ne doit pas être considéré comme fiable. Il peut contenir des éléments provenant de fichiers et de pages web. Si vous utilisez `renderMessage` avec Markdown, interdisez le HTML brut ou assainissez le résultat.
 
@@ -160,5 +160,5 @@ Le composant affiche les éléments suivants :
 
 ## Étapes suivantes
 
-- [Hooks React](/fr/guide/byoa/react-hooks) permet d’accéder au même état sans balisage.
-- [Styles et texte](/fr/guide/byoa/customization) permet de modifier l’apparence et la langue.
+- [Hooks React](/fr/guide/byoa/react-hooks) fournissent le même état sans balisage.
+- [Styles et textes](/fr/guide/byoa/customization) explique comment modifier l’apparence et la langue.

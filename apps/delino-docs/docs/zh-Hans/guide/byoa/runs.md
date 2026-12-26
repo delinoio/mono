@@ -54,7 +54,7 @@
 在应用中，必须同时满足以下两个条件才能启用自动批准：
 
 1. Rust 代码在策略上调用 `allow_auto_approve()`。
-2. 网页内容为本次运行设置 `autoApprove: true`。
+2. Web 内容为本次运行设置 `autoApprove: true`。
 
 ```tsx
 import { type AgentId, useRun } from "@delino/byoa-react";
@@ -90,9 +90,9 @@ export function AutomaticRun({
 
 ## 取消运行
 
-调用 `useRun` 的 `cancel()`，在 `RunView` 中选择**停止**，或在终端中按 Ctrl+C。
+调用 `useRun` 的 `cancel()`，在 `RunView` 中选择 **Stop**，或在终端中按 Ctrl+C。
 
-- `byoa` 会通知智能体停止本轮交互。如果智能体在 10 秒内未停止，`byoa` 会终止智能体进程。此连接中同一智能体的其他正在进行的运行也会随之失败并返回 `AGENT_FAILED`，因为它们共享同一个进程。Claude Code 为每次运行使用独立的进程，因此其其他运行会继续。
+- `byoa` 会通知智能体停止本轮交互。如果智能体在 10 秒内未停止，`byoa` 会终止智能体进程。此连接中同一智能体的其他正在进行的运行也会随之失败并返回 `AGENT_FAILED`，因为它们共享同一个进程。Claude Code 为每次运行使用独立的进程，因此它的其他运行会继续。
 - 本次运行中所有尚未关闭的权限请求都会关闭。
 - 智能体已做出的更改会保留在文件中。
 - 你可以启动新的运行来继续会话。
@@ -134,4 +134,4 @@ BYOA 绝不会自动重试失败的运行，因为智能体可能已经更改了
 ## 后续步骤
 
 - [安全与数据](/zh-Hans/guide/byoa/security)介绍智能体可以访问哪些内容。
-- [协议与传输](/zh-Hans/guide/byoa/protocol)介绍运行中的消息。
+- [协议和传输](/zh-Hans/guide/byoa/protocol)介绍运行中的消息。

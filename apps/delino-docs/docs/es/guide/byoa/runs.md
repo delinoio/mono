@@ -47,7 +47,7 @@ Si creas tu propia interfaz:
 
 No hay límite de tiempo para responder. Una solicitud sin respuesta queda pendiente hasta que finaliza la ejecución.
 
-Una solicitud de permiso no ofrece protección completa. [Cada agente realiza algunas acciones sin solicitar permiso](/es/guide/byoa/agents#permissions).
+Las solicitudes de permiso no ofrecen una protección completa. [Cada agente realiza algunas acciones sin solicitar permiso](/es/guide/byoa/agents#permissions).
 
 ## Aprobación automática {#automatic-approval}
 
@@ -90,7 +90,7 @@ El modo es válido para una sola ejecución. En una ejecución posterior de la m
 
 ## Cancelar una ejecución
 
-Llama a `cancel()` de `useRun`, selecciona **Detener** en `RunView` o pulsa Ctrl+C en la terminal.
+Llama a `cancel()` de `useRun`, selecciona **Stop** en `RunView` o pulsa Ctrl+C en la terminal.
 
 - `byoa` indica al agente que detenga su turno. Si el agente no se detiene en 10 segundos, `byoa` finaliza el proceso del agente. Las demás ejecuciones activas del mismo agente en esta conexión fallan entonces con `AGENT_FAILED`, porque comparten el proceso. Claude Code tiene un proceso por ejecución, por lo que sus demás ejecuciones continúan.
 - Se cierran todas las solicitudes de permiso abiertas de la ejecución.
