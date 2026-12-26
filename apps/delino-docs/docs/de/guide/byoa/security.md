@@ -64,7 +64,7 @@ Das Protokoll enthält die Anfrage-IDs, die Namen der Anfragen und der Agenten, 
 
 ## Einen Download überprüfen
 
-Zu jeder Veröffentlichung gehört eine Datei namens `SHA256SUMS`. Die ausführbaren Dateien für macOS sind signiert und notariell beglaubigt. Die ausführbaren Dateien für Windows sind nicht signiert. Vergleichen Sie daher die Prüfsumme:
+Zu jeder Veröffentlichung gehört eine Datei namens `SHA256SUMS`. Die ausführbaren Dateien für macOS sind signiert und notarisiert. Die ausführbaren Dateien für Windows sind nicht signiert. Vergleichen Sie daher die Prüfsumme:
 
 ```powershell
 (Get-FileHash .\byoa-windows-amd64.exe -Algorithm SHA256).Hash

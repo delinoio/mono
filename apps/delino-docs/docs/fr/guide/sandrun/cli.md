@@ -2,7 +2,7 @@
 
 La commande `sandrun` permet d’utiliser des sessions de développement depuis un terminal ou un script. Elle intègre également le [serveur MCP](/fr/guide/sandrun/mcp) pour les agents de programmation.
 
-Cette page décrit la version `0.0.3`.
+Cette page décrit la version `0.1`.
 
 ## Installation et mise à jour
 
@@ -42,15 +42,15 @@ error: logto: the tenant endpoint and the application ID are required (SANDRUN_L
 
 Utilisez la [console](https://sandrun.delino.io) pour ces tâches :
 
-| Commandes                              | Page de la console                            |
-| -------------------------------------- | --------------------------------------------- |
-| `org create`, `org list`, `org delete` | **Organisations** et **Paramètres**           |
-| `org-settings`                         | **Paramètres**                                |
-| `member`                               | **Membres**                                   |
-| `ownsand`, `github`, `integration`     | **Intégrations**                              |
-| `profile`                              | **Profils de runners**                        |
-| `request`, `runner`, `status`          | **Demandes**, **Runners**, **Vue d’ensemble** |
-| `api-key`                              | **Clés API**                                  |
+| Commandes                              | Page de la console                               |
+| -------------------------------------- | ------------------------------------------------ |
+| `org create`, `org list`, `org delete` | **Organisations** et **Paramètres**              |
+| `org-settings`                         | **Paramètres**                                   |
+| `member`                               | **Membres**                                      |
+| `ownsand`, `github`, `integration`     | **Intégrations**                                 |
+| `profile`                              | **Profils d’exécuteur**                          |
+| `request`, `runner`, `status`          | **Demandes**, **Exécuteurs**, **Vue d’ensemble** |
+| `api-key`                              | **Clés API**                                     |
 
 ## Sélectionner l’organisation
 
@@ -78,7 +78,7 @@ Vous pouvez placer les options globales avant ou après la commande. Pour les co
 
 | Commande                                                             | Fonction                                                                                          |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `sandrun session profiles`                                           | Liste les profils de runners pour les sessions de développement.                                  |
+| `sandrun session profiles`                                           | Liste les profils d’exécuteur pour les sessions de développement.                                 |
 | `sandrun session create [flags] <profile-name>`                      | Crée une session et affiche ses informations.                                                     |
 | `sandrun session wait [flags] <session-id>`                          | Attend que la session démarre ou se termine.                                                      |
 | `sandrun session list [flags]`                                       | Liste vos sessions qui ne sont pas terminées.                                                     |
@@ -87,6 +87,8 @@ Vous pouvez placer les options globales avant ou après la commande. Pour les co
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | Exécute une commande.                                                                             |
 | `sandrun session attach [flags] <session-id> <exec-id>`              | Affiche la sortie et le résultat d’une commande lancée avec `exec`.                               |
 | `sandrun session download <session-id> <guest-path> <local-path>`    | Copie un fichier ou un répertoire sur votre ordinateur.                                           |
+| `sandrun session pause <session-id>`                                 | Met une session en pause.                                                                         |
+| `sandrun session resume <session-id>`                                | Place une session en pause dans la file d’attente pour la poursuivre.                             |
 | `sandrun session delete <session-id>`                                | Supprime une session ou l’annule si elle est en attente.                                          |
 
 | Commande | Option                    | Par défaut        | Effet                                                       |
@@ -147,7 +149,7 @@ Au format texte, `session exec` et `session attach` renvoient le code de sortie 
 | `128` + n | Le signal n a mis fin à la commande.                                              |
 | `255`     | La connexion a échoué ou une partie de la sortie a été perdue.                    |
 
-Une commande peut elle-même utiliser ces codes. Pour connaître le résultat exact dans un script, utilisez le format JSON.
+Une commande peut elle-même renvoyer ces codes. Pour connaître le résultat exact dans un script, utilisez le format JSON.
 
 ## Sortie JSON
 
@@ -167,12 +169,12 @@ sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id
 {"event":"exited","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6","exit_code":0,"incomplete":false,"stderr_offset":0,"stdout_offset":3,"timed_out":false}
 ```
 
-| Événement          | Signification                                                                                                     |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `started`          | La commande a démarré.                                                                                            |
-| `stdout`, `stderr` | Une partie de la sortie figure dans `data`, avec sa position dans `offset`.                                       |
-| `output_truncated` | Une partie de la sortie n’est plus disponible.                                                                    |
-| `exited`           | La commande s’est terminée. L’événement indique `exit_code` ou `signal`, ainsi que `timed_out`.                   |
-| `failed`           | La commande n’a pas pu démarrer. Les champs `reason` et `message` en indiquent la cause.                          |
-| `sandbox_ended`    | La session s’est terminée avant la commande.                                                                      |
-| `stream_error`     | La connexion a échoué. La commande peut toujours être en cours d’exécution. Utilisez `attach` avec les décalages. |
+| Événement          | Signification                                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `started`          | La commande a démarré.                                                                                                     |
+| `stdout`, `stderr` | Une partie de la sortie figure dans `data`, avec sa position dans `offset`.                                                |
+| `output_truncated` | Une partie de la sortie n’est plus disponible.                                                                             |
+| `exited`           | La commande s’est terminée. L’événement indique `exit_code` ou `signal`, ainsi que `timed_out`.                            |
+| `failed`           | La commande n’a pas pu démarrer. Les champs `reason` et `message` en indiquent la cause.                                   |
+| `sandbox_ended`    | La session s’est terminée avant la commande.                                                                               |
+| `stream_error`     | La connexion a échoué, mais la commande est peut-être toujours en cours d’exécution. Utilisez `attach` avec les décalages. |

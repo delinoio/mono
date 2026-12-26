@@ -1,6 +1,6 @@
 # Go SDK
 
-Go SDK 为 Go 程序提供与 CLI 相同的功能：创建沙箱、运行命令、复制文件，以及读取设备和快照信息。它采用 Apache 许可证 2.0。
+借助 Go SDK，Go 程序可以完成与 CLI 相同的操作：创建沙箱、运行命令、复制文件，以及读取设备和快照信息。SDK 采用 Apache License 2.0。
 
 源代码仓库中还有一个 TypeScript SDK，但此版本尚未将其发布到 npm。
 
@@ -137,7 +137,7 @@ go run .
 
 - 使用沙箱前，请调用 `WaitStable`。当沙箱进入运行中、已暂停、失败或已删除状态时，该方法会返回。它本身没有时间限制，因此请使用设有截止时间的上下文。
 - 如果未设置 `MaxTTL` 或将其设为 0，沙箱就[没有最长生命周期限制](/zh-Hans/guide/ownsand/sandboxes#no-maximum-ttl)。始终必须设置 `IdleTTL`。
-- 务必将沙箱状态与 `SANDBOX_STATE_RUNNING` 进行比较。沙箱进入失败状态并不会导致 `WaitStable` 返回错误。
+- 务必将沙箱状态与 `SANDBOX_STATE_RUNNING` 进行比较。沙箱失败时，`WaitStable` 不会返回错误。
 - `client.Sandbox("", sandboxID)` 返回现有沙箱的句柄。
 - `Pause`、`Resume`、`Snapshot`、`Get` 和 `Delete` 都是句柄的方法。
 - `Close` 会关闭与设备的连接。它不会删除沙箱，也不会停止命令。
@@ -220,7 +220,7 @@ default:
 
 - 参数不正确时，`github.com/delinoio/mono/go/ownsand/validate` 包中的 `validate.IsValidationError(err)` 返回 true。此时 SDK 未发送任何请求。
 - 出现 `DataPathError` 后，请先检查命令的执行情况，不要直接重新运行命令。如果 `OutcomeUnknown` 为 true，则 SDK 无法确定命令是否已结束。
-- [故障排查](/zh-Hans/guide/ownsand/troubleshooting)介绍了各条错误消息的含义。
+- [故障排除](/zh-Hans/guide/ownsand/troubleshooting)介绍了各条错误消息的含义。
 
 ## 后续步骤
 

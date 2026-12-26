@@ -1507,7 +1507,7 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
     "apps/example/src-tauri/tauri.conf.json",
     "apps/example/src-tauri/capabilities/default.json",
     "apps/example/src-tauri/Cargo.toml",
-    "oss/example/tauri-plugin/permissions/default.toml",
+    "crates/tauri-plugin-example/permissions/default.toml",
     "crates/example/src/lib.rs",
     "crates/example/build.rs",
     "Cargo.toml",
@@ -1590,6 +1590,7 @@ test("console, control plane and agent paths select the real API suite", () => {
     "cmds/ownsand-agent/main.go",
     "cmds/ownsand-guest/guest/exec.go",
     "go/ownsand/client.go",
+    "go/uuidv7/uuidv7.go",
     "internal/procgroup/procgroup.go",
     ".github/workflows/ci-e2e.yml",
     "go.mod",
@@ -1602,6 +1603,8 @@ test("console, control plane and agent paths select the real API suite", () => {
     "apps/sandrun/src/App.tsx",
     "servers/sandrun-api/internal/api/work.go",
     "cmds/ownsandbox/main.go",
+    "go/byoa/agent/find.go",
+    "go/sandrun/client.go",
     "docs/project-ownsand.md",
     "patches/README.md",
   ]) {
@@ -2391,7 +2394,7 @@ for (const [path, operations, selected] of [
 // checks. Another document stays unselected.
 for (const [path, selected] of [
   ["docs/protos-ownsand-api-contract.md", true],
-  ["docs/protos-delino-accounts-api-contract.md", false],
+  ["docs/protos-accounts-api-contract.md", false],
 ]) {
   for (const operation of ["edit", "delete", "rename"]) {
     test(`Go selection for ${operation} of ${path}`, (t) => {
@@ -2786,8 +2789,10 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     "apps/delidev/src-tauri/gen/android/app/build.gradle.kts",
     "apps/delidev/tauri.mjs",
     "apps/delidev/src/index.tsx",
-    "oss/byoa/cmd/byoa/main.go",
-    "oss/byoa/tauri-plugin/src/lib.rs",
+    "cmds/byoa/main.go",
+    "crates/tauri-plugin-byoa/src/lib.rs",
+    "crates/tauri-plugin-byoa/permissions/default.toml",
+    "go/byoa/agent/find.go",
     "protos/delino/byoa/v1/byoa.pb.go",
     "internal/procgroup/procgroup.go",
     "go.mod",
@@ -2804,12 +2809,14 @@ test("DeliDev bundle inputs select the app builds except on a main push", (t) =>
     "apps/delidev/tauri.test.mjs",
     "apps/delidev-other/main.ts",
     "docs/apps-delidev-foundation.md",
-    "oss/byoa/README.md",
+    "cmds/byoa/README.md",
+    "go/byoa/agent/find_test.go",
+    "go/ownsand/client.go",
     "internal/procgroup/procgroup_test.go",
     "protos/delino/ownsand/v1/ownsand.pb.go",
-    "oss/byoa/cmd/byoa/main_test.go",
-    "oss/byoa/react/src/index.ts",
-    "oss/byoa/tauri/src/index.ts",
+    "cmds/byoa/main_test.go",
+    "packages/byoa-react/src/index.ts",
+    "packages/byoa-tauri/src/index.ts",
     "pnpm-lock.yaml",
   ]) {
     assert.equal(isDelidevBuildInput(path), false, path);

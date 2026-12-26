@@ -1,4 +1,7 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND MIT
+// Adapted from the Rspress 2.1.6 NavHamburger.
+// Copyright (c) 2023-present Bytedance, Inc. and its affiliates.
+// See ../i18n/RSPRESS-LICENSE.
 import { type ComponentProps, useEffect, useId, useRef, useState } from "react";
 import { useI18n } from "@rspress/core/runtime";
 import {

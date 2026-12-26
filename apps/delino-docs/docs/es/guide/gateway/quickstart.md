@@ -1,34 +1,34 @@
 # Inicio rápido
 
-Este procedimiento inicia una puerta de enlace en tu equipo y envía una solicitud a través de un proveedor simulado. Un proveedor simulado devuelve una respuesta fija, así que no necesitas una cuenta de proveedor y no te cuesta nada.
+Este procedimiento inicia una puerta de enlace en su equipo y envía una solicitud a través de un proveedor simulado. Un proveedor simulado devuelve una respuesta fija, así que usted no necesita una cuenta de proveedor y no le cuesta nada.
 
 ## Antes de empezar
 
-- [Instala](/es/guide/gateway/installation) `delino-gateway`.
-- Instala `curl` y `jq`.
-- Prepara una base de datos PostgreSQL vacía. Para una prueba, basta con un contenedor:
+- [Instale](/es/guide/gateway/installation) `delino-gateway`.
+- Instale `curl` y `jq`.
+- Prepare una base de datos PostgreSQL vacía. Para una prueba, basta con un contenedor:
 
   ```sh
   docker run -d --name gateway-db -p 127.0.0.1:5432:5432 \
     -e POSTGRES_USER=gateway -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18
   ```
 
-  Esta base de datos acepta conexiones sin contraseña. Úsala solo para esta prueba.
+  Esta base de datos acepta conexiones sin contraseña. Úsela solo para esta prueba.
 
 Los comandos de esta página son para Bash.
 
 ## Iniciar la puerta de enlace
 
-1. En la primera terminal, establece la URL de la base de datos y una nueva clave de instalación:
+1. En la primera terminal, establezca la URL de la base de datos y una nueva clave de instalación:
 
    ```bash
    export DATABASE_URL='postgres://gateway@127.0.0.1:5432/gateway?sslmode=disable'
    export MASTER_KEY="$(openssl rand -base64 32)"
    ```
 
-   Mantén abierta esta terminal. Si vuelves a iniciar la puerta de enlace con otra clave, no podrá leer la base de datos.
+   Mantenga abierta esta terminal. Si vuelve a iniciar la puerta de enlace con otra clave, esta no podrá leer la base de datos.
 
-2. Crea la cuenta del propietario. Usa una contraseña de al menos 12 caracteres.
+2. Cree la cuenta del propietario. Use una contraseña de al menos 12 caracteres.
 
    ```bash
    read -rs -p 'Owner password: ' password
@@ -36,7 +36,7 @@ Los comandos de esta página son para Bash.
    unset password
    ```
 
-3. Inicia el servidor:
+3. Inicie el servidor:
 
    ```bash
    delino-gateway serve
@@ -46,9 +46,9 @@ Los comandos de esta página son para Bash.
 
 ## Configurar un modelo simulado en la consola
 
-1. Abre `http://127.0.0.1:8080`. Inicia sesión con `owner@example.org` y tu contraseña. Se abrirá la página **Resumen**.
-2. Abre **Proveedores** y selecciona **Añadir proveedor simulado**. Introduce el nombre `demo` y selecciona **Añadir proveedor simulado**.
-3. Abre **Alias** y selecciona **Vincular alias**. Introduce los siguientes valores y selecciona **Vincular alias**:
+1. Abra `http://127.0.0.1:8080`. Inicie sesión con `owner@example.org` y su contraseña. Se abrirá la página **Resumen**.
+2. Abra **Proveedores** y seleccione **Añadir proveedor simulado**. Introduzca el nombre `demo` y seleccione **Añadir proveedor simulado**.
+3. Abra **Alias** y seleccione **Vincular alias**. Introduzca los siguientes valores y seleccione **Vincular alias**:
 
    | Campo                            | Valor        |
    | -------------------------------- | ------------ |
@@ -58,14 +58,14 @@ Los comandos de esta página son para Bash.
    | **Límite de contexto en tokens** | `8192`       |
    | **Este modelo es gratuito**      | Seleccionado |
 
-4. Abre **Claves virtuales** y selecciona **Emitir clave virtual**. Introduce el nombre `local-demo` y selecciona **Emitir clave virtual**.
-5. El cuadro de diálogo **Copie su token ahora** muestra el token. Cópialo, porque la puerta de enlace no volverá a mostrarlo.
+4. Abra **Claves virtuales** y seleccione **Emitir clave virtual**. Introduzca el nombre `local-demo` y seleccione **Emitir clave virtual**.
+5. El cuadro de diálogo **Copie su token ahora** muestra el token. Cópielo, porque la puerta de enlace no volverá a mostrarlo.
 
-En la siguiente sección se siguen los mismos pasos con la herramienta de línea de comandos. Usa solo uno de los dos métodos.
+En la siguiente sección se siguen los mismos pasos con la herramienta de línea de comandos. Use solo uno de los dos métodos.
 
 ## Configurar un modelo simulado con la CLI
 
-1. En una segunda terminal, inicia sesión. Los comandos guardan la sesión en variables de entorno.
+1. En una segunda terminal, inicie sesión. Los comandos guardan la sesión en variables de entorno.
 
    ```bash
    read -rs -p 'Owner password: ' password
@@ -75,7 +75,7 @@ En la siguiente sección se siguen los mismos pasos con la herramienta de línea
    unset password session
    ```
 
-2. Añade el proveedor y el alias. Cada comando muestra el objeto guardado.
+2. Añada el proveedor y el alias. Cada comando muestra el objeto guardado.
 
    ```bash
    printf '%s\n' '{"Name":"demo","Mock":true}' |
@@ -84,14 +84,14 @@ En la siguiente sección se siguen los mismos pasos con la herramienta de línea
      delino-gateway rpc alias.set --input -
    ```
 
-3. Emite una clave virtual y guarda el token en una variable:
+3. Emita una clave virtual y guarde el token en una variable:
 
    ```bash
    virtual_key="$(printf '%s\n' '{"Name":"local-demo"}' |
      delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
    ```
 
-   Si creaste la clave en la consola, usa este comando en su lugar y pega el token:
+   Si creó la clave en la consola, use este comando en su lugar y pegue el token:
 
    ```bash
    read -rs -p 'Virtual key: ' virtual_key
@@ -127,9 +127,9 @@ El modelo de la respuesta es `demo-v1`, aunque la aplicación envió `coding`.
 
 ## Examinar la solicitud
 
-En la consola, abre **Solicitudes** y selecciona la solicitud. La página muestra el alias, el modelo seleccionado, el estado y cada intento.
+En la consola, abra **Solicitudes** y seleccione la solicitud. La página muestra el alias, el modelo seleccionado, el estado y cada intento.
 
-Con la CLI, muestra la lista de solicitudes:
+Con la CLI, muestre la lista de solicitudes:
 
 ```bash
 delino-gateway rpc request.list
@@ -139,7 +139,7 @@ La solicitud también aparece en las métricas como tráfico simulado. La secci�
 
 ## Cambiar el modelo sin modificar la aplicación
 
-Vincula el mismo alias a otro modelo y vuelve a enviar la misma solicitud:
+Vincule el mismo alias a otro modelo y vuelva a enviar la misma solicitud:
 
 ```bash
 printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v2","Context":8192,"Free":true}]}' |
@@ -150,15 +150,15 @@ La respuesta ahora contiene `"model":"demo-v2"`.
 
 ## Limpieza
 
-1. En la segunda terminal, revoca tus sesiones si quieres cerrarlas antes de que caduquen. En la consola, selecciona **Cerrar sesión**. Las sesiones caducan al cabo de 12 horas.
-2. Elimina las credenciales de la terminal:
+1. En la segunda terminal, revoque sus sesiones si quiere cerrarlas antes de que caduquen. En la consola, seleccione **Cerrar sesión**. Las sesiones caducan al cabo de 12 horas.
+2. Elimine las credenciales de la terminal:
 
    ```bash
    unset DELINO_GATEWAY_TOKEN DELINO_GATEWAY_WORKSPACE virtual_key
    ```
 
-3. En la primera terminal, pulsa Ctrl+C para detener el servidor.
-4. Si usaste la base de datos de prueba, elimínala:
+3. En la primera terminal, pulse Ctrl+C para detener el servidor.
+4. Si usó la base de datos de prueba, elimínela:
 
    ```sh
    docker rm -f gateway-db

@@ -1,6 +1,6 @@
 # React Hook
 
-这些 Hook 以普通值的形式提供 BYOA 的状态和操作，不包含任何标记。当[完整组件](/zh-Hans/guide/byoa/react-components)不适合你的界面时，可以使用这些 Hook。所有 Hook 都需要在上层组件中设置 `ByoaProvider`。
+这些 Hook 以普通值的形式提供 BYOA 的状态和操作，不包含任何标记。当[完整组件](/zh-Hans/guide/byoa/react-components)不适合您的界面时，可以使用这些 Hook。所有 Hook 都需要在上层组件中设置 `ByoaProvider`。
 
 ## useAgents
 
@@ -50,7 +50,7 @@ BYOA 不会主动报告变化。用户安装智能体或在终端中登录智能
 | `CommandNotFound` | 找不到 `byoa` 可执行文件。        |
 | `Incompatible`    | `byoa` 不支持此包使用的协议版本。 |
 | `Failed`          | `byoa` 无法启动或意外退出。       |
-| `Closed`          | 提供程序已关闭连接。              |
+| `Closed`          | Provider 已关闭连接。             |
 
 `AgentView` 包含以下字段：
 
@@ -267,7 +267,7 @@ export function Chat({
 
 **警告：** 当使用 `useRun` 的组件卸载时，该 Hook 会取消当前运行。请将此 Hook 放在用户打开其他视图时仍保持挂载的组件中。
 
-如果要同时执行两个运行任务，请调用此 Hook 两次。一个会话同一时间只能有一个正在执行的运行任务。
+如果要同时控制两个运行任务，请调用此 Hook 两次。一个会话同一时间只能有一个正在执行的运行任务。
 
 ## 错误
 
@@ -275,11 +275,11 @@ export function Chat({
 
 - `code` 为 `ErrorCode`，如果在收到响应前连接已断开，则为 `undefined`。
 - `retryTime` 为 `Date`，仅在智能体报告用量限额重置时间时提供。
-- `message` 是面向开发者的英文文本。请勿向用户显示此文本。请根据 `code` 选择你自己的提示文本。
+- `message` 是面向开发者的英文文本。请勿向用户显示此文本。请根据 `code` 选择您自己的提示文本。
 
-[故障排除](/zh-Hans/guide/byoa/troubleshooting#error-codes)列出了所有错误代码。
+[故障排查](/zh-Hans/guide/byoa/troubleshooting#error-codes)列出了所有错误代码。
 
 ## 后续步骤
 
 - [运行与权限](/zh-Hans/guide/byoa/runs)介绍运行任务的行为。
-- [样式与文本](/zh-Hans/guide/byoa/customization)介绍无样式组件，这些组件已将上述 Hook 与支持无障碍访问的标记相结合。
+- [样式和文本](/zh-Hans/guide/byoa/customization)介绍无样式组件，这些组件已将上述 Hook 与支持无障碍访问的标记相结合。

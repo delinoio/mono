@@ -149,7 +149,7 @@ func matrixCases(env *testenv.Env, org *testenv.Org) []rpcCase {
 			return err
 		}, ok, ok, deny, deny},
 		// BillingService. The organization is linked to matrixBillingAccount
-		// in the fake delino-accounts, where its owner is the billing owner.
+		// in the fake Delino Accounts, where its owner is the billing owner.
 		{"GetBillingStatus", func(ctx context.Context, c *testenv.Clients, o string) error {
 			_, err := c.Billing.GetBillingStatus(ctx, connect.NewRequest(&ownsandv1.GetBillingStatusRequest{OrganizationId: o}))
 			return err
@@ -179,7 +179,7 @@ func matrixCases(env *testenv.Env, org *testenv.Org) []rpcCase {
 const matrixBillingAccount = "01900000-0000-7000-8000-0000000000a1"
 
 // linkMatrixBilling links the unlinked organization to matrixBillingAccount
-// through the fake delino-accounts, with the organization owner as billing
+// through the fake Delino Accounts, with the organization owner as billing
 // owner.
 func linkMatrixBilling(t *testing.T, fake *accountstest.Server, org *testenv.Org) {
 	t.Helper()
@@ -197,9 +197,9 @@ func TestAuthorizationMatrix(t *testing.T) {
 	t.Parallel()
 	fake := accountstest.New(t, nil)
 	env := testenv.New(t, testenv.WithAccounts(fake))
-	// Link both organizations through the fake delino-accounts, not with
+	// Link both organizations through the fake Delino Accounts, not with
 	// env.NewOrg. The link presence scan of a control
-	// plane that holds the lease asks delino-accounts for every cached link
+	// plane that holds the lease asks Delino Accounts for every cached link
 	// and removes a link that it does not know, so a link that exists only
 	// in the database can disappear while the test runs.
 	org := env.NewUnlinkedOrg("alice")

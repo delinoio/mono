@@ -2,7 +2,7 @@
 
 `byoa serve --stdio` communique avec une application via l’entrée et la sortie standard. Utilisez directement le protocole si vous n’utilisez pas Tauri, par exemple dans Electron, dans une extension d’éditeur ou dans un programme écrit dans un autre langage.
 
-La version du protocole est `1.0`. Le nom du package des messages est `delino.byoa.v1`. Les [définitions des messages](https://github.com/delinoio/mono/tree/byoa%400.1.0/protos/delino/byoa/v1) sont des fichiers Protocol Buffers.
+La version du protocole est `1.0`. Le nom du paquet des messages est `delino.byoa.v1`. Les [définitions des messages](https://github.com/delinoio/mono/tree/byoa%400.1.0/protos/delino/byoa/v1) sont des fichiers Protocol Buffers.
 
 ## Démarrer le serveur
 
@@ -14,7 +14,7 @@ byoa serve --stdio --allow-dir /home/user/project
 - `--allow-auto-approve` autorise les exécutions avec approbation automatique.
 - `--agent-path <agent>=<path>` sélectionne l’exécutable d’un agent.
 
-Ces arguments définissent la politique de sécurité. Aucun message ne peut les modifier. Ne laissez jamais du code non fiable les choisir.
+Ces arguments définissent la politique. Aucun message ne peut les modifier. Ne laissez jamais du code non fiable les choisir.
 
 `byoa` écrit uniquement des messages sur la sortie standard. Il écrit ses journaux sur la sortie d’erreur standard, à raison d’un objet JSON par ligne. Lisez la sortie d’erreur standard ou redirigez-la vers le périphérique nul pour éviter qu’elle ne se remplisse.
 
@@ -141,19 +141,19 @@ interface TransportConnection {
 ```
 
 - Si la connexion ne peut pas s’ouvrir, rejetez la promesse de `connect` avec une erreur `TransportError` et n’appelez aucun gestionnaire.
-- Appelez `onClose` exactement une fois pour chaque connexion ouverte. N’envoyez aucun message après cet appel.
+- Appelez `onClose` exactement une fois pour chaque connexion ouverte. Ne transmettez plus aucun message après cet appel.
 - Rejetez la promesse de `send` lorsque la connexion est fermée.
 
 | `TransportCloseReason` | Quand l’utiliser                                     | Affichage dans `AgentSetup` |
 | ---------------------- | ---------------------------------------------------- | --------------------------- |
-| `CommandNotFound`      | L’exécutable `byoa` est introuvable.                 | **BYOA n’est pas installé** |
-| `StartFailed`          | `byoa` n’a pas démarré.                              | **BYOA s’est arrêté**       |
-| `UnexpectedExit`       | La connexion a pris fin sans que vous l’ayez fermée. | **BYOA s’est arrêté**       |
+| `CommandNotFound`      | L’exécutable `byoa` est introuvable.                 | **BYOA is not installed**   |
+| `StartFailed`          | `byoa` n’a pas démarré.                              | **BYOA stopped**            |
+| `UnexpectedExit`       | La connexion a pris fin sans que vous l’ayez fermée. | **BYOA stopped**            |
 | `Closed`               | Votre code a appelé `close`.                         | Rien                        |
 
 ### Exemple pour Node.js
 
-Installez les packages. La version de `@bufbuild/protobuf` doit être identique à celle utilisée dans les packages BYOA :
+Installez les paquets. La version de `@bufbuild/protobuf` doit être identique à celle utilisée dans les paquets BYOA :
 
 ```sh
 npm install --save-exact @delino/byoa-protocol@0.1.0 @bufbuild/protobuf@2.16.0

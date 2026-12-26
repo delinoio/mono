@@ -4,7 +4,7 @@ Delino Gateway is a self-hosted AI gateway. Point an SDK at your installation an
 
 See [Delino Gateway Cloud](CLOUD.md) for hosted inference and optional Hybrid management.
 
-**Development preview.** The gateway, CLI and web console ship in one executable. Start with Mock. Review the [v1 compatibility matrix and operational limits](OPERATIONS.md) before you enable a paid route. A provider listing alone does not establish API compatibility.
+**Development preview.** The gateway, CLI and web console ship in one executable. Start with Mock. Review the [v1 compatibility matrix and operational limits](OPERATIONS.md) before you enable a paid route. A provider listing alone does not guarantee API compatibility.
 
 If you run OpenProxy, read the [transition guide](OPERATIONS.md#moving-from-openproxy) before installing Delino Gateway. This preview requires a new database and new credentials.
 
@@ -90,7 +90,7 @@ export DELINO_GATEWAY_TOKEN DELINO_GATEWAY_WORKSPACE
 unset session
 ```
 
-Register a Mock provider and bind the alias `coding`. Issue a virtual key and inspect its policy. The gateway discloses the token once. In this example, only the current shell and the SDK process need the inference credential.
+Register a Mock provider and bind the alias `coding`. Issue a virtual key and inspect its policy. The gateway shows the token once. In this example, only the current shell and the SDK process need the inference credential.
 
 ```bash
 printf '%s\n' '{"Name":"demo","Mock":true}' |
@@ -130,7 +130,7 @@ Look for the Request ID, resolved model and attempts in the console. Mock reques
 
 1. Use `catalog.search` and the provider's current documentation to check the API, model, region, retention and pricing. Register the approved endpoint with `provider.set`. For example, use `{"Name":"primary","BaseURL":"https://api.openai.com","RequiresKey":true,"Operations":["/v1/chat/completions","/v1/models"]}`.
 2. Configure a [local secret reference](OPERATIONS.md#secret-references) and call `credential.set` with `{"Name":"service","Provider":"primary","Ref":"team-inference"}`. Only share upstream capacity with explicit authorization.
-3. Check `model.list` with `{"Provider":"primary"}`. The gateway reads a compatible model index automatically and adds [prices and capabilities from models.dev](OPERATIONS.md#model-catalog-values) for curated providers. Use `model.sync` with `{"Provider":"primary","Key":"service"}` to read the index at once. Confirm the current rates, context and features. Supply missing values with `model.set` or on the route. Keep unknown prices blocked.
+3. Check `model.list` with `{"Provider":"primary"}`. The gateway reads a compatible model index automatically and adds [prices and capabilities from models.dev](OPERATIONS.md#model-catalog-values) for curated providers. Use `model.sync` with `{"Provider":"primary","Key":"service"}` to read the index immediately. Confirm the current rates, context and features. Supply missing values with `model.set` or on the route. Keep unknown prices blocked.
 4. Configure limits before changing `coding`. Replace the Mock route with a route that names `Provider`, `Key`, the upstream `Model` and verified capabilities. Use `simulate` with `Key` set to the virtual key ID and `Model` set to `coding`. Check the planned provider and fallback order. Run `estimate` with the same fields and `Text` for a preflight estimate.
 5. A live SDK call or Playground comparison can incur charges. Check the Request ID and usage after the first call. Revoke the test credential with `key.revoke` using its `KeyID`. Sign out or use `session.revoke`, then clear the management environment variables.
 
@@ -138,7 +138,7 @@ To use several of your own subscriptions through one alias, follow [Pools of you
 
 ## Connect a coding agent
 
-`delino-gateway setup` points Claude Code, Codex or OpenCode 2 at an alias. The following command uses your saved login or the management session of the current shell to issue a virtual key for this client and computer. Use `codex` or `opencode` in place of `claude-code` for the other clients.
+`delino-gateway setup` points Claude Code, Codex or OpenCode 2 at an alias. The following command uses your saved login or the current shell's management session to issue a virtual key for this client and computer. Use `codex` or `opencode` in place of `claude-code` for the other clients.
 
 ```sh
 delino-gateway setup claude-code --model coding --issue-key --dry-run
@@ -155,7 +155,7 @@ The command edits only your user-level configuration and keeps the other setting
 
 See the [CLI guide](../../cmds/delino-gateway/README.md) and [Linux release instructions](packaging/README.md).
 
-For the source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run the gateway and workspace tests before submitting changes.
+To work from a source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run the gateway and workspace tests before submitting changes.
 
 ```sh
 pnpm install --frozen-lockfile

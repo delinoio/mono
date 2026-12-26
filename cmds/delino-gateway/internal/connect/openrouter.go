@@ -33,7 +33,7 @@ const (
 
 // errKeyLost means that OpenRouter can have created a key that this process did
 // not receive. The code is single-use, so nothing can read that key later.
-var errKeyLost = errors.New("OpenRouter did not confirm a key, but it can have created one. Look for it at " + openRouterSettings + " and delete it, then start again")
+var errKeyLost = errors.New("OpenRouter did not confirm a key, but it may have created one. Look for it at " + openRouterSettings + " and delete it, then start again")
 
 // Expiration is a lifetime that OpenRouter offers for a new key.
 type Expiration string

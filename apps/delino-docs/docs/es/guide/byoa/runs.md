@@ -4,7 +4,7 @@ Una ejecución es un turno de un agente: una instrucción, los eventos del agent
 
 ## Iniciar una ejecución
 
-Una ejecución necesita un agente, una instrucción y un directorio de trabajo. En React, usa [`useRun`](/es/guide/byoa/react-hooks#use-run). En una terminal, usa [`byoa run`](/es/guide/byoa/command-line#run-a-prompt).
+Una ejecución necesita un agente, una instrucción y un directorio de trabajo. En React, use [`useRun`](/es/guide/byoa/react-hooks#use-run). En una terminal, use [`byoa run`](/es/guide/byoa/command-line#run-a-prompt).
 
 - El agente debe estar instalado, tener una versión lo suficientemente reciente y tener la sesión iniciada.
 - En una aplicación, el directorio de trabajo debe ser una ruta absoluta dentro de un directorio que permita la [política](/es/guide/byoa/tauri#set-the-policy). `byoa` resuelve los enlaces simbólicos antes de comparar las rutas. Un enlace en un directorio permitido no otorga permiso para acceder a su destino.
@@ -37,17 +37,17 @@ El agente decide qué opciones ofrece cada solicitud. Los tipos son:
 | `REJECT_ONCE`   | Rechaza esta acción. El agente puede continuar de otra manera o finalizar su turno.                                                                                                                               |
 | `REJECT_ALWAYS` | Rechaza esta acción y otras similares en el futuro.                                                                                                                                                               |
 
-Si creas tu propia interfaz:
+Si crea su propia interfaz:
 
-- Muestra el comando o el título, todas las rutas, los cambios y el motivo. El usuario toma su decisión a partir de esta información.
-- Cuando `truncated` sea true, indica al usuario que la acción es más larga que la parte que se muestra.
-- Muestra el texto como texto y nunca como HTML.
-- No selecciones ninguna opción por el usuario ni muevas el foco a **Permitir** cuando aparezca una solicitud.
-- Elimina la solicitud cuando se cierre. El agente puede retirarla y la cancelación de la ejecución la cierra. `RunView` y `useRun` se encargan de esto por ti.
+- Muestre el comando o el título, todas las rutas, los cambios y el motivo. El usuario toma su decisión a partir de esta información.
+- Cuando `truncated` sea true, indique al usuario que la acción es más larga que la parte que se muestra.
+- Muestre el texto como texto y nunca como HTML.
+- No seleccione ninguna opción por el usuario ni mueva el foco a **Permitir** cuando aparezca una solicitud.
+- Elimine la solicitud cuando se cierre. El agente puede retirarla y la cancelación de la ejecución la cierra. `RunView` y `useRun` se encargan de esto por usted.
 
 No hay límite de tiempo para responder. Una solicitud sin respuesta queda pendiente hasta que finaliza la ejecución.
 
-Una solicitud de permiso no ofrece protección completa. [Cada agente realiza algunas acciones sin solicitar permiso](/es/guide/byoa/agents#permissions).
+Las solicitudes de permiso no ofrecen una protección completa. [Cada agente realiza algunas acciones sin solicitar permiso](/es/guide/byoa/agents#permissions).
 
 ## Aprobación automática {#automatic-approval}
 
@@ -82,33 +82,33 @@ export function AutomaticRun({
 }
 ```
 
-Sin la primera parte, la ejecución falla con `AUTO_APPROVE_NOT_ALLOWED`. En una terminal, usa `byoa run --auto-approve`.
+Sin la primera parte, la ejecución falla con `AUTO_APPROVE_NOT_ALLOWED`. En una terminal, use `byoa run --auto-approve`.
 
-El modo es válido para una sola ejecución. En una ejecución posterior de la misma sesión, el agente vuelve a preguntar, a menos que vuelvas a configurar el modo.
+El modo es válido para una sola ejecución. En una ejecución posterior de la misma sesión, el agente vuelve a preguntar, a menos que usted vuelva a configurar el modo.
 
-**Advertencia:** Un agente con aprobación automática puede ejecutar cualquier comando, modificar cualquier archivo y usar la red con los permisos del usuario. En este modo, Codex también funciona sin su entorno aislado. Ofrece este modo solo cuando el usuario comprenda lo que implica.
+**Advertencia:** Un agente con aprobación automática puede ejecutar cualquier comando, modificar cualquier archivo y usar la red con los permisos del usuario. En este modo, Codex también funciona sin su entorno aislado. Ofrezca este modo solo cuando el usuario comprenda lo que implica.
 
 ## Cancelar una ejecución
 
-Llama a `cancel()` de `useRun`, selecciona **Detener** en `RunView` o pulsa Ctrl+C en la terminal.
+Llame a `cancel()` de `useRun`, seleccione **Stop** en `RunView` o pulse Ctrl+C en la terminal.
 
 - `byoa` indica al agente que detenga su turno. Si el agente no se detiene en 10 segundos, `byoa` finaliza el proceso del agente. Las demás ejecuciones activas del mismo agente en esta conexión fallan entonces con `AGENT_FAILED`, porque comparten el proceso. Claude Code tiene un proceso por ejecución, por lo que sus demás ejecuciones continúan.
 - Se cierran todas las solicitudes de permiso abiertas de la ejecución.
 - Los cambios que el agente ya haya realizado se conservan en los archivos.
-- Puedes continuar la sesión con una nueva ejecución.
+- Puede continuar la sesión con una nueva ejecución.
 
 Una ejecución también se cancela cuando se desmonta el componente que usa `useRun`, cuando se cierra la ventana o se carga otra página en ella y cuando se cierra la aplicación.
 
 ## Continuar una sesión
 
-Cada ejecución proporciona un ID de sesión cuando se inicia el agente. Para continuar la conversación, inicia una nueva ejecución con ese ID.
+Cada ejecución proporciona un ID de sesión cuando se inicia el agente. Para continuar la conversación, inicie una nueva ejecución con ese ID.
 
-- Usa el mismo agente. Una sesión pertenece a un solo agente.
-- Usa el mismo directorio de trabajo. Claude Code solo encuentra una sesión en el directorio en el que se inició.
-- Vuelve a especificar el modelo si no quieres usar el predeterminado. Una ejecución no usa el modelo ni el modo de permisos de la ejecución anterior.
+- Use el mismo agente. Una sesión pertenece a un solo agente.
+- Use el mismo directorio de trabajo. Claude Code solo encuentra una sesión en el directorio en el que se inició.
+- Vuelva a especificar el modelo si no quiere usar el predeterminado. Una ejecución no usa el modelo ni el modo de permisos de la ejecución anterior.
 - Una sesión solo puede tener una ejecución activa. Una segunda ejecución falla con `INVALID_REQUEST`.
 
-El agente almacena la sesión. BYOA no almacena nada, por lo que tu aplicación debe conservar los ID de sesión. También puedes continuar una sesión después de reiniciar la aplicación. Si el agente no encuentra la sesión, la ejecución falla con `NOT_FOUND`. En ese caso, inicia una nueva sesión.
+El agente almacena la sesión. BYOA no almacena nada, por lo que su aplicación debe conservar los ID de sesión. También puede continuar una sesión después de reiniciar la aplicación. Si el agente no encuentra la sesión, la ejecución falla con `NOT_FOUND`. En ese caso, inicie una nueva sesión.
 
 ## Resultados
 
@@ -116,14 +116,14 @@ El agente almacena la sesión. BYOA no almacena nada, por lo que tu aplicación 
 | ---------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------ |
 | Completada       | El agente terminó su turno. No significa que la tarea se haya realizado correctamente.                 | 0                              |
 | Rehusada         | El modelo se negó a atender la solicitud.                                                              | 1                              |
-| Límite alcanzado | El agente se detuvo al alcanzar su propio límite de tokens o pasos. Envía otro mensaje para continuar. | 1                              |
+| Límite alcanzado | El agente se detuvo al alcanzar su propio límite de tokens o pasos. Envíe otro mensaje para continuar. | 1                              |
 | Rechazada        | El agente terminó su turno porque el usuario rechazó una acción.                                       | 1                              |
 | Cancelada        | El usuario detuvo la ejecución.                                                                        | 130                            |
 | Fallida          | La ejecución tiene un [código de error](/es/guide/byoa/troubleshooting#error-codes).                   | 1                              |
 
 El límite de uso de un plan no corresponde a «Límite alcanzado». Es el error `USAGE_LIMIT_REACHED`, y solo Codex y Claude Code lo notifican.
 
-BYOA nunca repite una ejecución fallida, porque el agente podría haber modificado archivos. Deja que el usuario decida.
+BYOA nunca repite una ejecución fallida, porque el agente podría haber modificado archivos. Deje que el usuario decida.
 
 ## Límites de tamaño
 

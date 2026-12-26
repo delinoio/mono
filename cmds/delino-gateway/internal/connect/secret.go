@@ -43,7 +43,7 @@ func NewSecret(raw string) (Secret, error) {
 	// A gateway credential is not a provider key. Do not send it to a vendor.
 	for _, prefix := range []string{"dgv_", "dge_", "dgs_", "dgsa_"} {
 		if strings.HasPrefix(value, prefix) {
-			return Secret{}, errors.New("this is a credential of Delino Gateway and not a provider key")
+			return Secret{}, errors.New("this is a Delino Gateway credential, not a provider key")
 		}
 	}
 	return Secret{value}, nil

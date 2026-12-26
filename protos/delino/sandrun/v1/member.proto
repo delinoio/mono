@@ -35,7 +35,7 @@ message Member {
   // Logto `sub`, unchanged.
   string user_id = 2;
   Role role = 3;
-  // Display name from the delino-accounts API. Empty when unavailable.
+  // Display name from the Delino Accounts API. Empty when unavailable.
   string display_name = 4;
   google.protobuf.Timestamp join_time = 5;
 }

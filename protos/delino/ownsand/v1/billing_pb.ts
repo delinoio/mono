@@ -308,7 +308,7 @@ export type LinkBillingAccountRequest = Message<"delino.ownsand.v1.LinkBillingAc
   organizationId: string;
 
   /**
-   * UUID of a delino-accounts billing account.
+   * UUID of a Delino Accounts billing account.
    *
    * @generated from field: string billing_account_id = 2;
    */
@@ -391,7 +391,7 @@ export const UnlinkBillingAccountResponseSchema: GenMessage<UnlinkBillingAccount
 
 /**
  * Billing phase of an organization. The control plane computes it from the
- * organization's link and the billing status that delino-accounts reports.
+ * organization's link and the billing status that Delino Accounts reports.
  *
  * @generated from enum delino.ownsand.v1.BillingPhase
  */
@@ -478,7 +478,7 @@ export const BillingMeterSchema: GenEnum<BillingMeter> = /*@__PURE__*/
   enumDesc(file_delino_ownsand_v1_billing, 1);
 
 /**
- * Role of a user in a delino-accounts billing account.
+ * Role of a user in a Delino Accounts billing account.
  *
  * @generated from enum delino.ownsand.v1.BillingAccountRole
  */
@@ -512,14 +512,14 @@ export const BillingAccountRoleSchema: GenEnum<BillingAccountRole> = /*@__PURE__
 
 /**
  * BillingService shows the billing of an organization and links it to a
- * delino-accounts billing account. Every RPC takes an organization_id and
+ * Delino Accounts billing account. Every RPC takes an organization_id and
  * needs a membership in the organization (`not_found` otherwise), except that
  * GetBillingStatus also accepts an API key of the organization. Every other
  * RPC keeps its own member-role requirement below, and an API key gets
  * `permission_denied` on it. These RPCs are never billed and never rejected by billing enforcement, so that an
  * organization can always recover. Payments, top-ups and billing account
  * management stay on `https://accounts.delino.io`. An RPC that needs
- * delino-accounts fails with `unavailable` while it cannot be reached.
+ * Delino Accounts fails with `unavailable` while it cannot be reached.
  *
  * @generated from service delino.ownsand.v1.BillingService
  */

@@ -247,7 +247,7 @@ func (k *Connector) steps(w workspace, o Overview) []Step {
 		add(StepReviewPrices, "A large price change waits for your decision.", k.Commands.rpc("model.review", nil))
 	}
 	if o.FeeUSD == nil && len(o.Windows) > 0 || slices.ContainsFunc(o.Windows, func(r plans.Reading) bool { return r.Kind == plans.Monthly && r.ResetsAt == nil }) {
-		add(StepPlan, "The plan has no fee or no billing date, so the gateway cannot compare the fee with the use or show the renewal. Enter the tier and the next renewal date.", k.Commands.rpc("credential.set", map[string]any{"Name": o.Name, "Provider": o.Providers[0], "Plan": map[string]string{"Name": "TIER", "CycleStart": "YYYY-MM-DDT00:00:00Z"}}))
+		add(StepPlan, "The plan has no fee or no billing date, so the gateway cannot compare the fee with your usage or show the renewal. Enter the tier and the next renewal date.", k.Commands.rpc("credential.set", map[string]any{"Name": o.Name, "Provider": o.Providers[0], "Plan": map[string]string{"Name": "TIER", "CycleStart": "YYYY-MM-DDT00:00:00Z"}}))
 	}
 	return out
 }

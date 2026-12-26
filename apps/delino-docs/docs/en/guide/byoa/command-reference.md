@@ -2,7 +2,7 @@
 
 This page lists the commands, flags, exit codes and environment variables of `byoa` 0.1.0. For the usual tasks, see [Command line](/guide/byoa/command-line).
 
-`byoa <command> --help` prints the flags of a command. Flags can be before or after the arguments. `--flag value` and `--flag=value` are equal. After `--`, everything is an argument.
+`byoa <command> --help` prints the flags of a command. Flags can be before or after the arguments. `--flag value` and `--flag=value` mean the same. After `--`, everything is an argument.
 
 The agent names are `codex`, `claude-code`, `grok`, `antigravity` and `opencode`.
 
@@ -13,7 +13,7 @@ These flags work with `status`, `login`, `logout`, `run` and `serve`:
 | Flag                          | Default                             | Purpose                                                                                         |
 | ----------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `--agent-path <agent>=<path>` | [Search](/guide/byoa/agents#search) | Uses this executable for the agent. The path must be absolute. Repeat the flag for more agents. |
-| `--log-level <level>`         | `warn`, and `info` for `serve`      | The level of the log on stderr: `debug`, `info`, `warn` or `error`.                             |
+| `--log-level <level>`         | `warn`, and `info` for `serve`      | The log level on stderr: `debug`, `info`, `warn` or `error`.                                    |
 
 ## byoa status
 
@@ -25,9 +25,9 @@ Prints one line for each agent with its name, version and state.
 
 | Flag     | Default | Purpose                                                                                    |
 | -------- | ------- | ------------------------------------------------------------------------------------------ |
-| `--json` | Off     | Prints one JSON object with the [status of the agents](/guide/byoa/protocol#agent-status). |
+| `--json` | Off     | Prints one JSON object with the [status of each agent](/guide/byoa/protocol#agent-status). |
 
-The exit code is 0 also when no agent is ready.
+The exit code is 0 even when no agent is ready.
 
 ## byoa login
 
@@ -35,13 +35,13 @@ The exit code is 0 also when no agent is ready.
 byoa login [--device-code] <agent>
 ```
 
-Starts the login of the agent, prints the page or the code on stderr, and waits for the end of the login.
+Starts the agent's login, prints the page address or the code on stderr, and waits for the login to finish.
 
 | Flag            | Default                       | Purpose                                                      |
 | --------------- | ----------------------------- | ------------------------------------------------------------ |
 | `--device-code` | Off. Grok always uses a code. | Logs in with a one-time code. Works with `codex` and `grok`. |
 
-For `claude-code` and `opencode`, the command fails and prints the login command of the agent.
+For `claude-code` and `opencode`, the command fails and prints the agent's own login command.
 
 ## byoa logout
 
@@ -49,7 +49,7 @@ For `claude-code` and `opencode`, the command fails and prints the login command
 byoa logout <agent>
 ```
 
-Logs the agent out for all programs that use the same installation. It works with `codex`, `grok` and `antigravity`. It does not ask for a confirmation.
+Logs the agent out for all programs that use the same installation. It works with `codex`, `grok` and `antigravity`. It does not ask for confirmation.
 
 ## byoa run
 
@@ -57,20 +57,20 @@ Logs the agent out for all programs that use the same installation. It works wit
 byoa run [flags] <prompt>
 ```
 
-Runs one turn. The answer goes to stdout, and everything else goes to stderr. Several arguments become one prompt, with spaces between them. The prompt `-` reads stdin to its end.
+Runs one turn. The answer goes to stdout, and everything else goes to stderr. Several arguments become one prompt, with spaces between them. With `-` as the prompt, the command reads stdin to its end.
 
-| Flag             | Default                  | Purpose                                          |
-| ---------------- | ------------------------ | ------------------------------------------------ |
-| `--agent`        | `codex`                  | The agent.                                       |
-| `--dir`          | The current directory    | The working directory. The path can be relative. |
-| `--model`        | The default of the agent | The model name of the agent.                     |
-| `--session`      | A new session            | Continues the session with this ID.              |
-| `--auto-approve` | Off                      | Lets the agent act without asking.               |
-| `--no-color`     | Off                      | Prints no color.                                 |
+| Flag             | Default               | Purpose                                          |
+| ---------------- | --------------------- | ------------------------------------------------ |
+| `--agent`        | `codex`               | The agent.                                       |
+| `--dir`          | The current directory | The working directory. The path can be relative. |
+| `--model`        | The agent's default   | The agent's name for the model.                  |
+| `--session`      | A new session         | Continues the session with this ID.              |
+| `--auto-approve` | Off                   | Lets the agent act without asking.               |
+| `--no-color`     | Off                   | Prints no colors.                                |
 
-`byoa` asks for a permission only when stdin and stderr are terminals and stdin does not hold the prompt. Otherwise, it rejects the request. When the agent gives no option to reject it, `byoa` stops the run with an error.
+`byoa` asks for permission only when stdin and stderr are terminals and stdin does not hold the prompt. Otherwise, it rejects the request. If the agent offers no option to reject it, `byoa` stops the run with an error.
 
-`byoa` removes control characters from the text of an agent before it prints the text. When a description has several lines, each further line starts with `|`.
+`byoa` removes control characters from an agent's text before printing it. When a description has several lines, each line after the first starts with `|`.
 
 ## byoa serve
 
@@ -80,13 +80,13 @@ byoa serve --stdio [flags]
 
 Serves the [protocol](/guide/byoa/protocol) to an application on stdin and stdout, until stdin closes.
 
-| Flag                      | Default                 | Purpose                                                                                                                 |
-| ------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `--stdio`                 | Required                | Uses stdin and stdout.                                                                                                  |
-| `--allow-dir <directory>` | None. No run can start. | Permits runs in this directory and its subdirectories. The path must be absolute. Repeat the flag for more directories. |
-| `--allow-auto-approve`    | Off                     | Permits runs that act without asking.                                                                                   |
+| Flag                      | Default                 | Purpose                                                                                                                |
+| ------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--stdio`                 | Required                | Uses stdin and stdout.                                                                                                 |
+| `--allow-dir <directory>` | None. No run can start. | Allows runs in this directory and its subdirectories. The path must be absolute. Repeat the flag for more directories. |
+| `--allow-auto-approve`    | Off                     | Allows runs that act without asking.                                                                                   |
 
-`byoa serve --help` shows `WARN` as the default of `--log-level`. The real default for `serve` is `info`.
+`byoa serve --help` shows `WARN` as the default of `--log-level`. The actual default for `serve` is `info`.
 
 ## byoa version
 
@@ -98,12 +98,12 @@ Prints only the version, for example `0.1.0`. `byoa --version` does the same.
 
 ## Exit codes {#exit-codes}
 
-| Code | Meaning                                                                                                                                    |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| 0    | The command was successful.                                                                                                                |
-| 1    | The command failed. For `run`, this includes a refused request, the own limit of the agent, and a turn that ended after a rejected action. |
-| 2    | The arguments are wrong.                                                                                                                   |
-| 130  | You stopped the command, for example with Ctrl+C.                                                                                          |
+| Code | Meaning                                                                                                                               |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | The command was successful.                                                                                                           |
+| 1    | The command failed. For `run`, this includes a refused request, the agent's own limit, and a turn that ended after a rejected action. |
+| 2    | The arguments are wrong.                                                                                                              |
+| 130  | You stopped the command, for example with Ctrl+C.                                                                                     |
 
 The first Ctrl+C stops the agent and then `byoa`. A second one ends `byoa` immediately.
 
@@ -111,9 +111,9 @@ The first Ctrl+C stops the agent and then `byoa`. A second one ends `byoa` immed
 
 | Variable   | Effect                                                |
 | ---------- | ----------------------------------------------------- |
-| `NO_COLOR` | When it is not empty, `byoa run` prints no color.     |
+| `NO_COLOR` | When it is not empty, `byoa run` prints no colors.    |
 | `PATH`     | The first place where `byoa` searches for the agents. |
 
-`byoa` has no configuration file and no variables of its own. It gives its complete environment to the agent, so a variable of the agent, such as `ANTHROPIC_API_KEY`, also works in a run. In `PATH`, it adds the directory of the agent and the [usual installation directories](/guide/byoa/agents#search).
+`byoa` has no configuration file and no variables of its own. It passes its complete environment to the agent, so an agent's own variable, such as `ANTHROPIC_API_KEY`, also works in a run. It adds the agent's directory and the [usual installation directories](/guide/byoa/agents#search) to `PATH`.
 
-BYOA sets the variables `OPENCODE_PERMISSION` or `OPENCODE_CONFIG_CONTENT` for [OpenCode](/guide/byoa/agents#opencode).
+BYOA sets the variable `OPENCODE_PERMISSION` or `OPENCODE_CONFIG_CONTENT` for [OpenCode](/guide/byoa/agents#opencode).

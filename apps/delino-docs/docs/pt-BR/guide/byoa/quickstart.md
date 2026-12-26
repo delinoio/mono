@@ -30,7 +30,7 @@ O plugin é compatível apenas com o Tauri `3.0.0-alpha.6`. Use exatamente as ve
      --before-dev-command "npm run dev" --before-build-command "npm run build"
    ```
 
-   Agora você tem o diretório `src-tauri` com a parte do aplicativo escrita em Rust.
+   A parte do aplicativo escrita em Rust agora está no diretório `src-tauri`.
 
 ## 2. Adicione os pacotes
 
@@ -60,7 +60,7 @@ O plugin é compatível apenas com o Tauri `3.0.0-alpha.6`. Use exatamente as ve
 
 ## 3. Adicione o comando byoa
 
-O aplicativo inclui seu próprio executável `byoa`, para que seus usuários não precisem instalá-lo. O Tauri chama esse tipo de programa de sidecar. O nome do arquivo deve terminar com o identificador da plataforma de destino do Rust.
+O aplicativo inclui seu próprio executável `byoa`, portanto seus usuários não precisam instalá-lo. O Tauri chama esse tipo de programa de sidecar. O nome do arquivo deve terminar com o identificador da plataforma de destino do Rust.
 
 1. Descubra o identificador da sua plataforma de destino do Rust:
 
@@ -150,7 +150,7 @@ Mantenha as outras chaves do arquivo.
 
 ## 5. Adicione a interface
 
-Apague o conteúdo de `src/index.css`. Os estilos do modelo de projeto também alteram os componentes do BYOA.
+Apague o conteúdo de `src/index.css`. Os estilos do modelo de projeto também afetam os componentes do BYOA.
 
 Em seguida, substitua o conteúdo de `src/App.tsx`:
 
@@ -222,18 +222,18 @@ function Prompt({ agent }: { agent: AgentId }) {
    npx tauri dev
    ```
 
-3. A janela exibe **Escolha um agente** e os cinco agentes. Um agente pronto para uso exibe seu plano ou sua conta. Os demais agentes exibem a próxima etapa, por exemplo, **Configurar** ou **Fazer login**.
+3. A janela exibe **Choose an agent** e os cinco agentes. Um agente pronto para uso exibe seu plano ou sua conta. Os demais agentes exibem a próxima etapa, por exemplo, **Set up** ou **Log in**.
 4. Selecione um agente pronto para uso. O campo de prompt aparece.
-5. Digite `Create the file hello.txt with a short greeting` e selecione **Executar**. O status indica que o agente está iniciando e, em seguida, que está trabalhando.
-6. Quando o agente quiser alterar o arquivo, uma solicitação de permissão mostrará o caminho e a alteração. Selecione **Permitir uma vez**. As opções exatas dependem do agente.
-7. O status muda para **Concluído**. O arquivo está em `~/byoa-demo`.
+5. Digite `Create the file hello.txt with a short greeting` e selecione **Run**. O status indica que o agente está iniciando e, em seguida, que está trabalhando.
+6. Quando o agente quiser alterar o arquivo, uma solicitação de permissão mostrará o caminho e a alteração. Selecione **Allow once**. As opções exatas dependem do agente.
+7. O status muda para **Finished**. O arquivo está em `~/byoa-demo`.
 
-**Aviso:** A execução usa o plano ou a chave de API do agente que você selecionou. O diretório não é um ambiente isolado: o agente trabalha com as suas permissões.
+**Aviso:** A execução usa o plano ou a chave de API do agente que você selecionou. O diretório não é um sandbox: o agente trabalha com as suas permissões.
 
-Se a janela exibir **O BYOA não está instalado** ou **O BYOA parou**, consulte [Solução de problemas](/pt-BR/guide/byoa/troubleshooting).
+Se a janela exibir **BYOA is not installed** ou **BYOA stopped**, consulte [Solução de problemas](/pt-BR/guide/byoa/troubleshooting).
 
 ## Próximas etapas
 
-- [Integração com o Tauri](/pt-BR/guide/byoa/tauri) permite que o usuário selecione o diretório.
+- [Integração com o Tauri](/pt-BR/guide/byoa/tauri) mostra como permitir que o usuário selecione o diretório.
 - [Execuções e permissões](/pt-BR/guide/byoa/runs) descreve as sessões, o cancelamento e as solicitações de permissão.
 - [Distribua seu aplicativo](/pt-BR/guide/byoa/distribution) mostra como preparar os instaladores.

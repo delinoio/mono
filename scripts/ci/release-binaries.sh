@@ -94,7 +94,7 @@ require_binaries() {
   if ! jq -es 'length == 1 and (.[0] | type == "array" and length > 0 and all(.[];
       type == "object"
       and (.name | type == "string" and test("^[a-z0-9][a-z0-9._-]*$"))
-      and (.dir | type == "string" and test("^(cmds/[a-z0-9][a-z0-9-]*|oss/byoa/cmd/byoa)$"))
+      and (.dir | type == "string" and test("^cmds/[a-z0-9][a-z0-9-]*$"))
       and (.version | type == "string" and test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))
       and (.binary | type == "string" and test("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"))
       and (.platforms | type == "array" and length > 0 and all(.[]; type == "string" and test("^(linux|darwin|windows)-(amd64|arm64)$")))

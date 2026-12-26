@@ -1,6 +1,6 @@
 # 快速入门
 
-构建一个小型 Tauri 应用，列出计算机上的编程智能体，登录智能体并运行提示词。你不需要 Delino 账号。
+构建一个小型 Tauri 应用，列出计算机上的编程智能体，登录智能体并运行提示词。无需 Delino 账号。
 
 ## 开始之前
 
@@ -30,7 +30,7 @@
      --before-dev-command "npm run dev" --before-build-command "npm run build"
    ```
 
-   现在，项目中有了 `src-tauri` 目录，其中包含应用的 Rust 部分。
+   应用的 Rust 部分现在位于 `src-tauri` 目录中。
 
 ## 2. 添加软件包
 
@@ -62,13 +62,13 @@
 
 应用自带 `byoa` 可执行文件，因此用户无需自行安装。Tauri 将这类程序称为边车程序（sidecar）。其文件名必须以 Rust 编译目标名称结尾。
 
-1. 查看你的 Rust 编译目标：
+1. 查看您的 Rust 编译目标：
 
    ```sh
    rustc --print host-tuple
    ```
 
-2. 下载适用于你所在平台的文件。以下示例适用于搭载 Apple 芯片的 Mac：
+2. 下载适用于您所在平台的文件。以下示例适用于搭载 Apple 芯片的 Mac：
 
    ```sh
    mkdir -p src-tauri/binaries
@@ -79,7 +79,7 @@
 
    如果使用其他平台，请使用[对应平台的文件和编译目标](/zh-Hans/guide/byoa/distribution#files)。
 
-3. 在 `src-tauri/tauri.conf.json` 中，设置你自己的 `identifier`，并将 `externalBin` 添加到 `bundle` 对象中：
+3. 在 `src-tauri/tauri.conf.json` 中，设置您自己的 `identifier`，并将 `externalBin` 添加到 `bundle` 对象中：
 
    ```json
    {
@@ -222,15 +222,15 @@ function Prompt({ agent }: { agent: AgentId }) {
    npx tauri dev
    ```
 
-3. 窗口中会显示**选择智能体**和五个智能体。已就绪的智能体会显示其套餐或账号。其他智能体会显示下一步操作，例如**设置**或**登录**。
+3. 窗口中会显示 **Choose an agent** 和五个智能体。已就绪的智能体会显示其套餐或账号。其他智能体会显示下一步操作，例如 **Set up** 或 **Log in**。
 4. 选择一个已就绪的智能体。此时会出现提示词输入框。
-5. 输入 `Create the file hello.txt with a short greeting`，然后选择**运行**。状态会先显示智能体正在启动，随后显示智能体正在工作。
-6. 当智能体要更改文件时，权限请求中会显示文件路径和更改内容。选择**仅允许一次**。具体选项由智能体提供。
-7. 状态变为**已完成**。文件位于 `~/byoa-demo` 中。
+5. 输入 `Create the file hello.txt with a short greeting`，然后选择 **Run**。状态会先显示智能体正在启动，随后显示智能体正在工作。
+6. 当智能体要更改文件时，权限请求中会显示文件路径和更改内容。选择 **Allow once**。具体选项由智能体提供。
+7. 状态变为 **Finished**。文件位于 `~/byoa-demo` 中。
 
-**警告：** 本次运行会使用所选智能体的套餐或 API 密钥。该目录并非沙盒：智能体以你的权限执行操作。
+**警告：** 本次运行会使用所选智能体的套餐或 API 密钥。该目录不是沙箱，智能体会以您的权限执行操作。
 
-如果窗口中显示**未安装 BYOA** 或 **BYOA 已停止**，请参阅[故障排除](/zh-Hans/guide/byoa/troubleshooting)。
+如果窗口中显示 **BYOA is not installed** 或 **BYOA stopped**，请参阅[故障排查](/zh-Hans/guide/byoa/troubleshooting)。
 
 ## 后续步骤
 

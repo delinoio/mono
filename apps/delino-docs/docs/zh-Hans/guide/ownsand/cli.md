@@ -1,10 +1,10 @@
 # 命令行工具
 
-`ownsand` 可通过终端、脚本或 CI 作业创建和使用沙箱。
+使用 `ownsand` 可以在终端、脚本或 CI 作业中创建和使用沙箱。
 
 ## 安装 {#install}
 
-1. 从最新的 [OwnSand CLI 发行版](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)下载适用于你所用系统的文件以及 `SHA256SUMS`。
+1. 从最新的 [OwnSand CLI 发行版](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)下载适用于您所用系统的文件以及 `SHA256SUMS`。
 
    | 系统    | 文件                                                     |
    | ------- | -------------------------------------------------------- |
@@ -43,7 +43,7 @@ $env:OWNSAND_ORG = '<organization-id>'
 ownsand device list
 ```
 
-部分命令要求用户本人登录，使用 API 密钥时会返回 `permission_denied` 错误。下表将这些命令标记为**用户**。CLI 提供了 `ownsand login` 命令用于登录，但需要设置 `OWNSAND_LOGTO_ENDPOINT` 和 `OWNSAND_LOGTO_APP_ID`，而 Delino 在此版本中未公布这两项设置的值。请使用控制台执行这些任务。
+部分命令需要已登录的用户，会以 `permission_denied` 拒绝 API 密钥。下表将这些命令标记为**用户**。CLI 提供了 `ownsand login` 命令用于登录，但需要设置 `OWNSAND_LOGTO_ENDPOINT` 和 `OWNSAND_LOGTO_APP_ID`，而 Delino 在此版本中未公布这两项设置的值。请使用控制台执行这些任务。
 
 ## 命令 {#commands}
 
@@ -153,11 +153,11 @@ ownsand sandbox list --state running --page-size 200 --format json |
 | `0`    | 成功                                 |
 | `1`    | 操作失败。标准错误中的消息会说明原因 |
 | `2`    | 命令或选项不正确。CLI 未发送任何请求 |
-| `130`  | 你按下了 Ctrl+C                      |
+| `130`  | 您按下了 Ctrl+C                      |
 
 `sandbox exec` 有[自己的退出状态](/zh-Hans/guide/ownsand/commands-and-files#exit-status)。
 
 ## 后续步骤
 
 - [沙箱](/zh-Hans/guide/ownsand/sandboxes)：创建选项和状态。
-- [故障排查](/zh-Hans/guide/ownsand/troubleshooting)：错误消息。
+- [故障排除](/zh-Hans/guide/ownsand/troubleshooting)：错误消息。

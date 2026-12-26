@@ -1,6 +1,6 @@
 # 请求与监控
 
-网关会记录每个请求的处理过程、每个模型的健康状态以及所有管理操作。它可以向你的系统发送告警。这些记录中绝不会存储请求的文本内容。
+网关会记录每个请求的处理过程、每个模型的健康状态以及所有管理操作。它可以向您的系统发送告警。这些记录中绝不会存储请求的文本内容。
 
 ## 查看请求
 
@@ -67,7 +67,7 @@ printf '%s\n' '{"ID":"<request-id>"}' |
    }' | delino-gateway rpc monitor.configure --input -
    ```
 
-此操作会替换所有规则和所有公开状态条目。请先使用 `monitor.get` 读取现有配置。你需要拥有 `manage` 权限。
+此操作会替换所有规则和所有公开状态条目。请先使用 `monitor.get` 读取现有配置。您需要拥有 `manage` 权限。
 
 | 类型         | `Threshold`                                                                                       |
 | ------------ | ------------------------------------------------------------------------------------------------- |
@@ -81,7 +81,7 @@ printf '%s\n' '{"ID":"<request-id>"}' |
 
 对于 `anomaly`，还需设置 `Dimension`（`workspace`、`key`、`provider` 或 `model`）和 `Metric`（`requests`、`tokens`、`cost` 或 `error_rate`）。如果没有前几周的数据，此规则不会发送任何告警。
 
-`pool`、`credential` 和 `renewal` 类型用于监控你的[自有账号](/zh-Hans/guide/gateway/account-pools#alerts)，需要高于 0.4.0 的版本。
+`pool`、`credential` 和 `renewal` 类型用于监控您的[自有账号](/zh-Hans/guide/gateway/account-pools#alerts)，需要高于 0.4.0 的版本。
 
 ### 接收 Webhook {#receive}
 
@@ -126,7 +126,7 @@ printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
 
 ## 发布状态 {#public-status}
 
-`GET /status` 无需身份验证，仅显示你发布的条目。默认情况下，列表为空。请在监控配置中为每个模型添加一个条目：
+`GET /status` 无需身份验证，仅显示您发布的条目。默认情况下，列表为空。请在监控配置中为每个模型添加一个条目：
 
 ```json
 {

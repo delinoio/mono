@@ -1,20 +1,20 @@
 # Gérer les appareils
 
-Un propriétaire ou un administrateur de l’organisation définit les limites d’un appareil, contrôle ses mises à jour et le supprime. Tous les membres peuvent consulter la liste des appareils.
+Les propriétaires et les administrateurs de l’organisation peuvent définir les limites d’un appareil, contrôler ses mises à jour et le retirer. Tous les membres peuvent voir les appareils.
 
 ## États des appareils
 
 La liste des appareils dans la console et la commande `ownsand device list` affichent les états suivants :
 
-| État       | Signification                                                                                                       |
-| ---------- | ------------------------------------------------------------------------------------------------------------------- |
-| En ligne   | L’agent est connecté. L’appareil peut recevoir des bacs à sable si ses limites le permettent                        |
-| Hors ligne | L’agent n’est pas connecté. Ses bacs à sable apparaissent comme **Inaccessibles** et il n’en reçoit pas de nouveaux |
-| Supprimé   | L’appareil a été supprimé de l’organisation                                                                         |
+| État       | Signification                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ |
+| En ligne   | L’agent est connecté. L’appareil peut recevoir des bacs à sable si ses limites le permettent                       |
+| Hors ligne | L’agent n’est pas connecté. Ses bacs à sable apparaissent comme **Inaccessible** et il n’en reçoit pas de nouveaux |
+| Retiré     | L’appareil a été retiré de l’organisation                                                                          |
 
 OwnSand marque un appareil comme hors ligne à la fermeture de sa connexion ou 45 secondes après le dernier message de l’agent. La page de l’appareil indique également la capacité de l’hôte, les systèmes d’exploitation invités pris en charge et l’heure du dernier contact.
 
-Lorsqu’un appareil est hors ligne, ses bacs à sable peuvent continuer à fonctionner. L’agent applique les limites de durée des bacs à sable même sans connexion. Lorsque l’appareil se reconnecte, OwnSand affiche l’état réel de chaque bac à sable.
+Lorsqu’un appareil est hors ligne, ses bacs à sable peuvent continuer à fonctionner. L’agent applique leurs limites de durée même sans connexion. Lorsque l’appareil se reconnecte, OwnSand affiche l’état réel de chaque bac à sable.
 
 ## Définir les limites {#limits}
 
@@ -24,12 +24,12 @@ Les limites correspondent au total des ressources que tous les bacs à sable de 
 2. Dans **Limites**, modifiez les valeurs.
 3. Sélectionnez **Enregistrer les limites**.
 
-| Limite                      | Signification                                                                                 |
-| --------------------------- | --------------------------------------------------------------------------------------------- |
-| **Limite de vCPU**          | Nombre total de vCPU. Un bac à sable ne peut jamais disposer de plus de vCPU que cette valeur |
-| **Limite de mémoire (Mio)** | Quantité totale de mémoire                                                                    |
-| **Limite de disque (Gio)**  | Taille totale des disques des bacs à sable                                                    |
-| **Surallocation de vCPU**   | De 100 % à 400 % par pas de 25 %. OwnSand peut allouer ce pourcentage de la limite de vCPU    |
+| Limite                           | Signification                                                                                 |
+| -------------------------------- | --------------------------------------------------------------------------------------------- |
+| **Limite de vCPU**               | Nombre total de vCPU. Un bac à sable ne peut jamais disposer de plus de vCPU que cette valeur |
+| **Limite de mémoire (Mio)**      | Quantité totale de mémoire                                                                    |
+| **Limite d’espace disque (Gio)** | Taille totale des disques des bacs à sable                                                    |
+| **Surallocation de vCPU**        | De 100 % à 400 % par pas de 25 %. OwnSand peut allouer ce pourcentage de la limite de vCPU    |
 
 - Choisissez des limites qui laissent suffisamment de mémoire et d’espace disque au système d’exploitation de l’appareil. OwnSand ne compare pas vos limites à la capacité de l’hôte.
 - Les instantanés et les images de base ne sont pas comptabilisés dans la limite de disque, mais ils occupent de l’espace disque. En plus de la limite, OwnSand vérifie l’espace disque libre signalé par l’appareil.
@@ -68,13 +68,13 @@ La liste des appareils affiche l’état de la mise à jour à côté de la vers
 | État                                          | Signification                                                                                                       |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | **À jour**                                    | Aucune mise à jour n’est nécessaire                                                                                 |
-| **Téléchargement en cours**                   | L’agent télécharge et vérifie la version                                                                            |
+| **Téléchargement en cours**                   | L’agent est en train de télécharger et de vérifier la version                                                       |
 | **En attente d’inactivité**                   | La mise à jour est prête. L’agent l’installe lorsqu’il ne reste aucun bac à sable                                   |
-| **Installation en cours**                     | L’agent installe la mise à jour. L’appareil ne reçoit aucun bac à sable pendant ce temps                            |
+| **Installation en cours**                     | L’agent est en train d’installer la mise à jour. L’appareil ne reçoit aucun bac à sable pendant ce temps            |
 | **Échec de la mise à jour**                   | Le téléchargement, la vérification ou l’installation a échoué. Le journal de l’agent indique la cause               |
 | **Version révoquée, en attente d’inactivité** | La version est révoquée. L’appareil ne reçoit aucun nouveau bac à sable tant que la mise à jour n’est pas installée |
 
-Si un appareil reste en attente d’inactivité pendant plus de 24 heures, OwnSand ne lui attribue plus de nouveaux bacs à sable tant que la mise à jour n’est pas installée. Les bacs à sable ayant une durée de vie (TTL) maximale se terminent au bout de 7 jours au plus. Un bac à sable [sans TTL maximale](/fr/guide/ownsand/sandboxes#no-maximum-ttl) peut retarder la mise à jour plus longtemps. Supprimez-le pour permettre à l’agent d’installer la mise à jour.
+Si un appareil reste en attente d’inactivité pendant plus de 24 heures, OwnSand ne lui attribue plus de nouveaux bacs à sable tant que la mise à jour n’est pas installée. Les bacs à sable ayant une durée de vie (TTL) maximale se terminent au bout de 7 jours au plus. Un bac à sable [sans durée de vie maximale](/fr/guide/ownsand/sandboxes#no-maximum-ttl) peut retarder la mise à jour plus longtemps. Supprimez-le pour permettre à l’agent d’installer la mise à jour.
 
 ### Installer une version manuellement
 
@@ -84,7 +84,7 @@ Sous Linux et macOS, vous pouvez remplacer le fichier exécutable. Commencez par
 sudo install -m 0755 <downloaded-file> /usr/local/bin/ownsand-agent
 ```
 
-Redémarrez le service avec la commande pour [Linux](/fr/guide/ownsand/linux-devices#service) ou [macOS](/fr/guide/ownsand/macos-devices#service). L’appareil reste enregistré et ses images et instantanés sont conservés.
+Redémarrez le service avec la commande pour [Linux](/fr/guide/ownsand/linux-devices#service) ou [macOS](/fr/guide/ownsand/macos-devices#service). L’appareil reste inscrit et conserve ses images et ses instantanés.
 
 Sous Windows, le service exécute sa propre copie de l’agent. Réinstallez le service avec le nouveau fichier. Dans PowerShell en tant qu’administrateur :
 
@@ -97,17 +97,17 @@ sc.exe start ownsand-agent
 
 Si vous utilisez les [variables d’environnement](/fr/guide/ownsand/agent#environment-variables) de l’agent, définissez-les à nouveau avant d’exécuter `service install`.
 
-## Supprimer un appareil {#remove}
+## Retirer un appareil {#remove}
 
 1. Dans la console, ouvrez **Appareils** et sélectionnez l’appareil.
-2. Dans **Supprimer l’appareil**, sélectionnez **Supprimer l’appareil** et confirmez la suppression.
+2. Dans **Retirer l’appareil**, sélectionnez **Retirer l’appareil** et confirmez.
 
-La suppression :
+Le retrait d’un appareil :
 
 - révoque les identifiants de l’appareil,
-- met fin à ses bacs à sable avec le motif **Appareil supprimé**,
+- met fin à ses bacs à sable avec le motif **Appareil retiré**,
 - supprime ses instantanés et les modèles qui les utilisent. Les instantanés exportés sont conservés, de même que ceux dont un autre appareil possède une copie,
-- demande à l’agent de supprimer toutes ses données locales, y compris les images de base. Si l’appareil est hors ligne, l’agent effectue cette opération lorsqu’il se reconnecte dans un délai de 1 an.
+- demande à l’agent de supprimer toutes ses données locales, y compris les images de base. Si l’appareil est hors ligne, l’agent effectue cette opération s’il se reconnecte dans un délai de 1 an.
 
 Désinstallez ensuite l’agent sur l’appareil. Sous Linux :
 
@@ -136,8 +136,8 @@ Remove-Item -Recurse "$env:ProgramFiles\OwnSand Agent"
 
 `ownsand-agent reset --yes` supprime tous les bacs à sable, les instantanés, les images de base et la clé de l’appareil sur la machine. Cette commande n’en informe pas OwnSand. Utilisez-la dans les cas suivants :
 
-- L’appareil a été supprimé de l’organisation il y a plus de 1 an ou ne peut plus se connecter.
-- Vous souhaitez enregistrer la machine dans une autre organisation. Supprimez-la d’abord de son organisation actuelle.
+- L’appareil a été retiré de l’organisation il y a plus de 1 an ou ne peut plus se connecter.
+- Vous souhaitez inscrire la machine dans une autre organisation. Retirez-la d’abord de son organisation actuelle.
 
 Arrêtez le service avant la réinitialisation :
 
@@ -146,7 +146,7 @@ sudo systemctl stop ownsand-agent
 sudo ownsand-agent reset --yes
 ```
 
-Pour réutiliser la machine, enregistrez-la avec un nouveau jeton, installez les images de base et démarrez le service. Elle est considérée comme un nouvel appareil dont les limites sont fixées à 0.
+Pour réutiliser la machine, inscrivez-la avec un nouveau jeton, installez les images de base et démarrez le service. OwnSand la traite comme un nouvel appareil dont les limites sont fixées à 0.
 
 ## Étapes suivantes
 

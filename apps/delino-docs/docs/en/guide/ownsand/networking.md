@@ -1,10 +1,10 @@
 # Networking
 
-This page explains what a sandbox can reach, how your computer connects to a sandbox, and which connections your firewall must permit.
+This page explains what a sandbox can reach, how your computer connects to a sandbox, and which connections your firewall must allow.
 
 ## Network modes of a sandbox {#modes}
 
-You select the mode when you create the sandbox. You cannot change it later.
+You select the mode when you create the sandbox, and you cannot change it later.
 
 | Mode           | CLI                  | Effect                                                                |
 | -------------- | -------------------- | --------------------------------------------------------------------- |
@@ -17,7 +17,7 @@ Commands and file operations work in both modes, because they do not use the net
 - Linux and macOS sandboxes support both modes on all devices that can run them.
 - Use `none` for code that must not send data out, or if you want snapshots with [memory state](/guide/ownsand/snapshots-and-templates#contents).
 
-There is no list of permitted addresses. If a sandbox must reach only some services, use your own proxy or firewall outside the device.
+You cannot define a list of allowed addresses. If a sandbox must reach only certain services, use your own proxy or firewall outside the device.
 
 ## What an outbound sandbox cannot reach {#blocked}
 
@@ -29,15 +29,15 @@ OwnSand blocks these destinations for each sandbox:
 - each network that the device reaches directly or through a route that is not its default route. This includes the local network and the networks behind a VPN,
 - all other sandboxes.
 
-The block also covers cloud metadata addresses such as `169.254.169.254`. If the routes of the device change, OwnSand changes the rules. It checks them every 30 seconds.
+The block also covers cloud metadata addresses such as `169.254.169.254`. If the device's routes change, OwnSand updates the rules. It checks the routes every 30 seconds.
 
-A VPN that sends all traffic of the device through its tunnel does not block the internet for sandboxes. The sandboxes then also use this tunnel.
+A VPN that sends all of the device's traffic through its tunnel does not cut sandboxes off from the internet. The sandboxes then use the tunnel too.
 
-**DNS:** A sandbox uses the name server of the device through a DNS service that OwnSand supplies. A sandbox can therefore resolve internal names of your network, but it cannot connect to private addresses.
+**DNS:** A sandbox uses the device's name server through a DNS service that OwnSand provides. It can therefore resolve your network's internal names, but it cannot connect to private addresses.
 
 ## No inbound connections {#inbound}
 
-A sandbox has no address that other computers can reach. OwnSand has no port forwarding and no public URL for a sandbox. To test a server in a sandbox, run the client in the same sandbox with `ownsand sandbox exec`.
+A sandbox has no address that other computers can reach. OwnSand does not offer port forwarding or public URLs for sandboxes. To test a server in a sandbox, run the client in the same sandbox with `ownsand sandbox exec`.
 
 ## How your computer reaches a sandbox {#connections}
 
@@ -46,9 +46,9 @@ The CLI and the SDK use two connections:
 1. **Control:** They call the OwnSand API over HTTPS, for example to create a sandbox.
 2. **Data:** Commands, their output and files go to the device.
 
-For the data, they first try a direct connection to the device. It is a WebRTC data channel over UDP with encryption between your computer and the device. Both sides use the STUN service of OwnSand to find their public addresses. No open inbound port is necessary in most networks.
+For the data, they first try a direct connection to the device. It is an encrypted WebRTC data channel over UDP between your computer and the device. Both sides use OwnSand's STUN service to find their public addresses. In most networks, you do not need to open an inbound port.
 
-If the direct connection fails, they use the relay. The relay forwards the data through Delino servers over HTTPS. Delino can process the data on this path, but it does not store it or write it to logs. The relay has a [price for each GiB](/guide/accounts-billing/prices). To prevent its use, set `OWNSAND_TRANSPORT=peer-to-peer`.
+If the direct connection fails, they use the relay. The relay forwards the data through Delino servers over HTTPS. Delino can process the data on this path, but it does not store it or write it to logs. The relay has a [price for each GiB](/guide/accounts-billing/prices). To never use the relay, set `OWNSAND_TRANSPORT=peer-to-peer`.
 
 ## Firewall rules {#firewall}
 
@@ -73,9 +73,9 @@ A computer that uses sandboxes needs:
 | `ownsand-relay.api.delino.io` | UDP 3478 | STUN, for direct connections                   |
 | Any                           | UDP      | Direct connections to the devices              |
 
-If you block UDP, everything works through the relay. If the device and the computer are in the same network and UDP is permitted between them, the data stays in this network.
+If you block UDP, everything works through the relay. If the device and the computer are on the same network and UDP is allowed between them, the data stays on that network.
 
-**HTTP/2 is necessary.** The connection from a device to `ownsand-relay.api.delino.io` must be HTTP/2 from end to end. A proxy that opens the TLS connection and supports only HTTP/1.1 does not work. The device then stays offline.
+**HTTP/2 is required.** The connection from a device to `ownsand-relay.api.delino.io` must be HTTP/2 from end to end. A proxy that decrypts the TLS connection and supports only HTTP/1.1 does not work, and the device stays offline.
 
 ## Next steps
 

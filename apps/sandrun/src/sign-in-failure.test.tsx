@@ -192,7 +192,7 @@ describe("Logto sign-in before the redirect", () => {
     ],
     [
       "/github/setup",
-      "Sign in, then start the GitHub installation again from the integrations of your organization.",
+      "Sign in, then start the GitHub installation again from your organization's integrations.",
     ],
   ])(
     "keeps the signed-out guidance on %s",

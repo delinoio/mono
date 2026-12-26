@@ -14,7 +14,7 @@ O BYOA executa cinco agentes de programação. Esta página lista os requisitos 
 
 Todos os cinco agentes oferecem suporte a solicitações de permissão e à retomada de sessões. Quando o BYOA não consegue ler a versão de um programa, ele não bloqueia o agente.
 
-O BYOA usa o login existente do agente e não cria um perfil separado. Portanto, fazer login no BYOA também significa fazer login no terminal e vice-versa.
+O BYOA usa o login existente do agente e não cria um perfil separado. Portanto, um login feito no BYOA também vale no terminal, e vice-versa.
 
 ## Instalação {#install}
 
@@ -32,7 +32,7 @@ O BYOA nunca instala nem atualiza um agente. Estes são os comandos que os compo
 
 O `byoa` usa o primeiro programa que encontra, nesta ordem:
 
-1. O caminho que você seleciona com `--agent-path` ou, em um aplicativo Tauri, com `agent_path`. O caminho selecionado deve ser absoluto. Se ele não funcionar, o agente será considerado não instalado. O `byoa` não procura em outro lugar.
+1. O caminho que você seleciona com `--agent-path` ou, em um aplicativo Tauri, com `agent_path`. O caminho selecionado deve ser absoluto. Se ele não funcionar, o agente será considerado não instalado, e o `byoa` não procurará em outro lugar.
 2. Os diretórios de `PATH`. O `byoa` ignora programas no diretório atual.
 3. Os diretórios de instalação habituais. No macOS, um aplicativo de desktop não recebe o `PATH` do seu shell, por isso essa etapa é importante nesse sistema.
 
@@ -46,13 +46,13 @@ Os diretórios habituais são:
 
 O agente decide quais ações exigem uma solicitação de permissão. O BYOA inicia cada agente em um modo que pede permissão, mesmo quando as configurações do próprio agente selecionam um modo automático. Cada agente ainda realiza algumas ações sem pedir permissão, como ler um arquivo.
 
-| Agente          | Execução com solicitação de permissão                                                                                                                                                           | Execução com aprovação automática                                                                                              |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Codex           | Pede permissão antes de cada comando que não reconhece como sendo de leitura. Os comandos são executados na sandbox do Codex, que pode gravar no diretório de trabalho e não tem acesso à rede. | Nunca pede permissão e tem acesso total, sem a sandbox.                                                                        |
-| Claude Code     | Usa o modo de permissão `default`. As regras de permissão e negação das suas configurações continuam ativas.                                                                                    | Permanece no mesmo modo. O BYOA responde a cada solicitação com **Permitir uma vez**. Suas regras de negação continuam ativas. |
-| Grok Build      | Usa o modo de permissão `default`. O Grok executa uma lista fixa de comandos sem pedir permissão, como `ls`, `git status`, `mkdir` e `touch`.                                                   | Permanece no mesmo modo, e o BYOA responde a cada solicitação.                                                                 |
-| Antigravity CLI | Usa o modo de sessão `default`.                                                                                                                                                                 | Permanece no mesmo modo, e o BYOA responde a cada solicitação.                                                                 |
-| OpenCode        | Pede permissão antes de cada ação, exceto leituras, pesquisas e algumas ferramentas internas. A leitura de um arquivo `.env` também exige permissão.                                            | Usa suas próprias regras do OpenCode, e o BYOA responde às solicitações restantes.                                             |
+| Agente          | Execução com solicitação de permissão                                                                                                                                                          | Execução com aprovação automática                                                                                        |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Codex           | Pede permissão antes de cada comando que não reconhece como somente leitura. Os comandos são executados no sandbox do Codex, que pode gravar no diretório de trabalho e não tem acesso à rede. | Nunca pede permissão e tem acesso total, sem o sandbox.                                                                  |
+| Claude Code     | Usa o modo de permissão `default`. As regras de permissão e negação das suas configurações continuam ativas.                                                                                   | Permanece no mesmo modo. O BYOA responde a cada solicitação com **Allow once**. Suas regras de negação continuam ativas. |
+| Grok Build      | Usa o modo de permissão `default`. O Grok executa uma lista fixa de comandos sem pedir permissão, como `ls`, `git status`, `mkdir` e `touch`.                                                  | Permanece no mesmo modo, e o BYOA responde a cada solicitação.                                                           |
+| Antigravity CLI | Usa o modo de sessão `default`.                                                                                                                                                                | Permanece no mesmo modo, e o BYOA responde a cada solicitação.                                                           |
+| OpenCode        | Pede permissão antes de cada ação, exceto leituras, pesquisas e algumas ferramentas internas. A leitura de um arquivo `.env` também exige permissão.                                           | Usa suas próprias regras do OpenCode, e o BYOA responde às solicitações restantes.                                       |
 
 [Execuções e permissões](/pt-BR/guide/byoa/runs) descreve como um aplicativo exibe as solicitações e responde a elas.
 

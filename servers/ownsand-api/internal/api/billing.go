@@ -25,13 +25,13 @@ import (
 )
 
 // maxAccountsPageToken bounds the page token that ListLinkableBillingAccounts
-// passes to delino-accounts. The token is opaque to this server, so the bound
-// only has to be finite and to cover every token that delino-accounts can
+// passes to Delino Accounts. The token is opaque to this server, so the bound
+// only has to be finite and to cover every token that Delino Accounts can
 // issue for a user that it accepts.
 //
-// Derivation: a delino-accounts token is base64url(JSON of the RPC name, the
+// Derivation: a Delino Accounts token is base64url(JSON of the RPC name, the
 // scope, the sort key and the sort time). The scope is the user ID, which
-// delino-accounts accepts with up to 256 bytes of any valid UTF-8 except NUL.
+// Delino Accounts accepts with up to 256 bytes of any valid UTF-8 except NUL.
 // Go's JSON encoder writes the worst-case bytes (control characters and the
 // characters <, > and &) as six-byte \u00XX escapes, so the scope takes up to
 // 6*256 = 1536 bytes. The RPC name, the sort key (a UUID), the sort time and
@@ -123,8 +123,8 @@ func errBilling(reason ownsandv1.BillingReason, linked bool) error {
 	return e
 }
 
-// accountsError maps a failed delino-accounts call. The codes in pass reach
-// the caller unchanged; any other failure means that delino-accounts cannot
+// accountsError maps a failed Delino Accounts call. The codes in pass reach
+// the caller unchanged; any other failure means that Delino Accounts cannot
 // serve the call now, which is unavailable.
 func (s *Service) accountsError(ctx context.Context, op string, err error, pass ...connect.Code) error {
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
@@ -141,14 +141,14 @@ func (s *Service) accountsError(ctx context.Context, op string, err error, pass 
 		}
 	}
 	s.Logger.WarnContext(ctx, "billing_accounts_call_failed", slog.String("op", op), slog.String("code", code.String()), slog.String("error", err.Error()))
-	return errUnavailable("delino-accounts is unavailable; try again later")
+	return errUnavailable("Delino Accounts is unavailable; try again later")
 }
 
-// usageClient returns the delino-accounts client or unavailable without
+// usageClient returns the Delino Accounts client or unavailable without
 // one.
 func (s *Service) usageClient() (accountsClient, error) {
 	if s.Billing == nil || s.Billing.Client() == nil {
-		return nil, errUnavailable("delino-accounts is not configured")
+		return nil, errUnavailable("Delino Accounts is not configured")
 	}
 	return s.Billing.Client(), nil
 }
@@ -256,7 +256,7 @@ func (h BillingHandler) GetBillingUsage(ctx context.Context, req *connect.Reques
 	return connect.NewResponse(out), nil
 }
 
-// billingRole maps a delino-accounts billing account role.
+// billingRole maps a Delino Accounts billing account role.
 func billingRole(r accountsv1.BillingAccountRole) ownsandv1.BillingAccountRole {
 	switch r {
 	case accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER:
@@ -328,13 +328,13 @@ func (s *Service) authorizeBillingOwnerLocked(ctx context.Context, tx pgx.Tx, or
 
 // pendingUnlinkError maps a failure of Statuses.UnlinkPendingTx that a
 // billing RPC returns to its caller: a link attempt that can still be
-// running and an unlink that delino-accounts did not take are unavailable.
+// running and an unlink that Delino Accounts did not take are unavailable.
 func pendingUnlinkError(err error) error {
 	switch {
 	case errors.Is(err, billing.ErrLinkInProgress):
 		return errUnavailable("a billing link of the organization is in progress; try again shortly")
 	case errors.Is(err, billing.ErrUnlinkFailed), errors.Is(err, billing.ErrReportingDisabled):
-		return errUnavailable("delino-accounts is unavailable; try again later")
+		return errUnavailable("Delino Accounts is unavailable; try again later")
 	}
 	return err
 }
@@ -350,7 +350,7 @@ type linkAttempt struct {
 }
 
 // definitiveLinkFailure reports whether a failed LinkOrganization call
-// proves that delino-accounts created no link: it rejected the request. Any
+// proves that Delino Accounts created no link: it rejected the request. Any
 // other failure (a timeout, a lost response, an unavailable server) leaves
 // the outcome unknown.
 func definitiveLinkFailure(err error) bool {
@@ -373,7 +373,7 @@ func lockOrganizationNoKey(ctx context.Context, tx pgx.Tx, orgID string) error {
 
 // LinkBillingAccount links the organization in two local transactions around
 // the LinkOrganization call, so that the call never runs inside a
-// transaction that can roll back after delino-accounts accepted it. The
+// transaction that can roll back after Delino Accounts accepted it. The
 // first transaction authorizes the caller, validates the request, sends a
 // pending unlink first and commits a link attempt record. The call runs
 // without a local transaction. The second transaction takes the attempt over
@@ -426,7 +426,7 @@ func (h BillingHandler) LinkBillingAccount(ctx context.Context, req *connect.Req
 		}
 		// An unlink that an ownership transfer or a deletion left pending, or
 		// an earlier link attempt with an unknown outcome, must reach
-		// delino-accounts first, or its retry would remove this link.
+		// Delino Accounts first, or its retry would remove this link.
 		now := h.now()
 		if err := h.Billing.UnlinkPendingTx(ctx, tx, orgID, now); err != nil {
 			if errors.Is(err, billing.ErrUnlinkFailed) {
@@ -455,7 +455,7 @@ func (h BillingHandler) LinkBillingAccount(ctx context.Context, req *connect.Req
 		}
 		attempt = &linkAttempt{id: newID(), accountID: accountID, request: call}
 		// Read the clock again: the pending-unlink cleanup above calls
-		// delino-accounts and can take a while, and the attempt deadline must
+		// Delino Accounts and can take a while, and the attempt deadline must
 		// start after it so a successful cleanup leaves the normal call budget.
 		attempt.deadline, err = billing.BeginLinkAttemptTx(ctx, tx, orgID, attempt.id, accountID, h.now())
 		return err
@@ -572,7 +572,7 @@ func (h BillingHandler) expireLinkAttempt(ctx context.Context, orgID string, att
 }
 
 // abandonLinkAttempt deletes the record of an attempt that did not start or
-// that delino-accounts rejected. If deletion fails, reconciliation can send
+// that Delino Accounts rejected. If deletion fails, reconciliation can send
 // a harmless unlink after the call deadline.
 func (h BillingHandler) abandonLinkAttempt(ctx context.Context, orgID string, attempt *linkAttempt) {
 	txCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), billingLinkDBTimeout)
@@ -633,11 +633,11 @@ func (h BillingHandler) UnlinkBillingAccount(ctx context.Context, req *connect.R
 		}
 		if !cur.Linked() {
 			// No local link, but a link attempt with an unknown outcome, an
-			// unlink that delino-accounts has not confirmed, or a link that
+			// unlink that Delino Accounts has not confirmed, or a link that
 			// left no local trace at all may have left a link there. The
-			// absence of a local record is not proof that delino-accounts has
+			// absence of a local record is not proof that Delino Accounts has
 			// no link, so the call is always sent (it is idempotent) and the
-			// RPC fails when delino-accounts cannot confirm it.
+			// RPC fails when Delino Accounts cannot confirm it.
 			if err := h.Billing.ConfirmUnlinkedTx(ctx, tx, orgID, h.now()); err != nil {
 				if errors.Is(err, billing.ErrUnlinkFailed) {
 					unlinkFailure = pendingUnlinkError(err)
@@ -661,7 +661,7 @@ func (h BillingHandler) UnlinkBillingAccount(ctx context.Context, req *connect.R
 		if _, err := client.UnlinkOrganization(ctx, connect.NewRequest(&accountsv1.UnlinkOrganizationRequest{Service: billing.ServiceID, OrganizationId: orgID})); err != nil {
 			return h.accountsError(ctx, "UnlinkOrganization", err)
 		}
-		// delino-accounts has no link now, so an older pending unlink has
+		// Delino Accounts has no link now, so an older pending unlink has
 		// nothing left to remove.
 		if _, err := tx.Exec(ctx, "DELETE FROM billing_pending_unlinks WHERE organization_id = $1", orgID); err != nil {
 			return err
@@ -713,12 +713,12 @@ func (h BillingHandler) finishOwnerUnlink(ctx context.Context, orgID, intentID s
 
 // removeBillingLinkTx removes the billing link of the organization in the
 // transaction of TransferOwnership or DeleteOrganization and records a
-// pending unlink for delino-accounts. An organization without a local link
+// pending unlink for Delino Accounts. An organization without a local link
 // can still have a link attempt with an unknown outcome; its record becomes
 // the pending unlink. An organization with neither a link nor an attempt
-// record can still be linked on delino-accounts without any local trace, so
+// record can still be linked on Delino Accounts without any local trace, so
 // the pending unlink is recorded without a billing account; only when
-// delino-accounts is not configured, nothing is recorded, because no unlink
+// Delino Accounts is not configured, nothing is recorded, because no unlink
 // could be sent and the organization was never linked. It returns the change
 // and whether an unlink is pending; after the commit, finishBillingUnlink
 // sends it.
@@ -751,7 +751,7 @@ func (s *Service) removeBillingLinkTx(ctx context.Context, tx pgx.Tx, orgID, sou
 }
 
 // finishBillingUnlink logs a committed link removal and sends its pending
-// unlink once; when delino-accounts is unavailable, the lease holder
+// unlink once; when Delino Accounts is unavailable, the lease holder
 // retries it.
 func (s *Service) finishBillingUnlink(ctx context.Context, orgID string, change billing.Change, pending bool) {
 	if s.Billing == nil || !pending {
@@ -759,7 +759,7 @@ func (s *Service) finishBillingUnlink(ctx context.Context, orgID string, change 
 	}
 	s.Billing.Committed(ctx, change)
 	if s.Billing.Client() == nil {
-		s.Logger.WarnContext(ctx, "billing_unlink_pending", slog.String("organization_id", orgID), slog.String("detail", "delino-accounts is not configured"))
+		s.Logger.WarnContext(ctx, "billing_unlink_pending", slog.String("organization_id", orgID), slog.String("detail", "Delino Accounts is not configured"))
 		return
 	}
 	parent := s.BillingUnlinkContext

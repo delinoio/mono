@@ -218,29 +218,29 @@ test("the self-hosted release covers the whole Gateway", () => {
 });
 
 test("the byoa release covers the Go code of BYOA only", () => {
-  const byoa = { dir: "oss/byoa/cmd/byoa", name: "byoa" };
+  const byoa = { dir: "cmds/byoa", name: "byoa" };
   const problems = (path) =>
     kinds(
       coverageProblems({
         packages: [...packages, byoa],
-        paths: [path, "oss/byoa/agent/find_test.go"],
+        paths: [path, "go/byoa/agent/find_test.go"],
         changesets: {},
       }),
     );
   for (const path of [
-    "oss/byoa/cmd/byoa/main.go",
-    "oss/byoa/cmd/byoa/package.json",
-    "oss/byoa/agent/find.go",
-    "oss/byoa/serve/server.go",
+    "cmds/byoa/main.go",
+    "cmds/byoa/package.json",
+    "go/byoa/agent/find.go",
+    "go/byoa/serve/server.go",
   ]) {
     assert.deepEqual(problems(path), [
       `${CoverageProblem.MissingChangeset} byoa`,
     ]);
   }
   for (const path of [
-    "oss/byoa/react/src/index.ts",
-    "oss/byoa/tauri/package.json",
-    "oss/byoa/tauri-plugin/src/lib.rs",
+    "packages/byoa-react/src/index.ts",
+    "packages/byoa-tauri/package.json",
+    "crates/tauri-plugin-byoa/src/lib.rs",
   ]) {
     assert.deepEqual(problems(path), []);
   }

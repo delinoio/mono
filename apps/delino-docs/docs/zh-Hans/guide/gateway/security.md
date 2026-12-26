@@ -11,7 +11,7 @@
 | 配置、组织、电子邮件地址和角色                 | 随状态一起加密                             | 直至更改                  |
 | 密码                                           | 经过 600,000 次迭代的 PBKDF2-SHA256 哈希值 | 直至重置                  |
 | 提供商密钥                                     | 按工作区再次加密                           | 直至吊销                  |
-| 自有账号：套餐、用量以及你声明账号属于你的记录 | 随状态一起加密                             | 直至移除账号              |
+| 自有账号：套餐、用量以及您声明账号属于您的记录 | 随状态一起加密                             | 直至移除账号              |
 | 虚拟密钥、会话、服务令牌和一次性令牌           | 仅存储 SHA-256 摘要                        | 密钥：永久。会话：12 小时 |
 | 请求详情：路由、状态、时间、令牌数和费用       | 随状态一起加密                             | 30 天                     |
 | 包含标签和客户 ID 的用量记录                   | 随状态一起加密                             | 365 天                    |
@@ -26,7 +26,7 @@
 - 日志、指标和追踪记录包含请求 ID、状态码和持续时间，不包含具体内容、令牌或提供商的错误文本。
 - 网关不会向 Delino 发送任何遥测数据。
 
-标签、客户 ID 和会话 ID 来自你的应用。请勿在其中包含个人数据或机密信息。会话 ID 仅以摘要形式存储。
+标签、客户 ID 和会话 ID 来自您的应用。请勿在其中包含个人数据或机密信息。会话 ID 仅以摘要形式存储。
 
 ## 发送到网关外部的数据
 
@@ -35,13 +35,13 @@
 | 模型提供商                               | 请求体、少量[协议请求头](/zh-Hans/guide/gateway/inference-api#request-headers)和提供商密钥。                              |
 | 第二个模型提供商                         | 部分请求的副本，仅在启用[影子流量](/zh-Hans/guide/gateway/configuration#shadow)时发送。                                   |
 | 密钥存储                                 | 获取已注册机密的请求，以及轮换后的虚拟密钥。                                                                              |
-| models.dev                               | 每天请求一次公开模型目录，不包含有关你的安装实例的数据。可通过 [`MODELS_DEV_URL`](/zh-Hans/guide/gateway/settings) 停止。 |
-| OpenCode Go 和 MiniMax M Plan 的用量 API | 使用你的提供商密钥查询套餐用量的请求，仅针对你的[自有账号](/zh-Hans/guide/gateway/account-pools#windows)。                |
+| models.dev                               | 每天请求一次公开模型目录，不包含有关您的安装实例的数据。可通过 [`MODELS_DEV_URL`](/zh-Hans/guide/gateway/settings) 停止。 |
+| OpenCode Go 和 MiniMax M Plan 的用量 API | 使用您的提供商密钥查询套餐用量的请求，仅针对您的[自有账号](/zh-Hans/guide/gateway/account-pools#windows)。                |
 | Webhook                                  | 事件数据：工作区 ID、作用域、规则和数值。                                                                                 |
 | OTLP 收集器                              | 每个请求对应一个包含请求 ID 的 Span。                                                                                     |
 | Gateway Cloud（Hybrid）                  | 已发布的策略、状态和每小时汇总数据。请参阅[数据列表](/zh-Hans/guide/gateway/cloud#hybrid-data)。                          |
 
-提供商按照自己的条款和保留政策处理输入数据。发送客户数据之前，请先查看这些条款和政策。[区域和保留期限](/zh-Hans/guide/gateway/policies#access)访问规则仅比较你输入的值。
+提供商按照自己的条款和保留政策处理输入数据。发送客户数据之前，请先查看这些条款和政策。[区域和保留期限](/zh-Hans/guide/gateway/policies#access)访问规则仅比较您输入的值。
 
 在[托管推理](/zh-Hans/guide/gateway/cloud#hosted)模式下，请求会经过 Delino 的服务器。这些服务器遵循相同的存储规则，安装密钥由 Delino 保管。
 
@@ -55,7 +55,7 @@
 - 控制台将会话保存在脚本无法读取的 Cookie 中（设置了 `HttpOnly`、`SameSite=Strict`，并在使用 HTTPS 时设置 `Secure`）。控制台不使用任何外部服务器。
 - 允许或阻止工具调用仅代表对模型请求的判定。执行工具的程序必须再次检查权限。
 
-你需要负责配置 TLS、限制对 `/metrics` 的访问、管理数据库访问权限以及管理密钥管理器。请参阅[部署](/zh-Hans/guide/gateway/deployment)。
+您需要负责配置 TLS、限制对 `/metrics` 的访问、管理数据库访问权限以及管理密钥管理器。请参阅[部署](/zh-Hans/guide/gateway/deployment)。
 
 ## 更换凭据 {#rotate}
 
@@ -76,7 +76,7 @@
 ## 凭据泄露时的处理方法
 
 1. 立即吊销凭据。如果是提供商密钥，请先在提供商处吊销。
-2. 打开**健康状态**，然后打开**审计日志**，检查是否有你不熟悉的操作。如果是虚拟密钥，请查看其请求和费用。
+2. 打开**健康状态**，然后打开**审计日志**，检查是否有您不熟悉的操作。如果是虚拟密钥，请查看其请求和费用。
 3. 如果某次智能体运行使用了该凭据，请[停止此次运行](/zh-Hans/guide/gateway/agent-runs#stop)及其进程。
 4. 签发新凭据，仅授予必要的权限并设置必要的限额。
 

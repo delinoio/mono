@@ -84,7 +84,7 @@ export function GermanSetup() {
 
 Le type TypeScript `Messages` répertorie toutes les entrées. Conservez l’objet `messages` en dehors du composant.
 
-Les libellés des options d’autorisation, par exemple **Autoriser une fois**, ne figurent pas dans `messages`. Ils proviennent de `byoa` ou de l’agent. Pour les traduire, gérez vous-même le rendu des options et choisissez un texte en fonction de `option.kind` : `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` ou `REJECT_ALWAYS`. Conservez le libellé d’origine pour `ALLOW_ALWAYS`, car il peut préciser ce qui est autorisé.
+Les libellés des options d’autorisation, par exemple **Allow once**, ne figurent pas dans `messages`. Ils proviennent de `byoa` ou de l’agent. Pour les traduire, gérez vous-même le rendu des options et choisissez un texte en fonction de `option.kind` : `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` ou `REJECT_ALWAYS`. Conservez le libellé d’origine pour `ALLOW_ALWAYS`, car il peut préciser ce qui est autorisé.
 
 ## Composants sans styles
 
@@ -186,7 +186,7 @@ export const StopButton = () => (
 );
 ```
 
-Vos propriétés sont prioritaires. Votre gestionnaire d’événements s’exécute en premier. S’il appelle `preventDefault()`, le composant n’effectue pas sa propre action.
+Vos propriétés sont prioritaires et votre gestionnaire d’événements s’exécute en premier. S’il appelle `preventDefault()`, le composant n’effectue pas sa propre action.
 
 ### Appliquer des styles selon l’état
 
@@ -202,5 +202,5 @@ Les composants possèdent l’attribut `data-state`, ce qui vous permet d’util
 
 ## Étapes suivantes
 
-- [Hooks React](/fr/guide/byoa/react-hooks) présente le même état sous forme de valeurs simples.
+- [Hooks React](/fr/guide/byoa/react-hooks) fournissent le même état sous forme de valeurs simples.
 - [Exécutions et autorisations](/fr/guide/byoa/runs) décrit ce qu’une demande d’autorisation doit afficher.

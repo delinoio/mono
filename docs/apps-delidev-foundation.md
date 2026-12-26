@@ -267,7 +267,7 @@ Check these points with the first release:
 
 - npm: `@tauri-apps/api`, `delino-ui` (components and design tokens), `@tanstack/react-query` (state of the commands), `react` and `react-dom`; development: `delino-i18n` (bundled frontend runtime and translation check), `@rstest/core`, `@testing-library/*` and `happy-dom` (frontend tests), `@tauri-apps/cli`, `@rsbuild/core`, `@rsbuild/plugin-react`, `@types/*` and `typescript`, pinned in `apps/delidev/package.json`.
 - Cargo: `tauri`, `tauri-build`, `tauri-plugin-byoa` from this repository, `tauri-plugin-updater` and `tauri-runtime-cef` (desktop targets), `rustix` (macOS), `tauri-runtime-wry` (mobile targets), `serde`, `serde_json`, `tracing` and `tracing-subscriber`, and the crates of the [service connections](apps-delidev-services-contract.md#dependencies-and-integrations), in `apps/delidev/src-tauri/Cargo.toml`. Root `Cargo.lock` records the resolved versions.
-- The Go command `oss/byoa/cmd/byoa`, built from the same revision as the app.
+- The Go command `cmds/byoa`, built from the same revision as the app.
 - CEF binary distribution, downloaded by the `cef` crate build script from the CEF build server on the first build.
 - Tauri crates and packages use `Apache-2.0 OR MIT`. CEF uses a BSD license; the bundles ship its license files. Check bundle notices in the distribution checks of the first release.
 

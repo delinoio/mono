@@ -12,7 +12,7 @@ Windows 设备使用 Hyper-V 运行 Linux 沙箱和 Windows 沙箱。
 | 权限    | 所有代理命令都需要在具有管理员权限的命令提示符下运行。服务以 `SYSTEM` 身份运行        |
 | 网络    | 允许出站连接到[防火墙表](/zh-Hans/guide/ownsand/networking#firewall)中列出的主机      |
 
-要启用 Hyper-V，请以管理员身份打开 PowerShell，运行适用于你的 Windows 版本的命令，然后重启计算机。
+要启用 Hyper-V，请以管理员身份打开 PowerShell，运行适用于您的 Windows 版本的命令，然后重启计算机。
 
 在 Windows 11 上：
 
@@ -30,7 +30,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 
 请以管理员身份打开 PowerShell，并在其中完成所有步骤。
 
-1. 创建组织并关联结算账号。具体步骤请参阅[快速入门](/zh-Hans/guide/ownsand/quickstart#create-an-organization)。
+1. 创建组织并关联计费账户。具体步骤请参阅[快速入门](/zh-Hans/guide/ownsand/quickstart#create-an-organization)。
 2. 从最新的[设备代理发行版](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-windows-amd64.exe` 和 `SHA256SUMS`。
 3. 将哈希值与 `SHA256SUMS` 中的对应条目进行比较：
 
@@ -60,7 +60,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
    ```
 
 8. 使用 `.\ownsand-agent.exe status` 检查设备。连接状态应为 `connected`，`hyper-v` 检查结果应为 `passed`。
-9. 在控制台中打开**设备**，选择该设备并设置其资源限额。
+9. 在控制台中打开**设备**，选择该设备并设置其限额。
 
 `service install` 会将代理复制到 `C:\Program Files\OwnSand Agent`。服务运行此副本，更新时会替换此副本。
 
@@ -82,15 +82,15 @@ New-Item -ItemType Directory -Force $images | Out-Null
 Copy-Item .\vmlinux, .\rootfs.ext4 $images
 ```
 
-请先注册设备，再创建此文件夹。注册过程会创建具有正确访问权限的状态目录。
+请先注册设备，再创建此文件夹，因为注册时会创建具有正确访问权限的状态目录。
 
 要使用完整的 Linux 发行版，请制作[更大的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)。
 
 ## 添加 Windows 基础镜像 {#windows-base-image}
 
-代理使用 x64 版 Windows 安装 ISO 构建镜像。你需要自行提供 ISO。你的组织负责遵守 Windows 的许可条款。Delino 不提供 ISO 或产品密钥。
+代理使用 x64 版 Windows 安装 ISO 构建镜像。您需要自行提供 ISO。您的组织负责遵守 Windows 的许可条款。Delino 不提供 ISO 或产品密钥。
 
-1. 在安装了 Git 和 Go 1.26 或更高版本的计算机上，使用与你的代理版本对应的源代码构建客户机辅助程序。在 `bash` shell 中运行：
+1. 在安装了 Git 和 Go 1.26 或更高版本的计算机上，使用与您的代理版本对应的源代码构建客户机辅助程序。在 `bash` shell 中运行：
 
    ```bash
    git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source
@@ -117,7 +117,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
 | `--cpus`         | `2`                                                            | 用于构建镜像的虚拟机的 vCPU 数量       |
 | `--memory-mib`   | `4096`                                                         | 用于构建镜像的虚拟机的内存大小         |
 
-一个 ISO 可以包含多个版本。例如，它可以同时包含带桌面的版本和不带桌面的版本。要列出各版本的索引，请挂载 ISO，然后使用其盘符运行以下命令：
+一个 ISO 可以包含多个版本，例如带桌面的版本和不带桌面的版本。要列出各版本的索引，请挂载 ISO，然后使用其盘符运行以下命令：
 
 ```powershell
 Get-WindowsImage -ImagePath D:\sources\install.wim

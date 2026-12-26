@@ -30,7 +30,7 @@ type Member struct {
 	// Logto `sub`, unchanged.
 	UserId string `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	Role   Role   `protobuf:"varint,3,opt,name=role,proto3,enum=delino.sandrun.v1.Role" json:"role,omitempty"`
-	// Display name from the delino-accounts API. Empty when unavailable.
+	// Display name from the Delino Accounts API. Empty when unavailable.
 	DisplayName   string                 `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	JoinTime      *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=join_time,json=joinTime,proto3" json:"join_time,omitempty"`
 	unknownFields protoimpl.UnknownFields

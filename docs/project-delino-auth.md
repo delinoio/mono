@@ -18,7 +18,7 @@ Give the hosted web apps the same sign-in behavior when someone opens a link.
 
 ## Cross-Domain Invariants
 
-[Accounts](project-delino-accounts.md), [OwnSand](project-ownsand.md), [SandRun](project-sandrun.md) and [SandCrew](project-sandcrew.md) use the package with their existing Logto providers. The package ships TypeScript source for the React apps. Each app owns its routes, Logto registration, error messages and callback destinations.
+[Accounts](project-accounts.md), [OwnSand](project-ownsand.md), [SandRun](project-sandrun.md) and [SandCrew](project-sandcrew.md) use the package with their existing Logto providers. The package ships TypeScript source for the React apps. Each app owns its routes, Logto registration, error messages and callback destinations.
 
 ## Change Policy
 

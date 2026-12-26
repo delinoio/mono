@@ -17,18 +17,18 @@ hero:
     alt: Logotipo de Delino
 features:
   - title: Delino Gateway
-    details: Ofrece un único punto de conexión para tus proveedores de modelos desde tu propio servidor. Configura rutas, claves de espacios de trabajo y presupuestos.
+    details: Ofrezca un único punto de conexión para sus proveedores de modelos desde su propio servidor. Configure rutas, claves de espacios de trabajo y presupuestos.
     link: /es/guide/gateway
   - title: OwnSand
-    details: Convierte tus dispositivos Linux, macOS y Windows en una nube privada de sandboxes. Añade dispositivos y crea sandboxes.
+    details: Convierta sus dispositivos Linux, macOS y Windows en una nube privada de sandboxes. Añada dispositivos y cree sandboxes.
     link: /es/guide/ownsand
   - title: SandRun
-    details: Ejecuta trabajos de GitHub Actions, sesiones de agentes de programación y sesiones de desarrollo en los dispositivos de tu organización de OwnSand.
+    details: Ejecute trabajos de GitHub Actions, sesiones de agentes de programación y sesiones de desarrollo en los dispositivos de su organización de OwnSand.
     link: /es/guide/sandrun
   - title: BYOA
-    details: Añade un agente de programación a tu aplicación Tauri. Los usuarios ejecutan el agente con su propia cuenta y su propio plan.
+    details: Añada un agente de programación a su aplicación Tauri. Los usuarios ejecutan el agente con su propia cuenta y su propio plan.
     link: /es/guide/byoa
   - title: Cuentas y facturación
-    details: Gestiona tu cuenta de Delino, las cuentas de facturación, los miembros, el crédito y las facturas, y consulta los precios y el uso.
+    details: Gestione su cuenta de Delino, las cuentas de facturación, los miembros, el crédito y las facturas, y consulte los precios y el uso.
     link: /es/guide/accounts-billing
 ---

@@ -93,7 +93,7 @@ Fügen Sie in `src-tauri/tauri.conf.json` die ausführbare Datei und die Lizenze
 }
 ```
 
-Die Lizenzdateien sind nicht optional. Eine Anwendung, die `byoa` enthält, muss auch `LICENSE`, `NOTICE`, `GO-LICENSE` und `THIRD-PARTY-LICENSES.txt` enthalten.
+Die Lizenzdateien sind erforderlich. Eine Anwendung, die `byoa` enthält, muss auch `LICENSE`, `NOTICE`, `GO-LICENSE` und `THIRD-PARTY-LICENSES.txt` enthalten.
 
 `tauri build` und `cargo build` schlagen fehl, wenn die ausführbare Datei für das Ziel fehlt.
 
@@ -112,7 +112,7 @@ Leiten Sie den Pfad vom Pfad Ihrer eigenen ausführbaren Datei ab und übergeben
 
 Bei Verwendung der Laufzeitumgebung `tauri-runtime-cef` legt ein Debian- oder RPM-Paket Ihre ausführbare Datei in `/usr/share/<product-name>` ab, das Sidecar jedoch in `/usr/bin`. Suchen Sie in diesem Fall unter Linux auch in `/usr/bin` nach dem Sidecar.
 
-Installieren Sie jedes Bundle auf einem frisch eingerichteten Rechner und prüfen Sie, ob die Liste der Agenten angezeigt wird. Wenn der Pfad falsch ist, zeigt die Anwendung **BYOA ist nicht installiert** an.
+Installieren Sie jedes Bundle auf einem frisch eingerichteten Rechner und prüfen Sie, ob die Liste der Agenten angezeigt wird. Wenn der Pfad falsch ist, zeigt die Anwendung **BYOA is not installed** an.
 
 ## Anwendung signieren
 
@@ -123,7 +123,7 @@ Installieren Sie jedes Bundle auf einem frisch eingerichteten Rechner und prüfe
 
 BYOA enthält keinen Agenten und installiert auch keinen. Sie haben folgende Möglichkeiten:
 
-- **Der Benutzer installiert den Agenten.** Die React-Komponente `AgentSetup` zeigt den offiziellen Installationsbefehl mit einer Schaltfläche zum Kopieren und einer Schaltfläche **Erneut prüfen** an. Sie müssen dafür keinen Code schreiben.
+- **Der Benutzer installiert den Agenten.** Die React-Komponente `AgentSetup` zeigt den offiziellen Installationsbefehl mit einer Schaltfläche zum Kopieren und einer Schaltfläche **Check again** an. Sie müssen dafür keinen Code schreiben.
 - **Ihre Anwendung installiert den Agenten.** Führen Sie das offizielle Installationsprogramm des Anbieters über Ihren eigenen Einrichtungsbildschirm aus. Fragen Sie anschließend die Agenten erneut ab.
 - **Sie kennen den Pfad.** Geben Sie in der Richtlinie für `agent_path` den absoluten Pfad an. BYOA verwendet dann keine andere Installation dieses Agenten.
 
@@ -133,9 +133,9 @@ Verwenden Sie immer das unveränderte Programm des Anbieters und lesen Sie zuers
 
 1. Ändern Sie die Version im Downloadskript und den `tag` in `Cargo.toml` auf das neue Release.
 2. Aktualisieren Sie die drei npm-Pakete gemeinsam. Sie haben immer dieselbe Version.
-3. Erstellen Sie Ihre Anwendung und testen Sie die Liste der Agenten, eine Anmeldung, einen Durchlauf mit einer Berechtigungsanfrage und einen abgebrochenen Durchlauf.
+3. Erstellen Sie Ihre Anwendung und testen Sie die Liste der Agenten, eine Anmeldung, eine Ausführung mit einer Berechtigungsanfrage und eine abgebrochene Ausführung.
 
-Der Befehl, das Plugin und die npm-Pakete können unterschiedliche Versionen haben. Sie funktionieren zusammen, wenn sie dieselbe Hauptversion des Protokolls verwenden. Andernfalls zeigt die Anwendung **BYOA muss aktualisiert werden** an.
+Der Befehl, das Plugin und die npm-Pakete können unterschiedliche Versionen haben. Sie funktionieren zusammen, wenn sie dieselbe Hauptversion des Protokolls verwenden. Andernfalls zeigt die Anwendung **BYOA needs an update** an.
 
 ## Nächste Schritte
 

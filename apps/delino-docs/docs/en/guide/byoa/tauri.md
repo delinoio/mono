@@ -6,15 +6,15 @@ For a complete first application, see the [Quickstart](/guide/byoa/quickstart).
 
 ## Versions
 
-| Package                                     | Version                 |
-| ------------------------------------------- | ----------------------- |
-| `tauri`                                     | exactly `3.0.0-alpha.6` |
-| `tauri-build`                               | `3.0.0-alpha.4`         |
-| `tauri-runtime-wry` (webview of the system) | `3.0.0-alpha.6`         |
-| `tauri-runtime-cef` (Chromium)              | `3.0.0-alpha.7`         |
-| `@tauri-apps/api`                           | exactly `3.0.0-alpha.3` |
-| `@tauri-apps/cli`                           | `3.0.0-alpha.6`         |
-| Rust                                        | 1.95 or later           |
+| Package                              | Version                 |
+| ------------------------------------ | ----------------------- |
+| `tauri`                              | exactly `3.0.0-alpha.6` |
+| `tauri-build`                        | `3.0.0-alpha.4`         |
+| `tauri-runtime-wry` (system webview) | `3.0.0-alpha.6`         |
+| `tauri-runtime-cef` (Chromium)       | `3.0.0-alpha.7`         |
+| `@tauri-apps/api`                    | exactly `3.0.0-alpha.3` |
+| `@tauri-apps/cli`                    | `3.0.0-alpha.6`         |
+| Rust                                 | 1.95 or later           |
 
 The plugin does not support Tauri 2. The versions are exact, because an alpha version of Tauri 3 can change its interface. Before you update Tauri, look for a BYOA release that supports the new version.
 
@@ -44,20 +44,20 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 ## Set the policy {#set-the-policy}
 
-`tauri_plugin_byoa::init` gets a function that returns a `Policy`. The plugin calls this function for each new connection, so it can use the current state of your application.
+`tauri_plugin_byoa::init` takes a function that returns a `Policy`. The plugin calls this function for each new connection, so it can use the current state of your application.
 
-| Method                    | Effect                                                                                                                                         | Without it                                                      |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `allow_directory(path)`   | Permits runs in this directory and its subdirectories. The path must be absolute, and the directory must exist. You can call it several times. | No run can start. The user can still see the agents and log in. |
-| `allow_auto_approve()`    | Permits runs in which the agent acts without questions.                                                                                        | Such a run fails with `AUTO_APPROVE_NOT_ALLOWED`.               |
-| `command_path(path)`      | Uses this `byoa` executable. The path must be absolute. There is no other search.                                                              | The plugin [searches for `byoa`](#search).                      |
-| `agent_path(agent, path)` | Uses this executable for one agent. `agent` is `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` or `OpenCode`.                              | `byoa` [searches for the agent](/guide/byoa/agents#search).     |
+| Method                    | Effect                                                                                                                                        | Without it                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `allow_directory(path)`   | Allows runs in this directory and its subdirectories. The path must be absolute, and the directory must exist. You can call it several times. | No run can start. The user can still see the agents and log in. |
+| `allow_auto_approve()`    | Allows runs in which the agent acts without asking.                                                                                           | Such a run fails with `AUTO_APPROVE_NOT_ALLOWED`.               |
+| `command_path(path)`      | Uses this `byoa` executable. The path must be absolute. The plugin does not search anywhere else.                                             | The plugin [searches for `byoa`](#search).                      |
+| `agent_path(agent, path)` | Uses this executable for one agent. `agent` is `Agent::Codex`, `ClaudeCode`, `Grok`, `Antigravity` or `OpenCode`.                             | `byoa` [searches for the agent](/guide/byoa/agents#search).     |
 
-**Warning:** A permitted directory is not a sandbox. It limits only where a run can start. The agent can access each file that the user can access.
+**Warning:** A permitted directory is not a sandbox. It limits only where a run can start. The agent can access any file that the user can access.
 
 ### Let the user select the directory
 
-Select the directory in the Rust code. If the web content could send a path to your own command, it could permit each directory.
+Select the directory in the Rust code. If the web content could send a path to your own command, it could allow any directory.
 
 This example uses the dialog plugin (`tauri-plugin-dialog = "=3.0.0-alpha.3"`):
 
@@ -170,9 +170,9 @@ The web content needs the permission `byoa:default`. Add it to a capability in `
 
 `byoa:default` contains `byoa:allow-connect`, `byoa:allow-send` and `byoa:allow-close`. BYOA needs all three. `opener:default` is for the login page, which you open with the opener plugin.
 
-**Warning:** Give `byoa:default` only to windows that load the content of your own application. A window with remote content could start runs in the permitted directories and answer the permission requests itself.
+**Warning:** Give `byoa:default` only to windows that load your own application's content. A window with remote content could start runs in the permitted directories and answer the permission requests itself.
 
-If your application has a content security policy, permit the connection to the Rust code:
+If your application has a content security policy, allow the connection to the Rust code:
 
 ```json
 {
@@ -199,7 +199,7 @@ For a release, [ship `byoa` with your application](/guide/byoa/distribution) and
 - Each connection has its own `byoa` process. It belongs to the webview that opened it, and another webview cannot use it.
 - `ByoaProvider` opens one connection and closes it when React removes the provider.
 - A connection also closes when the webview loads another page, when its window closes and when the application exits.
-- When a connection closes, `byoa` cancels its runs and logins, stops the agents and exits. If it does not exit in 30 seconds, the plugin kills it. After an exit of the application, `byoa` stops itself in at most 25 seconds.
+- When a connection closes, `byoa` cancels its runs and logins, stops the agents and exits. If it does not exit within 30 seconds, the plugin kills it. After the application exits, `byoa` stops itself within 25 seconds.
 - When `byoa` ends unexpectedly, the active runs fail and the React components show **BYOA stopped**. **Check again** opens a new connection. BYOA never repeats a run on its own.
 
 ## Logs {#logs}
@@ -210,13 +210,13 @@ The plugin writes its log with the crate `tracing`. To see it, install a subscri
 tracing_subscriber::fmt().init();
 ```
 
-Add `tracing-subscriber = "0.3"` to the dependencies. The events are `byoa_command_not_found`, `byoa_start_failed`, `byoa_started`, `byoa_ended` and `byoa_killed`. The plugin also writes each log line of `byoa`. The log never contains a prompt, an answer, a command, a path or a credential.
+Add `tracing-subscriber = "0.3"` to the dependencies. The events are `byoa_command_not_found`, `byoa_start_failed`, `byoa_started`, `byoa_ended` and `byoa_killed`. The plugin also writes each log line from `byoa`. The log never contains a prompt, an answer, a command, a path or a credential.
 
 ## Use the plugin without React
 
-`createTauriTransport()` returns a `Transport` of the package `@delino/byoa-protocol`. You can use it with your own client. See [Protocol and transports](/guide/byoa/protocol).
+`createTauriTransport()` returns a `Transport` from the package `@delino/byoa-protocol`, which you can use with your own client. See [Protocol and transports](/guide/byoa/protocol).
 
 ## Next steps
 
-- [Ship your application](/guide/byoa/distribution) adds `byoa` to your installers.
+- [Ship your application](/guide/byoa/distribution) explains how to add `byoa` to your installers.
 - [React components](/guide/byoa/react-components) describes the interface.

@@ -164,7 +164,7 @@ func waitForBillingState(parent context.Context, want ownsandv1.SandboxState, re
 }
 
 // TestBillingBlockSuspendRecover runs the billing phases against the real
-// control plane and agent with a fake delino-accounts: a block rejects
+// control plane and agent with a fake Delino Accounts: a block rejects
 // resource creation, a suspension pauses the running sandbox and rejects the
 // data path, the recovery resumes it, and an unlink blocks with
 // ACCOUNT_REQUIRED.
@@ -272,7 +272,7 @@ func TestBillingBlockSuspendRecover(t *testing.T) {
 		t.Fatalf("CreateEnrollmentToken reason after the unlink = %v", got)
 	}
 	if _, _, linked := s.accounts.Link(s.orgID); linked {
-		t.Fatal("the fake delino-accounts still has the link")
+		t.Fatal("the fake Delino Accounts still has the link")
 	}
 	// The log scanner stores the records asynchronously, so wait for them.
 	s.requireAPILogMessages(ctx, t, "billing_sandbox_paused", "billing_sandbox_resumed")

@@ -1,6 +1,6 @@
 # Sandboxes
 
-Um sandbox é uma máquina virtual em um dos seus dispositivos. Cada membro e cada chave de API da organização pode criar, usar e excluir todos os sandboxes da organização.
+Um sandbox é uma máquina virtual em um dos seus dispositivos. Todos os membros e todas as chaves de API de uma organização podem criar sandboxes, além de usar e excluir qualquer sandbox da organização.
 
 ## Criar um sandbox {#create}
 
@@ -23,7 +23,7 @@ ownsand sandbox create \
   --label project=website --label owner=ci
 ```
 
-O comando aguarda até que o sandbox esteja em execução. Se o sandbox falhar, o comando termina com o código de saída 1. Para retornar imediatamente, use `--wait=false`.
+O comando aguarda até que o sandbox esteja em execução. Se o sandbox falhar, o comando termina com o código de saída 1. Para não esperar, use `--wait=false`.
 
 Em um script, use a saída JSON:
 
@@ -51,34 +51,34 @@ A CLI aceita durações como `90s`, `30m`, `8h` e `7d`.
 
 **Aviso:** Não coloque segredos nos rótulos. Todos os membros e todas as chaves de API podem lê-los.
 
-Não é possível alterar os recursos, os limites de tempo, a rede ou os rótulos de um sandbox após a criação. A CLI não tem filtro por rótulos. No console, a pesquisa na página **Sandboxes** também abrange os rótulos.
+Não é possível alterar os recursos, os limites de tempo, a rede ou os rótulos de um sandbox após a criação. A CLI não permite filtrar por rótulos. No console, a pesquisa na página **Sandboxes** também abrange os rótulos.
 
 ## Como o OwnSand seleciona um dispositivo {#placement}
 
-Sem `--device`, o OwnSand considera cada dispositivo que:
+Sem `--device`, o OwnSand considera todos os dispositivos que atendem a estas condições:
 
-- esteja online e corresponda aos filtros,
-- possa executar o sistema operacional do sandbox e disponha da origem,
-- ofereça suporte ao acesso de saída, se o sandbox precisar dele,
-- tenha vCPUs, memória e disco livres em quantidade suficiente dentro dos limites definidos e espaço livre suficiente no disco físico.
+- o dispositivo está online e corresponde aos filtros,
+- ele pode executar o sistema operacional do sandbox e tem a origem,
+- ele oferece suporte ao acesso de saída, se o sandbox precisar,
+- ele tem vCPUs, memória e disco livres suficientes dentro dos limites, além de espaço livre suficiente no disco.
 
-Entre esses dispositivos, o OwnSand seleciona o que apresenta a menor utilização dos limites definidos. Com `--device`, o OwnSand verifica as mesmas regras apenas para o dispositivo especificado.
+Entre esses dispositivos, o OwnSand seleciona o que usa a menor parte dos seus limites. Com `--device`, o OwnSand aplica as mesmas regras apenas a esse dispositivo.
 
-Se nenhum dispositivo puder atender aos requisitos agora, mas algum puder atendê-los mais tarde, o código de erro será `unavailable`. Se nenhum dispositivo puder atender aos requisitos em momento algum, o código será `failed_precondition`. A mensagem informa o motivo. A seção [Solução de problemas](/pt-BR/guide/ownsand/troubleshooting#placement-errors) lista os motivos. O OwnSand não mantém uma fila: tente novamente mais tarde.
+Se nenhum dispositivo servir agora, mas algum puder servir mais tarde, o código de erro será `unavailable`. Se nenhum dispositivo puder servir em momento algum, o código será `failed_precondition`. A mensagem informa o motivo, e a página [Solução de problemas](/pt-BR/guide/ownsand/troubleshooting#placement-errors) lista todos eles. O OwnSand não coloca as solicitações em fila, portanto tente novamente mais tarde.
 
 ## Estados {#states}
 
 | Console         | CLI                         | Significado                                                                                                           |
 | --------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| **Criando**     | `SANDBOX_STATE_CREATING`    | O dispositivo prepara o disco e inicia a máquina virtual                                                              |
+| **Criando**     | `SANDBOX_STATE_CREATING`    | O dispositivo está preparando o disco e iniciando a máquina virtual                                                   |
 | **Em execução** | `SANDBOX_STATE_RUNNING`     | O sandbox aceita comandos e operações com arquivos                                                                    |
 | **Pausado**     | `SANDBOX_STATE_PAUSED`      | A máquina virtual está parada e o conteúdo da memória é preservado                                                    |
-| **Excluindo**   | `SANDBOX_STATE_DELETING`    | O dispositivo exclui o sandbox                                                                                        |
+| **Excluindo**   | `SANDBOX_STATE_DELETING`    | O dispositivo está excluindo o sandbox                                                                                |
 | **Excluído**    | `SANDBOX_STATE_DELETED`     | O sandbox foi encerrado. O disco foi excluído                                                                         |
-| **Com falha**   | `SANDBOX_STATE_FAILED`      | O sandbox não foi iniciado ou o dispositivo o perdeu. O disco foi excluído                                            |
+| **Falhou**      | `SANDBOX_STATE_FAILED`      | O sandbox não foi iniciado ou o dispositivo o perdeu. O disco foi excluído                                            |
 | **Inacessível** | `SANDBOX_STATE_UNREACHABLE` | O dispositivo está offline. O OwnSand também mostra o último estado conhecido. O sandbox ainda pode estar em execução |
 
-O console e o comando `ownsand sandbox list` ocultam os sandboxes excluídos e os que apresentaram falha. Selecione **Mostrar sandboxes encerrados** ou use `--include-ended`. O OwnSand mantém o registro de um sandbox encerrado por 30 dias.
+O console e o comando `ownsand sandbox list` ocultam os sandboxes excluídos e os que falharam. Para vê-los, selecione **Mostrar sandboxes encerrados** ou use `--include-ended`. O OwnSand mantém o registro de um sandbox encerrado por 30 dias.
 
 Um sandbox excluído ou com falha apresenta um dos seguintes motivos:
 
@@ -96,26 +96,26 @@ Um sandbox excluído ou com falha apresenta um dos seguintes motivos:
 
 ## Limites de tempo {#time-limits}
 
-O **TTL máximo** é contado a partir da criação e inclui o tempo em que o sandbox fica pausado.
+O **TTL máximo** começa a contar quando o sandbox é criado e inclui o tempo em que ele fica pausado.
 
-A contagem do **TTL de inatividade** recomeça a cada um destes eventos:
+A contagem do **TTL de inatividade** recomeça sempre que:
 
 - um comando começa ou termina,
 - um arquivo é lido ou gravado,
 - o sandbox é retomado.
 
-Enquanto um comando está em execução, o sandbox não é considerado inativo, mesmo que o comando não produza nenhuma saída. Um processo que você deixou em segundo plano não conta como atividade após o término do comando que o iniciou. O tempo de inatividade não é contabilizado enquanto o sandbox está pausado.
+Enquanto um comando está em execução, o sandbox não é considerado inativo, mesmo que o comando não produza nenhuma saída. Um processo que você deixou em segundo plano não conta como atividade após o término do comando que o iniciou. O TTL de inatividade não corre enquanto o sandbox está pausado.
 
 ### Sandboxes sem TTL máximo {#no-maximum-ttl}
 
-Para criar um sandbox sem duração máxima, omita `--max-ttl` na CLI ou selecione **Sem TTL máximo** no console. O sandbox é encerrado quando você o exclui, quando o TTL de inatividade expira, quando o dispositivo ou a organização é removido ou quando ocorre uma falha no sandbox. O console exibe **Sem limite** para o TTL máximo.
+Para criar um sandbox sem duração máxima, omita `--max-ttl` na CLI ou selecione **Sem TTL máximo** no console. O sandbox é encerrado quando você o exclui, quando o TTL de inatividade expira, quando o dispositivo ou a organização dele é removido ou quando ele falha. O console exibe **Sem limite** para o TTL máximo.
 
 - O TTL de inatividade é obrigatório e não pode exceder 7 dias.
-- A CLI rejeita um valor vazio ou igual a zero para `--max-ttl`, para que a ausência de uma variável de shell não remova o limite.
+- A CLI rejeita um valor vazio ou igual a zero para `--max-ttl`, portanto a falta de uma variável de shell não remove o limite.
 - O agente do dispositivo precisa oferecer suporte a esses sandboxes. O OwnSand não seleciona dispositivos com uma versão mais antiga do agente. Se nenhum dispositivo oferecer esse suporte, o comando falhará com a mensagem `the device agent does not support sandboxes without max_ttl; update the agent`.
 - Um sandbox desse tipo pode atrasar uma [atualização do agente](/pt-BR/guide/ownsand/manage-devices#updates), pois o agente só instala uma atualização quando não há nenhum sandbox.
 
-O dispositivo aplica todos os limites, mesmo quando não está conectado ao OwnSand. Não é possível prorrogá-los. Para preservar seu trabalho por mais tempo, copie os arquivos para fora do sandbox ou crie um [snapshot](/pt-BR/guide/ownsand/snapshots-and-templates) antes que o sandbox seja encerrado.
+O dispositivo aplica todos os limites de tempo, mesmo quando não está conectado ao OwnSand. Não é possível prorrogá-los. Para preservar seu trabalho por mais tempo, copie os arquivos para fora do sandbox ou crie um [snapshot](/pt-BR/guide/ownsand/snapshots-and-templates) antes que o sandbox seja encerrado.
 
 ## Pausar e retomar {#pause}
 
@@ -130,7 +130,7 @@ No console, abra o sandbox e selecione **Pausar** ou **Retomar**.
 
 - As vCPUs, a memória e o disco de um sandbox pausado continuam contando para os limites do dispositivo. A pausa não libera capacidade.
 - Os comandos e as operações com arquivos falham enquanto o sandbox está pausado.
-- Um sandbox pausado não é preservado se o agente ou o dispositivo for reiniciado.
+- Um sandbox pausado não sobrevive a uma reinicialização do agente ou do dispositivo.
 - As operações de pausa ou retomada aguardam até 60 segundos pela resposta do dispositivo. Após um erro `unavailable`, consulte o estado do sandbox antes de tentar novamente, pois o dispositivo ainda pode concluir a operação.
 
 ## Excluir um sandbox {#delete}

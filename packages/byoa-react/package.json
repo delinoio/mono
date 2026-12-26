@@ -1,0 +1,69 @@
+{
+  "name": "@delino/byoa-react",
+  "version": "0.1.0",
+  "description": "React hooks and components to set up and run your users' coding agents",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/delinoio/mono/tree/main/cmds/byoa",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/delinoio/mono.git",
+    "directory": "packages/byoa-react"
+  },
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "browser": "./src/index.ts",
+      "node": "./dist/index.js",
+      "default": "./src/index.ts"
+    },
+    "./styles.css": "./src/styles.css"
+  },
+  "files": [
+    "dist",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node -e \"fs.copyFileSync('src/styles.css', 'dist/styles.css')\"",
+    "playground": "rsbuild dev",
+    "typecheck": "tsc --noEmit",
+    "test": "rstest run"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.16.0",
+    "@delino/byoa-protocol": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@rsbuild/core": "2.3.10",
+    "@rsbuild/plugin-react": "2.1.1",
+    "@rstest/core": "0.12.6",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "happy-dom": "21.0.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "6.0.3"
+  },
+  "deploy": {
+    "target": "npm"
+  },
+  "publishConfig": {
+    "access": "public",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./styles.css": "./dist/styles.css"
+    }
+  }
+}

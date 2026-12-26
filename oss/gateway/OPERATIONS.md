@@ -1,6 +1,6 @@
 # Delino Gateway v1 operator guide
 
-Start with the [local quickstart](README.md). These interfaces describe the development preview. Check each provider's supported API version, regions, retention terms, prices and available quota before sending customer data.
+Start with the [local quickstart](README.md). This guide describes the interfaces of the development preview. Check each provider's supported API version, regions, retention terms, prices and available quota before sending customer data.
 
 ## Moving from OpenProxy
 
@@ -52,15 +52,15 @@ The development API and console share <https://gateway.oss.localhost> with the d
 
 `delino-gateway init` writes a single-host installation. Follow the [quickstart](README.md#install-with-docker-compose) to start it. Run the following procedures in the directory that contains `compose.yaml`.
 
-- **Settings.** `.env` supplies `MASTER_KEY` to the gateway and the database password to both services. Add other [settings](#installation-and-environment), such as `REQUEST_TTL`, to the `environment` map of the `gateway` service. Do not change `MASTER_KEY`, the database password or the `name` of the project after the first start.
+- **Settings.** `.env` supplies `MASTER_KEY` to the gateway and the database password to both services. Add other [settings](#installation-and-environment), such as `REQUEST_TTL`, to the `environment` map of the `gateway` service. Do not change `MASTER_KEY`, the database password or the project `name` after the first start.
 - **Backup.** Run `docker compose exec -T postgres pg_dump -U delino_gateway -Fc delino_gateway > gateway.dump`. Keep `.env` in a different protected location. You need both to recover. If you lose `.env`, nobody can read the database or its backups.
-- **Upgrade.** Read [Backup, upgrade and rollback](#backup-upgrade-and-rollback) and back up the database. Change the image tag of the `gateway` service and run `docker compose up -d --wait`. Keep the major version of PostgreSQL.
+- **Upgrade.** Read [Backup, upgrade and rollback](#backup-upgrade-and-rollback) and back up the database. Change the image tag of the `gateway` service and run `docker compose up -d --wait`. Keep the same PostgreSQL major version.
 - **Remote access.** The gateway port accepts connections only from the host. Put a TLS endpoint in front of it. PostgreSQL publishes no port.
 - **Removal.** `docker compose down` keeps the data. `docker compose down --volumes` deletes the database permanently.
 
 ### Health endpoints
 
-Use `GET /livez` for process health and `GET /readyz` before routing traffic. Both return HTTP 204 on success. HTTP 503 on readiness indicates a database or Hybrid policy problem. Scrape `GET /metrics` privately on each replica. Counters distinguish real and Mock traffic. `GET /status` exposes only the status fields selected for publication. `GET /llms.txt` is a fixed public text for [AI agents](#ai-agents-that-operate-the-gateway).
+Use `GET /livez` for process health and `GET /readyz` before routing traffic. Both return HTTP 204 on success. HTTP 503 on readiness indicates a database or Hybrid policy problem. Scrape `GET /metrics` privately on each replica. Counters distinguish real and Mock traffic. `GET /status` exposes only the status fields selected for publication. `GET /llms.txt` returns a fixed public text for [AI agents](#ai-agents-that-operate-the-gateway).
 
 ## CLI and management API
 
@@ -114,7 +114,7 @@ Under **Configuration**, review LiteLLM import warnings and preview the correcte
 - Use `identity.list` for visible organizations, teams, workspaces and permissions. Use `organization.create` with `Name`, `team.create` with `Organization, Name` and `workspace.create` with `Team, Name`. A new team includes a workspace. In the console, open Access to manage personal sessions and authorized scopes even without a workspace. The directory reports `InstallationOwner` for the caller and indexes `Permissions` by organization, team and workspace ID.
 - Use `invite` with `Email, Scope, Role`. Send the ticket privately to the person who will call `accept` with `Token, Password` within 24 hours. Roles are `owner`, `admin`, `member` and `viewer`. Use `role.bind` with `User, Scope, Role` or `role.remove` with `User, Scope`. For `team.transfer`, specify `User`, the old team in `Scope`, the destination in `Team` and the new `Role`. Check organization grants separately.
 - Personal sessions last 12 hours. Use `session.list` and `session.revoke` with `ID`. For password recovery the installation owner calls `recover` with `User`. The user calls `reset` with the one-time `Token` and a new `Password` within 15 minutes. Link OIDC again after reset. Use `oidc.link` while signed in, then `oidc.login`, each with a verified ID token in `Token`.
-- Use `service.create` with `Name, Scope, Role, Permissions` and optional `ExpiresAt` to give a program or an AI agent its own management token. Set `Scope` to a team, an organization or a single workspace ID. Assign only required rights from `view`, `use`, `manage` and `manage_keys`. `ExpiresAt` is a future RFC 3339 time at most 365 days away. Without it, the token lasts until you revoke it. The creator owns the service account, and the token stops when the creator loses access. A service account cannot manage people, roles, teams, workspaces, sessions or other service accounts. Virtual keys that it issued for itself stop with it. Set `Owner` in `key.issue` to a person for keys that must last longer. Check `identity.list` for the expiry. Use `service.revoke` with `ID`. Keep the management token separate from virtual and ephemeral keys.
+- Use `service.create` with `Name, Scope, Role, Permissions` and optional `ExpiresAt` to give a program or an AI agent its own management token. Set `Scope` to a team, an organization or a single workspace ID. Assign only required rights from `view`, `use`, `manage` and `manage_keys`. `ExpiresAt` is a future RFC 3339 time at most 365 days away. Without it, the token lasts until you revoke it. The creator owns the service account, and the token stops when the creator loses access. A service account cannot manage people, roles, teams, workspaces, sessions or other service accounts. Virtual keys that it issued for itself stop when it does. Set `Owner` in `key.issue` to a person for keys that must last longer. Check `identity.list` for the expiry. Use `service.revoke` with `ID`. Keep the management token separate from virtual and ephemeral keys.
 - Issuance, rotation and delegation require both `manage` and `use`. Use `key.issue` with `Name`, optional `Owner`, `Models`, `Providers`, `ExpiresAt` and nonnegative `Requests`, `Tokens` and `MicroUSD`. Capture the returned token once. Use `key.update` with `KeyID` to narrow access. For `key.derive`, specify the parent `KeyID`, a future RFC 3339 `ExpiresAt` and optional `RunID`. Child activity counts toward ancestor limits.
 - Rotate with `key.rotate` using `KeyID` and optional nonnegative `OverlapSeconds` (default zero). Both versions use the same limits. Inspect `key.list` for last use. Call `key.revoke` with `KeyID, VersionID` to end overlap early, or with only `KeyID` to disable the logical key and its descendants.
 - Use `key.schedule` with `KeyID`, future RFC 3339 `At`, `Destination` and optional `OverlapSeconds`. If delivery fails or remains unconfirmed, check the destination independently. The previous key keeps its original conditions. Cancel a pending schedule with `key.cancel` and provision a fresh replacement. Never resend an unconfirmed token.
@@ -124,7 +124,7 @@ Under **Configuration**, review LiteLLM import warnings and preview the correcte
 
 Inspect a provider under **Providers** or call `provider.list`. Each configured real model reports attempts, successes, errors, timeouts, mean latency in milliseconds and success rate from 0 to 1. Samples include completed probes and inference attempts. Key authentication and quota errors do not count as provider outages. A model with no observations has unknown status and null measurements. Observations older than one hour are stale. Check incident and recovery times before changing a route.
 
-Inspect **Provider keys** or call `credential.list` to see the active cooldown with its cause and the remaining requests and tokens. The console shows `Error` for a key that the gateway could not read at the latest attempt. It shows `Reconnect needed` for [an own account](#plan-windows-and-usage) that needs its owner for another reason, such as a key that the vendor's usage check rejected. Credentials in a shared quota group report the same counters. Zero means exhausted. A null counter means that no current value is available. Check the observation and reset times before you retry.
+Inspect **Provider keys** or call `credential.list` to see the active cooldown with its cause and the remaining requests and tokens. The console shows `Error` for a key that the gateway could not read at the latest attempt. It shows `Reconnect needed` for [an account of your own](#plan-windows-and-usage) that needs its owner for another reason, such as a key that the vendor's usage check rejected. Credentials in a shared quota group report the same counters. Zero means exhausted. A null counter means that no current value is available. Check the observation and reset times before you retry.
 
 Some providers report a remaining count without a reset time that the gateway can read. The gateway accepts a duration such as `20s`, an RFC 3339 time and a bare number of seconds. For any other value, the counter limits dispatch for one minute after the first observation and then becomes unknown. The route recovers without a new request or an operator action. `RequestsResetAssumed` or `TokensResetAssumed` is true while `RequestsReset` or `TokensReset` shows this assumed end.
 
@@ -138,7 +138,7 @@ Some providers report a remaining count without a reset time that the gateway ca
 | `unauthorized` | 401                                                                                                                                                                          | `KeyCooldown`                                                                                                                                                    |
 | `exhausted`    | 402, or a 403 or 429 with a documented error code for an empty balance, a used quota or spending limit, an expired subscription or a subscription that the key does not have | `Retry-After`. Without it, 10 times `KeyCooldown`, doubled for each consecutive refusal up to 6 hours.                                                           |
 
-The gateway uses at most 24 hours from a provider time. A `KeyCooldown` above a limit in the table replaces that limit. When an `exhausted` block ends, one request tries the credential while others wait for up to 2 minutes. A successful request ends the block and resets the backoff. To end a block after you add balance or renew a subscription, call `credential.set` for the same name. A successful model listing does not end a `throttled` or `exhausted` block.
+The gateway honors a time from a provider for at most 24 hours. A `KeyCooldown` above a limit in the table replaces that limit. When an `exhausted` block ends, one request tries the credential while others wait for up to 2 minutes. A successful request ends the block and resets the backoff. To end a block after you add balance or renew a subscription, call `credential.set` for the same name. A successful model listing does not end a `throttled` or `exhausted` block.
 
 Any other 403, and a 429 for a model outside the subscription, denies one request. It does not block the credential.
 
@@ -185,7 +185,7 @@ Each preset with setup defaults also has these fields. Do not copy them into `pr
 - `ModelsDevID` is the provider's ID at [models.dev](https://models.dev).
 - `Service` joins presets that accept the same key. Register one provider for each of them and save the same key under each provider.
 
-`Auth: bearer` sends the key as a bearer token for every operation instead of the native header, for example for an Anthropic-compatible endpoint that documents only `Authorization`. `SessionHeader: x-opencode-session` sends a stable opaque ID for each conversation, because OpenCode Go rejects inference requests without it. The gateway derives the ID from the [session of the request](#session-affinity) or, without a session, from the first user message. The ID discloses neither value and does not affect routing. A provider with a base URL at `opencode.ai` uses this header also without the setting. `ForwardUserAgent` sends the client's own `User-Agent` to the provider, or `delino-gateway` when the client sends none. By default, the gateway does not disclose the client's `User-Agent`.
+`Auth: bearer` sends the key as a bearer token for every operation instead of the native header, for example for an Anthropic-compatible endpoint that documents only `Authorization`. `SessionHeader: x-opencode-session` sends a stable opaque ID for each conversation, because OpenCode Go rejects inference requests without it. The gateway derives the ID from the [session of the request](#session-affinity) or, without a session, from the first user message. The ID discloses neither value and does not affect routing. A provider with a base URL at `opencode.ai` uses this header even without the setting. `ForwardUserAgent` sends the client's own `User-Agent` to the provider, or `delino-gateway` when the client sends none. By default, the gateway does not disclose the client's `User-Agent`.
 
 ### Subscription plans
 
@@ -200,7 +200,7 @@ Connect only your own plans, and do not share them with other people. Read the p
 | `stepfun-step-plan`                              | Chat, Messages             | For coding tools and agents. DeepSeek models have a separate monthly share.                                            |
 | `ollama-cloud`                                   | Chat, Responses, Messages  | Do not create several accounts to avoid a limit.                                                                       |
 
-The catalog has no presets for the GLM Coding Plan of [Z.AI](https://docs.z.ai/devpack/tool/others) and for the Coding Plan and Token Plan of [Alibaba Cloud](https://www.alibabacloud.com/help/en/model-studio/more-tools), because these vendors permit the plans only in the tools that they list or prohibit custom applications.
+The catalog has no presets for the GLM Coding Plan of [Z.AI](https://docs.z.ai/devpack/tool/others) and for the Coding Plan and Token Plan of [Alibaba Cloud](https://www.alibabacloud.com/help/en/model-studio/more-tools), because these vendors allow the plans only in the tools that they list or prohibit custom applications.
 
 The console adds providers under new names only. The `provider.set` operation replaces the full provider configuration by default. Include all operations, key requirements and limits when replacing it. Set `CreateOnly` to `true` to reject an existing name.
 
@@ -208,14 +208,14 @@ Call `credential.set` with `Name, Provider` and either `Ref` or a secret supplie
 
 ### Pools of your own accounts
 
-A pool joins several upstream accounts that belong to you, for example two subscriptions. An alias route names the pool, and the gateway selects an account for each session. When you add an account to the pool, it serves every alias that uses the pool. You do not add a route for the account.
+A pool joins several upstream accounts that belong to you, for example two subscriptions. An alias route names the pool, and the gateway selects an account for each session. When you add an account to the pool, it serves every alias that uses the pool, so you do not need a route for the account.
 
 An account in a pool must be your own. Set `OwnAccount` to `true` only if both statements are correct:
 
 - The upstream account belongs to you.
 - The provider's terms allow you to use the account through a gateway.
 
-The gateway records the time and the caller of this statement. An owned account serves only your virtual keys and the virtual keys of service accounts that you created. No other person can use it, and that includes administrators and the installation owner. They can see its status and revoke it.
+The gateway records the time and the caller of this statement. An owned account serves only your virtual keys and the virtual keys of service accounts that you created. No one else can use it, not even administrators or the installation owner. They can see its status and revoke it.
 
 #### Connect accounts
 
@@ -228,7 +228,7 @@ You need the `manage_keys` permission for `account.connect` and `pool.set`, `man
    delino-gateway account connect opencode-go --name go-1 --pool plans --open
    ```
 
-   On a computer without a terminal session, for example when an AI agent runs the command, a one-time local page asks for the key. The agent does not see it. The [command reference](../../cmds/delino-gateway/README.md#connect-your-own-ai-accounts) describes the other ways, the import of several accounts and the OpenRouter sign-in.
+   On a computer without a terminal session, for example when an AI agent runs the command, a one-time local page asks for the key. The agent does not see it. The [command reference](../../cmds/delino-gateway/README.md#connect-your-own-ai-accounts) describes the other ways to supply the key, how to import several accounts and the OpenRouter sign-in.
 
    A program can also call `account.connect` directly:
 
@@ -253,20 +253,20 @@ You need the `manage_keys` permission for `account.connect` and `pool.set`, `man
 
 5. Check the accounts with `pool.list` and [`account.usage`](#plan-windows-and-usage). Check the selected account of a request with `simulate`. `Choices` lists the accounts in order, with the reason.
 
-In the console, **Accounts** connects a subscription and edits a pool. In the form of an alias, select **Account pool** in **Route to** to use a pool. Run `delino-gateway account status` to see what an account needs. To replace the key of an account and end its block, select **Reconnect**, run `delino-gateway account reconnect NAME` or call `account.connect` again with the same `Name`. The account keeps its providers, also when another provider has the same base URL. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
+In the console, **Accounts** connects a subscription and edits a pool. In the alias form, select **Account pool** in **Route to** to use a pool. Run `delino-gateway account status` to see what an account needs. To replace an account's key and end its block, select **Reconnect**, run `delino-gateway account reconnect NAME` or call `account.connect` again with the same `Name`. The account keeps its providers, even when another provider has the same base URL. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the additional providers in `Endpoints` of `credential.set`. They must have the same host.
 
 #### Pool settings
 
-- `pool.set` replaces the complete pool. `Members` lists the credential names in `Key`, each with an optional `Tier`. A higher tier serves only when no account of a lower tier can. A session also returns from a higher tier with the first request that a lower tier can take. While a limit, a budget or a full execution slot keeps the lower tier from it, the session stays on its account.
+- `pool.set` replaces the complete pool. `Members` lists the credential names in `Key`, each with an optional `Tier`. A higher tier serves only when no account of a lower tier can. A session also returns from a higher tier on the first request that a lower tier can take. While a limit, a budget or a full execution slot prevents this, the session stays on its account.
 - `Strategy` orders the accounts of a tier for a new session. `balanced` starts with the account that was used least recently. `ordered` uses the listed order. `reset_soonest` is the default. It prefers the account with the soonest reset of a [plan window](#plan-windows-and-usage) that has allowance. Accounts without a known window follow, by last use. An account with a used-up window comes last in its tier.
-- `Models` maps a model name to the upstream IDs of different vendors, for example `{"glm":["glm-5.3","hf:zai-org/GLM-5.3"]}`. An account serves the first ID that its provider offers and did not retire. Without an entry, the model name of the route is the upstream ID. If several providers of the account offer the model, the first one that the key may use, that is healthy and that is within its limits serves the request.
+- `Models` maps a model name to the upstream IDs of different vendors, for example `{"glm":["glm-5.3","hf:zai-org/GLM-5.3"]}`. An account serves the first ID that its provider offers and has not retired. Without an entry, the route's model name is the upstream ID. If several providers of the account offer the model, the first one that the key may use, that is healthy and that is within its limits serves the request.
 - A provider offers the models in its own index. Before the first `model.sync`, it offers the models that models.dev lists for it and the models that you add with `model.set`.
-- A route with `Pool` accepts `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` and prices. It has no `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` or `RetentionDays`. Routes before and after it keep their listed order. If a route also names an account of the pool directly, the first of the two routes that can serve the request is used. An alias with `LocalOnly` cannot use a pool.
+- A route with `Pool` accepts `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` and prices. It has no `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` or `RetentionDays`. Routes before and after it keep their listed order. If a route also names an account in the pool directly, the gateway uses the first of the two routes that can serve the request. An alias with `LocalOnly` cannot use a pool.
 - Sessions, blocks, `Retry-After`, grants and limits apply as for other routes. All API formats of one account share its quota and its block.
 
 An alias can contain the pools of several people. Each person reaches only their own pool, and the routes without a pool serve the others.
 
-`credential.revoke` removes the account from its pools. A pool without accounts stays, and its routes serve no requests. Only the owner can create or change a pool, also with `config.apply` and `config.rollback`. An administrator can remove a pool. `backup.restore` keeps the pools of other people as they are now. A pool that they removed after the backup does not return, and its routes stay removed.
+`credential.revoke` removes the account from its pools. A pool without accounts stays, and its routes serve no requests. Only the owner can create or change a pool, including with `config.apply` and `config.rollback`. An administrator can remove a pool. `backup.restore` keeps the pools of other people as they are now. A pool that they removed after the backup does not return, and its routes stay removed.
 
 #### Denials
 
@@ -283,19 +283,19 @@ An alias can contain the pools of several people. Each person reaches only their
 
 ### Plan windows and usage
 
-Open **Accounts** in the console or call `account.usage` to see your accounts and pools. For each account, it shows the status, the last use and, in `Details`, the plan windows, the fee, the renewal date and the value of your use at list prices. A person with the `manage` permission also sees the other accounts of the workspace with their status, without `Details`. `credential.list` shows the same status in `AccountStatus`.
+Open **Accounts** in the console or call `account.usage` to see your accounts and pools. For each account, it shows the status, the last use and, in `Details`, the plan windows, the fee, the renewal date and the value of your usage at list prices. A person with the `manage` permission also sees the other accounts of the workspace with their status, without `Details`. `credential.list` shows the same status in `AccountStatus`.
 
 | `Status`            | Meaning                                                                                                                                                                              |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `active`            | The account can serve.                                                                                                                                                               |
 | `waiting_for_reset` | A limit ends at the time in `Until`.                                                                                                                                                 |
-| `exhausted`         | The account has no allowance, and the vendor named no time. The gateway tries again at `Until`.                                                                                      |
+| `exhausted`         | The account has no allowance left, and the vendor did not say when it resets. The gateway tries again at `Until`.                                                                    |
 | `reconnect_needed`  | The vendor rejected the key, the key expired, a secret reference failed, or the account needs a new confirmation or the owner's access. Run `account reconnect NAME` with a new key. |
-| `unknown`           | The account was not used yet, and no vendor report exists.                                                                                                                           |
+| `unknown`           | The account has not been used yet, and there is no vendor report.                                                                                                                    |
 
 #### Describe a plan
 
-`account.connect` saves the usage windows that the vendor documents. To compare the fee with the use, add `Plan` with the tier and the start of a billing cycle or the next renewal date:
+`account.connect` saves the usage windows that the vendor documents. To compare the fee with your usage, add `Plan` with the tier and the start of a billing cycle or the next renewal date:
 
 ```bash
 printf '%s\n' '{"Name":"go-1","Provider":"opencode-go","Plan":{"Name":"Go","CycleStart":"2030-01-15T00:00:00Z"}}' |
@@ -312,12 +312,12 @@ This call changes only the plan and needs no key. It keeps the running first-use
 
 `Source` shows where the data of a window comes from.
 
-- `official`: The gateway reads the documented usage API of [OpenCode Go](https://opencode.ai/docs/console/go#usage) and [MiniMax M Plan](https://platform.minimax.io/docs/m-plan/usage-rules) with your key. It asks every 5 minutes while you use the account, every 30 minutes otherwise, and one minute after a refusal. When a report shows that the vendor refuses requests, the account is blocked until the reported reset. This also applies if you permit paid use beyond the plan at the vendor. A report with allowance ends an earlier block if the vendor did not name a time for it. A longer block from a report does not end a refusal with a named time or a request-rate limit. If a report fails, the account keeps its last status.
-- `estimated`: For other plans, the gateway adds your use through this gateway since the start of the window at list prices and compares it with `LimitUSD`. It cannot see your use in other tools. An estimate never blocks an account. It only affects the order in a pool and alerts. Without `LimitUSD`, `PercentUsed` is null.
+- `official`: The gateway reads the documented usage API of [OpenCode Go](https://opencode.ai/docs/console/go#usage) and [MiniMax M Plan](https://platform.minimax.io/docs/m-plan/usage-rules) with your key. It asks every 5 minutes while you use the account, every 30 minutes otherwise, and one minute after a refusal. When a report shows that the vendor refuses requests, the account is blocked until the reported reset. This applies even if you allow paid usage beyond the plan at the vendor. A report that shows allowance ends an earlier block if the vendor did not give a time for it. A longer block from a report does not end a refusal with a named time or a request-rate limit. If a report fails, the account keeps its last status.
+- `estimated`: For other plans, the gateway adds up your usage through this gateway since the start of the window at list prices and compares it with `LimitUSD`. It cannot see your usage in other tools. An estimate never blocks an account. It only affects the order in a pool and alerts. Without `LimitUSD`, `PercentUsed` is null.
 
-`ListValueUSD` is the use since `Since` at the prices in `model.list`. `Ratio` divides it by the fee. A charge that the vendor reports, for example zero for a plan, does not change the list value. Some plans have no list price, for example Kimi Code. Their requests count in `UnpricedRequests`. To measure them, set rates with `model.set`.
+`ListValueUSD` is your usage since `Since` at the prices in `model.list`. `Ratio` divides it by the fee. A charge that the vendor reports, for example zero for a plan, does not change the list value. Some plans have no list price, for example Kimi Code. Their requests count in `UnpricedRequests`. To measure them, set rates with `model.set`.
 
-For a pool, `DepletedAt` projects when no account has allowance if you continue at the same rate. It is null if any window of an available account resets or a blocked account recovers before that, or if an account has no data. An account with a five-hour window therefore has a projection only for the time until that window resets. The projection starts at the last measurement, so it does not move while the usage API of the vendor gives no new report. A time in the past means that the allowance should have ended already. If the accounts still serve one hour after the last measurement, such a time becomes null. While more than one account can serve, each of them also needs a `LimitUSD` for the window, because the gateway cannot compare the percentages of unknown allowances.
+For a pool, `DepletedAt` projects when no account will have allowance left if you continue at the same rate. It is null if any window of an available account resets or a blocked account recovers before that, or if an account has no data. An account with a five-hour window therefore has a projection only for the time until that window resets. The projection starts at the last measurement, so it does not move while the vendor's usage API returns no new report. A time in the past means that the allowance should have ended already. If the accounts still serve one hour after the last measurement, such a time becomes null. While more than one account can serve, each of them also needs a `LimitUSD` for the window, because the gateway cannot compare the percentages of unknown allowances.
 
 ## Inference compatibility matrix
 
@@ -335,7 +335,7 @@ Use exactly one inference credential. The same credential in more than one heade
 | OpenRouter video | POST `/api/v1/videos`. GET `/api/v1/videos/models`, `/api/v1/videos/{id}`, `/api/v1/videos/{id}/content`.                                                   | Poll before download. `video.cancel` with `ID, Key` records a request. Upstream cancellation may be unsupported. Confirm status and charges separately.                                                                                                                                     |
 | Specialized      | POST `/v1/rerank`, `/v1/moderations`, `/v1/ocr`, `/v1/search`                                                                                               | Use the corresponding Cohere, OpenAI, Mistral or LiteLLM-style search payload.                                                                                                                                                                                                              |
 
-The matrix lists recognized paths. Use only verified upstream combinations. Delino Gateway checks top-level parameters and forwards supported native formats. It cannot translate arbitrary vendor fields. Unary responses are limited to 64 MiB, SSE events to 8 MiB and Realtime frames to 16 MiB. Protected SSE can buffer up to 8 MiB until the last fragment. Policies that require inspection block multipart, speech, content downloads and Realtime calls. Tool checks apply to Anthropic `mcp_tool_use` blocks as to other tool calls, with the tool type `mcp`. The gateway never executes a proposed tool. The executor must authorize every action independently.
+The matrix lists recognized paths. Use only verified upstream combinations. Delino Gateway checks top-level parameters and forwards supported native formats. It cannot translate arbitrary vendor fields. Unary responses are limited to 64 MiB, SSE events to 8 MiB and Realtime frames to 16 MiB. Protected SSE can buffer up to 8 MiB until the last fragment. Policies that require inspection block multipart, speech, content downloads and Realtime calls. Tool checks apply to Anthropic `mcp_tool_use` blocks as they do to other tool calls, with the tool type `mcp`. The gateway never executes a proposed tool. The executor must authorize every action independently.
 
 Files and video bytes stay with the provider. Keep the authorized workspace, key and upstream account available for later access. Expiry or deletion ends access. The gateway cannot restore originals. Listings filter one provider page at a time.
 
@@ -350,8 +350,8 @@ Files and video bytes stay with the provider. Keep the authorized workspace, key
 | OpenCode 2  | POST `/v1/chat/completions`                                    | Uses the OpenAI-compatible runtime.                                                                                                                                                    |
 
 - Allow the operation on the provider. Declare `streaming`, `tools`, `reasoning`, `structured_outputs` and, for screenshots, `images` in the features of the route when the model supports them.
-- Set `TimeoutSeconds` in the workspace configuration and on the route above the length of a long answer, for example 1800. Each of them defaults to 120 seconds, and the shorter one also ends a stream in progress.
-- `GET /v1/models` returns the list of a provider and not the aliases of the workspace. Do not enable model discovery in the client.
+- Set `TimeoutSeconds` in the workspace configuration and on the route above the duration of a long answer, for example 1800. Each defaults to 120 seconds, and the shorter one also ends a stream in progress.
+- `GET /v1/models` returns a provider's list, not the aliases of the workspace. Do not enable model discovery in the client.
 - The gateway replaces the body of a provider error. A client therefore cannot repair a request that names a capability that the provider does not support. Select a model that supports the request.
 
 ### AI agents that operate the gateway
@@ -362,13 +362,13 @@ An AI agent can operate the gateway for you in three ways:
 - The agent skill from `delino-gateway skill install CLIENT` describes the usual procedures and what always needs you.
 - [`action.describe`](#discover-actions-and-correct-inputs) returns the schema of every management action for other programs.
 
-`GET /llms.txt` on the gateway tells an agent about these ways and links the documentation. It needs no sign-in and contains nothing about your installation.
+`GET /llms.txt` on the gateway tells an agent about these options and links to the documentation. It needs no sign-in and contains nothing about your installation.
 
 Before you give an agent access, consider these limits:
 
-- Use the lowest `--allow` level, and a service account with only the necessary permissions. The level limits only the MCP server. An agent that can run commands as your user can also use your saved login.
-- The person whose account it is must state that the account is their own. Do not let an agent do this without your instruction.
-- Without a dialog in the client, the approval depends on the agent to show you the preview. Use the permission prompts of the client for the tools that change something.
+- Use the lowest `--allow` level, and a service account with only the permissions that the agent needs. The level limits only the MCP server. An agent that can run commands as your user can also use your saved login.
+- The account's owner must state that the account is their own. Do not let an agent do this without your instruction.
+- If the client cannot show a dialog, the approval depends on the agent showing you the preview. Use the client's permission prompts for the tools that change something.
 - An owned account serves a virtual key only if its token went to the owner. A service account counts as the person who created it.
 
 ### Request metadata and retries
@@ -442,7 +442,7 @@ For LiteLLM, remove embedded keys from your local copy and run the following com
 jq -Rs '{YAML:.}' < "config.yaml" | delino-gateway rpc config.import --input - --json
 ```
 
-Run a preview and review every changed path. Apply only the reviewed file with its confirmation. A different current configuration requires a new preview.
+Run a preview and review every changed path. Apply only the reviewed file with its confirmation. If the current configuration has changed since the preview, you need a new one.
 
 ```bash
 preview="$(jq -Rs '{YAML:.}' < "workspace.yaml" | delino-gateway rpc config.preview --input - --json)"
@@ -463,7 +463,7 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 - Each alias needs `Routes`. Keep Mock and real routes separate. Set `LocalOnly` to restrict routes to local models. Choose `Strategy` from `priority` (default), `cost`, `latency` or `availability`. Optional `Rules` select a `Model` by `Task`, `Keywords` or `MinComplexity`. Give each rule a unique `Name`.
 - Each route needs `Model` and either `Provider` or the name of an [account pool](#pools-of-your-own-accounts) in `Pool`. Set `Key` to the credential name for authenticated providers. Supply `Version`, `Region`, `RetentionDays`, token `Context` and verified `Features` such as `tools`, `streaming`, `images`, `structured_outputs` and `reasoning`. Use nonnegative `Priority`, `KeyPriority` and `Weight`. Lower priority numbers run first. Specify fallback routes in the same array.
 - Supply nonnegative decimal strings for `InputUSD`, `OutputUSD`, `CachedUSD` (cache reads), `CacheWriteUSD` and `ReasoningUSD` per token, plus `ImageUSD`, `AudioSecondUSD` and `VideoSecondUSD` when applicable. Mark verified free routes with `Free: true`. Missing rates can mean unknown cost. Text estimates default to 4 bytes per token (`BytesPerToken`, 1–1024) and up to 256 expected output tokens (`ExpectedOutput`), subject to the request cap. Estimates differ from native counts. Leave `AllowUnknownPrice` and `AllowUnverified` false unless an administrator accepts and reconciles the risk. See [Token prices](#token-prices) for cache rates and price tiers.
-- `Pools` uses names as keys. A document cannot add or change the pool of another person. See [pool settings](#pool-settings).
+- `Pools` uses names as keys. A document cannot add or change another person's pool. See [pool settings](#pool-settings).
 - `Policy` controls the workspace. Add policies under `Keys` and `Customers` by ID. `Access` includes `Providers`, resolved `Models`, `Regions`, `CIDRs`, `MaxRetentionDays` and `LocalOnly`. Omitted lists add no restriction. Empty lists deny all. Set `TrustedCustomer` only for an authorized calling key. Inspect the combined rules with `policy.get`. Use `policy.set` with a full policy, specifying `Key` or `Customer` when applicable.
 - `Limits` fields `RPM`, `TPM`, `Concurrency`, `Requests`, `Tokens` and `Budget` are nonnegative. Zero disables the scalar limit. A window with zero `Amount` explicitly sets a zero balance. Use one window each for `daily`, `weekly` and `monthly`, with a 24-hour reset time, IANA time zone, `warn` or `block` and optional integer percentage thresholds from 1 to 100. Weeks start Monday.
 - `Queue` is off by default. Enabling it requires positive depth and wait. Map class names to integer ranks in `Queue.Priorities` and grant names in the key policy's `Priorities` list. Higher ranks run first, equal ranks in arrival order. Unspecified priority has rank zero.
@@ -471,14 +471,14 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 - `TimeoutSeconds` defaults to 120 for the request. A route can specify its own timeout within that deadline. `FirstSeconds` and `IdleSeconds` default to zero (disabled). Set positive `ResourceSeconds` to shorten resource access. Upstream expiry still applies.
 - Response caching is off by default. Enable `StoreResults` only with permission, positive `CacheSeconds` and an explicit model version. Limit retention to eligible non-streaming chat and embedding results. Use `cache.invalidate` to remove cached results.
 - Shadow is off by default. Authorize a specific `ShadowAlias` and `ShadowPercent` from 1 to 100 for eligible chat calls. These extra calls can incur charges. Use `shadow.compare` with optional RFC 3339 `From` and `To` values. For an intentional comparison, `playground` needs a virtual `Token`, `Models` (1–16 aliases), `Text` and `Confirm: true`. Each real call can cost money.
-- In a Realtime session, `IdleSeconds` ends the session only when neither side sends a frame for that long, and `FirstSeconds` limits the wait for the first frame of the provider. These deadlines and the request timeout end an established session with `timeout` and an uncertain outcome.
+- In a Realtime session, `IdleSeconds` ends the session only when neither side sends a frame for that long, and `FirstSeconds` limits the wait for the provider's first frame. These deadlines and the request timeout end an established session with `timeout` and an uncertain outcome.
 
 ### Token prices
 
-A route and a catalog model use the same token rates. The rates of the route win. A route that sets `InputUSD` also keeps its own cache rates and tiers, because the catalog cache rates belong to the catalog input rate. A route that sets `OutputUSD`, `CachedUSD` or `CacheWriteUSD` keeps that rate in every catalog tier.
+A route and a catalog model use the same token rates. The route's rates win. A route that sets `InputUSD` also keeps its own cache rates and tiers, because the catalog cache rates belong to the catalog input rate. A route that sets `OutputUSD`, `CachedUSD` or `CacheWriteUSD` keeps that rate in every catalog tier.
 
-- **Cache reads and writes.** `CachedUSD` prices cache reads and `CacheWriteUSD` prices cache writes. Without a rate, these tokens use the input rate. The gateway reads cache writes from `cache_creation_input_tokens` (Anthropic) and from `cache_write_tokens` or `cache_creation_input_tokens` in the input token details (OpenAI, OpenRouter and compatible providers). `usage.get` and `usage.list` report them as `CacheWrite`. `CacheWriteUSD` is one rate for all cache lifetimes. If your clients request a longer lifetime at a higher price, such as the 1-hour cache of Anthropic, set the rate of that lifetime.
-- **Tiers.** `Tiers` lists objects with `AboveInput` and the `InputUSD`, `OutputUSD`, `CachedUSD` and `CacheWriteUSD` that apply above it. Use ascending positive thresholds, at most 16. When the input of a request, including cache reads and writes, exceeds `AboveInput`, the rates of the highest such tier apply to all tokens of that request. A tier with an input rate but no cache rate prices cache tokens at its input rate. A tier without `InputUSD` or `OutputUSD` keeps the ordinary rate for that side.
+- **Cache reads and writes.** `CachedUSD` prices cache reads and `CacheWriteUSD` prices cache writes. Without a rate, these tokens use the input rate. The gateway reads cache writes from `cache_creation_input_tokens` (Anthropic) and from `cache_write_tokens` or `cache_creation_input_tokens` in the input token details (OpenAI, OpenRouter and compatible providers). `usage.get` and `usage.list` report them as `CacheWrite`. `CacheWriteUSD` is one rate for all cache lifetimes. If your clients request a longer lifetime at a higher price, such as Anthropic's 1-hour cache, set the rate for that lifetime.
+- **Tiers.** `Tiers` lists objects with `AboveInput` and the `InputUSD`, `OutputUSD`, `CachedUSD` and `CacheWriteUSD` that apply above it. Use ascending positive thresholds, at most 16. When a request's input, including cache reads and writes, exceeds `AboveInput`, the rates of the highest such tier apply to all tokens of that request. A tier with an input rate but no cache rate prices cache tokens at its input rate. A tier without `InputUSD` or `OutputUSD` keeps the ordinary rate for that side.
 - **Estimates.** An estimate selects the tier from its estimated input. When a cache write costs more than ordinary input, the estimate assumes that the provider writes all input to its cache. The reservation is released on settlement.
 
 In this example, a request with more than 200,000 input tokens uses the higher rates for all of its tokens.
@@ -499,12 +499,12 @@ Tiers:
 The catalog combines three sources. For each field, a `manual` value wins over a `provider` value, and a `provider` value wins over a `models.dev` value.
 
 - `manual`: `model.set` with `Provider, ID` sets `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt`, `Deprecated` and `Replacement`. A manual value stays in force when another source reports a different value.
-- `provider`: The provider's own model index. The gateway reads it once a day and within seconds of a new credential, if the provider's `Operations` include `/v1/models`. Call `model.sync` to read it at once.
+- `provider`: The provider's own model index. The gateway reads it once a day and within seconds of a new credential, if the provider's `Operations` include `/v1/models`. Call `model.sync` to read it immediately.
 - `models.dev`: The public catalog at [models.dev](https://models.dev) adds prices, cache rates, tiers, context limits, features and the deprecation status. The gateway uses it only for a provider whose `BaseURL` matches a preset with a `ModelsDevID`. The provider's name has no effect.
 
 `Fields` in `model.list` names the source and the refresh time of each value. `Hidden` shows the latest values of a source that a higher source or a pending review holds back.
 
-To return to the value of the next source, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value at once. A field without another source becomes unknown. Cache rates and tiers always come from the source of the input rate or from a higher one. A manual `InputUSD` therefore also replaces the provider's cache rates and the input side of its tiers. Any other manual rate also replaces the rate of the same kind in the tiers. Set these rates together. The price history keeps the last 100 changes of the rates in force.
+To return to the value of the next source, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value immediately. A field without another source becomes unknown. Cache rates and tiers always come from the source of the input rate or from a higher one. A manual `InputUSD` therefore also replaces the provider's cache rates and the input side of its tiers. Any other manual rate also replaces the rate of the same kind in the tiers. Set these rates together. The price history keeps the last 100 changes of the rates in force.
 
 A provider's index decides which models exist. Without an index, `model.list` shows the models that models.dev lists for the provider. After a successful `model.sync`, models.dev adds facts only to models in the index. A deprecated model is one that the provider's public API no longer serves, according to models.dev. The status does not stop a route.
 
@@ -516,14 +516,14 @@ The scheduled `model.sync` never uses a shared credential with `Users` or `Keys`
 
 #### Price reviews
 
-A sync applies a first price at once. It does not apply a change that sets a nonzero rate to zero or that raises or lowers a rate by more than a factor of 4. The current price stays in force, and the change waits for a decision. This rule covers the input, output, cache-read and cache-write rates, also above each tier threshold. A missing cache rate counts as the input rate, because cache tokens then cost that rate. The end of a zero price applies at once.
+A sync applies a first price immediately. It does not apply a change that sets a nonzero rate to zero or that raises or lowers a rate by more than a factor of 4. The current price stays in force, and the change waits for a decision. This rule covers the input, output, cache-read and cache-write rates, including above each tier threshold. A missing cache rate counts as the input rate, because cache tokens then cost that rate. The end of a zero price applies immediately.
 
 Call `model.review` with an optional `Provider` to list the changes with the current and proposed rates, the source and the time. In the console, **Models** shows the same list above the catalog. Then call `model.resolve` with `Provider`, `ID`, the `Proposal` from the list and a `Decision`:
 
 - `accept` applies the proposed rates.
 - `keep` keeps the current rates. The gateway asks again only when the proposed rates change. Set `All` in `model.review` to include kept prices.
 
-If the proposal changed after you read it, `model.resolve` fails with `conflict`. Read the list again. A manual edit of any rate or tier applies at once. It also ends the review of the rates that it replaces. If you clear it while the change still waits, the rate from before the change returns.
+If the proposal changed after you read it, `model.resolve` fails with `conflict`. Read the list again. A manual edit of any rate or tier applies immediately. It also ends the review of the rates that it replaces. If you clear it while the change still waits, the rate from before the change returns.
 
 #### Zero prices
 
@@ -573,7 +573,7 @@ Register `WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. 
 
 `monitor.configure` replaces the complete configuration. Read it first with `monitor.get`, and include the existing `Rules` and `Publish` entries that you want to keep. The examples below contain only the new rules.
 
-To record alerts without a webhook, omit `Destination` and `MaxAttempts`. The gateway makes no outbound call for such a rule. Read its alerts with `monitor.get` in `Alerts`, each with the `Event` and the `Recorded` time. The gateway keeps an alert for 30 days and at most the 1,000 newest alerts of a workspace.
+To record alerts without a webhook, omit `Destination` and `MaxAttempts`. The gateway makes no outbound call for such a rule. Read its alerts with `monitor.get` in `Alerts`, each with the `Event` and the `Recorded` time. The gateway keeps an alert for 30 days and at most the 1,000 newest alerts per workspace.
 
 ```sh
 printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
@@ -582,7 +582,7 @@ printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
 
 Three kinds watch [your accounts and pools](#plan-windows-and-usage):
 
-- `pool`: `Threshold` is the percentage of the accounts that cannot serve. With `Metric: depletion`, it is the number of hours before the projected depletion.
+- `pool`: `Threshold` is the percentage of accounts that cannot serve. With `Metric: depletion`, it is the number of hours before the projected depletion.
 - `credential`: The rule raises an alert when an account has the status `reconnect_needed`, and when `ExpiresAt` is at most `Threshold` days away.
 - `renewal`: The billing cycle ends in at most `Threshold` days. Each cycle raises one alert.
 
@@ -606,11 +606,11 @@ If sync fails, changes may be delayed until connectivity returns. The last valid
 ## Backup, upgrade and rollback
 
 - Keep encrypted database backups and the installation key separately. Test an isolated recovery before upgrading. Use `backup.create` with a separate `Password` of 12–1024 bytes for a workspace archive. Protect the base64 `Archive` and password independently.
-- Preview `backup.restore` with `Archive, Password`. Into a new empty workspace, also supply `SourceWorkspace`. Review the overwrite scope and repeat with `Confirmation`. A workspace archive restores configuration and usage. Usage records keep their tag, customer and run values as sent, including URLs and labels named like secrets. The check that rejects inline secrets in archived configuration and grants does not apply to them. An in-place restore keeps live grants, counters and reservations. A transfer to a new workspace also carries settled spending, calendar windows and rate counters. Drain and reconcile work before capture. Transfers reject archives with outstanding reservations, unpriced usage or missing ledger data. Take a fresh archive if you used an older binary. Reprovision approved credentials separately. Routes with inactive credential versions stay disabled.
+- Preview `backup.restore` with `Archive, Password`. To restore into a new empty workspace, also supply `SourceWorkspace`. Review the overwrite scope and repeat with `Confirmation`. A workspace archive restores configuration and usage. Usage records keep their tag, customer and run values as sent, including URLs and labels named like secrets. The check that rejects inline secrets in archived configuration and grants does not apply to them. An in-place restore keeps live grants, counters and reservations. A transfer to a new workspace also carries settled spending, calendar windows and rate counters. Drain and reconcile work before capture. Transfers reject archives with outstanding reservations, unpriced usage or missing ledger data. Take a fresh archive if you used an older binary. Reprovision approved credentials separately. Routes with inactive credential versions stay disabled.
 - To transfer selected grants, use a new team with only its default workspace and no client keys. Supply `GrantMappings` in both `backup.restore` calls. Each entry needs `SourceUser`, `SourceScope`, `Role` from an archived binding and `User` for an existing destination person without access to the team. Check the source IDs with `identity.list` before migration. The caller must have permission to assign each role. The preview lists the proposed team grants. Omitting mappings leaves all grants unchanged. Recheck revoked keys, active limits, idempotency and unsettled requests before admitting traffic.
 - For full recovery, preserve the latest revocations, pending events, idempotency records and unresolved charges. An old database copy alone cannot establish that state. Keep the installation offline until you reconcile changes after the snapshot. Never replay work with an unknown upstream outcome.
 - Drain traffic, record the current version and configuration, and verify schema compatibility in isolation. The preview uses schema version 1. Do not mix versions or downgrade across incompatible schemas. Verify readiness, login, Mock inference and an authorized live smoke test before restoring traffic. Roll back configuration with a confirmed revision or restore a previous compatible binary and image. If storage changed incompatibly, recover from a validated backup and reconcile first.
 
 ## Compatibility
 
-This preview introduces workspace routing, management, usage accounting and customer-side Hybrid integration. It establishes no previous-version compatibility guarantee.
+This preview introduces workspace routing, management, usage accounting and customer-side Hybrid integration. It does not guarantee compatibility with previous versions.

@@ -307,6 +307,15 @@ export const TERMINAL_RUNNER_STATES: ReadonlySet<RunnerState> = new Set([
   RunnerState.FAILED,
 ]);
 
+/**
+ * States of the runners that the Overview and Runners pages count as warm. A
+ * GitHub warm pool keeps its idle runners in `WAITING_FOR_WORK`.
+ */
+export const WARM_RUNNER_STATES: ReadonlySet<RunnerState> = new Set([
+  RunnerState.WARM,
+  RunnerState.WAITING_FOR_WORK,
+]);
+
 /** Compares timestamps at nanosecond precision, treating a missing time as the epoch. */
 export function compareTimestamps(
   a: Timestamp | undefined,

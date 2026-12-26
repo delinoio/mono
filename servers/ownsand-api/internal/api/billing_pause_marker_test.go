@@ -30,13 +30,13 @@ import (
 // sandbox it paused (docs/servers-ownsand-api-foundation.md#suspension-and-resume):
 // a caller's successful PauseSandbox removes it, also when the sandbox is
 // already PAUSED, so a confirmed recovery never resumes a sandbox that a
-// caller paused. They run against a fake agent and a fake delino-accounts,
+// caller paused. They run against a fake agent and a fake Delino Accounts,
 // not against a real device or a deployed billing account.
 
 // setOrgPhase commits the billing phase of an organization the way the
 // status worker stores it (SUSPENDED after 4 days of non-payment, or
 // ALLOWED). Tests write the cache row directly to set up the phase without
-// polling delino-accounts.
+// polling Delino Accounts.
 func setOrgPhase(t *testing.T, env *testenv.Env, org *testenv.Org, phase ownsandv1.BillingPhase) {
 	t.Helper()
 	var err error
@@ -156,9 +156,9 @@ func newMarkerFixture(t *testing.T) *markerFixture {
 func newMarkerFixtureWith(t *testing.T, extra ...testenv.Option) *markerFixture {
 	t.Helper()
 	env, fake := billingEnvWith(t, extra...)
-	// Link through the fake delino-accounts, not with env.allowBilling. The
+	// Link through the fake Delino Accounts, not with env.allowBilling. The
 	// link presence scan of a control plane that holds the lease asks
-	// delino-accounts for every cached link and removes a link that it does
+	// Delino Accounts for every cached link and removes a link that it does
 	// not know. A link that exists only in the database is removed when a
 	// scan runs after the lease is acquired, for example after env.Restart,
 	// and setOrgPhase then cannot write ALLOWED without a link.
@@ -297,7 +297,7 @@ func TestCallerPauseAdoptionByEveryCaller(t *testing.T) {
 	f := newMarkerFixture(t)
 	byMember, byKey, other := f.create(t), f.create(t), f.create(t)
 	f.suspendAll(t, byMember, byKey, other)
-	// Link through the fake delino-accounts for the reason that
+	// Link through the fake Delino Accounts for the reason that
 	// newMarkerFixtureWith gives.
 	stranger := linkedOrg(t, f.env, f.fake, "mallory", billingAccountB)
 

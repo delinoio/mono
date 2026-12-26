@@ -107,7 +107,7 @@ type consoleUser struct {
 
 // consoleControl serves the users of the browser suite on loopback.
 // `POST /users` creates a user of the test issuer who owns a new billing
-// account in the fake delino-accounts, and `POST /users/device-owner` returns
+// account in the fake Delino Accounts, and `POST /users/device-owner` returns
 // the owner of the organization that has the enrolled device.
 func (s *stack) consoleControl() *httptest.Server {
 	s.t.Helper()

@@ -2,19 +2,19 @@
 
 Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 
-- **托管推理：** 由 Delino 运行网关。你的应用向 `https://gateway.api.delino.io` 发送请求，你提供自己的提供商密钥。
-- **Hybrid：** 由你自己的安装实例处理请求。你在 Gateway Cloud 中发布实例的策略，Gateway Cloud 接收实例的状态和总用量。
+- **托管推理：** 由 Delino 运行网关。您的应用向 `https://gateway.api.delino.io` 发送请求，您提供自己的提供商密钥。
+- **Hybrid：** 由您自己的安装实例处理请求。您在 Gateway Cloud 中发布实例的策略，Gateway Cloud 接收实例的状态和总用量。
 
-你直接向模型提供商付费。预览期间，Gateway Cloud 不收取任何额外费用，也不需要结算账户。
+您直接向模型提供商付费。预览期间，Gateway Cloud 不收取任何额外费用，也不需要结算账户。
 
-你需要一个 [Delino 账号](/zh-Hans/guide/accounts-billing/account)。
+您需要一个 [Delino 账号](/zh-Hans/guide/accounts-billing/account)。
 
 ## 使用 Web 控制台 {#console}
 
-1. 打开 [Gateway Cloud 控制台](https://gateway.delino.io)，使用你的 Delino 账号登录。首次访问时，系统会为你准备好私人工作区。
-2. 添加提供商、提供商密钥和别名。各页面与你自己的安装实例的控制台相同，但不包含 [Gateway Cloud 不支持的功能](#differences)。
+1. 打开 [Gateway Cloud 控制台](https://gateway.delino.io)，使用您的 Delino 账号登录。首次访问时，系统会为您准备好私人工作区。
+2. 添加提供商、提供商密钥和别名。各页面与您自己的安装实例的控制台相同，但不包含 [Gateway Cloud 不支持的功能](#differences)。
 3. 签发虚拟密钥。**概览** 页面会显示供各 SDK 使用的基础 URL。
-4. 要使用自己的多个订阅，请打开 **账号**。**模型** 会显示等待你决定的大幅价格变更。
+4. 要使用自己的多个订阅，请打开 **账号**。**模型** 会显示等待您决定的大幅价格变更。
 
 **安装实例** 页面用于注册和管理 [Hybrid](#hybrid) 的安装实例。
 
@@ -23,7 +23,7 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 ## 准备命令行工具 {#before-you-start}
 
 - [安装归档包或镜像](/zh-Hans/guide/gateway/installation)，`delino-gateway` 版本需为 0.2.0 或更高版本。
-- 向授予你访问权限的管理员获取预览版的登录端点和应用 ID。命令行工具没有为这两个值设置默认值。
+- 向授予您访问权限的管理员获取预览版的登录端点和应用 ID。命令行工具没有为这两个值设置默认值。
 - 安装 `jq`。示例使用 Bash。
 
 ## 使用命令行登录 {#sign-in}
@@ -42,7 +42,7 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
    delino-gateway cloud whoami
    ```
 
-命令会[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)和你的第一个工作区，供后续 `cloud` 命令使用。命令行工具会自动续期访问令牌。要吊销并删除登录信息，请运行 `delino-gateway cloud logout`。
+命令会[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)和您的第一个工作区，供后续 `cloud` 命令使用。命令行工具会自动续期访问令牌。要吊销并删除登录信息，请运行 `delino-gateway cloud logout`。
 
 `--save` 需要高于 0.3.0 的版本。要仅在当前终端中保留令牌，请使用以下命令：
 
@@ -54,7 +54,7 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 ## 使用托管推理 {#hosted}
 
-1. 获取工作区 ID。首次调用时，系统会为你的账号创建私人组织、团队和工作区。
+1. 获取工作区 ID。首次调用时，系统会为您的账号创建私人组织、团队和工作区。
 
    ```bash
    workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
@@ -84,19 +84,19 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 以下命令也适用于 Gateway Cloud：
 
-- `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` 用于连接[你自己的订阅](/zh-Hans/guide/gateway/account-pools)。
+- `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` 用于连接[您自己的订阅](/zh-Hans/guide/gateway/account-pools)。
 - `delino-gateway setup <client> --model <alias> --issue-key --cloud` 用于配置 [Claude Code、Codex 或 OpenCode](/zh-Hans/guide/gateway/applications#coding-agents)。
-- `delino-gateway mcp install <client> --cloud` 让 [AI 智能体](/zh-Hans/guide/gateway/ai-agents)运维你的工作区。
+- `delino-gateway mcp install <client> --cloud` 让 [AI 智能体](/zh-Hans/guide/gateway/ai-agents)运维您的工作区。
 
 CLI 执行 `cloud` 命令时不使用 `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEWAY_TOKEN` 或 `DELINO_GATEWAY_URL`。请使用 `--workspace` 指定工作区，或使用已保存的登录信息中的工作区。
 
 ### 与自己的安装实例有何不同 {#differences}
 
-- 真实提供商必须要求使用密钥，且其基础 URL 必须使用 Delino 批准的 HTTPS 源。如果使用其他源，`provider.set` 会失败并报告 `permission_denied`。默认情况下，凡是具有公开基础 URL 的预设，其源均已获批准。无法使用你自己网络中的提供商。
+- 真实提供商必须要求使用密钥，且其基础 URL 必须使用 Delino 批准的 HTTPS 源。如果使用其他源，`provider.set` 会失败并报告 `permission_denied`。默认情况下，凡是具有公开基础 URL 的预设，其源均已获批准。无法使用您自己网络中的提供商。
 - 在 `Secret` 中提供提供商密钥。不支持引用密钥存储。
-- 你可以创建团队、工作区和[服务令牌](#service-tokens)，但不能邀请其他人或分配角色。
+- 您可以创建团队、工作区和[服务令牌](#service-tokens)，但不能邀请其他人或分配角色。
 - 不支持以下功能：备份和恢复、智能体运行、定期轮换密钥、Webhook、公开状态、提供商对账单和 OIDC 登录。
-- 你可以使用 `config.preview`、`config.apply`、`config.history` 和 `config.rollback` 更改整个[工作区配置](/zh-Hans/guide/gateway/configuration)。其中的每个提供商必须是模拟提供商，或者使用已批准的源并要求使用密钥。`config.import` 会移除其他端点并发出警告。
+- 您可以使用 `config.preview`、`config.apply`、`config.history` 和 `config.rollback` 更改整个[工作区配置](/zh-Hans/guide/gateway/configuration)。其中的每个提供商必须是模拟提供商，或者使用已批准的源并要求使用密钥。`config.import` 会移除其他端点并发出警告。
 - `Health.ProbeInterval` 必须为 0 或至少一分钟。如果不启用探测，[不健康的模型](/zh-Hans/guide/gateway/routing#health)就无法恢复。
 - 监控规则不能包含 `Destination`。使用 `monitor.get` 查看[已记录的告警](/zh-Hans/guide/gateway/monitoring#recorded-alerts)，使用 `status.get` 查看提供商的健康状态。
 
@@ -123,9 +123,9 @@ jq -n --arg scope "$workspace" --arg expires "$expires" \
 - 令牌适用于 `cloud rpc`，也适用于带有 `--cloud` 选项的 `account`、`setup` 和 `mcp` 命令。它不能用于执行推理、更改 Hybrid 的安装实例，也不能用于创建团队、工作区或其他服务令牌。
 - `identity.list` 会在 `Services` 中显示活跃的服务账号。要吊销某个账号，请使用 `service.revoke` 并指定该账号的 `ID`。该账号为自己签发的虚拟密钥也会同时失效。
 
-## 使用 Hybrid 管理你的安装实例 {#hybrid}
+## 使用 Hybrid 管理您的安装实例 {#hybrid}
 
-在 Hybrid 模式下，你的安装实例仍然处理所有请求并保管提供商密钥。实例主动连接 Gateway Cloud，因此无需开放入站访问。
+在 Hybrid 模式下，您的安装实例仍然处理所有请求并保管提供商密钥。实例主动连接 Gateway Cloud，因此无需开放入站访问。
 
 ### 连接安装实例
 
@@ -184,7 +184,7 @@ jq -n --arg scope "$workspace" --arg expires "$expires" \
 
 安装实例会在几秒内检查并应用新版本。如果在此期间其他人发布了策略，命令会失败并报告 `failed_precondition`，此时请重新读取策略。
 
-启用 Hybrid 模式后，安装实例会拒绝在本地更改提供商、别名、策略和配置，也会拒绝恢复操作。提供商密钥、虚拟密钥和角色仍由本地管理，你可以更改它们。
+启用 Hybrid 模式后，安装实例会拒绝在本地更改提供商、别名、策略和配置，也会拒绝恢复操作。提供商密钥、虚拟密钥和角色仍由本地管理，您可以更改它们。
 
 Gateway Cloud 无法添加或更改提供商。已发布策略中的提供商必须与安装实例中的提供商一致。要更改提供商，请按以下步骤操作：
 

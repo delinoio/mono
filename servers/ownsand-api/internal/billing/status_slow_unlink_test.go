@@ -76,7 +76,7 @@ func TestRunSlowPendingUnlinkDoesNotDelayWorker(t *testing.T) {
 				return !ok
 			})
 			if _, _, linked := f.fake.Link(org1); linked {
-				t.Fatal("delino-accounts still has the link")
+				t.Fatal("Delino Accounts still has the link")
 			}
 			if n := f.fake.Calls(accountstest.MethodUnlinkOrganization); n != 1 {
 				t.Fatalf("UnlinkOrganization calls = %d, want 1: the pending unlink was sent twice", n)

@@ -26,7 +26,7 @@ Você não precisa do Firecracker nem de outro hipervisor.
    sudo install -m 0755 ownsand-agent-darwin-arm64 /usr/local/bin/ownsand-agent
    ```
 
-   O primeiro comando exibe `ownsand-agent-darwin-arm64: OK`. O arquivo tem uma assinatura Developer ID e foi autenticado pela Apple. Não o assine novamente: a assinatura contém a permissão para iniciar máquinas virtuais.
+   O primeiro comando exibe `ownsand-agent-darwin-arm64: OK`. O arquivo tem uma assinatura Developer ID e foi autenticado pela Apple. Não o assine novamente, pois a assinatura contém a permissão para iniciar máquinas virtuais.
 
 4. No console, abra **Tokens de registro** e selecione **Criar token**. Em seguida, registre o Mac, cole o token e pressione Enter:
 
@@ -94,7 +94,7 @@ O processo de criação exibe o progresso em linhas JSON. Ao final, exibe `Built
 | `--cpus`         | `4`                                                             | vCPUs da máquina virtual usada para criar a imagem        |
 | `--memory-mib`   | `8192`, limitado à metade da memória do host                    | Memória da máquina virtual usada para criar a imagem      |
 
-O tamanho do disco da imagem é o tamanho mínimo do disco de um sandbox macOS. Com o valor padrão, crie sandboxes macOS com pelo menos 64 GiB de disco. A imagem de restauração também pode exigir um número mínimo de vCPUs e uma quantidade mínima de memória.
+O disco de um sandbox macOS não pode ser menor que o disco da imagem. Com o valor padrão, crie sandboxes macOS com pelo menos 64 GiB de disco. A imagem de restauração também pode exigir um número mínimo de vCPUs e uma quantidade mínima de memória.
 
 Um sandbox macOS executa comandos como root e não tem uma conta de usuário para login. O processo de criação desativa o modo de repouso, a indexação do Spotlight e as verificações automáticas de atualizações do macOS. Não é possível atualizar o macOS no sistema convidado. Para obter uma nova versão, crie a imagem novamente.
 
@@ -114,8 +114,8 @@ O serviço é iniciado quando o Mac é ligado, antes que um usuário faça login
 
 ## Limites
 
-- Pode haver no máximo dois sandboxes macOS ao mesmo tempo em um Mac. Os sandboxes pausados entram nessa contagem. Os sandboxes Linux não entram.
-- O agente usa seu próprio programa de rede para fornecer acesso à rede aos sandboxes. Ele não cria interfaces nem regras de firewall no Mac.
+- Pode haver no máximo dois sandboxes macOS ao mesmo tempo em um Mac. Os sandboxes pausados entram nessa contagem, mas os sandboxes Linux não.
+- O agente conecta os sandboxes à rede com seu próprio programa de rede. Ele não cria interfaces nem regras de firewall no Mac.
 - Um snapshot do macOS só pode ser executado em um Mac compatível com o modelo de hardware do snapshot.
 
 ## Próximas etapas

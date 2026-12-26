@@ -9,7 +9,7 @@ Una organización de OwnSand necesita vincularse a una cuenta de facturación co
 | **Bloqueada**  | De inmediato                              | OwnSand rechaza nuevos sandboxes, instantáneas, plantillas y dispositivos. Los sandboxes en ejecución siguen funcionando. |
 | **Suspendida** | 3 días después de que comience el bloqueo | OwnSand también pausa los sandboxes en ejecución y rechaza los comandos y las transferencias de archivos.                 |
 
-Esta tabla muestra lo que puedes hacer en cada fase:
+Esta tabla muestra lo que usted puede hacer en cada fase:
 
 | Acción                                                                            | Bloqueada | Suspendida |
 | --------------------------------------------------------------------------------- | --------- | ---------- |
@@ -23,19 +23,19 @@ Esta tabla muestra lo que puedes hacer en cada fase:
 | Cambiar la cuenta de facturación vinculada, transferir o eliminar la organización | Sí        | Sí         |
 
 - Una organización nueva sin cuenta de facturación queda bloqueada desde su creación y se suspende 3 días después.
-- Si desvinculas la cuenta de facturación o vinculas otra que tampoco tiene crédito, el plazo de 3 días no se reinicia.
+- Si usted desvincula la cuenta de facturación o vincula otra que tampoco tiene crédito, el plazo de 3 días no se reinicia.
 - Un sandbox en pausa conserva su disco. Si tiene un tiempo de vida máximo, el tiempo sigue corriendo y OwnSand elimina el sandbox cuando se agota.
-- OwnSand no elimina las instantáneas exportadas por falta de pago. Su almacenamiento sigue generando costes y aumenta la deuda. Elimina las instantáneas que no necesites.
+- OwnSand no elimina las instantáneas exportadas por falta de pago. Su almacenamiento sigue generando costes y aumenta la deuda. Elimine las instantáneas que no necesite.
 - Un dispositivo sin conexión pausa sus sandboxes cuando vuelve a conectarse.
 
-SandRun no puede iniciar ejecutores durante estas fases. Las nuevas solicitudes permanecen en la cola y se inician cuando resuelves el problema de facturación, a menos que antes se agote su tiempo máximo de espera en la cola.
+SandRun no puede iniciar ejecutores durante estas fases. Las nuevas solicitudes permanecen en la cola y se inician cuando usted resuelve el problema de facturación, a menos que antes se agote su tiempo máximo de espera en la cola.
 
 ## Consultar el estado
 
 - **Consola de OwnSand:** Todos los miembros ven un aviso con el motivo y la fecha y hora de la suspensión.
 - **Delino Accounts:** En **Organizaciones** se muestra el estado **Activo**, **Bloqueado** o **Suspendido** de cada organización, con el motivo **Sin suscripción activa** o **Sin crédito disponible**.
 - **Correo electrónico:** El propietario y los administradores de la cuenta de facturación reciben un correo cuando se bloquea una organización y otro cuando se suspende. Si la organización no tiene una cuenta de facturación, no se envía ningún correo.
-- **Línea de comandos:** Ejecuta `ownsand billing status`. El comando requiere `OWNSAND_API_KEY` y el ID de la organización en `OWNSAND_ORG` o `--org`.
+- **Línea de comandos:** Ejecute `ownsand billing status`. El comando requiere `OWNSAND_API_KEY` y el ID de la organización en `OWNSAND_ORG` o `--org`.
 
 Si la organización está bloqueada, el comando muestra una salida como esta:
 
@@ -50,27 +50,27 @@ También muestra el inicio del bloqueo y la fecha y hora de la suspensión. Si n
 
 ## Recuperar el acceso {#recover}
 
-1. Consulta el motivo en el aviso de la consola de OwnSand.
-2. Soluciona el problema:
+1. Consulte el motivo en el aviso de la consola de OwnSand.
+2. Solucione el problema:
 
    | Motivo                                         | Solución                                                                                                                                                                                    |
    | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | No hay ninguna cuenta de facturación vinculada | El propietario de la organización [vincula una cuenta de facturación](/es/guide/accounts-billing#set-up-billing).                                                                           |
    | Sin suscripción o **Cancelada**                | Un propietario o administrador de la cuenta de facturación [inicia la suscripción](/es/guide/accounts-billing/credit#start).                                                                |
-   | **Suscripción inactiva**                       | Ha fallado el pago de una renovación. [Corrige el método de pago](/es/guide/accounts-billing/credit#payment-method) y espera a que Polar cobre el importe.                                  |
-   | El saldo es de $0 o menos                      | [Añade crédito](/es/guide/accounts-billing/credit#top-up) hasta que el saldo sea superior a $0. El crédito se aplica primero a la deuda, así que compra un importe superior al de la deuda. |
+   | **Suscripción inactiva**                       | Ha fallado el pago de una renovación. [Corrija el método de pago](/es/guide/accounts-billing/credit#payment-method) y espere a que Polar cobre el importe.                                  |
+   | El saldo es de $0 o menos                      | [Añada crédito](/es/guide/accounts-billing/credit#top-up) hasta que el saldo sea superior a $0. El crédito se aplica primero a la deuda, así que compre un importe superior al de la deuda. |
 
-3. Espera unos minutos. OwnSand comprueba el estado de la facturación cada minuto.
+3. Espere unos minutos. OwnSand comprueba el estado de la facturación cada minuto.
 
-A continuación, OwnSand retira las restricciones y reanuda los sandboxes que puso en pausa por falta de pago. No reanuda los sandboxes que hayas puesto en pausa tú. Los sandboxes que hayan alcanzado su tiempo de vida máximo durante ese periodo se eliminan.
+A continuación, OwnSand retira las restricciones y reanuda los sandboxes que puso en pausa por falta de pago. No reanuda los sandboxes que haya puesto en pausa usted. Los sandboxes que hayan alcanzado su tiempo de vida máximo durante ese periodo se eliminan.
 
 ## Evitar interrupciones
 
-- Activa la [recarga automática](/es/guide/accounts-billing/credit#automatic-top-up) con un límite mensual superior a tu consumo habitual.
-- Si no utilizas la recarga automática, configura la alerta de saldo bajo con un umbral equivalente al coste de unos días de uso.
-- Añade a otra persona como administradora de la cuenta de facturación para que más de una persona reciba los correos y pueda pagar.
-- Antes de transferir la propiedad de una organización, prepara una cuenta de facturación para el nuevo propietario. La transferencia elimina la vinculación.
+- Active la [recarga automática](/es/guide/accounts-billing/credit#automatic-top-up) con un límite mensual superior a su consumo habitual.
+- Si no utiliza la recarga automática, configure la alerta de saldo bajo con un umbral equivalente al coste de unos días de uso.
+- Añada a otra persona como administradora de la cuenta de facturación para que más de una persona reciba los correos y pueda pagar.
+- Antes de transferir la propiedad de una organización, prepare una cuenta de facturación para el nuevo propietario. La transferencia elimina la vinculación.
 
 ## Siguientes pasos
 
-- En [Solución de problemas de facturación](/es/guide/accounts-billing/troubleshooting) encontrarás la lista de mensajes de error.
+- En [Solución de problemas de facturación](/es/guide/accounts-billing/troubleshooting) encontrará la lista de mensajes de error.

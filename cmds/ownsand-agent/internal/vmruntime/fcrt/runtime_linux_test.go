@@ -472,6 +472,7 @@ func TestCapabilitiesVersionProbePinnedVersionMatch(t *testing.T) {
 		{"release candidate", "Firecracker v1.17.0-rc.1", "Firecracker v1.17.0-rc.1" + advisory},
 		{"newer patch", "Firecracker v1.17.1", "Firecracker v1.17.1" + advisory},
 		{"extra digit", "Firecracker v1.17.01", "Firecracker v1.17.01" + advisory},
+		{"separate build suffix", "Firecracker " + PinnedVersion + " custom-build", "Firecracker " + PinnedVersion + " custom-build" + advisory},
 		{"quoted pinned version", "unknown (expected " + PinnedVersion + ")", "unknown (expected " + PinnedVersion + ")" + advisory},
 		{"missing product name", PinnedVersion, PinnedVersion + advisory},
 	}

@@ -34,7 +34,7 @@ type UsageHandler struct {
 
 var _ accountsv1connect.UsageServiceHandler = (*UsageHandler)(nil)
 
-// Limits of the usage API (docs/protos-delino-accounts-api-contract.md).
+// Limits of the usage API (docs/protos-accounts-api-contract.md).
 const (
 	maxReportsPerRequest      = 500
 	maxOrganizationIDBytes    = 128

@@ -1,8 +1,8 @@
 # CLI-Referenz
 
-Mit dem Befehl `sandrun` können Sie Entwicklungssitzungen über ein Terminal oder ein Skript nutzen. Er enthält auch den [MCP-Server](/de/guide/sandrun/mcp) für Programmieragenten.
+Mit dem Befehl `sandrun` können Sie Entwicklungssitzungen über ein Terminal oder ein Skript nutzen. Er enthält auch den [MCP-Server](/de/guide/sandrun/mcp) für Coding-Agenten.
 
-Diese Seite beschreibt Version `0.0.3`.
+Diese Seite beschreibt Version `0.1`.
 
 ## Installation und Aktualisierung
 
@@ -87,6 +87,8 @@ Sie können globale Optionen vor oder nach dem Befehl angeben. Geben Sie sie bei
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | Führt einen Befehl aus.                                                                         |
 | `sandrun session attach [flags] <session-id> <exec-id>`              | Zeigt die Ausgabe und das Ergebnis eines mit `exec` gestarteten Befehls an.                     |
 | `sandrun session download <session-id> <guest-path> <local-path>`    | Kopiert eine Datei oder ein Verzeichnis auf Ihren Computer.                                     |
+| `sandrun session pause <session-id>`                                 | Pausiert eine Sitzung.                                                                          |
+| `sandrun session resume <session-id>`                                | Stellt eine pausierte Sitzung in die Warteschlange, um sie fortzusetzen.                        |
 | `sandrun session delete <session-id>`                                | Löscht eine Sitzung oder bricht sie ab, solange sie noch wartet.                                |
 
 | Befehl   | Option                    | Standardwert   | Wirkung                                                         |
@@ -128,7 +130,7 @@ Unter [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions) erfahren Sie, wie 
 
 Das Standardverzeichnis für gespeicherte Einstellungen ist `~/.config/sandrun` unter Linux, `~/Library/Application Support/sandrun` unter macOS und `%AppData%\sandrun` unter Windows. Es enthält die gespeicherte Organisation. Die CLI speichert den API-Schlüssel nicht.
 
-## Exitcodes
+## Exit-Codes
 
 | Code  | Bedeutung                                                                         |
 | ----- | --------------------------------------------------------------------------------- |
@@ -137,7 +139,7 @@ Das Standardverzeichnis für gespeicherte Einstellungen ist `~/.config/sandrun` 
 | `2`   | Die Befehlszeile ist fehlerhaft                                                   |
 | `130` | Sie haben `exec` oder `attach` unterbrochen                                       |
 
-Im Textformat geben `session exec` und `session attach` den Exitcode des Befehls oder einen der folgenden Codes zurück:
+Im Textformat geben `session exec` und `session attach` den Exit-Code des Befehls oder einen der folgenden Codes zurück:
 
 | Code      | Bedeutung                                                                                 |
 | --------- | ----------------------------------------------------------------------------------------- |
@@ -147,7 +149,7 @@ Im Textformat geben `session exec` und `session attach` den Exitcode des Befehls
 | `128` + n | Das Signal n hat den Befehl beendet.                                                      |
 | `255`     | Die Verbindung ist fehlgeschlagen oder ein Teil der Ausgabe ist verloren gegangen.        |
 
-Ein Befehl kann diese Zahlen auch selbst verwenden. Verwenden Sie das JSON-Format, um das genaue Ergebnis in einem Skript zu ermitteln.
+Ein Befehl kann diese Codes auch selbst zurückgeben. Um das genaue Ergebnis in einem Skript zu ermitteln, verwenden Sie das JSON-Format.
 
 ## JSON-Ausgabe
 
@@ -159,7 +161,7 @@ Listen enthalten ein Feld mit einem Array:
 sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
 ```
 
-`session exec` und `session attach` geben pro Zeile ein Objekt aus. Wenn ein Befehl ausgeführt wurde, gibt die CLI in diesem Format den Exitcode `0` zurück. Lesen Sie `exit_code` aus, um das Ergebnis des Befehls zu ermitteln.
+`session exec` und `session attach` geben pro Zeile ein Objekt aus. Wenn ein Befehl ausgeführt wurde, gibt die CLI in diesem Format den Exit-Code `0` zurück. Lesen Sie `exit_code` aus, um das Ergebnis des Befehls zu ermitteln.
 
 ```text
 {"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}
@@ -167,12 +169,12 @@ sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id
 {"event":"exited","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6","exit_code":0,"incomplete":false,"stderr_offset":0,"stdout_offset":3,"timed_out":false}
 ```
 
-| Ereignis           | Bedeutung                                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `started`          | Der Befehl wurde gestartet.                                                                                        |
-| `stdout`, `stderr` | Ein Teil der Ausgabe in `data` mit seiner Position in `offset`                                                     |
-| `output_truncated` | Ein Teil der Ausgabe ist nicht mehr verfügbar.                                                                     |
-| `exited`           | Der Befehl wurde beendet. Das Ereignis enthält `exit_code` oder `signal` sowie `timed_out`.                        |
-| `failed`           | Der Befehl konnte nicht gestartet werden. `reason` und `message` geben die Ursache an.                             |
-| `sandbox_ended`    | Die Sitzung endete vor dem Befehl.                                                                                 |
-| `stream_error`     | Die Verbindung ist fehlgeschlagen. Der Befehl kann noch laufen. Verwenden Sie `attach` mit den jeweiligen Offsets. |
+| Ereignis           | Bedeutung                                                                                                                        |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `started`          | Der Befehl wurde gestartet.                                                                                                      |
+| `stdout`, `stderr` | Ein Teil der Ausgabe in `data` mit seiner Position in `offset`                                                                   |
+| `output_truncated` | Ein Teil der Ausgabe ist nicht mehr verfügbar.                                                                                   |
+| `exited`           | Der Befehl wurde beendet. Das Ereignis enthält `exit_code` oder `signal` sowie `timed_out`.                                      |
+| `failed`           | Der Befehl konnte nicht gestartet werden. `reason` und `message` geben die Ursache an.                                           |
+| `sandbox_ended`    | Die Sitzung endete vor dem Befehl.                                                                                               |
+| `stream_error`     | Die Verbindung ist fehlgeschlagen, aber der Befehl läuft möglicherweise noch. Verwenden Sie `attach` mit den jeweiligen Offsets. |

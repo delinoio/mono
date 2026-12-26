@@ -1,13 +1,13 @@
 # Quickstart
 
-This guide sets up SandRun and runs a command in a dev session. A dev session needs no GitHub organization and no agent vendor, so it is the fastest way to check the full path.
+This guide sets up SandRun and runs a command in a dev session. A dev session needs no GitHub organization and no agent vendor, so it is the fastest way to check the whole setup.
 
 ## Before you start
 
 You need:
 
-- An OwnSand organization with an online Linux device. The device must have the Linux base image, and its limits must allow 2 vCPUs, 2048 MiB of memory and 10 GiB of disk. The [OwnSand quickstart](/guide/ownsand/quickstart) explains how to add a device and link a billing account.
-- The owner or admin role in the OwnSand organization, to create an API key.
+- An OwnSand organization with an online Linux device. The device needs the Linux base image, and its limits must allow 2 vCPUs, 2048 MiB of memory and 10 GiB of disk. The [OwnSand quickstart](/guide/ownsand/quickstart) explains how to add a device and link a billing account.
+- The owner or admin role in the OwnSand organization, so that you can create an API key.
 - `git` on your computer.
 
 ## 1. Create an organization
@@ -15,7 +15,7 @@ You need:
 1. Open the [SandRun console](https://sandrun.delino.io) and select **Sign in with Delino**.
 2. Select **Create organization**, enter a name and select **Create**.
 
-You are the owner of the new organization. The **Overview** page shows the card **Set up SandRun** with the next steps.
+You are the owner of the new organization. The **Set up SandRun** card on the **Overview** page shows the next steps.
 
 ## 2. Link OwnSand
 
@@ -28,7 +28,7 @@ The link shows **Active**, and the **Overview** page lists your devices in **Dev
 ## 3. Create a runner profile
 
 1. Open **Runner profiles** and select **Create runner profile**.
-2. Enter these values, and keep the other default values:
+2. Enter these values, and keep the defaults for the rest:
 
    | Field              | Value                                  |
    | ------------------ | -------------------------------------- |
@@ -43,7 +43,7 @@ The link shows **Active**, and the **Overview** page lists your devices in **Dev
 
 3. Select **Create profile**.
 
-The Linux base image of OwnSand contains only the basic commands of BusyBox. That is sufficient for this guide. For real work, [build a larger image](/guide/sandrun/images).
+The Linux base image of OwnSand contains only the basic BusyBox commands. That is enough for this guide. For real work, [build a larger image](/guide/sandrun/images).
 
 ## 4. Create a personal API key
 
@@ -78,7 +78,7 @@ export SANDRUN_API_KEY
 sandrun org use <organization-id>
 ```
 
-In zsh, the default shell of macOS, only the first line is different:
+In zsh, the default shell on macOS, only the first line is different:
 
 ```sh
 read -rs 'SANDRUN_API_KEY?API key: '
@@ -93,7 +93,7 @@ $env:SANDRUN_API_KEY = Read-Host -Prompt 'API key' -MaskInput
 sandrun org use <organization-id>
 ```
 
-`sandrun org use` saves the organization ID as the default. The variable with the key is available only in the current terminal.
+`sandrun org use` saves the organization ID as the default. The key variable is available only in the current terminal.
 
 ## 7. Run a command
 
@@ -111,7 +111,7 @@ sandrun org use <organization-id>
 
    The command prints the session. The state is `REQUEST_STATE_RUNNING`. Copy the value of `dev_session_id`.
 
-3. Open a directory of a Git repository, and copy its files into the session:
+3. Open a directory in a Git repository, and copy its files into the session:
 
    ```sh
    sandrun session sync <session-id>
@@ -131,7 +131,7 @@ sandrun org use <organization-id>
    sandrun session delete <session-id>
    ```
 
-If a step does not give this result, see [Troubleshooting](/guide/sandrun/troubleshooting).
+If a step gives a different result, see [Troubleshooting](/guide/sandrun/troubleshooting).
 
 ## Next steps
 

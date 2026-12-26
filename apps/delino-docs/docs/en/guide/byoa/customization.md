@@ -1,10 +1,10 @@
 # Styles and text
 
-You can change the colors and the text of the complete components, or build your own markup from unstyled components.
+You can change the colors and text of the complete components, or build your own markup from unstyled components.
 
 ## Colors and fonts
 
-`AgentSetup` and `RunView` follow the light or dark mode of the system. Set CSS variables on an element around them to change the appearance:
+`AgentSetup` and `RunView` follow the system's light or dark mode. Set CSS variables on an element around them to change the appearance:
 
 ```css
 :root {
@@ -27,15 +27,15 @@ You can change the colors and the text of the complete components, or build your
 | `--byoa-color-accent`, `--byoa-color-accent-hover`, `--byoa-color-on-accent`   | Primary buttons and their text                                  |
 | `--byoa-color-accent-graphic`                                                  | Focus ring and selected radio button                            |
 | `--byoa-color-selected`                                                        | Row of the selected agent                                       |
-| `--byoa-color-success`                                                         | Added lines of a change                                         |
+| `--byoa-color-success`                                                         | Added lines in a change                                         |
 | `--byoa-color-warning`                                                         | Border of a permission request                                  |
 | `--byoa-color-danger`, `--byoa-color-danger-hover`, `--byoa-color-danger-text` | The logout button, errors and removed lines                     |
-| `--byoa-font`, `--byoa-font-mono`                                              | Fonts. The default text font is the font of your application.   |
+| `--byoa-font`, `--byoa-font-mono`                                              | Fonts. The default text font is your application's font.        |
 | `--byoa-radius`                                                                | Corner radius of the outer box. The default is `12px`.          |
 
-To use a color for light and dark mode, give both values: `--byoa-color-surface: light-dark(#fff, #111)`.
+To set a color for both light and dark mode, give both values: `--byoa-color-surface: light-dark(#fff, #111)`.
 
-All rules of the package are in the cascade layer `byoa`. A rule of your application that is not in a layer has priority, without `!important`. If your application uses layers, set the order:
+All of the package's rules are in the cascade layer `byoa`. Any rule in your application that is not in a layer takes priority, without `!important`. If your application uses layers, set the order:
 
 ```css
 @layer byoa, app;
@@ -43,7 +43,7 @@ All rules of the package are in the cascade layer `byoa`. A rule of your applica
 
 ## Text {#text}
 
-The text of the components is in English. Give `messages` to `ByoaProvider` to replace all of it or a part of it. Some entries are functions:
+The components' text is in English. Pass `messages` to `ByoaProvider` to replace all or part of it. Some entries are functions:
 
 ```tsx
 import {
@@ -84,11 +84,11 @@ export function GermanSetup() {
 
 The TypeScript type `Messages` lists all entries. Keep the `messages` object outside the component.
 
-The labels of permission options, for example **Allow once**, are not in `messages`. They come from `byoa` or from the agent. To translate them, render the options yourself and select a text from `option.kind`: `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` or `REJECT_ALWAYS`. Keep the original label for `ALLOW_ALWAYS`, because it can describe what is permitted.
+The labels of permission options, for example **Allow once**, are not in `messages`. They come from `byoa` or from the agent. To translate them, render the options yourself and choose the text based on `option.kind`: `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` or `REJECT_ALWAYS`. Keep the original label for `ALLOW_ALWAYS`, because it can describe what is allowed.
 
 ## Unstyled components
 
-The groups `Agent`, `Login`, `Setup` and `Run` have small components with the behavior and the accessible attributes, but without styles. Each component renders one element. You do not need `styles.css` for them.
+The groups `Agent`, `Login`, `Setup` and `Run` contain small components that have the behavior and the accessibility attributes, but no styles. Each component renders one element. You do not need `styles.css` for them.
 
 ```tsx
 import { Agent, Login, Setup, useAgents } from "@delino/byoa-react";
@@ -137,35 +137,35 @@ export function AgentCards() {
 }
 ```
 
-A component renders nothing when it has no function in the current state. For example, `Login.DeviceCode` is visible only in a login with a code.
+A component renders nothing when it has no purpose in the current state. For example, `Login.DeviceCode` is visible only in a login with a code.
 
 ### Components
 
 | Component                                                       | Purpose                                                                                                               |
 | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `Agent.List`                                                    | The group of radio buttons, with `value` and `onValueChange`. Give it a name.                                         |
-| `Agent.Root`                                                    | One agent. The components of `Agent`, `Login` and `Setup` in it use this agent.                                       |
+| `Agent.Root`                                                    | One agent. The `Agent`, `Login` and `Setup` components inside it use this agent.                                      |
 | `Agent.Radio`, `Agent.Name`, `Agent.Status`                     | The selection, the name and the state of the agent.                                                                   |
 | `Login.Trigger`                                                 | Starts the login. The property `method` selects a method.                                                             |
-| `Login.Hint`, `Login.DeviceCode`                                | What the user must do now, and the code.                                                                              |
+| `Login.Hint`, `Login.DeviceCode`                                | What the user needs to do now, and the code.                                                                          |
 | `Login.OpenPage`, `Login.CopyCode`, `Login.Cancel`              | The controls of an active login.                                                                                      |
-| `Login.LoginError`                                              | The error of the last login or logout.                                                                                |
+| `Login.LoginError`                                              | The error from the last login or logout.                                                                              |
 | `Login.Logout`, `Login.LogoutHint`                              | The logout. Show the hint before the user can select the button.                                                      |
 | `Login.CopyButton`                                              | Copies the property `text`.                                                                                           |
 | `Setup.InstallGuide`                                            | Contains the next command for a terminal: install, update or log in.                                                  |
 | `Setup.Hint`, `Setup.Command`, `Setup.CopyCommand`              | The parts of the guide.                                                                                               |
 | `Setup.Refresh`                                                 | Reads the agents again.                                                                                               |
 | `Setup.useCommandProblem()`                                     | The title, the text and the command for a problem with `byoa` itself.                                                 |
-| `Run.Root`                                                      | Contains a run. It needs the property `run`.                                                                          |
-| `Run.Output`                                                    | Renders each item with the function that you give as its child.                                                       |
+| `Run.Root`                                                      | Contains a run. It requires the property `run`.                                                                       |
+| `Run.Output`                                                    | Renders each item with the function that you pass as its child.                                                       |
 | `Run.Diff`                                                      | A change in the unified format. Each line has the attribute `data-line`: `added`, `removed`, `position` or `context`. |
 | `Run.Permission`, `Run.PermissionTitle`, `Run.PermissionOption` | One permission request, its title and one of its options.                                                             |
-| `Run.Status`, `Run.Detail`, `Run.Cancel`                        | The state, the explanation of an ended run, and the control to stop.                                                  |
+| `Run.Status`, `Run.Detail`, `Run.Cancel`                        | The state, the explanation for an ended run, and the control that stops it.                                           |
 | `Run.useCurrentRun()`, `Run.useToolTitle(call)`                 | The run of the nearest `Run.Root`, and the title of a tool call with relative paths.                                  |
 
 ### Change the element
 
-Each component accepts the normal properties of its element and the property `render`. `render` is an element or a function that gets the properties:
+Each component accepts the normal properties of its element and the property `render`. `render` is an element or a function that receives the properties:
 
 ```tsx
 import { Login, Run } from "@delino/byoa-react";
@@ -186,7 +186,7 @@ export const StopButton = () => (
 );
 ```
 
-Your properties have priority. Your event handler runs first. When it calls `preventDefault()`, the component does not do its own action.
+Your properties take priority, and your event handler runs first. If it calls `preventDefault()`, the component does not perform its own action.
 
 ### Style by state
 
@@ -202,5 +202,5 @@ The components have the attribute `data-state`, so that you can use CSS selector
 
 ## Next steps
 
-- [React hooks](/guide/byoa/react-hooks) gives the same state as plain values.
+- [React hooks](/guide/byoa/react-hooks) provide the same state as plain values.
 - [Runs and permissions](/guide/byoa/runs) describes what a permission request must show.

@@ -149,7 +149,7 @@ func TestBillingReasonsMatchContract(t *testing.T) {
 	}
 }
 
-// Every BillingMeter value has exactly one delino-accounts Meter value of
+// Every BillingMeter value has exactly one Delino Accounts Meter value of
 // OwnSand with the same name, and the reverse, so that the control plane
 // maps meters by name when it reports usage.
 func TestBillingMetersMatchAccountsMeters(t *testing.T) {

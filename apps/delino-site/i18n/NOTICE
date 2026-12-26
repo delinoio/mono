@@ -11,6 +11,10 @@ RSPRESS-LICENSE. The HTML home layout in the same file and the home hero in
 ../theme/home-hero.tsx are adapted from the Rspress 2.1.6 HomeLayout and
 HomeHero and use the same license.
 
+The navigation component in ../theme/nav-hamburger.tsx and the appearance
+switch in ../theme/switch-appearance.tsx are adapted from the Rspress 2.1.6
+NavHamburger and SwitchAppearance and use the same license.
+
 The other catalog entries and the translations of the pages in ../docs are
 licensed under the Apache License, Version 2.0; see the LICENSE-APACHE file at
 the repository root.

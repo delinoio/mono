@@ -2,7 +2,7 @@
 
 Una política restringe las solicitudes. Puede aplicarse al espacio de trabajo, a una clave virtual o a un cliente. Todas las políticas aplicables deben permitir la solicitud.
 
-Para cambiar una política, necesitas el permiso `manage` en el espacio de trabajo.
+Para cambiar una política, necesita el permiso `manage` en el espacio de trabajo.
 
 ## Qué políticas se aplican
 
@@ -18,7 +18,7 @@ Se aplica la intersección de las listas de acceso, así que un proveedor debe f
 
 ## Consultar la política efectiva
 
-En la consola, abre **Políticas**. Selecciona **Predeterminada del espacio de trabajo** o **Efectiva de clave virtual**. La página muestra los límites, las reglas de acceso, las reglas de contenido y herramientas y las capas heredadas.
+En la consola, abra **Políticas**. Seleccione **Predeterminada del espacio de trabajo** o **Efectiva de clave virtual**. La página muestra los límites, las reglas de acceso, las reglas de contenido y herramientas y las capas heredadas.
 
 Con la CLI:
 
@@ -31,11 +31,11 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 ## Reemplazar una política
 
-**Advertencia:** Tanto `policy.set` como la consola reemplazan toda la política. Los campos que omitas quedarán sin restricciones. Consulta primero la política actual.
+**Advertencia:** Tanto `policy.set` como la consola reemplazan toda la política. Los campos que omita quedarán sin restricciones. Consulte primero la política actual.
 
-En la consola, selecciona **Reemplazar política**. El formulario **Guiado** comienza con un presupuesto de 1 USD, 60 solicitudes por minuto y una concurrencia de 5. No incluye ventanas de presupuesto, límites de tokens por minuto ni reglas de red. Si la política actual incluye alguno de estos elementos, utiliza **JSON avanzado** o la CLI.
+En la consola, seleccione **Reemplazar política**. El formulario **Guiado** comienza con un presupuesto de 1 USD, 60 solicitudes por minuto y una concurrencia de 5. No incluye ventanas de presupuesto, límites de tokens por minuto ni reglas de red. Si la política actual incluye alguno de estos elementos, utilice **JSON avanzado** o la CLI.
 
-Con la CLI, especifica el ámbito mediante `Key` o `Customer`. Si no especificas ninguno de los dos, reemplazarás la política del espacio de trabajo.
+Con la CLI, especifique el ámbito mediante `Key` o `Customer`. Si no especifica ninguno de los dos, reemplazará la política del espacio de trabajo.
 
 ```bash
 printf '%s\n' '{
@@ -71,7 +71,7 @@ Un valor de cero o un campo omitido indica que no hay límite.
 | `Budget`      | Coste en micro-USD durante toda la vida del ámbito.                                 | 402 `budget_exhausted`                          |
 | `Windows`     | [Presupuestos](#budgets) para un período natural.                                   | 402 `budget_exhausted` si la acción es `block`  |
 
-Los importes se expresan en micro-USD: 1 USD equivale a 1000000. Los contadores acumulados durante la vida del ámbito nunca se reinician. Para permitir un uso mayor, aumenta el valor.
+Los importes se expresan en micro-USD: 1 USD equivale a 1000000. Los contadores acumulados durante la vida del ámbito nunca se reinician. Para permitir un uso mayor, aumente el valor.
 
 ## Presupuestos por períodos naturales {#budgets}
 
@@ -91,10 +91,10 @@ Una ventana es un presupuesto que se reinicia en cada período. Un ámbito puede
 Antes de enviar una solicitud, la puerta de enlace estima el coste y reserva ese importe. Rechaza la solicitud si la suma del coste consumido, el reservado y el estimado supera el presupuesto. Tras recibir la respuesta, sustituye la reserva por el coste real.
 
 - La estimación calcula la entrada a razón de 4 bytes por token y cuenta hasta 256 tokens de salida. Una respuesta real puede costar más, por lo que el total puede superar el presupuesto en un importe equivalente al coste de las solicitudes activas. A partir de ahí, se rechazan las solicitudes nuevas.
-- Una solicitud con un resultado incierto mantiene su reserva hasta que [la liquides](/es/guide/gateway/usage#settle).
+- Una solicitud con un resultado incierto mantiene su reserva hasta que usted [la liquide](/es/guide/gateway/usage#settle).
 - Las solicitudes simuladas no tienen coste, pero cuentan como solicitudes.
 
-Para ver las alertas, abre **Estado** y luego **Alertas de presupuesto**, o utiliza `budget.alerts`. Los tipos de alerta son `threshold`, `overage` y `unknown_price`. Para recibir una notificación, añade una [regla de alerta](/es/guide/gateway/monitoring#alerts).
+Para ver las alertas, abra **Estado** y luego **Alertas de presupuesto**, o utilice `budget.alerts`. Los tipos de alerta son `threshold`, `overage` y `unknown_price`. Para recibir una notificación, añada una [regla de alerta](/es/guide/gateway/monitoring#alerts).
 
 ## Reglas de acceso {#access}
 
@@ -111,7 +111,7 @@ Para ver las alertas, abre **Estado** y luego **Alertas de presupuesto**, o util
 
 Una lista omitida no añade ninguna restricción. Una lista vacía no permite nada.
 
-`CIDRs` compara la dirección de la conexión directa. La puerta de enlace no lee `X-Forwarded-For`. Detrás de un proxy inverso, todas las solicitudes tienen la dirección del proxy, por lo que debes filtrar las redes de clientes en el proxy.
+`CIDRs` compara la dirección de la conexión directa. La puerta de enlace no lee `X-Forwarded-For`. Detrás de un proxy inverso, todas las solicitudes tienen la dirección del proxy, por lo que usted debe filtrar las redes de clientes en el proxy.
 
 ```bash
 printf '%s\n' '{
@@ -145,7 +145,7 @@ Las siguientes limitaciones se aplican a las políticas con reglas de contenido 
 
 - La puerta de enlace rechaza las cargas multiparte, la generación de voz, las descargas de archivos y vídeos y las conexiones de Realtime porque no puede examinarlas.
 - La puerta de enlace retiene partes de una transmisión hasta que puede comprobarlas, por lo que el primer texto puede llegar más tarde.
-- Si una regla bloquea una respuesta, el proveedor ya ha realizado el trabajo. La solicitud pasa al estado `uncertain` y debes [liquidar su coste](/es/guide/gateway/usage#settle).
+- Si una regla bloquea una respuesta, el proveedor ya ha realizado el trabajo. La solicitud pasa al estado `uncertain` y usted debe [liquidar su coste](/es/guide/gateway/usage#settle).
 
 La puerta de enlace nunca ejecuta herramientas. El programa que ejecuta la herramienta debe realizar su propia comprobación de autorización. El registro de solicitudes guarda el ID de la regla y el resultado, pero no el texto coincidente.
 
@@ -153,7 +153,7 @@ La puerta de enlace nunca ejecuta herramientas. El programa que ejecuta la herra
 
 De forma predeterminada, una solicitud que supera el límite de `Concurrency` recibe inmediatamente el estado 429. Con una cola, espera hasta que quede una plaza libre. La cola solo se aplica a la concurrencia, no a los límites de frecuencia ni a los presupuestos.
 
-Configura la cola en la [configuración del espacio de trabajo](/es/guide/gateway/configuration):
+Configure la cola en la [configuración del espacio de trabajo](/es/guide/gateway/configuration):
 
 ```yaml
 Queue:
@@ -170,18 +170,18 @@ Queue:
 - Una solicitud selecciona una clase de prioridad mediante el encabezado `X-Delino-Gateway-Priority`. La política de su clave virtual debe permitir la clase en `Priorities`, por ejemplo `{"Key":"<virtual-key-id>","Priorities":["interactive"]}`. De lo contrario, la solicitud recibe el estado 403.
 - Las solicitudes con números más altos se ejecutan primero. Sin el encabezado, la prioridad es 0.
 
-## Límites para tus clientes {#customers}
+## Límites para sus clientes {#customers}
 
 Si una aplicación presta servicio a varios clientes, puede especificar el cliente en el encabezado `X-Delino-Gateway-Customer`. En ese caso, el registro de uso incluye el ID del cliente y se aplica la política del cliente.
 
-1. Permite que la clave virtual de la aplicación especifique clientes. Este campo pertenece a la política de la clave:
+1. Permita que la clave virtual de la aplicación especifique clientes. Este campo pertenece a la política de la clave:
 
    ```bash
    printf '%s\n' '{"Key":"<virtual-key-id>","TrustedCustomer":true}' |
      delino-gateway rpc policy.set --input -
    ```
 
-2. Establece los límites de un cliente:
+2. Establezca los límites de un cliente:
 
    ```bash
    printf '%s\n' '{"Customer":"acme","Limits":{"Budget":5000000}}' |

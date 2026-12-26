@@ -52,9 +52,9 @@ const (
 	MaxRequestBytes = 2 << 20
 )
 
-// DisplayNameSource reads member display names from the delino-accounts
+// DisplayNameSource reads member display names from the Delino Accounts
 // API. A nil source, or an error, gives members without display names. The
-// delino-accounts API has no display name RPC yet (see the Dependencies and
+// Delino Accounts API has no display name RPC yet (see the Dependencies and
 // Integrations section of docs/servers-ownsand-api-foundation.md), so
 // production wires no source and ListMembers returns empty display names,
 // as in ownsand-api, until that RPC exists.

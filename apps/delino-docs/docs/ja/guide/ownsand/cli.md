@@ -43,7 +43,7 @@ $env:OWNSAND_ORG = '<organization-id>'
 ownsand device list
 ```
 
-一部のコマンドでは、ユーザーとしてサインインする必要があり、API キーを使用すると `permission_denied` エラーで拒否されます。以下の表では、これらのコマンドに **ユーザー** と記載しています。CLI にはユーザーとしてサインインするための `ownsand login` コマンドがありますが、`OWNSAND_LOGTO_ENDPOINT` と `OWNSAND_LOGTO_APP_ID` の設定が必要で、このバージョンでは Delino はこれらの設定値を公開していません。これらの操作にはコンソールを使用してください。
+一部のコマンドはサインインしたユーザーだけが実行でき、API キーを使用すると `permission_denied` エラーで拒否されます。以下の表では、これらのコマンドに **ユーザー** と記載しています。CLI にはユーザーとしてサインインするための `ownsand login` コマンドがありますが、`OWNSAND_LOGTO_ENDPOINT` と `OWNSAND_LOGTO_APP_ID` の設定が必要で、このバージョンでは Delino はこれらの設定値を公開していません。これらの操作にはコンソールを使用してください。
 
 ## コマンド {#commands}
 
@@ -116,7 +116,7 @@ ownsand device list
 | `ownsand api-key revoke <api-key-id>`              | ユーザー |                                                            |
 | `ownsand login`、`ownsand logout`                  |          | [サインイン](#sign-in)を参照                               |
 
-**警告:** `delete`、`remove`、`revoke` コマンドでは、実行前に確認を求められません。
+**警告:** `delete`、`remove`、`revoke` コマンドは、確認を求めずに実行されます。
 
 ## グローバルフラグと環境変数 {#global-flags}
 

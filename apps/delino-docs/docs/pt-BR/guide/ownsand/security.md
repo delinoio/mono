@@ -5,13 +5,13 @@ Esta página explica como o OwnSand isola os sandboxes, onde armazena os dados e
 ## Isolamento {#isolation}
 
 - Cada sandbox é uma máquina virtual separada com kernel, disco e memória próprios. O agente nunca executa um comando de um sandbox diretamente no dispositivo.
-- Os comandos são executados com privilégios totais no sandbox. Eles não têm privilégios no dispositivo.
-- Um sandbox não consegue acessar o dispositivo, outros sandboxes nem suas redes privadas. Consulte [Redes](/pt-BR/guide/ownsand/networking#blocked).
+- Os comandos têm todos os privilégios no sandbox, mas nenhum no dispositivo.
+- Um sandbox não consegue acessar o dispositivo, outros sandboxes nem suas redes privadas. Consulte [Rede](/pt-BR/guide/ownsand/networking#blocked).
 - Um sandbox não recebe nenhuma credencial do dispositivo nem do OwnSand.
 
 Aplicam-se as seguintes limitações:
 
-- O agente é executado com privilégios de administrador porque inicia máquinas virtuais e define regras de rede. No Linux, os processos do Firecracker também são executados como root nesta versão. Se você executar código que não considera confiável, use dispositivos dedicados a essa tarefa e sem dados importantes.
+- O agente é executado com privilégios de administrador porque inicia máquinas virtuais e define regras de rede. No Linux, os processos do Firecracker também são executados como root nesta versão. Se você executar código não confiável, use dispositivos que não façam mais nada e não contenham dados importantes.
 - Um sandbox com acesso de saída pode enviar à internet todos os dados que contém. Forneça a ele apenas os dados necessários ou use o modo de rede `none`.
 - Cada membro e cada chave de API podem executar comandos em todos os sandboxes da organização. Use organizações separadas para equipes que não devem ver o trabalho umas das outras.
 
@@ -35,8 +35,8 @@ O OwnSand não criptografa os discos, snapshots e imagens no dispositivo. Ative 
 
 - **Dados de controle:** O agente envia ao plano de controle o estado do dispositivo e de seus sandboxes: o nome do host, o sistema operacional, a capacidade, os resultados das verificações e os estados dos sandboxes. Ele não envia comandos, saídas nem arquivos.
 - **Comandos, saídas e arquivos:** São enviados ao computador que usa o sandbox. Em uma conexão direta, esses dados são criptografados entre o computador e o dispositivo, e a Delino não os recebe.
-- **Retransmissor:** Se não for possível estabelecer uma conexão direta, o retransmissor encaminha os dados. As conexões com o retransmissor usam TLS, mas ele pode ler os dados que encaminha. Ele não armazena os dados nem os registra em logs. Para impedir o uso do retransmissor, defina `OWNSAND_TRANSPORT=peer-to-peer`.
-- **Snapshots exportados:** O dispositivo envia o snapshot completo. O OwnSand nunca exporta um snapshot sem uma solicitação.
+- **Relay:** Se não for possível estabelecer uma conexão direta, o relay encaminha os dados. As conexões com o relay usam TLS, mas ele pode ler os dados que encaminha. Ele não armazena os dados nem os registra em logs. Para nunca usar o relay, defina `OWNSAND_TRANSPORT=peer-to-peer`.
+- **Snapshots exportados:** O dispositivo envia o snapshot completo. O OwnSand nunca exporta um snapshot sem que alguém solicite.
 - **Endereços de rede:** Para estabelecer uma conexão direta, o computador e o dispositivo trocam seus endereços IP por meio do plano de controle.
 
 Os logs do agente e da CLI não contêm comandos, saídas, conteúdo de arquivos nem credenciais.
@@ -62,19 +62,19 @@ O console exibe uma chave de API, um token ou um link apenas uma vez. Se você p
 
 1. Revogue a chave de API ou remova o dispositivo no console. O OwnSand encerra as conexões abertas da chave ou do dispositivo.
 2. Na lista de sandboxes, selecione **Mostrar sandboxes encerrados**, procure sandboxes que você não reconhece e exclua-os.
-3. Substitua todos os segredos que estavam nos sandboxes e snapshots. Uma pessoa com a chave poderia lê-los.
+3. Substitua todos os segredos que estavam nos sandboxes e snapshots. Qualquer pessoa com a chave podia lê-los.
 4. Se um membro saiu da organização, revogue as chaves de API que essa pessoa conhecia.
 
 ## Segredos nos sandboxes {#secrets}
 
 - Não inclua segredos em rótulos nem nos nomes de modelos e chaves de API.
 - Não inclua segredos nos argumentos de um comando nem em `--env`. Outros usuários do mesmo computador podem ver os argumentos dos seus processos.
-- Envie o segredo como arquivo: `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
-- Exclua os segredos do disco antes de criar um snapshot. Um snapshot também contém arquivos anteriores à sua criação.
+- Envie os segredos como arquivo: `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
+- Exclua os segredos do disco antes de criar um snapshot. Um snapshot também contém os arquivos gravados antes da sua criação.
 
 ## Atualizações do agente e licenças {#updates}
 
-O agente instala apenas versões com assinatura válida e hash correto. A chave pública faz parte do agente. Os executáveis para macOS são assinados e autenticados pela Apple. Cada versão inclui um arquivo `SHA256SUMS`.
+O agente instala apenas versões com assinatura válida e hash correto. A chave pública está incorporada ao agente. Os executáveis para macOS são assinados e autenticados pela Apple. Cada versão inclui um arquivo `SHA256SUMS`.
 
 A CLI e o SDK usam a licença Apache 2.0. O agente do dispositivo e o utilitário auxiliar do sistema convidado incluído nas imagens usam a Functional Source License (`FSL-1.1-ALv2`). Sua organização é responsável pelas licenças dos sistemas operacionais e programas contidos nas imagens.
 
@@ -85,4 +85,4 @@ Não abra uma issue pública. [Envie um relatório privado pelo GitHub](https://
 ## Próximas etapas
 
 - [Organizações e acesso](/pt-BR/guide/ownsand/organizations): funções e chaves de API.
-- [Redes](/pt-BR/guide/ownsand/networking): destinos bloqueados e regras de firewall.
+- [Rede](/pt-BR/guide/ownsand/networking): destinos bloqueados e regras de firewall.

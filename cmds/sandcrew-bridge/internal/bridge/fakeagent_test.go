@@ -125,8 +125,10 @@ type fakeAgent struct {
 	// incompleteReplyMode gets a response without a result or error.
 	incompleteReplyMode string
 	sessionNewError     string
-	fallbackModes       map[string]string
-	configReply         func(id json.RawMessage, params map[string]any)
+	// protocolVersion replaces the version of the initialize answer when set.
+	protocolVersion any
+	fallbackModes   map[string]string
+	configReply     func(id json.RawMessage, params map[string]any)
 	// sessionModes replaces the modes of the session/new answer when set.
 	sessionModes any
 	// sessionConfigOptions replaces the options of the session/new answer
@@ -382,8 +384,12 @@ func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 		if f.resumeCapability != nil {
 			resume = f.resumeCapability
 		}
+		var version any = 1
+		if f.protocolVersion != nil {
+			version = f.protocolVersion
+		}
 		f.reply(m.ID, map[string]any{
-			"protocolVersion": 1,
+			"protocolVersion": version,
 			"agentCapabilities": map[string]any{
 				"loadSession":         true,
 				"sessionCapabilities": map[string]any{"resume": resume},

@@ -51,7 +51,7 @@ On Policies, the **Queue & priority** card shows the queue depth (`Queue.Depth`)
 
 On Virtual keys, a `key.list` rotation with the status `scheduled` or `unconfirmed` is pending. Count it in **Scheduled rotations**, use the earliest such instant for **Next:**, whatever its UTC offset or fraction width, and show `Scheduled · <time>` in its row unless the key is revoked.
 
-On Usage, group the breakdown by the selected **Group by** dimension. Before **Apply**, group the loaded records by their value for that dimension and put records without a value under `unknown`. The table title, key column and counts name the same dimension.
+On Usage, group the breakdown by the selected **Group by** dimension. Before **Apply**, group the loaded records by their value for that dimension and put records without a value under `unknown`. The table title, key column and counts name the same dimension. The **Requests** caption counts the loaded records with the basis `estimated` or `unknown` as estimated or unsettled, and reads `All settled` only without such a record.
 
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
 

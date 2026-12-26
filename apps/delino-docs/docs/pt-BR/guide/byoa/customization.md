@@ -30,12 +30,12 @@ Você pode alterar as cores e os textos dos componentes completos ou criar sua p
 | `--byoa-color-success`                                                         | Linhas adicionadas em uma alteração                       |
 | `--byoa-color-warning`                                                         | Borda de uma solicitação de permissão                     |
 | `--byoa-color-danger`, `--byoa-color-danger-hover`, `--byoa-color-danger-text` | Botão de sair, erros e linhas removidas                   |
-| `--byoa-font`, `--byoa-font-mono`                                              | Fontes. A fonte de texto padrão é a da sua aplicação.     |
+| `--byoa-font`, `--byoa-font-mono`                                              | Fontes. A fonte de texto padrão é a do seu aplicativo.    |
 | `--byoa-radius`                                                                | Raio dos cantos da caixa externa. O padrão é `12px`.      |
 
 Para definir uma cor para os modos claro e escuro, forneça os dois valores: `--byoa-color-surface: light-dark(#fff, #111)`.
 
-Todas as regras do pacote estão na camada de cascata `byoa`. Uma regra da sua aplicação que não esteja em uma camada tem prioridade, sem precisar de `!important`. Se a sua aplicação usa camadas, defina a ordem:
+Todas as regras do pacote estão na camada de cascata `byoa`. Uma regra do seu aplicativo que não esteja em uma camada tem prioridade, sem precisar de `!important`. Se o seu aplicativo usa camadas, defina a ordem:
 
 ```css
 @layer byoa, app;
@@ -84,7 +84,7 @@ export function GermanSetup() {
 
 O tipo `Messages` do TypeScript lista todas as entradas. Mantenha o objeto `messages` fora do componente.
 
-Os rótulos das opções de permissão, como **Permitir uma vez**, não estão em `messages`. Eles vêm do `byoa` ou do agente. Para traduzi-los, renderize as opções por conta própria e escolha um texto com base em `option.kind`: `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` ou `REJECT_ALWAYS`. Mantenha o rótulo original de `ALLOW_ALWAYS`, pois ele pode descrever o que é permitido.
+Os rótulos das opções de permissão, como **Allow once**, não estão em `messages`. Eles vêm do `byoa` ou do agente. Para traduzi-los, renderize as opções por conta própria e escolha um texto com base em `option.kind`: `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` ou `REJECT_ALWAYS`. Mantenha o rótulo original de `ALLOW_ALWAYS`, pois ele pode descrever o que é permitido.
 
 ## Componentes sem estilos
 
@@ -149,8 +149,8 @@ Um componente não renderiza nada quando não tem função no estado atual. Por 
 | `Login.Trigger`                                                 | Inicia o login. A propriedade `method` seleciona um método.                                                             |
 | `Login.Hint`, `Login.DeviceCode`                                | O que o usuário deve fazer agora e o código.                                                                            |
 | `Login.OpenPage`, `Login.CopyCode`, `Login.Cancel`              | Os controles de um login em andamento.                                                                                  |
-| `Login.LoginError`                                              | O erro da última tentativa de entrar ou sair.                                                                           |
-| `Login.Logout`, `Login.LogoutHint`                              | A saída da conta. Mostre a dica antes que o usuário possa selecionar o botão.                                           |
+| `Login.LoginError`                                              | O erro do último login ou logout.                                                                                       |
+| `Login.Logout`, `Login.LogoutHint`                              | O logout. Mostre a dica antes que o usuário possa selecionar o botão.                                                   |
 | `Login.CopyButton`                                              | Copia o valor da propriedade `text`.                                                                                    |
 | `Setup.InstallGuide`                                            | Contém o próximo comando a executar no terminal: instalar, atualizar ou fazer login.                                    |
 | `Setup.Hint`, `Setup.Command`, `Setup.CopyCommand`              | As partes do guia.                                                                                                      |
@@ -186,7 +186,7 @@ export const StopButton = () => (
 );
 ```
 
-Suas propriedades têm prioridade. Seu manipulador de eventos é executado primeiro. Quando ele chama `preventDefault()`, o componente não executa sua própria ação.
+Suas propriedades têm prioridade, e seu manipulador de eventos é executado primeiro. Quando ele chama `preventDefault()`, o componente não executa sua própria ação.
 
 ### Aplicar estilos por estado
 
@@ -202,5 +202,5 @@ Os componentes têm o atributo `data-state` para que você possa usar seletores 
 
 ## Próximos passos
 
-- [Hooks do React](/pt-BR/guide/byoa/react-hooks) fornece o mesmo estado na forma de valores simples.
+- [Hooks do React](/pt-BR/guide/byoa/react-hooks) fornecem o mesmo estado na forma de valores simples.
 - [Execuções e permissões](/pt-BR/guide/byoa/runs) descreve o que uma solicitação de permissão deve mostrar.

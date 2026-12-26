@@ -19,8 +19,8 @@
 | `/v1/`、`/v1beta/`、`/api/v1/`          | 应用程序                                                                                |
 | `/`、`/console/`                        | 控制台用户                                                                              |
 | `/delino.gateway.v1.ManagementService/` | 控制台、CLI 和服务账号                                                                  |
-| `/status`                               | 如果你[公开状态信息](/zh-Hans/guide/gateway/monitoring#public-status)，则任何人均可访问 |
-| `/llms.txt`                             | AI 智能体。固定的公开文本，不包含有关你的安装实例的数据                                 |
+| `/status`                               | 如果您[公开状态信息](/zh-Hans/guide/gateway/monitoring#public-status)，则任何人均可访问 |
+| `/llms.txt`                             | AI 智能体。固定的公开文本，不包含有关您的安装实例的数据                                 |
 
 请勿对外开放 `/metrics`、`/livez` 和 `/readyz`。这些路径无需身份验证即可访问。
 
@@ -44,7 +44,7 @@ gateway.example.org {
 
 管理 API 和推理 API 可以使用不同的主机名或网络。例如，可以向应用程序开放推理路径，而其他路径仅在办公网络内开放。
 
-网关需要通过出站 HTTPS 连接访问提供商，以及你配置的密钥存储、Webhook 和身份提供商。除非你设置了 `MODELS_DEV_URL`，否则网关还会从 `https://models.dev` 读取公开的[模型目录](/zh-Hans/guide/gateway/providers#models)。
+网关需要通过出站 HTTPS 连接访问提供商，以及您配置的密钥存储、Webhook 和身份提供商。除非您设置了 `MODELS_DEV_URL`，否则网关还会从 `https://models.dev` 读取公开的[模型目录](/zh-Hans/guide/gateway/providers#models)。
 
 ## 作为服务运行
 

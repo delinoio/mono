@@ -1,6 +1,6 @@
 # Démarrage rapide
 
-Ce guide vous explique comment configurer SandRun et exécuter une commande dans une session de développement. Une session de développement ne nécessite ni organisation GitHub ni fournisseur d’agents. C’est donc le moyen le plus rapide de vérifier le fonctionnement de bout en bout.
+Ce guide explique comment configurer SandRun et exécuter une commande dans une session de développement. Une session de développement ne nécessite ni organisation GitHub ni fournisseur d’agent. C’est donc le moyen le plus rapide de vérifier le fonctionnement de bout en bout.
 
 ## Avant de commencer
 
@@ -21,9 +21,9 @@ Vous êtes propriétaire de la nouvelle organisation. La page **Vue d’ensemble
 
 1. Dans la [console OwnSand](https://ownsand.delino.io), ouvrez **Clés API**, sélectionnez **Créer une clé API** et copiez la clé. Elle commence par `osk_`.
 2. Dans la console SandRun, ouvrez **Intégrations** et sélectionnez **Associer OwnSand**.
-3. Saisissez l’**ID de l’organisation OwnSand** et la **Clé API OwnSand**, puis sélectionnez **Associer**. L’ID de l’organisation correspond à l’UUID qui figure dans l’adresse de la console OwnSand après `/orgs/`.
+3. Saisissez l’**ID de l’organisation OwnSand** et la **Clé API OwnSand**, puis sélectionnez **Associer**. L’ID de l’organisation est l’UUID qui figure dans l’adresse de la console OwnSand après `/orgs/`.
 
-L’association affiche l’état **Active** et la page **Vue d’ensemble** répertorie vos appareils dans la section **Pool d’appareils**.
+L’association affiche le statut **Active** et la page **Vue d’ensemble** répertorie vos appareils dans **Parc d’appareils**.
 
 ## 3. Créer un profil d’exécuteur
 
@@ -34,7 +34,7 @@ L’association affiche l’état **Active** et la page **Vue d’ensemble** ré
    | --------------------------------- | ---------------------------------------------------------- |
    | **Nom**                           | `linux-dev`                                                |
    | **Type de charge de travail**     | **Session de développement**                               |
-   | **Système d’exploitation invité** | **Linux**                                                  |
+   | **Système invité**                | **Linux**                                                  |
    | **Chemin de l’espace de travail** | `/root/work`                                               |
    | **Source**                        | **Image de base OwnSand du système d’exploitation invité** |
    | **vCPU**                          | `2`                                                        |
@@ -43,7 +43,7 @@ L’association affiche l’état **Active** et la page **Vue d’ensemble** ré
 
 3. Sélectionnez **Créer le profil**.
 
-L’image de base Linux d’OwnSand contient uniquement les commandes de base de BusyBox. Cela suffit pour ce guide. Pour vos travaux réels, [créez une image plus complète](/fr/guide/sandrun/images).
+L’image de base Linux d’OwnSand ne contient que les commandes de base de BusyBox. Cela suffit pour ce guide. Pour vos travaux courants, [créez une image plus complète](/fr/guide/sandrun/images).
 
 ## 4. Créer une clé API personnelle
 
@@ -53,7 +53,7 @@ L’image de base Linux d’OwnSand contient uniquement les commandes de base de
 
 ## 5. Installer la CLI
 
-Téléchargez le fichier correspondant à votre ordinateur depuis la page des [versions de la CLI SandRun](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true). Le nom du fichier est au format `sandrun-<system>-<architecture>`. Chaque version contient également le fichier `SHA256SUMS` pour vérifier le téléchargement.
+Téléchargez le fichier correspondant à votre ordinateur depuis la [page des versions de la CLI SandRun](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true). Le nom du fichier est au format `sandrun-<system>-<architecture>`. La version contient également le fichier `SHA256SUMS` pour vérifier le téléchargement.
 
 Sous Linux et macOS, installez le fichier :
 
@@ -62,13 +62,13 @@ sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
 sandrun version
 ```
 
-Sous Windows, renommez `sandrun-windows-<architecture>.exe` en `sandrun.exe`, puis déplacez-le dans un répertoire figurant dans votre `PATH`.
+Sous Windows, renommez `sandrun-windows-<architecture>.exe` en `sandrun.exe`, puis déplacez-le dans un répertoire de votre `PATH`.
 
-La commande `sandrun version` affiche le numéro de version.
+`sandrun version` affiche le numéro de version.
 
 ## 6. Fournir la clé à la CLI
 
-L’ID de l’organisation correspond à l’UUID qui figure dans l’adresse de la console SandRun après `/orgs/`.
+L’ID de l’organisation est l’UUID qui figure dans l’adresse de la console SandRun après `/orgs/`.
 
 Dans Bash :
 
@@ -93,11 +93,11 @@ $env:SANDRUN_API_KEY = Read-Host -Prompt 'API key' -MaskInput
 sandrun org use <organization-id>
 ```
 
-La commande `sandrun org use` enregistre l’ID de l’organisation comme valeur par défaut. La variable contenant la clé n’est disponible que dans le terminal actuel.
+`sandrun org use` enregistre l’ID de l’organisation comme valeur par défaut. La variable contenant la clé n’est disponible que dans le terminal actuel.
 
 ## 7. Exécuter une commande
 
-1. Affichez la liste des profils de session de développement. La sortie contient `linux-dev`.
+1. Affichez la liste des profils de sessions de développement. La sortie contient `linux-dev`.
 
    ```sh
    sandrun session profiles
@@ -131,11 +131,11 @@ La commande `sandrun org use` enregistre l’ID de l’organisation comme valeur
    sandrun session delete <session-id>
    ```
 
-Si une étape ne donne pas le résultat attendu, consultez la section [Dépannage](/fr/guide/sandrun/troubleshooting).
+Si une étape ne donne pas le résultat attendu, consultez la page [Dépannage](/fr/guide/sandrun/troubleshooting).
 
 ## Étapes suivantes
 
 - [Images d’exécuteur](/fr/guide/sandrun/images) explique comment ajouter vos outils à l’image.
-- [GitHub Actions](/fr/guide/sandrun/github-actions) explique comment connecter une organisation GitHub.
-- [Sessions d’agent](/fr/guide/sandrun/agent-sessions) explique comment connecter Cursor ou Devin.
+- [GitHub Actions](/fr/guide/sandrun/github-actions) permet de connecter une organisation GitHub.
+- [Sessions d’agent](/fr/guide/sandrun/agent-sessions) permet de connecter Cursor ou Devin.
 - [Serveur MCP](/fr/guide/sandrun/mcp) permet à un agent de programmation d’utiliser des sessions de développement.

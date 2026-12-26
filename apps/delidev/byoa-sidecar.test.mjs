@@ -30,7 +30,7 @@ async function fixture(t) {
     return created;
   };
   const app = directory("apps", "delidev");
-  const byoa = directory("oss", "byoa");
+  const byoa = directory("cmds", "byoa");
   const goroot = directory("goroot");
   const dependency = directory("dependency");
   const bin = directory("bin");

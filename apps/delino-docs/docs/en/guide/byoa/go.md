@@ -5,15 +5,15 @@ A Go program can run the agents directly, without the `byoa` command. The packag
 | Package                                          | Content                                                                      |
 | ------------------------------------------------ | ---------------------------------------------------------------------------- |
 | `github.com/delinoio/mono/oss/byoa/agent`        | The interface `Driver`, the type `Execution` for one run, and the error type |
-| `github.com/delinoio/mono/oss/byoa/codex`        | The driver of Codex                                                          |
-| `github.com/delinoio/mono/oss/byoa/claude`       | The driver of Claude Code                                                    |
-| `github.com/delinoio/mono/oss/byoa/acp`          | The drivers of Grok Build, Antigravity CLI and OpenCode                      |
-| `github.com/delinoio/mono/oss/byoa/serve`        | The server of the protocol and its policy                                    |
+| `github.com/delinoio/mono/oss/byoa/codex`        | The driver for Codex                                                         |
+| `github.com/delinoio/mono/oss/byoa/claude`       | The driver for Claude Code                                                   |
+| `github.com/delinoio/mono/oss/byoa/acp`          | The drivers for Grok Build, Antigravity CLI and OpenCode                     |
+| `github.com/delinoio/mono/oss/byoa/serve`        | The protocol server and its policy                                           |
 | `github.com/delinoio/mono/protos/delino/byoa/v1` | The messages, with the package name `byoav1`                                 |
 
 ## Install
 
-The module has no version tag that Go can use. Use the commit of a release. This is the commit of `byoa@0.1.0`:
+The module has no version tag that Go can use. Use the commit of a release instead. This is the commit of `byoa@0.1.0`:
 
 ```sh
 go get github.com/delinoio/mono/oss/byoa/claude@581f3c9ea380c28d94bb4d3b737602476c54aa40
@@ -91,31 +91,31 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 - The first argument of `claude.New` is the absolute path of the executable. When it is empty, the driver [searches for the program](/guide/byoa/agents#search).
 - The other drivers are `codex.New`, `acp.NewGrok`, `acp.NewAntigravity` and `acp.NewOpenCode`. They have the same arguments.
-- The function for the events gets one event at a time, in order. It must not call the `Execution`, so the example answers in another goroutine.
+- The event function receives one event at a time, in order. It must not call the `Execution`, so the example answers in another goroutine.
 - Cancel the context to stop the run. `Run` then returns `context.Canceled`.
-- Call `Close` on the driver when you do not need it anymore. It stops the processes of the agent.
+- Call `Close` on the driver when you no longer need it. It stops the agent's processes.
 
 ## RunRequest
 
-| Field         | Meaning                                                                                      |
-| ------------- | -------------------------------------------------------------------------------------------- |
-| `Prompt`      | The prompt.                                                                                  |
-| `Directory`   | An absolute path without symbolic links. Use `filepath.EvalSymlinks` for a path of the user. |
-| `AutoApprove` | The agent acts without questions.                                                            |
-| `SessionID`   | Continues a session. Empty starts a new one.                                                 |
-| `Model`       | The model of the agent. Empty selects the default model.                                     |
+| Field         | Meaning                                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------------------------- |
+| `Prompt`      | The prompt.                                                                                               |
+| `Directory`   | An absolute path without symbolic links. Use `filepath.EvalSymlinks` for a path that comes from the user. |
+| `AutoApprove` | The agent acts without asking.                                                                            |
+| `SessionID`   | Continues a session. If empty, a new one starts.                                                          |
+| `Model`       | The agent's model. If empty, the default model is used.                                                   |
 
-**Warning:** The drivers do not check a policy. Your program must decide which directories it permits. When a session ID or a model comes from outside, check it with `agent.ValidIdentifier`, because it becomes an argument of the agent.
+**Warning:** The drivers do not check a policy. Your program must decide which directories it allows. When a session ID or a model comes from outside your program, check it with `agent.ValidIdentifier`, because it becomes an argument of the agent.
 
 ## Status and login
 
 - `driver.Status(ctx)` returns the [status of the agent](/guide/byoa/protocol#agent-status).
-- `driver.Login(ctx, method, progress)` starts the login of the agent and waits for its end. The function `progress` gets the page or the code, which you show to the user. The Claude Code and OpenCode drivers return an error, because the user logs in with the agent itself.
+- `driver.Login(ctx, method, progress)` starts the agent's login and waits for it to finish. The function `progress` receives the page or the code, which you show to the user. The Claude Code and OpenCode drivers return an error, because the user logs in with the agent itself.
 - `driver.Logout(ctx)` logs the agent out for all programs.
 
 ## Errors
 
-An error of a driver is an `*agent.Error` with a `Code`, a `Message` and a `RetryTime`. `agent.ProtoError(err)` converts each error to the message of the protocol and hides the text of an unknown error. See [all error codes](/guide/byoa/troubleshooting#error-codes).
+A driver returns errors as an `*agent.Error` with a `Code`, a `Message` and a `RetryTime`. `agent.ProtoError(err)` converts any error to the protocol's error message type and hides the text of an unknown error. See [all error codes](/guide/byoa/troubleshooting#error-codes).
 
 ## Next steps
 

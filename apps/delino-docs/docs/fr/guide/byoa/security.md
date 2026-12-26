@@ -1,6 +1,6 @@
 # Sécurité et données
 
-Cette page décrit ce qu’un agent peut faire, qui peut modifier la politique de sécurité, ce que BYOA stocke et quelles données quittent la machine de l’utilisateur.
+Cette page décrit ce qu’un agent peut faire, qui peut modifier la politique, ce que BYOA stocke et quelles données quittent la machine de l’utilisateur.
 
 ## Un agent s’exécute avec les droits de l’utilisateur
 
@@ -13,13 +13,13 @@ Si vous devez exécuter un agent sur du contenu auquel vous ne faites pas confia
 
 ## Périmètre de sécurité dans une application
 
-| Composant     | Peut                                                                                                                                                                     | Ne peut pas                                                                                      |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| Code Rust     | Choisir l’exécutable `byoa`, les exécutables des agents et les répertoires autorisés, et configurer l’approbation automatique.                                           | Le code Rust est considéré comme fiable. BYOA ne lui impose aucune restriction.                  |
-| Contenu web   | Lister les agents, se connecter et se déconnecter, lancer des exécutions dans les répertoires autorisés, répondre aux demandes d’autorisation et annuler des exécutions. | Choisir un exécutable, ses arguments ou son environnement, ou modifier la politique de sécurité. |
-| Autre fenêtre | Utiliser sa propre connexion si elle dispose de l’autorisation `byoa:default`.                                                                                           | Utiliser la connexion de la première fenêtre.                                                    |
+| Composant     | Peut                                                                                                                                                                     | Ne peut pas                                                                          |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| Code Rust     | Choisir l’exécutable `byoa`, les exécutables des agents et les répertoires autorisés, et configurer l’approbation automatique.                                           | Le code Rust est considéré comme fiable. BYOA ne lui impose aucune restriction.      |
+| Contenu web   | Lister les agents, se connecter et se déconnecter, lancer des exécutions dans les répertoires autorisés, répondre aux demandes d’autorisation et annuler des exécutions. | Choisir un exécutable, ses arguments ou son environnement, ou modifier la politique. |
+| Autre fenêtre | Utiliser sa propre connexion si elle dispose de l’autorisation `byoa:default`.                                                                                           | Utiliser la connexion de la première fenêtre.                                        |
 
-`byoa` vérifie à nouveau la politique de sécurité à chaque exécution. La connexion utilise uniquement stdin et stdout. BYOA n’ouvre aucun port réseau.
+`byoa` vérifie à nouveau la politique à chaque exécution. La connexion utilise uniquement stdin et stdout. BYOA n’ouvre aucun port réseau.
 
 Le contenu web répond aux demandes d’autorisation. Du code injecté par un attaquant dans votre contenu web peut donc autoriser n’importe quelle action. Protégez votre contenu web comme vous protégez votre code Rust :
 
@@ -31,18 +31,18 @@ Le contenu web répond aux demandes d’autorisation. Du code injecté par un at
 ## Connexions et identifiants
 
 - La connexion s’effectue dans le programme du fournisseur. L’agent stocke ses identifiants dans son propre espace de stockage.
-- BYOA ne lit, ne stocke, ne renvoie et ne consigne jamais de jeton ni de clé d’API. Aucun message ne comporte de champ destiné aux identifiants.
+- BYOA ne lit, ne stocke, ne renvoie et ne consigne jamais de jeton ni de clé API. Aucun message ne comporte de champ destiné aux identifiants.
 - La page de connexion et le code d’appareil sont transmis à l’interface utilisateur, car l’utilisateur en a besoin. Ne les consignez pas dans les journaux.
 - BYOA utilise la session de connexion existante de l’agent. Une déconnexion dans votre application entraîne une déconnexion dans tous les programmes.
 
-Pour remplacer un identifiant, déconnectez-vous puis reconnectez-vous avec BYOA ou avec l’agent. Pour remplacer une clé d’API, modifiez-la dans la configuration de l’agent. Si vous soupçonnez qu’un identifiant a été divulgué, révoquez-le dans votre compte auprès du fournisseur.
+Pour remplacer un identifiant, déconnectez-vous puis reconnectez-vous avec BYOA ou avec l’agent. Pour remplacer une clé API, modifiez-la dans la configuration de l’agent. Si vous soupçonnez qu’un identifiant a été divulgué, révoquez-le dans votre compte auprès du fournisseur.
 
 ## Données stockées
 
 | Données                                       | Emplacement                           |
 | --------------------------------------------- | ------------------------------------- |
 | Identifiants, paramètres et règles de l’agent | Répertoires de l’agent                |
-| Sessions avec les requêtes et les réponses    | Répertoires de l’agent                |
+| Sessions avec les invites et les réponses     | Répertoires de l’agent                |
 | Agent sélectionné et identifiants de session  | Votre application, si elle les stocke |
 | Données de BYOA                               | Aucune                                |
 
@@ -50,17 +50,17 @@ Pour supprimer une session, utilisez l’agent.
 
 ## Données qui quittent la machine
 
-- L’agent envoie les requêtes, le contenu des fichiers et les sorties des commandes à son fournisseur de modèles. Les conditions de ce fournisseur et les paramètres de gestion des données définis par l’utilisateur auprès de celui-ci s’appliquent.
-- `byoa` lui-même n’établit aucune connexion réseau. Delino ne reçoit ni requêtes, ni données d’utilisation, ni rapports d’erreur.
+- L’agent envoie les invites, le contenu des fichiers et les sorties des commandes à son fournisseur de modèles. Les conditions de ce fournisseur et les paramètres de gestion des données définis par l’utilisateur auprès de celui-ci s’appliquent.
+- `byoa` lui-même n’établit aucune connexion réseau. Delino ne reçoit ni invites, ni données d’utilisation, ni rapports d’erreur.
 - L’agent peut utiliser le réseau pour ses propres besoins, par exemple pour les mises à jour, les recherches sur le web et les serveurs d’outils.
 
 ## Journaux
 
 `byoa` écrit ses journaux uniquement sur stderr. Dans une application Tauri, le plugin transmet les lignes à votre abonné `tracing`.
 
-Le journal contient les identifiants des requêtes, les noms des requêtes et des agents, les codes d’erreur, les durées, les identifiants des processus, les codes de sortie ainsi que le nom et la version de votre application. Il ne contient ni requêtes adressées au modèle, ni réponses, ni commandes, ni chemins, ni noms de compte, ni pages de connexion, ni identifiants de connexion.
+Le journal contient les identifiants des requêtes, les noms des requêtes et des agents, les codes d’erreur, les durées, les identifiants des processus, les codes de sortie ainsi que le nom et la version de votre application. Il ne contient ni invites, ni réponses, ni commandes, ni chemins, ni noms de compte, ni pages de connexion, ni identifiants de connexion.
 
-`byoa` ignore la sortie stderr de l’agent, car elle peut contenir des requêtes adressées au modèle et des chemins.
+`byoa` ignore la sortie stderr de l’agent, car elle peut contenir des invites et des chemins.
 
 ## Vérifier un téléchargement
 
@@ -75,7 +75,7 @@ Les paquets npm disposent d’informations de provenance que vous pouvez vérifi
 ## Liste de contrôle avant publication
 
 - `command_path` désigne l’exécutable `byoa` que vous distribuez.
-- La politique de sécurité n’autorise que les répertoires sélectionnés par l’utilisateur.
+- La politique n’autorise que les répertoires sélectionnés par l’utilisateur.
 - L’approbation automatique est désactivée ou l’utilisateur doit l’activer lui-même et voit un avertissement.
 - `byoa:default` figure uniquement dans la capacité des fenêtres qui affichent votre propre contenu.
 - L’application explique que l’agent utilise le forfait de l’utilisateur.

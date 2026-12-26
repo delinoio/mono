@@ -51,7 +51,7 @@ Se o status mostrar `Capabilities: unknown`, o agente em execução ainda não s
 
 ## Nenhum dispositivo pode executar o sandbox {#placement-errors}
 
-A mensagem começa com `no device can run the sandbox:` e termina com um motivo. Se houver mais de um dispositivo, a mensagem mostrará apenas um motivo.
+A mensagem começa com `no device can run the sandbox:` e termina com um motivo. Mesmo que você tenha mais de um dispositivo, a mensagem mostrará apenas um motivo.
 
 Estes motivos têm o código `failed_precondition`. Altere a solicitação ou o dispositivo:
 
@@ -95,7 +95,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 Causas comuns:
 
 - **O disco é pequeno demais.** O log contém `the Linux base image needs at least` ou `the snapshot disk needs at least` e o tamanho necessário. Solicite um disco maior. Para um sandbox macOS ou Windows, compare o tamanho do disco com o da imagem.
-- **O sistema convidado não responde.** O sandbox permanece no estado de criação por mais tempo e depois falha. Na sua própria imagem Linux, verifique se `/sbin/init` é o programa auxiliar do sistema convidado, se esse programa é um executável estático para a arquitetura do dispositivo e se a imagem não tem tabela de partições.
+- **O sistema convidado não responde.** O sandbox permanece no estado de criação por algum tempo e depois falha. Na sua própria imagem Linux, verifique se `/sbin/init` é o programa auxiliar do sistema convidado, se esse programa é um executável estático para a arquitetura do dispositivo e se a imagem não tem tabela de partições.
 - **Não foi possível iniciar a rede.** No Linux, uma interface do dispositivo usa um endereço no intervalo `172.30.0.0/16` ou o `nft` informou um erro. Teste com `--network none`.
 - **O dispositivo não tem espaço livre em disco** ou um limite foi alterado ao mesmo tempo.
 - **Falha no download de um snapshot exportado.** Verifique se o dispositivo consegue acessar `*.r2.cloudflarestorage.com`.
@@ -116,7 +116,7 @@ Causas comuns:
 | `the command could not start (program-not-found)`                                                             | O programa não existe no sandbox ou não está no `PATH`. A imagem Linux pequena contém apenas o BusyBox                                                                                |
 | `program interpreter is not available`                                                                        | O programa precisa de bibliotecas compartilhadas ou de um interpretador que a imagem não contém. Use uma [imagem maior](/pt-BR/guide/ownsand/larger-linux-image)                      |
 | `the command could not start (permission-denied)`                                                             | O arquivo não é executável. Defina o modo com `file write --mode 0755`                                                                                                                |
-| `sandbox is not in a state that allows this request`                                                          | O sandbox está pausado ou sendo encerrado. Retome-o                                                                                                                                   |
+| `sandbox is not in a state that allows this request`                                                          | O sandbox está pausado ou sendo encerrado. Se estiver pausado, retome-o                                                                                                               |
 | `operation expired, or the caller's clock may be behind`, `operation ID is more than 5 minutes in the future` | Os relógios do seu computador e do dispositivo estão diferentes. O relógio do seu computador pode estar no máximo 15 minutos atrasado ou 5 minutos adiantado. Corrija a hora em ambos |
 | `write: parent directory does not exist`                                                                      | Primeiro, crie o diretório com um comando                                                                                                                                             |
 | `write: target is a directory`                                                                                | Informe o caminho completo do arquivo, não o do diretório                                                                                                                             |
@@ -124,7 +124,7 @@ Causas comuns:
 | `no space left on the guest disk`                                                                             | Exclua arquivos ou crie um sandbox com um disco maior. Uma leitura também exige espaço para uma cópia                                                                                 |
 | `warning: output was lost`                                                                                    | O comando gerou mais dados de saída do que a conexão conseguiu transferir. Grave a saída em um arquivo                                                                                |
 | `data path: ...` e código de saída 255                                                                        | A conexão falhou. Antes de executar o comando novamente, verifique no sandbox se ele já foi executado                                                                                 |
-| Cada comando leva cerca de 10 segundos para iniciar                                                           | A conexão direta falha primeiro e, em seguida, o relay é usado. Permita o tráfego UDP ou defina `OWNSAND_TRANSPORT=relay`                                                             |
+| Cada comando leva cerca de 10 segundos para iniciar                                                           | O relay só é usado depois que a conexão direta falha. Permita o tráfego UDP ou defina `OWNSAND_TRANSPORT=relay`                                                                       |
 
 ## Pausa, retomada, snapshots e modelos {#snapshots}
 
@@ -141,15 +141,15 @@ Causas comuns:
 
 ## Acesso {#access}
 
-| Mensagem                                                    | Causa e solução                                                                               |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | Defina [`OWNSAND_API_KEY`](/pt-BR/guide/ownsand/cli#sign-in)                                  |
-| `this command needs an organization`                        | Defina `OWNSAND_ORG` ou use `--org`                                                           |
-| `invalid organization_id: must be a canonical UUID v7`      | Copie o ID da organização em **Configurações**. O nome da organização não funciona            |
-| `unauthenticated: invalid API key`                          | A chave está incorreta ou foi revogada                                                        |
-| `not_found: organization not found`                         | A chave pertence a uma organização diferente da especificada em `OWNSAND_ORG`                 |
-| `permission_denied: API keys cannot perform this action`    | O comando precisa ser executado por uma pessoa. Use o console                                 |
-| `rate limit exceeded`                                       | Há muitas solicitações incorretas ou enviadas em rápida sucessão. Aguarde e verifique a chave |
+| Mensagem                                                    | Causa e solução                                                                              |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | Defina [`OWNSAND_API_KEY`](/pt-BR/guide/ownsand/cli#sign-in)                                 |
+| `this command needs an organization`                        | Defina `OWNSAND_ORG` ou use `--org`                                                          |
+| `invalid organization_id: must be a canonical UUID v7`      | Copie o ID da organização em **Configurações**. O nome da organização não funciona           |
+| `unauthenticated: invalid API key`                          | A chave está incorreta ou foi revogada                                                       |
+| `not_found: organization not found`                         | A chave pertence a uma organização diferente da especificada em `OWNSAND_ORG`                |
+| `permission_denied: API keys cannot perform this action`    | O comando exige um usuário conectado. Use o console                                          |
+| `rate limit exceeded`                                       | Há muitas solicitações inválidas ou enviadas em rápida sucessão. Aguarde e verifique a chave |
 
 ## Faturamento {#billing}
 

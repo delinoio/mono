@@ -112,7 +112,7 @@ Construisez le chemin à partir de celui de votre propre exécutable et passez-l
 
 Avec l’environnement d’exécution `tauri-runtime-cef`, un paquet Debian ou RPM place votre exécutable dans `/usr/share/<product-name>`, mais le sidecar dans `/usr/bin`. Sous Linux, recherchez alors également le sidecar dans `/usr/bin`.
 
-Installez chaque bundle sur une machine vierge et vérifiez que la liste des agents s’affiche. Si le chemin est incorrect, l’application affiche **BYOA n’est pas installé**.
+Installez chaque bundle sur une machine vierge et vérifiez que la liste des agents s’affiche. Si le chemin est incorrect, l’application affiche **BYOA is not installed**.
 
 ## Signer l’application
 
@@ -123,7 +123,7 @@ Installez chaque bundle sur une machine vierge et vérifiez que la liste des age
 
 BYOA ne contient aucun agent et n’en installe aucun. Plusieurs possibilités s’offrent à vous :
 
-- **L’utilisateur installe l’agent.** Le composant React `AgentSetup` affiche la commande d’installation officielle avec un bouton de copie et un bouton **Vérifier à nouveau**. Vous n’avez aucun code à écrire.
+- **L’utilisateur installe l’agent.** Le composant React `AgentSetup` affiche la commande d’installation officielle avec un bouton de copie et un bouton **Check again**. Vous n’avez aucun code à écrire.
 - **Votre application installe l’agent.** Lancez le programme d’installation officiel de l’éditeur depuis votre propre écran de configuration. Demandez ensuite à nouveau la liste des agents.
 - **Vous connaissez le chemin.** Indiquez le chemin absolu dans le champ `agent_path` de la politique. BYOA n’utilisera alors aucune autre installation de cet agent.
 
@@ -135,7 +135,7 @@ Utilisez toujours le programme de l’éditeur sans le modifier et consultez d�
 2. Mettez à jour les trois paquets npm ensemble. Ils ont toujours la même version.
 3. Compilez votre application, puis testez l’affichage de la liste des agents, une connexion, une exécution avec une demande d’autorisation et une exécution annulée.
 
-La commande, le plugin et les paquets npm peuvent avoir des versions différentes. Ils fonctionnent ensemble s’ils utilisent la même version majeure du protocole. Dans le cas contraire, l’application affiche **BYOA doit être mis à jour**.
+La commande, le plugin et les paquets npm peuvent avoir des versions différentes. Ils fonctionnent ensemble s’ils utilisent la même version majeure du protocole. Dans le cas contraire, l’application affiche **BYOA needs an update**.
 
 ## Étapes suivantes
 

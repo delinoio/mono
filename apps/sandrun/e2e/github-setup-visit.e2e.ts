@@ -160,7 +160,7 @@ describe("GitHub setup visit", () => {
         await browser.evaluate(() => window.githubSetupVisit.linkCalls),
       ).toBe(0);
       await expect(
-        screen.getByText("The installation link is single-use", {
+        screen.getByText("The installation link works only once", {
           exact: false,
         }),
       ).toBeHidden();

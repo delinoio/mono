@@ -2,7 +2,7 @@
 
 O BYOA da Delino ("Bring Your Own Agent", ou "Traga seu próprio agente") permite que um aplicativo de desktop execute um agente de programação que o usuário já tem, com o login e o plano desse usuário. Ele é compatível com Codex, Claude Code, Grok Build, Antigravity CLI e OpenCode.
 
-O BYOA não é um agente. Ele não faz chamadas a modelos, não tem ferramentas nem um ciclo de execução de agente. Ele localiza o programa instalado do agente, inicia o programa, converte as mensagens em um protocolo único e encaminha as solicitações de permissão ao usuário.
+O BYOA não é um agente. Ele não faz chamadas a modelos, não tem ferramentas nem um ciclo de execução de agente. Ele localiza e inicia o programa instalado do agente, converte as mensagens dele em um protocolo único e encaminha as solicitações de permissão ao usuário.
 
 ## A quem se destina
 
@@ -48,7 +48,7 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 - O BYOA não instala nem atualiza agentes. Os componentes React mostram ao usuário o comando de instalação.
 - O BYOA não tem um campo para chave de API. Um agente que já usa uma chave de API funciona normalmente, e o BYOA indica esse uso.
 - O BYOA não pode iniciar o login no Claude Code nem no OpenCode. O usuário faz login pelo programa do agente.
-- O prompt é um texto. Não é possível anexar imagens nem arquivos.
+- O prompt contém apenas texto. Não é possível anexar imagens nem arquivos.
 - O BYOA encaminha ao usuário apenas solicitações de permissão, não outras perguntas do agente.
 - O BYOA não mantém uma lista de conversas. Seu aplicativo armazena os IDs de sessão de que precisa.
 
@@ -64,10 +64,10 @@ O BYOA não tem vínculo com a OpenAI, a Anthropic, a xAI, o Google nem o projet
 | Instalar o `byoa` e usá-lo no terminal                  | [Linha de comando](/pt-BR/guide/byoa/command-line)            |
 | Ver o que cada agente exige e permite                   | [Agentes compatíveis](/pt-BR/guide/byoa/agents)               |
 | Adicionar o plugin e definir a política                 | [Integração com o Tauri](/pt-BR/guide/byoa/tauri)             |
-| Incluir o `byoa` no instalador                          | [Distribuição do aplicativo](/pt-BR/guide/byoa/distribution)  |
+| Incluir o `byoa` no instalador                          | [Distribua seu aplicativo](/pt-BR/guide/byoa/distribution)    |
 | Usar os componentes completos                           | [Componentes React](/pt-BR/guide/byoa/react-components)       |
 | Criar sua própria interface                             | [Hooks do React](/pt-BR/guide/byoa/react-hooks)               |
-| Alterar as cores, o texto ou a marcação                 | [Estilos e texto](/pt-BR/guide/byoa/customization)            |
+| Alterar as cores, o texto ou a marcação                 | [Estilos e textos](/pt-BR/guide/byoa/customization)           |
 | Gerenciar permissões, cancelamentos e sessões           | [Execuções e permissões](/pt-BR/guide/byoa/runs)              |
 | Criar um cliente ou uma conexão sem o Tauri             | [Protocolo e transportes](/pt-BR/guide/byoa/protocol)         |
 | Executar um agente a partir de um programa Go           | [Pacotes Go](/pt-BR/guide/byoa/go)                            |

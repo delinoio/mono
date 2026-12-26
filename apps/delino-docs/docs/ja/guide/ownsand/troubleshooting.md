@@ -24,7 +24,7 @@
 | ログメッセージまたは症状                                | 原因と対処方法                                                                                                                                                         |
 | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `the device is not enrolled`                            | 登録情報がないか、デバイスが削除されています。サービスは終了コード 3 で停止します。デバイスを登録し、サービスを開始してください                                        |
-| `open state directory failed`                           | エージェントがデータディレクトリを使用できません。ディレクトリが利用可能なディスク上にあり、所有者が root または管理者のみに限られていることを確認してください         |
+| `open state directory failed`                           | エージェントがデータディレクトリを使用できません。ディレクトリが利用可能なディスク上にあり、root または管理者だけが所有していることを確認してください                  |
 | `sandbox runtime unavailable`                           | メッセージの `error` フィールドを確認してください。`OWNSAND_AGENT_RUNTIME` を設定している場合は、設定を削除してサービスを再インストールしてください                    |
 | `config: invalid OWNSAND_AGENT_LOG_LEVEL`               | `debug`、`info`、`warn`、`error` のいずれかを使用し、サービスを再インストールしてください                                                                              |
 | 接続エラーが繰り返し発生する                            | ファイアウォールが TCP ポート 443 をブロックしているか、プロキシがエンドツーエンドの HTTP/2 に対応していません                                                         |
@@ -80,11 +80,11 @@
 | `the device runs two macOS guests`                                                                                                  | しばらく待つか、macOS サンドボックスを削除してください                                                                                       |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 同じ元の環境から作成された macOS サンドボックスは、一度に 1 つしか実行できません。しばらく待つか、もう一方のサンドボックスを削除してください |
 | `the device has not reported its capabilities`                                                                                      | エージェントが接続したばかりです。1 分後に再試行してください                                                                                 |
-| `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version` | 現在のサンドボックスが終了し、[アップデート](/ja/guide/ownsand/manage-devices#updates)がインストールされるまで待ってください                 |
+| `the device is draining for an agent update`、`the device is installing an agent update`、`the device runs a revoked agent version` | 現在のサンドボックスが終了し、[更新](/ja/guide/ownsand/manage-devices#updates)がインストールされるまで待ってください                         |
 
 エラー `device not found` は、`--device` で指定したデバイスがこの組織に存在しないことを意味します。
 
-## サンドボックスが「作成失敗」で終了する {#create-failed}
+## サンドボックスが「作成に失敗」で終了する {#create-failed}
 
 OwnSand は、原因をコンソールや CLI に送信しません。エージェントのログで `sandbox create failed` とサンドボックスの ID を検索してください。Linux デバイスでは、次のコマンドを使用します。
 
@@ -94,29 +94,29 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 よくある原因：
 
-- **ディスクが小さすぎる。** ログに `the Linux base image needs at least` または `the snapshot disk needs at least` と、必要なサイズが記録されます。より大きなディスクをリクエストしてください。macOS または Windows サンドボックスの場合は、ディスクサイズとイメージサイズを比較してください。
-- **ゲストが応答しない。** サンドボックスが長時間作成中の状態になり、その後失敗します。独自の Linux イメージを使用している場合は、`/sbin/init` がゲストヘルパーであること、ヘルパーがデバイスのアーキテクチャに対応した静的リンクの実行ファイルであること、イメージにパーティションテーブルがないことを確認してください。
+- **ディスクが小さすぎる。** ログに `the Linux base image needs at least` または `the snapshot disk needs at least` と、必要なサイズが記録されます。ディスクサイズを大きくしてください。macOS または Windows サンドボックスの場合は、ディスクサイズとイメージサイズを比較してください。
+- **ゲストが応答しない。** サンドボックスがしばらく作成中のままになり、その後失敗します。独自の Linux イメージを使用している場合は、`/sbin/init` がゲストヘルパーであること、ヘルパーがデバイスのアーキテクチャに対応した静的リンクの実行ファイルであること、イメージにパーティションテーブルがないことを確認してください。
 - **ネットワークを起動できない。** Linux では、デバイスのインターフェースが `172.30.0.0/16` の範囲内のアドレスを使用しているか、`nft` がエラーを報告しています。`--network none` でテストしてください。
 - **デバイスのディスクに空き容量がない**か、同じタイミングで上限が変更されました。
 - **エクスポートされたスナップショットのダウンロードに失敗した。** デバイスから `*.r2.cloudflarestorage.com` に接続できることを確認してください。
 
 ## サンドボックスが予期せず終了する {#ended}
 
-| 理由                     | 原因と対処方法                                                                                                                                                      |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **アイドル TTL が満了**  | コマンドの実行もファイルのコピーもありませんでした。バックグラウンドプロセスは対象外です。アイドル TTL を長くするか、コマンドを実行し続けてください                 |
-| **最大 TTL が満了**      | サンドボックスの存続時間が上限に達しました。一時停止中の時間も含まれます                                                                                            |
-| **デバイス上で消失**     | エージェントまたはデバイスが再起動したか、OS のアップデートによってコンピューターが再起動したか、サンドボックス内のシステムがクラッシュまたはシャットダウンしました |
-| **デバイスが削除された** | 管理者がデバイスを削除しました                                                                                                                                      |
+| 理由                        | 原因と対処方法                                                                                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **アイドル TTL の期限切れ** | コマンドの実行もファイルのコピーもありませんでした。バックグラウンドプロセスは対象外です。アイドル TTL を長くするか、コマンドを実行し続けてください                 |
+| **最大 TTL の期限切れ**     | サンドボックスの存続時間が上限に達しました。一時停止中の時間も含まれます                                                                                            |
+| **デバイス上で消失**        | エージェントまたはデバイスが再起動したか、OS のアップデートによってコンピューターが再起動したか、サンドボックス内のシステムがクラッシュまたはシャットダウンしました |
+| **デバイスの登録解除**      | 管理者がデバイスを削除しました                                                                                                                                      |
 
 ## コマンドとファイル {#operations}
 
 | メッセージ                                                                                                    | 原因と対処方法                                                                                                                                                        |
 | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `the command could not start (program-not-found)`                                                             | プログラムがサンドボックス内に存在しないか、`PATH` に含まれていません。小さい Linux イメージには BusyBox しか含まれていません                                         |
-| `program interpreter is not available`                                                                        | プログラムに必要な共有ライブラリまたはインタープリターがイメージに含まれていません。[より大きなイメージ](/ja/guide/ownsand/larger-linux-image)を使用してください      |
+| `program interpreter is not available`                                                                        | プログラムに必要な共有ライブラリまたはインタープリターがイメージに含まれていません。[大容量のイメージ](/ja/guide/ownsand/larger-linux-image)を使用してください        |
 | `the command could not start (permission-denied)`                                                             | ファイルに実行権限がありません。`file write --mode 0755` でモードを設定してください                                                                                   |
-| `sandbox is not in a state that allows this request`                                                          | サンドボックスが一時停止中または終了処理中です。再開してください                                                                                                      |
+| `sandbox is not in a state that allows this request`                                                          | サンドボックスが一時停止中または終了処理中です。一時停止中の場合は再開してください                                                                                    |
 | `operation expired, or the caller's clock may be behind`、`operation ID is more than 5 minutes in the future` | 手元のコンピューターとデバイスの時刻がずれています。手元のコンピューターの時刻に許容されるずれは、遅れが最大 15 分、進みが最大 5 分です。両方の時刻を修正してください |
 | `write: parent directory does not exist`                                                                      | 先にコマンドでディレクトリを作成してください                                                                                                                          |
 | `write: target is a directory`                                                                                | ディレクトリではなく、ファイルのフルパスを指定してください                                                                                                            |
@@ -124,7 +124,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `no space left on the guest disk`                                                                             | ファイルを削除するか、より大きなディスクでサンドボックスを作成してください。読み取りにもコピー用の空き容量が必要です                                                  |
 | `warning: output was lost`                                                                                    | コマンドの出力量が接続の転送能力を超えました。出力をファイルに書き込んでください                                                                                      |
 | `data path: ...` と終了ステータス 255                                                                         | 接続に失敗しました。コマンドを再実行する前に、サンドボックス内ですでに実行されたかどうかを確認してください                                                            |
-| 各コマンドの開始までに約 10 秒かかる                                                                          | 最初に直接接続が失敗し、その後リレーが使用されます。UDP を許可するか、`OWNSAND_TRANSPORT=relay` を設定してください                                                    |
+| 各コマンドの開始までに約 10 秒かかる                                                                          | 直接接続が失敗してからリレーが使用されます。UDP を許可するか、`OWNSAND_TRANSPORT=relay` を設定してください                                                            |
 
 ## 一時停止、再開、スナップショット、テンプレート {#snapshots}
 
@@ -146,9 +146,9 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | [`OWNSAND_API_KEY`](/ja/guide/ownsand/cli#sign-in) を設定してください                                |
 | `this command needs an organization`                        | `OWNSAND_ORG` を設定するか、`--org` を使用してください                                               |
 | `invalid organization_id: must be a canonical UUID v7`      | **設定**から組織 ID をコピーしてください。組織名は使用できません                                     |
-| `unauthenticated: invalid API key`                          | キーが正しくないか、失効しています                                                                   |
+| `unauthenticated: invalid API key`                          | キーが正しくないか、無効になっています                                                               |
 | `not_found: organization not found`                         | キーが所属する組織と `OWNSAND_ORG` で指定した組織が異なります                                        |
-| `permission_denied: API keys cannot perform this action`    | このコマンドはユーザー本人が実行する必要があります。コンソールを使用してください                     |
+| `permission_denied: API keys cannot perform this action`    | このコマンドにはサインインしたユーザーが必要です。コンソールを使用してください                       |
 | `rate limit exceeded`                                       | 不正なリクエストが多すぎるか、リクエストの頻度が高すぎます。しばらく待ってからキーを確認してください |
 
 ## 請求 {#billing}
@@ -159,7 +159,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `billing blocked`          | サブスクリプションが有効でないか、残高が 0 以下です | 上記と同じです                                                                                                                         |
 | `billing suspended`        | 上記のいずれかの状態が 3 日間続きました             | 上記に加えて、OwnSand は実行中のサンドボックスを一時停止し、コマンドとファイル操作を拒否します                                         |
 
-解決するには、**設定**の**請求と使用状況**で請求先アカウントをリンクするか、[Delino Accounts](https://accounts.delino.io) でサブスクリプションを更新し、クレジットを補充してください。約 1 分後に変更が OwnSand に反映されます。その後、OwnSand が一時停止したサンドボックスのうち、最大 TTL に達していないものが再開されます。読み取りと削除は常に可能です。請求の問題が解決するまで、拒否されたリクエストを再試行しないでください。
+解決するには、**設定**の**請求と使用量**で請求先アカウントをリンクするか、[Delino Accounts](https://accounts.delino.io) でサブスクリプションを更新し、クレジットを補充してください。約 1 分後に変更が OwnSand に反映されます。その後、OwnSand が一時停止したサンドボックスのうち、最大 TTL に達していないものが再開されます。読み取りと削除は常に可能です。請求の問題が解決するまで、拒否されたリクエストを再試行しないでください。
 
 `ownsand billing status` で現在の状態を確認できます。
 

@@ -1,12 +1,12 @@
 # SDK de Go
 
-El SDK de Go ofrece a los programas en Go las mismas funciones que la CLI: crear sandboxes, ejecutar comandos, copiar archivos y consultar dispositivos e instantáneas. Se distribuye bajo la licencia Apache 2.0.
+Con el SDK de Go, un programa en Go puede hacer lo mismo que la CLI: crear sandboxes, ejecutar comandos, copiar archivos y consultar dispositivos e instantáneas. Se distribuye bajo la licencia Apache 2.0.
 
 Hay un SDK de TypeScript en el repositorio de código fuente, pero en esta versión no está publicado en npm.
 
 ## Instalación {#install}
 
-Necesitas Go 1.26.1 o una versión posterior.
+Necesita Go 1.26.1 o una versión posterior.
 
 ```sh
 mkdir sandbox-example
@@ -15,7 +15,7 @@ go mod init example.com/sandbox-example
 go get github.com/delinoio/mono/go/ownsand
 ```
 
-El SDK no tiene etiquetas de versión. `go get` selecciona el commit más reciente del repositorio y lo registra en `go.mod` con una versión como `v0.0.0-<date>-<commit>`. Las compilaciones posteriores usan el mismo commit. Vuelve a ejecutar `go get` para actualizarlo y prueba tu programa después de cada actualización. El SDK no garantiza que la interfaz se mantenga estable entre commits.
+El SDK no tiene etiquetas de versión. `go get` selecciona el commit más reciente del repositorio y lo registra en `go.mod` con una versión como `v0.0.0-<date>-<commit>`. Las compilaciones posteriores usan el mismo commit. Vuelva a ejecutar `go get` para actualizarlo y pruebe su programa después de cada actualización. El SDK no garantiza que la interfaz se mantenga estable entre commits.
 
 ## Crear un cliente {#client}
 
@@ -23,7 +23,7 @@ El SDK no tiene etiquetas de versión. `go get` selecciona el commit más recien
 client, err := ownsand.New(ownsand.Options{})
 ```
 
-Si no especificas opciones, el cliente lee la clave de API de `OWNSAND_API_KEY` y el ID de la organización de `OWNSAND_ORG`. Si falta alguno de estos valores, obtendrás `ownsand.ErrNoCredential` o `ownsand.ErrNoOrganization`.
+Si no especifica opciones, el cliente lee la clave de API de `OWNSAND_API_KEY` y el ID de la organización de `OWNSAND_ORG`. Si falta alguno de estos valores, obtendrá `ownsand.ErrNoCredential` o `ownsand.ErrNoOrganization`.
 
 | Opción           | Valor predeterminado            | Descripción                                                                  |
 | ---------------- | ------------------------------- | ---------------------------------------------------------------------------- |
@@ -31,10 +31,10 @@ Si no especificas opciones, el cliente lee la clave de API de `OWNSAND_API_KEY` 
 | `OrganizationID` | `OWNSAND_ORG`                   | Organización para todas las llamadas                                         |
 | `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`, `TransportPeerToPeer` o `TransportRelay`                    |
 | `Logger`         | Sin registro                    | `*slog.Logger`. Nunca recibe credenciales, comandos ni contenido de archivos |
-| `HTTPClient`     | Cliente del SDK                 | Tu propio `*http.Client`                                                     |
+| `HTTPClient`     | Cliente del SDK                 | Su propio `*http.Client`                                                     |
 | `BaseURL`        | `https://ownsand.api.delino.io` | Dirección de la API de OwnSand                                               |
 
-El cliente admite el uso concurrente de forma segura. Crea uno para tu programa.
+El cliente admite el uso concurrente de forma segura. Cree un cliente para su programa.
 
 El SDK no lee `OWNSAND_TRANSPORT`. Solo lo hace la CLI.
 
@@ -122,7 +122,7 @@ func run(ctx context.Context) error {
 }
 ```
 
-Guárdalo como `main.go`. A continuación, configura `OWNSAND_API_KEY` y `OWNSAND_ORG` y ejecuta:
+Guárdelo como `main.go`. A continuación, configure `OWNSAND_API_KEY` y `OWNSAND_ORG` y ejecute:
 
 ```sh
 go mod tidy
@@ -133,11 +133,11 @@ El programa muestra `hello` y la arquitectura del sandbox.
 
 ## Sandboxes {#sandboxes}
 
-`CreateSandbox` comprueba los parámetros, envía la solicitud y devuelve un objeto para gestionar el sandbox. Si la respuesta se pierde en la red, vuelve a enviar la solicitud con el mismo ID durante un máximo de 60 segundos para evitar que se cree un segundo sandbox.
+`CreateSandbox` comprueba los parámetros, envía la solicitud y devuelve un objeto para gestionar el sandbox. Si la respuesta se pierde en la red, reintenta la solicitud con el mismo ID durante un máximo de 60 segundos, de modo que no se crea un segundo sandbox.
 
-- Llama a `WaitStable` antes de usar el sandbox. La llamada finaliza cuando el sandbox está en ejecución, está en pausa, ha fallado o se ha eliminado. No tiene un límite de tiempo propio, así que usa un contexto con una fecha límite.
-- Si omites `MaxTTL` o le asignas el valor 0, el sandbox [no tiene un tiempo de vida máximo](/es/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` siempre es obligatorio.
-- Compara siempre el estado con `SANDBOX_STATE_RUNNING`. Si el sandbox ha fallado, `WaitStable` no lo considera un error.
+- Llame a `WaitStable` antes de usar el sandbox. La llamada finaliza cuando el sandbox está en ejecución, está en pausa, ha fallado o se ha eliminado. No tiene un límite de tiempo propio, así que use un contexto con un plazo.
+- Si omite `MaxTTL` o le asigna el valor 0, el sandbox [no tiene un tiempo de vida máximo](/es/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` siempre es obligatorio.
+- Compare siempre el estado con `SANDBOX_STATE_RUNNING`. `WaitStable` no devuelve un error si el sandbox ha fallado.
 - `client.Sandbox("", sandboxID)` devuelve un objeto para gestionar un sandbox existente.
 - `Pause`, `Resume`, `Snapshot`, `Get` y `Delete` son métodos de ese objeto.
 - `Close` cierra la conexión con el dispositivo. No elimina el sandbox ni detiene los comandos.
@@ -150,15 +150,15 @@ Un mismo objeto puede ejecutar varios comandos y operaciones con archivos al mis
 
 | `result.Kind`            | Significado                                                               |
 | ------------------------ | ------------------------------------------------------------------------- |
-| `ExecResultExited`       | El comando terminó. Consulta `ExitCode` o `Signal`, además de `TimedOut`  |
-| `ExecResultFailed`       | El comando no pudo iniciarse. Consulta `FailureReason` y `FailureMessage` |
-| `ExecResultSandboxEnded` | El sandbox terminó antes que el comando. Consulta `EndReason`             |
+| `ExecResultExited`       | El comando terminó. Consulte `ExitCode` o `Signal`, además de `TimedOut`  |
+| `ExecResultFailed`       | El comando no pudo iniciarse. Consulte `FailureReason` y `FailureMessage` |
+| `ExecResultSandboxEnded` | El sandbox terminó antes que el comando. Consulte `EndReason`             |
 
 - Un código de salida distinto de 0 es un resultado, no un error.
 - Si `Incomplete` es verdadero, se perdió parte de la salida.
-- Si cancelas el contexto o si `OnEvent` devuelve un error, la llamada a `Exec` finaliza, pero el comando sigue ejecutándose en el sandbox. Usa `Timeout` para detener un comando.
+- Si usted cancela el contexto o si `OnEvent` devuelve un error, la llamada a `Exec` finaliza, pero el comando sigue ejecutándose en el sandbox. Use `Timeout` para detener un comando.
 
-Para continuar un comando desde otro proceso, asigna a `ExecID` un UUID de versión 7 y guárdalo. A continuación, llama a `AttachExec` con ese ID y el número de bytes que ya tienes. El dispositivo conserva el resultado y los últimos 8 MiB de cada flujo de salida durante 10 minutos después de que termine el comando.
+Para continuar un comando desde otro proceso, asigne a `ExecID` un UUID de versión 7 y guárdelo. A continuación, llame a `AttachExec` con ese ID y el número de bytes que usted ya tiene. El dispositivo conserva el resultado y los últimos 8 MiB de cada flujo de salida durante 10 minutos después de que termine el comando.
 
 ## Archivos {#files}
 
@@ -202,7 +202,7 @@ for {
 
 ## Errores {#errors}
 
-Los errores de la API son errores de Connect. Consulta su código con `connect.CodeOf` del paquete `connectrpc.com/connect`.
+Los errores de la API son errores de Connect. Consulte su código con `connect.CodeOf` del paquete `connectrpc.com/connect`.
 
 ```go
 var dp *ownsand.DataPathError
@@ -219,7 +219,7 @@ default:
 ```
 
 - `validate.IsValidationError(err)` del paquete `github.com/delinoio/mono/go/ownsand/validate` devuelve verdadero si un parámetro es incorrecto. En ese caso, el SDK no ha enviado ninguna solicitud.
-- Tras un `DataPathError`, no vuelvas a ejecutar un comando sin comprobar antes qué ocurrió. Si `OutcomeUnknown` es verdadero, el SDK no puede determinar si el comando terminó.
+- Tras un `DataPathError`, no vuelva a ejecutar un comando sin comprobar antes qué ocurrió. Si `OutcomeUnknown` es verdadero, el SDK no puede determinar si el comando terminó.
 - En [Solución de problemas](/es/guide/ownsand/troubleshooting) se explican los mensajes.
 
 ## Próximos pasos

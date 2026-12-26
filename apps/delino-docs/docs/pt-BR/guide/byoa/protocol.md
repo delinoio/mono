@@ -1,6 +1,6 @@
 # Protocolo e transportes
 
-`byoa serve --stdio` atende a uma aplicação pela entrada e saída padrão. Use o protocolo diretamente quando não usar o Tauri, por exemplo, no Electron, em uma extensão de editor ou em um programa em outra linguagem.
+`byoa serve --stdio` atende a um aplicativo pela entrada e saída padrão. Use o protocolo diretamente quando não usar o Tauri, por exemplo, no Electron, em uma extensão de editor ou em um programa escrito em outra linguagem.
 
 A versão do protocolo é `1.0`. O nome do pacote das mensagens é `delino.byoa.v1`. As [definições das mensagens](https://github.com/delinoio/mono/tree/byoa%400.1.0/protos/delino/byoa/v1) são arquivos do Protocol Buffers.
 
@@ -16,14 +16,14 @@ byoa serve --stdio --allow-dir /home/user/project
 
 Esses argumentos definem a política. Nenhuma mensagem pode alterá-los. Nunca permita que código não confiável os selecione.
 
-`byoa` grava apenas mensagens na saída padrão (stdout). Seu log é enviado para a saída de erro padrão (stderr), com um objeto JSON por linha. Leia ou descarte o conteúdo de stderr para que o buffer não fique cheio.
+O `byoa` grava apenas mensagens na saída padrão (stdout). Seu log é enviado para a saída de erro padrão (stderr), com um objeto JSON por linha. Leia ou descarte o conteúdo de stderr para que o buffer não fique cheio.
 
 ## Formato das mensagens
 
-- Cada mensagem é um objeto JSON em UTF-8 em uma única linha que termina com um caractere de avanço de linha. Você grava uma `ClientMessage`, e `byoa` grava uma `ServerMessage`.
+- Cada mensagem é um objeto JSON em UTF-8 em uma única linha que termina com um caractere de avanço de linha. Você grava uma `ClientMessage`, e o `byoa` grava uma `ServerMessage`.
 - O JSON segue o formato JSON padrão do Protocol Buffers: nomes de campos em lower camel case, valores de enumeração com os nomes completos e horários como strings no formato RFC 3339.
 - Campos com valor vazio ou igual a zero são omitidos. Os espaços no JSON podem variar, portanto, use um analisador de JSON.
-- Cada linha tem no máximo 4 MiB. `byoa` responde a linhas maiores com `ERROR_CODE_INVALID_REQUEST`.
+- Cada linha tem no máximo 4 MiB. O `byoa` responde a linhas maiores com `ERROR_CODE_INVALID_REQUEST`.
 - Ignore campos, valores de enumeração e mensagens que você não reconheça. Uma versão secundária posterior pode adicioná-los.
 
 ## Solicitações
@@ -42,14 +42,14 @@ Cada solicitação recebe exatamente uma mensagem final: a resposta ou `error`. 
 | `answerPermission` | `runId`, `permissionRequestId`, `optionId`                                    | Nenhum          | `answerPermission` |
 | `cancel`           | `targetId`                                                                    | Nenhum          | `cancel`           |
 
-- `hello` deve ser a primeira solicitação. `byoa` rejeita todas as solicitações que a antecedem.
+- `hello` deve ser a primeira solicitação. O `byoa` rejeita todas as solicitações que a antecedem.
 - `runId` e `targetId` correspondem ao `id` da solicitação `startRun` ou `login`.
 - Após um `cancel`, a solicitação de destino termina com `ERROR_CODE_CANCELLED`, a menos que já tenha terminado.
-- `requestId` só é omitido em um erro quando `byoa` não consegue usar o ID da linha enviada.
+- `requestId` só é omitido em um erro quando o `byoa` não consegue usar o ID da linha enviada.
 
 ## Exemplo
 
-Estas linhas iniciam uma execução e permitem um comando. `>` indica uma linha que você grava, e `<` indica uma linha de `byoa`:
+Estas linhas iniciam uma execução e permitem um comando. `>` indica uma linha que você grava, e `<` indica uma linha do `byoa`:
 
 ```text
 > {"id":"1","hello":{"protocolVersion":{"major":1,"minor":0},"clientName":"my-app"}}
@@ -74,13 +74,13 @@ Estas linhas iniciam uma execução e permitem um comando. `>` indica uma linha 
 | `agent`          | `AGENT_CODEX`, `AGENT_CLAUDE_CODE`, `AGENT_GROK`, `AGENT_ANTIGRAVITY`, `AGENT_OPENCODE`                          |
 | `installState`   | `INSTALL_STATE_NOT_INSTALLED`, `INSTALL_STATE_INCOMPATIBLE`, `INSTALL_STATE_INSTALLED`                           |
 | `version`        | A versão instalada. Omitido quando a versão é desconhecida.                                                      |
-| `minimumVersion` | A versão mais antiga compatível com `byoa`.                                                                      |
+| `minimumVersion` | A versão mais antiga compatível com o `byoa`.                                                                    |
 | `loginState`     | `LOGIN_STATE_LOGGED_OUT`, `LOGIN_STATE_LOGGED_IN`, `LOGIN_STATE_UNKNOWN`                                         |
 | `account`        | `kind` (`ACCOUNT_KIND_SUBSCRIPTION`, `ACCOUNT_KIND_API_KEY` ou `ACCOUNT_KIND_OTHER`), `displayName` e `planName` |
 | `loginMethods`   | `LOGIN_METHOD_BROWSER`, `LOGIN_METHOD_DEVICE_CODE`. Omitido quando o usuário faz login pelo próprio agente.      |
 | `capabilities`   | `AGENT_CAPABILITY_PERMISSION_REQUESTS`, `AGENT_CAPABILITY_RESUME_SESSION`, `AGENT_CAPABILITY_LOGOUT`             |
 
-Um agente está pronto quando está instalado e o login foi feito. `byoa` não envia nenhuma mensagem quando um estado muda. Consulte novamente após uma ação do usuário.
+Um agente está pronto quando está instalado e o login foi feito. O `byoa` não envia nenhuma mensagem quando um estado muda. Consulte novamente após uma ação do usuário.
 
 Uma mensagem `loginProgress` contém uma das etapas a seguir. Cada nova etapa substitui a anterior:
 
@@ -112,15 +112,15 @@ O `outcome` da mensagem final `run` é `RUN_OUTCOME_COMPLETED`, `RUN_OUTCOME_REF
 ## Processos dos agentes
 
 - Codex, Grok, Antigravity e OpenCode têm, cada um, um único processo para todas as sessões de uma conexão. O OpenCode tem um segundo processo para aprovação automática. O Claude Code tem um processo para cada execução.
-- `byoa` encerra processos que ficam sem trabalho por 5 minutos. A próxima execução inicia o processo novamente.
+- O `byoa` encerra processos que ficam sem trabalho por 5 minutos. A próxima execução inicia o processo novamente.
 - Quando um processo termina inesperadamente, as demais execuções e operações de login ativas desse processo terminam com `ERROR_CODE_AGENT_FAILED`.
 - Quando um processo não está ativo, `listAgents` o inicia novamente para que ele detecte um login feito em outro programa.
 
 ## Encerre a conexão
 
-Feche a entrada padrão (stdin). Em seguida, `byoa` cancela as execuções e as operações de login, encerra os agentes e sai em no máximo 25 segundos. Isso também acontece quando sua aplicação falha inesperadamente.
+Feche a entrada padrão (stdin). Em seguida, o `byoa` cancela as execuções e as operações de login, encerra os agentes e sai em no máximo 25 segundos. Isso também acontece quando seu aplicativo falha inesperadamente.
 
-Continue lendo stdout enquanto a conexão estiver aberta. Se você não ler a saída e também enviar muitas solicitações, `byoa` será encerrado após 30 segundos.
+Continue lendo stdout enquanto a conexão estiver aberta. Se você não ler a saída e também enviar muitas solicitações, o `byoa` será encerrado após 30 segundos.
 
 ## Implemente um transporte
 
@@ -141,15 +141,15 @@ interface TransportConnection {
 ```
 
 - Quando não for possível abrir a conexão, rejeite `connect` com um `TransportError` e não chame nenhum manipulador.
-- Chame `onClose` exatamente uma vez para cada conexão aberta. Não envie nenhuma mensagem depois disso.
+- Chame `onClose` exatamente uma vez para cada conexão aberta. Não entregue nenhuma mensagem depois disso.
 - Rejeite `send` quando a conexão estiver fechada.
 
-| `TransportCloseReason` | Use quando                                       | `AgentSetup` exibe          |
-| ---------------------- | ------------------------------------------------ | --------------------------- |
-| `CommandNotFound`      | O executável de `byoa` não foi encontrado.       | **BYOA não está instalado** |
-| `StartFailed`          | `byoa` não foi iniciado.                         | **BYOA parou**              |
-| `UnexpectedExit`       | A conexão terminou sem que você a tenha fechado. | **BYOA parou**              |
-| `Closed`               | Seu código chamou `close`.                       | Nada                        |
+| `TransportCloseReason` | Use quando                                       | `AgentSetup` exibe        |
+| ---------------------- | ------------------------------------------------ | ------------------------- |
+| `CommandNotFound`      | O executável do `byoa` não foi encontrado.       | **BYOA is not installed** |
+| `StartFailed`          | O `byoa` não foi iniciado.                       | **BYOA stopped**          |
+| `UnexpectedExit`       | A conexão terminou sem que você a tenha fechado. | **BYOA stopped**          |
+| `Closed`               | Seu código chamou `close`.                       | Nada                      |
 
 ### Exemplo para Node.js
 
@@ -159,7 +159,7 @@ Instale os pacotes. A versão de `@bufbuild/protobuf` deve ser a mesma usada nos
 npm install --save-exact @delino/byoa-protocol@0.1.0 @bufbuild/protobuf@2.16.0
 ```
 
-Este arquivo, `transport.ts`, inicia `byoa` como um processo filho:
+Este arquivo, `transport.ts`, inicia o `byoa` como um processo filho:
 
 ```ts
 import { spawn } from "node:child_process";
@@ -304,7 +304,7 @@ await send({
 
 Salve o programa como `run.ts` e execute-o com `node run.ts` no Node.js 24 ou posterior.
 
-Em uma aplicação com interface web, como o Electron, mantenha esse código no processo principal. O conteúdo web não deve selecionar o comando nem os diretórios.
+Em um aplicativo com interface web, como o Electron, mantenha esse código no processo principal. O conteúdo web não deve selecionar o comando nem os diretórios.
 
 ## Próximos passos
 

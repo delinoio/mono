@@ -45,7 +45,7 @@ const terminalFailures = [
   },
   {
     code: Code.NotFound,
-    message: "It was not found, or you no longer have access to it.",
+    message: "This item was not found, or you no longer have access to it.",
   },
 ] as const;
 

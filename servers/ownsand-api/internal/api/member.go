@@ -419,7 +419,7 @@ func (h MemberHandler) ListMembers(ctx context.Context, req *connect.Request[own
 	if err := rows.Err(); err != nil {
 		return nil, h.internal(ctx, "list members", err)
 	}
-	// Display names come from delino-accounts only for the members of this
+	// Display names come from Delino Accounts only for the members of this
 	// page; when the API is unavailable the members are returned without
 	// them.
 	if h.DisplayNames != nil && len(userIDs) > 0 {
