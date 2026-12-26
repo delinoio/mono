@@ -152,7 +152,7 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-Die CLI bietet außerdem den Befehl `delino login`, mit dem Sie sich bei allen Diensten gleichzeitig anmelden, der in den veröffentlichten Dateien aber noch nicht funktioniert. Er bricht mit einer Fehlermeldung ab, die mit `logto: the tenant endpoint and the application ID are required` beginnt. Verwenden Sie einen API-Schlüssel oder führen Sie die Aufgabe in der Konsole aus.
+Die CLI bietet außerdem den Befehl `delino login`, mit dem Sie sich bei allen Diensten gleichzeitig anmelden. In den veröffentlichten Dateien funktioniert er aber noch nicht: Er bricht mit einer Fehlermeldung ab, die mit `logto: the tenant endpoint and the application ID are required` beginnt. Verwenden Sie einen API-Schlüssel oder führen Sie die Aufgabe in der Konsole aus.
 
 ## Aktualisieren {#update}
 

@@ -39,7 +39,7 @@
    delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
-2. 安装工具。此示例添加C 或 C++ 构建所需的工具。
+2. 安装工具。此示例添加 C 或 C++ 构建所需的工具。
 
    ```sh
    delino ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
