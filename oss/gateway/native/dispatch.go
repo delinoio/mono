@@ -492,6 +492,8 @@ func streamComplete(path string, payload []byte) bool {
 	switch path {
 	case "/v1/chat/completions":
 		return bytes.Equal(payload, []byte("[DONE]"))
+	case "/v1/images/generations", "/v1/images/edits", "/v1/audio/speech", "/v1/audio/transcriptions":
+		return mediaStreamComplete(path, payload)
 	case "/v1/messages", "/v1/responses":
 		var event struct {
 			Type string `json:"type"`
@@ -527,4 +529,30 @@ func streamComplete(path string, payload []byte) bool {
 		return len(event.Candidates) > 0
 	}
 	return true
+}
+
+// Image and audio streams end with a typed event. Some OpenAI-compatible
+// providers end them with the [DONE] sentinel instead, as the Mock does.
+func mediaStreamComplete(path string, payload []byte) bool {
+	if bytes.Equal(payload, []byte("[DONE]")) {
+		return true
+	}
+	var event struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(payload, &event) != nil {
+		return false
+	}
+	switch path {
+	case "/v1/images/generations":
+		return event.Type == "image_generation.completed"
+	case "/v1/images/edits":
+		return event.Type == "image_edit.completed"
+	case "/v1/audio/speech":
+		return event.Type == "speech.audio.done"
+	case "/v1/audio/transcriptions":
+		// OpenAI and Mistral name the final event differently.
+		return event.Type == "transcript.text.done" || event.Type == "transcription.done"
+	}
+	return false
 }
