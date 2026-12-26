@@ -71,7 +71,10 @@ func verifyWriteWorkspace(root *os.Root) (fileIdentity, error) {
 
 // removeAcquisition has no identity for the child yet. Its intent recorded
 // an unused name inside a private workspace that still matches its identity.
-// Only remove an empty directory at that name.
+// Only remove an empty directory at that name. The removal itself proves that
+// the directory is empty, so the helper never reads it: a helper that stopped
+// before it set the mode leaves what the umask allowed, and a mask such as
+// 0400 leaves a directory that its owner cannot read.
 //
 // Cleanup retires the record only when the workspace is conclusively gone
 // (absent, including a parent that became a non-directory) or verifiably not
@@ -98,14 +101,13 @@ func (r *writeReservation) removeAcquisition() error {
 	if err != nil || !info.IsDir() {
 		return err
 	}
-	entries, err := fs.ReadDir(root.FS(), name)
-	if err != nil || len(entries) != 0 {
-		return err
+	err = root.Remove(name)
+	// A directory that is not empty matches fs.ErrExist. It stays with its
+	// content, which the helper did not create.
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrExist) {
+		return nil
 	}
-	if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
+	return err
 }
 
 // validWriteWorkspace rejects records that point outside one of the helper's
