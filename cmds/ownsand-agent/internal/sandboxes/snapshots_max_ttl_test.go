@@ -98,7 +98,9 @@ func (o *teardownObserver) require(t *testing.T) {
 }
 
 // unpublishedCaptureCleaned reports whether the canceled capture left no
-// record, no report entry, no content directory and no pending entry.
+// record, no report entry, no content directory and no running capture. The
+// pending entry itself can still exist: it ends when the create command
+// releases its claim, after the command lock of the source sandbox is free.
 func unpublishedCaptureCleaned(e *env, snapID string) error {
 	var problems []error
 	if e.m.HasSnapshot(snapID) {
@@ -114,9 +116,11 @@ func unpublishedCaptureCleaned(e *env, snapID string) error {
 	} else if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
 		problems = append(problems, fmt.Errorf("the canceled capture directory still exists: %v", err))
 	}
-	if n := e.pendingCount(); n != 0 {
-		problems = append(problems, fmt.Errorf("pending snapshots = %d, want 0", n))
+	e.m.mu.Lock()
+	if pending := e.m.pending[snapID]; pending != nil && pending.capturing {
+		problems = append(problems, errors.New("the canceled capture still runs"))
 	}
+	e.m.mu.Unlock()
 	return errors.Join(problems...)
 }
 
