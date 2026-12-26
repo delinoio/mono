@@ -21,7 +21,7 @@ The project is a library and a local maintainer tool, not a deployable. It has n
 ## Cross-Domain Invariants
 
 - Command IDs of the `delino-i18n` command: `check`, `translate`, `login`, `logout`, `models`, `profiles`.
-- Catalog paths in each app: `i18n/locales.json`, `i18n/messages/<lang>.json`, `i18n/state.json`, and for Rspress apps `docs/<lang>/`.
+- Catalog paths in each app: `i18n/locales.json`, `i18n/messages/<lang>.json`, `i18n/state.json` or `i18n/state/<lang>.json`, and for Rspress apps `docs/<lang>/`.
 - Language tags are BCP 47 tags. The source language is `en`.
 - Placeholders in catalog texts use `{name}`. Plural groups use the key suffixes `.zero`, `.one`, `.two`, `.few`, `.many` and `.other`; `.other` is required.
 - Browser bundles never contain ChatGPT credentials or call ChatGPT. Translation is a local maintainer operation.
