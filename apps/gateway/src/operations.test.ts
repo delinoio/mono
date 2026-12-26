@@ -154,6 +154,22 @@ test("one-time disclosure never exposes provider secrets", () => {
   assert.match(display(data, true), /one-time/);
   assert.doesNotMatch(display(data, true), /provider|value/);
 });
+test("a name that ends in token hides text and lists, not settings", () => {
+  const data = {
+    Providers: { "my-token": { Kind: "openai", Secret: "provider-value" } },
+    Routes: [{ BytesPerToken: 4 }],
+    ApiToken: "api-value",
+    RefreshToken: ["list-value"],
+    Secret: { Kind: "whole-value" },
+  };
+  assert.deepEqual(JSON.parse(display(data)), {
+    Providers: { "my-token": { Kind: "openai", Secret: "••••••" } },
+    Routes: [{ BytesPerToken: 4 }],
+    ApiToken: "••••••",
+    RefreshToken: "••••••",
+    Secret: "••••••",
+  });
+});
 test("bearer actions use same-origin Connect without browser credentials or caching", async () => {
   const session = { Workspace: "w", Token: "session" };
   mockFetch(async (url, init) => {

@@ -32,7 +32,7 @@ On Policies, the guardrail card shows the guard settings of each `Inherited` ent
 
 On Providers, **Use preset** opens an editable draft with the canonical ID as its name, the API base URL, the provider key requirement and allowed API paths from `catalog.search`. For manual entries, prefill only the name. Leave self-hosted status to the operator and register credentials separately. Selecting an entry must never save it.
 
-On Provider keys, a key with an active `CooldownUntil` shows `Cooldown` and the reason from `Block`. Otherwise a key whose latest attempt failed (`Verified` is false and `LastAttempt` is set) shows `Error`. An owned account with neither state and the `AccountStatus` `reconnect_needed` shows `Reconnect needed`, as on Accounts. Every other key shows `Active`, also one without an attempt. **Active credentials** counts only the `Active` keys.
+On Provider keys, a key with an active `CooldownUntil` shows `Cooldown` and the reason from `Block`. Otherwise a key whose latest attempt failed (`Verified` is false and `LastAttempt` is set) shows `Error`. An owned account with neither state and the `AccountStatus` `reconnect_needed` shows `Reconnect needed`, as on Accounts. Every other key shows `Active`, also one without an attempt. **Active credentials** counts only the `Active` keys. When the provider filter selects a provider that no longer has a key, for example after a revoke, the filter returns to **All providers**. In **Quota and cooldown**, a remaining request or token counter of zero shows `0`, because it means exhausted. A missing counter shows no part for it.
 
 On Accounts, show the pools and accounts of `account.usage`:
 
@@ -45,6 +45,8 @@ On Accounts, show the pools and accounts of `account.usage`:
 
 On Models, **Price changes to review** lists the open proposals of `model.review` above the catalog and appears only when there is one. Show each further rate that the proposal changes, such as a cache or tier rate. A decision sends the proposal that the row shows. If another proposal replaced it, load the reviews again and ask again.
 
+On the Models Catalog, the header checkbox selects or clears only the rows that the provider and text filters show, and it is checked only when at least one row is shown and all shown rows are selected. Selections on hidden rows stay in the selected count and in the comparison. **Clear** removes every selection.
+
 On **Upcoming retirements**, the rows, the loading state and the error belong to the selected retirement window and to the provider filter of the Catalog tab. Read the list again on each visit to the tab, and name the provider while the filter limits the list. Keep the loading state until the request for the selection settles, and ignore a reply or failure for an earlier selection.
 
 On **Sync status**, request `model.status` for each catalog provider without a status, including a provider that a workspace refresh adds while the tab is open. A row shows the loading caption only while a request for its provider is pending.
@@ -52,6 +54,8 @@ On **Sync status**, request `model.status` for each catalog provider without a s
 On Configuration, **Declarative workspace YAML** shows every key that `config.get` returns, because `config.preview` and `config.apply` treat the submitted YAML as the complete next configuration. Copy YAML and Preview changes use exactly the shown text, so previewing it without edits reports no changes. Quote every string that YAML could read as another value. Mask only string values under secret-like keys, so that alias, provider and priority names survive. The **Timeouts & Probes** card shows `Health.KeyCooldown`, which `config.get` returns in nanoseconds, in seconds. The shown YAML keeps the nanosecond value. **Revision history** loads `config.history` when its tab first opens and again after the page data refreshes, so that a confirmed apply or rollback appears without leaving the page. It keeps the shown list until the reply arrives and ignores a superseded reply.
 
 On Configuration, **Revisions & Rollback** shows in **Actor** the [recorded applier](servers-delino-gateway-contract.md#security) of each revision that `config.history` returns, and `—` for a revision without one.
+
+On Aliases, the route chain of an alias without a positive `Weight` lists its routes by `Priority`, then `KeyPriority`, then listed order, and labels the first one `Primary`. This is the order of the gateway before model rules, session affinity, strategy metrics, quota and eligibility checks. An alias with a positive `Weight` keeps its listed order, because weighted selection has no fixed order.
 
 `alias.set` replaces the whole alias. When the operator edits an alias, send its stored settings that the form does not show, including `LocalOnly`, `Strategy`, `Rules` and the other route fields. Route settings move with their route. Turning on the free flag removes the hidden nonzero price overrides of that route. Do not submit an edit that leaves a routing rule without a route for its model. A route names a provider or an account pool. The form for a pool route hides the provider key and drops the stored fields that such a route cannot have. The alias list shows the name of the pool in place of the provider.
 
@@ -92,6 +96,8 @@ Keep bearer tokens and temporary secrets in memory only. Never cache authenticat
 ## Security
 
 Render untrusted fields as text. Mask credentials except at one-time issuance. Do not include credentials in URLs.
+
+A field name that ends in `token` does not make every value under it a credential. In raw JSON views, mask only text and lists under such a name. Show numbers, such as the route setting `BytesPerToken`. Show the fields of an object, such as a provider or alias with the name `my-token`, and apply the same rules to those fields.
 
 ## Logging
 

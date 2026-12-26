@@ -155,9 +155,13 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 			return err
 		}
 		if d.decision.Request.TokenQuota == routing.SeparateTokenQuota {
-			return s.Routing.ConsumeRequest(c, now)
+			if err := s.Routing.ConsumeRequest(c, now); err != nil {
+				return err
+			}
+		} else if err := s.Routing.Consume(c, d.decision.Admission.Candidates[d.index].Tokens, now); err != nil {
+			return err
 		}
-		return s.Routing.Consume(c, d.decision.Admission.Candidates[d.index].Tokens, now)
+		return s.Ledger.MarkDispatched(op.id)
 	})
 	if err != nil {
 		return err

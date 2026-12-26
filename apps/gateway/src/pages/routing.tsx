@@ -521,6 +521,11 @@ export function ProviderKeysPage({
   const providers = Array.from(
     new Set(rows.map((r) => String(r.Provider ?? "")).filter(Boolean)),
   ).sort();
+  // A revoke can remove the last key of the selected provider. Without its
+  // option, the select would show "All providers" while the table stays
+  // filtered, so the filter goes away with the option.
+  if (providerFilter !== "all" && !providers.includes(providerFilter))
+    setProviderFilter("all");
   const quotaGroups = new Set(
     rows.map((r) => String(r.QuotaGroup ?? "")).filter(Boolean),
   );
@@ -742,7 +747,13 @@ export function ProviderKeysPage({
                                     : null,
                                   tokLeft != null
                                     ? t("routing.quotaTokens", {
-                                        tokens: formatCompactTokens(tokLeft),
+                                        // The compact format shows 0 as
+                                        // unknown, but a counter at 0 is
+                                        // exhausted.
+                                        tokens:
+                                          tokLeft === 0
+                                            ? formatNumber(tokLeft)
+                                            : formatCompactTokens(tokLeft),
                                       })
                                     : null,
                                 ]
@@ -1022,6 +1033,15 @@ export function ModelsPage({
   const allMatchesSelected =
     matches.length > 0 && matches.every((r) => selected.includes(keyOf(r)));
 
+  // Rows that a filter hides stay selected, so only the visible rows change.
+  function selectMatches(checked: boolean) {
+    const visible = matches.map(keyOf);
+    setSelected((prev) => {
+      const hidden = prev.filter((key) => !visible.includes(key));
+      return checked ? [...hidden, ...visible] : hidden;
+    });
+  }
+
   return (
     <>
       <div className="page-header">
@@ -1174,11 +1194,7 @@ export function ModelsPage({
                           type="checkbox"
                           aria-label={t("models.selectAllVisibleModels")}
                           checked={allMatchesSelected}
-                          onChange={(e) =>
-                            setSelected(
-                              e.target.checked ? matches.map(keyOf) : [],
-                            )
-                          }
+                          onChange={(e) => selectMatches(e.target.checked)}
                         />
                       </th>
                       <th>{t("common.model")}</th>
@@ -1514,6 +1530,20 @@ export function ModelsPage({
    Aliases Page (Redesigned)
    ========================================================================== */
 
+/**
+ * The routes of an alias in the order the gateway tries them: by `Priority`,
+ * then `KeyPriority`, then listed order. A weight makes the order random for
+ * each request, so an alias with a weight keeps its listed order.
+ */
+function attemptOrder(routes: Values[]): Values[] {
+  if (routes.some((route) => Number(route.Weight) > 0)) return routes;
+  return [...routes].sort(
+    (a, b) =>
+      Number(a.Priority ?? 0) - Number(b.Priority ?? 0) ||
+      Number(a.KeyPriority ?? 0) - Number(b.KeyPriority ?? 0),
+  );
+}
+
 export function AliasesPage({
   requestedTab,
   setTab,
@@ -1737,7 +1767,7 @@ export function AliasesPage({
                       role="list"
                       aria-label={t("aliases.routesFor", { name })}
                     >
-                      {routes.map((route, idx) => {
+                      {attemptOrder(routes).map((route, idx) => {
                         const weight =
                           typeof route.Weight === "number" && route.Weight > 0
                             ? t("aliases.weight", { weight: route.Weight })
