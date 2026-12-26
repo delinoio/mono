@@ -528,7 +528,7 @@ func (s *Service) reconcileSnapshotsTx(ctx context.Context, tx pgx.Tx, deviceID,
 		e, ok := listed[sn.id]
 		if ok {
 			if ownsandv1.SnapshotState(sn.state) == ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING && e.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING {
-				if _, err := applySnapshotEntryTx(ctx, tx, sn.id, e); err != nil {
+				if _, err := s.applySnapshotEntryTx(ctx, tx, sn.id, e); err != nil {
 					return snapshotReconcileResult{}, err
 				}
 			}
@@ -683,11 +683,23 @@ func unknownSnapshotsTx(ctx context.Context, tx pgx.Tx, entries []*ownsandv1.Sna
 }
 
 // applySnapshotEntryTx stores the agent's report of a snapshot. It acts only
-// while the record is CREATING and reports whether it updated the row.
-func applySnapshotEntryTx(ctx context.Context, tx pgx.Tx, snapshotID string, e *ownsandv1.SnapshotStateEntry) (bool, error) {
+// while the record is CREATING and reports whether it updated the row. A state
+// that the control plane does not know leaves the row unchanged, so a later
+// report or an omission still settles it.
+func (s *Service) applySnapshotEntryTx(ctx context.Context, tx pgx.Tx, snapshotID string, e *ownsandv1.SnapshotStateEntry) (bool, error) {
 	state := e.GetState()
-	if state == ownsandv1.SnapshotState_SNAPSHOT_STATE_UNSPECIFIED {
+	// Check the value before the int16 conversion below: a larger unknown
+	// value would become a known state in the column.
+	switch state {
+	case ownsandv1.SnapshotState_SNAPSHOT_STATE_UNSPECIFIED:
 		state = ownsandv1.SnapshotState_SNAPSHOT_STATE_READY
+	case ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING,
+		ownsandv1.SnapshotState_SNAPSHOT_STATE_READY,
+		ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED,
+		ownsandv1.SnapshotState_SNAPSHOT_STATE_DELETING:
+	default:
+		s.Logger.WarnContext(ctx, "snapshot_state_unrecognized", slog.String("snapshot_id", snapshotID), slog.Int("state", int(state)))
+		return false, nil
 	}
 	tag, err := tx.Exec(ctx, `UPDATE snapshots SET state = $2, has_memory_state = $3, size_bytes = $4,
 		macos_hardware_model = COALESCE($5, macos_hardware_model) WHERE snapshot_id = $1 AND state = $6`,
