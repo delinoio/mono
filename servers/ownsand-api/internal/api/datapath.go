@@ -74,6 +74,11 @@ const (
 // wait timed out after the offer was sent.
 const abandonRevocationTimeout = 2 * time.Second
 
+// maxChannelRevocations bounds the pending revocation records that late agent
+// responses can add for one agent channel, so that the input of an agent
+// cannot grow the server memory without limit.
+const maxChannelRevocations = 1024
+
 type revocationDelivery uint8
 
 const (
@@ -347,6 +352,11 @@ func (p *DataPlane) channelClosed(c *hub.Conn) {
 
 // ReceiveSignalingAnswer implements DataPathHooks.
 func (p *DataPlane) ReceiveSignalingAnswer(conn *hub.Conn, answer *ownsandv1.SignalingAnswer) {
+	p.deliverSignalingAnswer(conn, answer)
+	p.revokeEndedSession(conn, answer)
+}
+
+func (p *DataPlane) deliverSignalingAnswer(conn *hub.Conn, answer *ownsandv1.SignalingAnswer) {
 	p.signalingMu.Lock()
 	defer p.signalingMu.Unlock()
 	receivedAt, observedAt := time.Now(), p.S.Now()
@@ -357,6 +367,87 @@ func (p *DataPlane) ReceiveSignalingAnswer(conn *hub.Conn, answer *ownsandv1.Sig
 	p.signals.Deliver(key, signalingResult{answer: answer, receivedAt: receivedAt, observedAt: observedAt})
 	if hook := p.afterSignalingReceipt.Load(); hook != nil {
 		(*hook)(answer.GetSessionId(), receivedAt)
+	}
+}
+
+// revokeEndedSession revokes a session that the agent reports as set up
+// after the server removed its record. The revocation that ended the setup
+// can reach the agent before the agent reserves the session, and the agent
+// keeps only a bounded record of such revocations. The answer proves that the
+// agent holds the session now, so this revocation ends it. A session that is
+// still registered here gets its revocation after this answer, if it ends.
+func (p *DataPlane) revokeEndedSession(conn *hub.Conn, answer *ownsandv1.SignalingAnswer) {
+	id := answer.GetSessionId()
+	if id == "" || answer.GetError() != nil || conn.Context().Err() != nil {
+		return
+	}
+	p.mu.Lock()
+	s := p.sessions[id]
+	p.mu.Unlock()
+	if s != nil && s.deviceID == conn.DeviceID && s.gen == conn.Generation {
+		return
+	}
+	// The agent bounds the session by the offered lifetime.
+	p.revokeWithoutWait(conn.Context(), conn, revocationTargetSession, p.S.Now().Add(sessionLifetime),
+		&ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_SessionId{SessionId: id}})
+}
+
+// revokeEndedGrant is revokeEndedSession for a relay grant that the agent
+// accepted and the registry no longer holds, also when this acknowledgement
+// removed it.
+func (p *DataPlane) revokeEndedGrant(ctx context.Context, conn *hub.Conn, ack *ownsandv1.RelayGrantAck) {
+	id := ack.GetGrantId()
+	if id == "" || ack.GetResult() != ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED {
+		return
+	}
+	if g := p.Grants.Get(id); g != nil && g.DeviceID == conn.DeviceID && g.ChannelGen == conn.Generation {
+		return
+	}
+	// No grant stays revocable longer than this after its acknowledgement.
+	p.revokeWithoutWait(ctx, conn, revocationTargetRelayGrant, p.S.Now().Add(grants.StreamDeadline+grants.DeliveryMargin),
+		&ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_RelayGrantId{RelayGrantId: id}})
+}
+
+// revokeWithoutWait is sendRevocation for the receive paths of an agent
+// channel, which must not wait for room in its outbound queue. The periodic
+// sweep retries an enqueue that found the queue full.
+func (p *DataPlane) revokeWithoutWait(ctx context.Context, conn *hub.Conn, target revocationTarget, expireAt time.Time, message *ownsandv1.SessionRevocation) {
+	id := newID()
+	message.RevocationId = id
+	r := revocation{
+		deviceID: conn.DeviceID, gen: conn.Generation, target: target, expireAt: expireAt, delivery: revocationDeferred,
+		envelope: &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SessionRevocation{SessionRevocation: message}},
+	}
+	p.mu.Lock()
+	if p.S.Hub.Get(conn.DeviceID) != conn || conn.Value(removedDeviceKey{}) != nil {
+		p.mu.Unlock()
+		return
+	}
+	sent, err := p.S.Hub.TrySend(r.deviceID, r.gen, r.envelope)
+	if err != nil {
+		p.mu.Unlock()
+		return
+	}
+	if sent {
+		r.delivery = revocationQueued
+	}
+	pending := 0
+	for _, other := range p.revocations {
+		if other.deviceID == r.deviceID && other.gen == r.gen {
+			pending++
+		}
+	}
+	recorded := pending < maxChannelRevocations
+	if recorded {
+		p.revocations[id] = r
+	}
+	p.mu.Unlock()
+
+	p.S.Logger.InfoContext(ctx, "data_path_ended_state_reported", slog.String("device_id", r.deviceID),
+		slog.String("revocation_id", id), slog.String("target", string(target)), slog.String("session_id", message.GetSessionId()),
+		slog.String("grant_id", message.GetRelayGrantId()), slog.Bool("queued", sent), slog.Bool("recorded", recorded))
+	if sent {
+		r.logQueued(ctx, p.S.Logger)
 	}
 }
 
@@ -382,6 +473,7 @@ func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *own
 			}
 		}
 		p.S.Logger.InfoContext(ctx, "relay_grant_ack", attrs...)
+		p.revokeEndedGrant(ctx, conn, a)
 	case *ownsandv1.AgentEnvelope_RelayGrantRelease:
 		p.Grants.Release(m.RelayGrantRelease.GetGrantId(), conn.DeviceID)
 		p.S.Logger.InfoContext(ctx, "relay_grant_released", slog.String("device_id", conn.DeviceID), slog.String("grant_id", m.RelayGrantRelease.GetGrantId()))

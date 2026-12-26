@@ -3,6 +3,7 @@
 package api
 
 import (
+	"log/slog"
 	"testing"
 	"time"
 
@@ -12,8 +13,10 @@ import (
 
 func TestReceiveSignalingAnswerMatchesChannelGeneration(t *testing.T) {
 	t.Parallel()
-	p := &DataPlane{S: &Service{Now: time.Now}, signals: hub.NewWaiters[signalingKey, signalingResult]()}
 	channels := hub.New()
+	// An answer without a registered session also adds a revocation.
+	p := &DataPlane{S: &Service{Hub: channels, Now: time.Now, Logger: slog.New(slog.DiscardHandler)},
+		signals: hub.NewWaiters[signalingKey, signalingResult](), revocations: map[string]revocation{}}
 	original := channels.Register(t.Context(), "device", "org")
 	answer := &ownsandv1.SignalingAnswer{SessionId: "session", Sdp: "v=0"}
 	oldKey := signalingKey{sessionID: answer.GetSessionId(), generation: original.Generation}
