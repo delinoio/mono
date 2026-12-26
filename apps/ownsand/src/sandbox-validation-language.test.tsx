@@ -153,7 +153,8 @@ describe("API key and billing validation language", () => {
   test.each([
     {
       value: "",
-      english: "Enter a name, for example the program that uses the key.",
+      english:
+        "Enter a name, such as the name of the program that uses the key.",
       korean: koreanMessages["apiKeys.createDialog.nameRequired"],
     },
     {

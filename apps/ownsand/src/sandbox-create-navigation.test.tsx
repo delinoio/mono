@@ -391,7 +391,7 @@ describe("create sandbox navigation", () => {
       });
       expect(retry.disabled).toBe(true);
       expect(
-        within(dialog).getByText(/The retry window has ended/),
+        within(dialog).getByText(/the retry window has ended/),
       ).toBeTruthy();
       expect(seen.CreateSandbox).toBe(1);
     } finally {

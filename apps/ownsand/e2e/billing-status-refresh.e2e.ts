@@ -374,7 +374,7 @@ describe("billing Link dialog status refresh", () => {
     ).toBeVisible();
     await expect(opening).toBeHidden();
     const readsBeforeRelease = await browser.evaluate(countStatusReads);
-    const success = screen.getByText("Acme Robotics billing is linked.");
+    const success = screen.getByText("Linked Acme Robotics billing.");
     await expect(success).toBeHidden();
     await browser.evaluate(() =>
       window.dispatchEvent(new Event("ownsand-e2e-link-response-release")),

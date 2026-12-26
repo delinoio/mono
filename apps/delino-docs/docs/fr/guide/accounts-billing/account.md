@@ -1,6 +1,6 @@
 # Compte Delino
 
-Un compte Delino vous permet de vous identifier sur tous les services hébergés de Delino. Vous le créez une seule fois et l’utilisez dans [Delino Accounts](https://accounts.delino.io), la [console OwnSand](https://ownsand.delino.io) et la [console SandRun](https://sandrun.delino.io).
+Votre compte Delino est valable pour tous les services hébergés de Delino. Vous le créez une seule fois et l’utilisez dans [Delino Accounts](https://accounts.delino.io), la [console OwnSand](https://ownsand.delino.io) et la [console SandRun](https://sandrun.delino.io).
 
 ## Créer un compte
 
@@ -10,7 +10,7 @@ Un compte Delino vous permet de vous identifier sur tous les services hébergés
 
 Une fois votre compte prêt, vous revenez à la console.
 
-L’adresse e-mail est importante pour la facturation. Les invitations à rejoindre un compte de facturation ne fonctionnent qu’avec l’adresse e-mail principale de votre compte, et les e-mails de facturation sont envoyés à cette adresse.
+Votre adresse e-mail est importante pour la facturation. Les invitations à rejoindre un compte de facturation ne fonctionnent qu’avec l’adresse e-mail principale de votre compte, et les e-mails de facturation sont envoyés à cette adresse.
 
 ## Se connecter
 
@@ -22,9 +22,9 @@ Utilisez l’une des méthodes suivantes :
 
 La page de connexion peut également vous demander de configurer un second facteur d’authentification : une application d’authentification, une clé d’accès ou des codes de secours.
 
-La connexion est partagée. Une fois que vous vous êtes connecté à une console, les autres consoles utilisent la même session Delino dans ce navigateur.
+Les consoles partagent votre connexion. Une fois que vous êtes connecté à l’une d’elles, les autres utilisent la même session Delino dans ce navigateur.
 
-Si vous avez oublié votre mot de passe, connectez-vous avec votre adresse e-mail et un code. La page de connexion ne propose pas de fonction de réinitialisation du mot de passe.
+Si vous avez oublié votre mot de passe, connectez-vous avec votre adresse e-mail et un code. La page de connexion ne permet pas de réinitialiser le mot de passe.
 
 ## Se déconnecter
 
@@ -36,7 +36,7 @@ Chaque console dispose d’un menu **Langue** en haut de la page, accessible ava
 
 - Par défaut, une console utilise la langue de votre navigateur si elle est disponible, et l’anglais dans le cas contraire.
 - Le navigateur enregistre votre choix séparément pour chaque console. Ce choix n’est pas transmis aux autres navigateurs ou appareils.
-- La page de paiement Polar s’ouvre dans la langue de Delino Accounts. Polar ne prend pas en charge le chinois simplifié : dans cette langue, la page de paiement s’affiche en anglais.
+- La page de paiement Polar s’ouvre dans la langue que vous utilisez dans Delino Accounts. Polar ne prend pas en charge le chinois simplifié : dans cette langue, la page de paiement s’affiche en anglais.
 - Les e-mails d’invitation et de facturation sont toujours en anglais. Certains messages d’erreur du serveur sont également en anglais.
 
 Le format des montants et des dates dépend de la langue sélectionnée. Dans les champs de saisie des montants, utilisez toujours un point comme séparateur décimal, par exemple `1,000.00`.
@@ -55,7 +55,7 @@ Vous pouvez effectuer vous-même les opérations suivantes :
 
 - Les membres d’un compte de facturation voient votre nom d’affichage, votre rôle et la date à laquelle vous avez rejoint le compte. Si votre compte n’a pas de nom d’affichage, ils voient votre identifiant utilisateur.
 - Vous saisissez vos informations de paiement uniquement sur la page de paiement Polar. Delino ne reçoit pas les numéros de carte bancaire.
-- Delino conserve les données d’utilisation, le grand livre comptable, les enregistrements de crédits et les événements d’audit de facturation pendant 7 ans, même après la suppression d’un compte de facturation ou d’une organisation.
+- Delino conserve les données d’utilisation, le registre, les enregistrements de crédit et les événements d’audit de facturation pendant 7 ans, même après la suppression d’un compte de facturation ou d’une organisation.
 
 ## Étapes suivantes
 

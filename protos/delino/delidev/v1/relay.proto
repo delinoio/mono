@@ -6,7 +6,7 @@ package delino.delidev.v1;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/delinoio/mono/oss/delidev/proto/v1;delidevv1";
+option go_package = "github.com/delinoio/mono/protos/delino/delidev/v1;delidevv1";
 
 // RelayService changes an event of a third-party service into a notification on
 // the devices of a user. Every RPC except RegisterDevice needs the device

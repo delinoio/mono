@@ -279,7 +279,7 @@ func TestOrganizationNoticeDescribesTransitionAfterRecovery(t *testing.T) {
 				t.Errorf("subject = %q, want %q", msg.Subject, test.subject)
 			}
 			for _, body := range []string{msg.Text, html.UnescapeString(msg.HTML)} {
-				for _, want := range []string{`OwnSand organization "Team" (` + org + ")", test.event, "the credit balance of the billing account was $0.00 or less"} {
+				for _, want := range []string{`OwnSand organization "Team" (` + org + ")", test.event, "the billing account's credit balance was $0.00 or less"} {
 					if !strings.Contains(body, want) {
 						t.Errorf("body lacks %q: %s", want, body)
 					}

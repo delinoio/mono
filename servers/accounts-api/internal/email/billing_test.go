@@ -29,6 +29,10 @@ func TestNoticeMessage(t *testing.T) {
 	if !strings.Contains(msg.Text, "https://accounts.example.test/billing/acct-1") || !strings.Contains(msg.Text, "$5.00") {
 		t.Fatalf("text = %s", msg.Text)
 	}
+	const reason = "You are receiving this email because you are an owner or admin of the billing account."
+	if !strings.Contains(msg.Text, reason) || !strings.Contains(msg.HTML, reason) {
+		t.Fatalf("bodies miss the reason for the email:\n%s\n%s", msg.Text, msg.HTML)
+	}
 	if strings.Contains(msg.HTML, "<b>Team</b>") || !strings.Contains(msg.HTML, "&lt;b&gt;Team&lt;/b&gt;") {
 		t.Fatalf("html does not escape the name: %s", msg.HTML)
 	}

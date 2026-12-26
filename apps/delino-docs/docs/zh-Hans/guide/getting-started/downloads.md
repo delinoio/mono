@@ -4,9 +4,9 @@
 
 ## 选择文件
 
-本页不涵盖 `byoa` 命令。有关其安装方法，请参阅 [BYOA 指南](/zh-Hans/guide/byoa/command-line)。
+本页不涉及 `byoa` 命令，其安装方法请参阅 [BYOA 指南](/zh-Hans/guide/byoa/command-line)。
 
-每个工具都单独发布版本。发布名称由工具名称、`@` 字符和版本号组成，例如 `ownsand-cli@<version>`。GitHub 上的 **Latest** 标签仅标记所有工具中最新发布的版本，因此请选择你所需工具的发布版本。
+每个工具都单独发布版本。发布名称由工具名称、`@` 字符和版本号组成，例如 `ownsand-cli@<version>`。GitHub 上的 **Latest** 标签只标记所有工具中最新的一个发布版本，因此请选择你所需工具的发布版本。
 
 | 工具             | 发布版本                                                                                   | 许可证                             |
 | ---------------- | ------------------------------------------------------------------------------------------ | ---------------------------------- |
@@ -53,7 +53,7 @@ Invoke-WebRequest "$release/SHA256SUMS" -OutFile SHA256SUMS
 
 ## 校验下载的文件 {#check}
 
-通过校验和可以确认文件完整且与发布版本中列出的文件一致。
+通过校验和可以确认文件完整，并且与发布版本中列出的文件一致。
 
 在 Linux 上：
 
@@ -81,7 +81,7 @@ $expected = (Select-String -Path SHA256SUMS -Pattern "  $file$").Line.Split(" ")
 
 ## 在 Linux 和 macOS 上安装
 
-将文件以简短的名称安装到 `PATH` 中的某个目录。完成此步骤后，下载文件的原始名称就不再重要。
+将文件以简短的名称安装到 `PATH` 中的某个目录。完成此步骤后，下载文件的原始名称就无关紧要了。
 
 ```sh
 sudo mkdir -p /usr/local/bin
@@ -137,7 +137,7 @@ $path = [Environment]::GetEnvironmentVariable("Path", "User")
 
 Windows 版文件没有代码签名，因此在打开通过浏览器下载的文件时，Windows 可能会显示警告。请先核对校验和。要移除下载标记，请对该文件运行 `Unblock-File`。
 
-设备代理以 Windows 服务的形式运行。有关其安装方法，请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
+设备代理以 Windows 服务的形式运行，其安装方法请参阅 [OwnSand 指南](/zh-Hans/guide/ownsand)。
 
 ## 授予工具访问权限 {#access}
 
@@ -153,11 +153,11 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-这些工具还提供 `ownsand login` 和 `sandrun login` 命令。目前，这些命令在已发布的文件中尚不可用：运行时会停止并显示以 `logto: the tenant endpoint and the application ID are required` 开头的错误消息。请使用 API 密钥，或在控制台中完成操作。
+这些工具还提供 `ownsand login` 和 `sandrun login` 命令，但在已发布的文件中尚不可用：命令会报错并停止，错误消息以 `logto: the tenant endpoint and the application ID are required` 开头。请使用 API 密钥，或在控制台中完成操作。
 
 ## 更新 {#update}
 
-命令行工具不会自动更新，也不会提示有新版本可用。要更新工具，请下载新文件，校验后覆盖安装到旧文件的位置。
+命令行工具不会自动更新，也不会提示有新版本可用。要更新工具，请下载新文件，校验后覆盖旧文件。
 
 要在 Linux 上更新设备代理，请安装新文件并重启服务：
 

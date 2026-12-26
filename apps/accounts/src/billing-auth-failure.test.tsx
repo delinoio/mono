@@ -359,7 +359,7 @@ describe("members", () => {
     await selectAdmin(section);
 
     expect(calls(api, "UpdateMemberRole")).toEqual([request, request]);
-    await expectToast("The role is changed.");
+    await expectToast("Role changed.");
     expect(calls(api, "ListMembers").length).toBeGreaterThan(
       listCallsBeforeRetry,
     );
@@ -374,7 +374,7 @@ describe("invitations", () => {
     pageToken: "",
   });
   const nonPending = "the invitation is not pending";
-  const revoked = "The invitation is revoked.";
+  const revoked = "Invitation revoked.";
   const retainedEmail = "invitee-0001@example.com";
 
   async function revoke(failure: ConnectError) {

@@ -1,6 +1,6 @@
 # When credit ends
 
-An OwnSand organization needs a linked billing account with an active subscription and a balance above $0. If one of these is missing, OwnSand limits the organization in two phases and removes the limits when the billing is correct again.
+An OwnSand organization needs a linked billing account with an active subscription and a balance above $0. If one of these is missing, OwnSand limits the organization in two phases and removes the limits once the billing problem is fixed.
 
 ## Phases
 
@@ -22,22 +22,22 @@ This table shows what you can do in each phase:
 | Delete sandboxes, snapshots and templates, remove devices    | Yes     | Yes       |
 | Change the billing link, transfer or delete the organization | Yes     | Yes       |
 
-- A new organization without a billing account is blocked from its creation, and suspended 3 days later.
+- A new organization without a billing account is blocked from the moment it is created, and suspended 3 days later.
 - If you unlink the billing account, or link another one that also has no credit, the 3 days do not start again.
-- A paused sandbox keeps its disk. If it has a maximum lifetime, this time continues, and OwnSand deletes the sandbox when it ends.
-- OwnSand does not delete exported snapshots because of non-payment. Their storage continues to cost money and increases the debt. Delete the snapshots that you do not need.
+- A paused sandbox keeps its disk. If it has a maximum lifetime, that time keeps running, and OwnSand deletes the sandbox when it ends.
+- OwnSand does not delete exported snapshots because of non-payment. Their storage still costs money and increases the debt. Delete the snapshots that you do not need.
 - A device that is offline pauses its sandboxes when it connects again.
 
-SandRun cannot start runners in these phases. New requests stay in the queue and start after you correct the billing, unless their maximum queue wait ends first.
+SandRun cannot start runners in these phases. New requests stay in the queue and start after you fix the billing problem, unless their maximum queue wait ends first.
 
 ## Check the status
 
-- **OwnSand console:** All members see a banner with the reason and the time of the suspension.
+- **OwnSand console:** All members see a banner with the reason and the suspension time.
 - **Delino Accounts:** **Organizations** shows **Active**, **Blocked** or **Suspended** for each organization, with the reason **No active subscription** or **No credit left**.
-- **Email:** The owner and the admins of the billing account get an email when an organization is blocked and when it is suspended. An organization without a billing account causes no email.
+- **Email:** The owner and the admins of the billing account get an email when an organization is blocked and when it is suspended. No email is sent for an organization without a billing account.
 - **Command line:** Run `ownsand billing status`. It needs `OWNSAND_API_KEY` and the organization ID in `OWNSAND_ORG` or `--org`.
 
-For a blocked organization, the command prints an output such as this example:
+For a blocked organization, the command prints output like this:
 
 ```text
 organization: 0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
@@ -46,19 +46,19 @@ reason: blocked
 billing account: linked
 ```
 
-It also prints the start of the block and the time of the suspension. If no billing account is linked, the reason is `account-required`.
+It also prints the start of the block and the suspension time. If no billing account is linked, the reason is `account-required`.
 
 ## Recover {#recover}
 
 1. Find the reason in the banner of the OwnSand console.
-2. Correct it:
+2. Fix the problem:
 
-   | Reason                           | Solution                                                                                                                                          |
-   | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | No billing account is linked     | The owner of the organization [links a billing account](/guide/accounts-billing#set-up-billing).                                                  |
-   | No subscription, or **Canceled** | An owner or admin of the billing account [starts the subscription](/guide/accounts-billing/credit#start).                                         |
-   | **Subscription inactive**        | A renewal payment failed. [Correct the payment method](/guide/accounts-billing/credit#payment-method), and wait until Polar collects the payment. |
-   | The balance is $0 or less        | [Add credit](/guide/accounts-billing/credit#top-up) until the balance is above $0. The credit pays the debt first, so buy more than the debt.     |
+   | Reason                           | Solution                                                                                                                                      |
+   | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+   | No billing account is linked     | The owner of the organization [links a billing account](/guide/accounts-billing#set-up-billing).                                              |
+   | No subscription, or **Canceled** | An owner or admin of the billing account [starts the subscription](/guide/accounts-billing/credit#start).                                     |
+   | **Subscription inactive**        | A renewal payment failed. [Fix the payment method](/guide/accounts-billing/credit#payment-method), and wait until Polar collects the payment. |
+   | The balance is $0 or less        | [Add credit](/guide/accounts-billing/credit#top-up) until the balance is above $0. The credit pays the debt first, so buy more than the debt. |
 
 3. Wait a few minutes. OwnSand checks the billing status every minute.
 
@@ -67,9 +67,9 @@ OwnSand then removes the limits and resumes the sandboxes that it paused for non
 ## Prevent an interruption
 
 - Turn on [automatic top-up](/guide/accounts-billing/credit#automatic-top-up) with a monthly cap that is higher than your usual usage.
-- If you do not use automatic top-up, set the low-balance alert to the cost of some days of usage.
+- If you do not use automatic top-up, set the low-balance alert to the cost of a few days of usage.
 - Add a second person as an admin of the billing account, so that more than one person gets the emails and can pay.
-- Before you transfer the ownership of an organization, prepare a billing account for the new owner. The transfer removes the link.
+- Before you transfer ownership of an organization, prepare a billing account for the new owner. The transfer removes the link.
 
 ## Next steps
 

@@ -160,7 +160,7 @@ describe("billing link success toast language", () => {
         ACCOUNT_NAME,
       );
       expect(await screen.findAllByText(message, {}, WAIT)).toHaveLength(1);
-      expect(screen.queryByText(`${ACCOUNT_NAME} is linked.`)).toBeNull();
+      expect(screen.queryByText(`Linked ${ACCOUNT_NAME}.`)).toBeNull();
       // The billing data is refreshed although the dialog was dismissed.
       await waitFor(() => expect(statusReads()).toBeGreaterThan(before), WAIT);
     },
@@ -174,7 +174,7 @@ describe("billing link success toast language", () => {
       await release(call);
 
       expect(
-        await screen.findAllByText(`${ACCOUNT_NAME} is linked.`, {}, WAIT),
+        await screen.findAllByText(`Linked ${ACCOUNT_NAME}.`, {}, WAIT),
       ).toHaveLength(1);
     },
     6 * WAIT.timeout + TEST_SETUP_MS,
@@ -209,7 +209,7 @@ describe("sandbox action toast language", () => {
           WAIT,
         ),
       ).toHaveLength(1);
-      expect(screen.queryByText("The snapshot is being created.")).toBeNull();
+      expect(screen.queryByText("Snapshot creation started.")).toBeNull();
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
@@ -237,7 +237,7 @@ describe("sandbox action toast language", () => {
       expect(
         await screen.findAllByText(koreanMessages["sandbox.paused"], {}, WAIT),
       ).toHaveLength(1);
-      expect(screen.queryByText("The sandbox is paused.")).toBeNull();
+      expect(screen.queryByText("Sandbox paused.")).toBeNull();
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
@@ -277,7 +277,7 @@ describe("members, export and policy toast language", () => {
           WAIT,
         ),
       ).toHaveLength(1);
-      expect(screen.queryByText("The role is changed.")).toBeNull();
+      expect(screen.queryByText("Role changed.")).toBeNull();
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
@@ -308,7 +308,7 @@ describe("members, export and policy toast language", () => {
       await release(calls.UpdateMemberRole![0]!);
 
       expect(
-        await screen.findAllByText("The role is changed.", {}, WAIT),
+        await screen.findAllByText("Role changed.", {}, WAIT),
       ).toHaveLength(1);
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
@@ -342,7 +342,7 @@ describe("members, export and policy toast language", () => {
           WAIT,
         ),
       ).toHaveLength(1);
-      expect(screen.queryByText("The export started.")).toBeNull();
+      expect(screen.queryByText("Export started.")).toBeNull();
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
@@ -368,7 +368,7 @@ describe("members, export and policy toast language", () => {
       await release(calls.ExportSnapshot![0]!);
 
       expect(
-        await screen.findAllByText("The export started.", {}, WAIT),
+        await screen.findAllByText("Export started.", {}, WAIT),
       ).toHaveLength(1);
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
@@ -412,9 +412,7 @@ describe("members, export and policy toast language", () => {
           WAIT,
         ),
       ).toHaveLength(1);
-      expect(
-        screen.queryByText("The agent version policy is saved."),
-      ).toBeNull();
+      expect(screen.queryByText("Agent version policy saved.")).toBeNull();
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
@@ -426,11 +424,7 @@ describe("members, export and policy toast language", () => {
       await release(call);
 
       expect(
-        await screen.findAllByText(
-          "The agent version policy is saved.",
-          {},
-          WAIT,
-        ),
+        await screen.findAllByText("Agent version policy saved.", {}, WAIT),
       ).toHaveLength(1);
     },
     5 * WAIT.timeout + TEST_SETUP_MS,

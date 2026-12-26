@@ -120,7 +120,9 @@ describe("template deletion", () => {
       await expect(
         confirmation
           .getByRole("alert")
-          .getByText("It was not found, or you no longer have access to it."),
+          .getByText(
+            "This item was not found, or you no longer have access to it.",
+          ),
       ).toBeVisible();
       await app.screenshot("stale-template-delete");
     },
@@ -575,7 +577,7 @@ describe("snapshot write completion", () => {
             await expect(
               screen
                 .getByRole("region", "Notifications")
-                .getByText("The export started."),
+                .getByText("Export started."),
             ).toBeVisible();
           }
           await app.screenshot(`${action.method}-completed-during-refresh`);

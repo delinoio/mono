@@ -1,6 +1,6 @@
 # Abonnement et crédit
 
-Un compte de facturation règle les frais d’utilisation avec du crédit prépayé. L’abonnement mensuel ajoute du crédit, et vous pouvez en ajouter davantage avec des recharges. Vous effectuez ces opérations dans [Delino Accounts](https://accounts.delino.io), en tant que propriétaire ou administrateur du compte de facturation.
+Un compte de facturation règle les frais d’utilisation avec du crédit prépayé. L’abonnement mensuel ajoute du crédit, et vous pouvez en ajouter davantage avec des recharges. Vous gérez les deux dans [Delino Accounts](https://accounts.delino.io), en tant que propriétaire ou administrateur du compte de facturation.
 
 | Achat                | Montant                                                | Crédit                    |
 | -------------------- | ------------------------------------------------------ | ------------------------- |
@@ -8,19 +8,19 @@ Un compte de facturation règle les frais d’utilisation avec du crédit prépa
 | Recharge             | De 25 $ à 10 000 $, au centime près                    | La totalité du montant    |
 | Recharge automatique | De 25 $ à 10 000 $, au centime près, à chaque recharge | La totalité du montant    |
 
-Les taxes s’ajoutent à ces montants. Elles ne donnent pas droit à du crédit. Tous les prix et les soldes sont en dollars américains.
+Les taxes s’ajoutent à ces montants et ne donnent pas droit à du crédit. Tous les prix et les soldes sont en dollars américains.
 
 ## Souscrire un abonnement {#start}
 
 1. Ouvrez le compte de facturation, puis **Vue d’ensemble**.
-2. Sélectionnez **Souscrire un abonnement**.
+2. Sélectionnez **S’abonner**.
 3. Effectuez le paiement sur la page de paiement de Polar. Polar enregistre le moyen de paiement pour les prochains paiements et les recharges.
 
-Le statut reste **En attente de paiement** jusqu’à ce que Polar confirme le paiement, puis passe à **Actif**. Le crédit peut apparaître peu après le changement de statut. Si vous avez fermé la page de paiement avant de payer, sélectionnez **Poursuivre le paiement**.
+Le statut reste **En attente de paiement** jusqu’à ce que Polar confirme le paiement, puis passe à **Actif**. Le crédit peut apparaître peu après le changement de statut. Si vous avez fermé la page de paiement avant de payer, sélectionnez **Reprendre le paiement**.
 
 Le crédit accordé pour un paiement d’abonnement correspond au montant que vous avez payé, hors taxes et après déduction des remises, dans la limite de 10 $. Un paiement bénéficiant d’une remise de 100 % n’ajoute aucun crédit.
 
-| Statut                     | Signification                                                             | Organisations liées                          |
+| Statut                     | Signification                                                             | Organisations associées                      |
 | -------------------------- | ------------------------------------------------------------------------- | -------------------------------------------- |
 | **Aucun abonnement**       | Vous n’avez pas souscrit d’abonnement.                                    | Bloquées                                     |
 | **En attente de paiement** | Le premier paiement n’est pas encore confirmé.                            | Bloquées                                     |
@@ -30,9 +30,9 @@ Le crédit accordé pour un paiement d’abonnement correspond au montant que vo
 
 ## Résilier ou reprendre l’abonnement {#cancel}
 
-Pour résilier l’abonnement, sélectionnez **Résilier l’abonnement** dans **Vue d’ensemble**, puis confirmez. L’abonnement reste actif jusqu’à la fin de la période payée, et la page affiche **Fin le** suivi de la date. Avant cette date, vous pouvez sélectionner **Reprendre l’abonnement** pour le conserver.
+Pour résilier l’abonnement, sélectionnez **Résilier l’abonnement** dans **Vue d’ensemble**, puis confirmez. L’abonnement reste actif jusqu’à la fin de la période payée, et la page affiche la date de fin. Avant cette date, vous pouvez sélectionner **Reprendre l’abonnement** pour le conserver.
 
-Après la date de fin, les organisations liées sont bloquées, même s’il reste du crédit sur le compte de facturation. Le crédit reste sur le compte de facturation jusqu’à son expiration. Vous pouvez de nouveau l’utiliser lorsque vous souscrivez un nouvel abonnement.
+Après la date de fin, les organisations associées sont bloquées, même s’il reste du crédit sur le compte de facturation. Le crédit reste sur le compte de facturation jusqu’à son expiration. Vous pouvez de nouveau l’utiliser lorsque vous souscrivez un nouvel abonnement.
 
 ## Ajouter du crédit avec une recharge {#top-up}
 
@@ -46,11 +46,11 @@ La page confirme que Polar a accepté la recharge. Le crédit apparaît dans **S
 
 Si la page indique que votre banque vous demande de confirmer le paiement, rien n’a encore été débité. Sélectionnez **Confirmer le paiement**, puis confirmez-le sur la page Polar qui s’ouvre. Le crédit apparaît ensuite dans **Solde**. Le lien est valable une heure. S’il ne fonctionne plus, sélectionnez **Réessayer la recharge** pour en obtenir un nouveau.
 
-Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sélectionnez **Réessayer la recharge**. Cette nouvelle tentative vérifie la même recharge sans vous débiter à nouveau. La page propose cette option pendant 24 heures et uniquement tant que vous restez sur la page. Passé ce délai, consultez **Factures** avant de sélectionner **Effectuer une autre recharge**, car une autre recharge entraîne un nouveau débit.
+Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sélectionnez **Réessayer la recharge**. Cette nouvelle tentative vérifie la même recharge sans vous débiter à nouveau. Cette option est disponible pendant 24 heures, et uniquement tant que vous restez sur la page. Ensuite, consultez **Factures** avant de sélectionner **Faire une autre recharge**, car une autre recharge entraîne un nouveau débit.
 
 ## Configurer la recharge automatique {#automatic-top-up}
 
-La recharge automatique achète du crédit lorsque l’utilisation fait baisser le solde sous un certain seuil. Elle est désactivée par défaut.
+La recharge automatique achète du crédit lorsque l’utilisation fait trop baisser le solde. Elle est désactivée par défaut.
 
 1. Ouvrez les **Paramètres** du compte de facturation.
 2. Activez la **Recharge automatique** et saisissez les valeurs suivantes :
@@ -63,9 +63,9 @@ La recharge automatique achète du crédit lorsque l’utilisation fait baisser 
 
 3. Sélectionnez **Enregistrer**.
 
-**Exemple :** Le seuil est de 20 $, le montant de la recharge de 50 $ et le plafond de 150 $. Lorsque des frais d’utilisation font passer le solde de 20,10 $ à 19,90 $, Delino achète 50 $ de crédit et le solde passe à 69,90 $. Cela peut se produire trois fois par mois. Une quatrième recharge dépasserait le plafond. Elle ne se déclenche donc pas, et le solde peut descendre à 0 $, voire en dessous.
+**Exemple :** Le seuil est de 20 $, le montant de la recharge de 50 $ et le plafond de 150 $. Lorsque des frais d’utilisation font passer le solde de 20,10 $ à 19,90 $, Delino achète 50 $ de crédit et le solde passe à 69,90 $. Cela peut se produire trois fois par mois. Une quatrième recharge dépasserait le plafond : elle ne se déclenche donc pas, et le solde peut descendre à 0 $, voire en dessous.
 
-- L’abonnement et les recharges manuelles ne sont pas pris en compte dans le calcul du plafond. **Utilisation du plafond mensuel** indique le montant du mois en cours.
+- L’abonnement et les recharges manuelles ne comptent pas dans le plafond. **Utilisation du plafond mensuel** indique le montant du mois en cours.
 - Une seule recharge automatique peut être en cours à la fois.
 - Après 2 échecs consécutifs de recharge, Delino désactive la recharge automatique et envoie un e-mail. Corrigez le moyen de paiement, puis réactivez la recharge automatique.
 
@@ -74,20 +74,20 @@ La recharge automatique achète du crédit lorsque l’utilisation fait baisser 
 Le crédit expire 12 mois après son paiement. La section **Crédit** de la **Vue d’ensemble** répertorie chaque achat avec la date d’ajout du crédit, sa date d’expiration et le montant restant.
 
 - Les frais d’utilisation sont déduits en priorité du crédit qui expire le plus tôt.
-- Lorsque du crédit expire, la part inutilisée est déduite du solde. Elle apparaît dans le registre des opérations sous le libellé **Crédit expiré**.
+- Lorsque du crédit expire, la part inutilisée est déduite du solde. Elle apparaît dans le registre sous le libellé **Crédit expiré**.
 - Les propriétaires et les administrateurs reçoivent un e-mail dans les 7 jours précédant l’expiration du crédit.
 
 **Exemple :** Vous recevez 10 $ de crédit le 10 janvier et en achetez 25 $ le 20 janvier. Vos frais d’utilisation jusqu’en mars s’élèvent à 18 $. Ils sont d’abord déduits des 10 $ du 10 janvier, puis à hauteur de 8 $ du crédit du 20 janvier. Les 17 $ restants expirent le 20 janvier de l’année suivante.
 
-L’utilisation peut aussi rendre le solde négatif, car OwnSand signale l’utilisation quelques minutes après qu’elle a lieu. Un solde négatif constitue une dette. Le prochain ajout de crédit rembourse d’abord la dette : avec un solde de -4 $ et une recharge de 25 $, le nouveau solde est de 21 $.
+Le solde peut aussi devenir négatif, car OwnSand signale l’utilisation avec quelques minutes de décalage. Un solde négatif est une dette. Tout nouveau crédit rembourse d’abord la dette. Par exemple, avec un solde de -4 $ et une recharge de 25 $, le nouveau solde est de 21 $.
 
 ## Moyen de paiement {#payment-method}
 
-Delino Accounts ne propose pas de page pour modifier le moyen de paiement. C’est Polar qui le conserve. Les e-mails de Polar concernant votre abonnement contiennent un lien vers le portail client de Polar, où vous pouvez ajouter un moyen de paiement et le définir par défaut. Polar envoie ces e-mails à la personne qui a souscrit l’abonnement.
+Delino Accounts n’a pas de page pour modifier le moyen de paiement : c’est Polar qui le conserve. Les e-mails de Polar concernant votre abonnement contiennent un lien vers le portail client de Polar, où vous pouvez ajouter un moyen de paiement et le définir par défaut. Polar envoie ces e-mails à la personne qui a souscrit l’abonnement.
 
 ## Factures et reçus {#invoices}
 
-Les propriétaires et les administrateurs peuvent ouvrir **Factures** pour consulter les paiements, du plus récent au plus ancien. Chaque ligne indique le type de paiement, le montant hors taxes, la date et l’identifiant de transaction. Sélectionnez **Ouvrir la facture** pour obtenir le fichier PDF auprès de Polar. Le lien n’est valable que peu de temps. Ouvrez-le donc depuis cette page à chaque fois.
+Les propriétaires et les administrateurs peuvent ouvrir **Factures** pour consulter les paiements, du plus récent au plus ancien. Chaque ligne indique le type de paiement, le montant hors taxes, la date et l’identifiant de transaction. Sélectionnez **Ouvrir la facture** pour obtenir le fichier PDF auprès de Polar. Le lien n’est valable que peu de temps : ouvrez-le donc depuis cette page à chaque fois.
 
 Si le navigateur bloque la nouvelle fenêtre, le PDF s’ouvre dans l’onglet actuel.
 
@@ -95,7 +95,7 @@ Si le navigateur bloque la nouvelle fenêtre, le PDF s’ouvre dans l’onglet a
 
 Le crédit n’est pas remboursable. Cela inclut le crédit restant lorsque vous résiliez l’abonnement ou supprimez le compte de facturation.
 
-Si un paiement fait malgré tout l’objet d’un remboursement ou d’une rétrofacturation, le crédit correspondant à cet achat est déduit du solde et apparaît dans le registre des opérations sous le libellé **Remboursement**. Le solde peut devenir négatif, auquel cas les organisations liées sont bloquées. Si une rétrofacturation est tranchée en faveur de Delino, le crédit est rétabli sous le libellé **Annulation de rétrofacturation**. Tant qu’une rétrofacturation est en cours, vous ne pouvez pas effectuer de recharge.
+Si un paiement fait malgré tout l’objet d’un remboursement ou d’une rétrofacturation, le crédit correspondant à cet achat est déduit du solde et apparaît dans le registre sous le libellé **Remboursement**. Le solde peut devenir négatif, auquel cas les organisations associées sont bloquées. Si une rétrofacturation est tranchée en faveur de Delino, le crédit est rétabli sous le libellé **Annulation de rétrofacturation**. Tant qu’une rétrofacturation est en cours, vous ne pouvez pas effectuer de recharge.
 
 ## E-mails de facturation {#emails}
 

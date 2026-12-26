@@ -43,12 +43,12 @@ set -euo pipefail
 export PATH="$FAKE_FIND_PATH"
 phase=""
 case "$PWD" in
-  "$FAKE_PROTOS_DIR"|"\${FAKE_PROTOS_DIR%/*}") phase="existing" ;;
+  "\${FAKE_PROTOS_DIR%/*}") phase="existing" ;;
   "$TMPDIR"/*) phase="staged" ;;
 esac
 target=""
 case "$1" in
-  .) target="go" ;;
+  protos) target="go" ;;
   protos/delino/accounts) target="delino/accounts" ;;
 esac
 if [[ -n "$phase" && -n "$target" && "\${@: -1}" != "-delete" ]] &&

@@ -1417,7 +1417,7 @@ const file_delino_delidev_v1_relay_proto_rawDesc = "" +
 	"\x11SubscribeEndpoint\x12+.delino.delidev.v1.SubscribeEndpointRequest\x1a,.delino.delidev.v1.SubscribeEndpointResponse\x12t\n" +
 	"\x13UnsubscribeEndpoint\x12-.delino.delidev.v1.UnsubscribeEndpointRequest\x1a..delino.delidev.v1.UnsubscribeEndpointResponse\x12e\n" +
 	"\x0eDeleteEndpoint\x12(.delino.delidev.v1.DeleteEndpointRequest\x1a).delino.delidev.v1.DeleteEndpointResponse\x12^\n" +
-	"\vWatchEvents\x12%.delino.delidev.v1.WatchEventsRequest\x1a&.delino.delidev.v1.WatchEventsResponse0\x01B9Z7github.com/delinoio/mono/oss/delidev/proto/v1;delidevv1b\x06proto3"
+	"\vWatchEvents\x12%.delino.delidev.v1.WatchEventsRequest\x1a&.delino.delidev.v1.WatchEventsResponse0\x01B=Z;github.com/delinoio/mono/protos/delino/delidev/v1;delidevv1b\x06proto3"
 
 var (
 	file_delino_delidev_v1_relay_proto_rawDescOnce sync.Once

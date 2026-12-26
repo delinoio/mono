@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
 )
 
 // GlitchTip sends a Slack-compatible body for issues, uptime monitors and tests:

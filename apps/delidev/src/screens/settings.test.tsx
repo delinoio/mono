@@ -56,7 +56,7 @@ describe("settings sync", () => {
     expect(await screen.findByText("Use 12 to 1000 characters.")).toBeTruthy();
     input("Passphrase", "a long passphrase");
     submit();
-    expect(await screen.findByText(/are not the same/)).toBeTruthy();
+    expect(await screen.findByText(/do not match/)).toBeTruthy();
     expect(backend.argsOf("sync_set_up")).toEqual([]);
     input("Repeat the passphrase", "a long passphrase");
     submit();

@@ -352,7 +352,7 @@ describe("organizations", () => {
       transport: organizationUuidTransport(createMockTransport()),
     });
     await screen.findByText(
-      "It was not found, or you no longer have access to it.",
+      "This item was not found, or you no longer have access to it.",
     );
     const switcher = await screen.findByRole("combobox", {
       name: "Organization",
@@ -823,7 +823,7 @@ describe("API keys", () => {
     });
     const value = dialog.querySelector("code")!.textContent!;
     expect(value).toMatch(/^osk_[0-9a-f]{32}$/);
-    expect(dialog.textContent).toContain("appears only once");
+    expect(dialog.textContent).toContain("shown only once");
     // The secret never reaches browser storage.
     const stored = JSON.stringify({
       ...window.sessionStorage,
@@ -1917,7 +1917,7 @@ describe("sandbox transition notices", () => {
       sandboxId: MOCK_IDS.runningSandbox,
       initialState: "Running",
       finalState: "Paused",
-      completion: "The sandbox is paused.",
+      completion: "Sandbox paused.",
     },
     {
       action: "Resume",
@@ -1925,7 +1925,7 @@ describe("sandbox transition notices", () => {
       sandboxId: MOCK_IDS.pausedSandbox,
       initialState: "Paused",
       finalState: "Running",
-      completion: "The sandbox is running.",
+      completion: "Sandbox is running.",
     },
   ]) {
     const path = `/orgs/${MOCK_IDS.acme}/sandboxes/${sandboxId}`;
@@ -2065,7 +2065,7 @@ describe("device limits", () => {
     expect(replaced).toHaveLength(1);
     expect(replaced[0]?.diskGib).toBe(0n);
     expect(
-      (await screen.findAllByText("The device limits are saved.")).length,
+      (await screen.findAllByText("Device limits saved.")).length,
     ).toBeGreaterThan(0);
     expect(
       (screen.getByLabelText("Disk limit (GiB)") as HTMLInputElement).value,
@@ -2236,7 +2236,7 @@ describe("device limits", () => {
 
   describe("the confirmation after a language change", () => {
     const KOREAN_SAVED = "기기 한도를 저장했습니다.";
-    const ENGLISH_SAVED = "The device limits are saved.";
+    const ENGLISH_SAVED = "Device limits saved.";
 
     // The spy on the toast outlives its test unless it is restored.
     afterEach(() => {
@@ -3045,7 +3045,7 @@ describe("invitations", () => {
       screen.getByRole("button", { name: "Accept invitation" }),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    expect(screen.queryByText(/needs an invitation link/)).toBeNull();
+    expect(screen.queryByText(/need an invitation link/)).toBeNull();
   });
 
   test("accepts again with the same secret after a transient failure", async () => {
@@ -3256,7 +3256,7 @@ describe("invitations", () => {
     expect(pendingInvitation.read()).toBeUndefined();
     cleanup();
     renderConsole("/invitations/accept");
-    expect(await screen.findByText(/needs an invitation link/)).toBeTruthy();
+    expect(await screen.findByText(/need an invitation link/)).toBeTruthy();
   });
 
   test("accepts the new link and not the stored secret of an earlier link", async () => {
@@ -3289,7 +3289,7 @@ describe("invitations", () => {
     expect(window.location.hash).toBe("");
     cleanup();
     renderConsole("/invitations/accept");
-    expect(await screen.findByText(/needs an invitation link/)).toBeTruthy();
+    expect(await screen.findByText(/need an invitation link/)).toBeTruthy();
   });
 
   test("keeps the stored secret for the sign-in return when the fragment is empty", async () => {
@@ -3303,7 +3303,7 @@ describe("invitations", () => {
 
   test("shows the missing-secret screen when the page opens without a secret", async () => {
     renderConsole("/invitations/accept");
-    expect(await screen.findByText(/needs an invitation link/)).toBeTruthy();
+    expect(await screen.findByText(/need an invitation link/)).toBeTruthy();
     expect(
       screen.queryByRole("button", { name: "Accept invitation" }),
     ).toBeNull();
@@ -3562,10 +3562,10 @@ describe("billing banner", () => {
         expect(banner).not.toBeNull();
         const text = banner!.textContent!;
         expect(text).toContain(
-          "creating sandboxes, snapshots, templates and enrollment tokens",
+          "create sandboxes, snapshots, templates or enrollment tokens",
         );
         expect(text).toContain(
-          "enrolling a device even with an existing enrollment token",
+          "enrolling devices (even with an existing enrollment token)",
         );
         const link = within(banner!).getByRole("link", {
           name: "Manage billing at accounts.delino.io",
@@ -3577,8 +3577,8 @@ describe("billing banner", () => {
           expect(text).toContain("Suspended since");
         } else {
           expect(text).toContain("This organization is blocked");
-          expect(text).toContain("OwnSand rejects creating sandboxes");
-          expect(text).toContain("is suspended on");
+          expect(text).toContain("You cannot create sandboxes");
+          expect(text).toContain("will be suspended on");
         }
         if (state === MockBillingState.BlockedUnlinked) {
           expect(text).toContain("No billing account is linked");
@@ -3592,7 +3592,7 @@ describe("billing banner", () => {
           );
         }
         if (state === MockBillingState.BlockedLinked) {
-          expect(text).toContain("Payment is missing");
+          expect(text).toContain("Payment is required");
         }
       });
     }
@@ -3951,7 +3951,7 @@ describe("billing settings", () => {
     [Code.PermissionDenied, "You do not have permission to do this.", null],
     [
       Code.NotFound,
-      "It was not found, or you no longer have access to it.",
+      "This item was not found, or you no longer have access to it.",
       null,
     ],
     [
@@ -4167,7 +4167,7 @@ describe("billing settings", () => {
       fireEvent.click(unlink);
     });
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("becomes blocked at once");
+    expect(dialog.textContent).toContain("will be blocked immediately");
     const buttons = within(dialog).getAllByRole("button");
     expect(buttons[0].textContent).toBe("Cancel");
     await act(async () => {
@@ -4204,13 +4204,13 @@ describe("billing settings", () => {
       fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
     });
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("removes the billing link");
+    expect(dialog.textContent).toContain("unlinks the billing account");
   });
 });
 
 describe("leaving and deleting an organization", () => {
   const NOT_FOUND_NOTICE =
-    "It was not found, or you no longer have access to it.";
+    "This item was not found, or you no longer have access to it.";
 
   /**
    * A transport with the latency of a real control plane: ListOrganizations
@@ -4736,7 +4736,10 @@ describe("a failed refetch of loaded data", () => {
   );
 
   test.each([
-    [Code.NotFound, "It was not found, or you no longer have access to it."],
+    [
+      Code.NotFound,
+      "This item was not found, or you no longer have access to it.",
+    ],
     [Code.PermissionDenied, "You do not have permission to do this."],
     [Code.Unauthenticated, "Your session ended. Sign in again."],
   ] as const)(
@@ -5058,7 +5061,7 @@ describe("a failed refetch of loaded data", () => {
       expect(
         (
           await screen.findAllByText(
-            "It was not found, or you no longer have access to it.",
+            "This item was not found, or you no longer have access to it.",
           )
         ).length,
       ).toBeGreaterThan(0);

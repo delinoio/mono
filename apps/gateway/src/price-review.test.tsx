@@ -71,7 +71,7 @@ test("a person compares and accepts a price change", async () => {
   const { calls, results } = openModels({ "model.review": [review] });
   await screen.findByRole("heading", { name: "Price changes to review" });
   screen.getByText(
-    "These changes are large or drop to zero. The current price stays until you accept.",
+    "These are large changes or drops to zero. The current price stays until you accept.",
   );
   expect(screen.getByText(/^models\.dev/).textContent).toBe(
     "models.dev · updated 2h ago",
@@ -86,7 +86,7 @@ test("a person compares and accepts a price change", async () => {
       name: "Accept new price of step-5 from opencode-go",
     }),
   );
-  await screen.findByText("The new price of step-5 is in use.");
+  await screen.findByText("The new price for step-5 is now in use.");
   expect(calls.find((call) => call.action === "model.resolve")?.input).toEqual({
     Provider: "opencode-go",
     ID: "step-5",

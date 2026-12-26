@@ -13,9 +13,9 @@ import (
 
 	"connectrpc.com/connect"
 
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
-	"github.com/delinoio/mono/oss/delidev/proto/v1/delidevv1connect"
 	"github.com/delinoio/mono/oss/delidev/relay"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
+	"github.com/delinoio/mono/protos/delino/delidev/v1/delidevv1connect"
 	"github.com/delinoio/mono/servers/internal/dbfixture"
 )
 

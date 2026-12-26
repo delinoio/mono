@@ -242,7 +242,7 @@ const FLOWS: Flow[] = [
     prefix: "ose_",
     title: "Revoke token",
     confirm: "Revoke token",
-    success: "The token is revoked.",
+    success: "Token revoked.",
     prepare: async (transport) => {
       await createClient(DeviceService, transport).createEnrollmentToken({
         organizationId: MOCK_IDS.acme,
@@ -258,7 +258,7 @@ const FLOWS: Flow[] = [
     prefix: "osi_7f3a",
     title: "Revoke invitation",
     confirm: "Revoke invitation",
-    success: "The invitation is revoked.",
+    success: "Invitation revoked.",
     prepare: async () => {},
     revokedText: /No pending invitations/,
   },

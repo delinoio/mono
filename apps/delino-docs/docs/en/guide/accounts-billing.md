@@ -1,38 +1,38 @@
 # Accounts and billing
 
-You use one Delino account for all hosted Delino services. You manage billing accounts, credit and invoices in [Delino Accounts](https://accounts.delino.io). Today, OwnSand is the only service that charges for usage.
+You use one Delino account for all hosted Delino services, and you manage billing accounts, credit and invoices in [Delino Accounts](https://accounts.delino.io). Today, OwnSand is the only service that charges for usage.
 
 ## Concepts
 
-- A **Delino account** identifies one person. You sign in with it to Delino Accounts, the OwnSand console and the SandRun console.
+- A **Delino account** identifies one person. You use it to sign in to Delino Accounts, the OwnSand console and the SandRun console.
 - An **organization** belongs to one service. An OwnSand organization holds devices and sandboxes. A SandRun organization holds runner profiles and integrations.
 - A **billing account** holds prepaid credit in US dollars and has its own members. It pays for the OwnSand organizations that are linked to it.
-- **Credit** is money that you paid before the usage. The usage of the linked organizations reduces it.
+- **Credit** is money that you pay in advance. Usage by the linked organizations reduces it.
 
-These three have separate members and roles. A member of an OwnSand organization cannot see its billing account unless you also invite that person to the billing account.
+OwnSand organizations, SandRun organizations and billing accounts each have their own members and roles. A member of an OwnSand organization cannot see its billing account unless you also invite that person to the billing account.
 
-One billing account can pay for more than one organization. Each organization has at most one billing account.
+A billing account can pay for more than one organization, but each organization has at most one billing account.
 
 ## What costs money
 
 | Product                     | Charge from Delino                                                                                                  |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | OwnSand                     | Relay traffic, storage of exported snapshots and API calls. See [Prices and usage](/guide/accounts-billing/prices). |
-| SandRun                     | None in this version. OwnSand charges its usual prices for the sandboxes and the API calls of SandRun.              |
+| SandRun                     | None in this version. OwnSand charges its usual prices for SandRun's sandboxes and API calls.                       |
 | Delino Gateway, self-hosted | None. It does not need a billing account.                                                                           |
 
-The billing account needs a subscription of $10 per month. Each payment adds up to $10 of credit, so you can spend the subscription price on usage. There is no free tier or trial.
+A billing account needs a subscription that costs $10 per month. Each payment adds up to $10 of credit, so you can spend the subscription price on usage. There is no free tier or trial.
 
-Prices do not include tax. Polar is the merchant of record: it processes the payments, adds the tax and issues the invoices.
+Prices do not include tax. Polar is the merchant of record. It processes payments, adds tax and issues invoices.
 
 ## Set up billing {#set-up-billing}
 
 You need a Delino account. To link an organization, you must be the owner of the OwnSand organization, and an owner or admin of the billing account.
 
 1. Sign in to [Delino Accounts](https://accounts.delino.io) and open **Billing**.
-2. Select **Create billing account**, enter a name and select **Create**. The page of the new billing account opens. You are its owner.
+2. Select **Create billing account**, enter a name and select **Create**. The page of the new billing account opens, and you are its owner.
 3. In **Overview**, select **Start subscription**. Complete the payment in the Polar checkout.
-4. Wait until the subscription shows **Active**. The page updates when Polar confirms the payment. The credit appears in **Balance**, sometimes a short time after the status.
+4. Wait until the subscription shows **Active**. The page updates when Polar confirms the payment. The credit appears in **Balance**, sometimes a short time after the status changes.
 5. In the [OwnSand console](https://ownsand.delino.io), open the organization, then **Settings**, and then **Billing & Usage**.
 6. Select **Link a billing account**, choose the billing account and select **Link**.
 
@@ -42,15 +42,15 @@ If the organization shows **This organization is blocked**, the billing account 
 
 ## Change or remove the link
 
-An organization that has a link cannot link to another billing account. To change the billing account:
+An organization that is already linked cannot be linked to another billing account. To change the billing account:
 
-1. In the OwnSand console, open **Settings**, and then **Billing & Usage**.
+1. In the OwnSand console, open **Settings**, then **Billing & Usage**.
 2. Select **Unlink billing account** and confirm. OwnSand blocks the organization immediately.
 3. Select **Link a billing account** and choose the new billing account. If it has an active subscription and credit, OwnSand removes the block.
 
-The usage before the change stays on the former billing account.
+Usage from before the change stays on the previous billing account.
 
-A transfer of the organization ownership also removes the link. The new owner must link a billing account of their own, or one in which they are an admin.
+Transferring ownership of the organization also removes the link. The new owner must link a billing account of their own, or one where they are an admin.
 
 ## Pages in this section
 

@@ -5,7 +5,7 @@ package hooks
 import (
 	"encoding/json"
 
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
 )
 
 // sentryBody has the fields of the three webhooks that Sentry can send to a URL.

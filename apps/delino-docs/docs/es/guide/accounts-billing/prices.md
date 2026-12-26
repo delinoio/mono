@@ -1,39 +1,39 @@
 # Precios y uso
 
-OwnSand cobra por cuatro tipos de uso. En esta página se indican los precios, las reglas de contabilización, algunos ejemplos y dónde consultar el uso mensual.
+OwnSand cobra por cuatro tipos de uso. En esta página encontrarás los precios, cómo se contabiliza el uso, algunos ejemplos y dónde consultar el uso mensual.
 
 ## Precios {#prices}
 
 | Uso                            | Precio                       | Qué se contabiliza                                                                          |
 | ------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------- |
-| Tráfico de salida del relé     | $0,09 por GiB                | Datos que el relé de Delino envía a tu ordenador o a un dispositivo                         |
+| Tráfico saliente del relé      | $0,09 por GiB                | Datos que el relé de Delino envía a tu ordenador o a un dispositivo                         |
 | Almacenamiento de instantáneas | $0,03 por GiB al mes         | Instantáneas exportadas, durante el tiempo que permanecen almacenadas                       |
 | Llamadas a la API de clase A   | $4,50 por millón de llamadas | Llamadas que inician un comando, leen o escriben un archivo, o crean o modifican un recurso |
-| Llamadas a la API de clase B   | $0,36 por millón de llamadas | Llamadas que solo obtienen o enumeran recursos, como dispositivos y entornos aislados       |
+| Llamadas a la API de clase B   | $0,36 por millón de llamadas | Llamadas que solo obtienen o enumeran recursos, como dispositivos y sandboxes               |
 
 Un GiB equivale a 1.073.741.824 bytes. Un mes de almacenamiento equivale a 730 horas. Los precios no incluyen impuestos.
 
 Los siguientes conceptos no tienen coste:
 
-- Los dispositivos, los miembros y el tiempo de ejecución de los entornos aislados
+- Los dispositivos, los miembros y el tiempo de ejecución de los sandboxes
 - Los datos que se transfieren directamente entre tu ordenador y un dispositivo
-- Los discos de los entornos aislados y las instantáneas que permanecen en un dispositivo
+- Los discos de los sandboxes y las instantáneas que permanecen en un dispositivo
 - La conexión entre el agente de un dispositivo y OwnSand
 
 No hay ningún plan gratuito ni periodo de prueba. SandRun no tiene coste en esta versión, pero sus llamadas a la API de OwnSand se contabilizan como uso de la organización de OwnSand vinculada. Delino no cobra por un Delino Gateway que alojes tú mismo.
 
-La cuenta de facturación también requiere la [suscripción de $10 al mes](/es/guide/accounts-billing/credit), que añade hasta $10 de crédito con cada pago.
+La cuenta de facturación también necesita la [suscripción de $10 al mes](/es/guide/accounts-billing/credit), que añade hasta $10 de crédito con cada pago.
 
 ## Cómo se contabiliza el uso
 
-### Tráfico de salida del relé
+### Tráfico saliente del relé
 
-OwnSand conecta tu ordenador directamente al dispositivo cuando la red lo permite. Cuando esto no es posible, los datos pasan por el relé. El relé contabiliza los datos que envía:
+OwnSand conecta tu ordenador directamente al dispositivo cuando la red lo permite. En caso contrario, los datos pasan por el relé, que contabiliza los datos que envía:
 
 - A tu ordenador: la salida de los comandos y los archivos que lees.
 - Al dispositivo: los archivos que escribes.
 
-La entrada de los comandos no se contabiliza. Una pequeña parte de los datos contabilizados corresponde al protocolo. Si seleccionas el relé manualmente con `--transport relay` u `OWNSAND_TRANSPORT=relay`, se contabilizan todos estos datos.
+La entrada de los comandos no se contabiliza. Una pequeña parte de lo contabilizado son datos de protocolo. Si seleccionas tú el relé con `--transport relay` u `OWNSAND_TRANSPORT=relay`, se contabilizan todos estos datos.
 
 ### Almacenamiento de instantáneas
 
@@ -45,11 +45,11 @@ La consola de OwnSand, la herramienta de línea de comandos, los SDK y SandRun r
 
 | Acción                                                                                                                                       | Llamadas                                                               |
 | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Crear, eliminar, pausar o reanudar un entorno aislado                                                                                        | 1 de clase A por acción                                                |
+| Crear, eliminar, pausar o reanudar un sandbox                                                                                                | 1 de clase A por acción                                                |
 | Crear, eliminar o exportar una instantánea, crear o eliminar una plantilla                                                                   | 1 de clase A por acción                                                |
 | Registrar o eliminar un dispositivo, cambiar sus límites, crear o revocar un token o una clave de API, invitar a un miembro o cambiar un rol | 1 de clase A por acción                                                |
-| Obtener o enumerar entornos aislados, instantáneas, dispositivos, miembros o claves                                                          | 1 de clase B por página de resultados                                  |
-| Abrir una conexión directa a un entorno aislado                                                                                              | 1 de clase A y 1 de clase B                                            |
+| Obtener o enumerar sandboxes, instantáneas, dispositivos, miembros o claves                                                                  | 1 de clase B por página de resultados                                  |
+| Abrir una conexión directa a un sandbox                                                                                                      | 1 de clase A y 1 de clase B                                            |
 | Ejecutar comandos o transferir archivos a través de una conexión directa abierta                                                             | Ninguna                                                                |
 | Ejecutar un comando o leer un archivo a través del relé                                                                                      | 1 de clase A para autorizar la operación y 1 de clase A para iniciarla |
 | Escribir un archivo a través del relé                                                                                                        | 1 de clase A para autorizar la operación y 1 de clase A por cada MiB   |
@@ -71,7 +71,7 @@ En un mes de 30 días, una organización transfiere 25 GiB a través del relé, 
 
 | Uso                            | Cálculo                   | Coste     |
 | ------------------------------ | ------------------------- | --------- |
-| Tráfico de salida del relé     | 25 × $0,09                | $2,25     |
+| Tráfico saliente del relé      | 25 × $0,09                | $2,25     |
 | Almacenamiento de instantáneas | 100 × (720 ÷ 730) × $0,03 | $2,96     |
 | Llamadas a la API de clase A   | 0,2 × $4,50               | $0,90     |
 | Llamadas a la API de clase B   | 1 × $0,36                 | $0,36     |
@@ -81,9 +81,9 @@ Los $10 de crédito del pago de la suscripción cubren este uso.
 
 ### Un archivo grande a través del relé
 
-Escribes un archivo de 10 GiB en un entorno aislado y no es posible establecer una conexión directa.
+Escribes un archivo de 10 GiB en un sandbox y no es posible establecer una conexión directa.
 
-- Tráfico de salida del relé: 10 × $0,09 = $0,90
+- Tráfico saliente del relé: 10 × $0,09 = $0,90
 - Llamadas de clase A: unas 10.241 llamadas, que cuestan aproximadamente $0,05
 
 Si es posible establecer una conexión directa, el coste es inferior a $0,00001, porque solo se contabilizan las llamadas para abrir la conexión.
@@ -97,11 +97,11 @@ Exportas una instantánea de 100 GiB y la eliminas al cabo de 10 días: 100 × (
 Todos los miembros de la cuenta de facturación pueden consultar el uso de todas las organizaciones vinculadas:
 
 1. En [Delino Accounts](https://accounts.delino.io), abre la cuenta de facturación y, a continuación, **Uso**.
-2. Selecciona el mes con las flechas. **Mes actual** te permite volver al mes en curso. Cada mes empieza y termina a medianoche UTC.
+2. Selecciona el mes con las flechas. Con **Mes actual** vuelves al mes en curso. Cada mes empieza y termina a medianoche UTC.
 
-La tabla muestra el servicio, la organización, el tipo de uso, la cantidad y el coste, y la página muestra el total del mes. El tráfico de salida del relé se expresa en bytes y el almacenamiento de instantáneas en bytes-segundo. Para convertir bytes-segundo a GiB-mes, divide la cifra entre 2.821.793.513.472.000.
+La tabla muestra el servicio, la organización, el tipo de uso, la cantidad y el coste, y la página muestra el total del mes. El tráfico saliente del relé se expresa en bytes y el almacenamiento de instantáneas en bytes-segundo. Para convertir bytes-segundo a GiB-mes, divide la cifra entre 2.821.793.513.472.000.
 
-En la misma página, **Libro mayor** muestra cada cambio del saldo, del más reciente al más antiguo: cargos por uso, pagos, crédito caducado y reembolsos.
+En la misma página, **Historial del saldo** muestra todos los cambios del saldo, del más reciente al más antiguo: cargos por uso, pagos, crédito caducado y reembolsos.
 
 Los propietarios y administradores de una organización de OwnSand también pueden consultar el uso de su organización durante el mes en curso:
 
@@ -112,20 +112,20 @@ Todavía no se incluye el uso de los últimos 10 minutos aproximadamente. Los im
 
 Los mismos tipos de uso reciben nombres distintos en las herramientas:
 
-| Delino Accounts                    | Consola de OwnSand                       | `ownsand billing status` |
-| ---------------------------------- | ---------------------------------------- | ------------------------ |
-| **Tráfico de salida del relé**     | **Tráfico de salida del relé**           | `relay egress`           |
-| **Almacenamiento de instantáneas** | **Almacenamiento de instantáneas en R2** | `R2 storage`             |
-| **Llamadas a la API de clase A**   | **RPC de clase A**                       | `Class A RPCs`           |
-| **Llamadas a la API de clase B**   | **RPC de clase B**                       | `Class B RPCs`           |
+| Delino Accounts                    | Consola de OwnSand                    | `ownsand billing status` |
+| ---------------------------------- | ------------------------------------- | ------------------------ |
+| **Tráfico saliente del relé**      | **Tráfico saliente del relé**         | `relay egress`           |
+| **Almacenamiento de instantáneas** | **Almacenamiento de snapshots en R2** | `R2 storage`             |
+| **Llamadas a la API de clase A**   | **RPC de clase A**                    | `Class A RPCs`           |
+| **Llamadas a la API de clase B**   | **RPC de clase B**                    | `Class B RPCs`           |
 
 ## Reducir el coste
 
 - Permite las conexiones directas entre tus ordenadores y los dispositivos. La [guía de OwnSand](/es/guide/ownsand) describe la red.
 - Elimina las instantáneas exportadas que no necesites. Las instantáneas que permanecen en un dispositivo no tienen coste.
-- En tus programas, utiliza una misma conexión para muchos comandos y evita enumerar recursos en un bucle de alta frecuencia.
+- En tus programas, usa una misma conexión para muchos comandos y evita listar recursos en un bucle rápido.
 
 ## Próximos pasos
 
 - [Configurar la recarga automática](/es/guide/accounts-billing/credit#automatic-top-up).
-- [Qué ocurre cuando se agota el crédito](/es/guide/accounts-billing/non-payment).
+- [Cuando se agota el crédito](/es/guide/accounts-billing/non-payment).

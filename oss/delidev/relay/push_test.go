@@ -12,7 +12,7 @@ import (
 	"connectrpc.com/connect"
 
 	"github.com/delinoio/mono/oss/delidev/internal/pushfixture"
-	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
+	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
 )
 
 // pushHarness is a relay with both push fixtures.

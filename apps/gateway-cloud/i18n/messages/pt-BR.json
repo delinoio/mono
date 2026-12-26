@@ -4,7 +4,7 @@
   "cloud.installationChanged": "A instalação mudou. Feche esta caixa de diálogo, atualize a lista e revise a política atual.",
   "cloud.signInIncomplete": "Não foi possível concluir o login. Tente novamente.",
   "cloud.signInDocumentTitle": "Entrar · Delino Gateway Cloud",
-  "cloud.storageBlocked": "Seu navegador bloqueia o armazenamento deste site. Permita-o e recarregue a página.",
+  "cloud.storageBlocked": "Seu navegador está bloqueando o armazenamento deste site. Permita-o e recarregue a página.",
   "cloud.signInNotConfigured": "O login não está configurado nesta build.",
   "cloud.signInNotStarted": "Não foi possível iniciar o login. Verifique sua conexão e tente novamente.",
   "cloud.signInTitle": "Entrar no Delino Gateway Cloud",
