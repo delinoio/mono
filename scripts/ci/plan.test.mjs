@@ -1753,6 +1753,8 @@ test("console, control plane and agent paths select the real API suite", () => {
     "cmds/ownsand-guest/guest/exec.go",
     "go/ownsand/client.go",
     "go/uuidv7/uuidv7.go",
+    "go/sandrun/client.go",
+    "protos/delino/sandrun/v1/work.pb.go",
     "internal/procgroup/procgroup.go",
     ".github/workflows/ci-e2e.yml",
     "go.mod",
@@ -1766,7 +1768,6 @@ test("console, control plane and agent paths select the real API suite", () => {
     "servers/sandrun-api/internal/api/work.go",
     "cmds/ownsandbox/main.go",
     "go/byoa/agent/find.go",
-    "go/sandrun/client.go",
     "docs/project-ownsand.md",
     "patches/README.md",
   ]) {
@@ -1782,6 +1783,45 @@ test("the real API suite selection covers the packages of the OwnSand console", 
     const dependency = packages.find((entry) => entry.manifest.name === name);
     assert.ok(isE2eApiInput(`${dependency.dir}/package.json`), dependency.dir);
   }
+});
+
+// The repository directories of the Go packages that `entries` and their
+// imports use. The scan reads the source text, so it also follows the imports
+// of files for other platforms and needs no Go toolchain.
+function goImportClosure(entries) {
+  const directories = new Set(entries);
+  for (const directory of directories) {
+    const testsToo = directory === "servers/ownsand-api/e2e";
+    for (const name of readdirSync(join(root, directory))) {
+      if (!name.endsWith(".go")) continue;
+      if (!testsToo && name.endsWith("_test.go")) continue;
+      const source = readFileSync(join(root, directory, name), "utf8");
+      for (const [, imported] of source.matchAll(
+        /^(?:import)?\s*(?:[\w.]+\s+)?"github\.com\/delinoio\/mono\/([^"]+)"$/gm,
+      ))
+        directories.add(imported);
+    }
+  }
+  return [...directories];
+}
+
+test("the real API suite selection covers the Go packages that it builds", () => {
+  const commands = [
+    "servers/ownsand-api/cmd/ownsand-api",
+    "cmds/ownsand-agent",
+    "cmds/ownsand-guest",
+    "cmds/delino",
+  ];
+  const harness = readFileSync(
+    join(root, "servers/ownsand-api/e2e/harness_test.go"),
+    "utf8",
+  );
+  for (const command of commands)
+    assert.ok(harness.includes(`"./${command}"`), command);
+  const directories = goImportClosure(["servers/ownsand-api/e2e", ...commands]);
+  assert.ok(directories.includes("go/sandrun"));
+  for (const directory of directories)
+    assert.ok(isE2eApiInput(`${directory}/example.go`), directory);
 });
 
 function assertE2eWorkspacePackages(packages, plannerPackages) {

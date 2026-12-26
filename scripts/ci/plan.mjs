@@ -218,6 +218,8 @@ const e2eApiDirectories = [
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
   "go/ownsand/",
+  // The CLI has the `delino sandrun` commands, which use the SandRun client.
+  "go/sandrun/",
   "go/uuidv7/",
   "internal/",
   "packages/delino-auth/",
@@ -225,6 +227,7 @@ const e2eApiDirectories = [
   "packages/delino-ui/",
   "protos/delino/accounts/",
   "protos/delino/ownsand/",
+  "protos/delino/sandrun/",
   "servers/internal/",
   "servers/ownsand-api/",
 ];
