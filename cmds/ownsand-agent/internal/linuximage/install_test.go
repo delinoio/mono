@@ -207,6 +207,39 @@ func TestPreserveLocalImageAndRespectBuildLock(t *testing.T) {
 	}
 }
 
+func TestReuseLinkedOperatorImage(t *testing.T) {
+	cfg := state(t)
+	dir := t.TempDir()
+	cfg.LinuxKernel = filepath.Join(dir, kernelName)
+	cfg.LinuxRootfs = filepath.Join(dir, rootName)
+	for _, path := range []string{cfg.LinuxKernel, cfg.LinuxRootfs} {
+		if err := os.WriteFile(path+".local", []byte("local"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Base(path)+".local", path); err != nil {
+			if runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission) {
+				t.Skip("creating symbolic links requires permission on Windows")
+			}
+			t.Fatal(err)
+		}
+	}
+	log := slog.New(slog.DiscardHandler)
+	if err := Ensure(t.Context(), cfg, log); err != nil || !Ready(cfg) {
+		t.Fatalf("cannot reuse linked image: %v", err)
+	}
+	if err := os.Remove(cfg.LinuxRootfs + ".local"); err != nil {
+		t.Fatal(err)
+	}
+	if Ready(cfg) || Ensure(t.Context(), cfg, log) == nil {
+		t.Fatal("accepted a dangling root file system link")
+	}
+	for _, path := range []string{cfg.LinuxKernel, cfg.LinuxRootfs} {
+		if target, err := os.Readlink(path); err != nil || target != filepath.Base(path)+".local" {
+			t.Fatalf("changed operator link %s: %q, %v", path, target, err)
+		}
+	}
+}
+
 func TestCheckDeviceUnderEnrollmentLock(t *testing.T) {
 	cfg := state(t)
 	st, err := store.Open(cfg.StateDir)

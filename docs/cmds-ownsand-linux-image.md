@@ -18,7 +18,7 @@ The agent reads `https://releases.delino.io/ownsand-agent/images/linux/v1/<arch>
 
 ## Storage
 
-The service uses the protected agent state directory. The enrollment lock excludes removal and reset. Requests from the local service recheck the device ID after acquiring this lock. The Linux image lock serializes installation. The agent creates a private sibling staging directory, downloads both files, verifies them, syncs the files and publishes the pair with one directory rename to `images/linux`. A retry clears the abandoned staging directory. Existing operator images take precedence. If a path override is incomplete, or the destination contains an incomplete user image, the operator must repair or move that image first. Installation never refreshes a live pair underneath a running sandbox.
+The service uses the protected agent state directory. The enrollment lock excludes removal and reset. Requests from the local service recheck the device ID after acquiring this lock. The Linux image lock serializes installation. The agent creates a private sibling staging directory, downloads both files, verifies them, syncs the files and publishes the pair with one directory rename to `images/linux`. A retry clears the abandoned staging directory. Existing operator images take precedence. The readiness check follows symbolic links to nonempty regular files. A dangling link leaves the image incomplete. Installation never replaces these links. If a path override is incomplete, or the destination contains an incomplete user image, the operator must repair or move that image first. Installation never refreshes a live pair underneath a running sandbox.
 
 ## Security
 

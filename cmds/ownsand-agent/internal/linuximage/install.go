@@ -45,7 +45,8 @@ func newInstaller(keys []ed25519.PublicKey) installer {
 }
 
 func present(path string) bool {
-	info, err := os.Lstat(path)
+	// Match the VM runtimes when reading an operator-provided image.
+	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
