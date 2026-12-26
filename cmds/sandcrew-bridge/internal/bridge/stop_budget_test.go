@@ -17,7 +17,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
-	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
+	acp "github.com/delinoio/mono/go/byoa/acp/wire"
 )
 
 // virtualStopTimer replaces Config.StopTimer. It records each requested

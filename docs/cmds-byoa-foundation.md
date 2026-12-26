@@ -2,14 +2,16 @@
 
 ## Scope
 
-This contract owns the component `byoa-command` of [`byoa`](project-byoa.md) at `oss/byoa/` (Apache-2.0):
+This contract owns the component `byoa-command` of [`byoa`](project-byoa.md) (Apache-2.0):
 
-- `oss/byoa/cmd/byoa/`: the command `byoa`.
-- `oss/byoa/serve/`: the server of the [protocol](protos-byoa-contract.md) and the policy of the host application.
-- `oss/byoa/agent/`: the `Driver` interface, `Execution`, the search for programs, processes, the shared connection pool and JSON-RPC.
-- `oss/byoa/codex/`, `oss/byoa/claude/` and `oss/byoa/acp/`: the drivers.
-- `oss/byoa/acp/wire/`: ACP messages and a JSON-RPC client for programs that own the agent process.
-- `oss/byoa/internal/fakeagent/`: the fake agents of the tests.
+- `cmds/byoa/`: the command `byoa`.
+- `go/byoa/serve/`: the server of the [protocol](protos-byoa-contract.md) and the policy of the host application.
+- `go/byoa/agent/`: the `Driver` interface, `Execution`, the search for programs, processes, the shared connection pool and JSON-RPC.
+- `go/byoa/codex/`, `go/byoa/claude/` and `go/byoa/acp/`: the drivers.
+- `go/byoa/acp/wire/`: ACP messages and a JSON-RPC client for programs that own the agent process.
+- `go/byoa/byoatest/`: the fake agents of the tests. The tests of the command also use them, so the package is not in an `internal/` directory.
+
+The Go packages are under `go/` because external users import them (see the [workflow contract](repository-workflow-contract.md#public-go-packages)). Their import path was `github.com/delinoio/mono/oss/byoa/<package>` in the release `byoa@0.1.0`.
 
 ## Runtime and Language
 
@@ -116,15 +118,15 @@ The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the
 
 ## Build and Test
 
-- `go test -race ./oss/byoa/...` runs all tests. The test binaries act as fake agents, so the tests need no installed agent, login or network.
+- `go test -race ./go/byoa/... ./cmds/byoa/...` runs all tests. The test binaries act as fake agents, so the tests need no installed agent, login or network.
 - Before a change of a driver or of a minimum version, check the real agent through `byoa serve --stdio`: a rejected, a permitted and an automatic action, a cancellation, a continued session, an unknown session and an unknown model. Record the agent versions in the pull request. CI does not do this check, because it needs the login of a user.
 
 ## Release
 
-- `oss/byoa/cmd/byoa/package.json` is the release-only workspace package `byoa`. A changeset that names `byoa` selects the command for the [deployment workflow](repository-workflow-contract.md#binary-releases), which publishes the GitHub Release `byoa@<version>`.
+- `cmds/byoa/package.json` is the release-only workspace package `byoa`. A changeset that names `byoa` selects the command for the [deployment workflow](repository-workflow-contract.md#binary-releases), which publishes the GitHub Release `byoa@<version>`.
 - The release has the bare executables `byoa-<GOOS>-<GOARCH>` (`.exe` for Windows) for Linux, macOS and Windows on `amd64` and `arm64`, `LICENSE`, `NOTICE`, `GO-LICENSE`, `THIRD-PARTY-LICENSES.txt` and `SHA256SUMS`. The workflow signs and notarizes the macOS executables. The Windows executables have no signature.
 - The release uses the credentials of the `releases` environment and needs no other secret.
-- The build sets the version in `oss/byoa/cmd/byoa/internal/version`. It fails when `byoa version` prints anything else.
+- The build sets the version in `cmds/byoa/internal/version`. It fails when `byoa version` prints anything else.
 - An application that contains `byoa` must also ship these license files.
 - The first release ends the draft state of the [protocol](protos-byoa-contract.md#scope).
 
@@ -138,7 +140,7 @@ The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the
 
 - Update the [project index](project-byoa.md) when an agent, a login or the security boundary changes.
 - Update the [protocol contract](protos-byoa-contract.md) in the same change as a message.
-- Update `oss/byoa/README.md` when a command, a flag or a minimum version changes.
+- Update `cmds/byoa/README.md` when a command, a flag or a minimum version changes.
 
 ## References
 

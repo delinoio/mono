@@ -16,7 +16,7 @@ const repositoryRoot = fileURLToPath(new URL("../../", import.meta.url));
 const binariesDir = fileURLToPath(
   new URL("./src-tauri/binaries/", import.meta.url),
 );
-const commandPackage = "./oss/byoa/cmd/byoa";
+const commandPackage = "./cmds/byoa";
 
 // Debian and RPM packages install a sidecar in /usr/bin. This name keeps the
 // name `byoa` free for a separate installation of the command. Keep it equal
@@ -62,7 +62,7 @@ function run(command, args, options) {
 // The license texts that a distribution of `byoa` must contain: its own, the
 // one of the Go toolchain and those of the linked modules.
 function licenses(env) {
-  const byoa = join(repositoryRoot, "oss/byoa");
+  const byoa = join(repositoryRoot, commandPackage);
   const modules = run(
     "go",
     [
