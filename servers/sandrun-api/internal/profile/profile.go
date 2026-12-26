@@ -233,9 +233,6 @@ func Scan(row pgx.Row) (*Profile, error) {
 	return &p, nil
 }
 
-// Columns is the column list that Scan reads, for joins of later layers.
-const Columns = profileColumns
-
 // Get loads a profile of the organization (not_found otherwise).
 func (ps *Profiles) Get(ctx context.Context, q db.Querier, orgID, id string) (*Profile, error) {
 	p, err := Scan(q.QueryRow(ctx, "SELECT "+profileColumns+" FROM runner_profiles WHERE organization_id = $1 AND runner_profile_id = $2", orgID, id))

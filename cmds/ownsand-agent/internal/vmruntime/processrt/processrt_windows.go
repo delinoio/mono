@@ -22,13 +22,11 @@ var (
 
 var hostGuestOS, hostBaseImage = ownsandv1.GuestOs_GUEST_OS_WINDOWS, ownsandv1.BaseImage_BASE_IMAGE_WINDOWS
 
-// descendantGroups and signalGroupID exist only so that this package
-// compiles on Windows, where New fails before any lifecycle call.
+// descendantGroups exists only so that this package compiles on Windows, where
+// New fails before any lifecycle call.
 func descendantGroups(context.Context, int, func(context.Context) ([]process, error)) ([]int, error) {
 	return nil, errors.ErrUnsupported
 }
-
-func signalGroupID(int, syscall.Signal) error { return errors.ErrUnsupported }
 
 func signalSandboxGroups([]process, int, []int, syscall.Signal) error { return errors.ErrUnsupported }
 

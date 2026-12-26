@@ -32,10 +32,6 @@ const outboundQueue = 256
 // after the wait instead of blocking the caller for ever.
 const DefaultQueueFullWait = 5 * time.Second
 
-// ErrNoChannel reports a device without a current agent channel on this
-// instance.
-var ErrNoChannel = errors.New("the device has no agent channel on this instance")
-
 // ErrQueueFull is the close cause of a channel whose outbound queue stayed
 // full for the queue-full wait: the agent does not read its channel.
 var ErrQueueFull = errors.New("the agent channel closed because its outbound queue stayed full")
