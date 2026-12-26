@@ -63,7 +63,7 @@ export const tabs: Section[] = [
     id: Tab.Inbox,
     title: "nav.inbox",
     product: Product.Crew,
-    intro: "sessions.kpi.needsInput",
+    intro: "inbox.intro",
   },
 ];
 const statusKey = ["sand-status"];

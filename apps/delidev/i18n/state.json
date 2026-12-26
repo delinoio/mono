@@ -77,7 +77,6 @@
     "messages/chat.composer.stop": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
     "messages/chat.composer.send": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
     "messages/chat.options.permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
-    "messages/sessions.kpi.needsInput": "aecc044c7725a6555114285dc28fe2d1cb229b6cf62ab032e9b4babbac23ffa5",
     "messages/enum.workloadKind.githubJob": "b07f47374fba68c650e082f7e23639f9a067ec2fa66b3c5ad5a8f57e84e35e0e",
     "messages/enum.workloadKind.agentSession": "da3d3fb8f5983aa4a93c71fb29e22a58a9f1fbcf2b15bb11ca32eff3d7630d9f",
     "messages/enum.workloadKind.devSession": "804ba7544cc740e8c7511629167e8972b47e39b82aab23266fab9fa5f92fda70",
@@ -124,7 +123,8 @@
     "messages/nav.inbox": "94835ea2fcf775cd77cb9c9cee01b5cbd9bc515467aab1215f48a5ade9ca5274",
     "messages/inbox.empty": "976d77d2e4b40d3f0be6d9e42c33ad07d9dea3340bb3c243d11851ae807568be",
     "messages/console.open": "1715133392c906cbef04bfe5593d762ca8eed4a1ef38b956a397e2ff2291352b",
-    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd"
+    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd",
+    "messages/inbox.intro": "79f7701dc5ac1ef2fd00531e62baea139ff43f6caee154c0759a681bd01c770b"
   },
   "ja": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -204,7 +204,6 @@
     "messages/chat.composer.stop": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
     "messages/chat.composer.send": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
     "messages/chat.options.permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
-    "messages/sessions.kpi.needsInput": "aecc044c7725a6555114285dc28fe2d1cb229b6cf62ab032e9b4babbac23ffa5",
     "messages/enum.workloadKind.githubJob": "b07f47374fba68c650e082f7e23639f9a067ec2fa66b3c5ad5a8f57e84e35e0e",
     "messages/enum.workloadKind.agentSession": "da3d3fb8f5983aa4a93c71fb29e22a58a9f1fbcf2b15bb11ca32eff3d7630d9f",
     "messages/enum.workloadKind.devSession": "804ba7544cc740e8c7511629167e8972b47e39b82aab23266fab9fa5f92fda70",
@@ -251,7 +250,8 @@
     "messages/nav.inbox": "94835ea2fcf775cd77cb9c9cee01b5cbd9bc515467aab1215f48a5ade9ca5274",
     "messages/inbox.empty": "976d77d2e4b40d3f0be6d9e42c33ad07d9dea3340bb3c243d11851ae807568be",
     "messages/console.open": "1715133392c906cbef04bfe5593d762ca8eed4a1ef38b956a397e2ff2291352b",
-    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd"
+    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd",
+    "messages/inbox.intro": "79f7701dc5ac1ef2fd00531e62baea139ff43f6caee154c0759a681bd01c770b"
   },
   "zh-Hans": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -331,7 +331,6 @@
     "messages/chat.composer.stop": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
     "messages/chat.composer.send": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
     "messages/chat.options.permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
-    "messages/sessions.kpi.needsInput": "aecc044c7725a6555114285dc28fe2d1cb229b6cf62ab032e9b4babbac23ffa5",
     "messages/enum.workloadKind.githubJob": "b07f47374fba68c650e082f7e23639f9a067ec2fa66b3c5ad5a8f57e84e35e0e",
     "messages/enum.workloadKind.agentSession": "da3d3fb8f5983aa4a93c71fb29e22a58a9f1fbcf2b15bb11ca32eff3d7630d9f",
     "messages/enum.workloadKind.devSession": "804ba7544cc740e8c7511629167e8972b47e39b82aab23266fab9fa5f92fda70",
@@ -378,7 +377,8 @@
     "messages/nav.inbox": "94835ea2fcf775cd77cb9c9cee01b5cbd9bc515467aab1215f48a5ade9ca5274",
     "messages/inbox.empty": "976d77d2e4b40d3f0be6d9e42c33ad07d9dea3340bb3c243d11851ae807568be",
     "messages/console.open": "1715133392c906cbef04bfe5593d762ca8eed4a1ef38b956a397e2ff2291352b",
-    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd"
+    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd",
+    "messages/inbox.intro": "79f7701dc5ac1ef2fd00531e62baea139ff43f6caee154c0759a681bd01c770b"
   },
   "es": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -458,7 +458,6 @@
     "messages/chat.composer.stop": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
     "messages/chat.composer.send": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
     "messages/chat.options.permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
-    "messages/sessions.kpi.needsInput": "aecc044c7725a6555114285dc28fe2d1cb229b6cf62ab032e9b4babbac23ffa5",
     "messages/enum.workloadKind.githubJob": "b07f47374fba68c650e082f7e23639f9a067ec2fa66b3c5ad5a8f57e84e35e0e",
     "messages/enum.workloadKind.agentSession": "da3d3fb8f5983aa4a93c71fb29e22a58a9f1fbcf2b15bb11ca32eff3d7630d9f",
     "messages/enum.workloadKind.devSession": "804ba7544cc740e8c7511629167e8972b47e39b82aab23266fab9fa5f92fda70",
@@ -505,7 +504,8 @@
     "messages/nav.inbox": "94835ea2fcf775cd77cb9c9cee01b5cbd9bc515467aab1215f48a5ade9ca5274",
     "messages/inbox.empty": "976d77d2e4b40d3f0be6d9e42c33ad07d9dea3340bb3c243d11851ae807568be",
     "messages/console.open": "1715133392c906cbef04bfe5593d762ca8eed4a1ef38b956a397e2ff2291352b",
-    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd"
+    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd",
+    "messages/inbox.intro": "79f7701dc5ac1ef2fd00531e62baea139ff43f6caee154c0759a681bd01c770b"
   },
   "fr": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -585,7 +585,6 @@
     "messages/chat.composer.stop": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
     "messages/chat.composer.send": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
     "messages/chat.options.permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
-    "messages/sessions.kpi.needsInput": "aecc044c7725a6555114285dc28fe2d1cb229b6cf62ab032e9b4babbac23ffa5",
     "messages/enum.workloadKind.githubJob": "b07f47374fba68c650e082f7e23639f9a067ec2fa66b3c5ad5a8f57e84e35e0e",
     "messages/enum.workloadKind.agentSession": "da3d3fb8f5983aa4a93c71fb29e22a58a9f1fbcf2b15bb11ca32eff3d7630d9f",
     "messages/enum.workloadKind.devSession": "804ba7544cc740e8c7511629167e8972b47e39b82aab23266fab9fa5f92fda70",
@@ -632,7 +631,8 @@
     "messages/nav.inbox": "94835ea2fcf775cd77cb9c9cee01b5cbd9bc515467aab1215f48a5ade9ca5274",
     "messages/inbox.empty": "976d77d2e4b40d3f0be6d9e42c33ad07d9dea3340bb3c243d11851ae807568be",
     "messages/console.open": "1715133392c906cbef04bfe5593d762ca8eed4a1ef38b956a397e2ff2291352b",
-    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd"
+    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd",
+    "messages/inbox.intro": "79f7701dc5ac1ef2fd00531e62baea139ff43f6caee154c0759a681bd01c770b"
   },
   "de": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -712,7 +712,6 @@
     "messages/chat.composer.stop": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
     "messages/chat.composer.send": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
     "messages/chat.options.permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
-    "messages/sessions.kpi.needsInput": "aecc044c7725a6555114285dc28fe2d1cb229b6cf62ab032e9b4babbac23ffa5",
     "messages/enum.workloadKind.githubJob": "b07f47374fba68c650e082f7e23639f9a067ec2fa66b3c5ad5a8f57e84e35e0e",
     "messages/enum.workloadKind.agentSession": "da3d3fb8f5983aa4a93c71fb29e22a58a9f1fbcf2b15bb11ca32eff3d7630d9f",
     "messages/enum.workloadKind.devSession": "804ba7544cc740e8c7511629167e8972b47e39b82aab23266fab9fa5f92fda70",
@@ -759,7 +758,8 @@
     "messages/nav.inbox": "94835ea2fcf775cd77cb9c9cee01b5cbd9bc515467aab1215f48a5ade9ca5274",
     "messages/inbox.empty": "976d77d2e4b40d3f0be6d9e42c33ad07d9dea3340bb3c243d11851ae807568be",
     "messages/console.open": "1715133392c906cbef04bfe5593d762ca8eed4a1ef38b956a397e2ff2291352b",
-    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd"
+    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd",
+    "messages/inbox.intro": "79f7701dc5ac1ef2fd00531e62baea139ff43f6caee154c0759a681bd01c770b"
   },
   "pt-BR": {
     "messages/app.language": "a4fe65264ef7dbb38d104b1e81eb3350f3142f3d16f32bdec39b1d9b42c1b8d1",
@@ -839,7 +839,6 @@
     "messages/chat.composer.stop": "cae7d57bc067a514b8e34c9589631a95c7dc051638ddd2a190773269279a99df",
     "messages/chat.composer.send": "f6f4688ff23d50c67053963c251fa0ce64a925cf283537cf066b1f362cb9b778",
     "messages/chat.options.permissions": "abccc78cc93c07931feccfbd0665c003373b48334fd8d4cf5c6d0c714e68f26e",
-    "messages/sessions.kpi.needsInput": "aecc044c7725a6555114285dc28fe2d1cb229b6cf62ab032e9b4babbac23ffa5",
     "messages/enum.workloadKind.githubJob": "b07f47374fba68c650e082f7e23639f9a067ec2fa66b3c5ad5a8f57e84e35e0e",
     "messages/enum.workloadKind.agentSession": "da3d3fb8f5983aa4a93c71fb29e22a58a9f1fbcf2b15bb11ca32eff3d7630d9f",
     "messages/enum.workloadKind.devSession": "804ba7544cc740e8c7511629167e8972b47e39b82aab23266fab9fa5f92fda70",
@@ -886,6 +885,7 @@
     "messages/nav.inbox": "94835ea2fcf775cd77cb9c9cee01b5cbd9bc515467aab1215f48a5ade9ca5274",
     "messages/inbox.empty": "976d77d2e4b40d3f0be6d9e42c33ad07d9dea3340bb3c243d11851ae807568be",
     "messages/console.open": "1715133392c906cbef04bfe5593d762ca8eed4a1ef38b956a397e2ff2291352b",
-    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd"
+    "messages/auth.verify": "62479da5c69ec4d930aef01d66e78b37c6f216f05d1922b2fbf0cc3832172acd",
+    "messages/inbox.intro": "79f7701dc5ac1ef2fd00531e62baea139ff43f6caee154c0759a681bd01c770b"
   }
 }
