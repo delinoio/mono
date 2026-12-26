@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -331,5 +332,126 @@ func TestWindowLatchRetention(t *testing.T) {
 	w.purge(end.Add(31 * 24 * time.Hour))
 	if len(w.Active) != 0 || len(w.Ends) != 0 {
 		t.Fatal("kept an expired window latch", w.Active, w.Ends)
+	}
+}
+
+// incidentIDs returns the event IDs of the incident deliveries for a scope.
+func incidentIDs(s *State, scope string) []string {
+	var ids []string
+	for _, d := range s.Workspaces["tenant"].Deliveries {
+		if d.Event.Scope == scope {
+			ids = append(ids, d.Event.ID)
+		}
+	}
+	return ids
+}
+
+// deliverAll acknowledges every due delivery and returns the sent events.
+func deliverAll(s *State, at time.Time) []Event {
+	var events []Event
+	for {
+		j, ok := s.Claim(at)
+		if !ok {
+			return events
+		}
+		events = append(events, j.Event)
+		s.Finish(j, true, at)
+	}
+}
+
+func openIncident(t *testing.T) (*State, Sample) {
+	t.Helper()
+	s := setup(t, Rule{Name: "down", Kind: Incident, Threshold: 2})
+	v := Sample{Workspace: "tenant", Provider: "upstream", Model: "m", Failed: true}
+	s.Observe(v, now)
+	s.Observe(v, now.Add(time.Second))
+	return s, v
+}
+
+func TestOpenIncidentAnnouncedOnce(t *testing.T) {
+	s, v := openIncident(t)
+	acknowledged := now.Add(3 * time.Minute)
+	first := deliverAll(s, acknowledged)
+	if len(first) != 1 {
+		t.Fatal("missing incident", first)
+	}
+	later := []time.Duration{30 * 24 * time.Hour, 30*24*time.Hour + time.Hour}
+	for hour := time.Hour; hour <= 31*24*time.Hour; hour += time.Hour {
+		later = append(later, hour)
+	}
+	slices.Sort(later)
+	for _, after := range later {
+		at := acknowledged.Add(after)
+		s.Observe(v, at)
+		// The state is durable JSON between two passes.
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s = &State{}
+		if err := json.Unmarshal(raw, s); err != nil {
+			t.Fatal(err)
+		}
+		if sent := deliverAll(s, at); len(sent) != 0 {
+			t.Fatal("announced the open incident again after", after, sent)
+		}
+	}
+	if ids := incidentIDs(s, "upstream/m"); len(ids) != 0 {
+		t.Fatal("kept or recreated the acknowledged delivery", ids)
+	}
+
+	// Another model has its own incident.
+	other := v
+	other.Model = "n"
+	at := acknowledged.Add(32 * 24 * time.Hour)
+	s.Observe(other, at)
+	s.Observe(other, at)
+	s.Observe(v, at)
+	if sent := deliverAll(s, at); len(sent) != 1 || sent[0].Scope != "upstream/n" {
+		t.Fatal("separate scope", sent)
+	}
+
+	// A failure after a recovery is a new incident.
+	v.Failed = false
+	s.Observe(v, at.Add(time.Minute))
+	v.Failed = true
+	reopened := at.Add(2 * time.Hour)
+	for i := range 3 {
+		s.Observe(v, reopened.Add(time.Duration(i)*time.Second))
+	}
+	sent := deliverAll(s, reopened.Add(time.Minute))
+	if len(sent) != 1 || sent[0].Scope != "upstream/m" || !sent[0].Start.Equal(reopened) || sent[0].ID == first[0].ID {
+		t.Fatal("reopened incident", sent)
+	}
+	// Only the open incidents of m and n stay announced.
+	s.Claim(reopened.Add(2 * time.Hour))
+	if got := s.Workspaces["tenant"].Announced; len(got) != 2 {
+		t.Fatal("kept the announcement of a recovered incident", got)
+	}
+}
+
+func TestAnnouncementBackfill(t *testing.T) {
+	s, v := openIncident(t)
+	acknowledged := now.Add(time.Minute)
+	if len(deliverAll(s, acknowledged)) != 1 {
+		t.Fatal("missing incident")
+	}
+	// State from an older version has no announcements.
+	s.Workspaces["tenant"].Announced = nil
+	at := acknowledged.Add(31 * 24 * time.Hour)
+	s.Observe(v, at)
+	if sent := deliverAll(s, at); len(sent) != 0 {
+		t.Fatal("announced an older incident again", sent)
+	}
+}
+
+func TestPendingDeliveryKeepsID(t *testing.T) {
+	s, v := openIncident(t)
+	ids := incidentIDs(s, "upstream/m")
+	at := now.Add(31 * 24 * time.Hour)
+	s.Observe(v, at)
+	sent := deliverAll(s, at)
+	if len(sent) != 1 || len(ids) != 1 || sent[0].ID != ids[0] {
+		t.Fatal("lost or replaced the pending delivery", ids, sent)
 	}
 }

@@ -571,6 +571,8 @@ The gateway queries the [Costs API](https://platform.openai.com/docs/api-referen
 
 Register `WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. Use an HTTPS URL and at least 32 bytes of secret material. In `monitor.configure`, supply `Rules` with a unique `Name`, `Kind`, `Destination`, `Threshold` and `MaxAttempts` (1–20). Use `budget` for a positive percentage up to 100, `retirement` for days remaining or `incident` for consecutive failures. Days and failure counts must be positive integers.
 
+An `incident` rule with a `Destination` raises one webhook event for each open incident of a provider and model. Later failed requests in the same incident raise no new event, also after the gateway removes the delivery record. A failure after a recovery starts a new incident.
+
 `monitor.configure` replaces the complete configuration. Read it first with `monitor.get`, and include the existing `Rules` and `Publish` entries that you want to keep. The examples below contain only the new rules.
 
 To record alerts without a webhook, omit `Destination` and `MaxAttempts`. The gateway makes no outbound call for such a rule. Read its alerts with `monitor.get` in `Alerts`, each with the `Event` and the `Recorded` time. The gateway keeps an alert for 30 days and at most the 1,000 newest alerts per workspace.

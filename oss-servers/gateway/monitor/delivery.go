@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,6 +34,45 @@ type Delivery struct {
 	Held         bool
 	Acknowledged time.Time `json:",omitzero"`
 	Lease        string    `json:",omitempty"`
+}
+
+// Announcement records that a rule raised the webhook event of an incident. It
+// stays while the incident is open. The delivery record cannot keep this fact,
+// because retention removes that record also when the incident continues.
+type Announcement struct {
+	Rule, Destination, Scope string
+	Start                    time.Time
+}
+
+func announcement(e Event) Announcement {
+	return Announcement{Rule: e.Rule.Name, Destination: e.Rule.Destination, Scope: e.Scope, Start: e.Start}
+}
+
+func (a Announcement) same(b Announcement) bool {
+	return a.Rule == b.Rule && a.Destination == b.Destination && a.Scope == b.Scope && a.Start.Equal(b.Start)
+}
+
+func (w *Workspace) announced(e Event) bool {
+	return slices.ContainsFunc(w.Announced, announcement(e).same)
+}
+
+func (w *Workspace) announce(e Event) {
+	if e.Rule.Kind == Incident && !w.announced(e) {
+		w.Announced = append(w.Announced, announcement(e))
+	}
+}
+
+// purgeAnnouncements forgets the incidents that are no longer open. A later
+// failure starts a new incident with a new Start.
+func (w *Workspace) purgeAnnouncements() {
+	w.Announced = slices.DeleteFunc(w.Announced, func(a Announcement) bool {
+		for _, s := range w.Services {
+			if s.Failures > 0 && len(s.Incidents) > 0 && incidentScope(s.Provider, s.Model) == a.Scope && s.Incidents[len(s.Incidents)-1].Started.Equal(a.Start) {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 type endpoint struct {
@@ -81,8 +121,12 @@ func (w *Workspace) enqueue(rule Rule, e Event, now time.Time) {
 		}
 	}
 	e.Rule = rule
+	if rule.Kind == Incident && w.announced(e) {
+		return
+	}
 	e.ID = uuid.Must(uuid.NewV7()).String()
 	w.Deliveries = append(w.Deliveries, Delivery{Event: e, Next: now})
+	w.announce(e)
 }
 
 // Stop enqueues a request for a registered runtime. HTTP success is delivery

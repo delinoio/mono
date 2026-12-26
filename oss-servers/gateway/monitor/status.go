@@ -49,6 +49,9 @@ type Status struct {
 	Availability map[string]float64
 }
 
+// incidentScope is the Scope of the incident events of a service.
+func incidentScope(provider, model string) string { return provider + "/" + model }
+
 // Prefix the provider length to avoid ambiguous names and JSONB-incompatible
 // NUL separators in durable state.
 func serviceID(provider, model string) string {
@@ -83,7 +86,7 @@ func (w *Workspace) health(v Sample, now time.Time) {
 	o := service.Incidents[len(service.Incidents)-1]
 	for _, r := range w.Config.Rules {
 		if r.Kind == Incident && float64(service.Failures) >= r.Threshold {
-			w.enqueue(r, Event{Workspace: v.Workspace, Scope: v.Provider + "/" + v.Model, Start: o.Started, Observed: float64(service.Failures)}, now)
+			w.enqueue(r, Event{Workspace: v.Workspace, Scope: incidentScope(v.Provider, v.Model), Start: o.Started, Observed: float64(service.Failures)}, now)
 		}
 	}
 }

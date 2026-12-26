@@ -164,6 +164,8 @@ Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspac
 
 Project credential quota, cooldown and block reason from the routing state under the same workspace, provider, account and quota group as dispatch. Show provider and model observations separately from key failures. Keep these diagnostics on authenticated management calls. Public status uses only the configured publication fields.
 
+An `incident` rule with a `Destination` raises one webhook event, with one event ID, for each open incident of a provider and model. Keep this fact apart from the delivery record until the incident recovers, so that delivery retention cannot announce an open incident again.
+
 The rule kinds `pool`, `credential` and `renewal` watch owned accounts and pools, with and without a `Destination`. A renewal and an expiry alert once for each date.
 
 A monitoring rule without a `Destination` records its alerts in the workspace and never makes an outbound call. It cannot set `MaxAttempts`. Keep each alert for 30 days and at most the 1,000 newest alerts per workspace. Return them in `Alerts` of `monitor.get`, apart from webhook `Deliveries`. A destination always names an endpoint that the installation operator registered, never a URL.

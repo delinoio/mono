@@ -108,8 +108,10 @@ type Workspace struct {
 	History    map[string]map[int64]*Stats
 	Services   map[string]*Service
 	Deliveries []Delivery
-	Alerts     []Alert `json:",omitempty"`
-	Active     map[string]bool
+	// Announced lists the open incidents that already have a webhook event.
+	Announced []Announcement `json:",omitempty"`
+	Alerts    []Alert        `json:",omitempty"`
+	Active    map[string]bool
 	// Ends records the end of the bounded window that an active latch belongs
 	// to. Purge drops such a latch after the window leaves history retention.
 	Ends      map[string]time.Time `json:",omitempty"`
@@ -436,10 +438,14 @@ func (w *Workspace) purge(now time.Time) {
 	}
 	kept := w.Deliveries[:0]
 	for _, d := range w.Deliveries {
+		// State from an older version has deliveries without an announcement.
+		// Record it before the delivery can leave.
+		w.announce(d.Event)
 		if d.Acknowledged.IsZero() || !d.Acknowledged.Before(cutoff) {
 			kept = append(kept, d)
 		}
 	}
 	w.Deliveries = kept
+	w.purgeAnnouncements()
 	w.purgeAlerts(cutoff)
 }
