@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { AccountStatus } from "../accounts";
 import {
   asArray,
@@ -877,11 +877,16 @@ export function ModelsPage({
   const [comparing, setComparing] = useState(false);
   const [compareError, setCompareError] = useState("");
 
-  // Retirements state
+  // Retirements state. The rows keep the provider they were loaded for, so
+  // that rows of another provider filter are never shown.
   const [days, setDays] = useState("30");
-  const [retirements, setRetirements] = useState<Values[] | null>(null);
+  const [retirements, setRetirements] = useState<{
+    provider: string;
+    rows: Values[];
+  } | null>(null);
   const [retireBusy, setRetireBusy] = useState(false);
   const [retireError, setRetireError] = useState("");
+  const retireRequest = useRef(0);
 
   // Sync status state
   const [syncStatuses, setSyncStatuses] = useState<
@@ -930,8 +935,11 @@ export function ModelsPage({
   }
 
   async function loadRetirements(lookahead = days) {
+    // A later window or provider filter replaces a request that is in flight.
+    const request = ++retireRequest.current;
     setRetireBusy(true);
     setRetireError("");
+    setRetirements(null);
     try {
       const n = Number(lookahead);
       const input: Values = {
@@ -939,11 +947,15 @@ export function ModelsPage({
       };
       if (providerFilter !== "all") input.Provider = providerFilter;
       const res = await execute(session, "model.retirements", input);
-      setRetirements(asArray<Values>(res.data));
+      if (request !== retireRequest.current) return;
+      setRetirements({
+        provider: providerFilter,
+        rows: asArray<Values>(res.data),
+      });
     } catch (error) {
-      setRetireError(friendly(error));
+      if (request === retireRequest.current) setRetireError(friendly(error));
     } finally {
-      setRetireBusy(false);
+      if (request === retireRequest.current) setRetireBusy(false);
     }
   }
 
@@ -978,9 +990,10 @@ export function ModelsPage({
   ]);
 
   useEffect(() => {
-    if (tab === "retirements" && retirements === null && !retireBusy) {
-      void loadRetirements(days);
-    }
+    if (tab === "retirements") void loadRetirements(days);
+  }, [tab, providerFilter]);
+
+  useEffect(() => {
     if (
       tab === "sync" &&
       Object.keys(syncStatuses).length === 0 &&
@@ -1003,6 +1016,9 @@ export function ModelsPage({
       .toLowerCase()
       .includes(query);
   });
+
+  const retireRows =
+    retirements?.provider === providerFilter ? retirements.rows : null;
 
   const allMatchesSelected =
     matches.length > 0 && matches.every((r) => selected.includes(keyOf(r)));
@@ -1301,7 +1317,12 @@ export function ModelsPage({
             <div>
               <h2>{t("models.upcomingRetirements")}</h2>
               <p className="card-subtitle">
-                {t("models.checkScheduledModelRetirementsAnd")}
+                {t("models.checkScheduledModelRetirementsAnd")}{" "}
+                {providerFilter === "all"
+                  ? t("models.showingAllProviders")
+                  : t("models.showingOnlyProvider", {
+                      provider: providerFilter,
+                    })}
               </p>
             </div>
             <div className="row">
@@ -1332,13 +1353,13 @@ export function ModelsPage({
               {retireError}
             </p>
           )}
-          {retireBusy ? (
+          {retireBusy || (!retireRows && !retireError) ? (
             <p className="caption" role="status">
               {t("models.checkingRetirements")}
             </p>
-          ) : retirements && retirements.length > 0 ? (
+          ) : !retireRows ? null : retireRows.length > 0 ? (
             <div className="inset-list">
-              {retirements.map((item, idx) => {
+              {retireRows.map((item, idx) => {
                 const model = asRecord(item.Model ?? item);
                 const aliases = asArray<string>(item.Aliases);
                 return (
@@ -1378,7 +1399,14 @@ export function ModelsPage({
           ) : (
             <EmptyState
               title={t("models.noRetirementsInThisWindow")}
-              description={t("models.noConfiguredModelsAreScheduled", { days })}
+              description={
+                providerFilter === "all"
+                  ? t("models.noConfiguredModelsAreScheduled", { days })
+                  : t("models.noProviderModelsAreScheduled", {
+                      provider: providerFilter,
+                      days,
+                    })
+              }
             />
           )}
         </article>
