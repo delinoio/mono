@@ -2,7 +2,7 @@
 
 ## Scope
 
-The [OwnSand agent](cmds-ownsand-agent-foundation.md) installs one Linux kernel and root file system for the host architecture. This contract owns `cmds/ownsand-agent/internal/linuximage/`, the Linux image signing mode of `release-manifest`, the release scripts in `cmds/ownsand-agent/images/linux/` and `.github/workflows/ownsand-linux-image.yml`.
+The [OwnSand agent](cmds-ownsand-agent-foundation.md) installs one Linux kernel and root file system for the host architecture. This contract owns `cmds/ownsand-agent/internal/linuximage/`, the Linux image signing mode of `release-manifest`, the release scripts in `cmds/ownsand-agent/images/linux/` and the Linux image jobs in [the deployment workflow](repository-workflow-contract.md#run).
 
 ## Runtime and Language
 
@@ -30,7 +30,7 @@ The agent logs image installation, reuse and failure with the architecture. The 
 
 ## Build and Test
 
-Run `go test ./cmds/ownsand-agent/internal/linuximage ./cmds/ownsand-agent/release-manifest ./cmds/ownsand-agent/images/linux`. A maintainer starts the Linux image workflow from main. It publishes no version of the agent. Build and publish before distributing the first installer. Verify a fresh install and boot on each supported hypervisor, then retry after a network interruption. Check that a second request makes no download. A release must carry the corresponding sources and notices in the [license contract](repository-license-contract.md#distribution).
+Run `go test ./cmds/ownsand-agent/internal/linuximage ./cmds/ownsand-agent/release-manifest ./cmds/ownsand-agent/images/linux`. A maintainer runs `gh workflow run deploy.yml --ref main -f ownsand_linux_image_only=true`. This publishes only the Linux image for amd64 and arm64. It leaves pending changesets and the agent version unchanged. Build and publish before distributing the first installer. Verify a fresh install and boot on each supported hypervisor, then retry after a network interruption. Check that a second request makes no download. A release must carry the corresponding sources and notices in the [license contract](repository-license-contract.md#distribution).
 
 ## Dependencies and Integrations
 
