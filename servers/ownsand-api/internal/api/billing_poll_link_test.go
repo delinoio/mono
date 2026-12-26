@@ -259,7 +259,10 @@ func TestBillingPollAdvancesAfterLinkCleanup(t *testing.T) {
 
 func TestBillingPollAheadOfRepeatedLink(t *testing.T) {
 	t.Parallel()
-	f := newLinkAttemptFixture(t, "repeat-link-owner")
+	// Only the explicit poll may read the status feed. The poll at worker
+	// start can read the cursor before the test moves it and apply ALLOWED
+	// before the BLOCKED assertion.
+	f := newLinkAttemptFixture(t, "repeat-link-owner", func(o *app.Options) { o.ManualBillingStatusPoll = true })
 	f.fake.SetAccountStatus(billingAccountA, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, f.env.Clock.Now())
 	if err := f.link(f.org.OwnerClient, billingAccountA); err != nil {
 		t.Fatal(err)
