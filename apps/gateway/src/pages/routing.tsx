@@ -747,7 +747,13 @@ export function ProviderKeysPage({
                                     : null,
                                   tokLeft != null
                                     ? t("routing.quotaTokens", {
-                                        tokens: formatCompactTokens(tokLeft),
+                                        // The compact format shows 0 as
+                                        // unknown, but a counter at 0 is
+                                        // exhausted.
+                                        tokens:
+                                          tokLeft === 0
+                                            ? formatNumber(tokLeft)
+                                            : formatCompactTokens(tokLeft),
                                       })
                                     : null,
                                 ]
