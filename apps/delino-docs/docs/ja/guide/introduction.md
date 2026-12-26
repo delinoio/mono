@@ -72,7 +72,7 @@ Codex や Claude Code などのコーディングエージェントを実行す�
 | コンポーネント                                                     | ライセンス                                  |
 | ------------------------------------------------------------------ | ------------------------------------------- |
 | Delino Gateway                                                     | Apache License 2.0                          |
-| OwnSand CLI、SandRun CLI、各 SDK                                   | Apache License 2.0                          |
+| Delino CLI、各 SDK                                                 | Apache License 2.0                          |
 | BYOA                                                               | Apache License 2.0                          |
 | Web コンソール                                                     | Apache License 2.0                          |
 | ホスト型サーバー                                                   | Functional Source License（`FSL-1.1-ALv2`） |

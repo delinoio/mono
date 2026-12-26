@@ -31,31 +31,31 @@ Alle Runner benötigen Internetzugang. SandRun erstellt jede Sandbox mit ausgehe
 
 ## Vorlage erstellen
 
-Sie benötigen die [OwnSand CLI](/de/guide/ownsand) oder die OwnSand-Konsole sowie einen OwnSand-API-Schlüssel. Die Befehle verwenden ein Debian- oder Ubuntu-Basis-Image.
+Sie benötigen die [Delino CLI](/de/guide/ownsand/cli) oder die OwnSand-Konsole sowie einen OwnSand-API-Schlüssel. Die Befehle verwenden ein Debian- oder Ubuntu-Basis-Image.
 
 1. Erstellen Sie eine Sandbox. Wählen Sie die kleinste ausreichende Datenträgergröße, da ein Runner-Profil keinen kleineren Datenträger als den der Vorlage verwenden kann.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
 2. Installieren Sie die Tools. In diesem Beispiel werden die Tools für C- oder C++-Builds hinzugefügt.
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
+   delino ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
 3. Speichern Sie einen Snapshot und kopieren Sie seine ID. Wiederholen Sie den zweiten Befehl, bis der Status `SNAPSHOT_STATE_READY` lautet.
 
    ```sh
-   ownsand snapshot create <sandbox-id>
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 4. Wenn Sie mehr als ein Gerät für diese Arbeit haben, exportieren Sie den Snapshot. Ohne Export kann nur das Gerät, auf dem sich der Snapshot befindet, Runner daraus starten.
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
    OwnSand berechnet Gebühren für die Speicherung exportierter Snapshots. Ein exportierter Snapshot funktioniert auf Geräten mit demselben Betriebssystem und derselben Architektur.
@@ -63,13 +63,13 @@ Sie benötigen die [OwnSand CLI](/de/guide/ownsand) oder die OwnSand-Konsole sow
 5. Erstellen Sie die Vorlage und kopieren Sie ihre ID aus der Ausgabe:
 
    ```sh
-   ownsand template create --name linux-ci --snapshot <snapshot-id>
+   delino ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
 6. Löschen Sie die Sandbox:
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
 7. Erstellen oder bearbeiten Sie in der SandRun-Konsole ein Runner-Profil. Wählen Sie unter **Quelle** die Option **OwnSand-Vorlage** aus und geben Sie die **Vorlagen-ID** ein.
@@ -89,7 +89,7 @@ Um zwei macOS-Runner gleichzeitig auszuführen, verwenden Sie das Basis-Image al
 
 ## Image aktualisieren
 
-1. Erstellen Sie mit `ownsand sandbox create --template <template-id>` eine Sandbox aus der aktuellen Vorlage.
+1. Erstellen Sie mit `delino ownsand sandbox create --template <template-id>` eine Sandbox aus der aktuellen Vorlage.
 2. Aktualisieren Sie die Tools, speichern Sie einen neuen Snapshot und erstellen Sie eine neue Vorlage.
 3. Ändern Sie die **Vorlagen-ID** im Runner-Profil.
 
@@ -100,7 +100,7 @@ Bereits gestartete Runner behalten das alte Image. Neue Runner verwenden das neu
 SandRun löscht einen Runner, dessen Start fehlschlägt. Sie können ihn daher nicht untersuchen. Testen Sie das Image stattdessen in OwnSand. Erstellen Sie aus der Vorlage eine Sandbox mit denselben Ressourcen wie im Profil und führen Sie die für Ihre Arbeit erforderlichen Befehle aus:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
 Der Befehl gibt den Pfad jedes Tools, die Architektur und den HTTP-Status von GitHub aus. Wenn ein Pfad fehlt, installieren Sie das betreffende Tool.

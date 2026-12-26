@@ -175,7 +175,9 @@ export function ApiKeysPage() {
     <>
       <PageHeader
         title={t("apiKeys.title")}
-        description={t("apiKeys.description", { command: "sandrun mcp" })}
+        description={t("apiKeys.description", {
+          command: "delino sandrun mcp",
+        })}
         action={
           <Button onClick={() => setCreating(true)}>
             {t("apiKeys.create")}
@@ -354,7 +356,7 @@ export function ApiKeysPage() {
         secret={secret}
         hint={t("apiKeys.secretDialog.hint", {
           variable: "SANDRUN_API_KEY",
-          command: "sandrun mcp",
+          command: "delino sandrun mcp",
         })}
         onClose={() => setSecret(undefined)}
       />

@@ -27,7 +27,6 @@ export const releaseOnlyPackageDirs = [
   "cmds/delino",
   "cmds/delino-gateway",
   "cmds/ownsand-agent",
-  "cmds/sandrun",
 ];
 
 // Task single workspace packages: Go packages whose manifests declare

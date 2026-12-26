@@ -51,7 +51,7 @@ OwnSand 组织从一开始就需要结算账户。如果没有结算账户，Own
 大多数任务都可以在控制台中完成，无需使用命令行工具。以下情况需要下载相应工具：
 
 - **OwnSand 设备代理：** 每台运行沙箱的计算机都需要安装。
-- **OwnSand CLI 和 SandRun CLI：** 用于运行脚本、传输文件、使用开发会话和 SandRun 的 MCP 服务器。
+- **Delino CLI：** 用于运行脚本、传输文件、使用开发会话和 SandRun 的 MCP 服务器。
 - **Delino Gateway：** 需要安装在运行网关的服务器上。
 
 [下载](/zh-Hans/guide/getting-started/downloads)页面列出了可下载的文件，并提供了验证、安装、更新和卸载步骤。

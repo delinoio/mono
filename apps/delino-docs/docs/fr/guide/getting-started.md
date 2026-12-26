@@ -51,7 +51,7 @@ Consultez la procédure complète dans [Comptes et facturation](/fr/guide/accoun
 Vous pouvez effectuer la plupart des tâches dans les consoles, sans outil en ligne de commande. Un téléchargement est nécessaire dans les cas suivants :
 
 - **Agent d’appareil OwnSand :** sur chaque ordinateur qui exécute des bacs à sable.
-- **CLI OwnSand et CLI SandRun :** pour les scripts, les transferts de fichiers, les sessions de développement et le serveur MCP de SandRun.
+- **CLI Delino :** pour les scripts, les transferts de fichiers, les sessions de développement et le serveur MCP de SandRun.
 - **Delino Gateway :** sur le serveur qui exécute la passerelle.
 
 La page [Téléchargements](/fr/guide/getting-started/downloads) répertorie les fichiers et explique comment les vérifier, les installer, les mettre à jour et les supprimer.

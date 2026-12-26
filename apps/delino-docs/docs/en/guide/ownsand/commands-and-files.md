@@ -7,7 +7,7 @@ The commands need an [API key](/guide/ownsand/organizations#api-keys) in `OWNSAN
 ## Run a command {#run-a-command}
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- uname -a
+delino ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
 Everything after `--` is the program and its arguments. The CLI writes the command's output to its own standard output and standard error, and exits with the command's exit code.
@@ -15,13 +15,13 @@ Everything after `--` is the program and its arguments. The CLI writes the comma
 OwnSand does not start a shell. To use pipes, variables or more than one command, start a shell yourself:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
 ```
 
 In a Windows sandbox:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
+delino ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 ```
 
 ### Options
@@ -31,8 +31,8 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 | `--env <name>=<value>` | none                          | Environment variable for the command. You can repeat the flag |
 | `--cwd <directory>`    | Directory of the guest helper | Working directory. In a Linux sandbox, the default is `/`     |
 | `--timeout <duration>` | no limit                      | Stop the command after this time, for example `10m`           |
-| `--format json`        | `text`                        | Write one JSON object for each event                          |
-| `--binary`             | off                           | With `--format json`, write the output as Base64              |
+| `--output json`        | `text`                        | Write one JSON object for each event                          |
+| `--binary`             | off                           | With `--output json`, write the output as Base64              |
 
 Put the flags before the sandbox ID or directly after it, and before `--`.
 
@@ -57,7 +57,7 @@ The command runs on the device, independently of the connection. If the connecti
 To start a process that keeps running after the command ends, put it in the background and send its output to a file:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
 ```
 
 ### Exit status {#exit-status}
@@ -77,7 +77,7 @@ A command can return the same numbers itself. For an unambiguous result in a scr
 ### JSON output
 
 ```sh
-ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
+delino ownsand sandbox exec --output json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
 ```
 
 ```json
@@ -86,27 +86,27 @@ ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 
 {"event":"exited","exec_id":"<exec-id>","exit_code":3,"timed_out":false,"transport":"peer-to-peer"}
 ```
 
-The last line is the result: `exited`, `failed`, `sandbox_ended` or `data_path_error`. With `--format json`, the exit status is 0 for every complete result, even if the command failed. Read `exit_code` from the last line. The status is 255 if the connection failed or output was lost.
+The last line is the result: `exited`, `failed`, `sandbox_ended` or `data_path_error`. With `--output json`, the exit status is 0 for every complete result, even if the command failed. Read `exit_code` from the last line. The status is 255 if the connection failed or output was lost.
 
 ## Copy files {#copy-files}
 
 Copy a file into the sandbox:
 
 ```sh
-ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
+delino ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
 ```
 
 Copy a file from the sandbox:
 
 ```sh
-ownsand file read <sandbox-id> /root/result.json --to result.json
+delino ownsand file read <sandbox-id> /root/result.json --to result.json
 ```
 
 Without `--from` and `--to`, the CLI uses standard input and standard output:
 
 ```sh
-tar -cz src | ownsand file write <sandbox-id> /root/src.tar.gz
-ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
+tar -cz src | delino ownsand file write <sandbox-id> /root/src.tar.gz
+delino ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
 ```
 
 There is no command to copy a directory. Pack it with `tar`, as in this example.

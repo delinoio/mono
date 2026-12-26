@@ -17,7 +17,7 @@ OwnSand stellt keine Rechner bereit. Sie müssen mindestens ein Linux-, macOS- o
 - Eine **Sandbox** ist eine virtuelle Maschine auf einem Gerät. Sie verbleibt auf diesem Gerät, bis sie beendet wird.
 - Ein **Snapshot** sichert den Inhalt der Festplatte einer Sandbox. Eine **Vorlage** gibt einem Snapshot einen Namen, damit Sie daraus Sandboxes erstellen können.
 
-Sie bedienen OwnSand über die [Konsole](https://ownsand.delino.io), das Befehlszeilentool `ownsand` oder das Go SDK. Über die Konsole können Sie weder Befehle in einer Sandbox ausführen noch Dateien anzeigen. Verwenden Sie dafür das Befehlszeilentool oder das SDK.
+Sie bedienen OwnSand über die [Konsole](https://ownsand.delino.io), das Befehlszeilentool `delino` oder das Go SDK. Über die Konsole können Sie weder Befehle in einer Sandbox ausführen noch Dateien anzeigen. Verwenden Sie dafür das Befehlszeilentool oder das SDK.
 
 ## Lebensdauer einer Sandbox
 

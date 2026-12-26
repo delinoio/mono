@@ -11,15 +11,15 @@ Cet exemple nécessite une [image Linux avec un gestionnaire de paquets](/fr/gui
 1. Créez un bac à sable et installez vos outils :
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
-   ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
+   delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
    ```
 
 2. Supprimez les identifiants et les données auxquels les futurs utilisateurs ne doivent pas avoir accès. Un instantané contient tous les fichiers du disque.
 3. Créez l’instantané :
 
    ```sh
-   ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot create <sandbox-id>
    ```
 
    La sortie contient un `snapshot_id` et l’état `SNAPSHOT_STATE_CREATING`.
@@ -27,19 +27,19 @@ Cet exemple nécessite une [image Linux avec un gestionnaire de paquets](/fr/gui
 4. Attendez que l’instantané soit prêt. Répétez cette commande jusqu’à ce que l’état soit `SNAPSHOT_STATE_READY` :
 
    ```sh
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 5. Créez le modèle :
 
    ```sh
-   ownsand template create --snapshot <snapshot-id> --name node-tools
+   delino ownsand template create --snapshot <snapshot-id> --name node-tools
    ```
 
 6. Créez des bacs à sable à partir de ce modèle. La taille du disque doit être au moins égale à celle du disque de l’instantané.
 
    ```sh
-   ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
+   delino ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
    ```
 
 Vous pouvez ensuite supprimer le premier bac à sable. L’instantané est conservé.
@@ -72,7 +72,7 @@ Un nouvel instantané reste sur l’appareil qui l’a créé. Seul cet appareil
 1. Dans la console, ouvrez **Instantanés** et sélectionnez **Exporter**. En ligne de commande :
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
 2. Attendez que la console affiche **Exporté**. En ligne de commande, `export_state` vaut `SNAPSHOT_EXPORT_STATE_EXPORTED`.
@@ -97,8 +97,8 @@ Vous ne pouvez pas supprimer uniquement la copie exportée. Supprimez plutôt l�
 ## Supprimer des instantanés et des modèles {#delete}
 
 ```sh
-ownsand template delete <template-id>
-ownsand snapshot delete <snapshot-id>
+delino ownsand template delete <template-id>
+delino ownsand snapshot delete <snapshot-id>
 ```
 
 - Vous ne pouvez pas supprimer un instantané tant qu’un modèle l’utilise. Supprimez d’abord le modèle.

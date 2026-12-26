@@ -13,7 +13,6 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 | Delino Gateway       | [`delino-gateway`](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | [Changelog](cmds/delino-gateway/CHANGELOG.md) |
 | Delino CLI           | [`delino-cli`](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)         | [Changelog](cmds/delino/CHANGELOG.md)         |
 | OwnSand device agent | [`ownsand-agent`](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | [Changelog](cmds/ownsand-agent/CHANGELOG.md)  |
-| SandRun CLI          | [`sandrun-cli`](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)       | [Changelog](cmds/sandrun/CHANGELOG.md)        |
 
 ## Repository contents
 

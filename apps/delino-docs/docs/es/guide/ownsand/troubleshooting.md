@@ -141,15 +141,15 @@ Causas habituales:
 
 ## Acceso {#access}
 
-| Mensaje                                                     | Causa y solución                                                                                   |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | Defina [`OWNSAND_API_KEY`](/es/guide/ownsand/cli#sign-in)                                          |
-| `this command needs an organization`                        | Defina `OWNSAND_ORG` o use `--org`                                                                 |
-| `invalid organization_id: must be a canonical UUID v7`      | Copie el ID de la organización desde **Configuración**. El nombre de la organización no sirve      |
-| `unauthenticated: invalid API key`                          | La clave es incorrecta o se ha revocado                                                            |
-| `not_found: organization not found`                         | La clave pertenece a una organización distinta de la indicada en `OWNSAND_ORG`                     |
-| `permission_denied: API keys cannot perform this action`    | El comando requiere un usuario con la sesión iniciada. Use la consola                              |
-| `rate limit exceeded`                                       | Se han enviado demasiadas solicitudes no válidas o demasiado seguidas. Espere y compruebe la clave |
+| Mensaje                                                    | Causa y solución                                                                                   |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | Defina [`OWNSAND_API_KEY`](/es/guide/ownsand/cli#sign-in)                                          |
+| `this command needs an organization`                       | Defina `OWNSAND_ORG` o use `--org`                                                                 |
+| `invalid organization_id: must be a canonical UUID v7`     | Copie el ID de la organización desde **Configuración**. El nombre de la organización no sirve      |
+| `unauthenticated: invalid API key`                         | La clave es incorrecta o se ha revocado                                                            |
+| `not_found: organization not found`                        | La clave pertenece a una organización distinta de la indicada en `OWNSAND_ORG`                     |
+| `permission_denied: API keys cannot perform this action`   | El comando requiere un usuario con la sesión iniciada. Use la consola                              |
+| `rate limit exceeded`                                      | Se han enviado demasiadas solicitudes no válidas o demasiado seguidas. Espere y compruebe la clave |
 
 ## Facturación {#billing}
 
@@ -161,7 +161,7 @@ Causas habituales:
 
 Para solucionarlo, vincule una cuenta de facturación en **Configuración**, **Facturación y uso**, o renueve la suscripción y recargue el saldo en [Delino Accounts](https://accounts.delino.io). OwnSand detecta el cambio al cabo de un minuto aproximadamente. A continuación, reanuda los sandboxes que puso en pausa, siempre que no hayan alcanzado su TTL máximo. Las lecturas y las eliminaciones siempre funcionan. No vuelva a intentar una solicitud rechazada hasta que se haya solucionado el problema de facturación.
 
-`ownsand billing status` muestra el estado actual.
+`delino ownsand billing status` muestra el estado actual.
 
 ## Obtener ayuda
 

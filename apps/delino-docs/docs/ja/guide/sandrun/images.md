@@ -31,31 +31,31 @@ OwnSand 用にビルドする Linux ベースイメージには、BusyBox しか
 
 ## テンプレートを作成する
 
-[OwnSand CLI](/ja/guide/ownsand) または OwnSand コンソールと、OwnSand API キーが必要です。以下のコマンドでは Debian または Ubuntu のベースイメージを使用します。
+[Delino CLI](/ja/guide/ownsand/cli) または OwnSand コンソールと、OwnSand API キーが必要です。以下のコマンドでは Debian または Ubuntu のベースイメージを使用します。
 
 1. サンドボックスを作成します。ランナープロファイルではテンプレートのディスクより小さいディスクを使用できないため、必要な容量を満たす最小のディスクを使用してください。
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
 2. ツールをインストールします。この例では、C または C++ のビルドに必要なツールを追加します。
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
+   delino ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
 3. スナップショットを保存し、その ID をコピーします。状態が `SNAPSHOT_STATE_READY` になるまで、2 番目のコマンドを繰り返し実行します。
 
    ```sh
-   ownsand snapshot create <sandbox-id>
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 4. この作業に使用するデバイスが複数ある場合は、スナップショットをエクスポートします。エクスポートしない場合、そのスナップショットからランナーを起動できるのは、スナップショットがあるデバイスだけです。
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
    OwnSand では、エクスポートしたスナップショットの保存に料金がかかります。エクスポートしたスナップショットは、OS とアーキテクチャが同じデバイスで使用できます。
@@ -63,13 +63,13 @@ OwnSand 用にビルドする Linux ベースイメージには、BusyBox しか
 5. テンプレートを作成し、出力からその ID をコピーします。
 
    ```sh
-   ownsand template create --name linux-ci --snapshot <snapshot-id>
+   delino ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
 6. サンドボックスを削除します。
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
 7. SandRun コンソールで、ランナープロファイルを作成または編集します。**ソース** で **OwnSand テンプレート** を選択し、**テンプレート ID** を入力します。
@@ -89,7 +89,7 @@ OwnSand 用にビルドする Linux ベースイメージには、BusyBox しか
 
 ## イメージを更新する
 
-1. `ownsand sandbox create --template <template-id>` で現在のテンプレートからサンドボックスを作成します。
+1. `delino ownsand sandbox create --template <template-id>` で現在のテンプレートからサンドボックスを作成します。
 2. ツールを更新し、新しいスナップショットを保存して、新しいテンプレートを作成します。
 3. ランナープロファイルの **テンプレート ID** を変更します。
 
@@ -100,7 +100,7 @@ OwnSand 用にビルドする Linux ベースイメージには、BusyBox しか
 SandRun は起動に失敗したランナーを削除するため、そのランナーは調査できません。代わりに OwnSand でイメージをテストしてください。プロファイルと同じリソース構成でテンプレートからサンドボックスを作成し、作業に必要なコマンドを実行します。
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
 このコマンドは、各ツールのパス、アーキテクチャ、GitHub の HTTP ステータスを出力します。パスが表示されないツールはインストールする必要があります。

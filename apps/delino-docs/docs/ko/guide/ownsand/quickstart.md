@@ -111,7 +111,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 평소 사용하는 컴퓨터에서 다음 단계를 진행하세요. 명령은 `bash`를 기준으로 합니다.
 
-1. 시스템에 맞는 [OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)를 다운로드하고 `PATH`에 포함된 디렉터리에 `ownsand`라는 이름으로 저장합니다. 자세한 단계는 [명령줄 도구](/ko/guide/ownsand/cli#install) 페이지를 참고하세요.
+1. 시스템에 맞는 [Delino CLI](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)를 다운로드하고 `PATH`에 포함된 디렉터리에 `delino`라는 이름으로 저장합니다. 자세한 단계는 [명령줄 도구](/ko/guide/ownsand/cli#install) 페이지를 참고하세요.
 2. 콘솔에서 **API 키**를 열고 **API 키 만들기**를 선택한 다음 이름을 입력하고 **키 만들기**를 선택합니다. 키를 복사합니다. 콘솔에는 키가 한 번만 표시됩니다.
 3. CLI에 키와 조직 ID를 설정합니다.
 
@@ -124,7 +124,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 4. 샌드박스를 만듭니다. 메모리 단위는 MiB이고 디스크 용량 단위는 GiB입니다.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
+   delino ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
    ```
 
    명령은 샌드박스가 준비될 때까지 기다립니다. 출력에는 `sandbox_id`가 포함된 줄과 `state: SANDBOX_STATE_RUNNING` 줄이 있습니다.
@@ -132,20 +132,20 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 5. 명령을 실행합니다.
 
    ```sh
-   ownsand sandbox exec <sandbox-id> -- uname -a
+   delino ownsand sandbox exec <sandbox-id> -- uname -a
    ```
 
 6. 샌드박스에 파일을 복사하고 다시 읽습니다.
 
    ```sh
-   echo 'hello from my computer' | ownsand file write <sandbox-id> /root/hello.txt
-   ownsand file read <sandbox-id> /root/hello.txt
+   echo 'hello from my computer' | delino ownsand file write <sandbox-id> /root/hello.txt
+   delino ownsand file read <sandbox-id> /root/hello.txt
    ```
 
 7. 샌드박스를 삭제합니다.
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
    상태는 `SANDBOX_STATE_DELETED`입니다.

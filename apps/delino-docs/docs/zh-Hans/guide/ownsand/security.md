@@ -69,7 +69,7 @@ OwnSand 不会对设备上的磁盘、快照和镜像进行加密。请启用操
 
 - 不要在标签、模板名称或 API 密钥名称中包含机密信息。
 - 不要将机密信息放在命令参数或 `--env` 中。同一台计算机上的其他用户可以看到您的进程参数。
-- 以文件形式传送机密信息，例如：`ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`。
+- 以文件形式传送机密信息，例如：`delino ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`。
 - 创建快照前，请从磁盘中删除机密信息。快照也包含创建快照之前写入的文件。
 
 ## 代理更新和许可证 {#updates}

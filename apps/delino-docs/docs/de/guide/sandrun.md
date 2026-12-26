@@ -31,7 +31,7 @@ Alle Aufgaben durchlaufen die folgenden Schritte:
 | ------------------------- | ------------------------------------------------------------------------------------------ |
 | Gastsysteme der Runner    | Linux und macOS                                                                            |
 | Geräte                    | Alle [OwnSand-Geräte](/de/guide/ownsand). macOS-Runner benötigen einen Mac mit Apple-Chip. |
-| SandRun-CLI               | Linux, macOS und Windows auf `amd64` und `arm64`                                           |
+| Delino-CLI                | Linux, macOS und Windows auf `amd64` und `arm64`                                           |
 | Architektur eines Runners | Dieselbe Architektur wie die des jeweiligen Geräts                                         |
 
 ## Aktuelle Einschränkungen

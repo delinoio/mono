@@ -72,7 +72,7 @@ Delino Gateway 目前处于开发预览阶段。您需要在配有 PostgreSQL �
 | 组件                                       | 许可证                             |
 | ------------------------------------------ | ---------------------------------- |
 | Delino Gateway                             | Apache 许可证 2.0                  |
-| OwnSand CLI、SandRun CLI 和各 SDK          | Apache 许可证 2.0                  |
+| Delino CLI 和各 SDK                        | Apache 许可证 2.0                  |
 | BYOA                                       | Apache 许可证 2.0                  |
 | Web 控制台                                 | Apache 许可证 2.0                  |
 | 托管服务端程序                             | 功能源代码许可证（`FSL-1.1-ALv2`） |

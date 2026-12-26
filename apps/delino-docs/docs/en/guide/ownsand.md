@@ -17,7 +17,7 @@ OwnSand does not provide computers. You need to add at least one Linux, macOS or
 - A **sandbox** is a virtual machine on one device. It stays on that device until it ends.
 - A **snapshot** saves a sandbox's disk. A **template** gives a snapshot a name so that you can create sandboxes from it.
 
-You use OwnSand from the [console](https://ownsand.delino.io), the `ownsand` command-line tool or the Go SDK. The console does not run commands in a sandbox or show its files. Use the command-line tool or the SDK for that.
+You use OwnSand from the [console](https://ownsand.delino.io), the `delino` command-line tool or the Go SDK. The console does not run commands in a sandbox or show its files. Use the command-line tool or the SDK for that.
 
 ## Lifetime of a sandbox
 

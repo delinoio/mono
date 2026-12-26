@@ -69,7 +69,7 @@ Die Konsole zeigt API-Schlüssel, Token und Links jeweils nur einmal an. Wenn Si
 
 - Speichern Sie keine Geheimnisse in Labels oder in den Namen von Vorlagen und API-Schlüsseln.
 - Geben Sie Geheimnisse weder als Befehlsargumente noch über `--env` an. Andere Benutzer desselben Computers können die Argumente Ihrer Prozesse sehen.
-- Übertragen Sie Geheimnisse als Datei: `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
+- Übertragen Sie Geheimnisse als Datei: `delino ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
 - Löschen Sie Geheimnisse von der Festplatte, bevor Sie einen Snapshot erstellen. Ein Snapshot enthält auch Dateien, die vor seiner Erstellung geschrieben wurden.
 
 ## Agent-Updates und Lizenzen {#updates}

@@ -6,25 +6,26 @@ The command-line tools and the OwnSand device agent are single executable files 
 
 This page does not cover the `byoa` command. See the [BYOA guide](/guide/byoa/command-line) to install it.
 
-Each tool has its own releases. The name of a release is the name of the tool, an `@` character and the version, for example `ownsand-cli@<version>`. On GitHub, the **Latest** label marks only the newest release across all tools, so select the release of the tool that you need.
+Each tool has its own releases. The name of a release is the name of the tool, an `@` character and the version, for example `delino-cli@<version>`. On GitHub, the **Latest** label marks only the newest release across all tools, so select the release of the tool that you need.
 
 | Tool                 | Releases                                                                                   | License                                    |
 | -------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------ |
-| OwnSand CLI          | [ownsand-cli](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)       | Apache License 2.0                         |
+| Delino CLI           | [delino-cli](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)         | Apache License 2.0                         |
 | OwnSand device agent | [ownsand-agent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | Functional Source License (`FSL-1.1-ALv2`) |
-| SandRun CLI          | [sandrun-cli](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)       | Apache License 2.0                         |
 | Delino Gateway       | [delino-gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | Apache License 2.0                         |
+
+The Delino CLI is the command `delino`. It contains the commands of OwnSand (`delino ownsand`) and of SandRun (`delino sandrun`). It replaces the separate tools `ownsand` and `sandrun`, which get no new versions.
 
 Use `amd64` for Intel and AMD processors. Use `arm64` for Apple silicon and other 64-bit ARM processors.
 
-| System           | OwnSand CLI                 | SandRun CLI                 | OwnSand device agent              |
-| ---------------- | --------------------------- | --------------------------- | --------------------------------- |
-| Linux, `amd64`   | `ownsand-linux-amd64`       | `sandrun-linux-amd64`       | `ownsand-agent-linux-amd64`       |
-| Linux, `arm64`   | `ownsand-linux-arm64`       | `sandrun-linux-arm64`       | `ownsand-agent-linux-arm64`       |
-| macOS, `amd64`   | `ownsand-darwin-amd64`      | `sandrun-darwin-amd64`      | Not available                     |
-| macOS, `arm64`   | `ownsand-darwin-arm64`      | `sandrun-darwin-arm64`      | `ownsand-agent-darwin-arm64`      |
-| Windows, `amd64` | `ownsand-windows-amd64.exe` | `sandrun-windows-amd64.exe` | `ownsand-agent-windows-amd64.exe` |
-| Windows, `arm64` | `ownsand-windows-arm64.exe` | `sandrun-windows-arm64.exe` | `ownsand-agent-windows-arm64.exe` |
+| System           | Delino CLI                 | OwnSand device agent              |
+| ---------------- | -------------------------- | --------------------------------- |
+| Linux, `amd64`   | `delino-linux-amd64`       | `ownsand-agent-linux-amd64`       |
+| Linux, `arm64`   | `delino-linux-arm64`       | `ownsand-agent-linux-arm64`       |
+| macOS, `amd64`   | `delino-darwin-amd64`      | Not available                     |
+| macOS, `arm64`   | `delino-darwin-arm64`      | `ownsand-agent-darwin-arm64`      |
+| Windows, `amd64` | `delino-windows-amd64.exe` | `ownsand-agent-windows-amd64.exe` |
+| Windows, `arm64` | `delino-windows-arm64.exe` | `ownsand-agent-windows-arm64.exe` |
 
 Delino Gateway is available only for Linux:
 
@@ -35,19 +36,19 @@ Each release also contains the license files and `SHA256SUMS`, the list of check
 
 ## Download the file and the checksums
 
-Download the file for your system and `SHA256SUMS` from the same release into the same directory. You can use a browser or a command. This example downloads the OwnSand CLI for a Mac with Apple silicon. Replace `<version>` with the version from the release page:
+Download the file for your system and `SHA256SUMS` from the same release into the same directory. You can use a browser or a command. This example downloads the Delino CLI for a Mac with Apple silicon. Replace `<version>` with the version from the release page:
 
 ```sh
-release="https://github.com/delinoio/mono/releases/download/ownsand-cli@<version>"
-curl -fLO "$release/ownsand-darwin-arm64"
+release="https://github.com/delinoio/mono/releases/download/delino-cli@<version>"
+curl -fLO "$release/delino-darwin-arm64"
 curl -fLO "$release/SHA256SUMS"
 ```
 
 In PowerShell on Windows:
 
 ```powershell
-$release = "https://github.com/delinoio/mono/releases/download/ownsand-cli@<version>"
-Invoke-WebRequest "$release/ownsand-windows-amd64.exe" -OutFile ownsand-windows-amd64.exe
+$release = "https://github.com/delinoio/mono/releases/download/delino-cli@<version>"
+Invoke-WebRequest "$release/delino-windows-amd64.exe" -OutFile delino-windows-amd64.exe
 Invoke-WebRequest "$release/SHA256SUMS" -OutFile SHA256SUMS
 ```
 
@@ -67,12 +68,12 @@ On macOS:
 shasum -a 256 --check --ignore-missing SHA256SUMS
 ```
 
-The command must print the name of your file and `OK`, for example `ownsand-darwin-arm64: OK`. If it prints `FAILED`, delete the file and download it again.
+The command must print the name of your file and `OK`, for example `delino-darwin-arm64: OK`. If it prints `FAILED`, delete the file and download it again.
 
 On Windows, set the name of your file in the first line:
 
 ```powershell
-$file = "ownsand-windows-amd64.exe"
+$file = "delino-windows-amd64.exe"
 $expected = (Select-String -Path SHA256SUMS -Pattern "  $file$").Line.Split(" ")[0]
 (Get-FileHash -Algorithm SHA256 $file).Hash -eq $expected
 ```
@@ -85,15 +86,14 @@ Install the file under a short name in a directory on your `PATH`. After this st
 
 ```sh
 sudo mkdir -p /usr/local/bin
-sudo install -m 0755 ownsand-darwin-arm64 /usr/local/bin/ownsand
+sudo install -m 0755 delino-darwin-arm64 /usr/local/bin/delino
 ```
 
 Use the same command for the other files:
 
 | Downloaded file          | Install as                     |
 | ------------------------ | ------------------------------ |
-| `ownsand-<system>`       | `/usr/local/bin/ownsand`       |
-| `sandrun-<system>`       | `/usr/local/bin/sandrun`       |
+| `delino-<system>`        | `/usr/local/bin/delino`        |
 | `ownsand-agent-<system>` | `/usr/local/bin/ownsand-agent` |
 
 For Delino Gateway, extract the archive first:
@@ -106,12 +106,11 @@ sudo install -m 0755 delino-gateway /usr/local/bin/delino-gateway
 To check the installation, open a new terminal and run one of these commands:
 
 ```sh
-ownsand help
-sandrun version
+delino version
 ownsand-agent version
 ```
 
-`ownsand help` prints the list of commands. The OwnSand CLI has no command that prints its version.
+`delino help` prints the list of commands and services.
 
 ### macOS and Gatekeeper {#gatekeeper}
 
@@ -123,17 +122,17 @@ If the terminal shows `permission denied`, the file is not executable. Use the `
 
 ## Install on Windows
 
-These commands install the OwnSand CLI for your user account and add its directory to your `Path`:
+These commands install the Delino CLI for your user account and add its directory to your `Path`:
 
 ```powershell
 $dir = "$env:LOCALAPPDATA\Programs\Delino"
 New-Item -ItemType Directory -Force $dir | Out-Null
-Move-Item -Force ownsand-windows-amd64.exe "$dir\ownsand.exe"
+Move-Item -Force delino-windows-amd64.exe "$dir\delino.exe"
 $path = [Environment]::GetEnvironmentVariable("Path", "User")
 [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "User")
 ```
 
-Open a new terminal and run `ownsand help`. For the SandRun CLI, move the file to `$dir\sandrun.exe`. Do not add the directory to `Path` again.
+Open a new terminal and run `delino help`. When you update the file later, do not add the directory to `Path` again.
 
 The Windows files have no code signature, so Windows may show a warning when you open a file that you downloaded with a browser. Check the checksum first. To remove the download mark, run `Unblock-File` on the file.
 
@@ -141,10 +140,10 @@ The device agent runs as a Windows service. See the [OwnSand guide](/guide/ownsa
 
 ## Give the tools access {#access}
 
-The command-line tools use an API key:
+The Delino CLI uses an API key for each service:
 
-- **OwnSand CLI:** Create an organization key in **API keys** in the [OwnSand console](https://ownsand.delino.io), and set it as `OWNSAND_API_KEY`.
-- **SandRun CLI:** Create a personal key in **API keys** in the [SandRun console](https://sandrun.delino.io), and set it as `SANDRUN_API_KEY`. This key works only for dev sessions and the MCP server.
+- **OwnSand:** Create an organization key in **API keys** in the [OwnSand console](https://ownsand.delino.io), and set it as `OWNSAND_API_KEY`.
+- **SandRun:** Create a personal key in **API keys** in the [SandRun console](https://sandrun.delino.io), and set it as `SANDRUN_API_KEY`. This key works only for dev sessions and the MCP server.
 
 In Bash, this command reads the key without showing it:
 
@@ -153,7 +152,7 @@ read -rs -p 'API key: ' OWNSAND_API_KEY
 export OWNSAND_API_KEY
 ```
 
-The tools also have the commands `ownsand login` and `sandrun login`, but these do not work in the released files yet. They stop with an error that starts with `logto: the tenant endpoint and the application ID are required`. Use an API key, or do the task in the console.
+The CLI also has the command `delino login`, which signs you in to every service at once, but it does not work in the released files yet. It stops with an error that starts with `logto: the tenant endpoint and the application ID are required`. Use an API key, or do the task in the console.
 
 ## Update {#update}
 
@@ -175,19 +174,18 @@ To update Delino Gateway, read the [Delino Gateway guide](/guide/gateway) first.
 1. Delete the executable file. On Linux and macOS:
 
    ```sh
-   sudo rm /usr/local/bin/ownsand
-   sudo rm /usr/local/bin/sandrun
+   sudo rm /usr/local/bin/delino
    ```
 
-   On Windows, delete `ownsand.exe` or `sandrun.exe` from `%LOCALAPPDATA%\Programs\Delino`.
+   On Windows, delete `delino.exe` from `%LOCALAPPDATA%\Programs\Delino`.
 
-2. Delete the settings directory of the tool, if it exists:
+2. Delete the settings directory, if it exists:
 
-   | System  | OwnSand CLI                             | SandRun CLI                             |
-   | ------- | --------------------------------------- | --------------------------------------- |
-   | Linux   | `~/.config/ownsand`                     | `~/.config/sandrun`                     |
-   | macOS   | `~/Library/Application Support/ownsand` | `~/Library/Application Support/sandrun` |
-   | Windows | `%AppData%\ownsand`                     | `%AppData%\sandrun`                     |
+   | System  | Directory                              |
+   | ------- | -------------------------------------- |
+   | Linux   | `~/.config/delino`                     |
+   | macOS   | `~/Library/Application Support/delino` |
+   | Windows | `%AppData%\delino`                     |
 
 3. In the console, open **API keys** and revoke the key that the tool used.
 

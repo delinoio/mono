@@ -51,7 +51,7 @@ Consulte el procedimiento completo en [Cuentas y facturación](/es/guide/account
 Puede hacer la mayoría de las tareas en las consolas, sin herramientas de línea de comandos. Solo necesita una descarga en estos casos:
 
 - **Agente de dispositivo de OwnSand:** en cada equipo que ejecute sandboxes.
-- **CLI de OwnSand y CLI de SandRun:** para scripts, transferencias de archivos, sesiones de desarrollo y el servidor MCP de SandRun.
+- **CLI de Delino:** para scripts, transferencias de archivos, sesiones de desarrollo y el servidor MCP de SandRun.
 - **Delino Gateway:** en el servidor que ejecuta la puerta de enlace.
 
 En [Descargas](/es/guide/getting-started/downloads) encontrará los archivos y los pasos para verificarlos, instalarlos, actualizarlos y eliminarlos.

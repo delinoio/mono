@@ -230,7 +230,7 @@ export function DevSessionsPage() {
               </span>
               <CopyValue
                 label={t("devSessions.quickStart.cliLabel")}
-                value="sandrun session create <profile-name>"
+                value="delino sandrun session create <profile-name>"
               />
             </div>
             <div className="quickstart-command">
@@ -239,7 +239,7 @@ export function DevSessionsPage() {
               </span>
               <CopyValue
                 label={t("devSessions.quickStart.mcpLabel")}
-                value="sandrun mcp"
+                value="delino sandrun mcp"
               />
             </div>
             <p className="muted quickstart-hint">
@@ -250,7 +250,7 @@ export function DevSessionsPage() {
                     {t("devSessions.quickStart.profilesLink")}
                   </Link>
                 ),
-                command: <code>sandrun session profiles</code>,
+                command: <code>delino sandrun session profiles</code>,
               })}
             </p>
             <p className="muted quickstart-hint">
@@ -297,7 +297,9 @@ export function DevSessionsPage() {
             >
               {rich("devSessions.empty.description", {
                 command: (
-                  <code>sandrun session create &lt;profile-name&gt;</code>
+                  <code>
+                    delino sandrun session create &lt;profile-name&gt;
+                  </code>
                 ),
               })}{" "}
               {rich("devSessions.empty.apiKey", {

@@ -11,15 +11,15 @@
 1. 샌드박스를 만들고 도구를 설치합니다.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
-   ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
+   delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
    ```
 
 2. 나중에 사용할 사람에게 넘어가면 안 되는 인증 정보와 데이터를 삭제합니다. 스냅샷에는 디스크의 모든 파일이 포함됩니다.
 3. 스냅샷을 생성합니다.
 
    ```sh
-   ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot create <sandbox-id>
    ```
 
    출력에는 `snapshot_id`와 `SNAPSHOT_STATE_CREATING` 상태가 표시됩니다.
@@ -27,19 +27,19 @@
 4. 스냅샷이 준비될 때까지 기다립니다. 상태가 `SNAPSHOT_STATE_READY`가 될 때까지 다음 명령을 반복해서 실행합니다.
 
    ```sh
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 5. 템플릿을 만듭니다.
 
    ```sh
-   ownsand template create --snapshot <snapshot-id> --name node-tools
+   delino ownsand template create --snapshot <snapshot-id> --name node-tools
    ```
 
 6. 템플릿으로 샌드박스를 만듭니다. 디스크 크기는 스냅샷의 디스크 크기 이상이어야 합니다.
 
    ```sh
-   ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
+   delino ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
    ```
 
 이제 처음 만든 샌드박스를 삭제해도 됩니다. 스냅샷은 그대로 유지됩니다.
@@ -72,7 +72,7 @@ Linux 기기나 Mac에서 네트워크 모드가 `none`인 샌드박스라면 �
 1. 콘솔에서 **스냅샷**을 열고 **내보내기**를 선택합니다. CLI에서는 다음 명령을 실행합니다.
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
 2. 콘솔에 **내보내기 완료**가 표시될 때까지 기다립니다. CLI에서는 `export_state`가 `SNAPSHOT_EXPORT_STATE_EXPORTED`로 표시됩니다.
@@ -97,8 +97,8 @@ Linux 기기나 Mac에서 네트워크 모드가 `none`인 샌드박스라면 �
 ## 스냅샷과 템플릿 삭제 {#delete}
 
 ```sh
-ownsand template delete <template-id>
-ownsand snapshot delete <snapshot-id>
+delino ownsand template delete <template-id>
+delino ownsand snapshot delete <snapshot-id>
 ```
 
 - 템플릿이 사용 중인 스냅샷은 삭제할 수 없습니다. 먼저 템플릿을 삭제하세요.

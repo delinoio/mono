@@ -11,15 +11,15 @@
 1. サンドボックスを作成し、ツールをインストールします。
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
-   ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
+   delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
    ```
 
 2. 後で利用するユーザーに渡してはならない認証情報やデータを削除します。スナップショットにはディスク上のすべてのファイルが含まれます。
 3. スナップショットを作成します。
 
    ```sh
-   ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot create <sandbox-id>
    ```
 
    出力には `snapshot_id` と、状態を示す `SNAPSHOT_STATE_CREATING` が含まれます。
@@ -27,19 +27,19 @@
 4. スナップショットの準備が完了するまで待ちます。状態が `SNAPSHOT_STATE_READY` になるまで、次のコマンドを繰り返し実行します。
 
    ```sh
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 5. テンプレートを作成します。
 
    ```sh
-   ownsand template create --snapshot <snapshot-id> --name node-tools
+   delino ownsand template create --snapshot <snapshot-id> --name node-tools
    ```
 
 6. テンプレートからサンドボックスを作成します。ディスクサイズは、スナップショットのディスクサイズ以上にする必要があります。
 
    ```sh
-   ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
+   delino ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
    ```
 
 これで、最初のサンドボックスを削除できます。スナップショットは残ります。
@@ -72,7 +72,7 @@ Linux デバイスまたは Mac 上でネットワークモードが `none` の�
 1. コンソールで**スナップショット**を開き、**エクスポート**を選択します。CLI では、次のコマンドを実行します。
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
 2. コンソールに**エクスポート済み**と表示されるまで待ちます。CLI では、`export_state` が `SNAPSHOT_EXPORT_STATE_EXPORTED` になります。
@@ -97,8 +97,8 @@ Linux デバイスまたは Mac 上でネットワークモードが `none` の�
 ## スナップショットとテンプレートを削除する {#delete}
 
 ```sh
-ownsand template delete <template-id>
-ownsand snapshot delete <snapshot-id>
+delino ownsand template delete <template-id>
+delino ownsand snapshot delete <snapshot-id>
 ```
 
 - テンプレートが使用しているスナップショットは削除できません。先にテンプレートを削除してください。

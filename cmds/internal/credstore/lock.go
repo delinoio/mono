@@ -25,7 +25,7 @@ const lockTimeout = 30 * time.Second
 
 // WaitLimit is the longest wait that a context-aware load grants itself: for
 // the store lock on Windows and for the file read on Linux and macOS. Callers
-// bound LoadContext retry deadlines with it.
+// bound Load retry deadlines with it.
 const WaitLimit = lockTimeout
 
 // lockPollInterval is the pause between attempts to take a held lock.
@@ -55,7 +55,7 @@ func (s Store) lockUntil(ctx context.Context, retryDeadline time.Time) (func(), 
 	if limit := time.Now().Add(lockTimeout); limit.Before(retryDeadline) {
 		retryDeadline = limit
 	}
-	return lockFileUntil(ctx, f, retryDeadline, tryLockFor(s.Dir))
+	return lockFileUntil(ctx, f, retryDeadline, tryLockFileFn)
 }
 
 // LockRefresh takes a second cross-process lock of the store and returns the

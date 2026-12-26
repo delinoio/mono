@@ -91,7 +91,7 @@ Motifs de fin d’un exécuteur :
 Les propriétaires et les administrateurs peuvent annuler une demande à l’état **En file d’attente**. Ouvrez **Demandes**, sélectionnez **Annuler** sur la ligne de la demande, puis confirmez avec **Annuler la demande**.
 
 - **Tâche GitHub :** la tâche reste dans la file d’attente de GitHub jusqu’à ce que GitHub y mette fin au bout de 24 heures. Annulez également le workflow dans GitHub.
-- **Session de développement :** la session prend fin. Son propriétaire peut également la supprimer avec `sandrun session delete`.
+- **Session de développement :** la session prend fin. Son propriétaire peut également la supprimer avec `delino sandrun session delete`.
 
 Vous ne pouvez pas annuler une demande qui a déjà démarré. À la place, annulez la tâche dans GitHub, supprimez la session de développement ou supprimez l’exécuteur.
 

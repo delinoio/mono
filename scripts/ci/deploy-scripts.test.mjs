@@ -1259,11 +1259,11 @@ function releaseFixture(t, { sandrun = false, pages = false } = {}) {
   const packageRoot = sandrun ? "packages" : "pkgs";
   const workspace = ["packages:", `  - ${packageRoot}/*`];
   if (sandrun) {
-    workspace.push("  - cmds/sandrun");
-    mkdirSync(join(work, "cmds/sandrun"), { recursive: true });
+    workspace.push("  - cmds/delino");
+    mkdirSync(join(work, "cmds/delino"), { recursive: true });
     writeFileSync(
-      join(work, "cmds/sandrun/package.json"),
-      readFileSync(join(root, "cmds/sandrun/package.json")),
+      join(work, "cmds/delino/package.json"),
+      readFileSync(join(root, "cmds/delino/package.json")),
     );
   }
   workspace.push("  - apps/*");
@@ -2292,7 +2292,7 @@ function landedRelease(
       );
     }
   }
-  const name = mixed ? "sandrun-cli" : "a";
+  const name = mixed ? "delino-cli" : "a";
   if (mixed) {
     addChangeset(work, "native", { "@apps/delidev": "patch" });
     addChangeset(work, "empty", {});
@@ -2498,13 +2498,13 @@ for (const moved of [false, true]) {
       assert.deepEqual(blobs, planned);
       assert.deepEqual(consumedBlobs, consumed);
       assert.equal(state.hasBinaries, "true");
-      // The patch changeset advances the current SandRun version by one patch.
+      // The patch changeset advances the current CLI version by one patch.
       const current = JSON.parse(
-        readFileSync(join(state.work, "cmds/sandrun/package.json"), "utf8"),
+        readFileSync(join(state.work, "cmds/delino/package.json"), "utf8"),
       ).version;
       const [major, minor, patch] = current.split(".").map(Number);
       assert.deepEqual(state.releases, [
-        { name: "sandrun-cli", version: `${major}.${minor}.${patch + 1}` },
+        { name: "delino-cli", version: `${major}.${minor}.${patch + 1}` },
       ]);
       for (const id of Object.keys(consumed)) {
         assert.equal(

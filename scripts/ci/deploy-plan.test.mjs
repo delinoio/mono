@@ -691,7 +691,7 @@ test("check and the --check CLI reject a deployable name with consecutive dots",
     ["apps/a..b", { target: DeployTarget.CloudflarePages, project: "web" }],
     // Workspace discovery reads `cmds/` packages only from fixed directories,
     // so the binary package uses one of them and takes the name `a..b`.
-    ["cmds/sandrun", githubRelease("tool")],
+    ["cmds/delino", githubRelease("tool")],
   ];
   for (const [dir, deploy] of cases) {
     const workDir = mkdtempSync(join(tmpdir(), "deploy-plan-dots-"));
@@ -1889,23 +1889,6 @@ test("repository deployables use the documented targets", () => {
         "cmds/ownsand-agent/entitlements.plist",
         ["cmds/ownsand-agent/LICENSE"],
         "ownsand-agent/manifest.json",
-      ],
-      [
-        "sandrun-cli",
-        "cmds/sandrun",
-        "sandrun",
-        [
-          "linux-amd64",
-          "linux-arm64",
-          "darwin-amd64",
-          "darwin-arm64",
-          "windows-amd64",
-          "windows-arm64",
-        ],
-        [],
-        "",
-        ["LICENSE-APACHE", "NOTICE"],
-        "",
       ],
     ],
   );
@@ -3522,7 +3505,7 @@ test("only a Gateway version bump selects image publication", (t) => {
     ["delino-gateway", "patch", "1.2.3"],
     ["delino-gateway", "none", ""],
     ["@apps/gateway", "patch", ""],
-    ["sandrun-cli", "patch", ""],
+    ["delino-cli", "patch", ""],
   ]) {
     writeFileSync(input, JSON.stringify(status([name, "1.2.3", type])));
     writeFileSync(output, "");

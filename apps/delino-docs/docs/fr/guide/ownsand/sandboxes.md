@@ -16,7 +16,7 @@ Vous avez besoin d’un appareil en ligne sur lequel des limites sont définies 
 ### Avec la CLI
 
 ```sh
-ownsand sandbox create \
+delino ownsand sandbox create \
   --image linux \
   --vcpu 2 --memory 4096 --disk 20 \
   --idle-ttl 1h --max-ttl 24h \
@@ -28,8 +28,8 @@ La commande attend que le bac à sable soit en cours d’exécution. Si le bac �
 Dans un script, utilisez la sortie JSON :
 
 ```bash
-sandbox_id="$(ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
-  --idle-ttl 1h --max-ttl 24h --format json | jq -r .sandbox_id)"
+sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
+  --idle-ttl 1h --max-ttl 24h --output json | jq -r .sandbox_id)"
 ```
 
 ## Options de création {#options}
@@ -78,7 +78,7 @@ Si aucun appareil ne convient pour le moment, mais qu’un appareil pourrait con
 | **Échec**                   | `SANDBOX_STATE_FAILED`      | Le bac à sable n’a pas démarré ou l’appareil l’a perdu. Son disque a été supprimé                                              |
 | **Inaccessible**            | `SANDBOX_STATE_UNREACHABLE` | L’appareil est hors ligne. OwnSand affiche aussi le dernier état connu. Le bac à sable peut toujours être en cours d’exécution |
 
-La console et `ownsand sandbox list` masquent les bacs à sable supprimés et ceux en échec. Pour les voir, sélectionnez **Afficher les sandboxes arrêtés** ou utilisez `--include-ended`. OwnSand conserve la trace d’un bac à sable terminé pendant 30 jours.
+La console et `delino ownsand sandbox list` masquent les bacs à sable supprimés et ceux en échec. Pour les voir, sélectionnez **Afficher les sandboxes arrêtés** ou utilisez `--include-ended`. OwnSand conserve la trace d’un bac à sable terminé pendant 30 jours.
 
 La suppression ou l’échec d’un bac à sable a l’une des causes suivantes :
 
@@ -122,8 +122,8 @@ L’appareil applique toutes les limites de durée, même lorsqu’il n’est pa
 La mise en pause arrête les processeurs de la machine virtuelle. Le contenu de la mémoire et tous les processus sont conservés. Les processus poursuivent leur exécution à la reprise.
 
 ```sh
-ownsand sandbox pause <sandbox-id>
-ownsand sandbox resume <sandbox-id>
+delino ownsand sandbox pause <sandbox-id>
+delino ownsand sandbox resume <sandbox-id>
 ```
 
 Dans la console, ouvrez le bac à sable et sélectionnez **Mettre en pause** ou **Reprendre**.
@@ -136,7 +136,7 @@ Dans la console, ouvrez le bac à sable et sélectionnez **Mettre en pause** ou 
 ## Supprimer un bac à sable {#delete}
 
 ```sh
-ownsand sandbox delete <sandbox-id>
+delino ownsand sandbox delete <sandbox-id>
 ```
 
 Dans la console, ouvrez le bac à sable, sélectionnez **Supprimer**, puis **Supprimer le sandbox**. Le disque est supprimé de l’appareil. Les instantanés du bac à sable sont conservés.

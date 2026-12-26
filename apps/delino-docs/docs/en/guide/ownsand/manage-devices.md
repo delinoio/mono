@@ -4,7 +4,7 @@ Owners and admins of the organization can set a device's limits, control its upd
 
 ## Device states
 
-The device list in the console and `ownsand device list` show these states:
+The device list in the console and `delino ownsand device list` show these states:
 
 | State   | Meaning                                                                                         |
 | ------- | ----------------------------------------------------------------------------------------------- |

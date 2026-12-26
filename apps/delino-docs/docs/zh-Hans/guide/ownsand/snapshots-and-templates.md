@@ -11,15 +11,15 @@
 1. 创建沙箱并安装工具：
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
-   ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
+   delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
    ```
 
 2. 删除后续用户不得获取的凭据和数据。快照包含磁盘上的所有文件。
 3. 创建快照：
 
    ```sh
-   ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot create <sandbox-id>
    ```
 
    输出中包含 `snapshot_id`，状态为 `SNAPSHOT_STATE_CREATING`。
@@ -27,19 +27,19 @@
 4. 等待快照就绪。重复运行以下命令，直到状态变为 `SNAPSHOT_STATE_READY`：
 
    ```sh
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 5. 创建模板：
 
    ```sh
-   ownsand template create --snapshot <snapshot-id> --name node-tools
+   delino ownsand template create --snapshot <snapshot-id> --name node-tools
    ```
 
 6. 从模板创建沙箱。沙箱的磁盘容量不得小于快照的磁盘容量。
 
    ```sh
-   ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
+   delino ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
    ```
 
 之后，您可以删除最初的沙箱。快照会保留。
@@ -72,7 +72,7 @@
 1. 在控制台中，打开**快照**，选择**导出**。如果使用 CLI，请运行：
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
 2. 等待控制台显示**已导出**。在 CLI 中，`export_state` 的值为 `SNAPSHOT_EXPORT_STATE_EXPORTED`。
@@ -97,8 +97,8 @@
 ## 删除快照和模板 {#delete}
 
 ```sh
-ownsand template delete <template-id>
-ownsand snapshot delete <snapshot-id>
+delino ownsand template delete <template-id>
+delino ownsand snapshot delete <snapshot-id>
 ```
 
 - 如果有模板正在使用某个快照，则无法删除该快照。请先删除模板。

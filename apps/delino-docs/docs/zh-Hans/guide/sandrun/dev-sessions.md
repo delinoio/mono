@@ -7,7 +7,7 @@
 ## 开始之前
 
 - 管理员必须创建一个工作负载类型为**开发会话**的运行器配置。其镜像必须包含项目所需的工具。请参阅[运行器配置](/zh-Hans/guide/sandrun/profiles)和[运行器镜像](/zh-Hans/guide/sandrun/images)。
-- 您需要 SandRun CLI 和个人 API 密钥。[快速入门](/zh-Hans/guide/sandrun/quickstart)介绍了如何获取这两者。
+- 您需要 Delino CLI 和个人 API 密钥。[快速入门](/zh-Hans/guide/sandrun/quickstart)介绍了如何获取这两者。
 - 使用 `sync` 需要在计算机上安装 `git`，并且要有一个位于 Git 仓库中的目录。
 
 以下示例使用 `macos-dev` 配置，工作区路径为 `/Users/Shared/work`。
@@ -15,14 +15,14 @@
 ## 创建会话
 
 ```sh
-sandrun session profiles
-sandrun session create --label "fix login" --wait 10m macos-dev
+delino sandrun session profiles
+delino sandrun session create --label "fix login" --wait 10m macos-dev
 ```
 
 `session profiles` 列出各个配置及其系统、资源、工作区路径和时间限制。`session create` 输出会话信息，包括 `dev_session_id` 和会话状态。
 
 - 不使用 `--wait` 时，命令会立即返回，此时会话通常仍在排队。
-- 使用 `--wait` 时，命令会在会话开始运行、结束或达到指定等待时间时返回。如果此时会话未运行，命令会以退出码 `1` 退出。仍在等待的会话会保留在队列中。要再次等待，请运行 `sandrun session wait --timeout 10m <session-id>`。
+- 使用 `--wait` 时，命令会在会话开始运行、结束或达到指定等待时间时返回。如果此时会话未运行，命令会以退出码 `1` 退出。仍在等待的会话会保留在队列中。要再次等待，请运行 `delino sandrun session wait --timeout 10m <session-id>`。
 - 标签仅用于显示，最多可包含 100 个字符。
 
 会话有以下几种状态：
@@ -41,14 +41,14 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 | `expired`       | 会话的等待时间已超过最长排队等待时间。                                     |
 | `failed`        | 沙箱无法启动、没有设备能够运行该配置、已暂停的会话无法还原，或沙箱已丢失。 |
 
-`sandrun session get <session-id>` 以 `REQUEST_STATE_RUNNING` 这样的格式显示状态。对于已结束的会话，`end_reason` 会给出结束原因。[队列与运行器](/zh-Hans/guide/sandrun/queue)介绍了所有可能的原因。
+`delino sandrun session get <session-id>` 以 `REQUEST_STATE_RUNNING` 这样的格式显示状态。对于已结束的会话，`end_reason` 会给出结束原因。[队列与运行器](/zh-Hans/guide/sandrun/queue)介绍了所有可能的原因。
 
 ## 将文件复制到会话中
 
 打开仓库并运行：
 
 ```sh
-sandrun session sync <session-id>
+delino sandrun session sync <session-id>
 ```
 
 要复制其他目录，请在会话 ID 后添加该目录的路径。目录内容会复制到配置指定的工作区路径。每个会话只使用一个本地目录：如果您复制第二个目录，`sync` 会删除第一个目录中的文件。
@@ -71,14 +71,14 @@ SandRun 会复制 Git 跟踪的文件，以及 Git 未忽略的未跟踪文件�
 
 macOS 客户机不区分仅大小写不同的名称。如果两个路径在客户机上会重名，`sync` 会在开始复制前停止。
 
-一个会话中一次只能运行一个 `sync`。如果您中断了 `sync`，而下一次同步时提示存在锁，请运行 `sandrun session sync --force <session-id>`。仅在没有其他 `sync` 正在运行时执行此操作。
+一个会话中一次只能运行一个 `sync`。如果您中断了 `sync`，而下一次同步时提示存在锁，请运行 `delino sandrun session sync --force <session-id>`。仅在没有其他 `sync` 正在运行时执行此操作。
 
 ## 运行命令
 
 将命令写在 `--` 之后：
 
 ```sh
-sandrun session exec <session-id> -- make test
+delino sandrun session exec <session-id> -- make test
 ```
 
 命令在工作区中启动。输出会发送到您的终端，CLI 会以该命令的退出码退出。
@@ -92,7 +92,7 @@ sandrun session exec <session-id> -- make test
 SandRun 直接启动程序，不使用 shell。要使用管道、变量或运行多条命令，请启动 shell：
 
 ```sh
-sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
+delino sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
 ```
 
 注意事项：
@@ -107,7 +107,7 @@ sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | 
 命令不依赖于您的终端。当您按下 Ctrl-C 或连接中断时，命令会继续在沙箱中运行。按下 Ctrl-C 后，CLI 会输出用于重新连接到输出的命令：
 
 ```text
-error: interrupted. Detached from the output stream after the command started. Continue with: sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
+error: interrupted. Detached from the output stream after the command started. Continue with: delino sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
 ```
 
 `attach` 从指定位置开始显示输出，并以该命令的退出码退出。沙箱分别保留标准输出和标准错误的最后 8 MiB 内容，直到命令结束 10 分钟后。如果部分内容已不可用，CLI 会输出警告并以退出码 `255` 退出。
@@ -117,7 +117,7 @@ error: interrupted. Detached from the output stream after the command started. C
 ## 下载结果
 
 ```sh
-sandrun session download <session-id> dist ./dist-macos
+delino sandrun session download <session-id> dist ./dist-macos
 ```
 
 第一个路径位于客户机上，可以是绝对路径或工作区内的路径。第二个路径位于您的计算机上。您可以下载文件或目录。客户机目录中的内容会成为本地目录的内容。
@@ -129,14 +129,14 @@ sandrun session download <session-id> dist ./dist-macos
 ## 暂停和恢复会话
 
 ```sh
-sandrun session pause <session-id>
+delino sandrun session pause <session-id>
 ```
 
 暂停会保留会话中的文件和正在运行的命令。恢复会话后，命令会继续运行：
 
 ```sh
-sandrun session resume <session-id>
-sandrun session wait --timeout 10m <session-id>
+delino sandrun session resume <session-id>
+delino sandrun session wait --timeout 10m <session-id>
 ```
 
 在控制台中，请在**开发会话**页面上选择**暂停**或**恢复**。只有会话所有者可以暂停和恢复会话。
@@ -150,7 +150,7 @@ sandrun session wait --timeout 10m <session-id>
 ## 删除会话
 
 ```sh
-sandrun session delete <session-id>
+delino sandrun session delete <session-id>
 ```
 
 这会删除会话中的所有文件，并停止所有正在运行的命令。您也可以在控制台的**开发会话**页面上选择**删除**。
@@ -160,7 +160,7 @@ sandrun session delete <session-id>
 - **空闲 TTL**：在此期间没有命令运行，也没有人复制文件
 - **最大 TTL**：从沙箱创建时开始计算，即使有命令正在运行或会话已暂停也会生效。配置也可以不设最大 TTL
 
-关闭终端不会结束会话。要查看您的会话，请运行 `sandrun session list`。您无法延长会话的时间限制。
+关闭终端不会结束会话。要查看您的会话，请运行 `delino sandrun session list`。您无法延长会话的时间限制。
 
 ## 谁可以使用会话
 
@@ -171,7 +171,7 @@ sandrun session delete <session-id>
 | 查看会话及其标签、状态和所有者 | 是         | 是                 | 是       |
 | 删除会话                       | 是         | 是                 | 否       |
 
-`sandrun session list --all` 显示所有成员的会话。管理员可以在**设置**中限制每个用户的会话数量。达到上限后，`session create` 会失败，并显示 `the per-user dev session limit of the organization is reached`。
+`delino sandrun session list --all` 显示所有成员的会话。管理员可以在**设置**中限制每个用户的会话数量。达到上限后，`session create` 会失败，并显示 `the per-user dev session limit of the organization is reached`。
 
 ## 示例：在 Mac 上测试 Linux 构建
 
@@ -181,15 +181,15 @@ sandrun session delete <session-id>
 #!/usr/bin/env bash
 set -euo pipefail
 
-session=$(sandrun session create --output json --label "$(whoami) tests" linux-dev | jq -r .dev_session_id)
-trap 'sandrun session delete "$session" >/dev/null' EXIT
+session=$(delino sandrun session create --output json --label "$(whoami) tests" linux-dev | jq -r .dev_session_id)
+trap 'delino sandrun session delete "$session" >/dev/null' EXIT
 
-sandrun session wait --timeout 15m "$session" >/dev/null
-sandrun session sync "$session"
+delino sandrun session wait --timeout 15m "$session" >/dev/null
+delino sandrun session sync "$session"
 
 status=0
-sandrun session exec --timeout 30m "$session" -- make test || status=$?
-sandrun session download "$session" reports ./reports-linux
+delino sandrun session exec --timeout 30m "$session" -- make test || status=$?
+delino sandrun session download "$session" reports ./reports-linux
 exit "$status"
 ```
 

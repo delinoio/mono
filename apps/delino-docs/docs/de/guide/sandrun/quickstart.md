@@ -53,18 +53,18 @@ Das Linux-Basis-Image von OwnSand enthält nur die grundlegenden Befehle von Bus
 
 ## 5. CLI installieren
 
-Laden Sie die für Ihren Computer passende Datei von der Seite [SandRun-CLI-Releases](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true) herunter. Der Dateiname hat das Format `sandrun-<system>-<architecture>`. Das Release enthält außerdem die Datei `SHA256SUMS`, mit der Sie den Download überprüfen können.
+Laden Sie die für Ihren Computer passende Datei von der Seite [Delino-CLI-Releases](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true) herunter. Der Dateiname hat das Format `delino-<system>-<architecture>`. Das Release enthält außerdem die Datei `SHA256SUMS`, mit der Sie den Download überprüfen können.
 
 Installieren Sie die Datei unter Linux und macOS wie folgt:
 
 ```sh
-sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
-sandrun version
+sudo install -m 0755 delino-<system>-<architecture> /usr/local/bin/delino
+delino version
 ```
 
-Benennen Sie unter Windows die Datei `sandrun-windows-<architecture>.exe` in `sandrun.exe` um und verschieben Sie sie in ein Verzeichnis, das in Ihrer Umgebungsvariablen `PATH` aufgeführt ist.
+Benennen Sie unter Windows die Datei `delino-windows-<architecture>.exe` in `delino.exe` um und verschieben Sie sie in ein Verzeichnis, das in Ihrer Umgebungsvariablen `PATH` aufgeführt ist.
 
-`sandrun version` gibt die Versionsnummer aus.
+`delino version` gibt die Versionsnummer aus.
 
 ## 6. Der CLI den Schlüssel übergeben
 
@@ -75,7 +75,7 @@ In Bash:
 ```bash
 read -rs -p 'API key: ' SANDRUN_API_KEY
 export SANDRUN_API_KEY
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
 In zsh, der Standardshell von macOS, unterscheidet sich nur die erste Zeile:
@@ -83,30 +83,30 @@ In zsh, der Standardshell von macOS, unterscheidet sich nur die erste Zeile:
 ```sh
 read -rs 'SANDRUN_API_KEY?API key: '
 export SANDRUN_API_KEY
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
 In PowerShell ab Version 7.1:
 
 ```powershell
 $env:SANDRUN_API_KEY = Read-Host -Prompt 'API key' -MaskInput
-sandrun org use <organization-id>
+delino sandrun org use <organization-id>
 ```
 
-`sandrun org use` speichert die Organisations-ID als Standard. Die Variable mit dem Schlüssel ist nur im aktuellen Terminal verfügbar.
+`delino sandrun org use` speichert die Organisations-ID als Standard. Die Variable mit dem Schlüssel ist nur im aktuellen Terminal verfügbar.
 
 ## 7. Einen Befehl ausführen
 
 1. Listen Sie die Profile für Entwicklungssitzungen auf. Die Ausgabe enthält `linux-dev`.
 
    ```sh
-   sandrun session profiles
+   delino sandrun session profiles
    ```
 
 2. Erstellen Sie eine Entwicklungssitzung und warten Sie, bis sie läuft:
 
    ```sh
-   sandrun session create --wait 10m linux-dev
+   delino sandrun session create --wait 10m linux-dev
    ```
 
    Der Befehl gibt die Sitzungsdaten aus. Der Status lautet `REQUEST_STATE_RUNNING`. Kopieren Sie den Wert von `dev_session_id`.
@@ -114,7 +114,7 @@ sandrun org use <organization-id>
 3. Wechseln Sie in ein Verzeichnis eines Git-Repositorys und kopieren Sie dessen Dateien in die Sitzung:
 
    ```sh
-   sandrun session sync <session-id>
+   delino sandrun session sync <session-id>
    ```
 
    Die letzte Zeile der Ausgabe zeigt die Anzahl der Dateien an, zum Beispiel `Uploaded 12, deleted 0 and skipped 0 files; sent 40960 bytes.`
@@ -122,13 +122,13 @@ sandrun org use <organization-id>
 4. Führen Sie einen Befehl aus. Er startet im Arbeitsbereich und listet daher Ihre Dateien auf.
 
    ```sh
-   sandrun session exec <session-id> -- ls -l
+   delino sandrun session exec <session-id> -- ls -l
    ```
 
 5. Löschen Sie die Sitzung:
 
    ```sh
-   sandrun session delete <session-id>
+   delino sandrun session delete <session-id>
    ```
 
 Wenn ein Schritt nicht das beschriebene Ergebnis liefert, lesen Sie die Seite [Fehlerbehebung](/de/guide/sandrun/troubleshooting).
