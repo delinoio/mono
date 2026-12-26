@@ -114,7 +114,7 @@ O comando `device get --output json` mostra as verificações do hipervisor de u
 | `delino ownsand api-key create`                           | usuário      | `--name` (obrigatória)                             |
 | `delino ownsand api-key list`                             | usuário      | `--page-size`, `--page-token`                      |
 | `delino ownsand api-key revoke <api-key-id>`              | usuário      |                                                    |
-| `ownsand login`, `ownsand logout`                         |              | Consulte [Entrar](#sign-in)                        |
+| `delino login`, `delino logout`                           |              | Consulte [Entrar](#sign-in)                        |
 
 **Aviso:** Os comandos `delete`, `remove` e `revoke` não pedem confirmação.
 

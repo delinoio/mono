@@ -114,7 +114,7 @@ Each command accepts `--help`. Use the full IDs that the CLI and the console sho
 | `delino ownsand api-key create`                           | user    | `--name` (required)                                    |
 | `delino ownsand api-key list`                             | user    | `--page-size`, `--page-token`                          |
 | `delino ownsand api-key revoke <api-key-id>`              | user    |                                                        |
-| `ownsand login`, `ownsand logout`                         |         | See [Sign in](#sign-in)                                |
+| `delino login`, `delino logout`                           |         | See [Sign in](#sign-in)                                |
 
 **Warning:** The commands `delete`, `remove` and `revoke` do not ask for confirmation.
 

@@ -141,15 +141,15 @@ Causas comuns:
 
 ## Acesso {#access}
 
-| Mensagem                                                    | Causa e solução                                                                              |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | Defina [`OWNSAND_API_KEY`](/pt-BR/guide/ownsand/cli#sign-in)                                 |
-| `this command needs an organization`                        | Defina `OWNSAND_ORG` ou use `--org`                                                          |
-| `invalid organization_id: must be a canonical UUID v7`      | Copie o ID da organização em **Configurações**. O nome da organização não funciona           |
-| `unauthenticated: invalid API key`                          | A chave está incorreta ou foi revogada                                                       |
-| `not_found: organization not found`                         | A chave pertence a uma organização diferente da especificada em `OWNSAND_ORG`                |
-| `permission_denied: API keys cannot perform this action`    | O comando exige um usuário conectado. Use o console                                          |
-| `rate limit exceeded`                                       | Há muitas solicitações inválidas ou enviadas em rápida sucessão. Aguarde e verifique a chave |
+| Mensagem                                                   | Causa e solução                                                                              |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | Defina [`OWNSAND_API_KEY`](/pt-BR/guide/ownsand/cli#sign-in)                                 |
+| `this command needs an organization`                       | Defina `OWNSAND_ORG` ou use `--org`                                                          |
+| `invalid organization_id: must be a canonical UUID v7`     | Copie o ID da organização em **Configurações**. O nome da organização não funciona           |
+| `unauthenticated: invalid API key`                         | A chave está incorreta ou foi revogada                                                       |
+| `not_found: organization not found`                        | A chave pertence a uma organização diferente da especificada em `OWNSAND_ORG`                |
+| `permission_denied: API keys cannot perform this action`   | O comando exige um usuário conectado. Use o console                                          |
+| `rate limit exceeded`                                      | Há muitas solicitações inválidas ou enviadas em rápida sucessão. Aguarde e verifique a chave |
 
 ## Faturamento {#billing}
 

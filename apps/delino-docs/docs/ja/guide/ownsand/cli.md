@@ -114,7 +114,7 @@ delino ownsand device list
 | `delino ownsand api-key create`                           | ユーザー | `--name`（必須）                                           |
 | `delino ownsand api-key list`                             | ユーザー | `--page-size`、`--page-token`                              |
 | `delino ownsand api-key revoke <api-key-id>`              | ユーザー |                                                            |
-| `ownsand login`、`ownsand logout`                         |          | [サインイン](#sign-in)を参照                               |
+| `delino login`、`delino logout`                           |          | [サインイン](#sign-in)を参照                               |
 
 **警告:** `delete`、`remove`、`revoke` コマンドは、確認を求めずに実行されます。
 

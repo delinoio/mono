@@ -141,15 +141,15 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 접근 권한 {#access}
 
-| 메시지                                                      | 원인 및 해결 방법                                                             |
-| ----------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | [`OWNSAND_API_KEY`](/ko/guide/ownsand/cli#sign-in)를 설정하세요               |
-| `this command needs an organization`                        | `OWNSAND_ORG`를 설정하거나 `--org`를 사용하세요                               |
-| `invalid organization_id: must be a canonical UUID v7`      | **설정**에서 조직 ID를 복사하세요. 조직 이름은 사용할 수 없습니다             |
-| `unauthenticated: invalid API key`                          | 키가 잘못되었거나 폐기되었습니다                                              |
-| `not_found: organization not found`                         | 키가 `OWNSAND_ORG`에 지정된 조직과 다른 조직에 속해 있습니다                  |
-| `permission_denied: API keys cannot perform this action`    | 로그인한 사용자가 필요한 명령입니다. 콘솔을 사용하세요                        |
-| `rate limit exceeded`                                       | 잘못된 요청이 너무 많거나 요청이 너무 빠릅니다. 잠시 기다리고 키를 확인하세요 |
+| 메시지                                                     | 원인 및 해결 방법                                                             |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | [`OWNSAND_API_KEY`](/ko/guide/ownsand/cli#sign-in)를 설정하세요               |
+| `this command needs an organization`                       | `OWNSAND_ORG`를 설정하거나 `--org`를 사용하세요                               |
+| `invalid organization_id: must be a canonical UUID v7`     | **설정**에서 조직 ID를 복사하세요. 조직 이름은 사용할 수 없습니다             |
+| `unauthenticated: invalid API key`                         | 키가 잘못되었거나 폐기되었습니다                                              |
+| `not_found: organization not found`                        | 키가 `OWNSAND_ORG`에 지정된 조직과 다른 조직에 속해 있습니다                  |
+| `permission_denied: API keys cannot perform this action`   | 로그인한 사용자가 필요한 명령입니다. 콘솔을 사용하세요                        |
+| `rate limit exceeded`                                      | 잘못된 요청이 너무 많거나 요청이 너무 빠릅니다. 잠시 기다리고 키를 확인하세요 |
 
 ## 결제 {#billing}
 

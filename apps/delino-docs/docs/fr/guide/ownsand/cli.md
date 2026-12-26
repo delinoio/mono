@@ -114,7 +114,7 @@ L’option `--state` de `sandbox list` accepte les valeurs `creating`, `running`
 | `delino ownsand api-key create`                           | utilisateur | `--name` (obligatoire)                                                 |
 | `delino ownsand api-key list`                             | utilisateur | `--page-size`, `--page-token`                                          |
 | `delino ownsand api-key revoke <api-key-id>`              | utilisateur |                                                                        |
-| `ownsand login`, `ownsand logout`                         |             | Voir [Connexion](#sign-in)                                             |
+| `delino login`, `delino logout`                           |             | Voir [Connexion](#sign-in)                                             |
 
 **Attention :** les commandes `delete`, `remove` et `revoke` ne demandent pas de confirmation.
 

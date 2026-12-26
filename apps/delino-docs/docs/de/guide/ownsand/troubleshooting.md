@@ -141,15 +141,15 @@ Häufige Ursachen:
 
 ## Zugriff {#access}
 
-| Meldung                                                     | Ursache und Lösung                                                                                           |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | Setzen Sie [`OWNSAND_API_KEY`](/de/guide/ownsand/cli#sign-in)                                                |
-| `this command needs an organization`                        | Setzen Sie `OWNSAND_ORG` oder verwenden Sie `--org`                                                          |
-| `invalid organization_id: must be a canonical UUID v7`      | Kopieren Sie die Organisations-ID aus den **Einstellungen**. Der Name der Organisation funktioniert nicht    |
-| `unauthenticated: invalid API key`                          | Der Schlüssel ist falsch oder wurde widerrufen                                                               |
-| `not_found: organization not found`                         | Der Schlüssel gehört zu einer anderen Organisation als der in `OWNSAND_ORG` angegebenen                      |
-| `permission_denied: API keys cannot perform this action`    | Der Befehl erfordert einen angemeldeten Benutzer. Verwenden Sie die Konsole                                  |
-| `rate limit exceeded`                                       | Zu viele ungültige oder zu schnell aufeinanderfolgende Anfragen. Warten Sie und überprüfen Sie den Schlüssel |
+| Meldung                                                    | Ursache und Lösung                                                                                           |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | Setzen Sie [`OWNSAND_API_KEY`](/de/guide/ownsand/cli#sign-in)                                                |
+| `this command needs an organization`                       | Setzen Sie `OWNSAND_ORG` oder verwenden Sie `--org`                                                          |
+| `invalid organization_id: must be a canonical UUID v7`     | Kopieren Sie die Organisations-ID aus den **Einstellungen**. Der Name der Organisation funktioniert nicht    |
+| `unauthenticated: invalid API key`                         | Der Schlüssel ist falsch oder wurde widerrufen                                                               |
+| `not_found: organization not found`                        | Der Schlüssel gehört zu einer anderen Organisation als der in `OWNSAND_ORG` angegebenen                      |
+| `permission_denied: API keys cannot perform this action`   | Der Befehl erfordert einen angemeldeten Benutzer. Verwenden Sie die Konsole                                  |
+| `rate limit exceeded`                                      | Zu viele ungültige oder zu schnell aufeinanderfolgende Anfragen. Warten Sie und überprüfen Sie den Schlüssel |
 
 ## Abrechnung {#billing}
 

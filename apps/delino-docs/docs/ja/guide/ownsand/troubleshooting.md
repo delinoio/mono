@@ -141,15 +141,15 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## アクセス {#access}
 
-| メッセージ                                                  | 原因と対処方法                                                                                       |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | [`OWNSAND_API_KEY`](/ja/guide/ownsand/cli#sign-in) を設定してください                                |
-| `this command needs an organization`                        | `OWNSAND_ORG` を設定するか、`--org` を使用してください                                               |
-| `invalid organization_id: must be a canonical UUID v7`      | **設定**から組織 ID をコピーしてください。組織名は使用できません                                     |
-| `unauthenticated: invalid API key`                          | キーが正しくないか、無効になっています                                                               |
-| `not_found: organization not found`                         | キーが所属する組織と `OWNSAND_ORG` で指定した組織が異なります                                        |
-| `permission_denied: API keys cannot perform this action`    | このコマンドにはサインインしたユーザーが必要です。コンソールを使用してください                       |
-| `rate limit exceeded`                                       | 不正なリクエストが多すぎるか、リクエストの頻度が高すぎます。しばらく待ってからキーを確認してください |
+| メッセージ                                                 | 原因と対処方法                                                                                       |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | [`OWNSAND_API_KEY`](/ja/guide/ownsand/cli#sign-in) を設定してください                                |
+| `this command needs an organization`                       | `OWNSAND_ORG` を設定するか、`--org` を使用してください                                               |
+| `invalid organization_id: must be a canonical UUID v7`     | **設定**から組織 ID をコピーしてください。組織名は使用できません                                     |
+| `unauthenticated: invalid API key`                         | キーが正しくないか、無効になっています                                                               |
+| `not_found: organization not found`                        | キーが所属する組織と `OWNSAND_ORG` で指定した組織が異なります                                        |
+| `permission_denied: API keys cannot perform this action`   | このコマンドにはサインインしたユーザーが必要です。コンソールを使用してください                       |
+| `rate limit exceeded`                                      | 不正なリクエストが多すぎるか、リクエストの頻度が高すぎます。しばらく待ってからキーを確認してください |
 
 ## 請求 {#billing}
 

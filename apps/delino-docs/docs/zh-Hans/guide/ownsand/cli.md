@@ -114,7 +114,7 @@ delino ownsand device list
 | `delino ownsand api-key create`                           | 用户     | `--name`（必填）                                 |
 | `delino ownsand api-key list`                             | 用户     | `--page-size`、`--page-token`                    |
 | `delino ownsand api-key revoke <api-key-id>`              | 用户     |                                                  |
-| `ownsand login`、`ownsand logout`                         |          | 参见[登录](#sign-in)                             |
+| `delino login`、`delino logout`                           |          | 参见[登录](#sign-in)                             |
 
 **警告：** `delete`、`remove` 和 `revoke` 命令不会要求确认。
 

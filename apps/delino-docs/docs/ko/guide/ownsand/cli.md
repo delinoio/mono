@@ -114,7 +114,7 @@ delino ownsand device list
 | `delino ownsand api-key create`                           | 사용자    | `--name`(필수)                                      |
 | `delino ownsand api-key list`                             | 사용자    | `--page-size`, `--page-token`                       |
 | `delino ownsand api-key revoke <api-key-id>`              | 사용자    |                                                     |
-| `ownsand login`, `ownsand logout`                         |           | [로그인](#sign-in) 참조                             |
+| `delino login`, `delino logout`                           |           | [로그인](#sign-in) 참조                             |
 
 **경고:** `delete`, `remove`, `revoke` 명령은 실행 전에 확인을 요청하지 않습니다.
 

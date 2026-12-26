@@ -141,15 +141,15 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## 访问 {#access}
 
-| 消息                                                        | 原因和解决方法                                               |
-| ----------------------------------------------------------- | ------------------------------------------------------------ |
-| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | 设置 [`OWNSAND_API_KEY`](/zh-Hans/guide/ownsand/cli#sign-in) |
-| `this command needs an organization`                        | 设置 `OWNSAND_ORG`，或使用 `--org`                           |
-| `invalid organization_id: must be a canonical UUID v7`      | 从**设置**中复制组织 ID。不能使用组织名称                    |
-| `unauthenticated: invalid API key`                          | 密钥不正确或已撤销                                           |
-| `not_found: organization not found`                         | 密钥所属的组织与 `OWNSAND_ORG` 指定的组织不同                |
-| `permission_denied: API keys cannot perform this action`    | 该命令需要已登录的用户。请使用控制台                         |
-| `rate limit exceeded`                                       | 无效请求过多或请求过于频繁。请稍等片刻，并检查密钥           |
+| 消息                                                       | 原因和解决方法                                               |
+| ---------------------------------------------------------- | ------------------------------------------------------------ |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | 设置 [`OWNSAND_API_KEY`](/zh-Hans/guide/ownsand/cli#sign-in) |
+| `this command needs an organization`                       | 设置 `OWNSAND_ORG`，或使用 `--org`                           |
+| `invalid organization_id: must be a canonical UUID v7`     | 从**设置**中复制组织 ID。不能使用组织名称                    |
+| `unauthenticated: invalid API key`                         | 密钥不正确或已撤销                                           |
+| `not_found: organization not found`                        | 密钥所属的组织与 `OWNSAND_ORG` 指定的组织不同                |
+| `permission_denied: API keys cannot perform this action`   | 该命令需要已登录的用户。请使用控制台                         |
+| `rate limit exceeded`                                      | 无效请求过多或请求过于频繁。请稍等片刻，并检查密钥           |
 
 ## 计费 {#billing}
 
