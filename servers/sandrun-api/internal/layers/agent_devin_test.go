@@ -2478,6 +2478,96 @@ func TestDevinUncertainOperatorMessageSurvivesReleaseRetry(t *testing.T) {
 	}
 }
 
+// TestDevinCanceledOperatorMessage: the caller context ends during the
+// operator message. When Devin may have received it, SandRun stores the
+// uncertain attempt although the context has ended, so the later release
+// sends no second message. When the call never got a connection, it stores
+// nothing and the later release sends the message.
+func TestDevinCanceledOperatorMessage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		delivered bool
+	}{
+		{name: "after delivery", delivered: true},
+		{name: "before the call could reach Devin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const sid = "ses-message-canceled"
+			transport := &stalledMessageTransport{}
+			fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+			w := createDevinWorldWithOptions(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake, layers.Options{Devin: devin.Options{
+				BaseURL: fake.Server.URL, ReleaseGrace: time.Minute, HTTP: &http.Client{Transport: transport}}})
+			eventually(t, "the Devin watch", func() bool { return fake.Streams() == 1 })
+			// The transient failure keeps the claim held without a message.
+			req := expireWaitingDevinSession(t, w, sid, http.StatusServiceUnavailable)
+			fake.FailMessages(0)
+			baseline := fake.MessageAttempts(sid)
+
+			var entered <-chan struct{}
+			if tc.delivered {
+				entered = fake.HoldMessageReply()
+			} else {
+				entered = transport.stallNextMessage()
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go w.l.Agents.Poll(ctx)
+			await(t, "the operator message call", entered)
+			cancel()
+
+			// A canceled Poll does not wait for its release round, and the next
+			// Poll can join that round, so poll until a later round releases.
+			eventually(t, "a later poll releases the claim", func() bool {
+				w.l.Agents.Poll(t.Context())
+				cl, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+				return err == nil && cl.State == agent.ClaimReleased
+			})
+			if m := fake.Messages(sid); len(m) != 1 {
+				t.Fatalf("operator messages after the release = %q, want one", m)
+			}
+			// The stalled call never reaches the fake, so both cases count one.
+			if got := fake.MessageAttempts(sid); got != baseline+1 {
+				t.Fatalf("operator message attempts = %d, want %d", got, baseline+1)
+			}
+			cl, err := w.l.Agents.Claim(t.Context(), req.GetRequestId())
+			if err != nil || (cl.OperatorMessageUncertainTime != nil) != tc.delivered || (cl.OperatorMessageTime != nil) == tc.delivered {
+				t.Fatalf("claim %+v %v: want an uncertain attempt = %v and a confirmed message = %v", cl, err, tc.delivered, !tc.delivered)
+			}
+		})
+	}
+}
+
+// stalledMessageTransport can hold one operator-message call before it gets a
+// connection, until the caller gives up.
+type stalledMessageTransport struct {
+	mu      sync.Mutex
+	stalled chan struct{}
+}
+
+func (s *stalledMessageTransport) stallNextMessage() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stalled = make(chan struct{})
+	return s.stalled
+}
+
+func (s *stalledMessageTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/operator-message") {
+		s.mu.Lock()
+		stalled := s.stalled
+		s.stalled = nil
+		s.mu.Unlock()
+		if stalled != nil {
+			close(stalled)
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
 // TestDevinTransientMessageFailureLeavesNoUncertainMark: a 503 answer to the
 // message delivered nothing, so it stores no uncertain attempt and the next
 // poll retries the message.
@@ -2734,5 +2824,15 @@ func TestDevinWatchSkipsListEntriesWithoutSessionID(t *testing.T) {
 	}
 	if got := strings.Count(w.env.Logs.String(), `"msg":"vendor_list_record_invalid"`); got != 2 {
 		t.Errorf("vendor_list_record_invalid logs = %d, want 2", got)
+	}
+}
+
+// await fails the test when done does not close in time.
+func await(t *testing.T, what string, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
 	}
 }
