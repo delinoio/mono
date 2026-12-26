@@ -7,6 +7,7 @@ package sandruntest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -229,5 +230,47 @@ func TestExecMissingProgramWithPathOnlyAnchor(t *testing.T) {
 		if got := events[len(events)-1].GetFailed().GetReason(); got != sandrunv1.ExecFailureReason_EXEC_FAILURE_REASON_PROGRAM_NOT_FOUND {
 			t.Errorf("program %q events = %v, want PROGRAM_NOT_FOUND", program, events)
 		}
+	}
+}
+
+// A group signal reaches the members one at a time. A shell that waits for a
+// descendant must not report that wait as its own exit when the descendant dies
+// first.
+func TestExecGroupCancelKillsTheCommandBeforeItsDescendants(t *testing.T) {
+	t.Parallel()
+	cmd := exec.Command("/bin/sh", "-c", `sleep 30 >/dev/null & echo "$!"; wait`)
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := &execGroup{}
+	if err := group.start(t.Context(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	defer group.release()
+	var descendant int
+	if _, err := fmt.Fscan(output, &descendant); err != nil {
+		t.Fatal(err)
+	}
+	group.signalGroup = func(pgid int) error {
+		if err := syscall.Kill(descendant, syscall.SIGKILL); err != nil {
+			t.Error(err)
+		}
+		// Deliver the other signals only after the shell had the time to end.
+		for end := time.Now().Add(5 * time.Second); !execChildExited(cmd.Process.Pid); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Error("the shell did not exit")
+				break
+			}
+		}
+		return syscall.Kill(-pgid, syscall.SIGKILL)
+	}
+	if err := group.cancel(true); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
+		t.Fatalf("shell state = %v, want SIGKILL", cmd.ProcessState)
 	}
 }
