@@ -80,6 +80,16 @@ export function defaultBase(root) {
   throw new Error("cannot find origin/main or main; pass --base <ref>");
 }
 
+// The identity of the snapshot commit. `git commit-tree` fails without one, and
+// a checkout may have none that Git can use. No ref points to the commit, so the
+// identity never reaches history.
+const SnapshotIdentity = Object.freeze({
+  GIT_AUTHOR_NAME: "check-changed",
+  GIT_AUTHOR_EMAIL: "check-changed@example.invalid",
+  GIT_COMMITTER_NAME: "check-changed",
+  GIT_COMMITTER_EMAIL: "check-changed@example.invalid",
+});
+
 // A commit of the whole working tree (tracked changes and untracked files
 // that .gitignore does not exclude) whose parent is HEAD. No ref points to it.
 export function snapshotCommit(root, baseEnv = process.env) {
@@ -92,7 +102,7 @@ export function snapshotCommit(root, baseEnv = process.env) {
     return git(
       root,
       ["commit-tree", tree, "-p", "HEAD", "-m", "check-changed snapshot"],
-      env,
+      { ...env, ...SnapshotIdentity },
     ).trim();
   } finally {
     rmSync(directory, { recursive: true, force: true });

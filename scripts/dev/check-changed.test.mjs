@@ -407,22 +407,28 @@ test(
 test("the snapshot commit includes uncommitted and untracked files", (t) => {
   const root = mkdtempSync(join(tmpdir(), "check-changed-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  // The isolation removes every GIT_* variable, so set the identity after it.
-  const env = {
-    ...isolateGitEnvironment({ ...process.env }),
-    GIT_AUTHOR_NAME: "t",
-    GIT_AUTHOR_EMAIL: "t@example.com",
-    GIT_COMMITTER_NAME: "t",
-    GIT_COMMITTER_EMAIL: "t@example.com",
-  };
+  // The isolation removes every GIT_* variable and configuration file, so the
+  // snapshot gets no identity.
+  const env = isolateGitEnvironment({ ...process.env });
+  delete env.EMAIL;
   const run = (args) =>
     execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
   writeFileSync(join(root, "a.txt"), "a\n");
   writeFileSync(join(root, "gone.go"), "package a\n");
   writeFileSync(join(root, ".gitignore"), "ignored.txt\nignored.go\n");
   run(["init", "-q"]);
+  // Git must not infer an identity from the host.
+  run(["config", "user.useConfigOnly", "true"]);
   run(["add", "-A"]);
-  run(["commit", "-qm", "init"]);
+  run([
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@example.com",
+    "commit",
+    "-qm",
+    "init",
+  ]);
   const base = run(["rev-parse", "HEAD"]).trim();
   writeFileSync(join(root, "a.txt"), "changed\n");
   writeFileSync(join(root, "new.txt"), "new\n");
@@ -438,6 +444,18 @@ test("the snapshot commit includes uncommitted and untracked files", (t) => {
     "gone.go",
     "new.txt",
   ]);
+  // An identity in the environment does not change the selected files.
+  const identified = {
+    ...env,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+  };
+  assert.equal(
+    run(["rev-parse", `${snapshotCommit(root, identified)}^{tree}`]),
+    run(["rev-parse", `${head}^{tree}`]),
+  );
   // gofmt gets the untracked Go file and not the unstaged deletion.
   assert.deepEqual(
     snapshotGoFiles(root, head, env).map(({ path }) => path),
