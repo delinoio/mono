@@ -121,10 +121,14 @@ type Bridge struct {
 	canceledTurn uint64
 	// promptSent is closed when the session/prompt of the active turn is
 	// written, so cancel_turn sends session/cancel after it.
-	promptSent        chan struct{}
-	queue             []queuedPrompt
-	pending           map[string]*pendingPermission
-	permissionMode    sandcrewv1.PermissionMode
+	promptSent     chan struct{}
+	queue          []queuedPrompt
+	pending        map[string]*pendingPermission
+	permissionMode sandcrewv1.PermissionMode
+	// askPending is true while a switch to ASK waits for the agent.
+	// Permission requests then follow ASK, although permissionMode, which the
+	// bridge publishes, is still the previous mode.
+	askPending        bool
 	currentModeID     string
 	availableModes    []acp.Mode
 	sessionModeUpdate acp.Sequence

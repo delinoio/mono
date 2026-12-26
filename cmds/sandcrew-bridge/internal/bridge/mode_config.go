@@ -113,6 +113,11 @@ func (b *Bridge) requireReadOnly() error {
 // the agent to the vendor's auto-approve or asking mode when the agent
 // offers it, and in AUTO_APPROVE it answers the pending requests.
 //
+// The stricter mode applies first: a switch to ASK holds for permission
+// requests while the agent has not answered it, and a switch to AUTO_APPROVE
+// only after. A rejected switch ends the hold; the requests that waited
+// meanwhile still wait for the user.
+//
 // When the agent rejects the vendor mode and keepOnReject is true, the
 // session keeps its permission mode: after a rejected switch to ASK the
 // agent can still run in its auto-approve mode, where it asks nothing. At
@@ -135,6 +140,15 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 		// Publish the advertised mode, from a dedicated session mode or from
 		// the configuration option projection, before the startup switch.
 		b.emitModeChangedLocked()
+	}
+	if switchMode && mode == sandcrewv1.PermissionMode_PERMISSION_MODE_ASK {
+		b.askPending = true
+		// Runs on every outcome. On success permissionMode is ASK by then.
+		defer func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			b.askPending = false
+		}()
 	}
 	b.mu.Unlock()
 	if target != "" && !offered {
