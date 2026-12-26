@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { durationMs } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import {
@@ -317,11 +318,104 @@ function readCause(error: Error): { cause: unknown; readable: boolean } {
   }
 }
 
+type ErrorDetails = ConnectError["details"];
+
+/** Reports whether a string or a key of a JSON value holds a secret. */
+function jsonHolds(value: unknown, holds: (text: string) => boolean): boolean {
+  if (typeof value === "string") {
+    return holds(value);
+  }
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  return Object.entries(value).some(
+    ([key, item]) => holds(key) || jsonHolds(item, holds),
+  );
+}
+
+/** Reports whether `bytes` contains the non-empty `part`. */
+function containsBytes(bytes: Uint8Array, part: Uint8Array): boolean {
+  for (
+    let at = bytes.indexOf(part[0]!);
+    at >= 0;
+    at = bytes.indexOf(part[0]!, at + 1)
+  ) {
+    if (part.every((byte, i) => bytes[at + i] === byte)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Removes the secrets from the structured details of a Connect error and
+ * returns `undefined` if no detail holds one. An OwnSand `ErrorDetail` keeps
+ * its fields and gets a redacted message. The SDK cannot rewrite a detail of
+ * another type, so it drops one that holds a secret. The `debug` JSON of a
+ * wire detail repeats the fields, so a rebuilt detail never keeps it.
+ */
+function redactDetails(
+  details: ErrorDetails,
+  secrets: readonly string[],
+  redact: (text: string) => string,
+): ErrorDetails | undefined {
+  const encoded = secrets.map((s) => new TextEncoder().encode(s));
+  const holds = (text: string) => secrets.some((s) => text.includes(s));
+  const bytesHold = (bytes: Uint8Array) =>
+    encoded.some((s) => containsBytes(bytes, s));
+  let changed = false;
+  const out: ErrorDetails = [];
+  for (const detail of details) {
+    let type: string;
+    let value: Uint8Array;
+    try {
+      if ("desc" in detail) {
+        type = detail.desc.typeName;
+        value = toBinary(detail.desc, create(detail.desc, detail.value));
+      } else {
+        ({ type, value } = detail);
+      }
+    } catch {
+      // A detail that cannot be encoded cannot be checked for a secret.
+      changed = true;
+      continue;
+    }
+    const dirtyValue = holds(type) || bytesHold(value);
+    const dirtyDebug = !("desc" in detail) && jsonHolds(detail.debug, holds);
+    if (!dirtyValue && !dirtyDebug) {
+      out.push(detail);
+      continue;
+    }
+    changed = true;
+    if (!dirtyValue) {
+      out.push({ type, value });
+      continue;
+    }
+    if (type !== ErrorDetailSchema.typeName) {
+      continue;
+    }
+    try {
+      const message = fromBinary(ErrorDetailSchema, value, {
+        readUnknownFields: false,
+      });
+      message.message = redact(message.message);
+      const rewritten = toBinary(ErrorDetailSchema, message);
+      if (!bytesHold(rewritten)) {
+        out.push({ type, value: rewritten });
+      }
+    } catch {
+      // Drop a detail that holds a secret and does not decode.
+    }
+  }
+  return changed ? out : undefined;
+}
+
 /**
  * With a redaction secret, replaces every occurrence in the error message
- * and discards the original cause even if the message is clean. A rebuilt
- * Connect error keeps its code, metadata, details and failure classification
- * (see `replacementCause`).
+ * and in the structured details (see `redactDetails`) and discards the
+ * original cause even if the message is clean. A rebuilt Connect error keeps
+ * its code, metadata, other detail content and failure classification (see
+ * `replacementCause`).
  */
 export function redactError(
   error: unknown,
@@ -345,6 +439,10 @@ export function redactError(
   const { cause, readable } = readCause(error);
   if (error instanceof ConnectError) {
     const raw = redact(error.rawMessage);
+    const details = redactDetails(error.details, present, redact);
+    if (details !== undefined) {
+      changed = true;
+    }
     // An unreadable cause is deliberately dropped (the rebuilt error carries
     // no accessor), so classification stays code-based. The original error is
     // returned only when its cause was readable and absent.
@@ -358,7 +456,7 @@ export function redactError(
       undefined,
       replacementCause(cause, redact),
     );
-    copy.details = error.details;
+    copy.details = details ?? error.details;
     return copy;
   }
   const message = redact(error.message);
