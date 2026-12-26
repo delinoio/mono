@@ -110,7 +110,9 @@ func (r *relay) abortStream(c *rconn, id uint64, sandboxID string, code ownsandv
 }
 
 // openStream admits a stream on the active relay connection for a live
-// grant of the current channel and sends the first receive window.
+// grant of the current channel and sends the first receive window. A grant
+// stops being live when its channel closes, also before channelLost removed
+// it: the closed connection stays open only to deliver terminal frames.
 func (r *relay) openStream(c *rconn, f *ownsandv1.DataFrame, open *ownsandv1.RelayStreamOpen) {
 	id := f.GetStreamId()
 	now := r.now()
@@ -129,7 +131,7 @@ func (r *relay) openStream(c *rconn, f *ownsandv1.DataFrame, open *ownsandv1.Rel
 	c.highest = id
 	g := r.grants[open.GetGrantId()]
 	live := g != nil && r.ch != nil && g.ch.Generation() == c.gen && c.gen == r.ch.Generation() &&
-		g.sandboxID == f.GetSandboxId() && g.admittable(now, r.d.timing.AdmissionTolerance)
+		g.sandboxID == f.GetSandboxId() && g.admittable(now, r.d.timing.AdmissionTolerance) && !channelDone(g.ch)
 	if !live {
 		r.mu.Unlock()
 		r.d.logger.Info("relay stream rejected: no live grant", "grant_id", open.GetGrantId(), "stream_id", id)
@@ -193,6 +195,13 @@ func (r *relay) request(c *rconn, f *ownsandv1.DataFrame) {
 	_, held := r.grants[g.id]
 	admittable := held && g.admittable(r.now(), r.d.timing.AdmissionTolerance)
 	r.mu.Unlock()
+	if channelDone(g.ch) {
+		// channelLost has not reached this stream yet. End it with the status
+		// that channelLost gives, so the request starts no operation.
+		r.d.logger.Info("relay request rejected: agent channel closed", "grant_id", g.id, "stream_id", st.id)
+		r.finishStream(st, nil, &ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_AGENT_CHANNEL_LOST})
+		return
+	}
 	if !admittable {
 		r.finishStream(st, nil, &ownsandv1.SessionEnd{Reason: ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_INVALID})
 		return
