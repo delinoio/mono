@@ -1009,28 +1009,6 @@ test("platform Go jobs split the full suite and propagate errors", (t) => {
   assert.equal(goTestRunner(job, agent)("other").status, 1);
 });
 
-// The gateway-api PostgreSQL tests skip, and the job stays green, when a job
-// that runs them does not set their database URL.
-test("the nightly and repeat jobs run the gateway-api PostgreSQL tests", () => {
-  const url = "postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable";
-  const nightly = readFileSync(
-    join(root, ".github/workflows/nightly-tests.yml"),
-    "utf8",
-  ).replaceAll("\r\n", "\n");
-  assert.ok(
-    workflowJobs(nightly)
-      .get("go-linux")
-      .includes(`\n          GATEWAY_API_TEST_DATABASE_URL: ${url}\n`),
-  );
-  assert.ok(
-    validationJobs()
-      .get("flaky-test")
-      .includes(
-        `\n          GATEWAY_API_TEST_DATABASE_URL: \${{ contains(inputs.flakyRunners, 'go') && '${url}' || '' }}\n`,
-      ),
-  );
-});
-
 // A Postgres-backed test skips, and the job stays green, when a job that runs
 // it does not set its database URL. The names come from the Go fixtures, so a
 // new service cannot be left out.
@@ -1043,15 +1021,33 @@ test("every job that runs the Go tests sets each test database URL", () => {
   assert.equal(found.status, 0, found.stderr);
   const names = [...new Set(found.stdout.split("\n").filter(Boolean))].sort();
   assert.ok(names.includes("SANDCREW_TEST_DATABASE_URL"));
-  for (const file of ["ci-go.yml", "ci-flaky-test.yml", "nightly-tests.yml"]) {
-    const workflow = readFileSync(
-      join(root, ".github/workflows", file),
-      "utf8",
-    );
+  const nightly = readFileSync(
+    join(root, ".github/workflows/nightly-tests.yml"),
+    "utf8",
+  ).replaceAll("\r\n", "\n");
+  // Check each job, not each file: a variable that another job of the same
+  // workflow sets does not reach these tests.
+  const jobs = new Map([
+    ["go-test", validationJobs().get("go-test")],
+    ["flaky-test", validationJobs().get("flaky-test")],
+    ["nightly go-linux", workflowJobs(nightly).get("go-linux")],
+  ]);
+  const url = "postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable";
+  for (const [job, text] of jobs) {
+    // The repeat job can leave a URL empty when it runs no Go test.
+    const values = [
+      url,
+      `\${{ contains(inputs.flakyRunners, 'go') && '${url}' || '' }}`,
+    ];
     assert.deepEqual(
-      names.filter((name) => !new RegExp(`^ +${name}: `, "m").test(workflow)),
+      names.filter(
+        (name) =>
+          !values.some((value) =>
+            text.includes(`\n          ${name}: ${value}\n`),
+          ),
+      ),
       [],
-      file,
+      job,
     );
   }
 });
