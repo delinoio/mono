@@ -51,7 +51,7 @@ OwnSand 조직에는 처음부터 결제 계정이 필요합니다. 결제 계�
 대부분의 작업은 명령줄 도구 없이 콘솔에서 할 수 있습니다. 다음과 같은 경우에만 다운로드가 필요합니다.
 
 - **OwnSand 기기 에이전트:** 샌드박스를 실행하는 각 컴퓨터에 필요합니다.
-- **OwnSand CLI와 SandRun CLI:** 스크립트, 파일 전송, 개발 세션, SandRun MCP 서버에 필요합니다.
+- **Delino CLI:** 스크립트, 파일 전송, 개발 세션, SandRun MCP 서버에 필요합니다.
 - **Delino Gateway:** 게이트웨이를 실행하는 서버에 필요합니다.
 
 파일 목록과 검증, 설치, 업데이트, 제거 방법은 [다운로드](/ko/guide/getting-started/downloads)를 참조하세요.

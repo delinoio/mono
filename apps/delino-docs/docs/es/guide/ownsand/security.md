@@ -69,7 +69,7 @@ La consola muestra cada clave de API, token o enlace una sola vez. Si pierde alg
 
 - No incluya secretos en las etiquetas ni en los nombres de las plantillas y las claves de API.
 - No incluya secretos en los argumentos de un comando ni en `--env`. Otros usuarios del mismo equipo pueden ver los argumentos de los procesos que usted ejecuta.
-- Envíe los secretos como archivo: `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
+- Envíe los secretos como archivo: `delino ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
 - Elimine los secretos del disco antes de crear una instantánea. Una instantánea también contiene los archivos escritos antes de crearla.
 
 ## Actualizaciones del agente y licencias {#updates}

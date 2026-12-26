@@ -54,7 +54,7 @@ OwnSand 控制台、命令行工具、SDK 和 SandRun 都会发起 OwnSand API �
 | 通过中继服务器运行命令或读取文件                                            | 授权 1 次 A 类调用，启动 1 次 A 类调用        |
 | 通过中继服务器写入文件                                                      | 授权 1 次 A 类调用，每 MiB 另计 1 次 A 类调用 |
 
-- 每次运行 `ownsand sandbox exec`、`ownsand file read` 或 `ownsand file write` 都会建立新连接。使用 SDK 的程序可以通过同一个连接运行多条命令。
+- 每次运行 `delino ownsand sandbox exec`、`delino ownsand file read` 或 `delino ownsand file write` 都会建立新连接。使用 SDK 的程序可以通过同一个连接运行多条命令。
 - 如果直接连接失败并改用中继方式，那次失败尝试产生的调用也会计入用量。
 - 通过中继服务器执行耗时较长的操作会增加 A 类调用次数，因为 OwnSand 大约每 14 分钟就会打开一个新数据流。
 - 以下调用不收费：创建组织、列出您的组织、接受邀请，以及读取或更改结算关联。
@@ -106,18 +106,18 @@ OwnSand 以 5 分钟为一个周期，精确统计字节数和调用次数。每
 OwnSand 组织的所有者和管理员还可以查看该组织当月的用量：
 
 - 在 [OwnSand 控制台](https://ownsand.delino.io) 中，依次打开**设置**和**计费与用量**。此页面以 GiB 和 GiB·月为单位显示用量。
-- `ownsand billing status` 命令会显示组织处于允许使用、封锁还是暂停状态。使用 API 密钥时，该命令不会显示余额和用量。
+- `delino ownsand billing status` 命令会显示组织处于允许使用、封锁还是暂停状态。使用 API 密钥时，该命令不会显示余额和用量。
 
 最近约 10 分钟的用量尚未计入。金额显示 2 位小数，低于 $0.01 的用量费用最多显示 6 位小数。余额始终按精确金额计算。
 
 同一种用量在不同工具中的名称有所不同：
 
-| Delino Accounts   | OwnSand 控制台    | `ownsand billing status` |
-| ----------------- | ----------------- | ------------------------ |
-| **中继出站流量**  | **中继出站流量**  | `relay egress`           |
-| **快照存储**      | **R2 快照存储**   | `R2 storage`             |
-| **A 类 API 调用** | **A 类 RPC 调用** | `Class A RPCs`           |
-| **B 类 API 调用** | **B 类 RPC 调用** | `Class B RPCs`           |
+| Delino Accounts   | OwnSand 控制台    | `delino ownsand billing status` |
+| ----------------- | ----------------- | ------------------------------- |
+| **中继出站流量**  | **中继出站流量**  | `relay egress`                  |
+| **快照存储**      | **R2 快照存储**   | `R2 storage`                    |
+| **A 类 API 调用** | **A 类 RPC 调用** | `Class A RPCs`                  |
+| **B 类 API 调用** | **B 类 RPC 调用** | `Class B RPCs`                  |
 
 ## 降低费用
 

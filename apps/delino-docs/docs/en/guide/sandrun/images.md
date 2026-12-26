@@ -31,31 +31,31 @@ All runners need internet access. SandRun creates every sandbox with outbound ne
 
 ## Create a template
 
-You need the [OwnSand CLI](/guide/ownsand) or the OwnSand console, and an OwnSand API key. The commands use a Debian or Ubuntu base image.
+You need the [Delino CLI](/guide/ownsand/cli) or the OwnSand console, and an OwnSand API key. The commands use a Debian or Ubuntu base image.
 
 1. Create a sandbox. Use the smallest disk that is large enough, because a runner profile cannot use a smaller disk than its template.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
 2. Install the tools. This example adds the tools for C or C++ builds.
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
+   delino ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
 3. Save a snapshot, and copy its ID. Repeat the second command until the state is `SNAPSHOT_STATE_READY`.
 
    ```sh
-   ownsand snapshot create <sandbox-id>
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 4. If you have more than one device for this work, export the snapshot. Without an export, only the device that has the snapshot can start runners from it.
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
    OwnSand charges for storing exported snapshots. An exported snapshot works on devices with the same operating system and architecture.
@@ -63,13 +63,13 @@ You need the [OwnSand CLI](/guide/ownsand) or the OwnSand console, and an OwnSan
 5. Create the template, and copy its ID from the output:
 
    ```sh
-   ownsand template create --name linux-ci --snapshot <snapshot-id>
+   delino ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
 6. Delete the sandbox:
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
 7. In the SandRun console, create or edit a runner profile. Select **OwnSand template** in **Source**, and enter the **Template ID**.
@@ -89,7 +89,7 @@ To run two macOS runners at the same time, use the base image as the source, or 
 
 ## Update an image
 
-1. Create a sandbox from the current template with `ownsand sandbox create --template <template-id>`.
+1. Create a sandbox from the current template with `delino ownsand sandbox create --template <template-id>`.
 2. Update the tools, save a new snapshot and create a new template.
 3. Change the **Template ID** in the runner profile.
 
@@ -100,7 +100,7 @@ Runners that have already started keep the old image, and new runners use the ne
 SandRun deletes a runner that fails to start, so you cannot inspect it. Test the image in OwnSand instead. Create a sandbox from the template with the same resources as the profile, and run the commands that your work needs:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
 The command prints the path of each tool, the architecture and the HTTP status of GitHub. If a path is missing, install that tool.

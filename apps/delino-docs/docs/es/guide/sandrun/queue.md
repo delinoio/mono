@@ -91,7 +91,7 @@ Motivos de finalización de un ejecutor:
 Los propietarios y administradores pueden cancelar una solicitud que esté **En cola**. Abra **Solicitudes**, seleccione **Cancelar** en la fila de la solicitud y confirme con **Cancelar solicitud**.
 
 - **Trabajo de GitHub:** El trabajo permanece en la cola de GitHub hasta que GitHub lo da por finalizado al cabo de 24 horas. Cancele también el flujo de trabajo en GitHub.
-- **Sesión de desarrollo:** La sesión finaliza. Su propietario también puede eliminarla con `sandrun session delete`.
+- **Sesión de desarrollo:** La sesión finaliza. Su propietario también puede eliminarla con `delino sandrun session delete`.
 
 No puede cancelar una solicitud que ya se haya iniciado. En su lugar, cancele el trabajo en GitHub, elimine la sesión de desarrollo o elimine el ejecutor.
 

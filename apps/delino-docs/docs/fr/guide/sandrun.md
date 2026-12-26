@@ -31,7 +31,7 @@ Tous les travaux suivent le même parcours :
 | ------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | Systèmes invités des exécuteurs | Linux et macOS                                                                                            |
 | Appareils                       | Tous les [appareils OwnSand](/fr/guide/ownsand). Les exécuteurs macOS nécessitent un Mac avec puce Apple. |
-| CLI SandRun                     | Linux, macOS et Windows, sur `amd64` et `arm64`                                                           |
+| CLI Delino                      | Linux, macOS et Windows, sur `amd64` et `arm64`                                                           |
 | Architecture d’un exécuteur     | Identique à celle de son appareil                                                                         |
 
 ## Limites actuelles

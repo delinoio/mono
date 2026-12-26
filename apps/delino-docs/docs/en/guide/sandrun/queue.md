@@ -91,7 +91,7 @@ End reasons of a runner:
 Owners and admins can cancel a request that is **Queued**. Open **Requests**, select **Cancel** in the row of the request, and confirm with **Cancel request**.
 
 - **GitHub job:** The job stays queued in GitHub until GitHub ends it after 24 hours. Cancel the workflow in GitHub too.
-- **Dev session:** The session ends. Its owner can also delete it with `sandrun session delete`.
+- **Dev session:** The session ends. Its owner can also delete it with `delino sandrun session delete`.
 
 You cannot cancel a request that has already started. Instead, cancel the job in GitHub, delete the dev session, or delete the runner.
 

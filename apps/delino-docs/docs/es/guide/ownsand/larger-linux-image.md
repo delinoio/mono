@@ -100,14 +100,14 @@ No es necesario reiniciar el agente. Los nuevos sandboxes usan la nueva imagen.
 Cree un sandbox con un disco de tamaño igual o superior al de la imagen. El valor de `--disk` se expresa en GiB.
 
 ```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
+delino ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
 ```
 
 La salida muestra el nombre de la distribución, un sistema de archivos raíz de unos 10 GiB y la versión de Git. Para comprobar la red y el gestor de paquetes:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
 Si el sandbox termina en el estado `failed`, consulte [Solución de problemas](/es/guide/ownsand/troubleshooting#create-failed).
@@ -125,7 +125,7 @@ Si el sandbox termina en el estado `failed`, consulte [Solución de problemas](/
 Hay dos formas de añadir herramientas:
 
 - **Modifique el Dockerfile** e instale la nueva imagen. Use este método para las herramientas que necesitan todos los sandboxes. Puede repetir el proceso de creación de la imagen.
-- **Cree una plantilla.** Cree un sandbox, instale las herramientas con `ownsand sandbox exec`, tome una instantánea y cree una [plantilla](/es/guide/ownsand/snapshots-and-templates). Para ello no necesita acceso al dispositivo.
+- **Cree una plantilla.** Cree un sandbox, instale las herramientas con `delino ownsand sandbox exec`, tome una instantánea y cree una [plantilla](/es/guide/ownsand/snapshots-and-templates). Para ello no necesita acceso al dispositivo.
 
 ## Pasos siguientes
 

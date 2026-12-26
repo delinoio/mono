@@ -111,7 +111,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 在您自己的计算机上执行以下步骤。这些命令使用 `bash`。
 
-1. 下载适用于您的系统的 [OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)，将其命名为 `ownsand` 并放入 `PATH` 中的目录。具体步骤请参阅[命令行工具](/zh-Hans/guide/ownsand/cli#install)页面。
+1. 下载适用于您的系统的 [Delino CLI](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)，将其命名为 `delino` 并放入 `PATH` 中的目录。具体步骤请参阅[命令行工具](/zh-Hans/guide/ownsand/cli#install)页面。
 2. 在控制台中，打开 **API 密钥**，选择**创建 API 密钥**，输入名称，然后选择**创建密钥**。复制密钥。控制台只会显示一次密钥。
 3. 为 CLI 设置密钥和组织 ID：
 
@@ -124,7 +124,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 4. 创建沙箱。内存以 MiB 为单位，磁盘容量以 GiB 为单位。
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
+   delino ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
    ```
 
    命令会等待沙箱就绪。输出中有一行包含 `sandbox_id`，还有一行是 `state: SANDBOX_STATE_RUNNING`。
@@ -132,20 +132,20 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 5. 运行命令：
 
    ```sh
-   ownsand sandbox exec <sandbox-id> -- uname -a
+   delino ownsand sandbox exec <sandbox-id> -- uname -a
    ```
 
 6. 将文件复制到沙箱中，然后读回文件内容：
 
    ```sh
-   echo 'hello from my computer' | ownsand file write <sandbox-id> /root/hello.txt
-   ownsand file read <sandbox-id> /root/hello.txt
+   echo 'hello from my computer' | delino ownsand file write <sandbox-id> /root/hello.txt
+   delino ownsand file read <sandbox-id> /root/hello.txt
    ```
 
 7. 删除沙箱：
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
    此时状态为 `SANDBOX_STATE_DELETED`。

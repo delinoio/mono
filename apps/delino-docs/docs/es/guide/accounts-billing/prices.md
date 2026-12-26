@@ -54,7 +54,7 @@ La consola de OwnSand, la herramienta de línea de comandos, los SDK y SandRun r
 | Ejecutar un comando o leer un archivo a través del relé                                                                                      | 1 de clase A para autorizar la operación y 1 de clase A para iniciarla |
 | Escribir un archivo a través del relé                                                                                                        | 1 de clase A para autorizar la operación y 1 de clase A por cada MiB   |
 
-- Cada ejecución de `ownsand sandbox exec`, `ownsand file read` u `ownsand file write` abre una conexión nueva. Un programa que utiliza un SDK puede usar una misma conexión para muchos comandos.
+- Cada ejecución de `delino ownsand sandbox exec`, `delino ownsand file read` u `delino ownsand file write` abre una conexión nueva. Un programa que utiliza un SDK puede usar una misma conexión para muchos comandos.
 - Si falla una conexión directa y se utiliza el relé, también se contabilizan las llamadas del intento fallido.
 - Las operaciones prolongadas a través del relé generan llamadas adicionales de clase A, porque OwnSand abre un nuevo flujo de datos aproximadamente cada 14 minutos.
 - Las siguientes llamadas no tienen coste: crear una organización, enumerar sus organizaciones, aceptar una invitación y consultar o cambiar la vinculación de facturación.
@@ -106,18 +106,18 @@ En la misma página, **Historial del saldo** muestra todos los cambios del saldo
 Los propietarios y administradores de una organización de OwnSand también pueden consultar el uso de su organización durante el mes en curso:
 
 - En la [consola de OwnSand](https://ownsand.delino.io), abra **Configuración** y, a continuación, **Facturación y uso**. Esta página muestra los datos en GiB y GiB-mes.
-- El comando `ownsand billing status` muestra si la organización está autorizada, bloqueada o suspendida. Si usted utiliza una clave de API, no muestra el saldo ni el uso.
+- El comando `delino ownsand billing status` muestra si la organización está autorizada, bloqueada o suspendida. Si usted utiliza una clave de API, no muestra el saldo ni el uso.
 
 Todavía no se incluye el uso de los últimos 10 minutos aproximadamente. Los importes se muestran con 2 decimales y los costes de uso inferiores a $0,01 se muestran con hasta 6 decimales. El saldo siempre se calcula con el importe exacto.
 
 Los mismos tipos de uso reciben nombres distintos en las herramientas:
 
-| Delino Accounts                    | Consola de OwnSand                    | `ownsand billing status` |
-| ---------------------------------- | ------------------------------------- | ------------------------ |
-| **Tráfico saliente del relé**      | **Tráfico saliente del relé**         | `relay egress`           |
-| **Almacenamiento de instantáneas** | **Almacenamiento de snapshots en R2** | `R2 storage`             |
-| **Llamadas a la API de clase A**   | **RPC de clase A**                    | `Class A RPCs`           |
-| **Llamadas a la API de clase B**   | **RPC de clase B**                    | `Class B RPCs`           |
+| Delino Accounts                    | Consola de OwnSand                    | `delino ownsand billing status` |
+| ---------------------------------- | ------------------------------------- | ------------------------------- |
+| **Tráfico saliente del relé**      | **Tráfico saliente del relé**         | `relay egress`                  |
+| **Almacenamiento de instantáneas** | **Almacenamiento de snapshots en R2** | `R2 storage`                    |
+| **Llamadas a la API de clase A**   | **RPC de clase A**                    | `Class A RPCs`                  |
+| **Llamadas a la API de clase B**   | **RPC de clase B**                    | `Class B RPCs`                  |
 
 ## Reducir el coste
 

@@ -37,7 +37,7 @@ Uma VPN que direciona todo o tráfego do dispositivo pelo túnel não bloqueia o
 
 ## Sem conexões de entrada {#inbound}
 
-Um sandbox não tem um endereço acessível a outros computadores. O OwnSand não oferece encaminhamento de portas nem uma URL pública para o sandbox. Para testar um servidor em um sandbox, execute o cliente no mesmo sandbox com `ownsand sandbox exec`.
+Um sandbox não tem um endereço acessível a outros computadores. O OwnSand não oferece encaminhamento de portas nem uma URL pública para o sandbox. Para testar um servidor em um sandbox, execute o cliente no mesmo sandbox com `delino ownsand sandbox exec`.
 
 ## Como seu computador se conecta a um sandbox {#connections}
 

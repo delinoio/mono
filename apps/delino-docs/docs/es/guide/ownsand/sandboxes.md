@@ -16,7 +16,7 @@ Necesita un dispositivo que esté en línea, tenga límites configurados y dispo
 ### Con la CLI
 
 ```sh
-ownsand sandbox create \
+delino ownsand sandbox create \
   --image linux \
   --vcpu 2 --memory 4096 --disk 20 \
   --idle-ttl 1h --max-ttl 24h \
@@ -28,8 +28,8 @@ El comando espera hasta que el sandbox esté en ejecución. Si el sandbox falla,
 En un script, use la salida JSON:
 
 ```bash
-sandbox_id="$(ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
-  --idle-ttl 1h --max-ttl 24h --format json | jq -r .sandbox_id)"
+sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
+  --idle-ttl 1h --max-ttl 24h --output json | jq -r .sandbox_id)"
 ```
 
 ## Opciones de creación {#options}
@@ -78,7 +78,7 @@ Si ningún dispositivo cumple los requisitos en ese momento, pero alguno podría
 | **Con errores**  | `SANDBOX_STATE_FAILED`      | El sandbox no se inició o el dispositivo lo perdió. Su disco se ha eliminado                                              |
 | **Inaccesible**  | `SANDBOX_STATE_UNREACHABLE` | El dispositivo está desconectado. OwnSand también muestra el último estado conocido. El sandbox puede seguir en ejecución |
 
-La consola y `ownsand sandbox list` ocultan los sandboxes eliminados y los que han fallado. Para verlos, seleccione **Mostrar sandboxes finalizados** o use `--include-ended`. OwnSand conserva el registro de un sandbox finalizado durante 30 días.
+La consola y `delino ownsand sandbox list` ocultan los sandboxes eliminados y los que han fallado. Para verlos, seleccione **Mostrar sandboxes finalizados** o use `--include-ended`. OwnSand conserva el registro de un sandbox finalizado durante 30 días.
 
 Un sandbox eliminado o que ha fallado tiene uno de estos motivos:
 
@@ -122,8 +122,8 @@ El dispositivo aplica todos los límites de tiempo, incluso cuando no tiene cone
 Al pausar el sandbox, se detienen los procesadores de la máquina virtual. Se conservan la memoria y todos los procesos, que continúan al reanudar el sandbox.
 
 ```sh
-ownsand sandbox pause <sandbox-id>
-ownsand sandbox resume <sandbox-id>
+delino ownsand sandbox pause <sandbox-id>
+delino ownsand sandbox resume <sandbox-id>
 ```
 
 En la consola, abra el sandbox y seleccione **Pausar** o **Reanudar**.
@@ -136,7 +136,7 @@ En la consola, abra el sandbox y seleccione **Pausar** o **Reanudar**.
 ## Eliminar un sandbox {#delete}
 
 ```sh
-ownsand sandbox delete <sandbox-id>
+delino ownsand sandbox delete <sandbox-id>
 ```
 
 En la consola, abra el sandbox, seleccione **Eliminar** y, a continuación, **Eliminar sandbox**. El disco se elimina del dispositivo. Las instantáneas del sandbox se conservan.

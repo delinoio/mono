@@ -7,7 +7,7 @@
 ## コマンドを実行する {#run-a-command}
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- uname -a
+delino ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
 `--` の後には、プログラムとその引数を指定します。CLI はコマンドの出力を自身の標準出力と標準エラー出力に書き込み、コマンドの終了コードで終了します。
@@ -15,13 +15,13 @@ ownsand sandbox exec <sandbox-id> -- uname -a
 OwnSand はシェルを起動しません。パイプや変数を使う場合や、複数のコマンドを実行する場合は、自分でシェルを起動してください。
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
 ```
 
 Windows サンドボックスの場合：
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
+delino ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 ```
 
 ### オプション
@@ -31,8 +31,8 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 | `--env <name>=<value>` | なし                         | コマンドの環境変数。フラグは複数回指定できます                  |
 | `--cwd <directory>`    | ゲストヘルパーのディレクトリ | 作業ディレクトリ。Linux サンドボックスでのデフォルトは `/` です |
 | `--timeout <duration>` | 制限なし                     | 指定した時間が経過したらコマンドを停止します。例：`10m`         |
-| `--format json`        | `text`                       | イベントごとに 1 つの JSON オブジェクトを書き込みます           |
-| `--binary`             | オフ                         | `--format json` と併用すると、出力を Base64 形式で書き込みます  |
+| `--output json`        | `text`                       | イベントごとに 1 つの JSON オブジェクトを書き込みます           |
+| `--binary`             | オフ                         | `--output json` と併用すると、出力を Base64 形式で書き込みます  |
 
 フラグはサンドボックス ID の前または直後に、かつ `--` より前に指定してください。
 
@@ -57,7 +57,7 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 コマンドの終了後も実行を続けるプロセスを起動するには、バックグラウンドで実行し、出力をファイルにリダイレクトします。
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
 ```
 
 ### 終了ステータス {#exit-status}
@@ -77,7 +77,7 @@ ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-s
 ### JSON 出力
 
 ```sh
-ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
+delino ownsand sandbox exec --output json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
 ```
 
 ```json
@@ -86,27 +86,27 @@ ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 
 {"event":"exited","exec_id":"<exec-id>","exit_code":3,"timed_out":false,"transport":"peer-to-peer"}
 ```
 
-最後の行は結果を示し、`exited`、`failed`、`sandbox_ended`、`data_path_error` のいずれかになります。`--format json` を指定すると、完全な結果が得られた場合は、コマンドが失敗していても終了ステータスは 0 になります。最後の行から `exit_code` を読み取ってください。接続に失敗した場合や出力が失われた場合、終了ステータスは 255 になります。
+最後の行は結果を示し、`exited`、`failed`、`sandbox_ended`、`data_path_error` のいずれかになります。`--output json` を指定すると、完全な結果が得られた場合は、コマンドが失敗していても終了ステータスは 0 になります。最後の行から `exit_code` を読み取ってください。接続に失敗した場合や出力が失われた場合、終了ステータスは 255 になります。
 
 ## ファイルをコピーする {#copy-files}
 
 サンドボックスにファイルをコピーします。
 
 ```sh
-ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
+delino ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
 ```
 
 サンドボックスからファイルをコピーします。
 
 ```sh
-ownsand file read <sandbox-id> /root/result.json --to result.json
+delino ownsand file read <sandbox-id> /root/result.json --to result.json
 ```
 
 `--from` と `--to` を指定しない場合、CLI は標準入力と標準出力を使います。
 
 ```sh
-tar -cz src | ownsand file write <sandbox-id> /root/src.tar.gz
-ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
+tar -cz src | delino ownsand file write <sandbox-id> /root/src.tar.gz
+delino ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
 ```
 
 ディレクトリをコピーするコマンドはありません。この例のように `tar` でアーカイブにまとめてください。

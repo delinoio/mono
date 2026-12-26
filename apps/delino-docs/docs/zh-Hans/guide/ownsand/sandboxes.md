@@ -16,7 +16,7 @@
 ### 使用 CLI
 
 ```sh
-ownsand sandbox create \
+delino ownsand sandbox create \
   --image linux \
   --vcpu 2 --memory 4096 --disk 20 \
   --idle-ttl 1h --max-ttl 24h \
@@ -28,8 +28,8 @@ ownsand sandbox create \
 在脚本中，请使用 JSON 输出：
 
 ```bash
-sandbox_id="$(ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
-  --idle-ttl 1h --max-ttl 24h --format json | jq -r .sandbox_id)"
+sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
+  --idle-ttl 1h --max-ttl 24h --output json | jq -r .sandbox_id)"
 ```
 
 ## 创建选项 {#options}
@@ -78,7 +78,7 @@ OwnSand 会从中选择限额使用率最低的设备。如果指定了 `--devic
 | **失败**     | `SANDBOX_STATE_FAILED`      | 沙箱未能启动，或设备丢失了该沙箱。磁盘已删除               |
 | **无法访问** | `SANDBOX_STATE_UNREACHABLE` | 设备已离线。OwnSand 还会显示最后已知状态。沙箱可能仍在运行 |
 
-控制台和 `ownsand sandbox list` 会隐藏已删除和失败的沙箱。要查看这些沙箱，请选择**显示已结束的沙箱**，或使用 `--include-ended`。OwnSand 会将已结束的沙箱的记录保留 30 天。
+控制台和 `delino ownsand sandbox list` 会隐藏已删除和失败的沙箱。要查看这些沙箱，请选择**显示已结束的沙箱**，或使用 `--include-ended`。OwnSand 会将已结束的沙箱的记录保留 30 天。
 
 沙箱被删除或失败的原因有以下几种：
 
@@ -122,8 +122,8 @@ OwnSand 会从中选择限额使用率最低的设备。如果指定了 `--devic
 暂停会让虚拟机的处理器停止运行。内存内容和所有进程都会保留，恢复后进程会继续运行。
 
 ```sh
-ownsand sandbox pause <sandbox-id>
-ownsand sandbox resume <sandbox-id>
+delino ownsand sandbox pause <sandbox-id>
+delino ownsand sandbox resume <sandbox-id>
 ```
 
 在控制台中，打开沙箱并选择**暂停**或**恢复**。
@@ -136,7 +136,7 @@ ownsand sandbox resume <sandbox-id>
 ## 删除沙箱 {#delete}
 
 ```sh
-ownsand sandbox delete <sandbox-id>
+delino ownsand sandbox delete <sandbox-id>
 ```
 
 在控制台中，打开沙箱，选择**删除**，然后选择**删除沙箱**。设备上的沙箱磁盘会被删除。沙箱的快照会保留。

@@ -141,15 +141,15 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 ## アクセス {#access}
 
-| メッセージ                                                  | 原因と対処方法                                                                                       |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | [`OWNSAND_API_KEY`](/ja/guide/ownsand/cli#sign-in) を設定してください                                |
-| `this command needs an organization`                        | `OWNSAND_ORG` を設定するか、`--org` を使用してください                                               |
-| `invalid organization_id: must be a canonical UUID v7`      | **設定**から組織 ID をコピーしてください。組織名は使用できません                                     |
-| `unauthenticated: invalid API key`                          | キーが正しくないか、無効になっています                                                               |
-| `not_found: organization not found`                         | キーが所属する組織と `OWNSAND_ORG` で指定した組織が異なります                                        |
-| `permission_denied: API keys cannot perform this action`    | このコマンドにはサインインしたユーザーが必要です。コンソールを使用してください                       |
-| `rate limit exceeded`                                       | 不正なリクエストが多すぎるか、リクエストの頻度が高すぎます。しばらく待ってからキーを確認してください |
+| メッセージ                                                 | 原因と対処方法                                                                                       |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set OWNSAND_API_KEY` | [`OWNSAND_API_KEY`](/ja/guide/ownsand/cli#sign-in) を設定してください                                |
+| `this command needs an organization`                       | `OWNSAND_ORG` を設定するか、`--org` を使用してください                                               |
+| `invalid organization_id: must be a canonical UUID v7`     | **設定**から組織 ID をコピーしてください。組織名は使用できません                                     |
+| `unauthenticated: invalid API key`                         | キーが正しくないか、無効になっています                                                               |
+| `not_found: organization not found`                        | キーが所属する組織と `OWNSAND_ORG` で指定した組織が異なります                                        |
+| `permission_denied: API keys cannot perform this action`   | このコマンドにはサインインしたユーザーが必要です。コンソールを使用してください                       |
+| `rate limit exceeded`                                      | 不正なリクエストが多すぎるか、リクエストの頻度が高すぎます。しばらく待ってからキーを確認してください |
 
 ## 請求 {#billing}
 
@@ -161,7 +161,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 
 解決するには、**設定**の**請求と使用量**で請求先アカウントをリンクするか、[Delino Accounts](https://accounts.delino.io) でサブスクリプションを更新し、クレジットを補充してください。約 1 分後に変更が OwnSand に反映されます。その後、OwnSand が一時停止したサンドボックスのうち、最大 TTL に達していないものが再開されます。読み取りと削除は常に可能です。請求の問題が解決するまで、拒否されたリクエストを再試行しないでください。
 
-`ownsand billing status` で現在の状態を確認できます。
+`delino ownsand billing status` で現在の状態を確認できます。
 
 ## サポートを受ける
 

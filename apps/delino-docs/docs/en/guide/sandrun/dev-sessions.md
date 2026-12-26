@@ -7,7 +7,7 @@ You use dev sessions with the [CLI](/guide/sandrun/cli), the [MCP server](/guide
 ## Before you start
 
 - An admin must create a runner profile with the workload kind **Dev session**. Its image must contain the tools of your project. See [Runner profiles](/guide/sandrun/profiles) and [Runner images](/guide/sandrun/images).
-- You need the SandRun CLI and a personal API key. The [Quickstart](/guide/sandrun/quickstart) explains both.
+- You need the Delino CLI and a personal API key. The [Quickstart](/guide/sandrun/quickstart) explains both.
 - `sync` needs `git` on your computer and a directory in a Git repository.
 
 The examples use the profile `macos-dev` with the workspace path `/Users/Shared/work`.
@@ -15,14 +15,14 @@ The examples use the profile `macos-dev` with the workspace path `/Users/Shared/
 ## Create a session
 
 ```sh
-sandrun session profiles
-sandrun session create --label "fix login" --wait 10m macos-dev
+delino sandrun session profiles
+delino sandrun session create --label "fix login" --wait 10m macos-dev
 ```
 
 `session profiles` lists the profiles with their system, resources, workspace path and time limits. `session create` prints the session with its `dev_session_id` and its state.
 
 - Without `--wait`, the command returns immediately, and the session is usually still in the queue.
-- With `--wait`, the command returns when the session runs or ends, or after the given time. It exits with `1` if the session is not running by then. A session that is still waiting stays in the queue. To wait again, run `sandrun session wait --timeout 10m <session-id>`.
+- With `--wait`, the command returns when the session runs or ends, or after the given time. It exits with `1` if the session is not running by then. A session that is still waiting stays in the queue. To wait again, run `delino sandrun session wait --timeout 10m <session-id>`.
 - The label is only for display and has at most 100 characters.
 
 A session has these states:
@@ -41,14 +41,14 @@ A session has these states:
 | `expired`       | The session waited longer than the maximum queue wait.                                                                       |
 | `failed`        | The sandbox could not start, no device can run the profile, a paused session could not be restored, or the sandbox was lost. |
 
-`sandrun session get <session-id>` shows the state in the form `REQUEST_STATE_RUNNING`. For a session that has ended, `end_reason` gives the cause. [Queue and runners](/guide/sandrun/queue) explains all reasons.
+`delino sandrun session get <session-id>` shows the state in the form `REQUEST_STATE_RUNNING`. For a session that has ended, `end_reason` gives the cause. [Queue and runners](/guide/sandrun/queue) explains all reasons.
 
 ## Copy your files into the session
 
 Open the repository and run:
 
 ```sh
-sandrun session sync <session-id>
+delino sandrun session sync <session-id>
 ```
 
 To copy another directory, add its path after the session ID. The content of the directory goes into the workspace path of the profile. Use one local directory for each session. If you copy a second directory, `sync` deletes the files from the first one.
@@ -71,14 +71,14 @@ One `sync` can copy at most 100 MiB for each changed file and 2 GiB for all chan
 
 A macOS guest does not distinguish between names that differ only in case. If two paths would have the same name there, `sync` stops before it copies anything.
 
-Only one `sync` can run in a session at a time. If you stop a `sync` and the next one reports a lock, run `sandrun session sync --force <session-id>`. Do this only when no other `sync` is running.
+Only one `sync` can run in a session at a time. If you stop a `sync` and the next one reports a lock, run `delino sandrun session sync --force <session-id>`. Do this only when no other `sync` is running.
 
 ## Run commands
 
 Write the command after `--`:
 
 ```sh
-sandrun session exec <session-id> -- make test
+delino sandrun session exec <session-id> -- make test
 ```
 
 The command starts in the workspace. Its output goes to your terminal, and the CLI exits with the exit code of the command.
@@ -92,7 +92,7 @@ The command starts in the workspace. Its output goes to your terminal, and the C
 SandRun starts the program directly, without a shell. For pipes, variables or more than one command, start a shell:
 
 ```sh
-sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
+delino sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
 ```
 
 Notes:
@@ -107,7 +107,7 @@ Notes:
 A command does not depend on your terminal. When you press Ctrl-C, or when the connection breaks, the command continues in the sandbox. After Ctrl-C, the CLI prints the command that reconnects to the output:
 
 ```text
-error: interrupted. Detached from the output stream after the command started. Continue with: sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
+error: interrupted. Detached from the output stream after the command started. Continue with: delino sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
 ```
 
 `attach` shows the output from the given positions and exits with the command's exit code. The sandbox keeps the last 8 MiB of standard output and of standard error, until 10 minutes after the command ends. If a part is no longer available, the CLI prints a warning and exits with `255`.
@@ -117,7 +117,7 @@ To stop a command, use `--timeout`, stop the process with another `exec`, or del
 ## Download results
 
 ```sh
-sandrun session download <session-id> dist ./dist-macos
+delino sandrun session download <session-id> dist ./dist-macos
 ```
 
 The first path is in the guest: an absolute path, or a path in the workspace. The second path is on your computer. You can download a file or a directory. The content of a guest directory becomes the content of the local directory.
@@ -129,14 +129,14 @@ The limits are 500 MiB for each file and 2 GiB in total. To download more, compr
 ## Pause and resume the session
 
 ```sh
-sandrun session pause <session-id>
+delino sandrun session pause <session-id>
 ```
 
 Pausing keeps the files and the running commands of the session. The commands continue when you resume it:
 
 ```sh
-sandrun session resume <session-id>
-sandrun session wait --timeout 10m <session-id>
+delino sandrun session resume <session-id>
+delino sandrun session wait --timeout 10m <session-id>
 ```
 
 In the console, select **Pause** or **Resume** on the **Dev sessions** page. Only the owner of a session can pause and resume it.
@@ -150,7 +150,7 @@ In the console, select **Pause** or **Resume** on the **Dev sessions** page. Onl
 ## Delete the session
 
 ```sh
-sandrun session delete <session-id>
+delino sandrun session delete <session-id>
 ```
 
 This deletes all files and stops all running commands in the session. You can also select **Delete** on the **Dev sessions** page of the console.
@@ -160,7 +160,7 @@ If you do not delete the session, OwnSand deletes it when it reaches one of the 
 - the **Idle TTL**, if no command runs and nobody copies files during that time
 - the **Maximum TTL** after the sandbox was created, even if a command is running or the session is paused. A profile can have no maximum TTL.
 
-A session does not end when you close the terminal. To see your sessions, run `sandrun session list`. You cannot extend the time limits of a session.
+A session does not end when you close the terminal. To see your sessions, run `delino sandrun session list`. You cannot extend the time limits of a session.
 
 ## Who can use a session
 
@@ -171,7 +171,7 @@ A session does not end when you close the terminal. To see your sessions, run `s
 | See the session, its label, its state and its owner | Yes           | Yes                          | Yes           |
 | Delete the session                                  | Yes           | Yes                          | No            |
 
-`sandrun session list --all` shows the sessions of all members. An admin can limit the number of sessions per user in **Settings**. When you reach it, `session create` fails with `the per-user dev session limit of the organization is reached`.
+`delino sandrun session list --all` shows the sessions of all members. An admin can limit the number of sessions per user in **Settings**. When you reach it, `session create` fails with `the per-user dev session limit of the organization is reached`.
 
 ## Example: test a Linux build from a Mac
 
@@ -181,15 +181,15 @@ This Bash script creates a session, runs the tests, downloads the report and alw
 #!/usr/bin/env bash
 set -euo pipefail
 
-session=$(sandrun session create --output json --label "$(whoami) tests" linux-dev | jq -r .dev_session_id)
-trap 'sandrun session delete "$session" >/dev/null' EXIT
+session=$(delino sandrun session create --output json --label "$(whoami) tests" linux-dev | jq -r .dev_session_id)
+trap 'delino sandrun session delete "$session" >/dev/null' EXIT
 
-sandrun session wait --timeout 15m "$session" >/dev/null
-sandrun session sync "$session"
+delino sandrun session wait --timeout 15m "$session" >/dev/null
+delino sandrun session sync "$session"
 
 status=0
-sandrun session exec --timeout 30m "$session" -- make test || status=$?
-sandrun session download "$session" reports ./reports-linux
+delino sandrun session exec --timeout 30m "$session" -- make test || status=$?
+delino sandrun session download "$session" reports ./reports-linux
 exit "$status"
 ```
 

@@ -31,31 +31,31 @@ Tous les exécuteurs ont besoin d’un accès à Internet. SandRun crée chaque 
 
 ## Créer un modèle
 
-Vous avez besoin de la [CLI OwnSand](/fr/guide/ownsand) ou de la console OwnSand, ainsi que d’une clé API OwnSand. Les commandes utilisent une image de base Debian ou Ubuntu.
+Vous avez besoin de la [CLI Delino](/fr/guide/ownsand/cli) ou de la console OwnSand, ainsi que d’une clé API OwnSand. Les commandes utilisent une image de base Debian ou Ubuntu.
 
 1. Créez un bac à sable. Choisissez la plus petite taille de disque qui répond à vos besoins, car un profil d’exécuteur ne peut pas utiliser un disque plus petit que celui du modèle.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
 2. Installez les outils. Cet exemple ajoute les outils nécessaires aux compilations en C ou C++.
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
+   delino ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
 3. Enregistrez un instantané et copiez son identifiant. Répétez la deuxième commande jusqu’à ce que l’état soit `SNAPSHOT_STATE_READY`.
 
    ```sh
-   ownsand snapshot create <sandbox-id>
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 4. Si vous disposez de plusieurs appareils pour ce travail, exportez l’instantané. Sans exportation, seul l’appareil qui contient l’instantané peut démarrer des exécuteurs à partir de celui-ci.
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
    OwnSand facture le stockage des instantanés exportés. Un instantané exporté fonctionne sur les appareils dotés du même système d’exploitation et de la même architecture.
@@ -63,13 +63,13 @@ Vous avez besoin de la [CLI OwnSand](/fr/guide/ownsand) ou de la console OwnSand
 5. Créez le modèle et copiez son identifiant depuis la sortie de la commande :
 
    ```sh
-   ownsand template create --name linux-ci --snapshot <snapshot-id>
+   delino ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
 6. Supprimez le bac à sable :
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
 7. Dans la console SandRun, créez ou modifiez un profil d’exécuteur. Dans **Source**, sélectionnez **Modèle OwnSand**, puis renseignez le champ **Identifiant du modèle**.
@@ -89,7 +89,7 @@ Pour faire tourner deux exécuteurs macOS en même temps, utilisez l’image de 
 
 ## Mettre à jour une image
 
-1. Créez un bac à sable à partir du modèle actuel avec `ownsand sandbox create --template <template-id>`.
+1. Créez un bac à sable à partir du modèle actuel avec `delino ownsand sandbox create --template <template-id>`.
 2. Mettez à jour les outils, enregistrez un nouvel instantané et créez un nouveau modèle.
 3. Modifiez le champ **Identifiant du modèle** dans le profil d’exécuteur.
 
@@ -100,7 +100,7 @@ Les exécuteurs déjà démarrés conservent l’ancienne image. Les nouveaux ex
 SandRun supprime tout exécuteur dont le démarrage échoue : vous ne pouvez donc pas l’examiner. Testez plutôt l’image dans OwnSand. Créez un bac à sable à partir du modèle avec les mêmes ressources que celles du profil, puis exécutez les commandes nécessaires à votre travail :
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
 La commande affiche le chemin de chaque outil, l’architecture et le code d’état HTTP de GitHub. Si le chemin d’un outil ne s’affiche pas, vous devez installer cet outil.

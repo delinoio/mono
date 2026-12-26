@@ -16,7 +16,7 @@ Você precisa de um dispositivo que esteja online, tenha limites definidos e dis
 ### Com a CLI
 
 ```sh
-ownsand sandbox create \
+delino ownsand sandbox create \
   --image linux \
   --vcpu 2 --memory 4096 --disk 20 \
   --idle-ttl 1h --max-ttl 24h \
@@ -28,8 +28,8 @@ O comando aguarda até que o sandbox esteja em execução. Se o sandbox falhar, 
 Em um script, use a saída JSON:
 
 ```bash
-sandbox_id="$(ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
-  --idle-ttl 1h --max-ttl 24h --format json | jq -r .sandbox_id)"
+sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
+  --idle-ttl 1h --max-ttl 24h --output json | jq -r .sandbox_id)"
 ```
 
 ## Opções de criação {#options}
@@ -78,7 +78,7 @@ Se nenhum dispositivo servir agora, mas algum puder servir mais tarde, o código
 | **Falhou**      | `SANDBOX_STATE_FAILED`      | O sandbox não foi iniciado ou o dispositivo o perdeu. O disco foi excluído                                            |
 | **Inacessível** | `SANDBOX_STATE_UNREACHABLE` | O dispositivo está offline. O OwnSand também mostra o último estado conhecido. O sandbox ainda pode estar em execução |
 
-O console e o comando `ownsand sandbox list` ocultam os sandboxes excluídos e os que falharam. Para vê-los, selecione **Mostrar sandboxes encerrados** ou use `--include-ended`. O OwnSand mantém o registro de um sandbox encerrado por 30 dias.
+O console e o comando `delino ownsand sandbox list` ocultam os sandboxes excluídos e os que falharam. Para vê-los, selecione **Mostrar sandboxes encerrados** ou use `--include-ended`. O OwnSand mantém o registro de um sandbox encerrado por 30 dias.
 
 Um sandbox excluído ou com falha apresenta um dos seguintes motivos:
 
@@ -122,8 +122,8 @@ O dispositivo aplica todos os limites de tempo, mesmo quando não está conectad
 A pausa interrompe os processadores da máquina virtual. O conteúdo da memória e todos os processos são preservados, e os processos continuam após a retomada.
 
 ```sh
-ownsand sandbox pause <sandbox-id>
-ownsand sandbox resume <sandbox-id>
+delino ownsand sandbox pause <sandbox-id>
+delino ownsand sandbox resume <sandbox-id>
 ```
 
 No console, abra o sandbox e selecione **Pausar** ou **Retomar**.
@@ -136,7 +136,7 @@ No console, abra o sandbox e selecione **Pausar** ou **Retomar**.
 ## Excluir um sandbox {#delete}
 
 ```sh
-ownsand sandbox delete <sandbox-id>
+delino ownsand sandbox delete <sandbox-id>
 ```
 
 No console, abra o sandbox, selecione **Excluir** e, em seguida, **Excluir sandbox**. O disco é excluído do dispositivo. Os snapshots do sandbox são mantidos.

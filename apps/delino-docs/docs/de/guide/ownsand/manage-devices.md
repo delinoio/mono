@@ -4,7 +4,7 @@ Inhaber und Admins der Organisation können die Limits eines Geräts festlegen, 
 
 ## Gerätestatus
 
-Die Geräteliste in der Konsole und `ownsand device list` zeigen die folgenden Status an:
+Die Geräteliste in der Konsole und `delino ownsand device list` zeigen die folgenden Status an:
 
 | Status   | Bedeutung                                                                                                                                      |
 | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |

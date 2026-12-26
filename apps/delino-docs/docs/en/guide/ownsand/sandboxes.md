@@ -16,7 +16,7 @@ You need a device that is online, has its limits set, and has the base image, sn
 ### With the CLI
 
 ```sh
-ownsand sandbox create \
+delino ownsand sandbox create \
   --image linux \
   --vcpu 2 --memory 4096 --disk 20 \
   --idle-ttl 1h --max-ttl 24h \
@@ -28,8 +28,8 @@ The command waits until the sandbox is running. If the sandbox fails, the comman
 In a script, use the JSON output:
 
 ```bash
-sandbox_id="$(ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
-  --idle-ttl 1h --max-ttl 24h --format json | jq -r .sandbox_id)"
+sandbox_id="$(delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
+  --idle-ttl 1h --max-ttl 24h --output json | jq -r .sandbox_id)"
 ```
 
 ## Create options {#options}
@@ -78,7 +78,7 @@ If no device fits now but one could later, the error code is `unavailable`. If n
 | **Failed**      | `SANDBOX_STATE_FAILED`      | The sandbox did not start, or the device lost it. Its disk is gone                               |
 | **Unreachable** | `SANDBOX_STATE_UNREACHABLE` | The device is offline. OwnSand also shows the last known state. The sandbox may still be running |
 
-The console and `ownsand sandbox list` hide deleted and failed sandboxes. To see them, select **Show ended sandboxes** or use `--include-ended`. OwnSand keeps the record of an ended sandbox for 30 days.
+The console and `delino ownsand sandbox list` hide deleted and failed sandboxes. To see them, select **Show ended sandboxes** or use `--include-ended`. OwnSand keeps the record of an ended sandbox for 30 days.
 
 A deleted or failed sandbox has one of these reasons:
 
@@ -122,8 +122,8 @@ The device enforces all time limits, even when it has no connection to OwnSand. 
 Pausing stops the virtual machine's processors. The memory and all processes are kept, and the processes continue when you resume the sandbox.
 
 ```sh
-ownsand sandbox pause <sandbox-id>
-ownsand sandbox resume <sandbox-id>
+delino ownsand sandbox pause <sandbox-id>
+delino ownsand sandbox resume <sandbox-id>
 ```
 
 In the console, open the sandbox and select **Pause** or **Resume**.
@@ -136,7 +136,7 @@ In the console, open the sandbox and select **Pause** or **Resume**.
 ## Delete a sandbox {#delete}
 
 ```sh
-ownsand sandbox delete <sandbox-id>
+delino ownsand sandbox delete <sandbox-id>
 ```
 
 In the console, open the sandbox, select **Delete**, and then **Delete sandbox**. The device deletes the disk. Snapshots of the sandbox are kept.
