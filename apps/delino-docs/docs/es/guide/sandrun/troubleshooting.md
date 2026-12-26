@@ -75,15 +75,15 @@ SandRun lo intentó tres veces. La consola no muestra la causa detallada. Cree u
 
 ## Sincronización y descarga
 
-| Mensaje                                                                  | Causa y solución                                                                                                                               |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `the local directory is not in a Git working tree`                       | `sync` solo funciona en un repositorio de Git. Si el directorio es nuevo, ejecute `git init`. No es necesario hacer un commit de los archivos. |
-| `sandrun: sync needs git on the local machine`                           | Instale Git y asegúrese de que esté en `PATH`.                                                                                                 |
-| `another sync runs in this dev session (the sync lock exists); ...`      | Espere a que termine el otro proceso de `sync`. Si no hay ninguno en ejecución, añada `--force`.                                               |
-| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...` | Añada el archivo a `.gitignore` o descárguelo en la sesión mediante un comando.                                                                |
-| `paths differ only in case, and the guest file system ignores case: ...` | Cambie el nombre de uno de los archivos. macOS no puede guardar ambos.                                                                         |
-| Falta un archivo en el espacio de trabajo                                | Git lo ignora o está en un submódulo. `git status --ignored` muestra los archivos ignorados.                                                   |
-| `the guest path ... does not exist`                                      | Las rutas relativas parten de la ruta del espacio de trabajo. Compruebe el archivo con `delino sandrun session exec <session-id> -- ls`.       |
+| Mensaje                                                                   | Causa y solución                                                                                                                               |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the local directory is not in a Git working tree`                        | `sync` solo funciona en un repositorio de Git. Si el directorio es nuevo, ejecute `git init`. No es necesario hacer un commit de los archivos. |
+| `sandrun: sync needs git on the local machine`                            | Instale Git y asegúrese de que esté en `PATH`.                                                                                                 |
+| `another sync is running in this dev session (the sync lock exists); ...` | Espere a que termine el otro proceso de `sync`. Si no hay ninguno en ejecución, añada `--force`.                                               |
+| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...`  | Añada el archivo a `.gitignore` o descárguelo en la sesión mediante un comando.                                                                |
+| `paths differ only in case, and the guest file system ignores case: ...`  | Cambie el nombre de uno de los archivos. macOS no puede guardar ambos.                                                                         |
+| Falta un archivo en el espacio de trabajo                                 | Git lo ignora o está en un submódulo. `git status --ignored` muestra los archivos ignorados.                                                   |
+| `the guest path ... does not exist`                                       | Las rutas relativas parten de la ruta del espacio de trabajo. Compruebe el archivo con `delino sandrun session exec <session-id> -- ls`.       |
 
 ## Servidor MCP
 
