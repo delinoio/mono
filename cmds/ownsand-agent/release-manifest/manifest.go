@@ -272,6 +272,14 @@ func emptyManifest() *manifest {
 	return &manifest{Schema: manifestSchema, Releases: []release{}, RevokedVersions: []string{}}
 }
 
+type installerSelection uint8
+
+const (
+	noInstallers installerSelection = iota
+	macOSInstaller
+	allInstallers
+)
+
 // releaseInput is one new release.
 type releaseInput struct {
 	Version   string
@@ -279,7 +287,7 @@ type releaseInput struct {
 	Platforms []Platform
 	// ArtifactDir holds the executables, named by assetName.
 	ArtifactDir string
-	Installers  bool
+	Installers  installerSelection
 	// URLPrefix is the download URL of the release assets, without a
 	// trailing slash.
 	URLPrefix string
@@ -319,12 +327,15 @@ func newRelease(in releaseInput) (release, error) {
 			return release{}, err
 		}
 		r.Artifacts = append(r.Artifacts, executable)
-		if in.Installers {
+		if in.Installers != noInstallers {
 			var suffix string
 			switch p {
 			case PlatformDarwinArm64:
 				suffix = ".pkg"
 			case PlatformWindowsAmd64, PlatformWindowsArm64:
+				if in.Installers != allInstallers {
+					continue
+				}
 				suffix = "-setup.exe"
 			default:
 				continue
@@ -335,6 +346,9 @@ func newRelease(in releaseInput) (release, error) {
 			}
 			r.Installers = append(r.Installers, installer)
 		}
+	}
+	if in.Installers == macOSInstaller && !seen[PlatformDarwinArm64] {
+		return release{}, errors.New("the macOS installer requires the darwin-arm64 executable")
 	}
 	return r, nil
 }
