@@ -102,7 +102,7 @@ describe("sandbox create form integer drafts", () => {
     },
     {
       label: "Maximum TTL (hours)",
-      error: "The maximum TTL is at most 7 days (168 hours).",
+      error: "The maximum TTL cannot exceed 7 days (168 hours).",
       negativeError: "Enter a maximum TTL greater than zero.",
       other: "Idle TTL (minutes)",
     },

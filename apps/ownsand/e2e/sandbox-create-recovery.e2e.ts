@@ -57,7 +57,7 @@ describe("sandbox create recovery after dismissal", () => {
       await waitForDialogExit(browser);
       await opener.tap();
       await expect(dialog.getByRole("status")).toContainText(
-        "has no confirmed result",
+        "was never confirmed",
       );
       await expect(labels).toHaveValue("");
       await expect(dialog.getByRole("button", "Create")).toBeEnabled();

@@ -97,13 +97,13 @@ describe("ErrorNotice retry", () => {
 describe("unknown resources", () => {
   test("an unknown device shows no Try again", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/devices/${UNKNOWN_ID}`);
-    await screen.findByText(/It was not found/);
+    await screen.findByText(/This item was not found/);
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   test("an unknown sandbox shows no Try again", async () => {
     renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes/${UNKNOWN_ID}`);
-    await screen.findByText(/It was not found/);
+    await screen.findByText(/This item was not found/);
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 });

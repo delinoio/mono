@@ -133,7 +133,7 @@ describe("sign-in after a direct action fails", () => {
   });
 
   for (const { failure, message } of [
-    { failure: "", message: "The export started." },
+    { failure: "", message: "Export started." },
     {
       failure: "permission",
       message: "You do not have permission to do this.",

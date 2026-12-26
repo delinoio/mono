@@ -153,7 +153,8 @@ describe("routing", () => {
     await screen.getByRole("button", "Sign in with Delino").tap();
 
     const missingId = "0193A000-0000-7000-8000-0000000000FF";
-    const notFound = "It was not found, or you no longer have access to it.";
+    const notFound =
+      "This item was not found, or you no longer have access to it.";
 
     await app.open(`/orgs/${missingId}/sandboxes`);
     await expect(
@@ -414,7 +415,7 @@ describe("binary detail replies", () => {
       );
       await expect(
         screen.getByText(
-          "It was not found, or you no longer have access to it.",
+          "This item was not found, or you no longer have access to it.",
         ),
       ).toBeVisible();
       await expect(detail).toBeHidden();
@@ -818,7 +819,7 @@ describe("API keys", () => {
     await screen.getByRole("button", "Create key").tap();
 
     const dialog = screen.getByRole("dialog", "Your new API key");
-    await expect(dialog).toContainText("appears only once");
+    await expect(dialog).toContainText("shown only once");
     await expect(dialog).toContainText("osk_");
 
     // The focus starts on Copy, so Enter copies and keeps the dialog open;
@@ -932,7 +933,7 @@ describe("devices", () => {
     await expect(
       screen
         .getByRole("region", "Notifications")
-        .getByText("The device limits are saved."),
+        .getByText("Device limits saved."),
     ).toBeVisible();
     await expect(englishVcpu).toHaveValue("1,001");
 
@@ -990,9 +991,7 @@ describe("devices", () => {
 
     await input.fill("0");
     await screen.getByRole("button", "Save limits").tap();
-    await expect(
-      notifications.getByText("The device limits are saved."),
-    ).toBeVisible();
+    await expect(notifications.getByText("Device limits saved.")).toBeVisible();
     const writes = await resourceWrites(browser);
     expect(writes).toHaveLength(1);
     expect(writes[0]?.limits?.vcpuCount).toBe(0);
@@ -1037,7 +1036,7 @@ describe("devices", () => {
       await input.fill("0");
       await save.tap();
       await expect(
-        notifications.getByText("The device limits are saved."),
+        notifications.getByText("Device limits saved."),
       ).toBeVisible();
       await expect(input).toHaveValue("0");
       const writes = await resourceWrites(browser);
@@ -1066,7 +1065,7 @@ describe("devices", () => {
     await expect(
       screen
         .getByRole("region", "Notifications")
-        .getByText("The device limits are saved."),
+        .getByText("Device limits saved."),
     ).toBeVisible();
 
     await screen.getByRole("link", "Devices", { exact: true }).tap();
@@ -1186,9 +1185,7 @@ describe("devices", () => {
     // Scope the toast to its region: the toast announcer, a live region of the
     // same page, briefly repeats the text and made an unscoped lookup ambiguous.
     await expect(
-      screen
-        .getByRole("region", "Notifications")
-        .getByText("The token is revoked."),
+      screen.getByRole("region", "Notifications").getByText("Token revoked."),
     ).toBeVisible();
     await expect(revoke).toBeHidden();
   });
@@ -1301,10 +1298,10 @@ describe("billing", () => {
     await expect(banner).toBeVisible();
     await expect(banner).toContainText("Running sandboxes are paused");
     await expect(banner).toContainText(
-      "creating sandboxes, snapshots, templates and enrollment tokens",
+      "create sandboxes, snapshots, templates or enrollment tokens",
     );
     await expect(banner).toContainText(
-      "enrolling a device even with an existing enrollment token",
+      "enrolling devices (even with an existing enrollment token)",
     );
     await expect(
       banner.getByRole("link", "Manage billing at accounts.delino.io"),
@@ -1445,7 +1442,7 @@ describe("billing", () => {
     await expect(
       confirm.getByRole("heading", "Unlink Acme Robotics billing?"),
     ).toBeVisible();
-    await expect(confirm).toContainText("becomes blocked at once");
+    await expect(confirm).toContainText("will be blocked immediately");
     await confirm.getByRole("button", "Unlink billing account").tap();
     await expect(confirm).toBeHidden();
     expect(
@@ -1458,10 +1455,10 @@ describe("billing", () => {
     const banner = screen.getByRole("region", "This organization is blocked");
     await expect(banner).toBeVisible();
     await expect(banner).toContainText(
-      "creating sandboxes, snapshots, templates and enrollment tokens",
+      "create sandboxes, snapshots, templates or enrollment tokens",
     );
     await expect(banner).toContainText(
-      "enrolling a device even with an existing enrollment token",
+      "enrolling devices (even with an existing enrollment token)",
     );
 
     await screen.getByRole("button", "Link a billing account").tap();
@@ -1641,7 +1638,7 @@ describe("agent version policy", () => {
     const save = screen.getByRole("button", "Save policy");
     const saved = screen
       .getByRole("region", "Notifications")
-      .getByText("The agent version policy is saved.");
+      .getByText("Agent version policy saved.");
     const readPolicy = () =>
       browser.evaluate(() => window.agentPolicyFixture.get());
 
@@ -1703,7 +1700,7 @@ describe("agent version policy", () => {
     const version = screen.getByRole("textbox", "Pinned version");
     const save = screen.getByRole("button", "Save policy");
     const notifications = screen.getByRole("region", "Notifications");
-    const saved = notifications.getByText("The agent version policy is saved.");
+    const saved = notifications.getByText("Agent version policy saved.");
     const acceptedVersion = "a" + "界".repeat(21);
     await screen.getByRole("radio", "Pin a version").tap();
     await version.fill(acceptedVersion);
@@ -1735,7 +1732,7 @@ describe("agent version policy", () => {
     const version = screen.getByRole("textbox", "Pinned version");
     const save = screen.getByRole("button", "Save policy");
     const notifications = screen.getByRole("region", "Notifications");
-    const saved = notifications.getByText("The agent version policy is saved.");
+    const saved = notifications.getByText("Agent version policy saved.");
     await screen.getByRole("radio", "Pin a version").tap();
     await version.fill("1.4.2");
     await save.tap();
@@ -1780,7 +1777,7 @@ describe("agent version policy", () => {
     await browser.keyboard.type("1.4.2");
     await screen.getByRole("button", "Save policy").tap();
     await expect(screen.getByRole("region", "Notifications")).toContainText(
-      "The agent version policy is saved.",
+      "Agent version policy saved.",
     );
 
     await screen.getByRole("radio", "Hold updates").tap();
@@ -1947,7 +1944,7 @@ describe("invitations", () => {
         exact: false,
       }),
     ).toBeVisible();
-    await expect(screen.getByText("The invitation is revoked.")).toHaveCount(0);
+    await expect(screen.getByText("Invitation revoked.")).toHaveCount(0);
     await app.screenshot("invitation-revocation-at-expiry");
   });
 
@@ -3222,7 +3219,7 @@ describe("entry URL cleanup", () => {
       await expectAddress(invitation, initialUrl);
       await accept.tap();
       const error = screen.getByText(
-        "It was not found, or you no longer have access to it.",
+        "This item was not found, or you no longer have access to it.",
       );
       await expect(error).toBeVisible();
       await app.screenshot("ownsand-before-replacement");

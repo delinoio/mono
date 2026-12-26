@@ -30,9 +30,7 @@ describe("sandbox template source", () => {
     const notifications = screen.getByRole("region", "Notifications");
     await setLookup("fail");
     await screen.getByRole("button", "Pause").tap();
-    await expect(
-      notifications.getByText("The sandbox is paused."),
-    ).toBeVisible();
+    await expect(notifications.getByText("Sandbox paused.")).toBeVisible();
     const shortId = screen.getByText("0193a000…00c1", { exact: true });
     await expect(shortId).toHaveAttribute("title", MOCK_IDS.template);
     await expect(name).toBeHidden();
@@ -47,9 +45,7 @@ describe("sandbox template source", () => {
 
     await setLookup("success");
     await screen.getByRole("button", "Resume").tap();
-    await expect(
-      notifications.getByText("The sandbox is running."),
-    ).toBeVisible();
+    await expect(notifications.getByText("Sandbox is running.")).toBeVisible();
     await expect(name).toHaveAttribute("title", MOCK_IDS.template);
     await expect(shortId).toBeHidden();
     await app.screenshot("sandbox-template-source-recovered");

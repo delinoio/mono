@@ -138,7 +138,7 @@ async function end(reply: Reply | undefined, error?: Error) {
   await settle();
 }
 
-const EARLIER = /An earlier request .* has no confirmed result/;
+const EARLIER = /The result of an earlier request .* was never confirmed/;
 const EARLIER_EXPIRED = /An earlier request .* its retry window has ended/;
 
 describe("create sandbox recovery after dismissal", () => {
@@ -369,7 +369,7 @@ describe("create sandbox recovery after dismissal", () => {
       now.mockReturnValue(start + RESERVATION_MS);
       await click(dialog, "Retry original request");
       expect(api.requests).toHaveLength(1);
-      expect(dialog.getByText(/The retry window has ended/)).toBeTruthy();
+      expect(dialog.getByText(/the retry window has ended/)).toBeTruthy();
       expect(
         dialog.getByRole<HTMLButtonElement>("button", {
           name: "Retry original request",
