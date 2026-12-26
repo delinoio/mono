@@ -653,7 +653,7 @@ func (m *Manager) maxTTLSnapshotError(id string) error {
 
 func (m *Manager) abortedSnapshotError(id string) error {
 	m.logger.Info("snapshot create aborted by a delete", "snapshot_id", id)
-	return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "snapshot was deleted during its create")
+	return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "snapshot was deleted while it was being created")
 }
 
 // AcquireSnapshot returns the content directory of a ready local snapshot

@@ -143,8 +143,8 @@ func (m *Manager) saveMemoryState(ctx context.Context, sb *sandbox, vm vmruntime
 	// A repeated pause can have its state on disk already.
 	if need := m.memoryBytes(sb.rec.MemoryMiB); !retry {
 		if free, err := m.freeDisk(); err == nil && free < need {
-			m.logger.Warn("sandbox pause refused: the free disk does not fit the memory state", "sandbox_id", id, "free_bytes", free, "memory_bytes", need)
-			return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "free disk of the state directory does not fit the memory of the sandbox")
+			m.logger.Warn("sandbox pause refused: not enough free disk space for the memory state", "sandbox_id", id, "free_bytes", free, "memory_bytes", need)
+			return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "the state directory does not have enough free disk space for the sandbox memory")
 		}
 	}
 	m.mu.Lock()

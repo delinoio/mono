@@ -1590,7 +1590,7 @@ func TestStatefulCommandOperands(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("launcher setup changes the host on Windows")
 		}
-		const want = "ownsand-agent: service launcher setup is available on Windows\n"
+		const want = "ownsand-agent: service launcher setup is available only on Windows\n"
 		for _, cmd := range []string{"migrate", "prepare"} {
 			for _, args := range [][]string{{"service", cmd}, {"service", cmd, "--no-color", "--"}} {
 				var stdout, stderr bytes.Buffer
