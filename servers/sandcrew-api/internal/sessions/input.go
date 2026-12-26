@@ -82,11 +82,6 @@ func insertInput(ctx context.Context, tx pgx.Tx, session, id string, encoded []b
 	return err
 }
 
-func isPermissionAnswer(encoded []byte) bool {
-	in := new(pb.BridgeInput)
-	return protojson.Unmarshal(encoded, in) == nil && in.GetPermissionAnswer() != nil
-}
-
 // Input is one input RPC.
 type Input struct {
 	SessionID, ClientMessageID string
