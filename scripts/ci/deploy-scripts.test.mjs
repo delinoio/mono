@@ -8228,6 +8228,66 @@ test(
   },
 );
 
+// A service snapshot directory that an earlier run or a maintainer left with a
+// wider mode than a new one.
+const wideSnapshotDir = (hex, content) => (deployRoot) => {
+  const dir = join(deployRoot, "env", "api");
+  mkdirSync(dir);
+  chmodSync(dir, 0o755);
+  if (content !== undefined) {
+    writeFileSync(join(dir, `${hex}.env`), content);
+  }
+};
+
+test(
+  "vps deploy and rollback restrict an existing env snapshot directory",
+  { skip: skipVps },
+  (t) => {
+    const hex = envDigest(snapshotEnv);
+    for (const [name, payload, stored] of [
+      ["deployment", snapshotEnv, undefined],
+      ["rollback", undefined, snapshotEnv],
+    ]) {
+      const result = runVps(t, snapshotArgs(), {
+        old: ["old1"],
+        envFile: null,
+        payload,
+        prepare: wideSnapshotDir(hex, stored),
+      });
+      assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+      const dir = join(result.deployRoot, "env", "api");
+      assert.equal(statSync(dir).mode & 0o777, 0o700, name);
+      assert.equal(statSync(join(dir, `${hex}.env`)).mode & 0o777, 0o600, name);
+    }
+  },
+);
+
+test(
+  "vps deploy fails when it cannot restrict the env snapshot directory",
+  { skip: skipVps },
+  (t) => {
+    const hex = envDigest(snapshotEnv);
+    const result = runVps(t, snapshotArgs(), {
+      old: ["old1"],
+      envFile: null,
+      payload: snapshotEnv,
+      prepare: wideSnapshotDir(hex),
+      stubs: { chmod: '[[ "$1" != 0700 ]] || exit 1\nexec /bin/chmod "$@"' },
+    });
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(
+      result.stderr,
+      /could not restrict the access to .*env\/api; nothing was changed/,
+    );
+    assert.ok(
+      !result.calls.some((call) => call.startsWith("docker")),
+      result.calls.join("\n"),
+    );
+    assert.deepEqual(readdirSync(join(result.deployRoot, "env", "api")), []);
+    assert.equal(result.read("state/api.current"), undefined);
+  },
+);
+
 test(
   "vps deploy deletes the env snapshots that the state files no longer name",
   { skip: skipVps },
@@ -10622,6 +10682,7 @@ function provisionFixture(
     validateFails = false,
     chownFails = false,
     mvFails = false,
+    keyFails,
   } = {},
 ) {
   const dir = scratch(t);
@@ -10645,6 +10706,20 @@ function provisionFixture(
   writeFileSync(join(dir, "os-release"), "VERSION_CODENAME=noble\n");
   writeFileSync(join(dir, "key.pub"), provisioningPublicKey());
   writeFileSync(join(dir, "load-state"), loadState);
+  // `printf` is a Bash builtin, so a PATH stub cannot fail the key write. Write
+  // a partial line, as a full disk does, then report the failure.
+  writeFileSync(
+    join(dir, "bash-env"),
+    `
+printf() {
+  if [[ "\${PROVISION_KEY_FAILS:-}" == write && "$1" == 'restrict %s\\n' ]]; then
+    builtin printf 'restr'
+    return 1
+  fi
+  builtin printf "$@"
+}
+`,
+  );
   // Keep a Docker CLI on the host out of the fresh-install fixture.
   for (const name of [
     "bash",
@@ -10768,12 +10843,19 @@ fi
     install:
       'if [[ "$*" == "-m 0755 -d ./apt/keyrings" ]]; then mkdir -p ./apt/keyrings; else mkdir -p "${@:8}" && chmod "$3" "${@:8}"; fi',
     // Fail only the staged Caddyfile; the SSH key files must still succeed.
-    chown:
-      'if [[ "$PROVISION_CHOWN_FAILS" == true && "$*" == *Caddyfile* ]]; then exit 1; fi',
+    chown: `
+if [[ "$PROVISION_CHOWN_FAILS" == true && "$*" == *Caddyfile* ]]; then exit 1; fi
+[[ "$PROVISION_KEY_FAILS" != chown || "$*" != *authorized_keys* ]] || exit 1
+printf '%s\\n' "$*" >> chown-calls
+`,
     // Publishing the Caddyfile must happen under the proxy lock.
     mv: `
-${requireProxyLock}
-[[ "$PROVISION_MV_FAILS" == false ]] || exit 1
+if [[ "$*" == *authorized_keys* ]]; then
+  [[ "$PROVISION_KEY_FAILS" != mv ]] || exit 1
+else
+  ${requireProxyLock}
+  [[ "$PROVISION_MV_FAILS" == false ]] || exit 1
+fi
 exec "${realMv}" "$@"
 `,
     runuser: '[[ "$1 $2 $3" == "-u deploy --" ]] && exec "${@:4}"',
@@ -10840,6 +10922,8 @@ touch "$2/caddy-started"
           PROVISION_VALIDATE_FAILS: String(validateFails),
           PROVISION_CHOWN_FAILS: String(chownFails),
           PROVISION_MV_FAILS: String(mvFails),
+          PROVISION_KEY_FAILS: keyFails ?? "",
+          BASH_ENV: join(dir, "bash-env"),
           VPS_PROXY_LOCK_TIMEOUT: "0",
           ...env,
         },
@@ -10849,6 +10933,7 @@ touch "$2/caddy-started"
   return {
     dir,
     caddyfile: join(dir, "caddy", "Caddyfile"),
+    chownCalls: () => readCalls(join(dir, "chown-calls")),
     lock: join(dir, "state", ".proxy.lock"),
     route,
     routeSeenByLogSetup: join(dir, "route-seen-by-log-setup"),
@@ -10922,11 +11007,66 @@ test(
     mkdirSync(sshDir, { recursive: true });
     writeFileSync(authorizedKeys, "previous authorized key\n");
 
+    const before = statSync(authorizedKeys).ino;
+
     const result = fixture.run();
 
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(authorizedKeys, "utf8"), `restrict ${key}`);
     assert.equal(statSync(authorizedKeys).mode & 0o777, 0o600);
+    // A rename installs a new inode; an in-place truncation would keep it.
+    assert.notEqual(statSync(authorizedKeys).ino, before);
+    assert.deepEqual(readdirSync(sshDir), ["authorized_keys"]);
+    // The staged file gets its owner before the rename publishes it.
+    assert.ok(
+      fixture
+        .chownCalls()
+        .some((call) =>
+          call.startsWith(`deploy:deploy ${sshDir}/.authorized_keys.`),
+        ),
+    );
+  },
+);
+
+test(
+  "provision keeps the installed deployment key when it cannot write the replacement",
+  { skip: skipProvision },
+  (t) => {
+    const previous = "restrict ssh-ed25519 AAAA previous\n";
+    for (const keyFails of ["write", "chown", "mv"]) {
+      const fixture = provisionFixture(t, { keyFails });
+      const sshDir = join(fixture.dir, "home", ".ssh");
+      const authorizedKeys = join(sshDir, "authorized_keys");
+      mkdirSync(sshDir, { recursive: true });
+      writeFileSync(authorizedKeys, previous, { mode: 0o600 });
+      const before = statSync(authorizedKeys).ino;
+
+      const result = fixture.run();
+
+      assert.equal(result.status, 1, `${keyFails}: ${result.stderr}`);
+      assert.match(
+        result.stderr,
+        /error: could not (stage|install) the deployment key; .*authorized_keys is unchanged\./,
+        keyFails,
+      );
+      assert.equal(readFileSync(authorizedKeys, "utf8"), previous, keyFails);
+      assert.equal(statSync(authorizedKeys).ino, before, keyFails);
+      assert.equal(statSync(authorizedKeys).mode & 0o777, 0o600, keyFails);
+      assert.deepEqual(readdirSync(sshDir), ["authorized_keys"], keyFails);
+      assert.equal(fixture.helperRan(), false, keyFails);
+    }
+
+    // A directory at the destination makes `mv` succeed by moving the staged
+    // file into it.
+    const blocked = provisionFixture(t);
+    const blockedKeys = join(blocked.dir, "home", ".ssh", "authorized_keys");
+    mkdirSync(blockedKeys, { recursive: true });
+    const rejected = blocked.run();
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.match(rejected.stderr, /authorized_keys is a directory\./);
+    assert.deepEqual(readdirSync(dirname(blockedKeys)), ["authorized_keys"]);
+    assert.deepEqual(readdirSync(blockedKeys), []);
+    assert.equal(blocked.helperRan(), false);
   },
 );
 

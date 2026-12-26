@@ -13,6 +13,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	"github.com/delinoio/mono/go/ownsand/validate"
+	"github.com/delinoio/mono/internal/fsutil"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -374,7 +375,9 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	if err := removeDirIfExists(dir); err != nil {
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "snapshot directory could not be prepared")
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	// The runtime writes below dir, so the owner must keep access to it also
+	// under a umask that removes owner bits, such as 0100.
+	if err := fsutil.MkdirAllWithOwnerAccess(dir, 0o700); err != nil {
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "snapshot directory could not be created")
 	}
 	// Finish cleanup before releasing the capture reservation.

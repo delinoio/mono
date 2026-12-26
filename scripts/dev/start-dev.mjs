@@ -135,26 +135,6 @@ async function main() {
   const args = process.argv.slice(2);
   const separator = args.indexOf("--");
   const turboArgs = separator === -1 ? args : args.slice(0, separator);
-  if (!isInspectionRun(turboArgs)) {
-    const status = await runPreflight();
-    if (status !== 0) return status;
-  }
-
-  // Run the installed CLI with Node because shell-free spawn cannot run a
-  // node_modules/.bin .cmd shim on Windows.
-  const manifest = require.resolve("turbo/package.json");
-  const cli = resolve(dirname(manifest), require(manifest).bin.turbo);
-  const hasConcurrency = turboArgs.some(
-    (arg) => arg === "--concurrency" || arg.startsWith("--concurrency="),
-  );
-  const defaultArgs = hasConcurrency
-    ? []
-    : [`--concurrency=${defaultConcurrency}`];
-  const child = spawn(
-    process.execPath,
-    [cli, "run", "dev", ...defaultArgs, ...args],
-    { stdio: "inherit", shell: false },
-  );
 
   // Turbo receives terminal Ctrl-C directly in the shared process group.
   // Relay a PID-directed SIGTERM or SIGHUP once, as the same signal. Node
@@ -165,14 +145,55 @@ async function main() {
   // for a SIGHUP would count as a second request.
   const signals = ["SIGINT", "SIGTERM", "SIGQUIT", "SIGHUP"];
   const relayed = new Set(["SIGTERM", "SIGHUP"]);
+  let child;
   const onSignal = (signal) => {
+    // Until Turbo exists, only the preflight handles a signal.
+    if (child === undefined) return;
     console.error(JSON.stringify({ event: "root_dev_signal", signal }));
     if (process.platform !== "win32" && relayed.has(signal) && !child.killed) {
       child.kill(signal);
     }
   };
-  for (const signal of signals) process.on(signal, onSignal);
+
+  // Node runs a signal listener on a later event loop turn than the signal.
+  // Thus a relay listener that exists before the synchronous spawn runs after
+  // `child` is assigned. Without one, a SIGTERM to the launcher PID during the
+  // spawn terminates the launcher and leaves Turbo running. Register SIGTERM
+  // before the preflight ends: Node drops a signal that it received but did not
+  // deliver when the last listener of that signal is removed.
+  process.on("SIGTERM", onSignal);
   try {
+    if (!isInspectionRun(turboArgs)) {
+      const status = await runPreflight();
+      if (status !== 0) return status;
+    }
+
+    // Run the installed CLI with Node because shell-free spawn cannot run a
+    // node_modules/.bin .cmd shim on Windows.
+    const manifest = require.resolve("turbo/package.json");
+    const cli = resolve(dirname(manifest), require(manifest).bin.turbo);
+    const hasConcurrency = turboArgs.some(
+      (arg) => arg === "--concurrency" || arg.startsWith("--concurrency="),
+    );
+    const defaultArgs = hasConcurrency
+      ? []
+      : [`--concurrency=${defaultConcurrency}`];
+    process.on("SIGHUP", onSignal);
+    // Cover the same startup interval inside the Turbo wrapper.
+    const holdArgs =
+      process.platform === "win32"
+        ? []
+        : ["--require", resolve(import.meta.dirname, "turbo-signal-hold.cjs")];
+    child = spawn(
+      process.execPath,
+      [...holdArgs, cli, "run", "dev", ...defaultArgs, ...args],
+      { stdio: "inherit", shell: false },
+    );
+    // The launcher does not relay these signals. Before the spawn they keep
+    // their default action, so a terminal signal there still stops the launch.
+    process.on("SIGINT", onSignal);
+    process.on("SIGQUIT", onSignal);
+
     return await new Promise((resolveStatus, reject) => {
       child.once("error", reject);
       child.once("close", (code, signal) => {

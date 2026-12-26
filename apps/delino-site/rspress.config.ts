@@ -55,7 +55,7 @@ const catalogs = registry.locales.map(({ lang, label }) => ({
 
 const THEME_PREFIX = "theme.";
 
-// Workaround: Rspress 2.1.3 skips every route whose pure route path is `/`
+// Workaround: Rspress 2.1.6 skips every route whose pure route path is `/`
 // when it lists pages in `llms.txt`, and every language of this site has only
 // a home page, so the generated index would hold only a title and a
 // description. Append the home page of the language to the index with the

@@ -10,6 +10,13 @@ export {
   formatNumber,
   formatRelativeTime,
 } from "./format";
+export {
+  ConsoleLanguage,
+  loadMessages,
+  type MessageKey,
+  registry,
+  source,
+} from "./i18n";
 export { type Host, setHost } from "./operations";
 export { Badge, EmptyState } from "./ui";
 export { SignInTopBar } from "./welcome";

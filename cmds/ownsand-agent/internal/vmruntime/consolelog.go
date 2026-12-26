@@ -187,7 +187,8 @@ func (b *logBudget) align(f *os.File) (int64, error) {
 // A write to the file itself can stall (for example on a failing disk or a
 // hung network file system), and only that write blocks: Close never waits
 // for it without a bound, so a caller that stopped its producer can close the
-// log and go on. On Windows, Close also cancels the stalled write, so the
+// log and go on. Close does not wait for a stalled log sink of a Write either.
+// On Windows, Close also cancels the stalled write, so the
 // writer returns and the file handle is released.
 type CappedLog struct {
 	logger    *slog.Logger
@@ -202,7 +203,8 @@ type CappedLog struct {
 	// file performs the writes to f, so that Close can end a stalled one.
 	file fileWriter
 
-	// mu guards the fields below and is never held across a file write.
+	// mu guards the fields below and is never held across a file write or a
+	// log call.
 	mu     sync.Mutex
 	f      *os.File
 	limit  int64
@@ -345,17 +347,25 @@ func (c *CappedLog) WriteUnless(p []byte, canceled func() bool) (int, error) {
 		c.budget.mu.Unlock()
 	}
 
+	// Decide what to log under the lock and log after it. A log sink can
+	// stall, and Close must not wait for one.
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err != nil && !c.closed {
+	writeFailed := err != nil && !c.closed
+	if writeFailed {
 		c.failed = true
-		c.logger.Warn(c.subject+" write failed; discarding further output", "sandbox_id", c.sandboxID, "error", err)
 	}
-	if !c.failed && !c.closed && int64(len(p)) > keep && !c.capped {
+	capReached := !c.failed && !c.closed && int64(len(p)) > keep && !c.capped
+	if capReached {
 		c.capped = true
 		capWarnedPaths.Lock()
 		capWarnedPaths.paths[c.key] = struct{}{}
 		capWarnedPaths.Unlock()
+	}
+	c.mu.Unlock()
+	if writeFailed {
+		c.logger.Warn(c.subject+" write failed; discarding further output", "sandbox_id", c.sandboxID, "error", err)
+	}
+	if capReached {
 		c.logger.Warn(c.subject+" reached the cap; discarding further output", "sandbox_id", c.sandboxID, "limit_bytes", c.limit)
 	}
 	return len(p), nil

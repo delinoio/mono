@@ -192,7 +192,7 @@ func (m *manifest) validate() error {
 			}
 			platformsSeen[a.Platform] = true
 			if err := checkHTTPSURL(a.URL); err != nil {
-				return fmt.Errorf("release %s: artifact URL %q: %w", r.Version, a.URL, err)
+				return fmt.Errorf("release %s: artifact URL %s: %w", r.Version, quoteURL(a.URL), err)
 			}
 			if !sha256Hex.MatchString(a.SHA256) {
 				return fmt.Errorf("release %s: artifact SHA-256 %q is not lowercase hex", r.Version, a.SHA256)
@@ -207,9 +207,21 @@ func (m *manifest) validate() error {
 	return nil
 }
 
-// checkHTTPSURL requires an absolute HTTPS URL with a host and checks the
-// numeric range of a nonempty port. A complete artifact URL may carry a query.
-// newRelease rejects queries and fragments in prefixes.
+// quoteURL returns raw as a quoted string for a diagnostic. A URL with "@" can
+// carry user information, which is a credential, so the diagnostic omits it.
+// The test is on the raw text because a URL that does not parse has no parsed
+// user information to remove.
+func quoteURL(raw string) string {
+	if strings.Contains(raw, "@") {
+		return `(not shown because it contains "@")`
+	}
+	return strconv.Quote(raw)
+}
+
+// checkHTTPSURL requires an absolute HTTPS URL with a host and without user
+// information, because the manifest is published, and checks the numeric range
+// of a nonempty port. A complete artifact URL may carry a query. newRelease
+// rejects queries and fragments in prefixes.
 func checkHTTPSURL(raw string) error {
 	if !strings.HasPrefix(raw, "https://") || strings.ContainsAny(raw, " \t\r\n") {
 		return errors.New("is not an https URL")
@@ -217,6 +229,9 @@ func checkHTTPSURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return errors.New("is not a valid URL")
+	}
+	if u.User != nil {
+		return errors.New("must not contain user information")
 	}
 	if u.Scheme != "https" || u.Opaque != "" || u.Hostname() == "" {
 		return errors.New("has no host")
@@ -282,10 +297,10 @@ func newRelease(in releaseInput) (release, error) {
 	// the raw text also refuses an empty "?" or "#", which url.Parse drops.
 	prefix := strings.TrimSuffix(in.URLPrefix, "/")
 	if strings.ContainsAny(prefix, "?#") {
-		return release{}, fmt.Errorf("URL prefix %q must not contain a query or fragment", in.URLPrefix)
+		return release{}, fmt.Errorf("URL prefix %s must not contain a query or fragment", quoteURL(in.URLPrefix))
 	}
 	if err := checkHTTPSURL(prefix); err != nil {
-		return release{}, fmt.Errorf("URL prefix %q: %w", in.URLPrefix, err)
+		return release{}, fmt.Errorf("URL prefix %s: %w", quoteURL(in.URLPrefix), err)
 	}
 	r := release{Version: in.Version, Default: true}
 	seen := map[Platform]bool{}

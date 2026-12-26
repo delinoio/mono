@@ -127,12 +127,17 @@ type sandbox struct {
 	// pauseResumeSavePending tracks an unsaved runtime move independently
 	// of whether the control plane acknowledged the record.
 	pauseResumeSavePending bool
-	// withheld is set when updateIfRecheck saved a pause or resume that it
-	// did not publish, because the maximum TTL passed during the save. It
-	// holds the last record that the control plane received. The saved record
-	// stays unpublished until the end that took precedence supersedes it, so
-	// every report to the control plane uses reportedRecordLocked.
+	// withheld is set while the control plane must not see sb.rec. It holds
+	// the record that reports to the control plane use instead (see
+	// reportedRecordLocked). updateIfRecheck sets it when it saved a pause or
+	// resume that it did not publish, because the maximum TTL passed during
+	// the save: the saved record stays unpublished until the end that took
+	// precedence supersedes it. It also sets it when the record save of an
+	// idle deadline report failed, until a retry saves a newer revision.
 	withheld *withheldRecord
+	// savedIdleDeadline is the idle deadline of the last saved record. Activity
+	// moves rec.IdleDeadline in memory before a report saves it.
+	savedIdleDeadline time.Time
 	// runtimeStateUncertain requires Pause or Resume to confirm the live
 	// state before the manager can admit another snapshot.
 	runtimeStateUncertain bool
@@ -170,18 +175,32 @@ type sandbox struct {
 	lastIdleReport time.Time
 }
 
-// withheldRecord pairs an unpublished saved revision with the last record that
-// the control plane received for the same sandbox.
+// withheldRecord pairs a revision of the current record with the record that
+// the control plane may see instead of it.
 type withheldRecord struct {
-	// revision is the revision of the saved record that was not published.
+	// revision is the revision of sb.rec that the control plane must not see
+	// as it is.
 	revision uint64
-	// published is the record as the control plane last saw it.
+	// published is the record that reports use meanwhile.
 	published Record
+	// cause tells why the current record is withheld.
+	cause withholdCause
 }
 
+type withholdCause uint8
+
+const (
+	// withholdUnpublishedSave is a saved pause or resume that the maximum TTL
+	// overtook. Only the end of the sandbox can supersede it.
+	withholdUnpublishedSave withholdCause = iota
+	// withholdFailedIdleSave is an idle deadline report whose record save
+	// failed. The report retries it.
+	withholdFailedIdleSave
+)
+
 // reportedRecordLocked returns the record that the control plane may see for
-// sb. It is sb.rec, unless the current revision was saved without being
-// published: then it is the last published record. A newer revision, such as
+// sb. It is sb.rec, unless the current revision is withheld: then it is the
+// record that withheld holds. A newer revision, such as
 // the DELETING record of the end that took precedence, supersedes the withheld
 // one without a reset, because the comparison uses the revision. The caller
 // holds m.mu.
@@ -387,7 +406,7 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 		if err := json.Unmarshal(data, &rec); err != nil {
 			return err
 		}
-		m.sandboxes[rec.SandboxID] = &sandbox{rec: rec}
+		m.sandboxes[rec.SandboxID] = &sandbox{rec: rec, savedIdleDeadline: rec.IdleDeadline}
 		return nil
 	}); err != nil {
 		return nil, err

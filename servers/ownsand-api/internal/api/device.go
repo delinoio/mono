@@ -89,6 +89,11 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 		return nil, err
 	}
 	var resp *ownsandv1.CreateEnrollmentTokenResponse
+	// The token and audit event IDs identify this attempt, so the outcome of
+	// a COMMIT that failed is reconciled against this attempt and no other
+	// creation, see resolveSecretCreateCommit.
+	id, auditID := newID(), newID()
+	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		p, _, err := h.authorize(ctx, tx, orgID, authz.ActionManageDevices)
 		if err != nil {
@@ -108,7 +113,11 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 		if err != nil {
 			return err
 		}
-		id := newID()
+		// The lock is held until COMMIT or ROLLBACK finishes on the server,
+		// so commit recovery can wait for a COMMIT that is still settling.
+		if err := lockEnrollmentTokenCreate(ctx, tx, id); err != nil {
+			return err
+		}
 		now := h.now()
 		expires := now.Add(req.Msg.GetTtl().AsDuration())
 		// PostgreSQL timestamps store whole microseconds. Store each timestamp's remaining nanoseconds separately.
@@ -122,16 +131,24 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 			return err
 		}
 		if err := h.writeAudit(ctx, tx, auditEvent{
-			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ENROLLMENT_TOKEN_CREATED, Actor: p,
+			ID: auditID, OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ENROLLMENT_TOKEN_CREATED, Actor: p,
 			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_ENROLLMENT_TOKEN, TargetID: id,
 		}); err != nil {
 			return err
 		}
 		resp = &ownsandv1.CreateEnrollmentTokenResponse{Token: token, EnrollmentToken: secret.Value}
+		prepared = true
 		return nil
 	})
 	if err != nil {
-		return nil, h.internal(ctx, "create enrollment token", err)
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The token exists only in resp,
+		// so returning an error would strand a committed token that nobody
+		// holds. The callback succeeds only after its last statement, so a
+		// failure of any statement is a definite rollback: pgx sent no COMMIT.
+		if !prepared || !db.IsCommitOutcomeUnknown(err) || !h.resolveSecretCreateCommit(ctx, secretRecordEnrollmentToken, orgID, id, auditID, err) {
+			return nil, h.internal(ctx, "create enrollment token", err)
+		}
 	}
 	return connect.NewResponse(resp), nil
 }
@@ -888,17 +905,18 @@ func (s *Service) loadPolicy(ctx context.Context, q db.Querier, orgID string) (*
 	var mode, kind int16
 	var pinned, updatedBy string
 	var updated time.Time
-	err := q.QueryRow(ctx, "SELECT mode, pinned_version, update_time, updated_by_kind, updated_by_id FROM agent_version_policies WHERE organization_id = $1", orgID).
-		Scan(&mode, &pinned, &updated, &kind, &updatedBy)
+	var revision int64
+	err := q.QueryRow(ctx, "SELECT mode, pinned_version, update_time, updated_by_kind, updated_by_id, revision FROM agent_version_policies WHERE organization_id = $1", orgID).
+		Scan(&mode, &pinned, &updated, &kind, &updatedBy, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return &ownsandv1.AgentVersionPolicy{OrganizationId: orgID, Mode: ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_FOLLOW_DEFAULT}, nil
+		return &ownsandv1.AgentVersionPolicy{OrganizationId: orgID, Mode: ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_FOLLOW_DEFAULT, Revision: &revision}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	return &ownsandv1.AgentVersionPolicy{
 		OrganizationId: orgID, Mode: ownsandv1.AgentVersionPolicyMode(mode), PinnedVersion: pinned,
-		UpdateTime: ts(updated), UpdatedBy: principalProto(kind, updatedBy),
+		UpdateTime: ts(updated), UpdatedBy: principalProto(kind, updatedBy), Revision: &revision,
 	}, nil
 }
 
@@ -966,11 +984,14 @@ func (h DeviceHandler) UpdateAgentVersionPolicy(ctx context.Context, req *connec
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.agent-version-policy:' || $1::text, 0))", orgID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO agent_version_policies (organization_id, mode, pinned_version, update_time, updated_by_kind, updated_by_id)
-			VALUES ($1, $2, $3, $4, $5, $6)
+		// The advisory lock orders the writers, so the revision follows the
+		// commit order.
+		if _, err := tx.Exec(ctx, `INSERT INTO agent_version_policies (organization_id, mode, pinned_version, update_time, updated_by_kind, updated_by_id, revision)
+			VALUES ($1, $2, $3, $4, $5, $6, 1)
 			ON CONFLICT (organization_id) DO UPDATE SET mode = EXCLUDED.mode, pinned_version = EXCLUDED.pinned_version,
 				update_time = GREATEST(agent_version_policies.update_time, EXCLUDED.update_time),
-				updated_by_kind = EXCLUDED.updated_by_kind, updated_by_id = EXCLUDED.updated_by_id`,
+				updated_by_kind = EXCLUDED.updated_by_kind, updated_by_id = EXCLUDED.updated_by_id,
+				revision = agent_version_policies.revision + 1`,
 			orgID, int16(mode), pinned, h.now(), int16(p.Kind), p.ID); err != nil {
 			return err
 		}

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { setHost, SignInTopBar, Workspace } from "@apps/delino-gateway/embed";
-import { Code, ConnectError, type Transport } from "@connectrpc/connect";
+import type { Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useSignInOnEntry } from "delino-auth";
 import { type ReactNode, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { HOSTED_ACTIONS } from "./actions.ts";
-import { createApiTransport, createQueryClient, errorMessage } from "./api.ts";
+import { createApiTransport, createQueryClient } from "./api.ts";
 import {
   AuthContextProvider,
   CALLBACK_PATH,
@@ -17,6 +17,7 @@ import {
 } from "./auth.tsx";
 import { CallbackPage } from "./callback.tsx";
 import { ACCOUNTS_URL, type ConsoleConfig } from "./config.ts";
+import { type MessageKey, useI18n } from "./i18n.tsx";
 import { InstallationsPage } from "./installations.tsx";
 
 /** The console with the auth provider of its configuration. */
@@ -29,6 +30,12 @@ export function App({ config }: { config: ConsoleConfig }) {
   );
 }
 
+/**
+ * Why the console closed: a key of this app, so that the text follows the
+ * language menu, or the text of the embedded console.
+ */
+type EndNotice = MessageKey | { text: string };
+
 // The access token identifies the user. The console needs this record only to
 // keep its state, so one constant object serves every session.
 const SESSION = { ID: "hosted" };
@@ -40,11 +47,11 @@ export function Console({ config }: { config: ConsoleConfig }) {
   const [current] = useState(() => ({ auth }));
   current.auth = auth;
   // The notice of the sign-in screen after a session ended, or undefined.
-  const [ended, setEnded] = useState<string>();
+  const [ended, setEnded] = useState<EndNotice>();
   const [services] = useState(() => {
     const token = () => current.auth.getAccessToken();
     const transport = createApiTransport(config.apiOrigin, token, () =>
-      setEnded(errorMessage(new ConnectError("", Code.Unauthenticated))),
+      setEnded("form.sessionEnded"),
     );
     const queryClient = createQueryClient();
     setHost({
@@ -108,10 +115,11 @@ function Routes({
   onEnd,
 }: {
   config: ConsoleConfig;
-  ended: string | undefined;
-  onEnd: (notice: string) => void;
+  ended: EndNotice | undefined;
+  onEnd: (notice: EndNotice) => void;
 }) {
   const auth = useAuth();
+  const { t } = useI18n();
   const hidden = usePageHidden();
   const [callback, setCallback] = useState(
     () => window.location.pathname === CALLBACK_PATH,
@@ -125,7 +133,7 @@ function Routes({
   async function signOut() {
     setSigningOut(true);
     // Show the retry screen if this fails. The SDK clears the local session first.
-    onEnd("");
+    onEnd({ text: "" });
     await auth.signOut();
     // The browser leaves the page after a successful shared sign-out.
     setSigningOut(false);
@@ -143,14 +151,14 @@ function Routes({
       />
     );
   }
-  if (signingOut) return <Status>Signing out…</Status>;
-  if (signingIn) return <Status>Signing in…</Status>;
-  if (auth.isLoading) return <Status>Loading…</Status>;
+  if (signingOut) return <Status>{t("signIn.signingOut")}</Status>;
+  if (signingIn) return <Status>{t("signIn.signingIn")}</Status>;
+  if (auth.isLoading) return <Status>{t("usage.loading")}</Status>;
   if (auth.isAuthenticated && ended === undefined) {
     return (
       <Workspace
         session={SESSION}
-        onReset={(notice) => onEnd(notice ?? "")}
+        onReset={(notice) => onEnd({ text: notice ?? "" })}
         onSignOut={() => void signOut()}
       />
     );
@@ -158,7 +166,7 @@ function Routes({
   return (
     <SignIn
       configured={config.logto !== undefined}
-      notice={ended}
+      notice={typeof ended === "string" ? t(ended) : ended?.text}
       onSignOut={() => void signOut()}
     />
   );
@@ -185,11 +193,12 @@ export function SignIn({
   onSignOut?: () => void;
 }) {
   const auth = useAuth();
+  const { lang, t } = useI18n();
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
-    document.title = "Sign in · Delino Gateway Cloud";
-  }, []);
+    document.title = t("cloud.signInDocumentTitle");
+  }, [lang]);
 
   async function signIn() {
     setPending(true);
@@ -199,11 +208,11 @@ export function SignIn({
   }
 
   const problem = auth.storageUnavailable
-    ? "Your browser blocks storage for this site. Allow it and reload the page."
+    ? t("cloud.storageBlocked")
     : !configured
-      ? "Sign-in is not configured for this build."
+      ? t("cloud.signInNotConfigured")
       : auth.signInFailed
-        ? "Could not start sign-in. Check your connection and try again."
+        ? t("cloud.signInNotStarted")
         : notice;
 
   return (
@@ -213,11 +222,8 @@ export function SignIn({
         <section className="access-card" aria-labelledby="entry-title">
           <div className="access">
             <div className="access-header">
-              <h1 id="entry-title">Sign in to Delino Gateway Cloud</h1>
-              <p id="hint">
-                Route model requests with your own provider keys, budgets and
-                policies.
-              </p>
+              <h1 id="entry-title">{t("cloud.signInTitle")}</h1>
+              <p id="hint">{t("cloud.signInHint")}</p>
             </div>
             {problem && (
               <p className="notice" role="alert">
@@ -227,11 +233,10 @@ export function SignIn({
             {auth.signOutFailed && (
               <>
                 <p className="notice" role="alert">
-                  Could not sign out of your Delino account. Other Delino apps
-                  may still be signed in.
+                  {t("cloud.signOutFailed")}
                 </p>
                 <button type="button" onClick={onSignOut}>
-                  Try signing out again
+                  {t("cloud.signOutRetry")}
                 </button>
               </>
             )}
@@ -241,7 +246,7 @@ export function SignIn({
                 className="primary full"
                 onClick={() => window.location.reload()}
               >
-                Reload
+                {t("cloud.reload")}
               </button>
             ) : (
               configured && (
@@ -251,7 +256,9 @@ export function SignIn({
                   disabled={pending}
                   onClick={() => void signIn()}
                 >
-                  {pending ? "Signing in…" : "Sign in with Delino"}
+                  {pending
+                    ? t("signIn.signingIn")
+                    : t("cloud.signInWithDelino")}
                 </button>
               )
             )}

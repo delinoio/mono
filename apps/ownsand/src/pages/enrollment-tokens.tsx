@@ -4,7 +4,11 @@ import {
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
 import {
@@ -16,6 +20,7 @@ import { toast } from "delino-ui/toast";
 import { EnrollmentTokenState } from "@delino/ownsand-protos/v1/common_pb";
 import {
   type EnrollmentToken,
+  type ListEnrollmentTokensResponse,
   DeviceService,
 } from "@delino/ownsand-protos/v1/device_pb";
 import { useMemo, useState } from "react";
@@ -70,6 +75,33 @@ function tokenStateVariant(state: EnrollmentTokenState): BadgeVariant {
   }
 }
 
+/** The loaded rows of the token list, one per token. */
+function tokenRows(
+  data: InfiniteData<ListEnrollmentTokensResponse> | undefined,
+) {
+  return uniqueRows(
+    data?.pages.map((page) => page.tokens) ?? [],
+    (token) => token.enrollmentTokenId,
+  );
+}
+
+/**
+ * Whether the loaded row of a token shows that it was used or has expired, so
+ * a confirmation that was opened while it was pending must not revoke it.
+ */
+function isUsedOrExpired(
+  tokens: readonly EnrollmentToken[],
+  enrollmentTokenId: string,
+): boolean {
+  const state = tokens.find(
+    (token) => token.enrollmentTokenId === enrollmentTokenId,
+  )?.state;
+  return (
+    state === EnrollmentTokenState.USED ||
+    state === EnrollmentTokenState.EXPIRED
+  );
+}
+
 /** Route `enrollment-tokens`: create, list and revoke enrollment tokens. */
 export function EnrollmentTokensPage() {
   const { organizationId } = useOrg();
@@ -95,14 +127,7 @@ export function EnrollmentTokensPage() {
     ...FOLLOW_ALL_PAGES_OPTIONS,
   });
   const pages = useFollowAllPages(list);
-  const tokens = useMemo(
-    () =>
-      uniqueRows(
-        list.data?.pages.map((page) => page.tokens) ?? [],
-        (t) => t.enrollmentTokenId,
-      ),
-    [list.data],
-  );
+  const tokens = useMemo(() => tokenRows(list.data), [list.data]);
   const collisions = useMemo(
     () =>
       repeatedLabels(
@@ -137,7 +162,11 @@ export function EnrollmentTokensPage() {
       ? ` (${revoking.enrollmentTokenId})`
       : "";
 
-  if (isTerminalError(pages.error) && revoking !== undefined) {
+  if (
+    revoking !== undefined &&
+    (isTerminalError(pages.error) ||
+      isUsedOrExpired(tokens, revoking.enrollmentTokenId))
+  ) {
     setRevoking(undefined);
   }
 
@@ -283,11 +312,16 @@ export function EnrollmentTokensPage() {
         onConfirm={async () => {
           if (!revoking) return false;
           // A list response can update the cache before this handler re-renders.
-          // A terminal error retires the confirmation and drops the selection.
+          // A terminal error, or a row that is now used or expired, retires
+          // the confirmation and drops the selection.
+          const current = queryClient.getQueryState<
+            InfiniteData<ListEnrollmentTokensResponse>
+          >(listOptions(organizationId).queryKey);
           if (
-            isTerminalError(
-              queryClient.getQueryState(listOptions(organizationId).queryKey)
-                ?.error,
+            isTerminalError(current?.error) ||
+            isUsedOrExpired(
+              tokenRows(current?.data),
+              revoking.enrollmentTokenId,
             )
           ) {
             setRevoking(undefined);

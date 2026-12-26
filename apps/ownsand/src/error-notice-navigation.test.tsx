@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { ListOrganizationsResponseSchema } from "@delino/ownsand-protos/v1/organization_pb";
-import { ErrorNotice } from "./components/ui.tsx";
+import { ErrorNotice, QueryBoundary } from "./components/ui.tsx";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
 import { renderConsole, settle } from "./test-support.tsx";
 
@@ -43,13 +43,38 @@ describe("ErrorNotice retry", () => {
     [Code.NotFound, false],
     [Code.InvalidArgument, false],
     [Code.Unavailable, true],
-    [Code.PermissionDenied, true],
+    [Code.PermissionDenied, false],
     [Code.Internal, true],
   ])("code %i offers Try again: %s", (code, offered) => {
     render(
       <ErrorNotice error={new ConnectError("x", code)} onRetry={() => {}} />,
     );
     expect(!!screen.queryByRole("button", { name: "Try again" })).toBe(offered);
+  });
+
+  test("a permission-denied refetch removes the loaded data without Try again", async () => {
+    const query = {
+      data: "Loaded rows",
+      error: null as unknown,
+      isPending: false,
+      isFetching: false,
+      refetch: () => {},
+    };
+    const view = () => (
+      <QueryBoundary query={query} loading="Loading">
+        {(data) => <p>{data}</p>}
+      </QueryBoundary>
+    );
+    const { rerender } = render(view());
+    expect(screen.getByText("Loaded rows")).toBeTruthy();
+
+    query.error = new ConnectError("x", Code.PermissionDenied);
+    rerender(view());
+    expect(screen.getByRole("alert").textContent).toContain(
+      "You do not have permission to do this.",
+    );
+    expect(screen.queryByText("Loaded rows")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   test("renders its children after the buttons", () => {
@@ -158,6 +183,7 @@ describe("organization failure", () => {
     expect(
       await screen.findByRole("link", { name: "Go to your organizations" }),
     ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   test("a failed organization continuation keeps the route ID in the switcher", async () => {

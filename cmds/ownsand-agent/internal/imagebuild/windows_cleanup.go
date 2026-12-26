@@ -92,9 +92,15 @@ func cleanupSetupFiles(ctx context.Context, logger *slog.Logger, run guestExec, 
 		return nil
 	}
 	fail := func(phase, path string, err error) error {
+		// Read the cause once, and before the state of ctx. The cleanup timer
+		// can fire while this function runs: with a second read of cctx, a
+		// timer that fired in between matched no case, and the error lost its
+		// timeout message. A cause that ctx gave to cctx implies that ctx.Err
+		// reports the end below.
+		cause := context.Cause(cctx)
 		parentEnded := ctx.Err() != nil || (hasParentDeadline && reached(parentDeadline))
 		switch {
-		case errors.Is(context.Cause(cctx), errSetupCleanupTimer):
+		case errors.Is(cause, errSetupCleanupTimer):
 			err = fmt.Errorf("no confirmation within %v: %w", timeout, errors.Join(cctx.Err(), err))
 		case parentEnded:
 			ctxErr := ctx.Err()
@@ -103,7 +109,7 @@ func cleanupSetupFiles(ctx context.Context, logger *slog.Logger, run guestExec, 
 				ctxErr = context.DeadlineExceeded
 			}
 			err = fmt.Errorf("the build ended: %w", errors.Join(ctxErr, err))
-		case cctx.Err() == nil && reached(deadline):
+		case cause == nil && reached(deadline):
 			// The cleanup deadline came before its timer fired.
 			err = fmt.Errorf("no confirmation within %v: %w", timeout, errors.Join(context.DeadlineExceeded, err))
 		}

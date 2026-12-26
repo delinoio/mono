@@ -82,14 +82,14 @@ func TestWriteAdmissionDuringStagingSetup(t *testing.T) { //nolint:paralleltest 
 			started, pause, release := pauseWriteOperation(t)
 			var setups atomic.Int32
 			original := stageLink
-			stageLink = func(seed, staging string) error {
+			stageLink = func(seed string, pinned *os.File, staging string) error {
 				if stage == staging && setups.Add(1) == 1 {
 					pause()
 					if fail {
 						return errors.New("injected stage failure")
 					}
 				}
-				return original(seed, staging)
+				return original(seed, pinned, staging)
 			}
 			// Register the teardown after every helper above: cleanups run
 			// last-in first-out, so it runs before their handle release and
@@ -208,11 +208,11 @@ func TestWriteTeardownWaitsForStagedWrite(t *testing.T) { //nolint:paralleltest 
 	started, pause, release := pauseWriteOperation(t)
 	var setups atomic.Int32
 	original := stageLink
-	stageLink = func(seed, staging string) error {
+	stageLink = func(seed string, pinned *os.File, staging string) error {
 		if stage == staging && setups.Add(1) == 1 {
 			pause()
 		}
-		return original(seed, staging)
+		return original(seed, pinned, staging)
 	}
 	defer func() { stageLink = original }()
 	if got := openWriteFiles(h); got != 1 {

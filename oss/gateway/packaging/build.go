@@ -85,7 +85,7 @@ func build(version, out string) error {
 	// Untracked files and local secrets must never reach Go embed or the Docker context.
 	tree, err := command("", "", "git", "archive", rev, "--", "go.mod", "go.sum",
 		"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches",
-		"oss/gateway", "internal/logto")
+		"oss/gateway", "internal/logto", "packages/delino-i18n")
 	if err != nil {
 		return err
 	}
@@ -100,8 +100,9 @@ func build(version, out string) error {
 	if err = extract.Run(); err != nil {
 		return err
 	}
-	// Build once from the archived sources and lockfile for both targets.
-	if _, err = command(src, "", "pnpm", "--filter", "@apps/delino-gateway", "install", "--frozen-lockfile", "--ignore-scripts"); err != nil {
+	// Build once from the archived sources and lockfile for both targets. The
+	// filter includes the workspace packages that the console compiles.
+	if _, err = command(src, "", "pnpm", "--filter", "@apps/delino-gateway...", "install", "--frozen-lockfile", "--ignore-scripts"); err != nil {
 		return fmt.Errorf("install console dependencies: %w", err)
 	}
 	if _, err = command(src, "", "pnpm", "--filter", "@apps/delino-gateway", "build"); err != nil {

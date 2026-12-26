@@ -413,6 +413,138 @@ func TestAckNamingPredecessorRemovesIt(t *testing.T) {
 	}
 }
 
+// grantsAtPrincipalLimit installs one predecessor, moves the clock by gap and
+// installs grants up to the limit of its principal. It returns the
+// predecessor.
+func grantsAtPrincipalLimit(t *testing.T, c *clock, r *Registry, gap time.Duration) *Grant {
+	t.Helper()
+	pred, _, err := r.Reserve(req("pred", "u", "op"), newID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Ack(pred.ID, accepted, "")
+	c.t = c.t.Add(gap)
+	for i := 1; i < MaxPerPrincipal; i++ {
+		g, _, err := r.Reserve(req(fmt.Sprintf("other%d", i), "u", fmt.Sprint(i)), newID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Ack(g.ID, accepted, "")
+	}
+	return pred
+}
+
+func principalGrants(r *Registry, p string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, n := r.countsLocked("d", auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_USER, ID: p}, nil)
+	return n
+}
+
+// TestAckWithoutSwapAtPrincipalLimit covers a predecessor whose agent-side
+// deadline passed while the registry still counts it: the agent accepts the
+// successor without naming the swap. Keeping both would take a slot that the
+// principal does not have, so the successor ends as a limit rejection and the
+// predecessor stays revocable.
+func TestAckWithoutSwapAtPrincipalLimit(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	r := New(c.now)
+	pred := grantsAtPrincipalLimit(t, c, r, 10*time.Minute)
+	// Past the stream deadline of the predecessor, inside its margin.
+	c.t = pred.StreamDeadline.Add(time.Second)
+	rep := req("succ", "u", "op")
+	rep.ReplacesID = pred.ID
+	succ, _, err := r.Reserve(rep, newID)
+	if err != nil || succ.Replaces != pred.ID {
+		t.Fatalf("replacement: %v", err)
+	}
+	r.Ack(succ.ID, accepted, "")
+	requireGrantDone(t, succ, "accepted acknowledgement without the swap")
+	if succ.Outcome() != OutcomeRejectedLimit || r.Get(succ.ID) != nil {
+		t.Fatalf("successor outcome = %v, kept = %v", succ.Outcome(), r.Get(succ.ID) != nil)
+	}
+	if got := principalGrants(r, "u"); got != MaxPerPrincipal {
+		t.Fatalf("revocable grants = %d, want %d", got, MaxPerPrincipal)
+	}
+	if pred.Successor != "" {
+		t.Fatalf("successor link not cleared: %q", pred.Successor)
+	}
+	// Once the predecessor stops being revocable, the retry gets its slot.
+	c.t = pred.RevocableUntil()
+	retry, _, err := r.Reserve(rep, newID)
+	if err != nil || retry.ID == succ.ID || retry.Replaces != "" {
+		t.Fatalf("retry after the predecessor ended: %v", err)
+	}
+	r.Ack(retry.ID, accepted, "")
+	if r.Admittable(retry.ID) == nil || principalGrants(r, "u") != MaxPerPrincipal {
+		t.Fatal("retry not installed within the limit")
+	}
+}
+
+// TestAckWithoutSwapKeepsPredecessorRevocable checks that a revocation still
+// reaches the predecessor after its successor was rejected at the limit.
+func TestAckWithoutSwapKeepsPredecessorRevocable(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	r := New(c.now)
+	pred := grantsAtPrincipalLimit(t, c, r, 0)
+	rep := req("succ", "u", "op")
+	rep.ReplacesID = pred.ID
+	succ, _, err := r.Reserve(rep, newID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Ack(succ.ID, accepted, "another-grant")
+	if succ.Outcome() != OutcomeRejectedLimit {
+		t.Fatalf("successor outcome = %v", succ.Outcome())
+	}
+	if got := r.RemoveMatching(func(g *Grant) bool { return g.ID == pred.ID }); len(got) != 1 {
+		t.Fatalf("revoked predecessors = %d, want 1", len(got))
+	}
+}
+
+// TestAckAtPrincipalLimitKeepsSuccessorWithFreeSlot covers the cases at the
+// limit in which the successor needs no extra slot: the agent confirms the
+// swap, or the predecessor is gone or no longer revocable at the
+// acknowledgement.
+func TestAckAtPrincipalLimitKeepsSuccessorWithFreeSlot(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		before func(c *clock, r *Registry, pred *Grant)
+		swap   bool
+	}{
+		{name: "confirmed swap", swap: true},
+		{name: "predecessor released", before: func(_ *clock, r *Registry, pred *Grant) { r.Release(pred.ID, "d") }},
+		{name: "predecessor no longer revocable", before: func(c *clock, _ *Registry, pred *Grant) { c.t = pred.RevocableUntil() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &clock{t: time.Unix(1000, 0)}
+			r := New(c.now)
+			pred := grantsAtPrincipalLimit(t, c, r, 10*time.Minute)
+			c.t = pred.StreamDeadline.Add(time.Second)
+			rep := req("succ", "u", "op")
+			rep.ReplacesID = pred.ID
+			succ, _, err := r.Reserve(rep, newID)
+			if err != nil || succ.Replaces != pred.ID {
+				t.Fatalf("replacement: %v", err)
+			}
+			if tc.before != nil {
+				tc.before(c, r, pred)
+			}
+			replaced := ""
+			if tc.swap {
+				replaced = pred.ID
+			}
+			r.Ack(succ.ID, accepted, replaced)
+			if succ.Outcome() != OutcomeAccepted || r.Admittable(succ.ID) == nil || r.Get(pred.ID) != nil {
+				t.Fatalf("successor outcome = %v", succ.Outcome())
+			}
+			if got := principalGrants(r, "u"); got != MaxPerPrincipal {
+				t.Fatalf("revocable grants = %d, want %d", got, MaxPerPrincipal)
+			}
+		})
+	}
+}
+
 // TestReplacesOf covers the locked snapshot of the predecessor link.
 func TestReplacesOf(t *testing.T) {
 	c := &clock{t: time.Unix(1000, 0)}

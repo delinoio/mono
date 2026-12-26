@@ -6,14 +6,13 @@
 # one workflow step, so that each secret reaches only the step that needs it:
 #
 #   build <cross|cgo> <out-dir>   build jobs, no secrets. `cross` builds every
-#                                 platform without cgo, writes the license
-#                                 notices and builds the release manifest
-#                                 tool for the publish job into
-#                                 <out-dir>/tools/release-manifest; `cgo`
-#                                 builds the cgo platforms on a native runner.
-#                                 Darwin executables go to
+#                                 platform without cgo and writes the license
+#                                 notices; `cgo` builds the cgo platforms on a
+#                                 native runner. Darwin executables go to
 #                                 <out-dir>/darwin/<name>/, all other files to
 #                                 <out-dir>/release/<name>/.
+#   build-manifest-tool <file>    publish job, no secrets: compiles the release
+#                                 manifest tool from the checkout into <file>.
 #   sign-macos <in-dir> <out-dir> macOS signing job: Developer ID signature
 #                                 with the hardened runtime and notarization.
 #                                 Needs the APPLE_* secrets.
@@ -36,7 +35,7 @@
 #   fetch-manifests <dir>         publish job, RELEASES_R2_*: downloads the
 #                                 current manifest and signature.
 #   prepare-manifests <dir> <assets>  publish job, no secrets: adds the
-#                                 releases with the prebuilt manifest tool.
+#                                 releases with the built manifest tool.
 #                                 When the current manifest lists a newer
 #                                 version and the plan also has a binary
 #                                 without an update manifest, it marks the
@@ -60,10 +59,11 @@
 #                        commit whose parent is this revision.
 #   RUNNER_TEMP          scratch directory.
 #   GITHUB_STEP_SUMMARY  optional summary file.
-#   RELEASE_MANIFEST_TOOL  release manifest tool that `build cross` built,
-#                        for `prepare-manifests` and `sign-manifests`. A job
-#                        with a secret runs no build, so these steps never
-#                        compile the tool themselves.
+#   RELEASE_MANIFEST_TOOL  release manifest tool that `build-manifest-tool`
+#                        built in the same job, for `prepare-manifests` and
+#                        `sign-manifests`. These steps never compile the tool
+#                        themselves. It is never a file of another job: the
+#                        tool runs next to the signing key.
 #   APPLE_DEVELOPER_ID_CERTIFICATE_P12       base64 PKCS#12 Developer ID
 #                                            Application certificate and key.
 #   APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD  its password.
@@ -84,7 +84,7 @@ repo_root="$(CDPATH= cd -- "$here/../.." && pwd)"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 usage() {
-  echo "usage: $0 build <cross|cgo> <out> | sign-macos <in> <out> | assemble <artifacts> <assets> | github-releases <assets> <manifests> | publish <assets> <manifests> | fetch-manifests <dir> | prepare-manifests <dir> <assets> | sign-manifests <dir> | upload-manifests <dir> | has-manifests" >&2
+  echo "usage: $0 build <cross|cgo> <out> | build-manifest-tool <file> | sign-macos <in> <out> | assemble <artifacts> <assets> | github-releases <assets> <manifests> | publish <assets> <manifests> | fetch-manifests <dir> | prepare-manifests <dir> <assets> | sign-manifests <dir> | upload-manifests <dir> | has-manifests" >&2
   exit 2
 }
 
@@ -264,6 +264,17 @@ check_host_version() (
   fi
 )
 
+# Compiles the release manifest tool from this checkout. It signs the release
+# manifests, so the publish job compiles the reviewed source itself and never
+# runs a program that another job built. The tool imports only the standard
+# library (repository-rules.mjs checks this), and `GOPROXY=off` makes a module
+# download fail instead of adding third-party code.
+build_manifest_tool() {
+  mkdir -p "$(dirname -- "$1")"
+  CGO_ENABLED=0 GOPROXY=off go build -trimpath -buildvcs=false -o "$1" \
+    ./cmds/ownsand-agent/release-manifest < /dev/null
+}
+
 build() {
   local mode="$1" out="$2"
   require_binaries
@@ -281,18 +292,11 @@ build() {
     # shellcheck disable=SC2016
     filter='$is_cgo'
   fi
-  if [[ "$mode" == cross ]]; then
-    # The publish job has secrets and therefore runs no build, so it gets the
-    # release manifest tool from this job. Build it for this runner, which
-    # has the platform of the publish runner, from the standard library only.
-    mkdir -p "$out/tools"
-    CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$out/tools/release-manifest" \
-      ./cmds/ownsand-agent/release-manifest < /dev/null
-    # An update-manifest release must not fail after the tags exist because
-    # the agent has no built-in key.
-    if has_manifests > /dev/null; then
-      RELEASE_MANIFEST_TOOL="$out/tools/release-manifest" run_manifest_tool check-keys
-    fi
+  # An update-manifest release must not fail after the tags exist because the
+  # agent has no built-in key. The publish job builds its own copy of the tool.
+  if [[ "$mode" == cross ]] && has_manifests > /dev/null; then
+    build_manifest_tool "$out/tools/release-manifest"
+    RELEASE_MANIFEST_TOOL="$out/tools/release-manifest" run_manifest_tool check-keys
   fi
   echo "## Binary builds ($mode)" >> "$summary"
   while IFS=$'\t' read -r -u 3 name version dir binary; do
@@ -346,16 +350,14 @@ build() {
   done 3< <(binary_rows)
 }
 
-# Runs the prebuilt release manifest tool. It never falls back to `go run`,
-# because the steps that call it run in a job with secrets.
+# Runs the release manifest tool that `build_manifest_tool` built. It never
+# falls back to `go run`, because the steps that call it run next to secrets.
 run_manifest_tool() {
   local tool="${RELEASE_MANIFEST_TOOL:-}"
   if [[ -z "$tool" || -L "$tool" || ! -f "$tool" ]]; then
-    echo "::error::RELEASE_MANIFEST_TOOL is not the release manifest tool that build cross built: ${tool:-<empty>}" >&2
+    echo "::error::RELEASE_MANIFEST_TOOL is not the release manifest tool that build-manifest-tool built: ${tool:-<empty>}" >&2
     exit 1
   fi
-  # A downloaded artifact loses its executable bit.
-  [[ -x "$tool" ]] || chmod -- u+x "$tool"
   "$tool" "$@" < /dev/null
 }
 
@@ -663,7 +665,7 @@ assemble_pass() {
   done 3< <(binary_rows)
 }
 
-# Checks that the tag exists, is annotated and sits on a commit whose first
+# Checks that the tag exists, is annotated and sits on a commit whose only
 # parent is the deployed revision, which the release job created.
 check_tag() {
   local tag="$1" ref object commit parent
@@ -679,7 +681,7 @@ check_tag() {
   commit="$(gh api "repos/$REPOSITORY/git/tags/$object" --jq 'select(.object.type == "commit") | .object.sha' < /dev/null)"
   parent=""
   if [[ -n "$commit" ]]; then
-    parent="$(gh api "repos/$REPOSITORY/commits/$commit" --jq '.parents[0].sha' < /dev/null)"
+    parent="$(gh api "repos/$REPOSITORY/commits/$commit" --jq '.parents | map(.sha) | join(" ")' < /dev/null)"
   fi
   if [[ -z "$commit" || "$parent" != "$SHA" ]]; then
     echo "::error::Tag $tag is not on the version commit of the deployed revision $SHA (commit ${commit:-none}, parent ${parent:-none})." >&2
@@ -1140,7 +1142,7 @@ publish_binaries() {
 command="${1:-}"
 case "$command" in
   build | sign-macos | assemble | prepare-manifests | github-releases | publish) (( $# == 3 )) || usage ;;
-  fetch-manifests | sign-manifests | upload-manifests) (( $# == 2 )) || usage ;;
+  build-manifest-tool | fetch-manifests | sign-manifests | upload-manifests) (( $# == 2 )) || usage ;;
   has-manifests) (( $# == 1 )) || usage ;;
   *) usage ;;
 esac
@@ -1156,6 +1158,7 @@ fi
 
 case "$command" in
   build) build "$2" "$3" ;;
+  build-manifest-tool) build_manifest_tool "$2" ;;
   sign-macos) sign_macos "$2" "$3" ;;
   assemble) assemble "$2" "$3" ;;
   github-releases) github_releases "$2" "$3" ;;

@@ -41,6 +41,7 @@ jobs:
           - sandrun-3
           - sandrun-4
           - delino-accounts
+          - delino-docs
           - other
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -106,8 +107,12 @@ jobs:
               args+=(--shard "${SUITE##*-}/4")
               ;;
             delino-accounts) filters=(--filter=./apps/delino-accounts) ;;
+            delino-docs) filters=(--filter=./apps/delino-docs) ;;
             other)
-              filters=('--filter=!./apps/ownsand' '--filter=!./apps/sandrun' '--filter=!./apps/delino-accounts')
+              filters=(
+                '--filter=!./apps/ownsand' '--filter=!./apps/sandrun'
+                '--filter=!./apps/delino-accounts' '--filter=!./apps/delino-docs'
+              )
               ;;
             *) echo "::error::Unknown suite group $SUITE"; exit 1 ;;
           esac

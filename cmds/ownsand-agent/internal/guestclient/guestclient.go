@@ -172,7 +172,11 @@ func (c *Client) WaitReady(ctx context.Context, interval time.Duration) (*ownsan
 			// Only the attempt budget ended; retry within the caller budget.
 			err = fmt.Errorf("check guest readiness: attempt exceeded %v: %w", readyAttemptTimeout, context.DeadlineExceeded)
 		}
-		lastErr = err
+		// An attempt that the caller ended did not complete, so it has no
+		// diagnostic to replace the one of the last completed probe.
+		if lastErr == nil || !endedByCaller(ctx, err) {
+			lastErr = err
+		}
 		c.transport.CloseIdleConnections()
 		select {
 		case <-ctx.Done():
@@ -190,6 +194,14 @@ func (c *Client) WaitReady(ctx context.Context, interval time.Duration) (*ownsan
 			return nil, errors.Join(context.DeadlineExceeded, lastErr)
 		}
 	}
+}
+
+// endedByCaller reports that err is the end of the caller context, not a
+// failure of the probe itself. The transport can report the context error or
+// the cancellation cause.
+func endedByCaller(ctx context.Context, err error) bool {
+	ctxErr := ctx.Err()
+	return ctxErr != nil && (errors.Is(err, ctxErr) || errors.Is(err, context.Cause(ctx)))
 }
 
 // withLastProbeError joins the caller context error with the error of the last

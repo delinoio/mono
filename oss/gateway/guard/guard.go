@@ -9,10 +9,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/delinoio/mono/oss/gateway/schema"
@@ -174,15 +177,24 @@ func (g *inspector) filter(text string, protected bool) (string, error) {
 }
 
 // filterJSON filters tool call arguments, which protocols encode as a JSON
-// document inside a string. A text mask over a number, a key or a structural
+// document inside a string. The rules match a JSON document with its \u and \/
+// escapes replaced by their characters, so that another spelling of the same
+// content cannot skip them. A text mask over a number, a key or a structural
 // character would release a call that the SDK or tool executor cannot
 // decode. Keep masks that leave a JSON document decodable and block the
 // others. Text that is not a JSON document keeps plain text masking.
 func (g *inspector) filterJSON(text string) (string, error) {
+	literal := text
+	if json.Valid([]byte(text)) {
+		literal = literalJSON(text)
+	}
 	recorded := len(g.events)
-	value, err := g.filter(text, false)
-	if err != nil || value == text {
-		return value, err
+	value, err := g.filter(literal, false)
+	if err != nil {
+		return "", err
+	}
+	if value == literal {
+		return text, nil
 	}
 	if _, err := decode([]byte(text)); err != nil {
 		return value, nil
@@ -192,11 +204,76 @@ func (g *inspector) filterJSON(text string) (string, error) {
 	}
 	g.events = g.events[:recorded]
 	for _, rule := range g.rules {
-		if rule.Action == Mask && rule.re.MatchString(text) {
+		if rule.Action == Mask && rule.re.MatchString(literal) {
 			g.record(Event{Rule: rule.ID, Outcome: "blocked"})
 		}
 	}
 	return "", ErrBlocked
+}
+
+// literalJSON writes each character of a valid JSON document literally where
+// JSON permits it. Quotes, backslashes and control characters keep their short
+// escapes and unpaired surrogates keep their \u escapes, so the document
+// decodes to the same value.
+func literalJSON(text string) string {
+	if !strings.Contains(text, `\u`) && !strings.Contains(text, `\/`) {
+		return text
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+	// A valid document has a backslash only at the start of a complete escape
+	// inside a string.
+	for i := 0; i < len(text); {
+		if text[i] != '\\' {
+			out.WriteByte(text[i])
+			i++
+			continue
+		}
+		switch text[i+1] {
+		case '/':
+			out.WriteByte('/')
+			i += 2
+		case 'u':
+			r, size := escapedRune(text[i:]), 6
+			if utf16.IsSurrogate(r) && strings.HasPrefix(text[i+6:], `\u`) {
+				if pair := utf16.DecodeRune(r, escapedRune(text[i+6:])); pair != utf8.RuneError {
+					r, size = pair, 12
+				}
+			}
+			switch {
+			case utf16.IsSurrogate(r):
+				out.WriteString(text[i : i+size])
+			case r == '"' || r == '\\':
+				out.WriteByte('\\')
+				out.WriteRune(r)
+			case r == '\b':
+				out.WriteString(`\b`)
+			case r == '\f':
+				out.WriteString(`\f`)
+			case r == '\n':
+				out.WriteString(`\n`)
+			case r == '\r':
+				out.WriteString(`\r`)
+			case r == '\t':
+				out.WriteString(`\t`)
+			case r < ' ':
+				fmt.Fprintf(&out, `\u%04x`, r)
+			default:
+				out.WriteRune(r)
+			}
+			i += size
+		default:
+			out.WriteString(text[i : i+2])
+			i += 2
+		}
+	}
+	return out.String()
+}
+
+// escapedRune reads the \uXXXX escape at the start of a valid JSON string part.
+func escapedRune(escape string) rune {
+	n, _ := strconv.ParseUint(escape[2:6], 16, 32)
+	return rune(n)
 }
 
 func Request(body []byte, policies ...Policy) ([]byte, []Event, error) {

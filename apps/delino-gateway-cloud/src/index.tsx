@@ -3,11 +3,14 @@ import "@apps/delino-gateway/console.css";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { readConsoleConfig } from "./config.ts";
+import { LanguageProvider, loadInitialLanguage } from "./i18n.tsx";
 
-const root = document.getElementById("root");
-if (!root) {
+const element = document.getElementById("root");
+if (!element) {
   throw new Error("Missing #root element");
 }
+
+const root = createRoot(element);
 
 const config = readConsoleConfig(import.meta.env, {
   production: import.meta.env.PROD === true,
@@ -16,4 +19,11 @@ const config = readConsoleConfig(import.meta.env, {
 // The embedded console closes its dialogs in an effect cleanup. Strict Mode
 // repeats effects in development, and the queued close event would remove the
 // dialog that just opened. Add Strict Mode when the console supports it.
-createRoot(root).render(<App config={config} />);
+// Load the selected catalog first, so that the first render uses it.
+void loadInitialLanguage().then((initial) =>
+  root.render(
+    <LanguageProvider initial={initial}>
+      <App config={config} />
+    </LanguageProvider>,
+  ),
+);

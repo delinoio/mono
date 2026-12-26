@@ -538,7 +538,7 @@ const HTML_ATTRIBUTE = [
 // An inline HTML comment as CommonMark defines it: `<!-->`, `<!--->` or
 // `<!--`, any text without `-->` and `-->`.
 const HTML_COMMENT = /<!--(?:-?>|[\s\S]*?-->)/uy;
-const HTML_TAG = new RegExp(
+export const HTML_TAG = new RegExp(
   `<(?:[A-Za-z][A-Za-z0-9-]*(?:${HTML_ATTRIBUTE})*${HTML_WHITESPACE}*/?>|/[A-Za-z][A-Za-z0-9-]*${HTML_WHITESPACE}*>)`,
   "uy",
 );

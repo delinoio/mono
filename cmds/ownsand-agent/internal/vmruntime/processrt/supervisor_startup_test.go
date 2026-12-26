@@ -77,7 +77,8 @@ func TestAwaitSupervisorReplyTimesOut(t *testing.T) {
 }
 
 // steppedClock returns start on its first reading, which sets the deadline,
-// and start+step on every later reading, which is the reply's arrival time.
+// and start+step on every later reading, which is the time at which the decode
+// returned.
 func steppedClock(start time.Time, step time.Duration) func() time.Time {
 	var calls atomic.Int32
 	return func() time.Time {
@@ -191,6 +192,59 @@ func TestAwaitSupervisorReplyLiveContextAcceptsReadyReply(t *testing.T) {
 		if err != nil || reply.PID != 42 {
 			t.Fatalf("reply = %+v, err = %v; want PID 42 for a live context", reply, err)
 		}
+	}
+}
+
+// delayedContext is a context whose Done method returns only after the decode
+// returned and delay passed. awaitSupervisorReplyAt calls Done when it enters
+// its select, so this holds the caller until its timer and the decoded reply
+// are both ready.
+type delayedContext struct {
+	context.Context
+	decoded <-chan struct{}
+	delay   time.Duration
+}
+
+func (c delayedContext) Done() <-chan struct{} {
+	<-c.decoded
+	time.Sleep(c.delay)
+	return c.Context.Done()
+}
+
+func TestAwaitSupervisorReplyLateCallerUsesDecodeTime(t *testing.T) {
+	t.Parallel()
+	const timeout = 5 * time.Millisecond
+	// Both the timer and the reply are ready when select runs, so it picks one
+	// of them at random. The check repeats to cover both picks.
+	const attempts = 32
+	for _, tc := range []struct {
+		name string
+		// decodedAfter is the decode time, relative to the start of the wait.
+		decodedAfter time.Duration
+		accepted     bool
+	}{
+		{"before the deadline", timeout - time.Nanosecond, true},
+		{"at the deadline", timeout, false},
+		{"after the deadline", timeout + time.Nanosecond, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for range attempts {
+				decoded := make(chan struct{})
+				ctx := delayedContext{Context: context.Background(), decoded: decoded, delay: 4 * timeout}
+				reply, err := awaitSupervisorReplyAt(ctx, timeout, func() (supervisorReply, error) {
+					defer close(decoded)
+					return supervisorReply{PID: 42}, nil
+				}, steppedClock(time.Now(), tc.decodedAfter))
+				if tc.accepted {
+					if err != nil || reply.PID != 42 {
+						t.Fatalf("reply = %+v, err = %v; want PID 42", reply, err)
+					}
+				} else if !errors.Is(err, context.DeadlineExceeded) || reply.PID != 0 {
+					t.Fatalf("reply = %+v, err = %v; want no PID and context.DeadlineExceeded", reply, err)
+				}
+			}
+		})
 	}
 }
 

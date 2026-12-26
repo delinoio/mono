@@ -10,13 +10,21 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func chmodStateDirectory(parent int, name string) error {
+func chmodStateDirectory(parent int, name, path string) error {
 	// O_PATH pins a directory even when its mode denies all owner access.
 	fd, err := unix.Openat(parent, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
 	defer unix.Close(fd)
+
+	var info unix.Stat_t
+	if err := unix.Fstat(fd, &info); err != nil {
+		return err
+	}
+	if err := checkStateDirOwner(&info, path); err != nil {
+		return err
+	}
 
 	err = unix.Fchmodat(fd, "", stateDirMode, unix.AT_EMPTY_PATH)
 	if errors.Is(err, unix.EOPNOTSUPP) || errors.Is(err, unix.EINVAL) {

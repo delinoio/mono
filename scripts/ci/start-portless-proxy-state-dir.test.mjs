@@ -28,6 +28,10 @@ import {
 import { createPsFixture } from "./fixture-portless-ps.mjs";
 import { spawnProcessGroup } from "./fixture-process.mjs";
 
+// Preflight ignores state that a group can write to. Keep the fixture
+// directories private where the developer's umask is 0002.
+process.umask(0o022);
+
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const preflight = "start-portless-proxy.mjs";
 const launcher = "start-dev.mjs";
@@ -118,7 +122,12 @@ function fixture(t, turboCli = fakeTurbo) {
     join(root, "scripts", "ci", "workspace-node.mjs"),
     join(dir, "scripts", "ci", "workspace-node.mjs"),
   );
-  for (const script of [preflight, launcher, "with-infisical.mjs"]) {
+  for (const script of [
+    preflight,
+    launcher,
+    "with-infisical.mjs",
+    "turbo-signal-hold.cjs",
+  ]) {
     copyFileSync(
       join(root, "scripts", "dev", script),
       join(dir, "scripts", "dev", script),
@@ -196,7 +205,10 @@ function recordOutdatedProxy(dir, stateDir, pid = stubProxyPid) {
   );
   writeFileSync(cli, "");
   writeProxyPid(stateDir, pid);
-  return { pid, command: `node ${cli} proxy start --foreground` };
+  // The proxy writes its log, which shows that the state directory owns it.
+  const proxyLog = join(stateDir, "proxy.log");
+  writeFileSync(proxyLog, "", { mode: 0o600 });
+  return { pid, command: `node ${cli} proxy start --foreground`, proxyLog };
 }
 
 // Linux reads /proc for process identity. The unsafe-state cases also check
@@ -816,6 +828,168 @@ test(
   },
 );
 
+// A proxy without `proxy.start` can be a later process than the one that the
+// state directory recorded, for example the proxy of another state directory.
+// `recordOutdatedProxy` records such a legacy proxy. The recorded PID listens on
+// `port`, and `owned` selects whether it writes to this state's log.
+function recordLegacyProxy(t, dir, stateDir, { port, owned }) {
+  const linux = process.platform === "linux";
+  const pid = linux ? startLiveProcess(t) : stubProxyPid;
+  const recorded = recordOutdatedProxy(dir, stateDir, pid);
+  writeFileSync(join(stateDir, "proxy.port"), String(port), { mode: 0o600 });
+  const otherLog = join(dir, "other-state", "proxy.log");
+  mkdirSync(dirname(otherLog), { recursive: true });
+  writeFileSync(otherLog, "");
+  return {
+    ...recorded,
+    proxyLog: owned === "log" ? recorded.proxyLog : otherLog,
+    startTime: fixtureStartTime(pid),
+    listenPort: port,
+  };
+}
+
+const ownershipEvent = "portless_proxy_ownership_unverified";
+
+function events(result) {
+  return result.stderr
+    .split("\n")
+    .filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line));
+}
+
+test(
+  "root dev does not stop a legacy proxy that another state directory owns",
+  { skip: psSkip },
+  async (t) => {
+    for (const [name, { port, mode, event }] of Object.entries({
+      "default port": {
+        port: 443,
+        event: "portless_proxy_state_mismatch",
+      },
+      "requested port": {
+        port: 15443,
+        mode: { PORTLESS_PORT: "15443" },
+        event: "portless_proxy_state_mismatch",
+      },
+      // Nothing answers on the default port, so only the stop check remains.
+      "recorded port": { port: 1355, event: ownershipEvent },
+    })) {
+      await t.test(name, (t) => {
+        const repo = versionedProxyFixture(t);
+        if (repo === null) return;
+        const { dir } = repo;
+        const stateDir = join(dir, ".portless");
+        const psOptions = recordLegacyProxy(t, dir, stateDir, { port });
+
+        const result = run(dir, {
+          script: launcher,
+          mode,
+          probe: { [port]: "portless" },
+          psOptions,
+        });
+        assert.equal(result.status, 1, result.stderr);
+        // Neither `proxy stop`, `proxy start` nor a Turbo task runs.
+        assert.deepEqual(result.calls, []);
+        assert.deepEqual(
+          events(result).map((record) => record.event),
+          [event],
+        );
+      });
+    }
+  },
+);
+
+test(
+  "root dev starts the proxy without a stop for a stale legacy record at a free port",
+  { skip: psSkip },
+  (t) => {
+    const repo = versionedProxyFixture(t);
+    if (repo === null) return;
+    const { dir, appDir, siblingDir } = repo;
+    const stateDir = join(dir, ".portless");
+    const psOptions = recordLegacyProxy(t, dir, stateDir, { port: 1355 });
+
+    const result = run(dir, { script: launcher, psOptions });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [
+      ...startOnly(appDir),
+      ...appCalls(appDir, siblingDir, null),
+    ]);
+    const [unverified] = events(result);
+    assert.equal(unverified.event, ownershipEvent);
+    assert.equal(unverified.answering, false);
+  },
+);
+
+test(
+  "root dev replaces a legacy proxy that the state directory owns",
+  { skip: psSkip },
+  async (t) => {
+    for (const port of [443, 1355]) {
+      // The log shows ownership, and so does the CA where `lsof` cannot read
+      // the process, as for a proxy that runs as root.
+      for (const owned of ["log", "CA"]) {
+        await t.test(`port ${port}, ${owned}`, (t) => {
+          const repo = versionedProxyFixture(t);
+          if (repo === null) return;
+          const { dir, appDir, siblingDir } = repo;
+          const stateDir = join(dir, ".portless");
+          const psOptions = recordLegacyProxy(t, dir, stateDir, {
+            port,
+            owned,
+          });
+          if (owned === "CA") {
+            writeFileSync(join(stateDir, "ca.pem"), "state CA", {
+              mode: 0o600,
+            });
+          }
+
+          const result = run(dir, {
+            script: launcher,
+            probe: { [port]: "portless" },
+            psOptions,
+          });
+          assert.equal(result.status, 0, result.stderr);
+          assert.deepEqual(result.calls, [
+            ...stopThenStart(appDir),
+            ...appCalls(appDir, siblingDir, null),
+          ]);
+        });
+      }
+    }
+  },
+);
+
+test(
+  "root dev reuses a compatible legacy proxy that the state directory owns",
+  { skip: psSkip },
+  (t) => {
+    const repo = versionedProxyFixture(t);
+    if (repo === null) return;
+    const { dir, appDir, siblingDir } = repo;
+    const stateDir = join(dir, ".portless");
+    const psOptions = recordLegacyProxy(t, dir, stateDir, {
+      port: 443,
+      owned: "log",
+    });
+    writeFileSync(
+      join(dirname(proxyCliPath(dir)), "..", "package.json"),
+      JSON.stringify({ name: "portless", version: pinnedVersion }),
+    );
+
+    const result = run(dir, {
+      script: launcher,
+      probe: "portless",
+      psOptions,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [
+      ...startOnly(appDir),
+      ...appCalls(appDir, siblingDir, null),
+    ]);
+  },
+);
+
 test("root dev keeps the pinned startup path for unrelated listeners and ignores port 443 in plain HTTP modes", async (t) => {
   for (const [name, config] of [
     ["unrelated listener", { probe: "unrelated" }],
@@ -1213,6 +1387,49 @@ test("root dev starts the proxy when the custom-state ports are free", async (t)
     });
   }
 });
+
+// A PID record that the trust check rejects is no evidence. At free ports it
+// must not make preflight ask Portless to stop a proxy, because a refused stop
+// ends the launch.
+test(
+  "root dev ignores a rejected custom-state PID record at free ports",
+  { skip: psSkip },
+  async (t) => {
+    for (const rejection of [
+      "writable directory",
+      "directory symlink",
+      "writable PID file",
+      "PID file symlink",
+    ]) {
+      await t.test(rejection, (t) => {
+        const repo = versionedProxyFixture(t);
+        if (repo === null) return;
+        const { dir, appDir, siblingDir } = repo;
+        const stateDir = join(dir, "state");
+        const otherDir = join(dir, "other-state");
+        const recordDir = rejection.endsWith("symlink") ? otherDir : stateDir;
+        const psOptions = recordOutdatedProxy(dir, recordDir);
+        if (rejection === "writable directory") chmodSync(stateDir, 0o777);
+        if (rejection === "writable PID file") {
+          chmodSync(join(stateDir, "proxy.pid"), 0o666);
+        }
+        if (rejection === "directory symlink") symlinkSync(otherDir, stateDir);
+        if (rejection === "PID file symlink") {
+          mkdirSync(stateDir, { mode: 0o700 });
+          symlinkSync(join(otherDir, "proxy.pid"), join(stateDir, "proxy.pid"));
+        }
+
+        const result = run(dir, { script: launcher, stateDir, psOptions });
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(result.psCalls, []);
+        assert.deepEqual(result.calls, [
+          ...startOnly(appDir, stateDir),
+          ...appCalls(appDir, siblingDir, stateDir),
+        ]);
+      });
+    }
+  },
+);
 
 test(
   "root dev ignores an unrelated listener on the unused mode default of a verified custom state",
@@ -1968,6 +2185,129 @@ for (const { signal, group } of [
     },
   );
 }
+
+// Sends SIGTERM to the launcher PID alone at one boundary of the Turbo startup:
+// when the preflight removes its listeners, or around the Turbo child creation.
+const startupSignalPreload = `
+import { ChildProcess } from "node:child_process";
+const boundary = process.env.FAKE_STARTUP_SIGNAL_BOUNDARY;
+let sent = false;
+function send() {
+  if (sent) return;
+  sent = true;
+  process.kill(process.pid, "SIGTERM");
+}
+const off = process.off;
+process.off = function (event, listener) {
+  if (boundary === "preflight-end" && event === "SIGTERM") send();
+  return off.call(this, event, listener);
+};
+const spawn = ChildProcess.prototype.spawn;
+ChildProcess.prototype.spawn = function (options) {
+  const turbo = options.args.some((arg) => arg.endsWith("cli.mjs"));
+  if (turbo && boundary === "before-turbo") send();
+  const result = spawn.call(this, options);
+  if (turbo && boundary === "after-turbo") send();
+  return result;
+};
+`;
+
+// A fake Turbo CLI that completes late unless a signal stops it.
+const lingeringTurbo = `
+setTimeout(() => console.log("Turbo completed"), 2000);
+`;
+
+test(
+  "root dev stops Turbo after a PID-directed SIGTERM during its startup",
+  {
+    skip: process.platform === "win32" && "needs POSIX signals",
+    timeout: 15_000,
+  },
+  async (t) => {
+    for (const boundary of ["preflight-end", "before-turbo", "after-turbo"]) {
+      await t.test(boundary, async (t) => {
+        const { dir } = fixture(t, lingeringTurbo);
+        const preload = join(dir, "startup-signal.mjs");
+        writeFileSync(preload, startupSignalPreload);
+        const { done } = spawnProcessGroup(
+          t,
+          process.execPath,
+          ["--import", preload, join(dir, "scripts", "dev", launcher)],
+          {
+            cwd: dir,
+            env: {
+              ...shellEnvWithoutPortless(),
+              HOME: dir,
+              PORTLESS: "0",
+              FAKE_STARTUP_SIGNAL_BOUNDARY: boundary,
+              ...createPsFixture(dir).env,
+            },
+          },
+        );
+        // The captured streams end only after Turbo also ends.
+        const result = await done;
+        assert.equal(result.stdout, "", result.stderr);
+        assert.equal(result.status, 143, result.stderr);
+        assert.match(result.stderr, /"signal":"SIGTERM"/);
+      });
+    }
+  },
+);
+
+// A fake Turbo wrapper with the order of the installed `turbo` CLI: it creates
+// the native process before it registers its relay, and raises the signal of the
+// native process on itself. It signals itself in between, as the launcher relay.
+const unprotectedTurboWrapper = `
+const { spawn } = require("node:child_process");
+const child = spawn(
+  process.execPath,
+  ["-e", "setTimeout(() => console.log('Turbo completed'), 2000)"],
+  { stdio: "inherit" },
+);
+process.kill(process.pid, "SIGTERM");
+const relay = () => child.kill("SIGTERM");
+process.on("SIGTERM", relay);
+child.once("exit", (code, signal) => {
+  process.off("SIGTERM", relay);
+  if (signal) process.kill(process.pid, signal);
+  else process.exitCode = code;
+});
+`;
+
+test(
+  "root dev keeps a SIGTERM that the Turbo wrapper cannot yet relay",
+  {
+    skip: process.platform === "win32" && "needs POSIX signals",
+    timeout: 15_000,
+  },
+  async (t) => {
+    const { dir } = fixture(t);
+    const turboDir = join(dir, "node_modules", "turbo");
+    writeFileSync(
+      join(turboDir, "package.json"),
+      JSON.stringify({ bin: { turbo: "./cli.cjs" } }),
+    );
+    writeFileSync(join(turboDir, "cli.cjs"), unprotectedTurboWrapper);
+    const { done } = spawnProcessGroup(
+      t,
+      process.execPath,
+      [join(dir, "scripts", "dev", launcher)],
+      {
+        cwd: dir,
+        env: {
+          ...shellEnvWithoutPortless(),
+          HOME: dir,
+          PORTLESS: "0",
+          ...createPsFixture(dir).env,
+        },
+      },
+    );
+    // The captured streams end only after the native process also ends.
+    const result = await done;
+    assert.equal(result.stdout, "", result.stderr);
+    assert.equal(result.status, 143, result.stderr);
+  },
+);
 
 // Records a proxy as Portless does on Windows: no process start time.
 function recordWindowsProxy(stateDir, port, pid = stubProxyPid) {

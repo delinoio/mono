@@ -27,21 +27,29 @@
 // streams. A `node_modules/.bin` shim is a `.cmd` file on Windows that
 // `shell: false` cannot start, and `env -u PORT` does not exist there either.
 //
-// Signals: the launcher does not forward signals. The Rspress process is in the
-// same process group and receives terminal and process-group signals itself,
-// exactly once. The launcher records SIGINT, SIGTERM, SIGQUIT and SIGHUP
-// instead of exiting, waits for the process and exits with its status (its exit
-// code, or `128 + <signal number>` when a signal ended it). A signal sent only
-// to the launcher's process ID does not reach Rspress; signal the process
-// group.
+// Signals: the launcher does not forward signals to a running Rspress. The
+// Rspress process is in the same process group and receives terminal and
+// process-group signals itself. The launcher records SIGINT, SIGTERM, SIGQUIT
+// and SIGHUP instead of exiting, waits for the process and exits with its status
+// (its exit code, or `128 + <signal number>` when a signal ended it). A signal
+// sent only to the launcher's process ID does not reach a running Rspress;
+// signal the process group.
+//
+// A signal that arrives during startup finds no Rspress process. The launcher
+// then exits with `128 + <signal number>` and does not start Rspress. A signal
+// that arrives while the process is created can miss it, so the launcher sends
+// that signal to the new process.
 //
 // The launcher logs structured records on standard error: `rspress_preview_env`
-// when it removes a variable (names only) and `rspress_preview_failed` when it
-// cannot find or start the CLI.
+// when it removes a variable (names only), `rspress_preview_signal` when it
+// records a signal, `rspress_preview_cancelled` or
+// `rspress_preview_signal_forwarded` when a signal arrives during startup and
+// `rspress_preview_failed` when it cannot find or start the CLI.
 import { spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, statSync } from "node:fs";
 import { constants } from "node:os";
 import { dirname, resolve } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { isWorkspaceCli } from "../ci/workspace-node.mjs";
 
 // The package whose CLI the launcher starts and the bin entry it reads.
@@ -150,19 +158,32 @@ function exitStatus(code, signal) {
 // Records stop signals without exiting, so that the launcher waits for Rspress,
 // which receives the same terminal or process-group signal.
 function installSignalRecording() {
+  let first = null;
   const handlers = Object.values(StopSignal).map((signal) => {
     const handler = () => {
+      first ??= signal;
       log({ event: "rspress_preview_signal", signal });
     };
     process.on(signal, handler);
     return [signal, handler];
   });
-  return () => {
-    for (const [signal, handler] of handlers) process.off(signal, handler);
+  return {
+    // Returns the first recorded signal, or null. Node.js runs a signal handler
+    // on a later event loop turn, also for a signal that arrived while
+    // synchronous code ran. Two `setImmediate` turns always include a complete
+    // poll phase, in which the pending signals are read.
+    async received() {
+      await setImmediate();
+      await setImmediate();
+      return first;
+    },
+    remove() {
+      for (const [signal, handler] of handlers) process.off(signal, handler);
+    },
   };
 }
 
-function runPreview(bin, args, env) {
+function runPreview(bin, args, env, signals) {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, [bin, "preview", ...args], {
       env,
@@ -180,10 +201,19 @@ function runPreview(bin, args, env) {
     child.once("close", (code, signal) => {
       resolvePromise(exitStatus(code, signal));
     });
+    // The caller saw no signal before `spawn`, so a signal here arrived at about
+    // the time the process was created and can have missed it. A process that
+    // also received it from the group gets it twice, which is harmless while it
+    // starts.
+    signals.received().then((signal) => {
+      if (signal === null) return;
+      log({ event: "rspress_preview_signal_forwarded", signal });
+      child.kill(signal);
+    });
   });
 }
 
-async function main() {
+async function main(signals) {
   const bin = resolveRspressBin(process.cwd());
   const { env, removed } = previewEnvironment(process.env);
   if (removed.length > 0) {
@@ -193,14 +223,19 @@ async function main() {
       reason: "rspress_preview_reads_port_and_host_before_config",
     });
   }
-  return runPreview(bin, process.argv.slice(2), env);
+  const cancelled = await signals.received();
+  if (cancelled !== null) {
+    log({ event: "rspress_preview_cancelled", signal: cancelled });
+    return signalExitCode(cancelled);
+  }
+  return runPreview(bin, process.argv.slice(2), env, signals);
 }
 
 // The module also exports its pure helpers for tests; run only as a script.
 if (isWorkspaceCli(import.meta)) {
-  const removeSignalRecording = installSignalRecording();
+  const signals = installSignalRecording();
   try {
-    process.exitCode = await main();
+    process.exitCode = await main(signals);
   } catch (error) {
     log({
       event: "rspress_preview_failed",
@@ -209,6 +244,6 @@ if (isWorkspaceCli(import.meta)) {
     });
     process.exitCode = 1;
   } finally {
-    removeSignalRecording();
+    signals.remove();
   }
 }

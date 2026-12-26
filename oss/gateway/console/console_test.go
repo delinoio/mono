@@ -16,7 +16,11 @@ func TestConsoleRoutes(t *testing.T) {
 		"/console/console.css": "text/css",
 		"/console/notices.txt": "text/plain",
 	}
-	missing := []string{"/console/", "/console/index.html", "/console/console.js.map", "/console/console.go", "/console/package.json", "/v1/models", "/delino.gateway.v1.ManagementService/Execute"}
+	languages := []string{"ko", "ja", "zh-Hans", "es", "fr", "de", "pt-BR"}
+	for _, lang := range languages {
+		routes["/console/messages/"+lang+"-json.js"] = "javascript"
+	}
+	missing := []string{"/console/", "/console/messages", "/console/messages/", "/console/messages/en-json.js", "/console/messages/ko-json.js.map", "/console/index.html", "/console/console.js.map", "/console/console.go", "/console/package.json", "/v1/models", "/delino.gateway.v1.ManagementService/Execute"}
 	missing = append(missing, "/console/operations.js", "/console/main.tsx")
 	if files == nil {
 		r := httptest.NewRecorder()

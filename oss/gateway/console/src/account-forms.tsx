@@ -16,6 +16,7 @@ import {
   subscriptions,
 } from "./accounts";
 import { asArray } from "./format";
+import { t } from "./i18n";
 import { execute, friendly, type Session, type Values } from "./operations";
 
 interface FormProps {
@@ -51,9 +52,7 @@ function ExternalLink({
 export function OwnAccountCheck() {
   return (
     <label className="field-check">
-      <span>
-        This is my own account, and the provider's terms allow this use
-      </span>
+      <span>{t("accounts.thisIsMyOwnAccount")}</span>
       <input name="OwnAccount" type="checkbox" required />
     </label>
   );
@@ -109,16 +108,15 @@ export function ConnectAccountForm({
     const Pool = initial?.Pool && reconnect ? initial.Pool : value("Pool");
     const Secret = value("Secret");
     for (const [field, label] of [
-      [service, "Service"],
-      [Name, "Account name"],
-      [Pool, "Pool"],
-      [Secret, "Key"],
-    ])
-      if (!field) return setLocalError(`Check ${label}.`);
+      [service, "accounts.fieldService"],
+      [Name, "accounts.fieldName"],
+      [Pool, "accounts.fieldPool"],
+      [Secret, "accounts.fieldKey"],
+    ] as const)
+      if (!field)
+        return setLocalError(t("accounts.checkField", { field: t(label) }));
     if (!reconnect && names(initial?.Names).includes(Name))
-      return setLocalError(
-        "An account with this name exists. Choose a new name.",
-      );
+      return setLocalError(t("accounts.anAccountWithThisName"));
     const params: Values = {
       Service: service,
       Name,
@@ -140,13 +138,15 @@ export function ConnectAccountForm({
     <form autoComplete="off" onSubmit={handleSubmit}>
       {reconnect ? (
         <p className="dialog-help">
-          Enter a new {initial?.ServiceName} key for {reconnect}. The pool and
-          the plan stay the same.
+          {t("accounts.enterANewKeyFor", {
+            serviceName: initial?.ServiceName,
+            account: reconnect,
+          })}
         </p>
       ) : (
         <>
           <label>
-            <span>Service</span>
+            <span>{t("accounts.fieldService")}</span>
             <select
               name="Service"
               required
@@ -155,10 +155,10 @@ export function ConnectAccountForm({
             >
               <option value="">
                 {services
-                  ? "Choose your subscription"
+                  ? t("accounts.chooseYourSubscription")
                   : loadError
-                    ? "Services unavailable"
-                    : "Loading services…"}
+                    ? t("accounts.servicesUnavailable")
+                    : t("accounts.loadingServices")}
               </option>
               {services?.map((item) => (
                 <option key={item.ID} value={item.ID}>
@@ -169,7 +169,7 @@ export function ConnectAccountForm({
           </label>
           <div className="form-grid-2">
             <label>
-              <span>Account name</span>
+              <span>{t("accounts.fieldName")}</span>
               <input
                 name="Name"
                 required
@@ -178,7 +178,7 @@ export function ConnectAccountForm({
               />
             </label>
             <label>
-              <span>Pool</span>
+              <span>{t("accounts.fieldPool")}</span>
               <input
                 name="Pool"
                 required
@@ -204,13 +204,13 @@ export function ConnectAccountForm({
             className="small mt-sm"
             onClick={() => setAttempt((n) => n + 1)}
           >
-            Retry
+            {t("accounts.retry")}
           </button>
         </div>
       )}
       {reconnect && !initial?.Pool && (
         <label>
-          <span>Pool</span>
+          <span>{t("accounts.fieldPool")}</span>
           <input
             name="Pool"
             required
@@ -221,24 +221,24 @@ export function ConnectAccountForm({
       )}
       <div className="field-group">
         <label>
-          <span>Key</span>
+          <span>{t("common.key")}</span>
           <input name="Secret" type="password" required autoComplete="off" />
         </label>
         {preset && (
           <ExternalLink href={preset.KeyURL}>
-            Create a key at {preset.Name}
+            {t("accounts.createAKeyAt", { name: preset.Name })}
           </ExternalLink>
         )}
       </div>
       {!reconnect && (
         <details className="raw-details">
-          <summary>Optional plan, fee &amp; renewal date</summary>
+          <summary>{t("accounts.optionalPlanFeeAndRenewal")}</summary>
           <div className="section-stack">
             {tiers.length > 0 && (
               <label key={service}>
-                <span>Plan (optional)</span>
+                <span>{t("accounts.planOptional")}</span>
                 <select name="Plan">
-                  <option value="">Not specified</option>
+                  <option value="">{t("accounts.notSpecified")}</option>
                   {tiers.map(({ Name, FeeUSD }) => (
                     <option key={Name} value={Name}>
                       {Name}
@@ -250,17 +250,17 @@ export function ConnectAccountForm({
             )}
             <div className="form-grid-2">
               <label>
-                <span>Fee per cycle in USD (optional)</span>
+                <span>{t("accounts.feePerCycleInUsd")}</span>
                 <input
                   name="FeeUSD"
                   inputMode="decimal"
                   pattern="[0-9]{1,9}(\.[0-9]{1,6})?"
-                  title="A decimal amount, such as 10 or 13.99"
+                  title={t("accounts.aDecimalAmountSuchAs")}
                   placeholder="13.99"
                 />
               </label>
               <label>
-                <span>Next renewal (optional)</span>
+                <span>{t("accounts.nextRenewalOptional")}</span>
                 <input name="Renewal" type="date" />
               </label>
             </div>
@@ -271,7 +271,7 @@ export function ConnectAccountForm({
         <OwnAccountCheck />
         {preset && (
           <ExternalLink href={preset.References?.Policy}>
-            Read the terms of {preset.Name}
+            {t("accounts.readTheTermsOf", { name: preset.Name })}
           </ExternalLink>
         )}
       </div>
@@ -288,10 +288,10 @@ export function ConnectAccountForm({
           disabled={pending}
           onClick={onCancel}
         >
-          Cancel
+          {t("common.cancel")}
         </button>
         <button className="primary" disabled={pending}>
-          {reconnect ? "Reconnect" : "Connect account"}
+          {reconnect ? t("common.reconnect") : t("accounts.connectAccount")}
         </button>
       </div>
     </form>
@@ -346,26 +346,23 @@ export function PoolForm({
   return (
     <form autoComplete="off" onSubmit={handleSubmit}>
       <label>
-        <span>Order of the accounts</span>
+        <span>{t("accounts.orderOfTheAccounts")}</span>
         <select
           value={strategy}
           onChange={(event) => setStrategy(event.target.value as PoolStrategy)}
         >
           {Object.values(PoolStrategy).map((value) => (
             <option key={value} value={value}>
-              {strategyLabels[value]}
+              {t(strategyLabels[value])}
             </option>
           ))}
         </select>
       </label>
       <fieldset className="route-builder-card">
-        <legend className="caption">Accounts</legend>
-        <p className="caption">
-          An account of a higher tier serves only when no account of a lower
-          tier can.
-        </p>
+        <legend className="caption">{t("common.accounts")}</legend>
+        <p className="caption">{t("accounts.anAccountOfAHigher")}</p>
         {choices.length === 0 && (
-          <p className="caption">You have no accounts to add.</p>
+          <p className="caption">{t("accounts.youHaveNoAccountsTo")}</p>
         )}
         {choices.map(({ Key, Tier, selected }, index) => (
           <div className="pool-member" key={Key}>
@@ -380,14 +377,14 @@ export function PoolForm({
               />
             </label>
             <label>
-              <span>Tier</span>
+              <span>{t("accounts.tier")}</span>
               <input
                 type="number"
                 min={0}
                 max={100}
                 step={1}
                 required
-                aria-label={`Tier of ${Key}`}
+                aria-label={t("accounts.tierOf", { key: Key })}
                 disabled={!selected}
                 value={Tier}
                 onChange={(event) =>
@@ -407,7 +404,7 @@ export function PoolForm({
             disabled={pending}
             onClick={() => onDelete(stored.Name)}
           >
-            Delete pool
+            {t("accounts.deletePool")}
           </button>
         )}
         <button
@@ -416,10 +413,10 @@ export function PoolForm({
           disabled={pending}
           onClick={onCancel}
         >
-          Cancel
+          {t("common.cancel")}
         </button>
         <button className="primary" disabled={pending}>
-          Save pool
+          {t("accounts.savePool")}
         </button>
       </div>
     </form>

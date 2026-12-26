@@ -5,14 +5,17 @@ import {
   asRecord,
   BadgeTone,
   formatDateTime,
+  formatDecimal,
   formatDuration,
   formatMicroUSD,
   formatNumber,
   formatRelativeTime,
+  healthLabel,
   isZeroTime,
   redactValue,
   statusTone,
 } from "../format";
+import { type MessageKey, plural, t } from "../i18n";
 import {
   canOperate,
   execute,
@@ -23,6 +26,7 @@ import {
 } from "../operations";
 import {
   ResultContent,
+  RunPhase,
   runState,
   RunTree,
   type RunRecord,
@@ -107,6 +111,36 @@ const usageDimensions = {
 
 type UsageDimension = keyof typeof usageDimensions;
 
+const dimensionLabels = {
+  model: "usage.dimensionModel",
+  provider: "usage.dimensionProvider",
+  alias: "usage.dimensionAlias",
+  key: "usage.dimensionKey",
+  account: "usage.dimensionAccount",
+  customer: "usage.dimensionCustomer",
+  run: "usage.dimensionRun",
+} as const satisfies Record<UsageDimension, MessageKey>;
+
+const dimensionTitles = {
+  model: "usage.spendByModel",
+  provider: "usage.spendByProvider",
+  alias: "usage.spendByAlias",
+  key: "usage.spendByKey",
+  account: "usage.spendByAccount",
+  customer: "usage.spendByCustomer",
+  run: "usage.spendByRun",
+} as const satisfies Record<UsageDimension, MessageKey>;
+
+const dimensionCounts = {
+  model: "usage.acrossModel",
+  provider: "usage.acrossProvider",
+  alias: "usage.acrossAlias",
+  key: "usage.acrossKey",
+  account: "usage.acrossAccount",
+  customer: "usage.acrossCustomer",
+  run: "usage.acrossRun",
+} as const satisfies Record<UsageDimension, string>;
+
 export function UsagePage({
   requestedTab,
   setTab,
@@ -134,10 +168,13 @@ export function UsagePage({
   const [stmtError, setStmtError] = useState("");
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
-    { id: "breakdown", label: "Breakdown" },
-    { id: "records", label: `Usage records (${records.length})` },
+    { id: "breakdown", label: t("usage.breakdown") },
+    {
+      id: "records",
+      label: t("usage.usageRecords", { count: records.length }),
+    },
     ...(supports("billing.get")
-      ? [{ id: "billing" as const, label: "Billing reconciliation" }]
+      ? [{ id: "billing" as const, label: t("usage.billingReconciliation") }]
       : []),
   ]);
 
@@ -236,7 +273,7 @@ export function UsagePage({
   async function compareStatement(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!stmtAccount.trim() || !stmtFrom || !stmtTo) {
-      setStmtError("Provide Account, From, and Until dates.");
+      setStmtError(t("usage.provideAccountFromAndUntil"));
       return;
     }
     setStmtBusy(true);
@@ -266,13 +303,14 @@ export function UsagePage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Usage
+            {t("usage.usage")}
           </h1>
           <p id="description">
-            {supports("billing.get")
-              ? "Review charges across dimensions, inspect records, and reconcile provider statements."
-              : "Review charges across dimensions and inspect records."}{" "}
-            Times use your local time zone.
+            {t(
+              supports("billing.get")
+                ? "usage.description"
+                : "usage.descriptionWithoutBilling",
+            )}
           </p>
         </div>
         {canReconcile && (
@@ -282,18 +320,23 @@ export function UsagePage({
               className="primary"
               onClick={() => open({ action: "usage.reconcile" })}
             >
-              Settle a request
+              {t("usage.settleARequest")}
             </button>
           </div>
         )}
       </div>
 
-      <SubTabs label="Usage views" active={tab} onChange={setTab} tabs={tabs} />
+      <SubTabs
+        label={t("usage.usageViews")}
+        active={tab}
+        onChange={setTab}
+        tabs={tabs}
+      />
 
       {tab !== "billing" && (
         <article className="filter-bar">
           <label className="compact-field">
-            <span>From</span>
+            <span>{t("usage.from")}</span>
             <input
               type="datetime-local"
               value={from}
@@ -301,7 +344,7 @@ export function UsagePage({
             />
           </label>
           <label className="compact-field">
-            <span>Until</span>
+            <span>{t("usage.until")}</span>
             <input
               type="datetime-local"
               value={to}
@@ -309,9 +352,9 @@ export function UsagePage({
             />
           </label>
           <label className="compact-field">
-            <span>Provider</span>
+            <span>{t("common.provider")}</span>
             <input
-              placeholder="All providers"
+              placeholder={t("common.allProviders")}
               spellCheck={false}
               value={provider}
               onChange={(e) => setProvider(e.target.value)}
@@ -319,18 +362,16 @@ export function UsagePage({
           </label>
           {tab === "breakdown" && (
             <label className="compact-field">
-              <span>Group by</span>
+              <span>{t("usage.groupBy")}</span>
               <select
                 value={groupBy}
                 onChange={(e) => setGroupBy(e.target.value as UsageDimension)}
               >
-                <option value="model">Model</option>
-                <option value="provider">Provider</option>
-                <option value="alias">Alias</option>
-                <option value="key">Virtual key</option>
-                <option value="account">Account</option>
-                <option value="customer">Customer</option>
-                <option value="run">Run</option>
+                {Object.entries(dimensionLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {t(label)}
+                  </option>
+                ))}
               </select>
             </label>
           )}
@@ -341,14 +382,14 @@ export function UsagePage({
               disabled={busy}
               onClick={() => void applyFilters()}
             >
-              {busy ? "Loading…" : "Apply"}
+              {busy ? t("usage.loading") : t("usage.apply")}
             </button>
             <button
               type="button"
               className="ghost small"
               onClick={() => open({ action: "usage.get" })}
             >
-              Advanced
+              {t("usage.advanced")}
             </button>
           </div>
         </article>
@@ -364,24 +405,24 @@ export function UsagePage({
         <>
           <div className="kpi-grid">
             <KpiCard
-              label="Total spend"
+              label={t("usage.totalSpend")}
               value={formatMicroUSD(summarySpend)}
-              caption="USD · Settled & estimated"
+              caption={t("usage.usdSettledAndEstimated")}
               icon="M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 3 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3"
             />
             <KpiCard
-              label="Total tokens"
+              label={t("usage.totalTokens")}
               value={formatNumber(summaryTokens)}
-              caption={`Across ${breakdownRows.length} ${groupBy}${breakdownRows.length === 1 ? "" : "s"}`}
+              caption={plural(dimensionCounts[groupBy], breakdownRows.length)}
               icon="M12 3 3 7.5 12 12l9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5"
             />
             <KpiCard
-              label="Requests"
+              label={t("common.requests")}
               value={formatNumber(summaryRequests)}
               caption={
                 unsettledCount > 0
-                  ? `${unsettledCount} estimated / unsettled`
-                  : "All settled"
+                  ? t("usage.estimatedUnsettled", { unsettledCount })
+                  : t("usage.allSettled")
               }
               icon="M2 12h4l3-7 4 14 3-7h6"
             />
@@ -389,29 +430,31 @@ export function UsagePage({
 
           {breakdownRows.length === 0 ? (
             <EmptyState
-              title="No usage recorded yet"
-              description="Usage breakdowns appear here once workspace requests are processed."
+              title={t("usage.noUsageRecordedYet")}
+              description={t("usage.usageBreakdownsAppearHereOnce")}
             />
           ) : (
             <article className="table-card">
               <div className="table-toolbar">
-                <h2>Spend by {groupBy}</h2>
-                <Badge>{breakdownRows.length} groups</Badge>
+                <h2>{t(dimensionTitles[groupBy])}</h2>
+                <Badge>
+                  {t("usage.groups", { count: breakdownRows.length })}
+                </Badge>
               </div>
               <div
                 className="scroll"
                 tabIndex={0}
                 role="region"
-                aria-label="Usage breakdown table"
+                aria-label={t("usage.usageBreakdownTable")}
               >
                 <table>
                   <thead>
                     <tr>
-                      <th>{groupBy}</th>
-                      <th className="cell-numeric">Requests</th>
-                      <th className="cell-numeric">Tokens</th>
-                      <th>Share</th>
-                      <th className="cell-numeric">Cost</th>
+                      <th>{t(dimensionLabels[groupBy])}</th>
+                      <th className="cell-numeric">{t("common.requests")}</th>
+                      <th className="cell-numeric">{t("common.tokens")}</th>
+                      <th>{t("usage.share")}</th>
+                      <th className="cell-numeric">{t("usage.cost")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -436,10 +479,13 @@ export function UsagePage({
                                 min={0}
                                 max={100}
                                 value={pct}
-                                aria-label={`${row.key} share ${pct.toFixed(1)}%`}
+                                aria-label={t("usage.shareValue", {
+                                  key: row.key,
+                                  value: formatDecimal(pct, 1),
+                                })}
                               />
                               <span className="caption tabular">
-                                {pct.toFixed(1)}%
+                                {formatDecimal(pct, 1)}%
                               </span>
                             </div>
                           </td>
@@ -460,21 +506,23 @@ export function UsagePage({
       {tab === "records" &&
         (records.length === 0 ? (
           <EmptyState
-            title="No usage records"
-            description="Adjust your filters or refresh after workspace requests complete."
+            title={t("usage.noUsageRecords")}
+            description={t("usage.adjustYourFiltersOrRefresh")}
           />
         ) : (
           <article className="table-card">
             <div className="table-toolbar">
-              <h2>Usage ledger</h2>
+              <h2>{t("usage.usageLedger")}</h2>
               <div className="row">
-                <Badge>{records.length} matching records</Badge>
+                <Badge>
+                  {t("usage.matchingRecords", { count: records.length })}
+                </Badge>
                 <button
                   type="button"
                   className="ghost small"
                   onClick={() => open({ action: "usage.list" })}
                 >
-                  Filter dialog
+                  {t("usage.filterDialog")}
                 </button>
               </div>
             </div>
@@ -482,18 +530,18 @@ export function UsagePage({
               className="scroll"
               tabIndex={0}
               role="region"
-              aria-label="Usage records table"
+              aria-label={t("usage.usageRecordsTable")}
             >
               <table>
                 <thead>
                   <tr>
-                    <th>Time</th>
-                    <th>Provider</th>
-                    <th>Account</th>
-                    <th>Model</th>
-                    <th>Basis</th>
-                    <th className="cell-numeric">Cost</th>
-                    <th className="cell-actions">Actions</th>
+                    <th>{t("usage.time")}</th>
+                    <th>{t("common.provider")}</th>
+                    <th>{t("common.account")}</th>
+                    <th>{t("common.model")}</th>
+                    <th>{t("usage.basis")}</th>
+                    <th className="cell-numeric">{t("usage.cost")}</th>
+                    <th className="cell-actions">{t("common.actions")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -531,7 +579,7 @@ export function UsagePage({
                                   })
                                 }
                               >
-                                Settle
+                                {t("usage.settle")}
                               </button>
                             )}
                             <button
@@ -539,7 +587,7 @@ export function UsagePage({
                               className="link"
                               onClick={() => open({ row, page: "Usage" })}
                             >
-                              Inspect
+                              {t("common.inspect")}
                             </button>
                           </div>
                         </td>
@@ -557,10 +605,9 @@ export function UsagePage({
           <article className="surface-card">
             <div className="card-header">
               <div>
-                <h2>Compare provider statement</h2>
+                <h2>{t("usage.compareProviderStatement")}</h2>
                 <p className="card-subtitle">
-                  Reconcile Gateway-recorded totals against an upstream provider
-                  statement.
+                  {t("usage.reconcileGatewayRecordedTotalsAgainst")}
                 </p>
               </div>
               {canSetBilling && (
@@ -569,13 +616,13 @@ export function UsagePage({
                   className="small"
                   onClick={() => open({ action: "billing.set" })}
                 >
-                  Enter statement
+                  {t("usage.enterStatement")}
                 </button>
               )}
             </div>
             <form onSubmit={compareStatement}>
               <label>
-                <span>Account as shown in usage records</span>
+                <span>{t("usage.accountAsShownInUsage")}</span>
                 <input
                   required
                   spellCheck={false}
@@ -585,7 +632,7 @@ export function UsagePage({
                 />
               </label>
               <label>
-                <span>Provider name (optional)</span>
+                <span>{t("usage.providerNameOptional")}</span>
                 <input
                   spellCheck={false}
                   placeholder="openai"
@@ -595,7 +642,7 @@ export function UsagePage({
               </label>
               <div className="form-grid-2">
                 <label>
-                  <span>From</span>
+                  <span>{t("usage.from")}</span>
                   <input
                     type="datetime-local"
                     required
@@ -604,7 +651,7 @@ export function UsagePage({
                   />
                 </label>
                 <label>
-                  <span>Until (exclusive)</span>
+                  <span>{t("usage.untilExclusive")}</span>
                   <input
                     type="datetime-local"
                     required
@@ -620,35 +667,41 @@ export function UsagePage({
               )}
               <div className="row">
                 <button type="submit" className="primary" disabled={stmtBusy}>
-                  {stmtBusy ? "Comparing…" : "Compare statement"}
+                  {stmtBusy
+                    ? t("common.comparing")
+                    : t("usage.compareStatement")}
                 </button>
               </div>
             </form>
           </article>
 
           <article className="surface-card">
-            <h2>Reconciliation summary</h2>
+            <h2>{t("usage.reconciliationSummary")}</h2>
             {stmtResult ? (
               <div className="section-stack mt-md">
                 <div className="stat-tile-grid">
                   <div className="stat-tile">
-                    <span className="stat-tile-label">Gateway recorded</span>
+                    <span className="stat-tile-label">
+                      {t("usage.gatewayRecorded")}
+                    </span>
                     <strong className="stat-tile-value">
                       {formatMicroUSD(stmtResult.MicroUSD)}
                     </strong>
                   </div>
                   <div className="stat-tile">
-                    <span className="stat-tile-label">Provider statement</span>
+                    <span className="stat-tile-label">
+                      {t("usage.providerStatement")}
+                    </span>
                     <strong className="stat-tile-value">
                       {stmtResult.Statement
                         ? formatMicroUSD(
                             asRecord(stmtResult.Statement).MicroUSD,
                           )
-                        : "Not entered"}
+                        : t("usage.notEntered")}
                     </strong>
                   </div>
                   <div className="stat-tile">
-                    <span className="stat-tile-label">Delta</span>
+                    <span className="stat-tile-label">{t("usage.delta")}</span>
                     <strong className="stat-tile-value">
                       {typeof stmtResult.DeltaMicroUSD === "number"
                         ? formatMicroUSD(stmtResult.DeltaMicroUSD)
@@ -656,7 +709,9 @@ export function UsagePage({
                     </strong>
                   </div>
                   <div className="stat-tile">
-                    <span className="stat-tile-label">Requests</span>
+                    <span className="stat-tile-label">
+                      {t("common.requests")}
+                    </span>
                     <strong className="stat-tile-value">
                       {formatNumber(stmtResult.Requests)}
                     </strong>
@@ -666,8 +721,8 @@ export function UsagePage({
               </div>
             ) : (
               <EmptyState
-                title="No statement loaded"
-                description="Select an account and time window on the left to compare Gateway totals against your provider statement."
+                title={t("usage.noStatementLoaded")}
+                description={t("usage.selectAnAccountAndTime")}
               />
             )}
           </article>
@@ -731,9 +786,11 @@ export function RequestsPage({
   const canUse = canOperate("playground", permissions);
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
-    { id: "log", label: "Request log" },
-    ...(canUse ? [{ id: "playground" as const, label: "Playground" }] : []),
-    { id: "shadow", label: "Shadow comparison" },
+    { id: "log", label: t("requests.requestLog") },
+    ...(canUse
+      ? [{ id: "playground" as const, label: t("requests.playground") }]
+      : []),
+    { id: "shadow", label: t("requests.shadowComparison") },
   ]);
 
   useEffect(() => {
@@ -776,13 +833,11 @@ export function RequestsPage({
       .map((s) => s.trim())
       .filter(Boolean);
     if (!pgToken || list.length === 0 || !pgText.trim()) {
-      setPgError(
-        "Provide a Virtual API key, at least one Model alias, and Input.",
-      );
+      setPgError(t("requests.provideAVirtualApiKey"));
       return;
     }
     if (!pgConfirm) {
-      setPgError("Authorize these calls and charges before running.");
+      setPgError(t("requests.authorizeTheseCallsAndCharges"));
       return;
     }
     setPgBusy(true);
@@ -824,16 +879,15 @@ export function RequestsPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Requests
+            {t("common.requests")}
           </h1>
           <p id="description">
-            Inspect routing decisions, attempt waterfalls, side-by-side
-            Playground runs, and shadow traffic.
+            {t("requests.inspectRoutingDecisionsAttemptWaterfalls")}
           </p>
         </div>
         <div className="page-primary-action">
           <button type="button" onClick={() => open({ action: "request.get" })}>
-            Find by ID
+            {t("requests.findById")}
           </button>
           {canUse && (
             <button
@@ -841,14 +895,14 @@ export function RequestsPage({
               className="primary"
               onClick={() => setTab("playground")}
             >
-              Open Playground
+              {t("common.openPlayground")}
             </button>
           )}
         </div>
       </div>
 
       <SubTabs
-        label="Requests views"
+        label={t("requests.requestsViews")}
         active={tab}
         onChange={setTab}
         tabs={tabs}
@@ -857,8 +911,8 @@ export function RequestsPage({
       {tab === "log" &&
         (rows.length === 0 ? (
           <EmptyState
-            title="No records yet"
-            description="Send an inference request to /v1 or select “Open Playground” above to compare models."
+            title={t("common.noRecordsYet")}
+            description={t("requests.sendAnInferenceRequestTo")}
           />
         ) : (
           <div className="master-detail">
@@ -866,20 +920,20 @@ export function RequestsPage({
               <div className="table-toolbar">
                 <SearchInput
                   id="filter-requests"
-                  label="Filter requests"
-                  placeholder="Filter requests…"
+                  label={t("requests.filterRequests")}
+                  placeholder={t("requests.filterRequestsPlaceholder")}
                   value={filter}
                   onChange={setFilter}
                 />
                 <FilterPills
-                  label="Request filter"
+                  label={t("requests.requestFilter")}
                   value={statusFilter}
                   onChange={setStatusFilter}
                   options={[
-                    { value: "all", label: "All" },
-                    { value: "failed", label: "Failed" },
-                    { value: "unsettled", label: "Unsettled" },
-                    { value: "cached", label: "Cached" },
+                    { value: "all", label: t("common.all") },
+                    { value: "failed", label: t("common.failed") },
+                    { value: "unsettled", label: t("requests.unsettled") },
+                    { value: "cached", label: t("requests.cached") },
                   ]}
                 />
               </div>
@@ -887,16 +941,16 @@ export function RequestsPage({
                 className="scroll"
                 tabIndex={0}
                 role="region"
-                aria-label="Requests table"
+                aria-label={t("requests.requestsTable")}
               >
                 <table>
                   <thead>
                     <tr>
-                      <th>Request</th>
-                      <th>Route</th>
-                      <th>Status</th>
-                      <th className="cell-numeric">Latency</th>
-                      <th className="cell-numeric">Cost</th>
+                      <th>{t("requests.request")}</th>
+                      <th>{t("requests.route")}</th>
+                      <th>{t("common.status")}</th>
+                      <th className="cell-numeric">{t("requests.latency")}</th>
+                      <th className="cell-numeric">{t("requests.cost")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -920,7 +974,7 @@ export function RequestsPage({
                             <button
                               type="button"
                               className="row-select-btn mono"
-                              aria-label={`Inspect ${id}`}
+                              aria-label={t("requests.inspect", { id })}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 loadTrace(id);
@@ -938,14 +992,18 @@ export function RequestsPage({
                             <div className="pill-list">
                               <Badge tone={statusTone(status)}>{status}</Badge>
                               {hadFallback && (
-                                <Badge tone={BadgeTone.Warning}>Fallback</Badge>
+                                <Badge tone={BadgeTone.Warning}>
+                                  {t("requests.fallback")}
+                                </Badge>
                               )}
                               {Boolean(row.Hit) && (
-                                <Badge tone={BadgeTone.Accent}>Cache hit</Badge>
+                                <Badge tone={BadgeTone.Accent}>
+                                  {t("requests.cacheHit")}
+                                </Badge>
                               )}
                               {Boolean(row.Unsettled) && (
                                 <Badge tone={BadgeTone.Warning}>
-                                  Unsettled
+                                  {t("requests.unsettled")}
                                 </Badge>
                               )}
                             </div>
@@ -967,7 +1025,7 @@ export function RequestsPage({
             <article className="surface-card inspector-panel">
               {traceBusy ? (
                 <p className="caption" role="status">
-                  Loading request trace…
+                  {t("requests.loadingRequestTrace")}
                 </p>
               ) : traceError ? (
                 <p className="notice" role="alert">
@@ -977,7 +1035,9 @@ export function RequestsPage({
                 <div className="section-stack">
                   <div className="card-header-compact">
                     <h2 className="mono">
-                      Request trace · {String(activeRow.ID ?? "")}
+                      {t("requests.requestTrace", {
+                        id: String(activeRow.ID ?? ""),
+                      })}
                     </h2>
                     <strong className="tabular">
                       {formatMicroUSD(activeRow.MicroUSD)}
@@ -990,26 +1050,38 @@ export function RequestsPage({
                     {typeof activeRow.FirstMS === "number" &&
                       activeRow.FirstMS > 0 && (
                         <Badge mono>
-                          TTFT {formatDuration(activeRow.FirstMS)}
+                          {t("requests.ttft", {
+                            firstMS: formatDuration(activeRow.FirstMS),
+                          })}
                         </Badge>
                       )}
                     {typeof activeRow.DurationMS === "number" && (
                       <Badge mono>
-                        Total {formatDuration(activeRow.DurationMS)}
+                        {t("requests.total", {
+                          durationMS: formatDuration(activeRow.DurationMS),
+                        })}
                       </Badge>
                     )}
                     {Boolean(activeRow.Hit) && (
-                      <Badge tone={BadgeTone.Accent}>Cache hit</Badge>
+                      <Badge tone={BadgeTone.Accent}>
+                        {t("requests.cacheHit")}
+                      </Badge>
                     )}
                   </div>
                   <p className="caption">
                     {[
-                      activeRow.Key ? `Key: ${String(activeRow.Key)}` : null,
+                      activeRow.Key
+                        ? t("requests.key", { key: String(activeRow.Key) })
+                        : null,
                       activeRow.Tokens != null
-                        ? `Tokens: ${formatNumber(activeRow.Tokens)}`
+                        ? t("requests.tokens", {
+                            tokens: formatNumber(activeRow.Tokens),
+                          })
                         : null,
                       activeRow.Alias
-                        ? `Alias: ${String(activeRow.Alias)}`
+                        ? t("requests.alias", {
+                            alias: String(activeRow.Alias),
+                          })
                         : null,
                     ]
                       .filter(Boolean)
@@ -1018,7 +1090,9 @@ export function RequestsPage({
 
                   {attempts.length > 0 && (
                     <div className="section-stack">
-                      <h3>Attempts ({attempts.length})</h3>
+                      <h3>
+                        {t("requests.attempts", { count: attempts.length })}
+                      </h3>
                       {attempts.map((att, idx) => {
                         const code = Number(att.Status ?? 0);
                         const ok = code >= 200 && code < 300;
@@ -1054,10 +1128,14 @@ export function RequestsPage({
                             <span className="caption">
                               {[
                                 att.Reason ? String(att.Reason) : null,
-                                att.Key ? `key: ${String(att.Key)}` : null,
+                                att.Key
+                                  ? t("requests.keyValue", {
+                                      key: String(att.Key),
+                                    })
+                                  : null,
                               ]
                                 .filter(Boolean)
-                                .join(" · ") || "Completed"}
+                                .join(" · ") || t("requests.completed")}
                             </span>
                           </div>
                         );
@@ -1078,7 +1156,7 @@ export function RequestsPage({
                             })
                           }
                         >
-                          Settle charge
+                          {t("requests.settleCharge")}
                         </button>
                       )}
                       {canOperate("video.cancel", permissions) && (
@@ -1094,7 +1172,7 @@ export function RequestsPage({
                             })
                           }
                         >
-                          Cancel video
+                          {t("requests.cancelVideo")}
                         </button>
                       )}
                     </div>
@@ -1103,7 +1181,7 @@ export function RequestsPage({
                 </div>
               ) : (
                 <p className="caption">
-                  Select a request to inspect its trace.
+                  {t("requests.selectARequestToInspect")}
                 </p>
               )}
             </article>
@@ -1115,10 +1193,9 @@ export function RequestsPage({
           <article className="surface-card">
             <div className="card-header">
               <div>
-                <h2>Side-by-side Playground</h2>
+                <h2>{t("requests.sideBySidePlayground")}</h2>
                 <p className="card-subtitle">
-                  Each selected alias receives the same input. Real calls incur
-                  upstream charges.
+                  {t("requests.eachSelectedAliasReceivesThe")}
                 </p>
               </div>
               <button
@@ -1126,24 +1203,24 @@ export function RequestsPage({
                 className="small"
                 onClick={() => open({ action: "estimate" })}
               >
-                Estimate cost
+                {t("common.estimateCost")}
               </button>
             </div>
             <form onSubmit={runPlayground}>
               <div className="form-grid-2">
                 <label>
-                  <span>Virtual API key</span>
+                  <span>{t("requests.virtualApiKey")}</span>
                   <input
                     type="password"
                     required
                     autoComplete="off"
-                    placeholder="Paste a virtual key token"
+                    placeholder={t("requests.pasteAVirtualKeyToken")}
                     value={pgToken}
                     onChange={(e) => setPgToken(e.target.value)}
                   />
                 </label>
                 <label>
-                  <span>Model aliases, comma-separated</span>
+                  <span>{t("requests.modelAliasesCommaSeparated")}</span>
                   <input
                     required
                     spellCheck={false}
@@ -1154,16 +1231,16 @@ export function RequestsPage({
                 </label>
               </div>
               <label>
-                <span>Input</span>
+                <span>{t("common.input")}</span>
                 <textarea
                   required
-                  placeholder="Enter a prompt to compare across models…"
+                  placeholder={t("requests.enterAPromptToCompare")}
                   value={pgText}
                   onChange={(e) => setPgText(e.target.value)}
                 />
               </label>
               <label className="field-check">
-                <span>I authorize these calls and charges</span>
+                <span>{t("requests.iAuthorizeTheseCallsAnd")}</span>
                 <input
                   type="checkbox"
                   checked={pgConfirm}
@@ -1177,7 +1254,9 @@ export function RequestsPage({
               )}
               <div className="row">
                 <button type="submit" className="primary" disabled={pgBusy}>
-                  {pgBusy ? "Running models…" : "Compare models"}
+                  {pgBusy
+                    ? t("requests.runningModels")
+                    : t("requests.compareModels")}
                 </button>
               </div>
             </form>
@@ -1186,8 +1265,12 @@ export function RequestsPage({
           {pgResult && (
             <article className="surface-card">
               <div className="card-header">
-                <h2>Comparison results</h2>
-                {pgResult.id && <Badge mono>Request ID {pgResult.id}</Badge>}
+                <h2>{t("requests.comparisonResults")}</h2>
+                {pgResult.id && (
+                  <Badge mono>
+                    {t("requests.requestId", { id: pgResult.id })}
+                  </Badge>
+                )}
               </div>
               <ResultContent
                 method="playground"
@@ -1201,14 +1284,13 @@ export function RequestsPage({
 
       {tab === "shadow" && (
         <article className="surface-card">
-          <h2>Compare shadow traffic</h2>
+          <h2>{t("requests.compareShadowTraffic")}</h2>
           <p className="card-subtitle">
-            Compare primary alias latency, error rate, and cost against shadow
-            evaluations for a time window.
+            {t("requests.comparePrimaryAliasLatencyError")}
           </p>
           <form className="filter-bar-plain mt-md" onSubmit={runShadowCompare}>
             <label className="compact-field">
-              <span>From (optional)</span>
+              <span>{t("requests.fromOptional")}</span>
               <input
                 type="datetime-local"
                 value={shadowFrom}
@@ -1216,7 +1298,7 @@ export function RequestsPage({
               />
             </label>
             <label className="compact-field">
-              <span>Until (optional)</span>
+              <span>{t("requests.untilOptional")}</span>
               <input
                 type="datetime-local"
                 value={shadowTo}
@@ -1228,7 +1310,9 @@ export function RequestsPage({
               className="primary small"
               disabled={shadowBusy}
             >
-              {shadowBusy ? "Comparing…" : "Compare shadow traffic"}
+              {shadowBusy
+                ? t("common.comparing")
+                : t("requests.compareShadowTraffic")}
             </button>
           </form>
           {shadowError && (
@@ -1330,12 +1414,9 @@ export function AgentRunsPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Agent runs
+            {t("runs.agentRuns")}
           </h1>
-          <p id="description">
-            Trace nested agent work, inspect tool calls, and stop or confirm
-            external termination.
-          </p>
+          <p id="description">{t("runs.traceNestedAgentWorkInspect")}</p>
         </div>
         {canOperate("run.start", permissions) && (
           <div className="page-primary-action">
@@ -1344,7 +1425,7 @@ export function AgentRunsPage({
               className="primary"
               onClick={() => open({ action: "run.start" })}
             >
-              + Start run
+              {t("runs.startRun")}
             </button>
           </div>
         )}
@@ -1352,23 +1433,23 @@ export function AgentRunsPage({
 
       <div className="kpi-grid">
         <KpiCard
-          label="Running"
+          label={t("runs.running")}
           value={formatNumber(runningCount)}
-          caption="Active executions"
+          caption={t("runs.activeExecutions")}
           tone={BadgeTone.Accent}
           icon="M5 5h14v14H5z"
         />
         <KpiCard
-          label="Gateway blocked"
+          label={t("runs.gatewayBlocked")}
           value={formatNumber(blockedCount)}
-          caption="Awaiting runtime confirmation"
+          caption={t("runs.awaitingRuntimeConfirmation")}
           tone={BadgeTone.Danger}
           icon="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-7 7 10 10"
         />
         <KpiCard
-          label="Confirmed stopped"
+          label={t("runs.confirmedStopped")}
           value={formatNumber(confirmedCount)}
-          caption="Completed & verified"
+          caption={t("runs.completedAndVerified")}
           tone={BadgeTone.Success}
           icon="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
         />
@@ -1376,8 +1457,8 @@ export function AgentRunsPage({
 
       {rows.length === 0 ? (
         <EmptyState
-          title="No records yet"
-          description="Select “Start run” above to trace nested inferences, tool calls, and termination status."
+          title={t("common.noRecordsYet")}
+          description={t("runs.selectStartRunAboveTo")}
         />
       ) : (
         <div className="master-detail">
@@ -1385,20 +1466,20 @@ export function AgentRunsPage({
             <div className="table-toolbar">
               <SearchInput
                 id="filter-runs"
-                label="Filter runs"
-                placeholder="Filter runs…"
+                label={t("runs.filterRuns")}
+                placeholder={t("runs.filterRunsPlaceholder")}
                 value={filter}
                 onChange={setFilter}
               />
               <FilterPills
-                label="Run status"
+                label={t("runs.runStatus")}
                 value={statusFilter}
                 onChange={setStatusFilter}
                 options={[
-                  { value: "all", label: "All" },
-                  { value: "running", label: "Running" },
-                  { value: "blocked", label: "Blocked" },
-                  { value: "confirmed", label: "Confirmed" },
+                  { value: "all", label: t("common.all") },
+                  { value: "running", label: t("runs.running") },
+                  { value: "blocked", label: t("runs.blocked") },
+                  { value: "confirmed", label: t("runs.confirmed") },
                 ]}
               />
             </div>
@@ -1406,15 +1487,15 @@ export function AgentRunsPage({
               className="scroll"
               tabIndex={0}
               role="region"
-              aria-label="Agent runs table"
+              aria-label={t("runs.agentRunsTable")}
             >
               <table>
                 <thead>
                   <tr>
-                    <th>Run ID</th>
-                    <th>Key</th>
-                    <th>Status</th>
-                    <th>Started</th>
+                    <th>{t("runs.runId")}</th>
+                    <th>{t("common.key")}</th>
+                    <th>{t("common.status")}</th>
+                    <th>{t("runs.started")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1435,7 +1516,7 @@ export function AgentRunsPage({
                           <button
                             type="button"
                             className="row-select-btn mono"
-                            aria-label={`Inspect ${row.ID}`}
+                            aria-label={t("runs.inspect", { id: row.ID })}
                             onClick={(e) => {
                               e.stopPropagation();
                               loadRun(row.ID);
@@ -1466,7 +1547,9 @@ export function AgentRunsPage({
               <div className="section-stack">
                 <div className="entity-card-head">
                   <div className="cell-stack">
-                    <h2 className="mono">Run trace · {activeRun.ID}</h2>
+                    <h2 className="mono">
+                      {t("runs.runTrace", { id: activeRun.ID })}
+                    </h2>
                     <div className="row">
                       <Badge tone={activeRunInfo.tone} dot>
                         {activeRunInfo.label}
@@ -1485,10 +1568,10 @@ export function AgentRunsPage({
                           })
                         }
                       >
-                        Report tool call
+                        {t("runs.reportToolCall")}
                       </button>
                     )}
-                    {activeRunInfo.label === "Running" &&
+                    {activeRunInfo.phase === RunPhase.Running &&
                       canOperate("run.stop", permissions) && (
                         <button
                           type="button"
@@ -1500,10 +1583,10 @@ export function AgentRunsPage({
                             })
                           }
                         >
-                          Stop run
+                          {t("runs.stopRun")}
                         </button>
                       )}
-                    {activeRunInfo.label === "Gateway blocked" &&
+                    {activeRunInfo.phase === RunPhase.Blocked &&
                       canOperate("run.confirm", permissions) && (
                         <button
                           type="button"
@@ -1515,7 +1598,7 @@ export function AgentRunsPage({
                             })
                           }
                         >
-                          Confirm termination
+                          {t("runs.confirmTermination")}
                         </button>
                       )}
                   </div>
@@ -1523,7 +1606,7 @@ export function AgentRunsPage({
 
                 {traceBusy ? (
                   <p className="caption" role="status">
-                    Loading run trace…
+                    {t("runs.loadingRunTrace")}
                   </p>
                 ) : traceError ? (
                   <p className="notice" role="alert">
@@ -1532,11 +1615,11 @@ export function AgentRunsPage({
                 ) : trace ? (
                   <>
                     <div className="section-stack">
-                      <h3>Run tree</h3>
+                      <h3>{t("common.runTree")}</h3>
                       <RunTree runs={trace.Runs ?? [activeRun]} />
                     </div>
                     <div className="section-stack">
-                      <h3>Timeline</h3>
+                      <h3>{t("common.timeline")}</h3>
                       {trace.Timeline && trace.Timeline.length > 0 ? (
                         <div className="timeline-list">
                           {trace.Timeline.map((item, idx) => (
@@ -1566,7 +1649,9 @@ export function AgentRunsPage({
                           ))}
                         </div>
                       ) : (
-                        <p className="caption">No timeline events recorded.</p>
+                        <p className="caption">
+                          {t("runs.noTimelineEventsRecorded")}
+                        </p>
                       )}
                     </div>
                     {trace.Tools && trace.Tools.length > 0 && (
@@ -1574,7 +1659,7 @@ export function AgentRunsPage({
                         className="section-stack"
                         aria-labelledby="run-tool-calls"
                       >
-                        <h3 id="run-tool-calls">Tool calls</h3>
+                        <h3 id="run-tool-calls">{t("runs.toolCalls")}</h3>
                         <div className="timeline-list">
                           {trace.Tools.map((tool) => (
                             <div
@@ -1595,7 +1680,7 @@ export function AgentRunsPage({
                                   </Badge>
                                   {tool.Rule && (
                                     <Badge tone={BadgeTone.Danger} mono>
-                                      rule: {tool.Rule}
+                                      {t("runs.rule", { rule: tool.Rule })}
                                     </Badge>
                                   )}
                                   <Badge mono>
@@ -1607,7 +1692,7 @@ export function AgentRunsPage({
                                 </span>
                               </div>
                               <span className="caption mono">
-                                Run {tool.RunID}
+                                {t("runs.run", { runID: tool.RunID })}
                               </span>
                               <div>
                                 <RequestLink
@@ -1625,7 +1710,7 @@ export function AgentRunsPage({
                 ) : null}
               </div>
             ) : (
-              <p className="caption">Select a run to inspect its trace.</p>
+              <p className="caption">{t("runs.selectARunToInspect")}</p>
             )}
           </article>
         </div>
@@ -1641,11 +1726,16 @@ function BudgetAlertRow({ alert }: { alert: Values }) {
   // Unpriced and unverified alerts carry no scope or budget, and only
   // threshold alerts carry a crossed percentage.
   const details = [
-    ...(kind === "threshold" ? [`Threshold ${String(alert.Percent)}%`] : []),
+    ...(kind === "threshold"
+      ? [t("monitoring.threshold", { percent: String(alert.Percent) })]
+      : []),
     ...(period
       ? [
-          `${period} budget`,
-          `used ${formatMicroUSD(alert.Used)} of ${formatMicroUSD(alert.Amount)}`,
+          t("monitoring.budgetPeriod", { period }),
+          t("monitoring.budgetUsed", {
+            used: formatMicroUSD(alert.Used),
+            amount: formatMicroUSD(alert.Amount),
+          }),
         ]
       : []),
   ].join(" · ");
@@ -1693,14 +1783,16 @@ export function HealthPage({
   const deliveries = asArray<Values>(monitorData?.Deliveries);
   const heldDeliveries = deliveries.filter((d) => Boolean(d.Held));
   const { tabs, active: tab } = pageTabs(requestedTab, [
-    { id: "services", label: "Service health" },
+    { id: "services", label: t("monitoring.serviceHealth") },
     {
       id: "monitoring",
-      label: "Alert rules & Webhooks",
+      label: t("monitoring.alertRulesAndWebhooks"),
       badge: heldDeliveries.length > 0 ? heldDeliveries.length : undefined,
     },
-    { id: "budgets", label: "Budget alerts" },
-    ...(canAudit ? [{ id: "audit" as const, label: "Audit log" }] : []),
+    { id: "budgets", label: t("monitoring.budgetAlerts") },
+    ...(canAudit
+      ? [{ id: "audit" as const, label: t("monitoring.auditLog") }]
+      : []),
   ]);
 
   // Best-effort load monitoring summary for held webhook badge
@@ -1776,11 +1868,10 @@ export function HealthPage({
       <div className="page-header">
         <div className="page-title-group">
           <h1 id="title" tabIndex={-1}>
-            Health
+            {t("monitoring.health")}
           </h1>
           <p id="description">
-            Check model availability, manage alert rules and held webhooks, and
-            inspect audit logs.
+            {t("monitoring.checkModelAvailabilityManageAlert")}
           </p>
         </div>
         {canManage && (
@@ -1790,14 +1881,14 @@ export function HealthPage({
               className="primary"
               onClick={() => open({ action: "monitor.configure" })}
             >
-              + Configure monitoring
+              {t("monitoring.configureMonitoring")}
             </button>
           </div>
         )}
       </div>
 
       <SubTabs
-        label="Health views"
+        label={t("monitoring.healthViews")}
         active={tab}
         onChange={setTab}
         tabs={tabs}
@@ -1813,38 +1904,40 @@ export function HealthPage({
         <>
           <div className="kpi-grid">
             <KpiCard
-              label="Healthy services"
+              label={t("monitoring.healthyServices")}
               value={`${healthyCount} / ${services.length}`}
               caption={
                 degradedServices.length > 0
-                  ? `${degradedServices.length} degraded`
-                  : "No degraded services"
+                  ? t("monitoring.degraded", { count: degradedServices.length })
+                  : t("monitoring.noDegradedServices")
               }
             />
             <KpiCard
-              label="Active incidents"
+              label={t("monitoring.activeIncidents")}
               value={formatNumber(activeIncidents)}
               caption={
                 incidentService
                   ? `${String(incidentService.Provider)} / ${String(incidentService.Model)}`
-                  : "All clear"
+                  : t("monitoring.allClear")
               }
             />
             <KpiCard
-              label="Held webhooks"
+              label={t("monitoring.heldWebhooks")}
               value={formatNumber(heldDeliveries.length)}
               caption={
                 heldDeliveries.length > 0
-                  ? "Ready for replay"
-                  : "No failed deliveries"
+                  ? t("monitoring.readyForReplay")
+                  : t("monitoring.noFailedDeliveries")
               }
             />
           </div>
 
           {services.length === 0 ? (
             <EmptyState
-              title="No health observations yet"
-              description="Service availability and incident tracking appear automatically as real upstream traffic runs."
+              title={t("monitoring.noHealthObservationsYet")}
+              description={t(
+                "monitoring.serviceAvailabilityAndIncidentTracking",
+              )}
             />
           ) : (
             <div className="section-stack">
@@ -1874,22 +1967,29 @@ export function HealthPage({
                           {provider} / {model}
                         </h2>
                         <Badge tone={statusTone(health)} dot>
-                          {health.charAt(0).toUpperCase() + health.slice(1)}
+                          {healthLabel(health)}
                         </Badge>
                       </div>
                       <span className="caption tabular">
                         {[
                           avgAvail !== null
-                            ? `${avgAvail.toFixed(2)}% availability`
-                            : "No daily samples",
-                          `Updated ${formatRelativeTime(svc.Updated)}`,
+                            ? t("monitoring.availability", {
+                                value: formatDecimal(avgAvail, 2),
+                              })
+                            : t("monitoring.noDailySamples"),
+                          t("monitoring.updated", {
+                            updated: formatRelativeTime(svc.Updated),
+                          }),
                         ].join(" · ")}
                       </span>
                     </div>
 
                     <div
                       className="uptime-strip"
-                      aria-label={`14-day availability for ${provider}/${model}`}
+                      aria-label={t("monitoring.n14DayAvailabilityFor", {
+                        provider,
+                        model,
+                      })}
                     >
                       {last14Days.map((day) => {
                         const pct = availability[day];
@@ -1903,8 +2003,8 @@ export function HealthPage({
                                 : "uptime-bar uptime-bar-bad";
                         const label =
                           typeof pct === "number"
-                            ? `${day}: ${pct.toFixed(2)}%`
-                            : `${day}: No data`;
+                            ? `${day}: ${formatDecimal(pct, 2)}%`
+                            : t("monitoring.noData", { day });
                         return (
                           <span
                             key={day}
@@ -1916,19 +2016,27 @@ export function HealthPage({
                       })}
                     </div>
                     <div className="uptime-axis">
-                      <span className="caption">14 days ago</span>
-                      <span className="caption">Today</span>
+                      <span className="caption">
+                        {t("monitoring.n14DaysAgo")}
+                      </span>
+                      <span className="caption">{t("monitoring.today")}</span>
                     </div>
 
                     {ongoing && (
                       <div className="banner-warning" role="status">
                         <span>
-                          Ongoing incident since{" "}
-                          {formatDateTime(ongoing.Started)} ·{" "}
-                          {String(ongoing.Impact || "Requests failed")}
-                          {failures > 0
-                            ? ` · ${failures} consecutive failure${failures === 1 ? "" : "s"}`
-                            : ""}
+                          {[
+                            t("health.incident", {
+                              time: formatDateTime(ongoing.Started),
+                              impact: String(
+                                ongoing.Impact || t("health.requestsFailed"),
+                              ),
+                            }),
+                            failures > 0 &&
+                              plural("health.consecutiveFailures", failures),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </span>
                       </div>
                     )}
@@ -1945,9 +2053,9 @@ export function HealthPage({
           <article className="surface-card">
             <div className="card-header">
               <div>
-                <h2>Alert rules ({rules.length})</h2>
+                <h2>{t("monitoring.alertRules", { count: rules.length })}</h2>
                 <p className="card-subtitle">
-                  Anomaly, incident, budget, and retirement webhook rules.
+                  {t("monitoring.anomalyIncidentBudgetAndRetirement")}
                 </p>
               </div>
               {canManage && (
@@ -1956,22 +2064,26 @@ export function HealthPage({
                   className="small"
                   onClick={() => open({ action: "monitor.configure" })}
                 >
-                  Replace rules
+                  {t("monitoring.replaceRules")}
                 </button>
               )}
             </div>
             {rules.length === 0 ? (
-              <p className="caption">No monitoring alert rules configured.</p>
+              <p className="caption">
+                {t("monitoring.noMonitoringAlertRulesConfigured")}
+              </p>
             ) : (
               <div className="scroll" tabIndex={0}>
                 <table>
                   <thead>
                     <tr>
-                      <th>Name</th>
-                      <th>Kind</th>
-                      <th>Target</th>
-                      <th className="cell-numeric">Threshold</th>
-                      <th>Destination</th>
+                      <th>{t("common.name")}</th>
+                      <th>{t("monitoring.kind")}</th>
+                      <th>{t("monitoring.target")}</th>
+                      <th className="cell-numeric">
+                        {t("monitoring.thresholdValue")}
+                      </th>
+                      <th>{t("monitoring.destination")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2000,7 +2112,11 @@ export function HealthPage({
             )}
             {publications.length > 0 && (
               <div className="mt-md">
-                <h3>Public status publications ({publications.length})</h3>
+                <h3>
+                  {t("monitoring.publicStatusPublications", {
+                    count: publications.length,
+                  })}
+                </h3>
                 <div className="pill-list mt-sm">
                   {publications.map((pub, idx) => (
                     <Badge key={idx} tone={BadgeTone.Accent}>
@@ -2016,10 +2132,13 @@ export function HealthPage({
           <article className="surface-card">
             <div className="card-header">
               <div>
-                <h2>Webhook deliveries ({deliveries.length})</h2>
+                <h2>
+                  {t("monitoring.webhookDeliveries", {
+                    count: deliveries.length,
+                  })}
+                </h2>
                 <p className="card-subtitle">
-                  Held deliveries preserve their original event ID for safe
-                  replay.
+                  {t("monitoring.heldDeliveriesPreserveTheirOriginal")}
                 </p>
               </div>
               {canOperate("monitor.replay", permissions) && (
@@ -2028,22 +2147,26 @@ export function HealthPage({
                   className="small"
                   onClick={() => open({ action: "monitor.replay" })}
                 >
-                  Retry by event ID
+                  {t("monitoring.retryByEventId")}
                 </button>
               )}
             </div>
             {deliveries.length === 0 ? (
-              <p className="caption">No webhook deliveries recorded.</p>
+              <p className="caption">
+                {t("monitoring.noWebhookDeliveriesRecorded")}
+              </p>
             ) : (
               <div className="scroll" tabIndex={0}>
                 <table>
                   <thead>
                     <tr>
-                      <th>Event ID</th>
-                      <th>Scope</th>
-                      <th>Status</th>
-                      <th className="cell-numeric">Attempts</th>
-                      <th className="cell-actions">Actions</th>
+                      <th>{t("monitoring.eventId")}</th>
+                      <th>{t("common.scope")}</th>
+                      <th>{t("common.status")}</th>
+                      <th className="cell-numeric">
+                        {t("monitoring.attempts")}
+                      </th>
+                      <th className="cell-actions">{t("common.actions")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2063,7 +2186,9 @@ export function HealthPage({
                                 held ? BadgeTone.Warning : BadgeTone.Success
                               }
                             >
-                              {held ? "Held" : "Active / Sent"}
+                              {held
+                                ? t("monitoring.held")
+                                : t("monitoring.activeSent")}
                             </Badge>
                           </td>
                           <td className="cell-numeric">
@@ -2082,7 +2207,7 @@ export function HealthPage({
                                     })
                                   }
                                 >
-                                  Retry webhook
+                                  {t("monitoring.retryWebhook")}
                                 </button>
                               )}
                           </td>
@@ -2099,10 +2224,10 @@ export function HealthPage({
 
       {tab === "budgets" && (
         <article className="surface-card">
-          <h2>Budget alerts</h2>
+          <h2>{t("monitoring.budgetAlerts")}</h2>
           {subBusy ? (
             <p className="caption mt-sm" role="status">
-              Loading budget alerts…
+              {t("monitoring.loadingBudgetAlerts")}
             </p>
           ) : budgetAlerts && budgetAlerts.length > 0 ? (
             <div className="inset-list mt-md">
@@ -2112,8 +2237,10 @@ export function HealthPage({
             </div>
           ) : (
             <EmptyState
-              title="No budget alerts triggered"
-              description="Budget threshold notifications appear here when workspace or key spend crosses a configured alert threshold."
+              title={t("monitoring.noBudgetAlertsTriggered")}
+              description={t(
+                "monitoring.budgetThresholdNotificationsAppearHere",
+              )}
             />
           )}
         </article>
@@ -2124,40 +2251,42 @@ export function HealthPage({
           <div className="table-toolbar">
             <SearchInput
               id="filter-audit"
-              label="Filter audit log"
-              placeholder="Filter actor, action, target…"
+              label={t("monitoring.filterAuditLog")}
+              placeholder={t("monitoring.filterActorActionTarget")}
               value={auditFilter}
               onChange={setAuditFilter}
             />
-            <Badge>{filteredAudit.length} events</Badge>
+            <Badge>
+              {t("monitoring.events", { count: filteredAudit.length })}
+            </Badge>
           </div>
           {subBusy ? (
             <div className="surface-pad">
               <p className="caption" role="status">
-                Loading audit log…
+                {t("monitoring.loadingAuditLog")}
               </p>
             </div>
           ) : filteredAudit.length === 0 ? (
             <EmptyState
-              title="No audit entries"
-              description="Management actions in this workspace will appear in this audit trail."
+              title={t("monitoring.noAuditEntries")}
+              description={t("monitoring.managementActionsInThisWorkspace")}
             />
           ) : (
             <div
               className="scroll"
               tabIndex={0}
               role="region"
-              aria-label="Audit log table"
+              aria-label={t("monitoring.auditLogTable")}
             >
               <table>
                 <thead>
                   <tr>
-                    <th>Time</th>
-                    <th>Actor</th>
-                    <th>Action</th>
-                    <th>Target</th>
-                    <th>Outcome</th>
-                    <th>Request ID</th>
+                    <th>{t("monitoring.time")}</th>
+                    <th>{t("common.actor")}</th>
+                    <th>{t("monitoring.action")}</th>
+                    <th>{t("monitoring.target")}</th>
+                    <th>{t("monitoring.outcome")}</th>
+                    <th>{t("monitoring.requestId")}</th>
                   </tr>
                 </thead>
                 <tbody>

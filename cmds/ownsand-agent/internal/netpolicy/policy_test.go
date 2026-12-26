@@ -437,3 +437,39 @@ func TestParseProcIPv6Route(t *testing.T) {
 		t.Fatalf("v6 routes %v %v", routes, err)
 	}
 }
+
+// An incomplete or invalid record fails the whole read: the valid record next
+// to it must not become the route inventory.
+func TestParseProcIPv6RouteRejectsUnparsableRecords(t *testing.T) {
+	const (
+		dst   = "20010db8000100000000000000000000"
+		tail  = " 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001"
+		valid = dst + " 40" + tail + "     eth0\n"
+	)
+	for name, record := range map[string]string{
+		"destination only":       dst,
+		"truncated":              dst + " 40 00000000000000000000000000000000",
+		"no device":              dst + " 40" + tail,
+		"extra field":            dst + " 40" + tail + " eth0 x",
+		"short destination":      "20010db8 40" + tail + " eth0",
+		"non-hex destination":    strings.Repeat("z", 32) + " 40" + tail + " eth0",
+		"non-hex length":         dst + " zz" + tail + " eth0",
+		"length above 128":       dst + " 81" + tail + " eth0",
+		"invalid loopback route": dst + " ff" + tail + " lo",
+	} {
+		t.Run(name, func(t *testing.T) {
+			routes, err := ParseProcIPv6Route(strings.NewReader(valid + record + "\n"))
+			if err == nil || routes != nil {
+				t.Fatalf("ParseProcIPv6Route = %v, %v, want no routes and an error", routes, err)
+			}
+		})
+	}
+}
+
+func TestParseProcIPv6RouteAcceptsEmptyInput(t *testing.T) {
+	for _, in := range []string{"", "\n"} {
+		if routes, err := ParseProcIPv6Route(strings.NewReader(in)); err != nil || len(routes) != 0 {
+			t.Fatalf("ParseProcIPv6Route(%q) = %v, %v", in, routes, err)
+		}
+	}
+}

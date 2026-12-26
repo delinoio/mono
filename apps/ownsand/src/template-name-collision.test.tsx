@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import { createClient, type Transport } from "@connectrpc/connect";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import {
@@ -45,20 +52,42 @@ function recordingTransport() {
   return { transport, deleted };
 }
 
-async function renderTemplates(names: string[]) {
+/**
+ * Creates one template per name. A mock ID comes from the clock, a counter and
+ * random bytes, and its abbreviation keeps only the start of the timestamp and
+ * the last random bytes. So the clock is fixed and `lastIdByte` chooses the end
+ * of each abbreviation: the abbreviations are then the same on every run.
+ */
+async function renderTemplates(names: string[], lastIdBytes: number[]) {
   const { transport, deleted } = recordingTransport();
   const client = createClient(SnapshotService, transport);
   const ids: string[] = [];
-  for (const name of names) {
-    ids.push(
-      (
-        await client.createTemplate({
-          organizationId: MOCK_IDS.acme,
-          snapshotId: MOCK_IDS.snapshot,
-          name,
-        })
-      ).template!.templateId,
-    );
+  const clock = rs.spyOn(Date, "now").mockReturnValue(Date.now());
+  let lastIdByte = 0;
+  const random = rs
+    .spyOn(crypto, "getRandomValues")
+    .mockImplementation(<T,>(array: T): T => {
+      const bytes = array as Uint8Array;
+      bytes.fill(0);
+      bytes[bytes.length - 1] = lastIdByte;
+      return array;
+    });
+  try {
+    for (const [i, name] of names.entries()) {
+      lastIdByte = lastIdBytes[i]!;
+      ids.push(
+        (
+          await client.createTemplate({
+            organizationId: MOCK_IDS.acme,
+            snapshotId: MOCK_IDS.snapshot,
+            name,
+          })
+        ).template!.templateId,
+      );
+    }
+  } finally {
+    random.mockRestore();
+    clock.mockRestore();
   }
   renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots?tab=templates`, {
     transport,
@@ -72,99 +101,119 @@ const templateRows = () =>
   within(screen.getByRole("list", { name: "Templates" })).getAllByRole(
     "listitem",
   );
-const rowOf = (templateId: string) =>
-  templateRows().find((row) =>
-    row.querySelector(`code[title="${templateId}"]`),
-  )!;
+/** The row that shows `label` as its template ID, the last ID of a row. */
+const rowOf = (label: string) =>
+  templateRows().find(
+    (row) => [...row.querySelectorAll("code")].at(-1)?.textContent === label,
+  );
 
-describe("templates whose names look the same", () => {
-  test("each row shows its template id and each Delete names its template", async () => {
+describe.each([
+  { abbreviations: "distinct", lastIdBytes: [1, 2] },
+  { abbreviations: "matching", lastIdBytes: [0, 0] },
+])(
+  "templates whose names look the same, with $abbreviations ID abbreviations",
+  ({ abbreviations, lastIdBytes }) => {
     // The two names differ only in the length of the space run, which the
     // rendered row collapses.
-    const { ids } = await renderTemplates(["Base image", "Base  image"]);
-    const snapshotShort = shortIdText(MOCK_IDS.snapshot);
-    const buttons: string[] = [];
-    for (const id of ids) {
-      const row = rowOf(id);
-      expect(row).toBeTruthy();
-      expect(row.textContent).toContain("Template");
-      expect(within(row).getByText(shortIdText(id))).toBeTruthy();
-      const button = within(row).getByRole("button", { name: /^Delete/ });
-      expect(button.textContent).toBe("Delete");
-      const name = button.getAttribute("aria-label")!;
-      expect(name.startsWith("Delete")).toBe(true);
-      expect(name).toContain(shortIdText(id));
-      expect(name.endsWith(`from snapshot ${snapshotShort}`)).toBe(true);
-      buttons.push(name);
+    async function renderColliding() {
+      const { ids, deleted } = await renderTemplates(
+        ["Base image", "Base  image"],
+        lastIdBytes,
+      );
+      const [first, second] = ids as [string, string];
+      expect(first).not.toBe(second);
+      expect(shortIdText(first) === shortIdText(second)).toBe(
+        abbreviations === "matching",
+      );
+      // Rows that share an abbreviation show their full IDs.
+      const labels = (
+        abbreviations === "matching" ? ids : ids.map(shortIdText)
+      ) as [string, string];
+      return { ids: [first, second] as const, labels, deleted };
     }
-    expect(new Set(buttons).size).toBe(2);
-  });
 
-  test("the confirmation names the selected template and deletes only it", async () => {
-    const { ids, deleted } = await renderTemplates([
-      "Base image",
-      "Base  image",
-    ]);
-    const [first, second] = ids as [string, string];
-    const deleteButtonOf = (id: string) =>
-      within(rowOf(id)).getByRole("button", { name: /^Delete/ });
-
-    // Cancel and Escape send no request.
-    await press(deleteButtonOf(second));
-    let dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain(`(${shortIdText(second)})`);
-    expect(dialog.textContent).not.toContain(`(${shortIdText(first)})`);
-    await press(within(dialog).getByRole("button", { name: "Cancel" }));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    await press(deleteButtonOf(first));
-    dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain(`(${shortIdText(first)})`);
-    await act(async () => {
-      fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+    test("each row shows its template id and each Delete names its template", async () => {
+      const { labels } = await renderColliding();
+      const snapshotShort = shortIdText(MOCK_IDS.snapshot);
+      for (const label of labels) {
+        const row = rowOf(label)!;
+        expect(row).toBeTruthy();
+        expect(row.textContent).toContain(`Template ${label}`);
+        const button = within(row).getByRole("button", { name: /^Delete/ });
+        expect(button.textContent).toBe("Delete");
+        const name = button.getAttribute("aria-label")!;
+        expect(name.startsWith("Delete")).toBe(true);
+        expect(name).toContain(`(${label})`);
+        expect(name.endsWith(`from snapshot ${snapshotShort}`)).toBe(true);
+      }
     });
-    await settle(60);
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(deleted).toEqual([]);
 
-    // Confirming deletes only the selected template; the other template and
-    // the snapshot remain.
-    await press(deleteButtonOf(second));
-    dialog = await screen.findByRole("alertdialog");
-    // The accessible name of the dialog is its visible title.
-    const title = dialog.getAttribute("aria-labelledby");
-    expect(title).toBeTruthy();
-    expect(document.getElementById(title!)?.textContent).toContain(
-      `(${shortIdText(second)})`,
-    );
-    await press(
-      within(dialog).getByRole("button", { name: "Delete template" }),
-    );
-    expect(deleted).toEqual([second]);
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(
-      templateRows().some((row) =>
-        row.querySelector(`code[title="${second}"]`),
-      ),
-    ).toBe(false);
-    // The other template remains. Its name is unique now, so its row drops
-    // the template id and keeps the plain wording.
-    const remaining = templateRows().filter(
-      (row) => row.querySelector(".list-title")?.textContent === "Base image",
-    );
-    expect(remaining).toHaveLength(1);
-    expect(remaining[0]!.textContent).not.toContain("Template ");
-    await act(async () => {
-      fireEvent.click(screen.getByRole("radio", { name: /^Snapshots \(/ }));
+    test("the confirmation names the selected template and deletes only it", async () => {
+      const {
+        ids: [, secondId],
+        labels: [first, second],
+        deleted,
+      } = await renderColliding();
+      const deleteButtonOf = (label: string) =>
+        within(rowOf(label)!).getByRole("button", { name: /^Delete/ });
+
+      // Cancel and Escape send no request.
+      await press(deleteButtonOf(second));
+      let dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent).toContain(`(${second})`);
+      expect(dialog.textContent).not.toContain(`(${first})`);
+      await press(within(dialog).getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      await press(deleteButtonOf(first));
+      dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent).toContain(`(${first})`);
+      await act(async () => {
+        fireEvent.keyDown(document.activeElement as Element, {
+          key: "Escape",
+        });
+      });
+      await settle(60);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(deleted).toEqual([]);
+
+      // Confirming deletes only the selected template; the other template and
+      // the snapshot remain.
+      await press(deleteButtonOf(second));
+      dialog = await screen.findByRole("alertdialog");
+      // The accessible name of the dialog is its visible title.
+      const title = dialog.getAttribute("aria-labelledby");
+      expect(title).toBeTruthy();
+      expect(document.getElementById(title!)?.textContent).toContain(
+        `(${second})`,
+      );
+      await press(
+        within(dialog).getByRole("button", { name: "Delete template" }),
+      );
+      expect(deleted).toEqual([secondId]);
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(rowOf(second)).toBeUndefined();
+      // The other template remains. Its name is unique now, so its row drops
+      // the template id and keeps the plain wording.
+      const remaining = templateRows().filter(
+        (row) => row.querySelector(".list-title")?.textContent === "Base image",
+      );
+      expect(remaining).toHaveLength(1);
+      expect(remaining[0]!.textContent).not.toContain("Template ");
+      await act(async () => {
+        fireEvent.click(screen.getByRole("radio", { name: /^Snapshots \(/ }));
+      });
+      expect(
+        within(
+          await screen.findByRole("list", { name: "Snapshots" }),
+        ).getByText(shortIdText(MOCK_IDS.snapshot)),
+      ).toBeTruthy();
     });
-    expect(
-      within(await screen.findByRole("list", { name: "Snapshots" })).getByText(
-        shortIdText(MOCK_IDS.snapshot),
-      ),
-    ).toBeTruthy();
-  });
+  },
+);
 
+describe("templates whose names differ", () => {
   test("ordinary distinct names keep the current wording", async () => {
-    await renderTemplates(["Base image", "Other image"]);
+    await renderTemplates(["Base image", "Other image"], [1, 2]);
     const snapshotShort = shortIdText(MOCK_IDS.snapshot);
     const names = within(screen.getByRole("list", { name: "Templates" }))
       .getAllByRole("button", { name: /^Delete/ })

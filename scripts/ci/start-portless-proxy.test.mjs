@@ -21,6 +21,10 @@ import {
 } from "./fixture-portless-probe.mjs";
 import { createPsFixture } from "./fixture-portless-ps.mjs";
 
+// Preflight ignores state that a group can write to. Keep the fixture
+// directories private where the developer's umask is 0002.
+process.umask(0o022);
+
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const preflight = join(root, "scripts", "dev", "start-portless-proxy.mjs");
 
@@ -112,7 +116,14 @@ function recordProxy(dir, version) {
   );
   writeFileSync(cli, "");
   recordProxyPid(dir);
-  return { pid: proxyPid, command: `node ${cli} proxy start --foreground` };
+  // The proxy writes its log, which shows that the state directory owns it.
+  const proxyLog = join(dir, "state", "proxy.log");
+  writeFileSync(proxyLog, "");
+  return {
+    pid: proxyPid,
+    command: `node ${cli} proxy start --foreground`,
+    proxyLog,
+  };
 }
 
 function run(dir, env = {}, psOptions) {

@@ -17,8 +17,11 @@ import { AuthMode, type ConsoleConfig } from "./config.ts";
 import { createMockTransport, MOCK_USER } from "./mock/mock-api.ts";
 import { QueryClientTracker } from "./query-client-teardown.ts";
 
-/** Testing Library's timeout when a query or wait has no timeout option. */
-export const DEFAULT_WAIT_MS = 1_000;
+/**
+ * Testing Library's timeout when a query or wait has no timeout option, as
+ * `testing/setup.ts` configures it.
+ */
+export const DEFAULT_WAIT_MS = 10_000;
 
 /** Add this allowance for setup and actions to the longest sequence of waits. */
 export const TEST_SETUP_MS = 5_000;
@@ -128,17 +131,11 @@ export function renderConsole(
 }
 
 /**
- * The English accessible name of the billing usage table for the UTC month
- * that contains `nowMs`; the mock API reports that month as `monthStart`.
+ * Matches the English accessible name of the billing usage table for any UTC
+ * month. The name follows the month of the shown response, so a name that a
+ * test computes from the host clock is wrong after a month boundary.
  */
-export function usageTableName(nowMs: number = Date.now()): string {
-  const month = new Date(nowMs).toLocaleDateString("en", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  return `Usage in ${month} (UTC)`;
-}
+export const USAGE_TABLE_NAME = /^Usage in [A-Z][a-z]+ \d{4} \(UTC\)$/;
 
 /** Lets pending promises and timers run inside `act`. */
 export async function settle(ms = 30) {

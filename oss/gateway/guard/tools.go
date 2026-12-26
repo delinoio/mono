@@ -83,6 +83,12 @@ func (g *inspector) checkTools(obj map[string]any) error {
 		if err := g.tool(text(obj, "name"), "custom"); err != nil {
 			return err
 		}
+	case "mcp_tool_use":
+		// Anthropic reports MCP connector calls with this type. They have the
+		// tool type of the Responses mcp_call item.
+		if err := g.tool(text(obj, "name"), "mcp"); err != nil {
+			return err
+		}
 	case "executable_code":
 		if err := g.tool("codeExecution", "codeExecution"); err != nil {
 			return err
@@ -152,7 +158,7 @@ func (g *inspector) checkTools(obj map[string]any) error {
 func toolEnvelope(parent map[string]any, key string) bool {
 	switch key {
 	case "input":
-		return parent["type"] != "tool_use" && parent["type"] != "server_tool_use"
+		return parent["type"] != "tool_use" && parent["type"] != "server_tool_use" && parent["type"] != "mcp_tool_use"
 	case "output":
 		return parent["type"] != "function_call_output" && parent["type"] != "custom_tool_call_output"
 	case "content":

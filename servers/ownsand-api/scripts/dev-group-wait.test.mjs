@@ -93,50 +93,33 @@ test("waitForGroupGone keeps polling after another error code", async () => {
   assert.equal(probes, 3);
 });
 
-test("waitForGroupGone ignores a forward wall-clock jump", async () => {
-  const clock = fakeClock();
-  const realNow = Date.now;
-  let probes = 0;
-  // A wall clock that jumps forward by an hour on the first probe. The wait
-  // reads only the injected monotonic clock, so it must still run the whole
-  // grace period.
-  Date.now = () => realNow() + 3_600_000;
-  try {
+// These cases do not inject `now`, so the wait reads its default clock. The test
+// simulates both host clocks: `sleep` advances them together, and only the wall
+// clock steps by an hour on the first probe. A forward step would cut a
+// wall-clock deadline short, and a backward step would extend it.
+for (const [direction, stepMs] of [
+  ["forward", 3_600_000],
+  ["backward", -3_600_000],
+]) {
+  test(`waitForGroupGone ignores a ${direction} wall-clock jump`, async (t) => {
+    const clock = fakeClock();
+    const startMs = clock.time;
+    let wallStepMs = 0;
+    t.mock.method(performance, "now", () => clock.time);
+    t.mock.method(Date, "now", () => clock.time + wallStepMs);
+    let probes = 0;
     await waitForGroupGone(4321, {
-      ...clock,
-      ...liveGroup,
+      sleep: clock.sleep,
       ...liveGroup,
       kill: () => {
         probes += 1;
+        wallStepMs = stepMs;
       },
     });
-  } finally {
-    Date.now = realNow;
-  }
-  assert.equal(probes, GraceMs / PollMs);
-});
-
-test("waitForGroupGone ignores a backward wall-clock jump", async () => {
-  const clock = fakeClock();
-  const realNow = Date.now;
-  let probes = 0;
-  // A wall clock that steps back by an hour would extend a Date.now deadline.
-  Date.now = () => realNow() - 3_600_000;
-  try {
-    await waitForGroupGone(4321, {
-      ...clock,
-      ...liveGroup,
-      ...liveGroup,
-      kill: () => {
-        probes += 1;
-      },
-    });
-  } finally {
-    Date.now = realNow;
-  }
-  assert.equal(probes, GraceMs / PollMs);
-  assert.equal(clock.time, 1000 + GraceMs);
-});
+    assert.equal(probes, GraceMs / PollMs);
+    assert.equal(clock.time, startMs + GraceMs);
+  });
+}
 
 // Linux build group wait with a process table. The tests drive
 // `waitForGroupGone` with a simulated clock, group probe and process table, so
@@ -281,6 +264,41 @@ test("the group wait gives each inspection only the time left before its deadlin
   assert.ok(sim.inspections.every((ms) => ms >= 1 && ms <= ProbeTimeoutMs));
   const last = sim.inspections.at(-1);
   assert.equal(last, ProbeGroupPollMs);
+});
+
+test("the group wait requests no delay past its deadline after a slow inspection", async () => {
+  for (const [leftMs, failure] of [
+    [0, null],
+    [
+      0,
+      Object.assign(new Error("spawnSync ps ETIMEDOUT"), { code: "ETIMEDOUT" }),
+    ],
+    [20, null],
+  ]) {
+    let timeMs = 1_000;
+    const sleeps = [];
+    await waitForGroupGone(ProbeGroupId, {
+      platform: "linux",
+      now: () => timeMs,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        timeMs += ms;
+      },
+      kill: () => {},
+      // Each inspection takes its whole budget. The final one, whose budget is
+      // the time left, leaves `leftMs` of the grace period.
+      listProcesses: (budgetMs) => {
+        timeMs += budgetMs < ProbeTimeoutMs ? budgetMs - leftMs : budgetMs;
+        if (failure) throw failure;
+        return processRows([902, ProbeGroupId, "S"]);
+      },
+    });
+    assert.deepEqual(sleeps, [
+      ...Array(9).fill(ProbeGroupPollMs),
+      ...(leftMs ? [leftMs] : []),
+    ]);
+    assert.equal(timeMs, 1_000 + ProbeGroupGraceMs);
+  }
 });
 
 // Process groups exist on POSIX only; the launcher starts no supervisor on Windows.

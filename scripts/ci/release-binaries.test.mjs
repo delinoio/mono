@@ -129,7 +129,7 @@ case "$1" in
       shift
     done
     # The release manifest tool: a copy of its stub, so later steps can run it.
-    if [[ "$out" == */tools/release-manifest ]]; then
+    if [[ "$out" == */release-manifest ]]; then
       cp "$STUB_DIR/bin/release-manifest" "$out"
       exit 0
     fi
@@ -448,16 +448,9 @@ const appleEnv = {
   APPLE_NOTARY_API_ISSUER_ID: "issuer",
 };
 
-function assertManifestToolBuild(result, out) {
+function assertManifestToolBuild(result, tool) {
   const pkg = "./cmds/ownsand-agent/release-manifest";
-  const expected = [
-    "build",
-    "-trimpath",
-    "-buildvcs=false",
-    "-o",
-    join(out, "tools/release-manifest"),
-    pkg,
-  ];
+  const expected = ["build", "-trimpath", "-buildvcs=false", "-o", tool, pkg];
   const builds = loggedArgs(result, "go", "build").filter(
     (args) => args.at(-1) === pkg,
   );
@@ -484,7 +477,7 @@ test(
       RELEASE_MANIFEST_TOOL: "",
     });
     assert.equal(result.status, 0, result.stderr);
-    assertManifestToolBuild(result, out);
+    assertManifestToolBuild(result, join(out, "tools/release-manifest"));
     // The agent has an update manifest, so the build checks the built-in keys.
     assert.match(result.log, /^release-manifest check-keys$/m);
     assert.ok(
@@ -574,9 +567,9 @@ test(
     const out = join(f.dir, "out");
     const result = f.run(["build", "cross", out], { STUB_NO_KEYS: "1" }, [cli]);
     assert.equal(result.status, 0, result.stderr);
-    assert.doesNotMatch(result.log, /check-keys/);
-    // The publish job downloads the tool for every binary release.
-    assertManifestToolBuild(result, out);
+    // The publish job builds its own copy of the tool, so this job needs it
+    // only for the key check.
+    assert.doesNotMatch(result.log, /check-keys|release-manifest/);
   },
 );
 
@@ -1828,6 +1821,7 @@ function tagApi(
     targetType = "commit",
     targetSha = `${targetType}-${tag}`,
     parent = sha,
+    mergedParents = [],
   } = {},
 ) {
   const api = join(f.dir, "gh-api");
@@ -1843,7 +1837,9 @@ function tagApi(
   if (targetType === "commit" && targetSha) {
     write(
       file(`repos/owner/repo/commits/${targetSha}`),
-      JSON.stringify({ parents: [{ sha: parent }] }),
+      JSON.stringify({
+        parents: [parent, ...mergedParents].map((sha) => ({ sha })),
+      }),
     );
   }
 }
@@ -2367,7 +2363,7 @@ exec ${JSON.stringify(realJq)} "$@"
 );
 
 test(
-  "github-releases rejects a missing, lightweight or foreign tag",
+  "github-releases rejects a missing, lightweight, foreign or merge tag",
   { skip },
   async (t) => {
     for (const [label, setup, message] of [
@@ -2380,6 +2376,12 @@ test(
       [
         "foreign",
         (f) => tagApi(f, "ownsand-agent@0.1.0", { parent: "d".repeat(40) }),
+        /is not on the version commit of the deployed revision/,
+      ],
+      [
+        "merge commit",
+        (f) =>
+          tagApi(f, "ownsand-agent@0.1.0", { mergedParents: ["d".repeat(40)] }),
         /is not on the version commit of the deployed revision/,
       ],
     ]) {
@@ -2561,7 +2563,7 @@ test(
 );
 
 test(
-  "the manifest steps use only the prebuilt tool and never compile",
+  "the manifest steps use only the built tool and never compile",
   { skip },
   async (t) => {
     const steps = (dir) => [
@@ -2583,25 +2585,12 @@ test(
           assert.notEqual(result.status, 0, args[0]);
           assert.match(
             result.stderr,
-            /RELEASE_MANIFEST_TOOL is not the release manifest tool that build cross built/,
+            /RELEASE_MANIFEST_TOOL is not the release manifest tool that build-manifest-tool built/,
           );
           assert.doesNotMatch(result.log, /^go /m);
         }
       });
     }
-    await t.test("downloaded without its executable bit", (t) => {
-      const f = fixture(t);
-      const dir = join(f.dir, "manifests");
-      const tool = join(f.dir, "artifacts/tools/release-manifest");
-      write(tool, readFileSync(join(f.dir, "bin/release-manifest"), "utf8"));
-      chmodSync(tool, 0o644);
-      const result = f.run(["prepare-manifests", dir, join(f.dir, "assets")], {
-        RELEASE_MANIFEST_TOOL: tool,
-      });
-      assert.equal(result.status, 0, result.stderr);
-      assert.match(result.log, /^release-manifest add-release /m);
-      assert.doesNotMatch(result.log, /^go /m);
-    });
   },
 );
 
@@ -3164,7 +3153,6 @@ function artifactStore() {
       assert.equal(name, expectedName);
       // Each producer must upload the directory that its build step fills.
       const expectedPaths = {
-        manifest_tool_artifact_id: "binaries/tools",
         release_artifact_id: "binaries/release",
         unsigned_darwin_artifact_id: "binaries/darwin",
         signed_darwin_artifact_id: "signed",
@@ -3235,20 +3223,12 @@ test("binary artifact retries select only successful producer outputs", async (t
   const cgoJob = "build-macos-binaries";
   const signJob = "sign-macos-binaries";
   const unsigned = "unsigned_darwin_artifact_id";
-  const manifest = "manifest_tool_artifact_id";
   const release = "release_artifact_id";
   const signed = "signed_darwin_artifact_id";
   const attempt = "${{ github.run_attempt }}";
   const prefix = "binaries-unsigned-darwin-${{ needs.plan.outputs.sha }}";
   const macArm = "ownsand-agent/ownsand-agent-darwin-arm64";
   const macAmd = "ownsand-cli/ownsand-darwin-amd64";
-  const failedTool = store.upload(
-    crossJob,
-    manifest,
-    `release-manifest-tool-${attempt}`,
-    1,
-    { "release-manifest": "partial attempt" },
-  );
   assert.throws(
     () =>
       store.upload(
@@ -3264,17 +3244,9 @@ test("binary artifact retries select only successful producer outputs", async (t
   const cgoId = store.upload(cgoJob, unsigned, `${prefix}-cgo-${attempt}`, 1, {
     [macArm]: "cgo",
   });
-  const toolFiles = { "release-manifest": "retry tool" };
   const releaseFiles = { "sandrun-cli/sandrun-linux-amd64": "retry archive" };
   const crossFiles = { [macAmd]: "retry cross" };
   const cross = {
-    [manifest]: store.upload(
-      crossJob,
-      manifest,
-      `release-manifest-tool-${attempt}`,
-      2,
-      toolFiles,
-    ),
     [release]: store.upload(
       crossJob,
       release,
@@ -3290,7 +3262,6 @@ test("binary artifact retries select only successful producer outputs", async (t
       crossFiles,
     ),
   };
-  assert.notEqual(cross[manifest], failedTool);
   assert.equal(
     store.upload(crossJob, unsigned, `${prefix}-cross-${attempt}`, 3, null),
     "",
@@ -3341,7 +3312,7 @@ test("binary artifact retries select only successful producer outputs", async (t
     step.startsWith("uses: actions/download-artifact@"),
   );
   const artifactDir = "${{ runner.temp }}/artifacts";
-  const destinations = ["tools", "release", "signed"];
+  const destinations = ["release", "signed"];
   // The publish job downloads each artifact in an independent step, so pair
   // every step with its destination directory and never with its position.
   const downloadsByDestination = (steps) => {
@@ -3365,33 +3336,25 @@ test("binary artifact retries select only successful producer outputs", async (t
   // Controls: the pairing follows destinations, not step order or the number of
   // steps, and it fails when a step is missing, repeated or fed by the wrong
   // producer output.
-  const [toolsStep, releaseStep, signedStep] = destinations.map(
+  const [releaseStep, signedStep] = destinations.map(
     (destination) => byDestination[destination],
   );
   assert.deepEqual(
-    downloadsByDestination([releaseStep, toolsStep, signedStep]),
+    downloadsByDestination([signedStep, releaseStep]),
     byDestination,
   );
-  assert.deepEqual(
-    downloadsByDestination([signedStep, releaseStep, toolsStep]),
-    byDestination,
-  );
+  assert.throws(() => downloadsByDestination([releaseStep]), /1 !== 2/);
   assert.throws(
-    () => downloadsByDestination([toolsStep, releaseStep]),
-    /2 !== 3/,
-  );
-  assert.throws(
-    () => downloadsByDestination([toolsStep, toolsStep, releaseStep]),
-    /exactly one download step must write tools/,
-  );
-  assert.throws(
-    () => downloadsByDestination([toolsStep, releaseStep, releaseStep]),
+    () => downloadsByDestination([releaseStep, releaseStep]),
     /exactly one download step must write release/,
   );
   assert.throws(
-    () =>
-      downloadsByDestination([toolsStep, releaseStep, signedStep, signedStep]),
-    /4 !== 3/,
+    () => downloadsByDestination([signedStep, signedStep]),
+    /exactly one download step must write release/,
+  );
+  assert.throws(
+    () => downloadsByDestination([releaseStep, signedStep, signedStep]),
+    /3 !== 2/,
   );
 
   for (const { id, files } of signedArtifacts) {
@@ -3414,34 +3377,26 @@ test("binary artifact retries select only successful producer outputs", async (t
     // Publication-only retries reuse the IDs from the successful producers.
     for (const ageInDays of [0, 8, 29]) {
       assert.deepEqual(publishInputs(byDestination, ageInDays), [
-        toolFiles,
         releaseFiles,
         files,
       ]);
       // Reordered descriptors select the same producer for each destination.
-      const swapped = downloadsByDestination([
-        releaseStep,
-        toolsStep,
-        signedStep,
-      ]);
+      const swapped = downloadsByDestination([signedStep, releaseStep]);
       assert.deepEqual(publishInputs(swapped, ageInDays), [
-        toolFiles,
         releaseFiles,
         files,
       ]);
       // A destination fed by another destination's producer output fails.
       const crossed = {
         ...byDestination,
-        tools: toolsStep.replace(manifest, release),
+        release: releaseStep.replace(release, unsigned),
       };
       assert.notDeepEqual(publishInputs(crossed, ageInDays), [
-        toolFiles,
         releaseFiles,
         files,
       ]);
     }
     for (const [destination, expiredId] of [
-      ["tools", cross[manifest]],
       ["release", cross[release]],
       ["signed", id],
     ]) {
@@ -3454,7 +3409,6 @@ test("binary artifact retries select only successful producer outputs", async (t
     delete publishNeeds[signJob];
     for (const ageInDays of [8, 29]) {
       assert.deepEqual(publishInputs(byDestination, ageInDays), [
-        toolFiles,
         releaseFiles,
         {},
       ]);
@@ -3541,6 +3495,60 @@ test("publish-binaries checks the signed manifest before it changes a release", 
     1,
   );
 });
+
+test("publish-binaries runs no file that another job built", () => {
+  const steps = publishSteps();
+  const index = (needle) => steps.findIndex((step) => step.includes(needle));
+  const tool = "$RUNNER_TEMP/manifest-tool/release-manifest";
+  const build = index(`release-binaries.sh build-manifest-tool "${tool}"`);
+  const firstDownload = index("actions/download-artifact@");
+  assert.ok(build >= 0 && build < firstDownload, "build before any download");
+  // The build step has no secret.
+  assert.doesNotMatch(steps[build], /secrets\./);
+  assert.match(deployJob("publish-binaries"), /uses: actions\/setup-go@/);
+  // Both manifest steps run that build, not a downloaded file.
+  const paths = steps.flatMap((step) =>
+    Array.from(
+      step.matchAll(/^ {10}RELEASE_MANIFEST_TOOL: (.+)$/gm),
+      ([, path]) => path,
+    ),
+  );
+  assert.deepEqual(
+    paths,
+    Array(2).fill("${{ runner.temp }}/manifest-tool/release-manifest"),
+  );
+  // Downloads stay in the artifact directory, apart from the built tool, and
+  // the build job uploads no program for this job.
+  for (const step of steps) {
+    if (step.startsWith("uses: actions/download-artifact@")) {
+      assert.match(
+        step,
+        /^ {10}path: \$\{\{ runner\.temp \}\}\/artifacts\/(release|signed)$/m,
+      );
+    }
+  }
+  assert.doesNotMatch(
+    deployJob("build-binaries"),
+    /manifest.tool|binaries\/tools/,
+  );
+});
+
+test(
+  "build-manifest-tool compiles the checkout without a module download",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const tool = join(f.dir, "manifest-tool/release-manifest");
+    const result = f.run(["build-manifest-tool", tool], {
+      BINARIES: undefined,
+      RELEASE_MANIFEST_TOOL: "",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assertManifestToolBuild(result, tool);
+    assert.equal(existsSync(tool), true);
+    assert.equal(result.log.match(/^go /gm).length, 1);
+  },
+);
 
 test("publish-binaries hydrates Git LFS license files in its checkout", () => {
   const [checkout] = publishSteps();

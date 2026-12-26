@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(values map[string]string) func(string) (string, bool) {
@@ -477,6 +478,8 @@ func TestLoadSTUNURLs(t *testing.T) {
 		{"bracketed hostname", "stun:[localhost]:3478", false},
 		{"bracketed IPv4", "stun:[127.0.0.1]:3478", false},
 		{"invalid IPv6", "stun:[::g]:3478", false},
+		{"unclosed bracket", "stun:[::1", false},
+		{"bracketed IPv6 with empty port", "stun:[::1]:", false},
 		{"IPv6 with zone", "stun:[fe80::1%eth0]:3478", false},
 		{"path after host", "stun:stun.example.test/ice", false},
 		{"trailing slash", "stun:stun.example.test/", false},
@@ -520,6 +523,42 @@ func TestLoadSTUNURLs(t *testing.T) {
 			}
 			if want := EnvSTUNURLs + " must list stun: URLs with a host and no path"; err != nil && err.Error() != want {
 				t.Fatalf("error = %q, want %q (no URL echo)", err, want)
+			}
+		})
+	}
+}
+
+// TestLoadSTUNURLsRejectsTextAfterBracket covers a bracketed host that is
+// followed by neither ":port" nor the end of the URL. Pion recurses without end
+// on such a URL, so each Load runs with a deadline to keep the test run alive.
+func TestLoadSTUNURLsRejectsTextAfterBracket(t *testing.T) {
+	t.Parallel()
+
+	for _, urls := range []string{
+		"stun:[::1]x",
+		"stun:[a]b",
+		"stun:[::1]]",
+		"stun:[::1]x:3478",
+		"stun:ownsand-relay.api.delino.io:3478,stun:[::1]x",
+	} {
+		t.Run(urls, func(t *testing.T) {
+			t.Parallel()
+
+			v := minimal()
+			v[EnvSTUNURLs] = urls
+			result := make(chan error, 1)
+			go func() {
+				_, err := Load(env(v))
+				result <- err
+			}()
+			select {
+			case err := <-result:
+				const want = "STUN_URLS must list stun: URLs with a host and no path"
+				if err == nil || err.Error() != want {
+					t.Fatalf("Load(%q) error = %v, want %q", urls, err, want)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("Load(%q) did not return", urls)
 			}
 		})
 	}
@@ -577,6 +616,10 @@ func TestLoadRelayOrigin(t *testing.T) {
 		{"scheme", "wss://relay.example", ""},
 		{"no host", "https://", ""},
 		{"port out of range", "https://relay.example:65536", ""},
+		{"port zero", "https://relay.example:0", ""},
+		{"port zero with zeroes", "http://127.0.0.1:000", ""},
+		{"lowest port", "https://relay.example:1", "https://relay.example:1"},
+		{"highest port", "https://relay.example:65535", "https://relay.example:65535"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -584,8 +627,8 @@ func TestLoadRelayOrigin(t *testing.T) {
 			v[EnvRelayOrigin] = tc.value
 			cfg, err := Load(env(v))
 			if tc.want == "" {
-				if err == nil {
-					t.Fatalf("Load(%q) = %q, want an error", tc.value, cfg.RelayOrigin)
+				if err == nil || !strings.Contains(err.Error(), EnvRelayOrigin) {
+					t.Fatalf("Load(%q) = %q, %v; want an error that names %s", tc.value, cfg.RelayOrigin, err, EnvRelayOrigin)
 				}
 				return
 			}

@@ -255,7 +255,11 @@ export async function waitForGroupGone(
         // The inspection is unavailable: keep the conservative group check.
       }
     }
-    await sleep(GroupPollMs);
+    // The inspection can consume the rest of the grace period, so no delay may
+    // run past the deadline.
+    const remainingMs = deadline - now();
+    if (remainingMs <= 0) return;
+    await sleep(Math.min(GroupPollMs, remainingMs));
   }
 }
 

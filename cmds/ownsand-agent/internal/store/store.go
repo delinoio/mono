@@ -77,10 +77,11 @@ const (
 // ErrNotFound reports a missing record.
 var ErrNotFound = errors.New("store: record not found")
 
-// ErrUntrustedStateDir reports a state path that fails the Windows trust checks.
+// ErrUntrustedStateDir reports a state path that fails the trust checks of the
+// host operating system.
 var ErrUntrustedStateDir = errors.New("store: untrusted state path")
 
-// StatePathReason identifies why Windows rejected a state path.
+// StatePathReason identifies why the agent rejected a state path.
 type StatePathReason string
 
 const (
@@ -92,7 +93,8 @@ const (
 	StatePathVolumeRoot     StatePathReason = "volume root"
 )
 
-// StatePathError describes a rejected Windows state path.
+// StatePathError describes a rejected state path. OwnerSID is set only on
+// Windows.
 type StatePathError struct {
 	Path             string
 	Reason           StatePathReason
@@ -138,7 +140,8 @@ func OpenForRead(dir string) (*Store, error) {
 }
 
 // Open creates the state directory and its subdirectories and restricts the
-// directory to the service account: mode 0700 on Linux and macOS, and a
+// directory to the service account: mode 0700 on Linux and macOS, where the
+// effective user of the process must own each of these directories, and a
 // protected ACL for SYSTEM and Administrators on Windows.
 func Open(dir string) (*Store, error) {
 	if dir == "" {

@@ -16,6 +16,10 @@ import (
 // apiRequestTimeout bounds an API request that writes no guest memory.
 const apiRequestTimeout = 60 * time.Second
 
+// apiResponseLimit bounds the response body that the client reads. The answers
+// of the Firecracker API are far smaller.
+const apiResponseLimit = 1 << 16
+
 // apiClient calls the Firecracker API on its unix socket.
 type apiClient struct {
 	hc *http.Client
@@ -68,7 +72,9 @@ func (c *apiClient) request(ctx context.Context, method, path string, body, resu
 		return fmt.Errorf("fcrt: %s %s: %w", method, path, err)
 	}
 	defer resp.Body.Close()
-	data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	// One byte more than the limit shows whether the body ends within it: a
+	// reader that stops at the limit reports success for an unfinished body.
+	data, readErr := io.ReadAll(io.LimitReader(resp.Body, apiResponseLimit+1))
 	if resp.StatusCode/100 != 2 {
 		var f apiFault
 		_ = json.Unmarshal(data, &f)
@@ -80,6 +86,9 @@ func (c *apiClient) request(ctx context.Context, method, path string, body, resu
 	// must not count as an API that is ready.
 	if readErr != nil {
 		return fmt.Errorf("fcrt: %s %s: read response: %w", method, path, readErr)
+	}
+	if len(data) > apiResponseLimit {
+		return fmt.Errorf("fcrt: %s %s: response body exceeds %d bytes", method, path, apiResponseLimit)
 	}
 	if result != nil {
 		if err := json.Unmarshal(data, result); err != nil {

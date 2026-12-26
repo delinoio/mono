@@ -64,7 +64,10 @@ type execManager struct {
 	// still has a member.
 	groupPoll time.Duration
 	logger    *slog.Logger
-	wg        sync.WaitGroup
+	// records keeps the timeouts of running commands for a replacement
+	// helper. Nil on guests without that recovery.
+	records *execRecords
+	wg      sync.WaitGroup
 	// escalations tracks the pending SIGKILL goroutines, which outlive run.
 	escalations sync.WaitGroup
 	// escalationHooks are the clock and process-group operations of a
@@ -383,6 +386,13 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 	diagnostics := make(chan func(), 2)
 	defer close(diagnostics)
 
+	// The record lets a replacement helper enforce the timeout. It must
+	// describe the process before cmd.Wait reaps it.
+	var record *execRecord
+	if timed {
+		record = m.records.prepare(req.GetExecId(), cmd.Process.Pid, timeout.AsDuration(), logger)
+	}
+
 	var timedOut bool
 	var stopTimeout func() bool
 	var timersMu sync.Mutex
@@ -399,9 +409,12 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 				return
 			}
 			timedOut = true
+			// Recorded first, so that a helper that exits after SIGTERM
+			// leaves the pending SIGKILL to its replacement.
+			record.terminating()
 			report := tree.terminate()
 			if forceAfterTerminate {
-				m.escalate(cmd.Process, grace, poll, hooks, logger)
+				m.escalate(cmd.Process, grace, poll, hooks, logger, record.remove)
 			}
 			diagnostics <- func() {
 				logger.Info("exec timeout reached; terminating")
@@ -413,6 +426,15 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 				}
 			}
 		})
+	}
+	if record != nil {
+		// Written aside, so that a slow disk delays neither the timeout
+		// nor the events of the command.
+		m.wg.Add(1)
+		go func() {
+			defer m.wg.Done()
+			record.persist()
+		}()
 	}
 	go func() {
 		logger.Info("exec started", "pid", cmd.Process.Pid)
@@ -433,7 +455,12 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 	if stopTimeout != nil {
 		stopTimeout()
 	}
+	ended := !timedOut
 	timersMu.Unlock()
+	// After a timeout the pending SIGKILL retires the record instead.
+	if ended {
+		record.remove()
+	}
 	exited := &ownsandv1.ExecExited{TimedOut: timedOut, EndTime: timestamppb.New(m.now())}
 	if cmd.ProcessState == nil {
 		l.Finish(failedEvent(ownsandv1.ExecFailureReason_EXEC_FAILURE_REASON_OTHER, "process state unavailable"), m.now())
@@ -460,8 +487,8 @@ func (m *execManager) run(req *ownsandv1.ExecRequest, l *execlog.Log) {
 // therefore polls the group and ends as soon as it is empty, so that the
 // SIGKILL is never sent to a reused id after the original group is gone. A
 // pid reuse inside one poll interval remains theoretically possible, but a
-// reuse needs a full pid wrap-around.
-func (m *execManager) escalate(p *os.Process, grace, poll time.Duration, hooks escalationHooks, logger *slog.Logger) {
+// reuse needs a full pid wrap-around. done runs when the escalation ends.
+func (m *execManager) escalate(p *os.Process, grace, poll time.Duration, hooks escalationHooks, logger *slog.Logger, done func()) {
 	if poll <= 0 || poll > grace {
 		poll = grace
 	}
@@ -471,6 +498,7 @@ func (m *execManager) escalate(p *os.Process, grace, poll time.Duration, hooks e
 	m.escalations.Add(1)
 	go func() {
 		defer m.escalations.Done()
+		defer done()
 		deadline, stopDeadline := hooks.graceTimer(grace)
 		defer stopDeadline()
 		tick, stopPoll := hooks.pollTicker(poll)

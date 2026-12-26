@@ -3,6 +3,7 @@
 package bridge
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/credwatch"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
@@ -142,7 +144,8 @@ func credentialUpdates(events []*sandcrewv1.BridgeEvent) (revisions []uint64, ex
 }
 
 // TestCodexAuthJSONExitFlushesTheLastCredentialChange covers a refresh that
-// finishes right before the adapter exits, inside the watcher's quiet period.
+// finishes right before the adapter exits and that the watcher has not
+// published.
 func TestCodexAuthJSONExitFlushesTheLastCredentialChange(t *testing.T) {
 	t.Parallel()
 
@@ -222,14 +225,24 @@ func TestCodexAuthJSONExitFlushesTheLastCredentialChange(t *testing.T) {
 			t.Parallel()
 
 			h := newHarness(t, codexAuthJSON)
-			// Only the notification path and the first check run, and the
-			// quiet period (credwatch.Debounce) outlasts the adapter exit.
+			// Only the notification path and the first check run.
 			h.cfg.CredentialInterval = time.Hour
 			var diagnostics syncBuffer
 			h.cfg.Logger = slog.New(slog.NewJSONHandler(&diagnostics, nil))
 			authFile := filepath.Join(h.stateDir, "codex-home", "auth.json")
+			// A change that only the exit check must publish is written
+			// after the watcher stopped. A running watcher can publish it
+			// first: the adapter exit can take longer than the quiet period
+			// (credwatch.Debounce), and a late notification of an earlier
+			// write can end a quiet period right after this one.
+			stopWatching := stoppableCredentialWatcher(t, h)
 			if tt.before != nil {
-				h.agent.beforeExit = func() { tt.before(t, h, authFile) }
+				h.agent.beforeExit = func() {
+					if tt.flushed {
+						stopWatching()
+					}
+					tt.before(t, h, authFile)
+				}
 			}
 			h.run()
 			idle := h.waitIdle()
@@ -257,6 +270,35 @@ func TestCodexAuthJSONExitFlushesTheLastCredentialChange(t *testing.T) {
 			// checkLog fails when a credential_update entered the log.
 			h.checkLog()
 		})
+	}
+}
+
+// stoppableCredentialWatcher returns a function that stops the credential
+// watcher of h and waits until it can publish nothing more. The bridge sees
+// the watcher as running until it stops it itself, so its exit check runs.
+func stoppableCredentialWatcher(t *testing.T, h *harness) (stop func()) {
+	request, stopped := make(chan struct{}), make(chan struct{})
+	h.cfg.RunCredentialWatcher = func(ctx context.Context, w *credwatch.Watcher, handlers credwatch.Handlers) {
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() {
+			select {
+			case <-request:
+				cancel()
+			case <-runCtx.Done():
+			}
+		}()
+		w.Run(runCtx, handlers)
+		close(stopped)
+		<-ctx.Done()
+	}
+	return func() {
+		close(request)
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			t.Error("the credential watcher did not stop")
+		}
 	}
 }
 

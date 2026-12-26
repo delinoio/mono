@@ -22,6 +22,7 @@ import {
   type BillingMeterUsage,
   BillingPhase,
   type GetBillingStatusResponse,
+  type ListLinkableBillingAccountsResponse,
   BillingService,
 } from "@delino/ownsand-protos/v1/billing_pb";
 import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
@@ -427,9 +428,11 @@ function LinkBillingDialog({
   // The success toast follows an await, so it uses the language active then.
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
+  const transport = useTransport();
+  const accountsInput = { organizationId, pageSize: 200 };
   const accounts = useQuery(
     BillingService.method.listLinkableBillingAccounts,
-    open ? { organizationId, pageSize: 200 } : skipToken,
+    open ? accountsInput : skipToken,
   );
   const link = useMutation(BillingService.method.linkBillingAccount, {
     onSuccess: (_response, { organizationId }) => {
@@ -472,6 +475,16 @@ function LinkBillingDialog({
     setSelected(null);
   }
   if (!open && selectionMissing) setSelectionMissing(false);
+  // A refresh can reach the cache before the dialog renders its list, so the
+  // submit handler reads the latest result instead of the rendered one.
+  const latestAccounts = () =>
+    queryClient.getQueryState<ListLinkableBillingAccountsResponse>(
+      createQueryOptions(
+        BillingService.method.listLinkableBillingAccounts,
+        accountsInput,
+        { transport },
+      ).queryKey,
+    );
 
   useEffect(() => {
     if (!open) didFocusFirst.current = false;
@@ -592,7 +605,15 @@ function LinkBillingDialog({
       submitDisabled={!open || list === undefined || list.length === 0}
       onSubmit={async (opening) => {
         if (!open || !canSubmit()) return;
-        if (selectedId === undefined) {
+        const latest = latestAccounts();
+        // The next render replaces the options with the full error notice.
+        if (isTerminalError(latest?.error)) return;
+        if (
+          selectedId === undefined ||
+          !latest?.data?.billingAccounts.some(
+            (account) => account.billingAccountId === selectedId,
+          )
+        ) {
           setSelectionMissing(true);
           return;
         }

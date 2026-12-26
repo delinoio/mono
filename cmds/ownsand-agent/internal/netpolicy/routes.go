@@ -128,21 +128,31 @@ func ParseIPRouteShow(r io.Reader) ([]Route, error) {
 	return out, sc.Err()
 }
 
-// ParseProcIPv6Route parses /proc/net/ipv6_route.
+// procIPv6RouteFields is the number of fields of a /proc/net/ipv6_route line:
+// destination, destination length, source, source length, next hop, metric,
+// reference count, use count, flags and device.
+const procIPv6RouteFields = 10
+
+// ParseProcIPv6Route parses /proc/net/ipv6_route. A nonempty line that is
+// incomplete or does not name a valid IPv6 prefix is an error, because a
+// silently skipped route would leave its prefix open.
 func ParseProcIPv6Route(r io.Reader) ([]Route, error) {
 	var out []Route
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
-		if len(f) < 10 {
+		if len(f) == 0 {
 			continue
+		}
+		if len(f) != procIPv6RouteFields {
+			return nil, fmt.Errorf("netpolicy: ipv6 route line %q has %d fields, want %d", sc.Text(), len(f), procIPv6RouteFields)
 		}
 		raw, err := hex.DecodeString(f[0])
 		if err != nil || len(raw) != 16 {
 			return nil, fmt.Errorf("netpolicy: ipv6 route destination %q", f[0])
 		}
 		bits, err := strconv.ParseUint(f[1], 16, 8)
-		if err != nil {
+		if err != nil || bits > 128 {
 			return nil, fmt.Errorf("netpolicy: ipv6 route length %q", f[1])
 		}
 		iface := f[9]

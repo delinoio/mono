@@ -75,7 +75,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { allPagesKey, invalidateServices } from "./api.ts";
+import { allPagesKey, invalidateServices, uuidV7 } from "./api.ts";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { MAX_AUTH_JSON_BYTES } from "./components/credentials.tsx";
@@ -1307,6 +1307,7 @@ describe("session list", () => {
           label: "Held continuation",
           firstMessage: "hello",
           vendor: AgentVendor.CLAUDE_CODE,
+          clientRequestId: uuidV7(),
         });
       });
       // Control: the change is not delivered yet, so nothing reconciled.
@@ -1474,6 +1475,7 @@ describe("session list", () => {
           label: "Offline continuation",
           firstMessage: "hello",
           vendor: AgentVendor.CLAUDE_CODE,
+          clientRequestId: uuidV7(),
         });
       });
       await new Promise((resolve) => setTimeout(resolve, 50));

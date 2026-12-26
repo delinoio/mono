@@ -1,19 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
+import { language, type MessageKey, t } from "./i18n";
 import { display, isSecretKey, secretMask, type Values } from "./operations";
 
-const usd = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 6,
-});
+const formats = new Map<string, Intl.NumberFormat>();
 
-const usdShort = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 4,
-});
+/** A number format for the selected language. */
+function numberFormat(options?: Intl.NumberFormatOptions): Intl.NumberFormat {
+  const key = language() + JSON.stringify(options);
+  let format = formats.get(key);
+  if (!format) {
+    format = new Intl.NumberFormat(language(), options);
+    formats.set(key, format);
+  }
+  return format;
+}
+
+/** Formats an amount in US dollars. */
+export function formatUSD(
+  amount: number,
+  options: Intl.NumberFormatOptions,
+): string {
+  return numberFormat({
+    style: "currency",
+    currency: "USD",
+    ...options,
+  }).format(amount);
+}
 
 export enum BadgeTone {
   Neutral = "neutral",
@@ -30,35 +42,49 @@ export function isZeroTime(value: unknown): boolean {
 
 export function formatMicroUSD(value: unknown): string {
   if (typeof value !== "number" || Number.isNaN(value)) return "—";
-  return usd.format(value / 1_000_000);
+  return formatUSD(value / 1_000_000, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6,
+  });
 }
 
 export function formatNumber(value: unknown): string {
   if (typeof value !== "number" || Number.isNaN(value)) return "—";
-  return value.toLocaleString("en-US");
+  return numberFormat().format(value);
+}
+
+/** A number with a fixed count of decimals. */
+export function formatDecimal(value: number, digits: number): string {
+  return numberFormat({
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(value);
 }
 
 export function formatCompactTokens(value: unknown): string {
   if (typeof value !== "number" || Number.isNaN(value) || value <= 0)
     return "—";
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${Math.round(value / 1_000)}K`;
-  return String(value);
+  return numberFormat({
+    notation: "compact",
+    maximumFractionDigits: value >= 1_000_000 ? 1 : 0,
+  }).format(value);
 }
 
 export function formatPerMillionUSD(perToken: unknown): string {
   if (perToken == null || perToken === "") return "—";
   const parsed = Number(perToken);
   if (!Number.isFinite(parsed)) return String(perToken);
-  if (parsed === 0) return "$0.00";
-  return usdShort.format(parsed * 1_000_000);
+  return formatUSD(parsed * 1_000_000, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  });
 }
 
 export function formatDateTime(value: unknown): string {
   if (isZeroTime(value)) return "—";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(language(), {
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -70,39 +96,52 @@ export function formatDateShort(value: unknown): string {
   if (isZeroTime(value)) return "—";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(language(), {
     month: "short",
     day: "numeric",
   });
 }
 
-export function formatRelativeTime(value: unknown): string {
-  if (isZeroTime(value)) return "Never";
+/** `inline` gives the form for the middle of a sentence. */
+export function formatRelativeTime(value: unknown, inline = false): string {
+  if (isZeroTime(value)) return t("time.never");
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return String(value);
   const diffMs = Date.now() - date.getTime();
   const absSec = Math.round(Math.abs(diffMs) / 1000);
-  if (absSec < 60) return diffMs >= 0 ? "Just now" : "In <1m";
+  if (absSec < 60)
+    return diffMs < 0
+      ? t("time.withinMinute")
+      : t(inline ? "time.justNowInline" : "time.justNow");
   const mins = Math.round(absSec / 60);
-  if (mins < 60) return diffMs >= 0 ? `${mins}m ago` : `In ${mins}m`;
+  if (mins < 60)
+    return t(diffMs >= 0 ? "time.minutesAgo" : "time.inMinutes", {
+      count: mins,
+    });
   const hours = Math.round(mins / 60);
-  if (hours < 24) return diffMs >= 0 ? `${hours}h ago` : `In ${hours}h`;
+  if (hours < 24)
+    return t(diffMs >= 0 ? "time.hoursAgo" : "time.inHours", {
+      count: hours,
+    });
   const days = Math.round(hours / 24);
-  if (days < 30) return diffMs >= 0 ? `${days}d ago` : `In ${days}d`;
+  if (days < 30)
+    return t(diffMs >= 0 ? "time.daysAgo" : "time.inDays", {
+      count: days,
+    });
   return formatDateShort(value);
 }
 
 export function formatDuration(ms: unknown): string {
   if (typeof ms !== "number" || Number.isNaN(ms)) return "—";
-  if (ms >= 1000) return `${ms.toLocaleString("en-US")} ms`;
-  return `${Math.round(ms)} ms`;
+  if (ms >= 1000) return t("common.ms", { value: formatNumber(ms) });
+  return t("common.msValue", { ms: Math.round(ms) });
 }
 
 export function formatCell(key: string, value: unknown): string {
   if (value == null || value === "" || isZeroTime(value)) return "—";
   if (key === "MicroUSD" && typeof value === "number")
     return formatMicroUSD(value);
-  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "boolean") return t(value ? "common.yes" : "common.no");
   if (Array.isArray(value)) return String(value.length);
   if (typeof value === "object") return display(value);
   return String(value);
@@ -150,6 +189,20 @@ export function statusTone(status: string): BadgeTone {
     return BadgeTone.Accent;
   }
   return BadgeTone.Neutral;
+}
+
+const healthLabels: Record<string, MessageKey | undefined> = {
+  healthy: "health.healthy",
+  degraded: "health.degraded",
+  stale: "health.stale",
+  unhealthy: "health.unhealthy",
+  unknown: "health.unknown",
+};
+
+/** The name of a health state. A state that the console does not know stays as received. */
+export function healthLabel(health: string): string {
+  const label = healthLabels[health.toLowerCase()];
+  return label ? t(label) : health.charAt(0).toUpperCase() + health.slice(1);
 }
 
 export function redactValue<T>(value: T): T {

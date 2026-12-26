@@ -16,6 +16,9 @@ interface ColorKit {
   over(foreground: Rgba, background: Rgba): Rgba;
   stops(image: string): Rgba[];
   ratio(foreground: Rgba, background: Rgba): number;
+  // Product of the opacity of `element` and of every ancestor. Each of them
+  // composites its whole subtree.
+  opacityFrom(element: Element): number;
 }
 
 describe("home", () => {
@@ -1988,7 +1991,25 @@ describe("brand colors", () => {
           (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)
         );
       };
-      const kit: ColorKit = { parse, resolve, over, stops, ratio };
+      const opacityFrom = (element: Element) => {
+        let opacity = 1;
+        for (
+          let node: Element | null = element;
+          node;
+          node = node.parentElement
+        ) {
+          opacity *= Number(getComputedStyle(node).opacity);
+        }
+        return opacity;
+      };
+      const kit: ColorKit = {
+        parse,
+        resolve,
+        over,
+        stops,
+        ratio,
+        opacityFrom,
+      };
       (window as unknown as { colorKit: ColorKit }).colorKit = kit;
       return true;
     };
@@ -2092,7 +2113,9 @@ describe("brand colors", () => {
     };
 
   // Composites the hover background over each page surface, then composites
-  // the hovered link text over that background.
+  // the hovered link text over that background. The link opacity fades only the
+  // text. The opacity of the title and of every ancestor fades the text and the
+  // background together toward the page surface.
   const readOverviewHover = () =>
     function () {
       const { colorKit: kit } = window as unknown as { colorKit: ColorKit };
@@ -2106,9 +2129,18 @@ describe("brand colors", () => {
       const text = kit.parse(getComputedStyle(link).color);
       const hover = kit.parse(getComputedStyle(title).backgroundColor);
       const expected = kit.resolve("--rp-c-overview-group-bg-hover");
-      const ratioOverSurface = (surface: string) => {
-        const background = kit.over(hover, kit.resolve(surface));
-        return kit.ratio(kit.over(text, background), background);
+      const textOpacity = Number(getComputedStyle(link).opacity);
+      const groupOpacity = kit.opacityFrom(title);
+      const ratioOverSurface = (name: string) => {
+        const surface = kit.resolve(name);
+        const background = kit.over(hover, surface);
+        const foreground = kit.over(
+          { ...text, a: text.a * textOpacity },
+          background,
+        );
+        const paint = (color: Rgba) =>
+          kit.over({ ...color, a: groupOpacity }, surface);
+        return kit.ratio(paint(foreground), paint(background));
       };
       const key = ({ r, g, b, a }: Rgba) =>
         [r, g, b, a].map((value) => value.toFixed(3)).join(",");
@@ -2116,6 +2148,7 @@ describe("brand colors", () => {
         // True once the title background transition reached its end value.
         settled: link.matches(":hover") && key(hover) === key(expected),
         textMatchesBrand: key(text) === key(kit.resolve("--rp-c-brand")),
+        opacity: textOpacity * groupOpacity,
         ratioOverBg: ratioOverSurface("--rp-c-bg"),
         ratioOverBgSoft: ratioOverSurface("--rp-c-bg-soft"),
       };
@@ -2534,6 +2567,14 @@ describe("brand colors", () => {
       }
       const text = kit.parse(style.color);
       const border = kit.parse(style.borderTopColor);
+      // The link and its ancestors fade the text and the border toward the
+      // page background.
+      const opacity = kit.opacityFrom(link);
+      const ratioOverPage = (color: Rgba) =>
+        kit.ratio(
+          kit.over({ ...color, a: color.a * opacity }, background),
+          background,
+        );
       const join = ({ r, g, b }: Rgba) => [r, g, b].join(",");
       return {
         hovered: link.matches(":hover"),
@@ -2545,8 +2586,9 @@ describe("brand colors", () => {
         borderWidth: parseFloat(style.borderTopWidth),
         borderStyle: style.borderTopStyle,
         brandDark: join(kit.resolve("--rp-c-brand-dark")),
-        textRatio: kit.ratio(kit.over(text, background), background),
-        borderRatio: kit.ratio(kit.over(border, background), background),
+        opacity,
+        textRatio: ratioOverPage(text),
+        borderRatio: ratioOverPage(border),
       };
     };
 
@@ -2591,6 +2633,28 @@ describe("brand colors", () => {
         return true;
       },
       { text, border, borderWidth },
+    );
+
+  // Fades one ancestor of a tested element and leaves the computed properties
+  // of that element unchanged. `null` removes the fixture.
+  const setAncestorOpacity = (
+    browser: WebFixtures["browser"],
+    selector: string,
+    opacity: number | null,
+  ) =>
+    browser.evaluate(
+      ({ selector, opacity }) => {
+        const id = "ancestor-opacity-fixture";
+        document.getElementById(id)?.remove();
+        if (opacity !== null) {
+          const style = document.createElement("style");
+          style.id = id;
+          style.textContent = `${selector} { opacity: ${opacity} !important; }`;
+          document.head.append(style);
+        }
+        return true;
+      },
+      { selector, opacity },
     );
 
   test("keeps brand text at 4.5:1 or more on every dark surface", async ({
@@ -2874,6 +2938,23 @@ describe("brand colors", () => {
       expect(stock.textRatio).toBeGreaterThanOrEqual(4.5);
       expect(stock.borderRatio).toBeGreaterThanOrEqual(3);
 
+      // A faded ancestor keeps the stock colors and border geometry of the
+      // link, so both contrast checks must account for its opacity.
+      await setAncestorOpacity(browser, ".rp-not-found__action", 0.01);
+      const faded = await readSettledNotFoundLink(browser);
+      expect(faded.opacity).toBeCloseTo(0.01, 5);
+      expect(faded.color).toBe(brand);
+      expect(faded.borderColor).toBe(brand);
+      expectNotFoundLinkBorderPainted(faded);
+      expect(faded.textRatio).toBeLessThan(4.5);
+      expect(faded.borderRatio).toBeLessThan(3);
+
+      await setAncestorOpacity(browser, ".rp-not-found__action", 1);
+      const opaque = await readSettledNotFoundLink(browser);
+      expect(opaque.textRatio).toBeGreaterThanOrEqual(4.5);
+      expect(opaque.borderRatio).toBeGreaterThanOrEqual(3);
+      await setAncestorOpacity(browser, ".rp-not-found__action", null);
+
       // A zero-width border keeps the stock border color and contrast, so the
       // painted-border check must reject it. The later overrides reset the
       // width, which restores the stock border.
@@ -2927,6 +3008,22 @@ describe("brand colors", () => {
       expect(hovered.textMatchesBrand).toBe(true);
       expect(hovered.ratioOverBg).toBeGreaterThanOrEqual(4.5);
       expect(hovered.ratioOverBgSoft).toBeGreaterThanOrEqual(4.5);
+
+      // A faded ancestor keeps the computed colors of the title and the link,
+      // so both surface checks must account for its opacity.
+      await setAncestorOpacity(browser, ".rp-overview-group", 0.01);
+      const faded = await browser.evaluate(readOverviewHover());
+      expect(faded.settled).toBe(true);
+      expect(faded.textMatchesBrand).toBe(true);
+      expect(faded.opacity).toBeCloseTo(0.01, 5);
+      expect(faded.ratioOverBg).toBeLessThan(4.5);
+      expect(faded.ratioOverBgSoft).toBeLessThan(4.5);
+
+      await setAncestorOpacity(browser, ".rp-overview-group", 1);
+      const opaque = await browser.evaluate(readOverviewHover());
+      expect(opaque.ratioOverBg).toBeGreaterThanOrEqual(4.5);
+      expect(opaque.ratioOverBgSoft).toBeGreaterThanOrEqual(4.5);
+      await setAncestorOpacity(browser, ".rp-overview-group", null);
 
       await browser.evaluate(() => {
         const { colorKit: kit } = window as unknown as { colorKit: ColorKit };

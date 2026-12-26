@@ -3258,6 +3258,186 @@ test("check validates the content of the entitlements plist", async (t) => {
       message: `${prefix}is not a well-formed XML property list (character reference &#x110000; is not an XML character)`,
     },
     {
+      name: "valid comments with single hyphens",
+      content: wrap(
+        `<dict><!-- line with a single - hyphen --><!----><!--- leading hyphen --><!-->-->${key}<true/></dict>`,
+      ),
+    },
+    {
+      name: "comment with a double hyphen",
+      content: wrap(`<dict><!-- invalid -- interior -->${key}<true/></dict>`),
+      message: `${prefix}is not a well-formed XML property list (invalid comment: "--" is not allowed in a comment)`,
+    },
+    {
+      name: "comment ending in a hyphen",
+      content: wrap(`<dict><!-- invalid --->${key}<true/></dict>`),
+      message: `${prefix}is not a well-formed XML property list (invalid comment: "--" is not allowed in a comment)`,
+    },
+    {
+      name: "valid comment without the entitlement",
+      content: wrap("<dict><!-- line with a single - hyphen --></dict>"),
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
+      name: "full XML declaration and another processing instruction",
+      content: `\uFEFF<?xml version = '1.0' encoding="UTF-8" standalone="no" ?>\n<?xml-stylesheet href="a"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+    },
+    {
+      name: "XML declaration with an unquoted version",
+      content: `<?xml version=1.0?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration with mismatched quotes",
+      content: `<?xml version="1.0'?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration without a version",
+      content: `<?xml encoding="UTF-8"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration with misordered attributes",
+      content: `<?xml version="1.0" standalone="yes" encoding="UTF-8"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration with an invalid standalone value",
+      content: `<?xml version="1.0" standalone="true"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration with an uppercase target",
+      content: `<?XML version="1.0"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "XML declaration after whitespace",
+      content: ` <?xml version="1.0"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "repeated XML declaration",
+      content: `<?xml version="1.0"?><?xml version="1.0"?><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
+    },
+    {
+      name: "self-closing empty key",
+      content: wrap(`<dict><key/><string>value</string>${key}<true/></dict>`),
+    },
+    {
+      name: "expanded empty key",
+      content: wrap(
+        `<dict><key></key><string>value</string>${key}<true/></dict>`,
+      ),
+    },
+    {
+      name: "self-closing empty key without a value",
+      content: wrap(`<dict>${key}<true/><key/></dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </dict>)`,
+    },
+    {
+      name: "self-closing empty key without the entitlement",
+      content: wrap(`<dict><key/><true/></dict>`),
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
+      name: "self-closing empty key with the entitlement set to false",
+      content: wrap(`<dict><key/><true/>${key}<false/></dict>`),
+      message: `${prefix}must set com.apple.security.virtualization to <true/>, not <false/>`,
+    },
+    {
+      name: "no doctype",
+      content: `<?xml version="1.0"?>\n<plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+    },
+    {
+      name: "doctype with a name only",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE plist><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+    },
+    {
+      name: "doctype with a system identifier that contains >",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE plist SYSTEM "a>b"><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+    },
+    {
+      name: "unrecognized markup declaration",
+      content: `<?xml version="1.0"?>\n<!unknown><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unrecognized markup declaration)`,
+    },
+    {
+      name: "lowercase doctype",
+      content: `<?xml version="1.0"?>\n<!doctype plist><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unrecognized markup declaration)`,
+    },
+    {
+      name: "element declaration",
+      content: `<?xml version="1.0"?>\n<!ELEMENT plist ANY><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unrecognized markup declaration)`,
+    },
+    {
+      name: "doctype without a name",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unsupported or unterminated doctype)`,
+    },
+    {
+      name: "doctype with an unquoted identifier",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE plist SYSTEM plist.dtd><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unsupported or unterminated doctype)`,
+    },
+    {
+      name: "doctype with an internal subset",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE plist [ ]><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unsupported or unterminated doctype)`,
+    },
+    {
+      name: "repeated doctype",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE plist><!DOCTYPE plist><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (repeated or misplaced doctype)`,
+    },
+    {
+      name: "doctype after the root element",
+      content: `<?xml version="1.0"?>\n<plist version="1.0"><dict>${key}<true/></dict></plist><!DOCTYPE plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (repeated or misplaced doctype)`,
+    },
+    {
+      name: "doctype without the entitlement",
+      content: `<!DOCTYPE plist><plist version="1.0"><dict/></plist>`,
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
+      name: "expanded boolean elements",
+      content: wrap(
+        `<dict>${key}<true></true><key>f</key><false></false></dict>`,
+      ),
+    },
+    {
+      name: "stray closing true tags",
+      content: wrap(`<dict>${key}</true></true></dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </true>)`,
+    },
+    {
+      name: "stray closing false tags",
+      content: wrap(`<dict>${key}</false></false></dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </false>)`,
+    },
+    {
+      name: "stray closing true tags after the entitlement",
+      content: wrap(`<dict>${key}<true/><key>a</key></true></true></dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </true>)`,
+    },
+    {
+      name: "stray closing true tags in an array",
+      content: wrap(
+        `<dict>${key}<true/><key>a</key><array></true></true></array></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (unexpected </true>)`,
+    },
+    {
+      name: "stray closing string tags",
+      content: wrap(`<dict>${key}</string></string></dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </string>)`,
+    },
+    {
       name: "binary",
       content: "bplist00\u0000",
       message: `${prefix}a binary property list is not supported; use an XML property list`,

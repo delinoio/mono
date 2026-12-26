@@ -556,14 +556,28 @@ export function checkSecretConfigFiles(repo) {
   return problems;
 }
 
-// Relative Markdown link targets of a document, without code spans and
-// fenced code blocks.
+// Relative Markdown link targets of a document: the destinations of inline
+// links and of link reference definitions, without code spans and code blocks.
 export function markdownLinks(text) {
-  const stripped = text
-    .replace(/```[\s\S]*?```/g, "")
-    .replace(/`[^`\n]*`/g, "");
-  return [...stripped.matchAll(/\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)]
-    .map((match) => match[1])
+  const paragraphs = [];
+  // A setext heading must not add a second copy of its links.
+  const body = stripLiteralBlocks(text, { paragraphs, setextAsAtx: false });
+  // An escape keeps its backtick from opening a code span.
+  const prose = body.replace(headingLiteral, (literal) =>
+    literal.startsWith("\\") ? literal : "",
+  );
+  const targets = [...prose.matchAll(inlineLink)].map((match) => match[1]);
+  // Definitions stand at the start of a paragraph, one after another.
+  for (const lines of paragraphs) {
+    const paragraph = lines.join("\n");
+    linkDefinitionBlock.lastIndex = 0;
+    let definition;
+    while ((definition = linkDefinitionBlock.exec(paragraph))) {
+      targets.push(definition[1]);
+    }
+  }
+  return targets
+    .map((target) => target.replace(/^<(.*)>$/, "$1"))
     .filter((target) => !/^[a-z][a-z0-9+.-]*:/i.test(target));
 }
 
@@ -582,6 +596,11 @@ const tableDelimiter = /^\|?(?: *:?-+:? *(?:\||$))+$/;
 const footnoteDefinition = /^\[\^[^\]\s]+\]:/;
 const linkDefinition =
   /^\[(?:\\.|[^\[\]\\])+\]: *(?:<[^<>]*>|\S+)(?: +(?:"[^"]*"|'[^']*'|\([^()]*\)))?$/;
+// A link reference definition at a position of a paragraph, with its
+// destination as the group. The destination and the title can each start on the
+// next line. A label that starts with `^` is a footnote.
+const linkDefinitionBlock =
+  /\[(?!\^)(?:\\.|[^\[\]\\])+\]:[ \t]*\n?[ \t]*(<[^<>\n]*>|[^\s<]\S*)(?:(?:[ \t]+|[ \t]*\n)(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*(?:\n|$)/y;
 // The raw HTML blocks of CommonMark with the line that ends each. Without an
 // end pattern a blank line ends the block.
 const htmlBlocks = [
@@ -637,8 +656,12 @@ function setextTitle(lines) {
 // opening character at least as often. A fenced block without one runs to the
 // end of its list item or blockquote, and otherwise of the document. Only as
 // much of the CommonMark block structure is tracked as decides those
-// boundaries.
-function stripLiteralBlocks(text) {
+// boundaries. `paragraphs` receives the lines of each paragraph without their
+// container markers.
+function stripLiteralBlocks(
+  text,
+  { paragraphs = [], setextAsAtx = true } = {},
+) {
   const kept = [];
   // The open containers, outermost first: 0 for a blockquote, otherwise the
   // content column of a list item.
@@ -685,6 +708,7 @@ function stripLiteralBlocks(text) {
         rest.trim() !== "" &&
         !blockStarts.some((pattern) => pattern.test(rest))
       ) {
+        title.push(rest.trim());
         kept.push(line);
         continue;
       }
@@ -749,11 +773,17 @@ function stripLiteralBlocks(text) {
     }
     if (!paragraph) {
       title = [];
+      paragraphs.push(title);
       titleStart = kept.length;
     }
     const underline = paragraph && setextUnderline.test(rest);
     // Like the ATX headings, only headings outside lists and blockquotes count.
-    if (underline && containers.length === 0 && index > frontMatterEnd) {
+    if (
+      setextAsAtx &&
+      underline &&
+      containers.length === 0 &&
+      index > frontMatterEnd
+    ) {
       const heading = setextTitle(title);
       // The closing `#` keeps a `#` at the end of the text.
       if (heading) kept.splice(titleStart, 0, `# ${heading} #`);
@@ -764,7 +794,14 @@ function stripLiteralBlocks(text) {
       !underline &&
       !atxHeading.test(rest) &&
       !thematicBreak.test(rest);
-    kept.push(line);
+    // Up to three spaces can precede an ATX heading. Remove them here, where
+    // the containers are known, so that a heading that is indented only as the
+    // content of a list item still does not count.
+    const indentedHeading =
+      containers.length === 0 &&
+      index > frontMatterEnd &&
+      atxHeading.test(rest);
+    kept.push(indentedHeading ? line.replace(/^ +/, "") : line);
   }
   return kept.join("\n");
 }
@@ -772,9 +809,16 @@ function stripLiteralBlocks(text) {
 // A backslash escape, a code span or a backtick run that opens none. Their
 // content is never link syntax.
 const headingLiteral = /\\[!-/:-@[-`{-~]|(`+)(?:.*?[^`]\1(?!`))?/g;
-// An inline destination with an optional title, in its parentheses. A
-// destination holds balanced parentheses or stands in angle brackets.
-const linkDestination = String.raw`\(\s*(?:<[^<>]*>|(?:[^\s()]|\((?:[^\s()])*\))*)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`;
+// One character of a bare destination, or a group in balanced parentheses, to
+// the three levels of nesting that CommonMark requires at least.
+let destinationPart = String.raw`(?:\\\S|[^\s()\\])`;
+for (let level = 0; level < 3; level += 1) {
+  destinationPart = String.raw`(?:\\\S|[^\s()\\]|\(${destinationPart}*\))`;
+}
+// An inline destination with an optional title, in its parentheses. The group
+// is the destination, which is bare or stands in angle brackets.
+const linkDestination = String.raw`\(\s*(<[^<>\n]*>|(?!<)${destinationPart}*)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`;
+const inlineLink = new RegExp(String.raw`\]${linkDestination}`, "g");
 const headingImage = new RegExp(
   String.raw`!\[(?:[^\[\]]|\[[^\[\]]*\])*\]${linkDestination}`,
   "g",
@@ -820,10 +864,27 @@ export function markdownAnchors(text) {
     counts.set(anchor, 0);
     anchors.add(anchor);
   }
-  for (const match of body.matchAll(/<a\s+(?:name|id)="([^"]+)"/g)) {
-    anchors.add(match[1]);
+  // HTML tag and attribute names ignore case, and either quote can hold the
+  // value.
+  for (const match of body.matchAll(
+    /<a\s+(?:name|id)=(?:"([^"]+)"|'([^']+)')/gi,
+  )) {
+    anchors.add(match[1] ?? match[2]);
   }
   return anchors;
+}
+
+// The repository path that a link in `document` reaches with the file part
+// `file`, which has no percent escapes. As on GitHub, a destination that starts
+// with `/` is relative to the repository root, not to the directory of the
+// document. The root itself is `.` or `./`.
+function resolveLinkPath(document, file) {
+  if (file === "") return document;
+  return posix.normalize(
+    file.startsWith("/")
+      ? `.${file}`
+      : posix.join(posix.dirname(document), file),
+  );
 }
 
 export function checkMarkdownLinks(repo) {
@@ -854,21 +915,12 @@ export function checkMarkdownLinks(repo) {
         );
         continue;
       }
-      // As on GitHub, a destination that starts with `/` is relative to the
-      // repository root, not to the directory of the document.
-      const rootRelative = decodedFile.startsWith("/");
-      const resolved =
-        file === ""
-          ? path
-          : posix.normalize(
-              rootRelative
-                ? `.${decodedFile}`
-                : posix.join(posix.dirname(path), decodedFile),
-            );
+      const resolved = resolveLinkPath(path, decodedFile);
       // The repository root is not a prefix of any listed path, so `/` needs
-      // its own existence case.
+      // its own existence case, as does a relative path that ends at the root.
       const exists =
-        (rootRelative && resolved === "./") ||
+        resolved === "./" ||
+        resolved === "." ||
         repo.tracked.has(resolved) ||
         repo.files.some((candidate) =>
           candidate.startsWith(`${resolved.replace(/\/$/, "")}/`),
@@ -904,13 +956,19 @@ export function checkMarkdownLinks(repo) {
 export function checkDocsCatalog(repo) {
   const problems = [];
   const docs = repo.entries.filter((path) => /^docs\/[^/]+$/.test(path));
-  const catalog = repo.tracked.has("docs/README.md")
-    ? new Set(
-        markdownLinks(repo.read("docs/README.md")).map((target) =>
-          posix.normalize(target.split("#")[0]),
-        ),
-      )
-    : new Set();
+  // The documents that the catalog links reach, however the path is written.
+  const catalog = new Set();
+  if (repo.tracked.has("docs/README.md")) {
+    for (const target of markdownLinks(repo.read("docs/README.md"))) {
+      try {
+        const file = decodeURIComponent(target.split("#")[0]);
+        catalog.add(resolveLinkPath("docs/README.md", file));
+      } catch (error) {
+        // The relative-link check reports the malformed escape.
+        if (!(error instanceof URIError)) throw error;
+      }
+    }
+  }
   for (const path of docs) {
     const name = posix.basename(path);
     if (!DocsFileNamePattern.test(name)) {
@@ -922,7 +980,7 @@ export function checkDocsCatalog(repo) {
         ),
       );
     }
-    if (name !== "README.md" && !catalog.has(name)) {
+    if (name !== "README.md" && !catalog.has(path)) {
       problems.push(
         problem(
           RuleKind.DocsCatalog,
@@ -1063,6 +1121,47 @@ function frontMatter(text) {
   return match ? match[1] : "";
 }
 
+// A `key:` line of a block or one-line flow mapping.
+const yamlEntryPattern =
+  /^(?:"([^"]*)"|'([^']*)'|([^\s"'#{}[\],&*!|>-][^:#{}[\],]*?))\s*:(?:\s+(.*))?$/;
+
+function yamlEntry(text) {
+  const match = yamlEntryPattern.exec(text.trim());
+  if (!match) return null;
+  return {
+    key: match[1] ?? match[2] ?? match[3],
+    value: (match[4] ?? "").replace(/(^|\s)#.*$/, "").trim(),
+  };
+}
+
+// The value that `text` sets at `key` of its top-level mapping, or at `child`
+// below that key, and "" otherwise. This rule runs without installed packages,
+// so it reads only block mappings and, below `key`, a one-line flow mapping
+// without nesting. Any other form reads as unset.
+function yamlValue(text, key, child) {
+  const lines = text.split(/\r?\n/).filter((line) => !/^\s*(#|$)/.test(line));
+  const start = lines.findIndex(
+    (line) => !line.startsWith(" ") && yamlEntry(line)?.key === key,
+  );
+  if (start < 0) return "";
+  const { value } = yamlEntry(lines[start]);
+  if (child === undefined) return value;
+  let entries = [];
+  if (value === "") {
+    const block = lines.slice(start + 1);
+    const end = block.findIndex((line) => !line.startsWith(" "));
+    const nested = end < 0 ? block : block.slice(0, end);
+    const indent = nested[0]?.search(/\S/);
+    entries = nested.filter((line) => line.search(/\S/) === indent);
+  } else {
+    const flow = /^\{([^{}[\]]*)\}$/.exec(value);
+    if (flow) entries = flow[1].split(",");
+  }
+  return (
+    entries.map(yamlEntry).find((entry) => entry?.key === child)?.value ?? ""
+  );
+}
+
 export function checkSkillInvocationPolicy(repo) {
   const imported = importedSkillNames(repo);
   const skills = new Set();
@@ -1084,12 +1183,18 @@ export function checkSkillInvocationPolicy(repo) {
       );
       continue;
     }
-    const claudeExplicit = /^disable-model-invocation:\s*true\s*$/m.test(
-      frontMatter(repo.read(skillFile)),
-    );
+    const claudeExplicit =
+      yamlValue(
+        frontMatter(repo.read(skillFile)),
+        "disable-model-invocation",
+      ) === "true";
     const openaiExplicit =
       repo.tracked.has(openaiFile) &&
-      /^\s*allow_implicit_invocation:\s*false\s*$/m.test(repo.read(openaiFile));
+      yamlValue(
+        repo.read(openaiFile),
+        "policy",
+        "allow_implicit_invocation",
+      ) === "false";
     if (claudeExplicit !== openaiExplicit) {
       problems.push(
         problem(
@@ -1191,55 +1296,115 @@ export function checkOssProjects(repo) {
 }
 
 export function checkFslLicenseCopies(repo) {
-  if (!repo.tracked.has("servers/LICENSE")) return [];
-  const source = repo.read("servers/LICENSE");
-  const problems = [];
-  for (const copy of [
-    "cmds/ownsand-agent/LICENSE",
-    "cmds/ownsand-guest/LICENSE",
-  ]) {
-    if (repo.tracked.has(copy) && repo.read(copy) !== source) {
+  const reference = "servers/LICENSE";
+  const summary = "LICENSE-FSL";
+  const required = [
+    ...FslDirectories.map((directory) => `${directory}LICENSE`),
+    summary,
+  ];
+  // An empty file carries no terms, so it counts as missing.
+  const present = new Set(
+    required.filter(
+      (path) => repo.tracked.has(path) && repo.read(path).trim() !== "",
+    ),
+  );
+  const problems = required
+    .filter((path) => !present.has(path))
+    .map((path) =>
+      problem(
+        RuleKind.FslLicenseCopy,
+        path,
+        "add this file with the complete FSL-1.1-ALv2 terms (see the license contract)",
+      ),
+    );
+  // Without the reference there is nothing to compare with.
+  if (!present.has(reference)) return problems;
+  const source = repo.read(reference);
+  for (const path of required) {
+    if (path === reference || path === summary || !present.has(path)) continue;
+    if (repo.read(path) !== source) {
       problems.push(
-        problem(RuleKind.FslLicenseCopy, copy, "must equal servers/LICENSE"),
+        problem(RuleKind.FslLicenseCopy, path, `must equal ${reference}`),
       );
     }
   }
-  if (
-    repo.tracked.has("LICENSE-FSL") &&
-    !repo.read("LICENSE-FSL").endsWith(source)
-  ) {
+  if (present.has(summary) && !repo.read(summary).endsWith(source)) {
     problems.push(
       problem(
         RuleKind.FslLicenseCopy,
-        "LICENSE-FSL",
-        "the text after the scope statement must equal servers/LICENSE",
+        summary,
+        `the text after the scope statement must equal ${reference}`,
       ),
     );
   }
   return problems;
 }
 
-// A Go string literal (interpreted or raw) or a comment. Matching them in one
-// pass keeps a `/*` inside a line comment from opening a block comment that
-// hides the imports up to a later `*/`.
-const GoStringOrComment =
-  /("(?:\\.|[^"\\\n])*"|`[^`]*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+// The next run of the text to skip, or the next Go token. Literals and
+// identifiers are matched as a whole, so a comment marker in a string literal
+// opens no comment.
+const GoLexeme =
+  /(?<skipped>\/\/[^\n]*|\/\*[\s\S]*?\*\/|[\s;]+)|(?<literal>"(?:\\.|[^"\\\n])*"|`[^`]*`)|[\p{L}_][\p{L}\p{Nd}_]*|[\s\S]/gu;
 
-// Import paths of a Go source file. Reads only the import declarations before
-// the first top-level declaration.
-export function goImports(text) {
-  const withoutComments = text.replace(
-    GoStringOrComment,
-    (_, string) => string ?? "",
-  );
-  const header = withoutComments.split(/^(?:func|type|var|const)\b/m)[0];
-  const imports = [];
-  for (const block of header.matchAll(/^import\s*\(([\s\S]*?)\)/gm)) {
-    for (const spec of block[1].matchAll(/(?:^|\n)\s*(?:[\w.]+\s+)?"([^"]+)"/g))
-      imports.push(spec[1]);
+// The escapes that can write a character of an import path by its code.
+const GoCodePointEscape =
+  /\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|U(00(?:10|0[\da-fA-F])[\da-fA-F]{4})|([0-7]{3}))/g;
+
+const GoTokenKind = Object.freeze({
+  StringLiteral: Symbol("string-literal"),
+  Other: Symbol("other"),
+});
+
+// The tokens of a Go source file without comments and semicolons, which the
+// import declarations do not need. The tokens are read only as they are used.
+function* goTokens(text) {
+  for (const match of text.matchAll(GoLexeme)) {
+    if (match.groups.skipped !== undefined) continue;
+    yield {
+      kind:
+        match.groups.literal === undefined
+          ? GoTokenKind.Other
+          : GoTokenKind.StringLiteral,
+      text: match[0],
+    };
   }
-  for (const single of header.matchAll(/^import\s+(?:[\w.]+\s+)?"([^"]+)"/gm))
-    imports.push(single[1]);
+}
+
+// The path that the string literal of an import declaration stands for.
+function goImportPath(literal) {
+  const body = literal.slice(1, -1);
+  // A raw string literal has no escapes and drops carriage returns.
+  if (literal.startsWith("`")) return body.replaceAll("\r", "");
+  return body.replace(GoCodePointEscape, (_, x, u, bigU, octal) =>
+    String.fromCodePoint(parseInt(x ?? u ?? bigU ?? octal, octal ? 8 : 16)),
+  );
+}
+
+// Import paths of a Go source file in source order. Reads only the package
+// clause and the import declarations, which precede every other declaration.
+export function goImports(text) {
+  const tokens = goTokens(text);
+  const next = () => tokens.next().value;
+  const imports = [];
+  let token = next();
+  if (token?.text === "package") {
+    next();
+    token = next();
+  }
+  while (token?.text === "import") {
+    token = next();
+    const grouped = token?.text === "(";
+    if (grouped) token = next();
+    while (token !== undefined && token.text !== ")") {
+      // The local name: an identifier, `_` or `.`.
+      if (token.kind !== GoTokenKind.StringLiteral) token = next();
+      if (token?.kind !== GoTokenKind.StringLiteral) return imports;
+      imports.push(goImportPath(token.text));
+      token = next();
+      if (!grouped) break;
+    }
+    if (grouped) token = next();
+  }
   return imports;
 }
 
@@ -1356,59 +1521,56 @@ function withoutSqlComments(text) {
   );
 }
 
+// A SQL column declaration whose name contains `usd`. It runs over the whole
+// file, so line breaks and several declarations on one line do not hide a column.
+const SqlMoneyColumnPattern =
+  /\b(\w*usd\w*)\s+(bigint|int8|integer|int4|int|smallint|numeric|decimal|real|double\s+precision|float\d*|money|text|varchar|character|char)\b/gi;
+
 // Money is integer micro-USD: protobuf fields and SQL columns whose name
 // contains `usd` must be 64-bit integers named `<name>_usd_micros`.
 export function checkMoneyFields(repo) {
   const problems = [];
+  const report = (path, line, name) =>
+    problems.push(
+      problem(
+        RuleKind.MoneyField,
+        `${path}:${line}`,
+        `${name}: store money as a signed 64-bit integer named <name>_usd_micros; never use floating point`,
+      ),
+    );
   for (const path of repo.files) {
-    if (!path.endsWith(".proto") && !path.endsWith(".sql")) continue;
-    const text = repo.read(path);
-    // A SQL comment declares no column, but its prose can look like one.
-    const lines = (
-      path.endsWith(".sql") ? withoutSqlComments(text) : text
-    ).split("\n");
+    if (path.endsWith(".sql")) {
+      // A SQL comment declares no column, but its prose can look like one.
+      const text = withoutSqlComments(repo.read(path));
+      let line = 1;
+      let counted = 0;
+      for (const column of text.matchAll(SqlMoneyColumnPattern)) {
+        line += text.slice(counted, column.index).split("\n").length - 1;
+        counted = column.index;
+        const [, name, type] = column;
+        if (!/^(bigint|int8)$/i.test(type) || !/_usd_micros$/i.test(name))
+          report(path, line, name);
+      }
+      continue;
+    }
+    if (!path.endsWith(".proto")) continue;
+    const lines = repo.read(path).split("\n");
     lines.forEach((line, index) => {
-      let name = null;
-      let valid = false;
-      if (path.endsWith(".proto")) {
-        const field =
-          /^\s*(?:repeated\s+|optional\s+)?([\w.]+)\s+(\w*usd\w*)\s*=\s*\d+/i.exec(
-            line,
-          );
-        if (field) {
-          name = field[2];
-          // Keep the Gateway v1 name for existing Hybrid clients until v1
-          // retires. The type, field number and precision stay fixed.
-          const hybridUsage =
-            path === "oss/gateway/proto/v1/hybrid.proto" &&
-            line.trim() === "int64 micro_usd = 5;" &&
-            lines
-              .slice(0, index)
-              .findLast((text) => /^(message |})/.test(text)) ===
-              "message HybridUsage {";
-          valid =
-            field[1] === "int64" && (/_usd_micros$/.test(name) || hybridUsage);
-        }
-      } else {
-        const column =
-          /\b(\w*usd\w*)\s+(bigint|int8|integer|int4|int|smallint|numeric|decimal|real|double precision|float\d*|money|text|varchar|character|char)\b/i.exec(
-            line,
-          );
-        if (column) {
-          name = column[1];
-          valid =
-            /^(bigint|int8)$/i.test(column[2]) && /_usd_micros$/i.test(name);
-        }
-      }
-      if (name !== null && !valid) {
-        problems.push(
-          problem(
-            RuleKind.MoneyField,
-            `${path}:${index + 1}`,
-            `${name}: store money as a signed 64-bit integer named <name>_usd_micros; never use floating point`,
-          ),
+      const field =
+        /^\s*(?:repeated\s+|optional\s+)?([\w.]+)\s+(\w*usd\w*)\s*=\s*\d+/i.exec(
+          line,
         );
-      }
+      if (!field) return;
+      const [, type, name] = field;
+      // Keep the Gateway v1 name for existing Hybrid clients until v1
+      // retires. The type, field number and precision stay fixed.
+      const hybridUsage =
+        path === "oss/gateway/proto/v1/hybrid.proto" &&
+        line.trim() === "int64 micro_usd = 5;" &&
+        lines.slice(0, index).findLast((text) => /^(message |})/.test(text)) ===
+          "message HybridUsage {";
+      if (type !== "int64" || !(/_usd_micros$/.test(name) || hybridUsage))
+        report(path, index + 1, name);
     });
   }
   return problems;

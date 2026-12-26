@@ -1024,6 +1024,7 @@ function CreateSandboxDialog({
         const attemptOrg = submission.request.organizationId;
         let res;
         let authError: ConnectError | undefined;
+        let rejected = false;
         try {
           res = await create.mutateAsync(submission.request);
         } catch (error) {
@@ -1036,6 +1037,7 @@ function CreateSandboxDialog({
             setShownKey(undefined);
             throw error;
           }
+          rejected = isCreateRejection(error);
           // An error on a replay cannot rule out a reservation from the
           // first request. Unavailable is also ambiguous on the first
           // request, even when the cached device state is offline.
@@ -1048,7 +1050,9 @@ function CreateSandboxDialog({
         } finally {
           if (opening.isCurrent()) sending.current = false;
         }
-        if (res) {
+        // A lost reply can hide a committed reservation, so only a rejection
+        // leaves the lists as they are.
+        if (!rejected) {
           // Refresh allocation and sandbox data in the background so
           // navigation can use the reply immediately.
           void invalidateServices(queryClient, DeviceService);

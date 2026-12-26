@@ -119,11 +119,38 @@ fi
 usermod --append --groups docker "$deploy_user"
 home="$(getent passwd "$deploy_user" | cut -d: -f6)"
 install -d -m 0700 -o "$deploy_user" -g "$deploy_user" "$home/.ssh"
+# A failed step removes the file that it staged.
+authorized_keys_staged=""
+caddyfile_staged=""
+trap 'for staged in "$authorized_keys_staged" "$caddyfile_staged"; do [[ -z "$staged" ]] || rm -f -- "$staged"; done' EXIT
+# Publish the key with a rename. Truncating the installed file in place would
+# leave an empty or partial key after a failed write, and the deploy workflow
+# could not connect again. The staged file lives in the same directory, so the
+# rename stays on one filesystem and is atomic.
+authorized_keys="$home/.ssh/authorized_keys"
+# `mv` moves the staged file into an existing directory and exits with status 0.
+if [[ -d "$authorized_keys" ]]; then
+  echo "error: could not install the deployment key; $authorized_keys is a directory." >&2
+  exit 1
+fi
+if ! authorized_keys_staged="$(mktemp "$home/.ssh/.authorized_keys.XXXXXX")"; then
+  authorized_keys_staged=""
+  echo "error: could not create a staging file for the deployment key in $home/.ssh." >&2
+  exit 1
+fi
 # `restrict` turns off forwarding and terminal allocation; the workflow only
 # runs commands.
-printf 'restrict %s\n' "$public_key" > "$home/.ssh/authorized_keys"
-chown "$deploy_user:$deploy_user" "$home/.ssh/authorized_keys"
-chmod 0600 "$home/.ssh/authorized_keys"
+if ! printf 'restrict %s\n' "$public_key" > "$authorized_keys_staged" ||
+  ! chown "$deploy_user:$deploy_user" "$authorized_keys_staged" ||
+  ! chmod 0600 "$authorized_keys_staged"; then
+  echo "error: could not stage the deployment key; $authorized_keys is unchanged." >&2
+  exit 1
+fi
+if ! mv -f -- "$authorized_keys_staged" "$authorized_keys"; then
+  echo "error: could not install the deployment key; $authorized_keys is unchanged." >&2
+  exit 1
+fi
+authorized_keys_staged=""
 
 log "Create $root"
 install -d -m 0755 -o "$deploy_user" -g "$deploy_user" "$root" "$root/state"
@@ -167,8 +194,6 @@ import sites/*.caddy"
 # active file in place would leave Caddy (and a failed run) with an empty or
 # partial configuration. The staged file lives in the same directory, so the
 # rename stays on one filesystem and is atomic.
-caddyfile_staged=""
-trap '[[ -z "$caddyfile_staged" ]] || rm -f -- "$caddyfile_staged"' EXIT
 # `mv` moves the staged file into an existing directory and exits with status
 # 0. Reject a directory (or a symlink to one) before staging, so no staged file
 # reaches the directory or its parent. Other publishers of this path hold the

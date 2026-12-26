@@ -28,7 +28,7 @@ func (b *Bridge) watchCredential(ctx context.Context, watcher *credwatch.Watcher
 	b.credMu.Unlock()
 	go func() {
 		defer close(stopped)
-		watcher.Run(watchCtx, credwatch.Handlers{
+		b.cfg.RunCredentialWatcher(watchCtx, watcher, credwatch.Handlers{
 			Change: b.emitCredentialUpdate,
 			Error:  watchFailed,
 			PollingOnly: func(err error) {
