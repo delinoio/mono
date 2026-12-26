@@ -45,6 +45,8 @@ type toolDeadlineHandoffKey struct{}
 type toolDeadlineHandoff struct {
 	ch   chan struct{}
 	once sync.Once
+	// caller is the context of the call without the tool deadline.
+	caller context.Context
 }
 
 // handOffToolDeadline tells withToolDeadline that the handler no longer
@@ -80,6 +82,18 @@ func callerEnded(caller context.Context, completed time.Time) error {
 	return err
 }
 
+// toolCallerEnded applies callerEnded to the caller context of a handler of
+// withToolDeadline, whose ctx adds the tool deadline to it. A handler that
+// handed off the deadline uses it where the end of the caller must win over
+// its own outcome. A handler without the wrapper has ctx as its caller
+// context.
+func toolCallerEnded(ctx context.Context, completed time.Time) error {
+	if h, ok := ctx.Value(toolDeadlineHandoffKey{}).(*toolDeadlineHandoff); ok {
+		return callerEnded(h.caller, completed)
+	}
+	return callerEnded(ctx, completed)
+}
+
 // toolOutcome is what a tool handler returned and when it returned.
 type toolOutcome[Out any] struct {
 	result    *mcp.CallToolResult
@@ -93,8 +107,9 @@ type toolOutcome[Out any] struct {
 // for every ordering of the handler's completion and the end of ctx, so the
 // select order never changes it:
 //   - A handler that handed off the deadline returns its own outcome, even
-//     after the deadline. It applies the earlier caller deadline to that
-//     outcome itself where the deadline must win (see runWithWait).
+//     after the deadline. It applies the end of the caller to that outcome
+//     itself where the caller must win (see runWithWait and
+//     startedTransferResult).
 //   - A completed result is returned, including one that completed at the
 //     tool deadline, unless the caller's own context ended first. Then the
 //     caller's error wins.
@@ -155,7 +170,7 @@ func withToolDeadline[In, Out any](wait time.Duration, handler mcp.ToolHandlerFo
 		ctx, cancel := context.WithDeadlineCause(ctx, deadline, errToolDeadline)
 		defer cancel()
 		ctx = context.WithValue(ctx, toolDeadlineKey{}, deadline)
-		handoff := &toolDeadlineHandoff{ch: make(chan struct{})}
+		handoff := &toolDeadlineHandoff{ch: make(chan struct{}), caller: caller}
 		ctx = context.WithValue(ctx, toolDeadlineHandoffKey{}, handoff)
 		done := make(chan toolOutcome[Out], 1)
 		go func() {

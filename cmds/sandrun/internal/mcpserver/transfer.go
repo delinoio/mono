@@ -175,6 +175,20 @@ func (s *Server) awaitTransfer(ctx context.Context, t *transfer, wait time.Durat
 	return r, nil
 }
 
+// startedTransferResult returns the result of sync or download after it
+// started a transfer. The handler handed off the tool deadline, so
+// withToolDeadline returns this result unchanged: a caller that canceled or
+// whose deadline passed gets that error here. The tool deadline and the end of
+// the wait still return the result to an active caller. The transfer continues
+// in both cases. Server shutdown keeps precedence: awaitTransfer already
+// reported it.
+func (s *Server) startedTransferResult(ctx context.Context, r transferResult, err error) (*mcp.CallToolResult, transferResult, error) {
+	if callerErr := toolCallerEnded(ctx, time.Now()); callerErr != nil && s.ctx.Err() == nil {
+		return nil, transferResult{}, toolError(callerErr)
+	}
+	return nil, r, err
+}
+
 func (s *Server) sync(ctx context.Context, _ *mcp.CallToolRequest, in syncArgs) (*mcp.CallToolResult, transferResult, error) {
 	wait, err := s.waitDuration(in.WaitSeconds)
 	if err != nil {
@@ -201,7 +215,7 @@ func (s *Server) sync(ctx context.Context, _ *mcp.CallToolRequest, in syncArgs) 
 		return nil, transferResult{}, toolError(err)
 	}
 	r, err := s.awaitTransfer(ctx, t, wait)
-	return nil, r, err
+	return s.startedTransferResult(ctx, r, err)
 }
 
 func (s *Server) download(ctx context.Context, _ *mcp.CallToolRequest, in downloadArgs) (*mcp.CallToolResult, transferResult, error) {
@@ -233,7 +247,7 @@ func (s *Server) download(ctx context.Context, _ *mcp.CallToolRequest, in downlo
 		return nil, transferResult{}, toolError(err)
 	}
 	r, err := s.awaitTransfer(ctx, t, wait)
-	return nil, r, err
+	return s.startedTransferResult(ctx, r, err)
 }
 
 func (s *Server) transferStatus(ctx context.Context, _ *mcp.CallToolRequest, in transferStatusArgs) (*mcp.CallToolResult, transferResult, error) {
