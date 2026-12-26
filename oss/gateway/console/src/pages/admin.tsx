@@ -129,7 +129,8 @@ export function AccessPage({
     ...teams.map((t) => ({ id: t.ID, label: `Team · ${t.Name || t.ID}` })),
   ];
 
-  const heldHybrid = asArray<Values>(hybrid?.Held ?? hybrid?.Deliveries);
+  // `Held` is only the count of held deliveries. `HeldIDs` names them.
+  const heldHybrid = asArray<string>(hybrid?.HeldIDs);
 
   return (
     <>
@@ -772,28 +773,23 @@ export function AccessPage({
               </dl>
               {heldHybrid.length > 0 && (
                 <div className="inset-list">
-                  {heldHybrid.map((item, idx) => {
-                    const id = String(
-                      item.ID ?? asRecord(item.Event).ID ?? idx,
-                    );
-                    return (
-                      <div className="inset-row" key={id}>
-                        <span className="cell-mono">{id}</span>
-                        <button
-                          type="button"
-                          className="link"
-                          onClick={() =>
-                            open({
-                              action: "hybrid.replay",
-                              initial: { ID: id },
-                            })
-                          }
-                        >
-                          Retry delivery
-                        </button>
-                      </div>
-                    );
-                  })}
+                  {heldHybrid.map((id) => (
+                    <div className="inset-row" key={id}>
+                      <span className="cell-mono">{id}</span>
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() =>
+                          open({
+                            action: "hybrid.replay",
+                            initial: { ID: id },
+                          })
+                        }
+                      >
+                        Retry delivery
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
               <RawJsonDetails value={hybrid} />
