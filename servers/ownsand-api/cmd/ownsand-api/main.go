@@ -186,6 +186,9 @@ func run() (runErr error) {
 		UsageClient:           usageClient,
 		BillingUnlinkContext:  billingUnlinkCtx,
 		WriteOwnerUnlinks:     cfg.Accounts.WriteOwnerUnlinks,
+
+		AllowTestRuntimePlacement: cfg.AllowTestRuntimePlacement,
+
 		// The metrics are recorded whether or not the internal listener
 		// runs.
 		Metrics: tel.MeterProvider,
@@ -291,6 +294,7 @@ func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel 
 
 	lifecycle.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("stun_addr", udp.LocalAddr().String()), slog.String("relay_origin", cfg.RelayOrigin), slog.String("log_level", string(cfg.LogLevel)),
 		slog.String("client_address_mode", string(cfg.ClientAddressMode)), slog.String("metrics_addr", metricsAddr), slog.Bool("usage_reporting", cfg.Accounts.Enabled),
+		slog.Bool("test_runtime_placement", cfg.AllowTestRuntimePlacement),
 		slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport), slog.Bool("error_reports", tel.ErrorReports), slog.Bool("continuous_profiling", tel.Profiling))
 	err := runServers(ctx, stop, srv, listener, lifecycle, shutdownTimeout, stopping.stopAndWait, stopBillingUnlinks, a, metricsSrv, metricsListener)
 	return joinDistinct(err, stopping.err())

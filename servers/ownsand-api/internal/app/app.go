@@ -74,6 +74,9 @@ type Options struct {
 	// Objects signs snapshot part URLs; nil disables exports.
 	Objects               objectstore.Store
 	SnapshotPartSizeBytes int64
+	// AllowTestRuntimePlacement lets creates use devices that run the
+	// nonisolating process test runtime. Only a test stack sets it.
+	AllowTestRuntimePlacement bool
 	// Timing overrides the contract durations (tests).
 	Timing *api.Timing
 	// ExportVerifyTicks overrides the verifier ticker for tests.
@@ -199,6 +202,8 @@ func New(opts Options) (*App, error) {
 		SnapshotPartSizeBytes: opts.SnapshotPartSizeBytes,
 		Timing:                timing,
 		BillingUnlinkContext:  opts.BillingUnlinkContext,
+
+		AllowTestRuntimePlacement: opts.AllowTestRuntimePlacement,
 	}
 	control := api.NewControl(svc)
 	control.ExportVerifyTicks = opts.ExportVerifyTicks
