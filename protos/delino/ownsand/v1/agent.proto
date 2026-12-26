@@ -51,6 +51,8 @@ message EnrollRequest {
   HostOs host_os = 4;
   Arch arch = 5;
   string agent_version = 6;
+  // When set, refuse tokens for another organization before consuming them.
+  string expected_organization_id = 7;
 }
 
 message EnrollResponse {
@@ -163,12 +165,20 @@ message AgentEnvelope {
   }
 }
 
+// Aggregate host pressure. Unavailable counters are omitted.
+message HostLoad {
+  optional uint32 cpu_busy_per_mille = 1;
+  optional int64 available_memory_mib = 2;
+}
+
 // Sent every 15 seconds.
 message Heartbeat {
   uint64 sequence = 1;
   AgentUpdateState update_state = 2;
   // Version that the agent downloads or installs, when it has one.
   string update_target_version = 3;
+  HostLoad host_load = 4;
+  bool new_work_paused = 5;
 }
 
 // Answers the heartbeat with the same sequence on the same channel.
@@ -187,6 +197,8 @@ message CapabilityReport {
   bool resume_fence_supported = 5;
   // This connection also accepts pause command IDs in FenceResume.
   bool pause_fence_supported = 6;
+  HostLoad host_load = 7;
+  bool new_work_paused = 8;
 }
 
 // State of one sandbox on the device.

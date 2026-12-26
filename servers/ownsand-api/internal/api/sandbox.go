@@ -204,7 +204,13 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 			d.PendingBaseImageCreates = append(d.PendingBaseImageCreates, scheduler.PendingCreate{SandboxID: id, DiskGiB: pendingDisks[i]})
 		}
 		d.Online = ownsandv1.DeviceState(state) == ownsandv1.DeviceState_DEVICE_STATE_ONLINE
-		d.LiveChannel = s.Hub != nil && s.Hub.Live(d.ID) != nil
+		if s.Hub != nil {
+			if live := s.Hub.Live(d.ID); live != nil {
+				d.LiveChannel = true
+				reading, _ := live.Value(placementKey{}).(placementReading)
+				d.HostLoad, d.LoadTime, d.NewWorkPaused = reading.load, reading.at, reading.paused
+			}
+		}
 		d.HostOS, d.Arch = ownsandv1.HostOs(host), ownsandv1.Arch(arch)
 		if len(caps) > 0 {
 			d.Capabilities = &ownsandv1.DeviceCapabilities{}

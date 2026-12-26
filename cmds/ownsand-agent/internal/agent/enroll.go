@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -21,6 +22,9 @@ import (
 
 // ErrAlreadyEnrolled reports a state directory with a device identity.
 var ErrAlreadyEnrolled = errors.New("agent: this device is already enrolled; run `ownsand-agent reset` first")
+
+// ErrPendingOrganization keeps retries bound to the original request.
+var ErrPendingOrganization = errors.New("agent: enrollment in another organization is pending")
 
 // ErrEnrollTimeout reports that the control plane did not answer the Enroll
 // call within the enrollment deadline. It also matches
@@ -60,6 +64,12 @@ const enrollLockWait = 45 * time.Second
 // and otherwise fails with store.ErrEnrollmentBusy. Other state directories
 // are independent.
 func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, name string, logger *slog.Logger) (*store.Identity, error) {
+	return EnrollForOrganization(ctx, st, cp, token, name, "", logger)
+}
+
+// EnrollForOrganization binds desktop enrollment to the selected organization.
+// CLI enrollment leaves the expected organization empty.
+func EnrollForOrganization(ctx context.Context, st *store.Store, cp *cpclient.Client, token, name, expected string, logger *slog.Logger) (*store.Identity, error) {
 	lctx, lcancel := context.WithTimeout(ctx, enrollLockWait)
 	unlock, err := st.LockEnrollment(lctx)
 	lcancel()
@@ -100,6 +110,17 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 	case err == nil && id.DeviceID != "":
 		return nil, ErrAlreadyEnrolled
 	case err == nil:
+		if id.PendingOrganizationID != "" {
+			if expected != "" && !strings.EqualFold(expected, id.PendingOrganizationID) {
+				return nil, ErrPendingOrganization
+			}
+			expected = id.PendingOrganizationID
+		} else if expected != "" {
+			id.PendingOrganizationID = strings.ToLower(expected)
+			if err := st.SaveIdentityDurable(id); err != nil {
+				return nil, err
+			}
+		}
 		if err := st.SyncPendingIdentityDirectories(); err != nil {
 			return nil, err
 		}
@@ -108,7 +129,7 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 		if gerr != nil {
 			return nil, gerr
 		}
-		id = &store.Identity{PrivateKeySeed: seed}
+		id = &store.Identity{PrivateKeySeed: seed, PendingOrganizationID: strings.ToLower(expected)}
 		// The key must be durable, directory entry included, before the
 		// call spends the one-time token. A failure ends the enrollment
 		// here, with the token unused.
@@ -125,12 +146,13 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 	rctx, cancel := cp.EnrollContext(ctx)
 	defer cancel()
 	resp, err := cp.Agent.Enroll(rctx, connect.NewRequest(&ownsandv1.EnrollRequest{
-		EnrollmentToken: token,
-		PublicKey:       key.PublicKey(),
-		Name:            name,
-		HostOs:          sysinfo.HostOS(),
-		Arch:            sysinfo.Arch(),
-		AgentVersion:    version.Version,
+		EnrollmentToken:        token,
+		ExpectedOrganizationId: expected,
+		PublicKey:              key.PublicKey(),
+		Name:                   name,
+		HostOs:                 sysinfo.HostOS(),
+		Arch:                   sysinfo.Arch(),
+		AgentVersion:           version.Version,
 	}))
 	if err != nil {
 		if enrollDeadlineEnded(ctx, rctx, err) {
@@ -188,6 +210,9 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 		logger.Error("enrollment response missing organization ID")
 		return nil, errors.New("agent: enroll: control plane response is missing organization ID")
 	}
+	if expected != "" && !strings.EqualFold(organizationID, expected) {
+		return nil, errors.New("agent: unexpected enrollment organization")
+	}
 	// The identity with a device ID is the "enrolled" marker, so persist the
 	// origin that run needs first. A failure at either write leaves the
 	// pending-key identity, and a retry enrolls again with the same key. On
@@ -207,6 +232,7 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 		logger.Error("enrollment origin is not durable", "file", store.AgentFile, "error", err)
 		return nil, fmt.Errorf("agent: enroll: flush %s: %w", store.AgentFile, err)
 	}
+	id.PendingOrganizationID = ""
 	id.DeviceID = deviceID
 	id.OrganizationID = organizationID
 	if err := st.SaveIdentity(id); err != nil {

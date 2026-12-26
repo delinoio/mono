@@ -83,6 +83,14 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 	if _, err := checkAgentVersion("agent_version", m.GetAgentVersion()); err != nil {
 		return nil, errInvalid(err)
 	}
+	expected := m.GetExpectedOrganizationId()
+	if expected != "" {
+		normalized, err := normalizeID("expected_organization_id", expected)
+		if err != nil {
+			return nil, err
+		}
+		expected = normalized
+	}
 	if !auth.WellFormed(auth.SecretEnrollmentToken, token) {
 		return nil, errEnrollmentInvalid()
 	}
@@ -132,6 +140,9 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		}
 		expires = expires.Add(time.Duration(expiresRemainder))
 		now := h.now()
+		if expected != "" && expected != orgID {
+			return errEnrollmentInvalid()
+		}
 		if revoked != nil || !now.Before(expires) {
 			return errEnrollmentInvalid()
 		}
@@ -155,23 +166,40 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 			resp = &ownsandv1.EnrollResponse{DeviceId: deviceID, OrganizationId: orgID}
 			return nil
 		}
-		deviceID = newID()
-		if _, err := tx.Exec(ctx, `INSERT INTO devices (device_id, organization_id, public_key, name, host_os, arch, agent_version, state, create_time)
+		deviceID = ""
+		if expected != "" {
+			deviceID, err = recoverEnrollment(ctx, tx, orgID, m.GetPublicKey())
+			if err != nil {
+				return err
+			}
+			// Recovery can wait behind another transaction.
+			now = h.now()
+			if !now.Before(expires) {
+				return errEnrollmentInvalid()
+			}
+		}
+		created := deviceID == ""
+		if created {
+			deviceID = newID()
+			if _, err := tx.Exec(ctx, `INSERT INTO devices (device_id, organization_id, public_key, name, host_os, arch, agent_version, state, create_time)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			deviceID, orgID, m.GetPublicKey(), name, int16(m.GetHostOs()), int16(m.GetArch()), m.GetAgentVersion(),
-			int16(ownsandv1.DeviceState_DEVICE_STATE_OFFLINE), now); err != nil {
-			return err
+				deviceID, orgID, m.GetPublicKey(), name, int16(m.GetHostOs()), int16(m.GetArch()), m.GetAgentVersion(),
+				int16(ownsandv1.DeviceState_DEVICE_STATE_OFFLINE), now); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, "UPDATE enrollment_tokens SET use_time = $2, device_id = $3, device_public_key = $4 WHERE enrollment_token_id = $1",
 			tokenID, now, deviceID, m.GetPublicKey()); err != nil {
 			return err
 		}
-		if err := h.writeAudit(ctx, tx, auditEvent{
-			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_DEVICE_ENROLLED,
-			Actor:      auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_DEVICE, ID: deviceID},
-			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_DEVICE, TargetID: deviceID,
-		}); err != nil {
-			return err
+		if created {
+			if err := h.writeAudit(ctx, tx, auditEvent{
+				OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_DEVICE_ENROLLED,
+				Actor:      auth.Principal{Kind: ownsandv1.PrincipalKind_PRINCIPAL_KIND_DEVICE, ID: deviceID},
+				TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_DEVICE, TargetID: deviceID,
+			}); err != nil {
+				return err
+			}
 		}
 		resp = &ownsandv1.EnrollResponse{DeviceId: deviceID, OrganizationId: orgID}
 		return nil
@@ -182,6 +210,33 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 	}
 	h.Logger.InfoContext(ctx, "agent_enroll", slog.String("result", "ok"), slog.String("device_id", resp.GetDeviceId()), slog.String("organization_id", resp.GetOrganizationId()))
 	return connect.NewResponse(resp), nil
+}
+
+// recoverEnrollment runs only after authorization with a fresh, scoped
+// token. Two replacement tokens for the same pending key may race. Under
+// READ COMMITTED the lookup after the lock sees the previous transaction.
+func recoverEnrollment(ctx context.Context, tx pgx.Tx, orgID string, publicKey []byte) (string, error) {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('ownsand.enroll:' || $1::text || ':' || encode($2::bytea, 'hex'), 0))`, orgID, publicKey); err != nil {
+		return "", err
+	}
+	rows, err := tx.Query(ctx, `SELECT device_id::text FROM devices
+		WHERE organization_id = $1 AND public_key = $2 AND state <> $3
+		ORDER BY device_id LIMIT 2 FOR UPDATE`, orgID, publicKey, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
+	if err != nil {
+		return "", err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", err
+	}
+	switch len(ids) {
+	case 0:
+		return "", nil
+	case 1:
+		return ids[0], nil
+	default:
+		return "", errEnrollmentInvalid()
+	}
 }
 
 func (h AgentHandler) CreateChallenge(ctx context.Context, req *connect.Request[ownsandv1.CreateChallengeRequest]) (*connect.Response[ownsandv1.CreateChallengeResponse], error) {

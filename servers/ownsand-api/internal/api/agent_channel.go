@@ -687,11 +687,22 @@ func (s *Service) warnAgentReportField(ctx context.Context, conn *hub.Conn, fiel
 		slog.String("field", field), slog.String("reason", string(reason)))
 }
 
+// Placement readings are private to this authenticated channel generation.
+// Later capability probes run concurrently with heartbeats, so only the
+// initial report seeds the reading. Heartbeats are ordered on the stream.
+type placementKey struct{}
+type placementReading struct {
+	at     time.Time
+	load   *ownsandv1.HostLoad
+	paused bool
+}
+
 func (s *Service) handleHeartbeat(ctx context.Context, conn *hub.Conn, hb *ownsandv1.Heartbeat) error {
 	if err := conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_HeartbeatAck{HeartbeatAck: &ownsandv1.HeartbeatAck{Sequence: hb.GetSequence()}}}); err != nil {
 		return err
 	}
 	now := s.now()
+	conn.SetValue(placementKey{}, placementReading{now, hb.GetHostLoad(), hb.GetNewWorkPaused()})
 	var updateState *int16
 	if validAgentEnum(int32(hb.GetUpdateState()), ownsandv1.AgentUpdateState_name) {
 		state := int16(hb.GetUpdateState())
@@ -759,6 +770,9 @@ func (s *Service) handleCapabilityReport(ctx context.Context, conn *hub.Conn, r 
 		agent_version = CASE WHEN $5 <> '' THEN $5 ELSE agent_version END WHERE device_id = $1`,
 		conn.DeviceID, caps, int16(hostOS), int16(arch), version); err != nil {
 		return err
+	}
+	if conn.Value(placementKey{}) == nil {
+		conn.SetValue(placementKey{}, placementReading{s.now(), r.GetHostLoad(), r.GetNewWorkPaused()})
 	}
 	conn.SetValue(resumeFenceSupportKey{}, r.GetResumeFenceSupported())
 	conn.SetValue(pauseFenceSupportKey{}, r.GetPauseFenceSupported())
