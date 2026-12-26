@@ -8,6 +8,7 @@ import {
 import { createConnectTransport } from "@connectrpc/connect-web";
 import { QueryClient } from "@tanstack/react-query";
 import { TokenRefreshError } from "./auth.tsx";
+import type { Translate } from "./i18n.tsx";
 
 export type TokenSource = () => Promise<string | undefined>;
 
@@ -68,19 +69,19 @@ export function createQueryClient(): QueryClient {
 }
 
 /** A message that is safe to show. Server details stay out of the page. */
-export function errorMessage(error: unknown): string {
+export function errorMessage(error: unknown, t: Translate): string {
   switch (ConnectError.from(error).code) {
     case Code.Unauthenticated:
-      return "Your session ended. Sign in again.";
+      return t("form.sessionEnded");
     case Code.PermissionDenied:
-      return "Access denied. Your account cannot manage installations.";
+      return t("cloud.accessDenied");
     case Code.NotFound:
-      return "This installation is not available. It may be revoked. Refresh the list.";
+      return t("cloud.installationNotAvailable");
     case Code.InvalidArgument:
-      return "Check your input and try again.";
+      return t("form.checkYourInputAndTry");
     case Code.FailedPrecondition:
-      return "The installation changed. Close this dialog, refresh the list and review the current policy.";
+      return t("cloud.installationChanged");
     default:
-      return "Could not verify the result. Check your connection and the current state before you retry.";
+      return t("form.couldNotVerifyTheResult");
   }
 }

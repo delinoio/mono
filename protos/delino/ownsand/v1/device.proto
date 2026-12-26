@@ -241,6 +241,14 @@ message AgentVersionPolicy {
   string pinned_version = 3;
   google.protobuf.Timestamp update_time = 4;
   Principal updated_by = 5;
+  // The revision of the policy of the organization. The server increments it
+  // in the same transaction that changes the policy, so a larger value was
+  // committed after a smaller one, also when both have the same update_time.
+  // A client compares the values of two responses for one organization to
+  // find the newer policy; the value has no other meaning. It is 0 for an
+  // organization without a stored policy change since the field exists, and
+  // absent when an older server sent the message.
+  optional int64 revision = 6;
 }
 
 message GetAgentVersionPolicyRequest {

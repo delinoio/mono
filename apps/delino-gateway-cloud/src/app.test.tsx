@@ -10,8 +10,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
+import consoleKorean from "../../../oss/gateway/console/i18n/messages/ko.json";
+import korean from "../i18n/messages/ko.json";
 import { App, Console } from "./App.tsx";
 import { LogtoBridge } from "./auth.tsx";
+import { LanguageProvider, loadInitialLanguage } from "./i18n.tsx";
 
 const CONFIG = {
   apiOrigin: "https://api.example",
@@ -89,25 +93,35 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   window.sessionStorage.clear();
+  window.localStorage.clear();
   window.history.replaceState(null, "", "/");
   rs.restoreAllMocks();
 });
 
-function open(path = "/") {
+async function openIn(lang: string, path = "/") {
+  const initial = await loadInitialLanguage([lang]);
+  open(path, (app) => (
+    <LanguageProvider initial={initial}>{app}</LanguageProvider>
+  ));
+}
+
+function open(path = "/", wrap: (app: ReactNode) => ReactNode = (app) => app) {
   window.history.replaceState(null, "", path);
   render(
-    <LogtoProvider
-      config={{ endpoint: "https://logto.test", appId: "app" }}
-      LogtoClientClass={
-        FakeLogtoClient as unknown as NonNullable<
-          Parameters<typeof LogtoProvider>[0]["LogtoClientClass"]
-        >
-      }
-    >
-      <LogtoBridge>
-        <Console config={CONFIG} />
-      </LogtoBridge>
-    </LogtoProvider>,
+    wrap(
+      <LogtoProvider
+        config={{ endpoint: "https://logto.test", appId: "app" }}
+        LogtoClientClass={
+          FakeLogtoClient as unknown as NonNullable<
+            Parameters<typeof LogtoProvider>[0]["LogtoClientClass"]
+          >
+        }
+      >
+        <LogtoBridge>
+          <Console config={CONFIG} />
+        </LogtoBridge>
+      </LogtoProvider>,
+    ),
   );
 }
 
@@ -278,4 +292,81 @@ test("a build without a Logto registration explains itself", async () => {
   expect(
     screen.queryByRole("button", { name: "Sign in with Delino" }),
   ).toBeNull();
+});
+
+test("one language menu translates this app and the embedded console", async () => {
+  const api = rs.mocked(globalThis.fetch).getMockImplementation()!;
+  rs.mocked(globalThis.fetch).mockImplementation(async (url, init) =>
+    String(url).includes("CloudService") ? Response.json({}) : api(url, init),
+  );
+  await openIn("en", "/#!/installations");
+  await screen.findByText("No installations yet");
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "ko" },
+  });
+  expect(await screen.findByText(korean["cloud.noInstallations"])).toBeTruthy();
+  expect(
+    screen.getByRole("heading", {
+      level: 1,
+      name: consoleKorean["page.installations"],
+    }),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: consoleKorean["page.virtualKeys"] }),
+  ).toBeTruthy();
+  expect(window.localStorage.getItem("delino.language")).toBe("ko");
+});
+
+test("a failed form explains itself in the language that is selected later", async () => {
+  const api = rs.mocked(globalThis.fetch).getMockImplementation()!;
+  rs.mocked(globalThis.fetch).mockImplementation(async (url, init) =>
+    String(url).includes("RegisterInstallation")
+      ? Response.json({ code: "permission_denied" }, { status: 403 })
+      : String(url).includes("CloudService")
+        ? Response.json({})
+        : api(url, init),
+  );
+  await openIn("en", "/#!/installations");
+  await screen.findByText("No installations yet");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Register installation" }),
+  );
+  fireEvent.change(screen.getByLabelText("Name"), {
+    target: { value: "edge" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Register" }));
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Access denied",
+  );
+  fireEvent.change(screen.getByRole("combobox", { name: "Language" }), {
+    target: { value: "ko" },
+  });
+  await screen.findByText(korean["cloud.accessDenied"]);
+  expect(
+    screen.getByLabelText<HTMLInputElement>(consoleKorean["common.name"]).value,
+  ).toBe("edge");
+});
+
+test("the sign-in screen follows the selected language", async () => {
+  authenticated = false;
+  failStart = true;
+  await openIn("ko");
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    korean["cloud.signInNotStarted"],
+  );
+  await waitFor(() =>
+    expect(document.title).toBe(korean["cloud.signInDocumentTitle"]),
+  );
+  fireEvent.change(
+    screen.getByRole("combobox", { name: consoleKorean["common.language"] }),
+    { target: { value: "en" } },
+  );
+  expect(
+    await screen.findByRole("heading", {
+      name: "Sign in to Delino Gateway Cloud",
+    }),
+  ).toBeTruthy();
+  await waitFor(() =>
+    expect(document.title).toBe("Sign in · Delino Gateway Cloud"),
+  );
 });

@@ -51,7 +51,7 @@ type Reply = (error?: Error) => void;
  * error loses the reply.
  */
 function holdCreateReplies() {
-  const { transport: base } = holdingTransport([]);
+  const { transport: base, seen } = holdingTransport([]);
   const requests: CreateSandboxRequest[] = [];
   const sandboxIds: string[] = [];
   const replies: Reply[] = [];
@@ -86,7 +86,7 @@ function holdCreateReplies() {
     });
     return list.sandboxes.filter((sandbox) => sandbox.labels.team === label);
   };
-  return { transport, requests, sandboxIds, replies, reserved };
+  return { transport, requests, sandboxIds, replies, reserved, seen };
 }
 
 const lost = () => new ConnectError("Response lost", Code.Unavailable);
@@ -214,8 +214,13 @@ describe("create sandbox recovery after dismissal", () => {
     const dialog = await openForm();
     await typeLabels(dialog, "team=newer");
     expect(dialog.queryByText(EARLIER)).toBeNull();
+    expect(screen.queryByText("team=older")).toBeNull();
 
     await end(api.replies[0], lost());
+    // The list shows the committed sandbox without a reload or another create.
+    expect(screen.getByText("team=older")).toBeTruthy();
+    expect(api.requests).toHaveLength(1);
+    expect(window.location.pathname).toBe(SANDBOXES);
     expect(dialog.getByText(EARLIER)).toBeTruthy();
     expect(dialog.queryByRole("alert")).toBeNull();
     expect(dialog.getByLabelText<HTMLTextAreaElement>("Labels").value).toBe(
@@ -259,10 +264,13 @@ describe("create sandbox recovery after dismissal", () => {
     const api = holdCreateReplies();
     renderConsole(SANDBOXES, { transport: api.transport });
     await submitAndDismiss("rejected");
+    const listReads = api.seen.ListSandboxes;
     await end(
       api.replies[0],
       new ConnectError("Change the team label.", Code.InvalidArgument),
     );
+    // A rejection reserves nothing, so the list is not read again.
+    expect(api.seen.ListSandboxes).toBe(listReads);
 
     const dialog = await openForm();
     expect(dialog.queryByText(EARLIER)).toBeNull();

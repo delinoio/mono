@@ -230,13 +230,19 @@ export function SettingsPage() {
 }
 
 /**
- * Whether `cached` was updated after `response`. A policy without an update
- * time is never newer, so a response still seeds an empty or timeless cache.
+ * Whether `cached` was committed after `response`. The server revision orders
+ * two policies exactly. `update_time` can be the same for two commits, so it
+ * decides only when an older server sends no revision. A policy without an
+ * update time is then never newer, so a response still seeds an empty or
+ * timeless cache.
  */
 function isNewerPolicy(
   cached: AgentVersionPolicy | undefined,
   response: AgentVersionPolicy,
 ): boolean {
+  if (cached?.revision !== undefined && response.revision !== undefined) {
+    return cached.revision > response.revision;
+  }
   if (cached?.updateTime === undefined || response.updateTime === undefined) {
     return false;
   }

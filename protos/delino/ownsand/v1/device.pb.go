@@ -1461,6 +1461,14 @@ type AgentVersionPolicy struct {
 	PinnedVersion string                 `protobuf:"bytes,3,opt,name=pinned_version,json=pinnedVersion,proto3" json:"pinned_version,omitempty"`
 	UpdateTime    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=update_time,json=updateTime,proto3" json:"update_time,omitempty"`
 	UpdatedBy     *Principal             `protobuf:"bytes,5,opt,name=updated_by,json=updatedBy,proto3" json:"updated_by,omitempty"`
+	// The revision of the policy of the organization. The server increments it
+	// in the same transaction that changes the policy, so a larger value was
+	// committed after a smaller one, also when both have the same update_time.
+	// A client compares the values of two responses for one organization to
+	// find the newer policy; the value has no other meaning. It is 0 for an
+	// organization without a stored policy change since the field exists, and
+	// absent when an older server sent the message.
+	Revision      *int64 `protobuf:"varint,6,opt,name=revision,proto3,oneof" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1528,6 +1536,13 @@ func (x *AgentVersionPolicy) GetUpdatedBy() *Principal {
 		return x.UpdatedBy
 	}
 	return nil
+}
+
+func (x *AgentVersionPolicy) GetRevision() int64 {
+	if x != nil && x.Revision != nil {
+		return *x.Revision
+	}
+	return 0
 }
 
 type GetAgentVersionPolicyRequest struct {
@@ -1843,7 +1858,7 @@ const file_delino_ownsand_v1_device_proto_rawDesc = "" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\"I\n" +
 	"\x14RemoveDeviceResponse\x121\n" +
-	"\x06device\x18\x01 \x01(\v2\x19.delino.ownsand.v1.DeviceR\x06device\"\x9d\x02\n" +
+	"\x06device\x18\x01 \x01(\v2\x19.delino.ownsand.v1.DeviceR\x06device\"\xcb\x02\n" +
 	"\x12AgentVersionPolicy\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12=\n" +
 	"\x04mode\x18\x02 \x01(\x0e2).delino.ownsand.v1.AgentVersionPolicyModeR\x04mode\x12%\n" +
@@ -1851,7 +1866,9 @@ const file_delino_ownsand_v1_device_proto_rawDesc = "" +
 	"\vupdate_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"updateTime\x12;\n" +
 	"\n" +
-	"updated_by\x18\x05 \x01(\v2\x1c.delino.ownsand.v1.PrincipalR\tupdatedBy\"G\n" +
+	"updated_by\x18\x05 \x01(\v2\x1c.delino.ownsand.v1.PrincipalR\tupdatedBy\x12\x1f\n" +
+	"\brevision\x18\x06 \x01(\x03H\x00R\brevision\x88\x01\x01B\v\n" +
+	"\t_revision\"G\n" +
 	"\x1cGetAgentVersionPolicyRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\"^\n" +
 	"\x1dGetAgentVersionPolicyResponse\x12=\n" +
@@ -2001,6 +2018,7 @@ func file_delino_ownsand_v1_device_proto_init() {
 	file_delino_ownsand_v1_device_proto_msgTypes[3].OneofWrappers = []any{}
 	file_delino_ownsand_v1_device_proto_msgTypes[4].OneofWrappers = []any{}
 	file_delino_ownsand_v1_device_proto_msgTypes[11].OneofWrappers = []any{}
+	file_delino_ownsand_v1_device_proto_msgTypes[21].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

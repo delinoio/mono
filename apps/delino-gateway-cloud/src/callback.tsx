@@ -7,6 +7,7 @@ import {
   SignInSessionState,
   takeSignInDestination,
 } from "./auth.tsx";
+import { useI18n } from "./i18n.tsx";
 
 interface Props {
   appId: string;
@@ -14,10 +15,9 @@ interface Props {
   onDone: (hash: string) => void;
 }
 
-const FAILED = "Could not complete sign-in. Try again.";
-
 /** Completes a pending redirect, or leaves a callback that has none. */
 export function CallbackPage({ appId, onDone }: Props) {
+  const { t } = useI18n();
   // Read the state before the SDK can complete and remove the session.
   const [state] = useState(() =>
     logtoSignInSessionState(appId, window.location),
@@ -25,7 +25,7 @@ export function CallbackPage({ appId, onDone }: Props) {
   switch (state) {
     // The SDK reads the session before its own error handler runs.
     case SignInSessionState.Invalid:
-      return <SignIn notice={FAILED} />;
+      return <SignIn notice={t("cloud.signInIncomplete")} />;
     case SignInSessionState.None:
       return <LeaveCallback onDone={onDone} />;
     case SignInSessionState.Pending:
@@ -43,8 +43,13 @@ function LeaveCallback({ onDone }: Pick<Props, "onDone">) {
 }
 
 function CompleteSignIn({ onDone }: Pick<Props, "onDone">) {
+  const { t } = useI18n();
   const { error } = useHandleSignInCallback(() =>
     onDone(takeSignInDestination()),
   );
-  return error ? <SignIn notice={FAILED} /> : <Status>Signing in…</Status>;
+  return error ? (
+    <SignIn notice={t("cloud.signInIncomplete")} />
+  ) : (
+    <Status>{t("signIn.signingIn")}</Status>
+  );
 }

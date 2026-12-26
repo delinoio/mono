@@ -31,6 +31,7 @@ import {
 import { stopProcessGroup } from "./process-group.mjs";
 import {
   patchAppImageTools,
+  patchBundlerDownload,
   patchCefLinuxDependencies,
 } from "./tauri-debian-cli.mjs";
 
@@ -330,6 +331,21 @@ test("downloads the AppImage tools from fixed versions", () => {
     assert.throws(
       () => patchAppImageTools(source),
       /Could not locate the pinned AppImage tool sources/,
+    );
+  }
+});
+
+const bundlerDownload =
+  "  let response = agent.get(&final_url).call().map_err(Box::new)?;\n";
+
+test("repeats a bundler download only after a server error", () => {
+  const patched = patchBundlerDownload(bundlerDownload);
+  assert.match(patched, /status @ 500\.\.=599\)\) if attempt < 5 =>/);
+  assert.match(patched, /result => break result,/);
+  for (const source of ["", bundlerDownload + bundlerDownload]) {
+    assert.throws(
+      () => patchBundlerDownload(source),
+      /Could not locate the pinned bundler download/,
     );
   }
 });
@@ -2736,6 +2752,7 @@ function coldCacheFixture(t, platform = "linux") {
       Self::Cef | Self::Other => &[GTK],`,
     },
     "tauri-bundler": Object.fromEntries([
+      ["src/utils/http_utils.rs", bundlerDownload],
       ...["debian.rs", "rpm.rs", "appimage/sharun_cef.rs"].map((file) => [
         `src/bundle/linux/${file}`,
         '      // ANGLE support\n      "libEGL.so",\n      "libGLESv2.so",\n' +

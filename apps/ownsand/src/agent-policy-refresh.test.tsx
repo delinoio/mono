@@ -10,7 +10,14 @@ import {
   DeviceService,
   type UpdateAgentVersionPolicyRequest,
 } from "@delino/ownsand-protos/v1/device_pb";
-import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
 import {
   act,
@@ -38,9 +45,10 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   toast.dismiss();
+  rs.useRealTimers();
 });
 
-function controlPlane() {
+function controlPlane({ revisions = true } = {}) {
   const mock = createMockTransport();
   const server = createClient(DeviceService, mock);
   const state = {
@@ -65,6 +73,21 @@ function controlPlane() {
       const response = await mock.unary(method, ...rest);
       if (method.name === "UpdateAgentVersionPolicy" && state.holdSaves) {
         await state.holdSaves;
+      }
+      if (!revisions) {
+        // Only the two policy responses have a policy to strip.
+        const { policy } = response.message as {
+          policy?: { revision?: bigint };
+        };
+        if (policy !== undefined) {
+          return {
+            ...response,
+            message: {
+              ...response.message,
+              policy: { ...policy, revision: undefined },
+            },
+          };
+        }
       }
       return response;
     },
@@ -264,10 +287,23 @@ describe("agent version policy during a refresh", () => {
     2 * WAIT.timeout + TEST_SETUP_MS,
   );
 
-  test(
-    "keeps a newer cached policy when a delayed save response arrives",
-    async () => {
-      const { render, refresh, serverChange, state } = controlPlane();
+  // The server never moves `update_time` back, so two commits can share it. A
+  // frozen clock gives the mock the same time for both.
+  test.each([
+    { name: "a later update time", sameTime: false, revisions: true },
+    { name: "the same update time", sameTime: true, revisions: true },
+    {
+      name: "a later update time from an older server",
+      sameTime: false,
+      revisions: false,
+    },
+  ])(
+    "keeps a newer cached policy with $name when a delayed save response arrives",
+    async ({ sameTime, revisions }) => {
+      if (sameTime) rs.useFakeTimers({ toFake: ["Date"] });
+      const { render, refresh, serverChange, state } = controlPlane({
+        revisions,
+      });
       render();
       await screen.findByRole("radio", { name: DEFAULT }, WAIT);
       await selectMode(PIN);
@@ -282,7 +318,10 @@ describe("agent version policy during a refresh", () => {
 
       // Another admin changes the policy after the held save. The timestamps
       // have millisecond precision, so wait until the later change is newer.
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (!sameTime) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      state.holdSaves = undefined;
       await serverChange(AgentVersionPolicyMode.HOLD);
       await refresh();
       await waitFor(
@@ -302,6 +341,27 @@ describe("agent version policy during a refresh", () => {
       expect(screen.queryByLabelText("Pinned version")).toBeNull();
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "shows the confirmed policy that has the update time of the cached one when the readback fails",
+    async () => {
+      rs.useFakeTimers({ toFake: ["Date"] });
+      const { render, serverChange, state } = controlPlane();
+      await serverChange(AgentVersionPolicyMode.HOLD);
+      render();
+      await screen.findByText(/^Last changed /, {}, WAIT);
+      await selectMode(PIN);
+      await editVersion("1.4.2");
+
+      state.failReadback = true;
+      await save();
+      await screen.findByText("The agent version policy is saved.", {}, WAIT);
+      expect(screen.getByText(/The last refresh failed/)).toBeTruthy();
+      expect(selected(PIN)).toBe("true");
+      expect(input().value).toBe("1.4.2");
+    },
+    3 * WAIT.timeout + TEST_SETUP_MS,
   );
 
   test(

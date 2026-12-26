@@ -750,11 +750,13 @@ func (h DataPathHandler) OpenSession(ctx context.Context, req *connect.Request[o
 		sess.retainUntil = result.observedAt.Add(remaining)
 	}
 	h.mu.Unlock()
-	if !alive {
-		return fail(errUnavailable("the session ended before it opened"))
-	}
+	// Report a closed channel before a missing session: channelClosed removes
+	// the sessions of a closed channel, and it can run before the lock above.
 	if !channelLive {
 		return fail(errUnavailable("the agent channel closed"))
+	}
+	if !alive {
+		return fail(errUnavailable("the session ended before it opened"))
 	}
 	h.metrics.recordSignaling(ctx, dataPathRPCOpenSession, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_PEER_TO_PEER)
 	h.S.Logger.InfoContext(ctx, "data_path_session_opened", slog.String("session_id", sess.id), slog.String("sandbox_id", sb.ID),

@@ -163,9 +163,11 @@ type Spawn struct {
 	WorkOrder                  string
 	// NoWorkOrderFile leaves CLAUDE_RUNNER_WORK_ORDER_FILE unset.
 	NoWorkOrderFile bool
-	// HookDelay models a hook that ran for this long before it sent the
-	// request to sandrun-api, that is, a spawn request that waited before
-	// SandRun saw it. Zero runs the hook without a modeled delay.
+	// HookDelay is how long the hook reports that it ran before it sent the
+	// request to sandrun-api, that is, how long a spawn request waited before
+	// SandRun saw it. The hook reports exactly this value, also when it is
+	// zero, and never the real time that it took: sandrun-api subtracts the
+	// value from the queue time, which a test reads from its fake clock.
 	HookDelay time.Duration
 }
 
@@ -216,12 +218,7 @@ func (p *Proc) SpawnErr(s Spawn) (int, string, error) {
 	}
 	var stderr bytes.Buffer
 	getenv, arg0 := func(k string) string { return env[k] }, filepath.Join(p.Arg("--hooks-dir"), claude.HookName)
-	var code int
-	if s.HookDelay > 0 {
-		code = claude.RunHookElapsed(func() time.Duration { return s.HookDelay }, getenv, arg0, &stderr)
-	} else {
-		code = claude.RunHook(getenv, arg0, &stderr)
-	}
+	code := claude.RunHookElapsed(func() time.Duration { return s.HookDelay }, getenv, arg0, &stderr)
 	return code, stderr.String(), nil
 }
 
