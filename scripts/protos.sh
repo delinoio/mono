@@ -626,9 +626,6 @@ breaking() {
       mv "$tmp/updated.proto" "$schema"
     done
   fi
-  # Older bases contain the retired DeliDev relay. Exclude just its schema
-  # from the extracted base until CI no longer compares against those bases.
-  rm -f "$tmp/protos/delino/delidev/v1/relay.proto"
   buf breaking --against "$tmp/protos"
   echo "protos: no breaking changes against $base"
 }
