@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package billing holds the prepaid credit logic of accounts-api
-// (docs/servers-accounts-api-foundation.md, Payments and credits, Paddle
+// (docs/servers-accounts-api-foundation.md, Payments and credits, Polar
 // webhook and Emails): the credit ledger with FIFO grants and debt, the
-// Paddle subscription, manual and automatic top-ups, the Paddle webhook,
+// Polar subscription, manual and automatic top-ups, the Polar webhook,
 // billing notifications and the background worker.
 //
 // Concurrency: every change of the credit of a billing account locks the
@@ -26,25 +26,26 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/metrics"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 )
 
-// Config holds the dependencies and the Paddle catalog IDs.
+// Config holds the dependencies and the Polar product IDs.
 type Config struct {
 	DB        *db.DB
-	Paddle    *paddle.Client
+	Polar     *polar.Client
 	Directory directory.Directory
 	Email     email.Sender
 	Metrics   *metrics.Metrics
 	Logger    *slog.Logger
 	// Now is the business clock; nil selects time.Now.
 	Now func() time.Time
-	// WebhookSecret is the secret of the Paddle notification destination.
+	// WebhookSecret is the signing key of the Polar webhook endpoint.
 	// Secret: never log it.
-	WebhookSecret string
-	// SubscriptionPriceID is the Paddle price of the $10/month subscription.
-	SubscriptionPriceID string
-	// TopUpProductID is the Paddle product of top-up charges.
+	WebhookSecret polar.WebhookSecret
+	// SubscriptionProductID is the Polar product of the $10/month
+	// subscription.
+	SubscriptionProductID string
+	// TopUpProductID is the Polar product of top-up charges.
 	TopUpProductID string
 	// WebOrigin is the origin of the web app, for links in emails.
 	WebOrigin string
@@ -52,23 +53,23 @@ type Config struct {
 
 // Service is the billing logic. It is safe for concurrent use.
 type Service struct {
-	db            *db.DB
-	paddle        *paddle.Client
-	directory     directory.Directory
-	email         email.Sender
-	metrics       *metrics.Metrics
-	logger        *slog.Logger
-	now           func() time.Time
-	webhookSecret string
-	priceID       string
-	productID     string
-	webOrigin     string
+	db                    *db.DB
+	polar                 *polar.Client
+	directory             directory.Directory
+	email                 email.Sender
+	metrics               *metrics.Metrics
+	logger                *slog.Logger
+	now                   func() time.Time
+	webhookSecret         polar.WebhookSecret
+	subscriptionProductID string
+	topUpProductID        string
+	webOrigin             string
 
-	// paddleCallTimeout and outcomeTimeout are the deadlines of the Paddle
+	// providerCallTimeout and outcomeTimeout are the deadlines of the Polar
 	// call of a top-up and of the transaction that records its outcome. They
 	// are fields so that tests can shorten them.
-	paddleCallTimeout time.Duration
-	outcomeTimeout    time.Duration
+	providerCallTimeout time.Duration
+	outcomeTimeout      time.Duration
 
 	// elapsed measures the automatic top-up claim budget using monotonic
 	// time. Tests can advance it without changing the business clock.
@@ -117,19 +118,19 @@ func New(cfg Config) *Service {
 		cfg.Logger = slog.Default()
 	}
 	return &Service{
-		db:            cfg.DB,
-		paddle:        cfg.Paddle,
-		directory:     cfg.Directory,
-		email:         cfg.Email,
-		metrics:       cfg.Metrics,
-		logger:        cfg.Logger,
-		now:           cfg.Now,
-		webhookSecret: cfg.WebhookSecret,
-		priceID:       cfg.SubscriptionPriceID,
-		productID:     cfg.TopUpProductID,
-		webOrigin:     cfg.WebOrigin,
+		db:                    cfg.DB,
+		polar:                 cfg.Polar,
+		directory:             cfg.Directory,
+		email:                 cfg.Email,
+		metrics:               cfg.Metrics,
+		logger:                cfg.Logger,
+		now:                   cfg.Now,
+		webhookSecret:         cfg.WebhookSecret,
+		subscriptionProductID: cfg.SubscriptionProductID,
+		topUpProductID:        cfg.TopUpProductID,
+		webOrigin:             cfg.WebOrigin,
 
-		paddleCallTimeout:           paddleCallTimeout,
+		providerCallTimeout:         providerCallTimeout,
 		outcomeTimeout:              topUpOutcomeTimeout,
 		autoTopUpBudget:             autoTopUpBudget,
 		elapsed:                     time.Now,
@@ -170,7 +171,7 @@ func (s *Service) admitManualTopUp() (func(), error) {
 
 // DrainManualTopUps rejects new manual top-ups and waits until every admitted
 // one has returned or ctx is done. A manual top-up that committed its
-// charging row runs its Paddle call and writes the outcome with deadlines
+// charging row runs its Polar call and writes the outcome with deadlines
 // that are independent of the HTTP request, so the wait is bounded by
 // ManualTopUpDrainTimeout. The caller must run it before it closes the
 // database, because the outcome write needs the pool.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Package app wires the accounts-api HTTP handler: the Connect services with
-// their interceptors, the Paddle webhook, CORS and the operational
+// their interceptors, the Polar webhook, CORS and the operational
 // endpoints. cmd/accounts-api
 // and the integration tests both build it, so the tests exercise the
 // production wiring.
@@ -25,7 +25,7 @@ import (
 // Options are the dependencies of the handler.
 type Options struct {
 	DB *db.DB
-	// Billing is the credit logic; it also serves the Paddle webhook.
+	// Billing is the credit logic; it also serves the Polar webhook.
 	Billing   *billing.Service
 	Validator auth.Validator
 	Directory directory.Directory
@@ -63,8 +63,8 @@ func Handler(opts Options) http.Handler {
 		auth.NewInterceptor(opts.Validator, auth.DefaultPolicy, opts.Audience, opts.Logger),
 		api.CallerObserver{},
 	)
-	// The Paddle webhook is the only plain HTTP business endpoint. Its
-	// Paddle signature is its only credential, so it is outside the Connect
+	// The Polar webhook is the only plain HTTP business endpoint. Its
+	// Polar signature is its only credential, so it is outside the Connect
 	// interceptors.
 	mounts = append(mounts, server.Mount{Path: billing.WebhookPath, Handler: opts.Billing.WebhookHandler()})
 	return server.NewHandler(opts.Logger,

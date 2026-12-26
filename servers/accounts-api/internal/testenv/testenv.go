@@ -3,7 +3,7 @@
 // Package testenv runs accounts-api in process for integration tests: a
 // fresh Postgres database (skipped without ACCOUNTS_TEST_DATABASE_URL), the
 // production handler from internal/app, a test Logto issuer, the fake Logto
-// directory, a test email sender, a fake Paddle API and a controllable clock.
+// directory, a test email sender, a fake Polar API and a controllable clock.
 package testenv
 
 import (
@@ -32,16 +32,18 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
-// Paddle configuration of the test server.
+// Polar configuration of the test server.
 const (
-	PaddleWebhookSecret = "pdl_ntfset_testenv"
-	PaddlePriceID       = "pri_01aaaaaaaaaaaaaaaaaaaaaaaa"
-	PaddleProductID     = "pro_01bbbbbbbbbbbbbbbbbbbbbbbb"
+	PolarSubscriptionProductID = "00000000-0000-4000-8000-00000000000a"
+	PolarTopUpProductID        = "00000000-0000-4000-8000-00000000000b"
 )
+
+// PolarWebhookSecret signs the webhook deliveries of the test server.
+var PolarWebhookSecret = polar.WebhookSecret("testenv-webhook-secret-0123456789")
 
 // WebOrigin is the web app origin of invitation links in tests.
 const WebOrigin = "https://accounts.example.test"
@@ -117,7 +119,7 @@ type Env struct {
 	Issuer         *authtest.Issuer
 	Directory      *directory.Fake // Available when New starts the server.
 	Email          *email.Fake     // Available when the environment uses the fake sender.
-	Paddle         *paddletest.Server
+	Polar          *polartest.Server
 	Billing        *billing.Service
 	Clock          *Clock
 	Logs           *SafeBuffer
@@ -202,7 +204,7 @@ func newEnv(t testing.TB, lookup directory.Directory, resendURL string, opts []O
 		t:      t,
 		DB:     database,
 		Issuer: authtest.NewIssuer(t),
-		Paddle: paddletest.New(t),
+		Polar:  polartest.New(t),
 		Clock:  &Clock{now: time.Now().UTC().Truncate(time.Microsecond)},
 		Logs:   logs,
 	}
@@ -220,16 +222,16 @@ func newEnv(t testing.TB, lookup directory.Directory, resendURL string, opts []O
 		sender = resend
 	}
 	env.Billing = billing.New(billing.Config{
-		DB:                  appDB,
-		Paddle:              paddle.New(paddle.Config{BaseURL: env.Paddle.URL, APIKey: paddletest.APIKey}),
-		Directory:           lookup,
-		Email:               sender,
-		Logger:              logger,
-		Now:                 env.Clock.Now,
-		WebhookSecret:       PaddleWebhookSecret,
-		SubscriptionPriceID: PaddlePriceID,
-		TopUpProductID:      PaddleProductID,
-		WebOrigin:           WebOrigin,
+		DB:                    appDB,
+		Polar:                 polar.New(polar.Config{BaseURL: env.Polar.URL, AccessToken: polartest.AccessToken}),
+		Directory:             lookup,
+		Email:                 sender,
+		Logger:                logger,
+		Now:                   env.Clock.Now,
+		WebhookSecret:         PolarWebhookSecret,
+		SubscriptionProductID: PolarSubscriptionProductID,
+		TopUpProductID:        PolarTopUpProductID,
+		WebOrigin:             WebOrigin,
 	})
 	handler := app.Handler(app.Options{
 		DB:      appDB,
@@ -318,7 +320,7 @@ var eventSeq struct {
 	n int
 }
 
-// Webhook posts a signed Paddle event and returns the HTTP status.
+// Webhook posts a signed Polar event and returns the HTTP status.
 func (e *Env) Webhook(eventType string, data any) int {
 	e.t.Helper()
 	eventSeq.Lock()
@@ -326,8 +328,8 @@ func (e *Env) Webhook(eventType string, data any) int {
 	id := fmt.Sprintf("evt_testenv_%d", eventSeq.n)
 	eventSeq.Unlock()
 	now := e.Clock.Now()
-	body := paddletest.Event(id, eventType, now, data)
-	return e.PostWebhook(body, paddle.SignatureHeaderValue(PaddleWebhookSecret, now, body))
+	body := polartest.Event(id, eventType, now, data)
+	return e.PostWebhook(body, polartest.SignatureHeaders(PolarWebhookSecret, now, body))
 }
 
 // PostWebhook posts body with the signature header (none when empty) and
@@ -370,13 +372,13 @@ func (e *Env) PostWebhookStatusWithin(body []byte, signature string, timeout tim
 	}
 	ctx, cancel := context.WithTimeout(e.t.Context(), timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.URL+"/webhooks/paddle", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.URL+"/webhooks/polar", bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if signature != "" {
-		req.Header.Set(paddle.SignatureHeader, signature)
+		polartest.SetSignature(req.Header, signature)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

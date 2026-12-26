@@ -594,20 +594,6 @@ func (s *Service) enqueueTopUpFailure(ctx context.Context, tx pgx.Tx, observatio
 	}, now)
 }
 
-// notifyVerifiedTopUpFailure resumes a suppressed notice for a timed-out
-// manual top-up or queues its first notice. Preserve existing deliveries and
-// the Resend idempotency keys. The caller holds the top-up row lock.
-func (s *Service) notifyVerifiedTopUpFailure(ctx context.Context, tx pgx.Tx, observations *TxObservations, t topUp, now time.Time) error {
-	tag, err := tx.Exec(ctx, `UPDATE billing_notifications
-		SET abandon_time = NULL, next_attempt_time = $2, details = details - $3::text
-		WHERE dedup_key = $1 AND abandon_time IS NOT NULL AND send_time IS NULL AND details ? $3::text`,
-		topUpNotificationPrefix+t.ID, now, notifyDetailAwaitingPaymentOutcome)
-	if err != nil || tag.RowsAffected() > 0 {
-		return err
-	}
-	return s.enqueueTopUpFailure(ctx, tx, observations, t, FailurePaymentFailed, now)
-}
-
 // topUpNotificationID returns the ID of the top-up that a payment-failed
 // top-up notification reports, or "" for any other notification. A
 // notification queued before the details carried the ID has it only in its
@@ -672,8 +658,8 @@ func (s *Service) checkTopUpFailure(ctx context.Context, n notification, lastSta
 	return true, nil
 }
 
-// The transaction ID follows this prefix, including in notices queued
-// before the details carried the subscription ID.
+// subscriptionFailureNotificationPrefix is the deduplication key prefix of a
+// failed renewal. The subscription ID and the time of the first failure follow.
 const subscriptionFailureNotificationPrefix = "payment_failed/subscription/"
 
 // checkSubscriptionFailure stops delivery after a committed payment, a
@@ -702,35 +688,28 @@ func (s *Service) checkSubscriptionFailure(ctx context.Context, n notification, 
 			slog.String("billing_account_id", n.BillingAccountID),
 			slog.String("kind", string(n.Kind)),
 			slog.String("notification_id", n.ID),
-			slog.String("paddle_subscription_id", n.Details[notifyDetailSubscriptionID]),
+			slog.String("provider_subscription_id", n.Details[notifyDetailSubscriptionID]),
 			slog.String("reason", reason))
 		return nil
 	})
 }
 
 func (s *Service) subscriptionFailureSuppressionReason(ctx context.Context, n notification) (string, error) {
-	var reason string
-	// Legacy notices lack the original subscription ID. Their transaction
-	// IDs identify a payment but cannot reliably identify its subscription.
+	// A legacy notice lacks the subscription ID, so its state is unknown.
 	if subscriptionID, ok := n.Details[notifyDetailSubscriptionID]; ok {
 		sub, err := LoadSubscription(ctx, s.db.Pool, n.BillingAccountID, false)
 		if err != nil {
 			return "", fmt.Errorf("read current subscription: %w", err)
 		}
-		if subscriptionID == "" || sub.PaddleSubscriptionID != subscriptionID {
-			reason = "subscription_not_current"
+		switch {
+		case subscriptionID == "" || sub.ProviderSubscriptionID != subscriptionID:
+			return "subscription_not_current", nil
+		case sub.Status != SubscriptionPastDue:
+			// The payment succeeded in the meantime, or the subscription ended.
+			return "subscription_not_past_due", nil
 		}
 	}
-	if transactionID, ok := strings.CutPrefix(n.DedupKey, subscriptionFailureNotificationPrefix); ok && transactionID != "" {
-		completed, err := hasSubscriptionPaymentCompleted(ctx, s.db.Pool, n.BillingAccountID, transactionID)
-		if err != nil {
-			return "", fmt.Errorf("read subscription payment completion: %w", err)
-		}
-		if completed {
-			return "subscription_payment_completed", nil
-		}
-	}
-	return reason, nil
+	return "", nil
 }
 
 // interruptedOr defers n when err is the effect of a pass context that ended,
@@ -836,7 +815,7 @@ func noticeLines(n notification) []string {
 		if n.Details[notifyDetailPaymentScope] == notifyScopeSubscription {
 			return []string{
 				"The payment of your $10 monthly Delino subscription failed.",
-				"Paddle retries the payment. Update the payment method of the subscription to keep the subscription active.",
+				"Polar retries the payment. To keep the subscription active, update the payment method in the customer portal that the emails from Polar link to.",
 			}
 		}
 		what := "A top-up"

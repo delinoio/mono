@@ -52,22 +52,22 @@ const (
 // Load treats an empty value as unset.
 func runEnv(metricsAddr string) map[string]string {
 	return map[string]string{
-		"DATABASE_URL":                 "postgres://accounts@127.0.0.1:1/accounts?connect_timeout=1",
-		"RUN_MIGRATIONS":               "false",
-		"ADDR":                         "127.0.0.1:0",
-		"METRICS_ADDR":                 metricsAddr,
-		config.EnvLogLevel:             "error",
-		"LOGTO_ISSUER":                 "http://127.0.0.1:1/oidc",
-		"LOGTO_MANAGEMENT_ENDPOINT":    "http://127.0.0.1:1",
-		"LOGTO_M2M_CLIENT_ID":          "run-test",
-		"LOGTO_M2M_CLIENT_SECRET":      "run-test-secret",
-		"RESEND_API_KEY":               "re_run_test",
-		"EMAIL_FROM":                   "billing@example.com",
-		"PADDLE_ENVIRONMENT":           "sandbox",
-		"PADDLE_API_KEY":               "pdl_run_test",
-		"PADDLE_WEBHOOK_SECRET":        "pdl_ntfset_run_test",
-		"PADDLE_SUBSCRIPTION_PRICE_ID": "pri_01aaaaaaaaaaaaaaaaaaaaaaaa",
-		"PADDLE_TOP_UP_PRODUCT_ID":     "pro_01bbbbbbbbbbbbbbbbbbbbbbbb",
+		"DATABASE_URL":                  "postgres://accounts@127.0.0.1:1/accounts?connect_timeout=1",
+		"RUN_MIGRATIONS":                "false",
+		"ADDR":                          "127.0.0.1:0",
+		"METRICS_ADDR":                  metricsAddr,
+		config.EnvLogLevel:              "error",
+		"LOGTO_ISSUER":                  "http://127.0.0.1:1/oidc",
+		"LOGTO_MANAGEMENT_ENDPOINT":     "http://127.0.0.1:1",
+		"LOGTO_M2M_CLIENT_ID":           "run-test",
+		"LOGTO_M2M_CLIENT_SECRET":       "run-test-secret",
+		"RESEND_API_KEY":                "re_run_test",
+		"EMAIL_FROM":                    "billing@example.com",
+		"POLAR_ENVIRONMENT":             "sandbox",
+		"POLAR_ACCESS_TOKEN":            "polar_oat_run_test",
+		"POLAR_WEBHOOK_SECRET":          "whsec_dGVzdC13ZWJob29rLXNlY3JldC0wMTIzNDU2Nzg5",
+		"POLAR_SUBSCRIPTION_PRODUCT_ID": "00000000-0000-4000-8000-00000000000a",
+		"POLAR_TOP_UP_PRODUCT_ID":       "00000000-0000-4000-8000-00000000000b",
 
 		// Optional settings that a caller's environment could set to a value
 		// that fails validation before run binds the metrics listener.
@@ -183,7 +183,7 @@ func TestRunRejectsInvalidResourceValueBeforeStartup(t *testing.T) {
 
 // TestRunFailsOnMetricsBindErrorBeforeStartingWorker verifies that a metrics
 // listener that cannot be bound fails run before the billing worker starts, so
-// no Paddle call can begin after run has returned.
+// no Polar call can begin after run has returned.
 func TestRunFailsOnMetricsBindErrorBeforeStartingWorker(t *testing.T) {
 	inheritedResources := map[string]string{
 		otelResourceAttributes: "invalid_fixture_attribute",

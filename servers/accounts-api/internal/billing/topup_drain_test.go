@@ -15,12 +15,12 @@ import (
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // holdCharge is an HTTP transport that holds a one-time charge until release
-// runs, then forwards it to the fake Paddle server. It models a provider
+// runs, then forwards it to the fake Polar server. It models a provider
 // whose response arrives after the public HTTP drain ended.
 type holdCharge struct {
 	next    http.RoundTripper
@@ -37,7 +37,7 @@ func newHoldCharge() *holdCharge {
 }
 
 func (h *holdCharge) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/charge") {
+	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/finalize") {
 		h.once.Do(func() { close(h.started) })
 		select {
 		case <-h.release:
@@ -77,7 +77,7 @@ func waitDrainTestGoroutine(t *testing.T, name string, done <-chan struct{}) {
 	}
 }
 
-// drainFixture returns a fixture whose Paddle charge is held by the returned
+// drainFixture returns a fixture whose Polar charge is held by the returned
 // transport, and an account with an active subscription.
 func drainFixture(t *testing.T) (*fixture, string, *holdCharge) {
 	t.Helper()
@@ -85,10 +85,10 @@ func drainFixture(t *testing.T) (*fixture, string, *holdCharge) {
 	acct := f.account()
 	f.activate(acct)
 	hold := newHoldCharge()
-	f.s.paddle = paddle.New(paddle.Config{
-		BaseURL: f.paddle.URL,
-		APIKey:  paddletest.APIKey,
-		Client:  &http.Client{Transport: hold},
+	f.s.polar = polar.New(polar.Config{
+		BaseURL:     f.polar.URL,
+		AccessToken: polartest.AccessToken,
+		Client:      &http.Client{Transport: hold},
 	})
 	return f, acct, hold
 }
@@ -118,7 +118,7 @@ func TestDrainManualTopUpsWaitsForCommittedCharge(t *testing.T) {
 		close(handlerEntered)
 		defer close(handlerDone)
 		// Like the Connect handler, the top-up outlives the request context.
-		err := f.s.CreateTopUp(r.Context(), acct, "admin-user", topUpKey, 25*usd, func(pgx.Tx) error { return nil }, nil, nil)
+		_, err := f.s.CreateTopUp(r.Context(), acct, "admin-user", topUpKey, 25*usd, func(pgx.Tx) error { return nil }, nil, nil)
 		if err != nil {
 			t.Errorf("CreateTopUp: %v", err)
 		}
@@ -220,7 +220,7 @@ func TestDrainManualTopUpsWaitsForCommittedCharge(t *testing.T) {
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeUnavailable {
 		t.Fatalf("CreateTopUp after the drain = %v, want unavailable", err)
 	}
-	if n := len(f.paddle.Charges()); n != 1 {
+	if n := len(f.polar.Charges()); n != 1 {
 		t.Fatalf("charges = %d, want 1", n)
 	}
 }

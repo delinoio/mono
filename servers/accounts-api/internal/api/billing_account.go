@@ -396,8 +396,8 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 		if linked {
 			return failedPrecondition("a billing account with linked organizations cannot be deleted")
 		}
-		// Cancel the Paddle subscription at once and forfeit the remaining
-		// credit with EXPIRY entries. A Paddle failure fails the deletion,
+		// Cancel the Polar subscription at once and forfeit the remaining
+		// credit with EXPIRY entries. A Polar failure fails the deletion,
 		// so nothing changes. The deletion is a soft delete: the row, the
 		// ledger, the grants, the organization link history and the audit
 		// events stay for the retention period.
@@ -429,7 +429,7 @@ func (h *BillingAccountHandler) DeleteBillingAccount(ctx context.Context, req *c
 	}
 	h.logger.InfoContext(ctx, "billing_account_closed",
 		slog.String("billing_account_id", accountID),
-		slog.String("paddle_subscription_id", closure.PaddleSubscriptionID),
+		slog.String("provider_subscription_id", closure.ProviderSubscriptionID),
 		slog.Int64("forfeited_usd_micros", closure.ForfeitedUSDMicros))
 	h.flushAudit(ctx, audit)
 	return connect.NewResponse(&accountsv1.DeleteBillingAccountResponse{}), nil

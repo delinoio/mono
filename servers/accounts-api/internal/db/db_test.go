@@ -1087,7 +1087,7 @@ func TestTopUpProviderAcceptTimeMigrationKeepsExistingRows(t *testing.T) {
 	if err := d.Migrate(ctx, discard()); err != nil {
 		t.Fatalf("migrate with an existing timed-out top-up: %v", err)
 	}
-	// The existing row has no evidence that Paddle accepted the charge.
+	// The existing row has no evidence that Polar accepted the charge.
 	var acceptTime *time.Time
 	if err := d.Pool.QueryRow(ctx, `SELECT provider_accept_time FROM top_ups WHERE top_up_id = $1`, legacy).Scan(&acceptTime); err != nil {
 		t.Fatal(err)

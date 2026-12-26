@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file delino/accounts/v1/credit.proto.
  */
 export const file_delino_accounts_v1_credit: GenFile = /*@__PURE__*/
-  fileDesc("Ch9kZWxpbm8vYWNjb3VudHMvdjEvY3JlZGl0LnByb3RvEhJkZWxpbm8uYWNjb3VudHMudjEimAMKC0xlZGdlckVudHJ5EhcKD2xlZGdlcl9lbnRyeV9pZBgBIAEoCRIaChJiaWxsaW5nX2FjY291bnRfaWQYAiABKAkSMQoEa2luZBgDIAEoDjIjLmRlbGluby5hY2NvdW50cy52MS5MZWRnZXJFbnRyeUtpbmQSGQoRYW1vdW50X3VzZF9taWNyb3MYBCABKAMSIAoYYmFsYW5jZV9hZnRlcl91c2RfbWljcm9zGAUgASgDEi8KC2NyZWF0ZV90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIdChVwYWRkbGVfdHJhbnNhY3Rpb25faWQYByABKAkSFwoPY3JlZGl0X2dyYW50X2lkGAggASgJEg8KB3NlcnZpY2UYCSABKAkSFwoPb3JnYW5pemF0aW9uX2lkGAogASgJEg0KBW1ldGVyGAsgASgJEjAKDHdpbmRvd19zdGFydBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIcXVhbnRpdHkYDSABKAMilwIKC0NyZWRpdEdyYW50EhcKD2NyZWRpdF9ncmFudF9pZBgBIAEoCRIzCgZzb3VyY2UYAiABKA4yIy5kZWxpbm8uYWNjb3VudHMudjEuTGVkZ2VyRW50cnlLaW5kEhsKE29yaWdpbmFsX3VzZF9taWNyb3MYAyABKAMSHAoUcmVtYWluaW5nX3VzZF9taWNyb3MYBCABKAMSHQoVcGFkZGxlX3RyYW5zYWN0aW9uX2lkGAUgASgJEi8KC2NyZWF0ZV90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtleHBpcmVfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAitgEKDFN1YnNjcmlwdGlvbhI2CgZzdGF0dXMYASABKA4yJi5kZWxpbm8uYWNjb3VudHMudjEuU3Vic2NyaXB0aW9uU3RhdHVzEhwKFGNhbmNlbF9hdF9wZXJpb2RfZW5kGAIgASgIEjYKEmN1cnJlbnRfcGVyaW9kX2VuZBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGAoQcHJpY2VfdXNkX21pY3JvcxgEIAEoAyK9AQoRQXV0b1RvcFVwU2V0dGluZ3MSDwoHZW5hYmxlZBgBIAEoCBIcChR0aHJlc2hvbGRfdXNkX21pY3JvcxgCIAEoAxIZChFhbW91bnRfdXNkX21pY3JvcxgDIAEoAxIeChZtb250aGx5X2NhcF91c2RfbWljcm9zGAQgASgDEhwKFGNvbnNlY3V0aXZlX2ZhaWx1cmVzGAUgASgFEiAKGG1vbnRoX3RvX2RhdGVfdXNkX21pY3JvcxgGIAEoAyI5Cg1BbGVydFNldHRpbmdzEigKIGxvd19iYWxhbmNlX3RocmVzaG9sZF91c2RfbWljcm9zGAEgASgDIqcBCgdJbnZvaWNlEh0KFXBhZGRsZV90cmFuc2FjdGlvbl9pZBgBIAEoCRIxCgRraW5kGAIgASgOMiMuZGVsaW5vLmFjY291bnRzLnYxLkxlZGdlckVudHJ5S2luZBIZChFhbW91bnRfdXNkX21pY3JvcxgDIAEoAxIvCgtjcmVhdGVfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiLwoRR2V0QmFsYW5jZVJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJImgKEkdldEJhbGFuY2VSZXNwb25zZRIaChJiYWxhbmNlX3VzZF9taWNyb3MYASABKAMSNgoNY3JlZGl0X2dyYW50cxgCIAMoCzIfLmRlbGluby5hY2NvdW50cy52MS5DcmVkaXRHcmFudCJdChhMaXN0TGVkZ2VyRW50cmllc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIm0KGUxpc3RMZWRnZXJFbnRyaWVzUmVzcG9uc2USNwoObGVkZ2VyX2VudHJpZXMYASADKAsyHy5kZWxpbm8uYWNjb3VudHMudjEuTGVkZ2VyRW50cnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIjQKFkdldFN1YnNjcmlwdGlvblJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJIlEKF0dldFN1YnNjcmlwdGlvblJlc3BvbnNlEjYKDHN1YnNjcmlwdGlvbhgBIAEoCzIgLmRlbGluby5hY2NvdW50cy52MS5TdWJzY3JpcHRpb24iNgoYU3RhcnRTdWJzY3JpcHRpb25SZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCSJyChlTdGFydFN1YnNjcmlwdGlvblJlc3BvbnNlEh0KFXBhZGRsZV90cmFuc2FjdGlvbl9pZBgBIAEoCRI2CgxzdWJzY3JpcHRpb24YAiABKAsyIC5kZWxpbm8uYWNjb3VudHMudjEuU3Vic2NyaXB0aW9uIjcKGUNhbmNlbFN1YnNjcmlwdGlvblJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJIlQKGkNhbmNlbFN1YnNjcmlwdGlvblJlc3BvbnNlEjYKDHN1YnNjcmlwdGlvbhgBIAEoCzIgLmRlbGluby5hY2NvdW50cy52MS5TdWJzY3JpcHRpb24iNwoZUmVzdW1lU3Vic2NyaXB0aW9uUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkiVAoaUmVzdW1lU3Vic2NyaXB0aW9uUmVzcG9uc2USNgoMc3Vic2NyaXB0aW9uGAEgASgLMiAuZGVsaW5vLmFjY291bnRzLnYxLlN1YnNjcmlwdGlvbiJkChJDcmVhdGVUb3BVcFJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEhcKD2lkZW1wb3RlbmN5X2tleRgCIAEoCRIZChFhbW91bnRfdXNkX21pY3JvcxgDIAEoAyIVChNDcmVhdGVUb3BVcFJlc3BvbnNlIjkKG0dldEF1dG9Ub3BVcFNldHRpbmdzUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkiVwocR2V0QXV0b1RvcFVwU2V0dGluZ3NSZXNwb25zZRI3CghzZXR0aW5ncxgBIAEoCzIlLmRlbGluby5hY2NvdW50cy52MS5BdXRvVG9wVXBTZXR0aW5ncyJ1Ch5VcGRhdGVBdXRvVG9wVXBTZXR0aW5nc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEjcKCHNldHRpbmdzGAIgASgLMiUuZGVsaW5vLmFjY291bnRzLnYxLkF1dG9Ub3BVcFNldHRpbmdzIloKH1VwZGF0ZUF1dG9Ub3BVcFNldHRpbmdzUmVzcG9uc2USNwoIc2V0dGluZ3MYASABKAsyJS5kZWxpbm8uYWNjb3VudHMudjEuQXV0b1RvcFVwU2V0dGluZ3MiNQoXR2V0QWxlcnRTZXR0aW5nc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJIk8KGEdldEFsZXJ0U2V0dGluZ3NSZXNwb25zZRIzCghzZXR0aW5ncxgBIAEoCzIhLmRlbGluby5hY2NvdW50cy52MS5BbGVydFNldHRpbmdzIm0KGlVwZGF0ZUFsZXJ0U2V0dGluZ3NSZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCRIzCghzZXR0aW5ncxgCIAEoCzIhLmRlbGluby5hY2NvdW50cy52MS5BbGVydFNldHRpbmdzIlIKG1VwZGF0ZUFsZXJ0U2V0dGluZ3NSZXNwb25zZRIzCghzZXR0aW5ncxgBIAEoCzIhLmRlbGluby5hY2NvdW50cy52MS5BbGVydFNldHRpbmdzIlgKE0xpc3RJbnZvaWNlc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIl4KFExpc3RJbnZvaWNlc1Jlc3BvbnNlEi0KCGludm9pY2VzGAEgAygLMhsuZGVsaW5vLmFjY291bnRzLnYxLkludm9pY2USFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIlEKFEdldEludm9pY2VVcmxSZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCRIdChVwYWRkbGVfdHJhbnNhY3Rpb25faWQYAiABKAkiLAoVR2V0SW52b2ljZVVybFJlc3BvbnNlEhMKC2ludm9pY2VfdXJsGAEgASgJKtwBChJTdWJzY3JpcHRpb25TdGF0dXMSIwofU1VCU0NSSVBUSU9OX1NUQVRVU19VTlNQRUNJRklFRBAAEhwKGFNVQlNDUklQVElPTl9TVEFUVVNfTk9ORRABEh8KG1NVQlNDUklQVElPTl9TVEFUVVNfUEVORElORxACEh4KGlNVQlNDUklQVElPTl9TVEFUVVNfQUNUSVZFEAMSIAocU1VCU0NSSVBUSU9OX1NUQVRVU19QQVNUX0RVRRAEEiAKHFNVQlNDUklQVElPTl9TVEFUVVNfQ0FOQ0VMRUQQBSqrAgoPTGVkZ2VyRW50cnlLaW5kEiEKHUxFREdFUl9FTlRSWV9LSU5EX1VOU1BFQ0lGSUVEEAASKQolTEVER0VSX0VOVFJZX0tJTkRfU1VCU0NSSVBUSU9OX0NSRURJVBABEiMKH0xFREdFUl9FTlRSWV9LSU5EX01BTlVBTF9UT1BfVVAQAhIhCh1MRURHRVJfRU5UUllfS0lORF9BVVRPX1RPUF9VUBADEhsKF0xFREdFUl9FTlRSWV9LSU5EX1VTQUdFEAQSHAoYTEVER0VSX0VOVFJZX0tJTkRfRVhQSVJZEAUSHAoYTEVER0VSX0VOVFJZX0tJTkRfUkVGVU5EEAYSKQolTEVER0VSX0VOVFJZX0tJTkRfQ0hBUkdFQkFDS19SRVZFUlNBTBAHMrYLCg1DcmVkaXRTZXJ2aWNlElsKCkdldEJhbGFuY2USJS5kZWxpbm8uYWNjb3VudHMudjEuR2V0QmFsYW5jZVJlcXVlc3QaJi5kZWxpbm8uYWNjb3VudHMudjEuR2V0QmFsYW5jZVJlc3BvbnNlEnAKEUxpc3RMZWRnZXJFbnRyaWVzEiwuZGVsaW5vLmFjY291bnRzLnYxLkxpc3RMZWRnZXJFbnRyaWVzUmVxdWVzdBotLmRlbGluby5hY2NvdW50cy52MS5MaXN0TGVkZ2VyRW50cmllc1Jlc3BvbnNlEmoKD0dldFN1YnNjcmlwdGlvbhIqLmRlbGluby5hY2NvdW50cy52MS5HZXRTdWJzY3JpcHRpb25SZXF1ZXN0GisuZGVsaW5vLmFjY291bnRzLnYxLkdldFN1YnNjcmlwdGlvblJlc3BvbnNlEnAKEVN0YXJ0U3Vic2NyaXB0aW9uEiwuZGVsaW5vLmFjY291bnRzLnYxLlN0YXJ0U3Vic2NyaXB0aW9uUmVxdWVzdBotLmRlbGluby5hY2NvdW50cy52MS5TdGFydFN1YnNjcmlwdGlvblJlc3BvbnNlEnMKEkNhbmNlbFN1YnNjcmlwdGlvbhItLmRlbGluby5hY2NvdW50cy52MS5DYW5jZWxTdWJzY3JpcHRpb25SZXF1ZXN0Gi4uZGVsaW5vLmFjY291bnRzLnYxLkNhbmNlbFN1YnNjcmlwdGlvblJlc3BvbnNlEnMKElJlc3VtZVN1YnNjcmlwdGlvbhItLmRlbGluby5hY2NvdW50cy52MS5SZXN1bWVTdWJzY3JpcHRpb25SZXF1ZXN0Gi4uZGVsaW5vLmFjY291bnRzLnYxLlJlc3VtZVN1YnNjcmlwdGlvblJlc3BvbnNlEl4KC0NyZWF0ZVRvcFVwEiYuZGVsaW5vLmFjY291bnRzLnYxLkNyZWF0ZVRvcFVwUmVxdWVzdBonLmRlbGluby5hY2NvdW50cy52MS5DcmVhdGVUb3BVcFJlc3BvbnNlEnkKFEdldEF1dG9Ub3BVcFNldHRpbmdzEi8uZGVsaW5vLmFjY291bnRzLnYxLkdldEF1dG9Ub3BVcFNldHRpbmdzUmVxdWVzdBowLmRlbGluby5hY2NvdW50cy52MS5HZXRBdXRvVG9wVXBTZXR0aW5nc1Jlc3BvbnNlEoIBChdVcGRhdGVBdXRvVG9wVXBTZXR0aW5ncxIyLmRlbGluby5hY2NvdW50cy52MS5VcGRhdGVBdXRvVG9wVXBTZXR0aW5nc1JlcXVlc3QaMy5kZWxpbm8uYWNjb3VudHMudjEuVXBkYXRlQXV0b1RvcFVwU2V0dGluZ3NSZXNwb25zZRJtChBHZXRBbGVydFNldHRpbmdzEisuZGVsaW5vLmFjY291bnRzLnYxLkdldEFsZXJ0U2V0dGluZ3NSZXF1ZXN0GiwuZGVsaW5vLmFjY291bnRzLnYxLkdldEFsZXJ0U2V0dGluZ3NSZXNwb25zZRJ2ChNVcGRhdGVBbGVydFNldHRpbmdzEi4uZGVsaW5vLmFjY291bnRzLnYxLlVwZGF0ZUFsZXJ0U2V0dGluZ3NSZXF1ZXN0Gi8uZGVsaW5vLmFjY291bnRzLnYxLlVwZGF0ZUFsZXJ0U2V0dGluZ3NSZXNwb25zZRJhCgxMaXN0SW52b2ljZXMSJy5kZWxpbm8uYWNjb3VudHMudjEuTGlzdEludm9pY2VzUmVxdWVzdBooLmRlbGluby5hY2NvdW50cy52MS5MaXN0SW52b2ljZXNSZXNwb25zZRJkCg1HZXRJbnZvaWNlVXJsEiguZGVsaW5vLmFjY291bnRzLnYxLkdldEludm9pY2VVcmxSZXF1ZXN0GikuZGVsaW5vLmFjY291bnRzLnYxLkdldEludm9pY2VVcmxSZXNwb25zZUI/Wj1naXRodWIuY29tL2RlbGlub2lvL21vbm8vcHJvdG9zL2RlbGluby9hY2NvdW50cy92MTthY2NvdW50c3YxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("Ch9kZWxpbm8vYWNjb3VudHMvdjEvY3JlZGl0LnByb3RvEhJkZWxpbm8uYWNjb3VudHMudjEimAMKC0xlZGdlckVudHJ5EhcKD2xlZGdlcl9lbnRyeV9pZBgBIAEoCRIaChJiaWxsaW5nX2FjY291bnRfaWQYAiABKAkSMQoEa2luZBgDIAEoDjIjLmRlbGluby5hY2NvdW50cy52MS5MZWRnZXJFbnRyeUtpbmQSGQoRYW1vdW50X3VzZF9taWNyb3MYBCABKAMSIAoYYmFsYW5jZV9hZnRlcl91c2RfbWljcm9zGAUgASgDEi8KC2NyZWF0ZV90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIdChVwYWRkbGVfdHJhbnNhY3Rpb25faWQYByABKAkSFwoPY3JlZGl0X2dyYW50X2lkGAggASgJEg8KB3NlcnZpY2UYCSABKAkSFwoPb3JnYW5pemF0aW9uX2lkGAogASgJEg0KBW1ldGVyGAsgASgJEjAKDHdpbmRvd19zdGFydBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIcXVhbnRpdHkYDSABKAMilwIKC0NyZWRpdEdyYW50EhcKD2NyZWRpdF9ncmFudF9pZBgBIAEoCRIzCgZzb3VyY2UYAiABKA4yIy5kZWxpbm8uYWNjb3VudHMudjEuTGVkZ2VyRW50cnlLaW5kEhsKE29yaWdpbmFsX3VzZF9taWNyb3MYAyABKAMSHAoUcmVtYWluaW5nX3VzZF9taWNyb3MYBCABKAMSHQoVcGFkZGxlX3RyYW5zYWN0aW9uX2lkGAUgASgJEi8KC2NyZWF0ZV90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIvCgtleHBpcmVfdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAitgEKDFN1YnNjcmlwdGlvbhI2CgZzdGF0dXMYASABKA4yJi5kZWxpbm8uYWNjb3VudHMudjEuU3Vic2NyaXB0aW9uU3RhdHVzEhwKFGNhbmNlbF9hdF9wZXJpb2RfZW5kGAIgASgIEjYKEmN1cnJlbnRfcGVyaW9kX2VuZBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASGAoQcHJpY2VfdXNkX21pY3JvcxgEIAEoAyK9AQoRQXV0b1RvcFVwU2V0dGluZ3MSDwoHZW5hYmxlZBgBIAEoCBIcChR0aHJlc2hvbGRfdXNkX21pY3JvcxgCIAEoAxIZChFhbW91bnRfdXNkX21pY3JvcxgDIAEoAxIeChZtb250aGx5X2NhcF91c2RfbWljcm9zGAQgASgDEhwKFGNvbnNlY3V0aXZlX2ZhaWx1cmVzGAUgASgFEiAKGG1vbnRoX3RvX2RhdGVfdXNkX21pY3JvcxgGIAEoAyI5Cg1BbGVydFNldHRpbmdzEigKIGxvd19iYWxhbmNlX3RocmVzaG9sZF91c2RfbWljcm9zGAEgASgDIqcBCgdJbnZvaWNlEh0KFXBhZGRsZV90cmFuc2FjdGlvbl9pZBgBIAEoCRIxCgRraW5kGAIgASgOMiMuZGVsaW5vLmFjY291bnRzLnYxLkxlZGdlckVudHJ5S2luZBIZChFhbW91bnRfdXNkX21pY3JvcxgDIAEoAxIvCgtjcmVhdGVfdGltZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiLwoRR2V0QmFsYW5jZVJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJImgKEkdldEJhbGFuY2VSZXNwb25zZRIaChJiYWxhbmNlX3VzZF9taWNyb3MYASABKAMSNgoNY3JlZGl0X2dyYW50cxgCIAMoCzIfLmRlbGluby5hY2NvdW50cy52MS5DcmVkaXRHcmFudCJdChhMaXN0TGVkZ2VyRW50cmllc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIm0KGUxpc3RMZWRnZXJFbnRyaWVzUmVzcG9uc2USNwoObGVkZ2VyX2VudHJpZXMYASADKAsyHy5kZWxpbm8uYWNjb3VudHMudjEuTGVkZ2VyRW50cnkSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIjQKFkdldFN1YnNjcmlwdGlvblJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJIlEKF0dldFN1YnNjcmlwdGlvblJlc3BvbnNlEjYKDHN1YnNjcmlwdGlvbhgBIAEoCzIgLmRlbGluby5hY2NvdW50cy52MS5TdWJzY3JpcHRpb24iNgoYU3RhcnRTdWJzY3JpcHRpb25SZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCSKIAQoZU3RhcnRTdWJzY3JpcHRpb25SZXNwb25zZRIdChVwYWRkbGVfdHJhbnNhY3Rpb25faWQYASABKAkSNgoMc3Vic2NyaXB0aW9uGAIgASgLMiAuZGVsaW5vLmFjY291bnRzLnYxLlN1YnNjcmlwdGlvbhIUCgxjaGVja291dF91cmwYAyABKAkiNwoZQ2FuY2VsU3Vic2NyaXB0aW9uUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkiVAoaQ2FuY2VsU3Vic2NyaXB0aW9uUmVzcG9uc2USNgoMc3Vic2NyaXB0aW9uGAEgASgLMiAuZGVsaW5vLmFjY291bnRzLnYxLlN1YnNjcmlwdGlvbiI3ChlSZXN1bWVTdWJzY3JpcHRpb25SZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCSJUChpSZXN1bWVTdWJzY3JpcHRpb25SZXNwb25zZRI2CgxzdWJzY3JpcHRpb24YASABKAsyIC5kZWxpbm8uYWNjb3VudHMudjEuU3Vic2NyaXB0aW9uImQKEkNyZWF0ZVRvcFVwUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkSFwoPaWRlbXBvdGVuY3lfa2V5GAIgASgJEhkKEWFtb3VudF91c2RfbWljcm9zGAMgASgDIioKE0NyZWF0ZVRvcFVwUmVzcG9uc2USEwoLcGF5bWVudF91cmwYASABKAkiOQobR2V0QXV0b1RvcFVwU2V0dGluZ3NSZXF1ZXN0EhoKEmJpbGxpbmdfYWNjb3VudF9pZBgBIAEoCSJXChxHZXRBdXRvVG9wVXBTZXR0aW5nc1Jlc3BvbnNlEjcKCHNldHRpbmdzGAEgASgLMiUuZGVsaW5vLmFjY291bnRzLnYxLkF1dG9Ub3BVcFNldHRpbmdzInUKHlVwZGF0ZUF1dG9Ub3BVcFNldHRpbmdzUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkSNwoIc2V0dGluZ3MYAiABKAsyJS5kZWxpbm8uYWNjb3VudHMudjEuQXV0b1RvcFVwU2V0dGluZ3MiWgofVXBkYXRlQXV0b1RvcFVwU2V0dGluZ3NSZXNwb25zZRI3CghzZXR0aW5ncxgBIAEoCzIlLmRlbGluby5hY2NvdW50cy52MS5BdXRvVG9wVXBTZXR0aW5ncyI1ChdHZXRBbGVydFNldHRpbmdzUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkiTwoYR2V0QWxlcnRTZXR0aW5nc1Jlc3BvbnNlEjMKCHNldHRpbmdzGAEgASgLMiEuZGVsaW5vLmFjY291bnRzLnYxLkFsZXJ0U2V0dGluZ3MibQoaVXBkYXRlQWxlcnRTZXR0aW5nc1JlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEjMKCHNldHRpbmdzGAIgASgLMiEuZGVsaW5vLmFjY291bnRzLnYxLkFsZXJ0U2V0dGluZ3MiUgobVXBkYXRlQWxlcnRTZXR0aW5nc1Jlc3BvbnNlEjMKCHNldHRpbmdzGAEgASgLMiEuZGVsaW5vLmFjY291bnRzLnYxLkFsZXJ0U2V0dGluZ3MiWAoTTGlzdEludm9pY2VzUmVxdWVzdBIaChJiaWxsaW5nX2FjY291bnRfaWQYASABKAkSEQoJcGFnZV9zaXplGAIgASgFEhIKCnBhZ2VfdG9rZW4YAyABKAkiXgoUTGlzdEludm9pY2VzUmVzcG9uc2USLQoIaW52b2ljZXMYASADKAsyGy5kZWxpbm8uYWNjb3VudHMudjEuSW52b2ljZRIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiUQoUR2V0SW52b2ljZVVybFJlcXVlc3QSGgoSYmlsbGluZ19hY2NvdW50X2lkGAEgASgJEh0KFXBhZGRsZV90cmFuc2FjdGlvbl9pZBgCIAEoCSIsChVHZXRJbnZvaWNlVXJsUmVzcG9uc2USEwoLaW52b2ljZV91cmwYASABKAkq3AEKElN1YnNjcmlwdGlvblN0YXR1cxIjCh9TVUJTQ1JJUFRJT05fU1RBVFVTX1VOU1BFQ0lGSUVEEAASHAoYU1VCU0NSSVBUSU9OX1NUQVRVU19OT05FEAESHwobU1VCU0NSSVBUSU9OX1NUQVRVU19QRU5ESU5HEAISHgoaU1VCU0NSSVBUSU9OX1NUQVRVU19BQ1RJVkUQAxIgChxTVUJTQ1JJUFRJT05fU1RBVFVTX1BBU1RfRFVFEAQSIAocU1VCU0NSSVBUSU9OX1NUQVRVU19DQU5DRUxFRBAFKqsCCg9MZWRnZXJFbnRyeUtpbmQSIQodTEVER0VSX0VOVFJZX0tJTkRfVU5TUEVDSUZJRUQQABIpCiVMRURHRVJfRU5UUllfS0lORF9TVUJTQ1JJUFRJT05fQ1JFRElUEAESIwofTEVER0VSX0VOVFJZX0tJTkRfTUFOVUFMX1RPUF9VUBACEiEKHUxFREdFUl9FTlRSWV9LSU5EX0FVVE9fVE9QX1VQEAMSGwoXTEVER0VSX0VOVFJZX0tJTkRfVVNBR0UQBBIcChhMRURHRVJfRU5UUllfS0lORF9FWFBJUlkQBRIcChhMRURHRVJfRU5UUllfS0lORF9SRUZVTkQQBhIpCiVMRURHRVJfRU5UUllfS0lORF9DSEFSR0VCQUNLX1JFVkVSU0FMEAcytgsKDUNyZWRpdFNlcnZpY2USWwoKR2V0QmFsYW5jZRIlLmRlbGluby5hY2NvdW50cy52MS5HZXRCYWxhbmNlUmVxdWVzdBomLmRlbGluby5hY2NvdW50cy52MS5HZXRCYWxhbmNlUmVzcG9uc2UScAoRTGlzdExlZGdlckVudHJpZXMSLC5kZWxpbm8uYWNjb3VudHMudjEuTGlzdExlZGdlckVudHJpZXNSZXF1ZXN0Gi0uZGVsaW5vLmFjY291bnRzLnYxLkxpc3RMZWRnZXJFbnRyaWVzUmVzcG9uc2USagoPR2V0U3Vic2NyaXB0aW9uEiouZGVsaW5vLmFjY291bnRzLnYxLkdldFN1YnNjcmlwdGlvblJlcXVlc3QaKy5kZWxpbm8uYWNjb3VudHMudjEuR2V0U3Vic2NyaXB0aW9uUmVzcG9uc2UScAoRU3RhcnRTdWJzY3JpcHRpb24SLC5kZWxpbm8uYWNjb3VudHMudjEuU3RhcnRTdWJzY3JpcHRpb25SZXF1ZXN0Gi0uZGVsaW5vLmFjY291bnRzLnYxLlN0YXJ0U3Vic2NyaXB0aW9uUmVzcG9uc2UScwoSQ2FuY2VsU3Vic2NyaXB0aW9uEi0uZGVsaW5vLmFjY291bnRzLnYxLkNhbmNlbFN1YnNjcmlwdGlvblJlcXVlc3QaLi5kZWxpbm8uYWNjb3VudHMudjEuQ2FuY2VsU3Vic2NyaXB0aW9uUmVzcG9uc2UScwoSUmVzdW1lU3Vic2NyaXB0aW9uEi0uZGVsaW5vLmFjY291bnRzLnYxLlJlc3VtZVN1YnNjcmlwdGlvblJlcXVlc3QaLi5kZWxpbm8uYWNjb3VudHMudjEuUmVzdW1lU3Vic2NyaXB0aW9uUmVzcG9uc2USXgoLQ3JlYXRlVG9wVXASJi5kZWxpbm8uYWNjb3VudHMudjEuQ3JlYXRlVG9wVXBSZXF1ZXN0GicuZGVsaW5vLmFjY291bnRzLnYxLkNyZWF0ZVRvcFVwUmVzcG9uc2USeQoUR2V0QXV0b1RvcFVwU2V0dGluZ3MSLy5kZWxpbm8uYWNjb3VudHMudjEuR2V0QXV0b1RvcFVwU2V0dGluZ3NSZXF1ZXN0GjAuZGVsaW5vLmFjY291bnRzLnYxLkdldEF1dG9Ub3BVcFNldHRpbmdzUmVzcG9uc2USggEKF1VwZGF0ZUF1dG9Ub3BVcFNldHRpbmdzEjIuZGVsaW5vLmFjY291bnRzLnYxLlVwZGF0ZUF1dG9Ub3BVcFNldHRpbmdzUmVxdWVzdBozLmRlbGluby5hY2NvdW50cy52MS5VcGRhdGVBdXRvVG9wVXBTZXR0aW5nc1Jlc3BvbnNlEm0KEEdldEFsZXJ0U2V0dGluZ3MSKy5kZWxpbm8uYWNjb3VudHMudjEuR2V0QWxlcnRTZXR0aW5nc1JlcXVlc3QaLC5kZWxpbm8uYWNjb3VudHMudjEuR2V0QWxlcnRTZXR0aW5nc1Jlc3BvbnNlEnYKE1VwZGF0ZUFsZXJ0U2V0dGluZ3MSLi5kZWxpbm8uYWNjb3VudHMudjEuVXBkYXRlQWxlcnRTZXR0aW5nc1JlcXVlc3QaLy5kZWxpbm8uYWNjb3VudHMudjEuVXBkYXRlQWxlcnRTZXR0aW5nc1Jlc3BvbnNlEmEKDExpc3RJbnZvaWNlcxInLmRlbGluby5hY2NvdW50cy52MS5MaXN0SW52b2ljZXNSZXF1ZXN0GiguZGVsaW5vLmFjY291bnRzLnYxLkxpc3RJbnZvaWNlc1Jlc3BvbnNlEmQKDUdldEludm9pY2VVcmwSKC5kZWxpbm8uYWNjb3VudHMudjEuR2V0SW52b2ljZVVybFJlcXVlc3QaKS5kZWxpbm8uYWNjb3VudHMudjEuR2V0SW52b2ljZVVybFJlc3BvbnNlQj9aPWdpdGh1Yi5jb20vZGVsaW5vaW8vbW9uby9wcm90b3MvZGVsaW5vL2FjY291bnRzL3YxO2FjY291bnRzdjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
 
 /**
  * One change of the balance. The ledger is append-only; entries are kept for
@@ -61,7 +61,7 @@ export type LedgerEntry = Message<"delino.accounts.v1.LedgerEntry"> & {
   createTime?: Timestamp | undefined;
 
   /**
-   * Paddle transaction of a purchase or a refund. For CHARGEBACK_REVERSAL,
+   * Polar order of a purchase or a refund. For CHARGEBACK_REVERSAL,
    * the original purchase transaction whose chargeback was reversed. Empty
    * for USAGE and EXPIRY.
    *
@@ -162,7 +162,7 @@ export type CreditGrant = Message<"delino.accounts.v1.CreditGrant"> & {
   remainingUsdMicros: bigint;
 
   /**
-   * Paddle transaction of the purchase.
+   * Polar order of the purchase.
    *
    * @generated from field: string paddle_transaction_id = 5;
    */
@@ -193,7 +193,7 @@ export const CreditGrantSchema: GenMessage<CreditGrant> = /*@__PURE__*/
   messageDesc(file_delino_accounts_v1_credit, 1);
 
 /**
- * The Paddle subscription of a billing account.
+ * The Polar subscription of a billing account.
  *
  * @generated from message delino.accounts.v1.Subscription
  */
@@ -239,7 +239,7 @@ export const SubscriptionSchema: GenMessage<Subscription> = /*@__PURE__*/
  * threshold_usd_micros, whether or not the balance was already below it, with
  * at most one automatic top-up in flight per billing account and the monthly
  * cap counting only automatic top-ups of the current UTC calendar month. A
- * rejected Paddle charge, also for a PAST_DUE subscription, counts as a
+ * rejected Polar charge, also for a PAST_DUE subscription, counts as a
  * failure.
  *
  * @generated from message delino.accounts.v1.AutoTopUpSettings
@@ -327,7 +327,7 @@ export const AlertSettingsSchema: GenMessage<AlertSettings> = /*@__PURE__*/
   messageDesc(file_delino_accounts_v1_credit, 4);
 
 /**
- * A completed Paddle transaction of a billing account.
+ * A paid Polar order of a billing account.
  *
  * @generated from message delino.accounts.v1.Invoice
  */
@@ -515,7 +515,7 @@ export const StartSubscriptionRequestSchema: GenMessage<StartSubscriptionRequest
  */
 export type StartSubscriptionResponse = Message<"delino.accounts.v1.StartSubscriptionResponse"> & {
   /**
-   * Paddle transaction ID (`txn_...`) to open with Paddle.js checkout.
+   * Polar checkout ID. The field keeps its name for compatibility.
    *
    * @generated from field: string paddle_transaction_id = 1;
    */
@@ -525,6 +525,14 @@ export type StartSubscriptionResponse = Message<"delino.accounts.v1.StartSubscri
    * @generated from field: delino.accounts.v1.Subscription subscription = 2;
    */
   subscription?: Subscription | undefined;
+
+  /**
+   * Hosted Polar checkout page. Everyone who has the URL can pay the checkout,
+   * so never log it.
+   *
+   * @generated from field: string checkout_url = 3;
+   */
+  checkoutUrl: string;
 };
 
 /**
@@ -618,10 +626,10 @@ export type CreateTopUpRequest = Message<"delino.accounts.v1.CreateTopUpRequest"
    * A different amount returns `invalid_argument`. A rejection or a verified
    * payment failure returns `failed_precondition`, even if the initial
    * request succeeded before the failure webhook arrived. After the 1-hour
-   * timeout, replay succeeds if the server recorded Paddle acceptance. An
+   * timeout, replay succeeds if the server recorded Polar acceptance. An
    * outcome that is still unknown returns `unavailable`, including after the
    * timeout.
-   * If the server removes the top-up because Paddle left the charge unapplied,
+   * If the server removes the top-up because Polar left the charge unapplied,
    * a retry with the same key can start a new charge.
    *
    * @generated from field: string idempotency_key = 2;
@@ -645,12 +653,23 @@ export const CreateTopUpRequestSchema: GenMessage<CreateTopUpRequest> = /*@__PUR
   messageDesc(file_delino_accounts_v1_credit, 18);
 
 /**
- * Paddle accepted the charge. The credit arrives later with the verified
- * payment webhook; the ledger and ListInvoices then show the transaction.
+ * Without payment_url, Polar accepted the charge. The credit arrives later
+ * with the verified payment webhook; the ledger and ListInvoices then show the
+ * order.
  *
  * @generated from message delino.accounts.v1.CreateTopUpResponse
  */
 export type CreateTopUpResponse = Message<"delino.accounts.v1.CreateTopUpResponse"> & {
+  /**
+   * Set when the bank wants the customer to authenticate the payment, for
+   * example with 3D Secure. Nothing is charged yet: open the page, where the
+   * customer confirms the payment. The link signs the customer in to the Polar
+   * customer portal for one hour, so never log it. A repeated call with the
+   * same idempotency_key returns a new link.
+   *
+   * @generated from field: string payment_url = 1;
+   */
+  paymentUrl: string;
 };
 
 /**
@@ -895,7 +914,7 @@ export const GetInvoiceUrlRequestSchema: GenMessage<GetInvoiceUrlRequest> = /*@_
  */
 export type GetInvoiceUrlResponse = Message<"delino.accounts.v1.GetInvoiceUrlResponse"> & {
   /**
-   * Short-lived Paddle link to the invoice PDF. Never log.
+   * Short-lived Polar link to the invoice PDF. Never log.
    *
    * @generated from field: string invoice_url = 1;
    */
@@ -910,7 +929,7 @@ export const GetInvoiceUrlResponseSchema: GenMessage<GetInvoiceUrlResponse> = /*
   messageDesc(file_delino_accounts_v1_credit, 31);
 
 /**
- * Stored status of the Paddle subscription of a billing account. Only ACTIVE
+ * Stored status of the Polar subscription of a billing account. Only ACTIVE
  * can count as an active subscription for the billing status of linked
  * organizations. A confirmed cancellation at the end of the paid period makes
  * the subscription inactive for billing once current_period_end is reached,
@@ -955,7 +974,7 @@ export enum SubscriptionStatus {
   ACTIVE = 3,
 
   /**
-   * A renewal payment failed, and Paddle retries it.
+   * A renewal payment failed, and Polar retries it.
    *
    * @generated from enum value: SUBSCRIPTION_STATUS_PAST_DUE = 4;
    */
@@ -1026,7 +1045,7 @@ export enum LedgerEntryKind {
 
   /**
    * Removal of credit after an approved refund or an approved chargeback in
-   * Paddle. Negative amount; the balance can become negative. An approved
+   * Polar. Negative amount; the balance can become negative. An approved
    * reversal of a chargeback that restores credit is not a REFUND entry; it
    * is CHARGEBACK_REVERSAL.
    *
@@ -1035,7 +1054,7 @@ export enum LedgerEntryKind {
   REFUND = 6,
 
   /**
-   * Restoration of credit that an earlier chargeback removed, after Paddle
+   * Restoration of credit that an earlier chargeback removed, after Polar
    * decided the dispute for the seller (a `chargeback_reverse` adjustment).
    * Positive amount; it first pays off debt.
    *
@@ -1097,20 +1116,24 @@ export const CreditService: GenService<{
   },
   /**
    * Start the 10 USD per month subscription. Owner and admin only.
-   * accounts-api creates a Paddle checkout transaction for the subscription
-   * price with the billing account ID in its custom data and returns its ID
-   * for Paddle.js checkout. Either verified Paddle event can activate a
-   * pending checkout: subscription.created with the recorded checkout
-   * transaction ID and status active or trialing, or transaction.completed
-   * for the recorded checkout with the subscription price and a subscription
-   * ID. The server posts eligible credit when it processes the payment event.
+   * accounts-api creates the Polar customer of the billing account when it
+   * does not exist, and a Polar checkout for the subscription product, and
+   * returns the checkout ID and URL. The caller opens the URL in the browser.
+   * Polar returns the customer to the billing account page of the web app.
+   * Either verified Polar event can activate a pending checkout: a
+   * subscription event of the recorded checkout with the status active or
+   * trialing, or order.paid of the recorded checkout with the subscription
+   * product and a subscription ID. The server posts eligible credit when it
+   * processes the payment event.
    * While the subscription is PENDING and has a stored checkout, the call
-   * reuses the checkout if Paddle confirms it is payable. If Paddle confirms
-   * the checkout is canceled or missing, the call returns a new checkout ID.
-   * An inconclusive lookup returns retryable `unavailable` and preserves
-   * the pending checkout. A lookup that returns paid or completed while
-   * the subscription is still PENDING does the same. The server waits for
-   * a verified webhook that confirms the recorded checkout.
+   * reuses the checkout if Polar confirms it is payable. If Polar confirms
+   * the checkout is expired, failed or missing, the call returns a new
+   * checkout. An inconclusive lookup returns retryable `unavailable` and
+   * preserves the pending checkout. A lookup that returns confirmed or
+   * succeeded while the subscription is still PENDING does the same. The
+   * server waits for a verified webhook that confirms the recorded checkout.
+   * Fails with `failed_precondition` when a new checkout is necessary and the
+   * caller has no primary email address, which receives the receipts.
    * Fails with `already_exists` while the status is ACTIVE or PAST_DUE.
    *
    * @generated from rpc delino.accounts.v1.CreditService.StartSubscription
@@ -1148,7 +1171,7 @@ export const CreditService: GenService<{
   },
   /**
    * Buy credit with a one-time charge on the subscription's payment method
-   * (Paddle `POST /subscriptions/{id}/charge`, `effective_from: immediately`).
+   * (a Polar order that charges the saved payment method).
    * Owner and admin only. Starting a new charge fails with
    * `failed_precondition` unless the subscription is ACTIVE. A retry that
    * matches a recorded top-up (see CreateTopUpRequest.idempotency_key) returns
@@ -1156,8 +1179,8 @@ export const CreditService: GenService<{
    * it also works after the subscription is canceled; an expired or
    * mismatched key keeps its documented behavior. The credit arrives with the
    * verified payment webhook as a MANUAL_TOP_UP ledger entry and credit grant,
-   * not with the response. A Paddle rejection fails with `failed_precondition` and a
-   * message without payment data; Paddle unavailability fails with
+   * not with the response. A Polar rejection fails with `failed_precondition` and a
+   * message without payment data; Polar unavailability fails with
    * `unavailable`.
    *
    * @generated from rpc delino.accounts.v1.CreditService.CreateTopUp
@@ -1208,7 +1231,7 @@ export const CreditService: GenService<{
     output: typeof UpdateAlertSettingsResponseSchema;
   },
   /**
-   * List the completed Paddle transactions of the billing account, newest
+   * List the paid Polar orders of the billing account, newest
    * first. Owner and admin only, because invoices carry the payer's address.
    *
    * @generated from rpc delino.accounts.v1.CreditService.ListInvoices
@@ -1219,11 +1242,11 @@ export const CreditService: GenService<{
     output: typeof ListInvoicesResponseSchema;
   },
   /**
-   * Return a short-lived link to the Paddle invoice PDF of one transaction,
-   * from Paddle `GET /transactions/{id}/invoice`. Owner and admin only. A
+   * Return a short-lived link to the Polar invoice PDF of one order,
+   * from Polar `GET /v1/orders/{id}/invoice`. Owner and admin only. A
    * transaction of another billing account fails with `not_found`; a
    * transaction without an invoice yet fails with `failed_precondition`;
-   * Paddle unavailability fails with `unavailable`.
+   * Polar unavailability fails with `unavailable`.
    *
    * @generated from rpc delino.accounts.v1.CreditService.GetInvoiceUrl
    */

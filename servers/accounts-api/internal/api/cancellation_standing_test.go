@@ -12,8 +12,8 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/billing"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
@@ -48,9 +48,9 @@ func testConfirmedCancellationBillingStanding(t *testing.T, path string) {
 		t.Fatalf("confirmed schedule = %v", scheduled)
 	}
 	deadline := scheduled.GetCurrentPeriodEnd().AsTime()
-	providerSub, found := env.Paddle.Subscription(subID)
+	providerSub, found := env.Polar.Subscription(subID)
 	if !found {
-		t.Fatal("missing Paddle subscription")
+		t.Fatal("missing Polar subscription")
 	}
 
 	wantBalance := 9 * usd
@@ -135,9 +135,9 @@ func testConfirmedCancellationBillingStanding(t *testing.T, path string) {
 		if code := env.Webhook("subscription.updated", providerSub); code != http.StatusOK {
 			t.Fatalf("delayed schedule webhook = %d", code)
 		}
-		resumed, ok := env.Paddle.Subscription(subID)
+		resumed, ok := env.Polar.Subscription(subID)
 		if !ok {
-			t.Fatal("missing resumed Paddle subscription")
+			t.Fatal("missing resumed Polar subscription")
 		}
 		if code := env.Webhook("subscription.updated", resumed); code != http.StatusOK {
 			t.Fatalf("resume webhook = %d", code)
@@ -174,11 +174,11 @@ func testConfirmedCancellationBillingStanding(t *testing.T, path string) {
 		t.Fatalf("subscription before webhook = %v, want %v", sub, scheduled)
 	}
 	if path == "delayed payment" {
-		payment := paddletest.Transaction(paddletest.TransactionData{
-			ID: env.Paddle.NewID("txn"), SubscriptionID: subID, Origin: paddle.OriginSubscriptionRecurring,
-			PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, PeriodEnd: deadline.AddDate(0, 1, 0),
+		payment := polartest.Order(polartest.OrderData{
+			ID: env.Polar.NewID(), SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCycle,
+			ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000, PeriodEnd: deadline.AddDate(0, 1, 0),
 		})
-		if code := env.Webhook(paddle.EventTransactionCompleted, payment); code != http.StatusOK {
+		if code := env.Webhook(polar.EventOrderPaid, payment); code != http.StatusOK {
 			t.Fatalf("delayed payment webhook = %d", code)
 		}
 		wantBalance += 10 * usd
@@ -190,10 +190,9 @@ func testConfirmedCancellationBillingStanding(t *testing.T, path string) {
 		}
 	}
 
-	providerSub.Status = paddle.SubscriptionStatusCanceled
-	providerSub.UpdatedAt = deadline
-	providerSub.CurrentBillingPeriod = nil
-	providerSub.ScheduledChange = nil
+	providerSub.Status = polar.SubscriptionStatusCanceled
+	providerSub.ModifiedAt = &deadline
+	providerSub.CancelAtPeriodEnd = false
 	if code := env.Webhook("subscription.canceled", providerSub); code != http.StatusOK {
 		t.Fatalf("delayed cancellation webhook = %d", code)
 	}

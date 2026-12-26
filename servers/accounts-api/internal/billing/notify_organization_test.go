@@ -15,8 +15,8 @@ import (
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 func organizationNoticeFixture(t *testing.T) (*fixture, string, string) {
@@ -86,15 +86,15 @@ func TestOrganizationNoticeSuppressedAfterRecovery(t *testing.T) {
 			if err := f.manualTopUp(account, topUpKey); err != nil {
 				t.Fatal(err)
 			}
-			charges := f.paddle.Charges()
+			charges := f.polar.Charges()
 			if len(charges) != 1 {
-				t.Fatalf("Paddle charges = %d, want one", len(charges))
+				t.Fatalf("Polar charges = %d, want one", len(charges))
 			}
 			recoverOrganization := func() {
 				t.Helper()
-				if code := f.webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-					ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge,
-					TopUpID: paddletest.ChargeTopUpID(charges[0]), SubtotalCents: 2500,
+				if code := f.webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+					ID: f.polar.NewID(), BillingReason: polar.BillingReasonPurchase, ProductID: topUpProductID,
+					TopUpID: polartest.ChargeTopUpID(charges[0]), SubtotalCents: 2500,
 				})); code != http.StatusOK {
 					t.Fatalf("top-up webhook status = %d", code)
 				}

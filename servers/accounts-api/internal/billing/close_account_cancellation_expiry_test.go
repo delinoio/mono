@@ -10,11 +10,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
-// clockAdvancingTransport sets the fixture clock when the Paddle cancellation
+// clockAdvancingTransport sets the fixture clock when the Polar cancellation
 // request of a subscription arrives, which stands for a cancellation that
 // takes long enough for credit to become due.
 type clockAdvancingTransport struct {
@@ -24,7 +24,7 @@ type clockAdvancingTransport struct {
 }
 
 func (c clockAdvancingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/subscriptions/") && strings.HasSuffix(r.URL.Path, "/cancel") {
+	if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/subscriptions/") {
 		c.clock.Set(c.to)
 	}
 	return c.next.RoundTrip(r)
@@ -42,14 +42,14 @@ func (f *fixture) closeAccountResult(acct string) (AccountClosure, error) {
 	return closure, err
 }
 
-// advanceDuringCancellation makes the service call Paddle through a client
+// advanceDuringCancellation makes the service call Polar through a client
 // that sets the clock to to when the cancellation request is sent.
 func (f *fixture) advanceDuringCancellation(to time.Time) {
 	f.t.Helper()
-	f.s.paddle = paddle.New(paddle.Config{
-		BaseURL: f.paddle.URL,
-		APIKey:  paddletest.APIKey,
-		Client:  &http.Client{Transport: clockAdvancingTransport{next: http.DefaultTransport, clock: f.clock, to: to}},
+	f.s.polar = polar.New(polar.Config{
+		BaseURL:     f.polar.URL,
+		AccessToken: polartest.AccessToken,
+		Client:      &http.Client{Transport: clockAdvancingTransport{next: http.DefaultTransport, clock: f.clock, to: to}},
 	})
 }
 
@@ -143,11 +143,11 @@ func TestCloseAccountCancellationFailureAfterCreditDueChangesNothing(t *testing.
 	f := newFixture(t)
 	acct, first, second, firstExpire := closeWithGrantsDueAround(f)
 	f.advanceDuringCancellation(firstExpire.Add(time.Second))
-	f.paddle.Fail("POST /subscriptions/", &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	f.polar.Fail("DELETE /v1/subscriptions/", &polartest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
 	logs := f.captureLogs()
 
 	if err := f.closeAccount(acct); err == nil {
-		t.Fatal("the closure succeeded although Paddle failed")
+		t.Fatal("the closure succeeded although Polar failed")
 	}
 	f.wantLedger(acct,
 		wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd},

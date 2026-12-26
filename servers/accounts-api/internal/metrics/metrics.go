@@ -10,7 +10,7 @@
 // contract.
 //
 // Labels hold only bounded enum values. They never contain billing account
-// IDs, organization IDs, user IDs, email addresses or Paddle IDs.
+// IDs, organization IDs, user IDs, email addresses or Polar IDs.
 package metrics
 
 import (
@@ -53,11 +53,11 @@ func New(provider metric.MeterProvider) (*Metrics, error) {
 		errs = append(errs, err)
 		return c
 	}
-	m.webhooks = counter("accounts_paddle_webhooks", "Paddle webhook deliveries by event type and result.")
-	m.topUpAttempts = counter("accounts_top_up_attempts", "Paddle one-time charge calls of top-ups by kind and outcome.")
+	m.webhooks = counter("accounts_payment_webhooks", "Polar webhook deliveries by event type and result.")
+	m.topUpAttempts = counter("accounts_top_up_attempts", "Polar one-time charge calls of top-ups by kind and outcome.")
 	m.topUpResults = counter("accounts_top_up_results", "Finished top-ups by kind and result.")
 	m.emails = counter("accounts_billing_emails", "Billing notification emails by kind and result.")
-	m.creditGrants = counter("accounts_credit_grants", "Credit grants created from verified Paddle webhooks by source.")
+	m.creditGrants = counter("accounts_credit_grants", "Credit grants created from verified Polar webhooks by source.")
 	m.autoTopUpOff = counter("accounts_auto_top_up_disabled", "Automatic top-up settings turned off after consecutive failures.")
 	m.usageReports = counter("accounts_usage_reports", "Usage reports by service and result.")
 	m.statusChanges = counter("accounts_billing_status_changes", "Billing status changes of linked organizations by the new status.")
@@ -81,7 +81,7 @@ func (m *Metrics) Webhook(eventType, result string) {
 	}
 }
 
-// TopUpAttempt counts one Paddle charge call.
+// TopUpAttempt counts one Polar charge call.
 func (m *Metrics) TopUpAttempt(kind, outcome string) {
 	if m != nil {
 		add(m.topUpAttempts, attribute.String("kind", kind), attribute.String("outcome", outcome))

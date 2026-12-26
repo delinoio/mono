@@ -89,20 +89,24 @@ type CreditServiceClient interface {
 	// Read the subscription. Every member may call it.
 	GetSubscription(context.Context, *connect.Request[v1.GetSubscriptionRequest]) (*connect.Response[v1.GetSubscriptionResponse], error)
 	// Start the 10 USD per month subscription. Owner and admin only.
-	// accounts-api creates a Paddle checkout transaction for the subscription
-	// price with the billing account ID in its custom data and returns its ID
-	// for Paddle.js checkout. Either verified Paddle event can activate a
-	// pending checkout: subscription.created with the recorded checkout
-	// transaction ID and status active or trialing, or transaction.completed
-	// for the recorded checkout with the subscription price and a subscription
-	// ID. The server posts eligible credit when it processes the payment event.
+	// accounts-api creates the Polar customer of the billing account when it
+	// does not exist, and a Polar checkout for the subscription product, and
+	// returns the checkout ID and URL. The caller opens the URL in the browser.
+	// Polar returns the customer to the billing account page of the web app.
+	// Either verified Polar event can activate a pending checkout: a
+	// subscription event of the recorded checkout with the status active or
+	// trialing, or order.paid of the recorded checkout with the subscription
+	// product and a subscription ID. The server posts eligible credit when it
+	// processes the payment event.
 	// While the subscription is PENDING and has a stored checkout, the call
-	// reuses the checkout if Paddle confirms it is payable. If Paddle confirms
-	// the checkout is canceled or missing, the call returns a new checkout ID.
-	// An inconclusive lookup returns retryable `unavailable` and preserves
-	// the pending checkout. A lookup that returns paid or completed while
-	// the subscription is still PENDING does the same. The server waits for
-	// a verified webhook that confirms the recorded checkout.
+	// reuses the checkout if Polar confirms it is payable. If Polar confirms
+	// the checkout is expired, failed or missing, the call returns a new
+	// checkout. An inconclusive lookup returns retryable `unavailable` and
+	// preserves the pending checkout. A lookup that returns confirmed or
+	// succeeded while the subscription is still PENDING does the same. The
+	// server waits for a verified webhook that confirms the recorded checkout.
+	// Fails with `failed_precondition` when a new checkout is necessary and the
+	// caller has no primary email address, which receives the receipts.
 	// Fails with `already_exists` while the status is ACTIVE or PAST_DUE.
 	StartSubscription(context.Context, *connect.Request[v1.StartSubscriptionRequest]) (*connect.Response[v1.StartSubscriptionResponse], error)
 	// Schedule cancellation at the end of the paid period. Owner and admin only.
@@ -116,7 +120,7 @@ type CreditServiceClient interface {
 	// with `failed_precondition` unless the status is ACTIVE or PAST_DUE.
 	ResumeSubscription(context.Context, *connect.Request[v1.ResumeSubscriptionRequest]) (*connect.Response[v1.ResumeSubscriptionResponse], error)
 	// Buy credit with a one-time charge on the subscription's payment method
-	// (Paddle `POST /subscriptions/{id}/charge`, `effective_from: immediately`).
+	// (a Polar order that charges the saved payment method).
 	// Owner and admin only. Starting a new charge fails with
 	// `failed_precondition` unless the subscription is ACTIVE. A retry that
 	// matches a recorded top-up (see CreateTopUpRequest.idempotency_key) returns
@@ -124,8 +128,8 @@ type CreditServiceClient interface {
 	// it also works after the subscription is canceled; an expired or
 	// mismatched key keeps its documented behavior. The credit arrives with the
 	// verified payment webhook as a MANUAL_TOP_UP ledger entry and credit grant,
-	// not with the response. A Paddle rejection fails with `failed_precondition` and a
-	// message without payment data; Paddle unavailability fails with
+	// not with the response. A Polar rejection fails with `failed_precondition` and a
+	// message without payment data; Polar unavailability fails with
 	// `unavailable`.
 	CreateTopUp(context.Context, *connect.Request[v1.CreateTopUpRequest]) (*connect.Response[v1.CreateTopUpResponse], error)
 	// Read the automatic top-up settings. Every member may call it.
@@ -136,14 +140,14 @@ type CreditServiceClient interface {
 	GetAlertSettings(context.Context, *connect.Request[v1.GetAlertSettingsRequest]) (*connect.Response[v1.GetAlertSettingsResponse], error)
 	// Replace the low-balance alert settings. Owner and admin only.
 	UpdateAlertSettings(context.Context, *connect.Request[v1.UpdateAlertSettingsRequest]) (*connect.Response[v1.UpdateAlertSettingsResponse], error)
-	// List the completed Paddle transactions of the billing account, newest
+	// List the paid Polar orders of the billing account, newest
 	// first. Owner and admin only, because invoices carry the payer's address.
 	ListInvoices(context.Context, *connect.Request[v1.ListInvoicesRequest]) (*connect.Response[v1.ListInvoicesResponse], error)
-	// Return a short-lived link to the Paddle invoice PDF of one transaction,
-	// from Paddle `GET /transactions/{id}/invoice`. Owner and admin only. A
+	// Return a short-lived link to the Polar invoice PDF of one order,
+	// from Polar `GET /v1/orders/{id}/invoice`. Owner and admin only. A
 	// transaction of another billing account fails with `not_found`; a
 	// transaction without an invoice yet fails with `failed_precondition`;
-	// Paddle unavailability fails with `unavailable`.
+	// Polar unavailability fails with `unavailable`.
 	GetInvoiceUrl(context.Context, *connect.Request[v1.GetInvoiceUrlRequest]) (*connect.Response[v1.GetInvoiceUrlResponse], error)
 }
 
@@ -334,20 +338,24 @@ type CreditServiceHandler interface {
 	// Read the subscription. Every member may call it.
 	GetSubscription(context.Context, *connect.Request[v1.GetSubscriptionRequest]) (*connect.Response[v1.GetSubscriptionResponse], error)
 	// Start the 10 USD per month subscription. Owner and admin only.
-	// accounts-api creates a Paddle checkout transaction for the subscription
-	// price with the billing account ID in its custom data and returns its ID
-	// for Paddle.js checkout. Either verified Paddle event can activate a
-	// pending checkout: subscription.created with the recorded checkout
-	// transaction ID and status active or trialing, or transaction.completed
-	// for the recorded checkout with the subscription price and a subscription
-	// ID. The server posts eligible credit when it processes the payment event.
+	// accounts-api creates the Polar customer of the billing account when it
+	// does not exist, and a Polar checkout for the subscription product, and
+	// returns the checkout ID and URL. The caller opens the URL in the browser.
+	// Polar returns the customer to the billing account page of the web app.
+	// Either verified Polar event can activate a pending checkout: a
+	// subscription event of the recorded checkout with the status active or
+	// trialing, or order.paid of the recorded checkout with the subscription
+	// product and a subscription ID. The server posts eligible credit when it
+	// processes the payment event.
 	// While the subscription is PENDING and has a stored checkout, the call
-	// reuses the checkout if Paddle confirms it is payable. If Paddle confirms
-	// the checkout is canceled or missing, the call returns a new checkout ID.
-	// An inconclusive lookup returns retryable `unavailable` and preserves
-	// the pending checkout. A lookup that returns paid or completed while
-	// the subscription is still PENDING does the same. The server waits for
-	// a verified webhook that confirms the recorded checkout.
+	// reuses the checkout if Polar confirms it is payable. If Polar confirms
+	// the checkout is expired, failed or missing, the call returns a new
+	// checkout. An inconclusive lookup returns retryable `unavailable` and
+	// preserves the pending checkout. A lookup that returns confirmed or
+	// succeeded while the subscription is still PENDING does the same. The
+	// server waits for a verified webhook that confirms the recorded checkout.
+	// Fails with `failed_precondition` when a new checkout is necessary and the
+	// caller has no primary email address, which receives the receipts.
 	// Fails with `already_exists` while the status is ACTIVE or PAST_DUE.
 	StartSubscription(context.Context, *connect.Request[v1.StartSubscriptionRequest]) (*connect.Response[v1.StartSubscriptionResponse], error)
 	// Schedule cancellation at the end of the paid period. Owner and admin only.
@@ -361,7 +369,7 @@ type CreditServiceHandler interface {
 	// with `failed_precondition` unless the status is ACTIVE or PAST_DUE.
 	ResumeSubscription(context.Context, *connect.Request[v1.ResumeSubscriptionRequest]) (*connect.Response[v1.ResumeSubscriptionResponse], error)
 	// Buy credit with a one-time charge on the subscription's payment method
-	// (Paddle `POST /subscriptions/{id}/charge`, `effective_from: immediately`).
+	// (a Polar order that charges the saved payment method).
 	// Owner and admin only. Starting a new charge fails with
 	// `failed_precondition` unless the subscription is ACTIVE. A retry that
 	// matches a recorded top-up (see CreateTopUpRequest.idempotency_key) returns
@@ -369,8 +377,8 @@ type CreditServiceHandler interface {
 	// it also works after the subscription is canceled; an expired or
 	// mismatched key keeps its documented behavior. The credit arrives with the
 	// verified payment webhook as a MANUAL_TOP_UP ledger entry and credit grant,
-	// not with the response. A Paddle rejection fails with `failed_precondition` and a
-	// message without payment data; Paddle unavailability fails with
+	// not with the response. A Polar rejection fails with `failed_precondition` and a
+	// message without payment data; Polar unavailability fails with
 	// `unavailable`.
 	CreateTopUp(context.Context, *connect.Request[v1.CreateTopUpRequest]) (*connect.Response[v1.CreateTopUpResponse], error)
 	// Read the automatic top-up settings. Every member may call it.
@@ -381,14 +389,14 @@ type CreditServiceHandler interface {
 	GetAlertSettings(context.Context, *connect.Request[v1.GetAlertSettingsRequest]) (*connect.Response[v1.GetAlertSettingsResponse], error)
 	// Replace the low-balance alert settings. Owner and admin only.
 	UpdateAlertSettings(context.Context, *connect.Request[v1.UpdateAlertSettingsRequest]) (*connect.Response[v1.UpdateAlertSettingsResponse], error)
-	// List the completed Paddle transactions of the billing account, newest
+	// List the paid Polar orders of the billing account, newest
 	// first. Owner and admin only, because invoices carry the payer's address.
 	ListInvoices(context.Context, *connect.Request[v1.ListInvoicesRequest]) (*connect.Response[v1.ListInvoicesResponse], error)
-	// Return a short-lived link to the Paddle invoice PDF of one transaction,
-	// from Paddle `GET /transactions/{id}/invoice`. Owner and admin only. A
+	// Return a short-lived link to the Polar invoice PDF of one order,
+	// from Polar `GET /v1/orders/{id}/invoice`. Owner and admin only. A
 	// transaction of another billing account fails with `not_found`; a
 	// transaction without an invoice yet fails with `failed_precondition`;
-	// Paddle unavailability fails with `unavailable`.
+	// Polar unavailability fails with `unavailable`.
 	GetInvoiceUrl(context.Context, *connect.Request[v1.GetInvoiceUrlRequest]) (*connect.Response[v1.GetInvoiceUrlResponse], error)
 }
 

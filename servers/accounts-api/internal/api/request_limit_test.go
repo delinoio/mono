@@ -340,7 +340,7 @@ func TestReportUsageMaximumRequest(t *testing.T) {
 	}
 }
 
-// TestRequestSizeLimitKeepsWebhookLimit checks that the Paddle webhook keeps
+// TestRequestSizeLimitKeepsWebhookLimit checks that the Polar webhook keeps
 // its own 1 MiB body limit, which answers 413 and not a Connect error.
 func TestRequestSizeLimitKeepsWebhookLimit(t *testing.T) {
 	t.Parallel()

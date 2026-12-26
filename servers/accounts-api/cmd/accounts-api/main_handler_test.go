@@ -21,7 +21,7 @@ import (
 
 // TestNewHandlerServesTheBillingServices checks the production wiring
 // without a database: the services are mounted behind authentication and
-// CORS, the Paddle webhook checks signatures, /metrics is not public and
+// CORS, the Polar webhook checks signatures, /metrics is not public and
 // /healthz still answers. It runs with an empty PostgreSQL environment and
 // with a caller whose PGSSLROOTCERT names a missing CA file.
 func TestNewHandlerServesTheBillingServices(t *testing.T) {
@@ -66,18 +66,18 @@ func testNewHandlerServesTheBillingServices(t *testing.T) {
 	t.Helper()
 	cfg, err := config.Load(func(name string) (string, bool) {
 		value, ok := map[string]string{
-			config.EnvDatabaseURL:             "postgres://user@127.0.0.1:1/none",
-			config.EnvLogtoIssuer:             "http://127.0.0.1:1/oidc",
-			config.EnvLogtoManagementEndpoint: "http://127.0.0.1:1",
-			config.EnvLogtoM2MClientID:        "m2m",
-			config.EnvLogtoM2MClientSecret:    "secret",
-			config.EnvResendAPIKey:            "re_test",
-			config.EnvEmailFrom:               "billing@delino.io",
-			config.EnvPaddleEnvironment:       "sandbox",
-			config.EnvPaddleAPIKey:            "pdl_test",
-			config.EnvPaddleWebhookSecret:     "pdl_ntfset_test",
-			config.EnvPaddlePriceID:           "pri_01aaaaaaaaaaaaaaaaaaaaaaaa",
-			config.EnvPaddleTopUpProductID:    "pro_01bbbbbbbbbbbbbbbbbbbbbbbb",
+			config.EnvDatabaseURL:                "postgres://user@127.0.0.1:1/none",
+			config.EnvLogtoIssuer:                "http://127.0.0.1:1/oidc",
+			config.EnvLogtoManagementEndpoint:    "http://127.0.0.1:1",
+			config.EnvLogtoM2MClientID:           "m2m",
+			config.EnvLogtoM2MClientSecret:       "secret",
+			config.EnvResendAPIKey:               "re_test",
+			config.EnvEmailFrom:                  "billing@delino.io",
+			config.EnvPolarEnvironment:           "sandbox",
+			config.EnvPolarAccessToken:           "polar_oat_test",
+			config.EnvPolarWebhookSecret:         "whsec_dGVzdC13ZWJob29rLXNlY3JldC0wMTIzNDU2Nzg5",
+			config.EnvPolarSubscriptionProductID: "00000000-0000-4000-8000-00000000000a",
+			config.EnvPolarTopUpProductID:        "00000000-0000-4000-8000-00000000000b",
 		}[name]
 		return value, ok
 	})
@@ -107,9 +107,9 @@ func testNewHandlerServesTheBillingServices(t *testing.T) {
 		t.Fatalf("GetBalance without a token: %v, want unauthenticated", err)
 	}
 
-	// The Paddle webhook rejects an unsigned delivery before it reads the
+	// The Polar webhook rejects an unsigned delivery before it reads the
 	// database, and the public handler never serves the metrics.
-	resp, err := http.Post(srv.URL+"/webhooks/paddle", "application/json", strings.NewReader(`{}`))
+	resp, err := http.Post(srv.URL+"/webhooks/polar", "application/json", strings.NewReader(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}

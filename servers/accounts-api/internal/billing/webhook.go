@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -19,13 +18,14 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/delinoio/mono/go/uuidv7"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/db"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 )
 
-// WebhookPath is the route of the Paddle webhook.
-const WebhookPath = "POST /webhooks/paddle"
+// WebhookPath is the route of the Polar webhook.
+const WebhookPath = "POST /webhooks/polar"
 
-// maxWebhookBytes bounds a webhook body. Paddle notifications are far
+// maxWebhookBytes bounds a webhook body. Polar notifications are far
 // smaller.
 const maxWebhookBytes = 1 << 20
 
@@ -45,10 +45,11 @@ const (
 // handles.
 func metricEventType(eventType string) string {
 	switch {
-	case eventType == paddle.EventTransactionCompleted, eventType == paddle.EventTransactionPaymentFailed,
-		eventType == paddle.EventAdjustmentCreated, eventType == paddle.EventAdjustmentUpdated:
+	case eventType == polar.EventOrderPaid,
+		eventType == polar.EventRefundCreated, eventType == polar.EventRefundUpdated,
+		eventType == polar.EventDisputeCreated, eventType == polar.EventDisputeUpdated:
 		return eventType
-	case paddle.IsSubscriptionEvent(eventType):
+	case polar.IsSubscriptionEvent(eventType):
 		return "subscription"
 	case eventType == "":
 		return "unknown"
@@ -65,12 +66,11 @@ type eventOutcome struct {
 	Grant            *grantTelemetry
 }
 
-// WebhookHandler serves `POST /webhooks/paddle`. It verifies the
-// `Paddle-Signature` header before it parses the body: a missing or invalid
-// signature, or a timestamp more than 5 minutes off, gets 401 and changes
+// WebhookHandler serves `POST /webhooks/polar`. It verifies the Standard
+// Webhooks headers before it parses the body: a missing or invalid signature, or a timestamp more than 5 minutes off, gets 401 and changes
 // nothing. A verified event is applied in the transaction that records its
 // event ID, so a replayed event changes nothing; an error rolls everything
-// back and answers 500, so Paddle retries.
+// back and answers 500, so Polar retries.
 func (s *Service) WebhookHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
@@ -88,20 +88,20 @@ func (s *Service) WebhookHandler() http.Handler {
 			s.webhookRejected(ctx, w, http.StatusBadRequest, webhookInvalidPayload, "body_read_failed")
 			return
 		}
-		if err := paddle.VerifySignature(r.Header.Get(paddle.SignatureHeader), body, s.webhookSecret, s.now(), paddle.SignatureTolerance); err != nil {
+		if err := polar.VerifySignature(r.Header, body, s.webhookSecret, s.now(), polar.SignatureTolerance); err != nil {
 			reason := "signature_mismatch"
 			switch {
-			case errors.Is(err, paddle.ErrSignatureMissing):
+			case errors.Is(err, polar.ErrSignatureMissing):
 				reason = "signature_missing"
-			case errors.Is(err, paddle.ErrSignatureMalformed):
+			case errors.Is(err, polar.ErrSignatureMalformed):
 				reason = "signature_malformed"
-			case errors.Is(err, paddle.ErrSignatureStale):
+			case errors.Is(err, polar.ErrSignatureStale):
 				reason = "signature_stale"
 			}
 			s.webhookRejected(ctx, w, http.StatusUnauthorized, webhookInvalidSignature, reason)
 			return
 		}
-		ev, err := paddle.ParseEvent(body)
+		ev, err := polar.ParseEvent(r.Header.Get(polar.HeaderWebhookID), body)
 		if err != nil {
 			s.webhookRejected(ctx, w, http.StatusBadRequest, webhookInvalidPayload, "invalid_event")
 			return
@@ -109,41 +109,41 @@ func (s *Service) WebhookHandler() http.Handler {
 		start := time.Now()
 		out, err := s.applyEvent(ctx, ev)
 		attrs := []slog.Attr{
-			slog.String("paddle_event_id", ev.EventID),
-			slog.String("event_type", ev.EventType),
+			slog.String("provider_event_id", ev.ID),
+			slog.String("event_type", ev.Type),
 			slog.String("billing_account_id", out.BillingAccountID),
-			slog.String("paddle_transaction_id", out.TransactionID),
+			slog.String("provider_transaction_id", out.TransactionID),
 			slog.Int64("duration_ms", time.Since(start).Milliseconds()),
 		}
 		if err != nil {
-			s.metrics.Webhook(metricEventType(ev.EventType), webhookError)
-			s.logger.LogAttrs(ctx, slog.LevelError, "billing_paddle_webhook_failed", append(attrs, slog.Any("error", err))...)
+			s.metrics.Webhook(metricEventType(ev.Type), webhookError)
+			s.logger.LogAttrs(ctx, slog.LevelError, "billing_provider_webhook_failed", append(attrs, slog.Any("error", err))...)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-		s.metrics.Webhook(metricEventType(ev.EventType), out.Result)
-		s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_paddle_webhook", append(attrs, slog.String("result", out.Result))...)
+		s.metrics.Webhook(metricEventType(ev.Type), out.Result)
+		s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_provider_webhook", append(attrs, slog.String("result", out.Result))...)
 		w.WriteHeader(http.StatusOK)
 	})
 }
 
 func (s *Service) webhookRejected(ctx context.Context, w http.ResponseWriter, status int, result, reason string) {
 	s.metrics.Webhook("unknown", result)
-	s.logger.WarnContext(ctx, "billing_paddle_webhook_rejected",
+	s.logger.WarnContext(ctx, "billing_provider_webhook_rejected",
 		slog.Int("status", status),
 		slog.String("reason", reason))
 	http.Error(w, http.StatusText(status), status)
 }
 
 // applyEvent records the event ID and applies the event in one transaction.
-func (s *Service) applyEvent(ctx context.Context, ev paddle.Event) (eventOutcome, error) {
+func (s *Service) applyEvent(ctx context.Context, ev polar.Event) (eventOutcome, error) {
 	var out eventOutcome
 	err := s.InObservedTx(ctx, func(tx pgx.Tx, observations *TxObservations) error {
 		now := s.timestamp()
 		out = eventOutcome{}
 		tag, err := tx.Exec(ctx, `INSERT INTO paddle_events (paddle_event_id, event_type, occurred_at, result, process_time)
 			VALUES ($1, $2, $3, 'processing', $4) ON CONFLICT (paddle_event_id) DO NOTHING`,
-			ev.EventID, ev.EventType, nullTime(ev.OccurredAt), now)
+			ev.ID, ev.Type, nullTime(ev.Timestamp), now)
 		if err != nil {
 			return err
 		}
@@ -154,17 +154,17 @@ func (s *Service) applyEvent(ctx context.Context, ev paddle.Event) (eventOutcome
 			out.Result = webhookDuplicate
 			out.TransactionID = eventTransactionID(ev)
 			return tx.QueryRow(ctx, `SELECT COALESCE(billing_account_id::text, '') FROM paddle_events
-				WHERE paddle_event_id = $1`, ev.EventID).Scan(&out.BillingAccountID)
+				WHERE paddle_event_id = $1`, ev.ID).Scan(&out.BillingAccountID)
 		}
 		switch {
-		case ev.EventType == paddle.EventTransactionCompleted:
-			out, err = s.onTransactionCompleted(ctx, tx, observations, ev, now)
-		case ev.EventType == paddle.EventTransactionPaymentFailed:
-			out, err = s.onPaymentFailed(ctx, tx, observations, ev, now)
-		case paddle.IsSubscriptionEvent(ev.EventType):
+		case ev.Type == polar.EventOrderPaid:
+			out, err = s.onOrderPaid(ctx, tx, observations, ev, now)
+		case polar.IsSubscriptionEvent(ev.Type):
 			out, err = s.onSubscription(ctx, tx, observations, ev, now)
-		case ev.EventType == paddle.EventAdjustmentCreated, ev.EventType == paddle.EventAdjustmentUpdated:
-			out, err = s.onAdjustment(ctx, tx, observations, ev, now)
+		case ev.Type == polar.EventRefundCreated, ev.Type == polar.EventRefundUpdated:
+			out, err = s.onRefund(ctx, tx, observations, ev, now)
+		case ev.Type == polar.EventDisputeCreated, ev.Type == polar.EventDisputeUpdated:
+			out, err = s.onDispute(ctx, tx, observations, ev, now)
 		default:
 			out.Result = webhookIgnored
 		}
@@ -179,7 +179,7 @@ func (s *Service) applyEvent(ctx context.Context, ev paddle.Event) (eventOutcome
 			}
 		}
 		_, err = tx.Exec(ctx, `UPDATE paddle_events SET result = $2, billing_account_id = NULLIF($3, '')::uuid
-			WHERE paddle_event_id = $1`, ev.EventID, out.Result, out.BillingAccountID)
+			WHERE paddle_event_id = $1`, ev.ID, out.Result, out.BillingAccountID)
 		return err
 	})
 	if grant := out.Grant; err == nil && grant != nil {
@@ -188,7 +188,7 @@ func (s *Service) applyEvent(ctx context.Context, ev paddle.Event) (eventOutcome
 			slog.String("billing_account_id", out.BillingAccountID),
 			slog.String("credit_grant_id", grant.ID),
 			slog.String("source", string(grant.Kind)),
-			slog.String("paddle_transaction_id", out.TransactionID),
+			slog.String("provider_transaction_id", out.TransactionID),
 			slog.Int64("amount_usd_micros", grant.Amount),
 			slog.Int64("debt_paid_usd_micros", grant.DebtPaid),
 			slog.Int64("balance_after_usd_micros", grant.Balance))
@@ -196,30 +196,28 @@ func (s *Service) applyEvent(ctx context.Context, ev paddle.Event) (eventOutcome
 	return out, err
 }
 
-// eventTransactionID returns the Paddle transaction ID that the event data
-// names, or "" when the event type has none or the data does not parse. It
-// mirrors the handlers, which report the same ID in their outcome. A
-// duplicate delivery uses it because it skips the handlers.
-func eventTransactionID(ev paddle.Event) string {
+// eventTransactionID returns the ID of the order that the event data names (of
+// the checkout for a subscription event), or "" when the event type has none
+// or the data does not parse. It mirrors the handlers, which report the same
+// ID in their outcome. A duplicate delivery uses it because it skips the
+// handlers.
+func eventTransactionID(ev polar.Event) string {
+	var data struct {
+		ID         string `json:"id"`
+		OrderID    string `json:"order_id"`
+		CheckoutID string `json:"checkout_id"`
+	}
+	if json.Unmarshal(ev.Data, &data) != nil {
+		return ""
+	}
 	switch {
-	case ev.EventType == paddle.EventTransactionCompleted, ev.EventType == paddle.EventTransactionPaymentFailed:
-		var txn paddle.Transaction
-		if json.Unmarshal(ev.Data, &txn) != nil {
-			return ""
-		}
-		return txn.ID
-	case paddle.IsSubscriptionEvent(ev.EventType):
-		var entity paddle.Subscription
-		if json.Unmarshal(ev.Data, &entity) != nil {
-			return ""
-		}
-		return entity.TransactionID
-	case ev.EventType == paddle.EventAdjustmentCreated, ev.EventType == paddle.EventAdjustmentUpdated:
-		var adj paddle.Adjustment
-		if json.Unmarshal(ev.Data, &adj) != nil {
-			return ""
-		}
-		return adj.TransactionID
+	case ev.Type == polar.EventOrderPaid:
+		return data.ID
+	case polar.IsSubscriptionEvent(ev.Type):
+		return data.CheckoutID
+	case ev.Type == polar.EventRefundCreated, ev.Type == polar.EventRefundUpdated,
+		ev.Type == polar.EventDisputeCreated, ev.Type == polar.EventDisputeUpdated:
+		return data.OrderID
 	}
 	return ""
 }
@@ -231,7 +229,7 @@ func nullTime(t time.Time) *time.Time {
 	return &t
 }
 
-// accountSource names the lookup that matched the billing account of a Paddle
+// accountSource names the lookup that matched the billing account of a Polar
 // entity.
 type accountSource int
 
@@ -246,21 +244,21 @@ const (
 	accountSourceSubscription
 	// accountSourceTopUp is a top-up that accounts-api recorded.
 	accountSourceTopUp
-	// accountSourceCustomData is the `billing_account_id` custom data, which
-	// a checkout that anyone opens in the browser can set to any value.
-	accountSourceCustomData
+	// accountSourceMetadata is the `billing_account_id` metadata of an entity
+	// that accounts-api did not record.
+	accountSourceMetadata
 )
 
-// resolveAccount finds the billing account of a Paddle entity and the lookup
-// that matched: first through the checkout transactions and subscriptions
-// that accounts-api recorded, then through a top-up ID of a one-time charge,
-// and last through the `billing_account_id` custom data. The custom data is
-// only a fallback, because a checkout opened in the browser can carry any
-// custom data; it still names a billing account that exists. Only the
+// resolveAccount finds the billing account of a Polar entity and the lookup
+// that matched: first through the checkouts and subscriptions that
+// accounts-api recorded, then through the top-up ID of a top-up order, and
+// last through the `billing_account_id` metadata. The metadata is only a
+// fallback: a checkout link or a dashboard user of the Polar organization can
+// set any value. It still names a billing account that exists. Only the
 // recorded lookups may bind a subscription to a billing account, so callers
 // must not change subscription state when the source is
-// accountSourceCustomData.
-func resolveAccount(ctx context.Context, tx pgx.Tx, transactionID, subscriptionID, topUpID string, custom map[string]any) (string, accountSource, error) {
+// accountSourceMetadata.
+func resolveAccount(ctx context.Context, tx pgx.Tx, checkoutID, subscriptionID, topUpID string, metadata map[string]any) (string, accountSource, error) {
 	lookup := func(query, key string) (string, error) {
 		if key == "" {
 			return "", nil
@@ -277,16 +275,16 @@ func resolveAccount(ctx context.Context, tx pgx.Tx, transactionID, subscriptionI
 		source     accountSource
 	}
 	candidates := []candidate{
-		{`SELECT billing_account_id::text FROM paddle_checkouts WHERE paddle_transaction_id = $1`, transactionID, accountSourceCheckout},
+		{`SELECT billing_account_id::text FROM paddle_checkouts WHERE paddle_transaction_id = $1`, checkoutID, accountSourceCheckout},
 		{`SELECT billing_account_id::text FROM paddle_subscriptions WHERE paddle_subscription_id = $1`, subscriptionID, accountSourceSubscription},
 	}
 	if uuidv7.Valid(topUpID) {
 		candidates = append(candidates, candidate{
 			`SELECT billing_account_id::text FROM top_ups WHERE top_up_id = $1::uuid`, strings.ToLower(topUpID), accountSourceTopUp})
 	}
-	if id := paddle.CustomString(custom, paddle.CustomDataBillingAccountID); uuidv7.Valid(id) {
+	if id := polar.MetadataString(metadata, polar.MetadataBillingAccountID); uuidv7.Valid(id) {
 		candidates = append(candidates, candidate{
-			`SELECT billing_account_id::text FROM billing_accounts WHERE billing_account_id = $1::uuid`, strings.ToLower(id), accountSourceCustomData})
+			`SELECT billing_account_id::text FROM billing_accounts WHERE billing_account_id = $1::uuid`, strings.ToLower(id), accountSourceMetadata})
 	}
 	for _, c := range candidates {
 		id, err := lookup(c.query, c.key)
@@ -300,45 +298,19 @@ func resolveAccount(ctx context.Context, tx pgx.Tx, transactionID, subscriptionI
 	return "", accountSourceNone, nil
 }
 
-// chargeTopUpID returns the `top_up_id` custom data of the first item price
-// that has one.
-func chargeTopUpID(txn paddle.Transaction) string {
-	for _, item := range txn.Items {
-		if id := paddle.CustomString(item.Price.CustomData, paddle.CustomDataTopUpID); id != "" {
-			return id
-		}
+// creditOf returns the credit amount of an order: the amount after discounts
+// and before tax, in cents converted to micro-USD.
+func creditOf(order polar.Order) (int64, error) {
+	if order.NetAmount == nil {
+		return 0, errors.New("polar order has no net amount")
 	}
-	return ""
+	if *order.NetAmount < 0 {
+		return 0, errors.New("polar net amount must be nonnegative")
+	}
+	return CentsToMicros(*order.NetAmount)
 }
 
-// hasPrice reports whether the transaction has an item of priceID.
-func hasPrice(txn paddle.Transaction, priceID string) bool {
-	for _, item := range txn.Items {
-		if item.Price.ID == priceID {
-			return true
-		}
-	}
-	return false
-}
-
-// creditOf returns the tax-exclusive credit amount of a transaction: the
-// subtotal after discounts, in cents converted to micro-USD.
-func creditOf(txn paddle.Transaction) (int64, error) {
-	subtotal, err := paddle.ParseCents(txn.Details.Totals.Subtotal)
-	if err != nil {
-		return 0, err
-	}
-	discount, err := paddle.ParseCents(txn.Details.Totals.Discount)
-	if err != nil {
-		return 0, err
-	}
-	if subtotal < 0 || discount < 0 {
-		return 0, errors.New("paddle subtotal and discount must be nonnegative")
-	}
-	return CentsToMicros(subtotal - discount)
-}
-
-// loadTopUpForCharge returns the top-up of a one-time charge transaction in
+// loadTopUpForCharge returns the top-up of a top-up order in
 // the billing account, locked, or ok false.
 func loadTopUpForCharge(ctx context.Context, tx pgx.Tx, accountID, topUpID string) (topUp, bool, error) {
 	if !uuidv7.Valid(topUpID) {
@@ -352,35 +324,35 @@ func loadTopUpForCharge(ctx context.Context, tx pgx.Tx, accountID, topUpID strin
 	return t, err == nil, err
 }
 
-// onTransactionCompleted adds the tax-exclusive credit of a completed
-// purchase. A subscription payment grants at most $10.
-func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev paddle.Event, now time.Time) (eventOutcome, error) {
-	var txn paddle.Transaction
-	if err := json.Unmarshal(ev.Data, &txn); err != nil || txn.ID == "" {
+// onOrderPaid adds the tax-exclusive credit of a paid
+// order. A subscription payment grants at most $10.
+func (s *Service) onOrderPaid(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, now time.Time) (eventOutcome, error) {
+	var order polar.Order
+	if err := json.Unmarshal(ev.Data, &order); err != nil || order.ID == "" {
 		return eventOutcome{Result: webhookInvalidPayload}, nil
 	}
-	out := eventOutcome{TransactionID: txn.ID}
+	out := eventOutcome{TransactionID: order.ID}
 	// Serialize with the adjustments of this purchase before any other lock,
 	// so a refund that arrives together with the payment either finds the
 	// grant or is found as pending by the grant.
-	if err := lockPurchase(ctx, tx, txn.ID); err != nil {
+	if err := lockPurchase(ctx, tx, order.ID); err != nil {
 		return out, err
 	}
-	topUpID := chargeTopUpID(txn)
-	topUpPayment := txn.Origin == paddle.OriginSubscriptionCharge || topUpID != ""
-	subscriptionPayment := !topUpPayment && hasPrice(txn, s.priceID)
-	if subscriptionPayment && txn.SubscriptionID != "" {
-		if err := lockPaddleSubscription(ctx, tx, txn.SubscriptionID); err != nil {
+	topUpID := polar.MetadataString(order.Metadata, polar.MetadataTopUpID)
+	topUpPayment := order.ProductID == s.topUpProductID || topUpID != ""
+	subscriptionPayment := !topUpPayment && order.ProductID == s.subscriptionProductID
+	if subscriptionPayment && order.SubscriptionID != "" {
+		if err := lockProviderSubscription(ctx, tx, order.SubscriptionID); err != nil {
 			return out, err
 		}
 	}
-	accountID, source, err := resolveAccount(ctx, tx, txn.ID, txn.SubscriptionID, topUpID, txn.CustomData)
+	accountID, source, err := resolveAccount(ctx, tx, order.CheckoutID, order.SubscriptionID, topUpID, order.Metadata)
 	if err != nil {
 		return out, err
 	}
 	if accountID == "" {
-		s.logger.WarnContext(ctx, "billing_paddle_event_unmatched",
-			slog.String("paddle_event_id", ev.EventID), slog.String("paddle_transaction_id", txn.ID))
+		s.logger.WarnContext(ctx, "billing_provider_event_unmatched",
+			slog.String("provider_event_id", ev.ID), slog.String("provider_transaction_id", order.ID))
 		out.Result = webhookUnmatched
 		return out, nil
 	}
@@ -390,29 +362,31 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 		return out, err
 	}
 	if acct.Deleted {
-		s.logger.WarnContext(ctx, "billing_paddle_event_for_deleted_account",
-			slog.String("paddle_event_id", ev.EventID), slog.String("billing_account_id", accountID),
-			slog.String("paddle_transaction_id", txn.ID))
+		s.logger.WarnContext(ctx, "billing_provider_event_for_deleted_account",
+			slog.String("provider_event_id", ev.ID), slog.String("billing_account_id", accountID),
+			slog.String("provider_transaction_id", order.ID))
 		out.Result = webhookIgnored
 		return out, nil
 	}
-	if !strings.EqualFold(txn.CurrencyCode, "USD") {
-		s.logger.ErrorContext(ctx, "billing_paddle_currency_not_usd",
-			slog.String("paddle_event_id", ev.EventID), slog.String("billing_account_id", accountID),
-			slog.String("paddle_transaction_id", txn.ID), slog.String("currency_code", txn.CurrencyCode))
+	if !strings.EqualFold(order.Currency, "USD") {
+		s.logger.ErrorContext(ctx, "billing_provider_currency_not_usd",
+			slog.String("provider_event_id", ev.ID), slog.String("billing_account_id", accountID),
+			slog.String("provider_transaction_id", order.ID), slog.String("currency", order.Currency))
 		out.Result = webhookIgnored
 		return out, nil
 	}
+	// The credit expires 12 months after the payment, also when the delivery
+	// is late. Polar creates the event when the order is paid.
 	expireTime := GrantExpireTime(now)
-	if captureTime := txn.SingleCaptureTime(); !captureTime.IsZero() {
-		expireTime = GrantExpireTime(captureTime).Truncate(time.Microsecond)
+	if !ev.Timestamp.IsZero() {
+		expireTime = GrantExpireTime(ev.Timestamp.UTC()).Truncate(time.Microsecond)
 	}
 	switch {
 	case topUpPayment:
-		amount, err := creditOf(txn)
+		amount, err := creditOf(order)
 		if err != nil || amount <= 0 {
-			s.logger.ErrorContext(ctx, "billing_paddle_amount_invalid",
-				slog.String("paddle_event_id", ev.EventID), slog.String("paddle_transaction_id", txn.ID))
+			s.logger.ErrorContext(ctx, "billing_provider_amount_invalid",
+				slog.String("provider_event_id", ev.ID), slog.String("provider_transaction_id", order.ID))
 			out.Result = webhookIgnored
 			return out, nil
 		}
@@ -426,42 +400,42 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 			if t.Amount != amount {
 				s.logger.WarnContext(ctx, "billing_top_up_amount_mismatch",
 					slog.String("billing_account_id", accountID), slog.String("top_up_id", t.ID),
-					slog.String("paddle_transaction_id", txn.ID),
+					slog.String("provider_transaction_id", order.ID),
 					slog.Int64("requested_usd_micros", t.Amount), slog.Int64("paid_usd_micros", amount))
 			}
 		} else {
-			// A one-time charge that accounts-api did not create, for
-			// example from the Paddle dashboard. It is a purchase of credit,
+			// A top-up order that accounts-api did not create, for example
+			// from the Polar dashboard. It is a purchase of credit,
 			// so it becomes a manual top-up grant.
 			s.logger.WarnContext(ctx, "billing_charge_without_top_up",
-				slog.String("billing_account_id", accountID), slog.String("paddle_transaction_id", txn.ID))
+				slog.String("billing_account_id", accountID), slog.String("provider_transaction_id", order.ID))
 		}
 		if _, out.Grant, err = s.addGrant(ctx, tx, observations, acct, grantInput{
-			Kind: kind.LedgerKind(), Amount: amount, PaddleTransactionID: txn.ID, ExpireTime: expireTime,
+			Kind: kind.LedgerKind(), Amount: amount, ProviderTransactionID: order.ID, ExpireTime: expireTime,
 		}, now); err != nil {
 			return out, err
 		}
 		if found {
-			if err := s.completeTopUp(ctx, tx, observations, t, txn.ID, now); err != nil {
+			if err := s.completeTopUp(ctx, tx, observations, t, order.ID, now); err != nil {
 				return out, err
 			}
 		}
 	case subscriptionPayment:
-		paid, amountErr := creditOf(txn)
+		paid, amountErr := creditOf(order)
 		var granted int64
 		if amountErr == nil && paid > 0 {
 			granted = min(paid, SubscriptionCreditUSDMicros)
 		}
 		var grantID string
 		if grantID, out.Grant, err = s.addGrant(ctx, tx, observations, acct, grantInput{
-			Kind: LedgerSubscriptionCredit, Amount: granted, PaddleTransactionID: txn.ID, ExpireTime: expireTime,
+			Kind: LedgerSubscriptionCredit, Amount: granted, ProviderTransactionID: order.ID, ExpireTime: expireTime,
 		}, now); err != nil {
 			return out, err
 		}
 		// addGrant reports telemetry only for a grant that this event added,
 		// so a grant ID without telemetry names a grant of an earlier event.
 		grantExisted := grantID != "" && out.Grant == nil
-		if amountErr == nil && txn.Details.Totals.Subtotal != "" && paid == 0 && grantID == "" &&
+		if amountErr == nil && paid == 0 && grantID == "" &&
 			(source == accountSourceCheckout || source == accountSourceSubscription) {
 			invoiceID, err := newID()
 			if err != nil {
@@ -470,14 +444,14 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 			if _, err := tx.Exec(ctx, `INSERT INTO zero_credit_subscription_invoices
 				(invoice_id, billing_account_id, paddle_transaction_id, create_time)
 				VALUES ($1, $2, $3, $4) ON CONFLICT (paddle_transaction_id) DO NOTHING`,
-				invoiceID, accountID, txn.ID, now); err != nil {
+				invoiceID, accountID, order.ID, now); err != nil {
 				return out, fmt.Errorf("record zero-credit subscription invoice: %w", err)
 			}
 		}
 		attrs := []slog.Attr{
-			slog.String("paddle_event_id", ev.EventID),
+			slog.String("provider_event_id", ev.ID),
 			slog.String("billing_account_id", accountID),
-			slog.String("paddle_transaction_id", txn.ID),
+			slog.String("provider_transaction_id", order.ID),
 			slog.Int64("paid_usd_micros", paid),
 		}
 		if granted == 0 {
@@ -488,25 +462,25 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 				s.logger.LogAttrs(ctx, slog.LevelWarn, "billing_subscription_credit_reduced", attrs...)
 			})
 		}
-		if source == accountSourceCustomData {
-			// The custom data of a checkout that the browser opened can name
-			// any billing account, so it may add credit but never binds or
-			// activates a subscription.
+		if source == accountSourceMetadata {
+			// Metadata that accounts-api did not record can name any billing
+			// account, so it may add credit but never binds or activates a
+			// subscription.
 			if granted == 0 {
 				out.Result = webhookIgnored
 				return out, nil
 			}
 			s.logger.WarnContext(ctx, "billing_subscription_payment_unbound",
-				slog.String("paddle_event_id", ev.EventID), slog.String("billing_account_id", accountID),
-				slog.String("paddle_subscription_id", txn.SubscriptionID),
-				slog.String("paddle_transaction_id", txn.ID))
-		} else if err := s.activateFromPayment(ctx, tx, observations, acct, ev.EventID, txn, grantExisted, now); err != nil {
+				slog.String("provider_event_id", ev.ID), slog.String("billing_account_id", accountID),
+				slog.String("provider_subscription_id", order.SubscriptionID),
+				slog.String("provider_transaction_id", order.ID))
+		} else if err := s.activateFromPayment(ctx, tx, observations, acct, ev.ID, order, grantExisted, now); err != nil {
 			return out, err
 		}
 	default:
 		s.logger.WarnContext(ctx, "billing_transaction_not_credit",
-			slog.String("billing_account_id", accountID), slog.String("paddle_transaction_id", txn.ID),
-			slog.String("origin", txn.Origin))
+			slog.String("billing_account_id", accountID), slog.String("provider_transaction_id", order.ID),
+			slog.String("billing_reason", string(order.BillingReason)))
 		out.Result = webhookIgnored
 		return out, nil
 	}
@@ -514,154 +488,92 @@ func (s *Service) onTransactionCompleted(ctx context.Context, tx pgx.Tx, observa
 	return out, nil
 }
 
-// onPaymentFailed handles a failed payment: a failed one-time charge fails
-// its top-up, and a failed renewal of the subscription emails the owners and
-// admins. Failed attempts inside the checkout are ignored; the user sees
-// them there.
-func (s *Service) onPaymentFailed(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev paddle.Event, now time.Time) (eventOutcome, error) {
-	var txn paddle.Transaction
-	if err := json.Unmarshal(ev.Data, &txn); err != nil || txn.ID == "" {
-		return eventOutcome{Result: webhookInvalidPayload}, nil
-	}
-	out := eventOutcome{TransactionID: txn.ID}
-	topUpID := chargeTopUpID(txn)
-	accountID, source, err := resolveAccount(ctx, tx, txn.ID, txn.SubscriptionID, topUpID, txn.CustomData)
-	if err != nil || accountID == "" {
-		out.Result = webhookUnmatched
-		return out, err
-	}
-	out.BillingAccountID = accountID
-	acct, err := lockAccount(ctx, tx, accountID)
-	if err != nil {
-		return out, err
-	}
-	switch {
-	case txn.Origin == paddle.OriginSubscriptionCharge || topUpID != "":
-		t, found, err := loadTopUpForCharge(ctx, tx, accountID, topUpID)
-		if err != nil {
-			return out, err
-		}
-		if !found {
-			out.Result = webhookIgnored
-			return out, nil
-		}
-		if t.Status == TopUpFailed && t.FailureReason == FailureTimedOut {
-			// Record the verified outcome for manual replay and release the
-			// cap reservation for automatic top-ups. The timeout counted
-			// the failure and queued a notice for automatic top-ups.
-			if _, err := tx.Exec(ctx, `UPDATE top_ups SET failure_reason = $2, update_time = $3
-				WHERE top_up_id = $1`, t.ID, FailurePaymentFailed, now); err != nil {
-				return out, err
-			}
-			if t.Kind == TopUpManual {
-				if err := s.notifyVerifiedTopUpFailure(ctx, tx, observations, t, now); err != nil {
-					return out, err
-				}
-			}
-		} else if err := s.failTopUp(ctx, tx, observations, acct, t.ID, FailurePaymentFailed, now); err != nil {
-			return out, err
-		}
-	case txn.Origin == paddle.OriginWeb || txn.Origin == paddle.OriginAPI || acct.Deleted:
-		out.Result = webhookIgnored
-		return out, nil
-	case txn.SubscriptionID != "" && source == accountSourceSubscription && txn.Origin == paddle.OriginSubscriptionRecurring:
-		// The historical mapping finds the account. Only a renewal payment
-		// can send the failed-renewal notice, so a failed immediate change
-		// (subscription_update) falls through to the ignored result. The
-		// current subscription determines eligibility.
-		sub, err := LoadSubscription(ctx, tx, accountID, false)
-		if err != nil {
-			return out, err
-		}
-		if sub.PaddleSubscriptionID != txn.SubscriptionID {
-			out.Result = webhookIgnored
-			return out, nil
-		}
-		completed, err := hasSubscriptionPaymentCompleted(ctx, tx, accountID, txn.ID)
-		if err != nil {
-			return out, fmt.Errorf("read subscription payment completion: %w", err)
-		}
-		if completed {
-			out.Result = webhookIgnored
-			return out, nil
-		}
-		s.logger.WarnContext(ctx, "billing_subscription_payment_failed",
-			slog.String("billing_account_id", accountID),
-			slog.String("paddle_subscription_id", txn.SubscriptionID),
-			slog.String("paddle_transaction_id", txn.ID))
-		if err := s.enqueue(ctx, tx, observations, accountID, NotifyPaymentFailed, subscriptionFailureNotificationPrefix+txn.ID,
-			map[string]string{
-				notifyDetailPaymentScope:   notifyScopeSubscription,
-				notifyDetailSubscriptionID: txn.SubscriptionID,
-			}, now); err != nil {
-			return out, err
-		}
-	default:
-		out.Result = webhookIgnored
-		return out, nil
-	}
-	out.Result = webhookApplied
-	return out, nil
-}
-
-// onSubscription stores the subscription entity of a subscription event.
-func (s *Service) onSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev paddle.Event, now time.Time) (eventOutcome, error) {
-	var entity paddle.Subscription
+// onSubscription stores the subscription entity of a subscription event. A
+// failed renewal also queues an email.
+func (s *Service) onSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, now time.Time) (eventOutcome, error) {
+	var entity polar.Subscription
 	if err := json.Unmarshal(ev.Data, &entity); err != nil || entity.ID == "" {
 		return eventOutcome{Result: webhookInvalidPayload}, nil
 	}
-	if err := lockPaddleSubscription(ctx, tx, entity.ID); err != nil {
+	if err := lockProviderSubscription(ctx, tx, entity.ID); err != nil {
 		return eventOutcome{}, err
 	}
+	if entity.UpdateTime().IsZero() {
+		entity.ModifiedAt = &ev.Timestamp
+		if entity.Status == polar.SubscriptionStatusCanceled && entity.EndedAt != nil {
+			entity.ModifiedAt = entity.EndedAt
+		}
+	}
 	// Compare provider timestamps at the precision of the stored state.
-	if entity.UpdatedAt.IsZero() && entity.Status == paddle.SubscriptionStatusCanceled && entity.CanceledAt != nil {
-		entity.UpdatedAt = *entity.CanceledAt
-	}
-	if entity.UpdatedAt.IsZero() {
-		entity.UpdatedAt = ev.OccurredAt
-	}
-	entity.UpdatedAt = entity.UpdatedAt.Truncate(time.Microsecond)
+	updateTime := entity.UpdateTime().UTC().Truncate(time.Microsecond)
 
-	accountID, source, err := resolveAccount(ctx, tx, entity.TransactionID, entity.ID, "", entity.CustomData)
+	accountID, source, err := resolveAccount(ctx, tx, entity.CheckoutID, entity.ID, "", entity.Metadata)
 	if err != nil {
 		return eventOutcome{}, err
 	}
-	if accountID == "" || source == accountSourceCustomData {
-		// Browser custom data cannot bind a subscription. Keep only the
-		// cancellation observation so a trusted checkout can resolve it.
-		if entity.Status == paddle.SubscriptionStatusCanceled {
-			err := storePendingSubscriptionCancellation(ctx, tx, entity.ID, ev.EventID, entity.UpdatedAt)
+	if accountID == "" || source == accountSourceMetadata {
+		// Metadata that accounts-api did not record cannot bind a
+		// subscription. Keep only the cancellation observation so a recorded
+		// checkout can resolve it.
+		if entity.Status == polar.SubscriptionStatusCanceled {
+			err := storePendingSubscriptionCancellation(ctx, tx, entity.ID, ev.ID, updateTime)
 			return eventOutcome{Result: webhookPending}, err
 		}
 		if accountID == "" {
-			s.logger.WarnContext(ctx, "billing_paddle_event_unmatched",
-				slog.String("paddle_event_id", ev.EventID), slog.String("paddle_subscription_id", entity.ID))
+			s.logger.WarnContext(ctx, "billing_provider_event_unmatched",
+				slog.String("provider_event_id", ev.ID), slog.String("provider_subscription_id", entity.ID))
 		} else {
 			s.logger.WarnContext(ctx, "billing_subscription_unbound",
-				slog.String("paddle_event_id", ev.EventID), slog.String("billing_account_id", accountID),
-				slog.String("paddle_subscription_id", entity.ID),
-				slog.String("paddle_transaction_id", entity.TransactionID))
+				slog.String("provider_event_id", ev.ID), slog.String("billing_account_id", accountID),
+				slog.String("provider_subscription_id", entity.ID),
+				slog.String("checkout_id", entity.CheckoutID))
 		}
 		return eventOutcome{Result: webhookUnmatched}, nil
 	}
-	out := eventOutcome{BillingAccountID: accountID, TransactionID: entity.TransactionID}
+	out := eventOutcome{BillingAccountID: accountID, TransactionID: entity.CheckoutID}
 	acct, err := lockAccount(ctx, tx, accountID)
 	if err != nil {
 		return out, err
 	}
-	applied, err := s.applyPaddleSubscription(ctx, tx, observations, acct, entity, now)
+	applied, err := s.applySubscription(ctx, tx, observations, acct, entity, now)
 	if err != nil {
 		return out, err
 	}
 	out.Result = webhookIgnored
 	if applied {
 		out.Result = webhookApplied
+		if entity.Status == polar.SubscriptionStatusPastDue && !acct.Deleted {
+			if err := s.notifyRenewalFailure(ctx, tx, observations, accountID, entity, now); err != nil {
+				return out, err
+			}
+		}
 	}
 	return out, nil
 }
 
-// lockPurchase takes a transaction-scoped advisory lock on a Paddle
-// transaction. The grant of a purchase and the approved adjustments of the
+// notifyRenewalFailure emails the owners and admins that the payment of a
+// renewal failed. Polar reports the failure only with the status `past_due`: it
+// sends no event for the unpaid order. It retries the payment for up to 21
+// days, and past_due_at stays the same meanwhile, so one failed renewal sends
+// one notice. A caller must have stored the entity as the current subscription.
+func (s *Service) notifyRenewalFailure(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, entity polar.Subscription, now time.Time) error {
+	since := entity.UpdateTime()
+	if entity.PastDueAt != nil {
+		since = *entity.PastDueAt
+	}
+	s.logger.WarnContext(ctx, "billing_subscription_payment_failed",
+		slog.String("billing_account_id", accountID),
+		slog.String("provider_subscription_id", entity.ID))
+	return s.enqueue(ctx, tx, observations, accountID, NotifyPaymentFailed,
+		subscriptionFailureNotificationPrefix+entity.ID+"/"+since.UTC().Format(time.RFC3339Nano),
+		map[string]string{
+			notifyDetailPaymentScope:   notifyScopeSubscription,
+			notifyDetailSubscriptionID: entity.ID,
+		}, now)
+}
+
+// lockPurchase takes a transaction-scoped advisory lock on a Polar
+// transaction. The grant of a purchase and the adjustments of the
 // purchase run one after another, in either delivery order, because both
 // webhook paths take this lock first and the billing account lock second.
 // Without it, an adjustment that finds no grant and a grant that finds no
@@ -671,69 +583,97 @@ func lockPurchase(ctx context.Context, tx pgx.Tx, transactionID string) error {
 	return err
 }
 
-// onAdjustment removes credit for an approved refund or chargeback of a
-// purchase. Each adjustment applies once, also when Paddle sends it as
-// created and again as updated. The amount is the tax-exclusive subtotal of
-// the adjustment, at most the credit of the purchase that is not refunded
-// yet; the balance can become negative. Paddle does not order its
-// notifications, so an adjustment whose purchase has no credit grant yet is
-// stored as pending, and the webhook that creates the grant applies it. The
-// removal first expires the credit that is due when the purchase and account
-// locks are held, so a grant that expired while the adjustment waited for
-// them is not consumed: its expiry is an EXPIRY entry before the REFUND entry.
-func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev paddle.Event, now time.Time) (eventOutcome, error) {
-	var adj paddle.Adjustment
-	if err := json.Unmarshal(ev.Data, &adj); err != nil || adj.ID == "" {
+// onRefund applies a refund when it succeeded.
+func (s *Service) onRefund(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, now time.Time) (eventOutcome, error) {
+	var refund polar.Refund
+	if err := json.Unmarshal(ev.Data, &refund); err != nil || refund.ID == "" {
 		return eventOutcome{Result: webhookInvalidPayload}, nil
 	}
-	out := eventOutcome{TransactionID: adj.TransactionID}
-	switch adj.Action {
-	case paddle.AdjustmentActionRefund, paddle.AdjustmentActionChargeback, paddle.AdjustmentActionChargebackReverse:
-	default:
-		out.Result = webhookIgnored
-		return out, nil
+	adj, ok := refund.Adjustment()
+	if !ok {
+		return eventOutcome{TransactionID: refund.OrderID, Result: webhookIgnored}, nil
 	}
-	if adj.Status != paddle.AdjustmentStatusApproved {
-		out.Result = webhookIgnored
-		return out, nil
+	return s.onAdjustment(ctx, tx, observations, ev, adj, now)
+}
+
+// onDispute applies a dispute: an open or lost dispute is a chargeback, and a
+// won one restores it. It also records whether the dispute is open, which stops
+// new charges of the billing account.
+func (s *Service) onDispute(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, now time.Time) (eventOutcome, error) {
+	var dispute polar.Dispute
+	if err := json.Unmarshal(ev.Data, &dispute); err != nil || dispute.ID == "" {
+		return eventOutcome{Result: webhookInvalidPayload}, nil
 	}
-	reversal := adj.Action == paddle.AdjustmentActionChargebackReverse
-	cents, err := paddle.ParseCents(adj.Totals.Subtotal)
-	if err != nil {
-		out.Result = webhookInvalidPayload
-		return out, nil
+	adj, ok := dispute.Adjustment()
+	if !ok {
+		return eventOutcome{TransactionID: dispute.OrderID, Result: webhookIgnored}, nil
 	}
-	if reversal {
-		// Paddle does not document the sign of the totals of a reversal, so
-		// the magnitude is the amount. math.MinInt64 has no magnitude.
-		if cents == math.MinInt64 {
-			out.Result = webhookInvalidPayload
-			return out, nil
+	if dispute.OrderID != "" {
+		// Take the purchase lock first, like every path that touches the
+		// adjustments of a purchase. Polar does not order its deliveries, so a
+		// dispute that is decided stays decided.
+		if err := lockPurchase(ctx, tx, dispute.OrderID); err != nil {
+			return eventOutcome{}, err
 		}
-		cents = max(cents, -cents)
-	} else if cents < 0 {
+		if _, err := tx.Exec(ctx, `INSERT INTO payment_disputes (dispute_id, order_id, open, update_time)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (dispute_id) DO UPDATE SET open = payment_disputes.open AND EXCLUDED.open,
+				update_time = EXCLUDED.update_time`, dispute.ID, dispute.OrderID, dispute.Open(), now); err != nil {
+			return eventOutcome{}, fmt.Errorf("record dispute: %w", err)
+		}
+	}
+	return s.onAdjustment(ctx, tx, observations, ev, adj, now)
+}
+
+// hasOpenDispute reports whether a purchase of the billing account has a
+// dispute that is not decided.
+func hasOpenDispute(ctx context.Context, q db.Querier, accountID string) (bool, error) {
+	var open bool
+	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM payment_disputes d
+		JOIN credit_grants g ON g.paddle_transaction_id = d.order_id
+		WHERE g.billing_account_id = $1 AND d.open)`, accountID).Scan(&open)
+	if err != nil {
+		return false, fmt.Errorf("check open disputes: %w", err)
+	}
+	return open, nil
+}
+
+// onAdjustment removes credit for a refund or chargeback of a purchase, or
+// restores it for a won dispute. Each adjustment applies once, although Polar
+// sends several events for one refund or dispute. The amount excludes the tax
+// and is at most the credit of the purchase that is not refunded yet; the
+// balance can become negative. Polar does not order its deliveries, so an
+// adjustment whose purchase has no credit grant yet is stored as pending, and
+// the webhook that creates the grant applies it. The removal first expires the
+// credit that is due when the purchase and account locks are held, so a grant
+// that expired while the adjustment waited for them is not consumed: its
+// expiry is an EXPIRY entry before the REFUND entry.
+func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, ev polar.Event, adj polar.Adjustment, now time.Time) (eventOutcome, error) {
+	out := eventOutcome{TransactionID: adj.OrderID}
+	reversal := adj.Action == polar.AdjustmentChargebackReverse
+	if adj.AmountCents < 0 {
 		out.Result = webhookInvalidPayload
 		return out, nil
 	}
-	amount, err := CentsToMicros(cents)
+	amount, err := CentsToMicros(adj.AmountCents)
 	if err != nil {
 		return out, err
 	}
-	if adj.TransactionID == "" {
+	if adj.OrderID == "" {
 		s.logger.WarnContext(ctx, "billing_refund_without_grant",
-			slog.String("paddle_event_id", ev.EventID), slog.String("paddle_adjustment_id", adj.ID))
+			slog.String("provider_event_id", ev.ID), slog.String("provider_adjustment_id", adj.ID))
 		out.Result = webhookUnmatched
 		return out, nil
 	}
-	if err := lockPurchase(ctx, tx, adj.TransactionID); err != nil {
+	if err := lockPurchase(ctx, tx, adj.OrderID); err != nil {
 		return out, err
 	}
 	var grantID, accountID string
 	err = tx.QueryRow(ctx, `SELECT credit_grant_id::text, billing_account_id::text FROM credit_grants
-		WHERE paddle_transaction_id = $1`, adj.TransactionID).Scan(&grantID, &accountID)
+		WHERE paddle_transaction_id = $1`, adj.OrderID).Scan(&grantID, &accountID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if err := s.storePendingAdjustment(ctx, tx, observations, ev.EventID, pendingAdjustment{
-			ID: adj.ID, TransactionID: adj.TransactionID, Action: adj.Action, Amount: amount,
+		if err := s.storePendingAdjustment(ctx, tx, observations, ev.ID, pendingAdjustment{
+			ID: adj.ID, TransactionID: adj.OrderID, Action: adj.Action, Amount: amount,
 		}, now); err != nil {
 			return out, err
 		}
@@ -772,7 +712,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 	if err != nil {
 		return out, err
 	}
-	if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, adj.TransactionID, now); err != nil {
+	if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, adj.OrderID, now); err != nil {
 		return out, err
 	}
 	// The drain applied the incoming adjustment when its pending row is gone.
@@ -784,7 +724,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 		}
 		drained = !stored
 	}
-	pendingAdj := pendingAdjustment{ID: adj.ID, TransactionID: adj.TransactionID, Action: adj.Action, Amount: amount}
+	pendingAdj := pendingAdjustment{ID: adj.ID, TransactionID: adj.OrderID, Action: adj.Action, Amount: amount}
 	if reversal {
 		outcome, err := s.applyReversal(ctx, tx, observations, acct, grantID, pendingAdj, false, now)
 		if err != nil {
@@ -796,7 +736,7 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 		case reversalDeferred:
 			// The grant has no chargeback to reverse yet; the chargeback
 			// that it reverses can still arrive.
-			if err := s.storePendingAdjustment(ctx, tx, observations, ev.EventID, pendingAdj, now); err != nil {
+			if err := s.storePendingAdjustment(ctx, tx, observations, ev.ID, pendingAdj, now); err != nil {
 				return out, err
 			}
 			out.Result = webhookPending
@@ -819,14 +759,14 @@ func (s *Service) onAdjustment(ctx context.Context, tx pgx.Tx, observations *TxO
 	return out, nil
 }
 
-// storePendingAdjustment stores an approved adjustment that cannot apply yet:
+// storePendingAdjustment stores an adjustment that cannot apply yet:
 // its purchase has no credit grant, or a reversal finds no chargeback to reverse.
 // The adjustment ID keeps the row unique, so a repeated delivery stores one
 // row.
 func (s *Service) storePendingAdjustment(ctx context.Context, tx pgx.Tx, observations *TxObservations, eventID string, adj pendingAdjustment, now time.Time) error {
 	var tag pgconn.CommandTag
 	var err error
-	if adj.Action == paddle.AdjustmentActionChargebackReverse {
+	if adj.Action == polar.AdjustmentChargebackReverse {
 		// A reversal never waits in pending_credit_adjustments, which the
 		// release before the reversal support drains as debits. A legacy row
 		// of the same adjustment (stored by the release that predates
@@ -845,10 +785,10 @@ func (s *Service) storePendingAdjustment(ctx context.Context, tx pgx.Tx, observa
 		return err
 	}
 	attrs := []slog.Attr{
-		slog.String("paddle_event_id", eventID),
-		slog.String("paddle_transaction_id", adj.TransactionID),
-		slog.String("paddle_adjustment_id", adj.ID),
-		slog.String("action", adj.Action),
+		slog.String("provider_event_id", eventID),
+		slog.String("provider_transaction_id", adj.TransactionID),
+		slog.String("provider_adjustment_id", adj.ID),
+		slog.String("action", string(adj.Action)),
 		slog.Int64("amount_usd_micros", adj.Amount),
 		slog.Bool("stored", tag.RowsAffected() > 0),
 	}
@@ -902,7 +842,7 @@ func chargebackBalances(ctx context.Context, tx pgx.Tx, grantID string) (exposur
 	return max(exposure, 0), max(outstanding, 0), err
 }
 
-// applyReversal restores the credit of one approved chargeback_reverse to the
+// applyReversal restores the credit of one won dispute to the
 // grant of its purchase. A reversal consumes at most the chargeback exposure
 // of the grant: min(amount, chargebacks not reversed yet). Of the consumed
 // amount it restores the credit that chargebacks removed and it cancels the
@@ -961,8 +901,8 @@ func (s *Service) applyReversal(ctx context.Context, tx pgx.Tx, observations *Tx
 	attrs := []slog.Attr{
 		slog.String("billing_account_id", acct.ID),
 		slog.String("credit_grant_id", grantID),
-		slog.String("paddle_transaction_id", adj.TransactionID),
-		slog.String("paddle_adjustment_id", adj.ID),
+		slog.String("provider_transaction_id", adj.TransactionID),
+		slog.String("provider_adjustment_id", adj.ID),
 		slog.Int64("amount_usd_micros", amount),
 		slog.Int64("consumed_usd_micros", consumed),
 		slog.Int64("balance_after_usd_micros", acct.Balance),
@@ -1039,9 +979,9 @@ func (s *Service) reapplyChargebackShortfalls(ctx context.Context, tx pgx.Tx, ob
 		attrs := []slog.Attr{
 			slog.String("billing_account_id", acct.ID),
 			slog.String("credit_grant_id", grantID),
-			slog.String("paddle_transaction_id", transactionID),
-			slog.String("paddle_adjustment_id", sf.AdjustmentID),
-			slog.String("action", paddle.AdjustmentActionChargeback),
+			slog.String("provider_transaction_id", transactionID),
+			slog.String("provider_adjustment_id", sf.AdjustmentID),
+			slog.String("action", string(polar.AdjustmentChargeback)),
 			slog.Int64("amount_usd_micros", take),
 			slog.Bool("from_pending", fromPending),
 			slog.Bool("shortfall_reapplied", true),
@@ -1054,16 +994,16 @@ func (s *Service) reapplyChargebackShortfalls(ctx context.Context, tx pgx.Tx, ob
 	return nil
 }
 
-// pendingAdjustment is an approved adjustment of a purchase: the Paddle
-// adjustment ID, the purchase, the action and the tax-exclusive amount.
+// pendingAdjustment is an adjustment of a purchase: the adjustment ID, the
+// order of the purchase, the action and the tax-exclusive amount.
 type pendingAdjustment struct {
 	ID            string
 	TransactionID string
-	Action        string
+	Action        polar.AdjustmentAction
 	Amount        int64
 }
 
-// applyAdjustment removes the credit of one approved adjustment from the
+// applyAdjustment removes the credit of one adjustment from the
 // grant of its purchase, with the cap of what the purchase added and was not
 // removed yet, and records it in credit_refunds. It does nothing for an
 // adjustment ID that credit_refunds already has, so a repeated delivery or a
@@ -1108,9 +1048,9 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 	attrs := []slog.Attr{
 		slog.String("billing_account_id", acct.ID),
 		slog.String("credit_grant_id", grantID),
-		slog.String("paddle_transaction_id", adj.TransactionID),
-		slog.String("paddle_adjustment_id", adj.ID),
-		slog.String("action", adj.Action),
+		slog.String("provider_transaction_id", adj.TransactionID),
+		slog.String("provider_adjustment_id", adj.ID),
+		slog.String("action", string(adj.Action)),
 		slog.Int64("amount_usd_micros", amount),
 		slog.Bool("from_pending", fromPending),
 		slog.Int64("balance_after_usd_micros", acct.Balance),
@@ -1121,7 +1061,7 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 	return true, nil
 }
 
-// applyPendingAdjustments applies the approved adjustments that arrived
+// applyPendingAdjustments applies the adjustments that arrived
 // before the credit grant of the purchase, and deletes each applied pending
 // row in the same transaction. Refunds and chargebacks apply first, oldest
 // first, and reversals apply after them, oldest first, so a reversal finds the
@@ -1136,7 +1076,7 @@ func (s *Service) applyPendingAdjustments(ctx context.Context, tx pgx.Tx, observ
 		return 0, err
 	}
 	for _, adj := range pending {
-		if adj.Action == paddle.AdjustmentActionChargebackReverse {
+		if adj.Action == polar.AdjustmentChargebackReverse {
 			outcome, err := s.applyReversal(ctx, tx, observations, acct, grantID, adj, true, now)
 			if err != nil {
 				return 0, err
@@ -1150,7 +1090,7 @@ func (s *Service) applyPendingAdjustments(ctx context.Context, tx pgx.Tx, observ
 		// A reversal can have a row in both tables (a redelivery during the
 		// overlap with the release that stores reversals in the legacy
 		// table), so delete the adjustment ID from the tables of its kind.
-		if adj.Action == paddle.AdjustmentActionChargebackReverse {
+		if adj.Action == polar.AdjustmentChargebackReverse {
 			if _, err := tx.Exec(ctx, `DELETE FROM pending_credit_reversals WHERE paddle_adjustment_id = $1`, adj.ID); err != nil {
 				return 0, err
 			}
@@ -1381,7 +1321,7 @@ func (s *Service) reconcilePurchase(ctx context.Context, transactionID string) e
 		attrs := []slog.Attr{
 			slog.String("billing_account_id", acct.ID),
 			slog.String("credit_grant_id", grantID),
-			slog.String("paddle_transaction_id", transactionID),
+			slog.String("provider_transaction_id", transactionID),
 			slog.Int("pending_rows", cleared),
 			slog.Int64("balance_after_usd_micros", acct.Balance),
 		}

@@ -19,12 +19,12 @@ import (
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/db"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
 )
 
-// Deadlines of the outcome tests. The Paddle call gets callBudget and then
+// Deadlines of the outcome tests. The Polar call gets callBudget and then
 // times out; the account lock stays held for lockHold after the call started,
 // which is after the call budget (the old shared deadline) ended and before
 // the outcome budget (which starts when the call returns) ends.
@@ -47,10 +47,10 @@ const (
 
 var errOutcomeTestHTTPDeadline = errors.New("charge fixture: HTTP deadline expired before the service canceled the charge")
 
-// lockOnCharge is an HTTP transport that, when a one-time charge is sent,
+// lockOnCharge is an HTTP transport that, when an order is charged,
 // locks the billing account from a connection outside the application pool and
-// releases the lock after hold, or earlier with releaseNow. So the lock is held from the start of the Paddle call, and the
-// charge outcome write has to wait for it. The fake Paddle server behind it
+// releases the lock after hold, or earlier with releaseNow. So the lock is held from the start of the Polar call, and the
+// charge outcome write has to wait for it. The fake Polar server behind it
 // hangs until the client gives up, which the client sees as a timeout.
 type lockOnCharge struct {
 	f    *fixture
@@ -74,7 +74,7 @@ type lockOnCharge struct {
 }
 
 func (l *lockOnCharge) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/charge") {
+	if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/finalize") {
 		if err := l.holdAccount(req.Context()); err != nil {
 			l.f.t.Error(err)
 			if req.Body != nil {
@@ -153,7 +153,7 @@ func (l *lockOnCharge) checkFixtureDeadline(t *testing.T) {
 
 func (l *lockOnCharge) holdAccount(chargeCtx context.Context) error {
 	setupBudget := outcomeTestSetupBudget
-	// Reserve time to reach fake Paddle even if the transport starts late.
+	// Reserve time to reach fake Polar even if the transport starts late.
 	if deadline, ok := chargeCtx.Deadline(); ok {
 		setupBudget = min(setupBudget, time.Until(deadline)/2)
 	}
@@ -191,7 +191,7 @@ func (l *lockOnCharge) releaseNow() {
 }
 
 func (l *lockOnCharge) releaseAccount(tx pgx.Tx) error {
-	// The simulated webhook and commit run after the Paddle call can expire.
+	// The simulated webhook and commit run after the Polar call can expire.
 	releaseCtx, cancel := context.WithTimeout(context.Background(), outcomeTestCleanupBudget)
 	defer cancel()
 	if l.finalize != "" {
@@ -243,7 +243,7 @@ func (l *lockOnCharge) waitForRelease() error {
 	return releaseErr
 }
 
-// outcomeFixture returns a fixture with an active subscription whose Paddle
+// outcomeFixture returns a fixture with an active subscription whose Polar
 // charge hangs until the call budget ends while another connection holds the
 // billing account lock.
 func outcomeFixture(t *testing.T, hold time.Duration, outcomeBudget time.Duration, finalize string) (*fixture, string, *lockOnCharge) {
@@ -268,7 +268,7 @@ func outcomeFixtureOn(t *testing.T, f *fixture, hold time.Duration, outcomeBudge
 	t.Helper()
 	acct := f.account()
 	f.activate(acct)
-	f.paddle.FailCharges(&paddletest.Failure{Hang: true})
+	f.polar.FailCharges(&polartest.Failure{Hang: true})
 	// Connect before the charge, so that connecting does not use the small
 	// setup budget of holdAccount.
 	connectCtx, cancel := context.WithTimeout(t.Context(), outcomeTestCleanupBudget)
@@ -285,13 +285,13 @@ func outcomeFixtureOn(t *testing.T, f *fixture, hold time.Duration, outcomeBudge
 		}
 	})
 	lock := &lockOnCharge{f: f, acct: acct, hold: hold, holder: holder, finalize: finalize, next: http.DefaultTransport}
-	f.s.paddle = paddle.New(paddle.Config{
-		BaseURL: f.paddle.URL,
-		APIKey:  paddletest.APIKey,
+	f.s.polar = polar.New(polar.Config{
+		BaseURL:     f.polar.URL,
+		AccessToken: polartest.AccessToken,
 		// The service deadline should end the call before the fixture deadline.
 		Client: &http.Client{Transport: lock},
 	})
-	f.s.paddleCallTimeout = outcomeTestCallBudget
+	f.s.providerCallTimeout = outcomeTestCallBudget
 	f.s.outcomeTimeout = outcomeBudget
 	t.Cleanup(func() {
 		if err := lock.waitForRelease(); err != nil {
@@ -301,12 +301,16 @@ func outcomeFixtureOn(t *testing.T, f *fixture, hold time.Duration, outcomeBudge
 	return f, acct, lock
 }
 
+// noAuthorization is the authorization of CreateTopUp in these tests.
+func noAuthorization(pgx.Tx) error { return nil }
+
 // topUpKey is the idempotency key of the manual top-ups in these tests.
 const topUpKey = "0197f2c0-0000-7000-8000-000000000001"
 
 func (f *fixture) manualTopUp(acct, key string) error {
 	f.t.Helper()
-	return f.s.CreateTopUp(ctx(), acct, "admin-user", key, 25*usd, func(pgx.Tx) error { return nil }, nil, nil)
+	_, err := f.s.CreateTopUp(ctx(), acct, "admin-user", key, 25*usd, func(pgx.Tx) error { return nil }, nil, nil)
+	return err
 }
 
 func wantStatuses(t *testing.T, label string, got []string, want ...string) {
@@ -321,7 +325,7 @@ func wantStatuses(t *testing.T, label string, got []string, want ...string) {
 	}
 }
 
-// A Paddle call that times out leaves an unknown result. The write of that
+// A Polar call that times out leaves an unknown result. The write of that
 // result waits for the billing account lock, and the wait may run past the
 // deadline that the call used (the old shared deadline). The write has its
 // own deadline, so the unknown result is still recorded, the caller still
@@ -338,7 +342,7 @@ func TestManualTopUpRecordsUnknownAfterTheCallDeadline(t *testing.T) {
 		t.Fatalf("CreateTopUp error = %v, want unavailable", err)
 	}
 	wantStatuses(t, "after the timeout", f.topUpStatuses(acct), "unknown")
-	if n := len(f.paddle.Charges()); n != 1 {
+	if n := len(f.polar.Charges()); n != 1 {
 		t.Fatalf("charges = %d, want 1", n)
 	}
 
@@ -348,7 +352,7 @@ func TestManualTopUpRecordsUnknownAfterTheCallDeadline(t *testing.T) {
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeUnavailable {
 		t.Fatalf("retry error = %v, want unavailable", err)
 	}
-	if n := len(f.paddle.Charges()); n != 1 {
+	if n := len(f.polar.Charges()); n != 1 {
 		t.Fatalf("charges after the retry = %d, want 1", n)
 	}
 }
@@ -368,7 +372,7 @@ func TestAutoTopUpRecordsUnknownAfterTheCallDeadline(t *testing.T) {
 		t.Fatalf("ProcessAutoTopUps: %v", err)
 	}
 	wantStatuses(t, "after the timeout", f.topUpStatuses(acct), "unknown")
-	if n := len(f.paddle.Charges()); n != 1 {
+	if n := len(f.polar.Charges()); n != 1 {
 		t.Fatalf("charges = %d, want 1", n)
 	}
 	// The worker does not charge an unknown top-up again.
@@ -377,7 +381,7 @@ func TestAutoTopUpRecordsUnknownAfterTheCallDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(f.paddle.Charges()); n != 1 {
+	if n := len(f.polar.Charges()); n != 1 {
 		t.Fatalf("charges after the next run = %d, want 1", n)
 	}
 }
@@ -433,7 +437,7 @@ func TestTopUpOutcomeDeadlineStillReturnsTheDatabaseError(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantStatuses(t, "after the database timeout", f.topUpStatuses(acct), "charging")
-	if n := len(f.paddle.Charges()); n != 1 {
+	if n := len(f.polar.Charges()); n != 1 {
 		t.Fatalf("charges = %d, want 1", n)
 	}
 
@@ -443,7 +447,7 @@ func TestTopUpOutcomeDeadlineStillReturnsTheDatabaseError(t *testing.T) {
 	if !errors.As(err, &connectErr) || connectErr.Code() != connect.CodeUnavailable {
 		t.Fatalf("retry error = %v, want unavailable", err)
 	}
-	if n := len(f.paddle.Charges()); n != 1 {
+	if n := len(f.polar.Charges()); n != 1 {
 		t.Fatalf("charges after the retry = %d, want 1", n)
 	}
 }

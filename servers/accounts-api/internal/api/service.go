@@ -86,7 +86,7 @@ func New(deps Deps) *Service {
 // largest legitimate request is a ReportUsage with 500 reports, about 207 KiB
 // in protojson with 128-byte organization IDs that JSON escapes in full and
 // large int64 values, so 1 MiB leaves a wide margin and matches the limit of
-// the Paddle webhook body. A larger message fails with resource_exhausted.
+// the Polar webhook body. A larger message fails with resource_exhausted.
 const maxRequestBytes = 1 << 20
 
 // mountWrapper is implemented by an interceptor that also needs to see the

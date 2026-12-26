@@ -105,15 +105,15 @@ var ErrBalanceBelowMinimum = errors.New("the balance would fall below the minimu
 
 // entry is a ledger entry to write.
 type entry struct {
-	Kind                LedgerKind
-	Amount              int64
-	PaddleTransactionID string
-	CreditGrantID       string
-	Service             string
-	OrganizationID      string
-	Meter               string
-	WindowStart         time.Time
-	Quantity            int64
+	Kind                  LedgerKind
+	Amount                int64
+	ProviderTransactionID string
+	CreditGrantID         string
+	Service               string
+	OrganizationID        string
+	Meter                 string
+	WindowStart           time.Time
+	Quantity              int64
 }
 
 // writeEntry appends e to the ledger and stores the new balance.
@@ -139,7 +139,7 @@ func writeEntry(ctx context.Context, tx pgx.Tx, acct *accountState, e entry, at 
 			window_start, quantity)
 		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, '')::uuid, NULLIF($9, ''), NULLIF($10, ''),
 			NULLIF($11, ''), $12, $13)`,
-		id, acct.ID, string(e.Kind), e.Amount, acct.Balance, at, e.PaddleTransactionID, e.CreditGrantID,
+		id, acct.ID, string(e.Kind), e.Amount, acct.Balance, at, e.ProviderTransactionID, e.CreditGrantID,
 		e.Service, e.OrganizationID, e.Meter, windowStart, e.Quantity); err != nil {
 		return "", err
 	}
@@ -228,10 +228,10 @@ func consumeGrants(ctx context.Context, tx pgx.Tx, accountID string, amount int6
 
 // grantInput is a verified purchase.
 type grantInput struct {
-	Kind                LedgerKind
-	Amount              int64
-	PaddleTransactionID string
-	ExpireTime          time.Time
+	Kind                  LedgerKind
+	Amount                int64
+	ProviderTransactionID string
+	ExpireTime            time.Time
 }
 
 type grantTelemetry struct {
@@ -240,20 +240,6 @@ type grantTelemetry struct {
 	Amount   int64
 	DebtPaid int64
 	Balance  int64
-}
-
-// hasSubscriptionPaymentCompleted reports whether the account recorded this
-// subscription payment as completed. A paid payment leaves a credit grant,
-// which stays after the account spends the credit. A fully discounted payment
-// grants no credit and leaves a zero-credit subscription invoice instead.
-func hasSubscriptionPaymentCompleted(ctx context.Context, q db.Querier, accountID, transactionID string) (bool, error) {
-	var found bool
-	err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM credit_grants
-			WHERE paddle_transaction_id = $1 AND billing_account_id = $2 AND source = $3)
-		OR EXISTS (SELECT 1 FROM zero_credit_subscription_invoices
-			WHERE paddle_transaction_id = $1 AND billing_account_id = $2)`,
-		transactionID, accountID, LedgerSubscriptionCredit).Scan(&found)
-	return found, err
 }
 
 // addGrant creates the credit grant of a verified purchase and its ledger
@@ -273,12 +259,12 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 	accountingTime := s.timestamp()
 	var grantAccountID string
 	err = tx.QueryRow(ctx, `SELECT credit_grant_id::text, billing_account_id::text FROM credit_grants
-		WHERE paddle_transaction_id = $1`, in.PaddleTransactionID).Scan(&grantID, &grantAccountID)
+		WHERE paddle_transaction_id = $1`, in.ProviderTransactionID).Scan(&grantID, &grantAccountID)
 	if err == nil {
 		// The pending rows are applied under the lock of the account of the
 		// grant, which is acct for every grant that a webhook resolves.
 		if grantAccountID == acct.ID {
-			if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, in.PaddleTransactionID, accountingTime); err != nil {
+			if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, in.ProviderTransactionID, accountingTime); err != nil {
 				return "", nil, err
 			}
 		}
@@ -303,11 +289,11 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 	if _, err := tx.Exec(ctx, `INSERT INTO credit_grants (credit_grant_id, billing_account_id, source, original_usd_micros,
 			remaining_usd_micros, paddle_transaction_id, create_time, expire_time)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		grantID, acct.ID, string(in.Kind), in.Amount, kept, in.PaddleTransactionID, processTime, in.ExpireTime); err != nil {
+		grantID, acct.ID, string(in.Kind), in.Amount, kept, in.ProviderTransactionID, processTime, in.ExpireTime); err != nil {
 		return "", nil, err
 	}
 	if _, err := writeEntry(ctx, tx, acct, entry{
-		Kind: in.Kind, Amount: in.Amount, PaddleTransactionID: in.PaddleTransactionID, CreditGrantID: grantID,
+		Kind: in.Kind, Amount: in.Amount, ProviderTransactionID: in.ProviderTransactionID, CreditGrantID: grantID,
 	}, accountingTime); err != nil {
 		return "", nil, err
 	}
@@ -330,7 +316,7 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 	}
 	// Approved refunds and chargebacks of this purchase that arrived before
 	// its payment now reduce the new grant, as if they had arrived after it.
-	if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, in.PaddleTransactionID, accountingTime); err != nil {
+	if _, err := s.applyPendingAdjustments(ctx, tx, observations, acct, grantID, in.ProviderTransactionID, accountingTime); err != nil {
 		return "", nil, err
 	}
 	return grantID, &grantTelemetry{
@@ -350,7 +336,7 @@ func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, observations *TxO
 		return "", err
 	}
 	id, err := writeEntry(ctx, tx, acct, entry{
-		Kind: LedgerRefund, Amount: -amount, PaddleTransactionID: transactionID, CreditGrantID: grantID,
+		Kind: LedgerRefund, Amount: -amount, ProviderTransactionID: transactionID, CreditGrantID: grantID,
 	}, now)
 	if err != nil {
 		return "", err
@@ -378,7 +364,7 @@ func (s *Service) restoreCredit(ctx context.Context, tx pgx.Tx, observations *Tx
 	}
 	_, kept := payoff(acct.Balance, amount)
 	id, err := writeEntry(ctx, tx, acct, entry{
-		Kind: LedgerChargebackReversal, Amount: amount, PaddleTransactionID: transactionID, CreditGrantID: grantID,
+		Kind: LedgerChargebackReversal, Amount: amount, ProviderTransactionID: transactionID, CreditGrantID: grantID,
 	}, now)
 	if err != nil {
 		return "", err
@@ -553,13 +539,13 @@ func (s *Service) afterDecrease(ctx context.Context, tx pgx.Tx, observations *Tx
 
 // CreditGrant is a grant for the API.
 type CreditGrant struct {
-	ID                  string
-	Source              LedgerKind
-	Original            int64
-	Remaining           int64
-	PaddleTransactionID string
-	CreateTime          time.Time
-	ExpireTime          time.Time
+	ID                    string
+	Source                LedgerKind
+	Original              int64
+	Remaining             int64
+	ProviderTransactionID string
+	CreateTime            time.Time
+	ExpireTime            time.Time
 }
 
 // Proto returns the protobuf message.
@@ -569,7 +555,7 @@ func (g CreditGrant) Proto() *accountsv1.CreditGrant {
 		Source:              g.Source.Proto(),
 		OriginalUsdMicros:   g.Original,
 		RemainingUsdMicros:  g.Remaining,
-		PaddleTransactionId: g.PaddleTransactionID,
+		PaddleTransactionId: g.ProviderTransactionID,
 		CreateTime:          timestamppb.New(g.CreateTime),
 		ExpireTime:          timestamppb.New(g.ExpireTime),
 	}
@@ -607,11 +593,11 @@ func Balance(ctx context.Context, q db.Querier, accountID string, now time.Time)
 	)
 	for rows.Next() {
 		var (
-			id, source, paddleTxn  *string
-			original, remaining    *int64
-			createTime, expireTime *time.Time
+			id, source, providerTxn *string
+			original, remaining     *int64
+			createTime, expireTime  *time.Time
 		)
-		if err := rows.Scan(&balance, &due, &id, &source, &original, &remaining, &paddleTxn, &createTime, &expireTime); err != nil {
+		if err := rows.Scan(&balance, &due, &id, &source, &original, &remaining, &providerTxn, &createTime, &expireTime); err != nil {
 			return 0, nil, err
 		}
 		found = true
@@ -622,7 +608,7 @@ func Balance(ctx context.Context, q db.Querier, accountID string, now time.Time)
 		}
 		grants = append(grants, CreditGrant{
 			ID: *id, Source: LedgerKind(*source), Original: *original, Remaining: *remaining,
-			PaddleTransactionID: *paddleTxn, CreateTime: *createTime, ExpireTime: *expireTime,
+			ProviderTransactionID: *providerTxn, CreateTime: *createTime, ExpireTime: *expireTime,
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -636,19 +622,19 @@ func Balance(ctx context.Context, q db.Querier, accountID string, now time.Time)
 
 // LedgerEntry is a ledger entry for the API.
 type LedgerEntry struct {
-	ID                  string
-	BillingAccountID    string
-	Kind                LedgerKind
-	Amount              int64
-	BalanceAfter        int64
-	CreateTime          time.Time
-	PaddleTransactionID *string
-	CreditGrantID       *string
-	Service             *string
-	OrganizationID      *string
-	Meter               *string
-	WindowStart         *time.Time
-	Quantity            int64
+	ID                    string
+	BillingAccountID      string
+	Kind                  LedgerKind
+	Amount                int64
+	BalanceAfter          int64
+	CreateTime            time.Time
+	ProviderTransactionID *string
+	CreditGrantID         *string
+	Service               *string
+	OrganizationID        *string
+	Meter                 *string
+	WindowStart           *time.Time
+	Quantity              int64
 }
 
 // Proto returns the protobuf message.
@@ -660,7 +646,7 @@ func (e LedgerEntry) Proto() *accountsv1.LedgerEntry {
 		AmountUsdMicros:       e.Amount,
 		BalanceAfterUsdMicros: e.BalanceAfter,
 		CreateTime:            timestamppb.New(e.CreateTime),
-		PaddleTransactionId:   deref(e.PaddleTransactionID),
+		PaddleTransactionId:   deref(e.ProviderTransactionID),
 		CreditGrantId:         deref(e.CreditGrantID),
 		Service:               deref(e.Service),
 		OrganizationId:        deref(e.OrganizationID),
@@ -722,19 +708,19 @@ func ListLedger(ctx context.Context, q db.Querier, accountID, beforeID string, l
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[LedgerEntry])
 }
 
-// Invoice is a completed Paddle purchase or a verified zero-credit subscription payment.
+// Invoice is a completed Polar purchase or a verified zero-credit subscription payment.
 type Invoice struct {
-	ID                  string
-	PaddleTransactionID string
-	Kind                LedgerKind
-	Amount              int64
-	CreateTime          time.Time
+	ID                    string
+	ProviderTransactionID string
+	Kind                  LedgerKind
+	Amount                int64
+	CreateTime            time.Time
 }
 
 // Proto returns the protobuf message.
 func (i Invoice) Proto() *accountsv1.Invoice {
 	return &accountsv1.Invoice{
-		PaddleTransactionId: i.PaddleTransactionID,
+		PaddleTransactionId: i.ProviderTransactionID,
 		Kind:                i.Kind.Proto(),
 		AmountUsdMicros:     i.Amount,
 		CreateTime:          timestamppb.New(i.CreateTime),

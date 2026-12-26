@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 )
 
 // loggedEvents decodes the JSON log records of buf that carry the message.
@@ -59,7 +61,7 @@ func TestCloseAccountLogsStatusChangeAfterCommit(t *testing.T) {
 		t.Fatalf("status events after commit = %+v, want 1", got)
 	}
 	event := got[0]
-	if event["billing_account_id"] != acct || event["paddle_subscription_id"] != subID ||
+	if event["billing_account_id"] != acct || event["provider_subscription_id"] != subID ||
 		event["from"] != string(SubscriptionActive) || event["to"] != string(SubscriptionCanceled) {
 		t.Fatalf("status event = %+v", event)
 	}
@@ -74,7 +76,7 @@ func TestStartSubscriptionLogsCheckoutAfterCommit(t *testing.T) {
 	logs := f.captureLogs()
 
 	err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
-		if _, _, _, err := f.s.StartSubscription(ctx(), tx, observations, acct, f.s.timestamp()); err != nil {
+		if _, _, _, err := f.s.StartSubscription(ctx(), tx, observations, acct, testOwner, f.s.timestamp()); err != nil {
 			return err
 		}
 		return errLaterWrite
@@ -89,17 +91,17 @@ func TestStartSubscriptionLogsCheckoutAfterCommit(t *testing.T) {
 		t.Fatalf("checkout rows after rollback = %d, want 0", n)
 	}
 
-	var txnID string
+	var checkout polar.Checkout
 	err = f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
 		var err error
-		txnID, _, _, err = f.s.StartSubscription(ctx(), tx, observations, acct, f.s.timestamp())
+		checkout, _, _, err = f.s.StartSubscription(ctx(), tx, observations, acct, testOwner, f.s.timestamp())
 		return err
 	})
 	if err != nil {
 		t.Fatalf("retry = %v", err)
 	}
 	got := loggedEvents(t, logs, "billing_subscription_checkout_created")
-	if len(got) != 1 || got[0]["billing_account_id"] != acct || got[0]["paddle_transaction_id"] != txnID {
-		t.Fatalf("checkout events after commit = %+v, want one for %s", got, txnID)
+	if len(got) != 1 || got[0]["billing_account_id"] != acct || got[0]["checkout_id"] != checkout.ID {
+		t.Fatalf("checkout events after commit = %+v, want one for %s", got, checkout.ID)
 	}
 }

@@ -18,15 +18,15 @@ import (
 func (f *fixture) cancelSubscription(accountID, subID string) {
 	f.t.Helper()
 	f.clock.Advance(time.Minute)
-	if code := f.webhook("subscription.canceled", map[string]any{"id": subID, "status": "canceled", "updated_at": f.clock.Now()}); code != http.StatusOK {
+	if code := f.webhook("subscription.canceled", map[string]any{"id": subID, "status": "canceled", "modified_at": f.clock.Now()}); code != http.StatusOK {
 		f.t.Fatalf("subscription.canceled webhook status = %d, want %d", code, http.StatusOK)
 	}
 	sub, err := LoadSubscription(ctx(), f.db.Pool, accountID, false)
 	if err != nil {
 		f.t.Fatalf("load subscription after cancellation: %v", err)
 	}
-	if sub.PaddleSubscriptionID != subID || sub.Status != SubscriptionCanceled {
-		f.t.Fatalf("stored subscription after cancellation: ID %q, status %q, want ID %q and status %q", sub.PaddleSubscriptionID, sub.Status, subID, SubscriptionCanceled)
+	if sub.ProviderSubscriptionID != subID || sub.Status != SubscriptionCanceled {
+		f.t.Fatalf("stored subscription after cancellation: ID %q, status %q, want ID %q and status %q", sub.ProviderSubscriptionID, sub.Status, subID, SubscriptionCanceled)
 	}
 }
 
@@ -51,7 +51,7 @@ func TestPendingAutoTopUpClosedAsObsoleteWithCanceledSubscription(t *testing.T) 
 // When the settings still allow the top-up, a canceled subscription keeps
 // failing it as no_subscription with the usual failure handling: the failed
 // automatic top-up is counted, the owner and admins get the payment failure
-// email and Paddle is not called.
+// email and Polar is not called.
 func TestPendingAutoTopUpFailsWithCanceledSubscriptionWhenSettingsAllow(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -65,8 +65,8 @@ func TestPendingAutoTopUpFailsWithCanceledSubscriptionWhenSettingsAllow(t *testi
 	if err := f.s.ProcessAutoTopUps(ctx()); err != nil {
 		t.Fatal(err)
 	}
-	if charges := f.paddle.Charges(); len(charges) != 0 {
-		t.Fatalf("a top-up without a subscription called Paddle: %+v", charges)
+	if charges := f.polar.Charges(); len(charges) != 0 {
+		t.Fatalf("a top-up without a subscription called Polar: %+v", charges)
 	}
 	if got := f.topUpStatuses(acct); len(got) != 1 || got[0] != "failed:no_subscription" {
 		t.Fatalf("top-ups = %v", got)

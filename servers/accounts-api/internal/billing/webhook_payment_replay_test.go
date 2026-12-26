@@ -6,17 +6,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // paddleTransactionForCheckout returns the completed first payment of a
 // subscription checkout. A non-empty customAccountID puts a billing account
 // into its custom data, as a payment that the browser opened has it.
 func paddleTransactionForCheckout(txnID, subID, customAccountID string, periodEnd time.Time) map[string]any {
-	return paddletest.Transaction(paddletest.TransactionData{
-		ID: txnID, SubscriptionID: subID, Origin: paddle.OriginWeb, BillingAccountID: customAccountID,
-		PriceID: priceID, SubtotalCents: 1000, PeriodEnd: periodEnd,
+	return polartest.Order(polartest.OrderData{
+		ID: txnID, SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCreate, BillingAccountID: customAccountID,
+		ProductID: subscriptionProductID, SubtotalCents: 1000, PeriodEnd: periodEnd,
 	})
 }
 
@@ -53,7 +53,7 @@ func TestSubscriptionPaymentReplayKeepsPastDue(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
 			subID := f.activate(acct)
-			if got := f.webhookResult(paddle.EventTransactionCompleted, renewal("txn_applied", subID, currentEnd)); got != webhookApplied {
+			if got := f.webhookResult(polar.EventOrderPaid, renewal("txn_applied", subID, currentEnd)); got != webhookApplied {
 				t.Fatalf("first completion result = %q, want applied", got)
 			}
 			f.pastDueAtPeriod(subID, currentEnd)
@@ -62,7 +62,7 @@ func TestSubscriptionPaymentReplayKeepsPastDue(t *testing.T) {
 				t.Fatalf("subscription before the replay: %+v, want PAST_DUE", before)
 			}
 
-			if got := f.webhookResult(paddle.EventTransactionCompleted, renewal("txn_applied", subID, replayEnd)); got != webhookApplied {
+			if got := f.webhookResult(polar.EventOrderPaid, renewal("txn_applied", subID, replayEnd)); got != webhookApplied {
 				t.Fatalf("replay result = %q, want applied", got)
 			}
 			after, sinceAfter := f.subscriptionState(acct)
@@ -77,7 +77,7 @@ func TestSubscriptionPaymentReplayKeepsPastDue(t *testing.T) {
 			}
 
 			// The payment of another transaction still recovers the subscription.
-			if got := f.webhookResult(paddle.EventTransactionCompleted, renewal("txn_recovery", subID, replayEnd)); got != webhookApplied {
+			if got := f.webhookResult(polar.EventOrderPaid, renewal("txn_recovery", subID, replayEnd)); got != webhookApplied {
 				t.Fatalf("recovery result = %q, want applied", got)
 			}
 			recovered, _ := f.subscriptionState(acct)
@@ -106,10 +106,10 @@ func TestCustomDataGrantThenTrustedConfirmationActivates(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	subID := f.paddle.NewID("sub")
+	subID := f.polar.NewID()
 	periodEnd := f.clock.Now().AddDate(0, 1, 0).Truncate(time.Second)
 	payment := paddleTransactionForCheckout("txn_checkout_grant", subID, acct, periodEnd)
-	if got := f.webhookResult(paddle.EventTransactionCompleted, payment); got != webhookApplied {
+	if got := f.webhookResult(polar.EventOrderPaid, payment); got != webhookApplied {
 		t.Fatalf("custom data payment result = %q, want applied", got)
 	}
 	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd})
@@ -129,17 +129,17 @@ func TestCustomDataGrantThenTrustedConfirmationActivates(t *testing.T) {
 		t.Fatal(err)
 	}
 	trusted := paddleTransactionForCheckout("txn_checkout_grant", subID, "", periodEnd)
-	if got := f.webhookResult(paddle.EventTransactionCompleted, trusted); got != webhookApplied {
+	if got := f.webhookResult(polar.EventOrderPaid, trusted); got != webhookApplied {
 		t.Fatalf("trusted confirmation result = %q, want applied", got)
 	}
 	sub, _ := f.subscriptionState(acct)
-	if sub.Status != SubscriptionActive || sub.PaddleSubscriptionID != subID {
+	if sub.Status != SubscriptionActive || sub.ProviderSubscriptionID != subID {
 		t.Fatalf("subscription after the trusted confirmation: %+v, want ACTIVE of %s", sub, subID)
 	}
 	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd})
 
 	f.pastDueAtPeriod(subID, periodEnd)
-	if got := f.webhookResult(paddle.EventTransactionCompleted, trusted); got != webhookApplied {
+	if got := f.webhookResult(polar.EventOrderPaid, trusted); got != webhookApplied {
 		t.Fatalf("replay result = %q, want applied", got)
 	}
 	if sub, _ := f.subscriptionState(acct); sub.Status != SubscriptionPastDue {

@@ -13,8 +13,8 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/api"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
@@ -180,13 +180,13 @@ func TestSubscriptionMutationsShareAuditClockSample(t *testing.T) {
 	}
 
 	// Activate the subscription through the payment webhook, as subscribe does.
-	subID := env.Paddle.NewID("sub")
+	subID := env.Polar.NewID()
 	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
-	env.Paddle.SetSubscription(paddle.Subscription{ID: subID, Status: paddle.SubscriptionStatusActive,
-		CurrentBillingPeriod: &paddle.Period{StartsAt: end.AddDate(0, -1, 0), EndsAt: end}})
-	if code := env.Webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-		ID: started.Msg.GetPaddleTransactionId(), SubscriptionID: subID, Origin: paddle.OriginWeb,
-		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, TaxCents: 100, PeriodEnd: end,
+	env.Polar.SetSubscription(polar.Subscription{ID: subID, Status: polar.SubscriptionStatusActive,
+		CurrentPeriodEnd: &end, CreatedAt: time.Now()})
+	if code := env.Webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+		ID: started.Msg.GetPaddleTransactionId(), SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCreate,
+		ProductID: testenv.PolarSubscriptionProductID, SubtotalCents: 1000, TaxCents: 100, PeriodEnd: end,
 	})); code != http.StatusOK {
 		t.Fatalf("payment webhook status %d", code)
 	}

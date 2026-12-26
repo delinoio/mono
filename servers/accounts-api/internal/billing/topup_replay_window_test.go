@@ -52,8 +52,9 @@ func TestManualTopUpRetryBeforeLockStaysOnOriginalWindow(t *testing.T) {
 
 			done := make(chan error, 1)
 			go func() {
-				done <- f.s.CreateTopUp(runCtx, acct, "admin-user", topUpKey, tc.retryAmount,
+				_, err := f.s.CreateTopUp(runCtx, acct, "admin-user", topUpKey, tc.retryAmount,
 					func(pgx.Tx) error { return nil }, nil, nil)
+				done <- err
 			}()
 			waitForClaimLock(t, runCtx, f, holderPID, done)
 
@@ -84,14 +85,14 @@ func TestManualTopUpRetryBeforeLockStaysOnOriginalWindow(t *testing.T) {
 			case <-runCtx.Done():
 				t.Fatal("the retry did not finish after the lock was released")
 			}
-			if n := len(f.paddle.Charges()); n != 1 {
+			if n := len(f.polar.Charges()); n != 1 {
 				t.Fatalf("charges = %d, want 1", n)
 			}
 			wantStatuses(t, "after the retry", f.topUpStatuses(acct), "charged", "charging")
 
 			// A request that starts after the window ended binds to the
 			// second generation instead of the expired top-up.
-			err = f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, tc.laterAmount,
+			_, err = f.s.CreateTopUp(ctx(), acct, "admin-user", topUpKey, tc.laterAmount,
 				func(pgx.Tx) error { return nil }, nil, nil)
 			wantConnectCode(t, "replay of the second generation", err, connect.CodeUnavailable)
 		})
@@ -111,14 +112,14 @@ func TestManualTopUpKeyReuseAfterWindowRecordsNewTopUp(t *testing.T) {
 	if err := f.manualTopUp(acct, topUpKey); err != nil {
 		t.Fatalf("CreateTopUp after the window: %v", err)
 	}
-	if n := len(f.paddle.Charges()); n != 2 {
+	if n := len(f.polar.Charges()); n != 2 {
 		t.Fatalf("charges = %d, want 2", n)
 	}
 	// A replay in the second window returns the second top-up, not the expired one.
 	if err := f.manualTopUp(acct, topUpKey); err != nil {
 		t.Fatalf("replay in the second window: %v", err)
 	}
-	if n := len(f.paddle.Charges()); n != 2 {
+	if n := len(f.polar.Charges()); n != 2 {
 		t.Fatalf("charges after the replay = %d, want 2", n)
 	}
 }

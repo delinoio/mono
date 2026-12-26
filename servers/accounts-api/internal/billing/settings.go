@@ -75,7 +75,7 @@ func capAllows(monthToDate, amount, monthlyCap int64) bool {
 
 // MonthToDate returns the automatic top-up amount reserved or completed in
 // the UTC calendar month of now. A timeout keeps its reservation because
-// Paddle can still complete the charge. A top-up belongs to the month of its
+// Polar can still complete the charge. A top-up belongs to the month of its
 // cap time, which is the queue time of a pending top-up and the claim time
 // of a claimed one. A row without cap time uses create_time.
 func MonthToDate(ctx context.Context, q db.Querier, accountID string, now time.Time) (int64, error) {

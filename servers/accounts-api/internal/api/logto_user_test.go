@@ -27,6 +27,9 @@ func TestLogtoUserNullProfile(t *testing.T) {
 	const ownerEmail = "owner@example.com"
 	const inviteeEmail = "invitee@example.com"
 	var ownerLookups, inviteeLookups atomic.Int32
+	// The subscription start of the owner reads the profile before the case
+	// that this test controls.
+	var ownerReady atomic.Bool
 	management := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/oidc/token":
@@ -35,6 +38,10 @@ func TestLogtoUserNullProfile(t *testing.T) {
 			count, address := &ownerLookups, ownerEmail
 			if r.URL.Path == "/api/users/invitee" {
 				count, address = &inviteeLookups, inviteeEmail
+			}
+			if count == &ownerLookups && !ownerReady.Load() {
+				_ = json.NewEncoder(w).Encode(map[string]string{"primaryEmail": address})
+				return
 			}
 			if count.Add(1) == 1 {
 				_, _ = io.WriteString(w, "null")
@@ -77,6 +84,7 @@ func TestLogtoUserNullProfile(t *testing.T) {
 
 	t.Run("billing recipient remains pending until retry", func(t *testing.T) {
 		subscribe(t, env, fixture{Owner: owner, AccountID: accountID})
+		ownerReady.Store(true)
 		// Expire the grant on an unlinked account so only the low-balance
 		// notification can consume the owner's null response.
 		now := env.Clock.Now()

@@ -12,22 +12,40 @@ import (
 
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
-func failedRenewal(txnID, subID string) map[string]any {
-	return paddletest.Transaction(paddletest.TransactionData{
-		ID: txnID, SubscriptionID: subID, Origin: paddle.OriginSubscriptionRecurring,
-		PriceID: priceID, SubtotalCents: 1000, Status: "past_due",
-	})
+// failedRenewal is the subscription entity after the payment of a renewal
+// failed at since. Polar sends it with subscription.updated and
+// subscription.past_due.
+func failedRenewal(subID string, since time.Time) map[string]any {
+	return map[string]any{
+		"id": subID, "status": "past_due", "past_due_at": since, "modified_at": since,
+		"cancel_at_period_end": false,
+	}
+}
+
+func renewalNoticeKey(subID string, since time.Time) string {
+	return subscriptionFailureNotificationPrefix + subID + "/" + since.UTC().Format(time.RFC3339Nano)
+}
+
+// renewalNoticeID returns the ID of the queued notice of a failed renewal.
+func (f *fixture) renewalNoticeID(subID string, since time.Time) string {
+	f.t.Helper()
+	var id string
+	if err := f.db.Pool.QueryRow(ctx(), `SELECT notification_id::text FROM billing_notifications WHERE dedup_key = $1`,
+		renewalNoticeKey(subID, since)).Scan(&id); err != nil {
+		f.t.Fatalf("renewal notice: %v", err)
+	}
+	return id
 }
 
 func (f *fixture) startReplacementCheckout(accountID, oldSub string) string {
 	f.t.Helper()
 	f.clock.Advance(2 * time.Minute)
 	if code := f.webhook("subscription.canceled", map[string]any{
-		"id": oldSub, "status": "canceled", "updated_at": f.clock.Now(),
+		"id": oldSub, "status": "canceled", "modified_at": f.clock.Now(),
 	}); code != http.StatusOK {
 		f.t.Fatalf("cancel original subscription: HTTP %d", code)
 	}
@@ -36,15 +54,23 @@ func (f *fixture) startReplacementCheckout(accountID, oldSub string) string {
 
 func (f *fixture) completeReplacementCheckout(txnID string) string {
 	f.t.Helper()
-	subID := f.paddle.NewID("sub")
-	if code := f.webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-		ID: txnID, SubscriptionID: subID, Origin: paddle.OriginWeb, PriceID: priceID, SubtotalCents: 1000,
+	subID := f.polar.NewID()
+	if code := f.webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+		ID: txnID, SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCreate, ProductID: subscriptionProductID, SubtotalCents: 1000,
 	})); code != http.StatusOK {
 		f.t.Fatalf("complete replacement checkout: HTTP %d", code)
 	}
 	return subID
 }
 
+func (f *fixture) failureNotices(accountID string) int {
+	f.t.Helper()
+	return f.count(`SELECT count(*) FROM billing_notifications WHERE billing_account_id = $1 AND kind = 'payment_failed'`, accountID)
+}
+
+// Only the current subscription sends a notice, and one failure sends one
+// notice to every owner and admin, although Polar sends two events for it and
+// an update for each retry of the payment.
 func TestWebhookFailedRenewalRequiresCurrentSubscription(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -52,43 +78,25 @@ func TestWebhookFailedRenewalRequiresCurrentSubscription(t *testing.T) {
 	oldSub := f.activate(accountID)
 	failureTime := f.clock.Now()
 	checkoutID := f.startReplacementCheckout(accountID, oldSub)
-	assertIgnored := func(eventID, txnID string) {
-		t.Helper()
-		body := paddletest.Event(eventID, paddle.EventTransactionPaymentFailed, failureTime, failedRenewal(txnID, oldSub))
-		if code := f.deliver(body, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)); code != http.StatusOK {
-			t.Fatalf("late renewal: HTTP %d", code)
-		}
-		var result, recordedAccount string
-		if err := f.db.Pool.QueryRow(ctx(), `SELECT result, billing_account_id::text
-			FROM paddle_events WHERE paddle_event_id = $1`, eventID).Scan(&result, &recordedAccount); err != nil {
-			t.Fatal(err)
-		}
-		if result != webhookIgnored || recordedAccount != accountID {
-			t.Errorf("late renewal recorded as (%q, %q), want ignored for %s", result, recordedAccount, accountID)
-		}
-	}
-	assertIgnored("evt_failure_during_checkout", "txn_failure_during_checkout")
+	f.wantResult(f.webhookResult("subscription.past_due", failedRenewal(oldSub, failureTime)), webhookIgnored)
 	currentSub := f.completeReplacementCheckout(checkoutID)
-	assertIgnored("evt_failure_after_replacement", "txn_failure_after_replacement")
+	f.wantResult(f.webhookResult("subscription.past_due", failedRenewal(oldSub, failureTime)), webhookIgnored)
+	if n := f.failureNotices(accountID); n != 0 {
+		t.Fatalf("notices for the earlier subscription = %d, want 0", n)
+	}
 
+	since := f.clock.Now()
+	f.wantResult(f.webhookResult("subscription.updated", failedRenewal(currentSub, since)), webhookApplied)
+	f.wantResult(f.webhookResult("subscription.past_due", failedRenewal(currentSub, since)), webhookApplied)
+	retried := failedRenewal(currentSub, since)
+	retried["modified_at"] = since.Add(time.Second)
+	f.wantResult(f.webhookResult("subscription.updated", retried), webhookApplied)
+	if n := f.failureNotices(accountID); n != 1 {
+		t.Fatalf("notices for one failed renewal = %d, want 1", n)
+	}
 	sub, err := LoadSubscription(ctx(), f.db.Pool, accountID, false)
-	if err != nil || sub.PaddleSubscriptionID != currentSub || sub.Status != SubscriptionActive {
+	if err != nil || sub.ProviderSubscriptionID != currentSub || sub.Status != SubscriptionPastDue {
 		t.Fatalf("current subscription = %+v, err = %v", sub, err)
-	}
-	for range 2 {
-		if got := f.webhookResult(paddle.EventTransactionPaymentFailed, failedRenewal("txn_current_failure", currentSub)); got != webhookApplied {
-			t.Fatalf("current renewal result = %q, want %q", got, webhookApplied)
-		}
-	}
-	var count int
-	if err := f.db.Pool.QueryRow(ctx(), `SELECT count(*) FROM billing_notifications
-		WHERE billing_account_id = $1 AND kind = $2`, accountID, NotifyPaymentFailed).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("late and current failures queued %d notices, want 1, err = %v", count, err)
-	}
-	var subscriptionID string
-	if err := f.db.Pool.QueryRow(ctx(), `SELECT details->>'paddle_subscription_id' FROM billing_notifications
-		WHERE dedup_key = 'payment_failed/subscription/txn_current_failure'`).Scan(&subscriptionID); err != nil || subscriptionID != currentSub {
-		t.Fatalf("queued subscription = %q, want %q, err = %v", subscriptionID, currentSub, err)
 	}
 
 	f.s.email = &hookSender{next: f.email, before: func(_ context.Context, msg email.Message) error {
@@ -106,68 +114,53 @@ func TestWebhookFailedRenewalRequiresCurrentSubscription(t *testing.T) {
 		t.Fatalf("want one delivery each to owner and admin, got %+v", messages)
 	}
 	for _, msg := range messages {
-		if msg.Kind != email.KindPaymentFailed || !strings.HasPrefix(msg.IdempotencyKey, "payment_failed/subscription/txn_current_failure/") {
+		if msg.Kind != email.KindPaymentFailed || !strings.HasPrefix(msg.IdempotencyKey, renewalNoticeKey(currentSub, since)+"/") {
 			t.Errorf("unexpected delivery: kind = %q, key = %q", msg.Kind, msg.IdempotencyKey)
 		}
 	}
 }
 
-// TestWebhookIgnoresFailedSubscriptionUpdate checks that only a renewal sends
-// the failed-renewal email. A failed immediate subscription change
-// (subscription_update) of the current subscription is ignored.
-func TestWebhookIgnoresFailedSubscriptionUpdate(t *testing.T) {
+// A later failed renewal of the same subscription sends its own notice.
+func TestWebhookEachFailedRenewalSendsANotice(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	accountID := f.account()
 	subID := f.activate(accountID)
-	failed := func(txnID, origin string) map[string]any {
-		return paddletest.Transaction(paddletest.TransactionData{
-			ID: txnID, SubscriptionID: subID, Origin: origin,
-			PriceID: priceID, SubtotalCents: 1000, Status: "past_due",
-		})
+	first := f.clock.Now()
+	f.webhookResult("subscription.past_due", failedRenewal(subID, first))
+	f.webhookResult("subscription.active", map[string]any{"id": subID, "status": "active", "modified_at": first.Add(time.Hour)})
+	f.webhookResult("subscription.past_due", failedRenewal(subID, first.AddDate(0, 1, 0)))
+	if n := f.failureNotices(accountID); n != 2 {
+		t.Fatalf("notices = %d, want 2", n)
 	}
-	noticeCount := func(txnID string) int {
-		t.Helper()
-		var count int
-		if err := f.db.Pool.QueryRow(ctx(), `SELECT count(*) FROM billing_notifications WHERE dedup_key = $1`,
-			"payment_failed/subscription/"+txnID).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		return count
+	// A paused subscription is not a failed payment.
+	f.webhookResult("subscription.paused", map[string]any{"id": subID, "status": "paused", "modified_at": first.AddDate(0, 2, 0)})
+	if n := f.failureNotices(accountID); n != 2 {
+		t.Fatalf("notices after the pause = %d, want 2", n)
 	}
+}
 
-	for range 2 {
-		if got := f.webhookResult(paddle.EventTransactionPaymentFailed, failed("txn_plan_change", paddle.OriginSubscriptionUpdate)); got != webhookIgnored {
-			t.Fatalf("subscription update failure result = %q, want %q", got, webhookIgnored)
-		}
-	}
-	if n := noticeCount("txn_plan_change"); n != 0 {
-		t.Fatalf("subscription update failure queued %d notices, want 0", n)
-	}
-	for range 2 {
+// The order of a renewal that succeeds before the delivery of the notice
+// suppresses it, also when no other subscription event arrived.
+func TestPaidRenewalSuppressesTheQueuedNotice(t *testing.T) {
+	t.Parallel()
+	for _, discount := range []int64{0, 1000} {
+		f := newFixture(t)
+		accountID := f.account()
+		subID := f.activate(accountID)
+		since := f.clock.Now()
+		f.webhookResult("subscription.past_due", failedRenewal(subID, since))
+		id := f.renewalNoticeID(subID, since)
+		f.wantResult(f.webhookResult(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+			ID: f.polar.NewID(), SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCycle,
+			ProductID: subscriptionProductID, SubtotalCents: 1000, DiscountCents: discount, PeriodEnd: since.AddDate(0, 1, 0),
+		})), webhookApplied)
 		if err := f.s.DeliverNotifications(ctx()); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if messages := f.email.Messages(); len(messages) != 0 {
-		t.Fatalf("subscription update failure sent %+v, want no email", messages)
-	}
-
-	// The renewal control still queues one notice and deduplicates.
-	for range 2 {
-		if got := f.webhookResult(paddle.EventTransactionPaymentFailed, failed("txn_renewal", paddle.OriginSubscriptionRecurring)); got != webhookApplied {
-			t.Fatalf("renewal failure result = %q, want %q", got, webhookApplied)
+		if state := f.noticeState(id); !state.Abandoned || state.Sent || len(f.email.Messages()) != 0 {
+			t.Fatalf("notice after the payment = %+v with %d emails, want none", state, len(f.email.Messages()))
 		}
-	}
-	if n := noticeCount("txn_renewal"); n != 1 {
-		t.Fatalf("renewal failure queued %d notices, want 1", n)
-	}
-	// A failed checkout transaction stays on its existing path.
-	if got := f.webhookResult(paddle.EventTransactionPaymentFailed, failed("txn_checkout", paddle.OriginWeb)); got != webhookIgnored {
-		t.Fatalf("checkout failure result = %q, want %q", got, webhookIgnored)
-	}
-	if n := noticeCount("txn_checkout"); n != 0 {
-		t.Fatalf("checkout failure queued %d notices, want 0", n)
 	}
 }
 
@@ -178,14 +171,9 @@ func TestFailedRenewalDeliveryRechecksSubscription(t *testing.T) {
 			f := newFixture(t)
 			accountID := f.account()
 			oldSub := f.activate(accountID)
-			if got := f.webhookResult(paddle.EventTransactionPaymentFailed, failedRenewal("txn_queued_failure", oldSub)); got != webhookApplied {
-				t.Fatalf("renewal result = %q, want %q", got, webhookApplied)
-			}
-			var id string
-			if err := f.db.Pool.QueryRow(ctx(), `SELECT notification_id::text FROM billing_notifications
-				WHERE dedup_key = 'payment_failed/subscription/txn_queued_failure'`).Scan(&id); err != nil {
-				t.Fatal(err)
-			}
+			since := f.clock.Now()
+			f.wantResult(f.webhookResult("subscription.past_due", failedRenewal(oldSub, since)), webhookApplied)
+			id := f.renewalNoticeID(oldSub, since)
 			replace := func() {
 				f.completeReplacementCheckout(f.startReplacementCheckout(accountID, oldSub))
 			}

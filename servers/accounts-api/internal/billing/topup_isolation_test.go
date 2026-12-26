@@ -109,8 +109,8 @@ func TestAutoTopUpClaimSeesSettingsCommittedDuringLockWaitUnderRepeatableRead(t 
 	f, acct := isolationFixture(t)
 	f.claimAfterSettingsUpdate(acct, false)
 
-	if charges := f.paddle.Charges(); len(charges) != 0 {
-		t.Fatalf("a top-up that the settings disallow called Paddle: %+v", charges)
+	if charges := f.polar.Charges(); len(charges) != 0 {
+		t.Fatalf("a top-up that the settings disallow called Polar: %+v", charges)
 	}
 	if got := f.topUpStatuses(acct); len(got) != 1 || got[0] != "failed:settings_changed" {
 		t.Fatalf("top-ups = %v, want failed:settings_changed", got)
@@ -129,7 +129,7 @@ func TestAutoTopUpClaimChargesOnceWhenSettingsStillAllowItUnderRepeatableRead(t 
 	f, acct := isolationFixture(t)
 	f.claimAfterSettingsUpdate(acct, true)
 
-	if charges := f.paddle.Charges(); len(charges) != 1 {
+	if charges := f.polar.Charges(); len(charges) != 1 {
 		t.Fatalf("charges = %d, want 1", len(charges))
 	}
 	if got := f.topUpStatuses(acct); len(got) != 1 || got[0] != "charged" {

@@ -107,7 +107,7 @@ func TestWorkerAppliesLegacyPendingReversalOnce(t *testing.T) {
 	acct := f.account()
 	f.buy(acct, "txn_buy", 1000)
 	f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 1000), webhookApplied)
-	f.storeLegacyReversal("adj_rev", "txn_buy", 10*usd, f.clock.Now())
+	f.storeLegacyReversal("adj_rev/won", "txn_buy", 10*usd, f.clock.Now())
 
 	for range 2 {
 		if err := f.s.ReconcilePendingAdjustments(ctx()); err != nil {
@@ -122,7 +122,7 @@ func TestWorkerAppliesLegacyPendingReversalOnce(t *testing.T) {
 	if f.pendingCount() != 0 || f.reversalCount() != 1 || f.grantRefunded("txn_buy") != 0 {
 		t.Fatalf("pending %d, reversals %d, refunded %d", f.pendingCount(), f.reversalCount(), f.grantRefunded("txn_buy"))
 	}
-	// Paddle redelivers the reversal: nothing is restored again.
+	// Polar redelivers the reversal: nothing is restored again.
 	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookIgnored)
 	if f.balance(acct) != 10*usd || len(f.ledger(acct)) != 3 {
 		t.Fatalf("balance %d, entries %d", f.balance(acct), len(f.ledger(acct)))
@@ -138,7 +138,7 @@ func TestReversalInBothQueuesRestoresOnce(t *testing.T) {
 	f.buy(acct, "txn_buy", 1000)
 	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookPending)
 	// The 00017 release stores the same adjustment after the current one did.
-	f.storeLegacyReversal("adj_rev", "txn_buy", 10*usd, f.clock.Now())
+	f.storeLegacyReversal("adj_rev/won", "txn_buy", 10*usd, f.clock.Now())
 	if f.legacyQueueCount() != 1 || f.reversalQueueCount() != 1 {
 		t.Fatalf("legacy %d, reversals %d", f.legacyQueueCount(), f.reversalQueueCount())
 	}
@@ -164,7 +164,7 @@ func TestRedeliveredReversalKeepsOneLegacyRow(t *testing.T) {
 	f := newFixture(t)
 	acct := f.account()
 	f.buy(acct, "txn_buy", 1000)
-	f.storeLegacyReversal("adj_rev", "txn_buy", 10*usd, f.clock.Now())
+	f.storeLegacyReversal("adj_rev/won", "txn_buy", 10*usd, f.clock.Now())
 	f.wantResult(f.adjust("adj_rev", "chargeback_reverse", "approved", "txn_buy", 1000), webhookPending)
 	if f.legacyQueueCount() != 1 || f.reversalQueueCount() != 0 {
 		t.Fatalf("legacy %d, reversals %d", f.legacyQueueCount(), f.reversalQueueCount())
@@ -177,7 +177,7 @@ func TestGrantAppliesLegacyPendingReversalAfterChargeback(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	f.storeLegacyReversal("adj_rev", "txn_buy", 10*usd, f.clock.Now())
+	f.storeLegacyReversal("adj_rev/won", "txn_buy", 10*usd, f.clock.Now())
 	f.clock.Advance(time.Second)
 	f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 1000), webhookPending)
 	f.clock.Advance(time.Second)

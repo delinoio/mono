@@ -21,8 +21,8 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // link links an OwnSand organization to the billing account now, as
@@ -62,8 +62,8 @@ func (f *fixture) status(org string) OrganizationStatus {
 // credit adds credit with a verified one-time charge webhook.
 func (f *fixture) credit(accountID string, cents int64) {
 	f.t.Helper()
-	if code := f.webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-		ID: f.paddle.NewID("txn"), Origin: paddle.OriginSubscriptionCharge, BillingAccountID: accountID, SubtotalCents: cents,
+	if code := f.webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+		ID: f.polar.NewID(), BillingReason: polar.BillingReasonPurchase, ProductID: topUpProductID, BillingAccountID: accountID, SubtotalCents: cents,
 	})); code != http.StatusOK {
 		f.t.Fatalf("credit webhook status %d", code)
 	}
@@ -209,9 +209,9 @@ func TestStatusSubscriptionAndReasons(t *testing.T) {
 	// The subscription payment makes it ALLOWED.
 	f.clock.Advance(time.Hour)
 	txnID := f.checkout(acct)
-	subID := f.paddle.NewID("sub")
-	f.webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
-		ID: txnID, SubscriptionID: subID, Origin: paddle.OriginWeb, PriceID: priceID, SubtotalCents: 1000,
+	subID := f.polar.NewID()
+	f.webhook(polar.EventOrderPaid, polartest.Order(polartest.OrderData{
+		ID: txnID, SubscriptionID: subID, BillingReason: polar.BillingReasonSubscriptionCreate, ProductID: subscriptionProductID, SubtotalCents: 1000,
 	}))
 	recovered := f.wantStatus(org, StatusAllowed, ReasonNone)
 
@@ -219,7 +219,7 @@ func TestStatusSubscriptionAndReasons(t *testing.T) {
 	// reason stays NO_ACTIVE_SUBSCRIPTION.
 	f.clock.Advance(time.Hour)
 	canceledAt := f.s.timestamp()
-	f.webhook("subscription.canceled", map[string]any{"id": subID, "status": "canceled", "updated_at": f.clock.Now()})
+	f.webhook("subscription.canceled", map[string]any{"id": subID, "status": "canceled", "modified_at": f.clock.Now()})
 	st = f.wantStatus(org, StatusBlocked, ReasonNoActiveSubscription)
 	if !st.BlockedSince.Equal(canceledAt) {
 		t.Fatalf("blocked_since %v, want %v", st.BlockedSince, canceledAt)

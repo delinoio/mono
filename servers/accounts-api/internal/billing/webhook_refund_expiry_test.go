@@ -14,8 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
-	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
+	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
 )
 
 // holdAccountLock returns the backend PID of the transaction that holds the
@@ -149,7 +149,7 @@ func TestPaymentWebhookExpiresCreditBeforePurchase(t *testing.T) {
 			f := newFixture(t)
 			acct := f.account()
 			const seedID, txnID, eventID = "txn_seed", "txn_purchase", "evt_purchase"
-			if code := f.webhook(paddle.EventTransactionCompleted, purchase(seedID, acct, LedgerManualTopUp, 400)); code != http.StatusOK {
+			if code := f.webhook(polar.EventOrderPaid, purchase(seedID, acct, LedgerManualTopUp, 400)); code != http.StatusOK {
 				t.Fatalf("seed payment status %d", code)
 			}
 			if _, err := f.db.Pool.Exec(ctx(), `INSERT INTO credit_settings (billing_account_id,
@@ -167,12 +167,12 @@ func TestPaymentWebhookExpiresCreditBeforePurchase(t *testing.T) {
 			client := server.Client()
 			client.Timeout = 30 * time.Second
 			deliver := func(id string, signatureTime time.Time) error {
-				body := paddletest.Event(id, paddle.EventTransactionCompleted, eventTime, data)
-				req, err := http.NewRequest(http.MethodPost, server.URL+"/webhooks/paddle", bytes.NewReader(body))
+				body := polartest.Event(id, polar.EventOrderPaid, eventTime, data)
+				req, err := http.NewRequest(http.MethodPost, server.URL+"/webhooks/polar", bytes.NewReader(body))
 				if err != nil {
 					return err
 				}
-				req.Header.Set(paddle.SignatureHeader, paddle.SignatureHeaderValue(whSecret, signatureTime, body))
+				polartest.SetSignature(req.Header, polartest.SignatureHeaders(whSecret, signatureTime, body))
 				resp, err := client.Do(req)
 				if err != nil {
 					return err
@@ -210,7 +210,7 @@ func TestPaymentWebhookExpiresCreditBeforePurchase(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(entries) != len(want) || entries[0].Kind != tc.kind || deref(entries[0].PaddleTransactionID) != txnID ||
+			if len(entries) != len(want) || entries[0].Kind != tc.kind || deref(entries[0].ProviderTransactionID) != txnID ||
 				!entries[0].CreateTime.Equal(accountingTime) {
 				t.Fatalf("newest ledger entry must be the purchase at %s, got %+v", accountingTime, entries)
 			}
@@ -257,7 +257,7 @@ func (f *fixture) refundWhileGrantExpires(acct, txn, adjustmentID string, cents 
 	f.t.Helper()
 	holderPID, release := f.holdAccountLock(acct)
 	status := startWorker(f.t, ctx(), release, func(context.Context) int {
-		return f.webhook(paddle.EventAdjustmentUpdated, paddletest.Adjustment(adjustmentID, "refund", "approved", txn, cents))
+		return f.webhook(polartest.EventAdjustmentUpdated, polartest.Adjustment(adjustmentID, "refund", true, txn, cents))
 	})
 	f.waitForAccountLockWait(holderPID)
 	f.clock.Set(clockAfterWait)
@@ -275,7 +275,7 @@ func TestRefundExpiresGrantDueWhileWaitingForLocks(t *testing.T) {
 	t.Run("single grant", func(t *testing.T) {
 		f := newFixture(t)
 		acct := f.account()
-		if code := f.webhook(paddle.EventTransactionCompleted, purchase("txn_exp", acct, LedgerManualTopUp, 2500)); code != http.StatusOK {
+		if code := f.webhook(polar.EventOrderPaid, purchase("txn_exp", acct, LedgerManualTopUp, 2500)); code != http.StatusOK {
 			t.Fatal(code)
 		}
 		expire := f.grantExpireTime("txn_exp")
@@ -311,7 +311,7 @@ func TestRefundExpiresGrantDueWhileWaitingForLocks(t *testing.T) {
 		}
 
 		// A repeated or later notification of the adjustment applies nothing.
-		if code := f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_exp", "refund", "approved", "txn_exp", 2500)); code != http.StatusOK {
+		if code := f.webhook(polartest.EventAdjustmentCreated, polartest.Adjustment("adj_exp", "refund", true, "txn_exp", 2500)); code != http.StatusOK {
 			t.Fatalf("replay status %d", code)
 		}
 		f.wantLedger(acct,
@@ -328,9 +328,9 @@ func TestRefundExpiresGrantDueWhileWaitingForLocks(t *testing.T) {
 		f := newFixture(t)
 		acct := f.account()
 		start := f.clock.Now()
-		f.webhook(paddle.EventTransactionCompleted, purchase("txn_first", acct, LedgerManualTopUp, 2500))
+		f.webhook(polar.EventOrderPaid, purchase("txn_first", acct, LedgerManualTopUp, 2500))
 		f.clock.Set(start.AddDate(0, 1, 0))
-		f.webhook(paddle.EventTransactionCompleted, purchase("txn_second", acct, LedgerManualTopUp, 1000))
+		f.webhook(polar.EventOrderPaid, purchase("txn_second", acct, LedgerManualTopUp, 1000))
 		expire := f.grantExpireTime("txn_first")
 		f.clock.Set(expire.Add(-time.Minute))
 
@@ -358,9 +358,9 @@ func TestRefundExpiresGrantDueWhileWaitingForLocks(t *testing.T) {
 		f := newFixture(t)
 		acct := f.account()
 		start := f.clock.Now()
-		f.webhook(paddle.EventTransactionCompleted, purchase("txn_first", acct, LedgerManualTopUp, 2500))
+		f.webhook(polar.EventOrderPaid, purchase("txn_first", acct, LedgerManualTopUp, 2500))
 		f.clock.Set(start.AddDate(0, 1, 0))
-		f.webhook(paddle.EventTransactionCompleted, purchase("txn_second", acct, LedgerManualTopUp, 1000))
+		f.webhook(polar.EventOrderPaid, purchase("txn_second", acct, LedgerManualTopUp, 1000))
 		expire := f.grantExpireTime("txn_first")
 		f.clock.Set(expire.Add(-2 * time.Minute))
 

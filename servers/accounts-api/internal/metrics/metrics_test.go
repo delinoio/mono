@@ -147,7 +147,7 @@ func TestServeAndShutdown(t *testing.T) {
 		t.Fatalf("parse /metrics: %v", err)
 	}
 	for _, want := range []model.Sample{
-		{Metric: model.Metric{model.MetricNameLabel: "accounts_paddle_webhooks_total", "event_type": "transaction.completed", "result": "applied"}, Value: 1},
+		{Metric: model.Metric{model.MetricNameLabel: "accounts_payment_webhooks_total", "event_type": "transaction.completed", "result": "applied"}, Value: 1},
 		{Metric: model.Metric{model.MetricNameLabel: "accounts_top_up_attempts_total", "kind": "auto", "outcome": "rejected"}, Value: 1},
 		{Metric: model.Metric{model.MetricNameLabel: "accounts_top_up_results_total", "kind": "manual", "result": "completed"}, Value: 1},
 		{Metric: model.Metric{model.MetricNameLabel: "accounts_billing_emails_total", "kind": "low_balance", "result": "sent"}, Value: 1},
