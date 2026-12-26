@@ -227,6 +227,25 @@ func (c *endingContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
+// expiringContext is a context whose deadline passes only when expire closes
+// its channel. A wall-clock deadline can pass before the key lookup of a slow
+// host waits for the fetch, so the lookup never releases the fetch.
+type expiringContext struct {
+	context.Context
+	expired chan struct{}
+}
+
+func (c expiringContext) Done() <-chan struct{} { return c.expired }
+
+func (c expiringContext) Err() error {
+	select {
+	case <-c.expired:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 // waitForFetchEnd blocks until the shared fetch has recorded its outcome and
 // the result has had time to reach the waiters of the fetch.
 func waitForFetchEnd(t *testing.T, v *Validator) {
@@ -266,9 +285,8 @@ func TestCallerContextEndWinsOverReadySharedFailure(t *testing.T) {
 			return ctx, cancel
 		}, context.Canceled},
 		{"deadline", func(t *testing.T) (context.Context, func()) {
-			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-			t.Cleanup(cancel)
-			return ctx, func() { <-ctx.Done() }
+			ctx := expiringContext{Context: t.Context(), expired: make(chan struct{})}
+			return ctx, func() { close(ctx.expired) }
 		}, context.DeadlineExceeded},
 	}
 	for _, tc := range cases {
