@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  canReadLogtoSession,
   isTransientTokenError,
   signOutToOrigin,
   TokenRefreshError,
@@ -113,18 +114,6 @@ const STORAGE_UNAVAILABLE: Auth = {
   storageUnavailable: true,
 };
 
-function canReadLogtoSession(appId: string): boolean {
-  try {
-    // Logto 4.1.3 stays loading if its initial ID-token read rejects.
-    // Probe the same key before mounting. Remove this guard when the SDK
-    // handles denied storage.
-    window.localStorage.getItem(`logto:${appId}:${PersistKey.IdToken}`);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Logto single-page application sign-in. The SDK requests access tokens for
  * the Gateway Cloud API; the console never stores tokens itself.
@@ -137,7 +126,7 @@ export function LogtoAuthProvider({
   children: ReactNode;
 }) {
   const canRestoreSession = useMemo(
-    () => canReadLogtoSession(settings.appId),
+    () => canReadLogtoSession(settings.appId, PersistKey.IdToken),
     [settings.appId],
   );
   const config = useMemo(

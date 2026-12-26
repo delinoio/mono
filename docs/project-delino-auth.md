@@ -2,7 +2,7 @@
 
 ## Goal
 
-Give the hosted web apps the same sign-in behavior when someone opens a link, the same reading of a pending sign-in session, and the same handling of a failed access token refresh.
+Give the hosted web apps the same sign-in behavior when someone opens a link, the same reading of a pending sign-in session, the same check for a denied session store, and the same handling of a failed access token refresh.
 
 ## Project ID
 

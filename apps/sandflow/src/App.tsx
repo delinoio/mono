@@ -10,6 +10,7 @@ import {
 } from "@logto/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  canReadLogtoSession,
   isTransientTokenError,
   signOutToOrigin,
   useSignInOnEntry,
@@ -71,13 +72,7 @@ export function App({ config }: { config: Config }) {
         </Notice>
       </>
     );
-  try {
-    // The pinned SDK never settles startup if local storage throws. Remove
-    // this preflight when it reports a rejected initial ID-token read.
-    window.localStorage.getItem(
-      `logto:${config.logto.appId}:${PersistKey.IdToken}`,
-    );
-  } catch {
+  if (!canReadLogtoSession(config.logto.appId, PersistKey.IdToken))
     return (
       <>
         <Header />
@@ -86,7 +81,6 @@ export function App({ config }: { config: Config }) {
         </Notice>
       </>
     );
-  }
   return (
     <LogtoProvider config={config.logto}>
       <Session settings={config.logto} apiOrigin={config.apiOrigin} />
