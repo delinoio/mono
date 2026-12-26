@@ -143,6 +143,38 @@ async function waitForRows(name: string, count: number) {
   return itemsOf(name);
 }
 
+/** Selects a segment of a list filter, named with its row count. */
+async function selectSegment(name: string) {
+  const segment = await screen.findByRole("radio", { name }, WAIT);
+  await act(async () => {
+    fireEvent.click(segment);
+  });
+  expect(segment.getAttribute("aria-checked")).toBe("true");
+}
+
+/**
+ * Makes the first page of the method announce a later page that fails with
+ * `unavailable`, so the loaded rows are an incomplete list.
+ */
+function withFailingLaterPage(method: string, mock: Transport): Transport {
+  return {
+    ...mock,
+    async unary(m, signal, timeout, header, input, contextValues) {
+      const call = () =>
+        mock.unary(m, signal, timeout, header, input, contextValues);
+      if (m.name !== method) return call();
+      if ((input as { pageToken: string }).pageToken !== "") {
+        throw new ConnectError("the page failed", Code.Unavailable);
+      }
+      const response = await call();
+      return {
+        ...response,
+        message: { ...response.message, nextPageToken: "page-2" },
+      };
+    },
+  };
+}
+
 describe("snapshot source lists", () => {
   // The mock returns a token after every full page, including the last full
   // page. Use one row per response here to exercise that rule with two rows.
@@ -1420,6 +1452,82 @@ describe("API keys list", () => {
       });
       expect(await screen.findByText("No API keys", {}, WAIT)).toBeTruthy();
       expect(screen.queryByRole("list", { name: "API keys" })).toBeNull();
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  /** Creates a key and revokes it, so the organization holds one revoked key. */
+  async function addRevokedKey(mock: Transport, organizationId: string) {
+    const client = createClient(ApiKeyService, mock);
+    const { apiKey } = await client.createApiKey({
+      organizationId,
+      name: "old-key",
+    });
+    await client.revokeApiKey({ organizationId, apiKeyId: apiKey!.apiKeyId });
+  }
+
+  /** A mock with an organization whose only API key is revoked. */
+  async function withOnlyRevokedKey() {
+    const mock = createMockTransport();
+    const { organization } = await createClient(
+      OrganizationService,
+      mock,
+    ).createOrganization({ name: "Initech" });
+    const { organizationId } = organization!;
+    await addRevokedKey(mock, organizationId);
+    return { mock, organizationId };
+  }
+
+  test(
+    "shows no empty state when the Active filter hides only revoked keys",
+    async () => {
+      const { mock, organizationId } = await withOnlyRevokedKey();
+      renderConsole(`/orgs/${organizationId}/api-keys`, { transport: mock });
+      const [row] = await waitForRows("API keys", 1);
+      expect(row!.textContent).toContain("Revoked");
+
+      await selectSegment("Active (0)");
+      expect(screen.queryByText("No API keys")).toBeNull();
+      expect(screen.queryByRole("list", { name: "API keys" })).toBeNull();
+
+      await selectSegment("All keys (1)");
+      expect(itemsOf("API keys")[0]!.textContent).toContain("old-key");
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "lists only active keys under the Active filter",
+    async () => {
+      const mock = createMockTransport();
+      await addRevokedKey(mock, MOCK_IDS.acme);
+      renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport: mock });
+      await waitForRows("API keys", 2);
+
+      await selectSegment("Active (1)");
+      const [row, ...others] = itemsOf("API keys");
+      expect(others).toHaveLength(0);
+      expect(row!.textContent).toContain("ci-runner");
+      expect(
+        within(row!).getByRole("button", { name: /^Revoke/ }),
+      ).toBeTruthy();
+    },
+    WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "shows the incomplete-list notice under the Active filter without an active key",
+    async () => {
+      const { mock, organizationId } = await withOnlyRevokedKey();
+      renderConsole(`/orgs/${organizationId}/api-keys`, {
+        transport: withFailingLaterPage("ListApiKeys", mock),
+      });
+      const incomplete = "Some API keys are not shown yet.";
+      expect(await screen.findByText(incomplete, {}, WAIT)).toBeTruthy();
+
+      await selectSegment("Active (0)");
+      expect(screen.getByText(incomplete)).toBeTruthy();
+      expect(screen.queryByText("No API keys")).toBeNull();
     },
     WAIT.timeout + TEST_SETUP_MS,
   );
