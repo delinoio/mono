@@ -4,6 +4,7 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 )
@@ -66,7 +67,8 @@ func (s *Service) RunOnce(ctx context.Context) {
 			return
 		}
 		if err := task.run(ctx); err != nil {
-			if isContextErr(err) && ctx.Err() != nil {
+			var cancellations *subscriptionCancellationFailures
+			if isContextErr(err) && ctx.Err() != nil && !errors.As(err, &cancellations) {
 				return
 			}
 			s.logger.ErrorContext(ctx, "billing_worker_task_failed",
