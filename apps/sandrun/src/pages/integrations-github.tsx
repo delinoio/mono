@@ -1,0 +1,413 @@
+// SPDX-License-Identifier: Apache-2.0
+import {
+  createInfiniteQueryOptions,
+  createQueryOptions,
+  useMutation,
+  useQuery,
+  useTransport,
+} from "@connectrpc/connect-query";
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { Button, ButtonSize, ButtonVariant } from "delino-ui/button";
+import { Select, SelectOption } from "delino-ui/select";
+import { GitHubInstallationState } from "@delino/sandrun-protos/v1/common_pb";
+import {
+  type GitHubInstallation,
+  GitHubService,
+  type ListGitHubInstallationsResponse,
+  type ListGitHubRunnerGroupsResponse,
+} from "@delino/sandrun-protos/v1/github_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  invalidateServices,
+  MAX_PAGE_SIZE,
+  resetOrganizationInfiniteList,
+} from "../api.ts";
+import { useOrg } from "../components/shell.tsx";
+import {
+  ConfirmDialog,
+  Empty,
+  ErrorNotice,
+  FormDialog,
+  ListPagination,
+  QueryBoundary,
+  showsFullError,
+  usableQueryData,
+  useActionSignInNotice,
+} from "../components/ui.tsx";
+import { enumLabel, formatTime, labels } from "../format.ts";
+import { useI18n } from "../i18n.ts";
+import { externalNavigation } from "../navigation.ts";
+import { can, Permission } from "../roles.ts";
+import { useRouter } from "../router.tsx";
+
+export function GitHubSection({ admin }: { admin: boolean }) {
+  const { lang, t } = useI18n();
+  const { organizationId } = useOrg();
+  const { isCurrentVisit } = useRouter();
+  const { signInError, reportActionError } = useActionSignInNotice();
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const queryClient = useQueryClient();
+  const transport = useTransport();
+  const refresh = () => invalidateServices(queryClient, GitHubService);
+  const listOptions = createInfiniteQueryOptions(
+    GitHubService.method.listGitHubInstallations,
+    { organizationId, pageSize: MAX_PAGE_SIZE, pageToken: "" },
+    {
+      transport,
+      pageParamKey: "pageToken",
+      getNextPageParam: (page) => page.nextPageToken || undefined,
+    },
+  );
+  const list = useInfiniteQuery(listOptions);
+  const installUrl = useMutation(GitHubService.method.createGitHubInstallUrl);
+  const unlink = useMutation(GitHubService.method.unlinkGitHubInstallation, {
+    onMutate: () => transport,
+    onSuccess: async (_response, { organizationId }, issuingTransport) => {
+      if (!organizationId) return refresh();
+      await Promise.all([
+        refresh(),
+        resetOrganizationInfiniteList(
+          queryClient,
+          WorkService.method.listRequests,
+          organizationId,
+          issuingTransport,
+        ),
+        resetOrganizationInfiniteList(
+          queryClient,
+          WorkService.method.listRunners,
+          organizationId,
+          issuingTransport,
+        ),
+      ]);
+    },
+  });
+  const [unlinking, setUnlinking] = useState<GitHubInstallation>();
+  const [grouping, setGrouping] = useState<{
+    installation: GitHubInstallation;
+    trigger: HTMLElement;
+  }>();
+  const availableInstallations = usableQueryData(list);
+  const findInstallation = (
+    data: InfiniteData<ListGitHubInstallationsResponse> | undefined,
+    id: string,
+  ) =>
+    data?.pages
+      .flatMap((page) => page.installations)
+      .findLast((installation) => installation.installationId === id);
+  const canUnlink =
+    admin &&
+    unlinking !== undefined &&
+    findInstallation(availableInstallations, unlinking.installationId) !==
+      undefined;
+  const canChangeGroup =
+    admin &&
+    grouping !== undefined &&
+    findInstallation(
+      availableInstallations,
+      grouping.installation.installationId,
+    )?.state === GitHubInstallationState.ACTIVE;
+  if (unlinking !== undefined && !canUnlink) {
+    setUnlinking(undefined);
+  }
+  if (grouping !== undefined && !canChangeGroup) {
+    setGrouping(undefined);
+  }
+  const currentInstallation = (id: string) =>
+    findInstallation(
+      usableQueryData(queryClient.getQueryState(listOptions.queryKey)),
+      id,
+    );
+
+  const connect = async () => {
+    try {
+      const res = await installUrl.mutateAsync({ organizationId });
+      if (mounted.current && isCurrentVisit()) {
+        externalNavigation.assign(res.url);
+      }
+    } catch (error) {
+      if (mounted.current && isCurrentVisit()) {
+        reportActionError(error);
+      }
+    }
+  };
+
+  return (
+    <section className="section" aria-labelledby="github-title">
+      <div className="section-header">
+        <h2 id="github-title">GitHub</h2>
+        {admin ? (
+          <Button
+            variant={ButtonVariant.Secondary}
+            onClick={() => void connect()}
+            disabled={installUrl.isPending}
+          >
+            {t("integrations.github.connect")}
+          </Button>
+        ) : null}
+      </div>
+      <p className="muted">
+        {t("integrations.github.description", { label: "runs-on" })}
+      </p>
+      {signInError ? <ErrorNotice error={signInError} /> : null}
+      <QueryBoundary query={list} loading={t("integrations.github.loading")}>
+        {(data) => {
+          const installations = new Map<string, GitHubInstallation>();
+          for (const page of data.pages) {
+            for (const installation of page.installations) {
+              installations.set(installation.installationId, installation);
+            }
+          }
+          return installations.size === 0 ? (
+            <Empty title={t("integrations.github.empty.title")}>
+              {admin
+                ? t("integrations.github.empty.admin")
+                : t("integrations.github.empty.member")}
+            </Empty>
+          ) : (
+            <ul
+              className="list"
+              aria-label={t("integrations.github.listLabel")}
+            >
+              {Array.from(installations.values(), (i) => (
+                <li
+                  key={i.installationId}
+                  className="list-row github-installation-row"
+                >
+                  <div className="list-main">
+                    <span className="list-title github-installation-title">
+                      {i.githubAccountLogin} ·{" "}
+                      {t(enumLabel(labels.gitHubInstallationState, i.state))}
+                    </span>
+                    <span className="muted">
+                      {t("integrations.github.runnerGroup", {
+                        name:
+                          i.runnerGroupName ||
+                          t("integrations.github.defaultGroup"),
+                      })}{" "}
+                      ·{" "}
+                      {t("integrations.github.linked", {
+                        time: formatTime(i.createTime, lang),
+                      })}
+                    </span>
+                  </div>
+                  {admin ? (
+                    <div className="list-actions">
+                      {i.state === GitHubInstallationState.ACTIVE ? (
+                        <Button
+                          variant={ButtonVariant.Secondary}
+                          size={ButtonSize.Small}
+                          onClick={(event) =>
+                            setGrouping({
+                              installation: i,
+                              trigger: event.currentTarget,
+                            })
+                          }
+                        >
+                          {t("integrations.github.changeGroup")}
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant={ButtonVariant.Danger}
+                        size={ButtonSize.Small}
+                        onClick={() => setUnlinking(i)}
+                      >
+                        {t("integrations.github.unlink")}
+                      </Button>
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          );
+        }}
+      </QueryBoundary>
+      <ListPagination query={list} />
+      {canChangeGroup && grouping !== undefined ? (
+        <RunnerGroupDialog
+          installation={grouping.installation}
+          canSubmit={() =>
+            admin &&
+            currentInstallation(grouping.installation.installationId)?.state ===
+              GitHubInstallationState.ACTIVE
+          }
+          onClose={() => {
+            const { trigger } = grouping;
+            setGrouping(undefined);
+            // The dialog unmounts on close. Restore focus after its modal layer is gone.
+            requestAnimationFrame(() => {
+              const { activeElement, body } = trigger.ownerDocument;
+              if (trigger.isConnected && activeElement === body)
+                trigger.focus();
+            });
+          }}
+        />
+      ) : null}
+      <ConfirmDialog
+        open={canUnlink}
+        onOpenChange={(open) => !open && setUnlinking(undefined)}
+        title={
+          unlinking === undefined
+            ? t("integrations.github.unlinkDialog.titleUnnamed")
+            : t("integrations.github.unlinkDialog.title", {
+                name: unlinking.githubAccountLogin,
+              })
+        }
+        description={t("integrations.github.unlinkDialog.description")}
+        confirmLabel={t("integrations.github.unlink")}
+        onConfirm={async () => {
+          if (
+            !admin ||
+            unlinking === undefined ||
+            currentInstallation(unlinking.installationId) === undefined
+          ) {
+            return;
+          }
+          await unlink.mutateAsync({
+            organizationId,
+            installationId: unlinking.installationId,
+          });
+        }}
+      />
+    </section>
+  );
+}
+
+function RunnerGroupDialog({
+  installation,
+  canSubmit,
+  onClose,
+}: {
+  installation: GitHubInstallation;
+  canSubmit: () => boolean;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const { organizationId, role } = useOrg();
+  const queryClient = useQueryClient();
+  const transport = useTransport();
+  const groupsInput = {
+    organizationId,
+    installationId: installation.installationId,
+  };
+  const groups = useQuery(
+    GitHubService.method.listGitHubRunnerGroups,
+    groupsInput,
+  );
+  const { queryKey: groupsQueryKey } = createQueryOptions(
+    GitHubService.method.listGitHubRunnerGroups,
+    groupsInput,
+    { transport },
+  );
+  const update = useMutation(GitHubService.method.updateGitHubInstallation, {
+    onSuccess: () => invalidateServices(queryClient, GitHubService),
+  });
+  const [groupId, setGroupId] = useState<string | null>(
+    String(installation.githubRunnerGroupId),
+  );
+  const hasFocusedPicker = useRef(false);
+  const focusPicker = useCallback((field: HTMLDivElement | null) => {
+    if (field === null || hasFocusedPicker.current) return;
+    // Let the dialog capture its opener and focus a cached picker first.
+    const frame = requestAnimationFrame(() => {
+      if (!hasFocusedPicker.current) {
+        field.querySelector<HTMLElement>('[role="combobox"]')?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  const selectedGroup = groups.data?.runnerGroups.find(
+    (group) => String(group.githubRunnerGroupId) === groupId,
+  );
+  const submitDisabled = selectedGroup === undefined || showsFullError(groups);
+  if (
+    groupId !== null &&
+    groups.data !== undefined &&
+    selectedGroup === undefined
+  ) {
+    setGroupId(null);
+  }
+
+  return (
+    <FormDialog
+      open
+      onOpenChange={(open) => !open && onClose()}
+      title={t("integrations.github.groupDialog.title")}
+      description={t("integrations.github.groupDialog.description")}
+      submitLabel={t("common.save")}
+      submitDisabled={submitDisabled}
+      onSubmit={async (opening) => {
+        // Validate against the latest group list in the query cache, not the
+        // render-time result: a refresh can write a list without the selected
+        // group before React commits it. The helper keeps the last valid list
+        // through transient errors and drops it after a terminal error.
+        const latestGroup = usableQueryData(
+          queryClient.getQueryState<ListGitHubRunnerGroupsResponse>(
+            groupsQueryKey,
+          ),
+        )?.runnerGroups.find(
+          (group) => String(group.githubRunnerGroupId) === groupId,
+        );
+        if (
+          !can(role, Permission.ManageIntegrations) ||
+          !canSubmit() ||
+          submitDisabled ||
+          latestGroup === undefined
+        ) {
+          return;
+        }
+        await update.mutateAsync({
+          organizationId,
+          installationId: installation.installationId,
+          githubRunnerGroupId: latestGroup.githubRunnerGroupId,
+        });
+        if (opening.isCurrent()) onClose();
+      }}
+    >
+      <QueryBoundary
+        query={groups}
+        loading={t("integrations.github.groupDialog.loading")}
+      >
+        {(data) => (
+          <div
+            ref={focusPicker}
+            onFocus={() => {
+              hasFocusedPicker.current = true;
+            }}
+          >
+            <Select
+              label={t("integrations.github.groupDialog.label")}
+              placeholder={t("integrations.github.groupDialog.placeholder")}
+              value={selectedGroup === undefined ? null : groupId}
+              onValueChange={setGroupId}
+            >
+              {data.runnerGroups.map((g) => (
+                <SelectOption
+                  key={String(g.githubRunnerGroupId)}
+                  value={String(g.githubRunnerGroupId)}
+                >
+                  {t(
+                    g.isDefault
+                      ? "integrations.github.groupDialog.defaultOption"
+                      : "integrations.github.groupDialog.option",
+                    { name: g.name, visibility: g.visibility },
+                  )}
+                </SelectOption>
+              ))}
+            </Select>
+          </div>
+        )}
+      </QueryBoundary>
+    </FormDialog>
+  );
+}
