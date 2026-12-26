@@ -10,7 +10,7 @@ Let people run model requests through a Delino-hosted endpoint with their own pr
 
 ## Domain Ownership Map
 
-- `apps/delino-gateway-cloud/` owns the Apache-2.0 web console at `gateway.delino.io`. It embeds the pages of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use).
+- `apps/gateway-cloud/` owns the Apache-2.0 web console at `gateway.delino.io`. It embeds the pages of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use).
 - `servers/gateway-api/` owns the FSL-1.1-ALv2 service at `gateway.api.delino.io`.
 - The [Gateway project](project-delino-gateway.md) owns the shared Apache-2.0 engine, operator command and v1 Connect API.
 - [Cloud commands](cmds-delino-gateway-contract.md) use the shared Logto device flow for both hosted workspaces and customer installations.
