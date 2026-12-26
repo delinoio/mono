@@ -342,3 +342,28 @@ test("lists the npm packages of the frontend build", unixOnly, async (t) => {
     /Cannot find a license text of missing 1\.0\.0/,
   );
 });
+
+test(
+  "includes both upstream notices for the Sand protobuf runtime",
+  unixOnly,
+  async (t) => {
+    const { npmLicenses, write } = await fixture(t);
+    const manifest = write(
+      "node_modules/@bufbuild/protobuf/package.json",
+      JSON.stringify({
+        name: "@bufbuild/protobuf",
+        version: "2.16.0",
+        license: "(Apache-2.0 AND BSD-3-Clause)",
+        repository: { url: "https://github.com/bufbuild/protobuf-es.git" },
+      }),
+    );
+    const text = npmLicenses([manifest]);
+    for (const license of ["Apache-2.0", "BSD-3-Clause"]) {
+      const original = readFileSync(
+        new URL(`./license-texts/protobuf-es-${license}.txt`, import.meta.url),
+        "utf8",
+      );
+      assert.ok(text.includes(original.trim()));
+    }
+  },
+);

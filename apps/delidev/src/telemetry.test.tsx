@@ -10,11 +10,9 @@ import {
 import source from "../i18n/messages/en.json";
 import { I18nProvider } from "./i18n.ts";
 import { CommandError, setBackend } from "./ipc.ts";
-import { anyDashHref } from "./tools.ts";
 import { parseStack, reportError } from "./telemetry.ts";
-import { connection, FakeBackend } from "./testing/fake-backend.ts";
+import { FakeBackend } from "./testing/fake-backend.ts";
 import { renderApp } from "./testing/render.tsx";
-import { ServiceId } from "./types.ts";
 import { ErrorBoundary } from "./ui/error-boundary.tsx";
 
 describe("the first start", () => {
@@ -35,12 +33,14 @@ describe("the first start", () => {
       "false",
       "false",
     ]);
-    expect(backend.argsOf("connections_list")).toEqual([]);
+    expect(backend.argsOf("sand_status")).toEqual([]);
     expect(backend.argsOf("telemetry_record")).toEqual([]);
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Error reports" }));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await screen.findByRole("list", { name: "Tools" })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Sessions" }),
+    ).toBeTruthy();
     expect(backend.argsOf("telemetry_update")).toEqual([
       { changes: { analytics: false, errorReports: true } },
     ]);
@@ -61,7 +61,9 @@ describe("the first start", () => {
       });
     renderApp(backend);
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
-    expect(await screen.findByRole("list", { name: "Tools" })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Sessions" }),
+    ).toBeTruthy();
     expect(
       await screen.findByText(/cannot read or write its files/),
     ).toBeTruthy();
@@ -78,7 +80,9 @@ describe("the first start", () => {
         throw { code: "internal" };
       }),
     );
-    expect(await screen.findByRole("list", { name: "Tools" })).toBeTruthy();
+    expect(
+      await screen.findByRole("heading", { name: "Sessions" }),
+    ).toBeTruthy();
   });
 });
 
@@ -125,20 +129,6 @@ test("a choice that is not stored shows what the app really does", async () => {
     expect(toggle.getAttribute("aria-checked")).toBe("false"),
   );
   expect(screen.getByText(/cannot read or write its files/)).toBeTruthy();
-});
-
-test("an event names the service and nothing of the connection", async () => {
-  const lab = connection(ServiceId.Grafana, "Secret lab");
-  const backend = new FakeBackend([lab]);
-  renderApp(backend, anyDashHref("c", lab.id));
-  await waitFor(() =>
-    expect(backend.argsOf("telemetry_record")).toContainEqual({
-      event: { name: "connection-opened", serviceId: "grafana" },
-    }),
-  );
-  expect(JSON.stringify(backend.argsOf("telemetry_record"))).not.toContain(
-    lab.id,
-  );
 });
 
 describe("an error report", () => {

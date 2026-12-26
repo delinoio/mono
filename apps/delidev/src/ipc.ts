@@ -1,59 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
-/**
- * Error codes that select a text or an action. The Rust shell can add codes,
- * so every other value shows the general text. The services contract lists all
- * of them.
- */
 export enum ErrorCode {
-  InvalidArgument = "invalid-argument",
-  InsecureHttpNotAccepted = "insecure-http-not-accepted",
-  CredentialRequired = "credential-required",
-  ConnectionNotFound = "connection-not-found",
-  VaultDamaged = "vault-damaged",
-  VaultKeyMissing = "vault-key-missing",
-  VaultUnsupportedVersion = "vault-unsupported-version",
-  SecureStorageUnavailable = "secure-storage-unavailable",
   StorageFailed = "storage-failed",
-  CredentialMissing = "credential-missing",
   CredentialExpired = "credential-expired",
-  SignInUnavailable = "sign-in-unavailable",
-  SignInNotFound = "sign-in-not-found",
-  SignInDenied = "sign-in-denied",
-  SignInExpired = "sign-in-expired",
   SignInCanceled = "sign-in-canceled",
-  SignInFailed = "sign-in-failed",
-  BrowserUnavailable = "browser-unavailable",
-  PermissionDenied = "permission-denied",
-  ResourceNotFound = "resource-not-found",
-  ResourceChanged = "resource-changed",
-  RateLimited = "rate-limited",
-  RequestRejected = "request-rejected",
-  ServiceFailed = "service-failed",
-  Unreachable = "unreachable",
-  TlsFailed = "tls-failed",
-  TimedOut = "timed-out",
-  RedirectRefused = "redirect-refused",
-  ResponseTooLarge = "response-too-large",
-  UnreadableResponse = "unreadable-response",
-  RelayUnreachable = "relay-unreachable",
-  RelayLimited = "relay-limited",
-  RelayFailed = "relay-failed",
-  NotificationsExist = "notifications-exist",
-  RegistrationUnavailable = "registration-unavailable",
-  ResourceInUse = "resource-in-use",
-  SyncCopyExists = "sync-copy-exists",
-  SyncCopyMissing = "sync-copy-missing",
-  SyncCopyUnreadable = "sync-copy-unreadable",
-  SyncCopyTooLarge = "sync-copy-too-large",
-  SyncUnsupportedVersion = "sync-unsupported-version",
-  SyncPassphraseWrong = "sync-passphrase-wrong",
-  SyncConflict = "sync-conflict",
   Internal = "internal",
 }
 
-/** The error value of a command, or the `failure` of a result. */
 export interface CommandFailure {
   /** An `ErrorCode`, or a value of a newer Rust shell. */
   code: string;
@@ -123,7 +77,7 @@ export async function call<T>(
   } catch (error) {
     const failure = failureOf(error);
     // Only a defect rejects without a code. Its text names no user data.
-    if (!isFailure(error)) console.error("command_failed", { command, error });
+    if (!isFailure(error)) console.error("command_failed", { command });
     throw new CommandError(failure);
   }
 }

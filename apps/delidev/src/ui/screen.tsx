@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
 import { useI18n } from "../i18n.ts";
-import { hrefOf, Link } from "../router.tsx";
+import { Link } from "../router.tsx";
 
 /** The screen above this one. */
 export interface ScreenBack {
@@ -68,46 +68,6 @@ function BackLink({
   );
 }
 
-/** The way to the settings without the sidebar. */
-export function SettingsLink() {
-  const { t } = useI18n();
-  return (
-    <Link to={hrefOf("settings")} className="text-link" data-narrow-only="">
-      {t("settings.title")}
-    </Link>
-  );
-}
-
-/**
- * A list with the selected item. A wide window shows both side by side, and a
- * narrow one shows only one of them.
- */
-export function ListDetail({
-  list,
-  detail,
-  detailLabel,
-}: {
-  list: ReactNode;
-  /** `null` when nothing is selected. */
-  detail: ReactNode | null;
-  detailLabel: string;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="list-detail" data-open={detail === null ? undefined : ""}>
-      <div className="list-pane">{list}</div>
-      <section
-        className="detail-pane"
-        aria-label={detailLabel}
-        tabIndex={-1}
-        data-screen-title={detail === null ? undefined : ""}
-      >
-        {detail ?? <p className="muted">{t("common.selectItem")}</p>}
-      </section>
-    </div>
-  );
-}
-
 export function Section({
   title,
   action,
@@ -123,22 +83,6 @@ export function Section({
         <h2>{title}</h2>
         {action}
       </div>
-      {children}
-    </section>
-  );
-}
-
-/** A part of a section. */
-export function Subsection({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <section className="subsection">
-      <h3>{title}</h3>
       {children}
     </section>
   );
