@@ -141,7 +141,7 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 
 	for _, held := range []string{requestGaugeQuery, runnerGaugeQuery} {
 		t.Run(map[string]string{requestGaugeQuery: "requests held", runnerGaugeQuery: "runners held"}[held], func(t *testing.T) {
-			var calls, heldEnded atomic.Int64
+			var calls, heldCalls, heldEnded atomic.Int64
 			// armed makes the held aggregate's next query pending. The test sets
 			// it only after the held aggregate published a complete sample. A
 			// query count cannot stand in for that: a sample is discarded when it
@@ -161,7 +161,12 @@ func TestRunGaugeCollectorsIndependentQueries(t *testing.T) {
 				calls.Add(1)
 				if sql == held {
 					if !armed.Load() {
-						// Complete samples, so that a last complete sample exists.
+						// The first sample finishes after its deadline, as on a
+						// loaded machine. The later ones are complete samples, so
+						// that a last complete sample exists.
+						if heldCalls.Add(1) == 1 {
+							<-ctx.Done()
+						}
 						return gaugeFixtureRows(sql, kind, normal, linux, 1), nil
 					}
 					if !heldPending.CompareAndSwap(false, true) {
@@ -373,8 +378,8 @@ func TestRunGaugeCollectorsLeaseLossEndsPendingQuery(t *testing.T) {
 }
 
 // TestRunGaugeCollectorsDiscardsLateSample checks that a query that returns
-// complete rows without an error after its own deadline does not replace the
-// last complete counts, and that the failed sample is logged.
+// complete rows without an error after its own deadline does not become or
+// replace the last complete counts, and that the failed sample is logged.
 func TestRunGaugeCollectorsDiscardsLateSample(t *testing.T) {
 	kind := int16(sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION)
 	normal := int16(sandrunv1.Priority_PRIORITY_NORMAL)
@@ -386,21 +391,45 @@ func TestRunGaugeCollectorsDiscardsLateSample(t *testing.T) {
 	for _, late := range []string{requestGaugeQuery, runnerGaugeQuery} {
 		t.Run(map[string]string{requestGaugeQuery: "requests late", runnerGaugeQuery: "runners late"}[late], func(t *testing.T) {
 			var lateCalls, lateEnded atomic.Int64
+			// armed makes the next queries of the late aggregate finish late.
+			// The test sets it only after that aggregate published a complete
+			// sample, because a starved goroutine can make any sample late.
+			var armed, latePublished atomic.Bool
+			var logs syncBuffer
+			var published atomic.Pointer[workGaugeSnapshot]
+			lateCount := func(s *workGaugeSnapshot) int64 {
+				if s == nil {
+					return 0
+				}
+				if late == requestGaugeQuery {
+					return s.requests[request]
+				}
+				return s.runners[runner]
+			}
 			query := func(ctx context.Context, sql string, _ ...any) (pgx.Rows, error) {
-				if sql == late {
-					if lateCalls.Add(1) == 1 {
-						return gaugeFixtureRows(sql, kind, normal, linux, 1), nil
-					}
+				if sql != late {
+					return gaugeFixtureRows(sql, kind, normal, linux, 5), nil
+				}
+				call := lateCalls.Add(1)
+				if armed.Load() {
 					// Finish after the deadline but report success.
 					<-ctx.Done()
 					lateEnded.Add(1)
 					return gaugeFixtureRows(sql, kind, normal, linux, 99), nil
 				}
-				return gaugeFixtureRows(sql, kind, normal, linux, 5), nil
+				if call == 1 {
+					// The first sample is late, so it must not be published.
+					<-ctx.Done()
+					return gaugeFixtureRows(sql, kind, normal, linux, 98), nil
+				}
+				if call == 2 && lateCount(published.Load()) != 0 {
+					// The collector decided about the first sample before it
+					// started this query.
+					latePublished.Store(true)
+				}
+				return gaugeFixtureRows(sql, kind, normal, linux, 1), nil
 			}
 
-			var logs syncBuffer
-			var published atomic.Pointer[workGaugeSnapshot]
 			ctx, cancel := context.WithCancel(t.Context())
 			done := make(chan error, 1)
 			go func() {
@@ -408,18 +437,27 @@ func TestRunGaugeCollectorsDiscardsLateSample(t *testing.T) {
 			}()
 
 			deadline := time.Now().Add(10 * time.Second)
-			for lateEnded.Load() < 2 || !strings.Contains(logs.String(), "work_gauge_sample_failed") {
+			for lateCount(published.Load()) != 1 {
+				if time.Now().After(deadline) {
+					t.Fatalf("late aggregate did not publish a complete sample, logs = %q", logs.String())
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if latePublished.Load() {
+				t.Fatal("the late first sample was published")
+			}
+			gauge := map[string]string{requestGaugeQuery: "sandrun_requests", runnerGaugeQuery: "sandrun_runners"}[late]
+			failedLog := "msg=work_gauge_sample_failed gauge=" + gauge + " "
+			failedBefore := strings.Count(logs.String(), failedLog)
+			armed.Store(true)
+			// The second late query starts after the collector handled the first.
+			for lateEnded.Load() < 2 || strings.Count(logs.String(), failedLog) <= failedBefore {
 				if time.Now().After(deadline) {
 					t.Fatalf("late queries ended = %d, logs = %q; want two ended late queries and a failed-sample log", lateEnded.Load(), logs.String())
 				}
 				time.Sleep(time.Millisecond)
 			}
-			snapshot := published.Load()
-			got := snapshot.runners[runner]
-			if late == requestGaugeQuery {
-				got = snapshot.requests[request]
-			}
-			if got != 1 {
+			if got := lateCount(published.Load()); got != 1 {
 				t.Fatalf("late gauge = %d, want last complete count 1", got)
 			}
 			cancel()
