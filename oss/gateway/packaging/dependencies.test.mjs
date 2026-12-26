@@ -20,7 +20,7 @@ for (const arch of ["amd64", "arm64"]) {
         "-deps",
         "-f",
         "{{if .Module}}{{if .Module.Main}}{{.ImportPath}}{{end}}{{end}}",
-        "./oss/gateway/cmd/delino-gateway",
+        "./cmds/delino-gateway",
       ],
       {
         cwd: new URL("../../../", import.meta.url),

@@ -1210,7 +1210,7 @@ test("sources of single workspace packages with tasks select workspace checks", 
       const f = fixture(t);
       f.write(`${dir}/src/index.ts`);
       const selected =
-        !releaseOnlyPackageDirs.includes(dir) || dir.startsWith("oss/gateway/");
+        !releaseOnlyPackageDirs.includes(dir) || dir === "cmds/delino-gateway";
       const result = plan(f.cwd, f.base, f.commit());
       assert.equal(result.workspace, selected);
     });
@@ -1238,7 +1238,7 @@ test("task single workspace packages declare tasks and select workspace checks",
   }
   // Embedded assets and schemas select the Go checks as well as workspace tests.
   for (const path of [
-    "oss/gateway/cmd/delino-gateway/main.go",
+    "cmds/delino-gateway/main.go",
     "oss/gateway/catalog/providers.csv",
     "protos/delino/gateway/v1/hybrid_pb.ts",
     "internal/atomicfile/atomicfile.go",
