@@ -294,6 +294,40 @@ func TestUnsupportedReferences(t *testing.T) {
 	}
 }
 
+// A conversation or container ID grants provider state that the gateway has no
+// record of, so a request cannot name one.
+func TestUnmappedResponsesConversationAndContainer(t *testing.T) {
+	var s State
+	for _, path := range []string{"/v1/responses", "/v1/responses/input_tokens"} {
+		for _, raw := range []string{
+			`{"conversation":"conv_x"}`,
+			`{"conversation":{"id":"conv_x"}}`,
+			`{"tools":[{"type":"code_interpreter","container":"cntr_x"}]}`,
+			`{"input":[{"type":"additional_tools","role":"developer","tools":[{"type":"code_interpreter","container":"cntr_x"}]}]}`,
+			`{"input":[{"type":"tool_search_output","tools":[{"type":"code_interpreter","container":"cntr_x"}]}]}`,
+			`{"conversation_id":"conv_x"}`,
+			`{"tools":[{"type":"shell","environment":{"type":"container_reference","container_id":"cntr_x"}}]}`,
+			`{"previous_response_id":"resp_x"}`,
+		} {
+			if _, err := s.Prepare(alice, "POST", path, "", []byte(raw), now); err != ErrUnavailable {
+				t.Fatal(path, raw, err)
+			}
+		}
+		for _, raw := range []string{
+			`{"conversation":null,"tools":[{"type":"code_interpreter","container":{"type":"auto"}}]}`,
+			`{"input":[{"type":"additional_tools","role":"developer","tools":[{"type":"code_interpreter","container":{"type":"auto"}}]}]}`,
+			`{"metadata":{"conversation":"x","container":"y"}}`,
+			`{"input":[{"type":"function_call","call_id":"c","name":"f","arguments":"{\"conversation\":\"x\",\"container\":\"y\"}"}]}`,
+			`{"tools":[{"type":"function","name":"f","parameters":{"type":"object","properties":{"conversation":{"type":"string"},"container":{"type":"string"}}}}]}`,
+		} {
+			q, err := s.Prepare(alice, "POST", path, "", []byte(raw), now)
+			if err != nil || string(q.Body) != raw {
+				t.Fatal(path, raw, string(q.Body), err)
+			}
+		}
+	}
+}
+
 func TestStaleBatchDoesNotRegrantDeletedOutput(t *testing.T) {
 	var s State
 	input := create(t, &s, alice, File, "a", "raw")
