@@ -5,6 +5,7 @@ package bridge
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -567,23 +568,41 @@ func TestStartFailures(t *testing.T) {
 	}
 }
 
-func TestStartupRPCErrorMessage(t *testing.T) {
+// TestStartupErrorOmitsAgentText covers a failed initialize or session/new:
+// the adapter controls the error, so none of its text may reach the bridge log,
+// the event log or stdout.
+func TestStartupErrorOmitsAgentText(t *testing.T) {
 	t.Parallel()
 
-	crossesByteLimit := strings.Repeat("a", 199) + "한"
-	truncated := strings.Repeat("한", 200)
+	const secret = "424242424242"
 	for _, tc := range []struct {
-		name, message, want string
+		name  string
+		agent func(*fakeAgent)
+		want  string
 	}{
-		{"short ASCII", "Authentication required", "Authentication required"},
-		{"multibyte at byte boundary", crossesByteLimit, crossesByteLimit},
-		{"over character limit", truncated + "글", truncated},
+		{
+			name:  "JSON-RPC error",
+			agent: func(f *fakeAgent) { f.sessionNewError = "rejected token sk-" + secret },
+			want:  "the agent did not start its session: JSON-RPC error -32000",
+		},
+		{
+			name:  "unsupported protocol version",
+			agent: func(f *fakeAgent) { f.protocolVersion = json.Number(secret) },
+			want:  "the agent did not start its session: the request failed",
+		},
+		{
+			name:  "reply that does not decode",
+			agent: func(f *fakeAgent) { f.protocolVersion = json.Number(secret + ".5") },
+			want:  "the agent did not start its session: the request failed",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			h := newHarness(t)
-			h.agent.sessionNewError = tc.message
+			var diagnostics syncBuffer
+			h.cfg.Logger = slog.New(slog.NewJSONHandler(&diagnostics, nil))
+			tc.agent(h.agent)
 			h.run()
 			if code := h.wait(); code != ExitStartFailed {
 				t.Fatalf("exit code %d, want %d", code, ExitStartFailed)
@@ -596,11 +615,19 @@ func TestStartupRPCErrorMessage(t *testing.T) {
 			if got := startError.GetKind(); got != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED {
 				t.Fatalf("bridge_error kind %s, want AGENT_START_FAILED", got)
 			}
-			want := "the agent did not start its session: JSON-RPC error -32000: " + tc.want
-			if got := startError.GetMessage(); got != want {
-				t.Fatalf("bridge_error message %q, want %q", got, want)
+			if got := startError.GetMessage(); got != tc.want {
+				t.Fatalf("bridge_error message %q, want %q", got, tc.want)
 			}
 			h.checkLog()
+			eventsFile, err := os.ReadFile(filepath.Join(h.stateDir, EventsFileName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for output, content := range map[string]string{"stdout": h.stdout.String(), EventsFileName: string(eventsFile), "bridge log": diagnostics.String()} {
+				if strings.Contains(content, secret) {
+					t.Errorf("%s holds text of the agent: %s", output, content)
+				}
+			}
 		})
 	}
 }
