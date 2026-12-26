@@ -17,6 +17,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/connectcode"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 )
 
@@ -205,7 +206,7 @@ func (h AgentHandler) Enroll(ctx context.Context, req *connect.Request[ownsandv1
 		return nil
 	})
 	if err != nil {
-		h.Logger.InfoContext(ctx, "agent_enroll", slog.String("result", codeString(err)))
+		h.Logger.InfoContext(ctx, "agent_enroll", slog.String("result", connectcode.Name(err)))
 		return nil, h.internal(ctx, "enroll", err)
 	}
 	h.Logger.InfoContext(ctx, "agent_enroll", slog.String("result", "ok"), slog.String("device_id", resp.GetDeviceId()), slog.String("organization_id", resp.GetOrganizationId()))
@@ -355,7 +356,7 @@ func (h AgentHandler) Authenticate(ctx context.Context, req *connect.Request[own
 		return nil
 	})
 	if err != nil {
-		h.Logger.InfoContext(ctx, "agent_authenticate", slog.String("device_id", deviceID), slog.String("result", codeString(err)))
+		h.Logger.InfoContext(ctx, "agent_authenticate", slog.String("device_id", deviceID), slog.String("result", connectcode.Name(err)))
 		return nil, h.internal(ctx, "authenticate", err)
 	}
 	result := "session"
@@ -391,7 +392,7 @@ func (h AgentHandler) ConfirmRemoval(ctx context.Context, req *connect.Request[o
 		return err
 	})
 	if err != nil {
-		h.Logger.InfoContext(ctx, "agent_confirm_removal", slog.String("device_id", deviceID), slog.String("result", codeString(err)))
+		h.Logger.InfoContext(ctx, "agent_confirm_removal", slog.String("device_id", deviceID), slog.String("result", connectcode.Name(err)))
 		return nil, h.internal(ctx, "confirm removal", err)
 	}
 	h.Logger.InfoContext(ctx, "agent_confirm_removal", slog.String("device_id", deviceID), slog.String("result", "ok"))

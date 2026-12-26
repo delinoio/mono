@@ -24,6 +24,7 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/connectcode"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/metrics"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
@@ -60,44 +61,6 @@ func TestInstrumentedCountsLogsAndReportsUnauthenticated(t *testing.T) {
 	got := ownsandCallCounts(t, reader)
 	if got["ListDevices/ok"] != 1 || got["ListDevices/unauthenticated"] != 1 {
 		t.Fatalf("metrics %v", got)
-	}
-	if ownsandclient.Code(nil) != "ok" || ownsandclient.Code(context.Canceled) != "canceled" {
-		t.Fatal("code strings")
-	}
-}
-
-func TestCodeKeepsExplicitConnectCodes(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		err  error
-		want string
-	}{
-		{name: "success", err: nil, want: "ok"},
-		{name: "bare canceled", err: context.Canceled, want: "canceled"},
-		{name: "bare deadline", err: context.DeadlineExceeded, want: "deadline_exceeded"},
-		{name: "wrapped canceled", err: fmt.Errorf("call: %w", context.Canceled), want: "canceled"},
-		{name: "wrapped deadline", err: fmt.Errorf("call: %w", context.DeadlineExceeded), want: "deadline_exceeded"},
-		{name: "plain error", err: errors.New("boom"), want: "unknown"},
-		{name: "explicit code", err: connect.NewError(connect.CodeNotFound, errors.New("missing")), want: "not_found"},
-		{
-			name: "unavailable wrapping deadline",
-			err:  connect.NewError(connect.CodeUnavailable, fmt.Errorf("relay: %w", context.DeadlineExceeded)),
-			want: "unavailable",
-		},
-		{
-			name: "unavailable wrapping canceled",
-			err:  connect.NewError(connect.CodeUnavailable, fmt.Errorf("relay: %w", context.Canceled)),
-			want: "unavailable",
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			if got := ownsandclient.Code(test.err); got != test.want {
-				t.Fatalf("Code(%v) = %q, want %q", test.err, got, test.want)
-			}
-		})
 	}
 }
 
@@ -151,7 +114,7 @@ func TestInstrumentedReportsExplicitCodeWrappingContextError(t *testing.T) {
 			if gotErr == nil {
 				t.Fatal("ListDevices succeeded")
 			}
-			if got := ownsandclient.Code(gotErr); got != test.want {
+			if got := connectcode.Name(gotErr); got != test.want {
 				t.Fatalf("returned error code = %q, want %q", got, test.want)
 			}
 			if got := ownsandCallCounts(t, reader); !maps.Equal(got, map[string]int64{"ListDevices/" + test.want: 1}) {
@@ -270,7 +233,7 @@ func TestInstrumentedListDevicesCountsPageResults(t *testing.T) {
 			}
 			log := logs.String()
 			if strings.Count(log, "\n") != 1 || !strings.Contains(log, `"msg":"ownsand_call"`) ||
-				!strings.Contains(log, `"rpc":"ListDevices","code":"`+ownsandclient.Code(err)+`"`) ||
+				!strings.Contains(log, `"rpc":"ListDevices","code":"`+connectcode.Name(err)+`"`) ||
 				strings.Contains(log, key) {
 				t.Fatalf("listing log: %s", log)
 			}
@@ -332,7 +295,7 @@ func TestInstrumentedTemplateGuestOSCountsAlternateClientLookup(t *testing.T) {
 				t.Fatalf("invalidations = %d, want %d", invalidations, test.invalidations)
 			}
 			log := logs.String()
-			if strings.Count(log, "\n") != 1 || !strings.Contains(log, `"rpc":"ListTemplates","code":"`+ownsandclient.Code(err)+`"`) ||
+			if strings.Count(log, "\n") != 1 || !strings.Contains(log, `"rpc":"ListTemplates","code":"`+connectcode.Name(err)+`"`) ||
 				strings.Contains(log, key) {
 				t.Fatalf("lookup log: %s", log)
 			}
@@ -595,7 +558,7 @@ func TestInstrumentedTemplateGuestOSCountsRPCResults(t *testing.T) {
 				wantLogRPC = "ListTemplates"
 			}
 			if strings.Count(log, "\n") != 1 || !strings.Contains(log, `"msg":"ownsand_call"`) ||
-				!strings.Contains(log, `"rpc":"`+wantLogRPC+`","code":"`+ownsandclient.Code(err)+`"`) ||
+				!strings.Contains(log, `"rpc":"`+wantLogRPC+`","code":"`+connectcode.Name(err)+`"`) ||
 				!strings.Contains(log, `"ownsand_template_id":"`+templateID+`"`) || strings.Contains(log, key) {
 				t.Fatalf("lookup log: %s", log)
 			}

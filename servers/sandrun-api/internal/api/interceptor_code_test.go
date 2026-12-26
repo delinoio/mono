@@ -17,7 +17,7 @@ import (
 	"github.com/delinoio/mono/servers/internal/clientaddr"
 )
 
-// codeTestCases are shared by the classifier test and the interceptor test.
+// codeTestCases are the errors whose log record the interceptor test checks.
 var codeTestCases = []struct {
 	name string
 	err  error
@@ -45,18 +45,6 @@ var codeTestCases = []struct {
 		err:  fmt.Errorf("outer: %w", connect.NewError(connect.CodeInternal, context.Canceled)),
 		want: "internal",
 	},
-}
-
-func TestCodeStringKeepsExplicitConnectCodes(t *testing.T) {
-	t.Parallel()
-	for _, test := range codeTestCases {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-			if got := codeString(test.err); got != test.want {
-				t.Fatalf("codeString(%v) = %q, want %q", test.err, got, test.want)
-			}
-		})
-	}
 }
 
 // TestRPCLogCodeMatchesReturnedStatus checks that the rpc log record reports
