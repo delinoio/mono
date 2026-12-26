@@ -159,6 +159,20 @@ export function BillingSection() {
         : (context) => queryFn({ ...context, queryKey }),
     structuralSharing,
   });
+  // An observed unlink ends the billing association. Drop its cached usage, so
+  // a later link requests usage again and does not show the previous account
+  // while that data is fresh. Status omits the account ID for admins, so the
+  // cache key alone cannot separate the two associations.
+  useEffect(() => {
+    if (linked !== false) return;
+    queryClient.removeQueries({
+      queryKey: createConnectQueryKey({
+        schema: BillingService.method.getBillingUsage,
+        input: { organizationId },
+        cardinality: "finite",
+      }),
+    });
+  }, [queryClient, organizationId, linked]);
   const previousAccount = useRef({ organizationId, billingAccountId });
   const { isStale, isFetching, refetch } = usage;
   useEffect(() => {

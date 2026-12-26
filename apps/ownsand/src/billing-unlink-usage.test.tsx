@@ -17,6 +17,7 @@ import { createConnectQueryKey } from "@connectrpc/connect-query";
 import {
   BillingMeter,
   BillingService,
+  type GetBillingStatusResponse,
   type GetBillingUsageResponse,
   type UnlinkBillingAccountRequest,
 } from "@delino/ownsand-protos/v1/billing_pb";
@@ -481,6 +482,74 @@ describe("the unlink action without usage", () => {
     await content.findByText("Acme Robotics billing");
     expect(content.getByRole("table", { name: USAGE_TABLE_NAME })).toBeTruthy();
   });
+
+  test(
+    "an admin relink requests usage for the new link",
+    async () => {
+      const mock = createMockTransport({ userId: ADMIN });
+      let linked = true;
+      let accountName = "Acme Robotics billing";
+      const linkedAccount: Transport = {
+        ...mock,
+        async unary(method, ...rest) {
+          const response = await mock.unary(method, ...rest);
+          if (method.name === "GetBillingStatus") {
+            (response.message as GetBillingStatusResponse).billing!.linked =
+              linked;
+          }
+          if (method.name === "GetBillingUsage") {
+            (response.message as GetBillingUsageResponse).billingAccountName =
+              accountName;
+          }
+          return response;
+        },
+      };
+      let holdUsage = false;
+      const { transport, calls, seen } = holdingTransport(
+        ["GetBillingUsage"],
+        () => holdUsage,
+        linkedAccount,
+      );
+      // The cached usage stays fresh for the whole test.
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      });
+      const readStatus = () =>
+        act(() =>
+          queryClient.invalidateQueries({
+            queryKey: createConnectQueryKey({
+              schema: BillingService.method.getBillingStatus,
+              cardinality: undefined,
+            }),
+          }),
+        );
+
+      renderConsole(SETTINGS, { transport, queryClient });
+      const content = within(await billing());
+      await content.findByText("Acme Robotics billing", undefined, WAIT);
+
+      linked = false;
+      await readStatus();
+      await content.findByText(/No billing account is linked/, undefined, WAIT);
+      expect(seen.GetBillingUsage).toBe(1);
+
+      linked = true;
+      accountName = "Research lab credits";
+      holdUsage = true;
+      await readStatus();
+      await waitFor(() => expect(calls.GetBillingUsage).toHaveLength(1), WAIT);
+      await content.findByRole("status", { name: "Loading the billing usage" });
+      expect(content.queryByText("Acme Robotics billing")).toBeNull();
+      expect(
+        content.queryByRole("table", { name: USAGE_TABLE_NAME }),
+      ).toBeNull();
+
+      await act(async () => calls.GetBillingUsage![0]!.settle());
+      await content.findByText("Research lab credits", undefined, WAIT);
+      expect(seen.GetBillingUsage).toBe(2);
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
 
   test("an unlinked organization skips usage", async () => {
     const { transport, state } = usageFailingTransport(
