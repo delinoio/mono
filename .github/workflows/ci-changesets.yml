@@ -30,9 +30,30 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .nvmrc
-          # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
-          cache: pnpm
+          package-manager-cache: false
+      - name: Find the pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: Restore the pnpm store
+        id: pnpm-cache
+        # No restore keys, unlike the other jobs: this job saves the store, and a
+        # store that starts from an older entry would keep its unused packages
+        # in every new entry.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Save the pnpm store
+        # Only this job saves the store: every main push runs it, and it always
+        # installs all packages. Pull requests do not save the store, because
+        # only their own ref could restore it and it would use the repository
+        # cache quota.
+        if: github.ref == 'refs/heads/main' && steps.pnpm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Validate pending changesets
         # Changeset version rewrites files only in this disposable checkout.
         run: scripts/ci/validate-changesets.sh
