@@ -748,7 +748,13 @@ func TestInstallEndedAfterExtractionPublishesNothing(t *testing.T) {
 			newContext: func(t *testing.T) (context.Context, func()) {
 				ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 				t.Cleanup(cancel)
-				return ctx, func() { <-ctx.Done() }
+				return ctx, func() {
+					<-ctx.Done()
+					// Done closes before the deadline reaches the contexts that
+					// Install derived from ctx. cancel waits for that to finish,
+					// so that the next check of Install sees the deadline.
+					cancel()
+				}
 			},
 			want: context.DeadlineExceeded,
 		},
