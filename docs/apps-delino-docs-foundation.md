@@ -103,6 +103,10 @@ At widths up to 768 CSS pixels, the Guide sidebar is a drawer. Tab reaches its l
 
 The desktop navbar and both compact navigation panels use the same native appearance button. Tab reaches the button and shows a focus outline. The e2e suite checks that the focus outline of this button and of the navigation buttons has a solid style, at least 2px width and a color that is not fully transparent. Enter, Space or a pointer changes the theme. The button uses the current language's `theme.themeText` and reports a pressed state in dark mode. The pressed state follows the Rspress active theme. When the browser rejects the write of the appearance storage key, the toggle keeps its selection in memory for the open page, so the pressed state, the document theme and the next action stay in agreement; a reload reads the stored value again, or the default theme. The toggle drops the kept selection at the first change of the Rspress theme, which follows a successful write, a stored value from another tab, or the system preference. The Rspress theme is then the source again, also when it later returns to the value that the selection replaced. All three controls share this state. Remove the custom button when Rspress provides a named native toggle with a pressed state.
 
+### Logo
+
+Every language uses the 96 px Delino logo for the favicon and navbar and the 512 px logo for the home page hero. Both PNGs come from the repository’s `assets/` directory and are served from the site’s own origin.
+
 ### Brand colors
 
 The Rspress theme variables `--rp-c-brand`, `--rp-c-brand-dark`, `--rp-c-brand-darker`, `--rp-c-brand-light`, `--rp-c-brand-lighter` and `--rp-c-brand-tint` are set in `theme/index.css`. The site does not share tokens with `delino-ui`; both Rspress apps keep the same brand variables and contrast rules in `theme/index.css`. Delino Docs keeps the navigation button focus outline in a block of its `theme/index.css`; the Delino site keeps its own in the separate `theme/nav-focus.css`.

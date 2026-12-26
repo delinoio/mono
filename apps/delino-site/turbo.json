@@ -2,6 +2,9 @@
   "$schema": "https://turborepo.com/schema.json",
   "extends": ["//"],
   "tasks": {
+    "build": {
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/assets/delino-logo*.png"]
+    },
     "dev": {
       "passThroughEnv": ["PORTLESS", "PORTLESS_*"]
     }

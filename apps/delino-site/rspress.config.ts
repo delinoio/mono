@@ -106,6 +106,7 @@ export default defineConfig({
   outDir: "dist",
   base: "/",
   builderConfig: {
+    output: { copy: ["../../assets/delino-logo.png"] },
     server: {
       // Loopback port that `devPort` selects for `rspress dev` and `rspress
       // preview`; fail instead of picking another port on conflict. The
@@ -181,8 +182,8 @@ export default defineConfig({
   title: "Delino",
   description: "Delino",
   llms: { llmsTxt: renderLlmsTxt },
-  icon: "/icon.svg",
-  logo: "/icon.svg",
+  icon: "../../assets/delino-logo-96.png",
+  logo: "/delino-logo-96.png",
   logoText: "Delino",
   // The marketing site has no documentation search; docs.delino.io owns it.
   // This type-valid option still stops Rspress from indexing pages for search,
