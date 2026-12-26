@@ -190,12 +190,18 @@ function isPnpmPatchInput(path) {
   return path.startsWith("patches/") && path.endsWith(".patch");
 }
 
+// The logo files outside every package that the Rspress sites build with and
+// that their e2e suites compare with the built files. The `build` inputs of
+// their `turbo.json` files name the same files.
+const siteLogo = /^assets\/delino-logo[^/]*\.png$/;
+
 // Paths inside an app package or inside a workspace package that an app
 // depends on select the app e2e suites.
 export function isE2eInput(path) {
   return (
     e2eInputs.has(path) ||
     isPnpmPatchInput(path) ||
+    siteLogo.test(path) ||
     /^apps\/[^/]+\//.test(path) ||
     e2eWorkspacePackages.some((prefix) => path.startsWith(prefix))
   );
@@ -311,6 +317,7 @@ export function isWorkspaceInput(path) {
     isPnpmPatchInput(path) ||
     path === workspaceNodeHelper ||
     path === relayDigestVectors ||
+    siteLogo.test(path) ||
     workspaceExternalInputs.has(path) ||
     isWorkspaceManifest(path) ||
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||

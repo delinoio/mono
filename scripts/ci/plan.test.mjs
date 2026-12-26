@@ -38,6 +38,7 @@ import {
   SCHEDULE_EVENT,
   e2eWorkspacePackages,
   isE2eApiInput,
+  isE2eInput,
   isLicenseInput,
   isMainPush,
   isScheduledMain,
@@ -436,6 +437,40 @@ test("files that package tasks read outside their package select workspace tasks
   for (const path of ["scripts/ci/release-binaries.sh", "LICENSE-FSL"]) {
     assert.equal(isWorkspaceInput(path), false, path);
   }
+});
+
+test("the files that turbo.json names outside a package select workspace tasks", () => {
+  const prefix = "$TURBO_ROOT$/";
+  const named = new Set();
+  for (const { dir } of readWorkspacePackages(root)) {
+    const config = join(root, dir, "turbo.json");
+    if (!existsSync(config)) continue;
+    const { tasks = {} } = JSON.parse(readFileSync(config, "utf8"));
+    for (const { inputs = [] } of Object.values(tasks))
+      for (const input of inputs)
+        if (input.startsWith(prefix)) named.add(input.slice(prefix.length));
+  }
+  assert.ok(named.has("assets/delino-logo*.png"));
+  const tracked = execFileSync("git", ["ls-files", "-z"], {
+    cwd: root,
+    encoding: "utf8",
+  })
+    .split("\0")
+    .filter(Boolean);
+  for (const pattern of named) {
+    const matches = tracked.filter((path) => posix.matchesGlob(path, pattern));
+    assert.ok(matches.length > 0, pattern);
+    for (const path of matches)
+      assert.equal(isWorkspaceInput(path), true, `${pattern}: ${path}`);
+  }
+});
+
+test("the logo files of the Rspress sites select their e2e suites", () => {
+  for (const path of ["assets/delino-logo.png", "assets/delino-logo-96.png"]) {
+    assert.ok(existsSync(join(root, path)), path);
+    assert.equal(isE2eInput(path), true, path);
+  }
+  assert.equal(isE2eInput("assets/image.svg"), false);
 });
 
 test("changesets run independently on adds, renames and deletions", (t) => {
