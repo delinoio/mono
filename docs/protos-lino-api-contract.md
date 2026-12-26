@@ -41,7 +41,7 @@ Run `scripts/protos.sh generate` after schema edits, then `scripts/protos.sh che
 
 ## Dependencies and Integrations
 
-The generated service describes the interface between Lino Desktop and the [Lino API](servers-lino-api-foundation.md).
+The generated service describes the interface between [Lino Desktop](apps-lino-foundation.md) and the [Lino API](servers-lino-api-foundation.md).
 
 ## Change Triggers
 

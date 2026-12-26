@@ -92,6 +92,10 @@ const fixtureTestInputs = new Map([
       "scripts/ci/native-version.test.mjs",
     ],
   ],
+  [
+    "apps/lino/src-tauri/tauri.conf.json",
+    ["scripts/ci/native-version.test.mjs"],
+  ],
   // The Node.js version guard test runs these entry points.
   ["scripts/ci/imported-skills.mjs", [workspaceNodeTest]],
   ["servers/accounts-api/scripts/dev.mjs", [workspaceNodeTest]],
@@ -173,6 +177,7 @@ export const e2eWorkspacePackages = [
   "protos/delino/accounts/",
   "protos/delino/byoa/",
   "protos/delino/gateway/",
+  "protos/delino/lino/",
   "protos/delino/ownsand/",
   "protos/delino/sandcrew/",
   "protos/delino/sandflow/",

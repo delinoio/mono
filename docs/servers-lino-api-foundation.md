@@ -16,7 +16,7 @@ The desktop signs in with Logto. The operator supplies `DATABASE_URL`, `LOGTO_IS
 
 ### Mobile sharing
 
-The server also embeds the mobile share page in `internal/share/assets/`. Serving it at `https://lino.api.delino.io/share/` keeps public files and authenticated Connect calls on one origin and needs no cross-origin API grant or separate site deployment.
+The server also embeds the [mobile share page](apps-lino-foundation.md) in `internal/share/assets/`. Serving it at `https://lino.api.delino.io/share/` keeps public files and authenticated Connect calls on one origin and needs no cross-origin API grant or separate site deployment.
 
 Configure a separate Logto single-page application with the redirect URI `https://lino.api.delino.io/share/`, allowed web origin `https://lino.api.delino.io`, API resource `https://lino.api.delino.io` and scope `lino:share`. Set its public client ID in `SHARE_LOGTO_APP_ID` in the server's Infisical folder. The registration uses authorization code with PKCE. Use a separate loopback redirect and origin for development. If the variable is absent, the share files return 404. When enabled, `LOGTO_ISSUER` must be the tenant origin followed by `/oidc`.
 

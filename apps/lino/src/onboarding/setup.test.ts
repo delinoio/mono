@@ -1,0 +1,579 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, expect, it } from "@rstest/core";
+import { Code, ConnectError, createRouterTransport } from "@connectrpc/connect";
+import { LinoService, Vendor } from "@delino/lino-protos/v1/lino_pb";
+import { ApiKeyService } from "@delino/ownsand-protos/v1/api_key_pb";
+import {
+  BillingService,
+  BillingPhase,
+} from "@delino/ownsand-protos/v1/billing_pb";
+import {
+  BaseImage,
+  DeviceState,
+  Role,
+  SandboxState,
+} from "@delino/ownsand-protos/v1/common_pb";
+import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
+import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
+import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
+import {
+  SandboxService,
+  type CreateSandboxRequest,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
+import { OwnSandLinkState } from "@delino/sandrun-protos/v1/common_pb";
+import { OrganizationService as RunnerService } from "@delino/sandrun-protos/v1/organization_pb";
+import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
+import {
+  RunnerProfileService,
+  type RunnerProfile,
+} from "@delino/sandrun-protos/v1/runner_profile_pb";
+import {
+  AgentVendor,
+  CredentialScope,
+} from "@delino/sandcrew-protos/v1/common_pb";
+import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
+import { OrganizationService as CrewService } from "@delino/sandcrew-protos/v1/organization_pb";
+import { createSetup } from "./setup.ts";
+import {
+  minimum,
+  resources,
+  type DeviceStatus,
+  type LocalRequest,
+} from "./types.ts";
+
+function fixture(
+  options: {
+    registered?: string;
+    multiple?: boolean;
+    denyFirst?: boolean;
+    shared?: boolean;
+    blocked?: boolean;
+    loseEnrollment?: boolean;
+    loseRegisteredReply?: boolean;
+    lostToken?: boolean;
+    configured?: boolean;
+    loseCreate?: boolean;
+    sandboxFailed?: boolean;
+    missingVendor?: boolean;
+    rejectLink?: boolean;
+    expired?: boolean;
+    subject?: string;
+  } = {},
+) {
+  const organizationId = "designated";
+  const deviceId = "computer";
+  const org = { organizationId, name: "Personal", callerRole: Role.OWNER };
+  const localState: DeviceStatus = {
+    installed: !!options.registered,
+    needsRepair: false,
+    version: "1.0",
+    supported: true,
+    connected: !!options.registered,
+    organizationId: options.registered ?? "",
+    deviceId: options.registered ? deviceId : "",
+    newWorkPaused: false,
+    linuxReady: !!options.registered,
+    cpuCount: 8,
+    memoryMib: 16384,
+    freeDiskBytes: 128 * 2 ** 30,
+    images: 1,
+    snapshots: 2,
+    sandboxes: 1,
+    confirmation: "",
+    sandboxIds: [],
+  };
+  const requests: LocalRequest[] = [];
+  const events: string[] = [];
+  const local = async (request: LocalRequest) => {
+    requests.push(request);
+    if (request.action === "install") {
+      if (
+        options.denyFirst &&
+        requests.filter((r) => r.action === "install").length === 1
+      )
+        throw "install_canceled";
+      localState.installed = true;
+    }
+    if (request.action === "repair") localState.needsRepair = false;
+    if (request.action === "enroll") {
+      if (options.lostToken && !request.token) throw "enrollment_token_invalid";
+      if (options.loseEnrollment && request.token) {
+        localState.pendingOrganizationId = organizationId;
+        throw "enrollment_failed";
+      }
+      Object.assign(localState, {
+        organizationId,
+        deviceId,
+        connected: true,
+        pendingOrganizationId: "",
+      });
+      if (options.loseRegisteredReply) throw "unavailable";
+    }
+    if (request.action === "image") localState.linuxReady = true;
+    if (request.action === "pause") localState.newWorkPaused = true;
+    if (request.action === "resume") localState.newWorkPaused = false;
+    if (request.action === "impact")
+      return {
+        ...localState,
+        confirmation: "reviewed",
+        sandboxIds: ["active"],
+      };
+    if (request.action === "uninstall") localState.installed = false;
+    return { ...localState };
+  };
+  let linked = !options.blocked;
+  let existing =
+    !!options.registered || !!options.lostToken || !!options.configured;
+  let linkedRunner = !!options.configured;
+  let profile: RunnerProfile | undefined;
+  let allowed = ["project"];
+  let limits = options.registered
+    ? resources({ ...minimum, vcpuCount: 4 })
+    : { vcpuCount: 0, memoryMib: 0n, diskGib: 0n };
+  const device = () => ({
+    deviceId,
+    organizationId,
+    limits,
+    state: DeviceState.ONLINE,
+    capabilities: { builtBaseImages: [BaseImage.LINUX] },
+  });
+  const sandbox = {
+    deviceId,
+    organizationId,
+    sandboxId: "sample",
+    state: options.sandboxFailed ? SandboxState.FAILED : SandboxState.RUNNING,
+  };
+  let createRequest: CreateSandboxRequest | undefined;
+  const link = {
+    organizationId: "runner",
+    ownsandOrganizationId: organizationId,
+    state: OwnSandLinkState.ACTIVE,
+    credentialSet: true,
+  };
+  const transport = createRouterTransport((router) => {
+    router.service(OrganizationService, {
+      listOrganizations: ({ pageToken }) => {
+        events.push("list");
+        if (options.multiple && !pageToken)
+          return {
+            organizations: [{ ...org, organizationId: "work" }],
+            nextPageToken: "more",
+          };
+        return {
+          organizations:
+            existing || options.multiple || options.shared ? [org] : [],
+        };
+      },
+      createOrganization: () => {
+        existing = true;
+        events.push("create-org");
+        return { organization: org };
+      },
+    });
+    router.service(MemberService, {
+      listMembers: () => ({ members: options.shared ? [{}, {}] : [{}] }),
+      acceptInvitation: () => {
+        events.push("accept");
+        return { organization: org };
+      },
+    });
+    router.service(BillingService, {
+      getBillingStatus: () => ({
+        billing: {
+          linked,
+          phase: linked ? BillingPhase.ALLOWED : BillingPhase.BLOCKED,
+        },
+      }),
+      listLinkableBillingAccounts: () => ({
+        billingAccounts: [{ billingAccountId: "account", name: "Me" }],
+      }),
+      linkBillingAccount: ({ billingAccountId }) => {
+        events.push("bill-" + billingAccountId);
+        linked = true;
+        return { billing: { linked, phase: BillingPhase.ALLOWED } };
+      },
+    });
+    router.service(DeviceService, {
+      createEnrollmentToken: () => {
+        events.push("issue");
+        return { enrollmentToken: "enroll-once" };
+      },
+      getDevice: () => ({ device: device() }),
+      replaceDeviceLimits: (input) => {
+        events.push("replace");
+        if (input.preserveVcpuOvercommit && input.limits)
+          limits = {
+            vcpuCount: input.limits.vcpuCount!,
+            memoryMib: input.limits.memoryMib!,
+            diskGib: input.limits.diskGib!,
+          };
+        return { device: device() };
+      },
+    });
+    router.service(SandboxService, {
+      createSandbox: (request) => {
+        events.push("test");
+        createRequest = request;
+        if (options.loseCreate)
+          throw new ConnectError("unavailable", Code.Unavailable);
+        return { sandbox };
+      },
+      getSandboxByCreateRequest: (request) => {
+        events.push("recover-" + request.createRequest?.idempotencyKey);
+        return { sandbox };
+      },
+      deleteSandbox: ({ sandboxId }) => {
+        events.push("delete-" + sandboxId);
+        return {};
+      },
+    });
+    router.service(RunnerService, {
+      listOrganizations: () => ({
+        organizations: linkedRunner ? [{ organizationId: "runner" }] : [],
+      }),
+      createOrganization: () => ({
+        organization: { organizationId: "runner" },
+      }),
+    });
+    router.service(ApiKeyService, {
+      createApiKey: () => ({
+        apiKey: { apiKeyId: "unused" },
+        apiKeySecret: "temporary",
+      }),
+      revokeApiKey: ({ apiKeyId }) => {
+        events.push("revoke-" + apiKeyId);
+        return {};
+      },
+    });
+    router.service(OwnSandLinkService, {
+      getOwnSandLink: () => ({ link: linkedRunner ? link : undefined }),
+      setOwnSandLink: (request) => {
+        events.push("link-" + request.createOnly);
+        if (options.rejectLink)
+          throw new ConnectError("conflict", Code.AlreadyExists);
+        linkedRunner = true;
+        return { link };
+      },
+    });
+    router.service(RunnerProfileService, {
+      listRunnerProfiles: () => ({ profiles: profile ? [profile] : [] }),
+      createRunnerProfile: (request) => {
+        if (!request.profile) throw new Error("missing profile");
+        profile = { ...request.profile, runnerProfileId: "assistant" };
+        return { profile };
+      },
+    });
+    router.service(CrewService, {
+      getOrganizationSettings: () => ({
+        settings: { allowedRunnerProfileIds: allowed },
+      }),
+      updateOrganizationSettings: (request) => {
+        allowed = request.settings?.allowedRunnerProfileIds ?? [];
+        return { settings: request.settings };
+      },
+      listRunnerProfiles: () => ({
+        profiles: [
+          {
+            runnerProfileId: "assistant",
+            selectable: true,
+            allowed: allowed.includes("assistant"),
+          },
+        ],
+      }),
+    });
+    router.service(CredentialService, {
+      listVendorCredentials: () => ({
+        credentials: [
+          {
+            scope: options.missingVendor
+              ? CredentialScope.ORGANIZATION
+              : CredentialScope.USER,
+            vendor: AgentVendor.OPENAI_CODEX,
+          },
+        ],
+      }),
+    });
+    router.service(LinoService, {
+      getHome: () => {
+        if (options.expired)
+          throw new ConnectError("secret", Code.Unauthenticated);
+        if (options.configured)
+          return {
+            execution: {
+              organizationId: "runner",
+              runnerProfileId: "assistant",
+              vendor: Vendor.CODEX,
+            },
+          };
+        return {};
+      },
+      configureExecution: ({ organizationId, runnerProfileId, vendor }) => {
+        events.push(
+          organizationId + "-" + runnerProfileId + "-" + Vendor[vendor],
+        );
+        return { execution: { organizationId, runnerProfileId, vendor } };
+      },
+    });
+  });
+  const setup = createSetup(transport, local, options.subject);
+  return {
+    ...setup,
+    restart: (subject = options.subject) =>
+      createSetup(transport, local, subject),
+    requests,
+    events,
+    localState,
+    limits: () => limits,
+    allowed: () => allowed,
+    request: () => createRequest,
+  };
+}
+
+describe("Lino computer setup", () => {
+  it("does not inspect, install or enroll in chat mode", async () => {
+    const f = fixture();
+    await f.actions.start("chat");
+    expect(f.snapshot().step).toBe("ready");
+    expect(f.requests).toEqual([]);
+    expect(f.events).toEqual([]);
+  });
+  it("links a chosen account before provisioning, then tests and connects execution", async () => {
+    const f = fixture({ blocked: true, loseCreate: true });
+    await f.actions.start("both");
+    expect(f.snapshot()).toMatchObject({
+      step: "billing",
+      billingAccounts: [{ id: "account", name: "Me" }],
+    });
+    expect(f.requests.map((r) => r.action)).toEqual(["status"]);
+    await f.actions.refresh();
+    expect(f.snapshot().step).toBe("billing");
+    await f.actions.linkBilling("account");
+    expect(f.snapshot()).toMatchObject({
+      step: "ready",
+      runnerOrganizationId: "runner",
+    });
+    expect(f.limits()).toEqual(resources(minimum));
+    expect(f.events).toEqual([
+      "list",
+      "create-org",
+      "list",
+      "bill-account",
+      "issue",
+      "replace",
+      "test",
+      "recover-" + f.request()?.idempotencyKey,
+      "delete-sample",
+      "link-true",
+      "runner-assistant-CODEX",
+    ]);
+    expect(f.request()).toMatchObject({
+      placement: { deviceId: "computer" },
+      maxTtl: { seconds: 300n },
+    });
+    expect(f.allowed()).toEqual(["project", "assistant"]);
+    expect(JSON.stringify(f.snapshot())).not.toContain("enroll-once");
+    expect(JSON.stringify(f.snapshot())).not.toContain("temporary");
+  });
+  it("never starts setup on a computer registered elsewhere", async () => {
+    const f = fixture({ registered: "company" });
+    await f.actions.start("worker");
+    expect(f.snapshot()).toMatchObject({ step: "conflict", mode: "chat" });
+    expect(f.requests).toEqual([{ action: "status" }]);
+    expect(f.events).toEqual(["list"]);
+  });
+  it("requires a choice across pages and on a shared organization", async () => {
+    for (const options of [{ multiple: true }, { shared: true }]) {
+      const f = fixture(options);
+      await f.actions.start("worker");
+      expect(f.snapshot().step).toBe("organization");
+      expect(f.snapshot().organizations).toHaveLength(options.multiple ? 2 : 1);
+      expect(f.requests).toEqual([{ action: "status" }]);
+    }
+  });
+  it("requires the exact invitation destination and a separate workspace choice", async () => {
+    const secret = "osi_" + "x".repeat(43);
+    const f = fixture({ shared: true });
+    await f.actions.acceptInvitation(
+      "https://unrelated.invalid/invitations/accept#secret=" + secret,
+    );
+    expect(f.events).toEqual([]);
+    await f.actions.acceptInvitation(
+      "https://ownsand.delino.io/invitations/accept#secret=" + secret,
+    );
+    expect(f.events).toEqual(["accept", "list"]);
+    expect(f.snapshot().step).toBe("organization");
+    expect(JSON.stringify(f.snapshot())).not.toContain(secret);
+  });
+  it("rechecks the machine on a canceled installation and never creates a second workspace", async () => {
+    const f = fixture({ denyFirst: true });
+    await f.actions.start("both");
+    expect(f.snapshot().error).toBe("install_canceled");
+    expect(f.events).not.toContain("issue");
+    await f.actions.retry();
+    expect(f.snapshot().step).toBe("ready");
+    expect(f.events.filter((e) => e === "create-org")).toHaveLength(1);
+  });
+  it("repairs an outdated package with the same registration and does not override a pause", async () => {
+    const f = fixture({ registered: "designated" });
+    f.localState.needsRepair = true;
+    f.localState.newWorkPaused = true;
+    await f.actions.start("worker");
+    expect(f.snapshot().error).toBe("paused");
+    expect(f.requests.map((r) => r.action)).toEqual(["status", "repair"]);
+    expect(f.events).not.toContain("test");
+    await f.actions.resume();
+    expect(f.snapshot().step).toBe("ready");
+    expect(f.events).not.toContain("issue");
+    expect(f.events).not.toContain("replace");
+  });
+  it("does not enroll twice after loss of the original reply", async () => {
+    const f = fixture({ loseEnrollment: true });
+    await Promise.all([f.actions.start("both"), f.actions.start("both")]);
+    expect(f.snapshot().error).toBe("enrollment_failed");
+    await f.actions.retry();
+    expect(f.snapshot().step).toBe("ready");
+    expect(
+      f.requests.filter((r) => r.action === "enroll").map((r) => r.token),
+    ).toEqual(["enroll-once", undefined]);
+    expect(f.events.filter((e) => e === "issue")).toHaveLength(1);
+  });
+  it("initializes a registered device after the enrollment reply was lost across restart", async () => {
+    const f = fixture({ loseRegisteredReply: true, subject: "lost-reply" });
+    await f.actions.start("both");
+    expect(f.snapshot().error).toBe("unavailable");
+    expect(f.localState.deviceId).toBe("computer");
+    f.active(false);
+    const other = f.restart("different-owner");
+    await other.actions.start("both");
+    expect(other.snapshot().error).toBe("limits");
+    expect(f.events).not.toContain("replace");
+    const retry = f.restart();
+    await retry.actions.start("both");
+    expect(retry.snapshot().step).toBe("ready");
+    expect(f.limits()).toEqual(resources(minimum));
+    expect(f.events.filter((event) => event === "replace")).toHaveLength(1);
+    expect(f.requests.filter((r) => r.action === "enroll")).toHaveLength(1);
+  });
+  it("replaces only an explicitly rejected pending token for the same organization", async () => {
+    const f = fixture({ lostToken: true });
+    f.localState.installed = true;
+    f.localState.pendingOrganizationId = "designated";
+    await f.actions.start("both");
+    expect(f.snapshot().step).toBe("ready");
+    expect(f.requests.filter((r) => r.action === "enroll")).toEqual([
+      { action: "enroll", organizationId: "designated" },
+      { action: "enroll", organizationId: "designated", token: "enroll-once" },
+    ]);
+    expect(f.events.filter((e) => e === "issue")).toHaveLength(1);
+  });
+  it("uses the configured pool for an additional computer and never replaces the execution settings", async () => {
+    const f = fixture({ configured: true, multiple: true });
+    await f.actions.start("worker");
+    expect(f.snapshot()).toMatchObject({
+      step: "ready",
+      organizationId: "designated",
+      runnerOrganizationId: "runner",
+    });
+    expect(f.events).not.toContain("link-true");
+    expect(f.events).not.toContain("runner-assistant-CODEX");
+    const conflict = fixture({
+      configured: true,
+      multiple: true,
+      registered: "work",
+    });
+    await conflict.actions.start("worker");
+    expect(conflict.snapshot().step).toBe("conflict");
+    expect(conflict.requests).toEqual([{ action: "status" }]);
+  });
+  it("keeps the local service unchanged if eligibility or limits fail", async () => {
+    const unsupported = fixture();
+    unsupported.localState.supported = false;
+    await unsupported.actions.start("both");
+    expect(unsupported.snapshot()).toMatchObject({
+      step: "unsupported",
+      mode: "chat",
+    });
+    expect(unsupported.events).toEqual([]);
+    const invalid = fixture({ registered: "designated" });
+    await invalid.actions.start("both");
+    await invalid.actions.setLimits({ ...minimum, vcpuCount: 9 });
+    expect(invalid.snapshot().error).toBe("limits");
+    expect(invalid.events).not.toContain("replace");
+    await invalid.actions.setLimits({ ...minimum, vcpuCount: 3 });
+    expect(invalid.snapshot()).toMatchObject({
+      step: "ready",
+      limits: { vcpuCount: 3 },
+    });
+  });
+  it("reuses the registration and limits, changes intake and requires a fresh removal confirmation", async () => {
+    const f = fixture({ registered: "designated" });
+    await f.actions.start("worker");
+    expect(f.snapshot()).toMatchObject({
+      step: "ready",
+      limits: { vcpuCount: 4 },
+    });
+    expect(f.events).not.toContain("replace");
+    expect(f.requests).toEqual([{ action: "status" }]);
+    await f.actions.pause();
+    expect(f.snapshot().device).toMatchObject({
+      newWorkPaused: true,
+      sandboxes: 1,
+    });
+    await f.actions.resume();
+    await f.actions.inspectRemoval();
+    expect(f.snapshot()).toMatchObject({
+      step: "removal",
+      device: { sandboxIds: ["active"] },
+    });
+    f.actions.cancelRemoval();
+    await f.actions.confirmRemoval();
+    expect(f.localState.installed).toBe(true);
+    await f.actions.inspectRemoval();
+    await f.actions.confirmRemoval();
+    expect(f.requests.at(-1)).toMatchObject({
+      action: "uninstall",
+      confirmation: "reviewed",
+    });
+    expect(f.snapshot().mode).toBe("chat");
+  });
+  it("cleans a failed test and defers assistant setup", async () => {
+    const f = fixture({ sandboxFailed: true });
+    await f.actions.start("both");
+    expect(f.snapshot().error).toBe("test_failed");
+    expect(f.events.at(-1)).toBe("delete-sample");
+  });
+  it("refuses organization credentials and reuses the completed test on retry", async () => {
+    const f = fixture({ missingVendor: true });
+    await f.actions.start("both");
+    expect(f.snapshot().step).toBe("vendor");
+    await f.actions.retry();
+    expect(f.events.filter((e) => e === "test")).toHaveLength(1);
+    expect(f.events.filter((e) => e === "link-true")).toHaveLength(1);
+    expect(f.events).not.toContain("runner-assistant-CODEX");
+  });
+  it("revokes an unused key if another link won", async () => {
+    const f = fixture({ rejectLink: true });
+    await f.actions.start("both");
+    expect(f.events.at(-1)).toBe("revoke-unused");
+    expect(f.snapshot().error).toBe("configuration");
+  });
+  it("isolates stored modes by user and never writes setup state during refresh", async () => {
+    const owner = fixture({ registered: "designated", subject: "owner" });
+    await owner.actions.start("worker");
+    const again = fixture({ registered: "designated", subject: "owner" });
+    await again.actions.refresh();
+    expect(again.snapshot()).toMatchObject({ step: "ready", mode: "worker" });
+    expect(again.requests).toEqual([{ action: "status" }]);
+    expect(again.events).toEqual([]);
+    expect(fixture({ subject: "another" }).snapshot().step).toBe("idle");
+  });
+  it("maps errors to fixed codes and stops after a session ends", async () => {
+    const f = fixture({ expired: true });
+    await f.actions.start("both");
+    expect(f.snapshot().error).toBe("unauthenticated");
+    expect(JSON.stringify(f.snapshot())).not.toContain("secret");
+    f.active(false);
+    await f.actions.retry();
+    expect(f.requests).toEqual([{ action: "status" }]);
+  });
+});
