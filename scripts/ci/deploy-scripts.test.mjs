@@ -4981,6 +4981,39 @@ test(
       /fixture-token|LOG_LEVEL=info/,
     );
     assert.match(mixed.summary, /Fly app .*delino-accounts-api/);
+    const platformDigest = `sha256:${"b".repeat(64)}`;
+    const amd64 = {
+      platform: { os: "linux", architecture: "amd64" },
+      digest: platformDigest,
+    };
+    const attestation = {
+      platform: { os: "unknown", architecture: "unknown" },
+      digest: `sha256:${"a".repeat(64)}`,
+    };
+    const withIndex = (manifests) =>
+      runTargets(t, "servers", {
+        env,
+        flyBody,
+        dockerBody: `[[ "$1 $2" != "buildx imagetools" ]] || echo '${JSON.stringify({ digest, manifests })}'`,
+      });
+    const indexed = withIndex([attestation, amd64]);
+    assert.equal(indexed.status, 0, indexed.stdout + indexed.stderr);
+    assert.ok(
+      indexed.calls.some((line) =>
+        line.endsWith(`registry.fly.io/delino-accounts-api@${platformDigest}`),
+      ),
+    );
+    assert.ok(
+      indexed.calls.some((line) =>
+        line.includes(`ghcr.io/delinoio/mono/ownsand-api@${digest}`),
+      ),
+    );
+    for (const manifests of [[attestation], [amd64, amd64]]) {
+      const invalid = withIndex(manifests);
+      assert.notEqual(invalid.status, 0);
+      assert.match(invalid.stderr, /expected one linux\/amd64 manifest/);
+      assert.ok(!invalid.calls.some((line) => /^(node|ssh) /.test(line)));
+    }
     assert.equal(
       runTargets(t, "servers", {
         env: { ...env, SERVERS: JSON.stringify([fly]), VPS_SSH_CONFIG: "" },
