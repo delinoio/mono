@@ -17,7 +17,7 @@ Paths marked `planned` do not exist yet. Create each path, its workspace members
 - `servers/ownsand-api/`: Go control plane on the shared VPS, served at `https://ownsand.api.delino.io` (the API host) and `https://ownsand-relay.api.delino.io` (the relay host). The relay host serves the relay fallback of the data path, the device-facing services and STUN on UDP port 3478.
 - `cmds/ownsand-agent/`: Go device agent that runs on each enrolled host.
 - `cmds/ownsand-guest/`: Go helper that runs inside each sandbox guest and serves exec and file requests from the device agent.
-- `cmds/ownsand/`: Go command-line interface for people and programs.
+- `cmds/delino/internal/ownsandcmd/`: the `delino ownsand` commands for people and programs, in the [`delino` command](project-delino-cli.md).
 - `apps/ownsand/`: Rsbuild React web console (workspace package `@apps/ownsand`) served at `https://ownsand.delino.io`.
 - `protos/delino/ownsand/v1/`: Connect RPC schemas and the committed Go and TypeScript bindings.
 - `protos/delino/ownsand/`: TypeScript binding package (workspace package `@delino/ownsand-protos`, not published) that the TypeScript SDK and the web console depend on.
@@ -30,7 +30,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 
 - [servers-ownsand-api-foundation.md](servers-ownsand-api-foundation.md): control plane, relay and STUN.
 - [cmds-ownsand-agent-foundation.md](cmds-ownsand-agent-foundation.md): device agent, guest helper, isolation, networking and agent updates.
-- [cmds-ownsand-cli-foundation.md](cmds-ownsand-cli-foundation.md): command-line interface.
+- [cmds-ownsand-cli-foundation.md](cmds-ownsand-cli-foundation.md): `delino ownsand` commands.
 - [apps-ownsand-console-foundation.md](apps-ownsand-console-foundation.md): web console.
 - [protos-ownsand-api-contract.md](protos-ownsand-api-contract.md): Connect RPC services, messages and the data path framing.
 - [packages-ownsand-sdk-foundation.md](packages-ownsand-sdk-foundation.md): TypeScript and Go SDKs.
@@ -45,7 +45,6 @@ The project has one hosted server deployable (the control plane on the shared VP
 | `ownsand-console` | `apps/ownsand/`             | Cloudflare Pages site | `https://ownsand.delino.io`                                               |
 | `ownsand-agent`   | `cmds/ownsand-agent/`       | Host service binary   | GitHub Release, signed manifest, self-updating                            |
 | `ownsand-guest`   | `cmds/ownsand-guest/`       | Guest helper binary   | Installed into each guest image                                           |
-| `ownsand-cli`     | `cmds/ownsand/`             | CLI binary            | GitHub Release                                                            |
 | `ownsand-sdk-ts`  | `packages/ownsand-sdk/`     | TypeScript package    | Private workspace package (unpublished)                                   |
 | `ownsand-sdk-go`  | `go/ownsand/`               | Go package            | Root Go module import path                                                |
 | `ownsand-protos`  | `protos/delino/ownsand/v1/` | Schemas and bindings  | Root Go module and generated TS code                                      |
@@ -88,7 +87,7 @@ Status: the optional `max_ttl` and the memory-state pause are implemented. The m
 
 ### Licensing and code sharing
 
-- `servers/ownsand-api/`, `cmds/ownsand-agent/` and `cmds/ownsand-guest/` use `FSL-1.1-ALv2` according to the [license contract](repository-license-contract.md). The control plane, the device agent and the guest helper hold the parts that a competing sandbox service would need. Every other OwnSand path uses Apache-2.0, including the CLI (`cmds/ownsand/`), the SDKs and the schemas, because external users import or install them.
+- `servers/ownsand-api/`, `cmds/ownsand-agent/` and `cmds/ownsand-guest/` use `FSL-1.1-ALv2` according to the [license contract](repository-license-contract.md). The control plane, the device agent and the guest helper hold the parts that a competing sandbox service would need. Every other OwnSand path uses Apache-2.0, including the CLI (`cmds/delino/`), the SDKs and the schemas, because external users import or install them.
 - The agent, the guest helper, the CLI and the SDKs must not import code from `servers/`. The CLI, the SDKs and the schemas must not import code from `cmds/ownsand-agent/` or `cmds/ownsand-guest/`. The agent and the guest helper can import each other. They share the Logs SDK bridge in `cmds/ownsand-agent/runtimelog/`. Code that the control plane shares with them lives in `protos/delino/ownsand/v1/`, `go/ownsand/`, `go/uuidv7/` or a root [shared internal Go package](repository-workflow-contract.md#shared-internal-go-packages).
 
 ### Billing
@@ -122,7 +121,7 @@ Status: recorded decisions. Metering, usage reporting, the status sync, enforcem
 - Status sync: `ownsand-api` caches the status of each organization and updates the cache from each usage report response and from a [poll of changed statuses](servers-ownsand-api-foundation.md#billing-status-cache) every minute. The lease holder also checks for closed links that the status feed omits. Gated RPCs read only the cache. During an `accounts-api` outage, `ownsand-api` enforces the last cached status; when the cache entry of a linked organization is older than 1 hour, it treats the organization as allowed for the RPC gates (fail open) and logs a warning. Fail open never pauses or resumes sandboxes: billing-paused sandboxes resume only after `accounts-api` confirms the recovery. Metering continues.
 - The OwnSand lease holder applies automatic pauses and resumes. After a lease handover, the next pass selects targets from the current billing and sandbox state. See [Suspension and resume](servers-ownsand-api-foundation.md#suspension-and-resume).
 - Linking: users link and unlink in the [web console](apps-ownsand-console-foundation.md) on the organization settings page. The user must be the OwnSand organization `owner` and an `owner` or `admin` of the billing account; `ownsand-api` checks the billing account role with `accounts-api`. An ownership transfer removes the link, and the organization stays blocked until the new owner links a billing account. Organization deletion removes the link; usage that is still in the outbox is reported, and the debt stays on the billing account.
-- Surfaces: the console shows the billing account, balance and monthly usage to `owner` and `admin`, and the blocked or suspended banner to all members; the CLI has `ownsand billing status`. Payments, top-ups and billing account management stay on `https://accounts.delino.io`. The console shows its billing text in the selected language, as the [localization contract](repository-localization-contract.md) defines; the CLI output follows the [CLI contract](cmds-ownsand-cli-foundation.md). Amounts show in USD with 2 decimals, and usage costs below $0.01 with up to 6 decimals. Amounts are rounded for display only.
+- Surfaces: the console shows the billing account, balance and monthly usage to `owner` and `admin`, and the blocked or suspended banner to all members; the CLI has `delino ownsand billing status`. Payments, top-ups and billing account management stay on `https://accounts.delino.io`. The console shows its billing text in the selected language, as the [localization contract](repository-localization-contract.md) defines; the CLI output follows the [CLI contract](cmds-ownsand-cli-foundation.md). Amounts show in USD with 2 decimals, and usage costs below $0.01 with up to 6 decimals. Amounts are rounded for display only.
 - Rollout (recorded decision): no feature flag. Billing is enforced for every organization when it is deployed, because OwnSand has no paying customers yet: existing organizations become blocked until they link a billing account and start the subscription, and their block starts at the deployment. Deploy `accounts-api` with the billing APIs first, then `ownsand-api`; `deploy.needs` of `ownsand-api` enforces this order in a deployment run that deploys both. Both databases use forward-only migrations. A rollback of `ownsand-api` stops metering and enforcement only; outbox rows stay in the database and are reported after the next deployment. Operators use the database and the Polar dashboard; there is no operator tooling.
 
 ### Repository rules that apply without change

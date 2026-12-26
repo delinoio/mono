@@ -154,10 +154,6 @@ func (o *orgService) DeleteOrganization(_ context.Context, req *connect.Request[
 	s.runners = slices.DeleteFunc(s.runners, func(r *sandrunv1.Runner) bool {
 		return r.GetOrganizationId() == orgID
 	})
-	// integrationReqs stays: it is the request history, not per-organization state.
-	s.integration = slices.DeleteFunc(s.integration, func(it *sandrunv1.AgentIntegration) bool {
-		return it.GetOrganizationId() == orgID
-	})
 	delete(s.links, orgID)
 	delete(s.linkKeys, orgID)
 	// Open queue watches of the organization end with not_found.

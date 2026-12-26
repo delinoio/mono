@@ -78,7 +78,6 @@
 
 - [Project index](project-delidev.md)
 - [Desktop and mobile app foundation](apps-delidev-foundation.md)
-- [AnyDash and its service connections](apps-delidev-services-contract.md)
 - [Push relay and hosted server](servers-delidev-relay-contract.md)
 
 ### ownsand

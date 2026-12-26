@@ -9,10 +9,6 @@ import {
   toBinary,
 } from "@bufbuild/protobuf";
 import type { Transport } from "@connectrpc/connect";
-import {
-  type AgentCredential,
-  type ListAgentIntegrationsResponseSchema,
-} from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { type ListApiKeysResponseSchema } from "@delino/sandrun-protos/v1/api_key_pb";
 import {
   AuditAction,
@@ -455,7 +451,7 @@ describe.each(LANGUAGES)(
       expect((await screen.findAllByText(unknown)).length).toBeGreaterThan(0);
     });
 
-    test("labels integration states and credentials", async () => {
+    test("labels integration states", async () => {
       await renderConsole(acmePath("integrations"), lang, {
         getOwnSandLink(
           response: MessageShape<typeof GetOwnSandLinkResponseSchema>,
@@ -467,12 +463,6 @@ describe.each(LANGUAGES)(
         ) {
           response.installations[0]!.state = NEWER as GitHubInstallationState;
         },
-        listAgentIntegrations(
-          response: MessageShape<typeof ListAgentIntegrationsResponseSchema>,
-        ) {
-          response.integrations[0]!.credentials[0]!.credential =
-            NEWER as AgentCredential;
-        },
       });
 
       const installation = await screen.findByText((_, element) =>
@@ -482,14 +472,6 @@ describe.each(LANGUAGES)(
         ),
       );
       expect(installation).toBeTruthy();
-      expect(
-        await screen.findAllByText((_, element) =>
-          Boolean(
-            element?.classList.contains("muted") &&
-            element.textContent?.startsWith(unknown),
-          ),
-        ),
-      ).not.toHaveLength(0);
     });
   },
 );

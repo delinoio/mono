@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/delinoio/mono/cmds/delino/internal/ownsandcmd"
 	"github.com/delinoio/mono/cmds/delino/internal/signin"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
 	"github.com/delinoio/mono/cmds/delino/internal/version"
@@ -69,7 +70,16 @@ type service struct {
 }
 
 // services are the command groups of the delino services, in help order.
-var services []service
+var services = []service{
+	{"ownsand", "sandboxes on the devices of your team", runOwnSand},
+}
+
+func runOwnSand(ctx context.Context, env Env) int {
+	return ownsandcmd.Run(ctx, ownsandcmd.Env{
+		Args: env.Args, Stdin: env.Stdin, Stdout: env.Stdout, Stderr: env.Stderr,
+		LookupEnv: env.LookupEnv, HTTPClient: env.HTTPClient,
+	})
+}
 
 // command is one command of the shared part of the CLI. It takes no operands.
 type command struct {
@@ -221,13 +231,11 @@ func usage(out io.Writer) error {
 	for _, c := range commands() {
 		fmt.Fprintf(w, "  %-12s %s\n", c.name, c.summary)
 	}
-	if len(services) > 0 {
-		fmt.Fprint(w, "\nServices:\n")
-		for _, s := range services {
-			fmt.Fprintf(w, "  %-12s %s\n", s.name, s.summary)
-		}
-		fmt.Fprint(w, "\nRun 'delino <service> help' for the commands of a service.\n")
+	fmt.Fprint(w, "\nServices:\n")
+	for _, s := range services {
+		fmt.Fprintf(w, "  %-12s %s\n", s.name, s.summary)
 	}
+	fmt.Fprint(w, "\nRun 'delino <service> help' for the commands of a service.\n")
 	fmt.Fprint(w, "\nFlags of the commands:\n", flagHelp)
 	return w.Err
 }

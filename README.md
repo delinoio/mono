@@ -11,7 +11,7 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 | Product              | Releases                                                                                     | Changelog                                     |
 | -------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | Delino Gateway       | [`delino-gateway`](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | [Changelog](cmds/delino-gateway/CHANGELOG.md) |
-| OwnSand CLI          | [`ownsand-cli`](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)       | [Changelog](cmds/ownsand/CHANGELOG.md)        |
+| Delino CLI           | [`delino-cli`](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)         | [Changelog](cmds/delino/CHANGELOG.md)         |
 | OwnSand device agent | [`ownsand-agent`](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | [Changelog](cmds/ownsand-agent/CHANGELOG.md)  |
 | SandRun CLI          | [`sandrun-cli`](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)       | [Changelog](cmds/sandrun/CHANGELOG.md)        |
 
@@ -44,7 +44,7 @@ The `FSL-1.1-ALv2` directories contain the backend services (`servers/`), the Ow
 - You can use, change and redistribute it for any purpose other than a Competing Use, as defined in [servers/LICENSE](servers/LICENSE).
 - Each version becomes available under Apache-2.0 two years after its release.
 
-The OwnSand CLI in `cmds/ownsand/`, the SDKs and the Connect RPC schemas use Apache-2.0.
+The `delino` command in `cmds/delino/`, the SDKs and the Connect RPC schemas use Apache-2.0.
 
 [LICENSE-FSL](LICENSE-FSL) is a root copy of the FSL-1.1-ALv2 license files. It exists so that the GitHub license summary shows both licenses. Its terms apply only to `servers/`, `cmds/ownsand-agent/` and `cmds/ownsand-guest/`.
 

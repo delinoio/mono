@@ -23,11 +23,11 @@ import (
 const noMaxTTL = "none"
 
 type profileFlags struct {
-	name, kind, integration, workspace, os, image, template stringFlag
-	vcpu                                                    int32Flag
-	memory, disk                                            int64Flag
-	idleTTL, maxTTL, maxQueueWait, priority                 stringFlag
-	warm                                                    int32Flag
+	name, kind, workspace, os, image, template stringFlag
+	vcpu                                       int32Flag
+	memory, disk                               int64Flag
+	idleTTL, maxTTL, maxQueueWait, priority    stringFlag
+	warm                                       int32Flag
 }
 
 // errWindowsBaseImage is returned when a profile would use a Windows base
@@ -44,8 +44,7 @@ func addProfileFlags(fs *flag.FlagSet, create bool) *profileFlags {
 	f := &profileFlags{}
 	fs.Var(&f.name, "name", "profile name (lowercase kebab-case)")
 	if create {
-		fs.Var(&f.kind, "kind", "workload kind: github-job, agent-session or dev-session")
-		fs.Var(&f.integration, "integration", "agent integration ID (agent-session)")
+		fs.Var(&f.kind, "kind", "workload kind: github-job or dev-session")
 		fs.Var(&f.os, "os", "guest OS: linux or macos (windows profiles cannot currently be saved, with or without --template)")
 	}
 	fs.Var(&f.workspace, "workspace-path", "absolute guest workspace path (dev-session)")
@@ -61,7 +60,7 @@ func addProfileFlags(fs *flag.FlagSet, create bool) *profileFlags {
 	fs.Var(&f.disk, "disk-gib", "disk in GiB")
 	fs.Var(&f.idleTTL, "idle-ttl", "idle TTL, for example 1h")
 	if create {
-		fs.Var(&f.maxTTL, "max-ttl", "maximum TTL, for example 24h or 7d (required for github-job and agent-session; for dev-session, omit it or pass none for no maximum lifetime)")
+		fs.Var(&f.maxTTL, "max-ttl", "maximum TTL, for example 24h or 7d (required for github-job; for dev-session, omit it or pass none for no maximum lifetime)")
 	} else {
 		fs.Var(&f.maxTTL, "max-ttl", "maximum TTL, for example 24h or 7d (none removes the maximum lifetime of a dev-session profile)")
 	}
@@ -181,7 +180,7 @@ func (a *app) profileCreate(ctx context.Context, name string, args []string) err
 	if err != nil {
 		return err
 	}
-	p := &sandrunv1.RunnerProfile{WorkloadKind: kind, GuestOs: osys, AgentIntegrationId: f.integration.v, NetworkMode: sandrunv1.NetworkMode_NETWORK_MODE_OUTBOUND, Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: osys}}
+	p := &sandrunv1.RunnerProfile{WorkloadKind: kind, GuestOs: osys, NetworkMode: sandrunv1.NetworkMode_NETWORK_MODE_OUTBOUND, Source: &sandrunv1.RunnerProfile_BaseImage{BaseImage: osys}}
 	if _, err := f.apply(p); err != nil {
 		return err
 	}
@@ -206,7 +205,7 @@ func (a *app) profileCreate(ctx context.Context, name string, args []string) err
 
 func (a *app) profileList(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
-	kind := fs.String("kind", "", "only this workload kind: github-job, agent-session or dev-session")
+	kind := fs.String("kind", "", "only this workload kind: github-job or dev-session")
 	if _, err := a.positional(fs, args); err != nil {
 		return err
 	}

@@ -109,24 +109,22 @@ type Server struct {
 	calls    map[string]int
 	lastCred atomic.Int32
 
-	orgs            []*sandrunv1.Organization
-	members         map[string][]*sandrunv1.Member
-	profiles        []*sandrunv1.RunnerProfile
-	sessions        []*devSessionRecord
-	sessionGets     map[string]int
-	sessionExecs    map[string]*sessionExecs
-	apiKeys         []*sandrunv1.ApiKey
-	apiKeyIDs       map[string]string // issued secret to api_key_id
-	requests        []*sandrunv1.Request
-	runners         []*sandrunv1.Runner
-	devices         []*sandrunv1.DeviceCapacity
-	links           map[string]*sandrunv1.OwnSandLink
-	linkKeys        map[string]string
-	integrationReqs []*sandrunv1.CreateAgentIntegrationRequest
-	integration     []*sandrunv1.AgentIntegration
-	queueByOrg      map[string]*watchQueue
-	watchDone       chan struct{}
-	unscopedQueue   watchQueue
+	orgs          []*sandrunv1.Organization
+	members       map[string][]*sandrunv1.Member
+	profiles      []*sandrunv1.RunnerProfile
+	sessions      []*devSessionRecord
+	sessionGets   map[string]int
+	sessionExecs  map[string]*sessionExecs
+	apiKeys       []*sandrunv1.ApiKey
+	apiKeyIDs     map[string]string // issued secret to api_key_id
+	requests      []*sandrunv1.Request
+	runners       []*sandrunv1.Runner
+	devices       []*sandrunv1.DeviceCapacity
+	links         map[string]*sandrunv1.OwnSandLink
+	linkKeys      map[string]string
+	queueByOrg    map[string]*watchQueue
+	watchDone     chan struct{}
+	unscopedQueue watchQueue
 
 	guest *guest
 }
@@ -155,7 +153,6 @@ func New() *Server {
 	mux.Handle(sandrunv1connect.NewMemberServiceHandler(&memberService{s: s}, opts))
 	mux.Handle(sandrunv1connect.NewOwnSandLinkServiceHandler(&linkService{s: s}, opts))
 	mux.Handle(sandrunv1connect.NewGitHubServiceHandler(&gitHubService{s: s}, opts))
-	mux.Handle(sandrunv1connect.NewAgentIntegrationServiceHandler(&integrationService{s: s}, opts))
 	mux.Handle(sandrunv1connect.NewRunnerProfileServiceHandler(&profileService{s: s}, opts))
 	mux.Handle(sandrunv1connect.NewWorkServiceHandler(&workService{s: s}, opts))
 	mux.Handle(sandrunv1connect.NewApiKeyServiceHandler(&apiKeyService{s: s}, opts))

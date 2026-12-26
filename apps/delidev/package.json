@@ -19,6 +19,13 @@
     "i18n:translate": "delino-i18n translate"
   },
   "dependencies": {
+    "@bufbuild/protobuf": "2.16.0",
+    "@connectrpc/connect": "2.3.0",
+    "@connectrpc/connect-query": "2.3.1",
+    "@connectrpc/connect-web": "2.3.0",
+    "@delino/ownsand-protos": "workspace:*",
+    "@delino/sandcrew-protos": "workspace:*",
+    "@delino/sandrun-protos": "workspace:*",
     "@tanstack/react-query": "5.106.1",
     "@tauri-apps/api": "3.0.0-alpha.4",
     "delino-ui": "workspace:*",

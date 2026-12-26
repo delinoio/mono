@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export const API_KEY_NAME_LIMIT = 64;
-export const AGENT_INTEGRATION_NAME_LIMIT = 64;
 export const ORGANIZATION_NAME_LIMIT = 100;
 
 export enum DisplayNameError {

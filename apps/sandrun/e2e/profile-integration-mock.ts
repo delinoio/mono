@@ -33,10 +33,6 @@ import {
   completeListFixture,
 } from "./complete-list-fixture.ts";
 import {
-  CREDENTIAL_REENTRY_FIXTURE,
-  credentialReentryFixture,
-} from "./credential-reentry-fixture.ts";
-import {
   DEV_SESSION_DELETION_FIXTURE,
   devSessionDeletionFixtures,
 } from "./dev-session-deletion-fixture.ts";
@@ -115,9 +111,6 @@ import {
   profileDeletionFixture,
 } from "./profile-deletion-fixture.ts";
 import {
-  cyclingAgentIntegrations,
-  pagedProfileIntegrations,
-  PROFILE_INTEGRATION_FIXTURE,
   PROFILE_SAVE_FIXTURE,
   recordProfileSaves,
 } from "./profile-integration-fixture.ts";
@@ -142,9 +135,6 @@ declare global {
       "transport"
     >;
     sandrunCompleteList?: ReturnType<typeof completeListFixture>["state"];
-    sandrunCredentialReentry?: ReturnType<
-      typeof credentialReentryFixture
-    >["fixture"];
     sandrunProfileDeletionFixture?: ReturnType<
       typeof profileDeletionFixture
     >["fixture"];
@@ -189,14 +179,6 @@ declare global {
       ReturnType<typeof integrationPermissionFixture>,
       "transport"
     >;
-    sandrunAgentIntegrationCycleFixture?: Omit<
-      ReturnType<typeof cyclingAgentIntegrations>,
-      "transport"
-    >;
-    sandrunProfileIntegrationFixture?: Omit<
-      ReturnType<typeof pagedProfileIntegrations>,
-      "transport"
-    >;
   }
 }
 
@@ -228,14 +210,6 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
         apiKeyFixtures: apiKeyRevokeFixtures,
       }),
     );
-  }
-
-  if (sessionStorage.getItem(CREDENTIAL_REENTRY_FIXTURE) === "enabled") {
-    const { transport, fixture } = credentialReentryFixture(
-      createSettingsMock(options),
-    );
-    window.sandrunCredentialReentry = fixture;
-    return transport;
   }
 
   const completeListMode = sessionStorage.getItem(COMPLETE_LIST_FIXTURE);
@@ -608,7 +582,6 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
   }
   if (setup === "without-work-sources") {
     return linkedSetupTransport(createSettingsMock(options), [
-      "ListAgentIntegrations",
       "ListGitHubInstallations",
       "ListRunnerProfiles",
     ]);
@@ -616,8 +589,7 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
 
   switch (setup) {
     case SetupGitHubRefresh.Empty:
-    case SetupGitHubRefresh.Active:
-    case SetupGitHubRefresh.Agent: {
+    case SetupGitHubRefresh.Active: {
       const { transport, ...fixture } = setupWithGitHubRefresh(
         createSettingsMock(options),
         setup,
@@ -646,11 +618,8 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
         continuation: GitHubInstallationState.ACTIVE,
       });
     case "failed-github-continuation":
-    case "failed-github-continuation-with-agent":
       return setupWithGitHubInstallations(createSettingsMock(options), {
         continuation: "fail",
-        existingAgentIntegration:
-          setup === "failed-github-continuation-with-agent",
       });
   }
 
@@ -680,33 +649,8 @@ export function createMockTransport(options?: MockTransportOptions): Transport {
     return transport;
   }
 
-  const mode = sessionStorage.getItem(PROFILE_INTEGRATION_FIXTURE);
-  if (mode === "repeat" || mode === "cycle") {
-    const { transport, ...fixture } = cyclingAgentIntegrations(
-      createSettingsMock({
-        ...options,
-        agentIntegrationPageSize: 1,
-        runnerProfileCount: 4,
-      }),
-      mode,
-    );
-    window.sandrunAgentIntegrationCycleFixture = fixture;
-    return transport;
-  }
-  if (mode !== "codex" && mode !== "claude" && mode !== "missing") {
-    return omitOrganizationResponse(
-      observeDisplayNameWrites(createSettingsMock(options)),
-      () => sessionStorage.getItem(OMIT_ORGANIZATION_FIXTURE) === "true",
-    );
-  }
-  const { transport, ...fixture } = pagedProfileIntegrations(
-    createSettingsMock({
-      ...options,
-      agentIntegrationPageSize: 1,
-      runnerProfileCount: 4,
-    }),
-    mode,
+  return omitOrganizationResponse(
+    observeDisplayNameWrites(createSettingsMock(options)),
+    () => sessionStorage.getItem(OMIT_ORGANIZATION_FIXTURE) === "true",
   );
-  window.sandrunProfileIntegrationFixture = fixture;
-  return transport;
 }

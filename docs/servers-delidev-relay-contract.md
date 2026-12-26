@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss-servers/delidev/` with its schema in `protos/delino/delidev/`, and `delidev-api`, the server in `servers/delidev-api/` that Delino hosts. `delidev-api` runs the relay and has no other feature now. It is not deployed yet. The relay is implemented, and people can [host it](../oss-servers/delidev/packaging/README.md) from source. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
+This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss-servers/delidev/` with its schema in `protos/delino/delidev/`, and `delidev-api`, the server in `servers/delidev-api/` that Delino hosts. `delidev-api` runs the relay and has no other feature now. It is not deployed yet. The relay is implemented, and people can [host it](../oss-servers/delidev/packaging/README.md) from source. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. The current app no longer calls this relay.
 
 ## Runtime and Language
 
@@ -20,7 +20,7 @@ Host of `delidev-api`: `https://delidev.api.delino.io`.
 
 ### Relay service
 
-The app calls the relay with Connect RPC. `protos/delino/delidev/v1/relay.proto` defines `delino.delidev.v1.RelayService`:
+The relay uses Connect RPC. `protos/delino/delidev/v1/relay.proto` defines `delino.delidev.v1.RelayService`:
 
 | RPC                   | Credential                                | Purpose                                                                                   |
 | --------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -39,7 +39,7 @@ The app calls the relay with Connect RPC. `protos/delino/delidev/v1/relay.proto`
 - `CreateEndpoint` names the event source: a webhook or a check request. The relay accepts only the sources of the [event sources](#event-sources) table. An endpoint for check requests accepts no webhook.
 - The error for an endpoint that the device does not subscribe to is the same as for an endpoint that does not exist.
 - An iOS or Android device can register without a push token and set it later. One device owns a push token: a registration or an update with a token removes it from the device that had it before, so that a reinstalled app receives each event one time.
-- Commit the Go and TypeScript bindings next to the schema, as the [Gateway API](protos-delino-gateway-contract.md) does. `scripts/protos.sh` generates and checks both. The private workspace package exports the TypeScript bindings at `@delino/delidev-protos/v1/relay_pb`. The Rust shell of the app calls the service, because the frontend never receives the device credential. The [service connections contract](apps-delidev-services-contract.md#dependencies-and-integrations) describes the Rust client.
+- Commit the Go and TypeScript bindings next to the schema, as the [Gateway API](protos-delino-gateway-contract.md) does. `scripts/protos.sh` generates and checks both. The private workspace package exports the TypeScript bindings at `@delino/delidev-protos/v1/relay_pb`.
 - Preserve existing field numbers and RPC names after the first release. Installed app versions keep calling the hosted relay.
 
 ### Plain HTTP routes
@@ -64,7 +64,7 @@ Only callers that cannot use Connect RPC use plain HTTP:
 | `firebase`       | Webhook from a function that receives Firebase alerts in the user's own Firebase project | The user deploys the function, which needs the Blaze plan, with the endpoint URL.                                                            |
 | `search_console` | Check request                                                                            | None                                                                                                                                         |
 
-- The relay never registers itself with a service, because it has no credential of the service. The [service connections contract](apps-delidev-services-contract.md#notifications) owns the registration rules.
+- The relay never registers itself with a service, because it has no credential of the service.
 - For Grafana, use the Alert notifications API, because the older contact point endpoints are deprecated. The app does not write the notification policies, because a write replaces the policies of the user.
 - Supabase gives platform webhooks only to organizations on its early access list and answers other organizations with the error code `access_disabled`. Remove the check requests for `supabase` when Supabase gives the webhooks to every organization.
 - Firebase sends alerts only to its console, email and functions. `oss-servers/delidev/firebase/` contains the source of the function and defines the body that it sends. The function forwards Crashlytics, Performance Monitoring and App Distribution alerts.
@@ -93,18 +93,18 @@ Only callers that cannot use Connect RPC use plain HTTP:
 
 iOS shows the title of an event as the notification. The app reads the other values from the `delidev` object of the push. An Android message contains only data, and the app shows the notification from `title`. Firebase Cloud Messaging can replace a waiting message that contains a notification with a newer one, so an offline device would lose events. All values are text.
 
-| Key              | Messages | Value                                                                     |
-| ---------------- | -------- | ------------------------------------------------------------------------- |
-| `kind`           | both     | `event` or `check`                                                        |
-| `event_id`       | event    | UUID v7                                                                   |
-| `service_id`     | event    | Service ID of the [project index](project-delidev.md#service-connections) |
-| `connection_id`  | event    | UUID v7 of the connection                                                 |
-| `event_type`     | event    | Name of the `EventType` value, such as `EVENT_TYPE_ISSUE_ALERT`           |
-| `title`          | event    | Title of the event                                                        |
-| `resource_id`    | event    | Only when the event has one                                               |
-| `received_at`    | event    | Time in the RFC 3339 format                                               |
-| `check_id`       | check    | UUID v7                                                                   |
-| `connection_ids` | check    | UUIDs of the connections to check, separated by commas                    |
+| Key              | Messages | Value                                                           |
+| ---------------- | -------- | --------------------------------------------------------------- |
+| `kind`           | both     | `event` or `check`                                              |
+| `event_id`       | event    | UUID v7                                                         |
+| `service_id`     | event    | Service ID of the legacy producer                               |
+| `connection_id`  | event    | UUID v7 of the connection                                       |
+| `event_type`     | event    | Name of the `EventType` value, such as `EVENT_TYPE_ISSUE_ALERT` |
+| `title`          | event    | Title of the event                                              |
+| `resource_id`    | event    | Only when the event has one                                     |
+| `received_at`    | event    | Time in the RFC 3339 format                                     |
+| `check_id`       | check    | UUID v7                                                         |
+| `connection_ids` | check    | UUIDs of the connections to check, separated by commas          |
 
 ## Storage
 
@@ -154,7 +154,6 @@ Use `log/slog`. Log the device ID, endpoint ID, event ID, service ID, result and
 
 ## Change Triggers
 
-- Update the [service connections contract](apps-delidev-services-contract.md) when an RPC, route, event or limit that the app uses changes.
 - Update the [authentication contract](repository-auth-contract.md) when a credential changes.
 
 ## References

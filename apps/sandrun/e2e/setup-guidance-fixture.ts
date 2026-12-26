@@ -6,7 +6,6 @@ import {
   type ServiceImpl,
   type Transport,
 } from "@connectrpc/connect";
-import { AgentIntegrationService } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import {
   GitHubInstallationState,
   OwnSandLinkState,
@@ -18,9 +17,7 @@ import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 
 export function linkedSetupTransport(
   mock: Transport,
-  empty: (
-    "ListGitHubInstallations" | "ListAgentIntegrations" | "ListRunnerProfiles"
-  )[],
+  empty: ("ListGitHubInstallations" | "ListRunnerProfiles")[],
   linkState = OwnSandLinkState.ACTIVE,
   listGitHubInstallations?: ServiceImpl<
     typeof GitHubService
@@ -34,9 +31,6 @@ export function linkedSetupTransport(
     });
     router.service(GitHubService, {
       listGitHubInstallations: listGitHubInstallations ?? (() => ({})),
-    });
-    router.service(AgentIntegrationService, {
-      listAgentIntegrations: () => ({}),
     });
     router.service(RunnerProfileService, { listRunnerProfiles: () => ({}) });
     router.service(WorkService, { listRunners: () => ({}) });
@@ -61,12 +55,11 @@ export const SETUP_GUIDANCE_FIXTURE = "sandrun-e2e-setup-guidance";
 export enum SetupGitHubRefresh {
   Empty = "refresh-empty-github",
   Active = "refresh-active-github",
-  Agent = "refresh-github-with-agent",
 }
 
 /** The lookups of the setup guidance that the refresh fixture can fail. */
 export type SetupRefreshMethod =
-  "ListGitHubInstallations" | "ListAgentIntegrations" | "ListRunnerProfiles";
+  "ListGitHubInstallations" | "ListRunnerProfiles";
 
 export function setupWithGitHubRefresh(
   mock: Transport,
@@ -77,7 +70,6 @@ export function setupWithGitHubRefresh(
   const empty: Parameters<typeof linkedSetupTransport>[1] = [
     "ListRunnerProfiles",
   ];
-  if (mode !== SetupGitHubRefresh.Agent) empty.push("ListAgentIntegrations");
   const fixture = linkedSetupTransport(
     mock,
     empty,
@@ -188,17 +180,14 @@ export function setupWithGitHubInstallations(
     firstState = GitHubInstallationState.SUSPENDED,
     continuation,
     existingProfile,
-    existingAgentIntegration,
   }: {
     firstState?: GitHubInstallationState;
     continuation?: GitHubInstallationState | "fail";
     existingProfile?: boolean;
-    existingAgentIntegration?: boolean;
   } = {},
 ): Transport {
   const empty: Parameters<typeof linkedSetupTransport>[1] = [];
   if (!existingProfile) empty.push("ListRunnerProfiles");
-  if (!existingAgentIntegration) empty.push("ListAgentIntegrations");
   return linkedSetupTransport(
     mock,
     empty,

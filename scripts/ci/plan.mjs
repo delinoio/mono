@@ -169,7 +169,7 @@ export function isE2eInput(path) {
 const e2eApiDirectories = [
   "apps/ownsand/",
   "cmds/internal/",
-  "cmds/ownsand/",
+  "cmds/delino/",
   "cmds/ownsand-agent/",
   "cmds/ownsand-guest/",
   "go/ownsand/",

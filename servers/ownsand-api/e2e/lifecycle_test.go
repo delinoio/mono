@@ -532,7 +532,7 @@ func TestLifecycleCLI(t *testing.T) {
 // forced transport.
 func cliLifecycle(t *testing.T, s *stack, tr ownsand.Transport) {
 	args := []string{"sandbox", "create", "--image", "linux", "--idle-ttl", "30m",
-		"--vcpu", "1", "--memory", "512", "--disk", "1", "--network", "none", "--format", "json"}
+		"--vcpu", "1", "--memory", "512", "--disk", "1", "--network", "none", "--output", "json"}
 	// The relay run has no maximum lifetime, so that the whole lifecycle also
 	// covers a sandbox without max_ttl.
 	hasMax := tr != ownsand.TransportRelay
@@ -572,7 +572,7 @@ func cliLifecycle(t *testing.T, s *stack, tr ownsand.Transport) {
 	if r.code != 5 || string(r.stdout) != "hi\n" || !strings.Contains(r.stderr, "oops\n") {
 		t.Fatalf("sandbox exec = (%d, %q, %q)", r.code, r.stdout, r.stderr)
 	}
-	r = s.cli(t, tr, nil, "sandbox", "exec", "--format", "json", id, "--", "/bin/echo", "json")
+	r = s.cli(t, tr, nil, "sandbox", "exec", "--output", "json", id, "--", "/bin/echo", "json")
 	if r.code != 0 {
 		t.Fatalf("sandbox exec json exit %d: %s", r.code, r.stderr)
 	}
@@ -606,14 +606,14 @@ func cliLifecycle(t *testing.T, s *stack, tr ownsand.Transport) {
 		{"pause", ownsandv1.SandboxState_SANDBOX_STATE_PAUSED},
 		{"resume", ownsandv1.SandboxState_SANDBOX_STATE_RUNNING},
 	} {
-		if r = s.cli(t, tr, nil, "sandbox", step.cmd, id, "--format", "json"); r.code != 0 {
+		if r = s.cli(t, tr, nil, "sandbox", step.cmd, id, "--output", "json"); r.code != 0 {
 			t.Fatalf("sandbox %s = (%d, %q)", step.cmd, r.code, r.stderr)
 		}
 		if err := checkCLISandboxState(r.stdout, step.want); err != nil {
 			t.Fatalf("sandbox %s: %v", step.cmd, err)
 		}
 	}
-	r = s.cli(t, tr, nil, "snapshot", "create", id, "--format", "json")
+	r = s.cli(t, tr, nil, "snapshot", "create", id, "--output", "json")
 	if r.code != 0 {
 		t.Fatalf("snapshot create = (%d, %q)", r.code, r.stderr)
 	}

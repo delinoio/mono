@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the `delidev-frontend` and `delidev-shell` components of [`delidev`](project-delidev.md). The [service connections contract](apps-delidev-services-contract.md) owns the tool AnyDash with its service connections in the same paths:
+This contract owns the `delidev-frontend` and `delidev-shell` components of [`delidev`](project-delidev.md). It covers these paths.
 
 - `apps/delidev/package.json`: workspace package `@apps/delidev` with the frontend scripts and the `tauri` CLI script.
 - `apps/delidev/tauri.mjs`: the Tauri CLI entry point.
@@ -54,23 +54,26 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
 | `app_info` | none      | `AppInfo` | Report the app version, webview runtime and platform. |
 
 - `AppInfo` fields, serialized in camelCase: `version` (crate version), `runtime` (`WebviewRuntime`: `cef` or `wry`), `platform` (`PlatformFamily`: `desktop` or `mobile`) and `os` (`std::env::consts::OS`). `src/app-info.ts` mirrors these enums and the command name; change both sides together.
-- The [service connections contract](apps-delidev-services-contract.md#commands) owns the other commands.
 - In a plain browser (the Rsbuild development server opened without the Tauri shell) the frontend does not call commands and shows a browser notice instead. `src/ipc.ts` is the only module that calls commands, so a test can replace the Rust shell.
 - The frontend keeps its route in the URL fragment, because the webviews serve the app from different origins and without a fallback for unknown paths. The back button of Android follows the history of the webview.
 - Capabilities: `capabilities/default.json` grants `core:default` to the `main` window only. `capabilities/desktop.json` grants `byoa:default` to the same window on desktop.
-- Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands. The [service connections](apps-delidev-services-contract.md) are an exception: the Rust shell calls the relay and the third-party services, and the frontend uses Tauri commands, because the frontend never receives their credentials.
 
-### App shell and tools
+### Sand workspace
 
-DeliDev is a collection of tools. `src/tools.ts` lists them with their IDs, names and descriptions, and the [project index](project-delidev.md#goal) names their purposes.
+- `#/` and `#/sessions` open SandCrew. `#/runs` opens SandRun. `#/environments` opens OwnSand. `#/inbox` lists SandCrew sessions that wait for input, are pausing or are paused. `#/settings` contains language, privacy and app details. Navigation stays visible on narrow and wide screens.
+- Each service lists the caller's organizations. Append the organization ID to a route to open its workspace. An OwnSand membership is independent of SandRun membership. Each service checks access to its resources.
+- Sessions shows only the caller's sessions. Append `/new` to start Claude Code or OpenAI Codex on a selectable runner profile that the organization allows. New sessions use the service's automatic approval mode. Append a session ID to see messages, tool titles, file changes and permission choices. Users can send messages, stop a running turn and answer open requests. Stop remains available while a turn waits for permission. The latest recognized agent activity distinguishes a suspended turn from an idle session. The client reads transcript pages in sequence and polls for updates while the chat is open. Retries in the same form reuse a UUID v7 for the same pending action.
+- Runs includes ended requests. A user can confirm cancellation of a queued request. The request includes the start attempt count the user saw.
+- Environments lists devices and sandboxes. Users can pause a running sandbox or resume a paused one. The console link of each workspace opens the corresponding hosted console in the system browser.
+- The frontend uses the generated TypeScript bindings of the three services, Connect Query and React Query. `sand_rpc` transports unary Connect JSON messages. Rust maps each permitted procedure to a fixed HTTPS API origin, adds the bearer token, rejects redirects and limits a response to 8 MiB. An IPC caller cannot supply a server URL. On Android the HTTP client uses bundled Mozilla roots until the host supports the system verifier.
 
-- The routes of the app shell are `#/` for the home screen and `#/settings` for the settings. Every route of a tool starts with its tool ID, for example `#/anydash`. The contract of the tool owns the routes below it.
-- The home screen lists the tools. It shows no data of a tool and starts no request to a third-party service. It does not announce tools that do not exist yet.
-- A window of at least 860 pixels shows a sidebar with the home screen, the tools and the settings. The sidebar contains no content of a tool. A narrower window has no sidebar: the home screen links to the settings, and the first screen of a tool links back to the home screen.
-- A failure of one tool, for example a vault that it cannot read, does not block the home screen, the settings or another tool.
-- The settings show the settings of the app first, which are the language and the choices for analytics and error reports. A section for each tool with the settings that only this tool uses follows, and then the information about the app.
-- A tool can continue its work while another screen is open, for example to receive notifications.
-- The names of the tools are product names, which no language translates.
+### Sign-in
+
+Register a [Logto native application with device flow](https://docs.logto.io/quick-starts/device-flow). Set the public build variables `DELIDEV_LOGTO_ENDPOINT` (tenant HTTPS origin) and `DELIDEV_LOGTO_APP_ID` (application ID). The native build workflow reads the shared `LOGTO_ENDPOINT` repository variable and the native `DELIDEV_LOGTO_APP_ID`. A build without a registration explains that sign-in is unavailable and still offers `sand_console` for the selected service.
+
+- `sand_status` returns the configuration state and an opaque local session ID. `sand_sign_in` sends the user code to the UI and opens the tenant verification URL in the system browser. It polls for authorization with the device code. Only one attempt can finish.
+- Request `openid`, `offline_access` and the scopes `sandcrew:use`, `sandrun:use` and `ownsand:use` for `https://sandcrew.api.delino.io`, `https://sandrun.api.delino.io` and `https://ownsand.api.delino.io` respectively. Serialize refreshes across resources and use the latest refresh token. Keep credentials in Rust process memory only.
+- `sand_sign_out` cancels a pending attempt and ends the local session. A rejected grant or API authentication failure also ends the session. Discard the workspace cache when the session changes. Browser sessions remain separate. After the app exits the user must sign in again.
 
 ### BYOA sidecar
 
@@ -99,6 +102,7 @@ Every bundle contains the license texts of the code that the app consists of. Th
 - An entry of an MPL-2.0 crate has the address of its source code on crates.io, as section 3.2 of the license requires. The build fails when an MPL-2.0 package does not come from crates.io, because then the generator does not know the address of its source code. The repository patches no crate.
 - An npm package that `patches/` changes is marked as modified.
 - When a package has no license file, the build uses the license file of its repository from `license-texts/`, if a maintainer reviewed the package, or else the standard text of Apache-2.0 or MPL-2.0, if the package offers that license. The entry names the source of the text. In all other cases, the build fails. To fix it, copy the license file of the repository to `license-texts/` without changes and add it to `upstreamTexts`. Never write a copyright notice yourself.
+- For `@bufbuild/protobuf`, include both the Apache license of the repository and the BSD notice from the header of `packages/protobuf/src/wire/varint.ts`.
 - A caller `--config` that clears `bundle.resources` or replaces it with a list removes these files, so do not distribute such a bundle.
 - Each `delidev-*` CI job checks that its bundle contains the files. The Linux job checks the AppImage and the Debian package.
 - The files do not contain the Java and Kotlin libraries of the Android host project. Add these libraries before the first Google Play release.
@@ -116,23 +120,23 @@ The [AppImage script](#build-and-test) copies system libraries, for example GTK,
 
 ### Product analytics and error reports
 
-Product analytics and error reports use the [repository defaults](repository-defaults.md#default-technology-choices): PostHog Cloud for analytics and GlitchTip for error reports. They cover every feature of the app, including the [service connections](apps-delidev-services-contract.md). `src-tauri/src/telemetry.rs` sends both.
+Product analytics and error reports use the [repository defaults](repository-defaults.md#default-technology-choices): PostHog Cloud for analytics and GlitchTip for error reports. `src-tauri/src/telemetry.rs` sends both.
 
 - When the app starts for the first time after installation, it asks the user about both. The screen has one checkbox for product analytics and one for error reports. The two choices are independent, and both checkboxes start cleared.
 - The app sends no analytics events and no error reports before the user answers. After the answer, it sends only what the user selected. The user can use the app without selecting either.
 - The user can change each choice later in the app settings, with or without a Delino account. After the user turns one off, the app stops sending it. The app keeps the choices on the device.
-- Analytics events and error reports never contain credentials, tokens, endpoint URLs, server URLs or data that the app reads from a third-party service. They can contain a service ID.
+- Analytics events and error reports never contain credentials, tokens, endpoint URLs, server URLs or workspace data.
 - The build receives the destinations in the environment variables `DELIDEV_POSTHOG_PROJECT_TOKEN`, `DELIDEV_POSTHOG_HOST` (optional, the default is `https://us.i.posthog.com`) and `DELIDEV_SENTRY_DSN`. These values are public. A build without one sends nothing to that destination, but still asks the user. The repository records no value.
 
 | Command            | Arguments                                  | Result            | Purpose                                               |
 | ------------------ | ------------------------------------------ | ----------------- | ----------------------------------------------------- |
 | `telemetry_read`   | none                                       | `TelemetryStatus` | Read the choices                                      |
 | `telemetry_update` | `changes`: `{ analytics?, errorReports? }` | `TelemetryStatus` | Change the choices                                    |
-| `telemetry_record` | `event`: `{ name, serviceId? }`            | none              | Send an analytics event when the user allows it       |
+| `telemetry_record` | `event`: `{ name }`                        | none              | Send an analytics event when the user allows it       |
 | `telemetry_report` | `error`: `{ name, frames }`                | none              | Send a defect of the frontend when the user allows it |
 
 - `TelemetryStatus`: `answered`, `analytics` and `errorReports`. The app asks again when it cannot read the stored answer. When it cannot store the answer, it shows the failure, continues without sending anything and asks again at the next start. A choice applies to every app process of the device, which reads the stored choices before it sends something. A choice to stop applies to the current process also when the app cannot store it.
-- Analytics events: `app-started`, `connection-added`, `connection-opened`, `notifications-enabled` and `sync-enabled`. An event contains the app version, the operating system, the platform, a random installation ID and, for the events of a connection, the service ID. It asks PostHog to create no person profile and to derive no place from the IP address. The installation ID exists only while the user allows analytics.
+- The only analytics event is `app-started`. It contains the app version, operating system, platform and a random installation ID. It asks PostHog to create no person profile and to derive no place from the IP address. The installation ID exists only while the user allows analytics.
 - An error report contains the class of the error, the stack frames (file name, function, line and column), the app version, the operating system and the platform. It never contains the message, because a message can contain data of a service. A panic of the Rust code sends the place in the source instead of frames. The Rust shell rejects a report with other text.
 - One process sends each defect one time and at most 10 reports. A failed delivery is not repeated, and nothing is stored for later.
 - The app sends the reports with its own HTTP client, not with the Sentry SDK. This is a deviation from the repository defaults: the SDK collects more data by default, and it has an HTTP client of its own without the certificate, proxy and redirect rules of the app.
@@ -143,7 +147,7 @@ The frontend follows the React app rules of the [localization contract](reposito
 
 ## Storage
 
-The app stores the selected language tag in the webview's `localStorage` (`delino.language`), the choices for analytics and error reports in `telemetry.json` in the Tauri application data directory and the [encrypted vault](apps-delidev-services-contract.md#vault) in the Tauri application data directory. Data of the connected services is in the Tauri application cache directory. CEF keeps its Chromium profile (cookies, cache and persisted permission decisions) in the runtime's default cache directory under the user cache directory. The desktop app keeps a downloaded update in `updates/` in its cache directory until it is installed. The CEF binary distribution is cached per machine outside the repository: `~/.cache/tauri-cef` on Linux, `~/Library/Caches/tauri-cef` on macOS and `%LOCALAPPDATA%\tauri-cef` on Windows, or `CEF_PATH` when it is set. App icons are below the Git LFS threshold of 512 KiB.
+The app stores the selected language tag in the webview's `localStorage` (`delino.language`), the choices for analytics and error reports in `telemetry.json` in the Tauri application data directory. The app leaves files of previous versions untouched. CEF keeps its Chromium profile (cookies, cache and persisted permission decisions) in the runtime's default cache directory under the user cache directory. The desktop app keeps a downloaded update in `updates/` in its cache directory until it is installed. The CEF binary distribution is cached per machine outside the repository: `~/.cache/tauri-cef` on Linux, `~/Library/Caches/tauri-cef` on macOS and `%LOCALAPPDATA%\tauri-cef` on Windows, or `CEF_PATH` when it is set. App icons are below the Git LFS threshold of 512 KiB.
 
 ## Security
 
@@ -180,7 +184,7 @@ Prerequisites:
 - macOS and Windows: CMake and Ninja, for the CEF C++ wrapper.
 - Go, for the [`byoa` sidecar](#byoa-sidecar) of `tauri dev`, `tauri build` and `tauri bundle` on desktop. See the [Go version](repository-workflow-contract.md#installation).
 - macOS 13.0 or newer to run the app. The pinned CEF runtime (`tauri-runtime-cef`, CEF 156) embeds a framework whose Mach-O minimum is macOS 13.0 on Apple Silicon and Intel, so `bundle.macOS.minimumSystemVersion` in `apps/delidev/src-tauri/tauri.conf.json` is `13.0`. Tauri otherwise defaults to `10.13`. The bundler writes the value as `LSMinimumSystemVersion` in the app's `Info.plist`, also for the app inside the disk image. When the CEF pin changes, check the `minos` of `Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework` with `xcrun vtool -show-build` and raise the declared minimum if the framework requires a newer version.
-- Optional: the [OAuth client IDs](apps-delidev-services-contract.md#oauth) and the [destinations](#product-analytics-and-error-reports) of analytics and error reports in the environment of the build. A build without them has no OAuth sign-in and sends no events.
+- Optional: the [sign-in settings](#sign-in) and the [destinations](#product-analytics-and-error-reports) of analytics and error reports in the environment of the build. A build without them has no native sign-in and sends no events.
 - About 1 GB of disk space for the CEF distribution, which the first build downloads.
 - Android: Android SDK, NDK and the Rust Android targets. iOS: macOS with Xcode and the Rust iOS targets.
 
@@ -296,15 +300,14 @@ With the first release, check that an update from one version to the next works 
 
 ## Dependencies and Integrations
 
-- npm: `@tauri-apps/api`, `delino-ui` (components and design tokens), `@tanstack/react-query` (state of the commands), `react` and `react-dom`; development: `delino-i18n` (bundled frontend runtime and translation check), `@rstest/core`, `@testing-library/*` and `happy-dom` (frontend tests), `@tauri-apps/cli`, `@rsbuild/core`, `@rsbuild/plugin-react`, `@types/*` and `typescript`, pinned in `apps/delidev/package.json`.
-- Cargo: `tauri`, `tauri-build`, `tauri-plugin-byoa` from this repository, `tauri-plugin-updater` and `tauri-runtime-cef` (desktop targets), `rustix` (macOS), `tauri-runtime-wry` (mobile targets), `serde`, `serde_json`, `tracing` and `tracing-subscriber`, and the crates of the [service connections](apps-delidev-services-contract.md#dependencies-and-integrations), in `apps/delidev/src-tauri/Cargo.toml`. Root `Cargo.lock` records the resolved versions.
+- npm: the three Sand protocol packages, Protobuf, Connect, Connect Web, Connect Query, `@tauri-apps/api`, `delino-ui` (components and design tokens), `@tanstack/react-query` (state of the commands), `react` and `react-dom`; development: `delino-i18n` (bundled frontend runtime and translation check), `@rstest/core`, `@testing-library/*` and `happy-dom` (frontend tests), `@tauri-apps/cli`, `@rsbuild/core`, `@rsbuild/plugin-react`, `@types/*` and `typescript`, pinned in `apps/delidev/package.json`.
+- Cargo: `tauri`, `tauri-build`, `tauri-plugin-byoa` from this repository, `tauri-plugin-updater` and `tauri-runtime-cef` (desktop targets), `rustix` (macOS), `tauri-runtime-wry` (mobile targets), `serde`, `serde_json`, `tracing` and `tracing-subscriber`, `tauri-plugin-opener` and the HTTP and telemetry dependencies in `apps/delidev/src-tauri/Cargo.toml`. Root `Cargo.lock` records the resolved versions.
 - The Go command `cmds/byoa`, built from the same revision as the app.
 - CEF binary distribution, downloaded by the `cef` crate build script from the CEF build server on the first build.
 - Tauri crates and packages use `Apache-2.0 OR MIT`. CEF uses a BSD license; the bundles ship its license files. The bundles also ship the [license files](#third-party-licenses) of the Rust crates, the Rust standard library and the npm packages.
 
 ## Change Triggers
 
-- Update the [service connections contract](apps-delidev-services-contract.md) when the runtime, a command or the content security policy that the feature uses changes.
 - Update [project-delidev.md](project-delidev.md) when paths, component IDs, the runtime per target or the bundle identifier change.
 - Update [repository-workflow-contract.md](repository-workflow-contract.md) when the Rust checks, Linux packages, CI selection or release steps for this app change.
 - Update [repository-environment-contract.md](repository-environment-contract.md) when the development server port or host binding changes.

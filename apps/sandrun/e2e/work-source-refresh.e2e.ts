@@ -2,10 +2,9 @@
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
-import { waitForDialogExit } from "./dialog-exit.ts";
 
 describe("first work-source setup", () => {
-  for (const mode of ["agent", "github-overview", "github-list"] as const) {
+  for (const mode of ["github-overview", "github-list"] as const) {
     for (const rejected of [false, true]) {
       test(`${mode}: ${rejected ? "rejected" : "successful"} write`, async ({
         app,
@@ -22,39 +21,14 @@ describe("first work-source setup", () => {
         ).toBeVisible();
         await app.open(`/work-source-refresh-fixture.html?mode=${mode}`);
 
-        if (mode === "agent") {
-          await screen.getByRole("button", "Create agent integration").tap();
-          const dialog = screen.getByRole(
-            "dialog",
-            "Create an agent integration",
-          );
-          await dialog
-            .getByLabel("Name", { exact: true })
-            .fill("first-integration");
-          await dialog
-            .getByLabel("Environment key", { exact: true })
-            .fill("fixture-key");
-          await dialog.getByRole("button", "Create integration").tap();
-          await expect
-            .poll(async () => (await state()).writeStarted)
-            .toBe(true);
-          await browser.keyboard.press("Escape");
-          await waitForDialogExit(browser);
-          await screen.getByRole("link", "Overview", { exact: true }).tap();
-        } else {
-          await screen.getByRole("combobox", "SandRun organization").tap();
-          await screen.getByRole("option", "Globex (admin)").tap();
-          await screen.getByRole("button", "Link installation").tap();
-          await expect
-            .poll(async () => (await state()).writeStarted)
-            .toBe(true);
-          await screen.getByRole("link", "SandRun").tap();
-          await screen.getByRole("link", "Globex Admin").tap();
-          if (mode === "github-list") {
-            await screen
-              .getByRole("link", "Integrations", { exact: true })
-              .tap();
-          }
+        await screen.getByRole("combobox", "SandRun organization").tap();
+        await screen.getByRole("option", "Globex (admin)").tap();
+        await screen.getByRole("button", "Link installation").tap();
+        await expect.poll(async () => (await state()).writeStarted).toBe(true);
+        await screen.getByRole("link", "SandRun").tap();
+        await screen.getByRole("link", "Globex Admin").tap();
+        if (mode === "github-list") {
+          await screen.getByRole("link", "Integrations", { exact: true }).tap();
         }
 
         await browser.evaluate(() => {
@@ -82,7 +56,7 @@ describe("first work-source setup", () => {
             : screen.getByRole(
                 "link",
                 rejected
-                  ? "Connect GitHub or create an agent integration"
+                  ? "Connect GitHub for Actions"
                   : "Create a runner profile",
               );
 
