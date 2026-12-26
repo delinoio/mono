@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -17,8 +16,8 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 )
 
 // credentialPolicy says which credentials an RPC accepts.
@@ -103,7 +102,7 @@ func clientAddr(ctx context.Context) string {
 
 // Interceptors returns the logging, metering and authentication
 // interceptors in the order that handlers must apply them.
-func (s *Service) Interceptors(authn *Authenticator, mode config.ClientAddressMode) []connect.Interceptor {
+func (s *Service) Interceptors(authn *Authenticator, mode clientaddr.Mode) []connect.Interceptor {
 	return []connect.Interceptor{
 		&logInterceptor{logger: s.Logger, now: s.Now, addressMode: mode},
 		&meterInterceptor{s: s},
@@ -111,40 +110,10 @@ func (s *Service) Interceptors(authn *Authenticator, mode config.ClientAddressMo
 	}
 }
 
-// ClientAddress returns the client address of a request for the mode, or ""
-// when the request has none, in which case the per-client rate limits do not
-// apply. Verified proxy mode uses only the last entry of the last
-// X-Forwarded-For header, which is the one that the Caddy reverse proxy
-// appends, and never falls back to the TCP peer (the proxy itself). Direct
-// mode uses the TCP peer and ignores forwarded headers. Any other mode,
-// including the zero value, gives no address.
-func ClientAddress(peerAddr string, header http.Header, mode config.ClientAddressMode) string {
-	switch mode {
-	case config.ClientAddressVerifiedProxy:
-		values := header.Values("X-Forwarded-For")
-		if len(values) == 0 {
-			return ""
-		}
-		parts := strings.Split(values[len(values)-1], ",")
-		if last := strings.TrimSpace(parts[len(parts)-1]); net.ParseIP(last) != nil {
-			return last
-		}
-		return ""
-	case config.ClientAddressDirect:
-		host, _, err := net.SplitHostPort(peerAddr)
-		if err != nil {
-			return ""
-		}
-		return host
-	default:
-		return ""
-	}
-}
-
 type logInterceptor struct {
 	logger      *slog.Logger
 	now         func() time.Time
-	addressMode config.ClientAddressMode
+	addressMode clientaddr.Mode
 }
 
 // start returns ctx with the RPC's log fields. The relay request gate starts
@@ -157,7 +126,7 @@ func (l *logInterceptor) start(ctx context.Context, peer connect.Peer, header ht
 		info.mu.Unlock()
 		return ctx, info
 	}
-	info := &rpcInfo{requestID: newID(), clientAddr: ClientAddress(peer.Addr, header, l.addressMode)}
+	info := &rpcInfo{requestID: newID(), clientAddr: l.addressMode.Address(peer.Addr, header)}
 	return context.WithValue(ctx, rpcInfoKey{}, info), info
 }
 

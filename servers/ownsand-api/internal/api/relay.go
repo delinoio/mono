@@ -19,10 +19,10 @@ import (
 	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/relay"
 )
@@ -289,7 +289,7 @@ func WithRelayResponseController(next http.Handler) http.Handler {
 // The checks that need request fields (organization, sandbox, kind and
 // operation ID against the grant) stay in begin, after Connect decoded the
 // request.
-func (p *DataPlane) RelayGate(authn *Authenticator, mode config.ClientAddressMode) connect.RequestGateFunc {
+func (p *DataPlane) RelayGate(authn *Authenticator, mode clientaddr.Mode) connect.RequestGateFunc {
 	logs := &logInterceptor{logger: p.S.Logger, now: p.S.Now, addressMode: mode}
 	auths := &authInterceptor{authn: authn}
 	return func(ctx context.Context, spec connect.Spec, peer connect.Peer, header http.Header) (context.Context, error) {

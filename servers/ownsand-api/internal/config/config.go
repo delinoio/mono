@@ -17,6 +17,7 @@ import (
 
 	pionstun "github.com/pion/stun/v3"
 
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/weborigin"
 )
@@ -93,39 +94,6 @@ const (
 	// minNonceKeySize is the smallest accepted nonce key.
 	minNonceKeySize = 32
 )
-
-// ClientAddressMode selects where the client address of a request comes
-// from. The address keys the per-client rate limits. The mode is resolved
-// once at startup by Load.
-type ClientAddressMode string
-
-const (
-	// ClientAddressNone gives requests no client address, so the per-client
-	// rate limits do not apply. It is the default: behind a reverse proxy
-	// that is not verified, the TCP peer is the proxy and would put every
-	// caller in one bucket.
-	ClientAddressNone ClientAddressMode = "none"
-	// ClientAddressDirect uses the TCP peer address and ignores forwarded
-	// headers. Use it only when callers connect to the server directly.
-	ClientAddressDirect ClientAddressMode = "direct"
-	// ClientAddressVerifiedProxy uses the last entry of the last
-	// X-Forwarded-For header, which is the value that the verified Caddy
-	// reverse proxy appends.
-	ClientAddressVerifiedProxy ClientAddressMode = "verified_proxy"
-)
-
-// ResolveClientAddressMode returns the client address mode for the two
-// settings. The verified proxy takes precedence over direct connections.
-func ResolveClientAddressMode(trustProxy, allowDirect bool) ClientAddressMode {
-	switch {
-	case trustProxy:
-		return ClientAddressVerifiedProxy
-	case allowDirect:
-		return ClientAddressDirect
-	default:
-		return ClientAddressNone
-	}
-}
 
 // asciiLower returns value with only the ASCII letters A-Z converted to lower
 // case. It deliberately does not use strings.ToLower, which applies Unicode
@@ -227,7 +195,7 @@ type Config struct {
 	// connections, such as development and tests.
 	AllowDirectClientAddress bool
 	// ClientAddressMode is the mode that the two settings above resolve to.
-	ClientAddressMode ClientAddressMode
+	ClientAddressMode clientaddr.Mode
 
 	// AllowTestRuntimePlacement lets creates use devices that run the
 	// nonisolating process test runtime. Only a test stack sets it.
@@ -379,7 +347,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 		cfg.AllowDirectClientAddress = b
 	}
-	cfg.ClientAddressMode = ResolveClientAddressMode(cfg.TrustProxyClientAddress, cfg.AllowDirectClientAddress)
+	cfg.ClientAddressMode = clientaddr.Resolve(cfg.TrustProxyClientAddress, cfg.AllowDirectClientAddress)
 	if v := get(EnvAllowTestRuntime); v != "" {
 		b, err := strconv.ParseBool(v)
 		if err != nil {

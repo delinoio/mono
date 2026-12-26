@@ -14,7 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 )
 
 // codeTestCases are shared by the classifier test and the interceptor test.
@@ -70,7 +70,7 @@ func TestRPCLogCodeMatchesReturnedStatus(t *testing.T) {
 			l := &logInterceptor{
 				logger:      slog.New(slog.NewJSONHandler(&logs, nil)),
 				now:         time.Now,
-				addressMode: config.ClientAddressDirect,
+				addressMode: clientaddr.ModeDirect,
 			}
 			next := func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) { return nil, test.err }
 			_, err := l.WrapUnary(next)(t.Context(), connect.NewRequest(&struct{}{}))

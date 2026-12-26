@@ -36,8 +36,8 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/lease"
@@ -61,7 +61,7 @@ type Options struct {
 	CORSOrigins []string
 	// ClientAddressMode selects the source of the client address for rate
 	// limits. The zero value gives requests no client address.
-	ClientAddressMode config.ClientAddressMode
+	ClientAddressMode clientaddr.Mode
 
 	DisplayNames api.DisplayNameSource
 	// Limits overrides the default rate limits (tests).

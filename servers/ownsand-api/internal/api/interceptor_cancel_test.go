@@ -20,9 +20,9 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 )
 
 const cancelTestAudience = "https://ownsand.api.delino.io"
@@ -125,7 +125,7 @@ func newCancelFixture(t *testing.T) cancelFixture {
 	logs := &codeLog{}
 	svc := &api.Service{Logger: slog.New(logs), Now: time.Now}
 	return cancelFixture{
-		interceptors: svc.Interceptors(&api.Authenticator{Service: svc, Logto: validator}, config.ClientAddressDirect),
+		interceptors: svc.Interceptors(&api.Authenticator{Service: svc, Logto: validator}, clientaddr.ModeDirect),
 		token:        token,
 		arrived:      seen,
 		release:      release,

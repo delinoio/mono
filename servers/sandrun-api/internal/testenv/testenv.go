@@ -26,13 +26,13 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
@@ -273,7 +273,7 @@ func start(t testing.TB, database *db.DB, clock *Clock, key secrets.Key, opts []
 		Secrets: keyring,
 		Limits:  &limits,
 		// Tests connect to the server directly, so the TCP peer is the client.
-		ClientAddressMode: config.ClientAddressDirect,
+		ClientAddressMode: clientaddr.ModeDirect,
 	}
 	for _, opt := range opts {
 		opt(&o)

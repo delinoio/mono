@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 )
 
 func testKey(t *testing.T) string {
@@ -74,7 +76,7 @@ func TestDefaults(t *testing.T) {
 	if !slices.Equal(cfg.CORSOrigins, []string{"https://sandrun.delino.io"}) {
 		t.Fatalf("cors = %v", cfg.CORSOrigins)
 	}
-	if cfg.ClientAddressMode != ClientAddressNone || cfg.MetricsAddr != "" {
+	if cfg.ClientAddressMode != clientaddr.ModeNone || cfg.MetricsAddr != "" {
 		t.Fatalf("mode = %q metrics = %q", cfg.ClientAddressMode, cfg.MetricsAddr)
 	}
 	if cfg.SecretKeys == nil || cfg.SecretKeys.PrimaryKeyID() != "k1" {
@@ -183,14 +185,14 @@ func TestOverrides(t *testing.T) {
 	if cfg.OwnSandAPIOrigin != "http://127.0.0.1:18300" {
 		t.Fatalf("origin = %q", cfg.OwnSandAPIOrigin)
 	}
-	if cfg.ClientAddressMode != ClientAddressVerifiedProxy {
+	if cfg.ClientAddressMode != clientaddr.ModeVerifiedProxy {
 		t.Fatalf("mode = %q", cfg.ClientAddressMode)
 	}
 	if strings.Join(cfg.SecretKeys.KeyIDs(), ",") != "new,old" {
 		t.Fatalf("keys = %v", cfg.SecretKeys.KeyIDs())
 	}
 	delete(env, EnvTrustProxyClientAddress)
-	if cfg, err = Load(lookup(env)); err != nil || cfg.ClientAddressMode != ClientAddressDirect {
+	if cfg, err = Load(lookup(env)); err != nil || cfg.ClientAddressMode != clientaddr.ModeDirect {
 		t.Fatalf("direct mode = %q, %v", cfg.ClientAddressMode, err)
 	}
 }

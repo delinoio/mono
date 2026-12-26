@@ -22,11 +22,11 @@ import (
 
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -1479,7 +1479,7 @@ func TestChallengeRateLimit(t *testing.T) {
 // refills one token per second on the test clock and generous per-device and
 // per-prefix limits, so only the shared per-client bucket can reject.
 func clientBucketLimits(o *app.Options) {
-	o.ClientAddressMode = config.ClientAddressVerifiedProxy
+	o.ClientAddressMode = clientaddr.ModeVerifiedProxy
 	o.Limits = &api.Limits{
 		PerDevice: ratelimit.New(1000, 1000, o.Now),
 		PerPrefix: ratelimit.New(1000, 1000, o.Now),
@@ -1652,7 +1652,7 @@ func errorsAs(err error, target **connect.Error) bool { return errors.As(err, ta
 // addressBurstLimits returns limits with a one-token client bucket and
 // generous per-device and per-prefix limits, so only the per-client bucket can
 // reject, and a per-device challenge budget of two.
-func addressBurstLimits(mode config.ClientAddressMode) func(*app.Options) {
+func addressBurstLimits(mode clientaddr.Mode) func(*app.Options) {
 	return func(o *app.Options) {
 		o.ClientAddressMode = mode
 		o.Limits = &api.Limits{
@@ -1676,20 +1676,20 @@ func TestClientAddressModes(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name            string
-		mode            config.ClientAddressMode
+		mode            clientaddr.Mode
 		firstForwarded  string
 		secondForwarded string
 		// limited reports whether the second request from the same peer is
 		// rejected by the client bucket.
 		limited bool
 	}{
-		{"none ignores the peer", config.ClientAddressNone, "", "", false},
-		{"none ignores forwarded headers", config.ClientAddressNone, "203.0.113.9", "203.0.113.9", false},
-		{"direct uses the peer", config.ClientAddressDirect, "", "", true},
-		{"direct ignores forwarded headers", config.ClientAddressDirect, "203.0.113.9", "203.0.113.10", true},
-		{"verified proxy uses the forwarded address", config.ClientAddressVerifiedProxy, "203.0.113.9", "203.0.113.9", true},
-		{"verified proxy without the header has no address", config.ClientAddressVerifiedProxy, "", "", false},
-		{"verified proxy with an invalid final value has no address", config.ClientAddressVerifiedProxy, "203.0.113.9, not-an-ip", "203.0.113.9, not-an-ip", false},
+		{"none ignores the peer", clientaddr.ModeNone, "", "", false},
+		{"none ignores forwarded headers", clientaddr.ModeNone, "203.0.113.9", "203.0.113.9", false},
+		{"direct uses the peer", clientaddr.ModeDirect, "", "", true},
+		{"direct ignores forwarded headers", clientaddr.ModeDirect, "203.0.113.9", "203.0.113.10", true},
+		{"verified proxy uses the forwarded address", clientaddr.ModeVerifiedProxy, "203.0.113.9", "203.0.113.9", true},
+		{"verified proxy without the header has no address", clientaddr.ModeVerifiedProxy, "", "", false},
+		{"verified proxy with an invalid final value has no address", clientaddr.ModeVerifiedProxy, "203.0.113.9, not-an-ip", "203.0.113.9, not-an-ip", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := testenv.New(t, addressBurstLimits(tc.mode))
@@ -1720,7 +1720,7 @@ func TestClientAddressModes(t *testing.T) {
 // still applies when requests have no client address.
 func TestChallengeLimitWithoutClientAddress(t *testing.T) {
 	t.Parallel()
-	env := testenv.New(t, addressBurstLimits(config.ClientAddressNone))
+	env := testenv.New(t, addressBurstLimits(clientaddr.ModeNone))
 	ctx := context.Background()
 	id, _ := uuidv7.NewString()
 	agent := env.Clients("").Agent
