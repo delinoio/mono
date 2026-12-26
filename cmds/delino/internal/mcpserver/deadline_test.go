@@ -634,17 +634,17 @@ func TestAwaitToolOutcomeBufferedResult(t *testing.T) {
 	created := sessionResult{Session: Session{SessionID: "test-session", State: "QUEUED"}}
 	for _, tc := range []struct {
 		name string
-		// ended derives the context of the call, which has ended, and the
-		// caller context from the tool deadline.
-		ended      func(completed time.Time) (ctx, caller context.Context, cancel context.CancelFunc)
+		// ended returns the context of the call, which has ended, and the
+		// caller context. Their deadlines are relative to now.
+		ended      func(now time.Time) (ctx, caller context.Context, cancel context.CancelFunc)
 		completion func(now time.Time) time.Time
 		wantResult bool
 		wantErr    string
 	}{
 		{
 			name: "tool deadline",
-			ended: func(time.Time) (context.Context, context.Context, context.CancelFunc) {
-				ctx, cancel := context.WithDeadlineCause(t.Context(), time.Now().Add(-time.Millisecond), errToolDeadline)
+			ended: func(now time.Time) (context.Context, context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithDeadlineCause(t.Context(), now.Add(-time.Millisecond), errToolDeadline)
 				return ctx, t.Context(), cancel
 			},
 			completion: func(now time.Time) time.Time { return now.Add(-10 * time.Millisecond) },
@@ -652,9 +652,9 @@ func TestAwaitToolOutcomeBufferedResult(t *testing.T) {
 		},
 		{
 			name: "earlier caller deadline with a timely result",
-			ended: func(time.Time) (context.Context, context.Context, context.CancelFunc) {
-				caller, cancelCaller := context.WithDeadline(t.Context(), time.Now().Add(-time.Millisecond))
-				ctx, cancel := context.WithDeadlineCause(caller, time.Now().Add(time.Hour), errToolDeadline)
+			ended: func(now time.Time) (context.Context, context.Context, context.CancelFunc) {
+				caller, cancelCaller := context.WithDeadline(t.Context(), now.Add(-time.Millisecond))
+				ctx, cancel := context.WithDeadlineCause(caller, now.Add(time.Hour), errToolDeadline)
 				return ctx, caller, func() { cancel(); cancelCaller() }
 			},
 			completion: func(now time.Time) time.Time { return now.Add(-10 * time.Millisecond) },
@@ -662,9 +662,9 @@ func TestAwaitToolOutcomeBufferedResult(t *testing.T) {
 		},
 		{
 			name: "earlier caller deadline with a late result",
-			ended: func(time.Time) (context.Context, context.Context, context.CancelFunc) {
-				caller, cancelCaller := context.WithDeadline(t.Context(), time.Now().Add(-time.Millisecond))
-				ctx, cancel := context.WithDeadlineCause(caller, time.Now().Add(time.Hour), errToolDeadline)
+			ended: func(now time.Time) (context.Context, context.Context, context.CancelFunc) {
+				caller, cancelCaller := context.WithDeadline(t.Context(), now.Add(-time.Millisecond))
+				ctx, cancel := context.WithDeadlineCause(caller, now.Add(time.Hour), errToolDeadline)
 				return ctx, caller, func() { cancel(); cancelCaller() }
 			},
 			completion: func(now time.Time) time.Time { return now.Add(time.Millisecond) },
@@ -672,10 +672,10 @@ func TestAwaitToolOutcomeBufferedResult(t *testing.T) {
 		},
 		{
 			name: "caller cancellation",
-			ended: func(time.Time) (context.Context, context.Context, context.CancelFunc) {
+			ended: func(now time.Time) (context.Context, context.Context, context.CancelFunc) {
 				caller, cancelCaller := context.WithCancel(t.Context())
 				cancelCaller()
-				ctx, cancel := context.WithDeadlineCause(caller, time.Now().Add(time.Hour), errToolDeadline)
+				ctx, cancel := context.WithDeadlineCause(caller, now.Add(time.Hour), errToolDeadline)
 				return ctx, caller, cancel
 			},
 			completion: func(now time.Time) time.Time { return now.Add(-10 * time.Millisecond) },
@@ -685,9 +685,13 @@ func TestAwaitToolOutcomeBufferedResult(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			for range 200 {
-				ctx, caller, cancel := tc.ended(time.Now())
+				// The completion time and the deadlines come from one
+				// reading of the clock: a pause between two readings would
+				// move a timely result past the caller deadline.
+				now := time.Now()
+				ctx, caller, cancel := tc.ended(now)
 				done := make(chan toolOutcome[sessionResult], 1)
-				done <- toolOutcome[sessionResult]{output: created, completed: tc.completion(time.Now())}
+				done <- toolOutcome[sessionResult]{output: created, completed: tc.completion(now)}
 				_, res, err := awaitToolOutcome(ctx, caller, done, &toolDeadlineHandoff{ch: make(chan struct{})})
 				cancel()
 				switch {
