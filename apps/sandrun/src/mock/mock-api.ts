@@ -1860,7 +1860,7 @@ export function createMockTransport(
             other.link?.ownsandOrganizationId === ownsandOrganizationId
           )
             throw new ConnectError(
-              "another SandRun organization links this OwnSand organization",
+              "this OwnSand organization is already linked to another SandRun organization",
               Code.AlreadyExists,
             );
         }

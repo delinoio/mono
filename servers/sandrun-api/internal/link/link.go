@@ -591,7 +591,7 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 				ON CONFLICT (organization_id) DO NOTHING`,
 				c.OrganizationID, ownsandOrg, active, sealed.KeyID, sealed.Ciphertext, now, api.NewID(), revision)
 			if db.IsUniqueViolation(err) {
-				return api.ErrAlreadyExists("another SandRun organization links this OwnSand organization")
+				return api.ErrAlreadyExists("this OwnSand organization is already linked to another SandRun organization")
 			}
 			if err != nil {
 				return err
@@ -609,7 +609,7 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 				WHERE ownsand_links.ownsand_organization_id = EXCLUDED.ownsand_organization_id AND NOT ownsand_links.removing`,
 				c.OrganizationID, ownsandOrg, active, sealed.KeyID, sealed.Ciphertext, now, api.NewID(), revision)
 			if db.IsUniqueViolation(err) {
-				return api.ErrAlreadyExists("another SandRun organization links this OwnSand organization")
+				return api.ErrAlreadyExists("this OwnSand organization is already linked to another SandRun organization")
 			}
 			if err != nil {
 				return err

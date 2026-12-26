@@ -173,7 +173,7 @@ func (h *BillingAccountHandler) CreateInvitation(ctx context.Context, req *conne
 			return err
 		}
 		if pending {
-			return alreadyExists("a pending invitation for this email address exists")
+			return alreadyExists("a pending invitation for this email address already exists")
 		}
 		if err := h.enforceInvitationRate(ctx, tx, accountID, userID, key, now); err != nil {
 			return err

@@ -309,7 +309,7 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	}
 	freeGiB := caps.GetFreeDiskBytes()>>30 - d.reservedDiskGiB()
 	if req.DiskGiB > freeGiB {
-		return Transient, "the device has not enough free disk"
+		return Transient, "the device does not have enough free disk space"
 	}
 	if req.GuestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
 		if alloc.GetMacosGuestCount() >= MaxMacOSGuests {
