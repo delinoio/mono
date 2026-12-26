@@ -1,6 +1,6 @@
 # React-Komponenten
 
-Das Paket `@delino/byoa-react` enthält zwei vollständige Komponenten: `AgentSetup` listet die Agenten auf und führt den Benutzer durch die Einrichtung eines einsatzbereiten Agenten. `RunView` zeigt einen Lauf an. Beide benötigen `ByoaProvider`.
+Das Paket `@delino/byoa-react` enthält zwei vollständige Komponenten: `AgentSetup` listet die Agenten auf und führt den Benutzer durch die Einrichtung eines einsatzbereiten Agenten. `RunView` zeigt eine Ausführung an. Beide benötigen `ByoaProvider`.
 
 ## Installation
 
@@ -8,7 +8,7 @@ Das Paket `@delino/byoa-react` enthält zwei vollständige Komponenten: `AgentSe
 npm install @delino/byoa-react
 ```
 
-Das Paket benötigt React 19. Es ist nicht von Tauri abhängig. Sie übergeben ihm eine Verbindung, zum Beispiel `createTauriTransport()` aus `@delino/byoa-tauri`.
+Das Paket benötigt React 19 und ist nicht von Tauri abhängig. Sie übergeben ihm eine Verbindung, zum Beispiel `createTauriTransport()` aus `@delino/byoa-tauri`.
 
 Importieren Sie die Stile einmalig:
 
@@ -81,29 +81,29 @@ export function AgentSettings() {
 | --------------- | -------------------------- | ------------------------------------------------------------------------------------------ |
 | `value`         | `AgentId`                  | Der ausgewählte Agent. Ohne diese Eigenschaft verwaltet die Komponente die Auswahl selbst. |
 | `defaultValue`  | `AgentId`                  | Die anfängliche Auswahl, wenn Sie `value` nicht festlegen.                                 |
-| `onValueChange` | `(agent: AgentId) => void` | Der Benutzer hat einen Agenten ausgewählt.                                                 |
+| `onValueChange` | `(agent: AgentId) => void` | Wird aufgerufen, wenn der Benutzer einen Agenten auswählt.                                 |
 | `className`     | `string`                   | Eine zusätzliche Klasse für das Stammelement.                                              |
 
 `AgentId` ist ein Enum mit den Werten `CODEX`, `CLAUDE_CODE`, `GROK`, `ANTIGRAVITY` und `OPENCODE`. BYOA speichert die Auswahl nicht. Wenn ein ausgewählter Agent nicht mehr einsatzbereit ist, bleibt `value` unverändert, aber die Komponente zeigt kein ausgewähltes Optionsfeld mehr an.
 
 ### Was der Benutzer sieht
 
-| Status des Agenten | Text                                                                          | Bedienelemente                                                                                            |
-| ------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Einsatzbereit      | Tarif und Konto, `Subscription`, `API key` oder `Ready`                       | Das Optionsfeld. **Abmelden** für Codex, Grok und Antigravity.                                            |
-| Nicht installiert  | Nicht installiert                                                             | **Einrichten** zeigt den Installationsbefehl sowie **Kopieren** und **Erneut prüfen** an.                 |
-| Veraltet           | Version 0.150.0 ist zu alt. Aktualisieren Sie auf Version 0.160.0 oder höher. | **Aktualisieren** zeigt den Aktualisierungsbefehl an.                                                     |
-| Abgemeldet         | Nicht angemeldet                                                              | **Anmelden** startet die Anmeldung. Bei Claude Code wird der Befehl `claude auth login` angezeigt.        |
-| Anmeldung läuft    | Warten auf Ihre Anmeldung                                                     | **Anmeldeseite öffnen**, **Abbrechen** und bei einer Anmeldung mit Code der Code sowie **Code kopieren**. |
-| Unbekannt          | Der Anmeldestatus ist unbekannt                                               | Keine. **Erneut prüfen** oben in der Liste fragt den Status erneut ab.                                    |
+| Status des Agenten | Text                                                    | Bedienelemente                                                                                   |
+| ------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Einsatzbereit      | Tarif und Konto, `Subscription`, `API key` oder `Ready` | Das Optionsfeld. **Log out** für Codex, Grok und Antigravity.                                    |
+| Nicht installiert  | Not installed                                           | **Set up** zeigt den Installationsbefehl sowie **Copy** und **Check again** an.                  |
+| Veraltet           | Version 0.150.0 is too old. Update to 0.160.0 or later. | **Update** zeigt den Aktualisierungsbefehl an.                                                   |
+| Abgemeldet         | Not logged in                                           | **Log in** startet die Anmeldung. Bei Claude Code wird der Befehl `claude auth login` angezeigt. |
+| Anmeldung läuft    | Waiting for your login                                  | **Open login page**, **Cancel** und bei einer Anmeldung mit Code der Code sowie **Copy code**.   |
+| Unbekannt          | The login state is unknown                              | Keine. **Check again** oben in der Liste fragt den Status erneut ab.                             |
 
-- **Abmelden** weist zunächst darauf hin, dass die Abmeldung auch für das Terminal und andere Anwendungen gilt. Der Benutzer muss die Abmeldung bestätigen oder **Angemeldet bleiben** auswählen.
-- Die Komponente aktualisiert sich nicht automatisch, wenn der Benutzer einen Agenten installiert oder sich über ein Terminal bei ihm anmeldet. Der Benutzer wählt dazu **Erneut prüfen** aus.
-- Wenn bei `byoa` selbst ein Problem auftritt, zeigt die Komponente anstelle der Liste das Problem an: **BYOA ist nicht installiert**, **BYOA muss aktualisiert werden** oder **BYOA wurde beendet**.
+- **Log out** weist zunächst darauf hin, dass die Abmeldung auch für das Terminal und andere Anwendungen gilt. Der Benutzer muss die Abmeldung bestätigen oder **Keep me logged in** auswählen.
+- Die Komponente aktualisiert sich nicht automatisch, wenn der Benutzer einen Agenten installiert oder sich über ein Terminal bei ihm anmeldet. Der Benutzer muss dazu **Check again** auswählen.
+- Wenn bei `byoa` selbst ein Problem auftritt, zeigt die Komponente anstelle der Liste das Problem an: **BYOA is not installed**, **BYOA needs an update** oder **BYOA stopped**.
 
 ## RunView
 
-`RunView` zeigt einen einzelnen Lauf an. Vor dem ersten Lauf wird nichts angezeigt. Ihre Anwendung stellt das Eingabefeld für den Prompt bereit und startet den Lauf mit dem Hook `useRun`.
+`RunView` zeigt eine einzelne Ausführung an. Vor der ersten Ausführung wird nichts angezeigt. Ihre Anwendung stellt das Eingabefeld für den Prompt bereit und startet die Ausführung mit dem Hook `useRun`.
 
 ```tsx
 import { type AgentId, RunView, useRun } from "@delino/byoa-react";
@@ -144,10 +144,10 @@ export function Explain({
 
 Die Komponente zeigt folgende Elemente an:
 
-- Den Text des Agenten und seine Überlegungen im eingeklappten Abschnitt **Überlegungen**.
+- Den Text des Agenten und seine Überlegungen im eingeklappten Abschnitt **Reasoning**.
 - Jeden Werkzeugaufruf mit Status, Änderungen und Ausgabe. Pfade innerhalb des Arbeitsverzeichnisses werden relativ angegeben.
 - Jede offene Berechtigungsanfrage mit dem Befehl oder den Dateien, den Änderungen, der Begründung und den vom Agenten angebotenen Optionen. Nach der Beantwortung verschwindet die Anfrage.
-- Den Status des Laufs, eine Erklärung bei einem fehlgeschlagenen Lauf und die Schaltfläche **Stoppen**, solange der Lauf aktiv ist.
+- Den Status der Ausführung, eine Erklärung bei einer fehlgeschlagenen Ausführung und die Schaltfläche **Stop**, solange die Ausführung aktiv ist.
 
 **Warnung:** Der Text eines Agenten ist nicht vertrauenswürdig. Er kann Inhalte aus Dateien und Webseiten enthalten. Wenn Sie `renderMessage` mit Markdown verwenden, lassen Sie kein unverarbeitetes HTML zu oder bereinigen Sie das Ergebnis.
 
@@ -155,7 +155,7 @@ Die Komponente zeigt folgende Elemente an:
 
 - Mit den Pfeiltasten wechseln Sie zwischen den Agenten, da native Optionsfelder verwendet werden.
 - Ein Screenreader gibt jede Statusänderung bekannt.
-- Eine neue Berechtigungsanfrage verschiebt den Fokus nicht. Wenn ein fokussiertes Bedienelement verschwindet, wechselt der Fokus zu seiner Zeile oder zum Lauf.
+- Eine neue Berechtigungsanfrage verschiebt den Fokus nicht. Wenn ein fokussiertes Bedienelement verschwindet, wechselt der Fokus zu seiner Zeile oder zur Ausführung.
 - Die Standardstile bieten sowohl im hellen als auch im dunklen Modus einen Textkontrast von mindestens 4,5:1.
 
 ## Nächste Schritte

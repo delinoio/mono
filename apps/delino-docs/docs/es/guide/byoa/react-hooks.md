@@ -39,7 +39,7 @@ export function AgentSummary() {
 | `error`      | `ByoaError \| undefined`            | El error de la última comprobación.                                                  |
 | `refresh`    | `() => void`                        | Vuelve a consultar los agentes. También vuelve a abrir la conexión si se ha cerrado. |
 
-BYOA no notifica los cambios automáticamente. Llama a `refresh` después de que el usuario instale un agente o inicie sesión en él desde un terminal.
+BYOA no notifica los cambios automáticamente. Llama a `refresh` después de que el usuario instale un agente o inicie sesión en él desde una terminal.
 
 `ConnectionStatus` tiene los siguientes valores:
 
@@ -282,4 +282,4 @@ En [Solución de problemas](/es/guide/byoa/troubleshooting#error-codes) se enume
 ## Próximos pasos
 
 - [Ejecuciones y permisos](/es/guide/byoa/runs) describe cómo se comportan las ejecuciones.
-- [Estilos y textos](/es/guide/byoa/customization) describe los componentes sin estilos, que ya conectan estos hooks con marcado accesible.
+- [Estilos y texto](/es/guide/byoa/customization) describe los componentes sin estilos, que ya conectan estos hooks con marcado accesible.

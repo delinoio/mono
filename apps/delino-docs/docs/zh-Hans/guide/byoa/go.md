@@ -119,5 +119,5 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 
 ## 后续步骤
 
-- [运行和权限](/zh-Hans/guide/byoa/runs)介绍了一次运行的行为。
+- [运行与权限](/zh-Hans/guide/byoa/runs)介绍了一次运行的行为。
 - [协议和传输](/zh-Hans/guide/byoa/protocol)介绍了各类事件。

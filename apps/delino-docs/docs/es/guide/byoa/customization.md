@@ -84,7 +84,7 @@ export function GermanSetup() {
 
 El tipo `Messages` de TypeScript enumera todas las entradas. Mantén el objeto `messages` fuera del componente.
 
-Las etiquetas de las opciones de permiso, como **Permitir una vez**, no están en `messages`. Proceden de `byoa` o del agente. Para traducirlas, renderiza las opciones por tu cuenta y elige un texto según el valor de `option.kind`: `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` o `REJECT_ALWAYS`. Conserva la etiqueta original de `ALLOW_ALWAYS`, ya que puede describir lo que se permite.
+Las etiquetas de las opciones de permiso, como **Allow once**, no están en `messages`. Proceden de `byoa` o del agente. Para traducirlas, renderiza las opciones por tu cuenta y elige un texto según el valor de `option.kind`: `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` o `REJECT_ALWAYS`. Conserva la etiqueta original de `ALLOW_ALWAYS`, ya que puede describir lo que se permite.
 
 ## Componentes sin estilos
 
@@ -152,7 +152,7 @@ Un componente no renderiza nada cuando no tiene ninguna función en el estado ac
 | `Login.LoginError`                                              | El error del último inicio o cierre de sesión.                                                                        |
 | `Login.Logout`, `Login.LogoutHint`                              | El cierre de sesión. Muestra la indicación antes de que el usuario pueda pulsar el botón.                             |
 | `Login.CopyButton`                                              | Copia el valor de la propiedad `text`.                                                                                |
-| `Setup.InstallGuide`                                            | Contiene el siguiente comando que se debe ejecutar en un terminal: instalar, actualizar o iniciar sesión.             |
+| `Setup.InstallGuide`                                            | Contiene el siguiente comando que se debe ejecutar en una terminal: instalar, actualizar o iniciar sesión.            |
 | `Setup.Hint`, `Setup.Command`, `Setup.CopyCommand`              | Las partes de la guía.                                                                                                |
 | `Setup.Refresh`                                                 | Vuelve a consultar los agentes.                                                                                       |
 | `Setup.useCommandProblem()`                                     | El título, el texto y el comando para un problema del propio `byoa`.                                                  |
@@ -186,7 +186,7 @@ export const StopButton = () => (
 );
 ```
 
-Tus propiedades tienen prioridad. Tu controlador de eventos se ejecuta primero. Si llama a `preventDefault()`, el componente no realiza su propia acción.
+Tus propiedades tienen prioridad y tu controlador de eventos se ejecuta primero. Si llama a `preventDefault()`, el componente no realiza su propia acción.
 
 ### Aplicar estilos según el estado
 
@@ -202,5 +202,5 @@ Los componentes tienen el atributo `data-state` para que puedas usar selectores 
 
 ## Siguientes pasos
 
-- [Hooks de React](/es/guide/byoa/react-hooks) proporciona el mismo estado en forma de valores simples.
+- [Hooks de React](/es/guide/byoa/react-hooks) proporcionan el mismo estado en forma de valores simples.
 - [Ejecuciones y permisos](/es/guide/byoa/runs) describe lo que debe mostrar una solicitud de permiso.

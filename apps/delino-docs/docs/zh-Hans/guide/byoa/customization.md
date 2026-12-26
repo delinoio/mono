@@ -84,7 +84,7 @@ export function GermanSetup() {
 
 TypeScript 类型 `Messages` 列出了所有条目。请在组件外部定义 `messages` 对象。
 
-权限选项的标签（例如**允许一次**）不在 `messages` 中。这些标签来自 `byoa` 或智能体。要翻译这些标签，请自行渲染选项，并根据 `option.kind` 的值选择文本：`ALLOW_ONCE`、`ALLOW_ALWAYS`、`REJECT_ONCE` 或 `REJECT_ALWAYS`。请保留 `ALLOW_ALWAYS` 的原始标签，因为它可能会说明允许执行的操作。
+权限选项的标签（例如 **Allow once**）不在 `messages` 中。这些标签来自 `byoa` 或智能体。要翻译这些标签，请自行渲染选项，并根据 `option.kind` 的值选择文本：`ALLOW_ONCE`、`ALLOW_ALWAYS`、`REJECT_ONCE` 或 `REJECT_ALWAYS`。请保留 `ALLOW_ALWAYS` 的原始标签，因为它可能会说明允许执行的操作。
 
 ## 无样式组件
 
@@ -137,7 +137,7 @@ export function AgentCards() {
 }
 ```
 
-如果组件在当前状态下没有作用，就不会渲染任何内容。例如，`Login.DeviceCode` 仅在使用代码登录时可见。
+如果组件在当前状态下没有作用，就不会渲染任何内容。例如，`Login.DeviceCode` 仅在使用验证码登录时可见。
 
 ### 组件
 
@@ -147,7 +147,7 @@ export function AgentCards() {
 | `Agent.Root`                                                    | 表示一个智能体。其中的 `Agent`、`Login` 和 `Setup` 组件都使用该智能体。                                 |
 | `Agent.Radio`、`Agent.Name`、`Agent.Status`                     | 智能体的选择控件、名称和状态。                                                                          |
 | `Login.Trigger`                                                 | 启动登录流程。通过 `method` 属性选择登录方式。                                                          |
-| `Login.Hint`、`Login.DeviceCode`                                | 用户当前需要执行的操作和登录代码。                                                                      |
+| `Login.Hint`、`Login.DeviceCode`                                | 用户当前需要执行的操作和验证码。                                                                        |
 | `Login.OpenPage`、`Login.CopyCode`、`Login.Cancel`              | 登录过程中可用的控件。                                                                                  |
 | `Login.LoginError`                                              | 上次登录或退出登录时的错误。                                                                            |
 | `Login.Logout`、`Login.LogoutHint`                              | 退出登录。请在用户可以点击按钮之前显示提示。                                                            |
@@ -186,7 +186,7 @@ export const StopButton = () => (
 );
 ```
 
-你传入的属性具有更高的优先级。你的事件处理函数会先执行。如果它调用了 `preventDefault()`，组件就不会执行自身的操作。
+你传入的属性优先级更高，你的事件处理函数也会先执行。如果它调用了 `preventDefault()`，组件就不会执行自身的操作。
 
 ### 根据状态设置样式
 
@@ -202,5 +202,5 @@ export const StopButton = () => (
 
 ## 后续步骤
 
-- [React Hooks](/zh-Hans/guide/byoa/react-hooks) 以普通值的形式提供相同的状态。
-- [运行和权限](/zh-Hans/guide/byoa/runs) 介绍权限请求必须显示的内容。
+- [React Hook](/zh-Hans/guide/byoa/react-hooks) 以普通值的形式提供相同的状态。
+- [运行与权限](/zh-Hans/guide/byoa/runs) 介绍权限请求必须显示的内容。

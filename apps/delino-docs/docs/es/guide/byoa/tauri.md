@@ -199,8 +199,8 @@ Para publicar una versión, [distribuye `byoa` con tu aplicación](/es/guide/byo
 - Cada conexión tiene su propio proceso `byoa`. Pertenece a la webview que la abrió y ninguna otra webview puede usarla.
 - `ByoaProvider` abre una conexión y la cierra cuando React desmonta el proveedor.
 - Una conexión también se cierra cuando la webview carga otra página, cuando se cierra su ventana y cuando se cierra la aplicación.
-- Cuando se cierra una conexión, `byoa` cancela sus ejecuciones e inicios de sesión, detiene los agentes y finaliza. Si no finaliza en 30 segundos, el plugin fuerza su cierre. Tras el cierre de la aplicación, `byoa` se detiene por sí solo en un máximo de 25 segundos.
-- Cuando `byoa` finaliza de forma inesperada, las ejecuciones activas fallan y los componentes de React muestran **BYOA se ha detenido**. **Volver a comprobar** abre una conexión nueva. BYOA nunca repite una ejecución por su cuenta.
+- Cuando se cierra una conexión, `byoa` cancela sus ejecuciones e inicios de sesión, detiene los agentes y finaliza. Si no finaliza en 30 segundos, el plugin fuerza su cierre. Tras el cierre de la aplicación, `byoa` se detiene por sí solo en 25 segundos como máximo.
+- Cuando `byoa` finaliza de forma inesperada, las ejecuciones activas fallan y los componentes de React muestran **BYOA stopped**. **Check again** abre una conexión nueva. BYOA nunca repite una ejecución automáticamente.
 
 ## Registros {#logs}
 
@@ -218,5 +218,5 @@ Añade `tracing-subscriber = "0.3"` a las dependencias. Los eventos son `byoa_co
 
 ## Próximos pasos
 
-- [Distribuir tu aplicación](/es/guide/byoa/distribution) explica cómo añadir `byoa` a tus instaladores.
+- [Distribuye tu aplicación](/es/guide/byoa/distribution) explica cómo añadir `byoa` a tus instaladores.
 - [Componentes de React](/es/guide/byoa/react-components) describe la interfaz.

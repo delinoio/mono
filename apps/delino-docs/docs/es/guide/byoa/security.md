@@ -32,7 +32,7 @@ El contenido web responde a las solicitudes de permiso. Por lo tanto, el código
 
 - El inicio de sesión se realiza en el programa del proveedor. El agente almacena su credencial en su propia ubicación.
 - BYOA nunca lee, almacena, devuelve ni registra tokens ni claves de API. Ningún mensaje tiene un campo para credenciales.
-- La página de inicio de sesión y el código de dispositivo se envían a la interfaz de usuario porque el usuario los necesita. No los registres en los logs.
+- La página de inicio de sesión y el código de dispositivo se envían a la interfaz de usuario porque el usuario los necesita. No los escribas en ningún registro.
 - BYOA usa la sesión que el agente ya tiene iniciada. Cerrar sesión en tu aplicación cierra la sesión en todos los programas.
 
 Para sustituir una credencial, cierra sesión y vuelve a iniciarla con BYOA o con el agente. Para sustituir una clave de API, cámbiala en la configuración del agente. Si sospechas que se ha filtrado una credencial, revócala en tu cuenta del proveedor.
@@ -42,7 +42,7 @@ Para sustituir una credencial, cierra sesión y vuelve a iniciarla con BYOA o co
 | Datos                                       | Ubicación                      |
 | ------------------------------------------- | ------------------------------ |
 | Credenciales, ajustes y reglas de un agente | Los directorios del agente     |
-| Sesiones con prompts y respuestas           | Los directorios del agente     |
+| Sesiones con instrucciones y respuestas     | Los directorios del agente     |
 | El agente seleccionado y los ID de sesión   | Tu aplicación, si los almacena |
 | Datos de BYOA                               | Ninguna                        |
 
@@ -50,17 +50,17 @@ Para eliminar una sesión, usa el agente.
 
 ## Qué datos salen del equipo
 
-- El agente envía prompts, contenido de archivos y resultados de comandos a su proveedor de modelos. Se aplican las condiciones y la configuración de datos que el usuario tenga con ese proveedor.
-- `byoa` no establece ninguna conexión de red por sí mismo. Delino no recibe prompts, datos de uso ni informes de errores.
+- El agente envía instrucciones, contenido de archivos y resultados de comandos a su proveedor de modelos. Se aplican las condiciones y la configuración de datos que el usuario tenga con ese proveedor.
+- `byoa` no establece ninguna conexión de red por sí mismo. Delino no recibe instrucciones, datos de uso ni informes de errores.
 - El agente puede usar la red para sus propios fines, por ejemplo, para actualizaciones, búsquedas web y servidores de herramientas.
 
 ## Registros
 
 `byoa` escribe su registro únicamente en stderr. En una aplicación Tauri, el plugin envía las líneas a tu suscriptor de `tracing`.
 
-El registro contiene los ID de las solicitudes, los nombres de las solicitudes y de los agentes, los códigos de error, las duraciones, los ID de los procesos, los códigos de salida y el nombre y la versión de tu aplicación. No contiene prompts, respuestas, comandos, rutas, nombres de cuentas, páginas de inicio de sesión ni credenciales.
+El registro contiene los ID de las solicitudes, los nombres de las solicitudes y de los agentes, los códigos de error, las duraciones, los ID de los procesos, los códigos de salida y el nombre y la versión de tu aplicación. No contiene instrucciones, respuestas, comandos, rutas, nombres de cuentas, páginas de inicio de sesión ni credenciales.
 
-`byoa` descarta la salida stderr de los agentes porque puede contener prompts y rutas.
+`byoa` descarta la salida stderr de los agentes porque puede contener instrucciones y rutas.
 
 ## Verificar una descarga
 

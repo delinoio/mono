@@ -32,7 +32,7 @@ BYOA n’installe et ne met jamais à jour les agents. Voici les commandes que l
 
 `byoa` utilise le premier programme qu’il trouve, dans l’ordre suivant :
 
-1. Le chemin que vous sélectionnez avec `--agent-path` ou, dans une application Tauri, avec `agent_path`. Le chemin sélectionné doit être absolu. S’il ne fonctionne pas, l’agent est considéré comme non installé. `byoa` ne cherche pas ailleurs.
+1. Le chemin que vous sélectionnez avec `--agent-path` ou, dans une application Tauri, avec `agent_path`. Le chemin sélectionné doit être absolu. S’il ne fonctionne pas, l’agent est considéré comme non installé et `byoa` ne cherche pas ailleurs.
 2. Les répertoires figurant dans `PATH`. `byoa` ignore tout programme situé dans le répertoire courant.
 3. Les répertoires d’installation habituels. Sous macOS, une application de bureau n’hérite pas de la variable `PATH` de votre shell. Cette étape est donc importante sur ce système.
 
@@ -46,13 +46,13 @@ Les répertoires habituels sont les suivants :
 
 L’agent détermine les actions qui nécessitent une demande d’autorisation. BYOA démarre chaque agent dans un mode qui demande des autorisations, même si vos propres paramètres de l’agent prévoient un mode automatique. Chaque agent effectue néanmoins certaines actions sans demander d’autorisation, par exemple la lecture d’un fichier.
 
-| Agent           | Exécution avec demandes d’autorisation                                                                                                                                                                                                          | Exécution avec approbation automatique                                                                               |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| Codex           | Demande une autorisation avant chaque commande qui n’est pas reconnue comme une opération de lecture. Les commandes s’exécutent dans le bac à sable de Codex, qui autorise l’écriture dans le répertoire de travail et n’a pas accès au réseau. | Ne demande jamais d’autorisation et dispose d’un accès complet, sans bac à sable.                                    |
-| Claude Code     | Utilise le mode d’autorisation `default`. Les règles d’autorisation et de refus de vos paramètres restent actives.                                                                                                                              | Conserve le même mode. BYOA répond à chaque demande par **Autoriser une fois**. Vos règles de refus restent actives. |
-| Grok Build      | Utilise le mode d’autorisation `default`. Grok exécute sans demander d’autorisation une liste fixe de commandes, par exemple `ls`, `git status`, `mkdir` et `touch`.                                                                            | Conserve le même mode et BYOA répond à chaque demande.                                                               |
-| Antigravity CLI | Utilise le mode de session `default`.                                                                                                                                                                                                           | Conserve le même mode et BYOA répond à chaque demande.                                                               |
-| OpenCode        | Demande une autorisation avant chaque action, à l’exception des lectures, des recherches et de certains outils internes. La lecture d’un fichier `.env` nécessite également une autorisation.                                                   | Utilise vos propres règles OpenCode et BYOA répond aux demandes restantes.                                           |
+| Agent           | Exécution avec demandes d’autorisation                                                                                                                                                                                                          | Exécution avec approbation automatique                                                                       |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Codex           | Demande une autorisation avant chaque commande qui n’est pas reconnue comme une opération de lecture. Les commandes s’exécutent dans le bac à sable de Codex, qui autorise l’écriture dans le répertoire de travail et n’a pas accès au réseau. | Ne demande jamais d’autorisation et dispose d’un accès complet, sans bac à sable.                            |
+| Claude Code     | Utilise le mode d’autorisation `default`. Les règles d’autorisation et de refus de vos paramètres restent actives.                                                                                                                              | Conserve le même mode. BYOA répond à chaque demande par **Allow once**. Vos règles de refus restent actives. |
+| Grok Build      | Utilise le mode d’autorisation `default`. Grok exécute sans demander d’autorisation une liste fixe de commandes, par exemple `ls`, `git status`, `mkdir` et `touch`.                                                                            | Conserve le même mode et BYOA répond à chaque demande.                                                       |
+| Antigravity CLI | Utilise le mode de session `default`.                                                                                                                                                                                                           | Conserve le même mode et BYOA répond à chaque demande.                                                       |
+| OpenCode        | Demande une autorisation avant chaque action, à l’exception des lectures, des recherches et de certains outils internes. La lecture d’un fichier `.env` nécessite également une autorisation.                                                   | Utilise vos propres règles OpenCode et BYOA répond aux demandes restantes.                                   |
 
 La page [Exécutions et autorisations](/fr/guide/byoa/runs) explique comment une application affiche les demandes et y répond.
 
@@ -72,7 +72,7 @@ La page [Exécutions et autorisations](/fr/guide/byoa/runs) explique comment une
 
 ### Grok Build
 
-- Après le refus d’une action, Grok met fin à son tour. L’exécution obtient alors le résultat « refusée ».
+- Après le refus d’une action, Grok met fin à son tour. L’exécution obtient alors le résultat « Rejetée ».
 - BYOA ne peut pas distinguer une limite d’utilisation d’un autre type d’échec. L’exécution échoue avec le message d’erreur générique de l’agent.
 
 ### Antigravity CLI
@@ -94,7 +94,7 @@ C’est l’utilisateur qui conclut le contrat avec le fournisseur de l’agent,
 
 ### Claude Code
 
-Anthropic publie ses règles sur la page [Mentions légales et conformité](https://code.claude.com/docs/en/legal-and-compliance). À la sortie de BYOA 0.1.0, elles comprennent notamment les points suivants :
+Anthropic publie ses règles sur la page [Mentions légales et conformité](https://code.claude.com/docs/en/legal-and-compliance). À la sortie de BYOA 0.1.0, elles comprenaient notamment les points suivants :
 
 - Anthropic n’autorise pas les développeurs tiers à proposer la connexion à Claude.ai dans leurs applications, à acheminer des requêtes au moyen des identifiants d’abonnement de leurs utilisateurs ni à manipuler ces identifiants. C’est pourquoi BYOA ne lance, n’affiche et ne finalise aucune procédure de connexion à Claude. Il affiche la commande `claude auth login`, que l’utilisateur exécute dans un terminal.
 - Les utilisateurs peuvent se connecter au programme Claude Code non modifié avec leur propre abonnement.

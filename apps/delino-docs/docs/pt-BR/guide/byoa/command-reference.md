@@ -78,7 +78,7 @@ O `byoa` remove os caracteres de controle do texto de um agente antes de exibi-l
 byoa serve --stdio [flags]
 ```
 
-Disponibiliza o [protocolo](/pt-BR/guide/byoa/protocol) para uma aplicação por meio de stdin e stdout até que stdin seja fechado.
+Disponibiliza o [protocolo](/pt-BR/guide/byoa/protocol) para um aplicativo por meio de stdin e stdout até que stdin seja fechado.
 
 | Opção                     | Padrão                                 | Finalidade                                                                                                                     |
 | ------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -114,6 +114,6 @@ O primeiro Ctrl+C interrompe o agente e depois o `byoa`. Um segundo Ctrl+C encer
 | `NO_COLOR` | Quando não está vazia, o `byoa run` exibe a saída sem cores. |
 | `PATH`     | O primeiro local onde o `byoa` procura os agentes.           |
 
-O `byoa` não tem arquivo de configuração nem variáveis próprias. Ele passa todo o seu ambiente para o agente, portanto uma variável do agente, como `ANTHROPIC_API_KEY`, também funciona em uma execução. Ao `PATH`, ele adiciona o diretório do agente e os [diretórios de instalação habituais](/pt-BR/guide/byoa/agents#search).
+O `byoa` não tem arquivo de configuração nem variáveis próprias. Ele passa todo o seu ambiente para o agente, portanto uma variável do agente, como `ANTHROPIC_API_KEY`, também funciona em uma execução. Ele também adiciona ao `PATH` o diretório do agente e os [diretórios de instalação habituais](/pt-BR/guide/byoa/agents#search).
 
-O BYOA define as variáveis `OPENCODE_PERMISSION` ou `OPENCODE_CONFIG_CONTENT` para o [OpenCode](/pt-BR/guide/byoa/agents#opencode).
+O BYOA define a variável `OPENCODE_PERMISSION` ou `OPENCODE_CONFIG_CONTENT` para o [OpenCode](/pt-BR/guide/byoa/agents#opencode).

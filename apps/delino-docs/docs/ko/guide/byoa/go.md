@@ -13,7 +13,7 @@ Go 프로그램에서는 `byoa` 명령어 없이 에이전트를 직접 실행�
 
 ## 설치
 
-이 모듈에는 Go에서 사용할 수 있는 버전 태그가 없습니다. 릴리스에 해당하는 커밋을 사용하세요. 다음은 `byoa@0.1.0`의 커밋입니다.
+이 모듈에는 Go에서 사용할 수 있는 버전 태그가 없으므로 릴리스에 해당하는 커밋을 사용하세요. 다음은 `byoa@0.1.0`의 커밋입니다.
 
 ```sh
 go get github.com/delinoio/mono/oss/byoa/claude@581f3c9ea380c28d94bb4d3b737602476c54aa40
@@ -120,4 +120,4 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 ## 다음 단계
 
 - [실행 및 권한](/ko/guide/byoa/runs)에서는 실행 방식을 설명합니다.
-- [프로토콜 및 전송 방식](/ko/guide/byoa/protocol)에서는 이벤트를 설명합니다.
+- [프로토콜 및 전송 계층](/ko/guide/byoa/protocol)에서는 이벤트를 설명합니다.

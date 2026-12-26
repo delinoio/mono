@@ -8,11 +8,11 @@ Recherchez le texte ou le code d’erreur qui s’affiche pour en trouver la cau
 2. Lancez directement l’agent, par exemple `claude` ou `codex`, et envoyez une courte invite. En cas d’échec, le problème vient de l’agent.
 3. Dans une application, consultez le [journal du plugin](/fr/guide/byoa/tauri#logs).
 
-Si l’agent fonctionne dans le terminal mais pas dans votre application, celle-ci utilise probablement un autre `PATH`. Consultez la section [L’agent affiche l’état « Non installé »](#not-found-in-application).
+Si l’agent fonctionne dans le terminal mais pas dans votre application, celle-ci utilise probablement un autre `PATH`. Consultez la section [L’agent affiche l’état « Not installed »](#not-found-in-application).
 
 ## Messages dans l’application
 
-### BYOA n’est pas installé
+### BYOA is not installed (BYOA n’est pas installé)
 
 Le plugin n’a pas trouvé l’exécutable `byoa`. Le journal contient l’événement `byoa_command_not_found`.
 
@@ -20,13 +20,13 @@ Le plugin n’a pas trouvé l’exécutable `byoa`. Le journal contient l’év�
 - Vérifiez que `externalBin` dans `tauri.conf.json` contient le nom de votre exécutable auxiliaire (sidecar) et que votre code Rust utilise le même nom, avec l’extension `.exe` sous Windows.
 - Si vous ne définissez pas `command_path`, installez `byoa` dans un [répertoire où le plugin effectue sa recherche](/fr/guide/byoa/tauri#search).
 
-### BYOA doit être mis à jour
+### BYOA needs an update (BYOA doit être mis à jour)
 
 `byoa` et `@delino/byoa-react` utilisent des versions majeures différentes du protocole. Mettez à jour `byoa`, le plugin et les paquets npm vers la dernière version publiée. Si vous distribuez `byoa` avec votre application, vérifiez que `command_path` pointe vers ce fichier et non vers une ancienne installation.
 
-### BYOA s’est arrêté
+### BYOA stopped (BYOA s’est arrêté)
 
-`byoa` n’a pas démarré ou s’est arrêté. Sélectionnez **Vérifier à nouveau** pour le redémarrer. Si le message réapparaît, recherchez l’une des causes suivantes :
+`byoa` n’a pas démarré ou s’est arrêté. Sélectionnez **Check again** pour le redémarrer. Si le message réapparaît, recherchez l’une des causes suivantes :
 
 - **Un répertoire autorisé n’existe pas.** Dans ce cas, `byoa serve` s’arrête immédiatement avec le message `permitted directory: the directory does not exist`. Créez le répertoire ou autorisez uniquement les répertoires existants.
 - **Le chemin d’un répertoire autorisé n’est pas absolu.** Le message est `permitted directory: the path is not absolute`.
@@ -36,28 +36,28 @@ Le plugin n’a pas trouvé l’exécutable `byoa`. Le journal contient l’év�
 
 Le journal contient le message de `byoa`. Vous pouvez aussi exécuter la même commande dans un terminal : `byoa serve --stdio --allow-dir <directory>`.
 
-### L’agent affiche l’état « Non installé » {#not-found-in-application}
+### L’agent affiche l’état « Not installed » {#not-found-in-application}
 
 Le programme ne se trouve dans aucun des [emplacements où `byoa` effectue sa recherche](/fr/guide/byoa/agents#search). Sous macOS, une application de bureau n’hérite pas du `PATH` de votre interpréteur de commandes.
 
 - Exécutez `command -v codex` dans un terminal en utilisant le nom du programme de votre agent. Si le répertoire ne figure pas dans la liste, installez l’agent avec son programme d’installation officiel ou définissez le chemin avec `agent_path`.
-- Tout chemin défini avec `agent_path` ou `--agent-path` doit être absolu. Si le chemin est incorrect, `byoa` indique « Non installé » et ne cherche pas ailleurs.
+- Tout chemin défini avec `agent_path` ou `--agent-path` doit être absolu. Si le chemin est incorrect, `byoa` indique « not installed » et ne cherche pas ailleurs.
 
-### La version ... est trop ancienne
+### Version ... is too old (la version est trop ancienne)
 
-Exécutez la [commande de mise à jour de l’agent](/fr/guide/byoa/agents#install), puis sélectionnez **Vérifier à nouveau**. Si vous avez deux installations, `byoa` utilise la première trouvée dans `PATH`. Mettez celle-ci à jour ou sélectionnez l’autre avec `agent_path`.
+Exécutez la [commande de mise à jour de l’agent](/fr/guide/byoa/agents#install), puis sélectionnez **Check again**. Si vous avez deux installations, `byoa` utilise la première trouvée dans `PATH`. Mettez celle-ci à jour ou sélectionnez l’autre avec `agent_path`.
 
-### L’état indique « Non connecté » alors que vous vous êtes connecté
+### L’état indique « Not logged in » alors que vous vous êtes connecté
 
-- Sélectionnez **Vérifier à nouveau**. La liste ne s’actualise pas automatiquement.
+- Sélectionnez **Check again**. La liste ne s’actualise pas automatiquement.
 - Vérifiez que vous vous êtes connecté avec la même installation et le même compte utilisateur du système d’exploitation.
-- Une variable d’environnement définie dans votre interpréteur de commandes, par exemple une clé d’API ou un autre répertoire de configuration, n’est pas accessible à une application lancée depuis le bureau.
+- Une variable d’environnement définie dans votre interpréteur de commandes, par exemple une clé API ou un autre répertoire de configuration, n’est pas accessible à une application lancée depuis le bureau.
 
-### L’état de connexion est inconnu
+### The login state is unknown (l’état de connexion est inconnu)
 
-L’agent n’a pas répondu à temps à la demande d’état de connexion ou a fourni une réponse que `byoa` ne peut pas lire. Lancez directement l’agent et terminez sa configuration initiale. Sélectionnez ensuite **Vérifier à nouveau**.
+L’agent n’a pas répondu à temps à la demande d’état de connexion ou a fourni une réponse que `byoa` ne peut pas lire. Lancez directement l’agent et terminez sa configuration initiale. Sélectionnez ensuite **Check again**.
 
-### Le bouton Ouvrir la page de connexion ne fonctionne pas
+### Le bouton Open login page ne fonctionne pas
 
 Dans une fenêtre Tauri, `window.open` n’a aucun effet. Passez à `ByoaProvider` une fonction `openUrl`, par exemple celle de `@tauri-apps/plugin-opener`, et ajoutez l’autorisation `opener:default`. BYOA ouvre uniquement les pages `https`.
 

@@ -15,10 +15,10 @@ BYOA no es un agente. No realiza llamadas a modelos, no tiene herramientas ni un
 | Componente              | Qué hace                                                                                                              | Dónde obtenerlo                                        |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `byoa`                  | El comando que localiza los agentes, inicia sesión en ellos y los ejecuta. `byoa serve` da servicio a una aplicación. | GitHub Releases                                        |
-| `tauri-plugin-byoa`     | El complemento de Rust que inicia `byoa` para una aplicación de Tauri y define qué puede hacer el contenido web.      | Una dependencia de Git del repositorio `delinoio/mono` |
-| `@delino/byoa-tauri`    | La conexión entre el contenido web y el complemento de Rust.                                                          | npm                                                    |
+| `tauri-plugin-byoa`     | El plugin de Rust que inicia `byoa` para una aplicación de Tauri y define qué puede hacer el contenido web.           | Una dependencia de Git del repositorio `delinoio/mono` |
+| `@delino/byoa-tauri`    | La conexión entre el contenido web y el plugin de Rust.                                                               | npm                                                    |
 | `@delino/byoa-react`    | Hooks y componentes de React para la configuración, el inicio de sesión, la ejecución y las solicitudes de permiso.   | npm                                                    |
-| `@delino/byoa-protocol` | Los tipos de mensajes y la interfaz `Transport` para crear tu propio cliente o conexión.                              | npm                                                    |
+| `@delino/byoa-protocol` | Los tipos de mensajes y la interfaz `Transport`, para crear tu propio cliente o conexión.                             | npm                                                    |
 
 En una aplicación de Tauri, los componentes funcionan juntos en este orden:
 
@@ -38,17 +38,17 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 ## Plataformas compatibles
 
 - El comando `byoa` funciona en Linux, macOS 12 o posterior y Windows, en las arquitecturas `amd64` y `arm64`.
-- El complemento de Rust solo es compatible con Tauri `3.0.0-alpha.6` en equipos de escritorio. No es compatible con Tauri 2.
+- El plugin de Rust solo es compatible con Tauri `3.0.0-alpha.6` en equipos de escritorio. No es compatible con Tauri 2.
 - El paquete de React requiere React 19. Sus estilos predeterminados requieren un motor de navegador compatible con la función de CSS `light-dark()`, por ejemplo, Chromium 123 o Safari 17.5.
 
 ## Limitaciones actuales
 
 - La versión actual de BYOA es la `0.1.0`.
-- Las aplicaciones móviles no pueden usar el complemento porque no pueden iniciar `byoa`.
+- Las aplicaciones móviles no pueden usar el plugin porque no pueden iniciar `byoa`.
 - BYOA no instala ni actualiza agentes. Los componentes de React muestran al usuario el comando de instalación.
 - BYOA no tiene un campo para introducir una clave de API. Si un agente ya usa una clave de API, funciona con BYOA y este indica que la usa.
 - BYOA no puede iniciar el proceso de inicio de sesión de Claude Code ni de OpenCode. El usuario debe iniciar sesión con el programa del agente.
-- Las instrucciones son de texto. No puedes adjuntar imágenes ni archivos.
+- Las instrucciones solo pueden contener texto. No puedes adjuntar imágenes ni archivos.
 - BYOA no transmite al usuario las preguntas de los agentes, solo las solicitudes de permiso.
 - BYOA no mantiene una lista de conversaciones. Tu aplicación almacena los ID de sesión que necesita.
 
@@ -63,8 +63,8 @@ BYOA no está afiliado a OpenAI, Anthropic, xAI, Google ni al proyecto OpenCode.
 | Crear una pequeña aplicación de Tauri que ejecute un agente | [Inicio rápido](/es/guide/byoa/quickstart)                 |
 | Instalar `byoa` y usarlo en una terminal                    | [Línea de comandos](/es/guide/byoa/command-line)           |
 | Consultar qué necesita y qué permite cada agente            | [Agentes compatibles](/es/guide/byoa/agents)               |
-| Añadir el complemento y establecer la política              | [Integración con Tauri](/es/guide/byoa/tauri)              |
-| Incluir `byoa` en tu instalador                             | [Distribuir tu aplicación](/es/guide/byoa/distribution)    |
+| Añadir el plugin y establecer la política                   | [Integración con Tauri](/es/guide/byoa/tauri)              |
+| Incluir `byoa` en tu instalador                             | [Distribuye tu aplicación](/es/guide/byoa/distribution)    |
 | Usar los componentes completos                              | [Componentes de React](/es/guide/byoa/react-components)    |
 | Crear tu propia interfaz                                    | [Hooks de React](/es/guide/byoa/react-hooks)               |
 | Cambiar los colores, el texto o el marcado                  | [Estilos y texto](/es/guide/byoa/customization)            |

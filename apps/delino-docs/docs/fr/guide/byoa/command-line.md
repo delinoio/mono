@@ -112,9 +112,9 @@ byoa logout codex
 
 **Avertissement :** La déconnexion concerne l’agent installé, pas seulement `byoa`. L’agent est alors déconnecté dans votre terminal et dans toutes les autres applications.
 
-## Exécuter une requête {#run-a-prompt}
+## Exécuter une invite {#run-a-prompt}
 
-Accédez au répertoire de votre projet et passez la requête en argument :
+Accédez au répertoire de votre projet et passez l’invite en argument :
 
 ```sh
 cd ~/projects/my-app
@@ -149,17 +149,17 @@ Indiquez l’identifiant de session de l’exécution précédente. Utilisez le 
 byoa run --agent claude-code --session 3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10 "Now fix the first failure"
 ```
 
-Chaque exécution utilise le modèle par défaut de l’agent, sauf si vous ajoutez `--model`. Elle ne reprend pas le modèle de l’exécution précédente.
+Chaque exécution utilise le modèle par défaut de l’agent, et non celui de l’exécution précédente, sauf si vous ajoutez `--model`.
 
 ### Utilisation dans un script
 
-Pour lire la requête depuis un fichier ou un tube, utilisez `-` à la place de la requête :
+Pour lire l’invite depuis un fichier ou un tube, utilisez `-` à la place de l’invite :
 
 ```sh
 byoa run --dir ~/projects/my-app - < prompt.txt > answer.txt
 ```
 
-`byoa` ne peut pas poser de question lorsque l’entrée standard (stdin) ou la sortie d’erreur standard (stderr) n’est pas reliée à un terminal, ou lorsque l’entrée standard contient la requête. Il rejette alors chaque demande d’autorisation et affiche :
+`byoa` ne peut pas poser de question lorsque l’entrée standard (stdin) ou la sortie d’erreur standard (stderr) n’est pas reliée à un terminal, ou lorsque l’entrée standard contient l’invite. Il rejette alors chaque demande d’autorisation et affiche :
 
 ```text
 Rejected, because the terminal cannot ask. Use --auto-approve to permit actions.

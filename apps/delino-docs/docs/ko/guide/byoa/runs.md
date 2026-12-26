@@ -90,7 +90,7 @@ export function AutomaticRun({
 
 ## 실행 취소
 
-`useRun`의 `cancel()`을 호출하거나, `RunView`에서 **중지**를 선택하거나, 터미널에서 Ctrl+C를 누르세요.
+`useRun`의 `cancel()`을 호출하거나, `RunView`에서 **Stop**을 선택하거나, 터미널에서 Ctrl+C를 누르세요.
 
 - `byoa`가 에이전트에 턴을 중지하도록 요청합니다. 에이전트가 10초 이내에 중지하지 않으면 `byoa`가 에이전트 프로세스를 종료합니다. 이 경우 같은 연결에서 동일한 에이전트로 진행 중인 다른 실행도 프로세스를 공유하므로 `AGENT_FAILED` 오류로 실패합니다. Claude Code는 실행마다 별도의 프로세스를 사용하므로 다른 실행은 계속됩니다.
 - 해당 실행에서 열려 있는 모든 권한 요청이 닫힙니다.
@@ -133,5 +133,5 @@ export function AutomaticRun({
 
 ## 다음 단계
 
-- [보안 및 데이터](/ko/guide/byoa/security)에서는 에이전트가 액세스할 수 있는 대상을 설명합니다.
-- [프로토콜 및 전송 방식](/ko/guide/byoa/protocol)에서는 실행 중에 오가는 메시지를 설명합니다.
+- [보안 및 데이터](/ko/guide/byoa/security)에서는 에이전트가 접근할 수 있는 대상을 설명합니다.
+- [프로토콜 및 전송 계층](/ko/guide/byoa/protocol)에서는 실행 중에 오가는 메시지를 설명합니다.

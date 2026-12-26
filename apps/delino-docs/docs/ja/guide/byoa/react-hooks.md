@@ -245,20 +245,20 @@ export function Chat({
 | `sessionId`   | `string`                                           | エージェントが起動するまでは空文字列です。                           |
 | `model`       | `string`                                           | エージェントが報告するモデル。空の場合があります。                   |
 | `items`       | `readonly RunItem[]`                               | メッセージ、推論、ツール呼び出しをエージェントの出力順に並べたもの。 |
-| `permissions` | `readonly PermissionView[]`                        | 未回答の許可リクエスト。                                             |
+| `permissions` | `readonly PermissionView[]`                        | 未回答の権限リクエスト。                                             |
 | `error`       | `ByoaError \| undefined`                           | `status` が `Failed` の場合にのみ設定されます。                      |
 | `request`     | `RunRequest \| undefined`                          | 現在または前回の実行のリクエスト。                                   |
 | `start`       | `(request: RunRequest) => void`                    | 実行を開始します。すでに実行中の場合は何も起こりません。             |
 | `cancel`      | `() => void`                                       | 進行中の実行を停止します。                                           |
-| `answer`      | `(permissionId: string, optionId: string) => void` | 許可リクエストに回答します。                                         |
+| `answer`      | `(permissionId: string, optionId: string) => void` | 権限リクエストに回答します。                                         |
 
 | `RunStatus`            | 意味                                                                       |
 | ---------------------- | -------------------------------------------------------------------------- |
 | `Idle`                 | まだ一度も実行を開始していません。                                         |
 | `Starting`             | エージェントはまだ起動していません。                                       |
 | `Running`              | エージェントが作業中です。                                                 |
-| `WaitingForPermission` | 未回答の許可リクエストが 1 件以上あります。                                |
-| `Completed`            | エージェントが自分のターンを終了しました。                                 |
+| `WaitingForPermission` | 未回答の権限リクエストが 1 件以上あります。                                |
+| `Completed`            | エージェントがターンを終了しました。                                       |
 | `Refused`              | モデルがリクエストを拒否しました。                                         |
 | `LimitReached`         | エージェントが自身のトークン数またはステップ数の上限に達して停止しました。 |
 | `Rejected`             | ユーザーが操作を拒否したため、エージェントが停止しました。                 |
@@ -281,5 +281,5 @@ export function Chat({
 
 ## 次のステップ
 
-- [実行と許可](/ja/guide/byoa/runs)では、実行時の動作について説明します。
-- [スタイルとテキスト](/ja/guide/byoa/customization)では、これらのフックとアクセシブルなマークアップがあらかじめ連携する、スタイル未設定のコンポーネントについて説明します。
+- [実行と権限](/ja/guide/byoa/runs)では、実行時の動作について説明します。
+- [スタイルとテキスト](/ja/guide/byoa/customization)では、これらのフックをアクセシブルなマークアップにつなぎ込んだ、スタイルなしのコンポーネントについて説明します。

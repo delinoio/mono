@@ -9,7 +9,7 @@ Crea una pequeña aplicación de Tauri que muestre los agentes de programación 
 
 Los comandos de terminal de esta página son para macOS y Linux. En Windows, los paquetes, las versiones y el contenido de los archivos son los mismos.
 
-El complemento solo es compatible con Tauri `3.0.0-alpha.6`. Usa las versiones exactas que se indican en esta página. Con otra versión, Cargo no puede resolver las dependencias.
+El plugin solo es compatible con Tauri `3.0.0-alpha.6`. Usa las versiones exactas que se indican en esta página. Con otra versión, Cargo no puede resolver las dependencias.
 
 ## 1. Crea la aplicación
 
@@ -30,7 +30,7 @@ El complemento solo es compatible con Tauri `3.0.0-alpha.6`. Usa las versiones e
      --before-dev-command "npm run dev" --before-build-command "npm run build"
    ```
 
-   Ahora tienes el directorio `src-tauri` con la parte de la aplicación escrita en Rust.
+   La parte de la aplicación escrita en Rust está ahora en el directorio `src-tauri`.
 
 ## 2. Añade los paquetes
 
@@ -56,7 +56,7 @@ El complemento solo es compatible con Tauri `3.0.0-alpha.6`. Usa las versiones e
    tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.0" }
    ```
 
-   El complemento no está disponible en crates.io, por lo que Cargo lo obtiene de Git.
+   El plugin no está disponible en crates.io, por lo que Cargo lo obtiene de Git.
 
 ## 3. Añade el comando byoa
 
@@ -92,7 +92,7 @@ La aplicación incluye su propio ejecutable `byoa`, por lo que los usuarios no t
 
    Conserva las demás claves del archivo.
 
-## 4. Registra el complemento
+## 4. Registra el plugin
 
 Sustituye el contenido de `src-tauri/src/lib.rs`. La política solo permite ejecuciones en el directorio `byoa-demo` de tu directorio personal:
 
@@ -138,7 +138,7 @@ pub fn run() {
 }
 ```
 
-A continuación, permite que la ventana use los dos complementos. En `src-tauri/capabilities/default.json`, modifica `permissions`:
+A continuación, permite que la ventana use los dos plugins. En `src-tauri/capabilities/default.json`, modifica `permissions`:
 
 ```json
 {
@@ -150,7 +150,7 @@ Conserva las demás claves del archivo.
 
 ## 5. Añade la interfaz
 
-Borra el contenido de `src/index.css`. Los estilos de la plantilla del proyecto también modifican los componentes de BYOA.
+Borra el contenido de `src/index.css`. Los estilos de la plantilla del proyecto también afectan a los componentes de BYOA.
 
 A continuación, sustituye el contenido de `src/App.tsx`:
 
@@ -222,18 +222,18 @@ function Prompt({ agent }: { agent: AgentId }) {
    npx tauri dev
    ```
 
-3. La ventana muestra **Elige un agente** y los cinco agentes. Los agentes que están listos muestran su plan o su cuenta. Los demás muestran el siguiente paso, por ejemplo, **Configurar** o **Iniciar sesión**.
+3. La ventana muestra **Choose an agent** y los cinco agentes. Los agentes que están listos muestran su plan o su cuenta. Los demás muestran el siguiente paso, por ejemplo, **Set up** o **Log in**.
 4. Selecciona un agente que esté listo. Aparece el campo de instrucciones.
-5. Introduce `Create the file hello.txt with a short greeting` y selecciona **Ejecutar**. El estado indica que el agente se está iniciando y, a continuación, que está trabajando.
-6. Cuando el agente quiere modificar el archivo, aparece una solicitud de permiso que muestra la ruta y el cambio. Selecciona **Permitir una vez**. Las opciones exactas dependen del agente.
-7. El estado cambia a **Finalizado**. El archivo está en `~/byoa-demo`.
+5. Introduce `Create the file hello.txt with a short greeting` y selecciona **Run**. El estado indica que el agente se está iniciando y, a continuación, que está trabajando.
+6. Cuando el agente quiere modificar el archivo, aparece una solicitud de permiso que muestra la ruta y el cambio. Selecciona **Allow once**. Las opciones exactas dependen del agente.
+7. El estado cambia a **Finished**. El archivo está en `~/byoa-demo`.
 
 **Advertencia:** La ejecución usa el plan o la clave de API del agente que hayas seleccionado. El directorio no es un entorno aislado: el agente trabaja con tus permisos.
 
-Si la ventana muestra **BYOA no está instalado** o **BYOA se ha detenido**, consulta [Solución de problemas](/es/guide/byoa/troubleshooting).
+Si la ventana muestra **BYOA is not installed** o **BYOA stopped**, consulta [Solución de problemas](/es/guide/byoa/troubleshooting).
 
 ## Siguientes pasos
 
-- [Integración con Tauri](/es/guide/byoa/tauri) permite al usuario seleccionar el directorio.
+- [Integración con Tauri](/es/guide/byoa/tauri) explica cómo permitir que el usuario seleccione el directorio.
 - [Ejecuciones y permisos](/es/guide/byoa/runs) describe las sesiones, la cancelación y las solicitudes de permiso.
 - [Distribuye tu aplicación](/es/guide/byoa/distribution) explica cómo preparar los instaladores.

@@ -30,7 +30,7 @@ Das Plugin unterstützt nur Tauri `3.0.0-alpha.6`. Verwenden Sie genau die auf d
      --before-dev-command "npm run dev" --before-build-command "npm run build"
    ```
 
-   Sie haben jetzt das Verzeichnis `src-tauri` mit dem Rust-Teil der Anwendung.
+   Der Rust-Teil der Anwendung liegt jetzt im Verzeichnis `src-tauri`.
 
 ## 2. Pakete hinzufügen
 
@@ -222,18 +222,18 @@ function Prompt({ agent }: { agent: AgentId }) {
    npx tauri dev
    ```
 
-3. Im Fenster werden **Agent auswählen** und die fünf Agenten angezeigt. Bei einem einsatzbereiten Agenten wird sein Tarif oder sein Konto angezeigt. Bei einem anderen Agenten wird der nächste Schritt angezeigt, zum Beispiel **Einrichten** oder **Anmelden**.
+3. Im Fenster werden **Choose an agent** und die fünf Agenten angezeigt. Bei einem einsatzbereiten Agenten wird sein Tarif oder sein Konto angezeigt. Bei den anderen Agenten wird der nächste Schritt angezeigt, zum Beispiel **Set up** oder **Log in**.
 4. Wählen Sie einen einsatzbereiten Agenten aus. Das Eingabefeld für den Prompt wird angezeigt.
-5. Geben Sie `Create the file hello.txt with a short greeting` ein und wählen Sie **Ausführen**. Der Status zeigt zunächst an, dass der Agent startet, und anschließend, dass er arbeitet.
-6. Wenn der Agent die Datei ändern möchte, werden in einer Berechtigungsanfrage der Pfad und die Änderung angezeigt. Wählen Sie **Einmal erlauben**. Die genauen Optionen gibt der Agent vor.
-7. Der Status wechselt zu **Abgeschlossen**. Die Datei befindet sich in `~/byoa-demo`.
+5. Geben Sie `Create the file hello.txt with a short greeting` ein und wählen Sie **Run**. Der Status zeigt zunächst an, dass der Agent startet, und anschließend, dass er arbeitet.
+6. Wenn der Agent die Datei ändern möchte, werden in einer Berechtigungsanfrage der Pfad und die Änderung angezeigt. Wählen Sie **Allow once**. Die genauen Optionen gibt der Agent vor.
+7. Der Status wechselt zu **Finished**. Die Datei befindet sich in `~/byoa-demo`.
 
 **Warnung:** Für die Ausführung wird der Tarif oder der API-Schlüssel des ausgewählten Agenten verwendet. Das Verzeichnis ist keine Sandbox: Der Agent arbeitet mit Ihren Berechtigungen.
 
-Wenn im Fenster **BYOA ist nicht installiert** oder **BYOA wurde beendet** angezeigt wird, lesen Sie den Abschnitt [Fehlerbehebung](/de/guide/byoa/troubleshooting).
+Wenn im Fenster **BYOA is not installed** oder **BYOA stopped** angezeigt wird, lesen Sie die Seite [Fehlerbehebung](/de/guide/byoa/troubleshooting).
 
 ## Nächste Schritte
 
-- Mit der [Tauri-Integration](/de/guide/byoa/tauri) können Benutzer das Verzeichnis auswählen.
+- [Tauri-Integration](/de/guide/byoa/tauri) beschreibt, wie Sie den Benutzer das Verzeichnis auswählen lassen.
 - [Ausführungen und Berechtigungen](/de/guide/byoa/runs) beschreibt Sitzungen, das Abbrechen von Ausführungen und Berechtigungsanfragen.
-- [Anwendung ausliefern](/de/guide/byoa/distribution) zeigt, wie Sie die Installationsprogramme vorbereiten.
+- [Ihre Anwendung ausliefern](/de/guide/byoa/distribution) zeigt, wie Sie die Installationsprogramme vorbereiten.

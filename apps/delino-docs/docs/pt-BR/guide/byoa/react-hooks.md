@@ -267,7 +267,7 @@ O resultado tem os seguintes campos:
 
 **Aviso:** Quando o componente que usa `useRun` é desmontado, o hook cancela a execução. Coloque o hook em um componente que permaneça montado enquanto o usuário abre outras visualizações.
 
-Para fazer duas execuções ao mesmo tempo, use o hook duas vezes. Uma sessão só pode ter uma execução ativa por vez.
+Para controlar duas execuções ao mesmo tempo, use o hook duas vezes. Uma sessão só pode ter uma execução ativa por vez.
 
 ## Erros
 
@@ -277,7 +277,7 @@ Um `ByoaError` tem os seguintes campos:
 - `retryTime` é um `Date` quando o agente informa quando o limite de uso será redefinido.
 - `message` é um texto em inglês destinado a desenvolvedores. Não o exiba ao usuário. Escolha seu próprio texto com base em `code`.
 
-A seção [Solução de problemas](/pt-BR/guide/byoa/troubleshooting#error-codes) lista todos os códigos.
+A página [Solução de problemas](/pt-BR/guide/byoa/troubleshooting#error-codes) lista todos os códigos.
 
 ## Próximas etapas
 

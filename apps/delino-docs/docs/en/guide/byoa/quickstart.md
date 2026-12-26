@@ -7,7 +7,7 @@ Build a small Tauri application that lists the coding agents on your machine, lo
 - Install [Rust](https://rustup.rs) 1.95 or later, Node.js 24 or later, and the [system packages that Tauri needs](https://v2.tauri.app/start/prerequisites/).
 - Install and log in to one [supported agent](/guide/byoa/agents), for example Codex or Claude Code.
 
-The shell commands on this page are for macOS and Linux. On Windows, the packages, the versions and the file contents are the same.
+The shell commands on this page are for macOS and Linux. On Windows, the packages, versions and file contents are the same.
 
 The plugin supports only Tauri `3.0.0-alpha.6`. Use the exact versions on this page. With another version, Cargo cannot resolve the dependencies.
 
@@ -30,7 +30,7 @@ The plugin supports only Tauri `3.0.0-alpha.6`. Use the exact versions on this p
      --before-dev-command "npm run dev" --before-build-command "npm run build"
    ```
 
-   You now have the directory `src-tauri` with the Rust part of the application.
+   The Rust part of the application is now in the `src-tauri` directory.
 
 ## 2. Add the packages
 
@@ -60,7 +60,7 @@ The plugin supports only Tauri `3.0.0-alpha.6`. Use the exact versions on this p
 
 ## 3. Add the byoa command
 
-The application contains its own `byoa` executable, so your users do not install it. Tauri calls such a program a sidecar. Its file name must end with the Rust target.
+The application contains its own `byoa` executable, so your users do not need to install it. Tauri calls such a program a sidecar. Its file name must end with the Rust target.
 
 1. Find your Rust target:
 
@@ -77,7 +77,7 @@ The application contains its own `byoa` executable, so your users do not install
    chmod +x src-tauri/binaries/my-app-byoa-aarch64-apple-darwin
    ```
 
-   For another platform, use [the file and the target of your platform](/guide/byoa/distribution#files).
+   For another platform, use [the file and target for your platform](/guide/byoa/distribution#files).
 
 3. In `src-tauri/tauri.conf.json`, set your own `identifier`, and add `externalBin` to the `bundle` object:
 
@@ -90,11 +90,11 @@ The application contains its own `byoa` executable, so your users do not install
    }
    ```
 
-   Keep the other keys of the file.
+   Keep the other keys in the file.
 
 ## 4. Register the plugin
 
-Replace `src-tauri/src/lib.rs`. The policy permits runs only in the directory `byoa-demo` in your home directory:
+Replace `src-tauri/src/lib.rs`. The policy allows runs only in the `byoa-demo` directory in your home directory:
 
 ```rust
 use std::path::PathBuf;
@@ -138,7 +138,7 @@ pub fn run() {
 }
 ```
 
-Then permit the window to use the two plugins. In `src-tauri/capabilities/default.json`, change `permissions`:
+Then allow the window to use the two plugins. In `src-tauri/capabilities/default.json`, change `permissions`:
 
 ```json
 {
@@ -146,11 +146,11 @@ Then permit the window to use the two plugins. In `src-tauri/capabilities/defaul
 }
 ```
 
-Keep the other keys of the file.
+Keep the other keys in the file.
 
 ## 5. Add the interface
 
-Delete the content of `src/index.css`. The styles of the project template also change the BYOA components.
+Delete the contents of `src/index.css`, because the project template's styles also affect the BYOA components.
 
 Then replace `src/App.tsx`:
 
@@ -216,24 +216,24 @@ function Prompt({ agent }: { agent: AgentId }) {
    mkdir -p ~/byoa-demo
    ```
 
-2. Start the application. The first build takes some minutes, because Cargo downloads and compiles all dependencies.
+2. Start the application. The first build takes a few minutes, because Cargo downloads and compiles all dependencies.
 
    ```sh
    npx tauri dev
    ```
 
-3. The window shows **Choose an agent** and the five agents. A ready agent shows its plan or its account. Another agent shows its next step, for example **Set up** or **Log in**.
+3. The window shows **Choose an agent** and the five agents. An agent that is ready shows its plan or account. The others show their next step, for example **Set up** or **Log in**.
 4. Select a ready agent. The prompt field appears.
-5. Enter `Create the file hello.txt with a short greeting` and select **Run**. The status shows that the agent starts, and then that it is working.
+5. Enter `Create the file hello.txt with a short greeting` and select **Run**. The status shows that the agent is starting, and then that it is working.
 6. When the agent wants to change the file, a permission request shows the path and the change. Select **Allow once**. The exact options come from the agent.
 7. The status changes to **Finished**. The file is in `~/byoa-demo`.
 
-**Warning:** The run uses the plan or the API key of the agent that you selected. The directory is not a sandbox: the agent works with your permissions.
+**Warning:** The run uses the plan or API key of the agent that you selected. The directory is not a sandbox: the agent works with your permissions.
 
 If the window shows **BYOA is not installed** or **BYOA stopped**, see [Troubleshooting](/guide/byoa/troubleshooting).
 
 ## Next steps
 
-- [Tauri integration](/guide/byoa/tauri) lets the user select the directory.
+- [Tauri integration](/guide/byoa/tauri) explains how to let the user select the directory.
 - [Runs and permissions](/guide/byoa/runs) describes sessions, cancellation and permission requests.
-- [Ship your application](/guide/byoa/distribution) prepares the installers.
+- [Ship your application](/guide/byoa/distribution) explains how to prepare the installers.

@@ -149,7 +149,7 @@ Indica el ID de sesión de la ejecución anterior. Usa el mismo agente y el mism
 byoa run --agent claude-code --session 3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10 "Now fix the first failure"
 ```
 
-Cada ejecución usa el modelo predeterminado del agente, a menos que añadas `--model`. No se usa el modelo de la ejecución anterior.
+Cada ejecución usa el modelo predeterminado del agente, no el de la ejecución anterior, a menos que añadas `--model`.
 
 ### Uso en un script
 

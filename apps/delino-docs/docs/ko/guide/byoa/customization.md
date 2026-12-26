@@ -84,7 +84,7 @@ export function GermanSetup() {
 
 TypeScript의 `Messages` 타입에 모든 항목이 나열되어 있습니다. `messages` 객체는 컴포넌트 외부에 두세요.
 
-**한 번 허용**과 같은 권한 옵션의 레이블은 `messages`에 포함되어 있지 않습니다. 이 레이블은 `byoa` 또는 에이전트에서 제공합니다. 레이블을 번역하려면 옵션을 직접 렌더링하고 `option.kind`의 값(`ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` 또는 `REJECT_ALWAYS`)에 따라 텍스트를 선택하세요. `ALLOW_ALWAYS`의 레이블에는 허용되는 작업에 대한 설명이 포함될 수 있으므로 원래 레이블을 유지하세요.
+**Allow once**와 같은 권한 옵션의 레이블은 `messages`에 포함되어 있지 않습니다. 이 레이블은 `byoa` 또는 에이전트에서 제공합니다. 레이블을 번역하려면 옵션을 직접 렌더링하고 `option.kind`의 값(`ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` 또는 `REJECT_ALWAYS`)에 따라 텍스트를 선택하세요. `ALLOW_ALWAYS`의 레이블에는 허용되는 작업에 대한 설명이 포함될 수 있으므로 원래 레이블을 유지하세요.
 
 ## 스타일이 없는 컴포넌트
 
@@ -150,7 +150,7 @@ export function AgentCards() {
 | `Login.Hint`, `Login.DeviceCode`                                | 사용자가 지금 해야 할 작업과 코드를 표시합니다.                                                                                   |
 | `Login.OpenPage`, `Login.CopyCode`, `Login.Cancel`              | 진행 중인 로그인을 제어하는 컨트롤입니다.                                                                                         |
 | `Login.LoginError`                                              | 마지막 로그인 또는 로그아웃에서 발생한 오류를 표시합니다.                                                                         |
-| `Login.Logout`, `Login.LogoutHint`                              | 로그아웃 기능을 제공합니다. 사용자가 버튼을 선택할 수 있게 되기 전에 안내를 표시하세요.                                           |
+| `Login.Logout`, `Login.LogoutHint`                              | 로그아웃 기능을 제공합니다. 사용자가 버튼을 선택할 수 있게 되기 전에 안내를 먼저 표시하세요.                                      |
 | `Login.CopyButton`                                              | `text` 속성의 값을 복사합니다.                                                                                                    |
 | `Setup.InstallGuide`                                            | 터미널에서 다음에 실행할 설치, 업데이트 또는 로그인 명령어를 포함합니다.                                                          |
 | `Setup.Hint`, `Setup.Command`, `Setup.CopyCommand`              | 안내를 구성하는 요소입니다.                                                                                                       |
@@ -186,7 +186,7 @@ export const StopButton = () => (
 );
 ```
 
-직접 지정한 속성이 우선 적용됩니다. 직접 지정한 이벤트 핸들러가 먼저 실행됩니다. 이 핸들러가 `preventDefault()`를 호출하면 컴포넌트는 자체 동작을 수행하지 않습니다.
+직접 지정한 속성이 우선 적용되고, 직접 지정한 이벤트 핸들러가 먼저 실행됩니다. 이 핸들러가 `preventDefault()`를 호출하면 컴포넌트는 자체 동작을 수행하지 않습니다.
 
 ### 상태별 스타일 지정
 
@@ -202,5 +202,5 @@ export const StopButton = () => (
 
 ## 다음 단계
 
-- [React 훅](/ko/guide/byoa/react-hooks)에서는 동일한 상태를 일반 값으로 제공합니다.
-- [실행과 권한](/ko/guide/byoa/runs)에서는 권한 요청에 반드시 표시해야 하는 내용을 설명합니다.
+- [React 훅](/ko/guide/byoa/react-hooks)은 동일한 상태를 일반 값으로 제공합니다.
+- [실행 및 권한](/ko/guide/byoa/runs)에서는 권한 요청에 반드시 표시해야 하는 내용을 설명합니다.

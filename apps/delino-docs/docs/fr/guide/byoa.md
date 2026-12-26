@@ -1,6 +1,6 @@
 # BYOA
 
-BYOA de Delino (« Bring Your Own Agent ») permet à une application de bureau d’exécuter un agent de programmation dont l’utilisateur dispose déjà, avec son compte et son abonnement. Il prend en charge Codex, Claude Code, Grok Build, Antigravity CLI et OpenCode.
+BYOA de Delino (« Bring Your Own Agent ») permet à une application de bureau d’exécuter un agent de programmation dont l’utilisateur dispose déjà, avec son compte et son forfait. Il prend en charge Codex, Claude Code, Grok Build, Antigravity CLI et OpenCode.
 
 BYOA n’est pas un agent. Il ne fait aucun appel à un modèle et ne possède ni outils ni boucle d’agent. Il repère le programme installé de l’agent, le démarre, convertit ses messages dans un protocole commun et transmet ses demandes d’autorisation à l’utilisateur.
 
@@ -48,11 +48,11 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 - BYOA n’installe pas les agents et ne les met pas à jour. Les composants React affichent la commande d’installation à l’utilisateur.
 - BYOA ne propose pas de champ pour saisir une clé API. Si un agent utilise déjà une clé API, il fonctionne et BYOA le signale.
 - BYOA ne peut pas lancer la procédure de connexion de Claude Code ou d’OpenCode. L’utilisateur se connecte à l’aide du programme de l’agent.
-- Une invite se compose de texte. Vous ne pouvez pas y joindre d’images ni de fichiers.
+- Une invite ne contient que du texte. Vous ne pouvez pas y joindre d’images ni de fichiers.
 - BYOA ne transmet à l’utilisateur que les demandes d’autorisation de l’agent, pas ses autres questions.
 - BYOA ne conserve pas de liste des conversations. Votre application stocke les identifiants de session dont elle a besoin.
 
-BYOA ne nécessite pas de compte Delino. L’utilisation des modèles est imputée à l’abonnement ou à la clé API de l’utilisateur. Tous les éléments sont sous licence Apache-2.0.
+BYOA ne nécessite pas de compte Delino. L’utilisation des modèles est imputée au forfait ou à la clé API de l’utilisateur. Tous les éléments sont sous licence Apache-2.0.
 
 BYOA n’est affilié ni à OpenAI, ni à Anthropic, ni à xAI, ni à Google, ni au projet OpenCode.
 
@@ -67,7 +67,7 @@ BYOA n’est affilié ni à OpenAI, ni à Anthropic, ni à xAI, ni à Google, ni
 | Inclure `byoa` dans votre programme d’installation                     | [Distribuer votre application](/fr/guide/byoa/distribution) |
 | Utiliser les composants complets                                       | [Composants React](/fr/guide/byoa/react-components)         |
 | Créer votre propre interface                                           | [Hooks React](/fr/guide/byoa/react-hooks)                   |
-| Modifier les couleurs, le texte ou le balisage                         | [Styles et texte](/fr/guide/byoa/customization)             |
+| Modifier les couleurs, le texte ou le balisage                         | [Styles et textes](/fr/guide/byoa/customization)            |
 | Gérer les autorisations, l’annulation et les sessions                  | [Exécutions et autorisations](/fr/guide/byoa/runs)          |
 | Écrire un client ou une connexion sans Tauri                           | [Protocole et transports](/fr/guide/byoa/protocol)          |
 | Exécuter un agent depuis un programme Go                               | [Paquets Go](/fr/guide/byoa/go)                             |
