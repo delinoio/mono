@@ -18,6 +18,8 @@ import { TEST_SETUP_MS, renderConsole, settle } from "./test-support.tsx";
 
 const WAIT = { timeout: 10_000 };
 const NINES_309 = "9".repeat(309);
+/** A 310-digit integer with an ASCII space after every third digit. */
+const SPACED_310 = "1234567890".repeat(31).replace(/.{3}(?=.)/g, "$& ");
 /** Nonempty drafts that do not parse to a number. */
 const UNPARSEABLE_DRAFTS = [NINES_309, "."];
 const MAX_INT32 = "2147483647";
@@ -119,6 +121,8 @@ describe("sandbox create form integer drafts", () => {
         for (const [draft, message] of [
           [NINES_309, field.error],
           [`-${NINES_309}`, field.negativeError],
+          [SPACED_310, field.error],
+          [`-${SPACED_310}`, field.negativeError],
         ] as const) {
           await type(input, draft);
           await pressEnter(input);
