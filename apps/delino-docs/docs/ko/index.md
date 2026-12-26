@@ -23,7 +23,7 @@ features:
     details: Linux, macOS, Windows 기기를 프라이빗 샌드박스 클라우드로 바꾸세요. 기기를 추가하고 샌드박스를 만들 수 있습니다.
     link: /ko/guide/ownsand
   - title: SandRun
-    details: OwnSand 조직의 기기에서 GitHub Actions 작업, 개발 세션을 실행하세요.
+    details: OwnSand 조직의 기기에서 GitHub Actions 작업과 개발 세션을 실행하세요.
     link: /ko/guide/sandrun
   - title: BYOA
     details: Tauri 애플리케이션에 코딩 에이전트를 추가하세요. 사용자는 자신의 계정과 요금제로 에이전트를 실행합니다.

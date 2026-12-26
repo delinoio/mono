@@ -8,7 +8,7 @@
 | ------------------------------------------ | ---------------------------------------------------------------------- |
 | 엔드포인트 하나로 모델 요청 전송           | [Delino Gateway](/ko/guide/gateway)                                    |
 | 보유한 기기에 격리된 샌드박스 생성         | [OwnSand](/ko/guide/ownsand)                                           |
-| 기기에서 CI 작업, 개발 세션 실행           | 먼저 [OwnSand](/ko/guide/ownsand), 그다음 [SandRun](/ko/guide/sandrun) |
+| 기기에서 CI 작업이나 개발 세션 실행        | 먼저 [OwnSand](/ko/guide/ownsand), 그다음 [SandRun](/ko/guide/sandrun) |
 | 데스크톱 애플리케이션에 코딩 에이전트 추가 | [BYOA](/ko/guide/byoa)                                                 |
 
 ## 요구 사항 확인
