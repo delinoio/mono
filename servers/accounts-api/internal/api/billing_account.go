@@ -188,10 +188,12 @@ func lockBillingAccountCreate(ctx context.Context, tx pgx.Tx, accountID string) 
 // CreateBillingAccount transaction inserted when its COMMIT outcome is
 // unknown. The lookup ignores request cancellation, because the caller may
 // have lost its connection, and is bounded by createCommitRecoveryTimeout. It
-// returns the stored create time and committed=true when the row exists,
+// returns the stored create time and committed=true when it reads the row,
 // whatever its deletion state: PostgreSQL confirmed the commit, and a later
-// deletion by another request does not undo the create. committed=false means
-// that no row is visible or that the lookup failed, and the caller reports the
+// deletion by another request does not undo the create. An error that ends the
+// lookup transaction after that read does not change the result, because the
+// transaction writes nothing. committed=false means that no row is visible or
+// that the lookup failed before it read the row, and the caller reports the
 // original error.
 //
 // The original COMMIT can still be settling on the server when the error
@@ -207,14 +209,22 @@ func (s *Service) resolveBillingAccountCreateCommit(ctx context.Context, account
 	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createCommitRecoveryTimeout)
 	defer cancel()
 	attrs := []any{slog.String("billing_account_id", accountID), slog.Any("commit_error", commitErr)}
+	found := false
 	err := s.db.InTx(dbCtx, func(tx pgx.Tx) error {
 		if err := lockBillingAccountCreate(dbCtx, tx, accountID); err != nil {
 			return err
 		}
-		return tx.QueryRow(dbCtx, `SELECT create_time FROM billing_accounts WHERE billing_account_id = $1`, accountID).Scan(&created)
+		if err := tx.QueryRow(dbCtx, `SELECT create_time FROM billing_accounts WHERE billing_account_id = $1`, accountID).Scan(&created); err != nil {
+			return err
+		}
+		found = true
+		return nil
 	})
 	switch {
-	case err == nil:
+	case found:
+		if err != nil {
+			attrs = append(attrs, slog.Any("lookup_end_error", err))
+		}
 		s.logger.WarnContext(ctx, "billing_account_create_commit_recovered", attrs...)
 		return created, true
 	case errors.Is(err, pgx.ErrNoRows):
