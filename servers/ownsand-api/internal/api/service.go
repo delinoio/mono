@@ -208,6 +208,9 @@ type Service struct {
 // LeaseHolder reports whether this instance holds the instance lease.
 type LeaseHolder interface {
 	Held() bool
+	// ConfirmHolder reports whether the instance holds the lease and the
+	// database still confirms it. It does database I/O.
+	ConfirmHolder(ctx context.Context) (bool, error)
 	// WhileHeld runs fn only while the instance holds the lease, with the
 	// ownership lock held. It passes the current lease period and reports
 	// whether fn ran. The transition that clears ownership takes the same
