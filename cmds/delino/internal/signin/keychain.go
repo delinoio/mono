@@ -29,6 +29,9 @@ var keychainWait = 20 * time.Second
 
 var errKeychainBusy = errors.New("the OS keychain did not answer")
 
+// keyringDelete is a variable so that a test can make only the deletion fail.
+var keyringDelete = keyring.Delete
+
 func withKeychain(call func() (string, error)) (string, error) {
 	type result struct {
 		value string
@@ -59,7 +62,7 @@ func setKeychain(entry, secret string) error {
 }
 
 func deleteKeychain(entry string) error {
-	_, err := withKeychain(func() (string, error) { return "", keyring.Delete(keychainService, entry) })
+	_, err := withKeychain(func() (string, error) { return "", keyringDelete(keychainService, entry) })
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}

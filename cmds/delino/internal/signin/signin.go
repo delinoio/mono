@@ -386,7 +386,8 @@ func (c *Client) Status(ctx context.Context) (Session, error) {
 
 // Logout deletes the stored sign-in and then revokes it. It succeeds when
 // there is none. revoked is false when Logto did not confirm the revocation;
-// the sign-in is gone from this computer in both cases.
+// the credential file is gone in both cases. An error reports a keychain entry
+// that Logout could not delete; the revocation runs before it returns.
 func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	st, err := c.store()
 	if err != nil {
@@ -419,15 +420,22 @@ func (c *Client) Logout(ctx context.Context) (revoked bool, err error) {
 	if loadErr != nil {
 		return false, nil
 	}
-	if r.KeychainEntry != "" && deleteKeychain(r.KeychainEntry) != nil {
-		return false, errors.New("signed out, but the OS keychain still holds an unused entry of the service " + keychainService + "; unlock the keychain and delete it")
+	entryLeft := r.KeychainEntry != "" && deleteKeychain(r.KeychainEntry) != nil
+	// Revoke also when the entry stays: without the file, a later logout does
+	// not find the token again.
+	if token != "" {
+		call, cancel := context.WithTimeout(ctx, exchangeTimeout)
+		defer cancel()
+		revoked = r.config(c.opts.HTTPClient).Revoke(call, token) == nil
 	}
-	if token == "" {
-		return false, nil
+	switch {
+	case !entryLeft:
+		return revoked, nil
+	case revoked:
+		return true, errors.New("signed out, but the OS keychain still holds an unused entry of the service " + keychainService + "; unlock the keychain and delete it")
+	default:
+		return false, errors.New("the credential file is deleted, but the sign-in service did not confirm the revocation and the OS keychain still holds the refresh token in an entry of the service " + keychainService + "; unlock the keychain and delete it")
 	}
-	call, cancel := context.WithTimeout(ctx, exchangeTimeout)
-	defer cancel()
-	return r.config(c.opts.HTTPClient).Revoke(call, token) == nil, nil
 }
 
 func (r *record) config(client *http.Client) logto.Config {

@@ -38,6 +38,7 @@ type Logto struct {
 	scope     string
 	current   string
 	revoked   bool
+	noRevoke  bool
 	issued    int
 	hold      func(resource string)
 	refreshes map[string]int
@@ -72,6 +73,9 @@ func (l *Logto) Refreshes(resource string) int {
 
 // Revoked reports whether the sign-in was revoked.
 func (l *Logto) Revoked() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.revoked }
+
+// FailRevocation makes later revocation requests fail.
+func (l *Logto) FailRevocation(fail bool) { l.mu.Lock(); defer l.mu.Unlock(); l.noRevoke = fail }
 
 // Requested returns the resources and the scope of the last device
 // authorization.
@@ -147,6 +151,10 @@ func (l *Logto) serve(w http.ResponseWriter, r *http.Request) {
 		l.resources, l.scope = r.Form["resource"], r.Form.Get("scope")
 		fmt.Fprint(w, `{"device_code":"dev-secret","user_code":"ABCD-EFGH","verification_uri":"https://login.example/device","expires_in":60,"interval":0}`)
 	case r.URL.Path == "/oidc/token/revocation":
+		if l.noRevoke {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		if r.Form.Get("token") == l.current {
 			l.revoked = true
 		}

@@ -336,6 +336,31 @@ func TestLoginStoresTheRefreshTokenInTheKeychain(t *testing.T) {
 	}
 }
 
+// Logout deletes the credential file first, so no later logout can revoke a
+// token whose keychain entry stays.
+func TestLogoutRevokesWhenTheKeychainKeepsTheEntry(t *testing.T) {
+	for _, reachable := range []bool{true, false} {
+		keyring.MockInit()
+		f := newFixture(t)
+		delete(f.env, signin.EnvLoginStore)
+		if s := f.login(t); s.Storage != signin.Keychain {
+			t.Fatalf("storage %q", s.Storage)
+		}
+		signin.FailKeychainDelete(t, errors.New("locked"))
+		f.logto.FailRevocation(!reachable)
+		revoked, err := f.client().Logout(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "delete it") || strings.Contains(err.Error(), "did not confirm") == reachable {
+			t.Fatalf("reachable %v: error %v", reachable, err)
+		}
+		if revoked != reachable || f.logto.Revoked() != reachable {
+			t.Fatalf("reachable %v: revoked %v, tenant %v", reachable, revoked, f.logto.Revoked())
+		}
+		if _, err := f.client().Status(t.Context()); !errors.Is(err, signin.ErrNotSignedIn) {
+			t.Fatalf("status after logout: %v", err)
+		}
+	}
+}
+
 func TestLoginFallsBackToTheFile(t *testing.T) {
 	keyring.MockInitWithError(errors.New("no keychain"))
 	t.Cleanup(keyring.MockInit)
