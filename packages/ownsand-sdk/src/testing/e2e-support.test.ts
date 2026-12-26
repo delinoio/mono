@@ -315,7 +315,10 @@ describe("trackSnapshotCleanup", () => {
 
   /** Runs the lifecycle of the fixture with a scripted create request. */
   async function runLifecycle(options: {
-    request: (signal: AbortSignal) => Promise<{ snapshotId: string }>;
+    request: (
+      signal: AbortSignal,
+      clock: VirtualClock,
+    ) => Promise<{ snapshotId: string }>;
     pages: Record<
       string,
       { snapshots: ListedSnapshot[]; nextPageToken: string }
@@ -333,6 +336,7 @@ describe("trackSnapshotCleanup", () => {
     const ran: string[] = [];
     const snapshot = trackSnapshotCleanup({
       sandboxId: SANDBOX,
+      clock,
       list: async (pageToken) => {
         listed.push(pageToken);
         if (options.listError !== undefined) throw options.listError;
@@ -354,7 +358,9 @@ describe("trackSnapshotCleanup", () => {
             signal,
             timeoutMs: 60_000,
             pollMs: 200,
-            creation: snapshot.creation(options.request),
+            creation: snapshot.creation((signal) =>
+              options.request(signal, clock),
+            ),
           },
         );
       },
@@ -400,14 +406,45 @@ describe("trackSnapshotCleanup", () => {
         },
       },
       afterBody: async () => {
-        // A reply that arrives after the abort changes nothing.
+        // A reply that arrives after the cleanup changes nothing.
         lost.resolve({ snapshotId: "late reply" });
         await new Promise((resolve) => setTimeout(resolve, 0));
       },
     });
     expect(result.outcome).toEqual(new Error("fixture body deadline exceeded"));
     expect(result.removed).toEqual(["committed"]);
-    expect(result.snapshot.snapshotId()).toBe("");
+    expect(result.reported).toEqual([]);
+    expect(result.ran).toEqual(["deleteSandbox", "close"]);
+  });
+
+  test("deletes the snapshot of a create that succeeds after an empty lookup", async () => {
+    const result = await runLifecycle({
+      // The reply ignores the abort and arrives while the cleanup step runs.
+      request: async (_signal, clock) => {
+        await clock.sleep(3_000);
+        return { snapshotId: "late" };
+      },
+      pages: {},
+    });
+    expect(result.outcome).toEqual(new Error("fixture body deadline exceeded"));
+    expect(result.listed).toEqual([""]);
+    expect(result.removed).toEqual(["late"]);
+    expect(result.reported).toEqual([]);
+    expect(result.ran).toEqual(["deleteSandbox", "close"]);
+  });
+
+  test("deletes the snapshot of a reply that arrives between the abort and the cleanup", async () => {
+    const result = await runLifecycle({
+      request: (signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener("abort", () =>
+            resolve({ snapshotId: "late" }),
+          );
+        }),
+      pages: {},
+    });
+    expect(result.outcome).toEqual(new Error("fixture body deadline exceeded"));
+    expect(result.removed).toEqual(["late"]);
     expect(result.reported).toEqual([]);
     expect(result.ran).toEqual(["deleteSandbox", "close"]);
   });
