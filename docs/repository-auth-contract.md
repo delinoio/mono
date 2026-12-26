@@ -33,6 +33,8 @@ Delino Accounts, Gateway Cloud, OwnSand, SandRun, SandCrew and SandFlow use the 
 
 SandFlow requests `sandflow:use` for `https://sandflow.api.delino.io`. Lino Desktop requests `lino:use` for `https://lino.api.delino.io`. Each uses its own Logto application. Their backends use the grants below for background work and never forward user access tokens to another API.
 
+The [Lino mobile share page](servers-lino-api-foundation.md#mobile-sharing) uses a separate Logto single-page application. It signs in on demand with authorization code and PKCE and requests `lino:share` for the Lino API. The API requires the configured share client ID and this scope together. It returns only the signed-in subject from `GetHome` and only the saved ID from `SaveMemory`. All other procedures are denied, even if the token also has `lino:use`.
+
 ## Token validation
 
 Backend services must validate every Logto access token before they trust it. Follow [Logto's access token validation guide](https://docs.logto.io/authorization/validate-access-tokens).

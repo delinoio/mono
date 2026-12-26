@@ -1,0 +1,190 @@
+{
+  "locales": [
+    {
+      "lang": "en",
+      "label": "English"
+    },
+    {
+      "lang": "ko",
+      "label": "한국어"
+    },
+    {
+      "lang": "ja",
+      "label": "日本語"
+    },
+    {
+      "lang": "zh-Hans",
+      "label": "简体中文"
+    },
+    {
+      "lang": "es",
+      "label": "Español"
+    },
+    {
+      "lang": "fr",
+      "label": "Français"
+    },
+    {
+      "lang": "de",
+      "label": "Deutsch"
+    },
+    {
+      "lang": "pt-BR",
+      "label": "Português (Brasil)"
+    }
+  ],
+  "messages": {
+    "en": {
+      "language": "Language",
+      "install": "Share from your phone",
+      "instructions": "On supported phones, install Lino from the browser menu. Then choose Share and select Lino in another app.",
+      "review": "Save to Lino?",
+      "note": "Check the original before you save it. Saving does not start a task. This draft expires after 15 minutes.",
+      "signIn": "Sign in with Delino",
+      "cancel": "Discard draft",
+      "account": "Save to this Delino account",
+      "save": "Save to memories",
+      "done": "Saved to your memories",
+      "canceled": "Draft discarded",
+      "invalid": "Could not open this share. Try sharing again with up to 24 files, at most 16 MiB per file and 32 MiB total.",
+      "expired": "This share has expired or is no longer available. Please share it again.",
+      "failed": "Could not sign in. Please try again.",
+      "different": "This draft belongs to another account. Sign in with the original account or discard it.",
+      "retry": "Not all items could be saved. Sign in and try again. Saved items will not be duplicated.",
+      "busy": "Please wait…"
+    },
+    "ko": {
+      "language": "언어",
+      "install": "휴대폰에서 공유하기",
+      "instructions": "지원되는 휴대폰에서 브라우저 메뉴를 통해 Lino를 설치하세요. 그런 다음 다른 앱에서 공유를 누르고 Lino를 선택하세요.",
+      "review": "Lino에 저장하시겠습니까?",
+      "note": "저장하기 전에 원본을 확인하세요. 저장해도 작업이 시작되지 않습니다. 이 초안은 15분 후에 만료됩니다.",
+      "signIn": "Delino로 로그인",
+      "cancel": "초안 삭제",
+      "account": "이 Delino 계정에 저장",
+      "save": "메모리에 저장",
+      "done": "메모리에 저장했습니다.",
+      "canceled": "초안을 삭제했습니다.",
+      "invalid": "공유한 항목을 열 수 없습니다. 파일은 최대 24개, 파일당 최대 16 MiB, 전체 최대 32 MiB로 제한하여 다시 공유하세요.",
+      "expired": "공유한 항목이 만료되었거나 더 이상 사용할 수 없습니다. 다시 공유하세요.",
+      "failed": "로그인할 수 없습니다. 다시 시도하세요.",
+      "different": "이 초안은 다른 계정에 속해 있습니다. 원래 계정으로 로그인하거나 초안을 삭제하세요.",
+      "retry": "일부 항목을 저장하지 못했습니다. 로그인한 후 다시 시도하세요. 이미 저장된 항목은 중복 저장되지 않습니다.",
+      "busy": "잠시 기다려 주세요…"
+    },
+    "ja": {
+      "language": "言語",
+      "install": "スマートフォンから共有",
+      "instructions": "対応しているスマートフォンで、ブラウザのメニューからLinoをインストールしてください。次に、別のアプリで「共有」を選び、Linoを選択してください。",
+      "review": "Linoに保存しますか？",
+      "note": "保存する前に元の内容をご確認ください。保存してもタスクは開始されません。この下書きは15分後に期限切れになります。",
+      "signIn": "Delinoでサインイン",
+      "cancel": "下書きを破棄",
+      "account": "このDelinoアカウントに保存",
+      "save": "メモリーに保存",
+      "done": "メモリーに保存しました",
+      "canceled": "下書きを破棄しました",
+      "invalid": "共有された内容を開けませんでした。ファイルは24個まで、1ファイルあたり16 MiB以下、合計32 MiB以下にして、もう一度共有してください。",
+      "expired": "共有された内容は期限切れになったか、利用できなくなりました。もう一度共有してください。",
+      "failed": "サインインできませんでした。もう一度お試しください。",
+      "different": "この下書きは別のアカウントに属しています。元のアカウントでサインインするか、下書きを破棄してください。",
+      "retry": "一部の項目を保存できませんでした。サインインして、もう一度お試しください。保存済みの項目が重複して保存されることはありません。",
+      "busy": "お待ちください…"
+    },
+    "zh-Hans": {
+      "language": "语言",
+      "install": "从手机分享",
+      "instructions": "在支持此功能的手机上，请通过浏览器菜单安装 Lino。然后在其他应用中选择“分享”，再选择 Lino。",
+      "review": "保存到 Lino？",
+      "note": "保存前请检查原始内容。保存不会启动任务。此草稿将在 15 分钟后过期。",
+      "signIn": "使用 Delino 登录",
+      "cancel": "丢弃草稿",
+      "account": "保存到此 Delino 账号",
+      "save": "保存到记忆",
+      "done": "已保存到您的记忆",
+      "canceled": "草稿已丢弃",
+      "invalid": "无法打开此次分享的内容。请重新分享，最多可分享 24 个文件，每个文件不超过 16 MiB，总大小不超过 32 MiB。",
+      "expired": "此次分享的内容已过期或不再可用。请重新分享。",
+      "failed": "无法登录。请重试。",
+      "different": "此草稿属于另一个账号。请使用原账号登录或丢弃草稿。",
+      "retry": "部分项目未能保存。请登录后重试。已保存的项目不会重复保存。",
+      "busy": "请稍候…"
+    },
+    "es": {
+      "language": "Idioma",
+      "install": "Compartir desde su teléfono",
+      "instructions": "En teléfonos compatibles, instale Lino desde el menú del navegador. Luego, en otra aplicación, elija Compartir y seleccione Lino.",
+      "review": "¿Guardar en Lino?",
+      "note": "Revise el original antes de guardarlo. Guardarlo no inicia ninguna tarea. Este borrador caduca en 15 minutos.",
+      "signIn": "Iniciar sesión con Delino",
+      "cancel": "Descartar borrador",
+      "account": "Guardar en esta cuenta de Delino",
+      "save": "Guardar en recuerdos",
+      "done": "Guardado en sus recuerdos",
+      "canceled": "Borrador descartado",
+      "invalid": "No se pudo abrir el contenido compartido. Intente compartirlo de nuevo con un máximo de 24 archivos, 16 MiB por archivo y 32 MiB en total.",
+      "expired": "El contenido compartido ha caducado o ya no está disponible. Vuelva a compartirlo.",
+      "failed": "No se pudo iniciar sesión. Inténtelo de nuevo.",
+      "different": "Este borrador pertenece a otra cuenta. Inicie sesión con la cuenta original o descarte el borrador.",
+      "retry": "No se pudieron guardar todos los elementos. Inicie sesión e inténtelo de nuevo. Los elementos ya guardados no se duplicarán.",
+      "busy": "Espere, por favor…"
+    },
+    "fr": {
+      "language": "Langue",
+      "install": "Partager depuis votre téléphone",
+      "instructions": "Sur les téléphones compatibles, installez Lino depuis le menu du navigateur. Ensuite, dans une autre application, choisissez Partager et sélectionnez Lino.",
+      "review": "Enregistrer dans Lino ?",
+      "note": "Vérifiez l’original avant de l’enregistrer. L’enregistrement ne lance aucune tâche. Ce brouillon expire au bout de 15 minutes.",
+      "signIn": "Se connecter avec Delino",
+      "cancel": "Supprimer le brouillon",
+      "account": "Enregistrer dans ce compte Delino",
+      "save": "Enregistrer dans les souvenirs",
+      "done": "Enregistré dans vos souvenirs",
+      "canceled": "Brouillon supprimé",
+      "invalid": "Impossible d’ouvrir ce partage. Réessayez en partageant 24 fichiers maximum, sans dépasser 16 Mio par fichier ni 32 Mio au total.",
+      "expired": "Ce partage a expiré ou n’est plus disponible. Veuillez le partager à nouveau.",
+      "failed": "Connexion impossible. Veuillez réessayer.",
+      "different": "Ce brouillon appartient à un autre compte. Connectez-vous avec le compte d’origine ou supprimez le brouillon.",
+      "retry": "Certains éléments n’ont pas pu être enregistrés. Connectez-vous et réessayez. Les éléments déjà enregistrés ne seront pas dupliqués.",
+      "busy": "Veuillez patienter…"
+    },
+    "de": {
+      "language": "Sprache",
+      "install": "Vom Smartphone aus teilen",
+      "instructions": "Installieren Sie Lino auf unterstützten Smartphones über das Browsermenü. Wählen Sie dann in einer anderen App „Teilen“ und anschließend „Lino“ aus.",
+      "review": "In Lino speichern?",
+      "note": "Prüfen Sie das Original, bevor Sie es speichern. Durch das Speichern wird keine Aufgabe gestartet. Dieser Entwurf läuft nach 15 Minuten ab.",
+      "signIn": "Mit Delino anmelden",
+      "cancel": "Entwurf verwerfen",
+      "account": "In diesem Delino-Konto speichern",
+      "save": "In Erinnerungen speichern",
+      "done": "In Ihren Erinnerungen gespeichert",
+      "canceled": "Entwurf verworfen",
+      "invalid": "Die geteilten Inhalte konnten nicht geöffnet werden. Versuchen Sie es erneut mit bis zu 24 Dateien, maximal 16 MiB pro Datei und insgesamt höchstens 32 MiB.",
+      "expired": "Die geteilten Inhalte sind abgelaufen oder nicht mehr verfügbar. Bitte teilen Sie sie erneut.",
+      "failed": "Anmeldung fehlgeschlagen. Bitte versuchen Sie es erneut.",
+      "different": "Dieser Entwurf gehört zu einem anderen Konto. Melden Sie sich mit dem ursprünglichen Konto an oder verwerfen Sie den Entwurf.",
+      "retry": "Nicht alle Elemente konnten gespeichert werden. Melden Sie sich an und versuchen Sie es erneut. Bereits gespeicherte Elemente werden nicht doppelt gespeichert.",
+      "busy": "Bitte warten…"
+    },
+    "pt-BR": {
+      "language": "Idioma",
+      "install": "Compartilhar pelo celular",
+      "instructions": "Em celulares compatíveis, instale o Lino pelo menu do navegador. Depois, em outro aplicativo, escolha Compartilhar e selecione Lino.",
+      "review": "Salvar no Lino?",
+      "note": "Confira o conteúdo original antes de salvá-lo. Salvar não inicia uma tarefa. Este rascunho expira após 15 minutos.",
+      "signIn": "Entrar com o Delino",
+      "cancel": "Descartar rascunho",
+      "account": "Salvar nesta conta do Delino",
+      "save": "Salvar nas memórias",
+      "done": "Salvo nas suas memórias",
+      "canceled": "Rascunho descartado",
+      "invalid": "Não foi possível abrir este compartilhamento. Tente compartilhar novamente com até 24 arquivos, limitados a 16 MiB por arquivo e 32 MiB no total.",
+      "expired": "Este compartilhamento expirou ou não está mais disponível. Compartilhe novamente.",
+      "failed": "Não foi possível entrar. Tente novamente.",
+      "different": "Este rascunho pertence a outra conta. Entre com a conta original ou descarte o rascunho.",
+      "retry": "Não foi possível salvar todos os itens. Entre e tente novamente. Os itens já salvos não serão duplicados.",
+      "busy": "Aguarde…"
+    }
+  }
+}

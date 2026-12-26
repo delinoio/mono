@@ -95,6 +95,7 @@ const fixtureTestInputs = new Map([
   // The Node.js version guard test runs these entry points.
   ["scripts/ci/imported-skills.mjs", [workspaceNodeTest]],
   ["servers/accounts-api/scripts/dev.mjs", [workspaceNodeTest]],
+  ["servers/lino-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/sandflow-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/ownsand-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/sandrun-api/scripts/dev.mjs", [workspaceNodeTest]],
