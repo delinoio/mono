@@ -351,7 +351,7 @@ func hasNUL(value string) bool { return strings.IndexByte(value, 0) >= 0 }
 // the validator never echoes them.
 func Labels(labels map[string]string) error {
 	if len(labels) > MaxLabels {
-		return fail("labels", "at most %d entries", MaxLabels)
+		return fail("labels", "must have at most %d entries", MaxLabels)
 	}
 	for key, value := range labels {
 		if key == "" {

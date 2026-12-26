@@ -397,7 +397,7 @@ function requireLabels(labels: Record<string, string>): void {
     throw new ConnectError(`invalid labels: ${rule}`, Code.InvalidArgument);
   };
   if (entries.length > MAX_LABELS) {
-    reject(`at most ${MAX_LABELS} entries`);
+    reject(`must have at most ${MAX_LABELS} entries`);
   }
   for (const [key, value] of entries) {
     if (key === "") {

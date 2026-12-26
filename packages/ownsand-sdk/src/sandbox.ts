@@ -88,7 +88,7 @@ const STABLE_STATES: ReadonlySet<SandboxState> = new Set([
 ]);
 
 /**
- * A handle of one sandbox. It opens at most one peer-to-peer session, only
+ * A handle for one sandbox. It opens at most one peer-to-peer session, only
  * while an operation is open, and uses the relay otherwise.
  */
 export class Sandbox {

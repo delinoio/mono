@@ -525,7 +525,7 @@ async function* mapEvents(
 }
 
 /**
- * The handle of one exec. Iterate it for the events; `wait()` drains the
+ * The handle for one exec. Iterate it for the events; `wait()` drains the
  * remaining events and returns the result.
  */
 export class ExecHandle implements AsyncIterable<ExecStreamEvent> {

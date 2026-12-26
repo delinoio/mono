@@ -94,16 +94,16 @@
 
 `byoa` 会丢弃智能体的错误输出，因为其中可能包含提示词和路径。`byoa` 的消息仅指出失败的步骤：
 
-| 消息                                                        | 原因                                                                                    |
-| ----------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `<program> did not start`                                   | 操作系统无法启动该程序。请检查程序的权限；如果通过 npm 安装，还需检查 `node` 是否可用。 |
-| `the agent did not answer <step> in time`                   | 程序已启动但未响应，例如程序正在等待完成初始设置。                                      |
-| `the agent rejected <step> with error <number>`             | 智能体返回了错误。Grok、Antigravity 和 OpenCode 也会以这种方式报告用量达到上限。        |
-| `the agent process ended during <step>`                     | 程序已停止，例如因崩溃或更新而停止。                                                    |
-| `claude ended without a result`                             | Claude Code 在本轮结束前停止了运行。可能是设置文件有误。                                |
-| `codex failed the turn`, `claude failed the turn`           | 模型请求失败，例如因网络问题而失败。                                                    |
-| `the agent ended the turn before it was complete`           | 智能体在未返回结果的情况下结束了本轮。                                                  |
-| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration` | 更正或移除此环境变量。                                                                  |
+| 消息                                                                      | 原因                                                                                    |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `<program> did not start`                                                 | 操作系统无法启动该程序。请检查程序的权限；如果通过 npm 安装，还需检查 `node` 是否可用。 |
+| `the agent did not answer <step> in time`                                 | 程序已启动但未响应，例如程序正在等待完成初始设置。                                      |
+| `the agent rejected <step> with error <number>`                           | 智能体返回了错误。Grok、Antigravity 和 OpenCode 也会以这种方式报告用量达到上限。        |
+| `the agent process ended during <step>`                                   | 程序已停止，例如因崩溃或更新而停止。                                                    |
+| `claude ended without a result`                                           | Claude Code 在本轮结束前停止了运行。可能是设置文件有误。                                |
+| `codex could not complete the turn`, `claude could not complete the turn` | 模型请求失败，例如因网络问题而失败。                                                    |
+| `the agent ended the turn before it was complete`                         | 智能体在未返回结果的情况下结束了本轮。                                                  |
+| `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration`               | 更正或移除此环境变量。                                                                  |
 
 要找出原因，请在同一目录中使用相同的提示词直接运行智能体。
 

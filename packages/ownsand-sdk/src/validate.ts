@@ -283,7 +283,10 @@ export function validateLabels(
 ): void {
   const entries = Object.entries(labels ?? {});
   if (entries.length > MAX_LABELS) {
-    throw new OwnSandValidationError("labels", `at most ${MAX_LABELS} entries`);
+    throw new OwnSandValidationError(
+      "labels",
+      `must have at most ${MAX_LABELS} entries`,
+    );
   }
   for (const [key, value] of entries) {
     if (key === "") {

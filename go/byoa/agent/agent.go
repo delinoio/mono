@@ -37,8 +37,8 @@ type Driver interface {
 	Logout(ctx context.Context) error
 	// Run completes one turn and reports it to sink. When ctx ends, Run stops
 	// the turn before it returns. RUN_OUTCOME_REJECTED means that the agent
-	// ended the turn although neither the agent nor the caller finished it.
-	// Execution checks that the user rejected an action.
+	// cancelled the turn although the caller did not, as an agent can do after
+	// a rejected action. Execution checks that the user rejected an action.
 	Run(ctx context.Context, request RunRequest, sink Sink) (byoav1.RunOutcome, error)
 	// Close stops the processes of the driver and waits for their end. No
 	// other method may run or start afterwards.
@@ -72,8 +72,8 @@ type Sink interface {
 	// Permission reports a permission request. The sink assigns the
 	// permission_request_id and calls answer exactly once with the selected
 	// option ID, or with an empty string when the request closed without an
-	// answer. It can call answer before Permission returns. The result closes
-	// the request when the agent withdraws it.
+	// answer. It can call answer before Permission returns. The returned
+	// function closes the request when the agent withdraws it.
 	Permission(request *byoav1.PermissionRequest, answer func(optionID string)) (withdraw func())
 }
 
