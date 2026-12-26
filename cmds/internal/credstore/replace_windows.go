@@ -18,40 +18,16 @@ import (
 // replaceRetryInterval is the pause between two replace attempts.
 const replaceRetryInterval = 10 * time.Millisecond
 
-// Load reads the stored credentials under the store lock. Windows can
+// loadContext reads the credential file under the store lock. Windows can
 // deny replacement while a reader has the destination open, so the reader
 // must close its handle before releasing the lock.
-func (s Store) Load() (*Credentials, error) {
-	return s.loadWithLock(readFile)
-}
-
-func (s Store) loadWithLock(read func(string) ([]byte, error)) (*Credentials, error) {
-	return s.loadWithLockUntil(context.Background(), time.Now().Add(lockTimeout), read)
-}
-
-func (s Store) loadContext(ctx context.Context, retryDeadline time.Time) (*Credentials, error) {
-	b, err := s.readContext(ctx, retryDeadline)
-	if err != nil {
-		return nil, err
-	}
-	return s.decode(b)
-}
-
-func (s Store) readContext(ctx context.Context, retryDeadline time.Time) ([]byte, error) {
+func (s Store) loadContext(ctx context.Context, retryDeadline time.Time) ([]byte, error) {
 	if retryDeadline.IsZero() {
 		return s.readWithLockUntil(ctx, retryDeadline, os.ReadFile)
 	}
 	return s.readWithLockUntil(ctx, retryDeadline, func(path string) ([]byte, error) {
 		return readFileRetry(ctx, retryDeadline, path, os.ReadFile)
 	})
-}
-
-func (s Store) loadWithLockUntil(ctx context.Context, retryDeadline time.Time, read func(string) ([]byte, error)) (*Credentials, error) {
-	b, err := s.readWithLockUntil(ctx, retryDeadline, read)
-	if err != nil {
-		return nil, err
-	}
-	return s.decode(b)
 }
 
 func (s Store) readWithLockUntil(ctx context.Context, retryDeadline time.Time, read func(string) ([]byte, error)) ([]byte, error) {

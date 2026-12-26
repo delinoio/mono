@@ -111,7 +111,7 @@ Dans la liste des appareils, la mention **Limites requises** s’affiche pour to
 
 Effectuez ces étapes sur votre propre ordinateur. Les commandes utilisent `bash`.
 
-1. Téléchargez la [CLI OwnSand](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) pour votre système et placez-la dans un répertoire de votre `PATH` sous le nom `ownsand`. La page consacrée à l’[outil en ligne de commande](/fr/guide/ownsand/cli#install) détaille la procédure.
+1. Téléchargez la [CLI Delino](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true) pour votre système et placez-la dans un répertoire de votre `PATH` sous le nom `delino`. La page consacrée à l’[outil en ligne de commande](/fr/guide/ownsand/cli#install) détaille la procédure.
 2. Dans la console, ouvrez **Clés API**, sélectionnez **Créer une clé API**, saisissez un nom, puis sélectionnez **Créer la clé**. Copiez la clé. La console ne l’affiche qu’une seule fois.
 3. Indiquez la clé et l’identifiant de l’organisation à la CLI :
 
@@ -124,7 +124,7 @@ Effectuez ces étapes sur votre propre ordinateur. Les commandes utilisent `bash
 4. Créez un bac à sable. La mémoire est exprimée en Mio et l’espace disque en Gio.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
+   delino ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
    ```
 
    La commande attend que le bac à sable soit prêt. La sortie contient une ligne avec `sandbox_id` et la ligne `state: SANDBOX_STATE_RUNNING`.
@@ -132,20 +132,20 @@ Effectuez ces étapes sur votre propre ordinateur. Les commandes utilisent `bash
 5. Exécutez une commande :
 
    ```sh
-   ownsand sandbox exec <sandbox-id> -- uname -a
+   delino ownsand sandbox exec <sandbox-id> -- uname -a
    ```
 
 6. Copiez un fichier dans le bac à sable, puis lisez son contenu :
 
    ```sh
-   echo 'hello from my computer' | ownsand file write <sandbox-id> /root/hello.txt
-   ownsand file read <sandbox-id> /root/hello.txt
+   echo 'hello from my computer' | delino ownsand file write <sandbox-id> /root/hello.txt
+   delino ownsand file read <sandbox-id> /root/hello.txt
    ```
 
 7. Supprimez le bac à sable :
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
    L’état est `SANDBOX_STATE_DELETED`.

@@ -149,7 +149,7 @@ func contenderAcquires(t *testing.T, dir string) bool {
 // announces the lock.
 func TestLockExcludesOtherProcesses(t *testing.T) {
 	s := Store{Dir: t.TempDir()}
-	if err := s.Save(&Credentials{RefreshToken: "r"}); err != nil {
+	if err := s.Save([]byte("content")); err != nil {
 		t.Fatal(err)
 	}
 	release := startLockHelper(t, s.Dir)
@@ -194,7 +194,7 @@ func TestLockTimeoutAcrossProcesses(t *testing.T) {
 		t.Skip("set " + envRunLockTimeout + "=1 to run the full lock timeout")
 	}
 	s := Store{Dir: t.TempDir()}
-	if err := s.Save(&Credentials{RefreshToken: "r"}); err != nil {
+	if err := s.Save([]byte("content")); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(s.Path())

@@ -54,7 +54,7 @@ La console OwnSand, l’outil en ligne de commande, les SDK et SandRun effectuen
 | Exécuter une commande ou lire un fichier via le relais                                                                                     | 1 appel de classe A pour autoriser l’opération et 1 appel de classe A pour la lancer |
 | Écrire un fichier via le relais                                                                                                            | 1 appel de classe A pour autoriser l’opération et 1 appel de classe A par Mio        |
 
-- Chaque exécution de `ownsand sandbox exec`, `ownsand file read` ou `ownsand file write` ouvre une nouvelle connexion. Un programme qui utilise un SDK peut réutiliser une même connexion pour plusieurs commandes.
+- Chaque exécution de `delino ownsand sandbox exec`, `delino ownsand file read` ou `delino ownsand file write` ouvre une nouvelle connexion. Un programme qui utilise un SDK peut réutiliser une même connexion pour plusieurs commandes.
 - Si une tentative de connexion directe échoue et que le relais est utilisé, les appels de la tentative infructueuse sont également comptabilisés.
 - Les opérations de longue durée via le relais entraînent des appels de classe A supplémentaires, car OwnSand ouvre un nouveau flux toutes les 14 minutes environ.
 - Les appels suivants ne sont pas facturés : créer une organisation, lister vos organisations, accepter une invitation et consulter ou modifier l’association au compte de facturation.
@@ -106,18 +106,18 @@ Sur la même page, le **Registre** affiche tous les mouvements du solde, du plus
 Les propriétaires et les administrateurs d’une organisation OwnSand peuvent également consulter son utilisation pour le mois en cours :
 
 - Dans la [console OwnSand](https://ownsand.delino.io), ouvrez **Paramètres**, puis **Facturation et consommation**. Cette page affiche les valeurs en Gio et en Gio-mois.
-- La commande `ownsand billing status` indique si l’organisation est autorisée, bloquée ou suspendue. Avec une clé API, elle n’affiche ni le solde ni l’utilisation.
+- La commande `delino ownsand billing status` indique si l’organisation est autorisée, bloquée ou suspendue. Avec une clé API, elle n’affiche ni le solde ni l’utilisation.
 
 L’utilisation des 10 dernières minutes environ n’est pas encore prise en compte. Les montants sont affichés avec 2 décimales et les coûts d’utilisation inférieurs à 0,01 $ avec un maximum de 6 décimales. Le solde est toujours calculé à partir du montant exact.
 
 Les mêmes types d’utilisation portent des noms différents selon les outils :
 
-| Delino Accounts              | Console OwnSand                    | `ownsand billing status` |
-| ---------------------------- | ---------------------------------- | ------------------------ |
-| **Trafic sortant du relais** | **Trafic sortant du relais**       | `relay egress`           |
-| **Stockage des instantanés** | **Stockage des snapshots dans R2** | `R2 storage`             |
-| **Appels d’API de classe A** | **Appels RPC de classe A**         | `Class A RPCs`           |
-| **Appels d’API de classe B** | **Appels RPC de classe B**         | `Class B RPCs`           |
+| Delino Accounts              | Console OwnSand                    | `delino ownsand billing status` |
+| ---------------------------- | ---------------------------------- | ------------------------------- |
+| **Trafic sortant du relais** | **Trafic sortant du relais**       | `relay egress`                  |
+| **Stockage des instantanés** | **Stockage des snapshots dans R2** | `R2 storage`                    |
+| **Appels d’API de classe A** | **Appels RPC de classe A**         | `Class A RPCs`                  |
+| **Appels d’API de classe B** | **Appels RPC de classe B**         | `Class B RPCs`                  |
 
 ## Réduire les coûts
 

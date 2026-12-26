@@ -7,7 +7,7 @@ Sie nutzen Entwicklungssitzungen mit der [CLI](/de/guide/sandrun/cli), dem [MCP-
 ## Bevor Sie beginnen
 
 - Ein Administrator muss ein Runner-Profil mit dem Workload-Typ **Entwicklungssitzung** erstellen. Das zugehörige Image muss die Tools für Ihr Projekt enthalten. Siehe [Runner-Profile](/de/guide/sandrun/profiles) und [Runner-Images](/de/guide/sandrun/images).
-- Sie benötigen die SandRun-CLI und einen persönlichen API-Schlüssel. Im [Schnellstart](/de/guide/sandrun/quickstart) wird beides erklärt.
+- Sie benötigen die Delino-CLI und einen persönlichen API-Schlüssel. Im [Schnellstart](/de/guide/sandrun/quickstart) wird beides erklärt.
 - Für `sync` benötigen Sie `git` auf Ihrem Computer und ein Verzeichnis in einem Git-Repository.
 
 Die Beispiele verwenden das Profil `macos-dev` mit dem Arbeitsbereichspfad `/Users/Shared/work`.
@@ -15,14 +15,14 @@ Die Beispiele verwenden das Profil `macos-dev` mit dem Arbeitsbereichspfad `/Use
 ## Sitzung erstellen
 
 ```sh
-sandrun session profiles
-sandrun session create --label "fix login" --wait 10m macos-dev
+delino sandrun session profiles
+delino sandrun session create --label "fix login" --wait 10m macos-dev
 ```
 
 `session profiles` listet die Profile mit ihrem System, ihren Ressourcen, ihrem Arbeitsbereichspfad und ihren Zeitlimits auf. `session create` gibt die Sitzung mit ihrer `dev_session_id` und ihrem Status aus.
 
 - Ohne `--wait` endet der Befehl sofort, und die Sitzung befindet sich in der Regel noch in der Warteschlange.
-- Mit `--wait` endet der Befehl, sobald die Sitzung läuft oder endet oder die angegebene Zeit abgelaufen ist. Der Exit-Code ist `1`, wenn die Sitzung zu diesem Zeitpunkt nicht läuft. Eine noch wartende Sitzung bleibt in der Warteschlange. Um erneut zu warten, führen Sie `sandrun session wait --timeout 10m <session-id>` aus.
+- Mit `--wait` endet der Befehl, sobald die Sitzung läuft oder endet oder die angegebene Zeit abgelaufen ist. Der Exit-Code ist `1`, wenn die Sitzung zu diesem Zeitpunkt nicht läuft. Eine noch wartende Sitzung bleibt in der Warteschlange. Um erneut zu warten, führen Sie `delino sandrun session wait --timeout 10m <session-id>` aus.
 - Die Bezeichnung dient nur zur Anzeige und darf höchstens 100 Zeichen lang sein.
 
 Eine Sitzung kann folgende Status haben:
@@ -41,14 +41,14 @@ Eine Sitzung kann folgende Status haben:
 | `expired`       | Die Sitzung hat die maximale Wartezeit in der Warteschlange überschritten.                                                                                                            |
 | `failed`        | Die Sandbox konnte nicht gestartet werden, kein Gerät kann das Profil ausführen, eine pausierte Sitzung konnte nicht wiederhergestellt werden oder die Sandbox ist verloren gegangen. |
 
-`sandrun session get <session-id>` zeigt den Status in der Form `REQUEST_STATE_RUNNING` an. Bei einer beendeten Sitzung gibt `end_reason` den Grund an. Unter [Warteschlange und Runner](/de/guide/sandrun/queue) werden alle Gründe erklärt.
+`delino sandrun session get <session-id>` zeigt den Status in der Form `REQUEST_STATE_RUNNING` an. Bei einer beendeten Sitzung gibt `end_reason` den Grund an. Unter [Warteschlange und Runner](/de/guide/sandrun/queue) werden alle Gründe erklärt.
 
 ## Dateien in die Sitzung kopieren
 
 Öffnen Sie das Repository und führen Sie folgenden Befehl aus:
 
 ```sh
-sandrun session sync <session-id>
+delino sandrun session sync <session-id>
 ```
 
 Um ein anderes Verzeichnis zu kopieren, geben Sie dessen Pfad nach der Sitzungs-ID an. Der Inhalt des Verzeichnisses wird in den Arbeitsbereichspfad des Profils kopiert. Verwenden Sie für jede Sitzung nur ein lokales Verzeichnis. Wenn Sie ein zweites Verzeichnis kopieren, löscht `sync` die Dateien des ersten Verzeichnisses.
@@ -71,14 +71,14 @@ Ein Aufruf von `sync` kann höchstens 100 MiB pro geänderter Datei und 2 GiB f�
 
 Ein macOS-Gastsystem unterscheidet nicht zwischen Namen, die sich nur in der Groß- und Kleinschreibung unterscheiden. `sync` bricht vor dem Kopieren ab, wenn zwei Pfade dort denselben Namen hätten.
 
-In einer Sitzung kann immer nur ein `sync`-Vorgang gleichzeitig laufen. Wenn Sie einen `sync`-Vorgang abbrechen und der nächste eine Sperre meldet, führen Sie `sandrun session sync --force <session-id>` aus. Tun Sie dies nur, wenn kein anderer `sync`-Vorgang läuft.
+In einer Sitzung kann immer nur ein `sync`-Vorgang gleichzeitig laufen. Wenn Sie einen `sync`-Vorgang abbrechen und der nächste eine Sperre meldet, führen Sie `delino sandrun session sync --force <session-id>` aus. Tun Sie dies nur, wenn kein anderer `sync`-Vorgang läuft.
 
 ## Befehle ausführen
 
 Geben Sie den Befehl nach `--` an:
 
 ```sh
-sandrun session exec <session-id> -- make test
+delino sandrun session exec <session-id> -- make test
 ```
 
 Der Befehl startet im Arbeitsbereich. Seine Ausgabe erscheint in Ihrem Terminal, und die CLI wird mit dem Exit-Code des Befehls beendet.
@@ -92,7 +92,7 @@ Der Befehl startet im Arbeitsbereich. Seine Ausgabe erscheint in Ihrem Terminal,
 SandRun startet das Programm direkt, ohne Shell. Für Pipes, Variablen oder mehrere Befehle starten Sie eine Shell:
 
 ```sh
-sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
+delino sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
 ```
 
 Hinweise:
@@ -107,7 +107,7 @@ Hinweise:
 Ein Befehl läuft unabhängig von Ihrem Terminal. Wenn Sie Strg+C drücken oder die Verbindung abbricht, läuft der Befehl in der Sandbox weiter. Nach Strg+C gibt die CLI den Befehl aus, mit dem Sie sich wieder mit der Ausgabe verbinden:
 
 ```text
-error: interrupted. Detached from the output stream after the command started. Continue with: sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
+error: interrupted. Detached from the output stream after the command started. Continue with: delino sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
 ```
 
 `attach` zeigt die Ausgabe ab den angegebenen Positionen an und wird mit dem Exit-Code des Befehls beendet. Die Sandbox speichert jeweils die letzten 8 MiB der Standardausgabe und der Standardfehlerausgabe bis 10 Minuten nach dem Ende des Befehls. Wenn ein Teil nicht mehr verfügbar ist, gibt die CLI eine Warnung aus und wird mit dem Exit-Code `255` beendet.
@@ -117,7 +117,7 @@ Um einen Befehl zu stoppen, verwenden Sie `--timeout`, beenden Sie den Prozess m
 ## Ergebnisse herunterladen
 
 ```sh
-sandrun session download <session-id> dist ./dist-macos
+delino sandrun session download <session-id> dist ./dist-macos
 ```
 
 Der erste Pfad befindet sich auf dem Gastsystem: ein absoluter Pfad oder ein Pfad im Arbeitsbereich. Der zweite Pfad befindet sich auf Ihrem Computer. Sie können eine Datei oder ein Verzeichnis herunterladen. Der Inhalt eines Verzeichnisses auf dem Gastsystem wird zum Inhalt des lokalen Verzeichnisses.
@@ -129,14 +129,14 @@ Die Limits liegen bei 500 MiB pro Datei und 2 GiB insgesamt. Um mehr herunterzul
 ## Sitzung pausieren und fortsetzen
 
 ```sh
-sandrun session pause <session-id>
+delino sandrun session pause <session-id>
 ```
 
 Beim Pausieren bleiben die Dateien und die laufenden Befehle der Sitzung erhalten. Die Befehle laufen weiter, wenn Sie die Sitzung fortsetzen:
 
 ```sh
-sandrun session resume <session-id>
-sandrun session wait --timeout 10m <session-id>
+delino sandrun session resume <session-id>
+delino sandrun session wait --timeout 10m <session-id>
 ```
 
 Wählen Sie in der Konsole auf der Seite **Entwicklungssitzungen** die Option **Pausieren** oder **Fortsetzen**. Nur der Inhaber einer Sitzung kann sie pausieren und fortsetzen.
@@ -150,7 +150,7 @@ Wählen Sie in der Konsole auf der Seite **Entwicklungssitzungen** die Option **
 ## Sitzung löschen
 
 ```sh
-sandrun session delete <session-id>
+delino sandrun session delete <session-id>
 ```
 
 Dadurch werden alle Dateien der Sitzung gelöscht und alle laufenden Befehle gestoppt. Sie können auch in der Konsole auf der Seite **Entwicklungssitzungen** die Option **Löschen** auswählen.
@@ -160,7 +160,7 @@ Wenn Sie die Sitzung nicht löschen, löscht OwnSand sie, sobald eines der folge
 - die **Leerlauf-TTL**, wenn während dieser Zeit kein Befehl läuft und niemand Dateien kopiert
 - die **Maximale TTL** ab der Erstellung der Sandbox, auch wenn gerade ein Befehl läuft oder die Sitzung pausiert ist. Ein Profil kann auch keine maximale TTL haben.
 
-Eine Sitzung endet nicht, wenn Sie das Terminal schließen. Um Ihre Sitzungen anzuzeigen, führen Sie `sandrun session list` aus. Die Zeitlimits einer Sitzung lassen sich nicht verlängern.
+Eine Sitzung endet nicht, wenn Sie das Terminal schließen. Um Ihre Sitzungen anzuzeigen, führen Sie `delino sandrun session list` aus. Die Zeitlimits einer Sitzung lassen sich nicht verlängern.
 
 ## Wer kann eine Sitzung nutzen?
 
@@ -171,7 +171,7 @@ Eine Sitzung endet nicht, wenn Sie das Terminal schließen. Um Ihre Sitzungen an
 | Sitzung, Bezeichnung, Status und Inhaber sehen        | Ja              | Ja                                       | Ja                |
 | Sitzung löschen                                       | Ja              | Ja                                       | Nein              |
 
-`sandrun session list --all` zeigt die Sitzungen aller Mitglieder an. Ein Administrator kann unter **Einstellungen** die Anzahl der Sitzungen pro Benutzer begrenzen. Wenn Sie dieses Limit erreichen, schlägt `session create` mit der Meldung `the per-user dev session limit of the organization is reached` fehl.
+`delino sandrun session list --all` zeigt die Sitzungen aller Mitglieder an. Ein Administrator kann unter **Einstellungen** die Anzahl der Sitzungen pro Benutzer begrenzen. Wenn Sie dieses Limit erreichen, schlägt `session create` mit der Meldung `the per-user dev session limit of the organization is reached` fehl.
 
 ## Beispiel: Einen Linux-Build von einem Mac aus testen
 
@@ -181,15 +181,15 @@ Dieses Bash-Skript erstellt eine Sitzung, führt die Tests aus, lädt den Berich
 #!/usr/bin/env bash
 set -euo pipefail
 
-session=$(sandrun session create --output json --label "$(whoami) tests" linux-dev | jq -r .dev_session_id)
-trap 'sandrun session delete "$session" >/dev/null' EXIT
+session=$(delino sandrun session create --output json --label "$(whoami) tests" linux-dev | jq -r .dev_session_id)
+trap 'delino sandrun session delete "$session" >/dev/null' EXIT
 
-sandrun session wait --timeout 15m "$session" >/dev/null
-sandrun session sync "$session"
+delino sandrun session wait --timeout 15m "$session" >/dev/null
+delino sandrun session sync "$session"
 
 status=0
-sandrun session exec --timeout 30m "$session" -- make test || status=$?
-sandrun session download "$session" reports ./reports-linux
+delino sandrun session exec --timeout 30m "$session" -- make test || status=$?
+delino sandrun session download "$session" reports ./reports-linux
 exit "$status"
 ```
 

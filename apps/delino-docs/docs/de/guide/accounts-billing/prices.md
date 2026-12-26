@@ -54,7 +54,7 @@ Die OwnSand-Konsole, das Befehlszeilentool, die SDKs und SandRun führen alle Ow
 | Einen Befehl über das Relay ausführen oder eine Datei darüber lesen                                                                                                    | 1 Aufruf der Klasse A zur Autorisierung und 1 Aufruf der Klasse A zum Starten |
 | Eine Datei über das Relay schreiben                                                                                                                                    | 1 Aufruf der Klasse A zur Autorisierung und 1 Aufruf der Klasse A pro MiB     |
 
-- Jede Ausführung von `ownsand sandbox exec`, `ownsand file read` oder `ownsand file write` öffnet eine neue Verbindung. Ein Programm, das ein SDK verwendet, kann eine Verbindung für viele Befehle nutzen.
+- Jede Ausführung von `delino ownsand sandbox exec`, `delino ownsand file read` oder `delino ownsand file write` öffnet eine neue Verbindung. Ein Programm, das ein SDK verwendet, kann eine Verbindung für viele Befehle nutzen.
 - Wenn eine Direktverbindung fehlschlägt und das Relay verwendet wird, zählen auch die Aufrufe des fehlgeschlagenen Versuchs.
 - Bei langen Vorgängen über das Relay fallen zusätzliche Aufrufe der Klasse A an, da OwnSand etwa alle 14 Minuten einen neuen Stream öffnet.
 - Für folgende Aufrufe fallen keine Gebühren an: eine Organisation erstellen, Ihre Organisationen auflisten, eine Einladung annehmen und die Verknüpfung mit dem Abrechnungskonto abrufen oder ändern.
@@ -106,18 +106,18 @@ Unter **Kontoverlauf** auf derselben Seite sehen Sie alle Änderungen des Kontos
 Inhaber und Administratoren einer OwnSand-Organisation können auch die Nutzung ihrer Organisation im laufenden Monat einsehen:
 
 - Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) **Einstellungen** und dann **Abrechnung & Nutzung**. Auf dieser Seite werden GiB und GiB-Monate angezeigt.
-- Der Befehl `ownsand billing status` zeigt an, ob die Organisation zugelassen, gesperrt oder ausgesetzt ist. Bei Verwendung eines API-Schlüssels zeigt er weder den Kontostand noch die Nutzung an.
+- Der Befehl `delino ownsand billing status` zeigt an, ob die Organisation zugelassen, gesperrt oder ausgesetzt ist. Bei Verwendung eines API-Schlüssels zeigt er weder den Kontostand noch die Nutzung an.
 
 Die Nutzung der letzten etwa 10 Minuten ist noch nicht enthalten. Beträge werden mit 2 Dezimalstellen angezeigt, Nutzungskosten unter 0,01 $ mit bis zu 6. Für den Kontostand selbst wird immer der exakte Betrag verwendet.
 
 Die gleichen Nutzungsarten haben in den einzelnen Tools unterschiedliche Bezeichnungen:
 
-| Delino Accounts                    | OwnSand-Konsole                    | `ownsand billing status` |
-| ---------------------------------- | ---------------------------------- | ------------------------ |
-| **Ausgehender Relay-Datenverkehr** | **Ausgehender Relay-Datenverkehr** | `relay egress`           |
-| **Snapshot-Speicher**              | **R2-Snapshot-Speicher**           | `R2 storage`             |
-| **API-Aufrufe der Klasse A**       | **RPCs der Klasse A**              | `Class A RPCs`           |
-| **API-Aufrufe der Klasse B**       | **RPCs der Klasse B**              | `Class B RPCs`           |
+| Delino Accounts                    | OwnSand-Konsole                    | `delino ownsand billing status` |
+| ---------------------------------- | ---------------------------------- | ------------------------------- |
+| **Ausgehender Relay-Datenverkehr** | **Ausgehender Relay-Datenverkehr** | `relay egress`                  |
+| **Snapshot-Speicher**              | **R2-Snapshot-Speicher**           | `R2 storage`                    |
+| **API-Aufrufe der Klasse A**       | **RPCs der Klasse A**              | `Class A RPCs`                  |
+| **API-Aufrufe der Klasse B**       | **RPCs der Klasse B**              | `Class B RPCs`                  |
 
 ## Kosten senken
 

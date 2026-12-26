@@ -35,7 +35,7 @@ SandRun kann in diesen Phasen keine Runner starten. Neue Anfragen bleiben in der
 - **OwnSand-Konsole:** Alle Mitglieder sehen ein Banner mit dem Grund und dem Zeitpunkt der Aussetzung.
 - **Delino Accounts:** Unter **Organisationen** wird für jede Organisation der Status **Aktiv**, **Gesperrt** oder **Ausgesetzt** angezeigt, mit dem Grund **Kein aktives Abonnement** oder **Kein Guthaben mehr**.
 - **E-Mail:** Der Inhaber und die Administratoren des Abrechnungskontos erhalten jeweils eine E-Mail, wenn eine Organisation gesperrt und wenn sie ausgesetzt wird. Bei einer Organisation ohne Abrechnungskonto wird keine E-Mail versendet.
-- **Befehlszeile:** Führen Sie `ownsand billing status` aus. Der Befehl benötigt `OWNSAND_API_KEY` und die Organisations-ID in `OWNSAND_ORG` oder `--org`.
+- **Befehlszeile:** Führen Sie `delino ownsand billing status` aus. Der Befehl benötigt `OWNSAND_API_KEY` und die Organisations-ID in `OWNSAND_ORG` oder `--org`.
 
 Für eine gesperrte Organisation gibt der Befehl beispielsweise Folgendes aus:
 

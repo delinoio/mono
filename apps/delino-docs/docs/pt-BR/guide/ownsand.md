@@ -17,7 +17,7 @@ O OwnSand não fornece computadores. Você precisa adicionar pelo menos um dispo
 - Um **sandbox** é uma máquina virtual em um único dispositivo. Ele permanece nesse dispositivo até ser encerrado.
 - Um **snapshot** salva o disco de um sandbox. Um **modelo** dá um nome a um snapshot para que você possa criar sandboxes a partir dele.
 
-Você pode usar o OwnSand pelo [console](https://ownsand.delino.io), pela ferramenta de linha de comando `ownsand` ou pelo SDK para Go. O console não executa comandos em um sandbox nem exibe arquivos. Para isso, use a ferramenta de linha de comando ou o SDK.
+Você pode usar o OwnSand pelo [console](https://ownsand.delino.io), pela ferramenta de linha de comando `delino` ou pelo SDK para Go. O console não executa comandos em um sandbox nem exibe arquivos. Para isso, use a ferramenta de linha de comando ou o SDK.
 
 ## Tempo de vida de um sandbox
 

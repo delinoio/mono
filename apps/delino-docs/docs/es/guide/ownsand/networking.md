@@ -37,7 +37,7 @@ Una VPN que dirige todo el tráfico del dispositivo a través de su túnel no bl
 
 ## Sin conexiones entrantes {#inbound}
 
-Un sandbox no tiene ninguna dirección a la que puedan acceder otros equipos. OwnSand no ofrece reenvío de puertos ni una URL pública para los sandboxes. Para probar un servidor en un sandbox, ejecute el cliente en el mismo sandbox con `ownsand sandbox exec`.
+Un sandbox no tiene ninguna dirección a la que puedan acceder otros equipos. OwnSand no ofrece reenvío de puertos ni una URL pública para los sandboxes. Para probar un servidor en un sandbox, ejecute el cliente en el mismo sandbox con `delino ownsand sandbox exec`.
 
 ## Cómo se conecta su equipo a un sandbox {#connections}
 

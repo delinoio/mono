@@ -100,14 +100,14 @@ Vous n’avez pas besoin de redémarrer l’agent. Les nouveaux bacs à sable ut
 Créez un bac à sable dont le disque est au moins aussi grand que l’image. La valeur de `--disk` est exprimée en Gio.
 
 ```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
+delino ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
 ```
 
 La sortie indique le nom de la distribution, un système de fichiers racine d’environ 10 Gio et la version de Git. Pour vérifier le fonctionnement du réseau et du gestionnaire de paquets :
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
 Si le bac à sable se retrouve dans l’état `failed`, consultez la page [Dépannage](/fr/guide/ownsand/troubleshooting#create-failed).
@@ -125,7 +125,7 @@ Si le bac à sable se retrouve dans l’état `failed`, consultez la page [Dépa
 Il existe deux façons d’ajouter des outils :
 
 - **Modifiez le Dockerfile** et installez la nouvelle image. Utilisez cette méthode pour les outils dont tous les bacs à sable ont besoin. Vous pouvez répéter la procédure de création de l’image.
-- **Créez un modèle.** Créez un bac à sable, installez les outils avec `ownsand sandbox exec`, prenez un instantané et créez un [modèle](/fr/guide/ownsand/snapshots-and-templates). Vous n’avez pas besoin d’accéder à l’appareil pour cela.
+- **Créez un modèle.** Créez un bac à sable, installez les outils avec `delino ownsand sandbox exec`, prenez un instantané et créez un [modèle](/fr/guide/ownsand/snapshots-and-templates). Vous n’avez pas besoin d’accéder à l’appareil pour cela.
 
 ## Étapes suivantes
 

@@ -37,7 +37,7 @@ A VPN that sends all of the device's traffic through its tunnel does not cut san
 
 ## No inbound connections {#inbound}
 
-A sandbox has no address that other computers can reach. OwnSand does not offer port forwarding or public URLs for sandboxes. To test a server in a sandbox, run the client in the same sandbox with `ownsand sandbox exec`.
+A sandbox has no address that other computers can reach. OwnSand does not offer port forwarding or public URLs for sandboxes. To test a server in a sandbox, run the client in the same sandbox with `delino ownsand sandbox exec`.
 
 ## How your computer reaches a sandbox {#connections}
 

@@ -7,7 +7,7 @@
 ## 시작하기 전에
 
 - 관리자가 워크로드 유형이 **개발 세션**인 러너 프로필을 만들어야 합니다. 프로필의 이미지에는 프로젝트에 필요한 도구가 있어야 합니다. [러너 프로필](/ko/guide/sandrun/profiles)과 [러너 이미지](/ko/guide/sandrun/images)를 참고하세요.
-- SandRun CLI와 개인 API 키가 필요합니다. [빠른 시작](/ko/guide/sandrun/quickstart)에서 두 가지를 모두 설명합니다.
+- Delino CLI와 개인 API 키가 필요합니다. [빠른 시작](/ko/guide/sandrun/quickstart)에서 두 가지를 모두 설명합니다.
 - `sync`를 사용하려면 컴퓨터에 `git`이 있고, 디렉터리가 Git 저장소 안에 있어야 합니다.
 
 예제에서는 작업 공간 경로가 `/Users/Shared/work`인 `macos-dev` 프로필을 사용합니다.
@@ -15,14 +15,14 @@
 ## 세션 만들기
 
 ```sh
-sandrun session profiles
-sandrun session create --label "fix login" --wait 10m macos-dev
+delino sandrun session profiles
+delino sandrun session create --label "fix login" --wait 10m macos-dev
 ```
 
 `session profiles`는 프로필 목록을 시스템, 리소스, 작업 공간 경로, 시간 제한과 함께 표시합니다. `session create`는 세션을 `dev_session_id`, 상태와 함께 출력합니다.
 
 - `--wait`가 없으면 명령어가 바로 끝나고, 이때 세션은 대개 아직 대기열에 있습니다.
-- `--wait`가 있으면 세션이 실행되거나 종료될 때, 또는 지정한 시간이 지났을 때 명령어가 끝납니다. 그때까지 세션이 실행 중이 아니면 종료 코드는 `1`입니다. 아직 대기 중인 세션은 대기열에 그대로 남습니다. 다시 기다리려면 `sandrun session wait --timeout 10m <session-id>`를 실행하세요.
+- `--wait`가 있으면 세션이 실행되거나 종료될 때, 또는 지정한 시간이 지났을 때 명령어가 끝납니다. 그때까지 세션이 실행 중이 아니면 종료 코드는 `1`입니다. 아직 대기 중인 세션은 대기열에 그대로 남습니다. 다시 기다리려면 `delino sandrun session wait --timeout 10m <session-id>`를 실행하세요.
 - 레이블은 표시용이며 최대 100자입니다.
 
 세션의 상태는 다음과 같습니다.
@@ -41,14 +41,14 @@ sandrun session create --label "fix login" --wait 10m macos-dev
 | `expired`       | 세션이 최대 대기열 대기 시간보다 오래 기다렸습니다.                                                                               |
 | `failed`        | 샌드박스가 시작되지 못했거나, 프로필을 실행할 수 있는 기기가 없거나, 일시 중지된 세션을 복원하지 못했거나, 샌드박스를 잃었습니다. |
 
-`sandrun session get <session-id>`는 상태를 `REQUEST_STATE_RUNNING` 형식으로 표시합니다. 종료된 세션은 `end_reason`에 종료 사유가 나옵니다. 모든 사유는 [대기열과 러너](/ko/guide/sandrun/queue)에서 설명합니다.
+`delino sandrun session get <session-id>`는 상태를 `REQUEST_STATE_RUNNING` 형식으로 표시합니다. 종료된 세션은 `end_reason`에 종료 사유가 나옵니다. 모든 사유는 [대기열과 러너](/ko/guide/sandrun/queue)에서 설명합니다.
 
 ## 세션에 파일 복사하기
 
 저장소를 열고 다음 명령어를 실행하세요.
 
 ```sh
-sandrun session sync <session-id>
+delino sandrun session sync <session-id>
 ```
 
 다른 디렉터리를 복사하려면 세션 ID 뒤에 디렉터리 경로를 추가하세요. 디렉터리의 내용은 프로필의 작업 공간 경로에 복사됩니다. 세션마다 로컬 디렉터리를 하나만 사용하세요. 두 번째 디렉터리를 복사하면 `sync`가 첫 번째 디렉터리에서 복사한 파일을 삭제합니다.
@@ -71,14 +71,14 @@ SandRun은 Git이 추적하는 파일과, 추적하지 않지만 무시하지도
 
 macOS 게스트는 대소문자만 다른 이름을 구분하지 않습니다. 게스트에서 두 경로의 이름이 같아지면 `sync`는 아무것도 복사하지 않고 멈춥니다.
 
-한 세션에서는 `sync`를 한 번에 하나만 실행할 수 있습니다. `sync`를 중단한 후 다음 실행에서 잠금이 있다는 메시지가 나오면 `sandrun session sync --force <session-id>`를 실행하세요. 다른 `sync`가 실행 중이 아닐 때만 이렇게 하세요.
+한 세션에서는 `sync`를 한 번에 하나만 실행할 수 있습니다. `sync`를 중단한 후 다음 실행에서 잠금이 있다는 메시지가 나오면 `delino sandrun session sync --force <session-id>`를 실행하세요. 다른 `sync`가 실행 중이 아닐 때만 이렇게 하세요.
 
 ## 명령어 실행하기
 
 `--` 뒤에 명령어를 입력하세요.
 
 ```sh
-sandrun session exec <session-id> -- make test
+delino sandrun session exec <session-id> -- make test
 ```
 
 명령어는 작업 공간에서 시작됩니다. 출력은 터미널에 표시되고, CLI는 그 명령어의 종료 코드로 종료됩니다.
@@ -92,7 +92,7 @@ sandrun session exec <session-id> -- make test
 SandRun은 셸을 거치지 않고 프로그램을 직접 시작합니다. 파이프나 변수, 여러 명령어를 쓰려면 셸을 시작하세요.
 
 ```sh
-sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
+delino sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | tail -n 50'
 ```
 
 참고 사항:
@@ -107,7 +107,7 @@ sandrun session exec <session-id> -- sh -c 'cd web && npm ci && npm test 2>&1 | 
 명령어는 터미널과 무관하게 실행됩니다. Ctrl-C를 누르거나 연결이 끊겨도 명령어는 샌드박스에서 계속 실행됩니다. Ctrl-C를 누르면 CLI가 출력에 다시 연결하는 명령어를 알려 줍니다.
 
 ```text
-error: interrupted. Detached from the output stream after the command started. Continue with: sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
+error: interrupted. Detached from the output stream after the command started. Continue with: delino sandrun session attach <session-id> <exec-id> --stdout-offset 5120 --stderr-offset 0
 ```
 
 `attach`는 지정한 위치부터 출력을 표시하고 그 명령어의 종료 코드로 종료됩니다. 샌드박스는 명령어가 종료된 후 10분까지 표준 출력과 표준 오류를 각각 마지막 8 MiB씩 보관합니다. 출력의 일부가 더 이상 남아 있지 않으면 CLI는 경고를 출력하고 종료 코드 `255`로 종료됩니다.
@@ -117,7 +117,7 @@ error: interrupted. Detached from the output stream after the command started. C
 ## 결과 다운로드하기
 
 ```sh
-sandrun session download <session-id> dist ./dist-macos
+delino sandrun session download <session-id> dist ./dist-macos
 ```
 
 첫 번째 경로는 게스트의 경로로, 절대 경로나 작업 공간 안의 경로입니다. 두 번째 경로는 내 컴퓨터의 경로입니다. 파일이나 디렉터리를 다운로드할 수 있습니다. 게스트 디렉터리의 내용이 로컬 디렉터리의 내용이 됩니다.
@@ -129,14 +129,14 @@ sandrun session download <session-id> dist ./dist-macos
 ## 세션 일시 중지하고 재개하기
 
 ```sh
-sandrun session pause <session-id>
+delino sandrun session pause <session-id>
 ```
 
 일시 중지해도 세션의 파일과 실행 중인 명령어는 그대로 유지됩니다. 세션을 재개하면 명령어가 이어서 실행됩니다.
 
 ```sh
-sandrun session resume <session-id>
-sandrun session wait --timeout 10m <session-id>
+delino sandrun session resume <session-id>
+delino sandrun session wait --timeout 10m <session-id>
 ```
 
 콘솔에서는 **개발 세션** 페이지에서 **일시 중지** 또는 **재개**를 선택하세요. 세션 소유자만 세션을 일시 중지하고 재개할 수 있습니다.
@@ -150,7 +150,7 @@ sandrun session wait --timeout 10m <session-id>
 ## 세션 삭제하기
 
 ```sh
-sandrun session delete <session-id>
+delino sandrun session delete <session-id>
 ```
 
 세션의 모든 파일이 삭제되고 실행 중인 명령어도 모두 중지됩니다. 콘솔의 **개발 세션** 페이지에서 **삭제**를 선택할 수도 있습니다.
@@ -160,7 +160,7 @@ sandrun session delete <session-id>
 - **유휴 TTL**: 이 시간 동안 실행 중인 명령어가 없고 아무도 파일을 복사하지 않은 경우
 - **최대 TTL**: 샌드박스를 만든 후 이 시간이 지난 경우. 명령어가 실행 중이거나 세션이 일시 중지되어 있어도 적용됩니다. 프로필에 최대 TTL이 없을 수도 있습니다.
 
-터미널을 닫아도 세션은 종료되지 않습니다. 내 세션을 확인하려면 `sandrun session list`를 실행하세요. 세션의 시간 제한은 늘릴 수 없습니다.
+터미널을 닫아도 세션은 종료되지 않습니다. 내 세션을 확인하려면 `delino sandrun session list`를 실행하세요. 세션의 시간 제한은 늘릴 수 없습니다.
 
 ## 세션을 사용할 수 있는 사용자
 
@@ -171,7 +171,7 @@ sandrun session delete <session-id>
 | 세션, 레이블, 상태, 소유자 확인   | 예          | 예                   | 예        |
 | 세션 삭제                         | 예          | 예                   | 아니요    |
 
-`sandrun session list --all`은 모든 멤버의 세션을 표시합니다. 관리자는 **설정**에서 사용자별 세션 수를 제한할 수 있습니다. 한도에 도달하면 `session create`가 `the per-user dev session limit of the organization is reached` 메시지와 함께 실패합니다.
+`delino sandrun session list --all`은 모든 멤버의 세션을 표시합니다. 관리자는 **설정**에서 사용자별 세션 수를 제한할 수 있습니다. 한도에 도달하면 `session create`가 `the per-user dev session limit of the organization is reached` 메시지와 함께 실패합니다.
 
 ## 예제: Mac에서 Linux 빌드 테스트하기
 
@@ -181,15 +181,15 @@ sandrun session delete <session-id>
 #!/usr/bin/env bash
 set -euo pipefail
 
-session=$(sandrun session create --output json --label "$(whoami) tests" linux-dev | jq -r .dev_session_id)
-trap 'sandrun session delete "$session" >/dev/null' EXIT
+session=$(delino sandrun session create --output json --label "$(whoami) tests" linux-dev | jq -r .dev_session_id)
+trap 'delino sandrun session delete "$session" >/dev/null' EXIT
 
-sandrun session wait --timeout 15m "$session" >/dev/null
-sandrun session sync "$session"
+delino sandrun session wait --timeout 15m "$session" >/dev/null
+delino sandrun session sync "$session"
 
 status=0
-sandrun session exec --timeout 30m "$session" -- make test || status=$?
-sandrun session download "$session" reports ./reports-linux
+delino sandrun session exec --timeout 30m "$session" -- make test || status=$?
+delino sandrun session download "$session" reports ./reports-linux
 exit "$status"
 ```
 

@@ -37,7 +37,7 @@ Ein VPN, das den gesamten Datenverkehr des Geräts durch seinen Tunnel leitet, b
 
 ## Keine eingehenden Verbindungen {#inbound}
 
-Eine Sandbox hat keine Adresse, die andere Computer erreichen können. OwnSand bietet für Sandboxes weder Portweiterleitung noch öffentliche URLs. Um einen Server in einer Sandbox zu testen, führen Sie den Client mit `ownsand sandbox exec` in derselben Sandbox aus.
+Eine Sandbox hat keine Adresse, die andere Computer erreichen können. OwnSand bietet für Sandboxes weder Portweiterleitung noch öffentliche URLs. Um einen Server in einer Sandbox zu testen, führen Sie den Client mit `delino ownsand sandbox exec` in derselben Sandbox aus.
 
 ## Wie Ihr Computer eine Sandbox erreicht {#connections}
 

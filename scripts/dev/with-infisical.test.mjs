@@ -362,7 +362,7 @@ test("parseArguments accepts one folder and a command", () => {
 // The Gateway, its Cloud console and the Delino Accounts web app keep their
 // existing development settings across source moves.
 const movedPackageFolders = new Map([
-  ["oss/gateway/dev", "/gateway"],
+  ["oss-servers/gateway/dev", "/gateway"],
   ["apps/gateway-cloud", "/apps/delino-gateway-cloud"],
   ["apps/accounts", "/apps/delino-accounts"],
 ]);
@@ -390,10 +390,9 @@ test("each launcher uses its documented Infisical folder", () => {
     "apps/ownsand#dev",
     "apps/sandcrew#dev",
     "apps/sandrun#dev",
-    "oss/gateway/dev#dev",
-    "oss/gateway/dev#dev:gateway",
+    "oss-servers/gateway/dev#dev",
+    "oss-servers/gateway/dev#dev:gateway",
     "servers/accounts-api#dev",
-    "servers/delidev-api#dev",
     "servers/gateway-api#dev",
     "servers/ownsand-api#dev",
     "servers/sandcrew-api#dev",

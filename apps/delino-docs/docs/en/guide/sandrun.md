@@ -31,7 +31,7 @@ All work follows the same path:
 | ------------------------ | ------------------------------------------------------------------------------- |
 | Guest systems of runners | Linux and macOS                                                                 |
 | Devices                  | All [OwnSand devices](/guide/ownsand). macOS runners need an Apple silicon Mac. |
-| SandRun CLI              | Linux, macOS and Windows, on `amd64` and `arm64`                                |
+| Delino CLI               | Linux, macOS and Windows, on `amd64` and `arm64`                                |
 | Architecture of a runner | The same as the architecture of its device                                      |
 
 ## Current limits

@@ -31,7 +31,7 @@ SandRun은 이미 기기를 여러 대 보유하고 있고 모든 기기를 모�
 | ----------------------- | ----------------------------------------------------------------------------------------------- |
 | 러너의 게스트 운영 체제 | Linux, macOS                                                                                    |
 | 기기                    | 모든 [OwnSand 기기](/ko/guide/ownsand). macOS 러너에는 Apple Silicon이 탑재된 Mac이 필요합니다. |
-| SandRun CLI             | `amd64`와 `arm64` 아키텍처의 Linux, macOS, Windows                                              |
+| Delino CLI              | `amd64`와 `arm64` 아키텍처의 Linux, macOS, Windows                                              |
 | 러너 아키텍처           | 러너가 실행되는 기기의 아키텍처와 동일                                                          |
 
 ## 현재 제한 사항

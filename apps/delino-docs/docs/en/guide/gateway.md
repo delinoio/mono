@@ -100,4 +100,4 @@ Find a detail:
 
 ## License
 
-Delino Gateway uses the Apache License 2.0. The [source code](https://github.com/delinoio/mono/tree/main/oss/gateway) is public.
+Delino Gateway uses the Apache License 2.0. The [source code](https://github.com/delinoio/mono/tree/main/oss-servers/gateway) is public.

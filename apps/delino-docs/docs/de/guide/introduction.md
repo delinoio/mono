@@ -72,7 +72,7 @@ Der Quellcode befindet sich im Repository [delinoio/mono](https://github.com/del
 | Komponente                                                  | Lizenz                                     |
 | ----------------------------------------------------------- | ------------------------------------------ |
 | Delino Gateway                                              | Apache License 2.0                         |
-| OwnSand CLI, SandRun CLI und die SDKs                       | Apache License 2.0                         |
+| Delino CLI und die SDKs                                     | Apache License 2.0                         |
 | BYOA                                                        | Apache License 2.0                         |
 | Webkonsolen                                                 | Apache License 2.0                         |
 | Gehostete Server                                            | Functional Source License (`FSL-1.1-ALv2`) |

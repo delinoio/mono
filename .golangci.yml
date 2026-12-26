@@ -18,7 +18,7 @@ linters:
     rules:
       # Report paralleltest only in these packages (not their subpackages).
       # Add a package here when its tests become parallel.
-      - path-except: ^(cmds/ownsand-agent/internal/dataplane|cmds/ownsand-guest/guest|go/ownsand|go/sandrun|oss/gateway|servers/accounts-api/internal/api|servers/accounts-api/internal/billing|servers/ownsand-api/e2e|servers/ownsand-api/internal/api|servers/ownsand-api/internal/billing|servers/sandrun-api/internal/github|servers/sandrun-api/internal/layers)/[^/]+_test\.go$
+      - path-except: ^(cmds/ownsand-agent/internal/dataplane|cmds/ownsand-guest/guest|go/ownsand|go/sandrun|oss-servers/gateway|servers/accounts-api/internal/api|servers/accounts-api/internal/billing|servers/ownsand-api/e2e|servers/ownsand-api/internal/api|servers/ownsand-api/internal/billing|servers/sandrun-api/internal/github|servers/sandrun-api/internal/layers)/[^/]+_test\.go$
         linters:
           - paralleltest
 

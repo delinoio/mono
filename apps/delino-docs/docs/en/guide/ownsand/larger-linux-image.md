@@ -100,14 +100,14 @@ You do not need to restart the agent. New sandboxes use the new image.
 Create a sandbox with a disk at least as large as the image. The value of `--disk` is in GiB.
 
 ```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
+delino ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 2h
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'head -2 /etc/os-release; df -h /; git --version'
 ```
 
 The output shows the distribution's name, a root file system of about 10 GiB and the Git version. To check the network and the package manager:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
+delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
 If the sandbox ends in the state `failed`, see [Troubleshooting](/guide/ownsand/troubleshooting#create-failed).
@@ -125,7 +125,7 @@ If the sandbox ends in the state `failed`, see [Troubleshooting](/guide/ownsand/
 There are two ways to add tools:
 
 - **Change the Dockerfile** and install the new image. Use this for tools that all sandboxes need. You can repeat the build.
-- **Make a template.** Create a sandbox, install the tools with `ownsand sandbox exec`, take a snapshot, and make a [template](/guide/ownsand/snapshots-and-templates). You do not need access to the device for this.
+- **Make a template.** Create a sandbox, install the tools with `delino ownsand sandbox exec`, take a snapshot, and make a [template](/guide/ownsand/snapshots-and-templates). You do not need access to the device for this.
 
 ## Next steps
 

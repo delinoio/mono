@@ -15,7 +15,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -84,12 +83,8 @@ if [[ "$subcommand" == "breaking" ]]; then
   if [[ ! -f "$against/delino/gateway/v1/gen_pb.ts" ]]; then
     comparison_fixture_error "missing Gateway package in the comparison tree"
   fi
-  if [[ ! -f "$against/delino/delidev/v1/gen.pb.go" ]]; then
-    comparison_fixture_error "missing DeliDev schemas in the comparison tree"
-  fi
-  if [[ -n "\${FAKE_GO_RELAY_SCHEMA:-}" ]] &&
-    ! cmp -s "$FAKE_GO_RELAY_SCHEMA" "$against/delino/delidev/v1/relay.proto"; then
-    comparison_fixture_error "relay schema differs from the expected schema"
+  if [[ -f "$against/delino/delidev/v1/relay.proto" ]]; then
+    comparison_fixture_error "retired relay schema remains in the comparison"
   fi
   if ! cmp -s "$FAKE_GO_BASE_SCHEMA" "$against/${schemaPath}"; then
     comparison_fixture_error "archived schema differs from the base schema"
@@ -120,8 +115,6 @@ if [[ "$ts" -eq 1 ]]; then
 else
   mkdir -p "$out/delino/ownsand/v1"
   echo "go" > "$out/delino/ownsand/v1/gen.pb.go"
-  mkdir -p "$out/delino/delidev/v1"
-  echo "go" > "$out/delino/delidev/v1/gen.pb.go"
 fi
 `;
 
@@ -199,7 +192,6 @@ function fixture(t, scratchName, relativeScratch = false) {
   write(join(repo, "protos", "buf.yaml"), "version: v2\n");
   write(join(repo, "protos", schemaPath), baseSchema);
   write(join(repo, "protos", "delino", "ownsand", "v1", "gen.pb.go"), "go\n");
-  write(join(repo, "protos", "delino", "delidev", "v1", "gen.pb.go"), "go\n");
   for (const pkg of [
     "ownsand",
     "accounts",
@@ -207,7 +199,6 @@ function fixture(t, scratchName, relativeScratch = false) {
     "sandrun",
     "sandcrew",
     "byoa",
-    "delidev",
   ]) {
     const pkgDir = join(repo, "protos", "delino", pkg);
     write(join(pkgDir, "buf.gen.yaml"), "version: v2\n");
@@ -254,22 +245,22 @@ function assertRun(f, args, extraEnv, { status, stderr }) {
 }
 
 test(
-  "breaking maps the DeliDev schema of a base with the former layout",
+  "breaking excludes only the retired relay schema from an older base",
   { skip },
   (t) => {
     const f = fixture(t, scratchNames[0]);
-    const schema = (directory) =>
-      `syntax = "proto3";\noption go_package = "github.com/delinoio/mono/${directory}/v1;delidevv1";\n`;
-    const former = join(f.repo, "oss", "delidev", "proto");
-    const current = join(f.repo, "protos", "delino", "delidev");
-    mkdirSync(dirname(former), { recursive: true });
-    renameSync(current, former);
-    write(join(former, "v1", "relay.proto"), schema("oss/delidev/proto"));
-    const base = commitFixture(f.repo, f.env, "former layout");
+    const legacy = join(
+      f.repo,
+      "protos",
+      "delino",
+      "delidev",
+      "v1",
+      "relay.proto",
+    );
+    write(legacy, 'syntax = "proto3";\n');
+    const base = commitFixture(f.repo, f.env, "before relay retirement");
     f.env.FAKE_GO_BASE_SCHEMA = join(f.repo, "protos", schemaPath);
-    f.env.FAKE_GO_RELAY_SCHEMA = join(f.dir, "expected-relay.proto");
-    write(f.env.FAKE_GO_RELAY_SCHEMA, schema("protos/delino/delidev"));
-    renameSync(former, current);
+    rmSync(legacy);
     assertRun(f, ["breaking", base], {}, { status: 0, stderr: /^$/ });
   },
 );

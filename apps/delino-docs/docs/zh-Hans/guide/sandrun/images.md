@@ -31,31 +31,31 @@
 
 ## 创建模板
 
-您需要使用 [OwnSand CLI](/zh-Hans/guide/ownsand) 或 OwnSand 控制台，并准备一个 OwnSand API 密钥。以下命令使用 Debian 或 Ubuntu 基础镜像。
+您需要使用 [Delino CLI](/zh-Hans/guide/ownsand/cli) 或 OwnSand 控制台，并准备一个 OwnSand API 密钥。以下命令使用 Debian 或 Ubuntu 基础镜像。
 
 1. 创建沙箱。在满足需求的前提下，尽量选择最小的磁盘，因为运行器配置指定的磁盘不能小于模板的磁盘。
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
 2. 安装工具。此示例添加C 或 C++ 构建所需的工具。
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
+   delino ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
 3. 保存快照并复制其 ID。重复执行第二条命令，直到状态变为 `SNAPSHOT_STATE_READY`。
 
    ```sh
-   ownsand snapshot create <sandbox-id>
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 4. 如果有多台设备用于这项工作，请导出快照。如果不导出，只有存有该快照的设备才能从该快照启动运行器。
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
    OwnSand 会对已导出快照的存储收费。导出的快照可在操作系统和架构相同的设备上使用。
@@ -63,13 +63,13 @@
 5. 创建模板，并从输出中复制其 ID：
 
    ```sh
-   ownsand template create --name linux-ci --snapshot <snapshot-id>
+   delino ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
 6. 删除沙箱：
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
 7. 在 SandRun 控制台中，创建或编辑运行器配置。在**来源**中选择 **OwnSand 模板**，然后输入**模板 ID**。
@@ -89,7 +89,7 @@
 
 ## 更新镜像
 
-1. 使用 `ownsand sandbox create --template <template-id>` 从当前模板创建沙箱。
+1. 使用 `delino ownsand sandbox create --template <template-id>` 从当前模板创建沙箱。
 2. 更新工具，保存新快照并创建新模板。
 3. 更改运行器配置中的**模板 ID**。
 
@@ -100,7 +100,7 @@
 运行器启动失败时，SandRun 会将其删除，因此您无法检查它。请改在 OwnSand 中测试镜像。从模板创建一个资源配置与运行器配置相同的沙箱，然后运行工作所需的命令：
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
 该命令会输出各个工具的路径、系统架构以及 GitHub 的 HTTP 状态。如果某个工具的路径未显示，说明您需要安装该工具。

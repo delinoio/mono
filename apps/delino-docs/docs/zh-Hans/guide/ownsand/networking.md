@@ -37,7 +37,7 @@ OwnSand 会阻止每个沙箱访问以下目标：
 
 ## 不支持入站连接 {#inbound}
 
-沙箱没有其他计算机可以访问的地址。OwnSand 不为沙箱提供端口转发或公共 URL。要测试沙箱中的服务器，请使用 `ownsand sandbox exec` 在同一沙箱中运行客户端。
+沙箱没有其他计算机可以访问的地址。OwnSand 不为沙箱提供端口转发或公共 URL。要测试沙箱中的服务器，请使用 `delino ownsand sandbox exec` 在同一沙箱中运行客户端。
 
 ## 您的计算机如何连接到沙箱 {#connections}
 

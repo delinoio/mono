@@ -1,0 +1,29 @@
+# Delino Gateway
+
+> This server is a Delino Gateway. It gives applications and coding agents one endpoint for several AI providers and accounts, with model aliases, virtual keys, budgets and usage reports.
+
+There are two kinds of credentials. A virtual key (`dgv_...`) sends inference requests. A management login changes settings. Never use one in place of the other, and never put a key in a prompt, a log or a file that other people can read.
+
+## Send requests
+
+- Use `/v1/chat/completions`, `/v1/responses`, `/v1/messages` or `/v1/embeddings` on this server with the header `Authorization: Bearer <virtual key>`. Set `model` to an alias of the workspace.
+- Send the `X-Request-ID` of a failed response to the person who operates the gateway.
+- [Connect applications](https://docs.delino.io/guide/gateway/applications): SDKs, coding agents and supported API formats
+- [Inference API](https://docs.delino.io/guide/gateway/inference-api): paths, headers and errors
+
+## Operate the gateway
+
+- MCP server: run `delino-gateway mcp` over standard input and output. It is part of the `delino-gateway` command. Register it with `delino-gateway mcp install claude-code`, `codex` or `opencode`. Add `--cloud` for Delino Gateway Cloud. It uses the login saved by `delino-gateway login EMAIL --save` or `delino-gateway cloud login --save`.
+- Agent skill: `delino-gateway skill` prints it, and `delino-gateway skill install claude-code` installs it.
+- Action schema: the management API is `POST /delino.gateway.v1.ManagementService/Execute`. The action `action.describe` returns every action with its JSON Schema, an example and its permission. The command `delino-gateway actions` shows the same list.
+- [AI agents](https://docs.delino.io/guide/gateway/ai-agents): MCP server, agent skill and what needs a person
+- [Account pools](https://docs.delino.io/guide/gateway/account-pools): connect your own accounts and share the work between them
+- [Command-line interface](https://docs.delino.io/guide/gateway/cli): sign-in, accounts, actions and options
+- [Troubleshooting](https://docs.delino.io/guide/gateway/troubleshooting): error codes and corrections
+
+## Documentation
+
+- [Overview](https://docs.delino.io/guide/gateway)
+- [Quickstart](https://docs.delino.io/guide/gateway/quickstart)
+- [Delino Gateway Cloud](https://docs.delino.io/guide/gateway/cloud)
+- [Operator guide](https://github.com/delinoio/mono/blob/main/oss-servers/gateway/OPERATIONS.md): complete reference, including pools of your own accounts

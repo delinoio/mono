@@ -7,7 +7,7 @@ Les commandes nécessitent une [clé API](/fr/guide/ownsand/organizations#api-ke
 ## Exécuter une commande {#run-a-command}
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- uname -a
+delino ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
 Tout ce qui suit `--` correspond au programme et à ses arguments. La CLI écrit les sorties de la commande sur sa propre sortie standard et sa propre sortie d’erreur standard, puis se termine avec le code de sortie de la commande.
@@ -15,13 +15,13 @@ Tout ce qui suit `--` correspond au programme et à ses arguments. La CLI écrit
 OwnSand ne lance pas d’interpréteur de commandes. Pour utiliser des tubes, des variables ou plusieurs commandes, lancez vous-même un interpréteur de commandes :
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'cd /root && ls -l | wc -l'
 ```
 
 Dans un bac à sable Windows :
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
+delino ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 ```
 
 ### Options
@@ -31,8 +31,8 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 | `--env <name>=<value>` | aucune                            | Variable d’environnement de la commande. Vous pouvez répéter l’option          |
 | `--cwd <directory>`    | Répertoire de l’utilitaire invité | Répertoire de travail. Dans un bac à sable Linux, la valeur par défaut est `/` |
 | `--timeout <duration>` | aucune limite                     | Arrêter la commande après ce délai, par exemple `10m`                          |
-| `--format json`        | `text`                            | Écrire un objet JSON pour chaque événement                                     |
-| `--binary`             | désactivée                        | Avec `--format json`, écrire la sortie en Base64                               |
+| `--output json`        | `text`                            | Écrire un objet JSON pour chaque événement                                     |
+| `--binary`             | désactivée                        | Avec `--output json`, écrire la sortie en Base64                               |
 
 Placez les options avant l’identifiant du bac à sable ou juste après celui-ci, et avant `--`.
 
@@ -57,7 +57,7 @@ La commande s’exécute sur l’appareil, indépendamment de la connexion. Si l
 Pour lancer un processus qui continue de s’exécuter après la fin de la commande, placez-le en arrière-plan et redirigez sa sortie vers un fichier :
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
+delino ownsand sandbox exec <sandbox-id> -- /bin/sh -c 'nohup my-server > /var/log/my-server.log 2>&1 &'
 ```
 
 ### Code de sortie {#exit-status}
@@ -77,7 +77,7 @@ Une commande peut elle-même utiliser les mêmes codes. Pour obtenir un résulta
 ### Sortie JSON
 
 ```sh
-ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
+delino ownsand sandbox exec --output json <sandbox-id> -- /bin/sh -c 'echo hello; exit 3'
 ```
 
 ```json
@@ -86,27 +86,27 @@ ownsand sandbox exec --format json <sandbox-id> -- /bin/sh -c 'echo hello; exit 
 {"event":"exited","exec_id":"<exec-id>","exit_code":3,"timed_out":false,"transport":"peer-to-peer"}
 ```
 
-La dernière ligne indique le résultat : `exited`, `failed`, `sandbox_ended` ou `data_path_error`. Avec `--format json`, le code de sortie est 0 pour tout résultat complet, même si la commande a échoué. Lisez `exit_code` dans la dernière ligne. Le code est 255 si la connexion a échoué ou si des données de sortie ont été perdues.
+La dernière ligne indique le résultat : `exited`, `failed`, `sandbox_ended` ou `data_path_error`. Avec `--output json`, le code de sortie est 0 pour tout résultat complet, même si la commande a échoué. Lisez `exit_code` dans la dernière ligne. Le code est 255 si la connexion a échoué ou si des données de sortie ont été perdues.
 
 ## Copier des fichiers {#copy-files}
 
 Copier un fichier vers le bac à sable :
 
 ```sh
-ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
+delino ownsand file write <sandbox-id> /root/project.tar.gz --from project.tar.gz
 ```
 
 Copier un fichier depuis le bac à sable :
 
 ```sh
-ownsand file read <sandbox-id> /root/result.json --to result.json
+delino ownsand file read <sandbox-id> /root/result.json --to result.json
 ```
 
 Sans `--from` ni `--to`, la CLI utilise l’entrée standard et la sortie standard :
 
 ```sh
-tar -cz src | ownsand file write <sandbox-id> /root/src.tar.gz
-ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
+tar -cz src | delino ownsand file write <sandbox-id> /root/src.tar.gz
+delino ownsand sandbox exec <sandbox-id> -- tar -xzf /root/src.tar.gz -C /root
 ```
 
 Il n’existe pas de commande pour copier un répertoire. Créez une archive avec `tar` comme dans cet exemple.

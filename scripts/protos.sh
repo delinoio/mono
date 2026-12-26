@@ -50,7 +50,6 @@ readonly protos_dir="$root/protos"
 # - delino/sandcrew: @delino/sandcrew-protos
 #   (docs/protos-sandcrew-api-contract.md).
 # - delino/byoa: @delino/byoa-protocol (docs/protos-byoa-contract.md).
-# - delino/delidev: @delino/delidev-protos (docs/servers-delidev-relay-contract.md).
 readonly ts_targets=(
   "delino/ownsand"
   "delino/accounts"
@@ -58,7 +57,6 @@ readonly ts_targets=(
   "delino/sandrun"
   "delino/sandcrew"
   "delino/byoa"
-  "delino/delidev"
 )
 
 # The scratch directory that the EXIT trap removes. It is a script-global
@@ -590,27 +588,26 @@ breaking() {
   # because a buf Git input cannot read a linked worktree's `.git` file.
   make_scratch_dir
   local tmp="$scratch_dir"
-  # Workaround: a base can still have the Gateway or DeliDev schemas under
-  # oss/<name>/proto/. The move to protos/delino/<name>/ changes only their Go
+  # Workaround: a base can still have the Gateway schemas under
+  # oss/gateway/proto/. The move to protos/delino/gateway/ changes only their Go
   # import path. Move the base schemas and normalize that exact option, so Buf
   # still checks every other FILE rule. Remove this mapping when CI no longer
   # compares against those layouts.
-  local paths=(protos) name schema
-  for name in gateway delidev; do
-    if git -C "$root" cat-file -e "$base:oss/$name/proto" 2>/dev/null; then
-      paths+=("oss/$name/proto")
-    fi
-  done
+  local paths=(protos) schema
+  if git -C "$root" cat-file -e "$base:oss/gateway/proto" 2>/dev/null; then
+    paths+=("oss/gateway/proto")
+  fi
   git -C "$root" archive --format=tar "$base" -- "${paths[@]}" | tar -x -C "$tmp"
-  for name in gateway delidev; do
-    if [[ -d "$tmp/oss/$name/proto" ]]; then
-      mv "$tmp/oss/$name/proto" "$tmp/protos/delino/$name"
-      for schema in "$tmp/protos/delino/$name"/v1/*.proto; do
-        sed "s|^option go_package = \"github\\.com/delinoio/mono/oss/$name/proto/v1;${name}v1\";\$|option go_package = \"github.com/delinoio/mono/protos/delino/$name/v1;${name}v1\";|" "$schema" > "$tmp/updated.proto"
-        mv "$tmp/updated.proto" "$schema"
-      done
-    fi
-  done
+  if [[ -d "$tmp/oss/gateway/proto" ]]; then
+    mv "$tmp/oss/gateway/proto" "$tmp/protos/delino/gateway"
+    for schema in "$tmp/protos/delino/gateway"/v1/*.proto; do
+      sed 's|^option go_package = "github\.com/delinoio/mono/oss/gateway/proto/v1;gatewayv1";$|option go_package = "github.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";|' "$schema" > "$tmp/updated.proto"
+      mv "$tmp/updated.proto" "$schema"
+    done
+  fi
+  # Older bases contain the retired DeliDev relay. Exclude just its schema
+  # from the extracted base until CI no longer compares against those bases.
+  rm -f "$tmp/protos/delino/delidev/v1/relay.proto"
   buf breaking --against "$tmp/protos"
   echo "protos: no breaking changes against $base"
 }

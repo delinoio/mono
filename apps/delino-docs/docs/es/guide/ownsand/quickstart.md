@@ -111,7 +111,7 @@ En la lista de dispositivos, los dispositivos nuevos aparecen como **Requiere l�
 
 Siga estos pasos en su propio equipo. Los comandos usan `bash`.
 
-1. Descargue la [CLI de OwnSand](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) para su sistema y colóquela en su `PATH` con el nombre `ownsand`. Encontrará los pasos en la página de la [herramienta de línea de comandos](/es/guide/ownsand/cli#install).
+1. Descargue la [CLI de Delino](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true) para su sistema y colóquela en su `PATH` con el nombre `delino`. Encontrará los pasos en la página de la [herramienta de línea de comandos](/es/guide/ownsand/cli#install).
 2. En la consola, abra **Claves de API**, seleccione **Crear clave de API**, introduzca un nombre y seleccione **Crear clave**. Copie la clave. La consola solo la muestra una vez.
 3. Proporcione a la CLI la clave y el ID de la organización:
 
@@ -124,7 +124,7 @@ Siga estos pasos en su propio equipo. Los comandos usan `bash`.
 4. Cree un sandbox. La memoria se expresa en MiB y el espacio en disco en GiB.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
+   delino ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
    ```
 
    El comando espera hasta que el sandbox esté listo. La salida incluye una línea con `sandbox_id` y la línea `state: SANDBOX_STATE_RUNNING`.
@@ -132,20 +132,20 @@ Siga estos pasos en su propio equipo. Los comandos usan `bash`.
 5. Ejecute un comando:
 
    ```sh
-   ownsand sandbox exec <sandbox-id> -- uname -a
+   delino ownsand sandbox exec <sandbox-id> -- uname -a
    ```
 
 6. Copie un archivo al sandbox y vuelva a leerlo:
 
    ```sh
-   echo 'hello from my computer' | ownsand file write <sandbox-id> /root/hello.txt
-   ownsand file read <sandbox-id> /root/hello.txt
+   echo 'hello from my computer' | delino ownsand file write <sandbox-id> /root/hello.txt
+   delino ownsand file read <sandbox-id> /root/hello.txt
    ```
 
 7. Elimine el sandbox:
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
    El estado es `SANDBOX_STATE_DELETED`.

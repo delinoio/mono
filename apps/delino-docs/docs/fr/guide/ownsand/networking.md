@@ -37,7 +37,7 @@ Un VPN qui fait passer tout le trafic de l’appareil par son tunnel ne bloque p
 
 ## Aucune connexion entrante {#inbound}
 
-Un bac à sable ne possède aucune adresse accessible depuis d’autres ordinateurs. OwnSand ne propose ni redirection de ports ni URL publique pour les bacs à sable. Pour tester un serveur dans un bac à sable, exécutez le client dans le même bac à sable avec `ownsand sandbox exec`.
+Un bac à sable ne possède aucune adresse accessible depuis d’autres ordinateurs. OwnSand ne propose ni redirection de ports ni URL publique pour les bacs à sable. Pour tester un serveur dans un bac à sable, exécutez le client dans le même bac à sable avec `delino ownsand sandbox exec`.
 
 ## Comment votre ordinateur se connecte à un bac à sable {#connections}
 

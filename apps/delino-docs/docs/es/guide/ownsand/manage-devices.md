@@ -4,7 +4,7 @@ Los propietarios y administradores de la organización pueden establecer los lí
 
 ## Estados de los dispositivos
 
-La lista de dispositivos de la consola y `ownsand device list` muestran estos estados:
+La lista de dispositivos de la consola y `delino ownsand device list` muestran estos estados:
 
 | Estado       | Significado                                                                                                          |
 | ------------ | -------------------------------------------------------------------------------------------------------------------- |

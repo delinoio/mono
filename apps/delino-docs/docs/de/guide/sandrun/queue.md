@@ -91,7 +91,7 @@ Gründe für das Ende eines Runners:
 Organisationsinhaber und Administratoren können eine Anfrage im Zustand **In der Warteschlange** abbrechen. Öffnen Sie **Anfragen**, wählen Sie in der Zeile der Anfrage **Abbrechen** und bestätigen Sie mit **Anfrage abbrechen**.
 
 - **GitHub-Job:** Der Job bleibt bei GitHub in der Warteschlange, bis GitHub ihn nach 24 Stunden beendet. Brechen Sie den Workflow auch bei GitHub ab.
-- **Entwicklungssitzung:** Die Sitzung endet. Ihr Inhaber kann sie auch mit `sandrun session delete` löschen.
+- **Entwicklungssitzung:** Die Sitzung endet. Ihr Inhaber kann sie auch mit `delino sandrun session delete` löschen.
 
 Eine bereits gestartete Anfrage können Sie nicht abbrechen. Brechen Sie stattdessen den Job bei GitHub ab, löschen Sie die Entwicklungssitzung oder löschen Sie den Runner.
 

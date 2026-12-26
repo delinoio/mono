@@ -58,20 +58,20 @@ SandRun이 세 번 시도했습니다. 콘솔은 자세한 원인을 보여 주�
 
 ## CLI와 개발 세션
 
-| 메시지                                                                             | 원인 및 해결 방법                                                                                                                                                                                                    |
-| ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `not signed in: run 'sandrun login' or set SANDRUN_API_KEY`                        | 이 터미널에 `SANDRUN_API_KEY` 변수가 설정되어 있지 않습니다.                                                                                                                                                         |
-| `logto: the tenant endpoint and the application ID are required ...`               | 이 버전에서는 `sandrun login`을 사용할 수 없습니다. API 키를 사용하세요. [CLI 레퍼런스](/ko/guide/sandrun/cli)를 참조하세요.                                                                                         |
-| `unauthenticated: invalid personal API key`                                        | 키가 올바르지 않거나, 만료되었거나, 폐기되었습니다. 새 키를 만드세요.                                                                                                                                                |
-| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | 이 명령에는 로그인이 필요합니다. 콘솔을 사용하세요.                                                                                                                                                                  |
-| `not_found: organization not found`                                                | 키가 다른 조직의 것이거나, 내가 더 이상 멤버가 아닙니다. `--org`와 `SANDRUN_ORG`를 확인하세요.                                                                                                                       |
-| `this command needs an organization: ...`                                          | `sandrun org use <organization-id>`를 실행하세요.                                                                                                                                                                    |
-| `no dev session profile is named "..."`                                            | `sandrun session profiles`에 표시되는 이름을 사용하세요. 다른 작업 유형의 프로필은 여기에 표시되지 않습니다.                                                                                                         |
-| `the per-user dev session limit of the organization is reached`                    | 필요하지 않은 세션을 삭제하거나 관리자에게 한도를 늘려 달라고 요청하세요.                                                                                                                                            |
-| `the dev session is not RUNNING`                                                   | 세션이 대기 중이거나, 시작 중이거나, 일시 중지되었거나, 이미 종료되었습니다. `sandrun session get <session-id>`를 실행하세요. 일시 중지된 세션을 다시 실행하려면 `sandrun session resume <session-id>`를 실행하세요. |
-| `only the session owner can run commands and transfer files`                       | 다른 멤버의 세션은 사용할 수 없습니다. 내 세션을 만드세요.                                                                                                                                                           |
-| `the command could not start (program-not-found): ...`                             | 프로그램이 이미지나 `PATH`에 없습니다. 셸 명령에는 `sh -c`를 사용하세요.                                                                                                                                             |
-| `rate limit exceeded; retry in ... s`                                              | API 키를 사용한 시도가 너무 많이 실패했습니다. 키를 확인하고 기다린 다음 다시 시도하세요.                                                                                                                            |
+| 메시지                                                                             | 원인 및 해결 방법                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set SANDRUN_API_KEY`                         | 이 터미널에 `SANDRUN_API_KEY` 변수가 설정되어 있지 않습니다.                                                                                                                                                                       |
+| `logto: the tenant endpoint and the application ID are required ...`               | 이 버전에서는 `delino login`을 사용할 수 없습니다. API 키를 사용하세요. [CLI 레퍼런스](/ko/guide/sandrun/cli)를 참조하세요.                                                                                                        |
+| `unauthenticated: invalid personal API key`                                        | 키가 올바르지 않거나, 만료되었거나, 폐기되었습니다. 새 키를 만드세요.                                                                                                                                                              |
+| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | 이 명령에는 로그인이 필요합니다. 콘솔을 사용하세요.                                                                                                                                                                                |
+| `not_found: organization not found`                                                | 키가 다른 조직의 것이거나, 내가 더 이상 멤버가 아닙니다. `--org`와 `SANDRUN_ORG`를 확인하세요.                                                                                                                                     |
+| `this command needs an organization: ...`                                          | `delino sandrun org use <organization-id>`를 실행하세요.                                                                                                                                                                           |
+| `no dev session profile is named "..."`                                            | `delino sandrun session profiles`에 표시되는 이름을 사용하세요. 다른 작업 유형의 프로필은 여기에 표시되지 않습니다.                                                                                                                |
+| `the per-user dev session limit of the organization is reached`                    | 필요하지 않은 세션을 삭제하거나 관리자에게 한도를 늘려 달라고 요청하세요.                                                                                                                                                          |
+| `the dev session is not RUNNING`                                                   | 세션이 대기 중이거나, 시작 중이거나, 일시 중지되었거나, 이미 종료되었습니다. `delino sandrun session get <session-id>`를 실행하세요. 일시 중지된 세션을 다시 실행하려면 `delino sandrun session resume <session-id>`를 실행하세요. |
+| `only the session owner can run commands and transfer files`                       | 다른 멤버의 세션은 사용할 수 없습니다. 내 세션을 만드세요.                                                                                                                                                                         |
+| `the command could not start (program-not-found): ...`                             | 프로그램이 이미지나 `PATH`에 없습니다. 셸 명령에는 `sh -c`를 사용하세요.                                                                                                                                                           |
+| `rate limit exceeded; retry in ... s`                                              | API 키를 사용한 시도가 너무 많이 실패했습니다. 키를 확인하고 기다린 다음 다시 시도하세요.                                                                                                                                          |
 
 ## 동기화와 다운로드
 
@@ -83,17 +83,17 @@ SandRun이 세 번 시도했습니다. 콘솔은 자세한 원인을 보여 주�
 | `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...` | 파일을 `.gitignore`에 추가하거나 세션에서 명령으로 다운로드하세요.                                               |
 | `paths differ only in case, and the guest file system ignores case: ...` | 파일 중 하나의 이름을 변경하세요. macOS는 두 파일을 모두 저장할 수 없습니다.                                     |
 | 작업 공간에 파일이 없음                                                  | Git이 무시하는 파일이거나 서브모듈에 있는 파일입니다. `git status --ignored`로 무시된 파일을 확인할 수 있습니다. |
-| `the guest path ... does not exist`                                      | 상대 경로는 작업 공간 경로에서 시작합니다. `sandrun session exec <session-id> -- ls`로 파일을 확인하세요.        |
+| `the guest path ... does not exist`                                      | 상대 경로는 작업 공간 경로에서 시작합니다. `delino sandrun session exec <session-id> -- ls`로 파일을 확인하세요. |
 
 ## MCP 서버
 
 | 문제                                             | 원인 및 해결 방법                                                                                                                                                                |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 에이전트가 `sandrun`을 찾지 못함                 | `command`에 프로그램의 전체 경로를 지정하세요.                                                                                                                                   |
+| 에이전트가 `delino`를 찾지 못함                  | `command`에 프로그램의 전체 경로를 지정하세요.                                                                                                                                   |
 | 도구가 `unauthenticated: not signed in`을 반환함 | 에이전트가 서버에 `SANDRUN_API_KEY`를 전달하지 않았습니다. [구성](/ko/guide/sandrun/mcp)에서 `env` 또는 `env_vars`를 확인하고 이 변수가 설정된 터미널에서 에이전트를 시작하세요. |
 | `exec`가 `missing_env`에 변수 이름을 반환함      | 서버 환경에 `--pass-env`로 지정한 변수가 설정되어 있지 않습니다.                                                                                                                 |
 | `transfer_status`가 `not_found`를 반환함         | 서버가 다시 시작되었거나 전송이 너무 오래되었습니다. `sync` 또는 `download`를 다시 시작하세요.                                                                                   |
 
 ## 도움받기
 
-문제가 계속되면 [GitHub의 Delino 저장소](https://github.com/delinoio/mono/issues)에 이슈를 등록하세요. CLI 버전, 요청이나 러너의 ID, 발생 시각을 적어 주세요. **러너** 페이지와 `sandrun session get`에서 ID를 확인할 수 있습니다. 키나 비밀 정보가 있는 출력은 넣지 마세요.
+문제가 계속되면 [GitHub의 Delino 저장소](https://github.com/delinoio/mono/issues)에 이슈를 등록하세요. CLI 버전, 요청이나 러너의 ID, 발생 시각을 적어 주세요. **러너** 페이지와 `delino sandrun session get`에서 ID를 확인할 수 있습니다. 키나 비밀 정보가 있는 출력은 넣지 마세요.

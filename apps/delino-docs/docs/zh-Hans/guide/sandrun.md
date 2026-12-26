@@ -31,7 +31,7 @@ SandRun 适合已经拥有几台机器、希望将所有机器用于各类工作
 | ------------------ | ------------------------------------------------------------------------------------ |
 | 运行器的客户机系统 | Linux 和 macOS                                                                       |
 | 设备               | 所有 [OwnSand 设备](/zh-Hans/guide/ownsand)。macOS 运行器需要配备 Apple 芯片的 Mac。 |
-| SandRun CLI        | `amd64` 和 `arm64` 架构的 Linux、macOS 和 Windows                                    |
+| Delino CLI         | `amd64` 和 `arm64` 架构的 Linux、macOS 和 Windows                                    |
 | 运行器架构         | 与所在设备的架构相同                                                                 |
 
 ## 当前限制

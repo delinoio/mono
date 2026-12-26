@@ -69,7 +69,7 @@ O console exibe uma chave de API, um token ou um link apenas uma vez. Se você p
 
 - Não inclua segredos em rótulos nem nos nomes de modelos e chaves de API.
 - Não inclua segredos nos argumentos de um comando nem em `--env`. Outros usuários do mesmo computador podem ver os argumentos dos seus processos.
-- Envie os segredos como arquivo: `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
+- Envie os segredos como arquivo: `delino ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
 - Exclua os segredos do disco antes de criar um snapshot. Um snapshot também contém os arquivos gravados antes da sua criação.
 
 ## Atualizações do agente e licenças {#updates}

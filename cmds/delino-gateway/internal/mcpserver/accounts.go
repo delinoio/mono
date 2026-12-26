@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
-	"github.com/delinoio/mono/oss/gateway"
-	"github.com/delinoio/mono/oss/gateway/plans"
+	"github.com/delinoio/mono/oss-servers/gateway"
+	"github.com/delinoio/mono/oss-servers/gateway/plans"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )

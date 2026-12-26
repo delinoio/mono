@@ -2,7 +2,7 @@
 
 Delino is the monorepo for Delino services. It contains web apps, a desktop and mobile app, Go servers, SDKs, command-line tools, Connect RPC schemas and shared tooling.
 
-[Delino Gateway](oss/gateway/README.md) is a self-hosted AI gateway. Its Apache-2.0 executable includes the operator command and web console. See the [operator guide](oss/gateway/OPERATIONS.md) for installation settings and compatibility.
+[Delino Gateway](oss-servers/gateway/README.md) is a self-hosted AI gateway. Its Apache-2.0 executable includes the operator command and web console. See the [operator guide](oss-servers/gateway/OPERATIONS.md) for installation settings and compatibility.
 
 ## Releases
 
@@ -13,7 +13,6 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 | Delino Gateway       | [`delino-gateway`](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | [Changelog](cmds/delino-gateway/CHANGELOG.md) |
 | Delino CLI           | [`delino-cli`](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true)         | [Changelog](cmds/delino/CHANGELOG.md)         |
 | OwnSand device agent | [`ownsand-agent`](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | [Changelog](cmds/ownsand-agent/CHANGELOG.md)  |
-| SandRun CLI          | [`sandrun-cli`](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)       | [Changelog](cmds/sandrun/CHANGELOG.md)        |
 
 ## Repository contents
 
@@ -23,7 +22,7 @@ All products share one GitHub Releases list, and each release is tagged `<name>@
 | [`cmds/`](cmds/)                   | Command-line tools, agents and helpers                        |
 | [`crates/`](crates/)               | Rust plugin for BYOA in Tauri apps                            |
 | [`go/`](go/)                       | Public Go packages and SDKs                                   |
-| [`oss/`](oss/)                     | Self-hosted Gateway and DeliDev push relay                    |
+| [`oss-servers/`](oss-servers/)     | Self-hosted Gateway                                           |
 | [`packages/`](packages/)           | Shared libraries and TypeScript SDKs                          |
 | [`protos/delino/`](protos/delino/) | Protocol definitions and generated Go and TypeScript bindings |
 | [`servers/`](servers/)             | Go API servers                                                |
@@ -61,7 +60,7 @@ Vendored source, imported skills and bundled fonts retain their original license
 
 The root `pnpm build`, `pnpm dev`, `pnpm lint` and `pnpm test` tasks also run the Go server scripts in `servers/accounts-api`, `servers/ownsand-api` and `servers/sandrun-api`. These scripts call `go`.
 
-To start the self-hosted Delino Gateway and its embedded console with `pnpm dev`, set `DATABASE_URL` and `MASTER_KEY` for a [local installation](oss/gateway/README.md#start-a-local-installation). Use the `/gateway` folder in the Infisical `dev` environment or export the settings in your shell. If the checkout has `.infisical.yaml`, Infisical values take precedence. Open <https://gateway.oss.localhost> or, with `PORTLESS=0`, <http://127.0.0.1:13800>. If either setting is missing or blank, `pnpm dev` skips the Gateway and starts the other apps.
+To start the self-hosted Delino Gateway and its embedded console with `pnpm dev`, set `DATABASE_URL` and `MASTER_KEY` for a [local installation](oss-servers/gateway/README.md#start-a-local-installation). Use the `/gateway` folder in the Infisical `dev` environment or export the settings in your shell. If the checkout has `.infisical.yaml`, Infisical values take precedence. Open <https://gateway.oss.localhost> or, with `PORTLESS=0`, <http://127.0.0.1:13800>. If either setting is missing or blank, `pnpm dev` skips the Gateway and starts the other apps.
 
 For [Gateway Cloud](docs/servers-gateway-api-contract.md#build-and-test), set `DATABASE_URL`, `MASTER_KEY` and `LOGTO_ISSUER` in `/servers/gateway-api` or in your shell. Run `pnpm --filter @servers/gateway-api dev` to serve the API at <http://127.0.0.1:18800>. For the [web console](docs/apps-delino-gateway-cloud-foundation.md#build-and-test), set the Logto values in `/apps/delino-gateway-cloud` or in your shell. Run `pnpm --filter @apps/gateway-cloud dev` and open <https://gateway.delino.localhost> or, with `PORTLESS=0`, <http://127.0.0.1:13900>.
 

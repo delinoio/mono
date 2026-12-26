@@ -11,15 +11,15 @@ Este exemplo exige uma [imagem Linux com um gerenciador de pacotes](/pt-BR/guide
 1. Crie um sandbox e instale suas ferramentas:
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
-   ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
+   delino ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
    ```
 
 2. Remova as credenciais e os dados aos quais os próximos usuários não devem ter acesso. Um snapshot contém todos os arquivos do disco.
 3. Crie o snapshot:
 
    ```sh
-   ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot create <sandbox-id>
    ```
 
    A saída contém um `snapshot_id` e o estado `SNAPSHOT_STATE_CREATING`.
@@ -27,19 +27,19 @@ Este exemplo exige uma [imagem Linux com um gerenciador de pacotes](/pt-BR/guide
 4. Aguarde até que o snapshot esteja pronto. Repita este comando até que o estado seja `SNAPSHOT_STATE_READY`:
 
    ```sh
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 5. Crie o modelo:
 
    ```sh
-   ownsand template create --snapshot <snapshot-id> --name node-tools
+   delino ownsand template create --snapshot <snapshot-id> --name node-tools
    ```
 
 6. Crie sandboxes a partir dele. O disco deve ter, no mínimo, o mesmo tamanho do disco do snapshot.
 
    ```sh
-   ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
+   delino ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
    ```
 
 Depois, você pode excluir o primeiro sandbox. O snapshot é mantido.
@@ -72,7 +72,7 @@ Um novo snapshot fica no dispositivo que o criou. Somente esse dispositivo pode 
 1. No console, abra **Snapshots** e selecione **Exportar**. Na CLI:
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
 2. Aguarde até que o console mostre **Exportado**. Na CLI, o valor de `export_state` é `SNAPSHOT_EXPORT_STATE_EXPORTED`.
@@ -97,8 +97,8 @@ Não é possível excluir apenas a cópia exportada. Em vez disso, exclua o snap
 ## Excluir snapshots e modelos {#delete}
 
 ```sh
-ownsand template delete <template-id>
-ownsand snapshot delete <snapshot-id>
+delino ownsand template delete <template-id>
+delino ownsand snapshot delete <snapshot-id>
 ```
 
 - Você não pode excluir um snapshot enquanto um modelo o estiver usando. Exclua o modelo primeiro.

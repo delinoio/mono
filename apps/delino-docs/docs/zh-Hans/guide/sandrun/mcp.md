@@ -1,13 +1,13 @@
 # MCP 服务器
 
-SandRun CLI 内置了一个模型上下文协议（MCP）服务器。借助它，您电脑上的编程智能体可以创建[开发会话](/zh-Hans/guide/sandrun/dev-sessions)、复制您的文件，并在另一个系统上构建和测试项目。例如，Linux 上的智能体可以运行 macOS 测试。
+Delino CLI 内置了一个模型上下文协议（MCP）服务器。借助它，您电脑上的编程智能体可以创建[开发会话](/zh-Hans/guide/sandrun/dev-sessions)、复制您的文件，并在另一个系统上构建和测试项目。例如，Linux 上的智能体可以运行 macOS 测试。
 
-`sandrun mcp` 作为智能体的本地进程运行，使用标准输入和输出。它不会打开任何网络端口。
+`delino sandrun mcp` 作为智能体的本地进程运行，使用标准输入和输出。它不会打开任何网络端口。
 
 ## 开始之前
 
 1. 按照[快速入门](/zh-Hans/guide/sandrun/quickstart)中的说明安装 CLI 并创建个人 API 密钥。
-2. 确保 `sandrun session profiles` 列出的配置中至少有一个包含项目所需的工具。
+2. 确保 `delino sandrun session profiles` 列出的配置中至少有一个包含项目所需的工具。
 3. 在用于启动智能体的终端中设置 `SANDRUN_API_KEY`。在 Bash 中执行以下命令：
 
    ```bash
@@ -27,8 +27,8 @@ SandRun CLI 内置了一个模型上下文协议（MCP）服务器。借助它�
 {
   "mcpServers": {
     "sandrun": {
-      "command": "sandrun",
-      "args": ["mcp", "--org", "<organization-id>"],
+      "command": "delino",
+      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${SANDRUN_API_KEY}" }
     }
   }
@@ -43,8 +43,8 @@ SandRun CLI 内置了一个模型上下文协议（MCP）服务器。借助它�
 
 ```toml
 [mcp_servers.sandrun]
-command = "sandrun"
-args = ["mcp", "--org", "<organization-id>"]
+command = "delino"
+args = ["sandrun", "mcp", "--org", "<organization-id>"]
 env_vars = ["SANDRUN_API_KEY"]
 ```
 
@@ -59,8 +59,8 @@ env_vars = ["SANDRUN_API_KEY"]
   "mcpServers": {
     "sandrun": {
       "type": "stdio",
-      "command": "sandrun",
-      "args": ["mcp", "--org", "<organization-id>"],
+      "command": "delino",
+      "args": ["sandrun", "mcp", "--org", "<organization-id>"],
       "env": { "SANDRUN_API_KEY": "${env:SANDRUN_API_KEY}" }
     }
   }
@@ -71,9 +71,9 @@ env_vars = ["SANDRUN_API_KEY"]
 
 ## 配置其他智能体
 
-任何能启动本地服务器的 MCP 客户端都可以使用 SandRun。启动命令为 `sandrun mcp`。如果您已使用 `sandrun org use` 保存了组织设置，则可以省略 `--org`。
+任何能启动本地服务器的 MCP 客户端都可以使用 SandRun。启动命令为 `delino sandrun mcp`。如果您已使用 `delino sandrun org use` 保存了组织设置，则可以省略 `--org`。
 
-在 Windows 上，如果智能体找不到该命令，请使用 `sandrun.exe` 的完整路径。
+在 Windows 上，如果智能体找不到该命令，请使用 `delino.exe` 的完整路径。
 
 ## 选项
 

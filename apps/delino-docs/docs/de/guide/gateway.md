@@ -100,4 +100,4 @@ Details nachschlagen:
 
 ## Lizenz
 
-Delino Gateway steht unter der Apache-Lizenz 2.0. Der [Quellcode](https://github.com/delinoio/mono/tree/main/oss/gateway) ist öffentlich zugänglich.
+Delino Gateway steht unter der Apache-Lizenz 2.0. Der [Quellcode](https://github.com/delinoio/mono/tree/main/oss-servers/gateway) ist öffentlich zugänglich.

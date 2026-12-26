@@ -69,7 +69,7 @@ La console n’affiche une clé API, un jeton ou un lien qu’une seule fois. En
 
 - Ne placez pas de secrets dans les étiquettes ni dans les noms des modèles et des clés API.
 - Ne placez pas de secret dans les arguments d’une commande ni dans `--env`. Les autres utilisateurs du même ordinateur peuvent voir les arguments de vos processus.
-- Envoyez un secret sous forme de fichier : `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
+- Envoyez un secret sous forme de fichier : `delino ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
 - Supprimez les secrets du disque avant de créer un instantané. Un instantané contient aussi les fichiers écrits avant sa création.
 
 ## Mises à jour de l’agent et licences {#updates}

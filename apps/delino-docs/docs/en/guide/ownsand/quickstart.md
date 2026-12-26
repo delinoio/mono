@@ -111,7 +111,7 @@ The device list shows **Needs limits** for a new device, which cannot run sandbo
 
 Do these steps on your own computer. The commands use `bash`.
 
-1. Download the [OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) for your system, and put it on your `PATH` as `ownsand`. The [command-line tool](/guide/ownsand/cli#install) page has the steps.
+1. Download the [Delino CLI](https://github.com/delinoio/mono/releases?q=delino-cli&expanded=true) for your system, and put it on your `PATH` as `delino`. The [command-line tool](/guide/ownsand/cli#install) page has the steps.
 2. In the console, open **API keys**, select **Create API key**, enter a name, and select **Create key**. Copy the key. The console shows it only once.
 3. Pass the key and the organization ID to the CLI:
 
@@ -124,7 +124,7 @@ Do these steps on your own computer. The commands use `bash`.
 4. Create a sandbox. The memory is in MiB, and the disk is in GiB.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
+   delino ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
    ```
 
    The command waits until the sandbox is ready. The output includes the `sandbox_id` and the line `state: SANDBOX_STATE_RUNNING`.
@@ -132,20 +132,20 @@ Do these steps on your own computer. The commands use `bash`.
 5. Run a command:
 
    ```sh
-   ownsand sandbox exec <sandbox-id> -- uname -a
+   delino ownsand sandbox exec <sandbox-id> -- uname -a
    ```
 
 6. Copy a file into the sandbox, and read it back:
 
    ```sh
-   echo 'hello from my computer' | ownsand file write <sandbox-id> /root/hello.txt
-   ownsand file read <sandbox-id> /root/hello.txt
+   echo 'hello from my computer' | delino ownsand file write <sandbox-id> /root/hello.txt
+   delino ownsand file read <sandbox-id> /root/hello.txt
    ```
 
 7. Delete the sandbox:
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
    The state is `SANDBOX_STATE_DELETED`.

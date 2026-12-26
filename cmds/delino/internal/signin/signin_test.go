@@ -287,7 +287,7 @@ func TestSourceRejectsAnotherConfiguration(t *testing.T) {
 func TestInvalidFileHidesItsContent(t *testing.T) {
 	f := newFixture(t)
 	for _, content := range []string{"secret-token", "null", "{}", `{"version":9,"session_id":"secret-token"}`} {
-		if err := (credstore.Store{Dir: f.dir}).WriteContent([]byte(content)); err != nil {
+		if err := (credstore.Store{Dir: f.dir}).Save([]byte(content)); err != nil {
 			t.Fatal(err)
 		}
 		_, err := f.client().Source(t.Context(), signin.OwnSand)

@@ -58,42 +58,42 @@ SandRun tried three times. The console does not show the detailed cause. Create 
 
 ## CLI and dev sessions
 
-| Message                                                                            | Cause and fix                                                                                                                                                              |
-| ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `not signed in: run 'sandrun login' or set SANDRUN_API_KEY`                        | The variable `SANDRUN_API_KEY` is not set in this terminal.                                                                                                                |
-| `logto: the tenant endpoint and the application ID are required ...`               | `sandrun login` is not available in this version. Use an API key. See [CLI reference](/guide/sandrun/cli).                                                                 |
-| `unauthenticated: invalid personal API key`                                        | The key is incorrect, has expired or was revoked. Create a new key.                                                                                                        |
-| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | The command needs a sign-in. Use the console.                                                                                                                              |
-| `not_found: organization not found`                                                | The key belongs to another organization, or you are no longer a member. Check `--org` and `SANDRUN_ORG`.                                                                   |
-| `this command needs an organization: ...`                                          | Run `sandrun org use <organization-id>`.                                                                                                                                   |
-| `no dev session profile is named "..."`                                            | Use a name from `sandrun session profiles`. Profiles for other types of work do not appear there.                                                                          |
-| `the per-user dev session limit of the organization is reached`                    | Delete a session that you do not need, or ask an admin to increase the limit.                                                                                              |
-| `the dev session is not RUNNING`                                                   | The session is waiting, starting or paused, or has ended. Run `sandrun session get <session-id>`. To continue a paused session, run `sandrun session resume <session-id>`. |
-| `only the session owner can run commands and transfer files`                       | You cannot use another member's session. Create your own.                                                                                                                  |
-| `the command could not start (program-not-found): ...`                             | The program is not in the image or in the `PATH`. For shell commands, use `sh -c`.                                                                                         |
-| `rate limit exceeded; retry in ... s`                                              | There were too many failed attempts with an API key. Check the key, wait, and then try again.                                                                              |
+| Message                                                                            | Cause and fix                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'delino login' or set SANDRUN_API_KEY`                         | The variable `SANDRUN_API_KEY` is not set in this terminal.                                                                                                                              |
+| `logto: the tenant endpoint and the application ID are required ...`               | `delino login` is not available in this version. Use an API key. See [CLI reference](/guide/sandrun/cli).                                                                                |
+| `unauthenticated: invalid personal API key`                                        | The key is incorrect, has expired or was revoked. Create a new key.                                                                                                                      |
+| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | The command needs a sign-in. Use the console.                                                                                                                                            |
+| `not_found: organization not found`                                                | The key belongs to another organization, or you are no longer a member. Check `--org` and `SANDRUN_ORG`.                                                                                 |
+| `this command needs an organization: ...`                                          | Run `delino sandrun org use <organization-id>`.                                                                                                                                          |
+| `no dev session profile is named "..."`                                            | Use a name from `delino sandrun session profiles`. Profiles for other types of work do not appear there.                                                                                 |
+| `the per-user dev session limit of the organization is reached`                    | Delete a session that you do not need, or ask an admin to increase the limit.                                                                                                            |
+| `the dev session is not RUNNING`                                                   | The session is waiting, starting or paused, or has ended. Run `delino sandrun session get <session-id>`. To continue a paused session, run `delino sandrun session resume <session-id>`. |
+| `only the session owner can run commands and transfer files`                       | You cannot use another member's session. Create your own.                                                                                                                                |
+| `the command could not start (program-not-found): ...`                             | The program is not in the image or in the `PATH`. For shell commands, use `sh -c`.                                                                                                       |
+| `rate limit exceeded; retry in ... s`                                              | There were too many failed attempts with an API key. Check the key, wait, and then try again.                                                                                            |
 
 ## Sync and download
 
-| Message                                                                  | Cause and fix                                                                                                |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `the local directory is not in a Git working tree`                       | `sync` works only in a Git repository. For a new directory, run `git init`. You do not have to commit files. |
-| `sandrun: sync needs git on the local machine`                           | Install Git, and make sure that it is on the `PATH`.                                                         |
-| `another sync runs in this dev session (the sync lock exists); ...`      | Wait for the other `sync`. If none runs, add `--force`.                                                      |
-| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...` | Add the file to `.gitignore`, or download it in the session with a command.                                  |
-| `paths differ only in case, and the guest file system ignores case: ...` | Rename one of the files. macOS cannot save both.                                                             |
-| A file is missing in the workspace                                       | Git ignores it, or it is in a submodule. `git status --ignored` shows ignored files.                         |
-| `the guest path ... does not exist`                                      | Relative paths start at the workspace path. Check the file with `sandrun session exec <session-id> -- ls`.   |
+| Message                                                                  | Cause and fix                                                                                                     |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `the local directory is not in a Git working tree`                       | `sync` works only in a Git repository. For a new directory, run `git init`. You do not have to commit files.      |
+| `sandrun: sync needs git on the local machine`                           | Install Git, and make sure that it is on the `PATH`.                                                              |
+| `another sync runs in this dev session (the sync lock exists); ...`      | Wait for the other `sync`. If none runs, add `--force`.                                                           |
+| `sync limit exceeded (at most 100 MiB per file and 2 GiB in total): ...` | Add the file to `.gitignore`, or download it in the session with a command.                                       |
+| `paths differ only in case, and the guest file system ignores case: ...` | Rename one of the files. macOS cannot save both.                                                                  |
+| A file is missing in the workspace                                       | Git ignores it, or it is in a submodule. `git status --ignored` shows ignored files.                              |
+| `the guest path ... does not exist`                                      | Relative paths start at the workspace path. Check the file with `delino sandrun session exec <session-id> -- ls`. |
 
 ## MCP server
 
 | Problem                                           | Cause and fix                                                                                                                                                                          |
 | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The agent does not find `sandrun`                 | Use the full path of the program in `command`.                                                                                                                                         |
+| The agent does not find `delino`                  | Use the full path of the program in `command`.                                                                                                                                         |
 | Tools return `unauthenticated: not signed in`     | The agent did not pass `SANDRUN_API_KEY` to the server. Check `env` or `env_vars` in the [configuration](/guide/sandrun/mcp), and start the agent in a terminal that has the variable. |
 | `exec` returns the variable name in `missing_env` | The variable of `--pass-env` is not set in the environment of the server.                                                                                                              |
 | `transfer_status` returns `not_found`             | The server was restarted, or the transfer is too old. Start the `sync` or `download` again.                                                                                            |
 
 ## Get help
 
-If the problem continues, open an issue in the [Delino repository on GitHub](https://github.com/delinoio/mono/issues). Give the version of the CLI, the ID of the request or runner, and the time. The **Runners** page and `sandrun session get` show the IDs. Do not include keys or secret output.
+If the problem continues, open an issue in the [Delino repository on GitHub](https://github.com/delinoio/mono/issues). Give the version of the CLI, the ID of the request or runner, and the time. The **Runners** page and `delino sandrun session get` show the IDs. Do not include keys or secret output.

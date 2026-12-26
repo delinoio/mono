@@ -31,31 +31,31 @@ Todos los ejecutores necesitan acceso a Internet. SandRun crea cada entorno aisl
 
 ## Crear una plantilla
 
-Necesita la [CLI de OwnSand](/es/guide/ownsand) o la consola de OwnSand, además de una clave de API de OwnSand. Los comandos usan una imagen base de Debian o Ubuntu.
+Necesita la [CLI de Delino](/es/guide/ownsand/cli) o la consola de OwnSand, además de una clave de API de OwnSand. Los comandos usan una imagen base de Debian o Ubuntu.
 
 1. Cree un entorno aislado. Use el disco más pequeño que cubra sus necesidades, ya que un perfil de ejecutor no puede usar un disco más pequeño que el de la plantilla.
 
    ```sh
-   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
+   delino ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 2h --max-ttl 1d
    ```
 
 2. Instale las herramientas. En este ejemplo se añaden las herramientas para compilaciones de C o C++.
 
    ```sh
-   ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
+   delino ownsand sandbox exec --timeout 30m <sandbox-id> -- sh -c 'apt-get update && apt-get install -y bash build-essential ca-certificates curl git tar xz-utils'
    ```
 
 3. Guarde una instantánea y copie su ID. Repita el segundo comando hasta que el estado sea `SNAPSHOT_STATE_READY`.
 
    ```sh
-   ownsand snapshot create <sandbox-id>
-   ownsand snapshot get <snapshot-id>
+   delino ownsand snapshot create <sandbox-id>
+   delino ownsand snapshot get <snapshot-id>
    ```
 
 4. Si tiene más de un dispositivo para este trabajo, exporte la instantánea. Si no la exporta, solo el dispositivo que contiene la instantánea podrá iniciar ejecutores a partir de ella.
 
    ```sh
-   ownsand snapshot export <snapshot-id>
+   delino ownsand snapshot export <snapshot-id>
    ```
 
    OwnSand cobra por el almacenamiento de las instantáneas exportadas. Una instantánea exportada funciona en dispositivos con el mismo sistema operativo y la misma arquitectura.
@@ -63,13 +63,13 @@ Necesita la [CLI de OwnSand](/es/guide/ownsand) o la consola de OwnSand, además
 5. Cree la plantilla y copie su ID de la salida del comando:
 
    ```sh
-   ownsand template create --name linux-ci --snapshot <snapshot-id>
+   delino ownsand template create --name linux-ci --snapshot <snapshot-id>
    ```
 
 6. Elimine el entorno aislado:
 
    ```sh
-   ownsand sandbox delete <sandbox-id>
+   delino ownsand sandbox delete <sandbox-id>
    ```
 
 7. En la consola de SandRun, cree o edite un perfil de ejecutor. Seleccione **Plantilla de OwnSand** en **Origen** e introduzca el **ID de la plantilla**.
@@ -89,7 +89,7 @@ Para tener dos ejecutores de macOS en marcha al mismo tiempo, use la imagen base
 
 ## Actualizar una imagen
 
-1. Cree un entorno aislado a partir de la plantilla actual con `ownsand sandbox create --template <template-id>`.
+1. Cree un entorno aislado a partir de la plantilla actual con `delino ownsand sandbox create --template <template-id>`.
 2. Actualice las herramientas, guarde una nueva instantánea y cree una nueva plantilla.
 3. Cambie el **ID de la plantilla** en el perfil de ejecutor.
 
@@ -100,7 +100,7 @@ Los ejecutores que ya se hayan iniciado conservarán la imagen anterior. Los nue
 SandRun elimina los ejecutores que no consiguen iniciarse, por lo que usted no puede examinarlos. En su lugar, pruebe la imagen en OwnSand. Cree un entorno aislado a partir de la plantilla con los mismos recursos que el perfil y ejecute los comandos necesarios para su trabajo:
 
 ```sh
-ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
+delino ownsand sandbox exec <sandbox-id> -- sh -c 'command -v curl bash git tar sha256sum && uname -m && curl -fsSI https://github.com | head -n 1'
 ```
 
 El comando muestra la ruta de cada herramienta, la arquitectura y el estado HTTP de GitHub. Si falta una ruta, debe instalar la herramienta correspondiente.

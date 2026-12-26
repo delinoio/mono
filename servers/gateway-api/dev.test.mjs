@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -59,3 +59,14 @@ chmod +x "$3"
     assert.equal(result.status, 42, result.stderr);
   },
 );
+
+test("Fly routes gateway to the packaged http1 server", () => {
+  const { deploy } = JSON.parse(
+    readFileSync(new URL("./package.json", import.meta.url), "utf8"),
+  );
+  assert.equal(deploy.target, "fly");
+  assert.equal(deploy.hostname, "gateway.api.delino.io");
+  assert.equal(deploy.upstreamProtocol ?? "http1", "http1");
+  const image = readFileSync(new URL("./Dockerfile", import.meta.url), "utf8");
+  assert.ok(image.includes(`ENTRYPOINT ["/usr/local/bin/${deploy.service}"]`));
+});

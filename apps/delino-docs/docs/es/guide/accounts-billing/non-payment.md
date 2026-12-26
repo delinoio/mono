@@ -35,7 +35,7 @@ SandRun no puede iniciar ejecutores durante estas fases. Las nuevas solicitudes 
 - **Consola de OwnSand:** Todos los miembros ven un aviso con el motivo y la fecha y hora de la suspensión.
 - **Delino Accounts:** En **Organizaciones** se muestra el estado **Activo**, **Bloqueado** o **Suspendido** de cada organización, con el motivo **Sin suscripción activa** o **Sin crédito disponible**.
 - **Correo electrónico:** El propietario y los administradores de la cuenta de facturación reciben un correo cuando se bloquea una organización y otro cuando se suspende. Si la organización no tiene una cuenta de facturación, no se envía ningún correo.
-- **Línea de comandos:** Ejecute `ownsand billing status`. El comando requiere `OWNSAND_API_KEY` y el ID de la organización en `OWNSAND_ORG` o `--org`.
+- **Línea de comandos:** Ejecute `delino ownsand billing status`. El comando requiere `OWNSAND_API_KEY` y el ID de la organización en `OWNSAND_ORG` o `--org`.
 
 Si la organización está bloqueada, el comando muestra una salida como esta:
 

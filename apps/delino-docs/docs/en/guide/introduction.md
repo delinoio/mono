@@ -72,7 +72,7 @@ The source code is in the [delinoio/mono](https://github.com/delinoio/mono) repo
 | Component                                                | License                                    |
 | -------------------------------------------------------- | ------------------------------------------ |
 | Delino Gateway                                           | Apache License 2.0                         |
-| OwnSand CLI, SandRun CLI and the SDKs                    | Apache License 2.0                         |
+| Delino CLI and the SDKs                                  | Apache License 2.0                         |
 | BYOA                                                     | Apache License 2.0                         |
 | Web consoles                                             | Apache License 2.0                         |
 | Hosted servers                                           | Functional Source License (`FSL-1.1-ALv2`) |
