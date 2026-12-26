@@ -29,7 +29,6 @@ import {
   WINDOWS_NOTICE_TARGETS,
 } from "./notice-destinations.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
-import { CliBuildCancelled, patchedCefCli } from "./tauri-debian-cli.mjs";
 
 const args = process.argv.slice(2);
 const commandIndex = args.findIndex((arg) => !arg.startsWith("-"));
@@ -353,18 +352,11 @@ function resolveBundleConfig() {
   const embedsCef = bundle?.cef?.embed !== false;
   const stageNotices =
     embedsCef && includesFormat(selectedFormats, noticeFormats);
-  // On Linux, DeliDev links CEF for both shared and embedded bundles. On
-  // Windows, only the MSI and NSIS installers that embed CEF need the backport.
-  const usePatchedCli =
-    platformName === "linux"
-      ? embedsCef || includesFormat(selectedFormats, ["deb", "rpm"])
-      : platformName === "windows" && embedsCef;
   return {
     ...resolved,
     platformName,
     formats,
     stageNotices,
-    usePatchedCli,
   };
 }
 
@@ -402,13 +394,17 @@ function preserveClears(base, override, additions) {
 // could not verify that the CLI's process group (on Windows, its process tree)
 // ended, so the caller must keep the files that a surviving process may still
 // use.
-async function runPatchedCli(cli, args, options) {
+async function runCli(args, options) {
   // The CLI runs hooks in child shells. Own their process group so
   // terminal Ctrl-C and wrapper-only SIGTERM both reach the entire group.
   // Windows has no process groups: the child stays attached to the console
   // and an interruption ends its process tree instead (see process-group.mjs).
   const windows = process.platform === "win32";
-  const child = spawn(cli, args, { ...options, detached: !windows });
+  const child = spawn(
+    process.execPath,
+    [require.resolve("@tauri-apps/cli/tauri.js"), ...args],
+    { ...options, detached: !windows },
+  );
   const { promise: cancellation, resolve: onSignal } = Promise.withResolvers();
   const signals = windows
     ? ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]
@@ -452,18 +448,15 @@ async function runPatchedCli(cli, args, options) {
   }
 }
 
-async function runNoticeBuild(
-  {
-    config,
-    baseConfig,
-    overrides,
-    configIndex,
-    debFilesCleared,
-    platformName,
-    formats,
-  },
-  cli,
-) {
+async function runNoticeBuild({
+  config,
+  baseConfig,
+  overrides,
+  configIndex,
+  debFilesCleared,
+  platformName,
+  formats,
+}) {
   // Tauri reads its file mappings before Cargo downloads CEF. Stage the files
   // in a private directory after the download and before Tauri bundles the app.
   const windows = platformName === "windows";
@@ -614,15 +607,7 @@ async function runNoticeBuild(
       stdio: "inherit",
       shell: false,
     };
-    let outcome;
-    if (cli) {
-      outcome = await runPatchedCli(cli, args, options);
-    } else {
-      const cliArgs = [require.resolve("@tauri-apps/cli/tauri.js"), ...args];
-      // The stock CLI also runs hooks in child shells, so it needs the same
-      // process-group ownership and signal handling as the patched CLI.
-      outcome = await runPatchedCli(process.execPath, cliArgs, options);
-    }
+    const outcome = await runCli(args, options);
     process.exitCode = outcome.status;
     if (!outcome.terminated) {
       retainNoticeDir = true;
@@ -675,13 +660,8 @@ try {
       if (resolved) resolved.configIndex += override.length;
     }
   }
-  const cli = resolved?.usePatchedCli ? await patchedCefCli() : undefined;
   if (resolved?.stageNotices) {
-    await runNoticeBuild(resolved, cli);
-  } else if (cli) {
-    process.exitCode = (
-      await runPatchedCli(cli, args, { stdio: "inherit" })
-    ).status;
+    await runNoticeBuild(resolved);
   } else {
     if (
       isMobileInit() &&
@@ -697,12 +677,6 @@ try {
     afterTauriCommand(mobileHostExisted, mobileIconInstallPending);
   }
 } catch (error) {
-  if (error instanceof CliBuildCancelled) {
-    // The CLI preparation already stopped its subprocesses and removed its
-    // staging directory. Report the conventional signal exit status.
-    process.exitCode = 128 + constants.signals[error.signal];
-  } else {
-    console.error(error.message);
-    process.exitCode = 1;
-  }
+  console.error(error.message);
+  process.exitCode = 1;
 }

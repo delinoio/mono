@@ -12,7 +12,7 @@ import {
 import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { dirname, join } from "node:path";
 
-// The pinned Tauri CLI 3.0.0-alpha.6 initializes the Android and iOS host
+// The pinned Tauri CLI 3.0.0-alpha.7 initializes the Android and iOS host
 // projects from its own templates, which carry the Tauri artwork. `tauri icon`
 // only writes into those projects when they already exist. This module copies
 // the DeliDev icons that the repository tracks under `src-tauri/icons/` into

@@ -255,7 +255,25 @@ jobs:
       - name: Build the packages
         run: |
           set -euo pipefail
-          pnpm --filter @apps/delidev tauri build --ci --bundles appimage,deb,rpm
+          pnpm --filter @apps/delidev tauri build --ci --bundles deb,rpm
+          # The Tauri CLI downloads its AppImage script with one request, so one
+          # server error of raw.githubusercontent.com fails the bundle. Repeat
+          # only the bundle of the compiled app, and only for a 5xx status.
+          # A failed bundle leaves the binary marked as an AppImage, which the
+          # updater reads, so the repeat must not select another package type.
+          # Build all three packages with one command when the CLI repeats the
+          # download itself.
+          log="$RUNNER_TEMP/appimage.log"
+          for delay in 10 20 40 0; do
+            if pnpm --filter @apps/delidev tauri bundle --ci --bundles appimage 2>&1 | tee "$log"; then
+              break
+            fi
+            if [ "$delay" = 0 ] || ! grep -Eq 'http status: 5[0-9]{2}' "$log"; then
+              exit 1
+            fi
+            echo "::warning::The AppImage script download failed. Next attempt in ${delay}s."
+            sleep "$delay"
+          done
           ls -l target/release/bundle/appimage/*.AppImage \
             target/release/bundle/deb/*.deb target/release/bundle/rpm/*.rpm
       - name: Collect the build output
@@ -282,7 +300,7 @@ jobs:
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
             echo "Release version: ${VERSION:-none}"
-            echo 'Command: pnpm --filter @apps/delidev tauri build --ci --bundles appimage,deb,rpm'
+            echo 'Commands: pnpm --filter @apps/delidev tauri build --ci --bundles deb,rpm, then pnpm --filter @apps/delidev tauri bundle --ci --bundles appimage'
             echo "Result: $RESULT"
             echo 'Scope: x64 packages. Installation and app launch: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"

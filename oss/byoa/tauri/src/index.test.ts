@@ -11,6 +11,7 @@ import {
 import type { Channel } from "@tauri-apps/api/core";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, rs, test } from "@rstest/core";
+import packageJson from "../package.json" with { type: "json" };
 import { createTauriTransport } from "./index.ts";
 
 afterEach(() => {
@@ -51,6 +52,14 @@ const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
 const line = (id: string) => ({
   type: "line",
   line: JSON.stringify({ requestId: id, cancel: {}, futureField: 1 }),
+});
+
+test("accepts the Tauri API of the last byoa release and of this repository", () => {
+  // The Rust plugin of `byoa@0.1.0` needs Tauri 3.0.0-alpha.6, whose API
+  // package is 3.0.0-alpha.3.
+  expect(packageJson.peerDependencies["@tauri-apps/api"].split(" || ")).toEqual(
+    ["3.0.0-alpha.3", packageJson.devDependencies["@tauri-apps/api"]],
+  );
 });
 
 test("passes messages in both directions", async () => {

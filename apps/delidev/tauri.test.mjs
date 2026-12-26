@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
-  appendFileSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -29,11 +28,6 @@ import {
   readPngHeader,
 } from "./mobile-icons.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
-import {
-  patchAppImageTools,
-  patchBundlerDownload,
-  patchCefLinuxDependencies,
-} from "./tauri-debian-cli.mjs";
 
 // `workspacePrefix` names the temporary workspace directory. `preloads` lists
 // files (relative to the fixture root) that the launched CLI loads with
@@ -171,7 +165,7 @@ if (process.env.DELIDEV_TEST_RUN_HOOK) {
     copyFileSync(source, destination);
   }
 }
-const result = { cli: process.env.DELIDEV_TEST_CLI ?? "stock", args };
+const result = { cli: "stock", args };
 const launcher = process.env.DELIDEV_CEF_NOTICE_DIR
   ? join(process.env.DELIDEV_CEF_NOTICE_DIR, "delidev-cef-notices.cmd")
   : undefined;
@@ -187,10 +181,6 @@ if (launcher && existsSync(launcher)) {
 console.log(JSON.stringify(result));
 `,
   );
-  writeFileSync(
-    join(root, "tauri-debian-cli.mjs"),
-    'import { fileURLToPath } from "node:url"; export class CliBuildCancelled extends Error {} export const patchedCefCli = () => process.platform === "win32" ? process.execPath : fileURLToPath(new URL("./cargo-tauri", import.meta.url));',
-  );
   // The real module needs Go. By default no sidecar changes the arguments that
   // the tests compare. DELIDEV_TEST_SIDECAR holds a configuration to return.
   writeFileSync(
@@ -202,26 +192,6 @@ console.log(JSON.stringify(result));
 }
 `,
   );
-  // A Windows host cannot start the script below without a shell. The fake
-  // Windows CLI is therefore Node, which runs the script that has the name of
-  // the command from the wrapper's working directory.
-  if (platform === "win32") {
-    for (const command of ["build", "bundle"]) {
-      writeFileSync(
-        join(root, command),
-        `process.env.DELIDEV_TEST_CLI = "patched";
-process.argv.splice(2, 0, ${JSON.stringify(command)});
-require(${JSON.stringify(join(npmCli, "tauri.js"))});
-`,
-      );
-    }
-  }
-  writeFileSync(
-    join(root, "cargo-tauri"),
-    '#!/usr/bin/env node\nconsole.log(JSON.stringify({ cli: "patched", args: process.argv.slice(2) }));\n',
-    { mode: 0o755 },
-  );
-
   const launch = (spawner, args, env, options) =>
     spawner(
       process.execPath,
@@ -277,81 +247,8 @@ function killFixtureGroups(...pids) {
   }
 }
 
-test("changes only the CEF arm of the pinned Linux dependency mapping", () => {
-  const pinned = `    match self {
-      Self::Wry => &[WEBKIT2GTK, GTK],
-      // CEF is shipped with the app
-      Self::Cef | Self::Other => &[GTK],
-    }`;
-  assert.equal(
-    patchCefLinuxDependencies(pinned),
-    `    match self {
-      Self::Wry => &[WEBKIT2GTK, GTK],
-      Self::Cef => &[LinuxDependency {
-        deb_package: "libgtk-4-1",
-        library: "libgtk-4.so.1",
-      }],
-      Self::Other => &[GTK],
-    }`,
-  );
-  for (const source of ["", pinned + pinned]) {
-    assert.throws(
-      () => patchCefLinuxDependencies(source),
-      /Could not locate the pinned CEF Linux dependency mapping/,
-    );
-  }
-});
-
-const appImageBundler = `    "https://raw.githubusercontent.com/FabianLars/Anylinux-AppImages/refs/heads/main/useful-tools/quick-sharun.sh",
-    .env("HOOKSRC", "https://raw.githubusercontent.com/FabianLars/Anylinux-AppImages/refs/heads/main/useful-tools/hooks")
-    .env("ADD_HOOKS", "fix-namespaces.hook");
-`;
-
-test("downloads the AppImage tools from fixed versions", () => {
-  const patched = patchAppImageTools(appImageBundler);
-  assert.doesNotMatch(patched, /refs\/heads|releases\/latest/);
-  assert.equal(
-    patched.match(/Anylinux-AppImages\/[0-9a-f]{40}\/useful-tools\//g).length,
-    4,
-  );
-  for (const name of [
-    "ANYLINUX_LIB_SOURCE",
-    "GTK_CLASS_FIX_SOURCE",
-    "APPIMAGETOOL_LINK",
-  ]) {
-    assert.ok(patched.includes(`.env("${name}", `), name);
-  }
-  // The file has the machine name `x86_64`, not the package name `amd64`.
-  assert.match(patched, /appimagetool-\{\}-linux", std::env::consts::ARCH/);
-  for (const source of [
-    "",
-    appImageBundler + appImageBundler,
-    appImageBundler.replace("ADD_HOOKS", "HOOKS"),
-  ]) {
-    assert.throws(
-      () => patchAppImageTools(source),
-      /Could not locate the pinned AppImage tool sources/,
-    );
-  }
-});
-
-const bundlerDownload =
-  "  let response = agent.get(&final_url).call().map_err(Box::new)?;\n";
-
-test("repeats a bundler download only after a server error", () => {
-  const patched = patchBundlerDownload(bundlerDownload);
-  assert.match(patched, /status @ 500\.\.=599\)\) if attempt < 5 =>/);
-  assert.match(patched, /result => break result,/);
-  for (const source of ["", bundlerDownload + bundlerDownload]) {
-    assert.throws(
-      () => patchBundlerDownload(source),
-      /Could not locate the pinned bundler download/,
-    );
-  }
-});
-
 test(
-  "uses the stock CLI for requests outside the Linux backport",
+  "passes requests without embedded CEF bundles through unchanged",
   linuxOnly,
   (t) => {
     const { run } = fixture(t);
@@ -457,31 +354,22 @@ test("passes subcommand version queries directly to the stock CLI", (t) => {
   }
 });
 
-test(
-  "uses the backport without staging notices for shared CEF Debian and RPM",
-  linuxOnly,
-  (t) => {
-    const { run, staging } = fixture(t);
-    for (const command of ["build", "bundle"]) {
-      for (const selection of [
-        [], // Selects Debian from the Linux config.
-        ["--bundles", "deb"],
-        ["--bundles", "rpm,appimage"],
-        ["--config", '{"bundle":{"targets":["rpm"]}}'],
-        [
-          "--config",
-          embedCef,
-          "--config",
-          '{"bundle":{"cef":{"embed":false}}}',
-        ],
-      ]) {
-        const args = [command, ...selection];
-        assert.deepEqual(run(...args), { cli: "patched", args });
-        assert.deepEqual(readdirSync(staging), []);
-      }
+test("stages no notices for shared CEF Debian and RPM", linuxOnly, (t) => {
+  const { run, staging } = fixture(t);
+  for (const command of ["build", "bundle"]) {
+    for (const selection of [
+      [], // Selects Debian from the Linux config.
+      ["--bundles", "deb"],
+      ["--bundles", "rpm,appimage"],
+      ["--config", '{"bundle":{"targets":["rpm"]}}'],
+      ["--config", embedCef, "--config", '{"bundle":{"cef":{"embed":false}}}'],
+    ]) {
+      const args = [command, ...selection];
+      assert.deepEqual(run(...args), { cli: "stock", args });
+      assert.deepEqual(readdirSync(staging), []);
     }
-  },
-);
+  }
+});
 
 test(
   "treats attached multiline JSON like the separated config option",
@@ -499,8 +387,8 @@ test(
     ];
     for (const command of ["build", "bundle"]) {
       for (const form of forms) {
-        // An attached multiline opt-out keeps the shared CEF backport and
-        // skips notice staging, like the separated form.
+        // An attached multiline opt-out skips notice staging, like the
+        // separated form.
         const optOut = [
           command,
           ...form(embedCef),
@@ -508,7 +396,7 @@ test(
           "--bundles",
           "deb",
         ];
-        assert.deepEqual(run(...optOut), { cli: "patched", args: optOut });
+        assert.deepEqual(run(...optOut), { cli: "stock", args: optOut });
         assert.deepEqual(readdirSync(staging), []);
 
         // The last config wins, so an attached opt-in after an opt-out stages
@@ -519,7 +407,7 @@ test(
           ...form(multiline(true)),
         ];
         const result = run(command, ...callerConfigs, "--bundles", "deb");
-        assert.equal(result.cli, "patched");
+        assert.equal(result.cli, "stock");
         const patchIndex = 3 + callerConfigs.length;
         assert.deepEqual(result.args.slice(3, patchIndex), callerConfigs);
         assert.equal(result.args[patchIndex], "--config");
@@ -568,7 +456,7 @@ test(
       ]) {
         const args = [command, "--config", embedCef, ...selection];
         const result = run(...args);
-        assert.equal(result.cli, "patched");
+        assert.equal(result.cli, "stock");
         const patch = JSON.parse(
           result.args[result.args.lastIndexOf("--config") + 1],
         );
@@ -827,7 +715,7 @@ test("selects notice staging for embedded Windows installers", (t) => {
     ["build", "--target", "aarch64-pc-windows-msvc", "--bundles", "msi"],
   ]) {
     const result = run(...args);
-    assert.equal(result.cli, "patched");
+    assert.equal(result.cli, "stock");
     const patch = lastConfig(result);
     // One staging pass serves every selected installer format.
     assert.equal(patch.build.beforeBundleCommand, "delidev-cef-notices.cmd");
@@ -1300,7 +1188,7 @@ if (mode === "marker") {
 });
 
 test(
-  "applies platform and CLI bundle overrides before selecting the backport",
+  "applies platform and CLI bundle overrides before staging notices",
   linuxOnly,
   (t) => {
     const { run } = fixture(t);
@@ -1325,7 +1213,7 @@ test(
       ],
     ]) {
       const result = run(...args);
-      assert.equal(result.cli, "patched");
+      assert.equal(result.cli, "stock");
       const hookIndex = result.args.findIndex((arg) =>
         arg.includes("cef-notices.mjs"),
       );
@@ -1400,7 +1288,7 @@ test(
     const { run, staging } = fixture(t);
     const args = [...debianArgs("build"), "--", "-V"];
     const result = run(...args);
-    assert.equal(result.cli, "patched");
+    assert.equal(result.cli, "stock");
     assert.deepEqual(result.args.slice(-2), ["--", "-V"]);
     const patch = JSON.parse(
       result.args[result.args.lastIndexOf("--config") + 1],
@@ -1457,7 +1345,7 @@ test(
           ...callerPatches.flatMap((patch) => ["--config", patch]),
         ];
         const result = run(...args);
-        assert.equal(result.cli, "patched");
+        assert.equal(result.cli, "stock");
         assert.deepEqual(result.args.slice(0, -2), args);
         const patch = JSON.parse(result.args.at(-1));
         assert.match(patch.build.beforeBundleCommand, /cef-notices\.mjs/);
@@ -1532,7 +1420,7 @@ test(
       ]) {
         const clear = JSON.stringify(topPatch);
         const result = run(...debianArgs(command), "--config", clear);
-        assert.equal(result.cli, "patched");
+        assert.equal(result.cli, "stock");
         const overrides = result.args.reduce(
           (merged, arg, index, args) =>
             arg === "--config"
@@ -1560,11 +1448,10 @@ test(
   linuxOnly,
   (t) => {
     const { root, staging, invoke } = fixture(t);
-    const cli = join(root, "cargo-tauri");
+    const cli = stockCliPath(root);
     writeFileSync(
       cli,
-      `#!/usr/bin/env node
-import { existsSync } from "node:fs";
+      `import { existsSync } from "node:fs";
 if (!existsSync(process.env.DELIDEV_CEF_NOTICE_DIR)) process.exit(99);
 process.exitCode = Number(process.env.FIXTURE_STATUS);
 `,
@@ -1580,7 +1467,7 @@ process.exitCode = Number(process.env.FIXTURE_STATUS);
     rmSync(cli);
     const result = invoke(debianArgs("bundle"));
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /spawn.*cargo-tauri ENOENT/);
+    assert.match(result.stderr, /Cannot find module.*tauri\.js/);
     assert.deepEqual(readdirSync(staging), []);
   },
 );
@@ -1596,9 +1483,8 @@ for (const [command, signal, status] of [
     async (t) => {
       const { root, staging, start } = fixture(t);
       writeFileSync(
-        join(root, "cargo-tauri"),
-        `#!/usr/bin/env node
-import { existsSync } from "node:fs";
+        stockCliPath(root),
+        `import { existsSync } from "node:fs";
 const noticeDir = process.env.DELIDEV_CEF_NOTICE_DIR;
 let deliveries = 0;
 for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -1787,9 +1673,8 @@ process.on("SIGTERM", () => {
 console.log(process.pid);`,
   );
   writeFileSync(
-    join(root, "cargo-tauri"),
-    `#!/usr/bin/env node
-import { spawn } from "node:child_process";
+    stockCliPath(root),
+    `import { spawn } from "node:child_process";
 import { once } from "node:events";
 
 console.log(JSON.stringify({ cliPid: process.pid }));
@@ -2104,9 +1989,8 @@ for (const [signal, status] of [
       });
       writeNoGroupKillShim(root);
       writeFileSync(
-        join(root, "cargo-tauri"),
-        `#!/usr/bin/env node
-for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {});
+        stockCliPath(root),
+        `for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {});
 setInterval(() => {}, 1000);
 console.log(JSON.stringify({ cliPid: process.pid }));
 `,
@@ -2721,696 +2605,6 @@ test("removes Windows notice staging after taskkill succeeds", (t) => {
   assert.deepEqual(retained, []);
   assert.doesNotMatch(result.stderr, /Could not verify/);
 });
-
-// Install the real Linux CLI builder with offline crates and stub Rust tools.
-// The fixture crates carry the pinned patch targets. Their checksums replace
-// the published ones, so the builder runs unchanged without the network.
-function coldCacheFixture(t, platform = "linux") {
-  // The space in the workspace path keeps the fixture honest: every path the
-  // builder and the stubs receive must survive whitespace.
-  const windows = platform === "win32";
-  const base = fixture(t, windows ? platform : process.platform, {
-    workspacePrefix: "delidev tauri test-",
-    preloads: ["fetch-stub.cjs", "no-group-kill.cjs", "hidden-procfs.cjs"],
-  });
-  const { root, workspace } = base;
-  writeNoGroupKillShim(root);
-  writeHiddenProcfsShim(root);
-  const source = readFileSync(
-    new URL("./tauri-debian-cli.mjs", import.meta.url),
-    "utf8",
-  );
-  const crates = [
-    ...source.matchAll(/name: "([\w-]+)",\s+version: "([^"]+)",/g),
-  ].map(([, name, version]) => ({ name, version }));
-  assert.equal(crates.length, 2);
-  const crateDir = join(workspace, "crates");
-  const cratePaths = {
-    "tauri-cli": {
-      "Cargo.toml": '[package]\nname = "tauri-cli"\n',
-      "src/runtime/mod.rs": `      // CEF is shipped with the app
-      Self::Cef | Self::Other => &[GTK],`,
-    },
-    "tauri-bundler": Object.fromEntries([
-      ["src/utils/http_utils.rs", bundlerDownload],
-      ...["debian.rs", "rpm.rs", "appimage/sharun_cef.rs"].map((file) => [
-        `src/bundle/linux/${file}`,
-        '      // ANGLE support\n      "libEGL.so",\n      "libGLESv2.so",\n' +
-          (file.startsWith("appimage/") ? appImageBundler : ""),
-      ]),
-      ...["msi", "nsis"].map((format) => [
-        `src/bundle/windows/${format}/mod.rs`,
-        '      "dxil.dll",\n      // ANGLE support\n      "libEGL.dll",\n      "libGLESv2.dll",\n      "vulkan-1.dll",\n',
-      ]),
-    ]),
-  };
-  mkdirSync(crateDir);
-  const hashes = [];
-  for (const { name, version } of crates) {
-    const packageName = `${name}-${version}`;
-    for (const [path, content] of Object.entries(cratePaths[name])) {
-      const file = join(workspace, "crate-src", packageName, path);
-      mkdirSync(join(file, ".."), { recursive: true });
-      writeFileSync(file, content);
-    }
-    const archive = join(crateDir, `${packageName}.crate`);
-    execFileSync("tar", [
-      "-czf",
-      archive,
-      "-C",
-      join(workspace, "crate-src"),
-      packageName,
-    ]);
-    hashes.push(
-      createHash("sha256").update(readFileSync(archive)).digest("hex"),
-    );
-  }
-  let index = 0;
-  writeFileSync(
-    join(root, "tauri-debian-cli.mjs"),
-    source.replace(
-      /sha256: "[0-9a-f]{64}"/g,
-      () => `sha256: "${hashes[index++]}"`,
-    ),
-  );
-  copyFileSync(
-    new URL("./package.json", import.meta.url),
-    join(root, "package.json"),
-  );
-  writeFileSync(
-    join(root, "fetch-stub.cjs"),
-    `const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
-globalThis.fetch = async (url) => {
-  // Record each download, so a test can prove that none started.
-  if (process.env.FIXTURE_FETCH_LOG) require("node:fs").appendFileSync(process.env.FIXTURE_FETCH_LOG, url + "\\n");
-  return new Response(readFileSync(join(process.env.DELIDEV_TEST_CRATES, String(url).split("/").pop())));
-};
-`,
-  );
-
-  const bin = join(workspace, "bin");
-  mkdirSync(bin);
-  // The probe modes hold "rustc -vV" like a slow toolchain, with a child in the
-  // probe's process group. "term" exits when it receives the forwarded signal.
-  // "stubborn" and its child ignore SIGTERM and SIGINT, so only the SIGKILL
-  // escalation ends them. "no-host" succeeds without a "host:" line.
-  writeFileSync(
-    join(bin, "rustc"),
-    `#!/usr/bin/env node
-import { spawn } from "node:child_process";
-import { renameSync, writeFileSync } from "node:fs";
-const { FIXTURE_RUSTC_MODE: mode, FIXTURE_RUSTC_PIDS: pids } = process.env;
-if (mode === "no-host") {
-  console.log("release: 1.0.0");
-} else if (mode === "term" || mode === "stubborn") {
-  const ignore = mode === "stubborn" ? "process.on('SIGTERM', () => {}); process.on('SIGINT', () => {});" : "";
-  const child = spawn(process.execPath, ["-e", ignore + "setTimeout(() => {}, 60000)"], {
-    stdio: "ignore",
-  });
-  for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.on(signal, () => {
-      // A probe that handles the signal and exits with status zero.
-      if (mode === "term") process.exit(0);
-    });
-  }
-  // The pids file is the readiness signal. The wrapper captures the standard output.
-  writeFileSync(pids + ".tmp", JSON.stringify({ probePid: process.pid, probeChildPid: child.pid }));
-  renameSync(pids + ".tmp", pids);
-  // Bound the fixture lifetime so a process that escapes teardown still exits.
-  setTimeout(() => process.exit(1), 60000);
-} else {
-  console.log('host: x86_64-${windows ? "pc-windows-msvc" : "unknown-linux-gnu"}');
-}
-`,
-    { mode: 0o755 },
-  );
-  writeFileSync(
-    join(bin, "cargo"),
-    `#!/usr/bin/env node
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { spawn } from "node:child_process";
-import { join } from "node:path";
-const { FIXTURE_CARGO_MODE, FIXTURE_CARGO_RUNS, FIXTURE_CARGO_PIDS } = process.env;
-// Publish the fixture pids to a file before any readiness line, so a test
-// that never sees the line can still stop every fixture process.
-const record = (pids) => {
-  writeFileSync(FIXTURE_CARGO_PIDS + ".tmp", JSON.stringify(pids));
-  renameSync(FIXTURE_CARGO_PIDS + ".tmp", FIXTURE_CARGO_PIDS);
-};
-// Bound the fixture lifetime so a process that escapes teardown still exits.
-const hold = () => setTimeout(() => process.exit(1), 60000);
-const build = () => {
-  const args = process.argv.slice(2);
-  const target = args[args.indexOf("--target") + 1];
-  const output = join(args[args.indexOf("--target-dir") + 1], target, "release");
-  mkdirSync(output, { recursive: true });
-  const suffix = target.includes("-windows-") ? ".exe" : "";
-  const executable = join(output, "cargo-tauri" + suffix);
-  // Keep the Windows copy lists of the override bundler for the test.
-  const paths = args[args.indexOf("--config") + 1];
-  const bundlerDir = JSON.parse(paths.slice(paths.indexOf("[")))[0];
-  for (const format of ["msi", "nsis"]) {
-    const list = join(bundlerDir, "src", "bundle", "windows", format, "mod.rs");
-    appendFileSync(FIXTURE_CARGO_RUNS + "-" + format, readFileSync(list));
-  }
-  writeFileSync(executable, '#!/usr/bin/env node\\nconsole.log(JSON.stringify({ cli: "built", args: process.argv.slice(2) }));\\n');
-  chmodSync(executable, 0o755);
-  appendFileSync(FIXTURE_CARGO_RUNS, "run\\n");
-};
-if (FIXTURE_CARGO_MODE === "unkillable") {
-  // A Cargo that ignores the forwarded signals. With the group SIGKILL
-  // blocked, it stays open after the bounded shutdown phase.
-  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {});
-  record({ cargoPid: process.pid });
-  console.log(JSON.stringify({ cargoPid: process.pid }));
-  hold();
-} else if (FIXTURE_CARGO_MODE === "block" || FIXTURE_CARGO_MODE === "stall") {
-  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
-    stdio: "ignore",
-  });
-  record({ cargoPid: process.pid, childPid: child.pid });
-  console.log(JSON.stringify({ cargoPid: process.pid, childPid: child.pid }));
-  hold();
-} else if (FIXTURE_CARGO_MODE === "finish-on-signal") {
-  // A Cargo that handles the forwarded signal by finishing its output and
-  // exiting with status zero.
-  for (const signal of ["SIGINT", "SIGTERM"]) {
-    process.on(signal, () => {
-      build();
-      process.exit(0);
-    });
-  }
-  record({ cargoPid: process.pid });
-  console.log(JSON.stringify({ cargoPid: process.pid }));
-  hold();
-} else {
-  build();
-}
-`,
-    { mode: 0o755 },
-  );
-
-  const cache = join(workspace, "cache");
-  const pidFile = join(workspace, "cargo-pids.json");
-  const rustcPidFile = join(workspace, "rustc-pids.json");
-  const fetchLog = join(workspace, "fetches");
-  const env = (mode, rustcMode = "host") => ({
-    PATH: `${bin}:${process.env.PATH}`,
-    XDG_CACHE_HOME: cache,
-    LOCALAPPDATA: cache,
-    DELIDEV_TEST_CRATES: crateDir,
-    FIXTURE_CARGO_MODE: mode,
-    FIXTURE_CARGO_RUNS: join(workspace, "cargo-runs"),
-    FIXTURE_CARGO_PIDS: pidFile,
-    FIXTURE_RUSTC_MODE: rustcMode,
-    FIXTURE_RUSTC_PIDS: rustcPidFile,
-    FIXTURE_FETCH_LOG: fetchLog,
-  });
-  const cacheEntries = () =>
-    existsSync(cache) ? readdirSync(cache, { recursive: true }) : [];
-  return { ...base, env, cacheEntries, pidFile, rustcPidFile, fetchLog };
-}
-
-// Read the pids that the Cargo stub recorded. A missing or half-written file
-// means the stub has not published its pids yet.
-function recordedPids(pidFile) {
-  try {
-    return Object.values(JSON.parse(readFileSync(pidFile, "utf8")));
-  } catch (error) {
-    if (error.code === "ENOENT" || error instanceof SyntaxError) return [];
-    throw error;
-  }
-}
-
-// Stop the wrapper and every fixture process even when the readiness line
-// never arrived. The Cargo group is detached from the wrapper and keeps the
-// wrapper's stdout pipe open, so killing only the wrapper group leaves
-// "close" pending. The recorded pids cover the Cargo group, and destroying
-// the pipe and bounding the wait keep a held pipe from hanging the test.
-async function reapColdCacheFixture(wrapper, closed, ...pidFiles) {
-  const recorded = () => pidFiles.flatMap(recordedPids);
-  wrapper.stdout.destroy();
-  try {
-    await reapFixture(wrapper, closed, recorded());
-  } finally {
-    // A Cargo that started while the wrapper was dying records its pids late.
-    for (const pid of recorded()) {
-      killFixtureGroups(pid);
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch (error) {
-        if (error.code !== "ESRCH") throw error;
-      }
-    }
-  }
-}
-
-const isRunning = (pid) => isAliveProcfs(pid);
-
-for (const [signal, status] of [
-  ["SIGTERM", 143],
-  ["SIGINT", 130],
-]) {
-  test(
-    `cancels a cold-cache Linux CLI build on ${signal} and allows a retry`,
-    { ...linuxOnly, timeout: 15000 },
-    async (t) => {
-      const { staging, start, invoke, env, cacheEntries, workspace, pidFile } =
-        coldCacheFixture(t);
-      const wrapper = start(debianArgs("build"), env("block"));
-      const closed = once(wrapper, "close");
-      let completed = false;
-      t.after(async () => {
-        if (completed) await closed;
-        else await reapColdCacheFixture(wrapper, closed, pidFile);
-      });
-
-      const lines = createInterface({ input: wrapper.stdout })[
-        Symbol.asyncIterator
-      ]();
-      const pids = await nextLine(
-        lines,
-        READINESS_TIMEOUT_MS,
-        "cargoPid and childPid",
-      );
-      assert.ok(isRunning(pids.cargoPid) && isRunning(pids.childPid));
-      assert.ok(cacheEntries().some((entry) => /build-/.test(entry)));
-      // A terminal Ctrl-C goes only to the foreground process group.
-      process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
-      assert.deepEqual(await closed, [status, null]);
-      assert.equal(isRunning(pids.cargoPid), false);
-      assert.equal(isRunning(pids.childPid), false);
-      assert.deepEqual(
-        cacheEntries().filter((entry) => /build-|cargo-tauri/.test(entry)),
-        [],
-      );
-      assert.deepEqual(readdirSync(staging), []);
-      completed = true;
-
-      // The canceled build left the cache ready: a retry builds and
-      // publishes the executable once, and later runs reuse it.
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const result = invoke(debianArgs("build"), env("build"));
-        assert.equal(result.status, 0, result.stderr);
-        assert.equal(JSON.parse(result.stdout).cli, "built");
-        assert.equal(
-          readFileSync(join(workspace, "cargo-runs"), "utf8"),
-          "run\n",
-        );
-        assert.deepEqual(
-          cacheEntries().filter((entry) => /build-/.test(entry)),
-          [],
-        );
-        assert.equal(
-          cacheEntries().filter((entry) => /cargo-tauri$/.test(entry)).length,
-          1,
-        );
-      }
-    },
-  );
-}
-
-// Cancel while "rustc -vV" runs, before the wrapper picks a cache entry. The
-// wrapper must stop the probe group before it exits, whether the probe handles
-// the signal or ignores it until the SIGKILL escalation.
-for (const [signal, status] of [
-  ["SIGTERM", 143],
-  ["SIGINT", 130],
-]) {
-  for (const [rustcMode, escalates] of [
-    ["term", false],
-    ["stubborn", true],
-  ]) {
-    test(
-      `stops the ${rustcMode} Rust host probe on ${signal} before the wrapper exits`,
-      { ...linuxOnly, timeout: 15000 },
-      async (t) => {
-        const {
-          staging,
-          start,
-          invoke,
-          env,
-          cacheEntries,
-          workspace,
-          pidFile,
-          rustcPidFile,
-          fetchLog,
-        } = coldCacheFixture(t);
-        const wrapper = start(debianArgs("build"), env("build", rustcMode));
-        const closed = once(wrapper, "close");
-        let stdout = "";
-        wrapper.stdout.setEncoding("utf8");
-        wrapper.stdout.on("data", (chunk) => {
-          stdout += chunk;
-        });
-        let completed = false;
-        t.after(async () => {
-          if (completed) await closed;
-          else
-            await reapColdCacheFixture(wrapper, closed, rustcPidFile, pidFile);
-        });
-
-        // The probe records its pids once it runs and holds its child.
-        const deadline = Date.now() + READINESS_TIMEOUT_MS;
-        while (recordedPids(rustcPidFile).length < 2 && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
-        const pids = recordedPids(rustcPidFile);
-        assert.equal(pids.length, 2, "the rustc stub never recorded its pids");
-        assert.ok(pids.every(isRunning));
-        // No cache entry exists before the host is known.
-        assert.deepEqual(cacheEntries(), []);
-
-        const canceledAt = Date.now();
-        // A terminal Ctrl-C goes only to the foreground process group.
-        process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
-        assert.deepEqual(await closed, [status, null]);
-        for (const pid of pids) {
-          assert.equal(isRunning(pid), false, `${pid} survived the wrapper`);
-        }
-        if (escalates) {
-          // Only the SIGKILL escalation after one second ends this probe.
-          assert.ok(Date.now() - canceledAt >= 900);
-        }
-        assert.deepEqual(cacheEntries(), []);
-        assert.deepEqual(readdirSync(staging), []);
-        assert.equal(existsSync(fetchLog), false, "a download started");
-        assert.equal(
-          existsSync(join(workspace, "cargo-runs")),
-          false,
-          "Cargo started",
-        );
-        assert.equal(stdout, "", "the packaging CLI started");
-        completed = true;
-
-        // The canceled probe left the cache ready: a retry builds and
-        // publishes the executable once, and later runs reuse it.
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const result = invoke(debianArgs("build"), env("build"));
-          assert.equal(result.status, 0, result.stderr);
-          assert.equal(JSON.parse(result.stdout).cli, "built");
-          assert.equal(
-            readFileSync(join(workspace, "cargo-runs"), "utf8"),
-            "run\n",
-          );
-          assert.deepEqual(
-            cacheEntries().filter((entry) => /build-/.test(entry)),
-            [],
-          );
-          assert.equal(
-            cacheEntries().filter((entry) => /cargo-tauri$/.test(entry)).length,
-            1,
-          );
-        }
-      },
-    );
-  }
-}
-
-// The preparation must finish a cancellation when a subprocess group stays
-// unverified, also while Cargo is still open: it keeps the build directory,
-// publishes no executable and lets the wrapper process end.
-for (const [signal, status] of [
-  ["SIGTERM", 143],
-  ["SIGINT", 130],
-]) {
-  test(
-    `finishes ${signal} cold-cache cancellation with the build directory kept when Cargo stays open`,
-    { ...linuxOnly, timeout: 20000 },
-    async (t) => {
-      const { start, env, cacheEntries } = coldCacheFixture(t);
-      const wrapper = start(
-        debianArgs("build"),
-        { ...env("unkillable"), DELIDEV_TEST_NO_GROUP_KILL: "1" },
-        { stdio: ["ignore", "pipe", "pipe"] },
-      );
-      let stderr = "";
-      wrapper.stderr.on("data", (chunk) => {
-        stderr += chunk;
-      });
-      const exited = once(wrapper, "exit");
-      const lines = createInterface({ input: wrapper.stdout })[
-        Symbol.asyncIterator
-      ]();
-      let cargoPid;
-      t.after(async () => {
-        // The stubborn Cargo outlives the wrapper by design.
-        killFixtureGroups(cargoPid, wrapper.pid);
-        await exited;
-      });
-      ({ cargoPid } = await nextLine(lines, READINESS_TIMEOUT_MS, "cargoPid"));
-
-      const canceledAt = Date.now();
-      process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
-      assert.deepEqual(await exited, [status, null]);
-      const elapsed = Date.now() - canceledAt;
-      assert.ok(
-        elapsed >= 5900,
-        `finished before the bounded phase: ${elapsed}`,
-      );
-      assert.ok(elapsed < 12000, `exceeded the bounded phase: ${elapsed}`);
-      assert.equal(isRunning(cargoPid), true);
-      const builds = cacheEntries().filter((entry) =>
-        /(^|\/)build-[^/]+$/.test(entry),
-      );
-      assert.equal(builds.length, 1, cacheEntries().join("\n"));
-      assert.match(
-        stderr,
-        /Could not verify that the Tauri CLI build processes ended after SIGKILL\. Kept the build directory .*build-/,
-      );
-      assert.deepEqual(
-        cacheEntries().filter((entry) => /cargo-tauri$/.test(entry)),
-        [],
-      );
-    },
-  );
-}
-
-test(
-  "keeps the build directory when procfs hides a live Cargo that SIGKILL cannot reach",
-  { ...linuxOnly, timeout: 20000 },
-  async (t) => {
-    const { start, env, cacheEntries } = coldCacheFixture(t);
-    const wrapper = start(
-      debianArgs("build"),
-      {
-        ...env("unkillable"),
-        DELIDEV_TEST_NO_GROUP_KILL: "1",
-        DELIDEV_TEST_HIDE_PROC: "1",
-      },
-      { stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let stderr = "";
-    wrapper.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    const exited = once(wrapper, "exit");
-    const lines = createInterface({ input: wrapper.stdout })[
-      Symbol.asyncIterator
-    ]();
-    let cargoPid;
-    t.after(async () => {
-      // The stubborn Cargo outlives the wrapper by design.
-      killFixtureGroups(cargoPid, wrapper.pid);
-      await exited;
-    });
-    ({ cargoPid } = await nextLine(lines, READINESS_TIMEOUT_MS, "cargoPid"));
-
-    const canceledAt = Date.now();
-    process.kill(wrapper.pid, "SIGTERM");
-    assert.deepEqual(await exited, [143, null]);
-    const elapsed = Date.now() - canceledAt;
-    assert.ok(elapsed >= 5900, `finished before the bounded phase: ${elapsed}`);
-    assert.ok(elapsed < 12000, `exceeded the bounded phase: ${elapsed}`);
-    assert.equal(isRunning(cargoPid), true);
-    const builds = cacheEntries().filter((entry) =>
-      /(^|\/)build-[^/]+$/.test(entry),
-    );
-    assert.equal(builds.length, 1, cacheEntries().join("\n"));
-    assert.match(
-      stderr,
-      /Could not verify that the Tauri CLI build processes ended after SIGKILL\. Kept the build directory .*build-/,
-    );
-  },
-);
-
-test("keeps the host diagnostic when the Rust probe prints no host", (t) => {
-  const { invoke, env, cacheEntries, workspace } = coldCacheFixture(t);
-  const result = invoke(debianArgs("build"), env("build", "no-host"));
-  assert.equal(result.status, 1, result.stderr);
-  assert.match(result.stderr, /Could not determine the Rust host target/);
-  assert.deepEqual(cacheEntries(), []);
-  assert.equal(existsSync(join(workspace, "cargo-runs")), false);
-});
-
-for (const [signal, status] of [
-  ["SIGTERM", 143],
-  ["SIGINT", 130],
-]) {
-  test(
-    `publishes no CLI when Cargo exits with status zero after ${signal}`,
-    { ...linuxOnly, timeout: 15000 },
-    async (t) => {
-      const { staging, start, invoke, env, cacheEntries, workspace, pidFile } =
-        coldCacheFixture(t);
-      const wrapper = start(debianArgs("build"), env("finish-on-signal"));
-      const closed = once(wrapper, "close");
-      let completed = false;
-      t.after(async () => {
-        if (completed) await closed;
-        else await reapColdCacheFixture(wrapper, closed, pidFile);
-      });
-
-      const lines = createInterface({ input: wrapper.stdout })[
-        Symbol.asyncIterator
-      ]();
-      await nextLine(lines, READINESS_TIMEOUT_MS, "cargoPid");
-      process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
-      assert.deepEqual(await closed, [status, null]);
-      // The stub finished its output and exited with status zero, so only the
-      // wrapper's cancellation check keeps the executable out of the cache.
-      assert.equal(
-        readFileSync(join(workspace, "cargo-runs"), "utf8"),
-        "run\n",
-      );
-      assert.deepEqual(
-        cacheEntries().filter((entry) => /build-|cargo-tauri/.test(entry)),
-        [],
-      );
-      assert.deepEqual(readdirSync(staging), []);
-      completed = true;
-
-      // The retry builds again and later runs reuse that result.
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const result = invoke(debianArgs("build"), env("build"));
-        assert.equal(result.status, 0, result.stderr);
-        assert.equal(JSON.parse(result.stdout).cli, "built");
-        assert.equal(
-          readFileSync(join(workspace, "cargo-runs"), "utf8"),
-          "run\nrun\n",
-        );
-        assert.equal(
-          cacheEntries().filter((entry) => /cargo-tauri$/.test(entry)).length,
-          1,
-        );
-      }
-    },
-  );
-}
-
-// The fake Cargo and rustc are scripts, which a Windows host cannot start
-// without a shell, so the Windows builder runs here with a simulated platform.
-test(
-  "builds the Windows CLI without the ANGLE files once and reuses it",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const { invoke, env, cacheEntries, workspace } = coldCacheFixture(
-      t,
-      "win32",
-    );
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const result = invoke(["build", "--bundles", "msi,nsis"], env("build"));
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(JSON.parse(result.stdout).cli, "built");
-    }
-    assert.equal(readFileSync(join(workspace, "cargo-runs"), "utf8"), "run\n");
-    for (const format of ["msi", "nsis"]) {
-      assert.equal(
-        readFileSync(join(workspace, `cargo-runs-${format}`), "utf8"),
-        '      "dxil.dll",\n      "vulkan-1.dll",\n',
-      );
-    }
-    // The cache stays short for the MSVC path limit: no host directory and a
-    // shortened hash.
-    const entries = cacheEntries().map((entry) => entry.replaceAll("\\", "/"));
-    assert.equal(
-      entries.filter((entry) =>
-        /^delidev\/tauri-cli\/[0-9a-f]{16}\/cargo-tauri\.exe$/.test(entry),
-      ).length,
-      1,
-    );
-    assert.deepEqual(
-      entries.filter((entry) => /build-/.test(entry)),
-      [],
-    );
-  },
-);
-
-// The preload interrupts the wrapper once Cargo runs, and replaces taskkill
-// with a stand-in. A failing stand-in ends only Cargo and leaves its child.
-for (const fails of [true, false]) {
-  test(
-    `${fails ? "keeps" : "removes"} the Windows CLI build directory when taskkill ${fails ? "fails" : "succeeds"}`,
-    { skip: process.platform === "win32" },
-    (t) => {
-      const { root, invoke, env, cacheEntries, pidFile } = coldCacheFixture(
-        t,
-        "win32",
-      );
-      t.after(() => {
-        for (const pid of recordedPids(pidFile)) {
-          try {
-            process.kill(pid, "SIGKILL");
-          } catch (error) {
-            if (error.code !== "ESRCH") throw error;
-          }
-        }
-      });
-      appendFileSync(
-        join(root, "fetch-stub.cjs"),
-        `
-{
-const childProcess = require("node:child_process");
-const { existsSync, readFileSync } = require("node:fs");
-const { syncBuiltinESMExports } = require("node:module");
-const execFile = childProcess.execFile;
-childProcess.execFile = (file, args, options, callback) => {
-  if (file !== "taskkill") return execFile(file, args, options, callback);
-  const pids = JSON.parse(readFileSync(${JSON.stringify(pidFile)}, "utf8"));
-  process.kill(pids.cargoPid, "SIGKILL");
-  if (!${fails}) process.kill(pids.childPid, "SIGKILL");
-  const error = ${fails} ? new Error("taskkill failed") : null;
-  setImmediate(callback, error);
-};
-syncBuiltinESMExports();
-const timer = setInterval(() => {
-  if (!existsSync(${JSON.stringify(pidFile)})) return;
-  try {
-    JSON.parse(readFileSync(${JSON.stringify(pidFile)}, "utf8"));
-  } catch {
-    return;
-  }
-  clearInterval(timer);
-  process.emit("SIGINT", "SIGINT");
-}, 20);
-}
-`,
-      );
-      const result = invoke(["build", "--bundles", "msi"], env("block"));
-      assert.equal(result.status, 130, result.stderr);
-      const entries = cacheEntries().map((entry) =>
-        entry.replaceAll("\\", "/"),
-      );
-      assert.equal(
-        entries.filter((entry) => /\/build-[^/]+$/.test(entry)).length,
-        fails ? 1 : 0,
-      );
-      assert.equal(
-        entries.some((entry) => /[0-9a-f]{16}\/cargo-tauri\.exe$/.test(entry)),
-        false,
-      );
-      if (fails) {
-        assert.match(
-          result.stderr,
-          /build processes ended, because taskkill did not succeed\. Kept the build directory/,
-        );
-      } else {
-        assert.doesNotMatch(result.stderr, /Could not verify/);
-      }
-    },
-  );
-}
 
 function mobileIconFixture(t) {
   const context = fixture(t);

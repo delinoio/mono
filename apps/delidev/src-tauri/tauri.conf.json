@@ -42,6 +42,14 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "linux": {
+      "deb": {
+        "depends": ["libgtk-4-1"]
+      },
+      "rpm": {
+        "depends": ["libgtk-4.so.1()(64bit)"]
+      }
+    },
     "macOS": {
       "minimumSystemVersion": "13.0"
     }
