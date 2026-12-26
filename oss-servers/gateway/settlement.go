@@ -5,6 +5,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"maps"
 	"net/http"
 	"slices"
@@ -91,6 +92,16 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 		if !parsed {
 			u = quote.Usage
 			rec.Estimated = true
+			// A completed event stream without a usage summary has no
+			// metering evidence, for example a chat completion whose client
+			// did not set stream_options.include_usage. The provider can
+			// have generated far more than the estimate, so keep the hold
+			// until the operator reconciles it. A free route has no charge
+			// to verify.
+			if !uncertain && !price.Free && eventStream(result.Header) {
+				u.Incomplete = true
+				slog.Warn("usage missing from completed stream", "request_id", id, "provider", c.Provider, "model", c.Model)
+			}
 		} else if u.ChargeUSD == "" {
 			// Some token summaries omit separately priced input media.
 			u.Images = max(u.Images, quote.Images)
@@ -162,10 +173,16 @@ func providerOutcome(result native.Result) routing.Outcome {
 	}
 }
 
+// eventStream reports whether the provider framed its response as server-sent
+// events, whatever the request asked for.
+func eventStream(header http.Header) bool {
+	return strings.HasPrefix(strings.ToLower(header.Get("Content-Type")), "text/event-stream")
+}
+
 func finishRetention(s *state, t *trace, r privacy.Request, result native.Result, resource resources.Request, failed, uncertain bool, now time.Time) error {
 	var body []byte
 	var job string
-	if !failed && !t.Shadow && !strings.HasPrefix(strings.ToLower(result.Header.Get("Content-Type")), "text/event-stream") {
+	if !failed && !t.Shadow && !eventStream(result.Header) {
 		switch r.Path {
 		case string(resources.Video), string(resources.Batch):
 			var out struct{ ID string }

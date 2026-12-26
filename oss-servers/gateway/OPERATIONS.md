@@ -395,6 +395,8 @@ The gateway does not forward these headers. A provider with a `SessionHeader`, o
 
 Use a unique `Idempotency-Key` for a logical request. Reusing it for a different payload causes a conflict. The default retention after completion is 24 hours across APIs. Pending or uncertain work can outlive that period. A repeated request can report status or an unavailable result if no permitted copy exists. Do not replay a disconnected stream or an ambiguous submission. A stream that closes before the final event of its API, including an image or audio stream, is uncertain. Check the original Request ID before deciding whether a new request is safe.
 
+A completed stream without a usage summary does not settle at the estimate. Unless the route is free, the request has `Unsettled` set to true and keeps its reservation until you [reconcile it](#incident-response). Chat completion clients must send `"stream_options": {"include_usage": true}`, because the gateway does not change the request.
+
 Read `X-Request-ID`, `X-Delino-Gateway-Code`, `X-Delino-Gateway-Retryable` and any `Retry-After` on native errors. Automatic fallback stops after downstream commitment, including a stream comment. A keepalive does not restart the first-output timer.
 
 The gateway tries the other permitted routes of the alias in the same request after a connection failure, 401, 402, 403, 429 or 5xx from the provider. After 401, 402, 403 or an exhausted 429, it never uses the same credential again for that request. After another 429 or a 5xx, it can use a different model on the same credential. It does not retry other 4xx errors. A request that refers to a stored response, file, batch or video stays on the account that owns it.
