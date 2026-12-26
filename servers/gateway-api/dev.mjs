@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
-import { buildAndServe } from "../../oss/gateway/dev/dev.mjs";
+import { buildAndServe } from "../../oss-servers/gateway/dev/dev.mjs";
 import { isWorkspaceCli } from "../../scripts/ci/workspace-node.mjs";
 
 async function main() {

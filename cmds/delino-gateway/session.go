@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
-	"github.com/delinoio/mono/oss/gateway/identity"
+	"github.com/delinoio/mono/oss-servers/gateway/identity"
 )
 
 var errSaveUsage = errors.New("use --save with login EMAIL or cloud login, and --token --save to save a service token from stdin")

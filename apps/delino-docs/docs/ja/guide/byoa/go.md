@@ -4,19 +4,19 @@ Go プログラムからは、`byoa` コマンドを使わずにエージェン�
 
 | パッケージ                                       | 内容                                                                 |
 | ------------------------------------------------ | -------------------------------------------------------------------- |
-| `github.com/delinoio/mono/oss/byoa/agent`        | `Driver` インターフェース、1 回の実行を表す `Execution` 型、エラー型 |
-| `github.com/delinoio/mono/oss/byoa/codex`        | Codex のドライバー                                                   |
-| `github.com/delinoio/mono/oss/byoa/claude`       | Claude Code のドライバー                                             |
-| `github.com/delinoio/mono/oss/byoa/acp`          | Grok Build、Antigravity CLI、OpenCode のドライバー                   |
-| `github.com/delinoio/mono/oss/byoa/serve`        | プロトコルのサーバーとそのポリシー                                   |
+| `github.com/delinoio/mono/go/byoa/agent`         | `Driver` インターフェース、1 回の実行を表す `Execution` 型、エラー型 |
+| `github.com/delinoio/mono/go/byoa/codex`         | Codex のドライバー                                                   |
+| `github.com/delinoio/mono/go/byoa/claude`        | Claude Code のドライバー                                             |
+| `github.com/delinoio/mono/go/byoa/acp`           | Grok Build、Antigravity CLI、OpenCode のドライバー                   |
+| `github.com/delinoio/mono/go/byoa/serve`         | プロトコルのサーバーとそのポリシー                                   |
 | `github.com/delinoio/mono/protos/delino/byoa/v1` | メッセージ（パッケージ名は `byoav1`）                                |
 
 ## インストール
 
-このモジュールには Go で使用できるバージョンタグがありません。リリースのコミットを使用してください。以下は `byoa@0.1.0` のコミットです。
+このモジュールには Go で使用できるバージョンタグがありません。リリースのコミットを使用してください。以下は `byoa@0.2.0` のコミットです。
 
 ```sh
-go get github.com/delinoio/mono/oss/byoa/claude@581f3c9ea380c28d94bb4d3b737602476c54aa40
+go get github.com/delinoio/mono/go/byoa/claude@6151ba44bf61d237d93e243b624d126a8fdd4923
 ```
 
 Go 1.26.1 以降が必要です。以降のコミットでパッケージが予告なく変更される可能性があるため、更新する前に変更内容を確認してください。
@@ -35,8 +35,8 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
-	"github.com/delinoio/mono/oss/byoa/claude"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/claude"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 

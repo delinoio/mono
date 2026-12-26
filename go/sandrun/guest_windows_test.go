@@ -1167,8 +1167,7 @@ func writeWindowsWorkspaceFile(t *testing.T, ws, rel, contents string) {
 
 // TestWindowsGuestInspectAccessDenied checks that a lookup that Windows denies
 // is not reported as absence, for the path itself and for one of its parents.
-func TestWindowsGuestInspectAccessDenied(t *testing.T) {
-	t.Parallel()
+func TestWindowsGuestInspectAccessDenied(t *testing.T) { //nolint:paralleltest // Not parallel: changes the privileges of the test process.
 	ws := t.TempDir()
 	writeWindowsWorkspaceFile(t, ws, "locked/file.txt", "file")
 	writeWindowsWorkspaceFile(t, ws, "locked/dir/child.txt", "child")
@@ -1217,8 +1216,7 @@ func TestWindowsGuestInspectLongPath(t *testing.T) {
 // TestWindowsGuestSyncKeepsEvidenceWhenInspectionFails denies the inspect
 // command access to a file that a failed sync created. The sync must keep the
 // file and its record until a later sync can inspect the path again.
-func TestWindowsGuestSyncKeepsEvidenceWhenInspectionFails(t *testing.T) {
-	t.Parallel()
+func TestWindowsGuestSyncKeepsEvidenceWhenInspectionFails(t *testing.T) { //nolint:paralleltest // Not parallel: changes the privileges of the test process.
 	const rel, contents = "gen/new.txt", "created by the failed sync"
 	for _, tc := range []struct {
 		name string

@@ -29,11 +29,6 @@ import (
 // Token is the only access token that the fake accepts.
 const Token = "fake-machine-token"
 
-// Tokens is a token source for clients of the fake.
-type Tokens struct{}
-
-func (Tokens) Token(context.Context) (string, error) { return Token, nil }
-
 // Call is one received RPC.
 type Call struct{ RPC, User, Org, Dev string }
 

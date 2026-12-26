@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/delinoio/mono/oss/gateway/plans"
+	"github.com/delinoio/mono/oss-servers/gateway/plans"
 )
 
 // Overview shows what the gateway knows about one account.

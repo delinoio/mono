@@ -270,7 +270,7 @@ const workspaceTaskInputs = new Set([
 
 // Files outside every workspace package that the tasks of a package read.
 const workspaceExternalInputs = new Set([
-  // The Gateway test runs `oss/gateway/packaging/dependencies.test.mjs`, which
+  // The Gateway test runs `oss-servers/gateway/packaging/dependencies.test.mjs`, which
   // imports the repository rules and their modules.
   "scripts/ci/native-version.mjs",
   "scripts/ci/repository-rules.mjs",

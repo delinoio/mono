@@ -8,12 +8,12 @@ Rust 플러그인 `tauri-plugin-byoa`는 창에서 사용할 `byoa` 명령을 �
 
 | 패키지                           | 버전                   |
 | -------------------------------- | ---------------------- |
-| `tauri`                          | 정확히 `3.0.0-alpha.6` |
-| `tauri-build`                    | `3.0.0-alpha.4`        |
-| `tauri-runtime-wry`(시스템 웹뷰) | `3.0.0-alpha.6`        |
-| `tauri-runtime-cef`(Chromium)    | `3.0.0-alpha.7`        |
-| `@tauri-apps/api`                | 정확히 `3.0.0-alpha.3` |
-| `@tauri-apps/cli`                | `3.0.0-alpha.6`        |
+| `tauri`                          | 정확히 `3.0.0-alpha.7` |
+| `tauri-build`                    | `3.0.0-alpha.5`        |
+| `tauri-runtime-wry`(시스템 웹뷰) | `3.0.0-alpha.7`        |
+| `tauri-runtime-cef`(Chromium)    | `3.0.0-alpha.8`        |
+| `@tauri-apps/api`                | 정확히 `3.0.0-alpha.4` |
+| `@tauri-apps/cli`                | `3.0.0-alpha.7`        |
 | Rust                             | 1.95 이상              |
 
 이 플러그인은 Tauri 2를 지원하지 않습니다. Tauri 3의 알파 버전에서는 인터페이스가 변경될 수 있으므로 지정된 버전을 정확히 사용해야 합니다. Tauri를 업데이트하기 전에 새 버전을 지원하는 BYOA 릴리스가 있는지 확인하세요.
@@ -24,21 +24,21 @@ Rust 플러그인 `tauri-plugin-byoa`는 창에서 사용할 `byoa` 명령을 �
 
 ```toml
 [dependencies]
-tauri = "=3.0.0-alpha.6"
+tauri = "=3.0.0-alpha.7"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.0" }
+tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.0" }
 ```
 
 - 첫 빌드에서는 `delinoio/mono` 저장소 전체를 다운로드하지만, Cargo는 플러그인과 해당 의존성만 컴파일합니다.
 - `Cargo.lock`에는 정확한 커밋이 기록됩니다. 이 파일을 커밋하세요.
-- 태그 대신 커밋을 사용하려면 `tag`를 `rev = "581f3c9ea380c28d94bb4d3b737602476c54aa40"`로 바꾸세요. 이 커밋은 `byoa@0.1.0`에 해당합니다.
+- 태그 대신 커밋을 사용하려면 `tag`를 `rev = "6151ba44bf61d237d93e243b624d126a8fdd4923"`로 바꾸세요. 이 커밋은 `byoa@0.2.0`에 해당합니다.
 - 크레이트 버전은 `0.0.0`입니다. 사용 중인 릴리스는 태그로 확인할 수 있습니다.
 
 웹 콘텐츠에 사용할 npm 패키지를 설치하세요.
 
 ```sh
-npm install --save-exact @tauri-apps/api@3.0.0-alpha.3
+npm install --save-exact @tauri-apps/api@3.0.0-alpha.4
 npm install @delino/byoa-tauri @delino/byoa-react
 ```
 
@@ -59,7 +59,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 디렉터리 선택은 Rust 코드에서 처리하세요. 웹 콘텐츠가 애플리케이션의 사용자 정의 명령에 경로를 전달할 수 있다면 어떤 디렉터리든 허용할 수 있게 됩니다.
 
-이 예제에서는 대화 상자 플러그인(`tauri-plugin-dialog = "=3.0.0-alpha.3"`)을 사용합니다.
+이 예제에서는 대화 상자 플러그인(`tauri-plugin-dialog = { version = "=3.0.0-alpha.4", default-features = false, features = ["xdg-portal"] }`)을 사용합니다.
 
 ```rust
 use std::{

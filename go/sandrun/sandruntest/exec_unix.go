@@ -22,6 +22,9 @@ type execGroup struct {
 	// resolveAnchor finds the anchor program. It is nil outside tests, which
 	// use it to simulate a host without a usable anchor.
 	resolveAnchor func() (string, error)
+	// signalGroup sends SIGKILL to the process group. It is nil outside tests,
+	// which use it to deliver the signal to one member before the others.
+	signalGroup func(pgid int) error
 }
 
 // useAnchorResolver replaces the anchor lookup. Tests call it before start.
@@ -104,9 +107,16 @@ func (group *execGroup) cancel(deadline bool) error {
 	if deadline && (errors.Is(process.Signal(syscall.Signal(0)), os.ErrProcessDone) || execChildExited(process.Pid)) {
 		return os.ErrProcessDone
 	}
-	err := syscall.Kill(-group.anchor.Process.Pid, syscall.SIGKILL)
-	// Also stop the direct child if it moved out of the group.
+	// Kill the direct child first. A group signal reaches the members one at a
+	// time, so a shell that waits for a descendant could see it die and exit
+	// with status 0 before its own signal arrives. This also stops a direct
+	// child that moved out of the group.
 	directErr := process.Kill()
+	signal := group.signalGroup
+	if signal == nil {
+		signal = func(pgid int) error { return syscall.Kill(-pgid, syscall.SIGKILL) }
+	}
+	err := signal(group.anchor.Process.Pid)
 	group.signaled = err == nil || errors.Is(err, syscall.ESRCH)
 	if errors.Is(err, syscall.ESRCH) {
 		return directErr

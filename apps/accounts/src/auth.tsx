@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { signOutToOrigin } from "delino-auth";
+import {
+  responseStatus,
+  signOutToOrigin,
+  TokenRefreshError,
+} from "delino-auth";
 import { LogtoProvider, PersistKey, useLogto } from "@logto/react";
 import {
   createContext,
@@ -46,28 +50,6 @@ export interface Auth {
    * `TokenRefreshError` when a refresh failed for a transient reason.
    */
   getAccessToken(): Promise<string | undefined>;
-}
-
-/**
- * The access token could not be refreshed because of a transient failure,
- * such as a network error or an unavailable identity provider. The session
- * itself may still be valid, so a later request can succeed.
- */
-export class TokenRefreshError extends Error {
-  constructor(cause: unknown) {
-    super("access token refresh failed", { cause });
-    this.name = "TokenRefreshError";
-  }
-}
-
-/**
- * Reads the HTTP status of the response that the SDK error keeps in `cause`.
- * Read it defensively: the value must be an object with a numeric `status`.
- */
-function responseStatus(cause: unknown): number | undefined {
-  if (typeof cause !== "object" || cause === null) return undefined;
-  const { status } = cause as { status?: unknown };
-  return typeof status === "number" ? status : undefined;
 }
 
 /**

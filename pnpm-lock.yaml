@@ -669,7 +669,7 @@ importers:
 
   cmds/sandcrew-bridge: {}
 
-  oss/gateway/dev:
+  oss-servers/gateway/dev:
     devDependencies:
       portless:
         specifier: 0.18.1

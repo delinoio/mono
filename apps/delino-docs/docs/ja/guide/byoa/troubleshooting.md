@@ -124,8 +124,8 @@ BYOA は自動で再実行しません。エージェントが一部のファイ
 
 ## ビルドに失敗する
 
-- **Cargo が `tauri` のバージョンを選択できない。** プラグインには `tauri` のバージョン `3.0.0-alpha.6` が必須です。`Cargo.toml` にこのバージョンを指定してください。Tauri 2 では動作しません。
-- **npm が `@tauri-apps/api` の競合を報告する。** `@tauri-apps/api@3.0.0-alpha.3` をインストールしてください。`latest` は Tauri 2 用です。
+- **Cargo が `tauri` のバージョンを選択できない。** プラグインには `tauri` のバージョン `3.0.0-alpha.7` が必須です。`Cargo.toml` にこのバージョンを指定してください。Tauri 2 では動作しません。
+- **npm が `@tauri-apps/api` の競合を報告する。** `@tauri-apps/api@3.0.0-alpha.4` をインストールしてください。`latest` は Tauri 2 用です。
 - **ビルド時に `binaries/` 内のリソースパスが存在しないと報告される。** ビルド対象のターゲット用の `byoa` ファイルを入手してください。ファイル名の末尾にはターゲットを付ける必要があります。
 - **Rust がサポート対象外のエディションまたはバージョンを報告する。** Rust を 1.95 以降に更新してください。
 - **TypeScript が `@delino/byoa-react` を見つけられない。** `moduleResolution` を `bundler` または `nodenext` に設定してください。

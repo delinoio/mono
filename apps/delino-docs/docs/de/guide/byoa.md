@@ -38,12 +38,12 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 ## Unterstützte Plattformen
 
 - Der Befehl `byoa` läuft unter Linux, macOS 12 oder höher und Windows auf `amd64` und `arm64`.
-- Das Rust-Plugin unterstützt ausschließlich Tauri `3.0.0-alpha.6` auf Desktopplattformen. Tauri 2 wird nicht unterstützt.
+- Das Rust-Plugin unterstützt ausschließlich Tauri `3.0.0-alpha.7` auf Desktopplattformen. Tauri 2 wird nicht unterstützt.
 - Das React-Paket benötigt React 19. Seine Standardstile erfordern eine Browser-Engine, die die CSS-Funktion `light-dark()` unterstützt, zum Beispiel Chromium 123 oder Safari 17.5.
 
 ## Aktuelle Einschränkungen
 
-- Die aktuelle Version von BYOA ist `0.1.0`.
+- Die aktuelle Version von BYOA ist `0.2.0`.
 - Mobile Anwendungen können das Plugin nicht verwenden, da sie `byoa` nicht starten können.
 - BYOA installiert oder aktualisiert keine Agenten. Die React-Komponenten zeigen dem Benutzer den Installationsbefehl an.
 - BYOA hat kein Eingabefeld für einen API-Schlüssel. Ein Agent, der bereits einen API-Schlüssel verwendet, funktioniert, und BYOA zeigt die Verwendung des Schlüssels an.

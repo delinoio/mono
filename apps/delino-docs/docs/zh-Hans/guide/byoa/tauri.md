@@ -8,12 +8,12 @@ Rust 插件 `tauri-plugin-byoa` 为窗口启动 `byoa` 命令，并在该命令�
 
 | 软件包                              | 版本                   |
 | ----------------------------------- | ---------------------- |
-| `tauri`                             | 必须为 `3.0.0-alpha.6` |
-| `tauri-build`                       | `3.0.0-alpha.4`        |
-| `tauri-runtime-wry`（系统 WebView） | `3.0.0-alpha.6`        |
-| `tauri-runtime-cef`（Chromium）     | `3.0.0-alpha.7`        |
-| `@tauri-apps/api`                   | 必须为 `3.0.0-alpha.3` |
-| `@tauri-apps/cli`                   | `3.0.0-alpha.6`        |
+| `tauri`                             | 必须为 `3.0.0-alpha.7` |
+| `tauri-build`                       | `3.0.0-alpha.5`        |
+| `tauri-runtime-wry`（系统 WebView） | `3.0.0-alpha.7`        |
+| `tauri-runtime-cef`（Chromium）     | `3.0.0-alpha.8`        |
+| `@tauri-apps/api`                   | 必须为 `3.0.0-alpha.4` |
+| `@tauri-apps/cli`                   | `3.0.0-alpha.7`        |
 | Rust                                | 1.95 或更高版本        |
 
 该插件不支持 Tauri 2。由于 Tauri 3 的 Alpha 版本可能会更改接口，因此必须使用指定的确切版本。更新 Tauri 之前，请先查看是否有支持新版本的 BYOA 发行版。
@@ -24,21 +24,21 @@ Rust 插件 `tauri-plugin-byoa` 为窗口启动 `byoa` 命令，并在该命令�
 
 ```toml
 [dependencies]
-tauri = "=3.0.0-alpha.6"
+tauri = "=3.0.0-alpha.7"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.0" }
+tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.0" }
 ```
 
 - 首次构建会下载完整的 `delinoio/mono` 仓库，但 Cargo 只编译该插件及其依赖项。
 - `Cargo.lock` 会记录确切的提交。请将此文件提交到版本库。
-- 如需使用提交而非标签，请将 `tag` 替换为 `rev = "581f3c9ea380c28d94bb4d3b737602476c54aa40"`。这是 `byoa@0.1.0` 对应的提交。
+- 如需使用提交而非标签，请将 `tag` 替换为 `rev = "6151ba44bf61d237d93e243b624d126a8fdd4923"`。这是 `byoa@0.2.0` 对应的提交。
 - 该 crate 的版本为 `0.0.0`。您使用的发行版由标签标明。
 
 为 Web 内容安装 npm 包：
 
 ```sh
-npm install --save-exact @tauri-apps/api@3.0.0-alpha.3
+npm install --save-exact @tauri-apps/api@3.0.0-alpha.4
 npm install @delino/byoa-tauri @delino/byoa-react
 ```
 
@@ -59,7 +59,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 请在 Rust 代码中处理目录选择。如果 Web 内容可以将路径发送给您自定义的命令，它就能把任意目录设为允许。
 
-此示例使用对话框插件（`tauri-plugin-dialog = "=3.0.0-alpha.3"`）：
+此示例使用对话框插件（`tauri-plugin-dialog = { version = "=3.0.0-alpha.4", default-features = false, features = ["xdg-portal"] }`）：
 
 ```rust
 use std::{

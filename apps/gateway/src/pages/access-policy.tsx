@@ -37,7 +37,7 @@ import type { PageContext } from "./types";
    ========================================================================== */
 
 // `Rotation.Status` values of a rotation that is not finished. They mirror
-// `Scheduled` and `Delivering` in oss/gateway/keys/rotation.go, which the server
+// `Scheduled` and `Delivering` in oss-servers/gateway/keys/rotation.go, which the server
 // treats as the one active plan of a key.
 enum PendingRotationStatus {
   Scheduled = "scheduled",

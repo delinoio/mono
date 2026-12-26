@@ -16,7 +16,7 @@ import (
 	"unicode"
 
 	"connectrpc.com/connect"
-	"github.com/delinoio/mono/oss/gateway"
+	"github.com/delinoio/mono/oss-servers/gateway"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/delinoio/mono/servers/gateway-api/internal/db"
 	"github.com/google/uuid"

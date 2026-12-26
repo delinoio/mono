@@ -8,12 +8,12 @@ Para criar seu primeiro aplicativo completo, consulte [Início rápido](/pt-BR/g
 
 | Pacote                                   | Versão                     |
 | ---------------------------------------- | -------------------------- |
-| `tauri`                                  | exatamente `3.0.0-alpha.6` |
-| `tauri-build`                            | `3.0.0-alpha.4`            |
-| `tauri-runtime-wry` (webview do sistema) | `3.0.0-alpha.6`            |
-| `tauri-runtime-cef` (Chromium)           | `3.0.0-alpha.7`            |
-| `@tauri-apps/api`                        | exatamente `3.0.0-alpha.3` |
-| `@tauri-apps/cli`                        | `3.0.0-alpha.6`            |
+| `tauri`                                  | exatamente `3.0.0-alpha.7` |
+| `tauri-build`                            | `3.0.0-alpha.5`            |
+| `tauri-runtime-wry` (webview do sistema) | `3.0.0-alpha.7`            |
+| `tauri-runtime-cef` (Chromium)           | `3.0.0-alpha.8`            |
+| `@tauri-apps/api`                        | exatamente `3.0.0-alpha.4` |
+| `@tauri-apps/cli`                        | `3.0.0-alpha.7`            |
 | Rust                                     | 1.95 ou posterior          |
 
 O plugin não é compatível com o Tauri 2. As versões são exatas porque a interface do Tauri 3 pode mudar de uma versão alfa para outra. Antes de atualizar o Tauri, procure uma versão do BYOA compatível com a nova versão.
@@ -24,21 +24,21 @@ O crate não está disponível no crates.io. Use uma dependência Git com uma ta
 
 ```toml
 [dependencies]
-tauri = "=3.0.0-alpha.6"
+tauri = "=3.0.0-alpha.7"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.0" }
+tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.0" }
 ```
 
 - Na primeira compilação, o Cargo baixa o repositório `delinoio/mono` inteiro, mas compila apenas o plugin e suas dependências.
 - O arquivo `Cargo.lock` registra o commit exato. Inclua esse arquivo no controle de versão.
-- Para usar um commit em vez de uma tag, substitua `tag` por `rev = "581f3c9ea380c28d94bb4d3b737602476c54aa40"`. Esse é o commit de `byoa@0.1.0`.
+- Para usar um commit em vez de uma tag, substitua `tag` por `rev = "6151ba44bf61d237d93e243b624d126a8fdd4923"`. Esse é o commit de `byoa@0.2.0`.
 - A versão do crate é `0.0.0`. A tag indica qual versão lançada você está usando.
 
 Instale o pacote npm para o conteúdo web:
 
 ```sh
-npm install --save-exact @tauri-apps/api@3.0.0-alpha.3
+npm install --save-exact @tauri-apps/api@3.0.0-alpha.4
 npm install @delino/byoa-tauri @delino/byoa-react
 ```
 
@@ -59,7 +59,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 Faça a seleção do diretório no código Rust. Se o conteúdo web pudesse enviar um caminho a um comando criado por você, ele poderia permitir qualquer diretório.
 
-Este exemplo usa o plugin de caixas de diálogo (`tauri-plugin-dialog = "=3.0.0-alpha.3"`):
+Este exemplo usa o plugin de caixas de diálogo (`tauri-plugin-dialog = { version = "=3.0.0-alpha.4", default-features = false, features = ["xdg-portal"] }`):
 
 ```rust
 use std::{

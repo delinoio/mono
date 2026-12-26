@@ -1863,7 +1863,7 @@ test("repository deployables use the documented targets", () => {
         ["linux-amd64", "linux-arm64"],
         [],
         "",
-        ["oss/gateway/LICENSE", "oss/gateway/NOTICE"],
+        ["oss-servers/gateway/LICENSE", "oss-servers/gateway/NOTICE"],
         "",
       ],
       [
@@ -2093,7 +2093,7 @@ test("invalid github-release fields fail", async (t) => {
 });
 
 test("a github-release deployable must be under cmds/", () => {
-  for (const dir of ["apps/tool", "oss/tool/cmd/tool"]) {
+  for (const dir of ["apps/tool", "oss-servers/tool/cmd/tool"]) {
     assert.throws(
       () =>
         plan(status(["tool", "1.0.0"]), [
@@ -3543,7 +3543,7 @@ const npmManifest = (dir, name, fields = {}) =>
     ...fields,
   });
 const npmWorkspace = (fields) => [
-  npmManifest("oss/x/client", "@delino/client", {
+  npmManifest("oss-servers/x/client", "@delino/client", {
     dependencies: { "@delino/proto": "workspace:*" },
     ...fields,
   }),
@@ -3565,7 +3565,7 @@ test("npm packages are planned in dependency order", () => {
     },
     {
       name: "@delino/client",
-      dir: "oss/x/client",
+      dir: "oss-servers/x/client",
       ...fields,
       version: "1.2.0",
     },

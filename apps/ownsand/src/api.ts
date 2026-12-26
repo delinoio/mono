@@ -21,7 +21,7 @@ import {
 import { GetDeviceResponseSchema } from "@delino/ownsand-protos/v1/device_pb";
 import { GetOrganizationResponseSchema } from "@delino/ownsand-protos/v1/organization_pb";
 import { GetSandboxResponseSchema } from "@delino/ownsand-protos/v1/sandbox_pb";
-import { TokenRefreshError } from "./auth.tsx";
+import { TokenRefreshError } from "delino-auth";
 
 /**
  * The ListOrganizations request of the console. The control plane returns 50

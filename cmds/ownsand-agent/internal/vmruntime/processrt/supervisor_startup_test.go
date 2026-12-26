@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -614,4 +615,39 @@ func TestSupervisorChannelFlagsLeaderOnlySignals(t *testing.T) {
 	if second := <-got; second != byte(sigStop) {
 		t.Fatalf("group signal byte = %#x; want plain SIGSTOP", second)
 	}
+}
+
+// A supervisor writes its reply and exits at once, so the reap can run before
+// the reply was read. The reap must not close the reply reader before that.
+func TestCloseRepliesWaitsForTheFirstReply(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		replies, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer replies.Close()
+		// The supervisor reported a launch error and exited.
+		if err := json.NewEncoder(writer).Encode(supervisorReply{Error: "launch failed"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		channel := newSupervisorChannel(io.Discard, replies, time.Minute, func() {})
+		startupRead := make(chan struct{})
+		go channel.closeReplies(replies, startupRead, time.Minute)
+		// The reap now waits for the read.
+		synctest.Wait()
+
+		var reply supervisorReply
+		if err := channel.decoder.Decode(&reply); err != nil || reply.Error != "launch failed" {
+			t.Fatalf("first reply = %+v, %v; want the launch error", reply, err)
+		}
+		close(startupRead)
+		synctest.Wait()
+		if _, err := replies.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("read after the reap: %v; want a closed reader", err)
+		}
+	})
 }

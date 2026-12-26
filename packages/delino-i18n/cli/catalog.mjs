@@ -18,7 +18,6 @@ import yaml from "js-yaml";
 import {
   ANGLE_AUTOLINK,
   HTML_TAG,
-  LINK_WHITESPACE,
   definitionPrefixAt,
   readReferenceDefinition,
   scanInlineLinkDestination,

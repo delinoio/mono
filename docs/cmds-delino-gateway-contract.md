@@ -22,7 +22,7 @@ Serve the installation, bootstrap its first owner locally once, then invoke the 
 
 The optional `cloud` commands target the [Cloud API](servers-gateway-api-contract.md). Register a native Logto application with device authorization and offline access. `cloud login` requests `gateway:manage` for `https://gateway.api.delino.io`. It prints the verification instructions on stderr. Without `--save`, it returns the short-lived access token on stdout and discards the refresh token after the resource exchange. Configure the tenant and application with `DELINO_GATEWAY_LOGTO_ENDPOINT` and `DELINO_GATEWAY_LOGTO_APP_ID`.
 
-Use `DELINO_GATEWAY_CLOUD_TOKEN` only for Cloud. Cloud defaults to the resource URL and accepts an explicit `--url`. It ignores local server and token settings. Use `cloud rpc` for hosted management and `cloud register`, `list`, `get`, `publish`, `rotate` and `revoke` for Hybrid. See the [Cloud guide](../oss/gateway/CLOUD.md).
+Use `DELINO_GATEWAY_CLOUD_TOKEN` only for Cloud. Cloud defaults to the resource URL and accepts an explicit `--url`. It ignores local server and token settings. Use `cloud rpc` for hosted management and `cloud register`, `list`, `get`, `publish`, `rotate` and `revoke` for Hybrid. See the [Cloud guide](../oss-servers/gateway/CLOUD.md).
 
 `setup claude-code|codex|opencode` points a coding agent at a gateway alias. It supports Linux and macOS. Use only configuration that the client documents, in its user-level file. Refuse a directory inside a Git repository. Keep unrelated settings, comments and formatting, compare the decoded result with the intended change before a write, replace the file atomically and never write over a concurrent change. Store the virtual key with mode 0600 in a separate file that the client reads through its documented helper or file reference. Store the undo record and the first backup next to it. Do not replace the private files when another setup finished meanwhile, or when another setting reads the key file for a different gateway. When a write fails, restore the previous key file, undo record and backup. Name an issued key that is not in use. `--undo` restores only values that still equal what the command wrote. It keeps the key file while a remaining setting refers to it, the backup when the configuration file no longer exists, and a link that replaced the file. A repeated `--undo` completes an interrupted one. `--issue-key` calls `key.issue` once per client and address, with a name from the client and the host. It takes the address, token and workspace from the [saved login](#saved-logins) rules and sends a token only to its own server. A repeated command for a known address needs no login. `--dry-run` changes no client configuration and issues no key. With `--issue-key` it checks the login, which can refresh a saved Cloud login. Never print a key or a previous value.
 
@@ -58,7 +58,7 @@ The OpenRouter sign-in follows its [documented PKCE flow](https://openrouter.ai/
 
 `mcp install claude-code|codex|opencode` writes one entry to the documented user-level file of the client, with the same rules, undo record and backup as `setup`. The entry contains the command, the level and the selected server, and never a token. Its undo record is separate from the one of `setup`.
 
-`skill` prints `oss/gateway/skills/delino-gateway/SKILL.md`, which the binary contains. `skill install CLIENT` writes it to the user-level skill directory of the client. Never replace or remove a file that the command did not write or that somebody changed. The record names the file. `--undo` removes only that file, also after a change of the directory of the client, and another installation needs the undo first. Keep the skill, the tools and the commands consistent.
+`skill` prints `oss-servers/gateway/skills/delino-gateway/SKILL.md`, which the binary contains. `skill install CLIENT` writes it to the user-level skill directory of the client. Never replace or remove a file that the command did not write or that somebody changed. The record names the file. `--undo` removes only that file, also after a change of the directory of the client, and another installation needs the undo first. Keep the skill, the tools and the commands consistent.
 
 ### Saved logins
 
@@ -93,7 +93,7 @@ Use structured stderr events and sanitized request identifiers. Reserve stdout f
 
 ## Build and Test
 
-Run `go test ./...` and exercise bootstrap and management against a clean installation. After a change to the files of `init`, start them with Docker Compose and a locally built image, bootstrap an owner and sign in. Follow the [source installation steps](../oss/gateway/README.md#start-a-local-installation) to build the React console and include it with `-tags=gateway_console`. Untagged builds support the CLI and API alone.
+Run `go test ./...` and exercise bootstrap and management against a clean installation. After a change to the files of `init`, start them with Docker Compose and a locally built image, bootstrap an owner and sign in. Follow the [source installation steps](../oss-servers/gateway/README.md#start-a-local-installation) to build the React console and include it with `-tags=gateway_console`. Untagged builds support the CLI and API alone.
 
 ## Dependencies and Integrations
 

@@ -124,8 +124,8 @@ BYOA does not repeat the run. Check your files before you start it again, becaus
 
 ## The build fails
 
-- **Cargo cannot select a version for `tauri`.** The plugin needs exactly `tauri` `3.0.0-alpha.6`. Set this version in `Cargo.toml`. Tauri 2 does not work.
-- **npm reports a conflict for `@tauri-apps/api`.** Install `@tauri-apps/api@3.0.0-alpha.3`. The version `latest` is for Tauri 2.
+- **Cargo cannot select a version for `tauri`.** The plugin needs exactly `tauri` `3.0.0-alpha.7`. Set this version in `Cargo.toml`. Tauri 2 does not work.
+- **npm reports a conflict for `@tauri-apps/api`.** Install `@tauri-apps/api@3.0.0-alpha.4`. The version `latest` is for Tauri 2.
 - **The build reports that a resource path in `binaries/` does not exist.** Get the `byoa` file for the target that you build. Its name must end with the target.
 - **Rust reports an unsupported edition or version.** Update Rust to 1.95 or later.
 - **TypeScript does not find `@delino/byoa-react`.** Set `moduleResolution` to `bundler` or `nodenext`.

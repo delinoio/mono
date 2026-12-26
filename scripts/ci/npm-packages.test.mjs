@@ -18,7 +18,7 @@ import { workflowJob } from "./workflow-job.mjs";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const packages = [
   { name: "@delino/a", dir: "protos/delino/a", version: "1.2.3" },
-  { name: "@delino/b", dir: "oss/b", version: "1.2.3" },
+  { name: "@delino/b", dir: "oss-servers/b", version: "1.2.3" },
 ];
 
 test("NPM_PACKAGES must be a list of planned packages", () => {

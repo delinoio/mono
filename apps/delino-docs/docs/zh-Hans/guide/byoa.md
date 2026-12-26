@@ -38,12 +38,12 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 ## 支持的平台
 
 - `byoa` 命令可在 Linux、macOS 12 或更高版本以及 Windows 上运行，支持 `amd64` 和 `arm64` 架构。
-- Rust 插件仅支持桌面版 Tauri `3.0.0-alpha.6`，不支持 Tauri 2。
+- Rust 插件仅支持桌面版 Tauri `3.0.0-alpha.7`，不支持 Tauri 2。
 - React 包需要 React 19。其默认样式需要支持 CSS 函数 `light-dark()` 的浏览器引擎，例如 Chromium 123 或 Safari 17.5。
 
 ## 当前限制
 
-- BYOA 的当前版本为 `0.1.0`。
+- BYOA 的当前版本为 `0.2.0`。
 - 移动应用无法使用该插件，因为它们无法启动 `byoa`。
 - BYOA 不会安装或更新智能体。React 组件会向用户显示安装命令。
 - BYOA 没有用于填写 API 密钥的字段。已使用 API 密钥的智能体可以正常运行，BYOA 会显示其正在使用 API 密钥。

@@ -402,8 +402,8 @@ test("the modules that a selected job imports select that job", () => {
   for (const [entry, selects] of [
     ["scripts/ci/dependency-licenses.mjs", isLicenseInput],
     ["scripts/ci/delidev-release.mjs", isDelidevBuildInput],
-    ["oss/gateway/packaging/dependencies.test.mjs", isWorkspaceInput],
-    ["oss/gateway/dev/dev.mjs", isWorkspaceInput],
+    ["oss-servers/gateway/packaging/dependencies.test.mjs", isWorkspaceInput],
+    ["oss-servers/gateway/dev/dev.mjs", isWorkspaceInput],
   ]) {
     const modules = importClosure(entry);
     assert.ok(modules.length > 1, entry);
@@ -1332,7 +1332,7 @@ test("task single workspace packages declare tasks and select workspace checks",
   // Embedded assets and schemas select the Go checks as well as workspace tests.
   for (const path of [
     "cmds/delino-gateway/main.go",
-    "oss/gateway/catalog/providers.csv",
+    "oss-servers/gateway/catalog/providers.csv",
     "protos/delino/gateway/v1/hybrid_pb.ts",
     "internal/atomicfile/atomicfile.go",
     "internal/logto/logto.go",

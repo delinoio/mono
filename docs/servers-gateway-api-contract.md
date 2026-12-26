@@ -28,7 +28,7 @@ A Logto user creates a [service account](servers-delino-gateway-contract.md#serv
 
 The service checks the token, its expiry and the current grants of its owner in the transaction of each call. A token stops when the user revokes it, when it expires, or when its owner has no more access to the scope. The service does not learn when a Logto account is suspended, so an administrator who suspends a user must also account for the tokens and virtual keys of that user. An unknown token is rejected before the audited transaction, so an anonymous caller cannot add audit entries.
 
-Send inference to `/v1/`, `/v1beta/` or `/api/v1/` with a virtual key. The [native protocol and limits](../oss/gateway/OPERATIONS.md) apply. The server maintains reservations and recovers interrupted requests in background workers. Use `GET /healthz` to check database connectivity. `GET /llms.txt` returns the [public text for AI agents](servers-delino-gateway-contract.md#text-for-ai-agents).
+Send inference to `/v1/`, `/v1beta/` or `/api/v1/` with a virtual key. The [native protocol and limits](../oss-servers/gateway/OPERATIONS.md) apply. The server maintains reservations and recovers interrupted requests in background workers. Use `GET /healthz` to check database connectivity. `GET /llms.txt` returns the [public text for AI agents](servers-delino-gateway-contract.md#text-for-ai-agents).
 
 ### Hybrid management
 

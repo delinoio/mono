@@ -15,7 +15,7 @@ import {
   type QueryFilters,
   type QueryKey,
 } from "@tanstack/react-query";
-import { TokenRefreshError } from "./auth.tsx";
+import { TokenRefreshError } from "delino-auth";
 
 /**
  * Page size of the lists that the pages read in one request. The server
