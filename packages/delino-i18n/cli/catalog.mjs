@@ -13,7 +13,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { scanInlineLinkDestination } from "./markdown-code.mjs";
 import {
   containerKind,
   documentRoute,
@@ -23,12 +22,7 @@ import {
   validateTranslation,
 } from "./markdown-translation.mjs";
 
-export {
-  documentRoute,
-  localizeLinks,
-  scanInlineLinkDestination,
-  validateTranslation,
-};
+export { documentRoute, localizeLinks, validateTranslation };
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const normalizeLineEndings = (text) => text.replace(/\r\n/gu, "\n");
