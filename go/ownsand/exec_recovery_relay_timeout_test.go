@@ -94,6 +94,16 @@ func TestExecRecoveryRelayTimeoutEndsWithDataPathError(t *testing.T) {
 			t.Parallel()
 			cp := newFakeCP(t)
 			c := recoveryDeadlineClient(t, cp, window)
+			if tc.wantDataPath {
+				// The window of the live caller must end during the back-off
+				// after the first relay timeout, so that the timeout is its
+				// last failure. With a shorter back-off the SDK renews the
+				// grant and tries again, and a window that ends during a
+				// renewal ends the exec with the failure of that
+				// AuthorizeRelay call instead. That depends on how long the
+				// renewal takes on the host.
+				c.timing.backoffMin, c.timing.backoffMax = window, window
+			}
 			caller := tc.newCaller(t)
 			ctx := caller.ctx
 			var (
