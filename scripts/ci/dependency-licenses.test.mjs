@@ -15,6 +15,7 @@ import {
   cargoDependencies,
   checkDependencies,
   classifyLicenseText,
+  collectCargo,
   Ecosystem,
   goDependencies,
   isPermitted,
@@ -454,6 +455,54 @@ test("Cargo dependencies exclude workspace members and accept the old separator"
     ],
   );
   assert.deepEqual(kinds(dependencies), [Problem.Undetermined]);
+});
+
+test("Cargo dependencies include those of features that are off by default", (t) => {
+  const workspace = mkdtempSync(join(tmpdir(), "dependency-licenses-test-"));
+  t.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const files = {
+    "Cargo.toml": `[workspace]
+members = ["app"]
+exclude = ["extra"]
+resolver = "2"
+`,
+    "Cargo.lock": `version = 3
+
+[[package]]
+name = "app"
+version = "1.0.0"
+dependencies = ["extra"]
+
+[[package]]
+name = "extra"
+version = "1.0.0"
+`,
+    "app/Cargo.toml": `[package]
+name = "app"
+version = "1.0.0"
+
+[dependencies]
+extra = { path = "../extra", optional = true }
+`,
+    "app/src/lib.rs": "",
+    "extra/Cargo.toml": `[package]
+name = "extra"
+version = "1.0.0"
+license = "GPL-3.0-only"
+`,
+    "extra/src/lib.rs": "",
+  };
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(workspace, path)), { recursive: true });
+    writeFileSync(join(workspace, path), content);
+  }
+  assert.deepEqual(collectCargo(workspace), [
+    dependency({
+      ecosystem: Ecosystem.Cargo,
+      name: "extra",
+      license: "GPL-3.0-only",
+    }),
+  ]);
 });
 
 test("the repository policy is valid", () => {

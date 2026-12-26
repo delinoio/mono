@@ -14,7 +14,7 @@
 // - Go: `go mod vendor` copies the packages that the module needs for every
 //   platform and build tag, with their license files. Go modules have no
 //   license metadata, so the check compares the license text.
-// - Cargo: `cargo metadata` lists the packages of every target.
+// - Cargo: `cargo metadata` lists the packages of every target and feature.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -536,12 +536,11 @@ export function cargoDependencies(metadata) {
     }));
 }
 
-function collectCargo(root) {
-  return cargoDependencies(
-    JSON.parse(
-      run(root, ["cargo", "metadata", "--locked", "--format-version", "1"]),
-    ),
-  );
+export function collectCargo(root) {
+  // Without `--all-features`, the output leaves out each optional dependency
+  // that only a non-default feature enables.
+  const command = "cargo metadata --locked --all-features --format-version 1";
+  return cargoDependencies(JSON.parse(run(root, command.split(" "))));
 }
 
 // ---- Command ----

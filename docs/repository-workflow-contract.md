@@ -533,7 +533,7 @@ Every third-party dependency of the npm workspace, the root Go module and the Ca
 - `developmentOnly` limits an npm exception to development dependencies. A package is a production dependency when a workspace package reaches it through `dependencies` or `optionalDependencies`. Go and Cargo dependencies always count as production dependencies.
 - `NOASSERTION` in an exception accepts a package that declares no readable SPDX expression.
 
-The result does not depend on the operating system of the host. The check reads the `package.json` of each installed npm package. pnpm installs only the platform packages of the host, so the check reads the manifests of the other packages in `pnpm-lock.yaml` from the npm registry. `go mod vendor` and `cargo metadata` include the dependencies of every platform. The check needs pnpm, Go, Cargo and network access.
+The result does not depend on the operating system of the host. The check reads the `package.json` of each installed npm package. pnpm installs only the platform packages of the host, so the check reads the manifests of the other packages in `pnpm-lock.yaml` from the npm registry. `go mod vendor` and `cargo metadata` include the dependencies of every platform, and the check asks Cargo for the dependencies of every feature. The check needs pnpm, Go, Cargo and network access.
 
 Go modules declare no license, so the check compares the license files of the linked packages with the complete Apache-2.0, MIT, MIT-0, BSD-2-Clause, BSD-3-Clause and ISC texts. A file with any other text gets the ID `LicenseRef-<hash>`, which the failure message shows with the path of the file. After a review of the text, add an exception that names this ID. When the text changes, the ID changes and the new text needs a review.
 
