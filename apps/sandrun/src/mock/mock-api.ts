@@ -1010,6 +1010,8 @@ function requestPageBoundary(token: string): QueuePosition {
   const [, priorityText, seconds, nanos, requestId] = match;
   const priority = Number(priorityText) as Priority;
   if (PrioritySchema.value[priority] === undefined) throw invalidPageToken();
+  // Like the production parser, take only canonical lowercase UUID text.
+  if (!ID_CURSOR_PATTERN.test(requestId)) throw invalidPageToken();
   return {
     priority,
     queuedAt: pageTokenTimestamp(seconds, nanos),
