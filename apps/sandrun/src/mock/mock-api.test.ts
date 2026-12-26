@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Code, createClient } from "@connectrpc/connect";
+import { AgentIntegrationService } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { AuditService } from "@delino/sandrun-protos/v1/audit_pb";
 import {
+  AgentVendor,
   RequestEndReason,
   RequestState,
   Role,
@@ -149,4 +151,58 @@ test("rejects a transfer to the current owner and removal of the owner", async (
       userId: "mock-user-ada",
     }),
   ).rejects.toMatchObject({ code: Code.PermissionDenied });
+});
+
+test("checks a Devin outpost name for blankness as the API does", async () => {
+  const transport = createMockTransport();
+  const integrations = createClient(AgentIntegrationService, transport);
+  const audit = createClient(AuditService, transport);
+  const organizationId = MOCK_IDS.acme;
+  const devin = (outpostName: string) => ({
+    case: "devin" as const,
+    value: { outpostName },
+  });
+
+  // Go `strings.TrimSpace` keeps U+FEFF, so the API stores this name.
+  const { integration } = await integrations.createAgentIntegration({
+    organizationId,
+    name: "Byte order mark outpost",
+    vendor: AgentVendor.DEVIN,
+    settings: devin("\ufeff"),
+    credentials: {
+      case: "devinCredentials",
+      value: { apiToken: "api-token", outpostToken: "outpost-token" },
+    },
+  });
+  expect(integration?.settings.value).toMatchObject({ outpostName: "\ufeff" });
+  const agentIntegrationId = integration!.agentIntegrationId;
+  const update = (outpostName: string) =>
+    integrations.updateAgentIntegration({
+      organizationId,
+      agentIntegrationId,
+      updateMask: { paths: ["devin"] },
+      settings: devin(outpostName),
+    });
+  await update("outpost");
+  const updated = await update("\ufeff");
+  expect(updated.integration?.settings.value).toMatchObject({
+    outpostName: "\ufeff",
+  });
+
+  const before = await integrations.getAgentIntegration({
+    organizationId,
+    agentIntegrationId,
+  });
+  const auditBefore = await audit.listAuditEvents({ organizationId });
+  for (const outpostName of ["", "   ", "\u0085", "a\u0000", "a\u009f"])
+    await expect(update(outpostName)).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+    });
+  expect(
+    await integrations.getAgentIntegration({
+      organizationId,
+      agentIntegrationId,
+    }),
+  ).toEqual(before);
+  expect(await audit.listAuditEvents({ organizationId })).toEqual(auditBefore);
 });
