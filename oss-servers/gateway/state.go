@@ -41,7 +41,9 @@ type gateway struct {
 	kdf          keyDerivation
 	cloud        *hybrid.Client
 	stopAttempts int
-	reference    referenceData
+	// auditLimit replaces maxUnboundedAudit in tests.
+	auditLimit int
+	reference  referenceData
 	// modelsDev is the source of the daily download. It is empty when the
 	// download is off. client is nil outside tests.
 	modelsDev                                      string
@@ -67,10 +69,16 @@ type state struct {
 	Spaces    map[string]*space
 	Requests  map[string]*trace
 	Audit     []audit
+	// Refusals holds the totals of refused management calls by action and outcome.
+	Refusals map[string]map[string]refusalCount `json:",omitempty"`
 }
 type audit struct {
 	At                                            time.Time
 	ID, Actor, Workspace, Action, Target, Outcome string
+	// Rejected marks a refused call that changed nothing.
+	Rejected bool `json:",omitempty"`
+	// Count is set only on a row that audit.list builds from a total.
+	Count uint64 `json:",omitempty"`
 }
 type trace struct {
 	ID, Workspace, Key, Child, Run, Alias, Model, Provider, Status string

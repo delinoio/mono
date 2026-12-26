@@ -122,6 +122,8 @@ Das Gateway protokolliert jeden Verwaltungsvorgang, einschließlich Lesezugriffe
 
 Das Gateway bewahrt die Einträge 365 Tage lang auf. Mit der [Einstellung `AUDIT_TTL`](/de/guide/gateway/settings) ändern Sie diesen Zeitraum.
 
+Das Gateway bewahrt höchstens 1.000 Einträge zu Aufrufen ohne angemeldeten Akteur auf, etwa zu fehlgeschlagenen Anmeldungen, und höchstens 1.000 Einträge zu abgelehnten Aufrufen angemeldeter Akteure. Ist eine Grenze erreicht, entfernt es den ältesten Eintrag dieser Art. Ohne Arbeitsbereich liefert `audit.list` außerdem die Gesamtzahl der abgelehnten Aufrufe je Aktion und Ergebnis in Einträgen mit `Count`.
+
 ## Nächste Schritte
 
 - [Virtuelle Schlüssel](/de/guide/gateway/virtual-keys) erklärt, wie Anwendungen Zugriff auf Modelle erhalten.

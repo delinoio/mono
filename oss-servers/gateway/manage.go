@@ -344,7 +344,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 				entry.Target = managementTarget(result, entry.Target)
 			}
 		}
-		s.Audit = append(s.Audit, entry)
+		s.recordAudit(entry, g.auditBound())
 		return nil
 	})
 	if err != nil && rejected == nil {
@@ -366,6 +366,8 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		entry.Outcome = "success"
 		if rejected != nil {
 			entry.Outcome = managementError(entry.ID, rejected).Message()
+			// A recorded intent can have had side effects, so it stays.
+			entry.Rejected = !pending
 		}
 		if err := g.db.Update(finish, func(s *state) error {
 			if pending {
@@ -376,7 +378,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 					}
 				}
 			}
-			s.Audit = append(s.Audit, entry)
+			s.recordAudit(entry, g.auditBound())
 			return nil
 		}); err != nil {
 			return nil, managementError(entry.ID, errManagementStore)
@@ -441,6 +443,10 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 			if ws == "" || entry.Workspace == ws {
 				out = append(out, entry)
 			}
+		}
+		// The totals name no workspace, so only the installation sees them.
+		if ws == "" {
+			out = append(out, s.refusalRows()...)
 		}
 		return out, nil
 	case "shadow.compare":

@@ -122,6 +122,8 @@ La passerelle enregistre chaque opération de gestion, y compris les opérations
 
 La passerelle conserve les entrées pendant 365 jours. Le [paramètre `AUDIT_TTL`](/fr/guide/gateway/settings) permet de modifier cette durée.
 
+La passerelle conserve au maximum 1 000 entrées pour les appels sans auteur connecté, comme les échecs de connexion, et au maximum 1 000 entrées pour les appels refusés d’auteurs connectés. Lorsqu’une limite est atteinte, elle supprime l’entrée la plus ancienne de ce type. Sans espace de travail, `audit.list` renvoie également le nombre total d’appels refusés pour chaque action et chaque résultat, dans des entrées comportant `Count`.
+
 ## Étapes suivantes
 
 - [Clés virtuelles](/fr/guide/gateway/virtual-keys) explique comment donner aux applications accès aux modèles.
