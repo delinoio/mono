@@ -78,6 +78,7 @@ const changesetInputs = new Set([
 // `planFixtures` select, because those tests read them.
 const workspaceNodeTest = "scripts/ci/workspace-node.test.mjs";
 const fixtureTestInputs = new Map([
+  [".github/workflows/lino-macos.yml", ["scripts/ci/lino-release.test.mjs"]],
   [".github/workflows/nightly-tests.yml", ["scripts/ci/ci-workflows.test.mjs"]],
   [
     ".github/workflows/ci-e2e.yml",

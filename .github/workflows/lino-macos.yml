@@ -1,0 +1,108 @@
+name: Prepare Lino for macOS
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lino-macos-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      revision: ${{ steps.release.outputs.revision }}
+      tag_id: ${{ steps.release.outputs.tag_id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - id: release
+        run: node scripts/ci/lino-release.mjs plan
+
+  build:
+    needs: plan
+    runs-on: macos-15
+    timeout-minutes: 90
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          lfs: true
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Build the deployed revision with its release version
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          LINO_LOGTO_ENDPOINT: ${{ vars.LOGTO_ENDPOINT }}
+          LINO_LOGTO_APP_ID: ${{ vars.LINO_LOGTO_APP_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$LINO_LOGTO_ENDPOINT" == https://auth.delino.io ]]
+          [[ "$LINO_LOGTO_APP_ID" =~ ^[a-zA-Z0-9_-]+$ ]]
+          node scripts/ci/native-version.mjs set @apps/lino "$VERSION"
+          node scripts/ci/native-version.mjs check
+          target=aarch64-apple-darwin
+          toolchain="$(tr -d '[:space:]' < rust-toolchain)"
+          rustup toolchain install "$toolchain" --profile minimal --target "$target"
+          pnpm --filter @apps/lino tauri build --ci --no-sign --bundles app --target "$target"
+          COPYFILE_DISABLE=1 tar -cf "$RUNNER_TEMP/Lino.tar" -C "target/$target/release/bundle/macos" Lino.app
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lino-unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/Lino.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: [plan, build]
+    runs-on: macos-15
+    timeout-minutes: 120
+    environment: releases
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Require an exact build artifact
+        if: needs.build.outputs.artifact == ''
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign and notarize the app and disk image
+        env:
+          APPLE_DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
+          APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+        run: node scripts/ci/lino-release.mjs sign
+      - name: Stage the verified installer for acceptance
+        env:
+          TAG_ID: ${{ needs.plan.outputs.tag_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/lino-release.mjs draft
