@@ -41,8 +41,10 @@ export function formatNumber(value: unknown): string {
 export function formatCompactTokens(value: unknown): string {
   if (typeof value !== "number" || Number.isNaN(value) || value <= 0)
     return "—";
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 1_000) return `${Math.round(value / 1_000)}K`;
+  // Compare the rounded thousands, so that 999,500 reads 1.0M and not 1000K.
+  const thousands = Math.round(value / 1_000);
+  if (thousands >= 1_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${thousands}K`;
   return String(value);
 }
 
