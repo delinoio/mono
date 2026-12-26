@@ -86,10 +86,14 @@ func (s *State) Preview(r Request, now time.Time) []error {
 	view := State{Accounts: s.Accounts}
 	view.Queue = slices.DeleteFunc(slices.Clone(s.Queue), func(t Ticket) bool { return !now.Before(t.Until) })
 	var ahead map[string]int64
+	priority, priorityErr := r.priority(r.Queue)
 	if old, active := s.Active[r.ID]; active {
+		if priorityErr == nil {
+			ahead = view.aheadOfReroute(r, old, priority, now)
+		}
 		// Reroute first releases the hold of the failed attempt.
 		view.Accounts = s.released(r.ID, old)
-	} else if priority, err := r.priority(r.Queue); err == nil && r.Queue.Enabled {
+	} else if priorityErr == nil && r.Queue.Enabled {
 		position := slices.IndexFunc(view.Queue, func(t Ticket) bool { return t.Request.ID == r.ID })
 		if position < 0 {
 			position = len(view.Queue)
@@ -117,6 +121,20 @@ func (a *Account) release(id string, old Reservation, limits Limits) {
 		b.Pending--
 		a.Windows[key] = b
 	}
+}
+
+// aheadOfReroute returns the virtual slots that a fallback leaves to waiting
+// requests. It joins the queue order after its own priority. It keeps the
+// capacity that it holds, so waiting requests go first only in other scopes.
+func (s *State) aheadOfReroute(r Request, old Reservation, priority int, now time.Time) map[string]int64 {
+	if !r.Queue.Enabled {
+		return nil
+	}
+	ahead := s.ahead(r, len(s.Queue), priority, now)
+	for _, scope := range old.Candidate.Scopes {
+		delete(ahead, scope.ID)
+	}
+	return ahead
 }
 
 // released returns the accounts as they are after a request gave up the hold
@@ -245,6 +263,8 @@ func (s *State) MarkDispatched(id string) error {
 // caller must supply only fresh, permitted, untried candidates. A failed
 // transfer leaves the prior reservation active for the caller to settle.
 // A dispatched attempt stays in the rate window of its upstream scopes.
+// A fallback never waits: it fails when the queue order gives the capacity to a
+// waiting request.
 func (s *State) Reroute(r Request, now time.Time) (int, error) {
 	old, ok := s.Active[r.ID]
 	if !ok || old.Uncertain || old.Workspace != r.Workspace {
@@ -253,8 +273,15 @@ func (s *State) Reroute(r Request, now time.Time) (int, error) {
 	if err := r.validate(); err != nil {
 		return -1, err
 	}
+	priority, err := r.priority(r.Queue)
+	if err != nil {
+		return -1, err
+	}
+	s.expire(now)
+	// Order the waiting requests while the failed attempt still holds its slots.
+	ahead := s.aheadOfReroute(r, old, priority, now)
 	view := State{Accounts: s.released(r.ID, old)}
-	i, err := view.choose(r, now, nil)
+	i, err := view.choose(r, now, ahead)
 	if err != nil {
 		return -1, err
 	}
