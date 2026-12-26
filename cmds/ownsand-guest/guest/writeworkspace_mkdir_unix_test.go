@@ -191,11 +191,11 @@ func TestWriteWorkspaceCreationUnderRestrictiveUmask(t *testing.T) {
 	primary := h.srv.writes.reservationDir
 	original := stageLink
 	defer func() { stageLink = original }()
-	stageLink = func(seed, staging string) error {
+	stageLink = func(seed string, pinned *os.File, staging string) error {
 		if filepath.Dir(filepath.Dir(seed)) == primary {
 			return writeVolumeMismatch
 		}
-		return original(seed, staging)
+		return original(seed, pinned, staging)
 	}
 	defer unix.Umask(unix.Umask(int(mask)))
 
