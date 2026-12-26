@@ -491,7 +491,7 @@ const file_delino_gateway_v1_hybrid_proto_rawDesc = "" +
 	"\bevent_id\x18\x02 \x01(\tR\aeventId2\xaf\x01\n" +
 	"\rHybridService\x12Q\n" +
 	"\x05Fetch\x12%.delino.gateway.v1.HybridFetchRequest\x1a!.delino.gateway.v1.HybridRevision\x12K\n" +
-	"\aDeliver\x12\x1e.delino.gateway.v1.HybridEvent\x1a .delino.gateway.v1.HybridReceiptB9Z7github.com/delinoio/mono/oss/gateway/proto/v1;gatewayv1b\x06proto3"
+	"\aDeliver\x12\x1e.delino.gateway.v1.HybridEvent\x1a .delino.gateway.v1.HybridReceiptB=Z;github.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1b\x06proto3"
 
 var (
 	file_delino_gateway_v1_hybrid_proto_rawDescOnce sync.Once

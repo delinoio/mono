@@ -34,6 +34,7 @@ import {
   workspaceRoots,
 } from "../ci/plan.mjs";
 import { isWorkspaceCli } from "../ci/workspace-node.mjs";
+import { isGatewaySource } from "../ci/workspace-packages.mjs";
 
 // Stable identifiers of the validation steps.
 export const Step = Object.freeze({
@@ -325,7 +326,7 @@ export function workspaceFilter(paths, base, e2e = false) {
   const filters = [`--filter=...[${base}]`];
   // The Gateway test builds the embedded console and checks CLI imports.
   // These inputs span packages without pnpm dependency edges.
-  if (paths.some((path) => path.startsWith("oss/gateway/"))) {
+  if (paths.some(isGatewaySource)) {
     filters.push(
       "--filter=@delino-gateway/gateway",
       "--filter=@apps/delino-gateway",
@@ -401,7 +402,6 @@ export function selectSteps(
       paths.some(
         (path) =>
           path.startsWith("protos/") ||
-          path.startsWith("oss/gateway/proto/") ||
           path.startsWith("oss/delidev/proto/") ||
           path === "scripts/protos.sh",
       )

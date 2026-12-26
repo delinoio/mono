@@ -772,7 +772,7 @@ const file_delino_gateway_v1_cloud_proto_rawDesc = "" +
 	"\x0fGetInstallation\x12).delino.gateway.v1.GetInstallationRequest\x1a*.delino.gateway.v1.GetInstallationResponse\x12b\n" +
 	"\rPublishPolicy\x12'.delino.gateway.v1.PublishPolicyRequest\x1a(.delino.gateway.v1.PublishPolicyResponse\x12q\n" +
 	"\x12RotateInstallation\x12,.delino.gateway.v1.RotateInstallationRequest\x1a-.delino.gateway.v1.RotateInstallationResponse\x12q\n" +
-	"\x12RevokeInstallation\x12,.delino.gateway.v1.RevokeInstallationRequest\x1a-.delino.gateway.v1.RevokeInstallationResponseB9Z7github.com/delinoio/mono/oss/gateway/proto/v1;gatewayv1b\x06proto3"
+	"\x12RevokeInstallation\x12,.delino.gateway.v1.RevokeInstallationRequest\x1a-.delino.gateway.v1.RevokeInstallationResponseB=Z;github.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1b\x06proto3"
 
 var (
 	file_delino_gateway_v1_cloud_proto_rawDescOnce sync.Once

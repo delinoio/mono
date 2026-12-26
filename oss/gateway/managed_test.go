@@ -12,8 +12,8 @@ import (
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss/gateway/config"
 	"github.com/delinoio/mono/oss/gateway/identity"
-	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
 	"github.com/delinoio/mono/oss/gateway/schema"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 )
 
 func TestManagedBoundary(t *testing.T) {

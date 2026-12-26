@@ -43,11 +43,19 @@ export const workspacePackageDirs = [
   ...releaseOnlyPackageDirs,
   ...taskPackageDirs,
   "oss/gateway/console",
-  "oss/gateway/proto",
   "oss/byoa/tauri",
   "oss/byoa/react",
   "oss/delidev/firebase",
 ];
+
+// Directories with the source of the self-hosted Gateway. The release-only
+// `delino-gateway` package ships all of them in one executable.
+export const gatewaySourceDirs = ["oss/gateway", "protos/delino/gateway"];
+
+// Whether a path belongs to the self-hosted Gateway.
+export function isGatewaySource(path) {
+  return gatewaySourceDirs.some((dir) => path.startsWith(`${dir}/`));
+}
 
 // Directory names that pnpm excludes from workspace package discovery by
 // default (`**/node_modules/**` and `**/bower_components/**`). A child of a

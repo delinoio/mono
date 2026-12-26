@@ -1580,7 +1580,7 @@ export function checkMoneyFields(repo) {
       // Keep the Gateway v1 name for existing Hybrid clients until v1
       // retires. The type, field number and precision stay fixed.
       const hybridUsage =
-        path === "oss/gateway/proto/v1/hybrid.proto" &&
+        path === "protos/delino/gateway/v1/hybrid.proto" &&
         line.trim() === "int64 micro_usd = 5;" &&
         lines.slice(0, index).findLast((text) => /^(message |})/.test(text)) ===
           "message HybridUsage {";

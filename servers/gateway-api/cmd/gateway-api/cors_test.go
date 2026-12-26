@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
+	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 )
 
 func TestCORS(t *testing.T) {

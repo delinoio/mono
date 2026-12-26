@@ -14,7 +14,7 @@ Give teams one self-hosted endpoint to change model routes and credentials, limi
 - `oss/gateway/cmd/delino-gateway/` owns the operator command. `oss/gateway/internal/connect/` owns its flow for upstream accounts, `oss/gateway/internal/login/` owns the saved logins and `oss/gateway/internal/mcpserver/` owns the MCP server.
 - `oss/gateway/skills/` owns the agent skill that the command contains. The [operator command contract](cmds-delino-gateway-contract.md#mcp-server) covers it.
 - `oss/gateway/console/` owns the private Rsbuild package `@apps/delino-gateway` and the Go HTTP handler. The React components and TypeScript management client live in `src/`. Rsbuild generates `dist/` for the embedded build.
-- `oss/gateway/proto/` owns the API schemas and the Go and TypeScript bindings in `v1/`.
+- `protos/delino/gateway/` owns the API schemas and the Go and TypeScript bindings in `v1/`.
 - `oss/gateway/packaging/` owns the distribution.
 
 The [quickstart](../oss/gateway/README.md) and [operator guide](../oss/gateway/OPERATIONS.md) document the public interface.

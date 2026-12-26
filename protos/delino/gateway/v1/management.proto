@@ -6,7 +6,7 @@ package delino.gateway.v1;
 
 import "google/protobuf/descriptor.proto";
 
-option go_package = "github.com/delinoio/mono/oss/gateway/proto/v1;gatewayv1";
+option go_package = "github.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";
 
 // ManagementService serves the console, CLI and other management clients.
 service ManagementService {

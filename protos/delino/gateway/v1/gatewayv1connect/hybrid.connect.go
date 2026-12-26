@@ -10,7 +10,7 @@ import (
 	connect "connectrpc.com/connect"
 	context "context"
 	errors "errors"
-	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	http "net/http"
 	strings "strings"
 )

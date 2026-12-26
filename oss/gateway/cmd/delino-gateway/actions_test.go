@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"google.golang.org/protobuf/proto"
 )
 

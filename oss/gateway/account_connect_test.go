@@ -17,8 +17,8 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss/gateway/catalog"
-	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
 	"github.com/delinoio/mono/oss/gateway/routing"
+	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 )
 
 func TestConnectAccount(t *testing.T) {

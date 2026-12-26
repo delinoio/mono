@@ -19,8 +19,8 @@ import (
 	"github.com/delinoio/mono/oss/gateway/hybrid"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/monitor"
-	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
 	"github.com/delinoio/mono/oss/gateway/store"
+	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 )
 
 func database(ctx context.Context) (*gateway, error) {
