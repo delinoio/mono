@@ -14234,3 +14234,28 @@ describe("api keys active filter pagination", () => {
     expect(screen.getByText("No active personal API keys")).toBeTruthy();
   });
 });
+
+describe("an empty organization ID segment", () => {
+  test.each(["/orgs//requests", "/orgs//members"])(
+    "shows the not-found page at %s and reads no organization",
+    async (path) => {
+      const mock = createMockTransport();
+      const organizationReads: unknown[] = [];
+      const transport: Transport = {
+        ...mock,
+        unary(method, ...args) {
+          if (method.name === OrganizationService.method.getOrganization.name)
+            organizationReads.push(args[3]);
+          return mock.unary(method, ...args);
+        },
+      };
+      renderConsole(path, { transport });
+
+      expect(
+        await screen.findByRole("heading", { name: "Page not found" }),
+      ).toBeTruthy();
+      await settle();
+      expect(organizationReads).toEqual([]);
+    },
+  );
+});

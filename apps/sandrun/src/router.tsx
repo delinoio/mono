@@ -71,12 +71,10 @@ const ORG_SECTIONS: ReadonlyMap<string, OrgSectionId> = new Map<
 
 /** Parses a path into a route. */
 export function parseRoute(pathname: string): Route {
+  const segments = pathname.split("/");
   let parts: string[];
   try {
-    parts = pathname
-      .split("/")
-      .filter((p) => p !== "")
-      .map(decodeURIComponent);
+    parts = segments.filter((p) => p !== "").map(decodeURIComponent);
   } catch {
     // decodeURIComponent throws URIError on malformed percent escapes; treat
     // such a path as an unknown route instead of crashing the app.
@@ -89,7 +87,14 @@ export function parseRoute(pathname: string): Route {
     return { id: RouteId.GitHubSetup };
   if (parts.length === 1 && parts[0] === "callback")
     return { id: RouteId.Callback };
-  if (parts[0] === "orgs" && parts[1] !== undefined && parts[1] !== "") {
+  // `parts` has no empty segments, so read the ID position from `segments`.
+  // Otherwise `/orgs//requests` takes the section name as the organization ID.
+  const idPosition = segments.findIndex((p) => p !== "") + 1;
+  if (
+    parts[0] === "orgs" &&
+    parts[1] !== undefined &&
+    segments[idPosition] !== ""
+  ) {
     const organizationId = parts[1];
     if (parts.length === 2) return { id: RouteId.Overview, organizationId };
     if (parts.length === 3) {
