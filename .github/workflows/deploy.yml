@@ -39,6 +39,7 @@ jobs:
       servers: ${{ steps.plan.outputs.servers }}
       static_sites: ${{ steps.plan.outputs.static_sites }}
       binaries: ${{ steps.plan.outputs.binaries }}
+      ownsand_installers: ${{ vars.OWNSAND_INSTALLERS == 'true' && contains(steps.plan.outputs.binaries, '"ownsand-agent"') }}
       npm_packages: ${{ steps.plan.outputs.npm_packages }}
       changeset_plan_artifact_id: ${{ steps.changeset-plan.outputs.artifact-id }}
       has_changesets: ${{ steps.plan.outputs.has_changesets }}
@@ -218,6 +219,8 @@ jobs:
         build-binaries,
         build-macos-binaries,
         sign-macos-binaries,
+        sign-ownsand-macos,
+        sign-ownsand-windows,
         build-npm-packages,
         build-delidev,
         sign-delidev-macos,
@@ -529,6 +532,8 @@ jobs:
         build-binaries,
         build-macos-binaries,
         sign-macos-binaries,
+        sign-ownsand-macos,
+        sign-ownsand-windows,
         build-npm-packages,
         build-delidev,
         sign-delidev-macos,
@@ -637,6 +642,7 @@ jobs:
     outputs:
       gateway_images_id: ${{ steps.gateway-images.outputs.artifact-id }}
       release_artifact_id: ${{ steps.upload-release.outputs.artifact-id }}
+      unsigned_setup_id: ${{ steps.windows-setup.outputs.artifact-id }}
       unsigned_darwin_artifact_id: ${{ steps.upload-unsigned-darwin.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -666,6 +672,21 @@ jobs:
         env:
           BINARIES: ${{ needs.plan.outputs.binaries }}
         run: scripts/ci/release-binaries.sh build cross "$RUNNER_TEMP/binaries"
+      - name: Build the standalone OwnSand Windows installers
+        if: needs.plan.outputs.ownsand_installers == 'true'
+        env:
+          BINARIES: ${{ needs.plan.outputs.binaries }}
+        run: |
+          version="$(jq -er '.[] | select(.name == "ownsand-agent") | .version' <<< "$BINARIES")"
+          cmds/ownsand-agent/packaging/build-windows.sh "$RUNNER_TEMP/binaries/release/ownsand-agent" "$RUNNER_TEMP/windows-setup" "$version"
+      - id: windows-setup
+        if: needs.plan.outputs.ownsand_installers == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ownsand-unsigned-setup-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-setup
+          if-no-files-found: error
+          retention-days: 30
       - id: gateway-images
         if: needs.plan.outputs.gateway_version != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -810,6 +831,83 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  sign-ownsand-macos:
+    name: Package and notarize the OwnSand service
+    needs: [plan, build-binaries, sign-macos-binaries]
+    if: needs.plan.outputs.ownsand_installers == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.packages.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Require signed agent and notice artifacts
+        if: needs.sign-macos-binaries.outputs.signed_darwin_artifact_id == '' || needs.build-binaries.outputs.release_artifact_id == ''
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-macos-binaries.outputs.signed_darwin_artifact_id }}
+          path: ${{ runner.temp }}/signed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-binaries.outputs.release_artifact_id }}
+          path: ${{ runner.temp }}/release
+      - name: Sign and notarize the package
+        env:
+          BINARIES: ${{ needs.plan.outputs.binaries }}
+          APPLE_INSTALLER_P12: ${{ secrets.APPLE_INSTALLER_P12 }}
+          APPLE_INSTALLER_PASSWORD: ${{ secrets.APPLE_INSTALLER_PASSWORD }}
+          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+        run: cmds/ownsand-agent/packaging/sign-macos.sh
+      - id: packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ownsand-macos-installers-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+          retention-days: 30
+
+  sign-ownsand-windows:
+    name: Sign the OwnSand Windows installers
+    needs: [plan, build-binaries]
+    if: needs.plan.outputs.ownsand_installers == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.packages.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Require the Windows setup artifact
+        if: needs.build-binaries.outputs.unsigned_setup_id == ''
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-binaries.outputs.unsigned_setup_id }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign the Windows setup executables
+        env:
+          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+        shell: pwsh
+        run: ./cmds/ownsand-agent/packaging/sign-windows.ps1
+      - id: packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ownsand-windows-installers-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          retention-days: 30
+
   publish-binaries:
     name: Publish binary releases
     # After the release job pushed the tags: each GitHub Release belongs to
@@ -817,7 +915,17 @@ jobs:
     # downloads. A failure here leaves the tags without a complete release;
     # rerun this job, whose steps are idempotent (see the deployment workflow
     # contract).
-    needs: [plan, build-binaries, sign-macos-binaries, release]
+    needs:
+      [
+        plan,
+        build-binaries,
+        sign-macos-binaries,
+        sign-ownsand-macos,
+        sign-ownsand-windows,
+        release,
+      ]
+    env:
+      OWNSAND_INSTALLERS: ${{ needs.plan.outputs.ownsand_installers }}
     if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.has_binaries == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -851,6 +959,7 @@ jobs:
         if: >-
           needs.build-binaries.outputs.release_artifact_id == ''
           || (needs.plan.outputs.has_darwin_binaries == 'true' && needs.sign-macos-binaries.outputs.signed_darwin_artifact_id == '')
+          || (needs.plan.outputs.ownsand_installers == 'true' && (needs.sign-ownsand-macos.outputs.artifact_id == '' || needs.sign-ownsand-windows.outputs.artifact_id == ''))
         run: |
           echo "::error::A required binary release artifact ID is missing."
           exit 1
@@ -863,6 +972,16 @@ jobs:
         with:
           artifact-ids: ${{ needs.sign-macos-binaries.outputs.signed_darwin_artifact_id }}
           path: ${{ runner.temp }}/artifacts/signed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.ownsand_installers == 'true'
+        with:
+          artifact-ids: ${{ needs.sign-ownsand-macos.outputs.artifact_id }}
+          path: ${{ runner.temp }}/artifacts/macos-installers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.plan.outputs.ownsand_installers == 'true'
+        with:
+          artifact-ids: ${{ needs.sign-ownsand-windows.outputs.artifact_id }}
+          path: ${{ runner.temp }}/artifacts/windows-installers
       - name: Assemble the release assets
         # The artifacts are unpacked outside the checkout and checked against
         # the plan, so they cannot replace a script that a later step runs
