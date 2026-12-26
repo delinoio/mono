@@ -728,7 +728,7 @@ Global flags:
   --verbose            write structured logs to standard error
 
 Authentication: OWNSAND_API_KEY selects an organization API key; otherwise
-the CLI uses the sign-in of 'delino login'.
+the CLI uses the sign-in from 'delino login'.
 `)
 	return w.Err
 }
