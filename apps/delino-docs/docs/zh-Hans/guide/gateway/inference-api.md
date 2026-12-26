@@ -46,15 +46,15 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 
 ## 请求头 {#request-headers}
 
-| 请求头                      | 含义                                                                                               |
-| --------------------------- | -------------------------------------------------------------------------------------------------- |
-| `Idempotency-Key`           | 确保一个逻辑请求仅执行一次。请参阅[幂等性](#idempotency)。                                         |
-| `X-Delino-Gateway-Session`  | 会话 ID。网关优先使用上次为该[会话](/zh-Hans/guide/gateway/routing#sessions)提供服务的提供商密钥。 |
-| `X-Delino-Gateway-Task`     | 用于[路由规则](/zh-Hans/guide/gateway/routing#rules)的任务名称。                                   |
-| `X-Delino-Gateway-Tags`     | 用于标记用量的 JSON 对象，包含文本标签，最大为 4096 字节。                                         |
-| `X-Delino-Gateway-Customer` | 客户 ID。密钥策略必须设置 [`TrustedCustomer`](/zh-Hans/guide/gateway/policies#customers)。         |
-| `X-Delino-Gateway-Priority` | [队列](/zh-Hans/guide/gateway/policies#queue)的优先级类别。                                        |
-| `X-Delino-Gateway-Run`      | [运行 ID](/zh-Hans/guide/gateway/agent-runs)。                                                     |
+| 请求头                      | 含义                                                                                         |
+| --------------------------- | -------------------------------------------------------------------------------------------- |
+| `Idempotency-Key`           | 确保一个逻辑请求仅执行一次。请参阅[幂等性](#idempotency)。                                   |
+| `X-Delino-Gateway-Session`  | 会话 ID。网关优先使用上次处理该[会话](/zh-Hans/guide/gateway/routing#sessions)的提供商密钥。 |
+| `X-Delino-Gateway-Task`     | 用于[路由规则](/zh-Hans/guide/gateway/routing#rules)的任务名称。                             |
+| `X-Delino-Gateway-Tags`     | 用于标记用量的 JSON 对象，包含文本标签，最大为 4096 字节。                                   |
+| `X-Delino-Gateway-Customer` | 客户 ID。密钥策略必须设置 [`TrustedCustomer`](/zh-Hans/guide/gateway/policies#customers)。   |
+| `X-Delino-Gateway-Priority` | [队列](/zh-Hans/guide/gateway/policies#queue)的优先级类别。                                  |
+| `X-Delino-Gateway-Run`      | [运行 ID](/zh-Hans/guide/gateway/agent-runs)。                                               |
 
 网关仅向提供商发送 `Accept`、`Range`、`Content-Type`、`Anthropic-Version`、`Anthropic-Beta` 和 `OpenAI-Beta`，以及网关自己的凭据。网关会移除 Cookie 和所有其他请求头。有两个[提供商字段](/zh-Hans/guide/gateway/providers#fields)例外：`SessionHeader` 会发送会话的化名标识符，`ForwardUserAgent` 会发送客户端的 `User-Agent`。
 
@@ -63,7 +63,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | 响应头                       | 含义                                                            |
 | ---------------------------- | --------------------------------------------------------------- |
 | `X-Request-ID`               | 请求在网关中的 ID。                                             |
-| `X-Delino-Gateway-Code`      | 错误代码。仅在网关发生错误时返回。                              |
+| `X-Delino-Gateway-Code`      | 错误代码。仅在错误来自网关时返回。                              |
 | `X-Delino-Gateway-Retryable` | 如果稍后重试同一请求可能成功且没有重复执行的风险，则为 `true`。 |
 | `X-Delino-Gateway-Cache`     | 如果响应来自结果缓存，则为 `hit`。                              |
 | `Retry-After`                | 距第一条路由恢复可用的秒数，或提供商指定的等待时间。            |
@@ -88,7 +88,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | 状态码       | 错误代码                      | 可重试     | 原因                                                                                      |
 | ------------ | ----------------------------- | ---------- | ----------------------------------------------------------------------------------------- |
 | 400          | `invalid_request`             | 否         | 路径、字段或查询参数未知，JSON 无效，或者未指定模型且没有默认别名。                       |
-| 401          | `authentication`              | 否         | 虚拟密钥缺失、未知、已过期或已撤销，或者指定的运行不正确或已停止。                        |
+| 401          | `authentication`              | 否         | 虚拟密钥缺失、未知、已过期或已吊销，或者指定的运行不正确或已停止。                        |
 | 402          | `budget_exhausted`            | 否         | 预算已用尽，或已达到请求数或令牌数上限。                                                  |
 | 403          | `permission_denied`           | 否         | 内容规则或工具规则拦截了请求，密钥所有者失去了访问权限，或者不允许使用该请求头。          |
 | 403          | `policy_denied`               | 否         | 内容规则或工具规则拦截了响应。                                                            |
@@ -101,16 +101,16 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | 429          | `capacity`                    | 是         | 所有并发槽位均已占用。                                                                    |
 | 429          | `queue_full`、`queue_expired` | 是         | 队列已满，或请求等待时间过长。                                                            |
 | 499          | `cancelled`                   | 否         | 有人停止了运行，或客户端断开了连接。                                                      |
-| 502          | `uncertain`                   | 否         | 与提供商的连接中断。提供商可能已执行了该操作。                                            |
+| 502          | `uncertain`                   | 否         | 与提供商的连接中断。提供商可能已经完成了处理。                                            |
 | 503          | `price_unknown`               | 否         | 路由未设置价格。                                                                          |
 | 503          | `dispatch_unavailable`        | 视情况而定 | 请求期间配置发生变化，或无法读取提供商密钥。                                              |
 | 503          | `settlement_pending`          | 否         | 提供商已响应，但网关无法记录费用。                                                        |
 | 503          | `verification_failed`         | 是         | 网关无法使用其数据库，或网关正在关闭。                                                    |
 | 504          | `timeout`                     | 视情况而定 | 已超时。仅当请求未到达提供商时才可重试。                                                  |
-| 提供商状态码 | `credential_exhausted`        | 视情况而定 | 提供商处的账户没有余额、配额或订阅。                                                      |
+| 提供商状态码 | `credential_exhausted`        | 视情况而定 | 提供商处的账号没有余额、配额或订阅。                                                      |
 | 提供商状态码 | `upstream_failure`            | 视情况而定 | 提供商拒绝了请求。状态码为 500 至 599 时可重试。                                          |
 
-流式传输开始后，网关无法更改状态码。如果提供商此时发生故障，流式传输会在未发送正常结束事件的情况下终止。
+流式传输开始后，网关无法更改状态码。如果提供商此时发生故障，流式传输会在没有正常的最后一个事件的情况下结束。
 
 ## 幂等性 {#idempotency}
 
@@ -128,10 +128,10 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 
 ## 文件、批处理任务、视频和已存储的响应 {#resources}
 
-这些对象由提供商存储。网关会将提供商的 ID 替换为自己的 ID，并且仅接受使用同一虚拟密钥提交的这些 ID。
+这些对象由提供商存储。网关会将提供商的 ID 替换为自己的 ID，并且仅接受来自同一虚拟密钥的这些 ID。
 
 - 请使用网关返回的 ID，`previous_response_id` 和 `input_file_id` 等字段也应使用该 ID。
-- 所有后续请求都会发送到同一个提供商账户。请确保该提供商密钥和路由始终可用。
+- 所有后续请求都会发送到同一个提供商账号。请确保该提供商密钥和路由始终可用。
 - 网关无法恢复提供商已删除的对象。工作区配置中的 `ResourceSeconds` 可以缩短可访问时间。
 - 列表仅显示属于该虚拟密钥的对象。即使页面为空，仍可能出现 `"has_more": true`。此时请使用该页的 `last_id` 继续查询。
 - 使用提供商的向量存储、对话或容器的请求会被拒绝，并返回状态码 404。
@@ -144,12 +144,12 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | 请求体                           | 64 MiB                                                                                  |
 | 非流式响应体                     | 64 MiB                                                                                  |
 | 单个服务器发送事件               | 8 MiB                                                                                   |
-| 单条实时消息                     | 16 MiB                                                                                  |
+| 单条 Realtime 消息               | 16 MiB                                                                                  |
 | 接收请求的时间                   | 2 分钟                                                                                  |
 | 单个请求的总耗时（包括所有尝试） | 120 秒。可通过 [`TimeoutSeconds`](/zh-Hans/guide/gateway/configuration#settings) 修改。 |
 | 压缩请求体（`Content-Encoding`） | 不支持                                                                                  |
 
-流式传输和实时会话也会在达到时间限制时结束。对于耗时较长的智能体响应，请同时增大工作区**和**该别名的每条路由中的 `TimeoutSeconds` 值。如果路由未单独设置该值，即使工作区允许更长时间，该路由上的每次尝试也会在 120 秒后结束。
+流式传输和 Realtime 会话也会在达到时间限制时结束。对于耗时较长的智能体响应，请同时增大工作区**和**该别名的每条路由中的 `TimeoutSeconds` 值。如果路由未单独设置该值，即使工作区允许更长时间，该路由上的每次尝试也会在 120 秒后结束。
 
 ## 实时
 

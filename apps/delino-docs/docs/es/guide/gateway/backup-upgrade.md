@@ -13,7 +13,7 @@ Hay dos tipos de copias de seguridad. Una copia de seguridad de la base de datos
 ## Crear una copia de seguridad de la instalación {#database}
 
 1. Crea una copia de seguridad de la base de datos de PostgreSQL todos los días, por ejemplo, con `pg_dump`. El estado se almacena en la tabla `delino_gateway_state`, cuyo contenido está cifrado.
-2. Guarda `MASTER_KEY` en un lugar distinto. La copia de seguridad no sirve de nada sin la clave, y la clave permite acceder al contenido de la copia de seguridad.
+2. Guarda `MASTER_KEY` en un lugar distinto. La copia de seguridad no sirve de nada sin la clave, y con la clave se puede leer su contenido.
 
 ### Recuperar la instalación {#disaster}
 
@@ -23,7 +23,7 @@ Una copia de seguridad de la base de datos refleja el estado en un momento del p
 2. Inicia un solo proceso de la puerta de enlace con la misma `MASTER_KEY`. Comprueba `GET /readyz`.
 3. Vuelve a revocar las claves, los roles y las cuentas de servicio que revocaste después de crear la copia de seguridad.
 4. Compara el uso con los registros de los proveedores y ajusta los presupuestos para tener en cuenta los costes que faltan.
-5. Envía una solicitud a través de un alias simulado. A continuación, habilita el acceso a la puerta de enlace.
+5. Envía una solicitud a través de un alias simulado. Después, vuelve a dar acceso a la puerta de enlace.
 
 ## Archivar un espacio de trabajo {#archive}
 
@@ -45,7 +45,7 @@ El archivo JSON contiene el archivo del espacio de trabajo como texto en Base64.
 
 La restauración requiere los permisos `manage` y `manage_keys`. Consta de dos pasos: una vista previa y una confirmación.
 
-En la consola, abre la pestaña **Importación y copias de seguridad** y selecciona **Vista previa de la restauración**. Introduce la contraseña y el archivo, revisa los cambios y selecciona **Restaurar copia de seguridad**.
+En la consola, abre la pestaña **Importación y copias de seguridad** y selecciona **Previsualizar restauración**. Introduce la contraseña y el archivo, revisa los cambios y selecciona **Restaurar copia de seguridad**.
 
 Con la CLI:
 
@@ -66,11 +66,11 @@ unset backup_password
 En el mismo espacio de trabajo, la restauración tiene los siguientes efectos:
 
 - La configuración del archivo sustituye a la configuración actual.
-- Los registros de uso del archivo se añaden a los registros actuales.
+- Los registros de uso del archivo se añaden a los actuales.
 - Los roles, las claves virtuales, los contadores de presupuesto y las reservas activas no cambian.
 - Se eliminan las rutas que usan una clave de proveedor que se sustituyó o revocó después de crear la copia de seguridad. Vuelve a vincularlas.
-- Los [grupos](/es/guide/gateway/account-pools#pool) de otras personas se quedan como están ahora. Si un grupo de otra persona se eliminó después de crear la copia de seguridad, ni el grupo ni las rutas hacia él vuelven.
-- La restauración falla si una clave de proveedor actual pertenece a un proveedor que no figura en el archivo o que tiene una URL base distinta en él. Revoca primero esa clave.
+- Los [grupos](/es/guide/gateway/account-pools#pool) de otras personas se quedan como están ahora. Si un grupo de otra persona se eliminó después de crear la copia de seguridad, no se restauran ni el grupo ni las rutas hacia él.
+- La restauración falla si una clave de proveedor actual pertenece a un proveedor que no figura en el archivo o que tiene una URL base distinta en él. Antes, revoca esa clave.
 
 Si otra persona modifica el espacio de trabajo entre los dos pasos, la puerta de enlace rechaza la confirmación. Genera una nueva vista previa. Si la contraseña es incorrecta, se devuelve el código `invalid_argument`.
 
@@ -106,7 +106,7 @@ No se garantiza la compatibilidad entre versiones preliminares. Lee primero las 
 1. Anota la versión actual con `delino-gateway version` y conserva el ejecutable o la imagen de esa versión.
 2. Crea una copia de seguridad de la base de datos.
 3. Prueba la nueva versión con una copia de la base de datos en un host independiente.
-4. Detén **todos** los procesos de la puerta de enlace. No ejecutes dos versiones con la misma base de datos al mismo tiempo.
+4. Detén **todos** los procesos de la puerta de enlace. Nunca ejecutes dos versiones a la vez con la misma base de datos.
 5. Instala la nueva versión e iníciala con la misma configuración.
 6. Comprueba `GET /readyz`, inicia sesión en la consola y envía una solicitud a través de un alias simulado. Después, envía una solicitud a un proveedor real.
 
@@ -114,4 +114,4 @@ Si la nueva versión no funciona, detenla e inicia la versión anterior. Si la n
 
 ## Pasos siguientes
 
-- [Seguridad y datos](/es/guide/gateway/security) muestra qué contiene el estado.
+- [Seguridad y datos](/es/guide/gateway/security) describe qué contiene el estado.

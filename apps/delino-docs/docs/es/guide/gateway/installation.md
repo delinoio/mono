@@ -2,7 +2,7 @@
 
 Instala un único ejecutable que contiene el servidor, la consola web y la herramienta de línea de comandos. Puedes usar un archivo comprimido para Linux, una imagen de contenedor o el código fuente.
 
-Si tienes Docker pero no tienes un servidor PostgreSQL, usa [Docker Compose](/es/guide/gateway/docker-compose) en su lugar. Crea la base de datos y la clave de instalación por ti.
+Si tienes Docker pero no tienes un servidor PostgreSQL, usa [Docker Compose](/es/guide/gateway/docker-compose) en su lugar. Así, la base de datos y la clave de instalación se crean automáticamente.
 
 ## Antes de empezar
 
@@ -37,7 +37,7 @@ No necesitas una cuenta de Delino.
    delino-gateway version
    ```
 
-El archivo comprimido también contiene `LICENSE`, `NOTICE` y `THIRD_PARTY_NOTICES`. Consérvalos si distribuyes el ejecutable a otras personas.
+El archivo comprimido también contiene `LICENSE`, `NOTICE` y `THIRD_PARTY_NOTICES`. Consérvalos si entregas el ejecutable a otras personas.
 
 ## Usar la imagen de contenedor
 
@@ -66,7 +66,7 @@ pnpm exec turbo run build --filter=@apps/gateway
 go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
-Añade el directorio de ejecutables de Go a tu `PATH`. El comando `go env GOPATH` muestra el directorio superior; los ejecutables se encuentran en `bin`.
+Añade el directorio de ejecutables de Go a tu `PATH`. El comando `go env GOPATH` muestra el directorio superior, y los ejecutables se encuentran en `bin`.
 
 Sin `-tags=gateway_console`, el ejecutable solo contiene la API y la herramienta de línea de comandos. Su página web responde con el código de estado 503 y el texto `This Gateway build includes the API and CLI only.` Un ejecutable compilado desde el código fuente muestra la versión `dev`.
 
@@ -102,7 +102,7 @@ Guarda el valor en un gestor de secretos y proporciónalo a cada proceso de la p
    unset password
    ```
 
-   Si usas la imagen de contenedor, envía la contraseña a la misma imagen mediante una canalización:
+   Si usas la imagen de contenedor, pasa la contraseña a la misma imagen mediante una tubería:
 
    ```bash
    read -rs -p 'Owner password: ' password
@@ -112,7 +112,7 @@ Guarda el valor en un gestor de secretos y proporciónalo a cada proceso de la p
    unset password
    ```
 
-El comando crea las tablas, la cuenta del propietario y una organización, un equipo y un espacio de trabajo con el nombre `Default`. También muestra una sesión personal, que es una credencial. Los ejemplos la descartan.
+El comando crea las tablas, la cuenta del propietario y una organización, un equipo y un espacio de trabajo, todos con el nombre `Default`. También muestra una sesión personal, que es una credencial. Los ejemplos la descartan.
 
 Solo puedes ejecutar `bootstrap` una vez por base de datos. Si lo ejecutas una segunda vez, falla con el mensaje `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login`.
 
@@ -138,4 +138,4 @@ De forma predeterminada, el servidor solo acepta conexiones desde el mismo equip
 ## Pasos siguientes
 
 - [Inicio rápido](/es/guide/gateway/quickstart) te guía para enviar la primera solicitud.
-- [Referencia de configuración](/es/guide/gateway/settings) enumera todas las variables de entorno.
+- [Referencia de ajustes](/es/guide/gateway/settings) enumera todas las variables de entorno.

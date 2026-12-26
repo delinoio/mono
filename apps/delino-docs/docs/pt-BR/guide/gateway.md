@@ -25,20 +25,20 @@ O gateway encaminha a solicitação no formato nativo do provedor. Ele não conv
 
 ## Conceitos
 
-| Conceito               | Significado                                                                                                                           |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| **Instalação**         | Um banco de dados com sua chave de instalação. Um ou mais processos do gateway o utilizam.                                            |
-| **Organização**        | O nível mais alto de controle de acesso. Contém equipes.                                                                              |
-| **Equipe**             | Um grupo de pessoas com funções atribuídas. Contém espaços de trabalho.                                                               |
-| **Espaço de trabalho** | A unidade de configuração. Provedores, aliases, chaves, políticas e dados de uso pertencem a um único espaço de trabalho.             |
-| **Provedor**           | Um endpoint de API de um serviço externo e os caminhos de API que você permite. Um provedor simulado não exige conta e não tem custo. |
-| **Chave do provedor**  | A credencial de uma conta no provedor externo. Ela permanece no gateway.                                                              |
-| **Alias**              | O nome do modelo que as aplicações enviam. Tem uma ou mais rotas.                                                                     |
-| **Rota**               | Um provedor, uma chave do provedor e um modelo do provedor, com seu preço e seus recursos.                                            |
-| **Pool**               | Várias contas de provedor de uma mesma pessoa. Uma rota pode usar um pool em vez de uma única chave do provedor.                      |
-| **Chave virtual**      | O token que uma aplicação usa para inferência. Funciona em um único espaço de trabalho.                                               |
-| **Política**           | Regras de acesso, limites e regras de conteúdo para um espaço de trabalho, uma chave virtual ou um cliente.                           |
-| **Execução**           | Uma execução de agente. As solicitações com o ID dessa execução compartilham seus limites, e você pode interrompê-la.                 |
+| Conceito              | Significado                                                                                                                           |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| **Instalação**        | Um banco de dados com sua chave de instalação. Um ou mais processos do gateway o utilizam.                                            |
+| **Organização**       | O nível mais alto de controle de acesso. Contém equipes.                                                                              |
+| **Equipe**            | Um grupo de pessoas com funções atribuídas. Contém espaços de trabalho.                                                               |
+| **Workspace**         | A unidade de configuração. Provedores, aliases, chaves, políticas e dados de uso pertencem, cada um, a um único espaço de trabalho.   |
+| **Provedor**          | Um endpoint de API de um serviço externo e os caminhos de API que você permite. Um provedor simulado não exige conta e não tem custo. |
+| **Chave do provedor** | A credencial de uma conta no provedor externo. Ela permanece no gateway.                                                              |
+| **Alias**             | O nome do modelo que as aplicações enviam. Tem uma ou mais rotas.                                                                     |
+| **Rota**              | Um provedor, uma chave do provedor e um modelo do provedor, com seu preço e seus recursos.                                            |
+| **Pool**              | Várias contas de provedor de uma mesma pessoa. Uma rota pode usar um pool em vez de uma única chave do provedor.                      |
+| **Chave virtual**     | O token que uma aplicação usa para inferência. Funciona em um único espaço de trabalho.                                               |
+| **Política**          | Regras de acesso, limites e regras de conteúdo para um espaço de trabalho, uma chave virtual ou um cliente.                           |
+| **Execução**          | Uma execução específica de um agente. As solicitações com o ID dela compartilham seus limites, e você pode interrompê-la.             |
 
 Um token de inferência é diferente de um token de gerenciamento. Uma chave virtual não pode alterar a configuração. Uma sessão pessoal ou uma conta de serviço não pode enviar solicitações de inferência.
 
@@ -50,7 +50,7 @@ Um token de inferência é diferente de um token de gerenciamento. Uma chave vir
 
 ## Limitações atuais
 
-- A instalação armazena seu estado em uma única linha criptografada do banco de dados. Todas as operações de gravação precisam aguardar a conclusão umas das outras. O tempo de cada operação aumenta com o volume de dados retidos. Faça testes com sua própria carga e suas configurações de retenção antes de usar o gateway em produção.
+- A instalação armazena seu estado em uma única linha criptografada do banco de dados. As operações de gravação são executadas uma por vez, e cada uma demora mais conforme aumenta o volume de dados retidos. Faça testes com sua própria carga e suas configurações de retenção antes de usar o gateway em produção.
 - `GET /v1/models` retorna a lista de um único provedor, não a lista dos seus aliases.
 - Um provedor simulado não oferece suporte a conexões Realtime.
 - Após três falhas consecutivas, o gateway deixa de usar um modelo. Ele só volta a usar o modelo após uma verificação de integridade bem-sucedida, e essas verificações ficam desativadas por padrão. Consulte [Integridade e recuperação](/pt-BR/guide/gateway/routing#health).
@@ -63,7 +63,7 @@ Configure o gateway:
 - [Instale o gateway](/pt-BR/guide/gateway/installation) ou use o [Docker Compose](/pt-BR/guide/gateway/docker-compose)
 - [Início rápido](/pt-BR/guide/gateway/quickstart): de um banco de dados vazio à primeira solicitação, sem uma conta de provedor
 - [Provedores e chaves](/pt-BR/guide/gateway/providers): conecte um provedor real
-- [Aliases e roteamento](/pt-BR/guide/gateway/routing): preços, rotas alternativas, integridade e regras de roteamento
+- [Aliases e roteamento](/pt-BR/guide/gateway/routing): preços, fallback, integridade e regras de roteamento
 - [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools): várias assinaturas com um único alias
 
 Conceda acesso e defina limites:
@@ -73,9 +73,9 @@ Conceda acesso e defina limites:
 - [Usuários e acesso](/pt-BR/guide/gateway/access)
 - [Execuções de agentes](/pt-BR/guide/gateway/agent-runs)
 
-Use e examine o gateway:
+Use e acompanhe o gateway:
 
-- [Conecte uma aplicação](/pt-BR/guide/gateway/applications) ou um agente de programação como o Claude Code, o Codex ou o OpenCode
+- [Conectar um aplicativo](/pt-BR/guide/gateway/applications) ou um agente de programação como o Claude Code, o Codex ou o OpenCode
 - [API de inferência](/pt-BR/guide/gateway/inference-api)
 - [Uso e custos](/pt-BR/guide/gateway/usage)
 - [Solicitações e monitoramento](/pt-BR/guide/gateway/monitoring)

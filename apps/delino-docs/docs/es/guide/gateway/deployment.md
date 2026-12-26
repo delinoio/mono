@@ -8,7 +8,7 @@ Esta página describe cómo configurar un servidor para un equipo: TLS, la red, 
 - Un proxy inverso o un equilibrador de carga que se encargue de la terminación TLS. La puerta de enlace solo sirve HTTP.
 - Un gestor de secretos para `MASTER_KEY`, la contraseña de la base de datos y los tokens de las integraciones.
 
-## Configura TLS delante de la puerta de enlace {#tls}
+## Configurar TLS delante de la puerta de enlace {#tls}
 
 La puerta de enlace escucha en `127.0.0.1:8080` de forma predeterminada, por lo que un proxy en el mismo host puede acceder a ella. Si el proxy está en otro host, configura `ADDR`, por ejemplo con el valor `:8080`, y permite el acceso solo al proxy en el cortafuegos.
 
@@ -39,14 +39,14 @@ Configura el proxy con estas reglas:
 - No almacenes las respuestas en búfer. Los flujos de datos deben llegar al cliente de inmediato. Permite las conexiones WebSocket si usas Realtime.
 - Configura los tiempos de espera del proxy por encima del [límite de tiempo de la puerta de enlace](/es/guide/gateway/inference-api#limits).
 - Permite cuerpos de solicitud de hasta 64 MiB si tus aplicaciones envían archivos o imágenes.
-- No guardes en el registro los cuerpos, las cadenas de consulta ni las cabeceras `Authorization`, `X-Api-Key` y `X-Goog-Api-Key`.
+- No guardes en el registro los cuerpos, las cadenas de consulta ni los encabezados `Authorization`, `X-Api-Key` y `X-Goog-Api-Key`.
 - Si necesitas restringir las redes de los clientes, hazlo en el proxy. La puerta de enlace solo ve la [dirección del proxy](/es/guide/gateway/policies#access).
 
-La API de gestión y la API de inferencia pueden tener nombres de host distintos o estar en redes diferentes. Por ejemplo, publica las rutas de inferencia para tus aplicaciones y las demás rutas solo en la red de tu oficina.
+La API de administración y la API de inferencia pueden tener nombres de host distintos o estar en redes diferentes. Por ejemplo, publica las rutas de inferencia para tus aplicaciones y las demás rutas solo en la red de tu oficina.
 
 La puerta de enlace necesita conexiones HTTPS salientes a los proveedores y a los almacenes de secretos, los webhooks y el proveedor de identidad que configures. También lee el [catálogo de modelos](/es/guide/gateway/providers#models) público de `https://models.dev`, salvo que definas `MODELS_DEV_URL`.
 
-## Ejecución como servicio
+## Ejecutar como servicio
 
 Este ejemplo es una unidad de systemd. Crea un usuario del sistema llamado `delino-gateway` y escribe la configuración en `/etc/delino-gateway/env` con permisos `0600`, en líneas con el formato `NAME=value`. Encierra los valores JSON entre comillas simples.
 
@@ -73,7 +73,7 @@ Si usas contenedores, proporciona la configuración mediante la función de gest
 
 Al recibir SIGTERM o SIGINT, la puerta de enlace rechaza las conexiones nuevas y da a las solicitudes activas 15 segundos para finalizar. Las solicitudes que aún no hayan llegado a un proveedor reciben el código de estado 503.
 
-Transcurridos los 15 segundos, la puerta de enlace cancela las solicitudes restantes, las registra como `uncertain` y termina con el código de salida 1. [Resuelve estas solicitudes](/es/guide/gateway/usage#settle). Si todas las solicitudes finalizaron a tiempo, el código de salida es 0.
+Transcurridos los 15 segundos, la puerta de enlace cancela las solicitudes restantes, las registra como `uncertain` y termina con el código de salida 1. [Liquida estas solicitudes](/es/guide/gateway/usage#settle). Si todas las solicitudes finalizaron a tiempo, el código de salida es 0.
 
 Dale al proceso al menos 35 segundos antes de que el gestor de servicios fuerce su finalización:
 
@@ -98,7 +98,7 @@ Ejecutar más procesos mejora la disponibilidad. No aumenta el número de operac
 | `GET /livez`  | 204   | El proceso está en ejecución. Úsalo para decidir si debes reiniciarlo.                                                                                                       |
 | `GET /readyz` | 204   | La puerta de enlace puede leer su base de datos y, con Hybrid, tiene una política válida. Úsalo para el equilibrador de carga. En caso de error, el código de estado es 503. |
 
-El estado de los proveedores no afecta a estos resultados. En [Solicitudes y monitorización](/es/guide/gateway/monitoring) se describen las métricas, las trazas y las alertas.
+El estado de los proveedores no afecta a estos resultados. En [Solicitudes y supervisión](/es/guide/gateway/monitoring) se describen las métricas, las trazas y las alertas.
 
 ## Lista de comprobación para producción
 
@@ -108,16 +108,16 @@ El estado de los proveedores no afecta a estos resultados. En [Solicitudes y mon
 4. El espacio de trabajo tiene un [presupuesto](/es/guide/gateway/policies#budgets) y cada clave virtual tiene límites.
 5. Las [sondas de estado](/es/guide/gateway/routing#health) están activadas o has configurado `Failures` para los proveedores que no tienen una lista de modelos.
 6. Tu equipo recibe las [alertas](/es/guide/gateway/monitoring#alerts) de presupuestos e incidentes.
-7. Las aplicaciones no realizan [reintentos](/es/guide/gateway/applications#retries) automáticos de las solicitudes con resultado incierto.
+7. Las aplicaciones no [reintentan](/es/guide/gateway/applications#retries) automáticamente las solicitudes de resultado incierto.
 
 ## Eliminar la puerta de enlace {#removal}
 
 1. Configura tus aplicaciones para que usen otro endpoint y revoca las claves virtuales.
-2. Revoca las claves de cada proveedor en el servicio correspondiente.
+2. Revoca las claves de proveedor en cada proveedor.
 3. Detén la puerta de enlace y elimina el ejecutable o la imagen del contenedor.
 4. Elimina la base de datos y sus copias de seguridad si ya no necesitas los registros de uso y auditoría. Después, elimina la clave de instalación.
 
 ## Próximos pasos
 
 - [Copias de seguridad y actualización](/es/guide/gateway/backup-upgrade)
-- [Referencia de configuración](/es/guide/gateway/settings)
+- [Referencia de ajustes](/es/guide/gateway/settings)

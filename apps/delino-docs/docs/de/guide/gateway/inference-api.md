@@ -10,7 +10,7 @@ Senden Sie genau einen virtuellen Schlüssel an einer der folgenden Stellen:
 - `X-Api-Key: <virtual-key>` für Anthropic-Clients
 - `X-Goog-Api-Key: <virtual-key>` für Gemini-Clients
 
-Eine Anfrage mit zwei verschiedenen Anmeldedaten erhält den Status 401. In neueren Versionen als 0.3.0 darf derselbe Schlüssel in zwei Headern stehen. Das Gateway akzeptiert auch den Abfrageparameter `key` von Gemini-Clients. Verwenden Sie ihn nicht, da Proxys URLs in ihren Protokollen speichern können. Er wird entfernt, bevor die Anfrage an den Anbieter geht.
+Eine Anfrage mit zwei verschiedenen Zugangsdaten erhält den Status 401. In neueren Versionen als 0.3.0 darf derselbe Schlüssel in zwei Headern stehen. Das Gateway akzeptiert auch den Abfrageparameter `key` von Gemini-Clients. Es entfernt ihn, bevor die Anfrage an den Anbieter geht. Verwenden Sie diesen Parameter nicht, da Proxys URLs in ihre Protokolle schreiben können.
 
 ## Operationen {#operations}
 
@@ -38,25 +38,25 @@ Das Gateway leitet die Anfrage in ihrem nativen Format weiter. Prüfen Sie in de
 ## Modell auswählen {#model}
 
 - Senden Sie den Alias im Feld `model`. Bei Gemini steht der Alias in der URL: `/v1beta/models/<alias>:generateContent`.
-- Wenn für den Arbeitsbereich ein `DefaultAlias` festgelegt ist, funktionieren diese Pfade ohne Modellangabe: `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` und `/v1/audio/speech`. Ohne Standardalias erhält die Anfrage den Status 400.
-- Operationen ohne Modellangabe verwenden die Routen des Standardalias. Beispiele sind `GET /v1/models`, Dateien und Batches. Legen Sie vor deren Verwendung einen `DefaultAlias` in der [Konfiguration des Arbeitsbereichs](/de/guide/gateway/configuration#settings) fest.
-- `GET /v1/models` gibt die Modellliste des Anbieters hinter dem Standardalias zurück. Die Aliase werden nicht aufgelistet.
+- Wenn für den Arbeitsbereich ein `DefaultAlias` festgelegt ist, funktionieren diese Pfade ohne Modell: `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` und `/v1/audio/speech`. Ohne Standardalias erhält die Anfrage den Status 400.
+- Operationen, die kein Modell nennen, etwa `GET /v1/models`, Dateien und Batches, verwenden die Routen des Standardalias. Legen Sie vor ihrer Verwendung einen `DefaultAlias` in der [Konfiguration des Arbeitsbereichs](/de/guide/gateway/configuration#settings) fest.
+- `GET /v1/models` gibt die Modellliste des Anbieters hinter dem Standardalias zurück. Die Aliasse werden nicht aufgelistet.
 
-Wenn der Anfragetext bei Gemini das Modell erneut angibt, muss der Wert `models/<alias>` lauten. Das Gateway lässt dieses Feld nur in `embedContent`, in den Elementen von `batchEmbedContents` und im Feld `generateContentRequest` von `countTokens` zu.
+Wenn der Anfragetext bei Gemini das Modell wiederholt, muss es `models/<alias>` lauten. Das Gateway lässt dieses Feld nur in `embedContent`, in den Elementen von `batchEmbedContents` und im Feld `generateContentRequest` von `countTokens` zu.
 
 ## Anfrageheader {#request-headers}
 
-| Header                      | Bedeutung                                                                                                                                    |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Idempotency-Key`           | Führt eine logische Anfrage nur einmal aus. Siehe [Idempotenz](#idempotency).                                                                |
-| `X-Delino-Gateway-Session`  | Sitzungs-ID. Das Gateway bevorzugt den Anbieterschlüssel, der zuletzt für die [Sitzung](/de/guide/gateway/routing#sessions) verwendet wurde. |
-| `X-Delino-Gateway-Task`     | Aufgabenname für [Routingregeln](/de/guide/gateway/routing#rules).                                                                           |
-| `X-Delino-Gateway-Tags`     | JSON-Objekt mit Textlabels für die Nutzungsdaten, bis zu 4096 Byte.                                                                          |
-| `X-Delino-Gateway-Customer` | Kunden-ID. In der Schlüsselrichtlinie muss [`TrustedCustomer`](/de/guide/gateway/policies#customers) aktiviert sein.                         |
-| `X-Delino-Gateway-Priority` | Prioritätsklasse für die [Warteschlange](/de/guide/gateway/policies#queue).                                                                  |
-| `X-Delino-Gateway-Run`      | [Ausführungs-ID](/de/guide/gateway/agent-runs).                                                                                              |
+| Header                      | Bedeutung                                                                                                                            |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `Idempotency-Key`           | Führt eine logische Anfrage nur einmal aus. Siehe [Idempotenz](#idempotency).                                                        |
+| `X-Delino-Gateway-Session`  | Sitzungs-ID. Das Gateway bevorzugt den Anbieterschlüssel, der die [Sitzung](/de/guide/gateway/routing#sessions) zuletzt bedient hat. |
+| `X-Delino-Gateway-Task`     | Aufgabenname für [Routingregeln](/de/guide/gateway/routing#rules).                                                                   |
+| `X-Delino-Gateway-Tags`     | JSON-Objekt mit Textlabels für die Nutzungsdaten, bis zu 4096 Byte.                                                                  |
+| `X-Delino-Gateway-Customer` | Kunden-ID. In der Schlüsselrichtlinie muss [`TrustedCustomer`](/de/guide/gateway/policies#customers) aktiviert sein.                 |
+| `X-Delino-Gateway-Priority` | Prioritätsklasse für die [Warteschlange](/de/guide/gateway/policies#queue).                                                          |
+| `X-Delino-Gateway-Run`      | [Lauf-ID](/de/guide/gateway/agent-runs).                                                                                             |
 
-An den Anbieter sendet das Gateway nur `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` und `OpenAI-Beta` sowie seine eigenen Anmeldedaten. Es entfernt Cookies und alle anderen Header. Zwei [Anbieterfelder](/de/guide/gateway/providers#fields) bilden eine Ausnahme: `SessionHeader` sendet ein Pseudonym für die Sitzung und `ForwardUserAgent` den `User-Agent` des Clients.
+An den Anbieter sendet das Gateway nur `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` und `OpenAI-Beta` sowie seine eigenen Zugangsdaten. Es entfernt Cookies und alle anderen Header. Zwei [Anbieterfelder](/de/guide/gateway/providers#fields) bilden eine Ausnahme: `SessionHeader` sendet ein Pseudonym für die Sitzung und `ForwardUserAgent` den `User-Agent` des Clients.
 
 ## Antwortheader
 
@@ -65,7 +65,7 @@ An den Anbieter sendet das Gateway nur `Accept`, `Range`, `Content-Type`, `Anthr
 | `X-Request-ID`               | ID der Anfrage im Gateway.                                                                         |
 | `X-Delino-Gateway-Code`      | Fehlercode. Nur bei einem Fehler des Gateways vorhanden.                                           |
 | `X-Delino-Gateway-Retryable` | `true`, wenn dieselbe Anfrage später ohne Risiko einer doppelten Ausführung erfolgreich sein kann. |
-| `X-Delino-Gateway-Cache`     | `hit`, wenn die Antwort aus dem Ergebniscache stammt.                                              |
+| `X-Delino-Gateway-Cache`     | `hit`, wenn die Antwort aus dem Ergebnis-Cache stammt.                                             |
 | `Retry-After`                | Sekunden, bis die erste Route wieder verfügbar ist, oder die Wartezeit des Anbieters.              |
 
 Die anderen Header des Anbieters werden nicht weitergeleitet.
@@ -85,30 +85,30 @@ Der Antworttext bei einem Fehler hat das Format der aufgerufenen API. Bei OpenAI
 }
 ```
 
-| Status         | Code                          | Wiederholbar      | Ursache                                                                                                                                   |
-| -------------- | ----------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| 400            | `invalid_request`             | Nein              | Unbekannter Pfad, unbekanntes Feld oder unbekannter Abfrageparameter, ungültiges JSON oder weder Modell noch Standardalias angegeben.     |
-| 401            | `authentication`              | Nein              | Virtueller Schlüssel fehlt, ist unbekannt, abgelaufen oder widerrufen, oder die Ausführung ist falsch oder wurde gestoppt.                |
-| 402            | `budget_exhausted`            | Nein              | Ein Budget, ein Anfragelimit oder ein Tokenlimit ist ausgeschöpft.                                                                        |
-| 403            | `permission_denied`           | Nein              | Eine Inhalts- oder Toolregel hat die Anfrage blockiert, der Schlüsselinhaber hat den Zugriff verloren oder der Header ist nicht zulässig. |
-| 403            | `policy_denied`               | Nein              | Eine Inhalts- oder Toolregel hat die Antwort blockiert.                                                                                   |
-| 404            | `resource_unavailable`        | Nein              | Datei, Batch, Video oder Antwort ist unbekannt, abgelaufen oder einem anderen Schlüssel zugeordnet.                                       |
-| 409            | `idempotency_conflict`        | Nein              | Der `Idempotency-Key` wurde für eine andere Anfrage verwendet.                                                                            |
-| 409            | `unavailable`, `uncertain`    | Nein              | Eine Anfrage mit diesem `Idempotency-Key` wurde beendet und ihr Ergebnis ist nicht verfügbar.                                             |
-| 413            | `payload_too_large`           | Nein              | Der Anfragetext ist größer als 64 MiB.                                                                                                    |
-| 422            | `no_eligible_route`           | Nein              | Keine Route kann die Anfrage verarbeiten. [Simulieren Sie die Anfrage](/de/guide/gateway/routing#simulate), um den Grund zu erfahren.     |
-| 429            | `rate_limit`                  | Ja                | Ein Limit für Anfragen oder Token pro Minute beim Gateway oder beim Anbieter wurde erreicht.                                              |
-| 429            | `capacity`                    | Ja                | Alle Plätze für gleichzeitige Anfragen sind belegt.                                                                                       |
-| 429            | `queue_full`, `queue_expired` | Ja                | Die Warteschlange ist voll oder die Anfrage hat zu lange gewartet.                                                                        |
-| 499            | `cancelled`                   | Nein              | Jemand hat die Ausführung gestoppt oder der Client hat die Verbindung getrennt.                                                           |
-| 502            | `uncertain`                   | Nein              | Die Verbindung zum Anbieter wurde unterbrochen. Möglicherweise hat der Anbieter die Anfrage bereits ausgeführt.                           |
-| 503            | `price_unknown`               | Nein              | Für die Route ist kein Preis festgelegt.                                                                                                  |
-| 503            | `dispatch_unavailable`        | Abhängig vom Fall | Die Konfiguration hat sich während der Anfrage geändert oder der Anbieterschlüssel konnte nicht gelesen werden.                           |
-| 503            | `settlement_pending`          | Nein              | Der Anbieter hat geantwortet, aber das Gateway konnte die Kosten nicht erfassen.                                                          |
-| 503            | `verification_failed`         | Ja                | Das Gateway kann seine Datenbank nicht verwenden oder wird gerade heruntergefahren.                                                       |
-| 504            | `timeout`                     | Abhängig vom Fall | Ein Zeitlimit wurde erreicht. Die Anfrage ist nur wiederholbar, wenn sie den Anbieter nicht erreicht hat.                                 |
-| Anbieterstatus | `credential_exhausted`        | Abhängig vom Fall | Das Konto beim Anbieter hat kein Guthaben, kein Kontingent oder kein Abonnement.                                                          |
-| Anbieterstatus | `upstream_failure`            | Abhängig vom Fall | Der Anbieter hat die Anfrage abgelehnt. Bei einem Status von 500 bis 599 ist sie wiederholbar.                                            |
+| Status         | Code                          | Wiederholbar      | Ursache                                                                                                                                            |
+| -------------- | ----------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400            | `invalid_request`             | Nein              | Unbekannter Pfad, unbekanntes Feld oder unbekannter Abfrageparameter, ungültiges JSON oder weder Modell noch Standardalias vorhanden.              |
+| 401            | `authentication`              | Nein              | Virtueller Schlüssel fehlt, ist unbekannt, abgelaufen oder widerrufen, oder der Lauf ist falsch oder wurde gestoppt.                               |
+| 402            | `budget_exhausted`            | Nein              | Ein Budget, eine Anfrage-Obergrenze oder eine Token-Obergrenze ist ausgeschöpft.                                                                   |
+| 403            | `permission_denied`           | Nein              | Eine Inhalts- oder Toolregel hat die Anfrage blockiert, der Eigentümer des Schlüssels hat den Zugriff verloren oder der Header ist nicht zulässig. |
+| 403            | `policy_denied`               | Nein              | Eine Inhalts- oder Toolregel hat die Antwort blockiert.                                                                                            |
+| 404            | `resource_unavailable`        | Nein              | Datei, Batch, Video oder Antwort ist unbekannt, abgelaufen oder einem anderen Schlüssel zugeordnet.                                                |
+| 409            | `idempotency_conflict`        | Nein              | Der `Idempotency-Key` wurde für eine andere Anfrage verwendet.                                                                                     |
+| 409            | `unavailable`, `uncertain`    | Nein              | Eine Anfrage mit diesem `Idempotency-Key` ist beendet, und ihr Ergebnis ist nicht verfügbar.                                                       |
+| 413            | `payload_too_large`           | Nein              | Der Anfragetext ist größer als 64 MiB.                                                                                                             |
+| 422            | `no_eligible_route`           | Nein              | Keine Route kann die Anfrage verarbeiten. [Simulieren Sie die Anfrage](/de/guide/gateway/routing#simulate), um den Grund zu erfahren.              |
+| 429            | `rate_limit`                  | Ja                | Ein Limit für Anfragen oder Tokens pro Minute beim Gateway oder beim Anbieter wurde erreicht.                                                      |
+| 429            | `capacity`                    | Ja                | Alle Plätze für gleichzeitige Anfragen sind belegt.                                                                                                |
+| 429            | `queue_full`, `queue_expired` | Ja                | Die Warteschlange ist voll oder die Anfrage hat zu lange gewartet.                                                                                 |
+| 499            | `cancelled`                   | Nein              | Jemand hat den Lauf gestoppt oder der Client hat die Verbindung getrennt.                                                                          |
+| 502            | `uncertain`                   | Nein              | Die Verbindung zum Anbieter wurde unterbrochen. Möglicherweise hat der Anbieter die Arbeit bereits erledigt.                                       |
+| 503            | `price_unknown`               | Nein              | Für die Route ist kein Preis festgelegt.                                                                                                           |
+| 503            | `dispatch_unavailable`        | Abhängig vom Fall | Die Konfiguration hat sich während der Anfrage geändert oder der Anbieterschlüssel konnte nicht gelesen werden.                                    |
+| 503            | `settlement_pending`          | Nein              | Der Anbieter hat geantwortet, aber das Gateway konnte die Kosten nicht erfassen.                                                                   |
+| 503            | `verification_failed`         | Ja                | Das Gateway kann seine Datenbank nicht verwenden oder wird gerade heruntergefahren.                                                                |
+| 504            | `timeout`                     | Abhängig vom Fall | Ein Zeitlimit wurde erreicht. Die Anfrage ist nur wiederholbar, wenn sie den Anbieter nicht erreicht hat.                                          |
+| Anbieterstatus | `credential_exhausted`        | Abhängig vom Fall | Das Konto beim Anbieter hat kein Guthaben, kein Kontingent oder kein Abonnement.                                                                   |
+| Anbieterstatus | `upstream_failure`            | Abhängig vom Fall | Der Anbieter hat die Anfrage abgelehnt. Bei einem Status von 500 bis 599 ist sie wiederholbar.                                                     |
 
 Nach dem Start eines Streams kann das Gateway den Status nicht mehr ändern. Tritt danach ein Fehler beim Anbieter auf, endet der Stream ohne sein reguläres Abschlussereignis.
 
@@ -116,26 +116,26 @@ Nach dem Start eines Streams kann das Gateway den Status nicht mehr ändern. Tri
 
 Senden Sie für jede logische Anfrage einen eindeutigen `Idempotency-Key`. Das Gateway sendet die Anfrage dann nur einmal an einen Anbieter.
 
-| Zweite Anfrage mit demselben Schlüssel                    | Antwort                                                                                                     |
-| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Die erste Anfrage ist aktiv                               | 202 mit `{"status":"pending","request_id":"<id>"}`                                                          |
-| Die erste Anfrage wurde beendet                           | 409 `unavailable`. Mit dem [Ergebniscache](/de/guide/gateway/configuration#cache) die gespeicherte Antwort. |
-| Die erste Anfrage hat einen Batch oder ein Video erstellt | Die ID des Batches oder Videos.                                                                             |
-| Der Ausgang der ersten Anfrage ist ungewiss               | 409 `uncertain`                                                                                             |
-| Die Anfrage unterscheidet sich                            | 409 `idempotency_conflict`                                                                                  |
+| Zweite Anfrage mit demselben Schlüssel                    | Antwort                                                                                                      |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Die erste Anfrage ist aktiv                               | 202 mit `{"status":"pending","request_id":"<id>"}`                                                           |
+| Die erste Anfrage ist beendet                             | 409 `unavailable`. Mit dem [Ergebnis-Cache](/de/guide/gateway/configuration#cache) die gespeicherte Antwort. |
+| Die erste Anfrage hat einen Batch oder ein Video erstellt | Die ID des Batches oder Videos.                                                                              |
+| Der Ausgang der ersten Anfrage ist ungewiss               | 409 `uncertain`                                                                                              |
+| Die Anfrage unterscheidet sich                            | 409 `idempotency_conflict`                                                                                   |
 
-Der Header `X-Request-ID` der zweiten Antwort enthält die ID der ersten Anfrage, außer bei einem Konflikt. Das Gateway bewahrt den Schlüssel nach dem Ende der Anfrage 24 Stunden lang auf. Bei ungewissem Ausgang bleibt der Schlüssel erhalten, bis Sie die [Anfrage abrechnen](/de/guide/gateway/usage#settle). Der Schlüssel gilt auch für abgelehnte Anbieteraufrufe. Verwenden Sie daher für einen neuen Versuch einen neuen Schlüssel.
+Der Header `X-Request-ID` der zweiten Antwort enthält die ID der ersten Anfrage, außer bei einem Konflikt. Das Gateway bewahrt den Schlüssel nach dem Ende der Anfrage 24 Stunden lang auf. Bei ungewissem Ausgang bleibt der Schlüssel erhalten, bis Sie die [Anfrage abrechnen](/de/guide/gateway/usage#settle). Der Schlüssel gilt auch für abgelehnte Anbieteraufrufe, verwenden Sie daher für einen neuen Versuch einen neuen Schlüssel.
 
 ## Dateien, Batches, Videos und gespeicherte Antworten {#resources}
 
-Der Anbieter speichert diese Objekte. Das Gateway ersetzt die IDs des Anbieters durch eigene IDs und akzeptiert sie nur in Verbindung mit demselben virtuellen Schlüssel.
+Der Anbieter speichert diese Objekte. Das Gateway ersetzt die IDs des Anbieters durch eigene IDs und akzeptiert sie nur von demselben virtuellen Schlüssel.
 
 - Verwenden Sie die vom Gateway zurückgegebene ID auch in Feldern wie `previous_response_id` und `input_file_id`.
 - Alle späteren Anfragen gehen an dasselbe Anbieterkonto. Sorgen Sie dafür, dass dieser Anbieterschlüssel und diese Route verfügbar bleiben.
 - Das Gateway kann ein vom Anbieter gelöschtes Objekt nicht wiederherstellen. Mit `ResourceSeconds` in der Konfiguration des Arbeitsbereichs lässt sich die Zugriffsdauer verkürzen.
 - Eine Liste zeigt nur die Objekte des virtuellen Schlüssels an. Auch eine leere Seite kann `"has_more": true` enthalten. Fahren Sie dann mit der `last_id` dieser Seite fort.
-- Anfragen mit Vektorspeichern, Konversationen oder Containern des Anbieters werden mit dem Status 404 abgelehnt.
-- Das Gateway kann die Videoerstellung bei OpenRouter nicht abbrechen. `video.cancel` erfasst lediglich Ihre Abbruchanfrage und der Anbieter kann weiterhin Kosten berechnen.
+- Anfragen mit Vektorspeichern, Konversationen oder Containern des Anbieters lehnt das Gateway mit dem Status 404 ab.
+- Das Gateway kann die Videoerstellung bei OpenRouter nicht abbrechen. `video.cancel` erfasst nur Ihre Anfrage, und der Anbieter kann Ihnen trotzdem Kosten berechnen.
 
 ## Limits {#limits}
 
@@ -153,9 +153,9 @@ Auch Streams und Realtime-Sitzungen enden beim Erreichen des Zeitlimits. Erhöhe
 
 ## Realtime
 
-Öffnen Sie eine WebSocket-Verbindung zu `/v1/realtime?model=<alias>`. Browser-Clients, die das Subprotokoll `openai-insecure-api-key.<virtual-key>` verwenden, funktionieren ebenfalls. Die Route benötigt die Funktion `streaming` und einen echten Anbieter. Das Gateway überträgt eine Sitzung nicht an einen anderen Anbieter.
+Öffnen Sie eine WebSocket-Verbindung zu `/v1/realtime?model=<alias>`. Browser-Clients, die das Subprotokoll `openai-insecure-api-key.<virtual-key>` verwenden, funktionieren ebenfalls. Die Route benötigt die Funktion `streaming` und einen echten Anbieter. Das Gateway verschiebt eine Sitzung nicht zu einem anderen Anbieter.
 
 ## Nächste Schritte
 
-- [Eine Anwendung verbinden](/de/guide/gateway/applications) zeigt SDK-Beispiele.
+- [Eine Anwendung verbinden](/de/guide/gateway/applications) enthält SDK-Beispiele.
 - [Fehlerbehebung](/de/guide/gateway/troubleshooting) listet Ursachen und Lösungen auf.

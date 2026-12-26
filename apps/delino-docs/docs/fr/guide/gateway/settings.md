@@ -23,7 +23,7 @@ Les paramètres d’un espace de travail, tels que les alias et les budgets, ne 
 | `MODELS_DEV_URL`                               | `https://models.dev/api.json` | Source du [catalogue de modèles](/fr/guide/gateway/providers#models) quotidien. Indiquez l’URL HTTPS d’un miroir, ou `off` pour arrêter le téléchargement.     |
 | `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | Désactivé                     | Connexion à [Gateway Cloud](/fr/guide/gateway/cloud#hybrid). Définissez les trois variables.                                                                   |
 
-Les durées de conservation sont exprimées au format Go avec les unités `h`, `m` et `s`, par exemple `720h`. Les jours ne sont pas une unité prise en charge. La passerelle conserve les requêtes actives et celles dont le règlement est en attente au-delà de ces durées.
+Les durées de conservation sont exprimées au format Go avec les unités `h`, `m` et `s`, par exemple `720h`. Les jours ne sont pas une unité prise en charge. La passerelle conserve les requêtes actives et celles qui ne sont pas régularisées au-delà de ces durées.
 
 `bootstrap` utilise uniquement `DATABASE_URL` et `MASTER_KEY`.
 

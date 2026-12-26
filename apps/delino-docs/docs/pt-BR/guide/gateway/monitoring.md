@@ -4,7 +4,7 @@ O gateway registra como processou cada solicitação, a integridade de cada mode
 
 ## Examinar uma solicitação
 
-No console, abra **Solicitações**. A lista tem os filtros **Todas**, **Com falha**, **Pendentes de acerto** e **Em cache**. Selecione uma solicitação para ver as tentativas. Para abrir uma solicitação a partir do log de um aplicativo, selecione **Buscar por ID** e insira o valor de `X-Request-ID`.
+No console, abra **Requisições**. A lista tem os filtros **Todos**, **Falhou**, **Não liquidada** e **Em cache**. Selecione uma solicitação para ver as tentativas. Para abrir uma solicitação a partir do log de um aplicativo, selecione **Buscar por ID** e insira o valor de `X-Request-ID`.
 
 Com a CLI:
 
@@ -13,26 +13,26 @@ printf '%s\n' '{"ID":"<request-id>"}' |
   delino-gateway rpc request.get --input - --json
 ```
 
-| Campo                        | Significado                                                                                 |
-| ---------------------------- | ------------------------------------------------------------------------------------------- |
-| `Alias`, `Provider`, `Model` | O nome solicitado e a rota selecionada.                                                     |
-| `Status`                     | Consulte a próxima tabela.                                                                  |
-| `Attempts`                   | Cada tentativa com a chave do provedor, o status, o código, a duração e o próximo provedor. |
-| `Attempts[].Reason`          | Por que a rota foi selecionada: `eligible`, `session` ou o nome de uma regra de roteamento. |
-| `Events`                     | Regras de conteúdo e de ferramentas que mascararam ou bloquearam algo.                      |
-| `Estimated`, `MicroUSD`      | A estimativa de custo e o custo apurado, em micro-USD.                                      |
-| `FirstMS`, `DurationMS`      | Tempo até a primeira saída e tempo total.                                                   |
-| `Hit`, `Shadow`, `Mock`      | A resposta veio do cache, a solicitação é uma cópia espelho ou o provedor é simulado.       |
+| Campo                        | Significado                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `Alias`, `Provider`, `Model` | O nome solicitado e a rota selecionada.                                                                 |
+| `Status`                     | Consulte a próxima tabela.                                                                              |
+| `Attempts`                   | Cada tentativa com a chave do provedor, o status, o código, a duração e o próximo provedor.             |
+| `Attempts[].Reason`          | Por que a rota foi selecionada: `eligible`, `session` ou o nome de uma regra de roteamento.             |
+| `Events`                     | Regras de conteúdo e de ferramentas que mascararam ou bloquearam algo.                                  |
+| `Estimated`, `MicroUSD`      | A estimativa de custo e o custo liquidado, em micro-USD.                                                |
+| `FirstMS`, `DurationMS`      | Tempo até a primeira saída e tempo total.                                                               |
+| `Hit`, `Shadow`, `Mock`      | Indica se a resposta veio do cache, se a solicitação é uma cópia espelhada ou se o provedor é simulado. |
 
-| Status                 | Significado                                                                     |
-| ---------------------- | ------------------------------------------------------------------------------- |
-| `queued`, `running`    | A solicitação aguarda capacidade disponível ou está ativa.                      |
-| `completed`            | O provedor respondeu.                                                           |
-| `failed`               | Todas as tentativas permitidas falharam.                                        |
-| `denied`               | O gateway recusou a solicitação. Nenhum provedor a recebeu.                     |
-| `cancelled`, `expired` | A solicitação saiu da fila sem nenhuma tentativa.                               |
-| `uncertain`            | O resultado é desconhecido. [Faça o acerto](/pt-BR/guide/gateway/usage#settle). |
-| `reconciled`           | Alguém fez o acerto de uma solicitação com resultado incerto.                   |
+| Status                 | Significado                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| `queued`, `running`    | A solicitação aguarda capacidade disponível ou está ativa.                              |
+| `completed`            | O provedor respondeu.                                                                   |
+| `failed`               | Todas as tentativas permitidas falharam.                                                |
+| `denied`               | O gateway recusou a solicitação. Nenhum provedor a recebeu.                             |
+| `cancelled`, `expired` | A solicitação saiu da fila sem nenhuma tentativa.                                       |
+| `uncertain`            | O resultado é desconhecido. [Liquide a solicitação](/pt-BR/guide/gateway/usage#settle). |
+| `reconciled`           | Alguém liquidou uma solicitação de resultado incerto.                                   |
 
 Uma solicitação recusada não mostra o motivo da recusa para cada rota. [Simule](/pt-BR/guide/gateway/routing#simulate) a mesma solicitação para ver o motivo. Uma solicitação com uma chave virtual desconhecida ou um formato inválido não aparece na lista.
 
@@ -48,7 +48,7 @@ Abra **Integridade**. A aba **Integridade do serviço** mostra uma linha para ca
 
 Somente erros de servidor, interrupções de conexão e tempos limite excedidos contam como falhas aqui. Solicitações recusadas e problemas com a chave do provedor não contam.
 
-Esta página descreve solicitações reais. A decisão de interromper o uso de uma rota segue outras regras: consulte [Integridade e recuperação](/pt-BR/guide/gateway/routing#health). A página **Provedores** mostra esse estado.
+Esta página descreve solicitações reais. A decisão de interromper o uso de uma rota segue outras regras. Consulte [Integridade e recuperação](/pt-BR/guide/gateway/routing#health). A página **Provedores** mostra esse estado.
 
 ## Enviar alertas para um webhook {#alerts}
 
@@ -107,11 +107,11 @@ O gateway envia uma solicitação HTTPS `POST` com um corpo em JSON:
 }
 ```
 
-- `X-Delino-Gateway-Signature` contém `sha256=` seguido do HMAC-SHA256 em hexadecimal do corpo bruto, calculado com o segredo do webhook. Compare a assinatura antes de usar o corpo.
+- `X-Delino-Gateway-Signature` contém `sha256=` seguido do HMAC-SHA256 em hexadecimal do corpo bruto, calculado com o segredo do webhook. Verifique esse valor antes de usar o corpo.
 - `X-Delino-Gateway-Event-ID` tem o mesmo valor de `ID`. O gateway pode enviar um evento mais de uma vez, portanto, ignore os IDs que você já processou.
 - Responda com um código de status de 200 a 299 em até 10 segundos. O gateway não segue redirecionamentos.
 
-Se uma entrega falhar, o gateway aguarda 1 segundo, depois 2 segundos, depois 4 segundos e assim por diante. Após `MaxAttempts` tentativas, ele retém o evento. Para enviá-lo novamente com o mesmo ID, abra **Regras de alerta e webhooks** em **Integridade** e selecione **Tentar novamente por ID do evento** ou use `monitor.replay` com o `ID`.
+Se uma entrega falhar, o gateway tenta novamente após 1 segundo, depois 2, depois 4 segundos e assim por diante. Após `MaxAttempts` tentativas, ele retém o evento. Para enviá-lo novamente com o mesmo ID, abra **Regras de alerta e Webhooks** em **Integridade** e selecione **Reenviar por ID do evento** ou use `monitor.replay` com o `ID`.
 
 ### Registrar alertas sem um webhook {#recorded-alerts}
 

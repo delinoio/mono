@@ -7,10 +7,10 @@ El documento no contiene secretos. Las claves de proveedor y las claves virtuale
 ## Cambiar la configuración en la consola
 
 1. Abre **Configuración**. La tarjeta **YAML declarativo del espacio de trabajo** muestra el documento actual. Selecciona **Copiar YAML** y modifica el texto en tu editor.
-2. Selecciona **Vista previa de YAML**, pega el texto y vuelve a seleccionar **Vista previa de YAML**. La puerta de enlace comprueba el documento y enumera las rutas modificadas.
-3. Revisa cada ruta. A continuación, selecciona **Aplicar revisión**.
+2. Selecciona **Previsualizar YAML**, pega el texto y vuelve a seleccionar **Previsualizar YAML**. La puerta de enlace comprueba el documento y enumera las rutas modificadas.
+3. Revisa todas las rutas y, a continuación, selecciona **Aplicar revisión**.
 
-Para aplicar una revisión y para revertirla, necesitas los permisos `manage` y `manage_keys`.
+Para aplicar o revertir una revisión, necesitas los permisos `manage` y `manage_keys`.
 
 **Advertencia:** El YAML sustituye la configuración completa. Se eliminará cualquier proveedor o alias que no figure en el texto.
 
@@ -80,8 +80,8 @@ Queue:
 El documento debe cumplir estas reglas:
 
 - Debe ser una única asignación YAML de hasta 1 MiB, sin anclas, alias, etiquetas personalizadas ni nombres duplicados.
-- El campo `Name` de un proveedor o alias debe coincidir con su clave.
-- Se rechazan los campos desconocidos y aquellos cuyos nombres corresponden a secretos, como `api_key`.
+- El campo `Name` de un proveedor o alias debe coincidir con su clave en el documento.
+- Se rechazan los campos desconocidos y los que tienen nombre de secreto, como `api_key`.
 - No puedes eliminar un proveedor que tenga una clave de proveedor ni cambiar su `BaseURL`. Primero, revoca la clave.
 
 ## Ajustes del espacio de trabajo {#settings}
@@ -95,8 +95,8 @@ El documento debe cumplir estas reglas:
 | `Policy`                       | Ninguna              | [Política](/es/guide/gateway/policies) del espacio de trabajo.                                                                                    |
 | `Keys`, `Customers`            | Ninguna              | Políticas por ID de clave virtual y por ID de cliente.                                                                                            |
 | `Queue`                        | Desactivada          | [Cola](/es/guide/gateway/policies#queue) para solicitudes que superan el límite de concurrencia.                                                  |
-| `Health.Failures`              | 3                    | Fallos consecutivos que hacen que un modelo se considere [no disponible](/es/guide/gateway/routing#health).                                       |
-| `Health.Recoveries`            | 1                    | Éxitos consecutivos que hacen que vuelva a considerarse disponible.                                                                               |
+| `Health.Failures`              | 3                    | Fallos consecutivos que hacen que un modelo se considere [en mal estado](/es/guide/gateway/routing#health).                                       |
+| `Health.Recoveries`            | 1                    | Éxitos consecutivos que hacen que vuelva a considerarse en buen estado.                                                                           |
 | `Health.ProbeInterval`         | 0 (desactivado)      | Tiempo entre comprobaciones, en nanosegundos.                                                                                                     |
 | `Health.KeyCooldown`           | 1 minuto             | Tiempo base de bloqueo de una [clave de proveedor bloqueada](/es/guide/gateway/routing#blocked-keys), en nanosegundos.                            |
 | `TimeoutSeconds`               | 120                  | Tiempo límite de una solicitud, incluidos todos sus intentos. Cada ruta también tiene [su propio límite](/es/guide/gateway/inference-api#limits). |
@@ -104,16 +104,16 @@ El documento debe cumplir estas reglas:
 | `IdleSeconds`                  | 0 (desactivado)      | Tiempo máximo entre dos salidas de una transmisión.                                                                                               |
 | `StoreResults`, `CacheSeconds` | Desactivada          | [Caché de resultados](#cache).                                                                                                                    |
 | `ResourceSeconds`              | 0 (desactivado)      | Tiempo máximo de acceso a [archivos, lotes, vídeos y respuestas almacenadas](/es/guide/gateway/inference-api#resources).                          |
-| `ShadowAlias`, `ShadowPercent` | Desactivado          | [Tráfico en la sombra](#shadow).                                                                                                                  |
+| `ShadowAlias`, `ShadowPercent` | Desactivado          | [Tráfico en sombra](#shadow).                                                                                                                     |
 | `AllowUnknownPrice`            | `false`              | Permite rutas sin precio. Los presupuestos no pueden contabilizar estas solicitudes hasta que [las liquides](/es/guide/gateway/usage#settle).     |
 
-La consola y la CLI no ofrecen ninguna otra función para configurar `DefaultAlias`, `Queue`, `Health`, los límites de tiempo, la caché y el tráfico en la sombra. Configúralos en este documento.
+La consola y la CLI no ofrecen ninguna otra forma de configurar `DefaultAlias`, `Queue`, `Health`, los límites de tiempo, la caché y el tráfico en sombra. Configúralos en este documento.
 
 ## Historial y reversión {#rollback}
 
-Tanto `config.apply` como una reversión añaden una revisión. Los cambios realizados con los formularios de la consola o con acciones como `alias.set` no añaden una revisión. Si necesitas un historial completo, realiza todos los cambios mediante el documento.
+Tanto `config.apply` como una reversión añaden una revisión. Los cambios hechos con los formularios de la consola o con acciones como `alias.set` no la añaden. Si necesitas un historial completo, realiza todos los cambios mediante el documento.
 
-En la consola, abre la pestaña **Revisiones y reversión**, selecciona **Vista previa de la reversión** en la fila de una revisión, revisa los cambios y selecciona **Revertir configuración**. Con la CLI:
+En la consola, abre la pestaña **Revisiones y reversión**, selecciona **Previsualizar reversión** en la fila de una revisión, revisa los cambios y selecciona **Revertir configuración**. Con la CLI:
 
 ```bash
 delino-gateway rpc config.history --json | jq '.[] | {Version, AppliedAt}'
@@ -150,28 +150,28 @@ La caché puede responder a una solicitud idéntica sin llamar al proveedor. Est
 
 Una respuesta solo se almacena si se cumplen todas estas condiciones:
 
-- La operación es `/v1/chat/completions` o `/v1/embeddings`, sin transmisión en tiempo real.
-- La solicitud se ha completado correctamente y no es una solicitud en la sombra.
+- La operación es `/v1/chat/completions` o `/v1/embeddings`, sin transmisión en continuo.
+- La solicitud se ha completado correctamente y no es una solicitud en sombra.
 
-Para que haya una coincidencia en la caché, deben ser los mismos el cuerpo, la clave virtual, el cliente, la ejecución, las etiquetas y la ruta, y la configuración no debe haber cambiado. La respuesta incluye la cabecera `X-Delino-Gateway-Cache: hit`. No tiene coste, pero cuenta como una solicitud a efectos de los límites.
+Para que se use la caché, deben ser los mismos el cuerpo, la clave virtual, el cliente, la ejecución, las etiquetas y la ruta, y la configuración no debe haber cambiado. La respuesta incluye el encabezado `X-Delino-Gateway-Cache: hit`. No tiene coste, pero cuenta como una solicitud a efectos de los límites.
 
 Cada cambio de configuración vacía la caché. Para vaciarla manualmente, selecciona **Vaciar caché** en **Políticas** o usa `cache.invalidate`.
 
-## Tráfico en la sombra {#shadow}
+## Tráfico en sombra {#shadow}
 
-El tráfico en la sombra envía una copia de algunas solicitudes a un segundo alias para comparar modelos con entradas reales. La aplicación solo recibe la respuesta del primer alias.
+El tráfico en sombra envía una copia de algunas solicitudes a un segundo alias para comparar modelos con entradas reales. La aplicación solo recibe la respuesta del primer alias.
 
 ```yaml
 ShadowAlias: candidate
 ShadowPercent: 5
 ```
 
-**Advertencia:** Las solicitudes en la sombra son solicitudes reales. El proveedor cobra por ellas y cuentan para los límites de la clave virtual y del espacio de trabajo. El segundo proveedor ve las entradas de tus usuarios.
+**Advertencia:** Las solicitudes en sombra son solicitudes reales. El proveedor cobra por ellas y cuentan para los límites de la clave virtual y del espacio de trabajo. El segundo proveedor ve las entradas de tus usuarios.
 
 La puerta de enlace solo copia los chats de texto enviados a `/v1/chat/completions` sin herramientas, imágenes, búsquedas web ni respuestas almacenadas. Ambos alias deben ser reales o ambos deben ser simulados.
 
-Para comparar los resultados, abre **Solicitudes** y, a continuación, **Comparación de tráfico en la sombra**, o usa `shadow.compare` con las horas opcionales `From` y `To`. El resultado incluye el número de solicitudes, la tasa de éxito, la duración media, los tokens y el coste de ambos grupos. No evalúa la calidad de las respuestas y las respuestas en la sombra no se almacenan.
+Para comparar los resultados, abre **Solicitudes** y, a continuación, **Comparación en sombra**, o usa `shadow.compare` con las horas opcionales `From` y `To`. El resultado incluye el número de solicitudes, la tasa de éxito, la duración media, los tokens y el coste de ambos grupos. No evalúa la calidad de las respuestas y las respuestas en sombra no se almacenan.
 
 ## Próximos pasos
 
-- [Copia de seguridad y actualización](/es/guide/gateway/backup-upgrade) guarda la configuración junto con los datos de uso.
+- [Copias de seguridad y actualización](/es/guide/gateway/backup-upgrade) explica cómo guardar la configuración junto con los datos de uso.

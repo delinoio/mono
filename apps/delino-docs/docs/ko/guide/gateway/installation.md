@@ -2,15 +2,15 @@
 
 서버, 웹 콘솔, 명령줄 도구가 모두 포함된 실행 파일 하나를 설치합니다. Linux 압축 파일, 컨테이너 이미지 또는 소스 코드를 사용할 수 있습니다.
 
-Docker는 있지만 PostgreSQL 서버가 없다면 [Docker Compose](/ko/guide/gateway/docker-compose)를 대신 사용하세요. 데이터베이스와 설치 키가 자동으로 생성됩니다.
+Docker는 있지만 PostgreSQL 서버가 없다면 대신 [Docker Compose](/ko/guide/gateway/docker-compose)를 사용하세요. 데이터베이스와 설치 키를 자동으로 만들어 줍니다.
 
 ## 시작하기 전에
 
 다음 항목이 필요합니다.
 
-- `amd64` 또는 `arm64` 프로세서가 탑재된 Linux 호스트 또는 Linux 컨테이너를 실행할 수 있는 시스템.
-- 게이트웨이 전용 PostgreSQL 데이터베이스와 해당 데이터베이스에서 테이블을 생성할 수 있는 데이터베이스 역할.
-- 설치 키를 생성하는 데 필요한 `openssl`.
+- `amd64` 또는 `arm64` 프로세서를 쓰는 Linux 호스트 또는 Linux 컨테이너를 실행할 수 있는 시스템.
+- 게이트웨이 전용 PostgreSQL 데이터베이스와 해당 데이터베이스에서 테이블을 만들 수 있는 데이터베이스 역할.
+- 설치 키를 만들 때 쓰는 `openssl`.
 
 Delino 계정은 필요하지 않습니다.
 
@@ -37,7 +37,7 @@ Delino 계정은 필요하지 않습니다.
    delino-gateway version
    ```
 
-압축 파일에는 `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES`도 포함되어 있습니다. 실행 파일을 다른 사람에게 배포할 때는 이 파일들도 함께 제공하세요.
+압축 파일에는 `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES`도 포함되어 있습니다. 실행 파일을 다른 사람에게 배포할 때는 이 파일들도 함께 전달하세요.
 
 ## 컨테이너 이미지 사용
 
@@ -72,19 +72,19 @@ Go 실행 파일 디렉터리를 `PATH`에 추가하세요. `go env GOPATH`는 �
 
 ## 설치 키 생성 {#master-key}
 
-게이트웨이는 설치 키라는 단일 키로 저장된 상태를 암호화합니다. 설치할 때마다 키를 한 번만 생성하세요.
+게이트웨이는 저장하는 상태를 설치 키 하나로 암호화합니다. 설치 환경마다 한 번만 만드세요.
 
 ```sh
 openssl rand -base64 32
 ```
 
-이 값을 비밀 관리 도구에 저장하고 모든 게이트웨이 프로세스에 `MASTER_KEY`로 전달하세요.
+이 값을 시크릿 관리자에 저장하고 모든 게이트웨이 프로세스에 `MASTER_KEY`로 전달하세요.
 
-**경고:** 설치 키를 분실하면 누구도 저장된 상태를 읽을 수 없습니다. 게이트웨이는 기존 설치의 키를 교체할 수 없습니다.
+**경고:** 설치 키를 분실하면 아무도 저장된 상태를 읽을 수 없습니다. 게이트웨이는 기존 설치의 키를 교체할 수 없습니다.
 
 ## 소유자 생성 {#bootstrap}
 
-1. 비밀 관리 도구에서 데이터베이스 URL과 설치 키를 가져와 환경 변수로 전달합니다. Bash에서 직접 입력하려면 다음 명령을 사용하세요.
+1. 시크릿 관리자에서 데이터베이스 URL과 설치 키를 가져와 환경 변수로 전달합니다. Bash에서 직접 입력하려면 다음 명령을 사용하세요.
 
    ```bash
    read -rs -p 'Database URL: ' DATABASE_URL
@@ -94,7 +94,7 @@ openssl rand -base64 32
 
    데이터베이스 URL의 형식은 `postgres://<user>:<password>@<host>:5432/<database>?sslmode=verify-full`입니다. 동일한 호스트에 있는 데이터베이스에서 TLS를 사용하지 않는 경우 `sslmode=disable`을 사용하세요.
 
-2. 소유자를 생성합니다. 비밀번호 길이는 12~1024바이트여야 합니다.
+2. 소유자를 생성합니다. 비밀번호는 12~1024바이트여야 합니다.
 
    ```bash
    read -rs -p 'Owner password: ' password
@@ -102,7 +102,7 @@ openssl rand -base64 32
    unset password
    ```
 
-   컨테이너 이미지를 사용하는 경우 파이프를 통해 동일한 이미지에 비밀번호를 전달합니다.
+   컨테이너 이미지를 사용한다면 같은 이미지에 비밀번호를 파이프로 전달합니다.
 
    ```bash
    read -rs -p 'Owner password: ' password
@@ -112,9 +112,9 @@ openssl rand -base64 32
    unset password
    ```
 
-이 명령은 테이블과 소유자 계정을 생성하고, 이름이 모두 `Default`인 조직, 팀, 워크스페이스를 생성합니다. 또한 인증 정보인 개인 세션을 출력합니다. 위 예제에서는 이 출력을 버립니다.
+이 명령은 테이블, 소유자 계정, 그리고 이름이 모두 `Default`인 조직, 팀, 워크스페이스를 만듭니다. 자격 증명에 해당하는 개인 세션도 출력합니다. 위 예제에서는 이 출력을 버립니다.
 
-`bootstrap`은 데이터베이스마다 한 번만 실행할 수 있습니다. 두 번째로 실행하면 `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login` 메시지와 함께 실패합니다.
+`bootstrap`은 데이터베이스마다 한 번만 실행할 수 있습니다. 다시 실행하면 `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login` 메시지와 함께 실패합니다.
 
 ## 서버 시작
 
@@ -133,9 +133,9 @@ docker run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL -e MASTER_KEY \
 
 컨테이너 내부에서 `localhost`는 컨테이너 자체를 가리킵니다. 컨테이너에서 접근할 수 있는 데이터베이스 주소를 사용하세요.
 
-기본적으로 서버는 동일한 호스트에서 오는 연결만 허용합니다. 다른 호스트의 연결을 허용하기 전에 [배포](/ko/guide/gateway/deployment)를 읽어 보세요.
+기본적으로 서버는 같은 호스트에서 오는 연결만 허용합니다. 다른 호스트의 연결을 허용하기 전에 [배포](/ko/guide/gateway/deployment)를 읽어 보세요.
 
 ## 다음 단계
 
-- [빠른 시작](/ko/guide/gateway/quickstart)에서는 첫 번째 요청을 보내는 방법을 안내합니다.
+- [빠른 시작](/ko/guide/gateway/quickstart)에서는 첫 요청을 보내는 방법을 안내합니다.
 - [설정 참조](/ko/guide/gateway/settings)에는 모든 환경 변수가 나열되어 있습니다.

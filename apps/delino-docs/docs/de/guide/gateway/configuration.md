@@ -1,18 +1,18 @@
 # Arbeitsbereichskonfiguration
 
-Alle Anbieter, Aliase und Richtlinien eines Arbeitsbereichs sind in einem einzigen Konfigurationsdokument zusammengefasst. Sie können es als YAML exportieren, Änderungen vor dem Anwenden prüfen und zu einer früheren Revision zurückkehren. Einige Einstellungen sind nur in diesem Dokument verfügbar.
+Alle Anbieter, Aliasse und Richtlinien eines Arbeitsbereichs bilden zusammen ein Konfigurationsdokument. Sie können es als YAML exportieren, Änderungen vor dem Anwenden prüfen und zu einer früheren Revision zurückkehren. Einige Einstellungen sind nur in diesem Dokument verfügbar.
 
-Das Dokument enthält keine Geheimnisse. Anbieterschlüssel und virtuelle Schlüssel sind nicht darin enthalten.
+Das Dokument enthält keine Secrets. Anbieterschlüssel und virtuelle Schlüssel sind nicht darin enthalten.
 
 ## Konfiguration in der Konsole ändern
 
-1. Öffnen Sie **Konfiguration**. Die Karte **Deklarative Arbeitsbereichs-YAML** zeigt das aktuelle Dokument. Wählen Sie **YAML kopieren** und bearbeiten Sie den Text in Ihrem Editor.
+1. Öffnen Sie **Konfiguration**. Die Karte **Deklarative Workspace-YAML** zeigt das aktuelle Dokument. Wählen Sie **YAML kopieren** und bearbeiten Sie den Text in Ihrem Editor.
 2. Wählen Sie **YAML-Vorschau**, fügen Sie den Text ein und wählen Sie erneut **YAML-Vorschau**. Das Gateway prüft das Dokument und listet die geänderten Pfade auf.
 3. Prüfen Sie jeden Pfad. Wählen Sie dann **Revision anwenden**.
 
 Zum Anwenden und Zurücksetzen benötigen Sie die Berechtigungen `manage` und `manage_keys`.
 
-**Warnung:** Die YAML-Datei ersetzt die gesamte Konfiguration. Anbieter und Aliase, die nicht im Text enthalten sind, werden gelöscht.
+**Warnung:** Die YAML-Datei ersetzt die gesamte Konfiguration. Anbieter und Aliasse, die im Text fehlen, werden gelöscht.
 
 ## Konfiguration mit der CLI ändern
 
@@ -77,11 +77,11 @@ Queue:
   MaxWaitSeconds: 10
 ```
 
-Für das Dokument gelten folgende Regeln:
+Für das Dokument gelten diese Regeln:
 
-- Es besteht aus einer einzigen YAML-Zuordnung mit einer Größe von bis zu 1 MiB, ohne Anker, Aliase, benutzerdefinierte Tags oder doppelte Namen.
+- Es ist ein einziges YAML-Mapping von bis zu 1 MiB, ohne Anker, Aliasse, benutzerdefinierte Tags oder doppelte Namen.
 - Der Wert von `Name` eines Anbieters oder Alias muss mit seinem Schlüssel übereinstimmen.
-- Unbekannte Felder und Felder mit Namen für Geheimnisse wie `api_key` werden abgelehnt.
+- Unbekannte Felder und Felder, deren Name auf ein Secret hindeutet, wie `api_key`, werden abgelehnt.
 - Sie können einen Anbieter mit einem Anbieterschlüssel weder entfernen noch seine `BaseURL` ändern. Widerrufen Sie zuerst den Schlüssel.
 
 ## Einstellungen des Arbeitsbereichs {#settings}
@@ -89,7 +89,7 @@ Für das Dokument gelten folgende Regeln:
 | Einstellung                    | Standardwert | Bedeutung                                                                                                                                          |
 | ------------------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Providers`                    | Keine        | [Anbieter](/de/guide/gateway/providers#fields) nach Name.                                                                                          |
-| `Aliases`                      | Keine        | [Aliase](/de/guide/gateway/routing#route-fields) nach Name.                                                                                        |
+| `Aliases`                      | Keine        | [Aliasse](/de/guide/gateway/routing#route-fields) nach Name.                                                                                       |
 | `Pools`                        | Keine        | [Pools aus eigenen Konten](/de/guide/gateway/account-pools#pool) nach Name. Den Pool einer anderen Person können Sie weder hinzufügen noch ändern. |
 | `DefaultAlias`                 | Keiner       | Alias für Anfragen [ohne Modell](/de/guide/gateway/inference-api#model).                                                                           |
 | `Policy`                       | Keine        | [Richtlinie](/de/guide/gateway/policies) des Arbeitsbereichs.                                                                                      |
@@ -111,9 +111,9 @@ Die Konsole und die CLI bieten keine andere Möglichkeit, `DefaultAlias`, `Queue
 
 ## Verlauf und Zurücksetzen {#rollback}
 
-Sowohl `config.apply` als auch das Zurücksetzen fügen jeweils eine Revision hinzu. Änderungen über die Formulare der Konsole oder über Aktionen wie `alias.set` fügen keine Revision hinzu. Wenn Sie einen vollständigen Verlauf benötigen, nehmen Sie alle Änderungen über das Dokument vor.
+`config.apply` und das Zurücksetzen fügen jeweils eine Revision hinzu. Änderungen über die Formulare der Konsole oder über Aktionen wie `alias.set` tun das nicht. Wenn Sie einen vollständigen Verlauf benötigen, nehmen Sie alle Änderungen über das Dokument vor.
 
-Öffnen Sie in der Konsole die Registerkarte **Revisionen und Zurücksetzen**, wählen Sie in der Zeile einer Revision **Vorschau des Zurücksetzens**, prüfen Sie die Änderungen und wählen Sie **Konfiguration zurücksetzen**. Mit der CLI:
+Öffnen Sie in der Konsole die Registerkarte **Revisionen & Rollback**, wählen Sie in der Zeile einer Revision **Rollback-Vorschau**, prüfen Sie die Änderungen und wählen Sie **Konfiguration zurücksetzen**. Mit der CLI:
 
 ```bash
 delino-gateway rpc config.history --json | jq '.[] | {Version, AppliedAt}'
@@ -124,14 +124,14 @@ printf '%s\n' "$preview" | jq '{Version: 1, Confirmation}' |
   delino-gateway rpc config.rollback --input -
 ```
 
-Beim Zurücksetzen wird eine neue Revision mit dem alten Inhalt hinzugefügt. Das Zurücksetzen schlägt fehl, wenn der alte Inhalt nicht mehr mit den aktuellen Gegebenheiten vereinbar ist, etwa weil ein dafür benötigter Anbieterschlüssel widerrufen wurde.
+Beim Zurücksetzen wird eine neue Revision mit dem alten Inhalt hinzugefügt. Das Zurücksetzen schlägt fehl, wenn der alte Inhalt nicht mehr passt, etwa weil ein benötigter Anbieterschlüssel widerrufen wurde.
 
 ## Import aus LiteLLM {#litellm}
 
-Das Gateway kann die Modellliste einer LiteLLM-Konfiguration lesen und Routen vorschlagen. Dabei nimmt es keine Änderungen vor.
+Das Gateway kann die Modellliste einer LiteLLM-Konfiguration lesen und Routen vorschlagen. Dabei ändert es nichts.
 
-1. Erstellen Sie eine Kopie der LiteLLM-Datei und entfernen Sie die Geheimnisse.
-2. Öffnen Sie unter **Konfiguration** die Registerkarte **Import und Sicherungen** und wählen Sie **LiteLLM-Import prüfen**. Mit der CLI:
+1. Erstellen Sie eine Kopie der LiteLLM-Datei und entfernen Sie die Secrets.
+2. Öffnen Sie unter **Konfiguration** die Registerkarte **Import & Backups** und wählen Sie **LiteLLM-Import prüfen**. Mit der CLI:
 
    ```bash
    jq -Rs '{YAML: .}' < config.yaml |
@@ -139,7 +139,7 @@ Das Gateway kann die Modellliste einer LiteLLM-Konfiguration lesen und Routen vo
    ```
 
 3. Prüfen Sie `Routes` und `Warnings`. Der Import liest `model_name`, `model`, `api_base`, `custom_llm_provider` und `fallbacks`. Die übrigen Einstellungen werden aufgelistet, aber nicht konvertiert.
-4. Fügen Sie die Anbieter, die Anbieterschlüssel und die Preise hinzu. Verknüpfen Sie dann die Aliase.
+4. Fügen Sie die Anbieter, die Anbieterschlüssel und die Preise hinzu. Binden Sie dann die Aliasse.
 
 ## Ergebnis-Cache {#cache}
 
@@ -148,7 +148,7 @@ Der Cache kann eine identische Anfrage ohne Aufruf beim Anbieter beantworten. Er
 1. Legen Sie in der Arbeitsbereichskonfiguration `StoreResults: true` und einen positiven Wert für `CacheSeconds` fest.
 2. Legen Sie für jede Route, die den Cache verwenden darf, eine `Version` fest.
 
-Eine Antwort wird nur gespeichert, wenn alle folgenden Bedingungen erfüllt sind:
+Eine Antwort wird nur gespeichert, wenn beide folgenden Bedingungen erfüllt sind:
 
 - Die Operation ist `/v1/chat/completions` oder `/v1/embeddings`, jeweils ohne Streaming.
 - Die Anfrage war erfolgreich und ist keine Schattenanfrage.
@@ -168,10 +168,10 @@ ShadowPercent: 5
 
 **Warnung:** Schattenanfragen sind echte Anfragen. Der Anbieter stellt sie in Rechnung und sie werden auf die Limits des virtuellen Schlüssels und des Arbeitsbereichs angerechnet. Der zweite Anbieter sieht die Eingaben Ihrer Nutzer.
 
-Das Gateway kopiert nur Textchats an `/v1/chat/completions` ohne Tools, Bilder, Websuche oder gespeicherte Antworten. Beide Aliase müssen entweder echt oder Mock-Aliase sein.
+Das Gateway kopiert nur Textchats an `/v1/chat/completions` ohne Tools, Bilder, Websuche oder gespeicherte Antworten. Entweder müssen beide Aliasse echt oder beide Mock-Aliasse sein.
 
-Um die Ergebnisse zu vergleichen, öffnen Sie **Anfragen** und dann **Schattenvergleich** oder verwenden Sie `shadow.compare` mit den optionalen Zeitangaben `From` und `To`. Das Ergebnis enthält für beide Gruppen die Anzahl der Anfragen, die Erfolgsquote, die durchschnittliche Dauer, die Tokenanzahl und die Kosten. Die Qualität der Antworten wird nicht bewertet und die Schattenantworten werden nicht gespeichert.
+Um die Ergebnisse zu vergleichen, öffnen Sie **Anfragen** und dann **Shadow-Vergleich** oder verwenden Sie `shadow.compare` mit den optionalen Zeitangaben `From` und `To`. Das Ergebnis enthält für beide Gruppen die Anzahl der Anfragen, die Erfolgsquote, die durchschnittliche Dauer, die Tokenanzahl und die Kosten. Es bewertet nicht die Qualität der Antworten, und die Schattenantworten werden nicht gespeichert.
 
 ## Nächste Schritte
 
-- [Sicherung und Upgrade](/de/guide/gateway/backup-upgrade) beschreibt, wie Sie die Konfiguration zusammen mit den Nutzungsdaten sichern.
+- [Sicherung und Upgrade](/de/guide/gateway/backup-upgrade) erklärt, wie Sie die Konfiguration zusammen mit den Nutzungsdaten sichern.

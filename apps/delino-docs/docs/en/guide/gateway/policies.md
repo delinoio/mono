@@ -1,6 +1,6 @@
 # Policies and budgets
 
-A policy restricts requests. It can apply to the workspace, to one virtual key or to one customer. Every applicable policy must permit a request.
+A policy restricts requests. It can apply to the workspace, to one virtual key or to one customer. Every applicable policy must allow a request.
 
 To change a policy, you need the `manage` permission in the workspace.
 
@@ -11,10 +11,10 @@ For each request, the gateway checks these scopes:
 1. The workspace policy.
 2. The customer policy, if the request names a customer.
 3. The policy and the caps of the virtual key.
-4. The caps of the ephemeral key and of the agent run, if the request uses them.
-5. The limits of the provider and of the provider key that the route uses.
+4. The caps of the ephemeral key and the agent run, if the request uses them.
+5. The limits of the provider and the provider key that the route uses.
 
-Access lists intersect: a provider must be in every list that exists. Each scope has its own counters, and each limit applies separately. No policy can give more access than another policy permits.
+Access lists intersect, so a provider must be in every list that exists. Each scope has its own counters, and each limit applies separately. No policy can grant more access than another policy allows.
 
 ## Inspect the effective policy
 
@@ -27,15 +27,15 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
   delino-gateway rpc policy.get --input - --json
 ```
 
-`Inherited` lists the outer layers, `Direct` is the policy of the key, and `Effective` is the intersection of the access rules.
+`Inherited` lists the outer layers, `Direct` is the key's policy, and `Effective` is the intersection of the access rules.
 
 ## Replace a policy
 
-**Warning:** `policy.set` and the console replace the complete policy. A field that you omit has no restriction afterward. Read the current policy first.
+**Warning:** `policy.set` and the console replace the entire policy. A field that you omit is unrestricted afterward. Read the current policy first.
 
 In the console, select **Replace policy**. The **Guided** form starts with a budget of USD 1, 60 requests per minute and a concurrency of 5. It does not contain budget windows, token limits per minute or network rules. If the current policy has one of these, use **Advanced JSON** or the CLI.
 
-With the CLI, name the scope with `Key` or `Customer`. Without them, you replace the workspace policy.
+With the CLI, specify the scope with `Key` or `Customer`. Without either, you replace the workspace policy.
 
 ```bash
 printf '%s\n' '{
@@ -61,21 +61,21 @@ printf '%s\n' '{
 
 Zero or an omitted field means no limit.
 
-| Field         | Limit                                                                | Code of a refused request                       |
+| Field         | Limit                                                                | Code for refused requests                       |
 | ------------- | -------------------------------------------------------------------- | ----------------------------------------------- |
 | `RPM`         | Requests in the last 60 seconds.                                     | 429 `rate_limit`                                |
 | `TPM`         | Tokens in the last 60 seconds, with an estimate for active requests. | 429 `rate_limit`                                |
-| `Concurrency` | Active requests. A stream counts until its end.                      | 429 `capacity`, or the request [waits](#queue)  |
-| `Requests`    | Requests in the lifetime of the scope.                               | 402 `budget_exhausted`                          |
-| `Tokens`      | Tokens in the lifetime of the scope.                                 | 402 `budget_exhausted`                          |
-| `Budget`      | Cost in micro-USD in the lifetime of the scope.                      | 402 `budget_exhausted`                          |
+| `Concurrency` | Active requests. A stream counts until it ends.                      | 429 `capacity`, or the request [waits](#queue)  |
+| `Requests`    | Requests over the lifetime of the scope.                             | 402 `budget_exhausted`                          |
+| `Tokens`      | Tokens over the lifetime of the scope.                               | 402 `budget_exhausted`                          |
+| `Budget`      | Cost in micro-USD over the lifetime of the scope.                    | 402 `budget_exhausted`                          |
 | `Windows`     | [Budgets](#budgets) for a calendar period.                           | 402 `budget_exhausted` if the action is `block` |
 
-Amounts are in micro-USD: USD 1 is 1000000. The lifetime counters never reset. To permit more, increase the value.
+Amounts are in micro-USD: USD 1 is 1000000. The lifetime counters never reset. To allow more, increase the value.
 
 ## Calendar budgets {#budgets}
 
-A window is a budget that starts again for each period. A scope can have one window for each `Period`.
+A window is a budget that restarts each period. A scope can have one window for each `Period`.
 
 | Field        | Value                                                                                         |
 | ------------ | --------------------------------------------------------------------------------------------- |
@@ -83,14 +83,14 @@ A window is a budget that starts again for each period. A scope can have one win
 | `Amount`     | Budget in micro-USD. Here, zero is a budget of zero, not an unlimited budget.                 |
 | `Reset`      | Start time of the period, as `HH:MM` in 24-hour format.                                       |
 | `TimeZone`   | IANA time zone, such as `UTC` or `Asia/Seoul`.                                                |
-| `Action`     | `block` refuses requests. `warn` permits them and only records alerts.                        |
+| `Action`     | `block` refuses requests. `warn` allows them and only records alerts.                         |
 | `Thresholds` | Percentages from 1 to 100. An alert is recorded when the settled cost reaches the percentage. |
 
 ### How a budget is checked
 
-Before it sends a request, the gateway estimates the cost and reserves this amount. It refuses the request if the used, the reserved and the estimated cost together are higher than the budget. After the response, it replaces the reservation with the actual cost.
+Before it sends a request, the gateway estimates the cost and reserves that amount. It refuses the request if the used, reserved and estimated costs together exceed the budget. After the response, it replaces the reservation with the actual cost.
 
-- The estimate counts the input at 4 bytes per token, and up to 256 output tokens. An actual response can cost more, so the total can exceed the budget by the cost of the active requests. The next requests are then refused.
+- The estimate counts the input at 4 bytes per token and up to 256 output tokens. An actual response can cost more, so the total can exceed the budget by the cost of the active requests. After that, new requests are refused.
 - A request with an uncertain outcome keeps its reservation until you [settle it](/guide/gateway/usage#settle).
 - Mock requests cost nothing, but they count as requests.
 
@@ -100,18 +100,18 @@ To see the alerts, open **Health**, and then **Budget alerts**, or use `budget.a
 
 `Access` restricts the routes that a request can use. If no route remains, the request gets status 422 with the code `no_eligible_route`.
 
-| Field              | Meaning                                                                              |
-| ------------------ | ------------------------------------------------------------------------------------ |
-| `Providers`        | Permitted provider names.                                                            |
-| `Models`           | Permitted model IDs at the provider, not alias names.                                |
-| `Regions`          | Permitted values of the `Region` of a route.                                         |
-| `MaxRetentionDays` | Highest permitted `RetentionDays` of a route. A route without this value is refused. |
-| `LocalOnly`        | Permits only providers that are marked as local, and mock providers.                 |
-| `CIDRs`            | Permitted client networks, for example `["10.0.0.0/8"]`.                             |
+| Field              | Meaning                                                                             |
+| ------------------ | ----------------------------------------------------------------------------------- |
+| `Providers`        | Allowed provider names.                                                             |
+| `Models`           | Allowed model IDs at the provider, not alias names.                                 |
+| `Regions`          | Allowed values for a route's `Region`.                                              |
+| `MaxRetentionDays` | Highest allowed `RetentionDays` for a route. A route without this value is refused. |
+| `LocalOnly`        | Allows only providers that are marked as local, and mock providers.                 |
+| `CIDRs`            | Allowed client networks, for example `["10.0.0.0/8"]`.                              |
 
-An omitted list adds no restriction. An empty list permits nothing.
+An omitted list adds no restriction. An empty list allows nothing.
 
-`CIDRs` compares the address of the direct connection. The gateway does not read `X-Forwarded-For`. Behind a reverse proxy, every request has the address of the proxy, so filter client networks at the proxy.
+`CIDRs` compares the address of the direct connection. The gateway does not read `X-Forwarded-For`. Behind a reverse proxy, every request has the proxy's address, so filter client networks at the proxy.
 
 ```bash
 printf '%s\n' '{
@@ -122,7 +122,7 @@ printf '%s\n' '{
 
 ## Content and tool rules {#guard}
 
-`Guard` examines requests and responses.
+`Guard` inspects requests and responses.
 
 ```json
 {
@@ -136,18 +136,18 @@ printf '%s\n' '{
 }
 ```
 
-- `Pattern` is a regular expression in the Go syntax, up to 4096 bytes. It must not match an empty text. One policy can have 128 rules.
+- `Pattern` is a regular expression in Go syntax, up to 4096 bytes. It must not match empty text. One policy can have up to 128 rules.
 - `mask` replaces each match with `[REDACTED]`. `block` refuses the request with status 403.
-- `AllowNames` and `DenyNames` compare the name of a tool. `AllowTypes` and `DenyTypes` compare its type, such as `function`. The comparison is case-sensitive. An empty allowlist denies all tools.
-- The rules see the text of each JSON field. A match in a field such as `model`, `name` or an ID blocks the request also for a `mask` rule.
+- `AllowNames` and `DenyNames` match a tool's name, and `AllowTypes` and `DenyTypes` match its type, such as `function`. Matching is case-sensitive. An empty allowlist denies all tools.
+- The rules check the text of every JSON field. A match in a field such as `model`, `name` or an ID blocks the request even for a `mask` rule.
 
 These limits apply to a policy with content or tool rules:
 
-- The gateway refuses multipart uploads, speech generation, file and video downloads, and Realtime connections, because it cannot examine them.
-- The gateway holds parts of a stream until it can check them. The first text can arrive later.
+- The gateway refuses multipart uploads, speech generation, file and video downloads, and Realtime connections because it cannot inspect them.
+- The gateway holds parts of a stream until it can check them, so the first text can arrive later.
 - If a rule blocks a response, the provider already did the work. The request becomes `uncertain`, and you must [settle its cost](/guide/gateway/usage#settle).
 
-The gateway never runs a tool. The program that runs the tool must do its own authorization check. The request log records the rule ID and the result, but not the matching text.
+The gateway never runs a tool. The program that runs the tool must do its own authorization check. The request log records the rule ID and the result but not the matching text.
 
 ## Wait for capacity {#queue}
 
@@ -167,30 +167,30 @@ Queue:
 
 - `Depth` is the maximum number of waiting requests in the workspace. The next request gets 429 `queue_full`.
 - After `MaxWaitSeconds`, a waiting request gets 429 `queue_expired`.
-- A request selects a priority class with the `X-Delino-Gateway-Priority` header. The policy of its virtual key must permit the class in `Priorities`, for example `{"Key":"<virtual-key-id>","Priorities":["interactive"]}`. If it does not, the request gets status 403.
+- A request selects a priority class with the `X-Delino-Gateway-Priority` header. The virtual key's policy must allow the class in `Priorities`, for example `{"Key":"<virtual-key-id>","Priorities":["interactive"]}`. If it does not, the request gets status 403.
 - Higher numbers run first. Without the header, the priority is 0.
 
 ## Limits for your customers {#customers}
 
-If one application serves many customers, it can name the customer in the `X-Delino-Gateway-Customer` header. Then the usage has the customer ID, and a customer policy applies.
+If one application serves many customers, it can name the customer in the `X-Delino-Gateway-Customer` header. The usage is then recorded with the customer ID, and a customer policy applies.
 
-1. Permit the virtual key of the application to name customers. This field belongs to the key policy:
+1. Allow the application's virtual key to name customers. This field belongs to the key policy:
 
    ```bash
    printf '%s\n' '{"Key":"<virtual-key-id>","TrustedCustomer":true}' |
      delino-gateway rpc policy.set --input -
    ```
 
-2. Set the limits of a customer:
+2. Set a customer's limits:
 
    ```bash
    printf '%s\n' '{"Customer":"acme","Limits":{"Budget":5000000}}' |
      delino-gateway rpc policy.set --input -
    ```
 
-A key without `TrustedCustomer` gets status 403 if it sends the header. The gateway does not check that the customer exists: a customer without a policy has no limits of its own.
+A key without `TrustedCustomer` gets status 403 if it sends the header. The gateway does not check whether the customer exists. A customer without a policy has no limits of its own.
 
 ## Next steps
 
-- [Requests and monitoring](/guide/gateway/monitoring) sends alerts for budgets.
-- [Troubleshooting](/guide/gateway/troubleshooting) explains the refused requests.
+- [Requests and monitoring](/guide/gateway/monitoring) explains how to send budget alerts.
+- [Troubleshooting](/guide/gateway/troubleshooting) explains why requests are refused.

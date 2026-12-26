@@ -1,6 +1,6 @@
 # Usage and costs
 
-The gateway records the tokens and the cost of each real request. It uses these records for budgets, reports and the comparison with the invoices of your providers. Mock requests are not recorded.
+The gateway records the tokens and the cost of each real request. It uses these records for budgets, reports and comparisons with your providers' invoices. Mock requests are not recorded.
 
 Amounts are in micro-USD: USD 1 is 1000000. The gateway calculates and compares costs. It does not pay the provider and does not invoice you.
 
@@ -19,13 +19,13 @@ printf '%s\n' '{
   jq '.Groups | map_values({Requests, Tokens, MicroUSD, Unpriced})'
 ```
 
-`From` is inclusive and `To` is exclusive. You need the `view` permission.
+`From` is inclusive, and `To` is exclusive. You need the `view` permission.
 
 ### Group and filter {#group}
 
 `GroupBy` accepts `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` and `tag:<name>`. For example, `tag:project` groups by the `project` label of the [`X-Delino-Gateway-Tags` header](/guide/gateway/applications#labels). Records without a value are in the group with the empty name. The console shows them as `unknown`.
 
-These filters work with both actions: `Provider`, `Account`, `ProviderKey`, `Key`, `Customer`, `Model`, `Alias`, `Run`, `Team`, `User` and `Tags`. `Tags` is an object, and a record must have all its values.
+These filters work with both actions: `Provider`, `Account`, `ProviderKey`, `Key`, `Customer`, `Model`, `Alias`, `Run`, `Team`, `User` and `Tags`. `Tags` is an object, and a record must match all of its values.
 
 ## How the cost is calculated {#basis}
 
@@ -33,13 +33,13 @@ The gateway uses the price that was valid when the request ran. A later price ch
 
 | Basis       | Meaning                                                                                                   |
 | ----------- | --------------------------------------------------------------------------------------------------------- |
-| `measured`  | Token counts from the provider, multiplied by the price of the route.                                     |
+| `measured`  | Token counts from the provider, multiplied by the route's price.                                          |
 | `provider`  | The provider reported the cost, as OpenRouter does, or a person settled the request.                      |
 | `estimated` | The provider reported no token counts. The gateway used its own estimate before the request.              |
 | `free`      | The route is free.                                                                                        |
 | `unknown`   | The price or a quantity is missing. `Unpriced` counts these requests, and their cost is not in the total. |
 
-An estimate uses 4 bytes per input token and a maximum of 256 output tokens, so it can be much too low for a long answer. OpenAI-compatible streams report token counts only if the request asks for them. Send this field in each streaming chat request:
+An estimate uses 4 bytes per input token and at most 256 output tokens, so it can be much too low for a long answer. OpenAI-compatible streams report token counts only if the request asks for them. Send this field in each streaming chat request:
 
 ```json
 { "stream": true, "stream_options": { "include_usage": true } }
@@ -47,20 +47,20 @@ An estimate uses 4 bytes per input token and a maximum of 256 output tokens, so 
 
 Input and output counts include cached and reasoning tokens. `CacheWrite` counts the tokens that the provider wrote to its cache. If neither the route nor the [model catalog](/guide/gateway/providers#models) has `CachedUSD` or `CacheWriteUSD`, the gateway uses the normal input price for them. Without `ReasoningUSD`, it uses the output price.
 
-For a subscription, the cost is the value of the use at list prices, and not a charge of the provider. [Pools of your own accounts](/guide/gateway/account-pools#usage) shows how to compare it with the fee.
+For a subscription, the cost is the value of the usage at list prices, not a charge from the provider. [Pools of your own accounts](/guide/gateway/account-pools#usage) shows how to compare it with the fee.
 
 ## Settle an uncertain request {#settle}
 
-A request is unsettled if the gateway does not know its final cost. Causes are a broken connection, a time limit after the request was sent, a cancelled stream, a blocked response or a gateway process that stopped. The status is `uncertain`, and the request keeps its reservation in all budgets.
+A request is unsettled if the gateway does not know its final cost. Possible causes are a broken connection, a timeout after the request was sent, a cancelled stream, a blocked response or a gateway process that stopped. The status is `uncertain`, and the request keeps its reservation in all budgets.
 
-1. In the console, open **Requests**, and select the filter **Unsettled**. With the CLI:
+1. In the console, open **Requests** and select the **Unsettled** filter. With the CLI:
 
    ```bash
    delino-gateway rpc request.list --json |
      jq '.[] | select(.Unsettled) | {ID, At, Provider, Model, Estimated}'
    ```
 
-2. Find the request in the usage records of the provider. Do not assume that a broken request has no cost.
+2. Find the request in the provider's usage records. Do not assume that a broken request has no cost.
 3. In **Usage**, select **Settle a request**. Enter the request ID and the verified charge in USD. With the CLI, `ChargeUSD` is a decimal string, and `Input` and `Output` are optional token counts:
 
    ```bash
@@ -68,14 +68,14 @@ A request is unsettled if the gateway does not know its final cost. Causes are a
      delino-gateway rpc usage.reconcile --input -
    ```
 
-The status changes to `reconciled`. The cost counts in the budget period in which the request started. Enter `0` only if the provider confirms that it charged nothing.
+The status changes to `reconciled`. The cost counts toward the budget period in which the request started. Enter `0` only if the provider confirms that it charged nothing.
 
 ## Compare with a provider invoice {#statements}
 
 A statement is the amount that a provider charged to one account in one period. The gateway shows the difference between this amount and its own records.
 
-1. Find the name of the account: open the **Usage records** tab, or use `usage.list`. The value has the format `<provider>/<account>`. If the provider key has no `Account`, the second part is the name of the key.
-2. In the **Billing reconciliation** tab, select **Enter statement**. With the CLI:
+1. To find the account name, open the **Usage records** tab or use `usage.list`. The value has the format `<provider>/<account>`. If the provider key has no `Account`, the second part is the key name.
+2. On the **Billing reconciliation** tab, select **Enter statement**. With the CLI:
 
    ```bash
    printf '%s\n' '{
@@ -89,9 +89,9 @@ A statement is the amount that a provider charged to one account in one period. 
      jq '{MicroUSD, DeltaMicroUSD, Unpriced}'
    ```
 
-3. To see the comparison again, select **Compare statement**, or use `billing.get` with the same account, provider, period and currency.
+3. To see the comparison again, select **Compare statement** or use `billing.get` with the same account, provider, period and currency.
 
-`DeltaMicroUSD` is the statement minus the amount of the gateway. If it is positive, look for requests that did not go through the gateway, for unpriced requests and for wrong prices. The only currency is `USD`.
+`DeltaMicroUSD` is the statement minus the gateway's amount. If it is positive, look for requests that did not go through the gateway, unpriced requests and wrong prices. The only currency is `USD`.
 
 ### Import OpenAI costs every day {#openai-billing}
 
@@ -111,24 +111,24 @@ The gateway can read the daily costs of an OpenAI project and enter them as stat
 ]
 ```
 
-| Field             | Value                                                                                           |
-| ----------------- | ----------------------------------------------------------------------------------------------- |
-| `Provider`        | A provider of the workspace with the base URL `https://api.openai.com`.                         |
-| `Account`         | The `Account` of the provider key, or the name of the key.                                      |
-| `Project`         | The OpenAI project ID. Use a project that only this account uses.                               |
-| `TokenEnv`        | Name of the environment variable with an OpenAI admin key. The name must start with `STORE_`.   |
-| `Days`            | Number of complete UTC days to read, from 1 to 31. `USAGE_TTL` must be at least one day longer. |
-| `IntervalMinutes` | Minimum time between two reads of the same day, from 15 to 1440.                                |
+| Field             | Value                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------ |
+| `Provider`        | A provider of the workspace with the base URL `https://api.openai.com`.                                |
+| `Account`         | The provider key's `Account`, or the key name.                                                         |
+| `Project`         | The OpenAI project ID. Use a project that only this account uses.                                      |
+| `TokenEnv`        | Name of the environment variable that contains an OpenAI admin key. The name must start with `STORE_`. |
+| `Days`            | Number of complete UTC days to read, from 1 to 31. `USAGE_TTL` must be at least one day longer.        |
+| `IntervalMinutes` | Minimum time between two reads of the same day, from 15 to 1440.                                       |
 
-Everybody with the `view` permission in the workspace can see the cost of the complete project.
+Everyone with the `view` permission in the workspace can see the cost of the entire project.
 
-For one UTC day, `billing.get` also returns `Sync`. `Sync.Failed` is `true` while no read succeeded after the last attempt. The last correct statement then stays. A later read can replace a statement that you entered for the same day.
+For one UTC day, `billing.get` also returns `Sync`. `Sync.Failed` is `true` as long as no read has succeeded since the last attempt. The last correct statement is then kept. A later read can replace a statement that you entered for the same day.
 
 ## Retention
 
-The gateway keeps usage records for 365 days, and request details for 30 days. Unsettled requests stay until you settle them. The settings [`USAGE_TTL` and `REQUEST_TTL`](/guide/gateway/settings) change these times.
+The gateway keeps usage records for 365 days, and request details for 30 days. Unsettled requests stay until you settle them. Use the [`USAGE_TTL` and `REQUEST_TTL`](/guide/gateway/settings) settings to change these times.
 
 ## Next steps
 
-- [Policies and budgets](/guide/gateway/policies) stops requests at a budget.
-- [Requests and monitoring](/guide/gateway/monitoring) sends a notification before a budget ends.
+- [Policies and budgets](/guide/gateway/policies) explains how to stop requests at a budget.
+- [Requests and monitoring](/guide/gateway/monitoring) explains how to send a notification before a budget runs out.

@@ -1,10 +1,10 @@
 # Usuarios y acceso
 
-Las personas y los programas administran la puerta de enlace con cuentas de la instalación. Estas cuentas son locales de tu instalación. No son cuentas de Delino.
+Las personas y los programas administran la puerta de enlace con cuentas locales de tu instalación. No son cuentas de Delino.
 
 ## Ámbitos
 
-- El **propietario de la instalación** es la cuenta que creó `bootstrap`. Solo esta cuenta puede crear organizaciones, crear tokens de recuperación, ver el registro de auditoría de toda la instalación y consultar el estado de Hybrid. No puedes transferir esta condición a otra cuenta.
+- El **propietario de la instalación** es la cuenta que creó `bootstrap`. Solo esta cuenta puede crear organizaciones, crear tokens de recuperación, ver el registro de auditoría de toda la instalación y consultar el estado de Hybrid. Este rol no se puede transferir.
 - Una **organización** contiene equipos y un **equipo** contiene espacios de trabajo.
 - Puedes asignar un rol en una organización o en un equipo. Un rol en una organización se aplica a todos sus equipos. Si una persona también tiene un rol en un equipo, en ese equipo se aplica el rol del equipo.
 
@@ -14,8 +14,8 @@ Los espacios de trabajo no tienen roles propios. Para separar los permisos de ac
 
 | Permiso        | `viewer` | `member` | `admin` | `owner` | Permite                                                                                                                                  |
 | -------------- | -------- | -------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `view`         | Sí       | Sí       | Sí      | Sí      | Consultar la configuración, las solicitudes, el uso y el estado del sistema.                                                             |
-| `use`          | No       | Sí       | Sí      | Sí      | Tener una clave virtual operativa, realizar simulaciones, usar el Playground e iniciar ejecuciones.                                      |
+| `view`         | Sí       | Sí       | Sí      | Sí      | Consultar la configuración, las solicitudes, el uso y el estado.                                                                         |
+| `use`          | No       | Sí       | Sí      | Sí      | Tener una clave virtual que funcione, realizar simulaciones, usar el Playground e iniciar ejecuciones.                                   |
 | `manage`       | No       | No       | Sí      | Sí      | Modificar alias, políticas, claves virtuales, modelos y alertas. Consultar el registro de auditoría.                                     |
 | `manage_keys`  | No       | No       | Sí      | Sí      | Modificar proveedores y claves de proveedor, conectar cuentas propias y modificar grupos propios, crear y restaurar copias de seguridad. |
 | `manage_roles` | No       | No       | Sí      | Sí      | Invitar a personas y asignar roles.                                                                                                      |
@@ -66,7 +66,7 @@ printf '%s\n' '{"User":"<user-id>","Scope":"<team-id>"}' |
 
 `team.transfer` traslada a una persona a otro equipo en un solo paso. Requiere `User`, el equipo actual en `Scope`, el nuevo equipo en `Team` y `Role`. La operación falla si la persona también tiene un rol en la organización o ya tiene acceso al nuevo equipo.
 
-Cuando una persona pierde el permiso `use`, las claves virtuales de las que es propietaria dejan de funcionar. Emite nuevas claves con otro propietario antes de quitarle el rol.
+Cuando una persona pierde el permiso `use`, las claves virtuales de las que es propietaria dejan de funcionar. Emite nuevas claves con otro propietario antes de quitar el rol.
 
 ## Cuentas de servicio {#service-accounts}
 
@@ -86,32 +86,32 @@ Utiliza una cuenta de servicio para la integración continua (CI), la automatiza
 2. Copia el token, que empieza por `dgsa_`. La puerta de enlace no volverá a mostrarlo.
 3. Proporciónaselo al programa mediante `DELINO_GATEWAY_TOKEN`, junto con `DELINO_GATEWAY_WORKSPACE`.
 
-- `Permissions` puede incluir `view`, `use`, `manage` y `manage_keys`, siempre que tanto el rol como tú tengáis esos permisos. Selecciona solo los que necesite el programa. Una cuenta de servicio no puede administrar personas, roles, equipos, espacios de trabajo, sesiones ni otras cuentas de servicio.
+- `Permissions` puede incluir `view`, `use`, `manage` y `manage_keys`, siempre que los tengan tanto el rol como tú. Incluye solo los que necesite el programa. Una cuenta de servicio no puede administrar personas, roles, equipos, espacios de trabajo, sesiones ni otras cuentas de servicio.
 - La cuenta de servicio te pertenece. Si pierdes un permiso, la cuenta también lo pierde.
 - `Scope` es el ID de una organización, un equipo o un único espacio de trabajo.
-- `ExpiresAt` es opcional: indica una fecha y hora, como `2027-01-31T00:00:00Z`, que no puede estar a más de 365 días en el futuro. Si se omite, el token no caduca. `identity.list` muestra la fecha de caducidad.
+- `ExpiresAt` es opcional: una fecha y hora como `2027-01-31T00:00:00Z`, como máximo a 365 días. Si se omite, el token no caduca. `identity.list` muestra la fecha de caducidad.
 - No puedes rotar el token. Para sustituirlo, crea una cuenta de servicio nueva, actualiza el programa y revoca la cuenta anterior con `service.revoke` y su `ID`. Las claves virtuales que pertenecen a la cuenta anterior dejan de funcionar al mismo tiempo.
 
 ## Sesiones y contraseñas
 
-- Una sesión personal dura 12 horas. Recargar la página de la consola no prolonga la sesión. Tras iniciar sesión con una contraseña, la consola mantiene la sesión al recargar la página. Tras aceptar una invitación, restablecer la contraseña o iniciar sesión con OIDC, al recargar la página se vuelve a abrir la página de inicio de sesión.
+- Una sesión personal dura 12 horas. Recargar la página de la consola no prolonga la sesión. Tras iniciar sesión con una contraseña, la consola mantiene la sesión al recargar la página. Tras aceptar una invitación, restablecer la contraseña o iniciar sesión con OIDC, al recargar se vuelve a abrir la página de inicio de sesión.
 - La pestaña **Mis sesiones** muestra tus sesiones. Selecciona **Revocar** para cerrar una. Las acciones de la CLI son `session.list` y `session.revoke`.
-- No puedes cambiar una contraseña directamente. El propietario de la instalación crea un token de recuperación con **Recuperar** o `recover`, y el token empieza por `dgr_`. En un plazo de 15 minutos, la persona debe seleccionar **Restablecer contraseña con token de recuperación** en la página de inicio de sesión. El restablecimiento cierra todas las sesiones de la persona y elimina la vinculación con OIDC. Después, la persona debe [volver a confirmar sus cuentas](/es/guide/gateway/account-pools#manage).
-- El propietario de la instalación también puede crear un token de recuperación para su propia cuenta mientras tenga una sesión iniciada. Sin una sesión y sin la contraseña, no hay posibilidad de recuperación. Guarda esta contraseña en un gestor de contraseñas.
+- No puedes cambiar una contraseña directamente. El propietario de la instalación crea un token de recuperación con **Recuperar** o `recover`, que empieza por `dgr_`. En un plazo de 15 minutos, la persona debe seleccionar **Restablecer contraseña con token de recuperación** en la página de inicio de sesión. El restablecimiento cierra todas las sesiones de la persona y elimina la vinculación con OIDC. Después, la persona debe [volver a confirmar sus cuentas](/es/guide/gateway/account-pools#manage).
+- El propietario de la instalación también puede crear un token de recuperación para su propia cuenta mientras tenga una sesión iniciada. Sin una sesión ni la contraseña, no hay forma de recuperar la cuenta. Guarda esta contraseña en un gestor de contraseñas.
 
 ## Iniciar sesión con OpenID Connect {#oidc}
 
 El operador puede permitir el inicio de sesión con un token de ID de tu proveedor de identidad:
 
-1. En cada proceso de la puerta de enlace, configura `OIDC_ISSUER` con el emisor HTTPS y `OIDC_CLIENT_ID` con el ID de cliente. Reinicia la puerta de enlace.
+1. En cada proceso de la puerta de enlace, configura `OIDC_ISSUER` con el emisor HTTPS y `OIDC_CLIENT_ID` con el ID de cliente, y reinicia la puerta de enlace.
 2. Cada persona debe iniciar sesión una vez con su contraseña y vincular la cuenta: en **Mis sesiones**, selecciona **Vincular OIDC** y pega un token de ID. La acción de la CLI es `oidc.link`.
 3. A partir de ese momento, la persona puede seleccionar **OIDC** en la página de inicio de sesión y pegar un nuevo token de ID. La acción de la CLI es `oidc.login`.
 
-El token debe estar destinado exclusivamente a este ID de cliente y contener una dirección de correo electrónico verificada que coincida con la de la cuenta. La puerta de enlace no redirige al proveedor de identidad: debes obtener el token de ID por tu cuenta. OIDC no crea cuentas.
+El token debe estar destinado exclusivamente a este ID de cliente y contener una dirección de correo electrónico verificada que coincida con la de la cuenta. La puerta de enlace no redirige al proveedor de identidad, así que debes obtener el token de ID por tu cuenta. OIDC no crea cuentas.
 
 ## Registro de auditoría {#audit}
 
-La puerta de enlace registra cada operación de administración, incluidas las operaciones de lectura y las rechazadas, con la hora, el actor, la acción, el destino, el resultado y el ID de la solicitud. No registra los datos de entrada.
+La puerta de enlace registra cada operación de administración, incluidas las operaciones de lectura y las rechazadas, con la hora, el actor, la acción, el objeto, el resultado y el ID de la solicitud. No registra los datos de entrada.
 
 - En la consola, abre **Estado** y luego **Registro de auditoría**. Con la CLI, utiliza `audit.list`. Necesitas el permiso `manage`.
 - Para consultar el registro de toda la instalación, el propietario de la instalación utiliza `audit.list` sin especificar un espacio de trabajo:

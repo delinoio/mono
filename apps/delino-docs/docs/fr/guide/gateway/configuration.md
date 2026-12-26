@@ -8,11 +8,11 @@ Le document ne contient aucun secret. Les clés des fournisseurs et les clés vi
 
 1. Ouvrez **Configuration**. La carte **YAML déclaratif de l’espace de travail** affiche le document actuel. Sélectionnez **Copier le YAML**, puis modifiez le texte dans votre éditeur.
 2. Sélectionnez **Prévisualiser le YAML**, collez le texte et sélectionnez à nouveau **Prévisualiser le YAML**. La passerelle vérifie le document et répertorie les chemins modifiés.
-3. Examinez chaque chemin. Sélectionnez ensuite **Appliquer la révision**.
+3. Examinez tous les chemins, puis sélectionnez **Appliquer la révision**.
 
 Pour appliquer une révision ou revenir à une révision antérieure, vous devez disposer des autorisations `manage` et `manage_keys`.
 
-**Attention :** le YAML remplace l’intégralité de la configuration. Tout fournisseur ou alias absent du texte est supprimé.
+**Avertissement :** le YAML remplace l’intégralité de la configuration. Tout fournisseur ou alias absent du texte est supprimé.
 
 ## Modifier la configuration avec la CLI
 
@@ -80,8 +80,8 @@ Queue:
 Les règles suivantes s’appliquent au document :
 
 - Il s’agit d’une seule table de correspondance YAML de 1 Mio maximum, sans ancres, alias, balises personnalisées ni noms en double.
-- Le champ `Name` d’un fournisseur ou d’un alias est identique à sa clé.
-- Les champs inconnus et les champs portant des noms de secrets, tels que `api_key`, sont refusés.
+- Le champ `Name` d’un fournisseur ou d’un alias doit être identique à sa clé dans le document.
+- Les champs inconnus et les champs dont le nom évoque un secret, tels que `api_key`, sont refusés.
 - Vous ne pouvez pas supprimer un fournisseur qui possède une clé de fournisseur ni modifier son `BaseURL`. Révoquez d’abord la clé.
 
 ## Paramètres de l’espace de travail {#settings}
@@ -90,7 +90,7 @@ Les règles suivantes s’appliquent au document :
 | ------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Providers`                    | Aucun         | [Fournisseurs](/fr/guide/gateway/providers#fields) par nom.                                                                                                         |
 | `Aliases`                      | Aucun         | [Alias](/fr/guide/gateway/routing#route-fields) par nom.                                                                                                            |
-| `Pools`                        | Aucun         | [Pools de comptes personnels](/fr/guide/gateway/account-pools#pool) par nom. Vous ne pouvez pas ajouter ni modifier le pool d’une autre personne.                   |
+| `Pools`                        | Aucun         | [Pools de vos propres comptes](/fr/guide/gateway/account-pools#pool) par nom. Vous ne pouvez pas ajouter ni modifier le pool d’une autre personne.                  |
 | `DefaultAlias`                 | Aucun         | Alias pour les requêtes [sans modèle](/fr/guide/gateway/inference-api#model).                                                                                       |
 | `Policy`                       | Aucune        | [Politique](/fr/guide/gateway/policies) de l’espace de travail.                                                                                                     |
 | `Keys`, `Customers`            | Aucune        | Politiques par identifiant de clé virtuelle et par identifiant de client.                                                                                           |
@@ -107,13 +107,13 @@ Les règles suivantes s’appliquent au document :
 | `ShadowAlias`, `ShadowPercent` | Désactivé     | [Trafic miroir](#shadow).                                                                                                                                           |
 | `AllowUnknownPrice`            | `false`       | Autorise les routes sans tarif. Les budgets ne peuvent pas comptabiliser ces requêtes tant que vous ne les avez pas [régularisées](/fr/guide/gateway/usage#settle). |
 
-La console et la CLI ne proposent aucune autre fonction pour définir `DefaultAlias`, `Queue`, `Health`, les limites de temps, le cache et le trafic miroir. Définissez-les dans ce document.
+La console et la CLI ne proposent aucun autre moyen de définir `DefaultAlias`, `Queue`, `Health`, les limites de temps, le cache et le trafic miroir. Définissez-les dans ce document.
 
-## Historique et restauration {#rollback}
+## Historique et retour arrière {#rollback}
 
-`config.apply` et chaque restauration ajoutent une révision. Les modifications effectuées à l’aide des formulaires de la console ou d’actions telles que `alias.set` n’ajoutent pas de révision. Si vous avez besoin d’un historique complet, effectuez toutes les modifications à l’aide du document.
+`config.apply` et chaque retour arrière ajoutent une révision. Les modifications effectuées à l’aide des formulaires de la console ou d’actions telles que `alias.set` n’ajoutent pas de révision. Si vous avez besoin d’un historique complet, effectuez toutes les modifications à l’aide du document.
 
-Dans la console, ouvrez l’onglet **Révisions et restauration**, sélectionnez **Prévisualiser la restauration** sur la ligne d’une révision, examinez les modifications, puis sélectionnez **Restaurer la configuration**. Avec la CLI :
+Dans la console, ouvrez l’onglet **Révisions et retour arrière**, sélectionnez **Prévisualiser le retour arrière** sur la ligne d’une révision, examinez les modifications, puis sélectionnez **Revenir à une configuration antérieure**. Avec la CLI :
 
 ```bash
 delino-gateway rpc config.history --json | jq '.[] | {Version, AppliedAt}'
@@ -124,14 +124,14 @@ printf '%s\n' "$preview" | jq '{Version: 1, Confirmation}' |
   delino-gateway rpc config.rollback --input -
 ```
 
-Une restauration ajoute une nouvelle révision avec l’ancien contenu. Elle échoue si l’ancien contenu n’est plus compatible, par exemple parce qu’une clé de fournisseur nécessaire a été révoquée.
+Un retour arrière ajoute une nouvelle révision avec l’ancien contenu. Il échoue si l’ancien contenu n’est plus compatible, par exemple parce qu’une clé de fournisseur nécessaire a été révoquée.
 
 ## Importer depuis LiteLLM {#litellm}
 
 La passerelle peut lire la liste des modèles d’une configuration LiteLLM et proposer des routes. Elle ne modifie rien.
 
 1. Faites une copie du fichier LiteLLM et supprimez-en les secrets.
-2. Dans **Configuration**, ouvrez l’onglet **Importation et sauvegardes** et sélectionnez **Examiner l’importation LiteLLM**. Avec la CLI :
+2. Dans **Configuration**, ouvrez l’onglet **Import et sauvegardes** et sélectionnez **Examiner l’import LiteLLM**. Avec la CLI :
 
    ```bash
    jq -Rs '{YAML: .}' < config.yaml |
@@ -150,7 +150,7 @@ Le cache peut répondre à une requête identique sans faire appel au fournisseu
 
 Une réponse n’est stockée que si toutes les conditions suivantes sont remplies :
 
-- L’opération est `/v1/chat/completions` ou `/v1/embeddings`, sans diffusion en continu.
+- L’opération est `/v1/chat/completions` ou `/v1/embeddings`, sans streaming.
 - La requête a abouti et il ne s’agit pas d’une requête miroir.
 
 Pour obtenir une réponse du cache, il faut que le corps de la requête, la clé virtuelle, le client, l’exécution, les étiquettes et la route soient identiques et que la configuration soit inchangée. La réponse comporte l’en-tête `X-Delino-Gateway-Cache: hit`. Elle ne coûte rien, mais compte comme une requête dans les limites.
@@ -166,12 +166,12 @@ ShadowAlias: candidate
 ShadowPercent: 5
 ```
 
-**Attention :** les requêtes miroir sont de véritables requêtes. Le fournisseur les facture et elles sont comptabilisées dans les limites de la clé virtuelle et de l’espace de travail. Le second fournisseur voit les entrées de vos utilisateurs.
+**Avertissement :** les requêtes miroir sont de véritables requêtes. Le fournisseur les facture et elles sont comptabilisées dans les limites de la clé virtuelle et de l’espace de travail. Le second fournisseur voit les entrées de vos utilisateurs.
 
-La passerelle copie uniquement les conversations textuelles envoyées à `/v1/chat/completions` sans outils, images, recherche sur le Web ni réponses enregistrées. Les deux alias doivent être soit réels, soit simulés.
+La passerelle copie uniquement les conversations textuelles envoyées à `/v1/chat/completions` sans outils, images, recherche web ni réponses enregistrées. Les deux alias doivent être soit réels, soit simulés.
 
-Pour comparer les résultats, ouvrez **Requêtes**, puis **Comparaison du trafic miroir**, ou utilisez `shadow.compare` avec les paramètres temporels facultatifs `From` et `To`. Le résultat indique le nombre de requêtes, le taux de réussite, la durée moyenne, le nombre de jetons et le coût des deux groupes. Il n’évalue pas la qualité des réponses et les réponses aux requêtes miroir ne sont pas stockées.
+Pour comparer les résultats, ouvrez **Requêtes**, puis **Comparaison miroir**, ou utilisez `shadow.compare` avec les paramètres temporels facultatifs `From` et `To`. Le résultat indique le nombre de requêtes, le taux de réussite, la durée moyenne, le nombre de jetons et le coût des deux groupes. Il n’évalue pas la qualité des réponses et les réponses aux requêtes miroir ne sont pas stockées.
 
 ## Étapes suivantes
 
-- [Sauvegarde et mise à niveau](/fr/guide/gateway/backup-upgrade) permet d’enregistrer la configuration avec les données d’utilisation.
+- [Sauvegarde et mise à niveau](/fr/guide/gateway/backup-upgrade) explique comment sauvegarder la configuration avec les données d’utilisation.

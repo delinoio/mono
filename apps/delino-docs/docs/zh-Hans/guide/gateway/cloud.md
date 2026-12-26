@@ -2,21 +2,21 @@
 
 Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 
-- **托管推理：** 由 Delino 运行网关。你的应用向 `https://gateway.api.delino.io` 发送请求，你需要提供自己的模型提供商密钥。
-- **混合模式（Hybrid）：** 由你自己的部署实例处理请求。你在 Gateway Cloud 中发布实例的策略，Gateway Cloud 接收实例的状态和总用量。
+- **托管推理：** 由 Delino 运行网关。你的应用向 `https://gateway.api.delino.io` 发送请求，你提供自己的提供商密钥。
+- **Hybrid：** 由你自己的安装实例处理请求。你在 Gateway Cloud 中发布实例的策略，Gateway Cloud 接收实例的状态和总用量。
 
 你直接向模型提供商付费。预览期间，Gateway Cloud 不收取任何额外费用，也不需要结算账户。
 
-你需要一个 [Delino 账户](/zh-Hans/guide/accounts-billing/account)。
+你需要一个 [Delino 账号](/zh-Hans/guide/accounts-billing/account)。
 
 ## 使用 Web 控制台 {#console}
 
-1. 打开 [Gateway Cloud 控制台](https://gateway.delino.io)，使用你的 Delino 账户登录。首次访问时，系统会为你准备好私人工作区。
-2. 添加提供商、提供商密钥和别名。各页面与你自己的部署实例的控制台相同，但不包含 [Gateway Cloud 不支持的功能](#differences)。
-3. 签发虚拟密钥。**Overview** 页面会显示供各 SDK 使用的基础 URL。
-4. 要使用自己的多个订阅，请打开 **Accounts**。**Models** 会显示等待你决定的大幅价格变更。
+1. 打开 [Gateway Cloud 控制台](https://gateway.delino.io)，使用你的 Delino 账号登录。首次访问时，系统会为你准备好私人工作区。
+2. 添加提供商、提供商密钥和别名。各页面与你自己的安装实例的控制台相同，但不包含 [Gateway Cloud 不支持的功能](#differences)。
+3. 签发虚拟密钥。**概览** 页面会显示供各 SDK 使用的基础 URL。
+4. 要使用自己的多个订阅，请打开 **账号**。**模型** 会显示等待你决定的大幅价格变更。
 
-**Installations** 页面用于注册和管理[混合模式](#hybrid)的部署实例。控制台仅提供英文界面。
+**安装实例** 页面用于注册和管理 [Hybrid](#hybrid) 的安装实例。
 
 以下各节介绍如何使用命令行完成相同的任务。
 
@@ -42,7 +42,7 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
    delino-gateway cloud whoami
    ```
 
-命令会[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)和你的第一个工作区，供后续 `cloud` 命令使用。命令行工具会自动续期访问令牌。要撤销并删除登录信息，请运行 `delino-gateway cloud logout`。
+命令会[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)和你的第一个工作区，供后续 `cloud` 命令使用。命令行工具会自动续期访问令牌。要吊销并删除登录信息，请运行 `delino-gateway cloud logout`。
 
 `--save` 需要高于 0.3.0 的版本。要仅在当前终端中保留令牌，请使用以下命令：
 
@@ -54,7 +54,7 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 ## 使用托管推理 {#hosted}
 
-1. 获取工作区 ID。首次调用时，系统会为你的账户创建私人组织、团队和工作区。
+1. 获取工作区 ID。首次调用时，系统会为你的账号创建私人组织、团队和工作区。
 
    ```bash
    workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
@@ -90,13 +90,13 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 CLI 执行 `cloud` 命令时不使用 `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEWAY_TOKEN` 或 `DELINO_GATEWAY_URL`。请使用 `--workspace` 指定工作区，或使用已保存的登录信息中的工作区。
 
-### 与自行部署的实例有何不同 {#differences}
+### 与自己的安装实例有何不同 {#differences}
 
-- 真实提供商必须要求使用密钥，且其基础 URL 必须位于 Delino 批准的 HTTPS 源。如果使用其他源，`provider.set` 会失败并报告 `permission_denied`。默认情况下，所有具有公开基础 URL 的预设的源均已获批准。无法使用你自己网络中的提供商。
-- 在 `Secret` 中提供提供商密钥。不支持引用密钥存储中的密钥。
+- 真实提供商必须要求使用密钥，且其基础 URL 必须使用 Delino 批准的 HTTPS 源。如果使用其他源，`provider.set` 会失败并报告 `permission_denied`。默认情况下，凡是具有公开基础 URL 的预设，其源均已获批准。无法使用你自己网络中的提供商。
+- 在 `Secret` 中提供提供商密钥。不支持引用密钥存储。
 - 你可以创建团队、工作区和[服务令牌](#service-tokens)，但不能邀请其他人或分配角色。
-- 不支持以下功能：备份和还原、智能体运行、定期轮换密钥、Webhook、公开状态、提供商对账单和 OIDC 登录。
-- 你可以使用 `config.preview`、`config.apply`、`config.history` 和 `config.rollback` 更改完整的[工作区配置](/zh-Hans/guide/gateway/configuration)。其中的每个提供商必须是模拟提供商，或者使用已批准的源并要求使用密钥。`config.import` 会移除其他端点并发出警告。
+- 不支持以下功能：备份和恢复、智能体运行、定期轮换密钥、Webhook、公开状态、提供商对账单和 OIDC 登录。
+- 你可以使用 `config.preview`、`config.apply`、`config.history` 和 `config.rollback` 更改整个[工作区配置](/zh-Hans/guide/gateway/configuration)。其中的每个提供商必须是模拟提供商，或者使用已批准的源并要求使用密钥。`config.import` 会移除其他端点并发出警告。
 - `Health.ProbeInterval` 必须为 0 或至少一分钟。如果不启用探测，[不健康的模型](/zh-Hans/guide/gateway/routing#health)就无法恢复。
 - 监控规则不能包含 `Destination`。使用 `monitor.get` 查看[已记录的告警](/zh-Hans/guide/gateway/monitoring#recorded-alerts)，使用 `status.get` 查看提供商的健康状态。
 
@@ -104,7 +104,7 @@ CLI 执行 `cloud` 命令时不使用 `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEW
 
 ### 为程序授予独立的访问权限 {#service-tokens}
 
-`cloud login` 获取的令牌有效期较短。对于 AI 智能体或其他程序，请为单个工作区创建服务令牌。仅选择程序所需的权限。以下示例中的令牌有效期为 30 天：
+`cloud login` 获取的令牌有效期较短。对于 AI 智能体或其他程序，请为单个工作区创建服务令牌。只包含程序所需的权限。以下示例中的令牌有效期为 30 天：
 
 ```bash
 expires="$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%SZ)"
@@ -117,20 +117,20 @@ jq -n --arg scope "$workspace" --arg expires "$expires" \
 
 文件 `service.json` 包含令牌。将 `Token` 的值移至程序的密钥管理器中，命名为 `DELINO_GATEWAY_CLOUD_TOKEN`，然后删除该文件。
 
-- 如果程序在计算机上有自己的用户账户，也可以使用 `delino-gateway cloud login --token --save` [保存令牌](/zh-Hans/guide/gateway/cli#saved-login)。
+- 如果程序在计算机上有自己的用户账号，也可以使用 `delino-gateway cloud login --token --save` [保存令牌](/zh-Hans/guide/gateway/cli#saved-login)。
 - `Scope` 是团队或工作区的 ID。`ExpiresAt` 为可选项，到期时间最晚为 365 天后。
 - `Permissions` 可以包含 `view`、`use`、`manage` 和 `manage_keys`。连接账号或更改账号池的程序需要 `manage_keys`。要检查新账号并显示其状态，还需要 `view`。要签发虚拟密钥，则需要 `manage` 和 `use`。
-- 令牌适用于 `cloud rpc`，也适用于带有 `--cloud` 选项的 `account`、`setup` 和 `mcp` 命令。它不能用于执行推理、更改混合模式的部署实例，也不能用于创建团队、工作区或其他服务令牌。
-- `identity.list` 会在 `Services` 中显示活跃的服务账户。要撤销某个账户，请使用 `service.revoke` 并指定该账户的 `ID`。该账户为自己签发的虚拟密钥也会同时失效。
+- 令牌适用于 `cloud rpc`，也适用于带有 `--cloud` 选项的 `account`、`setup` 和 `mcp` 命令。它不能用于执行推理、更改 Hybrid 的安装实例，也不能用于创建团队、工作区或其他服务令牌。
+- `identity.list` 会在 `Services` 中显示活跃的服务账号。要吊销某个账号，请使用 `service.revoke` 并指定该账号的 `ID`。该账号为自己签发的虚拟密钥也会同时失效。
 
-## 使用混合模式管理你的部署实例 {#hybrid}
+## 使用 Hybrid 管理你的安装实例 {#hybrid}
 
-在混合模式下，你的部署实例仍然处理所有请求并保管提供商密钥。实例主动连接 Gateway Cloud，因此无需开放入站访问。
+在 Hybrid 模式下，你的安装实例仍然处理所有请求并保管提供商密钥。实例主动连接 Gateway Cloud，因此无需开放入站访问。
 
-### 连接部署实例
+### 连接安装实例
 
-1. 在部署实例中配置提供商、提供商密钥和路由。将[本地管理会话](/zh-Hans/guide/gateway/cli#session)保存在 `DELINO_GATEWAY_TOKEN` 和 `DELINO_GATEWAY_WORKSPACE` 中，将云端令牌保存在 `DELINO_GATEWAY_CLOUD_TOKEN` 中。
-2. 注册部署实例。名称用于方便用户识别。
+1. 在安装实例中配置提供商、提供商密钥和路由。将[本地管理会话](/zh-Hans/guide/gateway/cli#session)保存在 `DELINO_GATEWAY_TOKEN` 和 `DELINO_GATEWAY_WORKSPACE` 中，将云端令牌保存在 `DELINO_GATEWAY_CLOUD_TOKEN` 中。
+2. 注册安装实例。名称仅供人识别。
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"
@@ -145,10 +145,10 @@ jq -n --arg scope "$workspace" --arg expires "$expires" \
    delino-gateway cloud publish "$installation" 0 --input policy.json
    ```
 
-   如果部署实例中有多个已配置的工作区，请将它们全部放在同一个对象中。发布前，请确保名称、URL 和模拟响应中不包含任何机密信息或客户数据。
+   如果安装实例中有多个已配置的工作区，请将它们全部放在同一个对象中。发布前，请确保名称、URL 和模拟响应中不包含任何机密信息或客户数据。
 
-4. 将 `registration` 中的两个值移至部署实例的密钥管理器：将 `.credentials.token` 保存为 `HYBRID_TOKEN`，将 `.credentials.signingKey` 保存为 `HYBRID_SIGNING_KEY`。Gateway Cloud 不会再次显示这些值。然后运行 `unset registration`。
-5. 为部署实例的每个进程设置 `HYBRID`，然后重启实例。`Validity` 的单位是纳秒，以下数值表示五分钟。
+4. 将 `registration` 中的两个值移至安装实例的密钥管理器：将 `.credentials.token` 保存为 `HYBRID_TOKEN`，将 `.credentials.signingKey` 保存为 `HYBRID_SIGNING_KEY`。Gateway Cloud 不会再次显示这些值。然后运行 `unset registration`。
+5. 为安装实例的每个进程设置 `HYBRID`，然后重启实例。`Validity` 的单位是纳秒，以下数值表示五分钟。
 
    ```json
    {
@@ -165,7 +165,7 @@ jq -n --arg scope "$workspace" --arg expires "$expires" \
    delino-gateway rpc hybrid.status
    ```
 
-   控制台的 **Access** 页面下的 **Hybrid** 选项卡会显示相同的数据。只有部署实例的所有者可以查看这些数据。
+   控制台的 **访问管理** 页面下的 **Hybrid** 选项卡会显示相同的数据。只有安装实例的所有者可以查看这些数据。
 
 ### 更改策略
 
@@ -182,20 +182,20 @@ jq -n --arg scope "$workspace" --arg expires "$expires" \
    delino-gateway cloud publish "$installation" <current-version> --input policy.json
    ```
 
-部署实例会在几秒内检查并应用新版本。如果在此期间其他人发布了策略，命令会失败并报告 `failed_precondition`，此时请重新读取策略。
+安装实例会在几秒内检查并应用新版本。如果在此期间其他人发布了策略，命令会失败并报告 `failed_precondition`，此时请重新读取策略。
 
-启用混合模式后，部署实例会拒绝在本地更改提供商、别名、策略和配置，也会拒绝执行还原操作。提供商密钥、虚拟密钥和角色仍由本地管理，你可以更改它们。
+启用 Hybrid 模式后，安装实例会拒绝在本地更改提供商、别名、策略和配置，也会拒绝恢复操作。提供商密钥、虚拟密钥和角色仍由本地管理，你可以更改它们。
 
-Gateway Cloud 无法添加或更改提供商。已发布策略中的提供商必须与部署实例中的提供商一致。要更改提供商，请按以下步骤操作：
+Gateway Cloud 无法添加或更改提供商。已发布策略中的提供商必须与安装实例中的提供商一致。要更改提供商，请按以下步骤操作：
 
-1. 从部署实例中移除三个 `HYBRID` 设置，然后重启实例。
+1. 从安装实例中移除三个 `HYBRID` 设置，然后重启实例。
 2. 在本地更改提供商。
 3. 发布新配置。
-4. 恢复这些设置，然后再次重启部署实例。
+4. 恢复这些设置，然后再次重启安装实例。
 
 ### 连接中断
 
-每次同步成功后，策略的有效期都会延长至同步后的五分钟；如果 `Validity` 更短，则以该值为准。如果连接中断，部署实例会继续使用上次的策略，直到有效期结束。之后，实例会拒绝所有请求并返回状态码 403，`GET /readyz` 则返回 503。同步成功后，实例会恢复服务。
+每次同步成功都会将策略延长五分钟；如果 `Validity` 更短，则延长该时长。如果连接中断，安装实例会继续使用上次的策略，直到有效期结束。之后，实例会拒绝所有请求并返回状态码 403，`GET /readyz` 则返回 503。同步成功后，实例会恢复服务。
 
 ### 查看状态和用量
 
@@ -204,24 +204,24 @@ delino-gateway cloud list
 delino-gateway cloud get "$installation" --json
 ```
 
-结果包含上次上报的状态、`reportedUnix` 中的上报时间以及最多 168 小时的逐小时用量。状态可能已过时，因此请检查上报时间。要查看更早的用量，请在部署实例 ID 后附上返回结果中最早一个小时的 Unix 时间戳（以秒为单位）。
+结果包含上次上报的状态、`reportedUnix` 中的上报时间以及最多 168 小时的逐小时用量。状态可能已过时，因此请检查上报时间。要查看更早的用量，请在安装实例 ID 后加上返回结果中最早一小时的 Unix 时间（秒）。
 
-如果某份报告多次发送失败，部署实例会暂存该报告。解决问题后，在 **Hybrid** 选项卡中使用 **Retry delivery by ID**，或使用 `hybrid.replay` 并指定 `HeldIDs` 中的 `ID`。
+如果某份报告多次发送失败，安装实例会暂存该报告。解决问题后，在 **Hybrid** 选项卡中使用 **按 ID 重试投递**，或使用 `hybrid.replay` 并指定 `HeldIDs` 中的 `ID`。
 
 ### Gateway Cloud 接收哪些数据 {#hybrid-data}
 
 - 已发布的配置。
 - 状态：策略版本、上次同步时间、到期时间、服务状态、同步失败信息和暂存的报告数量。
-- 整个部署实例每小时的用量：请求数、输入令牌数、输出令牌数和费用。
+- 整个安装实例每小时的用量：请求数、输入令牌数、输出令牌数和费用。
 
 Gateway Cloud 不会接收提示词、响应、提供商密钥、虚拟密钥，也不会接收单个密钥或客户的用量。
 
-### 轮换连接凭据或撤销连接
+### 轮换连接凭据或吊销连接
 
 - `delino-gateway cloud rotate "$installation" --json` 会替换令牌和签名密钥。旧值会立即失效，因此请在当前策略到期前为每个进程设置新值。
-- `delino-gateway cloud revoke "$installation"` 会永久注销部署实例。实例可以继续使用上次的策略，最长五分钟。要在不连接 Gateway Cloud 的情况下使用部署实例，请移除 `HYBRID` 设置并重启实例。实例会保留上次的策略作为本地配置。
+- `delino-gateway cloud revoke "$installation"` 会永久终止注册。实例可以继续使用上次的策略，最长五分钟。要在不连接 Gateway Cloud 的情况下使用安装实例，请移除 `HYBRID` 设置并重启实例。实例会保留上次的策略作为本地配置。
 
 ## 后续步骤
 
-- [安全与数据](/zh-Hans/guide/gateway/security)对比了所有模式的数据存储方式。
+- [安全与数据](/zh-Hans/guide/gateway/security)对比了各模式存储的内容。
 - [命令参考](/zh-Hans/guide/gateway/cli)列出了云端命令。

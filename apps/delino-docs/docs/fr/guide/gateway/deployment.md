@@ -8,7 +8,7 @@ Cette page décrit la configuration d’un serveur pour une équipe : TLS, le r�
 - Un proxy inverse ou un répartiteur de charge qui assure la terminaison TLS. La passerelle elle-même ne prend en charge que HTTP.
 - Un gestionnaire de secrets pour `MASTER_KEY`, le mot de passe de la base de données et les jetons des intégrations.
 
-## Configurer TLS en amont de la passerelle {#tls}
+## Placer TLS devant la passerelle {#tls}
 
 Par défaut, la passerelle écoute sur `127.0.0.1:8080`, ce qui permet à un proxy sur le même hôte de la joindre. Si le proxy se trouve sur un autre hôte, définissez `ADDR`, par exemple sur `:8080`, et n’autorisez que le proxy dans votre pare-feu.
 
@@ -42,7 +42,7 @@ Configurez le proxy selon les règles suivantes :
 - Ne consignez pas les corps, les chaînes de requête ni les en-têtes `Authorization`, `X-Api-Key` et `X-Goog-Api-Key` dans les journaux.
 - Si vous devez restreindre les réseaux clients, faites-le au niveau du proxy. La passerelle ne voit que [l’adresse du proxy](/fr/guide/gateway/policies#access).
 
-L’API de gestion et l’API d’inférence peuvent utiliser des noms d’hôte ou des réseaux différents. Par exemple, exposez les chemins d’inférence à vos applications et les autres chemins uniquement sur le réseau de votre entreprise.
+L’API de gestion et l’API d’inférence peuvent utiliser des noms d’hôte ou des réseaux différents. Par exemple, exposez les chemins d’inférence à vos applications et les autres chemins uniquement sur le réseau de vos bureaux.
 
 La passerelle a besoin de connexions HTTPS sortantes vers les fournisseurs, ainsi que vers les coffres de secrets, les webhooks et le fournisseur d’identité que vous configurez. Elle lit aussi le [catalogue de modèles](/fr/guide/gateway/providers#models) public sur `https://models.dev`, sauf si vous définissez `MODELS_DEV_URL`.
 
@@ -85,7 +85,7 @@ Accordez au processus au moins 35 secondes avant que votre gestionnaire de servi
 
 Vous pouvez exécuter plusieurs processus de passerelle avec la même base de données. Tous les processus partagent les budgets, les limites de débit, les sessions et la file d’attente.
 
-- Utilisez la même version, les mêmes valeurs pour `DATABASE_URL` et `MASTER_KEY` et les mêmes paramètres pour chaque processus. Les coffres de secrets et les webhooks sont configurés pour chaque processus. Une différence entraîne donc des erreurs sur certaines requêtes seulement.
+- Utilisez la même version, les mêmes valeurs pour `DATABASE_URL` et `MASTER_KEY` et les mêmes paramètres pour chaque processus. Les coffres de secrets et les webhooks sont configurés par processus : une différence entraîne donc des erreurs sur certaines requêtes seulement.
 - Le répartiteur de charge n’a pas besoin d’affinité de session.
 - Collectez les métriques de chaque processus via `/metrics`.
 
@@ -108,12 +108,12 @@ L’état des fournisseurs n’a aucune incidence sur ces résultats. La page [R
 4. L’espace de travail dispose d’un [budget](/fr/guide/gateway/policies#budgets) et chaque clé virtuelle est soumise à des limites.
 5. Les [sondes de santé](/fr/guide/gateway/routing#health) sont activées ou vous avez défini `Failures` pour les fournisseurs sans liste de modèles.
 6. Les [alertes](/fr/guide/gateway/monitoring#alerts) relatives aux budgets et aux incidents parviennent à votre équipe.
-7. Les applications n’effectuent aucune [nouvelle tentative](/fr/guide/gateway/applications#retries) automatique pour les requêtes dont l’issue est incertaine.
+7. Les applications ne font pas de [nouvelles tentatives](/fr/guide/gateway/applications#retries) automatiques pour les requêtes dont l’issue est incertaine.
 
 ## Supprimer la passerelle {#removal}
 
 1. Configurez vos applications pour utiliser un autre point de terminaison et révoquez les clés virtuelles.
-2. Révoquez les clés des fournisseurs auprès de chacun d’eux.
+2. Révoquez les clés de fournisseur auprès de chaque fournisseur.
 3. Arrêtez la passerelle et supprimez le fichier exécutable ou l’image du conteneur.
 4. Supprimez la base de données et ses sauvegardes si vous n’avez plus besoin des enregistrements d’utilisation et d’audit. Supprimez ensuite la clé d’installation.
 

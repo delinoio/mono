@@ -14,11 +14,11 @@ Pour chaque requête, la passerelle vérifie les règles aux niveaux suivants :
 4. Les plafonds de la clé éphémère et de l’exécution de l’agent, si la requête les utilise.
 5. Les limites du fournisseur et de la clé du fournisseur utilisés par la route.
 
-Les listes d’accès se combinent par intersection : un fournisseur doit figurer dans toutes les listes existantes. Chaque niveau possède ses propres compteurs et chaque limite s’applique séparément. Aucune politique ne peut accorder plus de droits d’accès qu’une autre politique ne le permet.
+Les listes d’accès se combinent par intersection, un fournisseur doit donc figurer dans toutes les listes existantes. Chaque niveau possède ses propres compteurs et chaque limite s’applique séparément. Aucune politique ne peut accorder plus de droits d’accès qu’une autre n’en autorise.
 
 ## Consulter la politique effective
 
-Dans la console, ouvrez **Politiques**. Sélectionnez **Politique par défaut de l’espace de travail** ou **Politique effective de la clé virtuelle**. La page affiche les limites, les règles d’accès, les règles de contenu et d’utilisation des outils, ainsi que les niveaux hérités.
+Dans la console, ouvrez **Politiques**. Sélectionnez **Valeur par défaut de l’espace** ou **Effective (clé virtuelle)**. La page affiche les limites, les règles d’accès, les règles de contenu et d’utilisation des outils, ainsi que les niveaux hérités.
 
 Avec la CLI :
 
@@ -31,9 +31,9 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 ## Remplacer une politique
 
-**Attention :** `policy.set` et la console remplacent l’intégralité de la politique. Tout champ omis n’impose ensuite plus aucune restriction. Consultez d’abord la politique actuelle.
+**Avertissement :** `policy.set` et la console remplacent l’intégralité de la politique. Tout champ omis n’impose ensuite plus aucune restriction. Consultez d’abord la politique actuelle.
 
-Dans la console, sélectionnez **Remplacer la politique**. Le formulaire **Guidé** propose initialement un budget de 1 USD, 60 requêtes par minute et une limite de 5 requêtes simultanées. Il ne contient ni fenêtres budgétaires, ni limites de jetons par minute, ni règles réseau. Si la politique actuelle comporte l’un de ces éléments, utilisez **JSON avancé** ou la CLI.
+Dans la console, sélectionnez **Remplacer la politique**. Le formulaire **Assisté** propose initialement un budget de 1 USD, 60 requêtes par minute et une limite de 5 requêtes simultanées. Il ne contient ni fenêtres budgétaires, ni limites de jetons par minute, ni règles réseau. Si la politique actuelle comporte l’un de ces éléments, utilisez **JSON avancé** ou la CLI.
 
 Avec la CLI, indiquez le niveau d’application à l’aide de `Key` ou de `Customer`. Si vous omettez ces deux champs, vous remplacez la politique de l’espace de travail.
 
@@ -71,30 +71,30 @@ Une valeur nulle ou un champ omis signifie qu’aucune limite ne s’applique.
 | `Budget`      | Coût en micro-USD sur toute la durée de vie du niveau concerné.                           | 402 `budget_exhausted`                                      |
 | `Windows`     | [Budgets](#budgets) pour une période calendaire.                                          | 402 `budget_exhausted` si l’action est `block`              |
 
-Les montants sont exprimés en micro-USD : 1 USD correspond à 1000000 micro-USD. Les compteurs cumulés sur toute la durée de vie ne sont jamais remis à zéro. Pour autoriser une consommation supplémentaire, augmentez la valeur de la limite.
+Les montants sont exprimés en micro-USD : 1 USD correspond à 1000000 micro-USD. Les compteurs cumulés sur toute la durée de vie ne sont jamais remis à zéro. Pour autoriser davantage, augmentez la valeur.
 
 ## Budgets calendaires {#budgets}
 
 Une fenêtre est un budget qui se renouvelle à chaque période. Chaque niveau peut avoir une fenêtre par valeur de `Period`.
 
-| Champ        | Valeur                                                                                                        |
-| ------------ | ------------------------------------------------------------------------------------------------------------- |
-| `Period`     | `daily`, `weekly` ou `monthly`. La semaine commence le lundi et le mois le 1er.                               |
-| `Amount`     | Budget en micro-USD. Ici, zéro correspond à un budget nul et non à un budget illimité.                        |
-| `Reset`      | Heure de début de la période, au format `HH:MM` sur 24 heures.                                                |
-| `TimeZone`   | Fuseau horaire IANA, comme `UTC` ou `Asia/Seoul`.                                                             |
-| `Action`     | `block` refuse les requêtes. `warn` les autorise et se contente d’enregistrer des alertes.                    |
-| `Thresholds` | Pourcentages de 1 à 100. Une alerte est enregistrée lorsque le coût définitif atteint le pourcentage indiqué. |
+| Champ        | Valeur                                                                                                         |
+| ------------ | -------------------------------------------------------------------------------------------------------------- |
+| `Period`     | `daily`, `weekly` ou `monthly`. La semaine commence le lundi et le mois le 1er.                                |
+| `Amount`     | Budget en micro-USD. Ici, zéro correspond à un budget nul et non à un budget illimité.                         |
+| `Reset`      | Heure de début de la période, au format `HH:MM` sur 24 heures.                                                 |
+| `TimeZone`   | Fuseau horaire IANA, comme `UTC` ou `Asia/Seoul`.                                                              |
+| `Action`     | `block` refuse les requêtes. `warn` les autorise et se contente d’enregistrer des alertes.                     |
+| `Thresholds` | Pourcentages de 1 à 100. Une alerte est enregistrée lorsque le coût régularisé atteint le pourcentage indiqué. |
 
 ### Fonctionnement de la vérification du budget
 
 Avant d’envoyer une requête, la passerelle estime son coût et réserve le montant correspondant. Elle refuse la requête si la somme des coûts déjà engagés, des montants réservés et du coût estimé dépasse le budget. Après la réponse, elle remplace la réservation par le coût réel.
 
-- L’estimation compte un jeton pour 4 octets en entrée et jusqu’à 256 jetons en sortie. Une réponse peut coûter plus cher que prévu. Le total peut donc dépasser le budget à hauteur du coût des requêtes actives. Les requêtes suivantes sont alors refusées.
-- Une requête dont l’issue est incertaine conserve sa réservation jusqu’à ce que vous [régularisiez son coût](/fr/guide/gateway/usage#settle).
+- L’estimation compte un jeton pour 4 octets en entrée et jusqu’à 256 jetons en sortie. Une réponse réelle peut coûter plus cher : le total peut donc dépasser le budget à hauteur du coût des requêtes actives. Les nouvelles requêtes sont ensuite refusées.
+- Une requête dont l’issue est incertaine conserve sa réservation jusqu’à ce que vous [la régularisiez](/fr/guide/gateway/usage#settle).
 - Les requêtes simulées ne coûtent rien, mais elles sont comptabilisées dans le nombre de requêtes.
 
-Pour consulter les alertes, ouvrez **État de santé**, puis **Alertes budgétaires**, ou utilisez `budget.alerts`. Les types d’alertes sont `threshold`, `overage` et `unknown_price`. Pour recevoir une notification, ajoutez une [règle d’alerte](/fr/guide/gateway/monitoring#alerts).
+Pour consulter les alertes, ouvrez **Santé**, puis **Alertes budgétaires**, ou utilisez `budget.alerts`. Les types d’alertes sont `threshold`, `overage` et `unknown_price`. Pour recevoir une notification, ajoutez une [règle d’alerte](/fr/guide/gateway/monitoring#alerts).
 
 ## Règles d’accès {#access}
 
@@ -144,8 +144,8 @@ printf '%s\n' '{
 Les restrictions suivantes s’appliquent à toute politique comportant des règles de contenu ou d’utilisation des outils :
 
 - La passerelle refuse les téléversements multipart, la synthèse vocale, les téléchargements de fichiers et de vidéos ainsi que les connexions Realtime, car elle ne peut pas les examiner.
-- La passerelle retient certaines parties d’un flux jusqu’à ce qu’elle puisse les vérifier. Les premiers éléments de texte peuvent donc arriver plus tard.
-- Si une règle bloque une réponse, le fournisseur a déjà effectué le travail. La requête passe à l’état `uncertain` et vous devez [régulariser son coût](/fr/guide/gateway/usage#settle).
+- La passerelle retient des parties d’un flux jusqu’à ce qu’elle puisse les vérifier. Les premiers éléments de texte peuvent donc arriver plus tard.
+- Lorsqu’une règle bloque une réponse, le fournisseur a déjà effectué le travail. La requête passe à l’état `uncertain` et vous devez [régulariser son coût](/fr/guide/gateway/usage#settle).
 
 La passerelle n’exécute jamais d’outil. Le programme qui exécute l’outil doit effectuer sa propre vérification des autorisations. Le journal des requêtes enregistre l’identifiant de la règle et le résultat, mais pas le texte correspondant.
 
@@ -188,9 +188,9 @@ Si une application sert plusieurs clients, elle peut indiquer le client dans l�
      delino-gateway rpc policy.set --input -
    ```
 
-Une clé sans `TrustedCustomer` reçoit le statut 403 si elle envoie cet en-tête. La passerelle ne vérifie pas que le client existe : un client sans politique n’a pas de limites propres.
+Une clé sans `TrustedCustomer` reçoit le statut 403 si elle envoie cet en-tête. La passerelle ne vérifie pas que le client existe. Un client sans politique n’a pas de limites propres.
 
 ## Étapes suivantes
 
-- [Requêtes et supervision](/fr/guide/gateway/monitoring) présente l’envoi d’alertes budgétaires.
+- [Requêtes et surveillance](/fr/guide/gateway/monitoring) explique comment envoyer des alertes budgétaires.
 - [Dépannage](/fr/guide/gateway/troubleshooting) explique les motifs de refus des requêtes.

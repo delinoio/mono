@@ -1,15 +1,15 @@
 # 命令参考
 
-`delino-gateway` 将服务器和管理工具集成在一个可执行文件中。`init` 以及 `service.create` 的 `ExpiresAt` 字段在 0.3.0 版本中即可使用。以下功能需要使用 0.4.0 或更高版本：`setup`、`whoami`、`logout`，选项 `--save` 和 `--token`，用于价格审核的操作，以及 `CachedUSD`、`CacheWriteUSD`、`Tiers` 和 `Clear` 字段。以下功能需要使用高于 0.4.0 的版本：`account`、`mcp`、`skill`、`actions`，以及用于账号和账号池的操作。
+`delino-gateway` 将服务器和管理工具集成在一个可执行文件中。`init` 以及 `service.create` 的 `ExpiresAt` 字段在 0.3.0 版本中加入。以下功能需要 0.4.0 或更高版本：`setup`、`whoami`、`logout`，选项 `--save` 和 `--token`，用于价格审核的操作，以及 `CachedUSD`、`CacheWriteUSD`、`Tiers` 和 `Clear` 字段。以下功能需要高于 0.4.0 的版本：`account`、`mcp`、`skill`、`actions`，以及用于账号和账号池的操作。
 
 ## 命令
 
 | 命令                                                                   | 功能                                                                                                        |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `delino-gateway serve`                                                 | 启动服务器。服务器会读取[设置](/zh-Hans/guide/gateway/settings)。                                           |
-| `delino-gateway bootstrap <email>`                                     | 为新安装的实例创建所有者，仅可执行一次。此命令直接连接数据库。                                              |
-| `delino-gateway init [<directory>]`                                    | 写入 [Docker Compose 安装文件](/zh-Hans/guide/gateway/docker-compose)。                                     |
-| `delino-gateway login <email>`                                         | 登录并输出个人会话信息。                                                                                    |
+| `delino-gateway bootstrap <email>`                                     | 为新的安装实例创建所有者，仅可执行一次。此命令直接连接数据库。                                              |
+| `delino-gateway init [<directory>]`                                    | 生成 [Docker Compose 安装文件](/zh-Hans/guide/gateway/docker-compose)。                                     |
+| `delino-gateway login <email>`                                         | 登录并输出个人会话。                                                                                        |
 | `delino-gateway whoami`                                                | 检查[已保存的登录信息](#saved-login)，并显示对应的账号和工作区。                                            |
 | `delino-gateway logout`                                                | 结束会话并删除已保存的登录信息。                                                                            |
 | `delino-gateway rpc <action> [--input <file>]`                         | 执行一个[管理操作](#actions)。                                                                              |
@@ -27,14 +27,14 @@
 | `delino-gateway skill install <client>`                                | 为一个客户端安装智能体技能。                                                                                |
 | `delino-gateway cloud login`                                           | 登录 [Gateway Cloud](/zh-Hans/guide/gateway/cloud) 并输出访问令牌。                                         |
 | `delino-gateway cloud whoami`                                          | 检查已保存的 Gateway Cloud 登录信息。                                                                       |
-| `delino-gateway cloud logout`                                          | 撤销并删除已保存的 Gateway Cloud 登录信息。                                                                 |
+| `delino-gateway cloud logout`                                          | 吊销并删除已保存的 Gateway Cloud 登录信息。                                                                 |
 | `delino-gateway cloud rpc <action> [--input <file>]`                   | 在 Gateway Cloud 中执行一个管理操作。                                                                       |
-| `delino-gateway cloud register <name>`                                 | 为混合部署注册一个实例。                                                                                    |
-| `delino-gateway cloud list`                                            | 列出你的实例。                                                                                              |
-| `delino-gateway cloud get <id> [<before-unix>]`                        | 显示实例的策略、状态和用量。                                                                                |
+| `delino-gateway cloud register <name>`                                 | 为 Hybrid 注册一个安装实例。                                                                                |
+| `delino-gateway cloud list`                                            | 列出你的安装实例。                                                                                          |
+| `delino-gateway cloud get <id> [<before-unix>]`                        | 显示安装实例的策略、状态和用量。                                                                            |
 | `delino-gateway cloud publish <id> <expected-version> --input <file>`  | 发布策略。                                                                                                  |
-| `delino-gateway cloud rotate <id>`                                     | 更换实例的凭据。                                                                                            |
-| `delino-gateway cloud revoke <id>`                                     | 永久注销实例。                                                                                              |
+| `delino-gateway cloud rotate <id>`                                     | 更换安装实例的凭据。                                                                                        |
+| `delino-gateway cloud revoke <id>`                                     | 永久终止注册。                                                                                              |
 | `delino-gateway version`                                               | 输出版本号。                                                                                                |
 | `delino-gateway help`                                                  | 输出命令列表。                                                                                              |
 
@@ -96,10 +96,10 @@ delino-gateway login --token --save --url https://gateway.example.org < <token-f
 ```
 
 - CLI 将登录信息保存在操作系统的钥匙串中。如果没有可用的钥匙串，CLI 会将令牌以未加密的形式写入配置目录（例如 `~/.config`）下的 `delino-gateway/logins.json`，并通知你。只有当前用户可以读取该文件。
-- 如果计算机上的钥匙串处于锁定状态（例如运行定时任务时），请在登录时设置 `DELINO_GATEWAY_LOGIN_STORE=file`。
+- 如果计算机的钥匙串处于锁定状态（例如用于定时任务），请在登录时设置 `DELINO_GATEWAY_LOGIN_STORE=file`。
 - CLI 只会将令牌发送到保存该令牌时指定的 URL。`DELINO_GATEWAY_TOKEN` 的优先级高于已保存的登录信息。
 - `whoami` 检查登录信息，并显示服务器、账号、工作区和到期日期。此命令绝不会显示令牌。
-- `logout` 结束服务器上的会话并删除已保存的登录信息。此命令不会撤销服务账号的令牌。
+- `logout` 结束服务器上的会话并删除已保存的登录信息。此命令不会吊销服务账号的令牌。
 - `cloud login`、`cloud whoami` 和 `cloud logout` 对 [Gateway Cloud](/zh-Hans/guide/gateway/cloud#sign-in) 执行相同的操作。
 
 ## 在终端中保持会话 {#session}
@@ -119,7 +119,7 @@ unset password session
 
 - 结果写入标准输出，错误信息写入标准错误。
 - 不使用 `--json` 时，输出以操作的 `Request ID` 开头，每行显示一个字段。列表为空时输出 `No results.`
-- 如果输入不正确，错误中会包含 `message` 和 `field`，通常还有 `hint`。字段是输入中的路径，例如 `/Routes/0/Provider`。
+- 如果输入不正确，错误中会包含 `message` 和 `field`，通常还有 `hint`。`field` 是输入中的路径，例如 `/Routes/0/Provider`。
 - 成功时退出状态为 0，发生任何错误时均为 1。
 - 每次调用的时限为两分钟。命令不会重复调用。
 
@@ -131,7 +131,7 @@ unset password session
 
 **权限**列列出了在工作区中执行操作所需的[权限](/zh-Hans/guide/gateway/access#roles)。
 
-网关会提供自身操作的说明。两条命令都使用[已保存的登录信息](#saved-login)或 `DELINO_GATEWAY_TOKEN`。第一条命令列出所有操作及其权限，第二条命令显示某个操作的输入架构和示例：
+网关可以描述自身的操作。两条命令都使用[已保存的登录信息](#saved-login)或 `DELINO_GATEWAY_TOKEN`。第一条命令列出所有操作及其权限，第二条命令显示某个操作的输入架构和示例：
 
 ```bash
 delino-gateway actions
@@ -219,7 +219,7 @@ delino-gateway actions alias.set
 | `budget.alerts`、`status.get`、`monitor.get` | `view`   | 无                                                                       |
 | `monitor.configure`                          | `manage` | `Rules`、`Publish`                                                       |
 | `monitor.replay`                             | `manage` | `ID`                                                                     |
-| `audit.list`                                 | `manage` | 无。未指定工作区时，仅限实例所有者使用。                                 |
+| `audit.list`                                 | `manage` | 无。未指定工作区时，仅限安装实例所有者使用。                             |
 
 ### 账号和访问控制
 
@@ -234,7 +234,7 @@ delino-gateway actions alias.set
 | `identity.list`、`session.list` | 你的账号                               | 无                                                  |
 | `action.describe`               | 所有已登录的用户                       | `Action`                                            |
 | `session.revoke`                | 你的账号                               | `ID`                                                |
-| `organization.create`           | 实例所有者                             | `Name`                                              |
+| `organization.create`           | 安装实例所有者                         | `Name`                                              |
 | `team.create`                   | 拥有组织的 `manage` 权限               | `Name`、`Organization`                              |
 | `workspace.create`              | 拥有团队的 `manage` 权限               | `Name`、`Team`                                      |
 | `invite`                        | 在相应范围内拥有 `manage_roles` 权限   | `Email`、`Scope`、`Role`                            |
@@ -243,9 +243,9 @@ delino-gateway actions alias.set
 | `team.transfer`                 | 在两个团队中均拥有 `manage_roles` 权限 | `User`、`Scope`、`Team`、`Role`                     |
 | `service.create`                | 在相应范围内拥有 `manage_roles` 权限   | `Name`、`Scope`、`Role`、`Permissions`、`ExpiresAt` |
 | `service.revoke`                | 创建者或拥有 `manage_roles` 权限的人   | `ID`                                                |
-| `recover`                       | 实例所有者                             | `User`                                              |
-| `hybrid.status`                 | 实例所有者                             | 无                                                  |
-| `hybrid.replay`                 | 实例所有者                             | `ID`                                                |
+| `recover`                       | 安装实例所有者                         | `User`                                              |
+| `hybrid.status`                 | 安装实例所有者                         | 无                                                  |
+| `hybrid.replay`                 | 安装实例所有者                         | `ID`                                                |
 
 服务账号可以使用 `identity.list` 和 `action.describe`，但不能使用此表中的其他操作。
 
@@ -271,8 +271,8 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 | `invalid_argument`    | `invalid_input`           | 操作或字段未知，或使用了不允许的值。           |
 | `unauthenticated`     | `authentication_required` | 令牌缺失、错误或已过期。                       |
 | `permission_denied`   | `permission_denied`       | 当前角色不允许执行该操作，或对象属于其他范围。 |
-| `already_exists`      | `conflict`                | 对象已存在，或其当前状态不允许进行该更改。     |
-| `failed_precondition` | `preview_required`        | 确认信息与当前状态不匹配。                     |
+| `already_exists`      | `conflict`                | 对象已存在，或其当前状态不允许该更改。         |
+| `failed_precondition` | `preview_required`        | 确认值与当前状态不匹配。                       |
 | `not_found`           | `resource_unavailable`    | 对象不存在。                                   |
 | `unavailable`         | `provider_unavailable`    | 无法读取提供商的模型列表。                     |
 | `unavailable`         | `state_unavailable`       | 数据库不可用。更改可能已保存。                 |

@@ -4,7 +4,7 @@ La puerta de enlace acepta las API HTTP nativas de los proveedores en su propia 
 
 ## Autenticación
 
-Envía exactamente una clave virtual en uno de estos lugares:
+Envía una sola clave virtual en uno de estos lugares:
 
 - `Authorization: Bearer <virtual-key>`
 - `X-Api-Key: <virtual-key>`, para clientes de Anthropic
@@ -39,7 +39,7 @@ La puerta de enlace reenvía la solicitud en su formato nativo. Consulta la docu
 
 - Envía el alias en el campo `model`. En Gemini, el alias se incluye en la URL: `/v1beta/models/<alias>:generateContent`.
 - Si el espacio de trabajo tiene un `DefaultAlias`, estas rutas funcionan sin especificar un modelo: `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` y `/v1/audio/speech`. Sin un alias predeterminado, la solicitud recibe el estado 400.
-- Las operaciones que no especifican ningún modelo usan las rutas del alias predeterminado. Algunos ejemplos son `GET /v1/models`, los archivos y los lotes. Define un `DefaultAlias` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration#settings) antes de usarlas.
+- Las operaciones que no especifican ningún modelo, como `GET /v1/models`, los archivos y los lotes, usan las rutas del alias predeterminado. Define un `DefaultAlias` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration#settings) antes de usarlas.
 - `GET /v1/models` devuelve la lista de modelos del proveedor asociado al alias predeterminado. No muestra los alias.
 
 Si el cuerpo de una solicitud de Gemini vuelve a especificar el modelo, debe usar `models/<alias>`. La puerta de enlace solo permite este campo en `embedContent`, en los elementos de `batchEmbedContents` y en el campo `generateContentRequest` de `countTokens`.
@@ -128,9 +128,9 @@ El `X-Request-ID` de la segunda respuesta es el ID de la primera solicitud, salv
 
 ## Archivos, lotes, vídeos y respuestas almacenadas {#resources}
 
-El proveedor almacena estos objetos. La puerta de enlace sustituye los ID del proveedor por sus propios ID y solo los acepta si se usa la misma clave virtual.
+El proveedor almacena estos objetos. La puerta de enlace sustituye los ID del proveedor por sus propios ID y solo los acepta con la misma clave virtual.
 
-- Usa el ID que devolvió la puerta de enlace, también en campos como `previous_response_id` e `input_file_id`.
+- Usa el ID que devolvió la puerta de enlace, incluso en campos como `previous_response_id` e `input_file_id`.
 - Todas las solicitudes posteriores se envían a la misma cuenta del proveedor. Mantén disponibles esta clave de proveedor y esta ruta.
 - La puerta de enlace no puede recuperar un objeto que el proveedor haya eliminado. `ResourceSeconds` en la configuración del espacio de trabajo puede acortar el tiempo de acceso.
 - Las listas solo muestran los objetos de la clave virtual. Incluso una página vacía puede tener `"has_more": true`. En ese caso, continúa con su `last_id`.
@@ -153,7 +153,7 @@ Las transmisiones y las sesiones de Realtime también terminan al alcanzar el l�
 
 ## Realtime
 
-Abre una conexión WebSocket a `/v1/realtime?model=<alias>`. También funcionan los clientes de navegador que usan el subprotocolo `openai-insecure-api-key.<virtual-key>`. La ruta necesita la función `streaming` y un proveedor real. La puerta de enlace no transfiere una sesión a otro proveedor.
+Abre una conexión WebSocket a `/v1/realtime?model=<alias>`. También funcionan los clientes de navegador que usan el subprotocolo `openai-insecure-api-key.<virtual-key>`. La ruta necesita la característica `streaming` y un proveedor real. La puerta de enlace no transfiere una sesión a otro proveedor.
 
 ## Próximos pasos
 

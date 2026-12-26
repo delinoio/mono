@@ -2,11 +2,11 @@
 
 La passerelle enregistre le nombre de jetons et le coût de chaque requête réelle. Elle utilise ces données pour les budgets, les rapports et la comparaison avec les factures de vos fournisseurs. Les requêtes simulées ne sont pas enregistrées.
 
-Les montants sont exprimés en micro-USD : 1 USD vaut 1 000 000 de micro-USD. La passerelle calcule et compare les coûts. Elle ne paie pas le fournisseur et ne vous facture rien.
+Les montants sont exprimés en micro-USD : 1 USD vaut 1 000 000 micro-USD. La passerelle calcule et compare les coûts. Elle ne paie pas le fournisseur et ne vous facture rien.
 
 ## Consulter les coûts
 
-Dans la console, ouvrez **Utilisation**. L’onglet **Répartition** affiche le coût total, le nombre de jetons et le nombre de requêtes pour une période donnée, ainsi que la part de chaque groupe. L’onglet **Relevés d’utilisation** affiche une ligne par requête. Les heures sont indiquées dans votre fuseau horaire local.
+Dans la console, ouvrez **Utilisation**. L’onglet **Répartition** affiche le coût total, le nombre de jetons et le nombre de requêtes pour une période donnée, ainsi que la part de chaque groupe. L’onglet **Enregistrements d’utilisation** affiche une ligne par requête. Les heures sont indiquées dans votre fuseau horaire local.
 
 Avec la CLI, `usage.get` renvoie les totaux et `usage.list` renvoie les relevés :
 
@@ -53,7 +53,7 @@ Pour un abonnement, le coût est la valeur de l’utilisation aux tarifs publics
 
 Une requête reste à régulariser si la passerelle ne connaît pas son coût définitif. Cela peut être dû à une interruption de la connexion, à l’expiration du délai après l’envoi de la requête, à l’annulation d’un flux, au blocage d’une réponse ou à l’arrêt d’un processus de la passerelle. L’état de la requête est `uncertain` et le montant réservé reste bloqué dans tous les budgets.
 
-1. Dans la console, ouvrez **Requêtes** et sélectionnez le filtre **À régulariser**. Avec la CLI :
+1. Dans la console, ouvrez **Requêtes** et sélectionnez le filtre **Non clôturées**. Avec la CLI :
 
    ```bash
    delino-gateway rpc request.list --json |
@@ -61,7 +61,7 @@ Une requête reste à régulariser si la passerelle ne connaît pas son coût d�
    ```
 
 2. Recherchez la requête dans les relevés d’utilisation du fournisseur. Ne supposez pas qu’une requête interrompue n’a rien coûté.
-3. Dans **Utilisation**, sélectionnez **Régulariser une requête**. Saisissez l’identifiant de la requête et le montant facturé vérifié en USD. Avec la CLI, `ChargeUSD` est une chaîne de caractères représentant un nombre décimal, et `Input` et `Output` sont des nombres de jetons facultatifs :
+3. Dans **Utilisation**, sélectionnez **Clôturer une requête**. Saisissez l’identifiant de la requête et le montant facturé vérifié en USD. Avec la CLI, `ChargeUSD` est une chaîne décimale, et `Input` et `Output` sont des nombres de jetons facultatifs :
 
    ```bash
    printf '%s\n' '{"ID":"<request-id>","ChargeUSD":"0.0042","Input":1200,"Output":300}' |
@@ -74,8 +74,8 @@ L’état passe à `reconciled`. Le coût est imputé à la période budgétaire
 
 Un relevé de facturation correspond au montant qu’un fournisseur a facturé à un compte pour une période donnée. La passerelle affiche l’écart entre ce montant et celui de ses propres relevés.
 
-1. Recherchez le nom du compte : ouvrez l’onglet **Relevés d’utilisation** ou utilisez `usage.list`. La valeur est au format `<provider>/<account>`. Si la clé du fournisseur ne définit pas de champ `Account`, la deuxième partie correspond au nom de la clé.
-2. Dans l’onglet **Rapprochement de facturation**, sélectionnez **Saisir un relevé**. Avec la CLI :
+1. Pour trouver le nom du compte, ouvrez l’onglet **Enregistrements d’utilisation** ou utilisez `usage.list`. La valeur est au format `<provider>/<account>`. Si la clé du fournisseur ne définit pas de champ `Account`, la deuxième partie correspond au nom de la clé.
+2. Dans l’onglet **Rapprochement de facturation**, sélectionnez **Saisir le relevé**. Avec la CLI :
 
    ```bash
    printf '%s\n' '{
@@ -130,5 +130,5 @@ La passerelle conserve les relevés d’utilisation pendant 365 jours et les dé
 
 ## Étapes suivantes
 
-- [Politiques et budgets](/fr/guide/gateway/policies) explique comment bloquer les requêtes lorsqu’un budget est atteint.
+- [Politiques et budgets](/fr/guide/gateway/policies) explique comment arrêter les requêtes lorsqu’un budget est atteint.
 - [Requêtes et surveillance](/fr/guide/gateway/monitoring) explique comment envoyer une notification avant l’épuisement d’un budget.

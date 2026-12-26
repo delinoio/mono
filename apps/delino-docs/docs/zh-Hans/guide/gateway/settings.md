@@ -11,11 +11,11 @@
 | `DATABASE_URL`                                 | 必填                          | PostgreSQL 连接 URL。对于远程服务器，请添加 `sslmode=verify-full`。                                                        |
 | `MASTER_KEY`                                   | 必填                          | [安装密钥](/zh-Hans/guide/gateway/installation#master-key)：以 Base64 编码的 32 个随机字节。                               |
 | `ADDR`                                         | `127.0.0.1:8080`              | 监听地址。容器镜像将其设为 `:8080`。                                                                                       |
-| `REQUEST_TTL`                                  | `720h`                        | 请求详情和运行跟踪数据的保留时间。                                                                                         |
+| `REQUEST_TTL`                                  | `720h`                        | 请求详情和运行跟踪的保留时间。                                                                                             |
 | `USAGE_TTL`                                    | `8760h`                       | 用量记录、账单和预算告警的保留时间。                                                                                       |
 | `AUDIT_TTL`                                    | `8760h`                       | 审计日志的保留时间。                                                                                                       |
 | `IDEMPOTENCY_TTL`                              | `24h`                         | 请求结束后 [`Idempotency-Key`](/zh-Hans/guide/gateway/inference-api#idempotency) 的保留时间。                              |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | 关闭                          | [使用 OpenID Connect 登录](/zh-Hans/guide/gateway/access#oidc)。两者都需设置。颁发者必须使用 HTTPS，并且在启动时可访问。   |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | 关闭                          | [使用 OpenID Connect 登录](/zh-Hans/guide/gateway/access#oidc)。两者都需设置。签发者必须使用 HTTPS，并且在启动时可访问。   |
 | `SECRET_STORES`                                | 无                            | [密钥存储](#secret-stores)的 JSON 数组。                                                                                   |
 | `WEBHOOKS`                                     | 无                            | [Webhook 目标](#webhooks)的 JSON 数组。                                                                                    |
 | `STOP_ATTEMPTS`                                | `1`                           | 发送[智能体运行](/zh-Hans/guide/gateway/agent-runs#stop)停止通知的尝试次数，范围为 1 到 20。                               |
@@ -73,13 +73,13 @@
 | `google`    | `Project`。                                                                                     |
 | `azure`     | `Vault`，即 Key Vault 的名称。                                                                  |
 
-- 网关直接使用所提供的令牌，不会续期。如果令牌的有效期较短，必须由其他进程提供新令牌并重启网关。
+- 网关直接使用所提供的令牌，不会续期。如果令牌有效期较短，必须由其他进程提供新令牌并重启网关。
 - 为 `provider` 使用仅有读取权限的身份，为 `delivery` 使用另一个仅有写入权限的身份。
 - 只要有一个条目不正确，所有条目都将无法使用。服务器仍会启动，但每次使用引用都会失败。
 
 ## Webhook 目标 {#webhooks}
 
-`WEBHOOKS` 用于注册[告警](/zh-Hans/guide/gateway/monitoring#alerts)和[智能体运行](/zh-Hans/guide/gateway/agent-runs)停止通知的发送目标。
+`WEBHOOKS` 用于注册[告警](/zh-Hans/guide/gateway/monitoring#alerts)和[智能体运行](/zh-Hans/guide/gateway/agent-runs)停止通知的目标。
 
 ```json
 [
@@ -96,7 +96,7 @@
 - `Secret` 用于对事件进行签名，长度至少为 32 字节。使用 `openssl rand -hex 32` 生成。
 - 此变量包含密钥，因此请通过密钥管理器提供。
 
-值不正确不会导致服务器停止。当你保存使用该目标的告警规则时，系统会显示错误。
+值不正确不会导致服务器停止。错误会在你保存使用该目标的告警规则时显示。
 
 ## 设置错误
 

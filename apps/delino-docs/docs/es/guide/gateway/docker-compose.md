@@ -42,15 +42,15 @@
 
 4. Abre `http://127.0.0.1:8080` e inicia sesión.
 
-Un agente de IA puede realizar los dos primeros pasos. No debe leer el archivo `.env`. Una persona debe introducir la contraseña.
+Un agente de IA puede realizar los dos primeros pasos. No debe leer el archivo `.env`, y una persona debe introducir la contraseña.
 
 ## Archivos {#files}
 
-| Archivo        | Contenido                                                                                                                     |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `compose.yaml` | PostgreSQL y la imagen de la puerta de enlace de la misma versión que el comando. La puerta de enlace escucha en `127.0.0.1`. |
-| `.env`         | La clave de instalación aleatoria y la contraseña de la base de datos. Solo tu usuario puede leerlo.                          |
-| `.gitignore`   | Excluye `.env` de Git.                                                                                                        |
+| Archivo        | Contenido                                                                                                                      |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `compose.yaml` | PostgreSQL y la imagen de la puerta de enlace con la misma versión que el comando. La puerta de enlace escucha en `127.0.0.1`. |
+| `.env`         | La clave de instalación aleatoria y la contraseña de la base de datos. Solo tu usuario puede leerlo.                           |
+| `.gitignore`   | Excluye `.env` de Git.                                                                                                         |
 
 **Advertencia:** Guarda una copia de `.env` en un gestor de secretos, separada de las copias de seguridad de la base de datos. Si la pierdes, nadie podrá volver a leer los datos almacenados.
 
@@ -76,8 +76,8 @@ Ejecuta estos comandos en el directorio que contiene `compose.yaml`.
   docker compose exec -T postgres pg_dump -U delino_gateway -Fc delino_gateway > gateway.dump
   ```
 
-- **Actualización:** Lee [Actualización](/es/guide/gateway/backup-upgrade#upgrade) y haz una copia de seguridad. A continuación, cambia la etiqueta de la imagen del servicio `gateway` y ejecuta `docker compose up -d --wait`. Mantén la misma versión principal de PostgreSQL.
-- **Acceso remoto:** El puerto de la puerta de enlace solo acepta conexiones desde el host. Coloca un [punto de conexión TLS](/es/guide/gateway/deployment#tls) delante de la puerta de enlace. PostgreSQL no tiene ningún puerto público.
+- **Actualización:** Lee [Actualización](/es/guide/gateway/backup-upgrade#upgrade) y haz una copia de seguridad. A continuación, cambia la etiqueta de la imagen del servicio `gateway` y ejecuta `docker compose up -d --wait`. No cambies la versión principal de PostgreSQL.
+- **Acceso remoto:** El puerto de la puerta de enlace solo acepta conexiones desde el host. Coloca un [endpoint TLS](/es/guide/gateway/deployment#tls) delante de la puerta de enlace. PostgreSQL no tiene ningún puerto público.
 - **Eliminación:** `docker compose down` conserva los datos. `docker compose down --volumes` elimina la base de datos de forma permanente.
 
 ## Próximos pasos
@@ -85,4 +85,4 @@ Ejecuta estos comandos en el directorio que contiene `compose.yaml`.
 - [Inicio rápido](/es/guide/gateway/quickstart) explica cómo configurar un modelo simulado y enviar la primera solicitud. Empieza por la sección de la consola o de la CLI.
 - [Proveedores y claves](/es/guide/gateway/providers) explica cómo conectar un proveedor real.
 - [Grupos de tus propias cuentas](/es/guide/gateway/account-pools) explica cómo conectar tus suscripciones de IA.
-- [Operar con un agente de IA](/es/guide/gateway/ai-agents) permite que un agente administre la instalación.
+- [Operar con un agente de IA](/es/guide/gateway/ai-agents) explica cómo dejar que un agente administre la instalación.

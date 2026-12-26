@@ -56,7 +56,7 @@ docker run --rm ghcr.io/delinoio/mono/delino-gateway:v<version> version
 
 ## 从源代码构建 {#build}
 
-对于没有预编译发行包的系统（如 macOS），请使用此方法。你需要 Git、Go 1.26.1 或更高版本、Node.js 24 和 pnpm 10.26.2。
+如果系统没有对应的发布版本（如 macOS），请使用此方法。你需要 Git、Go 1.26.1 或更高版本、Node.js 24 和 pnpm 10.26.2。
 
 ```sh
 git clone https://github.com/delinoio/mono.git
@@ -72,7 +72,7 @@ go install -tags=gateway_console ./cmds/delino-gateway
 
 ## 生成安装密钥 {#master-key}
 
-网关使用一个密钥（即安装密钥）加密其存储的状态数据。每个安装实例只需生成一次：
+网关使用一个密钥（即安装密钥）加密其存储的状态。每个安装实例只需生成一次：
 
 ```sh
 openssl rand -base64 32
@@ -80,11 +80,11 @@ openssl rand -base64 32
 
 将生成的值保存在密钥管理器中，并通过 `MASTER_KEY` 将其提供给每个网关进程。
 
-**警告：** 如果丢失安装密钥，任何人都无法读取已存储的状态数据。网关无法为现有安装实例更换密钥。
+**警告：** 如果丢失安装密钥，任何人都无法读取已存储的状态。网关无法为现有安装实例更换密钥。
 
 ## 创建所有者账号 {#bootstrap}
 
-1. 从密钥管理器中获取数据库 URL 和安装密钥，并通过环境变量提供这两个值。要在 Bash 中手动输入，请运行：
+1. 从密钥管理器中获取数据库 URL 和安装密钥，并设置为环境变量。要在 Bash 中手动输入，请运行：
 
    ```bash
    read -rs -p 'Database URL: ' DATABASE_URL
@@ -112,7 +112,7 @@ openssl rand -base64 32
    unset password
    ```
 
-该命令会创建数据库表、所有者账号，以及一个组织、一个团队和一个工作区，后三者均命名为 `Default`。该命令还会输出一个个人会话，这是一种凭据。上述示例会丢弃该凭据。
+该命令会创建数据库表、所有者账号，以及名称均为 `Default` 的组织、团队和工作区。该命令还会输出一个个人会话，这是一种凭据。上述示例会丢弃该凭据。
 
 每个数据库只能运行一次 `bootstrap`。再次运行时，命令会失败并显示 `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login`。
 

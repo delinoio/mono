@@ -1,14 +1,14 @@
 # 명령어 참조
 
-`delino-gateway`는 하나의 실행 파일로 서버와 관리 도구 역할을 모두 합니다. `init`과 `service.create`의 `ExpiresAt` 필드는 0.3.0 버전에 있습니다. 다음 기능을 사용하려면 0.4.0 이상의 버전이 필요합니다. `setup`, `whoami`, `logout` 명령어, `--save`와 `--token` 옵션, 가격 검토 작업, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Clear` 필드. 다음 기능을 사용하려면 0.4.0보다 최신 버전이 필요합니다. `account`, `mcp`, `skill`, `actions` 명령어, 계정·풀 작업.
+`delino-gateway`는 하나의 실행 파일로 서버와 관리 도구 역할을 모두 합니다. `init`과 `service.create`의 `ExpiresAt` 필드는 0.3.0 버전에서 추가되었습니다. `setup`, `whoami`, `logout` 명령어, `--save`와 `--token` 옵션, 가격 검토 작업, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Clear` 필드를 사용하려면 0.4.0 이상 버전이 필요합니다. `account`, `mcp`, `skill`, `actions` 명령어와 계정·풀 작업을 사용하려면 0.4.0보다 높은 버전이 필요합니다.
 
 ## 명령어
 
 | 명령어                                                                 | 기능                                                                                                             |
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `delino-gateway serve`                                                 | 서버를 시작합니다. [설정](/ko/guide/gateway/settings)을 읽습니다.                                                |
-| `delino-gateway bootstrap <email>`                                     | 새 설치 환경의 소유자를 한 번만 생성합니다. 데이터베이스에 직접 연결합니다.                                      |
-| `delino-gateway init [<directory>]`                                    | [Docker Compose 설치 파일](/ko/guide/gateway/docker-compose)을 작성합니다.                                       |
+| `delino-gateway bootstrap <email>`                                     | 새 설치 환경의 소유자를 만듭니다. 한 번만 실행할 수 있습니다. 데이터베이스에 직접 연결합니다.                    |
+| `delino-gateway init [<directory>]`                                    | [Docker Compose 설치 파일](/ko/guide/gateway/docker-compose)을 만듭니다.                                         |
 | `delino-gateway login <email>`                                         | 로그인하고 개인 세션을 출력합니다.                                                                               |
 | `delino-gateway whoami`                                                | [저장된 로그인 정보](#saved-login)를 확인하고 해당 계정과 워크스페이스를 표시합니다.                             |
 | `delino-gateway logout`                                                | 세션을 종료하고 저장된 로그인 정보를 삭제합니다.                                                                 |
@@ -27,18 +27,18 @@
 | `delino-gateway skill install <client>`                                | 클라이언트 하나에 에이전트 스킬을 설치합니다.                                                                    |
 | `delino-gateway cloud login`                                           | [Gateway Cloud](/ko/guide/gateway/cloud)에 로그인하고 액세스 토큰을 출력합니다.                                  |
 | `delino-gateway cloud whoami`                                          | 저장된 Gateway Cloud 로그인 정보를 확인합니다.                                                                   |
-| `delino-gateway cloud logout`                                          | 저장된 Gateway Cloud 로그인 정보를 무효화하고 삭제합니다.                                                        |
+| `delino-gateway cloud logout`                                          | 저장된 Gateway Cloud 로그인 정보를 폐기하고 삭제합니다.                                                          |
 | `delino-gateway cloud rpc <action> [--input <file>]`                   | Gateway Cloud에서 관리 작업을 실행합니다.                                                                        |
 | `delino-gateway cloud register <name>`                                 | Hybrid용으로 설치 환경을 등록합니다.                                                                             |
 | `delino-gateway cloud list`                                            | 내 설치 환경 목록을 표시합니다.                                                                                  |
 | `delino-gateway cloud get <id> [<before-unix>]`                        | 설치 환경의 정책, 상태, 사용량을 표시합니다.                                                                     |
 | `delino-gateway cloud publish <id> <expected-version> --input <file>`  | 정책을 게시합니다.                                                                                               |
-| `delino-gateway cloud rotate <id>`                                     | 설치 환경의 인증 정보를 교체합니다.                                                                              |
-| `delino-gateway cloud revoke <id>`                                     | 등록을 영구적으로 해지합니다.                                                                                    |
+| `delino-gateway cloud rotate <id>`                                     | 설치 환경의 자격 증명을 교체합니다.                                                                              |
+| `delino-gateway cloud revoke <id>`                                     | 등록을 영구적으로 종료합니다.                                                                                    |
 | `delino-gateway version`                                               | 버전을 출력합니다.                                                                                               |
 | `delino-gateway help`                                                  | 명령어 목록을 출력합니다.                                                                                        |
 
-명령어 뒤에 `-h`, `--help` 또는 `--version`을 붙이면 도움말이나 버전만 출력합니다. 명령어는 실행되지 않습니다.
+명령어 뒤에 `-h`, `--help` 또는 `--version`을 붙이면 도움말이나 버전만 출력하고 명령어는 실행하지 않습니다.
 
 `<client>`는 `claude-code`, `codex` 또는 `opencode`입니다. Gateway Cloud에서는 `setup`, `account`, `mcp`, `mcp install`에 `--cloud`를 추가하세요.
 
@@ -50,7 +50,7 @@
 | `--save`           | 꺼짐                                                                         | 로그인 정보를 저장합니다. `login`과 `cloud login`에서만 사용할 수 있습니다.                                                                               |
 | `--token`          | 꺼짐                                                                         | 표준 입력에서 서비스 계정 토큰을 읽습니다. `login`과 `cloud login`에서 `--save`와 함께만 사용할 수 있습니다.                                              |
 | `--cloud`          | 꺼짐                                                                         | Gateway Cloud와 해당 로그인 정보를 사용합니다. `setup`, `account`, `mcp`, `mcp install`에서만 사용할 수 있습니다.                                         |
-| `--dry-run`        | 꺼짐                                                                         | 변경 내용을 표시하고 아무것도 쓰지 않습니다. `init`, `setup`, `mcp install`, `skill install`에서만 사용할 수 있습니다.                                    |
+| `--dry-run`        | 꺼짐                                                                         | 변경 내용을 표시만 하고 아무것도 쓰지 않습니다. `init`, `setup`, `mcp install`, `skill install`에서만 사용할 수 있습니다.                                 |
 | `--undo`           | 꺼짐                                                                         | 이전 상태를 복원합니다. `setup`, `mcp install`, `skill install`에서만 사용할 수 있습니다.                                                                 |
 | `--json`           | 꺼짐                                                                         | 결과와 오류를 JSON으로 출력합니다.                                                                                                                        |
 | `--url <url>`      | `DELINO_GATEWAY_URL`, 저장된 로그인 정보의 서버 또는 `http://127.0.0.1:8080` | 게이트웨이 주소입니다. `cloud` 명령어와 `--cloud`를 사용할 때의 기본값은 `https://gateway.api.delino.io`입니다.                                           |
@@ -72,13 +72,13 @@
 | `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login`에 사용할 로그인 엔드포인트입니다.                                                                                      |
 | `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login`에 사용할 애플리케이션 ID입니다.                                                                                        |
 | `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`(기본값) 또는 `file`입니다. [로그인 정보](#saved-login)를 저장할 위치입니다.                                               |
-| `NO_COLOR`                      | 값을 지정하면 오류 메시지의 색상 표시가 꺼집니다.                                                                                    |
+| `NO_COLOR`                      | 아무 값이나 지정하면 오류 메시지의 색상이 꺼집니다.                                                                                  |
 
 명령어는 터미널에서 비밀번호 입력을 요청하지 않습니다. `--save`를 지정한 경우에만 로그인 정보를 저장합니다.
 
 ## 로그인 정보 저장 {#saved-login}
 
-`--save`를 지정하면 이후 명령어에서 환경 변수 없이도 저장된 로그인 정보와 해당 서버 및 워크스페이스를 사용합니다.
+`--save`를 지정하면 이후 명령어에서 환경 변수 없이도 저장된 로그인 정보와 그 서버, 워크스페이스를 사용합니다.
 
 ```bash
 read -rs -p 'Password: ' password
@@ -95,11 +95,11 @@ delino-gateway rpc policy.get
 delino-gateway login --token --save --url https://gateway.example.org < <token-file>
 ```
 
-- CLI는 운영 체제의 키체인에 로그인 정보를 보관합니다. 사용할 수 있는 키체인이 없으면 사용자 설정 디렉터리(예: `~/.config`)의 `delino-gateway/logins.json`에 토큰을 암호화하지 않고 저장한 후 이를 알립니다. 이 파일은 해당 사용자만 읽을 수 있습니다.
-- 예약 작업을 실행할 때처럼 컴퓨터의 키체인이 잠겨 있는 경우 로그인할 때 `DELINO_GATEWAY_LOGIN_STORE=file`을 설정하세요.
+- CLI는 운영 체제의 키체인에 로그인 정보를 보관합니다. 사용할 수 있는 키체인이 없으면 사용자 설정 디렉터리(예: `~/.config`)의 `delino-gateway/logins.json`에 토큰을 암호화하지 않고 저장하고 그 사실을 알립니다. 이 파일은 본인만 읽을 수 있습니다.
+- 예약 작업처럼 키체인이 잠긴 컴퓨터에서 실행한다면 로그인할 때 `DELINO_GATEWAY_LOGIN_STORE=file`을 설정하세요.
 - CLI는 토큰을 저장할 때 사용한 URL로만 토큰을 전송합니다. `DELINO_GATEWAY_TOKEN`이 저장된 로그인 정보보다 우선합니다.
 - `whoami`는 로그인 정보를 확인하고 서버, 계정, 워크스페이스, 만료일을 표시합니다. 토큰은 절대 표시하지 않습니다.
-- `logout`은 서버에서 세션을 종료하고 저장된 로그인 정보를 삭제합니다. 서비스 계정 토큰은 무효화하지 않습니다.
+- `logout`은 서버에서 세션을 종료하고 저장된 로그인 정보를 삭제합니다. 서비스 계정 토큰은 폐기하지 않습니다.
 - `cloud login`, `cloud whoami`, `cloud logout`은 [Gateway Cloud](/ko/guide/gateway/cloud#sign-in)에서 같은 작업을 수행합니다.
 
 ## 터미널에서 세션 유지 {#session}
@@ -119,89 +119,89 @@ unset password session
 
 - 결과는 표준 출력으로, 오류는 표준 오류로 보냅니다.
 - `--json`을 지정하지 않으면 출력은 작업의 `Request ID`로 시작하며 한 줄에 필드 하나씩 표시됩니다. 목록이 비어 있으면 `No results.`가 출력됩니다.
-- 입력이 잘못되면 오류에 `message`와 `field`가 포함되며 대부분 `hint`도 포함됩니다. 필드는 `/Routes/0/Provider`와 같은 입력 내 경로입니다.
-- 종료 상태는 성공 시 0, 모든 오류 발생 시 1입니다.
+- 입력이 잘못되면 오류에 `message`와 `field`가 포함되며 대부분 `hint`도 포함됩니다. `field`는 `/Routes/0/Provider`처럼 입력 안의 경로를 나타냅니다.
+- 종료 상태는 성공하면 0, 오류가 나면 항상 1입니다.
 - 각 호출의 제한 시간은 2분입니다. 명령어는 호출을 재시도하지 않습니다.
 
 변경 중에 연결이 끊기면 변경 요청을 다시 보내기 전에 현재 상태나 [감사 로그](/ko/guide/gateway/access#audit)를 확인하세요.
 
 ## 관리 작업 {#actions}
 
-필드를 하나의 JSON 객체로 전송하세요. 필드 이름은 대문자로 시작합니다. 목록 조회 작업은 워크스페이스의 모든 항목을 반환합니다. 페이지 나누기는 지원하지 않습니다.
+필드를 JSON 객체 하나로 보내세요. 필드 이름은 대문자로 시작합니다. 목록 조회 작업은 워크스페이스의 모든 항목을 반환합니다. 페이지 나누기는 지원하지 않습니다.
 
 **권한** 열에는 워크스페이스에서 필요한 [권한](/ko/guide/gateway/access#roles)이 표시됩니다.
 
-게이트웨이는 자체 작업을 직접 설명합니다. 두 명령어 모두 [저장된 로그인 정보](#saved-login) 또는 `DELINO_GATEWAY_TOKEN`을 사용합니다. 첫 번째 명령어는 모든 작업을 권한과 함께 표시하고, 두 번째 명령어는 작업 하나의 입력 스키마와 예시를 표시합니다.
+게이트웨이는 자신의 작업을 직접 설명할 수 있습니다. 두 명령어 모두 [저장된 로그인 정보](#saved-login) 또는 `DELINO_GATEWAY_TOKEN`을 사용합니다. 첫 번째 명령어는 모든 작업을 권한과 함께 표시하고, 두 번째 명령어는 작업 하나의 입력 스키마와 예시를 표시합니다.
 
 ```bash
 delino-gateway actions
 delino-gateway actions alias.set
 ```
 
-`--json`을 지정하면 비밀 값이 들어가는 필드와 작업의 사용 가능 여부 및 파괴적 작업 여부도 표시됩니다.
+`--json`을 지정하면 시크릿이 들어가는 필드, 작업의 사용 가능 여부, 파괴적 작업인지 여부도 표시됩니다.
 
 ### 제공업체 및 모델
 
-| 작업                | 권한          | 입력                                                                                                                                                                                          |
-| ------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `catalog.search`    | `view`        | `Query`                                                                                                                                                                                       |
-| `provider.list`     | `view`        | 없음                                                                                                                                                                                          |
-| `provider.set`      | `manage_keys` | [제공업체 필드](/ko/guide/gateway/providers#fields), `CreateOnly`                                                                                                                             |
-| `provider.delete`   | `manage_keys` | `Name`                                                                                                                                                                                        |
-| `credential.list`   | `view`        | 없음                                                                                                                                                                                          |
-| `credential.set`    | `manage_keys` | `Name`, `Provider`, `Secret` 또는 `Ref`, [제한 사항](/ko/guide/gateway/providers#restrict). [본인 계정](/ko/guide/gateway/account-pools#plan)의 경우 `OwnAccount`, `Plan`, `ExpiresAt`도 사용 |
-| `credential.revoke` | `manage_keys` | `Name`                                                                                                                                                                                        |
-| `account.connect`   | `manage_keys` | `Service`, `Name`, `Pool`, `Secret` 또는 `Ref`, `OwnAccount`, `Tier`, `Plan`, `ExpiresAt`                                                                                                     |
-| `account.usage`     | `view`        | 없음                                                                                                                                                                                          |
-| `pool.list`         | `view`        | 없음                                                                                                                                                                                          |
-| `pool.set`          | `manage_keys` | `Name`, `Strategy`, `Members`, `Models`                                                                                                                                                       |
-| `pool.delete`       | `manage_keys` | `Name`                                                                                                                                                                                        |
-| `model.sync`        | `manage_keys` | `Provider`, `Key`                                                                                                                                                                             |
-| `model.list`        | `view`        | `Provider`                                                                                                                                                                                    |
-| `model.status`      | `view`        | `Provider`                                                                                                                                                                                    |
-| `model.set`         | `manage`      | `Provider`, `ID`, `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt`, `Deprecated`, `Replacement`, `Clear`                                    |
-| `model.review`      | `view`        | `Provider`, `All`. 대기 중인 [가격 변경](/ko/guide/gateway/providers#price-review)을 표시                                                                                                     |
-| `model.resolve`     | `manage`      | `Provider`, `ID`, `Proposal`, `Decision`: `accept` 또는 `keep`                                                                                                                                |
-| `model.compare`     | `view`        | `Models`: `Provider`와 `ID`가 포함된 객체 2~32개의 목록                                                                                                                                       |
-| `model.retirements` | `view`        | `Days`(0~3650), `Provider`                                                                                                                                                                    |
+| 작업                | 권한          | 입력                                                                                                                                                                                       |
+| ------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `catalog.search`    | `view`        | `Query`                                                                                                                                                                                    |
+| `provider.list`     | `view`        | 없음                                                                                                                                                                                       |
+| `provider.set`      | `manage_keys` | [제공업체 필드](/ko/guide/gateway/providers#fields), `CreateOnly`                                                                                                                          |
+| `provider.delete`   | `manage_keys` | `Name`                                                                                                                                                                                     |
+| `credential.list`   | `view`        | 없음                                                                                                                                                                                       |
+| `credential.set`    | `manage_keys` | `Name`, `Provider`, `Secret` 또는 `Ref`, [제한 사항](/ko/guide/gateway/providers#restrict). [본인 계정](/ko/guide/gateway/account-pools#plan)에는 `OwnAccount`, `Plan`, `ExpiresAt`도 사용 |
+| `credential.revoke` | `manage_keys` | `Name`                                                                                                                                                                                     |
+| `account.connect`   | `manage_keys` | `Service`, `Name`, `Pool`, `Secret` 또는 `Ref`, `OwnAccount`, `Tier`, `Plan`, `ExpiresAt`                                                                                                  |
+| `account.usage`     | `view`        | 없음                                                                                                                                                                                       |
+| `pool.list`         | `view`        | 없음                                                                                                                                                                                       |
+| `pool.set`          | `manage_keys` | `Name`, `Strategy`, `Members`, `Models`                                                                                                                                                    |
+| `pool.delete`       | `manage_keys` | `Name`                                                                                                                                                                                     |
+| `model.sync`        | `manage_keys` | `Provider`, `Key`                                                                                                                                                                          |
+| `model.list`        | `view`        | `Provider`                                                                                                                                                                                 |
+| `model.status`      | `view`        | `Provider`                                                                                                                                                                                 |
+| `model.set`         | `manage`      | `Provider`, `ID`, `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt`, `Deprecated`, `Replacement`, `Clear`                                 |
+| `model.review`      | `view`        | `Provider`, `All`. 대기 중인 [가격 변경](/ko/guide/gateway/providers#price-review)을 표시                                                                                                  |
+| `model.resolve`     | `manage`      | `Provider`, `ID`, `Proposal`, `Decision`: `accept` 또는 `keep`                                                                                                                             |
+| `model.compare`     | `view`        | `Models`: `Provider`와 `ID`가 포함된 객체 2~32개의 목록                                                                                                                                    |
+| `model.retirements` | `view`        | `Days`(0~3650), `Provider`                                                                                                                                                                 |
 
 ### 별칭, 정책 및 구성
 
-| 작업                   | 권한                      | 입력                                                                                                            |
-| ---------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `alias.list`           | `view`                    | 없음                                                                                                            |
-| `alias.set`            | `manage`                  | `Name`, `Routes`, `Rules`, `Strategy`, `LocalOnly`                                                              |
-| `alias.delete`         | `manage`                  | `Name`                                                                                                          |
-| `simulate`, `estimate` | `use`                     | `Key`, `Model`, `Text` 또는 `Body`, `Path`, `MaxTokens`, `IP`, `Task`, `Session`, `Run`, `Customer`, `Priority` |
-| `policy.get`           | `view`                    | `Key`, `Customer`                                                                                               |
-| `policy.set`           | `manage`                  | `Key` 또는 `Customer`, `Access`, `Limits`, `Guard`, `Priorities`, `TrustedCustomer`                             |
-| `config.get`           | `view`                    | 없음                                                                                                            |
-| `config.preview`       | `manage`                  | `YAML`                                                                                                          |
-| `config.apply`         | `manage` 및 `manage_keys` | `YAML`, `Confirmation`                                                                                          |
-| `config.history`       | `view`                    | 없음                                                                                                            |
-| `config.rollback`      | `manage` 및 `manage_keys` | `Version`, `Confirmation`                                                                                       |
-| `config.import`        | `manage`                  | `YAML`                                                                                                          |
-| `cache.invalidate`     | `manage`                  | 없음                                                                                                            |
-| `backup.create`        | `manage_keys`             | `Password`                                                                                                      |
-| `backup.restore`       | `manage` 및 `manage_keys` | `Password`, `Archive`, `Confirmation`, `SourceWorkspace`, `GrantMappings`                                       |
+| 작업                   | 권한                     | 입력                                                                                                            |
+| ---------------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `alias.list`           | `view`                   | 없음                                                                                                            |
+| `alias.set`            | `manage`                 | `Name`, `Routes`, `Rules`, `Strategy`, `LocalOnly`                                                              |
+| `alias.delete`         | `manage`                 | `Name`                                                                                                          |
+| `simulate`, `estimate` | `use`                    | `Key`, `Model`, `Text` 또는 `Body`, `Path`, `MaxTokens`, `IP`, `Task`, `Session`, `Run`, `Customer`, `Priority` |
+| `policy.get`           | `view`                   | `Key`, `Customer`                                                                                               |
+| `policy.set`           | `manage`                 | `Key` 또는 `Customer`, `Access`, `Limits`, `Guard`, `Priorities`, `TrustedCustomer`                             |
+| `config.get`           | `view`                   | 없음                                                                                                            |
+| `config.preview`       | `manage`                 | `YAML`                                                                                                          |
+| `config.apply`         | `manage`와 `manage_keys` | `YAML`, `Confirmation`                                                                                          |
+| `config.history`       | `view`                   | 없음                                                                                                            |
+| `config.rollback`      | `manage`와 `manage_keys` | `Version`, `Confirmation`                                                                                       |
+| `config.import`        | `manage`                 | `YAML`                                                                                                          |
+| `cache.invalidate`     | `manage`                 | 없음                                                                                                            |
+| `backup.create`        | `manage_keys`            | `Password`                                                                                                      |
+| `backup.restore`       | `manage`와 `manage_keys` | `Password`, `Archive`, `Confirmation`, `SourceWorkspace`, `GrantMappings`                                       |
 
 ### 가상 키 및 실행
 
-| 작업                      | 권한              | 입력                                                                                  |
-| ------------------------- | ----------------- | ------------------------------------------------------------------------------------- |
-| `key.list`                | `view`            | 없음                                                                                  |
-| `key.issue`               | `manage` 및 `use` | `Name`, `Owner`, `Models`, `Providers`, `Requests`, `Tokens`, `MicroUSD`, `ExpiresAt` |
-| `key.update`              | `manage`          | `KeyID` 및 변경할 필드                                                                |
-| `key.rotate`              | `manage` 및 `use` | `KeyID`, `OverlapSeconds`                                                             |
-| `key.schedule`            | `manage` 및 `use` | `KeyID`, `At`, `Destination`, `OverlapSeconds`                                        |
-| `key.cancel`              | `manage`          | `KeyID`                                                                               |
-| `key.derive`              | `manage` 및 `use` | `KeyID`, `ExpiresAt`, `Name`, `RunID` 및 `key.issue`의 한도                           |
-| `key.revoke`              | `manage`          | `KeyID`, `VersionID`                                                                  |
-| `run.start`               | `use`             | `KeyID`, `ParentID`, `Runtime`, `Requests`, `Tokens`, `MicroUSD`                      |
-| `run.list`                | `view`            | 없음                                                                                  |
-| `run.get`                 | `view`            | `RunID`                                                                               |
-| `tool.record`             | `use`             | `RunID`, `RequestID`, `CallID`, `Name`, `DurationMS`, `Outcome`, `Rule`               |
-| `run.stop`, `run.confirm` | `manage`          | `RunID`                                                                               |
+| 작업                      | 권한             | 입력                                                                                  |
+| ------------------------- | ---------------- | ------------------------------------------------------------------------------------- |
+| `key.list`                | `view`           | 없음                                                                                  |
+| `key.issue`               | `manage`와 `use` | `Name`, `Owner`, `Models`, `Providers`, `Requests`, `Tokens`, `MicroUSD`, `ExpiresAt` |
+| `key.update`              | `manage`         | `KeyID`와 변경할 필드                                                                 |
+| `key.rotate`              | `manage`와 `use` | `KeyID`, `OverlapSeconds`                                                             |
+| `key.schedule`            | `manage`와 `use` | `KeyID`, `At`, `Destination`, `OverlapSeconds`                                        |
+| `key.cancel`              | `manage`         | `KeyID`                                                                               |
+| `key.derive`              | `manage`와 `use` | `KeyID`, `ExpiresAt`, `Name`, `RunID`, 그리고 `key.issue`의 한도                      |
+| `key.revoke`              | `manage`         | `KeyID`, `VersionID`                                                                  |
+| `run.start`               | `use`            | `KeyID`, `ParentID`, `Runtime`, `Requests`, `Tokens`, `MicroUSD`                      |
+| `run.list`                | `view`           | 없음                                                                                  |
+| `run.get`                 | `view`           | `RunID`                                                                               |
+| `tool.record`             | `use`            | `RunID`, `RequestID`, `CallID`, `Name`, `DurationMS`, `Outcome`, `Rule`               |
+| `run.stop`, `run.confirm` | `manage`         | `RunID`                                                                               |
 
 ### 요청, 사용량 및 모니터링
 
@@ -215,7 +215,7 @@ delino-gateway actions alias.set
 | `usage.get`, `usage.list`                    | `view`   | `From`, `To`, `GroupBy` 및 [필터](/ko/guide/gateway/usage#group)            |
 | `usage.reconcile`                            | `manage` | `ID`, `ChargeUSD`, `Input`, `Output`                                        |
 | `billing.get`                                | `view`   | `Account`, `Provider`, `From`, `To`, `Currency`                             |
-| `billing.set`                                | `manage` | `billing.get`의 필드 및 `MicroUSD`                                          |
+| `billing.set`                                | `manage` | `billing.get`의 필드와 `MicroUSD`                                           |
 | `budget.alerts`, `status.get`, `monitor.get` | `view`   | 없음                                                                        |
 | `monitor.configure`                          | `manage` | `Rules`, `Publish`                                                          |
 | `monitor.replay`                             | `manage` | `ID`                                                                        |
@@ -223,7 +223,7 @@ delino-gateway actions alias.set
 
 ### 계정 및 접근 권한
 
-이 작업에는 워크스페이스가 필요하지 않습니다. 게이트웨이는 입력에 지정된 조직이나 팀에서 사용자의 역할을 확인합니다.
+이 작업에는 워크스페이스가 필요하지 않습니다. 게이트웨이는 입력에 지정한 조직이나 팀에서 내 역할을 확인합니다.
 
 | 작업                            | 사용 대상                                        | 입력                                                |
 | ------------------------------- | ------------------------------------------------ | --------------------------------------------------- |
@@ -251,7 +251,7 @@ delino-gateway actions alias.set
 
 ## 관리 API 직접 호출 {#api}
 
-콘솔과 CLI는 동일한 API를 사용합니다. 프로그램에서 HTTP와 JSON을 사용해 이 API를 호출할 수 있습니다.
+콘솔과 CLI는 같은 API를 사용합니다. 프로그램에서 HTTP와 JSON을 사용해 이 API를 호출할 수 있습니다.
 
 ```bash
 curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
@@ -261,7 +261,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
   -d '{"action":"request.get","workspace":"<workspace-id>","inputJson":"{\"ID\":\"<request-id>\"}"}'
 ```
 
-- `inputJson`은 입력 객체를 JSON 문자열로 표현한 값입니다. 메시지 크기는 최대 16 MiB입니다.
+- `inputJson`은 입력 객체를 담은 JSON 문자열입니다. 메시지 크기는 최대 16 MiB입니다.
 - 성공 응답에는 `requestId`와 `resultJson`이 포함됩니다. `resultJson`을 JSON으로 디코딩하세요.
 - 오류 응답의 `code`에는 [Connect](https://connectrpc.com/docs/protocol/#error-codes) 코드가, `message`에는 게이트웨이 코드가 들어 있습니다. `X-Request-ID` 헤더에는 요청 ID가 들어 있습니다.
 - 입력이 잘못되면 오류의 세부 정보에 설명과 `field`가 포함되며 대부분 `hint`도 포함됩니다.
@@ -270,7 +270,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 | --------------------- | ------------------------- | ------------------------------------------------------------------------ |
 | `invalid_argument`    | `invalid_input`           | 알 수 없는 작업이나 필드 또는 허용되지 않는 값입니다.                    |
 | `unauthenticated`     | `authentication_required` | 토큰이 없거나 잘못되었거나 만료되었습니다.                               |
-| `permission_denied`   | `permission_denied`       | 역할에 해당 작업을 수행할 권한이 없거나 객체가 다른 범위에 속합니다.     |
+| `permission_denied`   | `permission_denied`       | 역할에 이 작업의 권한이 없거나 객체가 다른 범위에 속합니다.              |
 | `already_exists`      | `conflict`                | 객체가 이미 존재하거나 현재 상태에서는 변경할 수 없습니다.               |
 | `failed_precondition` | `preview_required`        | 확인 정보가 현재 상태와 일치하지 않습니다.                               |
 | `not_found`           | `resource_unavailable`    | 객체가 존재하지 않습니다.                                                |

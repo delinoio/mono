@@ -30,7 +30,7 @@ La passerelle transmet les requêtes dans le format natif du fournisseur. Elle n
 | **Installation**       | Une base de données avec sa clé d’installation. Un ou plusieurs processus de la passerelle l’utilisent.                                                   |
 | **Organisation**       | Le niveau supérieur de gestion des accès. Elle contient des équipes.                                                                                      |
 | **Équipe**             | Un groupe de personnes ayant des rôles. Elle contient des espaces de travail.                                                                             |
-| **Espace de travail**  | L’unité de configuration. Les fournisseurs, les alias, les clés, les politiques et les données d’utilisation appartiennent à un espace de travail.        |
+| **Espace de travail**  | L’unité de configuration. Les fournisseurs, les alias, les clés, les politiques et les données d’utilisation appartiennent chacun à un espace de travail. |
 | **Fournisseur**        | Un point de terminaison d’API en amont et les chemins d’API que vous autorisez. Un fournisseur simulé ne nécessite aucun compte et n’entraîne aucun coût. |
 | **Clé du fournisseur** | L’identifiant d’un compte auprès d’un fournisseur en amont. Il reste dans la passerelle.                                                                  |
 | **Alias**              | Le nom du modèle que les applications envoient. Il possède une ou plusieurs routes.                                                                       |
@@ -38,7 +38,7 @@ La passerelle transmet les requêtes dans le format natif du fournisseur. Elle n
 | **Pool**               | Plusieurs comptes de fournisseur d’une même personne. Une route peut utiliser un pool au lieu d’une seule clé de fournisseur.                             |
 | **Clé virtuelle**      | Le jeton qu’une application utilise pour l’inférence. Il fonctionne dans un seul espace de travail.                                                       |
 | **Politique**          | Des règles d’accès, des limites et des règles de contenu pour un espace de travail, une clé virtuelle ou un client.                                       |
-| **Exécution**          | Une exécution d’agent. Les requêtes portant son identifiant partagent ses limites et vous pouvez arrêter l’exécution.                                     |
+| **Exécution**          | Une exécution donnée d’un agent. Les requêtes portant son identifiant partagent ses limites, et vous pouvez l’arrêter.                                    |
 
 Un jeton d’inférence et un jeton de gestion sont distincts. Une clé virtuelle ne permet pas de modifier la configuration. Une session personnelle ou un compte de service ne permet pas d’envoyer de requêtes d’inférence.
 
@@ -50,10 +50,10 @@ Un jeton d’inférence et un jeton de gestion sont distincts. Une clé virtuell
 
 ## Limites actuelles
 
-- L’installation conserve son état dans une seule ligne chiffrée de la base de données. Toutes les opérations d’écriture doivent attendre leur tour. La durée de chaque opération augmente avec le volume de données conservées. Testez la passerelle avec votre propre charge et vos paramètres de conservation des données avant de l’utiliser en production.
+- L’installation conserve son état dans une seule ligne chiffrée de la base de données. Les opérations d’écriture s’exécutent une par une, et chacune prend plus de temps à mesure que les données conservées augmentent. Testez la passerelle avec votre propre charge et vos paramètres de conservation des données avant de l’utiliser en production.
 - `GET /v1/models` renvoie la liste des modèles d’un seul fournisseur, et non celle de vos alias.
 - Un fournisseur simulé ne prend pas en charge les connexions Realtime.
-- Après trois échecs consécutifs, la passerelle cesse d’utiliser un modèle. Elle ne le réutilise qu’après un contrôle d’état réussi. Ces contrôles sont désactivés par défaut. Consultez [État et rétablissement](/fr/guide/gateway/routing#health).
+- Après trois échecs consécutifs, la passerelle cesse d’utiliser un modèle. Elle ne le réutilise qu’après un contrôle d’état réussi. Ces contrôles sont désactivés par défaut. Consultez [État de santé et rétablissement](/fr/guide/gateway/routing#health).
 - La compatibilité avec les versions antérieures n’est pas garantie.
 
 ## Trouver la page adaptée à votre tâche
@@ -73,7 +73,7 @@ Accorder des accès et définir des limites :
 - [Utilisateurs et accès](/fr/guide/gateway/access)
 - [Exécutions d’agents](/fr/guide/gateway/agent-runs)
 
-Utiliser la passerelle et examiner son activité :
+Utiliser et surveiller la passerelle :
 
 - [Connecter une application](/fr/guide/gateway/applications) ou un agent de programmation tel que Claude Code, Codex ou OpenCode
 - [API d’inférence](/fr/guide/gateway/inference-api)
@@ -83,7 +83,7 @@ Utiliser la passerelle et examiner son activité :
 Exploiter la passerelle :
 
 - [Exploiter avec un agent d’IA](/fr/guide/gateway/ai-agents) : serveur MCP, autorisations et approbations
-- [Configuration de l’espace de travail](/fr/guide/gateway/configuration) : YAML, retour à une version antérieure, cache et trafic miroir
+- [Configuration de l’espace de travail](/fr/guide/gateway/configuration) : YAML, retour arrière, cache et trafic miroir
 - [Déploiement](/fr/guide/gateway/deployment)
 - [Sauvegarde et mise à niveau](/fr/guide/gateway/backup-upgrade)
 - [Sécurité et données](/fr/guide/gateway/security)
