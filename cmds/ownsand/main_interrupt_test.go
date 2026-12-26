@@ -21,11 +21,15 @@ const (
 	// interrupt and the next read of the interrupt channel until the parent
 	// releases it.
 	envInterruptFixtureGate = "OWNSAND_TEST_INTERRUPT_FIXTURE_GATE"
-	fixtureReady            = 'R'
-	cancellationObserved    = 'X'
-	firstInterruptHeld      = 'H'
-	firstInterruptHandled   = 'I'
-	gateRelease             = 'G'
+	// envInterruptFixtureEarlyGate makes the fixture hold run before its first
+	// read of the interrupt channel until the parent releases it.
+	envInterruptFixtureEarlyGate = "OWNSAND_TEST_INTERRUPT_FIXTURE_EARLY_GATE"
+	fixtureReady                 = 'R'
+	firstInterruptQueued         = 'Q'
+	cancellationObserved         = 'X'
+	firstInterruptHeld           = 'H'
+	firstInterruptHandled        = 'I'
+	gateRelease                  = 'G'
 )
 
 func TestMain(m *testing.M) {
@@ -34,8 +38,9 @@ func TestMain(m *testing.M) {
 		// gated mode, the gate pipe as the second.
 		status := os.NewFile(3, "interrupt fixture status")
 		gated := os.Getenv(envInterruptFixtureGate) == "1"
+		earlyGated := os.Getenv(envInterruptFixtureEarlyGate) == "1"
 		var gate *os.File
-		if gated {
+		if gated || earlyGated {
 			gate = os.NewFile(4, "interrupt fixture gate")
 		}
 		observed := make(chan struct{})
@@ -56,6 +61,19 @@ func TestMain(m *testing.M) {
 			}
 			// The gated mode reports the hold, and the release ends it; the
 			// plain acknowledgement is not part of this mode.
+			hooks.afterFirstInterrupt = nil
+		}
+		if earlyGated {
+			hooks.beforeFirstReceive = func(queued <-chan os.Signal) {
+				// Report when the first interrupt is on the channel, so that
+				// the parent's second one is a separate dispatch.
+				for len(queued) == 0 {
+					time.Sleep(time.Millisecond)
+				}
+				_, _ = status.Write([]byte{firstInterruptQueued})
+				var release [1]byte
+				_, _ = gate.Read(release[:])
+			}
 			hooks.afterFirstInterrupt = nil
 		}
 		os.Exit(run(func(ctx context.Context, _ []string) int {
@@ -80,30 +98,54 @@ func TestMain(m *testing.M) {
 }
 
 func TestSecondInterruptEndsACommandThatIgnoresTheFirst(t *testing.T) {
-	runSecondInterruptTest(t, false, false)
+	runSecondInterruptTest(t, false, gateNone)
 }
 
 // TestSecondInterruptAfterInheritedIgnore starts the fixture with SIGINT
 // ignored, as `nohup` or a shell trap does. The second interrupt must still end
 // the command, with exit status 130 because no default action applies.
 func TestSecondInterruptAfterInheritedIgnore(t *testing.T) {
-	runSecondInterruptTest(t, true, false)
+	runSecondInterruptTest(t, true, gateNone)
 }
 
 // TestSecondInterruptBeforeRunReadsAgain sends the second interrupt while the
 // command stays blocked and run has not read the interrupt channel again since
 // the first interrupt. The signal must stay queued and end the process.
 func TestSecondInterruptBeforeRunReadsAgain(t *testing.T) {
-	runSecondInterruptTest(t, false, true)
+	runSecondInterruptTest(t, false, gateAfterCancel)
 }
 
 // TestSecondInterruptBeforeRunReadsAgainAfterInheritedIgnore is the same case
 // for a process that started with SIGINT ignored.
 func TestSecondInterruptBeforeRunReadsAgainAfterInheritedIgnore(t *testing.T) {
-	runSecondInterruptTest(t, true, true)
+	runSecondInterruptTest(t, true, gateAfterCancel)
 }
 
-func runSecondInterruptTest(t *testing.T, inheritedIgnore, gated bool) {
+// TestSecondInterruptBeforeRunReadsTheFirst sends the second interrupt while
+// the first one is still on the interrupt channel. Both signals must stay
+// queued, so that the first cancels the command and the second ends the
+// process.
+func TestSecondInterruptBeforeRunReadsTheFirst(t *testing.T) {
+	runSecondInterruptTest(t, false, gateBeforeFirstReceive)
+}
+
+// TestSecondInterruptBeforeRunReadsTheFirstAfterInheritedIgnore is the same
+// case for a process that started with SIGINT ignored.
+func TestSecondInterruptBeforeRunReadsTheFirstAfterInheritedIgnore(t *testing.T) {
+	runSecondInterruptTest(t, true, gateBeforeFirstReceive)
+}
+
+// fixtureGate is the point where the fixture holds run until the parent sends
+// the second interrupt.
+type fixtureGate int
+
+const (
+	gateNone fixtureGate = iota
+	gateAfterCancel
+	gateBeforeFirstReceive
+)
+
+func runSecondInterruptTest(t *testing.T, inheritedIgnore bool, gate fixtureGate) {
 	const phaseTimeout = 30 * time.Second
 	const observationInterval = 200 * time.Millisecond
 
@@ -122,7 +164,7 @@ func runSecondInterruptTest(t *testing.T, inheritedIgnore, gated bool) {
 	cmd.ExtraFiles = []*os.File{statusWriter}
 	cmd.Env = append(os.Environ(), envRunInterruptFixture+"=1")
 	var gateWriter *os.File
-	if gated {
+	if gate != gateNone {
 		gateReader, w, err := os.Pipe()
 		if err != nil {
 			t.Fatalf("create the gate pipe: %v", err)
@@ -131,7 +173,11 @@ func runSecondInterruptTest(t *testing.T, inheritedIgnore, gated bool) {
 		defer gateWriter.Close()
 		defer gateReader.Close()
 		cmd.ExtraFiles = append(cmd.ExtraFiles, gateReader)
-		cmd.Env = append(cmd.Env, envInterruptFixtureGate+"=1")
+		gateEnv := envInterruptFixtureGate
+		if gate == gateBeforeFirstReceive {
+			gateEnv = envInterruptFixtureEarlyGate
+		}
+		cmd.Env = append(cmd.Env, gateEnv+"=1")
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -140,7 +186,7 @@ func runSecondInterruptTest(t *testing.T, inheritedIgnore, gated bool) {
 	startErr := cmd.Start()
 	// Close the parent's copy so a child exit produces EOF on the reader.
 	_ = statusWriter.Close()
-	if gated {
+	if gate != gateNone {
 		// The child holds the only read end of the gate.
 		_ = cmd.ExtraFiles[1].Close()
 	}
@@ -179,11 +225,14 @@ func runSecondInterruptTest(t *testing.T, inheritedIgnore, gated bool) {
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatalf("send the first SIGINT: %v", err)
 	}
-	if gated {
+	switch gate {
+	case gateNone:
+		waitForStatus(firstInterruptHandled, "first SIGINT acknowledgement")
+	case gateAfterCancel:
 		waitForStatus(cancellationObserved, "cancellation by the first SIGINT")
 		waitForStatus(firstInterruptHeld, "hold after the first SIGINT")
-	} else {
-		waitForStatus(firstInterruptHandled, "first SIGINT acknowledgement")
+	case gateBeforeFirstReceive:
+		waitForStatus(firstInterruptQueued, "the queued first SIGINT")
 	}
 	select {
 	case <-ended:
@@ -194,7 +243,7 @@ func runSecondInterruptTest(t *testing.T, inheritedIgnore, gated bool) {
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatalf("send the second SIGINT: %v", err)
 	}
-	if gated {
+	if gate != gateNone {
 		// Give the runtime time to queue the signal, then release run. The
 		// process must not end before the release, because run holds the only
 		// registration and does not read from it.
