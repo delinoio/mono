@@ -388,7 +388,7 @@
   "members.invitations.secretDialog.label": "Einladungslink",
   "settings.title": "Einstellungen",
   "settings.devSessionLimit.title": "Entwicklungssitzungen pro Nutzer",
-  "settings.devSessionLimit.description": "Maximale Anzahl an Entwicklungssitzungen pro Nutzer, die gleichzeitig in der Warteschlange stehen, gestartet werden oder laufen. Lassen Sie das Feld leer, wenn kein Limit gelten soll. Wenn Sie das Limit senken, werden bestehende Entwicklungssitzungen nicht beendet.",
+  "settings.devSessionLimit.description": "Maximale Anzahl an Entwicklungssitzungen, die ein Nutzer gleichzeitig haben kann, einschließlich wartender und pausierter Sitzungen. Lassen Sie das Feld leer, wenn kein Limit gelten soll. Wenn Sie das Limit senken, werden bestehende Entwicklungssitzungen nicht beendet.",
   "settings.devSessionLimit.label": "Limit pro Nutzer",
   "settings.devSessionLimit.save": "Limit speichern",
   "settings.devSessionLimit.invalid": "Geben Sie eine ganze Zahl von 1 bis {max} ein oder lassen Sie das Feld leer, wenn kein Limit gelten soll.",
