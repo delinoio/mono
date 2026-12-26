@@ -102,8 +102,9 @@ func TestRetiredClaudeConfiguration(t *testing.T) {
 func TestRetiredClaudeQueuedRequest(t *testing.T) {
 	t.Parallel()
 	w := newQueuedCursorWorld(t)
-	w.cursor.AddRequest("bc-queued", true)
-	id := w.requestBySource(t, "bc-queued").GetRequestId()
+	// Wait for the first pass of the Cursor request, so that its sandbox call
+	// is not counted below.
+	id := w.queueCursorClaim(t, "bc-queued")
 	w.retireToClaude(t)
 	creates := w.fake.Calls("CreateSandbox")
 
