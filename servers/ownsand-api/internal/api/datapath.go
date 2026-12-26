@@ -392,6 +392,22 @@ func (p *DataPlane) revokeEndedSession(conn *hub.Conn, answer *ownsandv1.Signali
 		&ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_SessionId{SessionId: id}})
 }
 
+// revokeEndedGrant is revokeEndedSession for a relay grant that the agent
+// accepted and the registry no longer holds, also when this acknowledgement
+// removed it.
+func (p *DataPlane) revokeEndedGrant(ctx context.Context, conn *hub.Conn, ack *ownsandv1.RelayGrantAck) {
+	id := ack.GetGrantId()
+	if id == "" || ack.GetResult() != ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED {
+		return
+	}
+	if g := p.Grants.Get(id); g != nil && g.DeviceID == conn.DeviceID && g.ChannelGen == conn.Generation {
+		return
+	}
+	// No grant stays revocable longer than this after its acknowledgement.
+	p.revokeWithoutWait(ctx, conn, revocationTargetRelayGrant, p.S.Now().Add(grants.StreamDeadline+grants.DeliveryMargin),
+		&ownsandv1.SessionRevocation{Target: &ownsandv1.SessionRevocation_RelayGrantId{RelayGrantId: id}})
+}
+
 // revokeWithoutWait is sendRevocation for the receive paths of an agent
 // channel, which must not wait for room in its outbound queue. The periodic
 // sweep retries an enqueue that found the queue full.
@@ -457,6 +473,7 @@ func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *own
 			}
 		}
 		p.S.Logger.InfoContext(ctx, "relay_grant_ack", attrs...)
+		p.revokeEndedGrant(ctx, conn, a)
 	case *ownsandv1.AgentEnvelope_RelayGrantRelease:
 		p.Grants.Release(m.RelayGrantRelease.GetGrantId(), conn.DeviceID)
 		p.S.Logger.InfoContext(ctx, "relay_grant_released", slog.String("device_id", conn.DeviceID), slog.String("grant_id", m.RelayGrantRelease.GetGrantId()))
