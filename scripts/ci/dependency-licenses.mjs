@@ -263,8 +263,15 @@ function productionSnapshots(lockfile) {
 export function manifestLicense({ license, licenses }) {
   // Old packages use `{ type, url }`, or a `licenses` list. The list does not
   // say whether a user can choose, so every license in it must be permitted.
-  const declared = [licenses ?? license ?? []].flat();
-  return declared.map((entry) => entry.type ?? entry).join(" AND ") || null;
+  const declared = [licenses ?? license ?? []]
+    .flat()
+    .map((entry) => entry.type ?? entry);
+  if (declared.length === 1) return declared[0] || null;
+  // An entry can be an expression, and AND binds tighter than an OR in it.
+  const operands = declared.map((text) =>
+    /\s/.test(text) ? `(${text})` : text,
+  );
+  return operands.join(" AND ") || null;
 }
 
 // The dependencies of a parsed `pnpm-lock.yaml`. `installed` maps the

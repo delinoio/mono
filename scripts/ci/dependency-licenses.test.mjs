@@ -335,11 +335,19 @@ test("package manifests declare their license in the current and old forms", () 
     [{ license: { type: "MIT", url: "https://example.com" } }, "MIT"],
     [{ licenses: [{ type: "MIT" }] }, "MIT"],
     [{ licenses: [{ type: "MIT" }, { type: "GPL" }] }, "MIT AND GPL"],
+    [{ licenses: ["MIT OR ISC"] }, "MIT OR ISC"],
+    // Each entry stays one operand of the AND.
+    [
+      { licenses: [{ type: "MIT OR ISC" }, "GPL-3.0-only"] },
+      "(MIT OR ISC) AND GPL-3.0-only",
+    ],
     [{ licenses: [] }, null],
     [{}, null],
   ]) {
     assert.equal(manifestLicense(manifest), expected);
   }
+  const license = manifestLicense({ licenses: ["MIT OR ISC", "GPL-3.0-only"] });
+  assert.deepEqual(kinds([dependency({ license })]), [Problem.Denied]);
 });
 
 test("the registry lookup retries and reports the package that fails", async () => {
