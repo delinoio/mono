@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -49,6 +50,17 @@ type dispatch struct {
 	target     native.Target
 	replay     privacy.Result
 	queued     bool
+}
+
+// guardRequest applies the content and tool policies to a request.
+func guardRequest(q native.Request, policies []guard.Policy) ([]byte, []guard.Event, error) {
+	if q.AudioOutput {
+		if events, err := guard.AudioOutput(policies...); err != nil {
+			slog.Info("audio output denied by content policy", "path", q.Operation)
+			return nil, events, err
+		}
+	}
+	return guard.Request(q.Body, policies...)
 }
 
 func (g *gateway) authorize(s *state, r *http.Request, now time.Time) (keys.Access, error) {
@@ -115,7 +127,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 				return errDenied
 			}
 			if len(q.Body) > 0 {
-				q.Body, d.events, err = guard.Request(q.Body, dec.Guards...)
+				q.Body, d.events, err = guardRequest(q, dec.Guards)
 				if err != nil {
 					return err
 				}

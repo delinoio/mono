@@ -113,6 +113,11 @@ func (g *inspector) stream(raw []byte) ([]byte, error) {
 				return nil, err
 			}
 		}
+		if carriesAudio(f.data) {
+			if err := g.audio(); err != nil {
+				return nil, err
+			}
+		}
 		frames = append(frames, f)
 		if obj, ok := f.data.(map[string]any); ok {
 			if err = parts.add(obj); err != nil {
