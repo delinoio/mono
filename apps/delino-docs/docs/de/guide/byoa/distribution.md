@@ -4,7 +4,7 @@ Ihre Benutzer müssen nichts von `byoa` wissen. Binden Sie die ausführbare Date
 
 ## Dateien für die einzelnen Plattformen {#files}
 
-Laden Sie die Dateien aus dem [Release `byoa@0.2.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0) herunter. Tauri benötigt für jedes Rust-Ziel, für das Sie Ihre Anwendung erstellen, eine ausführbare Datei. Ihr Name setzt sich aus dem Namen des Sidecars, einem Bindestrich und dem Ziel zusammen.
+Laden Sie die Dateien aus dem [Release `byoa@0.2.3`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.3) herunter. Tauri benötigt für jedes Rust-Ziel, für das Sie Ihre Anwendung erstellen, eine ausführbare Datei. Ihr Name setzt sich aus dem Namen des Sidecars, einem Bindestrich und dem Ziel zusammen.
 
 | Datei im Release         | Rust-Ziel                   | Name in `src-tauri/binaries/`             |
 | ------------------------ | --------------------------- | ----------------------------------------- |
@@ -25,7 +25,7 @@ Dieses Skript lädt die ausführbare Datei für eine Plattform herunter, überpr
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=0.2.0
+version=0.2.3
 name=my-app-byoa
 target=${1:-$(rustc --print host-tuple)}
 
