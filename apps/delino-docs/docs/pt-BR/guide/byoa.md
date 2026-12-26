@@ -38,12 +38,12 @@ React components -> @delino/byoa-tauri -> tauri-plugin-byoa -> byoa serve -> age
 ## Plataformas compatíveis
 
 - O comando `byoa` funciona no Linux, no macOS 12 ou posterior e no Windows, nas arquiteturas `amd64` e `arm64`.
-- O plugin Rust é compatível apenas com o Tauri `3.0.0-alpha.6` em desktops. Ele não é compatível com o Tauri 2.
+- O plugin Rust é compatível apenas com o Tauri `3.0.0-alpha.7` em desktops. Ele não é compatível com o Tauri 2.
 - O pacote React requer o React 19. Seus estilos padrão exigem um mecanismo de navegador compatível com a função CSS `light-dark()`, como o Chromium 123 ou o Safari 17.5.
 
 ## Limitações atuais
 
-- O BYOA está na versão `0.1.0`.
+- O BYOA está na versão `0.2.0`.
 - Aplicativos móveis não podem usar o plugin porque não conseguem iniciar o `byoa`.
 - O BYOA não instala nem atualiza agentes. Os componentes React mostram ao usuário o comando de instalação.
 - O BYOA não tem um campo para chave de API. Um agente que já usa uma chave de API funciona normalmente, e o BYOA indica esse uso.

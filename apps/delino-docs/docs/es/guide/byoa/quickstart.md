@@ -9,7 +9,7 @@ Cree una pequeña aplicación de Tauri que muestre los agentes de programación 
 
 Los comandos de terminal de esta página son para macOS y Linux. En Windows, los paquetes, las versiones y el contenido de los archivos son los mismos.
 
-El plugin solo es compatible con Tauri `3.0.0-alpha.6`. Use las versiones exactas que se indican en esta página. Con otra versión, Cargo no puede resolver las dependencias.
+El plugin solo es compatible con Tauri `3.0.0-alpha.7`. Use las versiones exactas que se indican en esta página. Con otra versión, Cargo no puede resolver las dependencias.
 
 ## 1. Cree la aplicación
 
@@ -24,7 +24,7 @@ El plugin solo es compatible con Tauri `3.0.0-alpha.6`. Use las versiones exacta
 2. Añada Tauri:
 
    ```sh
-   npm install --save-dev --save-exact @tauri-apps/cli@3.0.0-alpha.6
+   npm install --save-dev --save-exact @tauri-apps/cli@3.0.0-alpha.7
    npx tauri init --ci --app-name my-app --window-title "My app" \
      --frontend-dist ../dist --dev-url http://localhost:5173 \
      --before-dev-command "npm run dev" --before-build-command "npm run build"
@@ -37,7 +37,7 @@ El plugin solo es compatible con Tauri `3.0.0-alpha.6`. Use las versiones exacta
 1. Instale los paquetes de npm:
 
    ```sh
-   npm install --save-exact @tauri-apps/api@3.0.0-alpha.3 @tauri-apps/plugin-opener@3.0.0-alpha.3
+   npm install --save-exact @tauri-apps/api@3.0.0-alpha.4 @tauri-apps/plugin-opener@3.0.0-alpha.3
    npm install @delino/byoa-react @delino/byoa-tauri
    ```
 
@@ -45,15 +45,15 @@ El plugin solo es compatible con Tauri `3.0.0-alpha.6`. Use las versiones exacta
 
    ```toml
    [build-dependencies]
-   tauri-build = "=3.0.0-alpha.4"
+   tauri-build = "=3.0.0-alpha.5"
 
    [dependencies]
    serde = { version = "1", features = ["derive"] }
    serde_json = "1"
-   tauri = "=3.0.0-alpha.6"
-   tauri-runtime-wry = "=3.0.0-alpha.6"
+   tauri = "=3.0.0-alpha.7"
+   tauri-runtime-wry = "=3.0.0-alpha.7"
    tauri-plugin-opener = "=3.0.0-alpha.3"
-   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.0" }
+   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.0" }
    ```
 
    El plugin no está disponible en crates.io, por lo que Cargo lo obtiene de Git.
@@ -73,7 +73,7 @@ La aplicación incluye su propio ejecutable `byoa`, por lo que los usuarios no t
    ```sh
    mkdir -p src-tauri/binaries
    curl -fL -o src-tauri/binaries/my-app-byoa-aarch64-apple-darwin \
-     https://github.com/delinoio/mono/releases/download/byoa%400.1.0/byoa-darwin-arm64
+     https://github.com/delinoio/mono/releases/download/byoa%400.2.0/byoa-darwin-arm64
    chmod +x src-tauri/binaries/my-app-byoa-aarch64-apple-darwin
    ```
 

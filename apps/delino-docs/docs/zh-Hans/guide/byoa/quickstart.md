@@ -9,7 +9,7 @@
 
 本页的 shell 命令适用于 macOS 和 Linux。在 Windows 上，软件包、版本和文件内容均相同。
 
-插件仅支持 Tauri `3.0.0-alpha.6`。请严格使用本页指定的版本。如果使用其他版本，Cargo 将无法解析依赖关系。
+插件仅支持 Tauri `3.0.0-alpha.7`。请严格使用本页指定的版本。如果使用其他版本，Cargo 将无法解析依赖关系。
 
 ## 1. 创建应用
 
@@ -24,7 +24,7 @@
 2. 添加 Tauri：
 
    ```sh
-   npm install --save-dev --save-exact @tauri-apps/cli@3.0.0-alpha.6
+   npm install --save-dev --save-exact @tauri-apps/cli@3.0.0-alpha.7
    npx tauri init --ci --app-name my-app --window-title "My app" \
      --frontend-dist ../dist --dev-url http://localhost:5173 \
      --before-dev-command "npm run dev" --before-build-command "npm run build"
@@ -37,7 +37,7 @@
 1. 安装 npm 包：
 
    ```sh
-   npm install --save-exact @tauri-apps/api@3.0.0-alpha.3 @tauri-apps/plugin-opener@3.0.0-alpha.3
+   npm install --save-exact @tauri-apps/api@3.0.0-alpha.4 @tauri-apps/plugin-opener@3.0.0-alpha.3
    npm install @delino/byoa-react @delino/byoa-tauri
    ```
 
@@ -45,15 +45,15 @@
 
    ```toml
    [build-dependencies]
-   tauri-build = "=3.0.0-alpha.4"
+   tauri-build = "=3.0.0-alpha.5"
 
    [dependencies]
    serde = { version = "1", features = ["derive"] }
    serde_json = "1"
-   tauri = "=3.0.0-alpha.6"
-   tauri-runtime-wry = "=3.0.0-alpha.6"
+   tauri = "=3.0.0-alpha.7"
+   tauri-runtime-wry = "=3.0.0-alpha.7"
    tauri-plugin-opener = "=3.0.0-alpha.3"
-   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.0" }
+   tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.2.0" }
    ```
 
    该插件尚未发布到 crates.io，因此 Cargo 会从 Git 获取它。
@@ -73,7 +73,7 @@
    ```sh
    mkdir -p src-tauri/binaries
    curl -fL -o src-tauri/binaries/my-app-byoa-aarch64-apple-darwin \
-     https://github.com/delinoio/mono/releases/download/byoa%400.1.0/byoa-darwin-arm64
+     https://github.com/delinoio/mono/releases/download/byoa%400.2.0/byoa-darwin-arm64
    chmod +x src-tauri/binaries/my-app-byoa-aarch64-apple-darwin
    ```
 

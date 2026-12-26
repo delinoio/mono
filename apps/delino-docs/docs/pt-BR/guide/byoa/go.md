@@ -4,19 +4,19 @@ Um programa em Go pode executar os agentes diretamente, sem o comando `byoa`. Os
 
 | Pacote                                           | Conteúdo                                                                    |
 | ------------------------------------------------ | --------------------------------------------------------------------------- |
-| `github.com/delinoio/mono/oss/byoa/agent`        | A interface `Driver`, o tipo `Execution` para uma execução e o tipo de erro |
-| `github.com/delinoio/mono/oss/byoa/codex`        | O driver do Codex                                                           |
-| `github.com/delinoio/mono/oss/byoa/claude`       | O driver do Claude Code                                                     |
-| `github.com/delinoio/mono/oss/byoa/acp`          | Os drivers do Grok Build, do Antigravity CLI e do OpenCode                  |
-| `github.com/delinoio/mono/oss/byoa/serve`        | O servidor do protocolo e sua política                                      |
+| `github.com/delinoio/mono/go/byoa/agent`         | A interface `Driver`, o tipo `Execution` para uma execução e o tipo de erro |
+| `github.com/delinoio/mono/go/byoa/codex`         | O driver do Codex                                                           |
+| `github.com/delinoio/mono/go/byoa/claude`        | O driver do Claude Code                                                     |
+| `github.com/delinoio/mono/go/byoa/acp`           | Os drivers do Grok Build, do Antigravity CLI e do OpenCode                  |
+| `github.com/delinoio/mono/go/byoa/serve`         | O servidor do protocolo e sua política                                      |
 | `github.com/delinoio/mono/protos/delino/byoa/v1` | As mensagens, com o nome de pacote `byoav1`                                 |
 
 ## Instalação
 
-O módulo não tem uma tag de versão que o Go possa usar. Use o commit de uma versão lançada. Este é o commit de `byoa@0.1.0`:
+O módulo não tem uma tag de versão que o Go possa usar. Use o commit de uma versão lançada. Este é o commit de `byoa@0.2.0`:
 
 ```sh
-go get github.com/delinoio/mono/oss/byoa/claude@581f3c9ea380c28d94bb4d3b737602476c54aa40
+go get github.com/delinoio/mono/go/byoa/claude@6151ba44bf61d237d93e243b624d126a8fdd4923
 ```
 
 Você precisa do Go 1.26.1 ou posterior. Os pacotes podem mudar sem aviso prévio em um commit posterior, por isso, consulte as alterações antes de atualizar.
@@ -35,8 +35,8 @@ import (
 	"os"
 	"os/signal"
 
-	"github.com/delinoio/mono/oss/byoa/agent"
-	"github.com/delinoio/mono/oss/byoa/claude"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/claude"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 

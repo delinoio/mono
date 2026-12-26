@@ -1,6 +1,6 @@
 # 명령어 참조
 
-이 페이지에서는 `byoa` 0.1.0의 명령어, 플래그, 종료 코드 및 환경 변수를 설명합니다. 일반적인 작업은 [명령줄](/ko/guide/byoa/command-line)을 참조하세요.
+이 페이지에서는 `byoa` 0.2.0의 명령어, 플래그, 종료 코드 및 환경 변수를 설명합니다. 일반적인 작업은 [명령줄](/ko/guide/byoa/command-line)을 참조하세요.
 
 `byoa <command> --help`는 해당 명령어의 플래그를 출력합니다. 플래그는 인수 앞이나 뒤에 지정할 수 있습니다. `--flag value`와 `--flag=value`는 동일합니다. `--` 뒤의 모든 항목은 인수로 처리됩니다.
 
@@ -94,7 +94,7 @@ byoa serve --stdio [flags]
 byoa version
 ```
 
-`0.1.0`과 같이 버전만 출력합니다. `byoa --version`도 동일하게 작동합니다.
+`0.2.0`과 같이 버전만 출력합니다. `byoa --version`도 동일하게 작동합니다.
 
 ## 종료 코드 {#exit-codes}
 

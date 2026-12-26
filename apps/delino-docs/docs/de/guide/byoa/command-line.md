@@ -4,7 +4,7 @@ Mit dem Befehl `byoa` können Sie die Coding-Agenten auf Ihrem Rechner anzeigen,
 
 ## Installation
 
-Laden Sie die ausführbare Datei für Ihre Plattform aus dem [Release `byoa@0.1.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0) herunter. Es gibt kein Paket für Homebrew, npm oder einen anderen Paketmanager.
+Laden Sie die ausführbare Datei für Ihre Plattform aus dem [Release `byoa@0.2.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0) herunter. Es gibt kein Paket für Homebrew, npm oder einen anderen Paketmanager.
 
 | Plattform            | Datei                    |
 | -------------------- | ------------------------ |
@@ -20,8 +20,8 @@ Unter macOS oder Linux:
 1. Laden Sie die Datei und `SHA256SUMS` herunter. Dieses Beispiel gilt für Linux auf `amd64`:
 
    ```sh
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.1.0/byoa-linux-amd64
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.1.0/SHA256SUMS
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/byoa-linux-amd64
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/SHA256SUMS
    ```
 
 2. Überprüfen Sie die heruntergeladene Datei. Unter Linux:
@@ -51,7 +51,7 @@ Unter macOS oder Linux:
    byoa version
    ```
 
-   Der Befehl gibt `0.1.0` aus.
+   Der Befehl gibt `0.2.0` aus.
 
 Benennen Sie die Datei unter Windows in `byoa.exe` um und verschieben Sie sie in ein Verzeichnis, das in Ihrem `PATH` enthalten ist. Die macOS-Dateien sind signiert und notarisiert. Die Windows-Dateien sind nicht signiert, daher kann Windows vor dem ersten Start eine Warnung anzeigen.
 

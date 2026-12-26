@@ -4,7 +4,7 @@
 
 ## 설치
 
-[`byoa@0.1.0` 릴리스](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0)에서 플랫폼에 맞는 실행 파일을 다운로드하세요. Homebrew, npm 또는 기타 패키지 관리자용 패키지는 제공되지 않습니다.
+[`byoa@0.2.0` 릴리스](https://github.com/delinoio/mono/releases/tag/byoa%400.2.0)에서 플랫폼에 맞는 실행 파일을 다운로드하세요. Homebrew, npm 또는 기타 패키지 관리자용 패키지는 제공되지 않습니다.
 
 | 플랫폼               | 파일                     |
 | -------------------- | ------------------------ |
@@ -20,8 +20,8 @@ macOS 또는 Linux에서는 다음 단계를 따르세요.
 1. 실행 파일과 `SHA256SUMS`를 다운로드하세요. 다음은 `amd64` Linux의 예입니다.
 
    ```sh
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.1.0/byoa-linux-amd64
-   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.1.0/SHA256SUMS
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/byoa-linux-amd64
+   curl -fLO https://github.com/delinoio/mono/releases/download/byoa%400.2.0/SHA256SUMS
    ```
 
 2. 다운로드한 파일을 검증하세요. Linux에서는 다음 명령을 실행하세요.
@@ -51,7 +51,7 @@ macOS 또는 Linux에서는 다음 단계를 따르세요.
    byoa version
    ```
 
-   명령을 실행하면 `0.1.0`이 출력됩니다.
+   명령을 실행하면 `0.2.0`이 출력됩니다.
 
 Windows에서는 파일 이름을 `byoa.exe`로 변경하고 `PATH`에 포함된 디렉터리로 이동하세요. macOS용 파일은 서명과 공증을 마쳤습니다. Windows용 파일은 서명되지 않았으므로 처음 실행하기 전에 Windows에서 경고가 표시될 수 있습니다.
 
