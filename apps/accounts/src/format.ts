@@ -150,6 +150,31 @@ export function formatCount(value: bigint, lang = englishText.lang): string {
   return new Intl.NumberFormat(lang).format(value);
 }
 
+/**
+ * The plural rules of an integer read only its small values and its remainder
+ * by 1,000,000, so a larger count can be replaced by a small one with the same
+ * remainder.
+ */
+const PLURAL_RULE_MODULUS = 1_000_000n;
+
+/**
+ * The `number` that selects the plural form of `quantity`.
+ *
+ * Workaround: `Intl.PluralRules` takes no `bigint`, and `Number(quantity)`
+ * rounds a large count. ICU also classifies `1e18` and its multiples as `one`
+ * in French and Portuguese. Remove it when `Intl.PluralRules.select` classifies
+ * a `bigint` exactly in all supported browsers.
+ */
+function pluralOperand(quantity: bigint): number {
+  // Plural rules ignore the sign.
+  const count = quantity < 0n ? -quantity : quantity;
+  return Number(
+    count < PLURAL_RULE_MODULUS
+      ? count
+      : PLURAL_RULE_MODULUS + (count % PLURAL_RULE_MODULUS),
+  );
+}
+
 /** Formats a meter quantity with the unit of the meter. */
 export function formatQuantity(
   quantity: bigint,
@@ -158,11 +183,11 @@ export function formatQuantity(
 ): string {
   const unit = meter === undefined ? undefined : METER_UNITS[meter];
   const count = formatCount(quantity, text.lang);
-  // `Number` only selects the plural form; the shown count is the exact
+  // The operand only selects the plural form; the shown count is the exact
   // `bigint` text.
   return unit === undefined
     ? count
-    : text.plural(unit, Number(quantity), { count });
+    : text.plural(unit, pluralOperand(quantity), { count });
 }
 
 /** Formats a protobuf Timestamp as a date and time in the language. */
