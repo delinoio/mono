@@ -249,6 +249,15 @@ const (
 	accountSourceMetadata
 )
 
+// grantMatch returns what a grant stores about the lookup that matched its
+// billing account. The caller has a matched account.
+func (s accountSource) grantMatch() grantMatch {
+	if s == accountSourceMetadata {
+		return grantMatchMetadata
+	}
+	return grantMatchRecorded
+}
+
 // resolveAccount finds the billing account of a Polar entity and the lookup
 // that matched: first through the checkouts and subscriptions that
 // accounts-api recorded, then through the top-up ID of a top-up order, and
@@ -412,6 +421,7 @@ func (s *Service) onOrderPaid(ctx context.Context, tx pgx.Tx, observations *TxOb
 		}
 		if _, out.Grant, err = s.addGrant(ctx, tx, observations, acct, grantInput{
 			Kind: kind.LedgerKind(), Amount: amount, ProviderTransactionID: order.ID, ExpireTime: expireTime,
+			Match: source.grantMatch(),
 		}, now); err != nil {
 			return out, err
 		}
@@ -429,6 +439,7 @@ func (s *Service) onOrderPaid(ctx context.Context, tx pgx.Tx, observations *TxOb
 		var grantID string
 		if grantID, out.Grant, err = s.addGrant(ctx, tx, observations, acct, grantInput{
 			Kind: LedgerSubscriptionCredit, Amount: granted, ProviderTransactionID: order.ID, ExpireTime: expireTime,
+			Match: source.grantMatch(),
 		}, now); err != nil {
 			return out, err
 		}
@@ -961,10 +972,13 @@ func (s *Service) reapplyChargebackShortfalls(ctx context.Context, tx pgx.Tx, ob
 		if budget <= 0 {
 			break
 		}
-		take := min(budget, sf.Amount)
-		entryID, err := s.removeCredit(ctx, tx, observations, acct, grantID, transactionID, take, now)
+		entryID, take, err := s.removeCredit(ctx, tx, observations, acct, grantID, transactionID, min(budget, sf.Amount), now)
 		if err != nil {
 			return err
+		}
+		if take == 0 {
+			// The grant of a metadata match has no credit left to remove.
+			break
 		}
 		if _, err := tx.Exec(ctx, `UPDATE credit_refunds SET amount_usd_micros = amount_usd_micros + $2,
 				ledger_entry_id = COALESCE(ledger_entry_id, $3) WHERE paddle_adjustment_id = $1`,
@@ -1027,11 +1041,14 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 	amount := min(adj.Amount, original-refunded)
 	var entryID *string
 	if amount > 0 {
-		id, err := s.removeCredit(ctx, tx, observations, acct, grantID, adj.TransactionID, amount, now)
+		id, removed, err := s.removeCredit(ctx, tx, observations, acct, grantID, adj.TransactionID, amount, now)
 		if err != nil {
 			return false, err
 		}
-		entryID = &id
+		amount = removed
+		if removed > 0 {
+			entryID = &id
+		}
 	}
 	// The row keeps the action and the requested amount: a chargeback
 	// reversal restores only chargeback credit, and a chargeback that the cap
@@ -1052,6 +1069,7 @@ func (s *Service) applyAdjustment(ctx context.Context, tx pgx.Tx, observations *
 		slog.String("provider_adjustment_id", adj.ID),
 		slog.String("action", string(adj.Action)),
 		slog.Int64("amount_usd_micros", amount),
+		slog.Int64("requested_usd_micros", adj.Amount),
 		slog.Bool("from_pending", fromPending),
 		slog.Int64("balance_after_usd_micros", acct.Balance),
 	}

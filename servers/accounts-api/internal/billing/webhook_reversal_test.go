@@ -48,7 +48,7 @@ func TestWebhookChargebackReversalPaysDebtThenRestoresCredit(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	acct := f.account()
-	f.buy(acct, "txn_buy", 1000)
+	f.buyRecorded(acct, "txn_buy", 1000)
 	f.deduct(acct, 4*usd)
 	f.wantResult(f.adjust("adj_cb", "chargeback", "approved", "txn_buy", 1000), webhookApplied)
 	if f.balance(acct) != -4*usd || f.grantRefunded("txn_buy") != 10*usd {

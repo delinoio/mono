@@ -275,7 +275,7 @@ func TestRefundExpiresGrantDueWhileWaitingForLocks(t *testing.T) {
 	t.Run("single grant", func(t *testing.T) {
 		f := newFixture(t)
 		acct := f.account()
-		if code := f.webhook(polar.EventOrderPaid, purchase("txn_exp", acct, LedgerManualTopUp, 2500)); code != http.StatusOK {
+		if code := f.webhook(polar.EventOrderPaid, f.recorded(acct, purchase("txn_exp", acct, LedgerManualTopUp, 2500))); code != http.StatusOK {
 			t.Fatal(code)
 		}
 		expire := f.grantExpireTime("txn_exp")
@@ -328,9 +328,9 @@ func TestRefundExpiresGrantDueWhileWaitingForLocks(t *testing.T) {
 		f := newFixture(t)
 		acct := f.account()
 		start := f.clock.Now()
-		f.webhook(polar.EventOrderPaid, purchase("txn_first", acct, LedgerManualTopUp, 2500))
+		f.webhook(polar.EventOrderPaid, f.recorded(acct, purchase("txn_first", acct, LedgerManualTopUp, 2500)))
 		f.clock.Set(start.AddDate(0, 1, 0))
-		f.webhook(polar.EventOrderPaid, purchase("txn_second", acct, LedgerManualTopUp, 1000))
+		f.webhook(polar.EventOrderPaid, f.recorded(acct, purchase("txn_second", acct, LedgerManualTopUp, 1000)))
 		expire := f.grantExpireTime("txn_first")
 		f.clock.Set(expire.Add(-time.Minute))
 
