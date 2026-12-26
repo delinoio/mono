@@ -18,7 +18,6 @@ import (
 
 	"github.com/delinoio/mono/oss-servers/gateway/catalog"
 	"github.com/delinoio/mono/oss-servers/gateway/hybrid"
-	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/store"
 	"github.com/jackc/pgx/v5"
 )
@@ -100,7 +99,7 @@ func TestReferenceSync(t *testing.T) {
 		t.Helper()
 		var out any
 		err := g.db.Update(ctx, func(s *state) (err error) {
-			out, err = g.dispatchManagement(s, person.Actor, ws, action, json.RawMessage(input), identity.Verified{}, time.Now().UTC())
+			out, err = g.dispatchManagement(s, person.Actor, ws, action, json.RawMessage(input), preparation{}, time.Now().UTC())
 			return err
 		})
 		return out, err

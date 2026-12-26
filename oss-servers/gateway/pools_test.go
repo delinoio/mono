@@ -99,7 +99,7 @@ func (p *people) call(actor, action string, in any) (any, error) {
 		p.t.Fatal(err)
 	}
 	p.now = p.now.Add(time.Millisecond)
-	out, err := p.g.dispatchManagement(p.s, actor, p.ws, action, raw, identity.Verified{}, p.now)
+	out, err := p.g.dispatchManagement(p.s, actor, p.ws, action, raw, preparation{}, p.now)
 	if err != nil {
 		*p.s = state{}
 		if e := json.Unmarshal(before, p.s); e != nil {

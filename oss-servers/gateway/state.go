@@ -38,6 +38,7 @@ type gateway struct {
 	db           *store.DB[state]
 	key          []byte
 	oidc         *identity.Verifier
+	kdf          keyDerivation
 	cloud        *hybrid.Client
 	stopAttempts int
 	reference    referenceData

@@ -219,14 +219,21 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 	if caller != nil && !caller.permits(action, ws, raw) {
 		return nil, managementError(entry.ID, caller.denial(action, ws, raw))
 	}
-	var verified identity.Verified
+	var prepared preparation
 	var verifyErr error
-	if action == "oidc.login" || action == "oidc.link" {
+	switch action {
+	case "oidc.login", "oidc.link":
 		var input tokenInput
 		if verifyErr = decode(raw, &input); verifyErr == nil {
-			verified, verifyErr = g.oidc.Verify(ctx, input.Token)
+			prepared.verified, verifyErr = g.oidc.Verify(ctx, input.Token)
 		}
 		verifyErr = explain(action, raw, verifyErr)
+	case "login", "accept", "reset":
+		var err error
+		if prepared.password, err = g.preparePassword(ctx, action, raw); err != nil {
+			slog.WarnContext(ctx, "management key derivation did not run", "request_id", entry.ID, "action", entry.Action, "outcome", managementError(entry.ID, err).Message())
+			return nil, managementError(entry.ID, err)
+		}
 	}
 	var cookie *http.Cookie
 	var result []byte
@@ -289,7 +296,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			// inference. A crash in this interval leaves the outcome pending.
 			entry.Outcome = "pending"
 		} else {
-			value, e := g.dispatchManagement(s, entry.Actor, ws, action, raw, verified, now)
+			value, e := g.dispatchManagement(s, entry.Actor, ws, action, raw, prepared, now)
 			if e != nil {
 				rejected = explain(action, raw, e)
 				return rejected
@@ -366,7 +373,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 	return response, nil
 }
 
-func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw json.RawMessage, verified identity.Verified, now time.Time) (any, error) {
+func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw json.RawMessage, prepared preparation, now time.Time) (any, error) {
 	if g.cloud != nil && hybridManaged(action) {
 		return nil, schema.New(errDenied, "", "Gateway Cloud manages this setting for the installation.", "Publish the change from Gateway Cloud.")
 	}
@@ -374,7 +381,7 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 	case "action.describe":
 		return g.describe(raw)
 	case "oidc.login", "oidc.link":
-		return s.Identity.OIDC(actor, verified, now)
+		return s.Identity.OIDC(actor, prepared.verified, now)
 	case "hybrid.status":
 		return s.Hybrid.Status(now), nil
 	case "hybrid.replay":
@@ -452,7 +459,7 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 	case "key.issue", "key.list", "key.rotate", "key.update", "key.schedule", "key.derive", "key.cancel", "key.revoke", "run.list", "run.start", "run.stop", "run.get", "run.confirm", "tool.record":
 		return g.manageKeys(s, actor, ws, action, raw, now)
 	default:
-		value, err := s.Identity.Execute(actor, action, raw, now)
+		value, err := s.Identity.ExecutePrepared(actor, action, raw, prepared.password, now)
 		if issued, ok := value.(identity.IssuedService); ok && err == nil && g.approved != nil {
 			err = managedService(s, issued)
 		}

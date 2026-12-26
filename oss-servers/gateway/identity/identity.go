@@ -5,11 +5,13 @@
 package identity
 
 import (
+	"bytes"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -308,15 +310,68 @@ func (s *State) session(actor string, now time.Time) Session {
 	return session
 }
 
-func (s *State) login(email, password string, now time.Time) (Session, error) {
-	a := s.find(normalize(email))
-	// Derive even for an unknown account to avoid an account existence oracle.
-	salt := a.Salt
-	if salt == "" {
-		salt = rand.Text()
+// PasswordWork is the slow key derivation of login, accept or reset, apart from
+// the state change that uses it. A caller that serializes State changes can
+// derive without that lock: PreparePassword on a snapshot, then Derive, then
+// ExecutePrepared on the current State.
+type PasswordWork struct {
+	password, salt string
+	// observed is the account that login compares the password with. It is
+	// empty for an unknown email address.
+	observed account
+	hash     []byte
+	err      error
+}
+
+// PreparePassword reads what the derivation of an action needs and changes
+// nothing. It returns nil when there is nothing to derive: another action,
+// input that does not decode or a ticket that cannot be redeemed.
+// ExecutePrepared then reports the reason.
+func (s *State) PreparePassword(action string, raw json.RawMessage, now time.Time) *PasswordWork {
+	var in input
+	if schema.DecodeLoose(raw, &in, ErrInvalid) != nil {
+		return nil
 	}
-	hash, err := derive(password, salt)
-	if err != nil || subtle.ConstantTimeCompare(hash, a.Digest) != 1 {
+	work := &PasswordWork{password: in.Password}
+	switch action {
+	case "login":
+		work.observed = s.find(normalize(in.Email))
+		// Derive even for an unknown account to avoid an account existence oracle.
+		work.salt = work.observed.Salt
+		if work.salt == "" {
+			work.salt = rand.Text()
+		}
+	case "accept":
+		if _, ok := s.redeemableInvitation(in.Token, now); !ok {
+			return nil
+		}
+		work.salt = rand.Text()
+	case "reset":
+		if _, ok := s.redeemableRecovery(in.Token, now); !ok {
+			return nil
+		}
+		work.salt = rand.Text()
+	default:
+		return nil
+	}
+	return work
+}
+
+// Derive runs the key derivation. It reads no State.
+func (w *PasswordWork) Derive() {
+	if w != nil {
+		w.hash, w.err = derive(w.password, w.salt)
+	}
+}
+
+func (s *State) login(email string, work *PasswordWork, now time.Time) (Session, error) {
+	if work == nil || work.err != nil || subtle.ConstantTimeCompare(work.hash, work.observed.Digest) != 1 {
+		return Session{}, ErrUnauthenticated
+	}
+	// The derivation can be older than this State. Sign in only if the account
+	// still has the email address and the password that it was compared with.
+	a, seen := s.Accounts[work.observed.ID], work.observed
+	if a.ID == "" || a.Email != normalize(email) || a.Salt != seen.Salt || !bytes.Equal(a.Digest, seen.Digest) {
 		return Session{}, ErrUnauthenticated
 	}
 	return s.session(a.ID, now), nil
