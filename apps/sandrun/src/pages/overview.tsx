@@ -33,7 +33,13 @@ import {
   usableQueryData,
 } from "../components/ui.tsx";
 import { ownsandDevicesUrl } from "../config.ts";
-import { enumLabel, formatSpan, labels, queueWaitMs } from "../format.ts";
+import {
+  enumLabel,
+  formatSpan,
+  labels,
+  queueWaitMs,
+  WARM_RUNNER_STATES,
+} from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import {
   applyQueueEvent,
@@ -147,9 +153,9 @@ export function OverviewPage() {
   const busyRunners =
     runnersByState.find((entry) => entry.state === RunnerState.BUSY)?.runners
       .length ?? 0;
-  const warmRunners =
-    runnersByState.find((entry) => entry.state === RunnerState.WARM)?.runners
-      .length ?? 0;
+  const warmRunners = [...view.runners.values()].filter((r) =>
+    WARM_RUNNER_STATES.has(r.state),
+  ).length;
 
   return (
     <>

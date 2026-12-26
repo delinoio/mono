@@ -2,7 +2,7 @@
 
 Der Server liest seine Einstellungen beim Start aus Umgebungsvariablen. Verwenden Sie für alle Prozesse einer Installation dieselben Werte und starten Sie die Prozesse nach einer Änderung neu. Die Variablen des Befehlszeilentools finden Sie in der [Befehlsreferenz](/de/guide/gateway/cli).
 
-Die Einstellungen eines Arbeitsbereichs, etwa Aliasse und Budgets, sind keine Umgebungsvariablen. Siehe [Konfiguration des Arbeitsbereichs](/de/guide/gateway/configuration).
+Die Einstellungen eines Arbeitsbereichs, etwa Aliasse und Budgets, sind keine Umgebungsvariablen. Siehe [Arbeitsbereichskonfiguration](/de/guide/gateway/configuration).
 
 ## Server
 
@@ -11,19 +11,19 @@ Die Einstellungen eines Arbeitsbereichs, etwa Aliasse und Budgets, sind keine Um
 | `DATABASE_URL`                                 | Erforderlich                  | PostgreSQL-Verbindungs-URL. Fügen Sie bei einem Remoteserver `sslmode=verify-full` hinzu.                                                                                              |
 | `MASTER_KEY`                                   | Erforderlich                  | [Installationsschlüssel](/de/guide/gateway/installation#master-key): 32 zufällige Bytes in Base64.                                                                                     |
 | `ADDR`                                         | `127.0.0.1:8080`              | Adresse, an der der Server auf Verbindungen wartet. Das Container-Image setzt sie auf `:8080`.                                                                                         |
-| `REQUEST_TTL`                                  | `720h`                        | Aufbewahrungsdauer für Anfragedetails und Ausführungstraces.                                                                                                                           |
+| `REQUEST_TTL`                                  | `720h`                        | Aufbewahrungsdauer für Anfragedetails und Lauf-Traces.                                                                                                                                 |
 | `USAGE_TTL`                                    | `8760h`                       | Aufbewahrungsdauer für Nutzungsdatensätze, Abrechnungen und Budgetwarnungen.                                                                                                           |
-| `AUDIT_TTL`                                    | `8760h`                       | Aufbewahrungsdauer für das Auditprotokoll.                                                                                                                                             |
+| `AUDIT_TTL`                                    | `8760h`                       | Aufbewahrungsdauer für das Audit-Protokoll.                                                                                                                                            |
 | `IDEMPOTENCY_TTL`                              | `24h`                         | Aufbewahrungsdauer eines [`Idempotency-Key`](/de/guide/gateway/inference-api#idempotency) nach Abschluss der Anfrage.                                                                  |
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | Aus                           | [Anmeldung mit OpenID Connect](/de/guide/gateway/access#oidc). Setzen Sie beide Variablen. Der Aussteller muss HTTPS verwenden und beim Start erreichbar sein.                         |
-| `SECRET_STORES`                                | Keine                         | JSON-Array mit [Geheimnisspeichern](#secret-stores).                                                                                                                                   |
+| `SECRET_STORES`                                | Keine                         | JSON-Array mit [Secret-Stores](#secret-stores).                                                                                                                                        |
 | `WEBHOOKS`                                     | Keine                         | JSON-Array mit [Webhook-Zielen](#webhooks).                                                                                                                                            |
-| `STOP_ATTEMPTS`                                | `1`                           | Anzahl der Zustellversuche für die Stoppbenachrichtigung einer [Agentenausführung](/de/guide/gateway/agent-runs#stop), von 1 bis 20.                                                   |
+| `STOP_ATTEMPTS`                                | `1`                           | Anzahl der Zustellversuche für die Stoppbenachrichtigung eines [Agentenlaufs](/de/guide/gateway/agent-runs#stop), von 1 bis 20.                                                        |
 | `OPENAI_BILLING`                               | Keine                         | JSON-Array für den [Import von OpenAI-Kosten](/de/guide/gateway/usage#openai-billing).                                                                                                 |
 | `MODELS_DEV_URL`                               | `https://models.dev/api.json` | Quelle des täglich aktualisierten [Modellkatalogs](/de/guide/gateway/providers#models). Geben Sie die HTTPS-URL eines Spiegelservers an oder `off`, um das Herunterladen abzuschalten. |
 | `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | Aus                           | Verbindung zu [Gateway Cloud](/de/guide/gateway/cloud#hybrid). Setzen Sie alle drei Variablen.                                                                                         |
 
-Die Aufbewahrungsdauer wird als Go-Zeitdauer mit den Einheiten `h`, `m` und `s` angegeben, etwa `720h`. Tage sind keine zulässige Einheit. Das Gateway bewahrt aktive und noch nicht abgerechnete Anfragen über diese Zeiträume hinaus auf.
+Die Aufbewahrungsdauer wird als Go-Zeitdauer mit den Einheiten `h`, `m` und `s` angegeben, etwa `720h`. Tage werden nicht unterstützt. Das Gateway bewahrt aktive und noch nicht abgerechnete Anfragen über diese Zeiträume hinaus auf.
 
 `bootstrap` verwendet nur `DATABASE_URL` und `MASTER_KEY`.
 
@@ -36,9 +36,9 @@ Die Aufbewahrungsdauer wird als Go-Zeitdauer mit den Einheiten `h`, `m` und `s` 
 
 Das Gateway exportiert ausschließlich Traces und nur dann, wenn eine dieser Variablen gesetzt ist. Die URL darf weder einen Benutzernamen noch einen Abfrageteil oder ein Fragment enthalten. Rufen Sie Metriken über [`/metrics`](/de/guide/gateway/monitoring#metrics) ab.
 
-## Geheimnisspeicher {#secret-stores}
+## Secret-Stores {#secret-stores}
 
-`SECRET_STORES` registriert Geheimnisse, die das Gateway lesen oder schreiben kann. Die Verwaltungs-API akzeptiert nur den Namen eines Eintrags, niemals eine Adresse oder einen Pfad.
+`SECRET_STORES` registriert Secrets, die das Gateway lesen oder schreiben kann. Die Verwaltungs-API akzeptiert nur den Namen eines Eintrags, niemals eine Adresse oder einen Pfad.
 
 ```json
 [
@@ -62,8 +62,8 @@ Das Gateway exportiert ausschließlich Traces und nur dann, wenn eine dieser Var
 | `Ref`       | Name des Eintrags. Er ist innerhalb des Arbeitsbereichs eindeutig.                                                                                                                                                       |
 | `Purpose`   | `provider`: Das Gateway liest einen [Anbieterschlüssel](/de/guide/gateway/providers#secret-reference). `delivery`: Das Gateway schreibt einen [rotierten virtuellen Schlüssel](/de/guide/gateway/virtual-keys#schedule). |
 | `Backend`   | `vault`, `infisical`, `aws`, `google` oder `azure`.                                                                                                                                                                      |
-| `Secret`    | Name oder Pfad des Geheimnisses im Speicher.                                                                                                                                                                             |
-| `TokenEnv`  | Name der Umgebungsvariablen, die das Token für den Speicher enthält. Diese Angabe ist nur bei `aws` optional, wo es sich um das Sitzungstoken handelt.                                                                   |
+| `Secret`    | Name oder Pfad des Secrets im Secret-Store.                                                                                                                                                                              |
+| `TokenEnv`  | Name der Umgebungsvariablen, die das Token für den Secret-Store enthält. Diese Angabe ist nur bei `aws` optional, wo es sich um das Sitzungstoken handelt.                                                               |
 
 | Backend     | Zusätzliche Felder                                                                                                                        |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -79,7 +79,7 @@ Das Gateway exportiert ausschließlich Traces und nur dann, wenn eine dieser Var
 
 ## Webhook-Ziele {#webhooks}
 
-`WEBHOOKS` registriert die Ziele für [Warnmeldungen](/de/guide/gateway/monitoring#alerts) und Stoppbenachrichtigungen für [Agentenausführungen](/de/guide/gateway/agent-runs).
+`WEBHOOKS` registriert die Ziele für [Warnmeldungen](/de/guide/gateway/monitoring#alerts) und Stoppbenachrichtigungen für [Agentenläufe](/de/guide/gateway/agent-runs).
 
 ```json
 [
@@ -92,12 +92,12 @@ Das Gateway exportiert ausschließlich Traces und nur dann, wenn eine dieser Var
 ]
 ```
 
-- `URL` muss HTTPS verwenden. Der Wert von `Name` ist innerhalb des Arbeitsbereichs eindeutig.
-- `Secret` dient zum Signieren der Ereignisse. Es ist mindestens 32 Bytes lang. Erstellen Sie es mit `openssl rand -hex 32`.
-- Diese Variable enthält Geheimnisse. Stellen Sie sie daher über eine Geheimnisverwaltung bereit.
+- `URL` muss HTTPS verwenden. `Name` ist innerhalb des Arbeitsbereichs eindeutig.
+- `Secret` signiert die Ereignisse. Es muss mindestens 32 Bytes lang sein. Erstellen Sie es mit `openssl rand -hex 32`.
+- Diese Variable enthält Secrets, stellen Sie sie daher über einen Secret-Manager bereit.
 
-Ein fehlerhafter Wert verhindert den Serverstart nicht. Der Fehler wird angezeigt, wenn Sie eine Warnregel speichern, die das Ziel verwendet.
+Ein fehlerhafter Wert verhindert den Serverstart nicht. Der Fehler erscheint erst, wenn Sie eine Warnregel speichern, die das Ziel verwendet.
 
 ## Fehlerhafte Einstellungen
 
-Bei einer fehlerhaften Einstellung wird `serve` mit der Meldung `gateway failed. Check the installation settings, database and listener` beendet. Die Meldung nennt die betroffene Einstellung nicht. Unter [Fehlerbehebung](/de/guide/gateway/troubleshooting#start) erfahren Sie, wie Sie sie finden.
+Bei einer fehlerhaften Einstellung wird `serve` mit der Meldung `gateway failed. Check the installation settings, database and listener` beendet. Die Meldung nennt die betroffene Einstellung nicht. [Fehlerbehebung](/de/guide/gateway/troubleshooting#start) zeigt, wie Sie sie finden.

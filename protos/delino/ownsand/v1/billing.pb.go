@@ -25,7 +25,7 @@ const (
 )
 
 // Billing phase of an organization. The control plane computes it from the
-// organization's link and the billing status that delino-accounts reports.
+// organization's link and the billing status that Delino Accounts reports.
 type BillingPhase int32
 
 const (
@@ -143,7 +143,7 @@ func (BillingMeter) EnumDescriptor() ([]byte, []int) {
 	return file_delino_ownsand_v1_billing_proto_rawDescGZIP(), []int{1}
 }
 
-// Role of a user in a delino-accounts billing account.
+// Role of a user in a Delino Accounts billing account.
 type BillingAccountRole int32
 
 const (
@@ -754,7 +754,7 @@ func (x *ListLinkableBillingAccountsResponse) GetNextPageToken() string {
 type LinkBillingAccountRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
-	// UUID of a delino-accounts billing account.
+	// UUID of a Delino Accounts billing account.
 	BillingAccountId string `protobuf:"bytes,2,opt,name=billing_account_id,json=billingAccountId,proto3" json:"billing_account_id,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache

@@ -597,6 +597,110 @@ describe("the unlink action without usage", () => {
   });
 
   test(
+    "the owner can unlink after a transient status refresh failure",
+    async () => {
+      const mock = createMockTransport();
+      let failStatus = false;
+      const unlinkRequests: UnlinkBillingAccountRequest[] = [];
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...rest) {
+          if (method.name === "GetBillingStatus" && failStatus) {
+            throw new ConnectError("status is unavailable", Code.Unavailable);
+          }
+          if (method.name === "UnlinkBillingAccount") {
+            unlinkRequests.push(rest[3] as UnlinkBillingAccountRequest);
+          }
+          return mock.unary(method, ...rest);
+        },
+      };
+      const { queryClient } = renderConsole(SETTINGS, { transport });
+      const section = await billing();
+      const content = within(section);
+      await content.findByText("Acme Robotics billing", undefined, WAIT);
+
+      failStatus = true;
+      await act(() =>
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: BillingService.method.getBillingStatus,
+            cardinality: undefined,
+          }),
+        }),
+      );
+      await content.findByText(/The last refresh failed/, undefined, WAIT);
+
+      await click(
+        content.getByRole("button", { name: "Unlink billing account" }),
+      );
+      const dialog = await screen.findByRole("alertdialog");
+      expect(unlinkRequests).toHaveLength(0);
+      failStatus = false;
+      await click(
+        within(dialog).getByRole("button", { name: "Unlink billing account" }),
+      );
+      await content.findByRole(
+        "button",
+        { name: "Link a billing account" },
+        WAIT,
+      );
+      expect(unlinkRequests).toHaveLength(1);
+      expect(unlinkRequests[0]!.expectedBillingAccountId).toBe(
+        MOCK_IDS.acmeBillingAccount,
+      );
+    },
+    2 * WAIT.timeout + 3 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "a terminal status refresh failure leaves no unlink action",
+    async () => {
+      const mock = createMockTransport();
+      let failStatus = false;
+      const unlinkRequests: UnlinkBillingAccountRequest[] = [];
+      const transport: Transport = {
+        ...mock,
+        async unary(method, ...rest) {
+          if (method.name === "GetBillingStatus" && failStatus) {
+            throw new ConnectError("no access", Code.PermissionDenied);
+          }
+          if (method.name === "UnlinkBillingAccount") {
+            unlinkRequests.push(rest[3] as UnlinkBillingAccountRequest);
+          }
+          return mock.unary(method, ...rest);
+        },
+      };
+      const { queryClient } = renderConsole(SETTINGS, { transport });
+      const content = within(await billing());
+      await content.findByRole(
+        "button",
+        { name: "Unlink billing account" },
+        WAIT,
+      );
+
+      failStatus = true;
+      await act(() =>
+        queryClient.invalidateQueries({
+          queryKey: createConnectQueryKey({
+            schema: BillingService.method.getBillingStatus,
+            cardinality: undefined,
+          }),
+        }),
+      );
+      await waitFor(
+        () =>
+          expect(
+            content.queryByRole("button", { name: "Unlink billing account" }),
+          ).toBeNull(),
+        WAIT,
+      );
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      expect(unlinkRequests).toHaveLength(0);
+    },
+    2 * WAIT.timeout + 3 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
     "a failed unlink keeps the confirmation open with the error",
     async () => {
       const base = usageFailingTransport();

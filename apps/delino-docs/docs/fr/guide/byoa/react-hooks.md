@@ -134,7 +134,7 @@ export function LoginButton({
 | `logOut`     | `() => void`                    | Déconnecte l’agent pour tous les programmes. Prévenez l’utilisateur avant d’appeler cette fonction.                                                          |
 
 - Après une connexion ou une déconnexion, `useAgents` fournit le nouvel état de l’agent.
-- Lors d’une connexion via le navigateur, `step.value.openedByAgent` vaut vrai si l’agent a lui-même ouvert la page. Dans ce cas, ne proposez le lien que comme solution de remplacement.
+- Lors d’une connexion via le navigateur, `step.value.openedByAgent` vaut true si l’agent a lui-même ouvert la page. Dans ce cas, ne proposez le lien que comme solution de remplacement.
 - Une URL de connexion peut contenir des données de connexion à usage unique. Ne la consignez pas dans les journaux. N’ouvrez que des URL `https`, car l’URL provient d’un autre programme.
 
 ## useRun {#use-run}

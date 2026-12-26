@@ -1,10 +1,10 @@
 # Fournisseurs et clés
 
-Un fournisseur est un point de terminaison d’API en amont. Une clé de fournisseur est l’identifiant secret de votre compte chez ce fournisseur. Les applications ne reçoivent jamais de clé de fournisseur.
+Un fournisseur est un point de terminaison d’API en amont. Une clé de fournisseur est l’identifiant d’accès de votre compte chez ce fournisseur. Les applications ne reçoivent jamais de clé de fournisseur.
 
 Pour modifier les fournisseurs et leurs clés, vous devez disposer de l’autorisation `manage_keys` dans l’espace de travail. Les [rôles de propriétaire et d’administrateur](/fr/guide/gateway/access#roles) disposent de cette autorisation.
 
-**Avertissement :** Un appel à un fournisseur réel peut entraîner des frais facturés par ce fournisseur. Définissez des [limites](/fr/guide/gateway/policies) avant de diriger les requêtes des applications vers lui.
+**Avertissement :** Un appel à un fournisseur réel peut entraîner des frais facturés par ce fournisseur. Définissez des [limites](/fr/guide/gateway/policies) avant d’y diriger vos applications.
 
 ## Ajouter un fournisseur dans la console
 
@@ -24,9 +24,9 @@ Pour modifier les fournisseurs et leurs clés, vous devez disposer de l’autori
 
 Un préréglage n’est qu’un ensemble de valeurs suggérées. Il ne garantit pas que votre compte peut utiliser l’API. Le [catalogue de modèles](#models) fournit les tarifs.
 
-Un préréglage de type `subscription` correspond à un forfait à prix fixe. Pour un tel forfait, lisez d’abord les règles du fournisseur, puis suivez [Pools de vos propres comptes](/fr/guide/gateway/account-pools). Ces préréglages nécessitent une version ultérieure à la version 0.3.0.
+Un préréglage de type `subscription` est destiné à un forfait à prix fixe. Pour un tel forfait, lisez d’abord les règles du fournisseur, puis suivez [Pools de vos propres comptes](/fr/guide/gateway/account-pools). Ces préréglages nécessitent une version ultérieure à la 0.3.0.
 
-La console ne permet d’ajouter que des fournisseurs dont le nom est nouveau. Si le nom existe déjà, elle affiche `That provider already exists. Choose a new name.` Pour modifier un fournisseur, utilisez la CLI.
+La console ne permet d’ajouter que des fournisseurs portant un nouveau nom. Si le nom existe déjà, elle affiche `That provider already exists. Choose a new name.` Pour modifier un fournisseur, utilisez la CLI.
 
 ## Ajouter un fournisseur avec la CLI
 
@@ -52,23 +52,23 @@ La console ne permet d’ajouter que des fournisseurs dont le nom est nouveau. S
    }' | delino-gateway rpc provider.set --input -
    ```
 
-`provider.set` remplace l’intégralité de la configuration du fournisseur. Avec `"CreateOnly": true`, la commande refuse un nom qui existe déjà. Lorsque vous modifiez un fournisseur, omettez `CreateOnly` et renvoyez tous les champs. Vous ne pouvez pas modifier `BaseURL` tant que le fournisseur possède une clé. Révoquez d’abord ses clés ou ajoutez un fournisseur sous un nouveau nom.
+`provider.set` remplace l’intégralité du fournisseur. Avec `"CreateOnly": true`, la commande refuse un nom qui existe déjà. Lorsque vous modifiez un fournisseur, omettez `CreateOnly` et renvoyez tous les champs. Vous ne pouvez pas modifier `BaseURL` tant que le fournisseur possède une clé. Révoquez d’abord ses clés ou ajoutez un fournisseur sous un nouveau nom.
 
 ### Champs du fournisseur {#fields}
 
-| Champ              | Valeur par défaut              | Signification                                                                                                                        |
-| ------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `Name`             | Obligatoire                    | Nom de 512 octets maximum, sans `/`.                                                                                                 |
-| `BaseURL`          | Obligatoire                    | Origine HTTPS, avec un préfixe de chemin facultatif. Elle ne peut contenir ni nom d’utilisateur, ni chaîne de requête, ni fragment.  |
-| `RequiresKey`      | `false`                        | Refuser toute route sans clé de fournisseur.                                                                                         |
-| `Operations`       | Complétions de chat uniquement | [Chemins d’opérations](/fr/guide/gateway/inference-api#operations) autorisés. Sans ce champ, seul `/v1/chat/completions` fonctionne. |
-| `Local`            | `false`                        | Les requêtes restent sur vos propres systèmes. N’activez cette option qu’après avoir vérifié où le fournisseur traite les requêtes.  |
-| `Limits`           | Aucune                         | [Limites](/fr/guide/gateway/policies#limits) applicables à toutes les requêtes de l’espace de travail adressées à ce fournisseur.    |
-| `Auth`             | En-tête de l’API native        | `bearer` envoie la clé comme jeton Bearer pour toutes les opérations.                                                                |
-| `SessionHeader`    | Aucun                          | `x-opencode-session` envoie un pseudonyme de la [session](/fr/guide/gateway/routing#sessions). OpenCode Go en a besoin.              |
-| `ForwardUserAgent` | `false`                        | Envoie au fournisseur le `User-Agent` du client.                                                                                     |
-| `Mock`             | `false`                        | Créer un [fournisseur simulé](#mock). Il n’a ni `BaseURL` ni clé.                                                                    |
-| `Steps`            | Aucune                         | Réponses prédéfinies d’un fournisseur simulé.                                                                                        |
+| Champ              | Valeur par défaut           | Signification                                                                                                                        |
+| ------------------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `Name`             | Obligatoire                 | Nom de 512 octets maximum, sans `/`.                                                                                                 |
+| `BaseURL`          | Obligatoire                 | Origine HTTPS, avec un préfixe de chemin facultatif. Elle ne peut contenir ni nom d’utilisateur, ni chaîne de requête, ni fragment.  |
+| `RequiresKey`      | `false`                     | Refuse toute route sans clé de fournisseur.                                                                                          |
+| `Operations`       | Chat completions uniquement | [Chemins d’opérations](/fr/guide/gateway/inference-api#operations) autorisés. Sans ce champ, seul `/v1/chat/completions` fonctionne. |
+| `Local`            | `false`                     | Les requêtes restent sur vos propres systèmes. N’activez cette option qu’après avoir vérifié où le fournisseur traite les requêtes.  |
+| `Limits`           | Aucune                      | [Limites](/fr/guide/gateway/policies#limits) applicables à toutes les requêtes de l’espace de travail adressées à ce fournisseur.    |
+| `Auth`             | En-tête de l’API native     | `bearer` envoie la clé comme jeton Bearer pour toutes les opérations.                                                                |
+| `SessionHeader`    | Aucun                       | `x-opencode-session` envoie un pseudonyme de la [session](/fr/guide/gateway/routing#sessions). OpenCode Go en a besoin.              |
+| `ForwardUserAgent` | `false`                     | Envoie au fournisseur le `User-Agent` du client.                                                                                     |
+| `Mock`             | `false`                     | Crée un [fournisseur simulé](#mock). Il n’a ni `BaseURL` ni clé.                                                                     |
+| `Steps`            | Aucune                      | Réponses prédéfinies d’un fournisseur simulé.                                                                                        |
 
 Le HTTP non chiffré ne fonctionne que pour `localhost` et les adresses IP de bouclage, par exemple pour Ollama, LM Studio ou vLLM sur l’hôte de la passerelle. Dans un conteneur, une adresse de bouclage désigne le conteneur lui-même.
 
@@ -78,9 +78,9 @@ La passerelle envoie la clé de fournisseur dans l’en-tête de l’API native 
 
 ## Ajouter une clé de fournisseur {#keys}
 
-Dans la console, ouvrez **Clés de fournisseur** et sélectionnez **+ Enregistrer une clé de fournisseur**. Saisissez le nom du fournisseur, un nom de clé et le secret, puis sélectionnez **Enregistrer la clé de fournisseur**.
+Dans la console, ouvrez **Clés de fournisseur** et sélectionnez **+ Enregistrer une clé de fournisseur**. Saisissez le nom du fournisseur, un nom de clé et le secret, puis sélectionnez **Enregistrer une clé de fournisseur**.
 
-Avec la CLI, transmettez le secret via l’entrée standard :
+Avec la CLI, transmettez le secret par l’entrée standard :
 
 ```bash
 read -rs -p 'Provider key: ' secret
@@ -107,16 +107,16 @@ La passerelle chiffre le secret avec la clé d’installation. Aucune commande n
 
 Si vous omettez une liste, elle n’ajoute aucune restriction. Une liste vide n’autorise rien.
 
-### Utiliser un gestionnaire de secrets {#secret-reference}
+### Utiliser un coffre de secrets {#secret-reference}
 
-La passerelle peut lire une clé de fournisseur depuis Vault, Infisical, AWS Secrets Manager, Google Secret Manager ou Azure Key Vault. L’opérateur enregistre le secret dans le [paramètre `SECRET_STORES`](/fr/guide/gateway/settings#secret-stores). Envoyez ensuite son nom de référence à la place du secret :
+La passerelle peut lire une clé de fournisseur depuis Vault, Infisical, AWS Secrets Manager, Google Secret Manager ou Azure Key Vault. L’opérateur enregistre le secret dans le [paramètre `SECRET_STORES`](/fr/guide/gateway/settings#secret-stores). Vous envoyez ensuite son nom de référence à la place du secret :
 
 ```bash
 printf '%s\n' '{"Name":"service","Provider":"openai","Ref":"team-inference"}' |
   delino-gateway rpc credential.set --input -
 ```
 
-La passerelle interroge le gestionnaire de secrets à chaque requête. Si le gestionnaire ne répond pas, la passerelle n’utilise pas d’ancienne valeur. Elle ignore les routes de cette clé pendant 30 secondes et essaie une autre route si l’alias en possède une.
+La passerelle interroge le coffre à chaque requête. Si le coffre ne répond pas, la passerelle n’utilise pas d’ancienne valeur. Elle ignore les routes de cette clé pendant 30 secondes et essaie une autre route si l’alias en possède une.
 
 ### Renouveler une clé de fournisseur {#rotate}
 
@@ -145,7 +145,7 @@ Pour chaque valeur, la passerelle utilise la première de ces sources qui la con
 2. **Le fournisseur :** La passerelle lit la liste des modèles du fournisseur une fois par jour, ainsi que peu après l’enregistrement d’une nouvelle clé de fournisseur. Les `Operations` du fournisseur doivent contenir `/v1/models`.
 3. **models.dev :** Le catalogue public de [models.dev](https://models.dev) contient des tarifs, des tailles de contexte et des fonctionnalités. La passerelle l’utilise pour un fournisseur dont l’URL de base est celle d’un préréglage.
 
-La passerelle télécharge le catalogue de models.dev au maximum une fois par jour. La requête ne contient aucune donnée sur votre installation. Sans accès à Internet, la passerelle utilise la copie incluse dans sa version. Le [paramètre `MODELS_DEV_URL`](/fr/guide/gateway/settings) vous permet de choisir un miroir ou d’arrêter le téléchargement. Les mises à jour quotidiennes nécessitent une version ultérieure à la version 0.3.0.
+La passerelle télécharge le catalogue de models.dev au maximum une fois par jour. La requête ne contient aucune donnée sur votre installation. Sans accès à Internet, la passerelle utilise la copie incluse dans sa version. Le [paramètre `MODELS_DEV_URL`](/fr/guide/gateway/settings) vous permet de choisir un miroir ou d’arrêter le téléchargement. Les mises à jour quotidiennes nécessitent une version ultérieure à la 0.3.0.
 
 Pour lire immédiatement la liste des modèles d’un fournisseur, ouvrez **Modèles** et sélectionnez **Synchroniser les modèles**, ou utilisez la CLI :
 
@@ -160,7 +160,7 @@ delino-gateway rpc model.list
 - Si une synchronisation que vous avez lancée échoue, la passerelle marque tous les modèles de ce fournisseur comme obsolètes et refuse les routes vers ces modèles avec le motif `stale_model`. Corrigez le problème et relancez la synchronisation. Les modèles absents du catalogue ne sont pas concernés. Si la synchronisation quotidienne échoue, la dernière liste reste utilisée.
 - La synchronisation quotidienne n’utilise jamais une clé de fournisseur partagée soumise à une restriction `Users` ou `Keys`. Si un fournisseur ne possède que de telles clés, lancez vous-même la synchronisation.
 
-Pour ajouter ou corriger des valeurs, sélectionnez **+ Mettre à jour un modèle** ou utilisez la CLI. Les tarifs sont exprimés en USD par jeton, sous forme de chaînes de caractères représentant des nombres décimaux. Par exemple, 2,50 USD par million de jetons correspond à `0.0000025`.
+Pour ajouter ou corriger des valeurs, sélectionnez **+ Mettre à jour un modèle** ou utilisez la CLI. Les tarifs sont exprimés en USD par jeton, sous forme de chaînes décimales. Par exemple, 2,50 USD par million de jetons correspond à `0.0000025`.
 
 ```bash
 printf '%s\n' '{
@@ -180,13 +180,13 @@ printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]
   delino-gateway rpc model.set --input -
 ```
 
-`model.list` affiche la source de chaque valeur dans `Fields` et les valeurs qui ne sont pas utilisées dans `Hidden`. Ce comportement nécessite une version ultérieure à la version 0.3.0.
+`model.list` affiche la source de chaque valeur dans `Fields` et les valeurs qui ne sont pas utilisées dans `Hidden`. Ce comportement nécessite une version ultérieure à la 0.3.0.
 
 ### Examiner les changements de tarif importants {#price-review}
 
 Une synchronisation applique immédiatement le premier tarif d’un modèle et les petits changements de tarif. Un changement attend votre décision s’il ramène un tarif à zéro, s’il le multiplie par plus de 4 ou s’il le divise par plus de 4. En attendant, le tarif actuel reste en vigueur.
 
-Dans la console, ouvrez **Modèles**. Si un changement est en attente, le tableau **Price changes to review** affiche le tarif actuel et le nouveau tarif par million de jetons. Comparez le nouveau tarif à la page de tarifs du fournisseur, puis sélectionnez **Accept** ou **Keep current**.
+Dans la console, ouvrez **Modèles**. Si un changement est en attente, le tableau **Changements de prix à examiner** affiche le tarif actuel et le nouveau tarif par million de jetons. Comparez le nouveau tarif à la page de tarifs du fournisseur, puis sélectionnez **Accepter** ou **Garder l’actuel**.
 
 Avec la CLI :
 
@@ -207,7 +207,7 @@ printf '%s\n' '{
 
 ### Tarifs nuls {#zero-prices}
 
-La passerelle ne marque jamais une route comme gratuite au motif que son tarif dans le catalogue est nul.
+La passerelle ne marque jamais une route comme gratuite simplement parce que son tarif est nul dans le catalogue.
 
 - Pour un préréglage de type `subscription`, un tarif nul de models.dev est un tarif connu. Les requêtes fonctionnent et comptent dans les limites de jetons et de requêtes, mais pas dans un budget.
 - Pour un préréglage de type `metered`, un premier tarif nul de models.dev peut aussi signifier que le tarif est absent. Le tarif reste alors inconnu et la passerelle refuse la route. Si le modèle est gratuit, définissez `Free` sur la route.
@@ -220,9 +220,9 @@ Ouvrez l’onglet **Retraits à venir** ou utilisez `model.retirements` avec `{"
 
 ## Utiliser un fournisseur simulé {#mock}
 
-Un fournisseur simulé renvoie des réponses prédéfinies. Utilisez-le pour les tests, les démonstrations et l’examen du comportement de basculement.
+Un fournisseur simulé renvoie des réponses prédéfinies. Utilisez-le pour des tests et des démonstrations, et pour vérifier le comportement de basculement.
 
-Sans étapes, il renvoie une complétion de chat dont le contenu est `Mock`, ou le même contenu sous forme de flux. Pour les formats Anthropic et Gemini, fournissez un corps de réponse au format correspondant.
+Sans étapes, il renvoie une réponse de chat dont le contenu est `Mock`, ou le même contenu sous forme de flux. Pour les formats Anthropic et Gemini, fournissez un corps de réponse au format correspondant.
 
 Ce fournisseur échoue une fois, puis réussit :
 
@@ -239,14 +239,14 @@ printf '%s\n' '{
 
 Chaque requête utilise l’étape suivante. Après la dernière étape, le fournisseur répète celle-ci. Lorsque vous enregistrez de nouveau le fournisseur, il recommence à la première étape.
 
-| Champ de l’étape | Signification                                                                                                  |
-| ---------------- | -------------------------------------------------------------------------------------------------------------- |
-| `Status`         | Code d’état HTTP de 200 à 599. La valeur par défaut est 200.                                                   |
-| `Body`           | Corps de la réponse.                                                                                           |
-| `ContentType`    | La valeur par défaut est `application/json`.                                                                   |
-| `Chunks`         | Liste d’événements bruts envoyés par le serveur pour un flux. Chaque bloc doit se terminer par une ligne vide. |
-| `Delay`          | Délai avant la réponse, en nanosecondes.                                                                       |
-| `Ambiguous`      | Simule une connexion qui s’interrompt après la requête. Le résultat est `uncertain`.                           |
+| Champ de l’étape | Signification                                                                                                         |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `Status`         | Code d’état HTTP de 200 à 599. La valeur par défaut est 200.                                                          |
+| `Body`           | Corps de la réponse.                                                                                                  |
+| `ContentType`    | La valeur par défaut est `application/json`.                                                                          |
+| `Chunks`         | Liste d’événements bruts envoyés par le serveur (SSE), pour un flux. Chaque bloc doit se terminer par une ligne vide. |
+| `Delay`          | Délai avant la réponse, en nanosecondes.                                                                              |
+| `Ambiguous`      | Simule une connexion qui s’interrompt après la requête. Le résultat est `uncertain`.                                  |
 
 Un même alias ne peut pas avoir à la fois des routes simulées et des routes réelles.
 

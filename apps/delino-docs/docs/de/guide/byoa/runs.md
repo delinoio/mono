@@ -1,6 +1,6 @@
 # Ausführungen und Berechtigungen
 
-Eine Ausführung umfasst einen Gesprächsschritt eines Agenten: einen Prompt, die Ereignisse des Agenten und ein Ergebnis. Diese Seite beschreibt, wie Ausführungen in einer Anwendung, im Terminal und im Protokoll ablaufen.
+Eine Ausführung umfasst eine Gesprächsrunde eines Agenten: einen Prompt, die Ereignisse des Agenten und ein Ergebnis. Diese Seite beschreibt, wie Ausführungen in einer Anwendung, im Terminal und im Protokoll ablaufen.
 
 ## Eine Ausführung starten
 
@@ -22,11 +22,11 @@ Für eine Ausführung gibt es zwei Modi:
 
 Eine Berechtigungsanfrage besteht aus folgenden Teilen:
 
-| Teil       | Bedeutung                                                                        |
-| ---------- | -------------------------------------------------------------------------------- |
-| Toolaufruf | Die Art der Aktion, ihr Titel, der Befehl, die Pfade und die Änderungen.         |
-| Grund      | Der vom Agenten angegebene Grund. Er kann leer sein.                             |
-| Optionen   | Die möglichen Antworten. Jede Option hat eine ID, eine Bezeichnung und eine Art. |
+| Teil           | Bedeutung                                                                        |
+| -------------- | -------------------------------------------------------------------------------- |
+| Werkzeugaufruf | Die Art der Aktion, ihr Titel, der Befehl, die Pfade und die Änderungen.         |
+| Grund          | Der vom Agenten angegebene Grund. Er kann leer sein.                             |
+| Optionen       | Die möglichen Antworten. Jede Option hat eine ID, eine Bezeichnung und eine Art. |
 
 Der Agent entscheidet, welche Optionen eine Anfrage bietet. Es gibt folgende Arten:
 
@@ -34,7 +34,7 @@ Der Agent entscheidet, welche Optionen eine Anfrage bietet. Es gibt folgende Art
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ALLOW_ONCE`    | Erlaubt nur diese Aktion.                                                                                                                                                                                                                |
 | `ALLOW_ALWAYS`  | Erlaubt diese Aktion und künftig auch ähnliche Aktionen. Die Bezeichnung beschreibt den Geltungsbereich. Der Agent bestimmt die Gültigkeitsdauer und kann die Regel speichern. Bei Claude Code gilt sie nur für die aktuelle Ausführung. |
-| `REJECT_ONCE`   | Lehnt diese Aktion ab. Der Agent kann auf andere Weise fortfahren oder seinen Gesprächsschritt beenden.                                                                                                                                  |
+| `REJECT_ONCE`   | Lehnt diese Aktion ab. Der Agent kann auf andere Weise fortfahren oder seine Gesprächsrunde beenden.                                                                                                                                     |
 | `REJECT_ALWAYS` | Lehnt diese Aktion und künftig auch ähnliche Aktionen ab.                                                                                                                                                                                |
 
 Wenn Sie eine eigene Benutzeroberfläche erstellen:
@@ -47,7 +47,7 @@ Wenn Sie eine eigene Benutzeroberfläche erstellen:
 
 Für die Antwort gibt es kein Zeitlimit. Eine unbeantwortete Anfrage bleibt bis zum Ende der Ausführung offen.
 
-Eine Berechtigungsanfrage bietet keinen vollständigen Schutz. [Jeder Agent führt bestimmte Aktionen ohne Rückfrage aus](/de/guide/byoa/agents#permissions).
+Berechtigungsanfragen bieten keinen vollständigen Schutz. [Jeder Agent führt bestimmte Aktionen ohne Rückfrage aus](/de/guide/byoa/agents#permissions).
 
 ## Automatische Genehmigung {#automatic-approval}
 
@@ -82,7 +82,7 @@ export function AutomaticRun({
 }
 ```
 
-Ohne den ersten Schritt schlägt die Ausführung mit `AUTO_APPROVE_NOT_ALLOWED` fehl. Verwenden Sie im Terminal `byoa run --auto-approve`.
+Ohne den ersten Teil schlägt die Ausführung mit `AUTO_APPROVE_NOT_ALLOWED` fehl. Verwenden Sie im Terminal `byoa run --auto-approve`.
 
 Der Modus gilt für eine einzelne Ausführung. Bei einer späteren Ausführung in derselben Sitzung fragt der Agent wieder nach, sofern Sie den Modus nicht erneut festlegen.
 
@@ -90,9 +90,9 @@ Der Modus gilt für eine einzelne Ausführung. Bei einer späteren Ausführung i
 
 ## Eine Ausführung abbrechen
 
-Rufen Sie `cancel()` von `useRun` auf, wählen Sie in `RunView` die Option **Stopp** oder drücken Sie im Terminal Strg+C.
+Rufen Sie `cancel()` von `useRun` auf, wählen Sie in `RunView` die Option **Stop** oder drücken Sie im Terminal Strg+C.
 
-- `byoa` fordert den Agenten auf, seinen Gesprächsschritt zu beenden. Wenn der Agent nicht innerhalb von 10 Sekunden anhält, beendet `byoa` den Agentenprozess. Andere aktive Ausführungen desselben Agenten in dieser Verbindung schlagen dann mit `AGENT_FAILED` fehl, weil sie denselben Prozess nutzen. Claude Code verwendet für jede Ausführung einen eigenen Prozess, sodass die anderen Ausführungen fortgesetzt werden.
+- `byoa` fordert den Agenten auf, seine Gesprächsrunde zu beenden. Wenn der Agent nicht innerhalb von 10 Sekunden anhält, beendet `byoa` den Agentenprozess. Andere aktive Ausführungen desselben Agenten in dieser Verbindung schlagen dann mit `AGENT_FAILED` fehl, weil sie denselben Prozess nutzen. Claude Code verwendet für jede Ausführung einen eigenen Prozess, sodass die anderen Ausführungen fortgesetzt werden.
 - Alle offenen Berechtigungsanfragen der Ausführung werden geschlossen.
 - Änderungen, die der Agent bereits vorgenommen hat, bleiben in den Dateien erhalten.
 - Sie können die Sitzung mit einer neuen Ausführung fortsetzen.
@@ -112,14 +112,14 @@ Der Agent speichert die Sitzung. BYOA speichert nichts, daher muss Ihre Anwendun
 
 ## Ergebnisse
 
-| Ergebnis       | Bedeutung                                                                                                                        | Exit-Code von `byoa run` |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| Abgeschlossen  | Der Agent hat seinen Gesprächsschritt beendet. Das bedeutet nicht, dass die Aufgabe erfolgreich erledigt wurde.                  | 0                        |
-| Verweigert     | Das Modell hat die Anfrage verweigert.                                                                                           | 1                        |
-| Limit erreicht | Der Agent hat sein eigenes Token- oder Schrittlimit erreicht und angehalten. Senden Sie eine weitere Nachricht, um fortzufahren. | 1                        |
-| Abgelehnt      | Der Agent hat seinen Gesprächsschritt beendet, weil der Benutzer eine Aktion abgelehnt hat.                                      | 1                        |
-| Abgebrochen    | Der Benutzer hat die Ausführung gestoppt.                                                                                        | 130                      |
-| Fehlgeschlagen | Bei der Ausführung ist ein [Fehlercode](/de/guide/byoa/troubleshooting#error-codes) aufgetreten.                                 | 1                        |
+| Ergebnis       | Bedeutung                                                                                                                        | Exitcode von `byoa run` |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| Abgeschlossen  | Der Agent hat seine Gesprächsrunde beendet. Das bedeutet nicht, dass die Aufgabe erfolgreich erledigt wurde.                     | 0                       |
+| Verweigert     | Das Modell hat die Anfrage verweigert.                                                                                           | 1                       |
+| Limit erreicht | Der Agent hat sein eigenes Token- oder Schrittlimit erreicht und angehalten. Senden Sie eine weitere Nachricht, um fortzufahren. | 1                       |
+| Abgelehnt      | Der Agent hat seine Gesprächsrunde beendet, weil der Benutzer eine Aktion abgelehnt hat.                                         | 1                       |
+| Abgebrochen    | Der Benutzer hat die Ausführung gestoppt.                                                                                        | 130                     |
+| Fehlgeschlagen | Bei der Ausführung ist ein [Fehlercode](/de/guide/byoa/troubleshooting#error-codes) aufgetreten.                                 | 1                       |
 
 Das Nutzungslimit eines Tarifs fällt nicht unter „Limit erreicht“. Dafür gibt es den Fehler `USAGE_LIMIT_REACHED`, den nur Codex und Claude Code melden.
 
@@ -127,11 +127,11 @@ BYOA wiederholt eine fehlgeschlagene Ausführung niemals, da der Agent bereits D
 
 ## Größenbeschränkungen
 
-- `byoa` kürzt die Ausgabe und die Änderungen eines Toolaufrufs, wenn der Toolaufruf größer als 3 MiB ist. Das Feld `truncated` hat dann den Wert true.
+- `byoa` kürzt die Ausgabe und die Änderungen eines Werkzeugaufrufs, wenn dieser größer als 3 MiB ist. Das Feld `truncated` hat dann den Wert true.
 - Ein Prompt und die zugehörige Anfrage müssen in eine einzelne Nachricht von 4 MiB passen.
 - Eine Sitzungs-ID und ein Modellname dürfen jeweils höchstens 256 Zeichen lang sein. Sie dürfen nur Buchstaben, Ziffern und `. _ : / @ + [ ] -` enthalten und müssen mit einem Buchstaben oder einer Ziffer beginnen.
 
 ## Nächste Schritte
 
 - [Sicherheit und Daten](/de/guide/byoa/security) beschreibt, worauf ein Agent zugreifen kann.
-- [Protokoll und Transportmechanismen](/de/guide/byoa/protocol) beschreibt die Nachrichten einer Ausführung.
+- [Protokoll und Transporte](/de/guide/byoa/protocol) beschreibt die Nachrichten einer Ausführung.

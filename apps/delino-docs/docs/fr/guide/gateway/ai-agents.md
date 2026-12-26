@@ -4,7 +4,7 @@ Un agent d’IA tel que Claude Code, Codex ou OpenCode peut exploiter la passere
 
 Cette page concerne un agent qui gère la passerelle. Pour faire passer les requêtes de modèle d’un agent par la passerelle, [connectez l’agent de programmation](/fr/guide/gateway/applications#coding-agents). Pour limiter une exécution d’un agent, utilisez les [exécutions d’agents](/fr/guide/gateway/agent-runs).
 
-Les fonctions de cette page nécessitent une version ultérieure à la 0.4.0. Elles fonctionnent avec votre propre installation et avec [Gateway Cloud](/fr/guide/gateway/cloud).
+Les fonctionnalités de cette page nécessitent une version ultérieure à la 0.4.0. Elles fonctionnent avec votre propre installation et avec [Gateway Cloud](/fr/guide/gateway/cloud).
 
 ## Connecter le serveur MCP {#mcp}
 
@@ -36,11 +36,11 @@ Les fonctions de cette page nécessitent une version ultérieure à la 0.4.0. El
 
 `--allow` définit le niveau du serveur. Pour le modifier, exécutez de nouveau `mcp install`.
 
-| Niveau              | L’agent peut                                                                                                                                                              |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read` (par défaut) | Consulter l’état : les problèmes et leurs causes, les comptes, les pools, les alias, les modèles, les changements de tarif, l’utilisation et la configuration.            |
-| `configure`         | Modifier en plus les paramètres que vous pouvez rétablir : pools, alias, tarifs, règles d’alerte, politiques et configuration. Il ne peut pas modifier les fournisseurs.  |
-| `manage`            | En plus, connecter, reconnecter et supprimer des comptes, configurer un agent de programmation avec une nouvelle clé virtuelle et exécuter les autres actions de gestion. |
+| Niveau              | L’agent peut                                                                                                                                                           |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read` (par défaut) | Consulter l’état : les problèmes et leurs causes, les comptes, les pools, les alias, les modèles, les changements de tarif, l’utilisation et la configuration.         |
+| `configure`         | Modifier aussi les paramètres que vous pouvez rétablir : pools, alias, tarifs, règles d’alerte, politiques et configuration. Il ne peut pas modifier les fournisseurs. |
+| `manage`            | Aussi connecter, reconnecter et supprimer des comptes, configurer un agent de programmation avec une nouvelle clé virtuelle et exécuter les autres actions de gestion. |
 
 Commencez par `read`. Choisissez un niveau supérieur uniquement si la tâche l’exige.
 
@@ -48,7 +48,7 @@ Le niveau ne limite que le serveur MCP. Les [autorisations](/fr/guide/gateway/ac
 
 ## Donner à l’agent sa propre connexion {#access}
 
-Une session personnelle prend fin au bout de 12 heures et dispose de toutes vos autorisations. Pour un agent, créez un [compte de service](/fr/guide/gateway/access#service-accounts) avec une date d’expiration et uniquement les autorisations nécessaires :
+Une session personnelle prend fin au bout de 12 heures et dispose de toutes vos autorisations. Pour un agent, créez un [compte de service](/fr/guide/gateway/access#service-accounts) avec une date d’expiration et uniquement les autorisations dont il a besoin :
 
 ```bash
 expires="$(date -u -d '+90 days' +%Y-%m-%dT%H:%M:%SZ)"
@@ -57,7 +57,7 @@ jq -n --arg scope "<workspace-id>" --arg expires "$expires" \
   delino-gateway rpc service.create --input - --json > service.json
 ```
 
-Sous macOS, utilisez `date -u -v+90d +%Y-%m-%dT%H:%M:%SZ` pour la première ligne. Enregistrez ensuite le jeton sur l’ordinateur, avec le compte utilisateur de l’agent, puis supprimez le fichier :
+Sous macOS, utilisez `date -u -v+90d +%Y-%m-%dT%H:%M:%SZ` pour la première ligne. Enregistrez ensuite le jeton sur l’ordinateur de l’agent, avec son compte utilisateur, puis supprimez le fichier :
 
 ```bash
 jq -er '.Token' service.json |
@@ -70,8 +70,8 @@ jq -er '.Token' service.json |
 | `configure` | `view`, `manage`, `manage_keys`        |
 | `manage`    | `view`, `use`, `manage`, `manage_keys` |
 
-- Le jeton enregistré remplace votre propre connexion enregistrée pour la même passerelle. Si vous avez besoin des deux, exécutez l’agent avec un compte utilisateur distinct de l’ordinateur.
-- Un compte de service agit pour la personne qui l’a créé. Il peut utiliser et connecter vos [propres comptes](/fr/guide/gateway/account-pools).
+- Le jeton enregistré remplace votre propre connexion enregistrée pour la même passerelle. Si vous avez besoin des deux, exécutez l’agent avec un compte utilisateur distinct sur l’ordinateur.
+- Un compte de service agit au nom de la personne qui l’a créé. Il peut utiliser et connecter vos [propres comptes](/fr/guide/gateway/account-pools).
 - Pour mettre fin à l’accès, utilisez `service.revoke`. Les clés virtuelles que le compte de service a créées pour lui-même cessent de fonctionner en même temps.
 - Pour Gateway Cloud, suivez [Donner à un programme son propre accès](/fr/guide/gateway/cloud#service-tokens).
 
@@ -84,19 +84,19 @@ L’agent a besoin de votre approbation avant d’effectuer l’une de ces opér
 - Remplacer une politique, les règles d’alerte ou l’intégralité de la configuration.
 - Exécuter une action de gestion qui relève du niveau `manage`.
 
-Si le client peut afficher une boîte de dialogue, il vous montre la modification et vous interroge. Sinon, l’agent reçoit un aperçu et une valeur de confirmation. Cette valeur est utilisable une seule fois, pendant 10 minutes et uniquement pour cette modification précise. L’agent doit d’abord vous montrer l’aperçu.
+Si le client peut afficher une boîte de dialogue, il vous montre la modification et vous demande votre approbation. Sinon, l’agent reçoit un aperçu et une valeur de confirmation. Cette valeur est utilisable une seule fois, pendant 10 minutes et uniquement pour cette modification précise. L’agent doit d’abord vous montrer l’aperçu.
 
 Pour modifier une politique, l’agent utilise l’outil `set_policy`, qui vous montre la nouvelle politique et celle qu’elle remplace. L’outil général `run_action` refuse `policy.set`.
 
-**Avertissement :** Sans boîte de dialogue, la passerelle ne peut pas vérifier que l’agent vous a interrogé. Utilisez les demandes d’autorisation de votre client pour les outils qui modifient quelque chose.
+**Avertissement :** Sans boîte de dialogue, la passerelle ne peut pas vérifier que l’agent vous a demandé votre accord. Utilisez les demandes d’autorisation de votre client pour les outils qui effectuent des modifications.
 
 Ces tâches vous reviennent toujours :
 
 - Déclarer qu’un compte est le vôtre et que les conditions du fournisseur autorisent son utilisation par l’intermédiaire d’une passerelle.
 - Vous connecter, souscrire un forfait et accepter des conditions.
-- Décider de limites plus élevées et de requêtes qui entraînent des frais.
+- Décider de relever des limites ou d’envoyer des requêtes payantes.
 
-## Comment la clé reste hors de la conversation {#keys}
+## Comment garder la clé hors de la conversation {#keys}
 
 Lorsqu’un agent connecte un compte, la clé passe de votre navigateur à la passerelle. L’agent ne la voit jamais :
 
@@ -106,7 +106,7 @@ Lorsqu’un agent connecte un compte, la clé passe de votre navigateur à la pa
 
 La page accepte un seul envoi et se ferme après 10 minutes. Elle n’est accessible que sur l’ordinateur où le serveur MCP s’exécute.
 
-- Pour OpenRouter, l’agent peut lancer la procédure de connexion. Vous approuvez alors une nouvelle clé, sans en copier.
+- Pour OpenRouter, l’agent peut lancer la procédure de connexion. Vous approuvez alors une nouvelle clé au lieu d’en copier une.
 - Lorsque l’agent configure un agent de programmation, la clé virtuelle est placée dans un fichier privé. L’agent ne reçoit que son identifiant.
 - Le serveur refuse une entrée qui contient un secret et masque les secrets dans les résultats.
 
@@ -123,7 +123,7 @@ delino-gateway skill
 
 Utilisez `--undo` pour supprimer la compétence et `--dry-run` pour consulter d’abord le fichier. La commande ne remplace pas une autre compétence du même nom.
 
-Si le répertoire des compétences du client a changé après l’installation, une nouvelle installation s’arrête et indique l’ancien fichier. Exécutez d’abord `skill install` avec `--undo`, qui supprime l’ancien fichier. Installez ensuite de nouveau la compétence.
+Si le répertoire des compétences du client a changé après l’installation, une nouvelle installation s’arrête et affiche l’ancien fichier. Exécutez d’abord `skill install` avec `--undo`, qui supprime l’ancien fichier. Installez ensuite de nouveau la compétence.
 
 ## Utiliser un autre programme {#api}
 

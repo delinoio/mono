@@ -21,8 +21,8 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
+	acp "github.com/delinoio/mono/go/byoa/acp/wire"
 	"github.com/delinoio/mono/internal/procgroup"
-	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
 )
 
 // Handler receives what the agent sends during a session.

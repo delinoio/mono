@@ -2,7 +2,7 @@
 
 Ein Snapshot speichert die Festplatte einer Sandbox. Eine Vorlage gibt einem Snapshot einen Namen. Sie können aus einem Snapshot oder einer Vorlage viele Sandboxes erstellen. Jede davon erhält eine eigene Kopie der Festplatte.
 
-Damit können Sie Tools einmal installieren und jede weitere Sandbox mit diesen Tools starten.
+Damit installieren Sie Tools einmal und haben sie in jeder späteren Sandbox parat.
 
 ## Eine Vorlage vorbereiten {#prepare}
 
@@ -48,20 +48,20 @@ Anschließend können Sie die erste Sandbox löschen. Der Snapshot bleibt erhalt
 
 ## Was ein Snapshot enthält {#contents}
 
-- Ein Snapshot enthält die gesamte Festplatte. In einer neuen Sandbox, die Sie daraus erstellen, laufen die Programme nicht weiter: Die Sandbox startet von der Festplatte wie ein Computer, den Sie einschalten.
+- Ein Snapshot enthält die gesamte Festplatte. Eine neue Sandbox daraus startet von der Festplatte wie ein Computer, den Sie einschalten. Es laufen darin also noch keine Programme.
 - `/tmp`, `/run` und `/dev/shm` einer Linux-Sandbox liegen im Arbeitsspeicher. Daher sind die darin enthaltenen Dateien bei einem Neustart nicht mehr vorhanden.
-- Eine laufende Sandbox wird kurz angehalten, während das Gerät die Festplatte kopiert. Danach läuft sie weiter. Dateien, die ein Programm noch nicht auf die Festplatte geschrieben hat, können fehlen. Bei Datenbanken sollten Sie das Programm zuerst beenden.
-- Sie können einen Snapshot einer laufenden oder angehaltenen Sandbox erstellen.
+- Eine laufende Sandbox wird kurz pausiert, während das Gerät die Festplatte kopiert, und läuft danach weiter. Dateien, die ein Programm noch nicht auf die Festplatte geschrieben hat, können fehlen. Bei Datenbanken sollten Sie das Programm zuerst beenden.
+- Sie können einen Snapshot einer laufenden oder pausierten Sandbox erstellen.
 
 ### Arbeitsspeicherzustand
 
-Bei einer Sandbox mit dem Netzwerkmodus `none` auf einem Linux-Gerät oder einem Mac kann der Snapshot auch den Arbeitsspeicher enthalten. In einer neuen Sandbox laufen die Programme dann weiter. Dafür müssen alle folgenden Bedingungen erfüllt sein:
+Bei einer Sandbox mit dem Netzwerkmodus `none` auf einem Linux-Gerät oder einem Mac kann der Snapshot auch den Arbeitsspeicher enthalten. In einer neuen Sandbox laufen die zuvor aktiven Programme dann weiter. Dafür müssen alle folgenden Bedingungen erfüllt sein:
 
 - Die neue Sandbox läuft auf dem Gerät, das den Snapshot erstellt hat.
 - Sie hat dieselbe Anzahl an vCPUs, dieselbe Arbeitsspeicher- und Festplattengröße wie der Snapshot und den Netzwerkmodus `none`.
 - Der Hypervisor des Geräts kann den gespeicherten Arbeitsspeicher lesen.
 
-Wenn eine dieser Bedingungen nicht erfüllt ist, startet OwnSand wie gewohnt von der Festplatte. Das Feld `restore_path` der Sandbox zeigt, welcher Startvorgang stattgefunden hat: `SANDBOX_RESTORE_PATH_MEMORY_STATE` oder `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
+Wenn eine dieser Bedingungen nicht erfüllt ist, startet OwnSand die Sandbox wie gewohnt von der Festplatte. Das Feld `restore_path` der Sandbox zeigt, welcher Startvorgang stattgefunden hat: `SANDBOX_RESTORE_PATH_MEMORY_STATE` oder `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
 
 **Warnung:** Der Arbeitsspeicher kann Passwörter und Schlüssel der zuvor laufenden Programme enthalten. Behandeln Sie einen solchen Snapshot wie ein Geheimnis.
 
@@ -76,14 +76,14 @@ Ein neuer Snapshot bleibt auf dem Gerät, das ihn erstellt hat. Nur dieses Gerä
    ```
 
 2. Warten Sie, bis die Konsole **Exportiert** anzeigt. In der CLI hat `export_state` dann den Wert `SNAPSHOT_EXPORT_STATE_EXPORTED`.
-3. Erstellen Sie eine Sandbox aus dem Snapshot oder seiner Vorlage. Wenn das ausgewählte Gerät keine Kopie hat, lädt es den Snapshot zuerst herunter. Während des Downloads bleibt die Sandbox im Status „Wird erstellt“. Der Download muss innerhalb von 2 Stunden und gegebenenfalls vor Ablauf der maximalen TTL der Sandbox abgeschlossen sein.
+3. Erstellen Sie eine Sandbox aus dem Snapshot oder seiner Vorlage. Wenn das ausgewählte Gerät keine Kopie hat, lädt es den Snapshot zuerst herunter. Während des Downloads bleibt die Sandbox im Status „Wird erstellt“. Der Download muss innerhalb von 2 Stunden abgeschlossen sein und, wenn die Sandbox eine maximale TTL hat, auch vor deren Ablauf.
 
-| Exportstatus              | Bedeutung                                                                                          |
-| ------------------------- | -------------------------------------------------------------------------------------------------- |
-| **Nur auf diesem Gerät**  | Der Snapshot ist lokal gespeichert                                                                 |
-| **Wird exportiert**       | Das Gerät lädt den Snapshot hoch                                                                   |
-| **Exportiert**            | Die Kopie ist vollständig                                                                          |
-| **Export fehlgeschlagen** | Der Upload wurde abgebrochen, etwa weil das Gerät offline war. Exportieren Sie den Snapshot erneut |
+| Exportstatus                      | Bedeutung                                                                                          |
+| --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Nur auf dem zugehörigen Gerät** | Der Snapshot ist lokal gespeichert                                                                 |
+| **Wird exportiert**               | Das Gerät lädt den Snapshot hoch                                                                   |
+| **Exportiert**                    | Die Kopie ist vollständig                                                                          |
+| **Export fehlgeschlagen**         | Der Upload wurde abgebrochen, etwa weil das Gerät offline war. Exportieren Sie den Snapshot erneut |
 
 Beachten Sie vor dem Export folgende Punkte:
 
@@ -92,7 +92,7 @@ Beachten Sie vor dem Export folgende Punkte:
 - Das Gerät benötigt während eines Exports oder Downloads freien Speicherplatz auf der Festplatte für eine temporäre Kopie.
 - Ein exportierter Snapshot bleibt erhalten, wenn sein Gerät entfernt wird. Ein lokaler Snapshot geht mit seinem Gerät verloren.
 
-Sie können nicht nur die exportierte Kopie löschen. Löschen Sie den Snapshot.
+Die exportierte Kopie allein lässt sich nicht löschen. Löschen Sie stattdessen den Snapshot.
 
 ## Snapshots und Vorlagen löschen {#delete}
 
@@ -110,7 +110,7 @@ OwnSand löscht alte Snapshots nicht automatisch. Sie belegen Speicherplatz auf 
 
 ## Eine Vorlage aktualisieren
 
-Sie können weder eine Vorlage noch ihren Namen ändern. Erstellen Sie daraus eine Sandbox, ändern Sie die Sandbox und erstellen Sie einen neuen Snapshot und eine neue Vorlage. Ein Vorlagenname muss innerhalb der Organisation eindeutig sein und darf höchstens 100 Byte lang sein. Verwenden Sie daher einen neuen Namen, etwa `node-tools-2`. Programme, die die Vorlagen-ID verwenden, müssen die neue ID erhalten.
+Sie können weder eine Vorlage noch ihren Namen ändern. Erstellen Sie stattdessen daraus eine Sandbox, ändern Sie diese und erstellen Sie einen neuen Snapshot und eine neue Vorlage. Ein Vorlagenname muss innerhalb der Organisation eindeutig sein und darf höchstens 100 Byte lang sein. Verwenden Sie daher einen neuen Namen, etwa `node-tools-2`. Geben Sie die neue ID an Programme weiter, die die Vorlagen-ID verwenden.
 
 ## Nächste Schritte
 

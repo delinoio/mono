@@ -8,8 +8,8 @@ import (
 	"slices"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
-	byoa "github.com/delinoio/mono/oss/byoa/acp"
-	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
+	byoa "github.com/delinoio/mono/go/byoa/acp"
+	acp "github.com/delinoio/mono/go/byoa/acp/wire"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 

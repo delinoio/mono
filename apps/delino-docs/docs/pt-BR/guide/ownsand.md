@@ -4,7 +4,7 @@ O OwnSand transforma os dispositivos da sua equipe em uma nuvem privada de sandb
 
 ## Para quem é indicado
 
-Use o OwnSand quando precisar de máquinas isoladas de curta duração e quiser executá-las no seu próprio hardware. Alguns exemplos são ambientes de teste, agentes de programação e tarefas que executam código não confiável. O [SandRun](/pt-BR/guide/sandrun) usa o OwnSand para executar tarefas do GitHub Actions e sessões de agentes.
+Use o OwnSand quando precisar de máquinas isoladas de curta duração no seu próprio hardware, por exemplo, para ambientes de teste, agentes de programação ou tarefas que executam código não confiável. O [SandRun](/pt-BR/guide/sandrun) usa o OwnSand para executar tarefas do GitHub Actions e sessões de agentes.
 
 O OwnSand não fornece computadores. Você precisa adicionar pelo menos um dispositivo Linux, macOS ou Windows antes de criar um sandbox.
 
@@ -21,7 +21,7 @@ Você pode usar o OwnSand pelo [console](https://ownsand.delino.io), pela ferram
 
 ## Tempo de vida de um sandbox
 
-Você define os limites de tempo de um sandbox ao criá-lo. O **TTL de inatividade** encerra um sandbox que ninguém está usando. O **TTL máximo** encerra o sandbox em um horário fixo, no máximo 7 dias após a criação. O OwnSand exclui o sandbox e o disco dele quando um desses limites é atingido. O TTL máximo é opcional. Sem ele, o sandbox pode continuar em execução até que você o exclua ou que o TTL de inatividade expire.
+Você define os limites de tempo de um sandbox ao criá-lo. O **TTL de inatividade** encerra um sandbox que ninguém está usando. O **TTL máximo** encerra o sandbox em um horário fixo, no máximo 7 dias após a criação. Quando um desses limites é atingido, o OwnSand exclui o sandbox e o disco dele. O TTL máximo é opcional. Sem ele, o sandbox pode continuar em execução até que você o exclua ou que o TTL de inatividade expire.
 
 ## Dispositivos compatíveis
 
@@ -32,13 +32,13 @@ Você define os limites de tempo de um sandbox ao criá-lo. O **TTL de inativida
 | Windows     | Linux, Windows | Windows Server ou Windows 11 Pro, Enterprise ou Education, com o Hyper-V habilitado |
 
 - Um sandbox tem a mesma arquitetura de processador que o dispositivo em que é executado. O OwnSand não emula outras arquiteturas.
-- Cada Mac executa no máximo dois sandboxes macOS ao mesmo tempo.
+- Um Mac pode executar no máximo dois sandboxes macOS ao mesmo tempo.
 - Os sandboxes Windows exigem um dispositivo x64. Nesta versão, eles não têm acesso à rede.
 
 ## Limitações desta versão
 
 - A Delino não fornece imagens base. Você precisa criá-las.
-- Um sandbox não aceita conexões de entrada pela rede. Você só pode usá-lo por meio de comandos e arquivos.
+- Um sandbox não aceita conexões de entrada pela rede. Você só pode usá-lo com comandos e arquivos.
 - Os comandos não recebem entrada padrão, portanto, programas interativos não funcionam.
 - Parar ou reiniciar o agente de dispositivo encerra todos os sandboxes do dispositivo, inclusive os pausados.
 - Um sandbox não é transferido para outro dispositivo.
@@ -46,7 +46,7 @@ Você define os limites de tempo de um sandbox ao criá-lo. O **TTL de inativida
 
 ## Configurar o OwnSand
 
-- [Início rápido](/pt-BR/guide/ownsand/quickstart): de uma conta vazia à execução de um comando em um sandbox, usando um dispositivo Linux.
+- [Início rápido](/pt-BR/guide/ownsand/quickstart): de uma conta vazia a um comando executado em um sandbox em um dispositivo Linux.
 - [Dispositivos Linux](/pt-BR/guide/ownsand/linux-devices), [dispositivos macOS](/pt-BR/guide/ownsand/macos-devices) e [dispositivos Windows](/pt-BR/guide/ownsand/windows-devices): requisitos e instalação.
 - [Imagens base](/pt-BR/guide/ownsand/base-images): o que cada imagem contém e como criá-la ou substituí-la.
 - [Imagens Linux maiores](/pt-BR/guide/ownsand/larger-linux-image): use uma distribuição Linux com um gerenciador de pacotes.
@@ -66,4 +66,4 @@ Você define os limites de tempo de um sandbox ao criá-lo. O **TTL de inativida
 - [Segurança e dados](/pt-BR/guide/ownsand/security): quais dados são armazenados, onde ficam e como substituir credenciais.
 - [Solução de problemas](/pt-BR/guide/ownsand/troubleshooting): mensagens, causas e soluções.
 
-A página [Contas e cobrança](/pt-BR/guide/accounts-billing) lista os preços do OwnSand.
+A página [Contas e faturamento](/pt-BR/guide/accounts-billing) lista os preços do OwnSand.

@@ -1,6 +1,6 @@
 # @delino/byoa-protocol
 
-The message types and the `Transport` interface of [BYOA by Delino](https://github.com/delinoio/mono/tree/main/oss/byoa). BYOA ("Bring Your Own Agent") lets an application run a coding agent with the login of its user.
+Message types and the `Transport` interface for [BYOA by Delino](https://github.com/delinoio/mono/tree/main/cmds/byoa). BYOA ("Bring Your Own Agent") lets an application run a coding agent with its user's login.
 
 Most applications use this package through `@delino/byoa-react` and `@delino/byoa-tauri`. Use it directly to write your own transport or client.
 

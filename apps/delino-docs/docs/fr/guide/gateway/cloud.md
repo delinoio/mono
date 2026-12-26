@@ -3,7 +3,7 @@
 Gateway Cloud est une version préliminaire hébergée de Delino Gateway. Deux modes sont disponibles :
 
 - **Inférence hébergée :** Delino exploite la passerelle. Vos applications envoient leurs requêtes à `https://gateway.api.delino.io` et vous fournissez vos propres clés de fournisseur.
-- **Hybride :** votre propre installation traite les requêtes. Vous publiez sa politique dans Gateway Cloud, qui reçoit son état et ses données d’utilisation globales.
+- **Hybrid :** votre propre installation traite les requêtes. Vous publiez sa politique dans Gateway Cloud, qui reçoit son état et ses données d’utilisation globales.
 
 Vous payez directement les fournisseurs de modèles. Gateway Cloud ne facture aucuns frais supplémentaires pendant la phase de préversion et ne nécessite aucun compte de facturation.
 
@@ -13,10 +13,10 @@ Vous avez besoin d’un [compte Delino](/fr/guide/accounts-billing/account).
 
 1. Ouvrez la [console Gateway Cloud](https://gateway.delino.io) et connectez-vous avec votre compte Delino. Votre espace de travail privé est prêt dès votre première visite.
 2. Ajoutez un fournisseur, une clé de fournisseur et un alias. Les pages sont les mêmes que dans la console de votre propre installation, à l’exception des [fonctionnalités indisponibles dans Gateway Cloud](#differences).
-3. Créez une clé virtuelle. La page **Overview** affiche l’URL de base à utiliser avec les SDK.
-4. Pour utiliser plusieurs de vos propres abonnements, ouvrez **Accounts**. **Models** affiche les changements de tarif importants qui attendent votre décision.
+3. Créez une clé virtuelle. La page **Vue d’ensemble** affiche l’URL de base à utiliser avec les SDK.
+4. Pour utiliser plusieurs de vos propres abonnements, ouvrez **Comptes**. **Modèles** affiche les changements de tarif importants qui attendent votre décision.
 
-La page **Installations** permet d’enregistrer et de gérer les installations en [mode hybride](#hybrid). La console est disponible uniquement en anglais.
+La page **Installations** permet d’enregistrer et de gérer les installations de [Hybrid](#hybrid).
 
 Les sections suivantes décrivent les mêmes tâches en ligne de commande.
 
@@ -92,19 +92,19 @@ L’interface en ligne de commande n’utilise ni `DELINO_GATEWAY_WORKSPACE`, ni
 
 ### Différences par rapport à votre propre installation {#differences}
 
-- Un fournisseur réel doit exiger une clé et son URL de base doit se trouver sur une origine HTTPS approuvée par Delino. Pour toute autre origine, `provider.set` échoue avec l’erreur `permission_denied`. Par défaut, les origines de tous les préréglages dotés d’une URL de base publique sont approuvées. Un fournisseur situé sur votre propre réseau n’est pas utilisable.
+- Un fournisseur réel doit exiger une clé et son URL de base doit avoir une origine HTTPS approuvée par Delino. Pour toute autre origine, `provider.set` échoue avec l’erreur `permission_denied`. Par défaut, les origines de tous les préréglages dotés d’une URL de base publique sont approuvées. Un fournisseur situé sur votre propre réseau n’est pas utilisable.
 - Indiquez la clé de fournisseur dans `Secret`. Les références à des coffres de secrets ne sont pas disponibles.
 - Vous pouvez créer des équipes, des espaces de travail et des [jetons de service](#service-tokens), mais vous ne pouvez pas inviter de personnes ni attribuer de rôles.
-- Les fonctionnalités suivantes ne sont pas disponibles : sauvegarde et restauration, exécution d’agents, rotation planifiée des clés, webhooks, page d’état publique, relevés des fournisseurs et connexion OIDC.
-- Vous pouvez modifier l’intégralité de la [configuration de l’espace de travail](/fr/guide/gateway/configuration) avec `config.preview`, `config.apply`, `config.history` et `config.rollback`. Chaque fournisseur de cette configuration doit être un fournisseur simulé ou utiliser une origine approuvée et exiger une clé. `config.import` supprime les autres points de terminaison et affiche un avertissement.
-- La valeur de `Health.ProbeInterval` doit être égale à 0 ou correspondre à une durée d’au moins une minute. Sans sondes, un [modèle défaillant](/fr/guide/gateway/routing#health) ne revient pas à un état opérationnel.
+- Les fonctionnalités suivantes ne sont pas disponibles : sauvegarde et restauration, exécutions d’agents, rotation planifiée des clés, webhooks, page d’état publique, relevés des fournisseurs et connexion OIDC.
+- Vous pouvez modifier l’intégralité de la [configuration de l’espace de travail](/fr/guide/gateway/configuration) avec `config.preview`, `config.apply`, `config.history` et `config.rollback`. Chaque fournisseur de cette configuration doit être un fournisseur simulé ou utiliser une origine approuvée et exiger une clé. `config.import` supprime les autres points de terminaison et signale un avertissement.
+- La valeur de `Health.ProbeInterval` doit être égale à 0 ou correspondre à une durée d’au moins une minute. Sans sondes, un [modèle défaillant](/fr/guide/gateway/routing#health) ne se rétablit pas.
 - Une règle de surveillance ne peut pas comporter de champ `Destination`. Consultez les [alertes enregistrées](/fr/guide/gateway/monitoring#recorded-alerts) avec `monitor.get` et l’état de santé des fournisseurs avec `status.get`.
 
 Les détails des requêtes sont conservés pendant 30 jours. Les relevés d’utilisation et les entrées du journal d’audit sont conservés pendant 365 jours.
 
 ### Donner à un programme son propre accès {#service-tokens}
 
-Le jeton de `cloud login` a une courte durée de validité. Pour un agent IA ou un autre programme, créez un jeton de service pour un seul espace de travail. Sélectionnez uniquement les autorisations nécessaires au programme. Dans cet exemple, le jeton est valable 30 jours :
+Le jeton de `cloud login` a une courte durée de validité. Pour un agent d’IA ou un autre programme, créez un jeton de service pour un seul espace de travail. N’indiquez que les autorisations dont le programme a besoin. Dans cet exemple, le jeton est valable 30 jours :
 
 ```bash
 expires="$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%SZ)"
@@ -120,24 +120,24 @@ Le fichier `service.json` contient le jeton. Transférez la valeur de `Token` da
 - Si le programme dispose de son propre compte utilisateur sur un ordinateur, il peut à la place [enregistrer le jeton](/fr/guide/gateway/cli#saved-login) avec `delino-gateway cloud login --token --save`.
 - `Scope` est l’ID d’une équipe ou d’un espace de travail. Le champ `ExpiresAt` est facultatif et permet de fixer une date d’expiration dans un délai maximal de 365 jours.
 - `Permissions` peut contenir `view`, `use`, `manage` et `manage_keys`. Un programme qui connecte des comptes ou modifie des pools a besoin de `manage_keys`. Pour vérifier un nouveau compte et afficher son état, il a aussi besoin de `view`. Pour créer une clé virtuelle, il a besoin de `manage` et `use`.
-- Le jeton fonctionne avec `cloud rpc`, ainsi qu’avec les commandes `account`, `setup` et `mcp` et leur option `--cloud`. Il ne permet pas d’exécuter des inférences, de modifier les installations hybrides ni de créer des équipes, des espaces de travail ou d’autres jetons de service.
+- Le jeton fonctionne avec `cloud rpc`, ainsi qu’avec les commandes `account`, `setup` et `mcp` avec l’option `--cloud`. Il ne permet pas d’exécuter des inférences, de modifier les installations de Hybrid ni de créer des équipes, des espaces de travail ou d’autres jetons de service.
 - `identity.list` affiche les comptes de service actifs dans `Services`. Pour en révoquer un, utilisez `service.revoke` avec son `ID`. Les clés virtuelles que le compte a créées pour lui-même cessent de fonctionner au même moment.
 
-## Gérer votre installation en mode hybride {#hybrid}
+## Gérer votre installation avec Hybrid {#hybrid}
 
-En mode hybride, votre installation continue de traiter toutes les requêtes et conserve les clés de fournisseur. C’est elle qui établit la connexion à Gateway Cloud. Vous n’avez donc pas besoin d’autoriser les connexions entrantes.
+Avec Hybrid, votre installation continue de traiter toutes les requêtes et conserve les clés de fournisseur. C’est elle qui établit la connexion à Gateway Cloud. Vous n’avez donc pas besoin d’autoriser les connexions entrantes.
 
 ### Connecter une installation
 
 1. Configurez les fournisseurs, les clés de fournisseur et les routes dans votre installation. Conservez les informations de la [session de gestion locale](/fr/guide/gateway/cli#session) dans `DELINO_GATEWAY_TOKEN` et `DELINO_GATEWAY_WORKSPACE`, et le jeton cloud dans `DELINO_GATEWAY_CLOUD_TOKEN`.
-2. Enregistrez l’installation. Le nom sert à identifier l’installation pour les utilisateurs.
+2. Enregistrez l’installation. Le nom sert uniquement à la reconnaître.
 
    ```bash
    registration="$(delino-gateway cloud register edge --json)"
    installation="$(printf '%s\n' "$registration" | jq -er '.credentials.installationId')"
    ```
 
-3. Publiez la configuration actuelle comme première version. Le document est un objet JSON comportant une entrée par espace de travail. La version attendue pour la première publication est 0.
+3. Publiez la configuration actuelle comme première version. Le document est un objet JSON comportant une entrée par espace de travail. Lors de la première publication, la version attendue est 0.
 
    ```bash
    delino-gateway rpc config.get --json |
@@ -165,7 +165,7 @@ En mode hybride, votre installation continue de traiter toutes les requêtes et 
    delino-gateway rpc hybrid.status
    ```
 
-   La console affiche les mêmes données dans l’onglet **Hybrid** de la page **Access**. Seul le propriétaire de l’installation peut les consulter.
+   La console affiche les mêmes données dans l’onglet **Hybrid** de la page **Accès**. Seul le propriétaire de l’installation peut les consulter.
 
 ### Modifier la politique
 
@@ -182,9 +182,9 @@ En mode hybride, votre installation continue de traiter toutes les requêtes et 
    delino-gateway cloud publish "$installation" <current-version> --input policy.json
    ```
 
-L’installation vérifie la nouvelle version en quelques secondes et l’applique. Si une autre personne a publié une version entre-temps, la commande échoue avec l’erreur `failed_precondition` : consultez à nouveau la politique.
+L’installation vérifie la nouvelle version en quelques secondes et l’applique. Si une autre personne a publié une version entre-temps, la commande échoue avec l’erreur `failed_precondition`. Consultez à nouveau la politique.
 
-Tant que le mode hybride est actif, l’installation refuse les modifications locales des fournisseurs, des alias, des politiques et de la configuration, ainsi que les restaurations. Les clés de fournisseur, les clés virtuelles et les rôles restent locaux et vous pouvez les modifier.
+Tant que Hybrid est actif, l’installation refuse les modifications locales des fournisseurs, des alias, des politiques et de la configuration, ainsi que les restaurations. Les clés de fournisseur, les clés virtuelles et les rôles restent locaux et vous pouvez les modifier.
 
 Gateway Cloud ne peut ni ajouter ni modifier un fournisseur. Les fournisseurs de la politique publiée doivent être les mêmes que ceux de l’installation. Pour modifier un fournisseur :
 
@@ -195,7 +195,7 @@ Gateway Cloud ne peut ni ajouter ni modifier un fournisseur. Les fournisseurs de
 
 ### Perte de connexion
 
-Chaque synchronisation réussie prolonge la validité de la politique de cinq minutes ou de la durée indiquée par `Validity` si celle-ci est plus courte. En cas de perte de connexion, l’installation continue d’utiliser la dernière politique jusqu’à l’expiration de ce délai. Elle refuse ensuite toutes les requêtes avec le code d’état 403 et `GET /readyz` renvoie le code 503. Elle reprend son fonctionnement dès que la synchronisation réussit.
+Chaque synchronisation réussie prolonge la validité de la politique de cinq minutes ou de la durée indiquée par `Validity` si celle-ci est plus courte. En cas de perte de connexion, l’installation continue d’utiliser la dernière politique jusqu’à l’expiration de ce délai. Elle refuse ensuite toutes les requêtes avec le code d’état 403 et `GET /readyz` renvoie le code 503. Elle accepte de nouveau les requêtes dès qu’une synchronisation réussit.
 
 ### Consulter l’état et l’utilisation
 
@@ -204,9 +204,9 @@ delino-gateway cloud list
 delino-gateway cloud get "$installation" --json
 ```
 
-Le résultat contient le dernier état signalé, son horodatage dans `reportedUnix` et les données d’utilisation par heure, sur un maximum de 168 heures. L’état peut être ancien : vérifiez donc son horodatage. Pour consulter les données d’utilisation antérieures, ajoutez après l’ID de l’installation l’horodatage Unix en secondes de l’heure la plus ancienne renvoyée.
+Le résultat contient le dernier état signalé, son horodatage dans `reportedUnix` et les données d’utilisation par heure, sur un maximum de 168 heures. L’état peut être ancien, vérifiez donc son horodatage. Pour consulter les données d’utilisation antérieures, ajoutez après l’ID de l’installation l’horodatage Unix en secondes de l’heure la plus ancienne renvoyée.
 
-Si l’envoi d’un rapport échoue plusieurs fois, l’installation le met en attente. Corrigez le problème, puis utilisez **Retry delivery by ID** dans l’onglet **Hybrid** ou `hybrid.replay` avec l’`ID` figurant dans `HeldIDs`.
+Si l’envoi d’un rapport échoue plusieurs fois, l’installation le met en attente. Corrigez le problème, puis utilisez **Réessayer une livraison par ID** dans l’onglet **Hybrid** ou `hybrid.replay` avec l’`ID` figurant dans `HeldIDs`.
 
 ### Données reçues par Gateway Cloud {#hybrid-data}
 
@@ -223,5 +223,5 @@ Gateway Cloud ne reçoit ni les prompts, ni les réponses, ni les clés de fourn
 
 ## Étapes suivantes
 
-- [Sécurité et données](/fr/guide/gateway/security) compare le stockage des données dans tous les modes.
+- [Sécurité et données](/fr/guide/gateway/security) compare les données stockées dans chaque mode.
 - [Référence des commandes](/fr/guide/gateway/cli) répertorie les commandes cloud.

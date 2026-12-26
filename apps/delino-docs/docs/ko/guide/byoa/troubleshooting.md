@@ -4,15 +4,15 @@
 
 ## 먼저 확인할 사항
 
-1. 터미널에서 `byoa status`를 실행하세요. `byoa`가 각 에이전트를 찾았는지 여부와 에이전트의 버전 및 로그인 상태가 표시됩니다.
+1. 터미널에서 `byoa status`를 실행하세요. `byoa`가 각 에이전트를 찾았는지, 에이전트의 버전과 로그인 상태가 어떤지 표시됩니다.
 2. `claude` 또는 `codex`와 같이 에이전트 자체를 실행하고 짧은 프롬프트를 보내세요. 이 작업이 실패하면 에이전트에 문제가 있는 것입니다.
 3. 애플리케이션에서는 [플러그인 로그](/ko/guide/byoa/tauri#logs)를 확인하세요.
 
-터미널에서는 에이전트가 작동하지만 애플리케이션에서는 작동하지 않는다면 애플리케이션이 다른 `PATH`를 사용할 가능성이 큽니다. [에이전트 상태가 "설치되지 않음"으로 표시됨](#not-found-in-application)을 참조하세요.
+터미널에서는 에이전트가 작동하지만 애플리케이션에서는 작동하지 않는다면 애플리케이션이 다른 `PATH`를 사용할 가능성이 큽니다. [에이전트 상태가 "Not installed"로 표시됨](#not-found-in-application)을 참조하세요.
 
 ## 애플리케이션에 표시되는 메시지
 
-### BYOA가 설치되지 않음
+### BYOA is not installed(BYOA가 설치되지 않음)
 
 플러그인이 `byoa` 실행 파일을 찾지 못했습니다. 로그에 `byoa_command_not_found` 이벤트가 기록됩니다.
 
@@ -20,13 +20,13 @@
 - `tauri.conf.json`의 `externalBin`에 사이드카 이름이 지정되어 있고 Rust 코드에서도 같은 이름을 사용하는지 확인하세요. Windows에서는 `.exe`를 포함해야 합니다.
 - `command_path`를 설정하지 않았다면 [플러그인이 검색하는 디렉터리](/ko/guide/byoa/tauri#search)에 `byoa`를 설치하세요.
 
-### BYOA 업데이트 필요
+### BYOA needs an update(BYOA 업데이트 필요)
 
 `byoa`와 `@delino/byoa-react`가 서로 다른 메이저 버전의 프로토콜을 사용합니다. `byoa`, 플러그인 및 npm 패키지를 최신 릴리스로 업데이트하세요. 애플리케이션과 함께 `byoa`를 배포하는 경우 `command_path`가 이전에 설치된 파일이 아닌 배포한 파일을 가리키는지 확인하세요.
 
-### BYOA가 중지됨
+### BYOA stopped(BYOA가 중지됨)
 
-`byoa`가 시작되지 않았거나 종료되었습니다. **다시 확인**을 선택하여 다시 시작하세요. 메시지가 다시 표시되면 다음 원인을 확인하세요.
+`byoa`가 시작되지 않았거나 종료되었습니다. **Check again**을 선택하여 다시 시작하세요. 메시지가 다시 표시되면 다음 원인을 확인하세요.
 
 - **허용된 디렉터리가 존재하지 않습니다.** 이 경우 `byoa serve`는 `permitted directory: the directory does not exist` 메시지를 표시하고 즉시 종료됩니다. 디렉터리를 만들거나 존재하는 디렉터리만 허용하세요.
 - **허용된 디렉터리의 경로가 절대 경로가 아닙니다.** `permitted directory: the path is not absolute` 메시지가 표시됩니다.
@@ -34,30 +34,30 @@
 - **플러그인이 등록되지 않았습니다.** 빌더에 `tauri_plugin_byoa::init`을 추가하세요.
 - **실행 파일이 다른 플랫폼용입니다.** [빌드 대상에 맞는 파일](/ko/guide/byoa/distribution#files)을 확인하세요.
 
-로그에 `byoa`의 메시지가 기록됩니다. 터미널에서 같은 명령을 실행할 수도 있습니다. `byoa serve --stdio --allow-dir <directory>`.
+로그에 `byoa`의 메시지가 기록됩니다. 터미널에서 같은 명령(`byoa serve --stdio --allow-dir <directory>`)을 실행해 볼 수도 있습니다.
 
-### 에이전트 상태가 "설치되지 않음"으로 표시됨 {#not-found-in-application}
+### 에이전트 상태가 "Not installed"로 표시됨 {#not-found-in-application}
 
 프로그램이 [`byoa`가 검색하는 위치](/ko/guide/byoa/agents#search)에 없습니다. macOS의 데스크톱 애플리케이션은 셸의 `PATH`를 상속하지 않습니다.
 
 - 터미널에서 `command -v codex`를 실행하되, 사용하는 에이전트의 프로그램 이름을 지정하세요. 디렉터리가 목록에 없으면 공식 설치 프로그램으로 에이전트를 설치하거나 `agent_path`로 경로를 설정하세요.
-- `agent_path` 또는 `--agent-path`로 설정하는 경로는 절대 경로여야 합니다. 경로가 잘못되면 `byoa`는 "설치되지 않음"으로 표시하고 다른 위치를 검색하지 않습니다.
+- `agent_path` 또는 `--agent-path`로 설정하는 경로는 절대 경로여야 합니다. 경로가 잘못되면 `byoa`는 "not installed"로 표시하고 다른 위치를 검색하지 않습니다.
 
-### 버전 ...이(가) 너무 오래됨
+### Version ... is too old(버전이 너무 오래됨)
 
-[에이전트 업데이트 명령](/ko/guide/byoa/agents#install)을 실행하고 **다시 확인**을 선택하세요. 에이전트가 두 곳에 설치되어 있으면 `byoa`는 `PATH`에서 처음 찾은 에이전트를 사용합니다. 해당 에이전트를 업데이트하거나 `agent_path`로 다른 에이전트를 선택하세요.
+[에이전트 업데이트 명령](/ko/guide/byoa/agents#install)을 실행하고 **Check again**을 선택하세요. 에이전트가 두 곳에 설치되어 있으면 `byoa`는 `PATH`에서 처음 찾은 에이전트를 사용합니다. 해당 에이전트를 업데이트하거나 `agent_path`로 다른 에이전트를 선택하세요.
 
-### 로그인했는데도 로그인되지 않음으로 표시됨
+### 로그인했는데도 "Not logged in"으로 표시됨
 
-- **다시 확인**을 선택하세요. 목록은 자동으로 갱신되지 않습니다.
+- **Check again**을 선택하세요. 목록은 자동으로 갱신되지 않습니다.
 - 동일한 위치에 설치된 에이전트에 동일한 운영 체제 사용자 계정으로 로그인했는지 확인하세요.
 - 데스크톱에서 실행한 애플리케이션에서는 API 키나 별도의 구성 디렉터리 등 셸에 설정된 환경 변수를 사용할 수 없습니다.
 
-### 로그인 상태를 알 수 없음
+### The login state is unknown(로그인 상태를 알 수 없음)
 
-에이전트가 로그인 상태 조회에 제시간에 응답하지 않았거나 `byoa`가 읽을 수 없는 응답을 반환했습니다. 에이전트 자체를 실행하고 초기 설정을 완료하세요. 그런 다음 **다시 확인**을 선택하세요.
+에이전트가 로그인 상태 조회에 제시간에 응답하지 않았거나 `byoa`가 읽을 수 없는 응답을 반환했습니다. 에이전트 자체를 실행하고 초기 설정을 완료하세요. 그런 다음 **Check again**을 선택하세요.
 
-### 로그인 페이지 열기를 선택해도 아무 반응이 없음
+### "Open login page"를 선택해도 아무 반응이 없음
 
 Tauri 창에서는 `window.open`이 작동하지 않습니다. `ByoaProvider`에 `openUrl`을 전달하고(예: `@tauri-apps/plugin-opener`의 함수) `opener:default` 권한을 추가하세요. BYOA는 `https` 페이지만 엽니다.
 

@@ -1,13 +1,13 @@
 # コマンドリファレンス
 
-`delino-gateway` は、サーバーと管理ツールを 1 つの実行ファイルにまとめたものです。`init` と、`service.create` のフィールド `ExpiresAt` はバージョン 0.3.0 で使用できます。次の機能にはバージョン 0.4.0 以降が必要です。`setup`、`whoami`、`logout`、オプションの `--save` と `--token`、料金確認のアクション、フィールド `CachedUSD`、`CacheWriteUSD`、`Tiers`、`Clear`。次の機能には 0.4.0 より新しいバージョンが必要です。`account`、`mcp`、`skill`、`actions`、アカウントとプールのアクション。
+`delino-gateway` は、サーバーと管理ツールを 1 つの実行ファイルにまとめたものです。`init` と、`service.create` のフィールド `ExpiresAt` は、バージョン 0.3.0 で追加されました。`setup`、`whoami`、`logout`、オプションの `--save` と `--token`、料金確認のアクション、フィールド `CachedUSD`、`CacheWriteUSD`、`Tiers`、`Clear` には、バージョン 0.4.0 以降が必要です。`account`、`mcp`、`skill`、`actions`、アカウントとプールのアクションには、0.4.0 より新しいバージョンが必要です。
 
 ## コマンド
 
 | コマンド                                                               | 機能                                                                                                                  |
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `delino-gateway serve`                                                 | サーバーを起動します。[設定](/ja/guide/gateway/settings)を読み込みます。                                              |
-| `delino-gateway bootstrap <email>`                                     | 新規インストール時に一度だけ、インストールのオーナーを作成します。データベースに直接接続します。                      |
+| `delino-gateway bootstrap <email>`                                     | 新しいインストール環境のオーナーを 1 回だけ作成します。データベースに直接接続します。                                 |
 | `delino-gateway init [<directory>]`                                    | [Docker Compose によるインストール](/ja/guide/gateway/docker-compose)用のファイルを書き出します。                     |
 | `delino-gateway login <email>`                                         | サインインし、個人セッションを出力します。                                                                            |
 | `delino-gateway whoami`                                                | [保存済みのログイン情報](#saved-login)を確認し、アカウントとワークスペースを表示します。                              |
@@ -29,16 +29,16 @@
 | `delino-gateway cloud whoami`                                          | Gateway Cloud の保存済みのログイン情報を確認します。                                                                  |
 | `delino-gateway cloud logout`                                          | Gateway Cloud の保存済みのログイン情報を失効させ、削除します。                                                        |
 | `delino-gateway cloud rpc <action> [--input <file>]`                   | Gateway Cloud で管理アクションを実行します。                                                                          |
-| `delino-gateway cloud register <name>`                                 | Hybrid 用にインストールを登録します。                                                                                 |
-| `delino-gateway cloud list`                                            | 自分のインストールの一覧を表示します。                                                                                |
-| `delino-gateway cloud get <id> [<before-unix>]`                        | インストールのポリシー、ステータス、使用量を表示します。                                                              |
+| `delino-gateway cloud register <name>`                                 | Hybrid 用にインストール環境を登録します。                                                                             |
+| `delino-gateway cloud list`                                            | 自分のインストール環境の一覧を表示します。                                                                            |
+| `delino-gateway cloud get <id> [<before-unix>]`                        | インストール環境のポリシー、ステータス、使用量を表示します。                                                          |
 | `delino-gateway cloud publish <id> <expected-version> --input <file>`  | ポリシーを公開します。                                                                                                |
-| `delino-gateway cloud rotate <id>`                                     | インストールの認証情報を置き換えます。                                                                                |
-| `delino-gateway cloud revoke <id>`                                     | 登録を取り消します。元には戻せません。                                                                                |
+| `delino-gateway cloud rotate <id>`                                     | インストール環境の認証情報を置き換えます。                                                                            |
+| `delino-gateway cloud revoke <id>`                                     | 登録を完全に終了します。                                                                                              |
 | `delino-gateway version`                                               | バージョンを出力します。                                                                                              |
 | `delino-gateway help`                                                  | コマンドの一覧を出力します。                                                                                          |
 
-コマンドの後に `-h`、`--help`、`--version` を指定すると、ヘルプまたはバージョンのみが出力されます。コマンドは実行されません。
+コマンドの後に `-h`、`--help`、`--version` を指定すると、ヘルプまたはバージョンだけが出力され、コマンドは実行されません。
 
 `<client>` は `claude-code`、`codex`、`opencode` のいずれかです。Gateway Cloud では、`setup`、`account`、`mcp`、`mcp install` に `--cloud` を追加してください。
 
@@ -50,7 +50,7 @@
 | `--save`           | オフ                                                                                 | ログイン情報を保存します。`login` と `cloud login` でのみ使用できます。                                                                                 |
 | `--token`          | オフ                                                                                 | サービスアカウントのトークンを標準入力から読み取ります。`login` と `cloud login` で `--save` と併用する場合にのみ使用できます。                         |
 | `--cloud`          | オフ                                                                                 | Gateway Cloud とそのログイン情報を使用します。`setup`、`account`、`mcp`、`mcp install` でのみ使用できます。                                             |
-| `--dry-run`        | オフ                                                                                 | 変更内容を表示し、何も書き込みません。`init`、`setup`、`mcp install`、`skill install` でのみ使用できます。                                              |
+| `--dry-run`        | オフ                                                                                 | 変更内容を表示するだけで、何も書き込みません。`init`、`setup`、`mcp install`、`skill install` でのみ使用できます。                                      |
 | `--undo`           | オフ                                                                                 | 以前の状態を復元します。`setup`、`mcp install`、`skill install` でのみ使用できます。                                                                    |
 | `--json`           | オフ                                                                                 | 結果とエラーを JSON 形式で出力します。                                                                                                                  |
 | `--url <url>`      | `DELINO_GATEWAY_URL`、保存したログイン情報のサーバー、または `http://127.0.0.1:8080` | ゲートウェイのアドレス。`cloud` コマンドと `--cloud` を指定した場合のデフォルトは `https://gateway.api.delino.io` です。                                |
@@ -119,11 +119,11 @@ unset password session
 
 - 結果は標準出力に、エラーは標準エラー出力に書き込まれます。
 - `--json` を指定しない場合、出力は操作の `Request ID` で始まり、1 行に 1 つのフィールドが表示されます。リストが空の場合は `No results.` と出力されます。
-- 入力が正しくない場合、エラーには `message` と `field` が含まれ、多くの場合 `hint` も含まれます。フィールドは `/Routes/0/Provider` のような入力内のパスです。
-- 終了ステータスは成功時に 0、すべてのエラーで 1 です。
+- 入力が正しくない場合、エラーには `message` と `field` が含まれ、多くの場合 `hint` も含まれます。`field` は `/Routes/0/Provider` のような入力内のパスです。
+- 終了ステータスは成功時に 0、エラー時は常に 1 です。
 - 各呼び出しの制限時間は 2 分です。コマンドが呼び出しを再試行することはありません。
 
-変更中に接続が切れた場合は、変更を再送信する前に現在の状態または[監査ログ](/ja/guide/gateway/access#audit)を確認してください。
+変更の途中で接続が切れた場合は、再送信する前に現在の状態または[監査ログ](/ja/guide/gateway/access#audit)を確認してください。
 
 ## 管理アクション {#actions}
 
@@ -131,7 +131,7 @@ unset password session
 
 **権限**列には、ワークスペースで必要な[権限](/ja/guide/gateway/access#roles)を示します。
 
-ゲートウェイは、自身のアクションの説明を提供します。どちらのコマンドも、[保存したログイン情報](#saved-login)または `DELINO_GATEWAY_TOKEN` を使用します。最初のコマンドは、すべてのアクションを権限とともに表示します。2 番目のコマンドは、1 つのアクションの入力スキーマと例を表示します。
+ゲートウェイは、自身のアクションを説明できます。どちらのコマンドも、[保存したログイン情報](#saved-login)または `DELINO_GATEWAY_TOKEN` を使用します。最初のコマンドは、すべてのアクションを権限とともに表示します。2 番目のコマンドは、1 つのアクションの入力スキーマと例を表示します。
 
 ```bash
 delino-gateway actions
@@ -205,21 +205,21 @@ delino-gateway actions alias.set
 
 ### リクエスト、使用量、モニタリング
 
-| アクション                                   | 権限     | 入力                                                                             |
-| -------------------------------------------- | -------- | -------------------------------------------------------------------------------- |
-| `request.list`                               | `view`   | なし                                                                             |
-| `request.get`                                | `view`   | `ID`                                                                             |
-| `playground`                                 | `use`    | `Token`、`Models`、`Text`、`Confirm`                                             |
-| `shadow.compare`                             | `view`   | `From`、`To`                                                                     |
-| `video.cancel`                               | `manage` | `ID`、`Key`、`RunID`                                                             |
-| `usage.get`、`usage.list`                    | `view`   | `From`、`To`、`GroupBy`、および[フィルター](/ja/guide/gateway/usage#group)       |
-| `usage.reconcile`                            | `manage` | `ID`、`ChargeUSD`、`Input`、`Output`                                             |
-| `billing.get`                                | `view`   | `Account`、`Provider`、`From`、`To`、`Currency`                                  |
-| `billing.set`                                | `manage` | `billing.get` のフィールドと `MicroUSD`                                          |
-| `budget.alerts`、`status.get`、`monitor.get` | `view`   | なし                                                                             |
-| `monitor.configure`                          | `manage` | `Rules`、`Publish`                                                               |
-| `monitor.replay`                             | `manage` | `ID`                                                                             |
-| `audit.list`                                 | `manage` | なし。ワークスペースを指定しない場合は、インストールのオーナーのみ使用できます。 |
+| アクション                                   | 権限     | 入力                                                                                 |
+| -------------------------------------------- | -------- | ------------------------------------------------------------------------------------ |
+| `request.list`                               | `view`   | なし                                                                                 |
+| `request.get`                                | `view`   | `ID`                                                                                 |
+| `playground`                                 | `use`    | `Token`、`Models`、`Text`、`Confirm`                                                 |
+| `shadow.compare`                             | `view`   | `From`、`To`                                                                         |
+| `video.cancel`                               | `manage` | `ID`、`Key`、`RunID`                                                                 |
+| `usage.get`、`usage.list`                    | `view`   | `From`、`To`、`GroupBy`、および[フィルター](/ja/guide/gateway/usage#group)           |
+| `usage.reconcile`                            | `manage` | `ID`、`ChargeUSD`、`Input`、`Output`                                                 |
+| `billing.get`                                | `view`   | `Account`、`Provider`、`From`、`To`、`Currency`                                      |
+| `billing.set`                                | `manage` | `billing.get` のフィールドと `MicroUSD`                                              |
+| `budget.alerts`、`status.get`、`monitor.get` | `view`   | なし                                                                                 |
+| `monitor.configure`                          | `manage` | `Rules`、`Publish`                                                                   |
+| `monitor.replay`                             | `manage` | `ID`                                                                                 |
+| `audit.list`                                 | `manage` | なし。ワークスペースを指定しない場合は、インストール環境のオーナーのみ使用できます。 |
 
 ### アカウントとアクセス
 
@@ -234,7 +234,7 @@ delino-gateway actions alias.set
 | `identity.list`、`session.list` | 自分のアカウント                                 | なし                                                |
 | `action.describe`               | サインインしているすべてのユーザー               | `Action`                                            |
 | `session.revoke`                | 自分のアカウント                                 | `ID`                                                |
-| `organization.create`           | インストールのオーナー                           | `Name`                                              |
+| `organization.create`           | インストール環境のオーナー                       | `Name`                                              |
 | `team.create`                   | 組織で `manage` 権限を持つユーザー               | `Name`、`Organization`                              |
 | `workspace.create`              | チームで `manage` 権限を持つユーザー             | `Name`、`Team`                                      |
 | `invite`                        | 対象スコープで `manage_roles` 権限を持つユーザー | `Email`、`Scope`、`Role`                            |
@@ -243,9 +243,9 @@ delino-gateway actions alias.set
 | `team.transfer`                 | 両方のチームで `manage_roles` 権限を持つユーザー | `User`、`Scope`、`Team`、`Role`                     |
 | `service.create`                | 対象スコープで `manage_roles` 権限を持つユーザー | `Name`、`Scope`、`Role`、`Permissions`、`ExpiresAt` |
 | `service.revoke`                | 作成者または `manage_roles` 権限を持つユーザー   | `ID`                                                |
-| `recover`                       | インストールのオーナー                           | `User`                                              |
-| `hybrid.status`                 | インストールのオーナー                           | なし                                                |
-| `hybrid.replay`                 | インストールのオーナー                           | `ID`                                                |
+| `recover`                       | インストール環境のオーナー                       | `User`                                              |
+| `hybrid.status`                 | インストール環境のオーナー                       | なし                                                |
+| `hybrid.replay`                 | インストール環境のオーナー                       | `ID`                                                |
 
 サービスアカウントは `identity.list` と `action.describe` を使用できますが、この表のその他のアクションは使用できません。
 
@@ -272,7 +272,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 | `unauthenticated`     | `authentication_required` | トークンが指定されていないか、正しくないか、期限切れです。                         |
 | `permission_denied`   | `permission_denied`       | ロールでアクションが許可されていないか、オブジェクトが別のスコープに属しています。 |
 | `already_exists`      | `conflict`                | オブジェクトがすでに存在するか、現在の状態では変更できません。                     |
-| `failed_precondition` | `preview_required`        | 確認情報が現在の状態と一致しません。                                               |
+| `failed_precondition` | `preview_required`        | 確認用の値が現在の状態と一致しません。                                             |
 | `not_found`           | `resource_unavailable`    | オブジェクトが存在しません。                                                       |
 | `unavailable`         | `provider_unavailable`    | プロバイダーのモデル一覧を読み取れませんでした。                                   |
 | `unavailable`         | `state_unavailable`       | データベースを利用できません。変更が保存された可能性があります。                   |

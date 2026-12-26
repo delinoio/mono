@@ -11,7 +11,7 @@ Os recursos desta página exigem uma versão posterior à 0.4.0. Eles funcionam 
 `delino-gateway mcp` é um servidor local para o Model Context Protocol (MCP). Ele usa o seu [login salvo](/pt-BR/guide/gateway/cli#saved-login) e chama as mesmas ações de gerenciamento que a CLI.
 
 1. Salve um login. Se possível, use para o agente [uma conta de serviço própria](#access).
-2. Veja a alteração e, depois, registre o servidor:
+2. Confira a alteração e, depois, registre o servidor:
 
    ```bash
    delino-gateway mcp install claude-code --dry-run
@@ -32,7 +32,7 @@ Os recursos desta página exigem uma versão posterior à 0.4.0. Eles funcionam 
 - Para outro cliente, registre o comando `delino-gateway` com o argumento `mcp`. O servidor usa a entrada e a saída padrão.
 - `--url` e `--workspace` selecionam outro gateway ou outro espaço de trabalho. A entrada mantém essas opções.
 
-## Selecionar o que o agente pode fazer {#levels}
+## Escolher o que o agente pode fazer {#levels}
 
 `--allow` define o nível do servidor. Para alterá-lo, execute `mcp install` novamente.
 
@@ -48,7 +48,7 @@ O nível limita apenas o servidor MCP. As [permissões](/pt-BR/guide/gateway/acc
 
 ## Dar ao agente um login próprio {#access}
 
-Uma sessão pessoal termina após 12 horas e tem todas as suas permissões. Para um agente, crie uma [conta de serviço](/pt-BR/guide/gateway/access#service-accounts) com uma data de expiração e somente as permissões necessárias:
+Uma sessão pessoal termina após 12 horas e tem todas as suas permissões. Para um agente, crie uma [conta de serviço](/pt-BR/guide/gateway/access#service-accounts) com uma data de expiração e somente as permissões de que ele precisa:
 
 ```bash
 expires="$(date -u -d '+90 days' +%Y-%m-%dT%H:%M:%SZ)"
@@ -57,7 +57,7 @@ jq -n --arg scope "<workspace-id>" --arg expires "$expires" \
   delino-gateway rpc service.create --input - --json > service.json
 ```
 
-No macOS, use `date -u -v+90d +%Y-%m-%dT%H:%M:%SZ` na primeira linha. Depois, salve o token no computador e com a conta de usuário do agente e exclua o arquivo:
+No macOS, use `date -u -v+90d +%Y-%m-%dT%H:%M:%SZ` na primeira linha. Depois, salve o token no computador do agente, com a conta de usuário dele, e exclua o arquivo:
 
 ```bash
 jq -er '.Token' service.json |
@@ -77,18 +77,18 @@ jq -er '.Token' service.json |
 
 ## Aprovações {#approvals}
 
-O agente precisa da sua aprovação antes de fazer qualquer uma destas ações:
+O agente precisa da sua aprovação antes de qualquer uma destas ações:
 
 - Remover algo, por exemplo, uma conta.
 - Emitir uma chave virtual ou conceder acesso.
-- Substituir uma política, as regras de alerta ou a configuração completa.
+- Substituir uma política, as regras de alerta ou toda a configuração.
 - Executar uma ação de gerenciamento que pertence ao nível `manage`.
 
-Se o cliente puder exibir uma caixa de diálogo, ele mostrará a alteração e perguntará a você. Caso contrário, o agente receberá uma prévia e um valor de confirmação. O valor é válido uma única vez, por 10 minutos e somente para essa alteração exata. O agente deve mostrar a prévia a você primeiro.
+Se o cliente puder exibir uma caixa de diálogo, ele mostrará a alteração e pedirá sua aprovação. Caso contrário, o agente receberá uma prévia e um valor de confirmação. O valor é válido uma única vez, por 10 minutos e somente para essa alteração exata. O agente deve mostrar a prévia a você primeiro.
 
 Para alterar uma política, o agente usa a ferramenta `set_policy`, que mostra a você a nova política e a que será substituída. A ferramenta geral `run_action` recusa `policy.set`.
 
-**Aviso:** Sem uma caixa de diálogo, o gateway não consegue verificar se o agente perguntou a você. Use as solicitações de permissão do seu cliente para as ferramentas que alteram algo.
+**Aviso:** Sem uma caixa de diálogo, o gateway não consegue verificar se o agente perguntou a você. Use as solicitações de permissão do seu cliente nas ferramentas que alteram algo.
 
 Estas tarefas sempre ficam com você:
 
@@ -96,7 +96,7 @@ Estas tarefas sempre ficam com você:
 - Fazer login, comprar um plano e aceitar termos.
 - Decidir sobre limites mais altos e sobre solicitações que geram custos.
 
-## Como a chave fica fora da conversa {#keys}
+## Como manter a chave fora da conversa {#keys}
 
 Quando um agente conecta uma conta, a chave vai do seu navegador para o gateway. O agente nunca a vê:
 
@@ -106,9 +106,9 @@ Quando um agente conecta uma conta, a chave vai do seu navegador para o gateway.
 
 A página aceita um único envio e fecha após 10 minutos. Ela está disponível somente no computador em que o servidor MCP é executado.
 
-- No OpenRouter, o agente pode iniciar um login. Nesse caso, você aprova uma nova chave e não copia nenhuma.
+- No OpenRouter, o agente pode iniciar um login. Nesse caso, você aprova uma nova chave em vez de copiar uma.
 - Quando o agente configura um agente de programação, a chave virtual vai para um arquivo privado. O agente recebe apenas o ID dela.
-- O servidor recusa uma entrada com um segredo e oculta os segredos nos resultados.
+- O servidor recusa entradas com segredos e oculta os segredos nos resultados.
 
 Não envie uma chave na conversa. Se você já enviou, exclua a chave no provedor e crie uma nova.
 

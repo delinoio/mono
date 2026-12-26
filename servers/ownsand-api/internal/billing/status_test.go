@@ -79,7 +79,7 @@ func TestStatusPhases(t *testing.T) {
 	}
 }
 
-// statusFixture is a database with organizations, a fake delino-accounts
+// statusFixture is a database with organizations, a fake Delino Accounts
 // and a status cache on a fake clock.
 type statusFixture struct {
 	*fixture
@@ -717,7 +717,7 @@ func TestLinkRemovalIsLogged(t *testing.T) {
 }
 
 // TestPendingUnlinkRetries checks that a pending unlink is retried with
-// back-off until delino-accounts accepts it.
+// back-off until Delino Accounts accepts it.
 func TestPendingUnlinkRetries(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
@@ -774,7 +774,7 @@ func TestPendingUnlinkRetries(t *testing.T) {
 		t.Fatal("the pending unlink stayed after a success")
 	}
 	if _, _, linked := f.fake.Link(org1); linked {
-		t.Fatal("delino-accounts still has the link")
+		t.Fatal("Delino Accounts still has the link")
 	}
 	if !strings.Contains(f.logText(), `"msg":"billing_unlink_confirmed"`) {
 		t.Fatal("billing_unlink_confirmed not logged")
@@ -896,7 +896,7 @@ func testRunRetriesPendingUnlinksEveryTick(t *testing.T, delayed bool) {
 		return n == 0
 	})
 	if _, _, linked := f.fake.Link(org1); linked {
-		t.Fatal("delino-accounts still has the link")
+		t.Fatal("Delino Accounts still has the link")
 	}
 }
 
@@ -1486,7 +1486,7 @@ func TestPendingUnlinkLockWait(t *testing.T) {
 			t.Fatal("the pending unlink stayed after a success")
 		}
 		if _, _, linked := f.fake.Link(org1); linked {
-			t.Fatal("delino-accounts still has the link")
+			t.Fatal("Delino Accounts still has the link")
 		}
 	})
 

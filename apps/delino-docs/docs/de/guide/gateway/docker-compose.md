@@ -31,7 +31,7 @@
    curl --fail --silent --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/readyz
    ```
 
-3. Erstellen Sie einmalig das Inhaberkonto. Das Passwort muss 12 bis 1024 Byte lang sein.
+3. Erstellen Sie einmalig das Eigentümerkonto. Das Passwort muss 12 bis 1024 Byte lang sein.
 
    ```bash
    IFS= read -rs -p 'Owner password: ' password
@@ -63,7 +63,7 @@ Ein KI-Agent kann die ersten beiden Schritte ausführen. Er darf die Datei `.env
 | `--image <ref>` | Veröffentlichtes Image derselben Version | Gateway-Image. Wenn Sie die ausführbare Datei selbst aus dem Quellcode erstellt haben, ist diese Option erforderlich. |
 | `--port <port>` | `8080`                                   | Port auf `127.0.0.1`.                                                                                                 |
 | `--dry-run`     | Aus                                      | Zeigt die Dateinamen, das Image und die Adresse an, ohne Dateien zu schreiben.                                        |
-| `--json`        | Aus                                      | Gibt das Ergebnis als JSON aus. Das Ergebnis enthält keine Geheimnisse.                                               |
+| `--json`        | Aus                                      | Gibt das Ergebnis als JSON aus. Das Ergebnis enthält keine Secrets.                                                   |
 
 ## Installation betreiben {#operate}
 
@@ -82,7 +82,7 @@ Führen Sie diese Befehle in dem Verzeichnis aus, das `compose.yaml` enthält.
 
 ## Nächste Schritte
 
-- Der [Schnellstart](/de/guide/gateway/quickstart) zeigt, wie Sie ein simuliertes Modell konfigurieren und die erste Anfrage senden. Beginnen Sie mit dem Abschnitt zur Konsole oder zur CLI.
+- Der [Schnellstart](/de/guide/gateway/quickstart) zeigt, wie Sie ein Mock-Modell konfigurieren und die erste Anfrage senden. Beginnen Sie mit dem Abschnitt zur Konsole oder zur CLI.
 - [Anbieter und Schlüssel](/de/guide/gateway/providers) zeigt, wie Sie einen echten Anbieter anbinden.
 - [Pools aus eigenen Konten](/de/guide/gateway/account-pools) zeigt, wie Sie Ihre KI-Abonnements verbinden.
-- [Mit einem KI-Agenten betreiben](/de/guide/gateway/ai-agents) lässt einen Agenten die Installation verwalten.
+- [Mit einem KI-Agenten betreiben](/de/guide/gateway/ai-agents) zeigt, wie ein Agent die Installation für Sie verwaltet.

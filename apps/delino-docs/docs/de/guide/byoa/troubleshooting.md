@@ -8,11 +8,11 @@ Suchen Sie nach dem angezeigten Text oder Fehlercode. Dort finden Sie die Ursach
 2. Starten Sie den Agenten selbst, zum Beispiel mit `claude` oder `codex`, und senden Sie einen kurzen Prompt. Wenn das fehlschlägt, liegt das Problem beim Agenten.
 3. Wenn Sie eine Anwendung verwenden, lesen Sie das [Protokoll des Plugins](/de/guide/byoa/tauri#logs).
 
-Wenn der Agent im Terminal funktioniert, aber nicht in Ihrer Anwendung, verwendet die Anwendung wahrscheinlich einen anderen `PATH`. Siehe [Der Agent hat den Status „Nicht installiert“](#not-found-in-application).
+Wenn der Agent im Terminal funktioniert, aber nicht in Ihrer Anwendung, verwendet die Anwendung wahrscheinlich einen anderen `PATH`. Siehe [Der Agent hat den Status „Not installed“](#not-found-in-application).
 
 ## Meldungen in der Anwendung
 
-### BYOA ist nicht installiert
+### BYOA is not installed (BYOA ist nicht installiert)
 
 Das Plugin hat die ausführbare Datei `byoa` nicht gefunden. Das Protokoll enthält das Ereignis `byoa_command_not_found`.
 
@@ -20,13 +20,13 @@ Das Plugin hat die ausführbare Datei `byoa` nicht gefunden. Das Protokoll enth�
 - Prüfen Sie, ob `externalBin` in `tauri.conf.json` den Namen Ihres Sidecars enthält und Ihr Rust-Code denselben Namen verwendet, unter Windows mit `.exe`.
 - Wenn Sie `command_path` nicht festgelegt haben, installieren Sie `byoa` in einem [Verzeichnis, das das Plugin durchsucht](/de/guide/byoa/tauri#search).
 
-### BYOA muss aktualisiert werden
+### BYOA needs an update (BYOA muss aktualisiert werden)
 
 `byoa` und `@delino/byoa-react` verwenden unterschiedliche Hauptversionen des Protokolls. Aktualisieren Sie `byoa`, das Plugin und die npm-Pakete auf die aktuelle Version. Wenn Sie `byoa` mit Ihrer Anwendung ausliefern, prüfen Sie, ob `command_path` auf diese Datei und nicht auf eine alte Installation verweist.
 
-### BYOA wurde beendet
+### BYOA stopped (BYOA wurde beendet)
 
-`byoa` konnte nicht gestartet werden oder wurde beendet. Wählen Sie **Erneut prüfen**, um es neu zu starten. Wenn die Meldung wieder erscheint, prüfen Sie, ob eine der folgenden Ursachen vorliegt:
+`byoa` konnte nicht gestartet werden oder wurde beendet. Wählen Sie **Check again**, um es neu zu starten. Wenn die Meldung wieder erscheint, prüfen Sie, ob eine der folgenden Ursachen vorliegt:
 
 - **Ein zugelassenes Verzeichnis existiert nicht.** `byoa serve` wird dann sofort mit der Meldung `permitted directory: the directory does not exist` beendet. Erstellen Sie das Verzeichnis oder lassen Sie nur Verzeichnisse zu, die existieren.
 - **Der Pfad eines zugelassenen Verzeichnisses ist nicht absolut.** Die Meldung lautet `permitted directory: the path is not absolute`.
@@ -36,28 +36,28 @@ Das Plugin hat die ausführbare Datei `byoa` nicht gefunden. Das Protokoll enth�
 
 Das Protokoll enthält die Meldung von `byoa`. Sie können denselben Befehl auch in einem Terminal ausführen: `byoa serve --stdio --allow-dir <directory>`.
 
-### Der Agent hat den Status „Nicht installiert“ {#not-found-in-application}
+### Der Agent hat den Status „Not installed“ {#not-found-in-application}
 
 Das Programm befindet sich an keinem der [Orte, an denen `byoa` sucht](/de/guide/byoa/agents#search). Unter macOS übernimmt eine Desktopanwendung den `PATH` Ihrer Shell nicht.
 
 - Führen Sie `command -v codex` in einem Terminal aus und verwenden Sie dabei den Programmnamen Ihres Agenten. Wenn das Verzeichnis nicht in der Liste steht, installieren Sie den Agenten mit seinem offiziellen Installationsprogramm oder legen Sie den Pfad mit `agent_path` fest.
-- Ein mit `agent_path` oder `--agent-path` festgelegter Pfad muss absolut sein. Wenn er falsch ist, meldet `byoa` „Nicht installiert“ und sucht nicht an anderer Stelle.
+- Ein mit `agent_path` oder `--agent-path` festgelegter Pfad muss absolut sein. Wenn er falsch ist, meldet `byoa` „not installed“ und sucht nicht an anderer Stelle.
 
-### Version ... ist zu alt
+### Version ... is too old (Version ist zu alt)
 
-Führen Sie den [Aktualisierungsbefehl des Agenten](/de/guide/byoa/agents#install) aus und wählen Sie **Erneut prüfen**. Wenn Sie zwei Installationen haben, verwendet `byoa` die erste in `PATH`. Aktualisieren Sie diese Installation oder wählen Sie mit `agent_path` die andere aus.
+Führen Sie den [Aktualisierungsbefehl des Agenten](/de/guide/byoa/agents#install) aus und wählen Sie **Check again**. Wenn Sie zwei Installationen haben, verwendet `byoa` die erste in `PATH`. Aktualisieren Sie diese Installation oder wählen Sie mit `agent_path` die andere aus.
 
-### Sie werden als nicht angemeldet angezeigt, obwohl Sie sich angemeldet haben
+### „Not logged in“ wird angezeigt, obwohl Sie sich angemeldet haben
 
-- Wählen Sie **Erneut prüfen**. Die Liste wird nicht automatisch aktualisiert.
+- Wählen Sie **Check again**. Die Liste wird nicht automatisch aktualisiert.
 - Prüfen Sie, ob Sie sich bei derselben Installation und mit demselben Benutzerkonto des Betriebssystems angemeldet haben.
 - Eine Umgebungsvariable Ihrer Shell, zum Beispiel ein API-Schlüssel oder ein anderes Konfigurationsverzeichnis, steht einer Anwendung, die Sie vom Desktop aus starten, nicht zur Verfügung.
 
-### Der Anmeldestatus ist unbekannt
+### The login state is unknown (Der Anmeldestatus ist unbekannt)
 
-Der Agent hat die Abfrage des Anmeldestatus nicht rechtzeitig beantwortet oder eine Antwort gegeben, die `byoa` nicht lesen kann. Starten Sie den Agenten selbst und schließen Sie die Ersteinrichtung ab. Wählen Sie dann **Erneut prüfen**.
+Der Agent hat die Abfrage des Anmeldestatus nicht rechtzeitig beantwortet oder eine Antwort gegeben, die `byoa` nicht lesen kann. Starten Sie den Agenten selbst und schließen Sie die Ersteinrichtung ab. Wählen Sie dann **Check again**.
 
-### „Anmeldeseite öffnen“ hat keine Wirkung
+### „Open login page“ hat keine Wirkung
 
 In einem Tauri-Fenster hat `window.open` keine Wirkung. Übergeben Sie `openUrl` an `ByoaProvider`, zum Beispiel die Funktion aus `@tauri-apps/plugin-opener`, und fügen Sie die Berechtigung `opener:default` hinzu. BYOA öffnet nur `https`-Seiten.
 
@@ -74,7 +74,7 @@ In TypeScript sind die Codes Werte der Enumeration `ErrorCode`. Im Protokoll hab
 | `INTERNAL`                 | Ein Fehler in BYOA.                                                                                                                                                                                                                                                                  | [Melden Sie den Fehler](https://github.com/delinoio/mono/issues/new) und fügen Sie das Protokoll bei.                                                                                                    |
 | `INVALID_REQUEST`          | Ein Feld enthält einen ungültigen Wert: einen leeren Prompt, ein nicht vorhandenes Verzeichnis, einen relativen Pfad, ein unbekanntes Modell oder eine Sitzung, in der bereits eine Ausführung aktiv ist. Im Protokoll kann auch eine fehlerhaft formatierte Zeile die Ursache sein. | Prüfen Sie den Prompt, das Verzeichnis und das Modell. Warten Sie, bis die aktive Ausführung abgeschlossen ist.                                                                                          |
 | `UNSUPPORTED_REQUEST`      | Diese Version von `byoa` kennt die Anfrage nicht.                                                                                                                                                                                                                                    | Aktualisieren Sie `byoa`.                                                                                                                                                                                |
-| `UNSUPPORTED_PROTOCOL`     | Diese Version von `byoa` unterstützt die Hauptversion des Protokolls nicht.                                                                                                                                                                                                          | Verwenden Sie zueinander passende Versionen von `byoa` und dem Client.                                                                                                                                   |
+| `UNSUPPORTED_PROTOCOL`     | Diese Version von `byoa` unterstützt die Hauptversion des Protokolls nicht.                                                                                                                                                                                                          | Verwenden Sie kompatible Versionen von `byoa` und dem Client.                                                                                                                                            |
 | `UNSUPPORTED_FEATURE`      | Der Agent unterstützt diese Anmeldemethode oder die Abmeldung nicht, oder diese Version von `byoa` kennt den Agenten nicht.                                                                                                                                                          | Verwenden Sie eine Methode aus `loginMethods`. Melden Sie sich bei Claude Code und OpenCode mit deren eigenen Befehlen an.                                                                               |
 | `NOT_FOUND`                | Die Sitzung, die Ausführung, die Berechtigungsanfrage oder die Option existiert nicht.                                                                                                                                                                                               | Verwenden Sie für eine Sitzung den Agenten und das Verzeichnis der ersten Ausführung oder starten Sie eine neue Sitzung. Ignorieren Sie den Fehler bei einer bereits geschlossenen Berechtigungsanfrage. |
 | `LOGIN_IN_PROGRESS`        | In dieser Verbindung läuft bereits eine An- oder Abmeldung für denselben Agenten.                                                                                                                                                                                                    | Schließen Sie den Vorgang ab oder brechen Sie ihn ab.                                                                                                                                                    |
@@ -100,9 +100,9 @@ Ein `ByoaError` ohne Code bedeutet, dass die Verbindung zu `byoa` vor der Antwor
 | `the agent did not answer <step> in time`                   | Das Programm wurde gestartet, hat aber nicht geantwortet, zum Beispiel weil es auf die Ersteinrichtung wartet.                                             |
 | `the agent rejected <step> with error <number>`             | Der Agent hat einen Fehler zurückgegeben. Grok, Antigravity und OpenCode melden auf diese Weise auch ein erreichtes Nutzungslimit.                         |
 | `the agent process ended during <step>`                     | Das Programm wurde beendet, zum Beispiel nach einem Absturz oder einer Aktualisierung.                                                                     |
-| `claude ended without a result`                             | Claude Code wurde vor dem Ende des Durchgangs beendet. Eine fehlerhafte Einstellungsdatei ist eine mögliche Ursache.                                       |
+| `claude ended without a result`                             | Claude Code wurde vor dem Ende der Gesprächsrunde beendet. Eine fehlerhafte Einstellungsdatei ist eine mögliche Ursache.                                   |
 | `codex failed the turn`, `claude failed the turn`           | Die Anfrage an das Modell ist fehlgeschlagen, zum Beispiel wegen eines Netzwerkproblems.                                                                   |
-| `the agent ended the turn before it was complete`           | Der Agent hat seinen Durchgang ohne Ergebnis beendet.                                                                                                      |
+| `the agent ended the turn before it was complete`           | Der Agent hat seine Gesprächsrunde ohne Ergebnis beendet.                                                                                                  |
 | `OPENCODE_CONFIG_CONTENT is not a valid JSON configuration` | Korrigieren oder entfernen Sie diese Umgebungsvariable.                                                                                                    |
 
 Um die Ursache zu ermitteln, führen Sie den Agenten selbst im selben Verzeichnis mit demselben Prompt aus.

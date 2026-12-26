@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"strings"
 
-	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
+	acp "github.com/delinoio/mono/go/byoa/acp/wire"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 

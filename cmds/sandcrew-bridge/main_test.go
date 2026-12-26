@@ -18,7 +18,7 @@ import (
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/bridge"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/install"
-	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
+	acp "github.com/delinoio/mono/go/byoa/acp/wire"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
@@ -61,8 +61,29 @@ func TestVersionRejectsExtraArguments(t *testing.T) {
 	}
 }
 
+// A state directory whose Git exclusion cannot be written is unusable, so the
+// bridge writes no file into it and no event.
+func TestRunWithoutGitExclusionWritesNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".gitignore"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run(context.Background(), []string{"run", "--state-dir", dir}, &stdout, &stderr); code != bridge.ExitUsage {
+		t.Fatalf("exit code %d, stderr %s", code, stderr.String())
+	}
+	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "Git exclusion") {
+		t.Fatalf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("state directory %v %v", entries, err)
+	}
+}
+
 // A state directory without start.json fails the start with exit code 2,
-// after hello and a bridge_error on stdout, and writes bridge.log.
+// after hello and a bridge_error on stdout, and writes bridge.log and the Git
+// exclusion.
 func TestRunWithoutStartConfig(t *testing.T) {
 	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer
@@ -78,6 +99,9 @@ func TestRunWithoutStartConfig(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "bridge.log")); err != nil || !bytes.Equal(data, stderr.Bytes()) {
 		t.Fatalf("bridge.log %q %v", data, err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, ".gitignore")); err != nil || string(data) != "*\n" {
+		t.Fatalf(".gitignore %q %v", data, err)
 	}
 }
 

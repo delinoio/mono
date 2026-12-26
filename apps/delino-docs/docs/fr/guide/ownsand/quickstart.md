@@ -8,9 +8,9 @@ Vous avez besoin des éléments suivants :
 
 - Une machine Linux équipée d’un processeur `amd64` ou `arm64`, de `systemd`, d’un accès root et de la virtualisation matérielle. Une machine virtuelle dans le cloud ne convient que si elle prend en charge la virtualisation imbriquée.
 - Git, Docker et Go 1.26 ou version ultérieure pour créer l’image de base. Vous pouvez créer l’image sur un autre ordinateur et la copier.
-- Un compte Delino. Vous le créez lors de votre connexion.
+- Un compte Delino. Vous pouvez le créer lors de votre connexion.
 
-Vérifiez que la machine donne accès à KVM :
+Vérifiez que la machine a accès à KVM :
 
 ```sh
 test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
@@ -29,7 +29,7 @@ Exécutez cette vérification en tant que root. Si rien ne s’affiche, activez 
 Toute nouvelle organisation est bloquée tant qu’aucun compte de facturation ne lui est associé. Tant qu’elle est bloquée, vous ne pouvez pas créer de jetons d’inscription ni de bacs à sable.
 
 1. Préparez un [compte de facturation](/fr/guide/accounts-billing) disposant d’un abonnement actif et de crédit.
-2. Dans la console OwnSand, ouvrez **Paramètres**, puis **Facturation et utilisation**.
+2. Dans la console OwnSand, ouvrez **Paramètres**, puis **Facturation et consommation**.
 3. Sélectionnez **Associer un compte de facturation**, choisissez le compte, puis sélectionnez **Associer**.
 
 Le message de blocage en haut de la console disparaît.
@@ -69,7 +69,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 Pour un appareil `arm64`, utilisez `arm64` comme premier argument. La dernière ligne de la sortie commence par `wrote` et indique les noms des fichiers `vmlinux`, `vmlinux.config` et `rootfs.ext4`.
 
-Cette image est légère. Elle contient un interpréteur de commandes et les commandes de base de BusyBox, mais aucun gestionnaire de paquets. Elle suffit pour ce guide. Pour vos travaux courants, créez une [image Linux plus complète](/fr/guide/ownsand/larger-linux-image).
+Cette petite image contient un interpréteur de commandes et les commandes de base de BusyBox, mais aucun gestionnaire de paquets. Elle suffit pour ce guide. Pour un usage réel, créez une [image Linux plus volumineuse](/fr/guide/ownsand/larger-linux-image).
 
 ## 5. Inscrire l’appareil {#enroll-the-device}
 
@@ -101,10 +101,10 @@ Cette image est légère. Elle contient un interpréteur de commandes et les com
 
 ## 6. Définir les limites de l’appareil {#set-the-limits}
 
-Dans la liste des appareils, la mention **Limites à définir** s’affiche pour tout nouvel appareil. Celui-ci n’exécute pas encore de bacs à sable.
+Dans la liste des appareils, la mention **Limites requises** s’affiche pour tout nouvel appareil, qui ne peut pas encore exécuter de bacs à sable.
 
 1. Dans la console, ouvrez **Appareils**, puis sélectionnez l’appareil.
-2. Dans **Limites**, saisissez le nombre de vCPU, la quantité de mémoire en Mio et l’espace disque en Gio que l’ensemble des bacs à sable peut utiliser. Réservez une partie des ressources au système d’exploitation de l’appareil.
+2. Dans **Limites**, saisissez le nombre de vCPU, la quantité de mémoire en Mio et l’espace disque en Gio que l’ensemble des bacs à sable peuvent utiliser. Réservez une partie des ressources au système d’exploitation de l’appareil.
 3. Sélectionnez **Enregistrer les limites**.
 
 ## 7. Exécuter une commande dans un bac à sable {#run-a-command}
@@ -113,7 +113,7 @@ Effectuez ces étapes sur votre propre ordinateur. Les commandes utilisent `bash
 
 1. Téléchargez la [CLI OwnSand](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) pour votre système et placez-la dans un répertoire de votre `PATH` sous le nom `ownsand`. La page consacrée à l’[outil en ligne de commande](/fr/guide/ownsand/cli#install) détaille la procédure.
 2. Dans la console, ouvrez **Clés API**, sélectionnez **Créer une clé API**, saisissez un nom, puis sélectionnez **Créer la clé**. Copiez la clé. La console ne l’affiche qu’une seule fois.
-3. Indiquez la clé et l’organisation à la CLI :
+3. Indiquez la clé et l’identifiant de l’organisation à la CLI :
 
    ```bash
    read -rs -p 'API key: ' OWNSAND_API_KEY
@@ -152,6 +152,6 @@ Effectuez ces étapes sur votre propre ordinateur. Les commandes utilisent `bash
 
 ## Étapes suivantes
 
-- [Images Linux plus complètes](/fr/guide/ownsand/larger-linux-image) : des bacs à sable avec un gestionnaire de paquets et vos outils.
+- [Images Linux plus volumineuses](/fr/guide/ownsand/larger-linux-image) : des bacs à sable avec un gestionnaire de paquets et vos outils.
 - [Bacs à sable](/fr/guide/ownsand/sandboxes) : toutes les options de création et les limites de durée.
 - [Organisations et accès](/fr/guide/ownsand/organizations) : invitez votre équipe.

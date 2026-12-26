@@ -14,7 +14,7 @@ import (
 )
 
 // TestPendingUnlinkBackoffStartsAtFailure checks that the back-off of a
-// failed pending unlink starts when the delino-accounts call failed, not when
+// failed pending unlink starts when the Delino Accounts call failed, not when
 // the attempt began: the time that the call takes does not consume the delay.
 func TestPendingUnlinkBackoffStartsAtFailure(t *testing.T) {
 	t.Parallel()
@@ -131,6 +131,6 @@ func TestPendingUnlinkGuardAndSuccess(t *testing.T) {
 		t.Fatal("the pending unlink stayed after a success")
 	}
 	if _, _, linked := f.fake.Link(org1); linked {
-		t.Fatal("delino-accounts still has the link")
+		t.Fatal("Delino Accounts still has the link")
 	}
 }

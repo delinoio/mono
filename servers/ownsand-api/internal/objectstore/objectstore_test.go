@@ -261,6 +261,54 @@ func TestDeletePrefix(t *testing.T) {
 	}
 }
 
+// TestDeletePrefixDoesNotFollowRedirects serves a redirect for DeleteObject
+// without deleting the object and answers the redirect target with success.
+// Only a direct response to the signed DELETE may count as a deletion:
+// net/http turns a DELETE into a GET after a 301, 302 or 303.
+func TestDeletePrefixDoesNotFollowRedirects(t *testing.T) {
+	for _, status := range []int{
+		http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect,
+	} {
+		for _, injected := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d injected client %v", status, injected), func(t *testing.T) {
+				var mu sync.Mutex
+				var requests []string
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					mu.Lock()
+					defer mu.Unlock()
+					requests = append(requests, req.Method+" "+req.URL.Path)
+					switch {
+					case req.URL.Path == "/moved":
+						w.WriteHeader(http.StatusOK)
+					case req.Method == http.MethodDelete:
+						http.Redirect(w, req, "/moved", status)
+					default:
+						_, _ = w.Write([]byte("<ListBucketResult><Contents><Key>p/1</Key><Size>1</Size></Contents></ListBucketResult>"))
+					}
+				}))
+				defer srv.Close()
+				r := &R2{Endpoint: srv.URL, Bucket: "bucket", AccessKeyID: "k", SecretAccessKey: "s"}
+				if injected {
+					r.Client = srv.Client()
+				}
+				err := r.DeletePrefix(t.Context(), "p/")
+				if want := fmt.Sprintf("objectstore: delete status %d", status); err == nil || err.Error() != want {
+					t.Fatalf("DeletePrefix error = %v, want %q", err, want)
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if want := []string{"GET /bucket", "DELETE /bucket/p/1"}; !slices.Equal(requests, want) {
+					t.Fatalf("requests = %q, want %q", requests, want)
+				}
+				if injected && r.Client.CheckRedirect != nil {
+					t.Fatal("DeletePrefix changed the redirect policy of the supplied client")
+				}
+			})
+		}
+	}
+}
+
 type listPage struct {
 	body   string
 	status int

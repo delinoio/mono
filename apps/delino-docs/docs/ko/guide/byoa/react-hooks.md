@@ -275,11 +275,11 @@ export function Chat({
 
 - `code`는 `ErrorCode`입니다. 응답을 받기 전에 연결이 종료되면 `undefined`입니다.
 - `retryTime`은 에이전트가 사용량 한도 초기화 시점을 알려 주는 경우 해당 시점을 나타내는 `Date`입니다.
-- `message`는 개발자용 영문 메시지입니다. 사용자에게 표시하지 마세요. `code`에 따라 직접 작성한 메시지를 선택하세요.
+- `message`는 개발자용 영문 메시지입니다. 사용자에게 표시하지 마세요. `code`에 따라 직접 작성한 메시지를 표시하세요.
 
 [문제 해결](/ko/guide/byoa/troubleshooting#error-codes)에서 모든 코드를 확인할 수 있습니다.
 
 ## 다음 단계
 
 - [실행 및 권한](/ko/guide/byoa/runs)에서는 실행의 동작 방식을 설명합니다.
-- [스타일 및 텍스트](/ko/guide/byoa/customization)에서는 이 훅들이 접근성을 갖춘 마크업에 이미 연결되어 있는 스타일 미적용 컴포넌트를 설명합니다.
+- [스타일과 텍스트](/ko/guide/byoa/customization)에서는 이 훅들이 접근성을 갖춘 마크업에 이미 연결되어 있는 스타일 미적용 컴포넌트를 설명합니다.

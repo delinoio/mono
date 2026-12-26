@@ -1,6 +1,6 @@
 # Richtlinien und Budgets
 
-Eine Richtlinie schränkt Anfragen ein. Sie kann für den Arbeitsbereich, einen einzelnen virtuellen Schlüssel oder einen einzelnen Kunden gelten. Jede anwendbare Richtlinie muss die Anfrage zulassen.
+Eine Richtlinie schränkt Anfragen ein. Sie kann für den Arbeitsbereich, einen einzelnen virtuellen Schlüssel oder einen einzelnen Kunden gelten. Jede Richtlinie, die für eine Anfrage gilt, muss sie zulassen.
 
 Um eine Richtlinie zu ändern, benötigen Sie die Berechtigung `manage` im Arbeitsbereich.
 
@@ -14,11 +14,11 @@ Bei jeder Anfrage prüft das Gateway die folgenden Geltungsbereiche:
 4. Die Obergrenzen des kurzlebigen Schlüssels und des Agentenlaufs, sofern die Anfrage diese verwendet.
 5. Die Limits des Anbieters und des Anbieterschlüssels, die die Route verwendet.
 
-Für Zugriffslisten gilt die Schnittmenge: Ein Anbieter muss in jeder vorhandenen Liste enthalten sein. Jeder Geltungsbereich hat eigene Zähler, und jedes Limit gilt unabhängig von den anderen. Keine Richtlinie kann mehr Zugriff gewähren, als eine andere Richtlinie zulässt.
+Für Zugriffslisten gilt die Schnittmenge, ein Anbieter muss also in jeder vorhandenen Liste enthalten sein. Jeder Geltungsbereich hat eigene Zähler, und jedes Limit gilt unabhängig von den anderen. Keine Richtlinie kann mehr Zugriff gewähren, als eine andere Richtlinie zulässt.
 
 ## Wirksame Richtlinie anzeigen
 
-Öffnen Sie in der Konsole **Richtlinien**. Wählen Sie **Arbeitsbereichsstandard** oder **Wirksame Richtlinie des virtuellen Schlüssels**. Die Seite zeigt die Limits, die Zugriffsregeln, die Inhalts- und Toolregeln sowie die geerbten Ebenen an.
+Öffnen Sie in der Konsole **Richtlinien**. Wählen Sie **Workspace-Standard** oder **Wirksam für virtuellen Schlüssel**. Die Seite zeigt die Limits, die Zugriffsregeln, die Inhalts- und Toolregeln sowie die geerbten Ebenen an.
 
 Mit der CLI:
 
@@ -33,9 +33,9 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 **Warnung:** Sowohl `policy.set` als auch die Konsole ersetzen die gesamte Richtlinie. Für ein Feld, das Sie weglassen, gilt danach keine Einschränkung mehr. Lesen Sie zuerst die aktuelle Richtlinie aus.
 
-Wählen Sie in der Konsole **Richtlinie ersetzen**. Das Formular **Geführt** ist mit einem Budget von 1 USD, 60 Anfragen pro Minute und 5 gleichzeitigen Anfragen vorbelegt. Es enthält keine Budgetzeitfenster, Tokenlimits pro Minute oder Netzwerkregeln. Wenn die aktuelle Richtlinie eine dieser Einstellungen enthält, verwenden Sie **Erweitertes JSON** oder die CLI.
+Wählen Sie in der Konsole **Richtlinie ersetzen**. Das Formular **Geführt** ist mit einem Budget von 1 USD, 60 Anfragen pro Minute und 5 gleichzeitigen Anfragen vorbelegt. Es enthält keine Budgetfenster, Tokenlimits pro Minute oder Netzwerkregeln. Wenn die aktuelle Richtlinie eine dieser Einstellungen enthält, verwenden Sie **Erweitertes JSON** oder die CLI.
 
-Geben Sie in der CLI den Geltungsbereich mit `Key` oder `Customer` an. Ohne diese Angaben ersetzen Sie die Richtlinie des Arbeitsbereichs.
+Geben Sie in der CLI den Geltungsbereich mit `Key` oder `Customer` an. Ohne diese Angabe ersetzen Sie die Richtlinie des Arbeitsbereichs.
 
 ```bash
 printf '%s\n' '{
@@ -71,11 +71,11 @@ Null oder ein ausgelassenes Feld bedeutet, dass kein Limit gilt.
 | `Budget`      | Kosten in Mikro-USD über die gesamte Lebensdauer des Geltungsbereichs.      | 402 `budget_exhausted`                            |
 | `Windows`     | [Budgets](#budgets) für einen Kalenderzeitraum.                             | 402 `budget_exhausted` bei der Aktion `block`     |
 
-Beträge werden in Mikro-USD angegeben: 1 USD entspricht 1000000 Mikro-USD. Die Zähler für die gesamte Lebensdauer werden nie zurückgesetzt. Um mehr zuzulassen, erhöhen Sie den jeweiligen Wert.
+Beträge werden in Mikro-USD angegeben: 1 USD entspricht 1000000 Mikro-USD. Die Zähler für die gesamte Lebensdauer werden nie zurückgesetzt. Um mehr zuzulassen, erhöhen Sie den Wert.
 
 ## Kalenderbudgets {#budgets}
 
-Ein Zeitfenster ist ein Budget, das zu Beginn jedes Zeitraums zurückgesetzt wird. Pro Geltungsbereich ist für jeden Wert von `Period` ein Zeitfenster möglich.
+Ein Fenster ist ein Budget, das in jedem Zeitraum neu beginnt. Ein Geltungsbereich kann für jeden Wert von `Period` ein Fenster haben.
 
 | Feld         | Wert                                                                                                                                   |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -88,13 +88,13 @@ Ein Zeitfenster ist ein Budget, das zu Beginn jedes Zeitraums zurückgesetzt wir
 
 ### So wird ein Budget geprüft
 
-Bevor das Gateway eine Anfrage sendet, schätzt es die Kosten und reserviert diesen Betrag. Es lehnt die Anfrage ab, wenn die bereits angefallenen, die reservierten und die geschätzten Kosten zusammen das Budget überschreiten. Nach der Antwort ersetzt es die Reservierung durch die tatsächlichen Kosten.
+Bevor das Gateway eine Anfrage sendet, schätzt es die Kosten und reserviert diesen Betrag. Es lehnt die Anfrage ab, wenn die verbrauchten, reservierten und geschätzten Kosten zusammen das Budget überschreiten. Nach der Antwort ersetzt es die Reservierung durch die tatsächlichen Kosten.
 
-- Die Schätzung geht bei der Eingabe von 4 Byte pro Token aus und berücksichtigt bis zu 256 Ausgabetokens. Eine tatsächliche Antwort kann mehr kosten, sodass die Gesamtkosten das Budget um die Kosten der aktiven Anfragen überschreiten können. Die nächsten Anfragen werden dann abgelehnt.
-- Bei einer Anfrage mit ungewissem Ausgang bleibt die Reservierung bestehen, bis Sie [die Anfrage abrechnen](/de/guide/gateway/usage#settle).
+- Die Schätzung geht bei der Eingabe von 4 Byte pro Token aus und berücksichtigt bis zu 256 Ausgabetokens. Eine tatsächliche Antwort kann mehr kosten, sodass die Gesamtkosten das Budget um die Kosten der aktiven Anfragen überschreiten können. Danach werden neue Anfragen abgelehnt.
+- Bei einer Anfrage mit ungewissem Ausgang bleibt die Reservierung bestehen, bis Sie [sie abrechnen](/de/guide/gateway/usage#settle).
 - Mock-Anfragen sind kostenlos, zählen aber als Anfragen.
 
-Um die Warnmeldungen anzuzeigen, öffnen Sie **Systemzustand** und dann **Budgetwarnungen** oder verwenden Sie `budget.alerts`. Die Typen sind `threshold`, `overage` und `unknown_price`. Um eine Benachrichtigung zu erhalten, fügen Sie eine [Warnregel](/de/guide/gateway/monitoring#alerts) hinzu.
+Um die Warnmeldungen anzuzeigen, öffnen Sie **Zustand** und dann **Budgetalarme** oder verwenden Sie `budget.alerts`. Die Typen sind `threshold`, `overage` und `unknown_price`. Um eine Benachrichtigung zu erhalten, fügen Sie eine [Warnregel](/de/guide/gateway/monitoring#alerts) hinzu.
 
 ## Zugriffsregeln {#access}
 
@@ -109,9 +109,9 @@ Um die Warnmeldungen anzuzeigen, öffnen Sie **Systemzustand** und dann **Budget
 | `LocalOnly`        | Lässt nur als lokal gekennzeichnete Anbieter und Mock-Anbieter zu.                                    |
 | `CIDRs`            | Zulässige Clientnetzwerke, z. B. `["10.0.0.0/8"]`.                                                    |
 
-Eine ausgelassene Liste fügt keine Einschränkung hinzu. Eine leere Liste lässt nichts zu.
+Eine weggelassene Liste schränkt nichts ein. Eine leere Liste lässt nichts zu.
 
-`CIDRs` prüft die Adresse der direkten Verbindung. Das Gateway liest `X-Forwarded-For` nicht aus. Hinter einem Reverse-Proxy hat jede Anfrage die Adresse des Proxys. Filtern Sie die Clientnetzwerke daher am Proxy.
+`CIDRs` prüft die Adresse der direkten Verbindung. Das Gateway liest `X-Forwarded-For` nicht aus. Hinter einem Reverse-Proxy hat jede Anfrage die Adresse des Proxys, filtern Sie Clientnetzwerke daher am Proxy.
 
 ```bash
 printf '%s\n' '{
@@ -144,10 +144,10 @@ printf '%s\n' '{
 Für eine Richtlinie mit Inhalts- oder Toolregeln gelten folgende Einschränkungen:
 
 - Das Gateway lehnt Multipart-Uploads, Sprachgenerierung, Datei- und Videodownloads sowie Realtime-Verbindungen ab, da es diese nicht prüfen kann.
-- Das Gateway hält Teile eines Streams zurück, bis es sie prüfen kann. Der erste Text kann dadurch später eintreffen.
+- Das Gateway hält Teile eines Streams zurück, bis es sie prüfen kann, der erste Text kann daher später eintreffen.
 - Wenn eine Regel eine Antwort blockiert, hat der Anbieter die Arbeit bereits ausgeführt. Die Anfrage erhält den Status `uncertain`, und Sie müssen [ihre Kosten abrechnen](/de/guide/gateway/usage#settle).
 
-Das Gateway führt niemals ein Tool aus. Das Programm, das das Tool ausführt, muss die Berechtigung selbst prüfen. Das Anfrageprotokoll erfasst die Regel-ID und das Ergebnis, aber nicht den Text des Treffers.
+Das Gateway führt niemals ein Tool aus. Das Programm, das das Tool ausführt, muss selbst prüfen, ob es das darf. Das Anfrageprotokoll erfasst die Regel-ID und das Ergebnis, aber nicht den Text des Treffers.
 
 ## Auf freie Kapazität warten {#queue}
 
@@ -188,9 +188,9 @@ Wenn eine Anwendung viele Kunden bedient, kann sie den Kunden im Header `X-Delin
      delino-gateway rpc policy.set --input -
    ```
 
-Ein Schlüssel ohne `TrustedCustomer` erhält den Status 403, wenn er den Header sendet. Das Gateway prüft nicht, ob der Kunde existiert: Für einen Kunden ohne Richtlinie gelten keine eigenen Limits.
+Ein Schlüssel ohne `TrustedCustomer` erhält den Status 403, wenn er den Header sendet. Das Gateway prüft nicht, ob der Kunde existiert. Ein Kunde ohne Richtlinie hat keine eigenen Limits.
 
 ## Nächste Schritte
 
-- [Anfragen und Überwachung](/de/guide/gateway/monitoring) erläutert, wie Sie Budgetwarnungen versenden.
+- [Anfragen und Monitoring](/de/guide/gateway/monitoring) erklärt, wie Sie Budgetwarnungen versenden.
 - [Fehlerbehebung](/de/guide/gateway/troubleshooting) erklärt, warum Anfragen abgelehnt werden.

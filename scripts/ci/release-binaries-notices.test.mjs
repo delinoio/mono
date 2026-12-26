@@ -80,8 +80,9 @@ function write(path, content) {
 
 // Runs `build cross` for the binaries. `modules` maps a platform to the
 // module names that its `go list` prints. Append -0 or -1 to a platform key
-// to supply modules for a specific cgo setting. Every module has a license file.
-function buildCross(t, binaries, modules) {
+// to supply modules for a specific cgo setting. Every module has a license file,
+// and a module that `nested` names has one more in the directory of its package.
+function buildCross(t, binaries, modules, nested = []) {
   const dir = mkdtempSync(join(tmpdir(), "release-binaries-notices-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   write(join(dir, "bin/go"), goStub);
@@ -95,7 +96,13 @@ function buildCross(t, binaries, modules) {
     let rows = "";
     for (const module of names) {
       write(join(dir, "modules", module, "LICENSE"), `${module} license\n`);
-      rows += `example.com/${module}\tv1.0.0\t${join(dir, "modules", module)}\n`;
+      const moduleDir = join(dir, "modules", module);
+      let packageDir = moduleDir;
+      if (nested.includes(module)) {
+        packageDir = join(moduleDir, "json");
+        write(join(packageDir, "LICENSE"), `${module} json license\n`);
+      }
+      rows += `example.com/${module}\tv1.0.0\t${moduleDir}\t${packageDir}\n`;
     }
     write(join(dir, `go-list-${platform}.tsv`), rows);
   }
@@ -217,6 +224,27 @@ test(
       "./cmds/agent darwin-arm64 CGO_ENABLED=0",
       "./cmds/agent linux-amd64 CGO_ENABLED=0",
       "./cmds/agent windows-arm64 CGO_ENABLED=0",
+    ]);
+  },
+);
+
+test(
+  "build cross collects the license of a linked package directory",
+  { skip },
+  (t) => {
+    const cli = binary("cli", "cmds/cli", ["linux-amd64"], []);
+    const { notices } = buildCross(
+      t,
+      [cli],
+      { "linux-amd64": ["common", "vendored"] },
+      ["vendored"],
+    );
+    assert.deepEqual(parseNotices(notices("cli")), [
+      ...expectedSections(["common", "vendored"]),
+      {
+        heading: "example.com/vendored v1.0.0: json/LICENSE",
+        body: "vendored json license\n",
+      },
     ]);
   },
 );

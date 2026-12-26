@@ -1,6 +1,6 @@
 # 기기 에이전트
 
-이 페이지에서는 `ownsand-agent`의 명령어, 설정, 파일 및 종료 코드를 설명합니다. Linux와 macOS에서는 루트 권한으로, Windows에서는 관리자 권한으로 연 명령 프롬프트에서 명령어를 실행하세요.
+이 페이지에서는 `ownsand-agent`의 명령어, 설정, 파일, 종료 코드를 설명합니다. Linux와 macOS에서는 루트 권한으로, Windows에서는 관리자 권한으로 연 명령 프롬프트에서 명령어를 실행하세요.
 
 ## 명령어
 
@@ -8,7 +8,7 @@
 | ------------------------------- | -------------------------------------------------------------------- |
 | `ownsand-agent enroll`          | 일회용 등록 토큰으로 기기를 조직에 추가합니다                        |
 | `ownsand-agent run`             | 에이전트를 실행합니다. 서비스에서 이 명령어를 사용합니다             |
-| `ownsand-agent status`          | 등록, 연결, 검사, 샌드박스, 스냅샷 및 업데이트 상태를 표시합니다     |
+| `ownsand-agent status`          | 등록, 연결, 검사, 샌드박스, 스냅샷, 업데이트 상태를 표시합니다       |
 | `ownsand-agent image build`     | macOS 또는 Windows 기본 이미지를 빌드합니다                          |
 | `ownsand-agent reset --yes`     | 모든 로컬 데이터와 기기 키를 삭제합니다                              |
 | `ownsand-agent service print`   | 아무것도 변경하지 않고 서비스 정의를 출력합니다                      |
@@ -32,11 +32,11 @@
 
 ### image build
 
-플래그는 [macOS 기기](/ko/guide/ownsand/macos-devices#macos-base-image) 및 [Windows 기기](/ko/guide/ownsand/windows-devices#windows-base-image)에서 확인할 수 있습니다.
+플래그는 [macOS 기기](/ko/guide/ownsand/macos-devices#macos-base-image)와 [Windows 기기](/ko/guide/ownsand/windows-devices#windows-base-image)에서 확인할 수 있습니다.
 
 ### status
 
-`status`는 로컬 파일을 읽으므로 서비스가 실행 중이 아닐 때도 작동합니다. `Connection` 줄에는 해당 데이터의 기준 시각이 표시됩니다. Linux 기기에서의 출력 예시는 다음과 같습니다.
+`status`는 로컬 파일을 읽으므로 서비스가 실행 중이 아닐 때도 작동합니다. `Connection` 줄에는 데이터가 기록된 시각이 표시됩니다. Linux 기기의 출력 예시는 다음과 같습니다.
 
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
@@ -71,7 +71,7 @@ Snapshots: 1
 | `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`                        | 업데이트용 릴리스 목록                   |
 | `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | 없음                                                                            | 업데이트용 추가 공개 키(쉼표로 구분)     |
 
-마지막 네 개 변수는 변경할 필요가 없습니다. `OWNSAND_AGENT_RUNTIME`의 `process` 값은 OwnSand 자체를 테스트할 때 사용합니다.
+마지막 변수 네 개는 변경할 필요가 없습니다. `OWNSAND_AGENT_RUNTIME`의 `process` 값은 OwnSand 자체를 테스트할 때 사용합니다.
 
 **경고:** 실제 기기에서는 절대로 `process` 런타임을 사용하지 마세요. 격리 없이 호스트에서 직접 명령어를 실행합니다.
 
@@ -83,9 +83,9 @@ Snapshots: 1
 | 에이전트 로그   | systemd 저널                                | `/Library/Logs/ownsand-agent.log`                      | 에이전트 데이터 내의 `agent.log` |
 | 서비스          | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | `ownsand-agent` 서비스           |
 
-에이전트 데이터에는 기기 키, 샌드박스 디스크, 스냅샷 및 기본 이미지가 포함됩니다. 루트 사용자만 읽을 수 있으며, Windows에서는 `SYSTEM`과 관리자만 읽을 수 있습니다. `identity.json`을 백업한 후 다른 컴퓨터에 복원하지 마세요. 두 컴퓨터가 하나의 기기 ID를 공유할 수 없습니다.
+에이전트 데이터에는 기기 키, 샌드박스 디스크, 스냅샷, 기본 이미지가 포함됩니다. 루트 사용자만 읽을 수 있으며, Windows에서는 `SYSTEM`과 관리자만 읽을 수 있습니다. 두 컴퓨터가 하나의 기기 ID를 함께 쓸 수 없으므로 `identity.json`을 백업해 다른 컴퓨터에 복원하지 마세요.
 
-로그는 JSON 형식입니다. 명령어, 명령어 출력, 파일 내용 또는 인증 정보는 포함되지 않습니다.
+로그는 JSON 형식입니다. 명령어, 명령어 출력, 파일 내용, 인증 정보는 포함되지 않습니다.
 
 ## 종료 코드
 

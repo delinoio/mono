@@ -1,6 +1,6 @@
 # GitHub Actions
 
-SandRun führt die Jobs von GitHub Actions-Workflows auf Ihren Geräten aus. Wenn GitHub einen Job mit einem SandRun-Label in die Warteschlange stellt, startet SandRun eine neue Sandbox, registriert sie als selbstgehosteten Runner für einen einzigen Job und löscht sie nach dem Job.
+SandRun führt GitHub Actions-Jobs auf Ihren Geräten aus. Wenn GitHub einen Job mit einem SandRun-Label in die Warteschlange stellt, startet SandRun eine neue Sandbox, registriert sie als selbst gehosteten Runner für einen einzigen Job und löscht sie nach dem Job.
 
 ## Bevor Sie beginnen
 
@@ -8,7 +8,7 @@ Sie benötigen:
 
 - Eine GitHub-Organisation auf github.com und ein Konto, mit dem Sie GitHub Apps in dieser Organisation installieren können. Persönliche Konten und GitHub Enterprise Server werden nicht unterstützt.
 - Die Rolle des Inhabers oder Administrators in der SandRun-Organisation und eine aktive [OwnSand-Verknüpfung](/de/guide/sandrun/ownsand-link).
-- Ein Image, das die [Anforderungen für GitHub Actions-Jobs](/de/guide/sandrun/images) erfüllt. Das BusyBox-Basisimage erfüllt diese Anforderungen nicht.
+- Ein Image, das die [Anforderungen für GitHub Actions-Jobs](/de/guide/sandrun/images) erfüllt. Das BusyBox-Basis-Image erfüllt diese Anforderungen nicht.
 
 ## Eine GitHub-Organisation verbinden
 
@@ -18,15 +18,15 @@ Sie benötigen:
 
 Im Abschnitt **GitHub** unter **Integrationen** wird die Organisation mit dem Status **Aktiv** und ihrer Runner-Gruppe angezeigt.
 
-Der Link, der sich über **GitHub verbinden** öffnet, ist nur einmal und für 10 Minuten gültig. Wenn er nicht mehr gültig ist, beginnen Sie erneut unter **Integrationen**. Eine GitHub-Organisation kann nur mit einer einzigen SandRun-Organisation verknüpft sein. Eine SandRun-Organisation kann mit mehreren GitHub-Organisationen verbunden sein.
+Der Link, der sich über **GitHub verbinden** öffnet, funktioniert nur einmal und läuft nach 10 Minuten ab. Wenn er abgelaufen ist, beginnen Sie erneut unter **Integrationen**. Eine GitHub-Organisation kann nur mit einer einzigen SandRun-Organisation verknüpft sein. Eine SandRun-Organisation kann mit mehreren GitHub-Organisationen verbunden sein.
 
 Die App hat folgende Berechtigungen:
 
-| Berechtigung                                    | Verwendung                                                                                  |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Organisation, selbstgehostete Runner: Schreiben | Runner erstellen und entfernen sowie Runner-Gruppen auflisten                               |
-| Repository, Actions: Lesen                      | Ein Ereignis empfangen, wenn ein Job in die Warteschlange gestellt wird, startet oder endet |
-| Repository, Metadaten: Lesen                    | GitHub verlangt diese Berechtigung für jede App                                             |
+| Berechtigung                                     | Verwendung                                                                                  |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| Organisation, selbst gehostete Runner: Schreiben | Runner erstellen und entfernen sowie Runner-Gruppen auflisten                               |
+| Repository, Actions: Lesen                       | Ein Ereignis empfangen, wenn ein Job in die Warteschlange gestellt wird, startet oder endet |
+| Repository, Metadaten: Lesen                     | GitHub verlangt diese Berechtigung für jede App                                             |
 
 Die App kann Ihren Code nicht lesen. Ein Job erhält wie auf jedem anderen Runner über sein eigenes `GITHUB_TOKEN` Zugriff auf das Repository.
 
@@ -45,7 +45,7 @@ Um eine andere Runner-Gruppe zu verwenden, erstellen Sie diese zuerst in GitHub.
 2. Setzen Sie **Workload-Typ** auf **GitHub-Job** und füllen Sie die übrigen Felder aus. Unter [Runner-Profile](/de/guide/sandrun/profiles) finden Sie Erläuterungen zu diesen Feldern.
 3. Speichern Sie das Profil. In der Liste wird das Label für `runs-on` mit einer Schaltfläche zum Kopieren angezeigt.
 
-Das Label setzt sich aus `sandrun-` und dem Namen des Profils zusammen. Legen Sie für **Maximale TTL** einen Wert fest, der über der Laufzeit des längsten Jobs liegt. Eine Sandbox, die diesen Grenzwert erreicht, wird mitten im Job gestoppt.
+Das Label setzt sich aus `sandrun-` und dem Namen des Profils zusammen. Wählen Sie für **Maximale TTL** einen Wert, der länger ist als Ihr längster Job, denn eine Sandbox, die dieses Limit erreicht, wird mitten im Job gestoppt.
 
 ## Das Label in einem Workflow verwenden
 
@@ -75,7 +75,7 @@ Regeln für `runs-on`:
 - Fügen Sie keine weiteren Labels wie `linux` oder `x64` hinzu. SandRun ignoriert Jobs mit solchen Labels, und die Jobs bleiben in GitHub in der Warteschlange.
 - Das Label muss dem Namen eines vorhandenen Profils entsprechen. SandRun ignoriert alle anderen Namen.
 
-Um einen Job auf zwei Systemen auszuführen, verwenden Sie die Labels in einer Matrix:
+Um einen Job auf zwei Systemen auszuführen, geben Sie beide Labels in einer Matrix an:
 
 ```yaml
 jobs:
@@ -92,8 +92,8 @@ jobs:
 ## Was Sie bei der Ausführung eines Jobs sehen
 
 1. GitHub zeigt den Job als in der Warteschlange an. Auf den Seiten **Übersicht** und **Anfragen** in SandRun sehen Sie eine Anfrage mit dem Status **In der Warteschlange**, dem Repository und dem Namen des Jobs.
-2. SandRun erstellt eine Sandbox und startet das Runner-Programm. Auf der Seite **Runner** werden die Status **Wird erstellt**, **Wird vorbereitet** und **Wartet auf Arbeit** angezeigt. Der erste Start eines Images ohne Runner-Programm dauert länger, weil SandRun das Programm installiert.
-3. GitHub weist den Job einem Runner zu. Der Status der Anfrage wechselt zu **Wird ausgeführt**, der des Runners zu **Beschäftigt**. Der Name des Runners setzt sich aus `sandrun-` und seiner Runner-ID in GitHub zusammen.
+2. SandRun erstellt eine Sandbox und startet das Runner-Programm. Auf der Seite **Runner** werden die Status **Wird erstellt**, **Wird vorbereitet** und **Wartet auf Aufträge** angezeigt. Der erste Start eines Images ohne Runner-Programm dauert länger, weil SandRun das Programm installiert.
+3. GitHub weist den Job einem Runner zu. Der Status der Anfrage wechselt zu **Läuft**, der des Runners zu **Beschäftigt**. Der Name des Runners setzt sich aus `sandrun-` und seiner Runner-ID in GitHub zusammen.
 4. Der Job endet. Der Status der Anfrage wechselt sowohl bei erfolgreichen als auch bei fehlgeschlagenen Jobs zu **Beendet** mit dem Ergebnis **Abgeschlossen**. Die Protokolle und das Ergebnis des Jobs finden Sie in GitHub.
 
 GitHub wählt den Runner für einen Job aus, nicht SandRun. Wenn zwei Jobs mit demselben Label warten, kann der Runner, den SandRun für einen der Jobs gestartet hat, den anderen übernehmen. SandRun startet für jeden wartenden Job einen Runner, sodass jeder Job einen Runner erhält.
@@ -112,21 +112,21 @@ GitHub wählt den Runner für einen Job aus, nicht SandRun. Wenn zwei Jobs mit d
 
 ## Daten zwischen Jobs
 
-Jeder Job startet mit einer neuen Sandbox. Dateien, Container und Tool-Caches des vorherigen Jobs sind nicht verfügbar. Nutzen Sie folgende Möglichkeiten:
+Jeder Job startet mit einer neuen Sandbox. Dateien, Container und Tool-Caches des vorherigen Jobs sind nicht verfügbar. Um Daten zwischen Jobs zu erhalten, nutzen Sie folgende Möglichkeiten:
 
 - `actions/cache` und `actions/upload-artifact` speichern die Daten in GitHub.
 - Eine [Vorlage](/de/guide/sandrun/images) enthält die Tools und Abhängigkeiten, die alle Jobs benötigen.
 
 ## Funktionen, die zusätzliche Einrichtung erfordern
 
-- **Container-Jobs, Dienstcontainer und Docker-Aktionen:** GitHub unterstützt sie nur unter Linux mit Docker. SandRun installiert oder startet Docker nicht. Verwenden Sie diese Funktionen nur, wenn Sie sie mit Ihrem Image getestet haben.
-- **Setup-Aktionen** wie `actions/setup-node` laden das Tool bei jedem Job herunter. Installieren Sie das Tool im Image, um diese Zeit zu sparen.
+- **Container-Jobs, Dienstcontainer und Docker-Aktionen:** GitHub unterstützt sie nur unter Linux mit Docker. SandRun installiert und startet Docker nicht. Verwenden Sie diese Funktionen nur, wenn Sie sie mit Ihrem Image getestet haben.
+- **Setup-Aktionen** wie `actions/setup-node` laden das Tool bei jedem Job herunter. Um diese Zeit zu sparen, installieren Sie das Tool im Image.
 - **Homebrew unter macOS:** Jobs werden als `root` ausgeführt, und Homebrew verweigert die Ausführung als `root`. Installieren Sie die Pakete im Image.
 - **Windows-Jobs:** Nicht verfügbar.
 
 ## Öffentliche Repositorys und Forks
 
-**Warnung:** Ein Pull Request aus einem Fork kann eigenen Code auf einem selbstgehosteten Runner ausführen. Jeder Job erhält eine neue virtuelle Maschine und kann keine Verbindung zu Ihrem lokalen Netzwerk herstellen. Er kann jedoch die Ressourcen Ihres Geräts und das Internet nutzen. GitHub empfiehlt selbstgehostete Runner nur für private Repositorys.
+**Warnung:** Ein Pull Request aus einem Fork kann eigenen Code auf einem selbst gehosteten Runner ausführen. Jeder Job erhält eine neue virtuelle Maschine und kann keine Verbindung zu Ihrem lokalen Netzwerk herstellen. Er kann jedoch die Ressourcen Ihres Geräts und das Internet nutzen. GitHub empfiehlt selbst gehostete Runner nur für private Repositorys.
 
 - Jede Runner-Gruppe in GitHub hat eine Einstellung, die öffentliche Repositorys zulässt. Lassen Sie diese Einstellung deaktiviert, sofern Sie das Risiko nicht akzeptieren.
 - Verlangen Sie in den Actions-Einstellungen der GitHub-Organisation eine Genehmigung für Workflows von externen Mitwirkenden.

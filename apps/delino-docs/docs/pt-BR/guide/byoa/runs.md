@@ -1,13 +1,13 @@
 # Execuções e permissões
 
-Uma execução corresponde a um turno de um agente: um prompt, os eventos do agente e um resultado. Esta página descreve como as execuções se comportam em uma aplicação, no terminal e no protocolo.
+Uma execução corresponde a um turno de um agente: um prompt, os eventos do agente e um resultado. Esta página descreve como as execuções se comportam em um aplicativo, no terminal e no protocolo.
 
 ## Iniciar uma execução
 
 Uma execução precisa de um agente, um prompt e um diretório de trabalho. No React, use [`useRun`](/pt-BR/guide/byoa/react-hooks#use-run). No terminal, use [`byoa run`](/pt-BR/guide/byoa/command-line#run-a-prompt).
 
 - O agente deve estar instalado, ter uma versão suficientemente recente e estar autenticado.
-- Em uma aplicação, o diretório de trabalho deve ser um caminho absoluto dentro de um diretório permitido pela [política](/pt-BR/guide/byoa/tauri#set-the-policy). O `byoa` resolve os links simbólicos antes de comparar os caminhos. A permissão de um diretório não se estende ao destino de um link que está nele.
+- Em um aplicativo, o diretório de trabalho deve ser um caminho absoluto dentro de um diretório permitido pela [política](/pt-BR/guide/byoa/tauri#set-the-policy). O `byoa` resolve os links simbólicos antes de comparar os caminhos. A permissão de um diretório não se estende ao destino de um link que está nele.
 - O prompt não pode estar vazio.
 - O modelo é opcional. Se você não especificar um modelo, o agente usará o modelo padrão. Os nomes dos modelos são fornecidos pelo agente. Um nome desconhecido gera o erro `INVALID_REQUEST`.
 
@@ -47,11 +47,11 @@ Ao criar sua própria interface:
 
 Não há prazo para responder. Uma solicitação sem resposta fica pendente até o fim da execução.
 
-Uma solicitação de permissão não oferece proteção completa. [Cada agente realiza algumas ações sem solicitar permissão](/pt-BR/guide/byoa/agents#permissions).
+As solicitações de permissão não oferecem proteção completa. [Cada agente realiza algumas ações sem solicitar permissão](/pt-BR/guide/byoa/agents#permissions).
 
 ## Aprovação automática {#automatic-approval}
 
-Em uma aplicação, as duas partes precisam permitir a aprovação automática:
+Em um aplicativo, as duas partes precisam permitir a aprovação automática:
 
 1. O código Rust chama `allow_auto_approve()` na política.
 2. O conteúdo web define `autoApprove: true` para a execução.
@@ -90,14 +90,14 @@ O modo vale para uma única execução. Uma execução posterior na mesma sessã
 
 ## Cancelar uma execução
 
-Chame `cancel()` de `useRun`, selecione **Parar** em `RunView` ou pressione Ctrl+C no terminal.
+Chame `cancel()` de `useRun`, selecione **Stop** em `RunView` ou pressione Ctrl+C no terminal.
 
 - O `byoa` instrui o agente a interromper o turno. Se o agente não parar em 10 segundos, o `byoa` encerra o processo do agente. As outras execuções ativas do mesmo agente nessa conexão falham com `AGENT_FAILED`, pois compartilham o processo. O Claude Code tem um processo para cada execução, por isso as outras execuções continuam.
 - Todas as solicitações de permissão em aberto da execução são encerradas.
 - As alterações que o agente já fez permanecem nos arquivos.
 - Você pode continuar a sessão com uma nova execução.
 
-A execução também é cancelada quando o componente que usa `useRun` é desmontado, quando a janela é fechada ou carrega outra página e quando a aplicação é encerrada.
+A execução também é cancelada quando o componente que usa `useRun` é desmontado, quando a janela é fechada ou carrega outra página e quando o aplicativo é encerrado.
 
 ## Continuar uma sessão
 
@@ -108,7 +108,7 @@ Cada execução informa um ID de sessão quando o agente inicia. Para continuar 
 - Defina o modelo novamente se não quiser usar o modelo padrão. Uma execução não reutiliza o modelo nem o modo de permissão da execução anterior.
 - Uma sessão só pode ter uma execução ativa por vez. Uma segunda execução falha com `INVALID_REQUEST`.
 
-O agente armazena a sessão. O BYOA não armazena nada, por isso sua aplicação precisa guardar os IDs das sessões. Você também pode continuar uma sessão depois de reiniciar a aplicação. Quando o agente não encontra a sessão, a execução falha com `NOT_FOUND`. Nesse caso, inicie uma nova sessão.
+O agente armazena a sessão. O BYOA não armazena nada, por isso seu aplicativo precisa guardar os IDs das sessões. Você também pode continuar uma sessão depois de reiniciar o aplicativo. Quando o agente não encontra a sessão, a execução falha com `NOT_FOUND`. Nesse caso, inicie uma nova sessão.
 
 ## Resultados
 

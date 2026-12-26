@@ -1,18 +1,18 @@
 # 安装
 
-只需安装一个可执行文件，其中包含服务器、Web 控制台和命令行工具。你可以使用 Linux 压缩包、容器镜像或源代码进行安装。
+只需安装一个可执行文件，其中包含服务器、Web 控制台和命令行工具。您可以使用 Linux 压缩包、容器镜像或源代码进行安装。
 
-如果你有 Docker 但没有 PostgreSQL 服务器，请改用 [Docker Compose](/zh-Hans/guide/gateway/docker-compose)。它会为你创建数据库并生成安装密钥。
+如果您有 Docker 但没有 PostgreSQL 服务器，请改用 [Docker Compose](/zh-Hans/guide/gateway/docker-compose)。它会为您创建数据库并生成安装密钥。
 
 ## 开始之前
 
-你需要：
+您需要：
 
 - 一台配备 `amd64` 或 `arm64` 处理器的 Linux 主机，或一个能运行 Linux 容器的系统。
 - 一个仅供网关使用的 PostgreSQL 数据库，以及一个能在该数据库中创建表的数据库角色。
 - 用于生成安装密钥的 `openssl`。
 
-你不需要 Delino 账号。
+您不需要 Delino 账号。
 
 ## 使用 Linux 压缩包安装 {#archive}
 
@@ -37,7 +37,7 @@
    delino-gateway version
    ```
 
-压缩包中还包含 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES`。如果你将可执行文件分发给他人，请保留这些文件。
+压缩包中还包含 `LICENSE`、`NOTICE` 和 `THIRD_PARTY_NOTICES`。如果您将可执行文件分发给他人，请保留这些文件。
 
 ## 使用容器镜像
 
@@ -56,7 +56,7 @@ docker run --rm ghcr.io/delinoio/mono/delino-gateway:v<version> version
 
 ## 从源代码构建 {#build}
 
-对于没有预编译发行包的系统（如 macOS），请使用此方法。你需要 Git、Go 1.26.1 或更高版本、Node.js 24 和 pnpm 10.26.2。
+如果系统没有对应的发布版本（如 macOS），请使用此方法。您需要 Git、Go 1.26.1 或更高版本、Node.js 24 和 pnpm 10.26.2。
 
 ```sh
 git clone https://github.com/delinoio/mono.git
@@ -72,7 +72,7 @@ go install -tags=gateway_console ./cmds/delino-gateway
 
 ## 生成安装密钥 {#master-key}
 
-网关使用一个密钥（即安装密钥）加密其存储的状态数据。每个安装实例只需生成一次：
+网关使用一个密钥（即安装密钥）加密其存储的状态。每个安装实例只需生成一次：
 
 ```sh
 openssl rand -base64 32
@@ -80,11 +80,11 @@ openssl rand -base64 32
 
 将生成的值保存在密钥管理器中，并通过 `MASTER_KEY` 将其提供给每个网关进程。
 
-**警告：** 如果丢失安装密钥，任何人都无法读取已存储的状态数据。网关无法为现有安装实例更换密钥。
+**警告：** 如果丢失安装密钥，任何人都无法读取已存储的状态。网关无法为现有安装实例更换密钥。
 
 ## 创建所有者账号 {#bootstrap}
 
-1. 从密钥管理器中获取数据库 URL 和安装密钥，并通过环境变量提供这两个值。要在 Bash 中手动输入，请运行：
+1. 从密钥管理器中获取数据库 URL 和安装密钥，并设置为环境变量。要在 Bash 中手动输入，请运行：
 
    ```bash
    read -rs -p 'Database URL: ' DATABASE_URL
@@ -112,7 +112,7 @@ openssl rand -base64 32
    unset password
    ```
 
-该命令会创建数据库表、所有者账号，以及一个组织、一个团队和一个工作区，后三者均命名为 `Default`。该命令还会输出一个个人会话，这是一种凭据。上述示例会丢弃该凭据。
+该命令会创建数据库表、所有者账号，以及名称均为 `Default` 的组织、团队和工作区。该命令还会输出一个个人会话，这是一种凭据。上述示例会丢弃该凭据。
 
 每个数据库只能运行一次 `bootstrap`。再次运行时，命令会失败并显示 `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login`。
 

@@ -12,7 +12,7 @@ export const API_RESOURCE = "https://sandrun.api.delino.io";
  */
 export const REQUIRED_API_SCOPE = "sandrun:use";
 
-/** Account settings live in delino-accounts. */
+/** Account settings live in Delino Accounts. */
 export const ACCOUNTS_URL = "https://accounts.delino.io";
 
 /**

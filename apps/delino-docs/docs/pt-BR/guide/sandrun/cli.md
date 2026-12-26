@@ -2,7 +2,7 @@
 
 O comando `sandrun` permite usar sessões de desenvolvimento em um terminal ou script. Ele também inclui o [servidor MCP](/pt-BR/guide/sandrun/mcp) para agentes de programação.
 
-Esta página descreve a versão `0.0.3`.
+Esta página descreve a versão `0.1`.
 
 ## Instalação e atualização
 
@@ -42,15 +42,15 @@ error: logto: the tenant endpoint and the application ID are required (SANDRUN_L
 
 Use o [console](https://sandrun.delino.io) para estas tarefas:
 
-| Comandos                               | Página no console                              |
-| -------------------------------------- | ---------------------------------------------- |
-| `org create`, `org list`, `org delete` | **Organizações** e **Configurações**           |
-| `org-settings`                         | **Configurações**                              |
-| `member`                               | **Membros**                                    |
-| `ownsand`, `github`, `integration`     | **Integrações**                                |
-| `profile`                              | **Perfis de runner**                           |
-| `request`, `runner`, `status`          | **Solicitações**, **Runners**, **Visão geral** |
-| `api-key`                              | **Chaves de API**                              |
+| Comandos                               | Página no console                                 |
+| -------------------------------------- | ------------------------------------------------- |
+| `org create`, `org list`, `org delete` | **Organizações** e **Configurações**              |
+| `org-settings`                         | **Configurações**                                 |
+| `member`                               | **Membros**                                       |
+| `ownsand`, `github`, `integration`     | **Integrações**                                   |
+| `profile`                              | **Perfis de executores**                          |
+| `request`, `runner`, `status`          | **Solicitações**, **Executores**, **Visão geral** |
+| `api-key`                              | **Chaves de API**                                 |
 
 ## Selecionar a organização
 
@@ -76,32 +76,34 @@ Você pode especificar as opções globais antes ou depois do comando. Em comand
 
 ## Comandos de sessão
 
-| Comando                                                              | Função                                                                                       |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `sandrun session profiles`                                           | Lista os perfis de runner para sessões de desenvolvimento.                                   |
-| `sandrun session create [flags] <profile-name>`                      | Cria uma sessão e exibe seus dados.                                                          |
-| `sandrun session wait [flags] <session-id>`                          | Aguarda até que a sessão entre em execução ou termine.                                       |
-| `sandrun session list [flags]`                                       | Lista suas sessões que ainda não terminaram.                                                 |
-| `sandrun session get <session-id>`                                   | Exibe os dados de uma sessão.                                                                |
-| `sandrun session sync [flags] <session-id> [<local-dir>]`            | Copia uma árvore de trabalho do Git para o espaço de trabalho. O padrão é o diretório atual. |
-| `sandrun session exec [flags] <session-id> -- <command> [arguments]` | Executa um comando.                                                                          |
-| `sandrun session attach [flags] <session-id> <exec-id>`              | Exibe a saída e o resultado de um comando iniciado por `exec`.                               |
-| `sandrun session download <session-id> <guest-path> <local-path>`    | Copia um arquivo ou diretório para o seu computador.                                         |
-| `sandrun session delete <session-id>`                                | Exclui uma sessão ou a cancela enquanto ela está em espera.                                  |
+| Comando                                                              | Função                                                                                     |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `sandrun session profiles`                                           | Lista os perfis de executor para sessões de desenvolvimento.                               |
+| `sandrun session create [flags] <profile-name>`                      | Cria uma sessão e exibe seus dados.                                                        |
+| `sandrun session wait [flags] <session-id>`                          | Aguarda até que a sessão entre em execução ou termine.                                     |
+| `sandrun session list [flags]`                                       | Lista suas sessões que ainda não terminaram.                                               |
+| `sandrun session get <session-id>`                                   | Exibe os dados de uma sessão.                                                              |
+| `sandrun session sync [flags] <session-id> [<local-dir>]`            | Copia uma árvore de trabalho do Git para a área de trabalho. O padrão é o diretório atual. |
+| `sandrun session exec [flags] <session-id> -- <command> [arguments]` | Executa um comando.                                                                        |
+| `sandrun session attach [flags] <session-id> <exec-id>`              | Exibe a saída e o resultado de um comando iniciado por `exec`.                             |
+| `sandrun session download <session-id> <guest-path> <local-path>`    | Copia um arquivo ou diretório para o seu computador.                                       |
+| `sandrun session pause <session-id>`                                 | Pausa uma sessão.                                                                          |
+| `sandrun session resume <session-id>`                                | Coloca uma sessão em pausa na fila para continuá-la.                                       |
+| `sandrun session delete <session-id>`                                | Exclui uma sessão ou a cancela enquanto ela está em espera.                                |
 
-| Comando  | Opção                     | Padrão             | Efeito                                                |
-| -------- | ------------------------- | ------------------ | ----------------------------------------------------- |
-| `create` | `--label <text>`          | —                  | Um nome de exibição de até 100 caracteres             |
-| `create` | `--wait <duration>`       | sem espera         | Aguarda até que a sessão entre em execução ou termine |
-| `wait`   | `--timeout <duration>`    | sem limite         | Para de aguardar após esse período                    |
-| `list`   | `--all`                   | desativada         | Inclui as sessões de outros membros                   |
-| `list`   | `--include-ended`         | desativada         | Inclui as sessões encerradas                          |
-| `sync`   | `--force`                 | desativada         | Remove o bloqueio de um `sync` interrompido           |
-| `exec`   | `--cwd <directory>`       | espaço de trabalho | O diretório de execução do comando                    |
-| `exec`   | `--env KEY=VALUE`         | —                  | Uma variável de ambiente. Você pode repetir a opção.  |
-| `exec`   | `--timeout <duration>`    | sem limite         | Interrompe o comando após esse período                |
-| `attach` | `--stdout-offset <bytes>` | `0`                | O primeiro byte da saída padrão a ser exibido         |
-| `attach` | `--stderr-offset <bytes>` | `0`                | O primeiro byte da saída de erro padrão a ser exibido |
+| Comando  | Opção                     | Padrão           | Efeito                                                |
+| -------- | ------------------------- | ---------------- | ----------------------------------------------------- |
+| `create` | `--label <text>`          | —                | Um nome de exibição de até 100 caracteres             |
+| `create` | `--wait <duration>`       | sem espera       | Aguarda até que a sessão entre em execução ou termine |
+| `wait`   | `--timeout <duration>`    | sem limite       | Para de aguardar após esse período                    |
+| `list`   | `--all`                   | desativada       | Inclui as sessões de outros membros                   |
+| `list`   | `--include-ended`         | desativada       | Inclui as sessões encerradas                          |
+| `sync`   | `--force`                 | desativada       | Remove o bloqueio de um `sync` interrompido           |
+| `exec`   | `--cwd <directory>`       | área de trabalho | O diretório de execução do comando                    |
+| `exec`   | `--env KEY=VALUE`         | —                | Uma variável de ambiente. Você pode repetir a opção.  |
+| `exec`   | `--timeout <duration>`    | sem limite       | Interrompe o comando após esse período                |
+| `attach` | `--stdout-offset <bytes>` | `0`              | O primeiro byte da saída padrão a ser exibido         |
+| `attach` | `--stderr-offset <bytes>` | `0`              | O primeiro byte da saída de erro padrão a ser exibido |
 
 Uma duração é um número com uma unidade, como `30s`, `10m`, `2h` ou `1h30m`. Para dias, use um número inteiro, como `2d`.
 
@@ -147,7 +149,7 @@ No formato de texto, `session exec` e `session attach` retornam o código de sa�
 | `128` + n | O sinal n encerrou o comando.                                                  |
 | `255`     | A conexão falhou ou parte da saída foi perdida.                                |
 
-O próprio comando pode usar esses números. Para saber o resultado exato em um script, use o formato JSON.
+O próprio comando também pode retornar esses códigos. Para saber o resultado exato em um script, use o formato JSON.
 
 ## Saída JSON
 
@@ -167,12 +169,12 @@ sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id
 {"event":"exited","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6","exit_code":0,"incomplete":false,"stderr_offset":0,"stdout_offset":3,"timed_out":false}
 ```
 
-| Evento             | Significado                                                                                  |
-| ------------------ | -------------------------------------------------------------------------------------------- |
-| `started`          | O comando foi iniciado.                                                                      |
-| `stdout`, `stderr` | Uma parte da saída em `data`, com sua posição em `offset`                                    |
-| `output_truncated` | Parte da saída não está mais disponível.                                                     |
-| `exited`           | O comando terminou, com `exit_code` ou `signal`, além de `timed_out`.                        |
-| `failed`           | Não foi possível iniciar o comando. `reason` e `message` indicam a causa.                    |
-| `sandbox_ended`    | A sessão terminou antes do comando.                                                          |
-| `stream_error`     | A conexão falhou. O comando ainda pode estar em execução. Use `attach` com os deslocamentos. |
+| Evento             | Significado                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------------ |
+| `started`          | O comando foi iniciado.                                                                          |
+| `stdout`, `stderr` | Uma parte da saída em `data`, com sua posição em `offset`                                        |
+| `output_truncated` | Parte da saída não está mais disponível.                                                         |
+| `exited`           | O comando terminou, com `exit_code` ou `signal`, além de `timed_out`.                            |
+| `failed`           | Não foi possível iniciar o comando. `reason` e `message` indicam a causa.                        |
+| `sandbox_ended`    | A sessão terminou antes do comando.                                                              |
+| `stream_error`     | A conexão falhou, mas o comando ainda pode estar em execução. Use `attach` com os deslocamentos. |

@@ -1,6 +1,6 @@
 # Démarrage rapide
 
-Ce guide vous explique comment configurer SandRun et exécuter une commande dans une session de développement. Une session de développement ne nécessite ni organisation GitHub ni fournisseur d’agent. C’est donc le moyen le plus rapide de vérifier le fonctionnement de bout en bout.
+Ce guide explique comment configurer SandRun et exécuter une commande dans une session de développement. Une session de développement ne nécessite ni organisation GitHub ni fournisseur d’agent. C’est donc le moyen le plus rapide de vérifier le fonctionnement de bout en bout.
 
 ## Avant de commencer
 
@@ -21,13 +21,13 @@ Vous êtes propriétaire de la nouvelle organisation. La page **Vue d’ensemble
 
 1. Dans la [console OwnSand](https://ownsand.delino.io), ouvrez **Clés API**, sélectionnez **Créer une clé API** et copiez la clé. Elle commence par `osk_`.
 2. Dans la console SandRun, ouvrez **Intégrations** et sélectionnez **Associer OwnSand**.
-3. Saisissez l’**ID de l’organisation OwnSand** et la **clé API OwnSand**, puis sélectionnez **Associer**. L’ID de l’organisation est l’UUID qui figure dans l’adresse de la console OwnSand après `/orgs/`.
+3. Saisissez l’**ID de l’organisation OwnSand** et la **Clé API OwnSand**, puis sélectionnez **Associer**. L’ID de l’organisation est l’UUID qui figure dans l’adresse de la console OwnSand après `/orgs/`.
 
 L’association affiche le statut **Active** et la page **Vue d’ensemble** répertorie vos appareils dans **Parc d’appareils**.
 
-## 3. Créer un profil de runner
+## 3. Créer un profil d’exécuteur
 
-1. Ouvrez **Profils de runner** et sélectionnez **Créer un profil de runner**.
+1. Ouvrez **Profils d’exécuteur** et sélectionnez **Créer un profil d’exécuteur**.
 2. Saisissez les valeurs suivantes et conservez les autres valeurs par défaut :
 
    | Champ                             | Valeur                                                     |
@@ -135,7 +135,7 @@ Si une étape ne donne pas le résultat attendu, consultez la page [Dépannage](
 
 ## Étapes suivantes
 
-- [Images de runner](/fr/guide/sandrun/images) explique comment ajouter vos outils à l’image.
+- [Images d’exécuteur](/fr/guide/sandrun/images) explique comment ajouter vos outils à l’image.
 - [GitHub Actions](/fr/guide/sandrun/github-actions) permet de connecter une organisation GitHub.
 - [Sessions d’agent](/fr/guide/sandrun/agent-sessions) permet de connecter Claude Code, Cursor ou Devin.
 - [Serveur MCP](/fr/guide/sandrun/mcp) permet à un agent de programmation d’utiliser des sessions de développement.

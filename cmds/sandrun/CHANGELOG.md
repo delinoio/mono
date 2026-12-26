@@ -1,5 +1,16 @@
 # sandrun-cli
 
+## 0.1.1
+
+### Patch Changes
+
+- 0be5a3c: On Linux and macOS, stop waiting for a slow read of the stored sign-in when the command is canceled, when its deadline expires, or after 30 seconds.
+- f605768: Keep the Git file selection and the file reads of `sync` in one local directory. A local directory that is renamed, removed or replaced while `sync` selects the files now fails the sync before any guest write, instead of uploading a mix of two worktrees.
+- 7443988: Report a sync lock conflict when a symbolic link with a missing target occupies the lock path in a Linux or macOS guest.
+- 3a11504: After its input ends, `sandrun mcp` now measures a stalled response write with the monotonic clock. A system clock change no longer cuts off a response that is still making progress, and no longer keeps a blocked response open longer than the stall interval.
+- 5cae962: The `sync` and `download` MCP tools now return `canceled` or `deadline_exceeded` when the caller cancels or its deadline passes after a transfer starts. Before, they could return a successful transfer result. The transfer continues and stays queryable.
+- d75d628: The `transfer_status` MCP tool now returns `deadline_exceeded` when its result is ready at or after the deadline of the caller. Before, it could return the result of a finished sync or download after that deadline. A later call still returns the stored result.
+
 ## 0.1.0
 
 ### Minor Changes

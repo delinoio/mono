@@ -1,6 +1,6 @@
 # Installation
 
-Install one executable that contains the server, the web console and the command-line tool. You can use a Linux archive, a container image or the source code.
+Install one executable that contains the server, the web console and the command-line tool. You can install it from a Linux archive, a container image or the source code.
 
 If you have Docker and no PostgreSQL server, use [Docker Compose](/guide/gateway/docker-compose) instead. It creates the database and the installation key for you.
 
@@ -12,11 +12,11 @@ You need:
 - A PostgreSQL database that only the gateway uses, and a database role that can create tables in it.
 - `openssl` to create the installation key.
 
-You need no Delino account.
+You do not need a Delino account.
 
 ## Install the Linux archive {#archive}
 
-1. Open the [Delino Gateway releases](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true), and select a version.
+1. Open the [Delino Gateway releases](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) page and select a version.
 2. Download `delino-gateway-v<version>-linux-<arch>.tar.gz` for `amd64` or `arm64`, and `SHA256SUMS` from the same release.
 3. Check the download:
 
@@ -37,11 +37,11 @@ You need no Delino account.
    delino-gateway version
    ```
 
-The archive also contains `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`. Keep them if you give the executable to other people.
+The archive also contains `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES`. Keep them if you pass the executable on to other people.
 
 ## Use the container image
 
-The image has the same executable. Docker selects the architecture.
+The image contains the same executable. Docker selects the architecture.
 
 ```sh
 docker pull ghcr.io/delinoio/mono/delino-gateway:v<version>
@@ -49,12 +49,12 @@ docker run --rm ghcr.io/delinoio/mono/delino-gateway:v<version> version
 ```
 
 - The entry point is `delino-gateway`, and the default command is `serve`.
-- The container listens on port 8080 of all interfaces, because the image sets `ADDR` to `:8080`.
-- The process runs as user ID 65532. It needs no writable volume.
+- The container listens on port 8080 on all interfaces because the image sets `ADDR` to `:8080`.
+- The process runs as user ID 65532. It does not need a writable volume.
 
-Always name a version. To change it, follow the [upgrade procedure](/guide/gateway/backup-upgrade#upgrade).
+Always specify a version. To change it, follow the [upgrade procedure](/guide/gateway/backup-upgrade#upgrade).
 
-## Build from the source {#build}
+## Build from source {#build}
 
 Use this procedure for a system without a release, such as macOS. You need Git, Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2.
 
@@ -66,19 +66,19 @@ pnpm exec turbo run build --filter=@apps/gateway
 go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
-Put the Go directory for executables on your `PATH`. `go env GOPATH` prints its parent directory; the executables are in `bin`.
+Add the Go directory for executables to your `PATH`. `go env GOPATH` prints its parent directory, and the executables are in `bin`.
 
-Without `-tags=gateway_console`, the executable contains only the API and the command-line tool. Its web page answers with status 503 and the text `This Gateway build includes the API and CLI only.` An executable from the source reports the version `dev`.
+Without `-tags=gateway_console`, the executable contains only the API and the command-line tool. Its web page answers with status 503 and the text `This Gateway build includes the API and CLI only.` An executable built from source reports the version `dev`.
 
 ## Create the installation key {#master-key}
 
-The gateway encrypts its stored state with one key, the installation key. Create it once for each installation:
+The gateway encrypts its stored state with a single key, the installation key. Create it once for each installation:
 
 ```sh
 openssl rand -base64 32
 ```
 
-Save the value in a secret manager, and supply it to every gateway process as `MASTER_KEY`.
+Save the value in a secret manager and supply it to every gateway process as `MASTER_KEY`.
 
 **Warning:** If you lose the installation key, nobody can read the stored state. The gateway cannot replace the key of an existing installation.
 
@@ -94,7 +94,7 @@ Save the value in a secret manager, and supply it to every gateway process as `M
 
    The database URL has the format `postgres://<user>:<password>@<host>:5432/<database>?sslmode=verify-full`. For a database on the same host without TLS, use `sslmode=disable`.
 
-2. Create the owner. The password must have 12 to 1024 bytes.
+2. Create the owner. The password must be 12 to 1024 bytes long.
 
    ```bash
    read -rs -p 'Owner password: ' password
@@ -112,9 +112,9 @@ Save the value in a secret manager, and supply it to every gateway process as `M
    unset password
    ```
 
-The command creates the tables, the owner account, and an organization, a team and a workspace with the name `Default`. It also prints a personal session, which is a credential. The examples discard it.
+The command creates the tables, the owner account, and an organization, a team and a workspace, each named `Default`. It also prints a personal session, which is a credential. The examples discard it.
 
-You can run `bootstrap` only once for each database. A second time, it fails with `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login`.
+You can run `bootstrap` only once for each database. If you run it again, it fails with `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login`.
 
 ## Start the server
 
@@ -129,11 +129,11 @@ docker run --rm -p 127.0.0.1:8080:8080 -e DATABASE_URL -e MASTER_KEY \
   ghcr.io/delinoio/mono/delino-gateway:v<version>
 ```
 
-The server writes `gateway started` to standard error. Then open `http://127.0.0.1:8080`. The page **Sign in to Delino Gateway** opens.
+The server writes `gateway started` to standard error. Then open `http://127.0.0.1:8080`. The **Sign in to Delino Gateway** page opens.
 
-From inside a container, `localhost` is the container itself. Use a database address that the container can reach.
+Inside a container, `localhost` is the container itself. Use a database address that the container can reach.
 
-By default, the server accepts connections only from the same host. Before you permit other hosts, read [Deployment](/guide/gateway/deployment).
+By default, the server accepts connections only from the same host. Before you allow other hosts, read [Deployment](/guide/gateway/deployment).
 
 ## Next steps
 

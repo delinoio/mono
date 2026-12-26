@@ -155,7 +155,7 @@ describe("sign-in", () => {
       url: "/github/setup?installation_id=51000001&code=gh_code&state=mock-state#return",
       cleanPath: "/github/setup#return",
       notice:
-        "Sign in, then start the GitHub installation again from the integrations of your organization.",
+        "Sign in, then start the GitHub installation again from your organization's integrations.",
     },
   ]) {
     test(`cleans ${cleanPath} before sign-in`, async ({
@@ -1121,7 +1121,9 @@ describe("organizations", () => {
     await app.open(`/orgs/${UNKNOWN_ORG.toUpperCase()}/requests`);
 
     await expect(
-      screen.getByText("It was not found, or you no longer have access to it."),
+      screen.getByText(
+        "This item was not found, or you no longer have access to it.",
+      ),
     ).toBeVisible();
     await expect(screen.getByRole("button", "Try again")).toBeVisible();
     await expect(screen.getByRole("navigation", "Organization")).toBeHidden();
@@ -1140,7 +1142,9 @@ describe("organizations", () => {
     await app.open(`/orgs/${UNKNOWN_ORG}`);
 
     await expect(
-      screen.getByText("It was not found, or you no longer have access to it."),
+      screen.getByText(
+        "This item was not found, or you no longer have access to it.",
+      ),
     ).toBeVisible();
     await expect(screen.getByRole("button", "Try again")).toBeVisible();
     await expect(
@@ -1817,7 +1821,7 @@ describe("organization settings", () => {
       ),
     ).toBeVisible();
     await expect(
-      screen.getByText("The dev session limit is saved.", { exact: true }),
+      screen.getByText("Dev session limit saved.", { exact: true }),
     ).toBeHidden();
     await app.screenshot(
       "organization-settings-delayed-limit-save-after-leaving",
@@ -1848,7 +1852,7 @@ describe("organization settings", () => {
     await expect(
       screen
         .getByRole("region", "Notifications")
-        .getByText("The dev session limit is saved."),
+        .getByText("Dev session limit saved."),
     ).toBeVisible();
     // The read that follows the save answered before the save committed.
     await expect(input).toHaveValue("4");
@@ -1880,7 +1884,7 @@ describe("organization settings", () => {
     await expect(
       screen
         .getByRole("region", "Notifications")
-        .getByText("The dev session limit is saved."),
+        .getByText("Dev session limit saved."),
     ).toBeVisible();
     await expect(screen.getByRole("region", "Notifications")).toHaveCount(1);
     await expect(input).toHaveValue("4");
@@ -2244,7 +2248,7 @@ describe("setup with an invalid OwnSand link", () => {
 
       await screen.getByRole("link", "Runners").tap();
       await expect(
-        screen.getByText("Runners start for waiting requests", {
+        screen.getByText("Runners start to handle waiting requests", {
           exact: false,
         }),
       ).toBeVisible();
@@ -2343,7 +2347,7 @@ describe("setup with inactive GitHub installations", () => {
         );
       } else {
         await expect(
-          screen.getByText("Runners start for waiting requests", {
+          screen.getByText("Runners start to handle waiting requests", {
             exact: false,
           }),
         ).toBeVisible();
@@ -2450,7 +2454,7 @@ describe("setup after a lookup fails to refresh", () => {
           const emptyAction = screen.getByRole("link", action);
           if (hidden) {
             await expect(
-              screen.getByText("Runners start for waiting requests", {
+              screen.getByText("Runners start to handle waiting requests", {
                 exact: false,
               }),
             ).toBeVisible();
@@ -3937,7 +3941,7 @@ describe("requests", () => {
 
     await expect(
       screen.getByText(
-        "Each request is one GitHub Actions job, agent session or dev session. Active requests appear by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+        "Each request is one GitHub Actions job, agent session or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -4859,7 +4863,7 @@ describe("integrations", () => {
     // The warning names every request state that removal ends, including
     // requests without a runner, before the operator confirms.
     await expect(dialog).toContainText(
-      "Removing the link ends every queued, starting and running request of this organization, including requests that have no runner.",
+      "Removing the link ends every queued, starting and running request of this organization, including requests without a runner.",
     );
     await expect(dialog).toContainText(
       "SandRun also stops dispatch, deletes every runner of this organization and deletes the stored API key.",
@@ -5191,7 +5195,7 @@ describe("integrations", () => {
     await app.screenshot("github-unlink-confirmation");
     await expect(
       confirm.getByText(
-        "SandRun ends this installation's starting and running requests and stops tracking them. Jobs on busy runners can still finish in GitHub.",
+        "It also ends this installation's starting and running requests and stops tracking them. Jobs on busy runners can still finish in GitHub.",
         { exact: false },
       ),
     ).toBeVisible();
@@ -5800,7 +5804,7 @@ describe("integrations", () => {
     await screen.getByRole("button", "Link installation").tap();
 
     await expect(
-      screen.getByText("Start the installation again from the integrations", {
+      screen.getByText("Start the installation again from your organization", {
         exact: false,
       }),
     ).toBeVisible();
@@ -6402,7 +6406,7 @@ describe("runner profiles", () => {
       );
       await expect(
         dialog.getByText(
-          "SandRun has not verified a guest OS for OpenAI Codex. You cannot save this profile yet.",
+          "SandRun has not verified a guest OS for OpenAI Codex yet, so you cannot save this profile.",
         ),
       ).toBeVisible();
       await expect(dialog.getByRole("combobox", "Guest OS")).toHaveAttribute(
@@ -7594,7 +7598,7 @@ describe("invitations", () => {
   const invitationPath = "/invitations/accept";
   const recoveryNotice = "You may have joined the organization.";
   const invalidInvitationNotice =
-    "It was not found, or you no longer have access to it.";
+    "This item was not found, or you no longer have access to it.";
   const followUpSecret = "sri_follow_up_invitation";
 
   for (const { mode, response } of [
@@ -7885,9 +7889,7 @@ describe("invitations", () => {
     await waitForDialogExit(browser);
     await screen.getByRole("button", "Revoke").tap();
     await expect(
-      screen
-        .getByRole("listitem")
-        .filter({ hasText: "The invitation is revoked." }),
+      screen.getByRole("listitem").filter({ hasText: "Invitation revoked." }),
     ).toBeVisible();
     await expect(screen.getByText("No pending invitations")).toBeVisible();
 
@@ -7912,7 +7914,7 @@ describe("invitations", () => {
 
     const join = screen.getByRole("button", "Join organization");
     const invalid = screen.getByText(
-      "It was not found, or you no longer have access to it.",
+      "This item was not found, or you no longer have access to it.",
     );
     await expect(browser).toHaveURL(path);
     await join.tap();
@@ -7945,7 +7947,7 @@ describe("invitations", () => {
 
     const join = screen.getByRole("button", "Join organization");
     const invalid = screen.getByText(
-      "It was not found, or you no longer have access to it.",
+      "This item was not found, or you no longer have access to it.",
     );
     await join.tap();
     await expect(invalid).toBeVisible();
@@ -8044,7 +8046,9 @@ describe("invitations", () => {
     await join.tap();
 
     await expect(
-      screen.getByText("It was not found, or you no longer have access to it."),
+      screen.getByText(
+        "This item was not found, or you no longer have access to it.",
+      ),
     ).toBeVisible();
     await expect(browser).toHaveURL("/invitations/accept");
   });
@@ -8219,7 +8223,7 @@ describe("entry URL cleanup", () => {
       await expectAddress(browser, invitation, initialUrl);
       await join.tap();
       const error = screen.getByText(
-        "It was not found, or you no longer have access to it.",
+        "This item was not found, or you no longer have access to it.",
       );
       await expect(error).toBeVisible();
       await app.screenshot("sandrun-before-replacement");

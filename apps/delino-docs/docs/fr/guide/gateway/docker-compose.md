@@ -42,13 +42,13 @@
 
 4. Ouvrez `http://127.0.0.1:8080` et connectez-vous.
 
-Un agent IA peut effectuer les deux premières étapes. Il ne doit pas lire le fichier `.env`. Une personne doit saisir le mot de passe.
+Un agent d’IA peut effectuer les deux premières étapes. Il ne doit pas lire le fichier `.env`, et une personne doit saisir le mot de passe.
 
 ## Fichiers {#files}
 
 | Fichier        | Contenu                                                                                                                       |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `compose.yaml` | PostgreSQL et l’image de la passerelle de la même version que la commande. La passerelle écoute sur `127.0.0.1`.              |
+| `compose.yaml` | PostgreSQL et l’image de la passerelle dans la même version que la commande. La passerelle écoute sur `127.0.0.1`.            |
 | `.env`         | La clé d’installation aléatoire et le mot de passe de la base de données. Seul votre compte utilisateur peut lire ce fichier. |
 | `.gitignore`   | Exclut `.env` de Git.                                                                                                         |
 
@@ -76,13 +76,13 @@ Exécutez ces commandes dans le répertoire qui contient `compose.yaml`.
   docker compose exec -T postgres pg_dump -U delino_gateway -Fc delino_gateway > gateway.dump
   ```
 
-- **Mise à niveau :** Consultez la section [Mise à niveau](/fr/guide/gateway/backup-upgrade#upgrade) et effectuez une sauvegarde. Modifiez ensuite le tag de l’image du service `gateway` et exécutez `docker compose up -d --wait`. Conservez la même version majeure de PostgreSQL.
+- **Mise à niveau :** Consultez la section [Mise à niveau](/fr/guide/gateway/backup-upgrade#upgrade) et effectuez une sauvegarde. Modifiez ensuite le tag de l’image du service `gateway` et exécutez `docker compose up -d --wait`. Ne changez pas de version majeure de PostgreSQL.
 - **Accès à distance :** Le port de la passerelle n’accepte que les connexions provenant de l’hôte. Placez un [point de terminaison TLS](/fr/guide/gateway/deployment#tls) devant la passerelle. PostgreSQL n’expose aucun port public.
 - **Suppression :** `docker compose down` conserve les données. `docker compose down --volumes` supprime définitivement la base de données.
 
 ## Étapes suivantes
 
-- Le [Guide de démarrage rapide](/fr/guide/gateway/quickstart) vous explique comment configurer un modèle factice et envoyer la première requête. Commencez par la section consacrée à la console ou à l’interface en ligne de commande.
+- Le [Démarrage rapide](/fr/guide/gateway/quickstart) vous explique comment configurer un modèle simulé et envoyer la première requête. Commencez par la section consacrée à la console ou à l’interface en ligne de commande.
 - La page [Fournisseurs et clés](/fr/guide/gateway/providers) vous explique comment connecter un fournisseur réel.
 - [Pools de vos propres comptes](/fr/guide/gateway/account-pools) explique comment connecter vos abonnements d’IA.
-- [Exploiter avec un agent d’IA](/fr/guide/gateway/ai-agents) permet à un agent de gérer l’installation.
+- [Exploiter avec un agent d’IA](/fr/guide/gateway/ai-agents) explique comment laisser un agent gérer l’installation.

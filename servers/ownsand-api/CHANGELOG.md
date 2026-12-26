@@ -1,5 +1,34 @@
 # @servers/ownsand-api
 
+## 0.6.0
+
+### Minor Changes
+
+- c594c56: Add `AgentVersionPolicy.revision`, an ordering token that the control plane increments when it changes the agent version policy, so the console keeps a newer policy with the same update time when a delayed save response arrives.
+
+### Patch Changes
+
+- cf70869: Follow same-origin billing redirects that spell the same TCP port differently, for example with a leading zero.
+- 5f1b80a: Name the billing service Delino Accounts in the `BillingService` errors, the `billing_unlink_pending` log record and the help text of the `ownsand_billing_pending_unlinks` metric.
+- cdde086: Return lowercase sandbox IDs in the state report and sandbox update acknowledgements on the agent channel, also when the agent sends uppercase hex.
+- 5fae194: Record a snapshot copy only for an import result with the matching result variant.
+- 79fedf4: Return the new API key secret when the database commit reply of `CreateApiKey` is lost.
+- baf80fd: Return `resource_exhausted` with a retry delay when the per-client rate limit denies a failed API key validation.
+- 92cc867: Start peer-session retention when the control plane receives the answer, not when it accepts it.
+- 7b72b45: Stop startup when `R2_ENDPOINT` carries URL user information. Signed snapshot URLs that devices receive carried it. Remove user information from the endpoint before you upgrade.
+- d5b5440: Check the membership of a user again immediately before a new relay stream opens. A membership that ended or changed while the admission waited can no longer open a stream.
+- 60aeae8: Reject port zero in `RELAY_ORIGIN` at startup.
+- 4c79f53: Keep relay grant replacements within the limit of 32 grants per principal. When an agent accepts a replacement without ending the old grant and no slot is free, `AuthorizeRelay` now fails with `resource_exhausted` and a retry delay.
+- 8aefe3f: Keep a pending snapshot unchanged when a device reports a snapshot state that the control plane does not know.
+- de75309: Confirm the instance lease in the database before an agent channel is admitted. An instance that resumes after a host suspend no longer accepts channels after its lease expired or moved to another instance.
+- 450f4ea: Return the committed enrollment token and its secret from `CreateEnrollmentToken` when the database commit reply is lost.
+- f28aed4: Keep the billing pause ownership of a sandbox when the control plane receives an agent's rejection of a caller pause but fails to record it. Billing can then resume the sandbox after recovery.
+- 0ca28b7: `OpenSession` now always reports that the agent channel closed when the channel closes before the final decision. Before, the message could instead say that the session ended before it opened.
+- 57bc685: Revoke a session or relay grant again when an agent reports that it set one up after the control plane ended it, so the agent does not keep peer state or a grant slot for it.
+- 9773573: Check the owner role before the target user ID in `TransferOwnership`, so a caller who is not the owner gets `permission_denied` also for a malformed target.
+- 27aeee2: Fail startup instead of hanging on a `STUN_URLS` entry with text after a bracketed host.
+- c8b236f: Keep R2 clean-up jobs retryable when the storage endpoint redirects an object deletion.
+
 ## 0.5.1
 
 ### Patch Changes

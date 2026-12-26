@@ -6,7 +6,7 @@ In dieser Anleitung richten Sie SandRun ein und führen einen Befehl in einer En
 
 Sie benötigen:
 
-- Eine OwnSand-Organisation mit einem Linux-Gerät, das online ist. Auf dem Gerät muss das Linux-Basisimage vorhanden sein, und die Ressourcenlimits des Geräts müssen 2 vCPUs, 2048 MiB Arbeitsspeicher und 10 GiB Festplattenspeicher zulassen. Im [OwnSand-Schnellstart](/de/guide/ownsand/quickstart) erfahren Sie, wie Sie ein Gerät hinzufügen und ein Abrechnungskonto verknüpfen.
+- Eine OwnSand-Organisation mit einem Linux-Gerät, das online ist. Auf dem Gerät muss das Linux-Basis-Image vorhanden sein, und die Ressourcenlimits des Geräts müssen 2 vCPUs, 2048 MiB Arbeitsspeicher und 10 GiB Festplattenspeicher zulassen. Im [OwnSand-Schnellstart](/de/guide/ownsand/quickstart) erfahren Sie, wie Sie ein Gerät hinzufügen und ein Abrechnungskonto verknüpfen.
 - Die Rolle „Inhaber“ oder „Administrator“ in der OwnSand-Organisation, um einen API-Schlüssel zu erstellen.
 - `git` auf Ihrem Computer.
 
@@ -30,20 +30,20 @@ Die Verknüpfung hat den Status **Aktiv**, und auf der Seite **Übersicht** werd
 1. Öffnen Sie **Runner-Profile** und wählen Sie **Runner-Profil erstellen**.
 2. Geben Sie die folgenden Werte ein und behalten Sie die übrigen Standardwerte bei:
 
-   | Feld                      | Wert                                           |
-   | ------------------------- | ---------------------------------------------- |
-   | **Name**                  | `linux-dev`                                    |
-   | **Workload-Typ**          | **Entwicklungssitzung**                        |
-   | **Gastbetriebssystem**    | **Linux**                                      |
-   | **Arbeitsbereichspfad**   | `/root/work`                                   |
-   | **Quelle**                | **OwnSand-Basisimage des Gastbetriebssystems** |
-   | **vCPUs**                 | `2`                                            |
-   | **Arbeitsspeicher (MiB)** | `2048`                                         |
-   | **Festplatte (GiB)**      | `10`                                           |
+   | Feld                          | Wert                                               |
+   | ----------------------------- | -------------------------------------------------- |
+   | **Name**                      | `linux-dev`                                        |
+   | **Workload-Typ**              | **Entwicklungssitzung**                            |
+   | **Gastbetriebssystem**        | **Linux**                                          |
+   | **Pfad zum Arbeitsbereich**   | `/root/work`                                       |
+   | **Quelle**                    | **OwnSand-Basis-Image für das Gastbetriebssystem** |
+   | **vCPUs**                     | `2`                                                |
+   | **Arbeitsspeicher (MiB)**     | `2048`                                             |
+   | **Festplattenspeicher (GiB)** | `10`                                               |
 
 3. Wählen Sie **Profil erstellen**.
 
-Das Linux-Basisimage von OwnSand enthält nur die grundlegenden Befehle von BusyBox. Für diese Anleitung reicht das aus. Für die eigentliche Arbeit sollten Sie [ein umfangreicheres Image erstellen](/de/guide/sandrun/images).
+Das Linux-Basis-Image von OwnSand enthält nur die grundlegenden Befehle von BusyBox. Für diese Anleitung reicht das aus. Für die eigentliche Arbeit [erstellen Sie ein umfangreicheres Image](/de/guide/sandrun/images).
 
 ## 4. Persönlichen API-Schlüssel erstellen
 
@@ -131,11 +131,11 @@ sandrun org use <organization-id>
    sandrun session delete <session-id>
    ```
 
-Wenn ein Schritt nicht das beschriebene Ergebnis liefert, lesen Sie den Abschnitt [Fehlerbehebung](/de/guide/sandrun/troubleshooting).
+Wenn ein Schritt nicht das beschriebene Ergebnis liefert, lesen Sie die Seite [Fehlerbehebung](/de/guide/sandrun/troubleshooting).
 
 ## Nächste Schritte
 
 - Unter [Runner-Images](/de/guide/sandrun/images) erfahren Sie, wie Sie dem Image Ihre Tools hinzufügen.
 - Unter [GitHub Actions](/de/guide/sandrun/github-actions) erfahren Sie, wie Sie eine GitHub-Organisation verknüpfen.
 - Unter [Agentensitzungen](/de/guide/sandrun/agent-sessions) erfahren Sie, wie Sie Claude Code, Cursor oder Devin anbinden.
-- Mit dem [MCP-Server](/de/guide/sandrun/mcp) kann ein Programmieragent Entwicklungssitzungen nutzen.
+- Mit dem [MCP-Server](/de/guide/sandrun/mcp) kann ein Coding-Agent Entwicklungssitzungen nutzen.

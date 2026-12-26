@@ -29,7 +29,7 @@ test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
 新しい組織は、請求先アカウントをリンクするまでブロックされます。ブロックされている間は、登録トークンやサンドボックスを作成できません。
 
 1. 有効なサブスクリプションとクレジット残高がある[請求先アカウント](/ja/guide/accounts-billing)を用意します。
-2. OwnSand コンソールで**設定**を開き、次に**請求と使用状況**を開きます。
+2. OwnSand コンソールで**設定**を開き、次に**請求と使用量**を開きます。
 3. **請求先アカウントをリンク**を選択し、アカウントを選んで**リンク**を選択します。
 
 コンソールの上部にあるブロックを知らせるメッセージが消えます。
@@ -69,7 +69,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 `arm64` デバイスの場合は、最初の引数に `arm64` を指定してください。出力の最終行は `wrote` で始まり、`vmlinux`、`vmlinux.config`、`rootfs.ext4` のファイル名が表示されます。
 
-このイメージは小容量です。シェルと BusyBox の基本コマンドが含まれていますが、パッケージマネージャーはありません。このガイドの手順には十分です。実際の作業には、[より大きな Linux イメージ](/ja/guide/ownsand/larger-linux-image)を作成してください。
+この小さなイメージには、シェルと BusyBox の基本コマンドが含まれていますが、パッケージマネージャーはありません。このガイドの手順にはこれで十分です。実際の作業には、[大容量の Linux イメージ](/ja/guide/ownsand/larger-linux-image)を作成してください。
 
 ## 5. デバイスを登録する {#enroll-the-device}
 
@@ -101,7 +101,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 ## 6. デバイスのリソース上限を設定する {#set-the-limits}
 
-デバイス一覧では、新しいデバイスに**上限の設定が必要**と表示されます。この段階では、まだサンドボックスを実行できません。
+デバイス一覧では、新しいデバイスに**制限の設定が必要**と表示されます。この段階では、まだサンドボックスを実行できません。
 
 1. コンソールで**デバイス**を開き、対象のデバイスを選択します。
 2. **上限**で、すべてのサンドボックスが合計で使用できる vCPU 数、メモリ容量（MiB）、ディスク容量（GiB）を入力します。デバイスのオペレーティングシステム用にリソースをいくらか残しておいてください。
@@ -113,7 +113,7 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 1. お使いのシステムに対応する [OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) をダウンロードし、`PATH` が通っているディレクトリに `ownsand` という名前で配置します。手順は[コマンドラインツール](/ja/guide/ownsand/cli#install)のページに記載されています。
 2. コンソールで **API キー**を開き、**API キーを作成**を選択し、名前を入力して**キーを作成**を選択します。キーをコピーします。キーがコンソールに表示されるのは一度だけです。
-3. CLI にキーと組織を設定します。
+3. CLI にキーと組織 ID を設定します。
 
    ```bash
    read -rs -p 'API key: ' OWNSAND_API_KEY
@@ -152,6 +152,6 @@ cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
 
 ## 次のステップ
 
-- [より大きな Linux イメージ](/ja/guide/ownsand/larger-linux-image)：パッケージマネージャーと独自のツールを備えたサンドボックス。
+- [大容量の Linux イメージ](/ja/guide/ownsand/larger-linux-image)：パッケージマネージャーと独自のツールを備えたサンドボックス。
 - [サンドボックス](/ja/guide/ownsand/sandboxes)：作成時のすべてのオプションと時間制限。
 - [組織とアクセス権](/ja/guide/ownsand/organizations)：チームメンバーの招待。

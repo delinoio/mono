@@ -2,13 +2,29 @@
 
 ## Scope
 
-This contract owns the languages and the language selection behavior of the web console of the self-hosted [Gateway](apps-delino-gateway-contract.md) (`apps/gateway/`) and of every app under `apps/`: `delino-site`, `delino-docs`, `delino-accounts` (`apps/accounts/`), `ownsand-console` (`apps/ownsand/`), `sandrun-console` (`apps/sandrun/`), `sandcrew-console` (`apps/sandcrew/`) and `delidev` (`apps/delidev/`). The [Gateway Cloud console](apps-delino-gateway-cloud-foundation.md) uses the registry and the catalogs of the self-hosted Gateway console together with its own catalogs. The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
+This contract owns the languages and the language selection behavior of the web console of the self-hosted [Gateway](apps-delino-gateway-contract.md) (`apps/gateway/`) and of every app under `apps/`: `delino-site`, `delino-docs`, `accounts` (`apps/accounts/`), `ownsand-console` (`apps/ownsand/`), `sandrun-console` (`apps/sandrun/`), `sandcrew-console` (`apps/sandcrew/`) and `delidev` (`apps/delidev/`). The [Gateway Cloud console](apps-delino-gateway-cloud-foundation.md) uses the registry and the catalogs of the self-hosted Gateway console together with its own catalogs. The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
 
 ## Languages
 
 Every app uses English (`en`) as its source language and registers the same target languages, identified by BCP 47 tags, in this menu order: Korean (`ko`), Japanese (`ja`), Simplified Chinese (`zh-Hans`), Spanish (`es`), French (`fr`), German (`de`) and Brazilian Portuguese (`pt-BR`). Right-to-left languages are not registered until the layouts define mirroring. Each app owns its `i18n/locales.json` registry, its `i18n/messages/<lang>.json` catalogs and its `i18n/state.json` or, for a large catalog, one `i18n/state/<lang>.json` per language.
 
 Keep every user-visible text in the source catalog, not in components: headings, labels, buttons, descriptions, empty states, errors shown to users, accessible names and document titles. These stay unchanged and untranslated: product and company names (Delino, DeliDev, AnyDash, OwnSand, Sandrun, SandCrew, Logto, Polar, GitHub, ChatGPT and other third-party names), identifiers, code, commands, URLs, enum values sent to APIs, values from the server and user content. Error text that a server returns is shown as received. As an exception, an app can show its own catalog text for an error that has a machine-readable reason, as the [OwnSand console](apps-ownsand-console-foundation.md#localization) does for billing errors. Prices stay in USD as the [billing contract](repository-billing-contract.md) requires; numbers, dates and currency amounts are formatted with `Intl` for the selected language.
+
+## Form of address
+
+Translations always address the reader in the polite or formal form of the target language, in every app and guide. This also applies to translations that a person or an agent writes by hand.
+
+| Language  | Form                                                                                   |
+| --------- | -------------------------------------------------------------------------------------- |
+| `ko`      | `합니다` endings for statements and `-세요` for requests, never plain or casual speech |
+| `ja`      | `です`/`ます` endings                                                                  |
+| `zh-Hans` | `您`, never `你`                                                                       |
+| `es`      | `usted`, never `tú`, also in imperatives (`Seleccione`, not `Selecciona`)              |
+| `fr`      | `vous`, never `tu`                                                                     |
+| `de`      | `Sie`, never `du`                                                                      |
+| `pt-BR`   | `você` with the matching imperatives (`Selecione`), never `tu`                         |
+
+Labels, buttons, headings and table fragments can stay noun phrases or infinitives. A sample message that the reader writes to someone else, such as a prompt for an AI agent, keeps its natural form. A new language gets a row in this table and an entry in `packages/delino-i18n/cli/instructions.mjs`, which passes the form to the translation model.
 
 ## Language selection
 
@@ -24,7 +40,7 @@ The `theme.*` catalog entries originate from the pinned Rspress theme and keep i
 
 ### React apps
 
-`delino-accounts`, `ownsand-console`, `sandrun-console`, `sandcrew-console`, `delidev` and both Gateway consoles keep their routes unchanged in every language, because sign-in redirect URIs, invitation links and deep links are path-based. Before the first render, the app selects the language stored under the `localStorage` key `delino.language`, otherwise the best match for the browser languages, otherwise English (see `matchLanguage` in the package contract). The app shell shows a language menu that lists each registered language by its native label, on signed-in and signed-out pages. `delidev` has the menu in its settings, because its title bar has no room for it on a phone. A selection applies immediately, without a page reload, and is kept in the browser. The source catalog is part of the main bundle; each target catalog is a separate chunk that loads only when selected.
+`accounts`, `ownsand-console`, `sandrun-console`, `sandcrew-console`, `delidev` and both Gateway consoles keep their routes unchanged in every language, because sign-in redirect URIs, invitation links and deep links are path-based. Before the first render, the app selects the language stored under the `localStorage` key `delino.language`, otherwise the best match for the browser languages, otherwise English (see `matchLanguage` in the package contract). The app shell shows a language menu that lists each registered language by its native label, on signed-in and signed-out pages. `delidev` has the menu in its settings, because its title bar has no room for it on a phone. A selection applies immediately, without a page reload, and is kept in the browser. The source catalog is part of the main bundle; each target catalog is a separate chunk that loads only when selected.
 
 ## Translation workflow
 
@@ -38,7 +54,7 @@ Run these commands from the repository root:
 
 Each app also provides `pnpm i18n:check` and `pnpm i18n:translate [lang]` in its directory, and its `test` script runs the offline check, so CI fails when a translation is missing or stale.
 
-To change text, edit the source catalog or the English page, run `pnpm i18n:translate`, review the generated changes and commit them together. To remove text, remove the key or page from the source and remove its translations and state entries explicitly. To add a language, add its `lang` and native `label` to every app registry, run `pnpm i18n:translate`, review the generated files and run the app tests. Structural validation cannot establish linguistic accuracy; review translations for meaning. A maintainer may correct a generated translation by hand; the tool keeps it until its source text changes.
+To change text, edit the source catalog or the English page, run `pnpm i18n:translate`, review the generated changes and commit them together. To remove text, remove the key or page from the source and remove its translations and state entries explicitly. To add a language, add its `lang` and native `label` to every app registry, define its [form of address](#form-of-address), run `pnpm i18n:translate`, review the generated files and run the app tests. Structural validation cannot establish linguistic accuracy; review translations for meaning and for the [form of address](#form-of-address). A maintainer may correct a generated translation by hand; the tool keeps it until its source text changes.
 
 ## Validation
 
@@ -50,7 +66,7 @@ To change text, edit the source catalog or the English page, run `pnpm i18n:tran
 - [delino-i18n package foundation](packages-delino-i18n-foundation.md)
 - [delino-site foundation](apps-delino-site-foundation.md)
 - [delino-docs foundation](apps-delino-docs-foundation.md)
-- [delino-accounts web app foundation](apps-delino-accounts-foundation.md)
+- [accounts web app foundation](apps-accounts-foundation.md)
 - [ownsand-console foundation](apps-ownsand-console-foundation.md)
 - [sandrun-console foundation](apps-sandrun-console-foundation.md)
 - [sandcrew-console foundation](apps-sandcrew-console-foundation.md)

@@ -1,12 +1,12 @@
 # Precios y uso
 
-OwnSand cobra por cuatro tipos de uso. En esta página encontrarás los precios, cómo se contabiliza el uso, algunos ejemplos y dónde consultar el uso mensual.
+OwnSand cobra por cuatro tipos de uso. En esta página encontrará los precios, cómo se contabiliza el uso, algunos ejemplos y dónde consultar el uso mensual.
 
 ## Precios {#prices}
 
 | Uso                            | Precio                       | Qué se contabiliza                                                                          |
 | ------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------- |
-| Tráfico saliente del relé      | $0,09 por GiB                | Datos que el relé de Delino envía a tu ordenador o a un dispositivo                         |
+| Tráfico saliente del relé      | $0,09 por GiB                | Datos que el relé de Delino envía a su ordenador o a un dispositivo                         |
 | Almacenamiento de instantáneas | $0,03 por GiB al mes         | Instantáneas exportadas, durante el tiempo que permanecen almacenadas                       |
 | Llamadas a la API de clase A   | $4,50 por millón de llamadas | Llamadas que inician un comando, leen o escriben un archivo, o crean o modifican un recurso |
 | Llamadas a la API de clase B   | $0,36 por millón de llamadas | Llamadas que solo obtienen o enumeran recursos, como dispositivos y sandboxes               |
@@ -16,11 +16,11 @@ Un GiB equivale a 1.073.741.824 bytes. Un mes de almacenamiento equivale a 730 h
 Los siguientes conceptos no tienen coste:
 
 - Los dispositivos, los miembros y el tiempo de ejecución de los sandboxes
-- Los datos que se transfieren directamente entre tu ordenador y un dispositivo
+- Los datos que se transfieren directamente entre su ordenador y un dispositivo
 - Los discos de los sandboxes y las instantáneas que permanecen en un dispositivo
 - La conexión entre el agente de un dispositivo y OwnSand
 
-No hay ningún plan gratuito ni periodo de prueba. SandRun no tiene coste en esta versión, pero sus llamadas a la API de OwnSand se contabilizan como uso de la organización de OwnSand vinculada. Delino no cobra por un Delino Gateway que alojes tú mismo.
+No hay ningún plan gratuito ni periodo de prueba. SandRun no tiene coste en esta versión, pero sus llamadas a la API de OwnSand se contabilizan como uso de la organización de OwnSand vinculada. Delino no cobra por un Delino Gateway que usted aloje.
 
 La cuenta de facturación también necesita la [suscripción de $10 al mes](/es/guide/accounts-billing/credit), que añade hasta $10 de crédito con cada pago.
 
@@ -28,16 +28,16 @@ La cuenta de facturación también necesita la [suscripción de $10 al mes](/es/
 
 ### Tráfico saliente del relé
 
-OwnSand conecta tu ordenador directamente al dispositivo cuando la red lo permite. En caso contrario, los datos pasan por el relé, que contabiliza los datos que envía:
+OwnSand conecta su ordenador directamente al dispositivo cuando la red lo permite. En caso contrario, los datos pasan por el relé, que contabiliza los datos que envía:
 
-- A tu ordenador: la salida de los comandos y los archivos que lees.
-- Al dispositivo: los archivos que escribes.
+- A su ordenador: la salida de los comandos y los archivos que usted lee.
+- Al dispositivo: los archivos que usted escribe.
 
-La entrada de los comandos no se contabiliza. Una pequeña parte de lo contabilizado son datos de protocolo. Si seleccionas tú el relé con `--transport relay` u `OWNSAND_TRANSPORT=relay`, se contabilizan todos estos datos.
+La entrada de los comandos no se contabiliza. Una pequeña parte de lo contabilizado son datos de protocolo. Si usted selecciona el relé con `--transport relay` u `OWNSAND_TRANSPORT=relay`, se contabilizan todos estos datos.
 
 ### Almacenamiento de instantáneas
 
-OwnSand mide el tamaño de las instantáneas exportadas una vez por cada periodo de 5 minutos. Cuando eliminas una instantánea exportada, deja de contabilizarse en el siguiente periodo. El almacenamiento de una organización bloqueada o suspendida sigue contabilizándose.
+OwnSand mide el tamaño de las instantáneas exportadas una vez por cada periodo de 5 minutos. Cuando usted elimina una instantánea exportada, deja de contabilizarse en el siguiente periodo. El almacenamiento de una organización bloqueada o suspendida sigue contabilizándose.
 
 ### Llamadas a la API
 
@@ -57,7 +57,7 @@ La consola de OwnSand, la herramienta de línea de comandos, los SDK y SandRun r
 - Cada ejecución de `ownsand sandbox exec`, `ownsand file read` u `ownsand file write` abre una conexión nueva. Un programa que utiliza un SDK puede usar una misma conexión para muchos comandos.
 - Si falla una conexión directa y se utiliza el relé, también se contabilizan las llamadas del intento fallido.
 - Las operaciones prolongadas a través del relé generan llamadas adicionales de clase A, porque OwnSand abre un nuevo flujo de datos aproximadamente cada 14 minutos.
-- Las siguientes llamadas no tienen coste: crear una organización, enumerar tus organizaciones, aceptar una invitación y consultar o cambiar la vinculación de facturación.
+- Las siguientes llamadas no tienen coste: crear una organización, enumerar sus organizaciones, aceptar una invitación y consultar o cambiar la vinculación de facturación.
 
 ### Redondeo
 
@@ -81,32 +81,32 @@ Los $10 de crédito del pago de la suscripción cubren este uso.
 
 ### Un archivo grande a través del relé
 
-Escribes un archivo de 10 GiB en un sandbox y no es posible establecer una conexión directa.
+Usted escribe un archivo de 10 GiB en un sandbox y no es posible establecer una conexión directa.
 
 - Tráfico saliente del relé: 10 × $0,09 = $0,90
 - Llamadas de clase A: unas 10.241 llamadas, que cuestan aproximadamente $0,05
 
 Si es posible establecer una conexión directa, el coste es inferior a $0,00001, porque solo se contabilizan las llamadas para abrir la conexión.
 
-### Una instantánea que conservas durante 10 días
+### Una instantánea que usted conserva durante 10 días
 
-Exportas una instantánea de 100 GiB y la eliminas al cabo de 10 días: 100 × (240 ÷ 730) × $0,03 = $0,99.
+Usted exporta una instantánea de 100 GiB y la elimina al cabo de 10 días: 100 × (240 ÷ 730) × $0,03 = $0,99.
 
 ## Consultar el uso de un mes {#monthly-usage}
 
 Todos los miembros de la cuenta de facturación pueden consultar el uso de todas las organizaciones vinculadas:
 
-1. En [Delino Accounts](https://accounts.delino.io), abre la cuenta de facturación y, a continuación, **Uso**.
-2. Selecciona el mes con las flechas. Con **Mes actual** vuelves al mes en curso. Cada mes empieza y termina a medianoche UTC.
+1. En [Delino Accounts](https://accounts.delino.io), abra la cuenta de facturación y, a continuación, **Uso**.
+2. Seleccione el mes con las flechas. Con **Mes actual** vuelve al mes en curso. Cada mes empieza y termina a medianoche UTC.
 
-La tabla muestra el servicio, la organización, el tipo de uso, la cantidad y el coste, y la página muestra el total del mes. El tráfico saliente del relé se expresa en bytes y el almacenamiento de instantáneas en bytes-segundo. Para convertir bytes-segundo a GiB-mes, divide la cifra entre 2.821.793.513.472.000.
+La tabla muestra el servicio, la organización, el tipo de uso, la cantidad y el coste, y la página muestra el total del mes. El tráfico saliente del relé se expresa en bytes y el almacenamiento de instantáneas en bytes-segundo. Para convertir bytes-segundo a GiB-mes, divida la cifra entre 2.821.793.513.472.000.
 
 En la misma página, **Historial del saldo** muestra todos los cambios del saldo, del más reciente al más antiguo: cargos por uso, pagos, crédito caducado y reembolsos.
 
 Los propietarios y administradores de una organización de OwnSand también pueden consultar el uso de su organización durante el mes en curso:
 
-- En la [consola de OwnSand](https://ownsand.delino.io), abre **Configuración** y, a continuación, **Facturación y uso**. Esta página muestra los datos en GiB y GiB-mes.
-- El comando `ownsand billing status` muestra si la organización está autorizada, bloqueada o suspendida. Si utilizas una clave de API, no muestra el saldo ni el uso.
+- En la [consola de OwnSand](https://ownsand.delino.io), abra **Configuración** y, a continuación, **Facturación y uso**. Esta página muestra los datos en GiB y GiB-mes.
+- El comando `ownsand billing status` muestra si la organización está autorizada, bloqueada o suspendida. Si usted utiliza una clave de API, no muestra el saldo ni el uso.
 
 Todavía no se incluye el uso de los últimos 10 minutos aproximadamente. Los importes se muestran con 2 decimales y los costes de uso inferiores a $0,01 se muestran con hasta 6 decimales. El saldo siempre se calcula con el importe exacto.
 
@@ -121,9 +121,9 @@ Los mismos tipos de uso reciben nombres distintos en las herramientas:
 
 ## Reducir el coste
 
-- Permite las conexiones directas entre tus ordenadores y los dispositivos. La [guía de OwnSand](/es/guide/ownsand) describe la red.
-- Elimina las instantáneas exportadas que no necesites. Las instantáneas que permanecen en un dispositivo no tienen coste.
-- En tus programas, usa una misma conexión para muchos comandos y evita listar recursos en un bucle rápido.
+- Permita las conexiones directas entre sus ordenadores y los dispositivos. La [guía de OwnSand](/es/guide/ownsand) describe la red.
+- Elimine las instantáneas exportadas que no necesite. Las instantáneas que permanecen en un dispositivo no tienen coste.
+- En sus programas, use una misma conexión para muchos comandos y evite listar recursos en un bucle rápido.
 
 ## Próximos pasos
 

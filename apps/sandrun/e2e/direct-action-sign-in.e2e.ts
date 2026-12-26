@@ -63,10 +63,10 @@ describe("overlapping member role changes", () => {
 
 describe("language of member action notices", () => {
   for (const [action, english, german] of [
-    ["UpdateMemberRole", "The role is changed.", "Die Rolle wurde geändert."],
+    ["UpdateMemberRole", "Role changed.", "Die Rolle wurde geändert."],
     [
       "RevokeInvitation",
-      "The invitation is revoked.",
+      "Invitation revoked.",
       "Die Einladung wurde widerrufen.",
     ],
   ] as const) {
@@ -195,8 +195,8 @@ describe("sign-in recovery from direct actions", () => {
   }
 
   for (const [name, action, successMessage] of [
-    ["role change", "UpdateMemberRole", "The role is changed."],
-    ["invitation revocation", "RevokeInvitation", "The invitation is revoked."],
+    ["role change", "UpdateMemberRole", "Role changed."],
+    ["invitation revocation", "RevokeInvitation", "Invitation revoked."],
   ] as const) {
     test(`clears the Members sign-in notice after retrying the ${name}`, async ({
       app,
@@ -274,9 +274,7 @@ describe("sign-in recovery from direct actions", () => {
 
       await browser.evaluate(releaseDirectAction);
       await expect(
-        screen
-          .getByRole("region", "Notifications")
-          .getByText("The role is changed."),
+        screen.getByRole("region", "Notifications").getByText("Role changed."),
       ).toBeVisible();
       await expect(notice).toBeVisible();
       await expect(screen.getByRole("list", "Members")).toBeVisible();
@@ -302,9 +300,7 @@ describe("sign-in recovery from direct actions", () => {
     await screen.getByRole("combobox", "Role of Nora Lee").tap();
     await screen.getByRole("option", "Admin", { exact: true }).tap();
     await expect(
-      screen
-        .getByRole("region", "Notifications")
-        .getByText("The role is changed."),
+      screen.getByRole("region", "Notifications").getByText("Role changed."),
     ).toBeVisible();
 
     await browser.evaluate(releaseDirectAction);

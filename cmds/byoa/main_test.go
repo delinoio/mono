@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/cmds/byoa/internal/version"
+	"github.com/delinoio/mono/go/byoa/agent"
+	"github.com/delinoio/mono/go/byoa/byoatest"
+	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
+)
+
+func TestMain(m *testing.M) {
+	byoatest.Main(m, map[string]func([]string){"byoa": func(arguments []string) {
+		os.Exit((&app{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}).run(context.Background(), arguments))
+	}, "claude": func(arguments []string) {
+		switch arguments[0] {
+		case "--version":
+			fmt.Println("2.1.352 (Claude Code)")
+			return
+		case "auth":
+			fmt.Println(`{"loggedIn":false}`)
+			return
+		}
+		stream := byoatest.NewStream()
+		for message := stream.Read(); message != nil; message = stream.Read() {
+			switch message["type"] {
+			case "user":
+				stream.Write(byoatest.Message{"type": "system", "subtype": "init", "session_id": "s1", "model": "m"},
+					byoatest.Message{"type": "assistant", "message": byoatest.Message{"id": "a", "content": message["message"].(byoatest.Message)["content"]}},
+					byoatest.Message{"type": "control_request", "request_id": "p", "request": byoatest.Message{
+						"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "t", "input": byoatest.Message{"command": "rm a"},
+					}})
+			case "control_response":
+				answer, _ := json.Marshal(message["response"])
+				stream.Write(byoatest.Message{"type": "assistant", "message": byoatest.Message{"id": "b", "content": []byoatest.Message{
+					{"type": "text", "text": fmt.Sprint(strings.Contains(string(answer), `"allow"`))},
+				}}}, byoatest.Message{"type": "result", "subtype": "success"})
+			}
+		}
+	}})
+}
+
+// runApp runs a command with an empty HOME and PATH, so that it finds no real
+// agent.
+func runApp(t *testing.T, input string, arguments ...string) (code int, stdout, stderr string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", home)
+	stdin := filepath.Join(t.TempDir(), "stdin")
+	if err := os.WriteFile(stdin, []byte(input), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	var out, diagnostics bytes.Buffer
+	code = (&app{stdin: file, stdout: &out, stderr: &diagnostics}).run(t.Context(), arguments)
+	return code, out.String(), diagnostics.String()
+}
+
+func TestUsageErrors(t *testing.T) {
+	for _, arguments := range [][]string{
+		{}, {"unknown"}, {"status", "extra"}, {"login"}, {"logout"}, {"run"}, {"run", " "}, {"serve"}, {"serve", "--stdio", "extra"},
+		{"status", "--agent-path", "unknown=/a"}, {"run", "--model", "--x", "prompt"},
+	} {
+		if code, stdout, stderr := runApp(t, "", arguments...); code != exitUsage || stdout != "" || stderr == "" {
+			t.Errorf("%q: code %d, stdout %q, stderr %q", arguments, code, stdout, stderr)
+		}
+	}
+	for _, arguments := range [][]string{{"--help"}, {"version"}, {"run", "--help"}} {
+		if code, _, _ := runApp(t, "", arguments...); code != exitOK {
+			t.Errorf("%q: code %d", arguments, code)
+		}
+	}
+}
+
+// The release build rejects an executable that prints anything else.
+func TestVersionPrintsOnlyTheVersion(t *testing.T) {
+	for _, argument := range []string{"version", "--version"} {
+		if code, stdout, stderr := runApp(t, "", argument); code != exitOK || stdout != version.Version+"\n" || stderr != "" {
+			t.Errorf("%s: code %d, stdout %q, stderr %q", argument, code, stdout, stderr)
+		}
+	}
+}
+
+func TestInterruptedCommandExitsWith130(t *testing.T) {
+	path := byoatest.Use(t, "claude")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, arguments := range [][]string{
+		{"status"}, {"logout", "grok", "--agent-path", "grok=" + path}, {"login", "grok", "--agent-path", "grok=" + path},
+		{"run", "--agent", "claude-code", "--agent-path", "claude-code=" + path, "--dir", t.TempDir(), "prompt"},
+	} {
+		var stderr bytes.Buffer
+		if code := (&app{stdin: os.Stdin, stdout: io.Discard, stderr: &stderr}).run(ctx, arguments); code != exitInterrupted {
+			t.Errorf("%q: code %d, stderr %q", arguments, code, stderr.String())
+		}
+	}
+}
+
+func TestStatusListsAllAgents(t *testing.T) {
+	path := byoatest.Use(t, "claude")
+	code, stdout, stderr := runApp(t, "", "status", "--agent-path", "claude-code="+path)
+	if code != exitOK || stderr != "" {
+		t.Fatalf("code %d, stderr %q", code, stderr)
+	}
+	for _, name := range []string{"codex", "grok", "antigravity", "opencode"} {
+		// A real agent can be in a system directory such as /usr/local/bin.
+		if !strings.Contains(stdout, name) {
+			t.Errorf("status does not have %s:\n%s", name, stdout)
+		}
+	}
+	if !strings.Contains(stdout, "logged out, run: claude auth login") {
+		t.Errorf("status:\n%s", stdout)
+	}
+}
+
+func TestLoginNamesTheCommandOfTheAgent(t *testing.T) {
+	code, _, stderr := runApp(t, "", "login", "claude-code")
+	if code != exitFailure || !strings.Contains(stderr, "claude auth login") {
+		t.Fatalf("code %d, stderr %q", code, stderr)
+	}
+}
+
+func TestRunPrintsAnswerAndRejectsWithoutTerminal(t *testing.T) {
+	path := byoatest.Use(t, "claude")
+	code, stdout, stderr := runApp(t, "say \x1b[31mthis", "run", "--agent", "claude-code", "--agent-path", "claude-code="+path, "--dir", t.TempDir(), "-")
+	if code != exitOK || stdout != "say [31mthis\nfalse\n" {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	for _, want := range []string{"asks for permission: rm a", "Rejected", "Session: s1"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr %q does not have %q", stderr, want)
+		}
+	}
+	if code, stdout, _ = runApp(t, "", "run", "--auto-approve", "--agent", "claude-code", "--agent-path", "claude-code="+path, "--dir", t.TempDir(), "go"); code != exitOK || stdout != "go\ntrue\n" {
+		t.Fatalf("automatic run: code %d, stdout %q", code, stdout)
+	}
+}
+
+func TestServeEndsNormallyWhenNobodyReadsStdout(t *testing.T) {
+	command := exec.Command(byoatest.Use(t, "byoa"), "serve", "--stdio")
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	_ = stdout.Close()
+	// The answer to this line has no reader. stdin stays open.
+	if _, err := io.WriteString(stdin, "x\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Wait(); err != nil {
+		t.Fatalf("serve did not stop in order: %v", err)
+	}
+}
+
+func TestRunStopsWhileItReadsThePrompt(t *testing.T) {
+	stdin, open, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	defer stdin.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if code := (&app{stdin: stdin, stdout: io.Discard, stderr: io.Discard}).run(ctx, []string{"run", "-"}); code != exitInterrupted {
+		t.Errorf("code = %d", code)
+	}
+}
+
+// lockedBuffer is an output that a test reads while the terminal writes.
+type lockedBuffer struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (b *lockedBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.Write(data)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.String()
+}
+
+// screen is a terminal whose stdout and stderr are one output.
+type screen struct {
+	*terminal
+	t       *testing.T
+	output  *lockedBuffer
+	answers chan string
+}
+
+func newScreen(t *testing.T, input io.Reader) *screen {
+	s := &screen{t: t, output: &lockedBuffer{}, answers: make(chan string, 8)}
+	s.terminal = newTerminal(&printer{app: &app{stdout: s.output, stderr: s.output}, agent: "Agent"}, input, s.output,
+		func(requestID, optionID string) {
+			s.answers <- requestID + "=" + optionID
+			s.resolve(requestID)
+		})
+	return s
+}
+
+func (s *screen) request(id string, options ...string) {
+	request := &byoav1.PermissionRequest{PermissionRequestId: id, ToolCall: &byoav1.ToolCall{Title: "action " + id}}
+	for _, option := range options {
+		request.Options = append(request.Options, &byoav1.PermissionOption{OptionId: option, Label: option})
+	}
+	s.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_PermissionRequest{PermissionRequest: request}})
+}
+
+func (s *screen) resolve(id string) {
+	s.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_PermissionResolved{
+		PermissionResolved: &byoav1.PermissionResolved{PermissionRequestId: id},
+	}})
+}
+
+func (s *screen) message(text string) {
+	s.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_MessageChunk{MessageChunk: &byoav1.TextChunk{TextId: text, Text: text}}})
+}
+
+// waitFor waits until the output ends with the text.
+func (s *screen) waitFor(text string) {
+	s.t.Helper()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if strings.HasSuffix(s.output.String(), text) {
+			return
+		}
+	}
+	s.t.Fatalf("output %q does not end with %q", s.output.String(), text)
+}
+
+func (s *screen) expect(want string) {
+	s.t.Helper()
+	if got := s.output.String(); got != want {
+		s.t.Errorf("output:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+const question = "Select an option: "
+
+func TestOverlappingRequestsKeepTheirDescriptions(t *testing.T) {
+	input, keyboard := io.Pipe()
+	defer keyboard.Close()
+	s := newScreen(t, input)
+	s.message("before")
+	s.request("1", "yes", "no")
+	s.waitFor(question)
+	// These events arrive while the first question is open.
+	s.message("between")
+	s.request("2", "yes", "no")
+	s.request("withdrawn", "yes")
+	s.resolve("withdrawn")
+	s.message("after")
+	first := "before\nAgent asks for permission: action 1\n  1) yes\n  2) no\n" + question
+	s.expect(first)
+	// An invalid line asks again.
+	_, _ = io.WriteString(keyboard, "nonsense\n")
+	first += question
+	s.waitFor(question + question)
+	_, _ = io.WriteString(keyboard, "1\n")
+	if answer := <-s.answers; answer != "1=yes" {
+		t.Errorf("first answer = %q", answer)
+	}
+	second := first + "between\nAgent asks for permission: action 2\n  1) yes\n  2) no\n" + question
+	s.waitFor("action 2\n  1) yes\n  2) no\n" + question)
+	s.expect(second)
+	_, _ = io.WriteString(keyboard, "2\n")
+	if answer := <-s.answers; answer != "2=no" {
+		t.Errorf("second answer = %q", answer)
+	}
+	s.end()
+	s.expect(second + "after\n")
+}
+
+func TestLineWithoutAQuestionAnswersNothing(t *testing.T) {
+	input, keyboard := io.Pipe()
+	s := newScreen(t, input)
+	s.request("1", "yes")
+	s.waitFor(question)
+	s.resolve("1")
+	s.waitFor("The request closed.\n")
+	// Wait until the question gets no more lines. The pipe returns from an
+	// empty write when the reader reads again, so it has handled the line
+	// before. A second line could still reach the next question.
+	for open := true; open; {
+		s.mu.Lock()
+		open = s.lines != nil
+		s.mu.Unlock()
+	}
+	_, _ = io.WriteString(keyboard, "1\n")
+	_, _ = keyboard.Write(nil)
+	s.request("2", "yes")
+	s.waitFor("action 2\n  1) yes\n" + question)
+	// The end of the input rejects the open question.
+	_ = keyboard.Close()
+	if answer := <-s.answers; answer != "2=" {
+		t.Errorf("answer = %q", answer)
+	}
+	s.end()
+}
+
+func TestWithoutAnInputEachRequestIsDescribedAndRejected(t *testing.T) {
+	s := newScreen(t, nil)
+	s.request("1", "yes")
+	s.request("2", "yes")
+	for _, want := range []string{"1=", "2="} {
+		if answer := <-s.answers; answer != want {
+			t.Errorf("answer = %q, want %q", answer, want)
+		}
+	}
+	s.end()
+	const note = "Rejected, because the terminal cannot ask. Use --auto-approve to permit actions.\n"
+	s.expect("Agent asks for permission: action 1\n" + note + "Agent asks for permission: action 2\n" + note)
+}
+
+// permissionDriver asks for one permission.
+type permissionDriver struct {
+	agent.Driver
+	options []*byoav1.PermissionOption
+}
+
+func (d permissionDriver) Agent() byoav1.Agent { return byoav1.Agent_AGENT_GROK }
+
+func (d permissionDriver) Run(_ context.Context, _ agent.RunRequest, sink agent.Sink) (byoav1.RunOutcome, error) {
+	answered := make(chan string, 1)
+	sink.Permission(&byoav1.PermissionRequest{ToolCall: &byoav1.ToolCall{Title: "x"}, Options: d.options}, func(option string) { answered <- option })
+	sink.Message("1", "answer="+<-answered)
+	return byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, nil
+}
+
+func TestRunWithoutAUserEnds(t *testing.T) {
+	allow := &byoav1.PermissionOption{OptionId: "yes", Kind: byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE}
+	reject := &byoav1.PermissionOption{OptionId: "no", Kind: byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE}
+	for name, test := range map[string]struct {
+		options []*byoav1.PermissionOption
+		input   io.Reader
+		stdout  string
+		err     error
+	}{
+		"rejects":                      {[]*byoav1.PermissionOption{allow, reject}, nil, "answer=no\n", nil},
+		"stops without a rejection":    {[]*byoav1.PermissionOption{allow}, nil, "answer=\n", errCannotReject},
+		"stops at the end of an input": {[]*byoav1.PermissionOption{allow}, strings.NewReader(""), "answer=\n", errCannotReject},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			a := &app{stdout: &stdout, stderr: io.Discard}
+			err := a.execute(t.Context(), permissionDriver{options: test.options}, agent.RunRequest{}, test.input)
+			if !errors.Is(err, test.err) || stdout.String() != test.stdout {
+				t.Errorf("error = %v, stdout = %q", err, stdout.String())
+			}
+		})
+	}
+}
+
+func TestPermissionDescribesTheCompleteAction(t *testing.T) {
+	var output bytes.Buffer
+	printer := &printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}
+	printer.permission(&byoav1.PermissionRequest{Reason: "why", ToolCall: &byoav1.ToolCall{
+		Title: "Edit\n  1) Allow", Command: "a\u202eb", Truncated: true,
+		Diffs: []*byoav1.FileDiff{{Path: "/a", UnifiedDiff: "-x\n+y\n"}, {Path: "/b"}},
+	}})
+	const want = "Agent asks for permission: Edit\n  |   1) Allow\nCommand: ab\nReason: why\n" +
+		"File: /a\n  | -x\n  | +y\nFile: /b\nThe action is too long. byoa shows only a part of it.\n"
+	if got := output.String(); got != want {
+		t.Errorf("description:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestPermissionShowsEachPathOnce(t *testing.T) {
+	diff := &byoav1.FileDiff{Path: "/a"}
+	for name, test := range map[string]struct {
+		call *byoav1.ToolCall
+		want string
+	}{
+		"no diff":        {&byoav1.ToolCall{Title: "Delete /ab", Paths: []string{"/a", "/a", "/b\n  1) c"}}, "Delete /ab\nPath: /a\nPath: /b   1) c\n"},
+		"path of a diff": {&byoav1.ToolCall{Title: "Edit", Paths: []string{"/a", "/b"}, Diffs: []*byoav1.FileDiff{diff}}, "Edit\nPath: /b\nFile: /a\n"},
+		"title":          {&byoav1.ToolCall{Title: "/a", Paths: []string{"/a"}}, "/a\n"},
+		"title of all":   {&byoav1.ToolCall{Title: "/a, /b", Paths: []string{"/a", "/b"}}, "/a, /b\n"},
+	} {
+		var output bytes.Buffer
+		(&printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}).permission(&byoav1.PermissionRequest{ToolCall: test.call})
+		if got, want := output.String(), "Agent asks for permission: "+test.want; got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestAgentTextCannotControlTheTerminal(t *testing.T) {
+	// The labels and names come from the agent.
+	hostile := "Reject\x1b[2K\r\n  2) Allow\u009b1A"
+	const want = "Reject[2K   2) Allow1A"
+	s := newScreen(t, strings.NewReader("1\n"))
+	s.request("1", hostile)
+	<-s.answers
+	s.end()
+	s.expect("Agent asks for permission: action 1\n  1) " + want + "\n" + question)
+
+	var output bytes.Buffer
+	printer := &printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}
+	printer.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_Started{Started: &byoav1.RunStarted{SessionId: hostile, Model: hostile}}})
+	printer.end()
+	if got := output.String(); got != "Agent, "+want+"\nSession: "+want+"\n" {
+		t.Errorf("notes = %q", got)
+	}
+
+	status := &byoav1.AgentStatus{LoginState: byoav1.LoginState_LOGIN_STATE_LOGGED_IN, Account: &byoav1.Account{DisplayName: hostile}}
+	if got := describe(status, ""); got != "ready ("+want+")" {
+		t.Errorf("status = %q", got)
+	}
+}
+
+func TestAgentNamesMatchDrivers(t *testing.T) {
+	drivers := (&app{}).drivers(byoatest.Log())
+	if len(drivers) != len(agentNames) || len(drivers) != len(byoav1.Agent_name)-1 {
+		t.Fatalf("%d drivers, %d names, %d agents in the protocol", len(drivers), len(agentNames), len(byoav1.Agent_name)-1)
+	}
+	for i, driver := range drivers {
+		if driver.Agent() != agentNames[i].agent {
+			t.Errorf("driver %d is %s, name is %s", i, driver.Agent(), agentNames[i].name)
+		}
+	}
+}

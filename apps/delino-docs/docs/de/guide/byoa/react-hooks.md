@@ -1,6 +1,6 @@
 # React-Hooks
 
-Die Hooks stellen den Zustand und die Aktionen von BYOA als reine Werte ohne Markup bereit. Verwende sie, wenn die [vollständigen Komponenten](/de/guide/byoa/react-components) nicht zu deiner Benutzeroberfläche passen. Alle Hooks benötigen `ByoaProvider` als übergeordnete Komponente.
+Die Hooks stellen den Zustand und die Aktionen von BYOA als reine Werte ohne Markup bereit. Verwenden Sie sie, wenn die [vollständigen Komponenten](/de/guide/byoa/react-components) nicht zu Ihrer Benutzeroberfläche passen. Alle Hooks benötigen `ByoaProvider` als übergeordnete Komponente.
 
 ## useAgents
 
@@ -39,7 +39,7 @@ export function AgentSummary() {
 | `error`      | `ByoaError \| undefined`            | Der Fehler der letzten Prüfung.                                                              |
 | `refresh`    | `() => void`                        | Liest die Agenten erneut ein. Stellt auch die Verbindung wieder her, wenn sie beendet wurde. |
 
-BYOA meldet Änderungen nicht selbstständig. Rufe `refresh` auf, nachdem der Benutzer einen Agenten installiert oder sich in einem Terminal bei ihm angemeldet hat.
+BYOA meldet Änderungen nicht selbstständig. Rufen Sie `refresh` auf, nachdem der Benutzer einen Agenten installiert oder sich in einem Terminal bei ihm angemeldet hat.
 
 `ConnectionStatus` hat folgende Werte:
 
@@ -129,13 +129,13 @@ export function LoginButton({
 | `attempt`    | `LoginAttempt \| undefined`     | Die laufende Anmeldung. `attempt.progress` enthält den Schritt für den Benutzer oder `undefined`, während die Anmeldung gestartet wird. |
 | `error`      | `ByoaError \| undefined`        | Der Fehler der letzten An- oder Abmeldung. Bei einer abgebrochenen Anmeldung liegt kein Fehler vor.                                     |
 | `loggingOut` | `boolean`                       | Eine Abmeldung läuft.                                                                                                                   |
-| `logIn`      | `(method: LoginMethod) => void` | Startet eine Anmeldung. Verwende eine Methode aus `loginMethods`.                                                                       |
+| `logIn`      | `(method: LoginMethod) => void` | Startet eine Anmeldung. Verwenden Sie eine Methode aus `loginMethods`.                                                                  |
 | `cancel`     | `() => void`                    | Bricht die laufende Anmeldung ab.                                                                                                       |
-| `logOut`     | `() => void`                    | Meldet den Agenten für alle Programme ab. Informiere den Benutzer, bevor du diese Funktion aufrufst.                                    |
+| `logOut`     | `() => void`                    | Meldet den Agenten für alle Programme ab. Informieren Sie den Benutzer, bevor Sie diese Funktion aufrufen.                              |
 
 - Nach einer An- oder Abmeldung enthält `useAgents` den neuen Zustand des Agenten.
-- Bei einer Anmeldung im Browser ist `step.value.openedByAgent` wahr, wenn der Agent die Seite selbst geöffnet hat. Zeige den Link in diesem Fall nur als Alternative an.
-- Eine Anmelde-URL kann einmalig verwendbare Anmeldedaten enthalten. Protokolliere sie nicht. Öffne nur `https`-URLs, da die URL aus einem anderen Programm stammt.
+- Bei einer Anmeldung im Browser ist `step.value.openedByAgent` true, wenn der Agent die Seite selbst geöffnet hat. Zeigen Sie den Link in diesem Fall nur als Alternative an.
+- Eine Anmelde-URL kann einmalig verwendbare Anmeldedaten enthalten. Protokollieren Sie sie nicht. Öffnen Sie nur `https`-URLs, da die URL aus einem anderen Programm stammt.
 
 ## useRun {#use-run}
 
@@ -224,7 +224,7 @@ export function Chat({
 }
 ```
 
-Dieses Beispiel setzt die Sitzung der letzten Ausführung fort. Jeder Aufruf von `start` löscht die Ausgabe der vorherigen Ausführung. Speichere daher `items`, wenn du eine vollständige Unterhaltung anzeigen möchtest. Wenn der Benutzer den Agenten oder das Verzeichnis wechselt, starte die Ausführung ohne Sitzungs-ID.
+Dieses Beispiel setzt die Sitzung der letzten Ausführung fort. Jeder Aufruf von `start` löscht die Ausgabe der vorherigen Ausführung. Speichern Sie daher `items`, wenn Sie eine vollständige Unterhaltung anzeigen möchten. Wenn der Benutzer den Agenten oder das Verzeichnis wechselt, starten Sie die Ausführung ohne Sitzungs-ID.
 
 `start` erhält eine `RunRequest`:
 
@@ -258,16 +258,16 @@ Das Ergebnis hat folgende Felder:
 | `Starting`             | Der Agent ist noch nicht gestartet.                                                      |
 | `Running`              | Der Agent arbeitet.                                                                      |
 | `WaitingForPermission` | Mindestens eine Berechtigungsanfrage ist offen.                                          |
-| `Completed`            | Der Agent hat seinen Zug abgeschlossen.                                                  |
+| `Completed`            | Der Agent hat seine Gesprächsrunde beendet.                                              |
 | `Refused`              | Das Modell hat die Anfrage abgelehnt.                                                    |
 | `LimitReached`         | Der Agent hat sein eigenes Token- oder Schrittlimit erreicht und die Ausführung beendet. |
 | `Rejected`             | Der Agent hat die Ausführung beendet, nachdem der Benutzer eine Aktion abgelehnt hat.    |
 | `Cancelled`            | Der Benutzer hat die Ausführung abgebrochen.                                             |
 | `Failed`               | Die Ausführung ist fehlgeschlagen. `error` enthält den Grund.                            |
 
-**Warnung:** Wenn die Komponente mit `useRun` aus dem Komponentenbaum entfernt wird, bricht der Hook seine Ausführung ab. Platziere den Hook in einer Komponente, die eingebunden bleibt, während der Benutzer andere Ansichten öffnet.
+**Warnung:** Wenn die Komponente mit `useRun` aus dem Komponentenbaum entfernt wird, bricht der Hook seine Ausführung ab. Platzieren Sie den Hook in einer Komponente, die eingebunden bleibt, während der Benutzer andere Ansichten öffnet.
 
-Verwende den Hook zweimal, um zwei Ausführungen gleichzeitig zu steuern. Pro Sitzung kann nur eine Ausführung aktiv sein.
+Verwenden Sie den Hook zweimal, um zwei Ausführungen gleichzeitig zu steuern. Pro Sitzung kann nur eine Ausführung aktiv sein.
 
 ## Fehler
 
@@ -275,9 +275,9 @@ Ein `ByoaError` hat folgende Felder:
 
 - `code` ist ein `ErrorCode` oder `undefined`, wenn die Verbindung vor der Antwort beendet wurde.
 - `retryTime` ist ein `Date`, wenn der Agent meldet, wann das Nutzungslimit zurückgesetzt wird.
-- `message` ist ein englischer Text für Entwickler. Zeige ihn dem Benutzer nicht an. Wähle anhand von `code` einen eigenen Text aus.
+- `message` ist ein englischer Text für Entwickler. Zeigen Sie ihn dem Benutzer nicht an. Wählen Sie anhand von `code` einen eigenen Text aus.
 
-Unter [Fehlerbehebung](/de/guide/byoa/troubleshooting#error-codes) findest du alle Codes.
+Unter [Fehlerbehebung](/de/guide/byoa/troubleshooting#error-codes) finden Sie alle Codes.
 
 ## Nächste Schritte
 

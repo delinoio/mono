@@ -1,10 +1,10 @@
 # Agentensitzungen
 
-SandRun führt Cloud-Sitzungen von Programmieragenten auf Ihren Geräten aus. Der Agentendienst des Anbieters steuert weiterhin die Sitzung und ruft das Modell auf. Die Befehle, die Dateiänderungen und das Repository befinden sich in einer Sandbox auf Ihrem Gerät.
+SandRun führt Cloud-Sitzungen von Coding-Agenten auf Ihren Geräten aus. Der Agentendienst des Anbieters steuert weiterhin die Sitzung und ruft das Modell auf, aber die Befehle, die Dateiänderungen und das Repository befinden sich in einer Sandbox auf Ihrem Gerät.
 
 SandRun unterstützt Claude Code, Cursor und Devin auf Linux- und macOS-Gastsystemen. OpenAI Codex ist nicht verfügbar: Die Konsole listet es auf, aber Sie können dafür kein Runner-Profil speichern.
 
-Wenn Sie einem Agenten auf Ihrem eigenen Computer die Nutzung eines anderen Systems ermöglichen möchten, benötigen Sie diese Seite nicht. Verwenden Sie den [MCP-Server](/de/guide/sandrun/mcp).
+Wenn ein Agent auf Ihrem eigenen Computer ein anderes System nutzen soll, verwenden Sie stattdessen den [MCP-Server](/de/guide/sandrun/mcp).
 
 ## Anforderungen der einzelnen Anbieter
 
@@ -17,7 +17,7 @@ Wenn Sie einem Agenten auf Ihrem eigenen Computer die Nutzung eines anderen Syst
 | Einstellung in SandRun   | —                                                                                                         | Name des Pools                                                                 | Name des Outposts                                                  |
 | Programm im Runner       | `claude`                                                                                                  | `agent`                                                                        | `devin`                                                            |
 
-Die Tarife und Preise der Anbieter können sich ändern. Prüfen Sie die Dokumentation des jeweiligen Anbieters.
+Tarife und Preise der Anbieter können sich ändern. Sehen Sie daher in der Dokumentation des Anbieters nach.
 
 ## Ablauf einer Sitzung
 
@@ -33,11 +33,11 @@ Die Tarife und Preise der Anbieter können sich ändern. Prüfen Sie die Dokumen
 Die Schritte sind für alle Anbieter gleich. Treffen Sie zunächst die in den folgenden Abschnitten beschriebenen Vorbereitungen beim jeweiligen Anbieter.
 
 1. Öffnen Sie in der [SandRun-Konsole](https://sandrun.delino.io) den Bereich **Integrationen** und wählen Sie **Agentenintegration erstellen** aus.
-2. Wählen Sie den **Anbieter** aus, geben Sie einen **Namen** ein und tragen Sie die Zugangsdaten und Einstellungen ein. Wählen Sie **Integration erstellen** aus.
+2. Wählen Sie den **Anbieter** aus, füllen Sie **Name** aus und tragen Sie die Zugangsdaten und Einstellungen ein. Wählen Sie **Integration erstellen** aus.
 3. Öffnen Sie **Runner-Profile** und wählen Sie **Runner-Profil erstellen** aus. Legen Sie als **Workload-Typ** die Option **Agentensitzung** fest und wählen Sie unter **Agentenintegration** die Integration aus. Verwenden Sie ein Image mit den [Tools für diesen Anbieter](/de/guide/sandrun/images).
 4. Starten Sie beim Anbieter eine Sitzung. Auf der Seite **Anfragen** wird eine Anfrage vom Typ **Agentensitzung** angezeigt.
 
-SandRun nimmt Sitzungen nur an, solange die Integration über ein Runner-Profil verfügt und die OwnSand-Verbindung **Aktiv** ist. Wenn eine Integration mehrere Profile hat, werden alle Sitzungen dem ältesten Profil zugewiesen. Um unterschiedliche Größen oder Systeme zu verwenden, erstellen Sie für jede Variante eine eigene Umgebung, einen eigenen Pool oder einen eigenen Outpost mit jeweils einer eigenen Integration.
+SandRun nimmt Sitzungen nur an, solange die Integration über ein Runner-Profil verfügt und die OwnSand-Verknüpfung **Aktiv** ist. Wenn eine Integration mehrere Profile hat, werden alle Sitzungen dem ältesten Profil zugewiesen. Um unterschiedliche Größen oder Systeme zu verwenden, erstellen Sie für jede Variante eine eigene Umgebung, einen eigenen Pool oder einen eigenen Outpost mit jeweils einer eigenen Integration.
 
 ## Claude Code
 
@@ -45,7 +45,7 @@ So bereiten Sie Claude Code vor:
 
 1. Ein Inhaber der Claude-Organisation öffnet die [Seite für Cloud-Umgebungen](https://claude.ai/admin-settings/cloud-environments) und aktiviert **Selbst gehostete Umgebungen zulassen**.
 2. Wählen Sie unter **Selbst gehostete Umgebungen** die Option **Neu** aus und geben Sie einen Namen ein.
-3. Wählen Sie **Umgebungsschlüssel kopieren** aus. Claude zeigt den Schlüssel nur einmal an. Der Schlüssel läuft 365 Tage nach seiner Erstellung ab.
+3. Wählen Sie **Umgebungsschlüssel kopieren** aus. Claude zeigt den Schlüssel nur einmal an. Der Schlüssel läuft 365 Tage nach dem Erstellen ab.
 
 Erstellen Sie in SandRun eine Integration mit Claude Code als Anbieter und dem **Umgebungsschlüssel**.
 
@@ -61,13 +61,13 @@ git config --system user.email "noreply@anthropic.com"
 **Einschränkungen.**
 
 - Claude Code unterstützt keine Windows-Gastsysteme.
-- Eine Sitzungsanfrage ist 15 Minuten lang gültig. Wenn in dieser Zeit kein Runner bereitsteht, endet die Anfrage mit dem Ergebnis **Abgelaufen** und Claude Code sendet eine neue Anfrage. Legen Sie eine **Anzahl vorgewärmter Runner** oder eine hohe Priorität fest, wenn dies häufig vorkommt.
+- Eine Sitzungsanfrage ist 15 Minuten lang gültig. Wenn in dieser Zeit kein Runner bereitsteht, endet die Anfrage mit dem Ergebnis **Abgelaufen** und Claude Code sendet eine neue Anfrage. Wenn dies häufig vorkommt, legen Sie eine **Anzahl vorgehaltener Sandboxes** oder eine hohe Priorität fest.
 - Nach 30 Minuten ohne Aktivität wird der Runner beendet. Die nächste Nachricht des Benutzers startet einen neuen Runner.
-- Der Runner wird 5 Minuten vor Ablauf der **maximalen TTL** des Profils beendet, damit die Sitzung in einem neuen Runner fortgesetzt werden kann.
+- Der Runner wird 5 Minuten vor dem Erreichen des im Profil unter **Maximale TTL** festgelegten Limits beendet, damit die Sitzung in einem neuen Runner fortgesetzt werden kann.
 
 ## Cursor
 
-In der Dokumentation von Cursor wird für dieses Produkt auch der Name Grok Build verwendet.
+Die Cursor-Dokumentation nennt dieses Produkt auch Grok Build.
 
 So bereiten Sie Cursor vor:
 
@@ -75,11 +75,11 @@ So bereiten Sie Cursor vor:
 2. Erstellen Sie ein [Dienstkonto](https://cursor.com/docs/account/enterprise/service-accounts) und einen API-Schlüssel dafür. Der Schlüssel benötigt die Berechtigung zum Ausführen von Cloud-Agenten. Benutzerschlüssel und persönliche Schlüssel funktionieren nicht.
 3. Wählen Sie einen Namen für den Pool, beispielsweise `sandrun-linux`. Verwenden Sie einen Pool ohne fest zugeordnetes Repository, den Cursor als Any-Repo-Pool bezeichnet. Wenn der Pool noch nicht existiert, erstellt ihn der erste Worker. Um ihn vorab zu registrieren, verwenden Sie die Cloud Agents API.
 
-Erstellen Sie in SandRun eine Integration mit Cursor als Anbieter, dem **API-Schlüssel des Dienstkontos** und dem **Namen des selbst gehosteten Cursor-Pools**.
+Erstellen Sie in SandRun eine Integration mit Cursor als Anbieter und füllen Sie die Felder **API-Schlüssel des Dienstkontos** und **Name des selbst gehosteten Cursor-Pools** aus.
 
 Um eine Sitzung zu starten, wählen Sie den Pool in der Cloud Agents-Web-App aus. Fügen Sie in Slack der Nachricht an den Agenten `pool=<pool-name>` hinzu. Wenn ein Administrator den Zugriff auf den Pool auf eine Liste von Benutzern beschränkt hat, fügen Sie das Dienstkonto von SandRun dieser Liste hinzu.
 
-**Repositorys.** Der Agent startet im Home-Verzeichnis ohne Repository. SandRun aktiviert das automatische Klonen von Cursor nicht. Der Agent muss das Repository selbst klonen. Daher muss das Image für private Repositorys Git-Zugangsdaten bereitstellen. Sie können im Image unter `~/.cursor/rules` eine Cursor-Regel mit Anweisungen zum Klonen hinterlegen.
+**Repositorys.** Der Agent startet im Home-Verzeichnis ohne Repository. SandRun aktiviert das automatische Klonen von Cursor nicht. Der Agent muss das Repository selbst klonen, daher muss das Image für private Repositorys Git-Zugangsdaten bereitstellen. Sie können im Image unter `~/.cursor/rules` eine Cursor-Regel mit Anweisungen zum Klonen hinterlegen.
 
 **Einschränkungen.**
 
@@ -95,9 +95,9 @@ So bereiten Sie Devin vor:
 2. Kopieren Sie das Outpost-Token. Devin zeigt es nur einmal an.
 3. Erstellen Sie einen Dienstbenutzer mit der Berechtigung **Schreibzugriff auf Outposts** und ein API-Token für diesen Benutzer. SandRun verwendet dieses Token, um die Sitzungen zu empfangen.
 
-Erstellen Sie in SandRun eine Integration mit Devin als Anbieter, dem **API-Token**, dem **Outpost-Token** und dem **Namen des Devin-Outposts**.
+Erstellen Sie in SandRun eine Integration mit Devin als Anbieter und füllen Sie die Felder **API-Token**, **Outpost-Token** und **Name des Devin-Outposts** aus.
 
-Um eine Sitzung zu starten, öffnen Sie in einer neuen Sitzung **Konfiguration** und dann **Virtuelle Umgebung** und wählen Sie den Outpost aus. Verwenden Sie in Slack `!outpost <name>`. Der Outpost muss ein gemeinsam genutzter Outpost sein.
+Um eine Sitzung zu starten, öffnen Sie in einer neuen Sitzung **Konfiguration** und dann **Virtuelle Umgebung** und wählen Sie den Outpost aus. Verwenden Sie in Slack `!outpost <name>`. Der Outpost muss gemeinsam genutzt sein.
 
 **Repositorys.** Devin verwendet das Verzeichnis `repos` im Home-Verzeichnis und klont fehlende Repositorys. Klonen Sie große Repositorys in einem Linux-Image nach `/root/repos` oder in einem macOS-Image nach `/var/root/repos`, um den Start zu beschleunigen. Für private Repositorys muss das Image Git-Zugangsdaten bereitstellen.
 

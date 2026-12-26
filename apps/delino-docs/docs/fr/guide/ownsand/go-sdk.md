@@ -1,6 +1,6 @@
 # SDK Go
 
-Le SDK Go offre à un programme Go les mêmes fonctionnalités que la CLI : il crée des bacs à sable, exécute des commandes, copie des fichiers et consulte les informations sur les appareils et les instantanés. Il est distribué sous licence Apache 2.0.
+Avec le SDK Go, un programme Go peut faire la même chose que la CLI : créer des bacs à sable, exécuter des commandes, copier des fichiers et consulter les appareils et les instantanés. Il est distribué sous licence Apache 2.0.
 
 Un SDK TypeScript est disponible dans le dépôt de code source, mais il n’est pas publié sur npm dans cette version.
 
@@ -34,7 +34,7 @@ Sans options, le client lit la clé API dans `OWNSAND_API_KEY` et l’identifian
 | `HTTPClient`     | Client du SDK                   | Votre propre `*http.Client`                                                             |
 | `BaseURL`        | `https://ownsand.api.delino.io` | Adresse de l’API OwnSand                                                                |
 
-Un client peut être utilisé simultanément par plusieurs goroutines en toute sécurité. Créez-en un seul pour votre programme.
+Un client peut être utilisé de manière concurrente sans risque. Créez un client pour votre programme.
 
 Le SDK ne lit pas `OWNSAND_TRANSPORT`. Seule la CLI le fait.
 
@@ -137,7 +137,7 @@ Le programme affiche `hello` et l’architecture du bac à sable.
 
 - Appelez `WaitStable` avant d’utiliser le bac à sable. La méthode se termine lorsque le bac à sable est en cours d’exécution, en pause, en échec ou supprimé. Elle n’impose aucun délai maximal : utilisez donc un contexte avec une échéance.
 - Si vous omettez `MaxTTL` ou lui attribuez la valeur 0, le bac à sable n’a [aucune durée de vie maximale](/fr/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` est toujours obligatoire.
-- Comparez toujours l’état à `SANDBOX_STATE_RUNNING`. L’échec d’un bac à sable ne constitue pas une erreur pour `WaitStable`.
+- Comparez toujours l’état à `SANDBOX_STATE_RUNNING`. `WaitStable` ne renvoie pas d’erreur lorsqu’un bac à sable est en échec.
 - `client.Sandbox("", sandboxID)` renvoie une référence à un bac à sable existant.
 - `Pause`, `Resume`, `Snapshot`, `Get` et `Delete` sont des méthodes de cette référence.
 - `Close` ferme la connexion à l’appareil. Cette méthode ne supprime pas le bac à sable et n’arrête pas les commandes.
@@ -219,8 +219,8 @@ default:
 ```
 
 - `validate.IsValidationError(err)` du package `github.com/delinoio/mono/go/ownsand/validate` renvoie true si un paramètre est incorrect. Dans ce cas, le SDK n’a envoyé aucune requête.
-- Après une erreur `DataPathError`, ne relancez pas une commande sans vérification préalable. Si `OutcomeUnknown` vaut true, le SDK ne peut pas déterminer si la commande s’est terminée.
-- La rubrique [Dépannage](/fr/guide/ownsand/troubleshooting) explique les messages.
+- Après une erreur `DataPathError`, vérifiez ce qui s’est passé avant de relancer une commande. Si `OutcomeUnknown` vaut true, le SDK ne peut pas déterminer si la commande s’est terminée.
+- La page [Dépannage](/fr/guide/ownsand/troubleshooting) explique les messages.
 
 ## Étapes suivantes
 

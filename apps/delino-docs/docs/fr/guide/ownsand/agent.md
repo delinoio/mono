@@ -36,7 +36,7 @@ Les options sont décrites dans les pages [Appareils macOS](/fr/guide/ownsand/ma
 
 ### status
 
-La commande `status` lit les fichiers locaux et fonctionne donc même lorsque le service n’est pas en cours d’exécution. La ligne `Connection` indique la date et l’heure des données affichées. Voici un exemple de sortie sur un appareil Linux :
+La commande `status` lit les fichiers locaux et fonctionne donc même lorsque le service n’est pas en cours d’exécution. La ligne `Connection` indique quand ses données ont été enregistrées. Voici un exemple de sortie sur un appareil Linux :
 
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
@@ -57,7 +57,7 @@ La page [Dépannage](/fr/guide/ownsand/troubleshooting#device-checks) explique c
 
 ## Variables d’environnement {#environment-variables}
 
-Définissez les variables lors de l’exécution de `service install`. La commande copie les variables dont la valeur n’est pas vide dans la définition du service. Après toute modification ultérieure, exécutez à nouveau `service install` et redémarrez le service. Sous Windows, un service déjà installé empêche une deuxième exécution de `service install` : supprimez donc d’abord le service.
+Définissez les variables lors de l’exécution de `service install`. La commande copie dans la définition du service toutes les variables qui ont une valeur. Après toute modification ultérieure, exécutez à nouveau `service install` et redémarrez le service. Sous Windows, un service déjà installé empêche une deuxième exécution de `service install` : supprimez donc d’abord le service.
 
 | Variable                             | Valeur par défaut                                                            | Signification                                                                   |
 | ------------------------------------ | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -83,7 +83,7 @@ Vous n’avez pas besoin de modifier les quatre dernières variables. La valeur 
 | Journal de l’agent | Journal systemd                             | `/Library/Logs/ownsand-agent.log`                      | `agent.log` dans les données de l’agent |
 | Service            | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | Service `ownsand-agent`                 |
 
-Les données de l’agent comprennent la clé de l’appareil, les disques des bacs à sable, les instantanés et les images de base. Seul root, ou `SYSTEM` et les administrateurs sous Windows, peuvent les lire. Ne sauvegardez pas `identity.json` pour le restaurer sur une autre machine : deux machines ne peuvent pas utiliser la même identité d’appareil.
+Les données de l’agent comprennent la clé de l’appareil, les disques des bacs à sable, les instantanés et les images de base. Seul root, ou `SYSTEM` et les administrateurs sous Windows, peuvent les lire. Ne sauvegardez pas `identity.json` pour le restaurer sur une autre machine : deux machines ne peuvent pas partager une même identité d’appareil.
 
 Le journal est au format JSON. Il ne contient ni commandes, ni sorties de commandes, ni contenus de fichiers, ni informations d’authentification.
 

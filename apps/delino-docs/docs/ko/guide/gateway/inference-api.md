@@ -1,20 +1,20 @@
 # 추론 API
 
-게이트웨이는 자체 주소에서 각 제공업체의 네이티브 HTTP API 요청을 받습니다. 이 페이지에서는 작업, 헤더, 상태 코드 및 제한 사항을 설명합니다.
+게이트웨이는 자체 주소에서 각 제공업체의 네이티브 HTTP API 요청을 받습니다. 이 페이지에서는 작업, 헤더, 상태 코드, 제한 사항을 설명합니다.
 
 ## 인증
 
-다음 위치 중 한 곳에 가상 키를 정확히 하나만 보내세요.
+다음 위치 중 한 곳에 가상 키를 하나만 보내세요.
 
 - `Authorization: Bearer <virtual-key>`
 - `X-Api-Key: <virtual-key>`(Anthropic 클라이언트용)
 - `X-Goog-Api-Key: <virtual-key>`(Gemini 클라이언트용)
 
-서로 다른 인증 정보가 두 개인 요청에는 상태 코드 401이 반환됩니다. 0.3.0보다 높은 버전에서는 같은 키를 두 헤더에 넣을 수 있습니다. 게이트웨이는 Gemini 클라이언트의 `key` 쿼리 매개변수도 허용합니다. 프록시가 URL을 로그에 기록할 수 있으므로 이 매개변수는 사용하지 마세요. 게이트웨이는 제공업체에 요청을 보내기 전에 이 매개변수를 제거합니다.
+서로 다른 자격 증명 두 개를 보낸 요청은 상태 코드 401을 받습니다. 0.3.0보다 높은 버전에서는 같은 키를 두 헤더에 넣을 수 있습니다. 게이트웨이는 Gemini 클라이언트의 `key` 쿼리 매개변수도 허용합니다. 프록시가 URL을 로그에 기록할 수 있으므로 이 매개변수는 사용하지 마세요. 게이트웨이는 제공업체에 요청을 보내기 전에 이 매개변수를 제거합니다.
 
 ## 작업 {#operations}
 
-제공업체의 `Operations`에서 해당 작업을 허용해야 합니다. 아래 표의 경로를 사용하세요. 기본적으로 실제 제공업체는 `/v1/chat/completions`만 허용합니다.
+제공업체는 `Operations`에서 작업을 허용해야 합니다. 다음 표의 경로를 사용하세요. 기본적으로 실제 제공업체는 `/v1/chat/completions`만 허용합니다.
 
 | 그룹              | 메서드 및 경로                                                                                                                |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -31,32 +31,32 @@
 | OpenRouter 동영상 | `POST /api/v1/videos`, `GET /api/v1/videos/models`, `GET /api/v1/videos/{id}`, `GET /api/v1/videos/{id}/content`              |
 | 기타              | `POST /v1/rerank`, `POST /v1/moderations`, `POST /v1/ocr`, `POST /v1/search`                                                  |
 
-Gemini 메서드는 `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent`, `batchEmbedContents` 및 `predict`입니다.
+Gemini 메서드는 `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent`, `batchEmbedContents`, `predict`입니다.
 
 게이트웨이는 요청을 네이티브 형식 그대로 전달합니다. 제공업체의 문서에서 해당 작업을 지원하는지 확인하세요. 게이트웨이는 각 형식의 최상위 필드를 인식합니다. 알 수 없는 필드, 알 수 없는 쿼리 매개변수 또는 중복 필드가 있으면 상태 코드 400으로 요청을 거부하므로, 제공업체가 최근에 출시한 기능은 작동하지 않을 수 있습니다. Anthropic 작업에서는 `beta=true` 쿼리 매개변수를 허용합니다.
 
 ## 모델 선택 {#model}
 
-- `model` 필드에 별칭을 보내세요. Gemini의 경우 URL에 별칭을 지정합니다. 예: `/v1beta/models/<alias>:generateContent`.
-- 워크스페이스에 `DefaultAlias`가 설정되어 있으면 다음 경로에서 모델을 지정하지 않아도 됩니다. `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` 및 `/v1/audio/speech`. 기본 별칭이 없으면 요청에 상태 코드 400이 반환됩니다.
-- 모델을 지정하지 않는 작업은 기본 별칭의 라우트를 사용합니다. `GET /v1/models`, 파일 및 배치 작업이 이에 해당합니다. 이러한 작업을 사용하기 전에 [워크스페이스 구성](/ko/guide/gateway/configuration#settings)에서 `DefaultAlias`를 설정하세요.
+- `model` 필드에 별칭을 보내세요. Gemini에서는 별칭이 URL에 들어갑니다. 예: `/v1beta/models/<alias>:generateContent`.
+- 워크스페이스에 `DefaultAlias`가 있으면 `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages`, `/v1/audio/speech` 경로에서는 모델을 지정하지 않아도 됩니다. 기본 별칭이 없으면 요청은 상태 코드 400을 받습니다.
+- 모델을 지정하지 않는 작업은 기본 별칭의 라우트를 사용합니다. `GET /v1/models`, 파일, 배치 작업이 이에 해당합니다. 이러한 작업을 사용하기 전에 [워크스페이스 구성](/ko/guide/gateway/configuration#settings)에서 `DefaultAlias`를 설정하세요.
 - `GET /v1/models`는 기본 별칭에 연결된 제공업체의 모델 목록을 반환합니다. 별칭 목록은 반환하지 않습니다.
 
-Gemini 요청 본문에도 모델을 지정하는 경우 `models/<alias>` 형식이어야 합니다. 게이트웨이는 `embedContent`, `batchEmbedContents`의 항목 및 `countTokens`의 `generateContentRequest`에서만 이 필드를 허용합니다.
+Gemini 요청 본문에도 모델을 지정하는 경우 `models/<alias>` 형식이어야 합니다. 게이트웨이는 `embedContent`, `batchEmbedContents`의 항목, `countTokens`의 `generateContentRequest`에서만 이 필드를 허용합니다.
 
 ## 요청 헤더 {#request-headers}
 
-| 헤더                        | 의미                                                                                                                           |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `Idempotency-Key`           | 논리적 요청을 한 번만 실행합니다. [멱등성](#idempotency)을 참조하세요.                                                         |
-| `X-Delino-Gateway-Session`  | 세션 ID입니다. 게이트웨이는 해당 [세션](/ko/guide/gateway/routing#sessions)을 마지막으로 처리한 제공업체 키를 우선 사용합니다. |
-| `X-Delino-Gateway-Task`     | [라우팅 규칙](/ko/guide/gateway/routing#rules)에 사용할 작업 이름입니다.                                                       |
-| `X-Delino-Gateway-Tags`     | 사용량에 지정할 텍스트 레이블의 JSON 객체입니다. 최대 4096바이트입니다.                                                        |
-| `X-Delino-Gateway-Customer` | 고객 ID입니다. 키 정책에 [`TrustedCustomer`](/ko/guide/gateway/policies#customers)가 있어야 합니다.                            |
-| `X-Delino-Gateway-Priority` | [대기열](/ko/guide/gateway/policies#queue)의 우선순위 등급입니다.                                                              |
-| `X-Delino-Gateway-Run`      | [실행 ID](/ko/guide/gateway/agent-runs)입니다.                                                                                 |
+| 헤더                        | 의미                                                                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `Idempotency-Key`           | 논리적 요청을 한 번만 실행합니다. [멱등성](#idempotency)을 참고하세요.                                                       |
+| `X-Delino-Gateway-Session`  | 세션 ID입니다. 게이트웨이는 이 [세션](/ko/guide/gateway/routing#sessions)을 마지막으로 처리한 제공업체 키를 우선 사용합니다. |
+| `X-Delino-Gateway-Task`     | [라우팅 규칙](/ko/guide/gateway/routing#rules)에 사용할 작업 이름입니다.                                                     |
+| `X-Delino-Gateway-Tags`     | 사용량에 지정할 텍스트 레이블의 JSON 객체입니다. 최대 4096바이트입니다.                                                      |
+| `X-Delino-Gateway-Customer` | 고객 ID입니다. 키 정책에 [`TrustedCustomer`](/ko/guide/gateway/policies#customers)가 있어야 합니다.                          |
+| `X-Delino-Gateway-Priority` | [대기열](/ko/guide/gateway/policies#queue)의 우선순위 등급입니다.                                                            |
+| `X-Delino-Gateway-Run`      | [실행 ID](/ko/guide/gateway/agent-runs)입니다.                                                                               |
 
-게이트웨이는 제공업체에 `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` 및 `OpenAI-Beta` 헤더와 게이트웨이 자체 인증 정보만 보냅니다. 쿠키와 그 밖의 모든 헤더는 제거합니다. 두 가지 [제공업체 필드](/ko/guide/gateway/providers#fields)는 예외입니다. `SessionHeader`는 세션의 가명 식별자를, `ForwardUserAgent`는 클라이언트의 `User-Agent`를 전송합니다.
+게이트웨이는 제공업체에 `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta`, `OpenAI-Beta` 헤더와 게이트웨이 자체 자격 증명만 보냅니다. 쿠키와 그 밖의 모든 헤더는 제거합니다. 두 가지 [제공업체 필드](/ko/guide/gateway/providers#fields)는 예외입니다. `SessionHeader`는 세션의 가명 식별자를, `ForwardUserAgent`는 클라이언트의 `User-Agent`를 전송합니다.
 
 ## 응답 헤더
 
@@ -64,7 +64,7 @@ Gemini 요청 본문에도 모델을 지정하는 경우 `models/<alias>` 형식
 | ---------------------------- | ----------------------------------------------------------------------------------------------- |
 | `X-Request-ID`               | 게이트웨이의 요청 ID입니다.                                                                     |
 | `X-Delino-Gateway-Code`      | 오류 코드입니다. 게이트웨이에서 오류가 발생한 경우에만 포함됩니다.                              |
-| `X-Delino-Gateway-Retryable` | 중복 작업의 위험 없이 나중에 동일한 요청이 성공할 수 있으면 `true`입니다.                       |
+| `X-Delino-Gateway-Retryable` | 중복 작업의 위험 없이 나중에 같은 요청이 성공할 수 있으면 `true`입니다.                         |
 | `X-Delino-Gateway-Cache`     | 결과 캐시에서 응답을 가져온 경우 `hit`입니다.                                                   |
 | `Retry-After`                | 첫 번째 라우트를 다시 사용할 수 있을 때까지 남은 시간(초) 또는 제공업체가 보낸 대기 시간입니다. |
 
@@ -87,14 +87,14 @@ Gemini 요청 본문에도 모델을 지정하는 경우 `models/<alias>` 형식
 
 | 상태          | 코드                          | 재시도 가능 여부 | 원인                                                                                                             |
 | ------------- | ----------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
-| 400           | `invalid_request`             | 아니요           | 알 수 없는 경로, 필드 또는 쿼리 매개변수가 있거나, JSON이 잘못되었거나, 모델과 기본 별칭이 모두 없습니다.        |
-| 401           | `authentication`              | 아니요           | 가상 키가 누락되었거나, 알 수 없거나, 만료되었거나, 취소되었습니다. 또는 실행이 잘못되었거나 중지되었습니다.     |
+| 400           | `invalid_request`             | 아니요           | 알 수 없는 경로, 필드, 쿼리 매개변수가 있거나, JSON이 잘못되었거나, 모델과 기본 별칭이 모두 없습니다.            |
+| 401           | `authentication`              | 아니요           | 가상 키가 없거나, 알 수 없거나, 만료 또는 폐기되었습니다. 또는 실행이 잘못되었거나 중지되었습니다.               |
 | 402           | `budget_exhausted`            | 아니요           | 예산, 요청 한도 또는 토큰 한도를 모두 소진했습니다.                                                              |
-| 403           | `permission_denied`           | 아니요           | 콘텐츠 또는 도구 규칙이 요청을 차단했거나, 키 소유자가 액세스 권한을 잃었거나, 헤더가 허용되지 않습니다.         |
+| 403           | `permission_denied`           | 아니요           | 콘텐츠 또는 도구 규칙이 요청을 차단했거나, 키 소유자가 접근 권한을 잃었거나, 헤더가 허용되지 않습니다.           |
 | 403           | `policy_denied`               | 아니요           | 콘텐츠 또는 도구 규칙이 응답을 차단했습니다.                                                                     |
-| 404           | `resource_unavailable`        | 아니요           | 파일, 배치, 동영상 또는 응답이 알 수 없거나 만료되었거나 다른 키에 속합니다.                                     |
+| 404           | `resource_unavailable`        | 아니요           | 알 수 없거나 만료된 파일, 배치, 동영상, 응답이거나 다른 키에 속합니다.                                           |
 | 409           | `idempotency_conflict`        | 아니요           | 다른 요청에 사용한 `Idempotency-Key`입니다.                                                                      |
-| 409           | `unavailable`, `uncertain`    | 아니요           | 이 `Idempotency-Key`를 사용한 요청이 종료되었으며 결과를 사용할 수 없습니다.                                     |
+| 409           | `unavailable`, `uncertain`    | 아니요           | 이 `Idempotency-Key`를 사용한 요청이 끝났으며 결과를 사용할 수 없습니다.                                         |
 | 413           | `payload_too_large`           | 아니요           | 요청 본문이 64 MiB를 초과합니다.                                                                                 |
 | 422           | `no_eligible_route`           | 아니요           | 요청을 처리할 수 있는 라우트가 없습니다. [시뮬레이션](/ko/guide/gateway/routing#simulate)으로 이유를 확인하세요. |
 | 429           | `rate_limit`                  | 예               | 게이트웨이 또는 제공업체의 분당 요청 수나 토큰 수 한도에 도달했습니다.                                           |
@@ -114,28 +114,28 @@ Gemini 요청 본문에도 모델을 지정하는 경우 `models/<alias>` 형식
 
 ## 멱등성 {#idempotency}
 
-각 논리적 요청에 고유한 `Idempotency-Key`를 보내세요. 그러면 게이트웨이는 제공업체에 해당 요청을 한 번만 보냅니다.
+논리적 요청마다 고유한 `Idempotency-Key`를 보내세요. 그러면 게이트웨이는 제공업체에 그 요청을 한 번만 보냅니다.
 
-| 동일한 키를 사용하는 두 번째 요청             | 응답                                                                                                       |
+| 같은 키를 사용하는 두 번째 요청               | 응답                                                                                                       |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| 첫 번째 요청이 진행 중인 경우                 | 202와 함께 `{"status":"pending","request_id":"<id>"}` 반환                                                 |
-| 첫 번째 요청이 종료된 경우                    | 409 `unavailable`. [결과 캐시](/ko/guide/gateway/configuration#cache)를 사용하면 저장된 응답을 반환합니다. |
+| 첫 번째 요청이 진행 중인 경우                 | 202와 `{"status":"pending","request_id":"<id>"}`                                                           |
+| 첫 번째 요청이 끝난 경우                      | 409 `unavailable`. [결과 캐시](/ko/guide/gateway/configuration#cache)를 사용하면 저장된 응답을 반환합니다. |
 | 첫 번째 요청으로 배치 또는 동영상을 만든 경우 | 배치 또는 동영상의 ID                                                                                      |
 | 첫 번째 요청의 결과가 불확실한 경우           | 409 `uncertain`                                                                                            |
 | 요청이 다른 경우                              | 409 `idempotency_conflict`                                                                                 |
 
-충돌이 발생한 경우를 제외하면 두 번째 응답의 `X-Request-ID`는 첫 번째 요청의 ID입니다. 게이트웨이는 요청 종료 후 24시간 동안 키를 보관합니다. 결과가 불확실한 요청의 키는 [요청을 정산](/ko/guide/gateway/usage#settle)할 때까지 보관합니다. 제공업체가 거부한 호출에도 키가 적용되므로 새로 시도할 때는 새 키를 사용하세요.
+충돌이 발생한 경우를 제외하면 두 번째 응답의 `X-Request-ID`는 첫 번째 요청의 ID입니다. 게이트웨이는 요청이 끝난 후 24시간 동안 키를 보관합니다. 결과가 불확실한 요청의 키는 [요청을 정산](/ko/guide/gateway/usage#settle)할 때까지 보관합니다. 제공업체가 거부한 호출에도 키가 적용되므로 새로 시도할 때는 새 키를 사용하세요.
 
 ## 파일, 배치, 동영상 및 저장된 응답 {#resources}
 
-이러한 객체는 제공업체가 저장합니다. 게이트웨이는 제공업체의 ID를 자체 ID로 대체하며, 동일한 가상 키를 사용하는 요청에서만 해당 ID를 허용합니다.
+이 객체는 제공업체가 저장합니다. 게이트웨이는 제공업체의 ID를 자체 ID로 바꾸며, 같은 가상 키로 보낸 요청에서만 그 ID를 받아들입니다.
 
-- `previous_response_id` 및 `input_file_id`와 같은 필드에서도 게이트웨이가 반환한 ID를 사용하세요.
-- 이후의 모든 요청은 동일한 제공업체 계정으로 전송됩니다. 해당 제공업체 키와 라우트를 계속 사용할 수 있도록 유지하세요.
-- 게이트웨이는 제공업체가 삭제한 객체를 복구할 수 없습니다. 워크스페이스 구성의 `ResourceSeconds`로 액세스 가능 시간을 단축할 수 있습니다.
-- 목록에는 해당 가상 키에 속한 객체만 표시됩니다. 빈 페이지에도 `"has_more": true`가 표시될 수 있습니다. 이 경우 해당 페이지의 `last_id`를 사용하여 계속 조회하세요.
-- 제공업체의 벡터 저장소, 대화 또는 컨테이너를 사용하는 요청은 상태 코드 404로 거부됩니다.
-- 게이트웨이는 OpenRouter에서 동영상을 취소할 수 없습니다. `video.cancel`은 취소 요청을 기록하기만 하며, 제공업체는 여전히 요금을 청구할 수 있습니다.
+- `previous_response_id`, `input_file_id` 같은 필드에서도 게이트웨이가 반환한 ID를 사용하세요.
+- 이후의 모든 요청은 같은 제공업체 계정으로 전송됩니다. 이 제공업체 키와 라우트를 계속 사용할 수 있게 두세요.
+- 게이트웨이는 제공업체가 삭제한 객체를 복구할 수 없습니다. 워크스페이스 구성의 `ResourceSeconds`로 접근할 수 있는 시간을 줄일 수 있습니다.
+- 목록에는 해당 가상 키에 속한 객체만 표시됩니다. 빈 페이지에도 `"has_more": true`가 표시될 수 있습니다. 이때는 그 페이지의 `last_id`로 이어서 조회하세요.
+- 제공업체의 벡터 저장소, 대화, 컨테이너를 사용하는 요청은 상태 코드 404로 거부됩니다.
+- 게이트웨이는 OpenRouter에서 동영상을 취소할 수 없습니다. `video.cancel`은 요청을 기록만 하며, 제공업체는 여전히 요금을 청구할 수 있습니다.
 
 ## 제한 사항 {#limits}
 
@@ -149,11 +149,11 @@ Gemini 요청 본문에도 모델을 지정하는 경우 `models/<alias>` 형식
 | 모든 시도를 포함한 요청 1건의 처리 시간 | 120초. [`TimeoutSeconds`](/ko/guide/gateway/configuration#settings)로 변경할 수 있습니다. |
 | 압축된 요청 본문(`Content-Encoding`)    | 지원하지 않음                                                                             |
 
-스트림과 Realtime 세션도 제한 시간에 도달하면 종료됩니다. 에이전트 응답이 오래 걸리는 경우 워크스페이스**와** 해당 별칭의 각 라우트에서 `TimeoutSeconds`를 늘리세요. 별도의 값이 설정되지 않은 라우트에서는 워크스페이스에서 더 긴 시간을 허용하더라도 각 시도가 120초 후에 종료됩니다.
+스트림과 Realtime 세션도 제한 시간에 도달하면 종료됩니다. 에이전트 응답이 오래 걸리면 워크스페이스**와** 별칭의 각 라우트에서 `TimeoutSeconds`를 늘리세요. 값을 따로 설정하지 않은 라우트에서는 워크스페이스가 더 긴 시간을 허용하더라도 각 시도가 120초 후에 종료됩니다.
 
 ## Realtime
 
-`/v1/realtime?model=<alias>`에 WebSocket 연결을 여세요. `openai-insecure-api-key.<virtual-key>` 하위 프로토콜을 사용하는 브라우저 클라이언트도 지원됩니다. 라우트에는 `streaming` 기능과 실제 제공업체가 필요합니다. 게이트웨이는 세션을 다른 제공업체로 이전하지 않습니다.
+`/v1/realtime?model=<alias>`에 WebSocket 연결을 엽니다. `openai-insecure-api-key.<virtual-key>` 하위 프로토콜을 사용하는 브라우저 클라이언트도 지원됩니다. 라우트에는 `streaming` 기능과 실제 제공업체가 필요합니다. 게이트웨이는 세션을 다른 제공업체로 이전하지 않습니다.
 
 ## 다음 단계
 

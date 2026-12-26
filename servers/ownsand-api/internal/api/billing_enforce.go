@@ -37,7 +37,7 @@ const billingEnforceOrgParallel = 4
 // (docs/servers-ownsand-api-foundation.md#suspension-and-resume). On the
 // lease holder it pauses every RUNNING sandbox of a SUSPENDED organization
 // through the PauseSandbox path and marks it as paused by billing, and after
-// delino-accounts confirmed the recovery (ALLOWED) it resumes only the
+// Delino Accounts confirmed the recovery (ALLOWED) it resumes only the
 // marked sandboxes that are still PAUSED. The mark is durable billing pause
 // ownership: it stays after the resume and while the sandbox is RUNNING,
 // until a caller's PauseSandbox takes the ownership or the sandbox ends (see

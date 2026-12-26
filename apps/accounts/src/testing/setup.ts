@@ -10,7 +10,7 @@ configure({
   // Workaround: wait up to 5 s instead of 1 s in findBy* and waitFor. Many
   // tests render 200-row lists in happy-dom, and on a busy CI runner the
   // first rows or a notice after them appeared after more than 1 s. Scope:
-  // every test file of delino-accounts; a passing wait still ends as soon as
+  // every test file of Delino Accounts; a passing wait still ends as soon as
   // its condition is true, and testTimeout in rstest.config.ts stays the
   // limit of a whole test. A wait that is expected to fail takes the full
   // 5 s ("a failed setup restores the browser stubs and propagates the

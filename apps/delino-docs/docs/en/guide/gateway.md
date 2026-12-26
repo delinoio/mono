@@ -6,62 +6,62 @@ Delino Gateway is a self-hosted AI gateway. Your applications send model request
 
 ## Who it is for
 
-- **Application developers** call one endpoint with the SDK of OpenAI, Anthropic or Gemini. They do not handle provider credentials.
-- **Platform teams** change the model, the provider or the credential behind a name, without a change to the applications.
-- **Budget owners** set limits for a workspace, a customer, a key or an agent run, and see the cost of each request.
-- **Subscribers** use several of their own AI subscriptions through one model name, and see what is left in each one.
+- **Application developers** call one endpoint with the OpenAI, Anthropic or Gemini SDK. They never handle provider credentials.
+- **Platform teams** change the model, the provider or the credential behind a name, without changing the applications.
+- **Budget owners** set limits for a workspace, a customer, a key or an agent run, and see what each request costs.
+- **Subscribers** use several of their own AI subscriptions through one model name, and see how much of each one is left.
 
 ## How it works
 
 One executable, `delino-gateway`, contains the server, the web console and the command-line tool. It keeps its state in PostgreSQL.
 
-1. An application sends a request with a virtual key and the name of an alias.
+1. An application sends a request with a virtual key and an alias name.
 2. The gateway checks the key, the policies and the budgets.
-3. It selects a route of the alias, and sends the request to the provider in its original format.
+3. It selects one of the alias's routes and sends the request to the provider in its original format.
 4. If the provider fails before the response starts, the gateway can try the next route.
-5. The gateway returns the response, and records the attempts, the tokens and the cost. It does not store the prompt or the response, unless you turn on the result cache.
+5. The gateway returns the response and records the attempts, tokens and cost. It does not store the prompt or the response unless you turn on the result cache.
 
-The gateway forwards the native request format of the provider. It does not convert an OpenAI request into an Anthropic or Gemini request.
+The gateway forwards requests in the provider's native format. It does not convert an OpenAI request into an Anthropic or Gemini request.
 
 ## Concepts
 
-| Concept          | Meaning                                                                                                       |
-| ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| **Installation** | One database with its installation key. One or more gateway processes use it.                                 |
-| **Organization** | The top level for access. It contains teams.                                                                  |
-| **Team**         | A group of people with roles. It contains workspaces.                                                         |
-| **Workspace**    | The unit of configuration. Providers, aliases, keys, policies and usage belong to one workspace.              |
-| **Provider**     | An upstream API endpoint and the API paths that you permit. A mock provider needs no account and has no cost. |
-| **Provider key** | The credential of an upstream account. It stays in the gateway.                                               |
-| **Alias**        | The model name that applications send. It has one or more routes.                                             |
-| **Route**        | One provider, one provider key and one upstream model, with its price and features.                           |
-| **Pool**         | Several provider accounts of one person. A route can use a pool instead of one provider key.                  |
-| **Virtual key**  | The token that an application uses for inference. It works in one workspace.                                  |
-| **Policy**       | Access rules, limits and content rules for a workspace, a virtual key or a customer.                          |
-| **Run**          | One agent execution. Requests with its ID share its limits, and you can stop it.                              |
+| Concept          | Meaning                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Installation** | One database with its installation key. One or more gateway processes use it.                                |
+| **Organization** | The top level of access control. It contains teams.                                                          |
+| **Team**         | A group of people with roles. It contains workspaces.                                                        |
+| **Workspace**    | The unit of configuration. Providers, aliases, keys, policies and usage each belong to one workspace.        |
+| **Provider**     | An upstream API endpoint and the API paths that you allow. A mock provider needs no account and has no cost. |
+| **Provider key** | The credential for an upstream account. It stays in the gateway.                                             |
+| **Alias**        | The model name that applications send. It has one or more routes.                                            |
+| **Route**        | One provider, one provider key and one upstream model, with the model's price and features.                  |
+| **Pool**         | Several provider accounts that belong to one person. A route can use a pool instead of one provider key.     |
+| **Virtual key**  | The token that an application uses for inference. It works in one workspace.                                 |
+| **Policy**       | Access rules, limits and content rules for a workspace, a virtual key or a customer.                         |
+| **Run**          | One agent execution. Requests with its ID share its limits, and you can stop it.                             |
 
 An inference token and a management token are different. A virtual key cannot change the configuration. A personal session or a service account cannot send inference requests.
 
 ## Supported platforms
 
-- The releases contain Linux executables for `amd64` and `arm64`, and a container image for both architectures.
-- For other systems, [build the gateway from the source](/guide/gateway/installation#build).
+- Each release contains Linux executables for `amd64` and `arm64` and a container image for both architectures.
+- For other systems, [build the gateway from source](/guide/gateway/installation#build).
 - The gateway needs a PostgreSQL database.
 
 ## Current limits
 
-- The installation stores its state in one encrypted database row. All write operations wait for each other. The time of each operation increases with the retained data. Test with your own load and retention before you use the gateway in production.
-- `GET /v1/models` returns the list of one provider, not the list of your aliases.
+- The installation stores its state in one encrypted database row. Write operations run one at a time, and each one takes longer as the retained data grows. Test with your own load and retention before you use the gateway in production.
+- `GET /v1/models` returns one provider's model list, not your aliases.
 - A mock provider does not support Realtime connections.
-- After three consecutive failures, the gateway stops the use of a model. It uses the model again only after a successful health probe, and the probes are off by default. See [Health and recovery](/guide/gateway/routing#health).
-- There is no compatibility guarantee for earlier versions.
+- After three consecutive failures, the gateway stops using a model. It uses the model again only after a successful health probe, and the probes are off by default. See [Health and recovery](/guide/gateway/routing#health).
+- Compatibility with earlier versions is not guaranteed.
 
 ## Find a page for your task
 
 Set up the gateway:
 
 - [Install the gateway](/guide/gateway/installation), or use [Docker Compose](/guide/gateway/docker-compose)
-- [Quickstart](/guide/gateway/quickstart): from an empty database to the first request, without a provider account
+- [Quickstart](/guide/gateway/quickstart): from an empty database to your first request, with no provider account
 - [Providers and keys](/guide/gateway/providers): connect a real provider
 - [Aliases and routing](/guide/gateway/routing): prices, fallback, health and routing rules
 - [Pools of your own accounts](/guide/gateway/account-pools): several subscriptions behind one alias
@@ -73,7 +73,7 @@ Give access and set limits:
 - [Users and access](/guide/gateway/access)
 - [Agent runs](/guide/gateway/agent-runs)
 
-Use and examine it:
+Use and monitor it:
 
 - [Connect an application](/guide/gateway/applications), or a coding agent such as Claude Code, Codex or OpenCode
 - [Inference API](/guide/gateway/inference-api)

@@ -35,14 +35,14 @@ curl http://127.0.0.1:8080/v1/chat/completions \
   -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
 ```
 
-이 헤더가 없는 요청은 실행에 속하지 않습니다. 에이전트가 지정된 실행에서만 작업할 수 있도록 하려면 `RunID`가 설정된 [임시 키](/ko/guide/gateway/virtual-keys#ephemeral)를 에이전트에 제공합니다.
+이 헤더가 없는 요청은 실행에 속하지 않습니다. 에이전트가 자기 실행 안에서만 작업하게 하려면 `RunID`를 지정한 [임시 키](/ko/guide/gateway/virtual-keys#ephemeral)를 주세요.
 
 ```bash
 printf '%s\n' "{\"KeyID\":\"<virtual-key-id>\",\"RunID\":\"$run_id\",\"ExpiresAt\":\"2027-01-15T04:00:00Z\"}" |
   delino-gateway rpc key.derive --input - --json
 ```
 
-이 키는 해당 실행의 헤더가 있을 때만 작동합니다. 헤더가 없으면 요청에 상태 코드 401이 반환됩니다.
+이 키는 해당 실행의 헤더가 있을 때만 작동합니다. 헤더가 없으면 요청은 상태 코드 401을 받습니다.
 
 ## 도구 호출 기록
 
@@ -61,7 +61,7 @@ printf '%s\n' '{
 
 - `RequestID`는 실행에 속한 요청의 `X-Request-ID`입니다.
 - `Outcome`은 `success`, `failed` 또는 `blocked`입니다. `blocked`인 경우 호출을 차단한 `Rule`도 함께 보냅니다.
-- 각 요청에서 동일한 호출 ID는 한 번만 보고할 수 있습니다.
+- 같은 호출 ID는 요청마다 한 번만 보고할 수 있습니다.
 - 인수나 결과 데이터는 보내지 마세요. 게이트웨이에는 이를 위한 필드가 없습니다.
 
 ## 트레이스 확인
@@ -80,7 +80,7 @@ printf '%s\n' '{
 3. 에이전트 프로세스가 종료되었는지 확인합니다. 게이트웨이는 이를 확인할 수 없습니다.
 4. **종료 확인**을 선택하거나 `run.confirm`을 사용합니다. 그러면 실행에 **종료 확인됨**이 표시됩니다.
 
-중지한 실행은 다시 시작할 수 없습니다. 결과의 `NotificationFailures`에 실행이 포함되어 있으면 해당 실행의 웹훅이 등록되지 않은 것이므로 런타임을 직접 중지해야 합니다. 취소된 요청에도 비용이 발생할 수 있습니다. [비용이 확정되지 않은 요청 정산](/ko/guide/gateway/usage#settle)을 참고하세요.
+중지한 실행은 다시 시작할 수 없습니다. 결과의 `NotificationFailures`에 실행이 있으면 그 실행의 웹훅이 등록되지 않은 것이므로 런타임을 직접 중지해야 합니다. 취소된 요청에도 비용이 발생할 수 있습니다. [비용이 불확실한 요청 정산](/ko/guide/gateway/usage#settle)을 참고하세요.
 
 ## 다음 단계
 

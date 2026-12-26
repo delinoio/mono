@@ -6,7 +6,7 @@ Une organisation regroupe des appareils, des bacs à sable, des instantanés, de
 
 | Action                                                                                     | Propriétaire | Administrateur | Membre | Clé API |
 | ------------------------------------------------------------------------------------------ | ------------ | -------------- | ------ | ------- |
-| Créer, utiliser, suspendre et supprimer des bacs à sable                                   | Oui          | Oui            | Oui    | Oui     |
+| Créer, utiliser, mettre en pause et supprimer des bacs à sable                             | Oui          | Oui            | Oui    | Oui     |
 | Créer, exporter et supprimer des instantanés et des modèles                                | Oui          | Oui            | Oui    | Oui     |
 | Consulter les appareils et la politique de gestion des versions de l’agent                 | Oui          | Oui            | Oui    | Oui     |
 | Consulter l’état de la facturation                                                         | Oui          | Oui            | Oui    | Oui     |
@@ -26,11 +26,11 @@ Les bacs à sable, les instantanés et les modèles appartiennent à l’organis
 ## Inviter un membre {#invite}
 
 1. Dans la console, ouvrez **Membres**.
-2. Dans **Invitations**, sélectionnez **Inviter une personne**, choisissez le rôle, puis sélectionnez **Créer un lien**.
+2. Dans **Invitations**, sélectionnez **Inviter quelqu’un**, choisissez le rôle, puis sélectionnez **Créer le lien**.
 3. Copiez le lien et envoyez-le à la personne. La console ne l’affiche qu’une seule fois.
 4. La personne ouvre le lien, se connecte et sélectionne **Accepter l’invitation**.
 
-Un lien est à usage unique et reste valide pendant 7 jours. OwnSand n’envoie pas d’e-mail et ne vérifie pas l’identité de la personne qui utilise le lien. Envoyez-le donc par un canal privé. Pour l’annuler, sélectionnez **Révoquer** dans la liste des invitations en attente.
+Un lien ne fonctionne qu’une seule fois et expire au bout de 7 jours. OwnSand n’envoie pas d’e-mail et ne vérifie pas qui utilise le lien. Envoyez-le donc par un canal privé. Pour l’annuler, sélectionnez **Révoquer** dans la liste des invitations en attente.
 
 ## Modifier le rôle d’un membre ou le retirer {#members}
 
@@ -45,14 +45,14 @@ Lorsque vous retirez un membre :
 
 ## Clés API {#api-keys}
 
-Les programmes, les tâches d’intégration continue et l’interface en ligne de commande utilisent une clé API. Une clé appartient à l’organisation, et non à une personne. Elle permet d’utiliser les appareils, les bacs à sable, les instantanés et les modèles. Elle ne permet pas de gérer les membres, les appareils ni les autres clés.
+Les programmes, les tâches CI et la CLI utilisent une clé API. Une clé appartient à l’organisation, et non à une personne. Elle permet d’utiliser les appareils, les bacs à sable, les instantanés et les modèles. Elle ne permet pas de gérer les membres, les appareils ni les autres clés.
 
 1. Dans la console, ouvrez **Clés API**, puis sélectionnez **Créer une clé API**.
 2. Saisissez un nom qui indique quel programme utilise la clé, puis sélectionnez **Créer la clé**.
 3. Copiez la clé. Elle commence par `osk_`. La console ne l’affiche qu’une seule fois.
 4. Enregistrez-la dans le gestionnaire de secrets du programme et fournissez-la via la variable `OWNSAND_API_KEY`.
 
-Une clé n’a pas de date d’expiration et ses autorisations ne peuvent pas être restreintes. Utilisez une clé par programme pour pouvoir en remplacer une sans avoir à remplacer les autres.
+Une clé n’expire pas et ses autorisations ne peuvent pas être restreintes. Utilisez une clé distincte pour chaque programme, afin de pouvoir en remplacer une sans affecter les autres programmes.
 
 Pour remplacer une clé :
 
@@ -74,7 +74,7 @@ Vous ne pouvez pas restaurer une clé révoquée.
 
 Le nouveau propriétaire doit déjà être membre de l’organisation. Dans **Zone de danger**, choisissez le membre dans **Nouveau propriétaire**, puis sélectionnez **Transférer**. Vous devenez administrateur.
 
-**Avertissement :** Le transfert dissocie le compte de facturation. L’organisation reste bloquée jusqu’à ce que le nouveau propriétaire associe un compte de facturation. Si aucun compte n’est associé au bout de 3 jours, OwnSand suspend les bacs à sable en cours d’exécution.
+**Avertissement :** Le transfert de la propriété dissocie le compte de facturation. L’organisation reste bloquée jusqu’à ce que le nouveau propriétaire associe un compte de facturation. Si aucun compte n’est associé au bout de 3 jours, OwnSand met en pause les bacs à sable en cours d’exécution.
 
 ### Supprimer l’organisation
 

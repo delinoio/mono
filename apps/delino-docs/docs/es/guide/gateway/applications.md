@@ -10,9 +10,9 @@ Una aplicación necesita tres valores: la dirección de la puerta de enlace, una
 | Anthropic                | `https://gateway.example.org`    | Clave virtual como clave de API | Nombre del alias |
 | Google Gen AI            | `https://gateway.example.org`    | Clave virtual como clave de API | Nombre del alias |
 
-El formato de la solicitud debe ser el formato nativo del proveedor al que apunta el alias. La puerta de enlace no convierte formatos. Para el SDK de Anthropic, usa un alias con rutas a un proveedor que admita `/v1/messages`. Para el SDK de Google, usa un alias con rutas a un proveedor que admita las operaciones de Gemini.
+La solicitud debe usar el formato nativo del proveedor al que apunta el alias. La puerta de enlace no convierte formatos. Para el SDK de Anthropic, use un alias con rutas a un proveedor que admita `/v1/messages`. Para el SDK de Google, use un alias con rutas a un proveedor que admita las operaciones de Gemini.
 
-Guarda la clave virtual en tu gestor de secretos y proporciónala como variable de entorno. No la incluyas en el código de una aplicación web o móvil.
+Guarde la clave virtual en su gestor de secretos y proporciónela como variable de entorno. No la incluya en el código de una aplicación de navegador o móvil.
 
 ## SDK de OpenAI
 
@@ -93,9 +93,9 @@ print(response.text)
 
 ## Conectar un agente de programación {#coding-agents}
 
-`delino-gateway setup` configura Claude Code, Codex u OpenCode 2 para un alias. Funciona en Linux y macOS y requiere una versión posterior a la 0.3.0. Las versiones publicadas solo contienen ejecutables para Linux, así que en macOS debes [compilar el comando a partir del código fuente](/es/guide/gateway/installation#build).
+`delino-gateway setup` configura Claude Code, Codex u OpenCode 2 para un alias. Funciona en Linux y macOS y requiere una versión posterior a la 0.3.0. Las versiones publicadas solo contienen ejecutables para Linux, así que en macOS debe [compilar el comando a partir del código fuente](/es/guide/gateway/installation#build).
 
-1. Prepara el alias. Su proveedor debe permitir la operación del cliente y sus rutas necesitan las características `streaming`, `tools` y `reasoning`:
+1. Prepare el alias. Su proveedor debe permitir la operación del cliente y sus rutas necesitan las características `streaming`, `tools` y `reasoning`:
 
    | Cliente     | Argumento     | Operación              | Archivo que cambia                  |
    | ----------- | ------------- | ---------------------- | ----------------------------------- |
@@ -103,47 +103,47 @@ print(response.text)
    | Codex       | `codex`       | `/v1/responses`        | `~/.codex/config.toml`              |
    | OpenCode 2  | `opencode`    | `/v1/chat/completions` | `~/.config/opencode/opencode.jsonc` |
 
-2. [Guarda un inicio de sesión](/es/guide/gateway/cli#saved-login). Después, revisa los cambios y aplícalos:
+2. [Guarde un inicio de sesión](/es/guide/gateway/cli#saved-login). Después, revise los cambios y aplíquelos:
 
    ```bash
    delino-gateway setup claude-code --model coding --issue-key --dry-run
    delino-gateway setup claude-code --model coding --issue-key
    ```
 
-3. Reinicia las sesiones del cliente que estén en ejecución.
+3. Reinicie las sesiones del cliente que estén en ejecución.
 
-El comando solo cambia los ajustes de tu usuario y conserva los demás ajustes y una copia de seguridad. `--issue-key` emite una clave virtual con el nombre del cliente y del equipo, y la escribe en un archivo privado que solo tú puedes leer. Para usar una clave que ya tienes, define `DELINO_GATEWAY_KEY` o pasa la clave al comando mediante una tubería.
+El comando solo cambia los ajustes de su usuario y conserva los demás ajustes y una copia de seguridad. `--issue-key` emite una clave virtual con el nombre del cliente y del equipo, y la escribe en un archivo privado que solo usted puede leer. Para usar una clave que ya tiene, defina `DELINO_GATEWAY_KEY` o pase la clave al comando mediante una tubería.
 
 | Opción               | Significado                                                                                                                                     |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--model <alias>`    | Alias para todo el trabajo del cliente, incluido el que hace en segundo plano.                                                                  |
 | `--context <tokens>` | Tamaño del contexto del alias. Sin esta opción, el cliente usa su propio valor para un modelo desconocido. Claude Code usa un millón de tokens. |
-| `--issue-key`        | Emite una clave virtual con tu inicio de sesión. Si repites el comando, conserva la clave emitida. Necesita los permisos `manage` y `use`.      |
+| `--issue-key`        | Emite una clave virtual con su inicio de sesión. Si repite el comando, se conserva la clave emitida. Necesita los permisos `manage` y `use`.    |
 | `--cloud`            | Usa [Gateway Cloud](/es/guide/gateway/cloud) y su inicio de sesión.                                                                             |
-| `--url <url>`        | Dirección de la puerta de enlace. Con `--issue-key`, el valor predeterminado es el servidor de tu inicio de sesión guardado.                    |
-| `--dry-run`          | Muestra los cambios. El comando no escribe ningún archivo ni emite ninguna clave.                                                               |
-| `--undo`             | Restaura los ajustes anteriores. Un ajuste que hayas cambiado después se conserva.                                                              |
+| `--url <url>`        | Dirección de la puerta de enlace. Con `--issue-key`, el valor predeterminado es el servidor de su inicio de sesión guardado.                    |
+| `--dry-run`          | Muestra los cambios sin escribir ningún archivo ni emitir ninguna clave.                                                                        |
+| `--undo`             | Restaura los ajustes anteriores. Los ajustes que usted haya cambiado después se conservan.                                                      |
 
-Para volver atrás:
+Para deshacer los cambios:
 
 ```bash
 delino-gateway setup claude-code --undo
 ```
 
-- La clave virtual sigue funcionando después de `--undo`. El comando muestra su ID para que puedas [revocarla](/es/guide/gateway/virtual-keys).
-- Las respuestas largas necesitan un [límite de tiempo](/es/guide/gateway/inference-api#limits) mayor. Define `TimeoutSeconds` en el espacio de trabajo y en cada ruta, por ejemplo, con el valor `1800`.
-- Claude Code usa el pensamiento adaptativo (adaptive thinking). Selecciona un modelo compatible.
-- No actives la detección de modelos de un cliente, porque `GET /v1/models` no enumera los alias. Codex solicita esta lista por su cuenta y continúa cuando la puerta de enlace rechaza la solicitud.
-- El comando no cambia un directorio de configuración que esté dentro de un repositorio de Git. Si una variable de tu terminal tiene prioridad sobre los ajustes, por ejemplo `ANTHROPIC_AUTH_TOKEN`, la salida la menciona.
+- La clave virtual sigue funcionando después de `--undo`. El comando muestra su ID para que usted pueda [revocarla](/es/guide/gateway/virtual-keys).
+- Las respuestas largas necesitan un [límite de tiempo](/es/guide/gateway/inference-api#limits) mayor. Defina `TimeoutSeconds` en el espacio de trabajo y en cada ruta, por ejemplo, con el valor `1800`.
+- Claude Code usa el pensamiento adaptativo (adaptive thinking). Seleccione un modelo compatible.
+- No active la detección de modelos de un cliente, porque `GET /v1/models` no enumera los alias. Codex solicita esta lista por su cuenta y continúa cuando la puerta de enlace rechaza la solicitud.
+- El comando no cambia un directorio de configuración que esté dentro de un repositorio de Git. Si una variable de su terminal tiene prioridad sobre los ajustes, por ejemplo `ANTHROPIC_AUTH_TOKEN`, la salida la menciona.
 
-Para que el agente también administre la puerta de enlace, consulta [Operar con un agente de IA](/es/guide/gateway/ai-agents).
+Para que el agente también administre la puerta de enlace, consulte [Operar con un agente de IA](/es/guide/gateway/ai-agents).
 
 ## Transmisión en continuo
 
-Usa la función de transmisión en continuo del SDK. Se deben cumplir dos condiciones:
+Use la función de transmisión en continuo del SDK. Se deben cumplir dos condiciones:
 
 - El proveedor debe admitir la operación.
-- La ruta debe tener la [funcionalidad](/es/guide/gateway/routing#route-fields) `streaming`. Sin ella, la solicitud recibe el estado 422 con el código `no_eligible_route`.
+- La ruta debe tener la [característica](/es/guide/gateway/routing#route-fields) `streaming`. Sin ella, la solicitud recibe el estado 422 con el código `no_eligible_route`.
 
 La misma regla se aplica a `tools`, `structured_outputs`, `images` y `reasoning`.
 
@@ -151,16 +151,16 @@ Si se interrumpe la conexión durante una transmisión, la puerta de enlace no l
 
 ## Reintentos {#retries}
 
-Muchos SDK vuelven a enviar las solicitudes fallidas. La puerta de enlace ya prueba las demás rutas, por lo que los reintentos adicionales pueden multiplicar la carga y el coste. Desactiva los reintentos automáticos del SDK, como en los ejemplos, y decide en función de la respuesta:
+Muchos SDK vuelven a enviar las solicitudes fallidas. La puerta de enlace ya prueba las demás rutas, por lo que los reintentos adicionales pueden multiplicar la carga y el coste. Desactive los reintentos automáticos del SDK, como en los ejemplos, y use la respuesta para decidir:
 
-- Lee `X-Delino-Gateway-Retryable`. Si su valor es `true`, puedes volver a enviar la solicitud. Si la respuesta incluye un encabezado `Retry-After`, espera el tiempo indicado.
-- Si el valor es `false`, no vuelvas a enviar la solicitud. Si recibes el código `uncertain`, es posible que el proveedor ya haya realizado el trabajo.
+- Lea `X-Delino-Gateway-Retryable`. Si su valor es `true`, puede volver a enviar la solicitud. Si la respuesta incluye un encabezado `Retry-After`, espere el tiempo indicado.
+- Si el valor es `false`, no vuelva a enviar la solicitud. Si recibe el código `uncertain`, es posible que el proveedor ya haya realizado el trabajo.
 
-Si necesitas asegurarte de que una solicitud se ejecute una sola vez, envía un encabezado [`Idempotency-Key`](/es/guide/gateway/inference-api#idempotency).
+Si necesita asegurarse de que una solicitud se ejecute una sola vez, envíe un encabezado [`Idempotency-Key`](/es/guide/gateway/inference-api#idempotency).
 
 ## Guardar el ID de la solicitud
 
-Cada respuesta incluye un encabezado `X-Request-ID`. Guárdalo en el registro de tu aplicación. Permite identificar la solicitud en **Solicitudes** en la consola y en `request.get`.
+Cada respuesta incluye un encabezado `X-Request-ID`. Guárdelo en el registro de su aplicación. Con él puede localizar la solicitud en **Solicitudes**, en la consola, y en `request.get`.
 
 ```python
 raw = client.chat.completions.with_raw_response.create(
@@ -172,7 +172,7 @@ print(raw.headers["x-request-id"], raw.parse().choices[0].message.content)
 
 ## Añadir etiquetas de costes {#labels}
 
-Envía un objeto JSON con valores de texto en `X-Delino-Gateway-Tags`. Después podrás [agrupar los costes](/es/guide/gateway/usage#group) por cada etiqueta.
+Envíe un objeto JSON con valores de texto en `X-Delino-Gateway-Tags`. Después podrá [agrupar los costes](/es/guide/gateway/usage#group) por cada etiqueta.
 
 ```python
 response = client.chat.completions.create(
@@ -182,19 +182,19 @@ response = client.chat.completions.create(
 )
 ```
 
-La puerta de enlace almacena las etiquetas junto con los datos de uso. No incluyas datos personales ni secretos en ellas.
+La puerta de enlace almacena las etiquetas junto con los datos de uso. No incluya datos personales ni secretos en ellas.
 
 ## Comparar modelos en el Playground {#playground}
 
 El Playground envía una misma entrada a un máximo de 16 alias y muestra las respuestas, la latencia, los tokens y el coste.
 
-1. Abre **Solicitudes** y, a continuación, la pestaña **Playground**.
-2. Pega el token de una clave virtual. Introduce los alias y la entrada.
-3. Selecciona **Autorizo estas llamadas y los cargos correspondientes** y, a continuación, **Comparar modelos**.
+1. Abra **Solicitudes** y, a continuación, la pestaña **Playground**.
+2. Pegue el token de una clave virtual. Introduzca los alias y la entrada.
+3. Seleccione **Autorizo estas llamadas y cargos** y, a continuación, **Comparar modelos**.
 
 **Advertencia:** El Playground envía solicitudes reales. El proveedor cobra por ellas.
 
 ## Próximos pasos
 
 - La [API de inferencia](/es/guide/gateway/inference-api) enumera las operaciones, los encabezados y los códigos de error.
-- La sección [Solución de problemas](/es/guide/gateway/troubleshooting) te ayuda a resolver los problemas con las solicitudes rechazadas.
+- [Solución de problemas](/es/guide/gateway/troubleshooting) le ayuda con las solicitudes rechazadas.

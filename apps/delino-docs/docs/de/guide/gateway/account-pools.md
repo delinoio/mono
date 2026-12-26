@@ -6,14 +6,14 @@ Die Funktionen auf dieser Seite erfordern eine neuere Version als 0.4.0. Sie fun
 
 ## Regeln für ein Konto {#rules}
 
-Ein Konto in einem Pool muss Ihr eigenes sein. Wenn Sie es verbinden, erklären Sie, dass diese beiden Bedingungen erfüllt sind:
+Ein Konto in einem Pool muss Ihr eigenes sein. Wenn Sie es verbinden, erklären Sie, dass die beiden folgenden Aussagen zutreffen:
 
 - Das Konto gehört Ihnen.
 - Die Bedingungen des Anbieters erlauben Ihnen, das Konto über ein Gateway zu nutzen.
 
-Das Gateway zeichnet den Zeitpunkt und die Person dieser Erklärung auf. Es kann die Erklärung nicht prüfen. Lesen Sie daher zuerst die Bedingungen. Der Anbieter kann seine Regeln ändern oder ein Konto sperren, das sie nicht einhält.
+Das Gateway zeichnet auf, wer diese Erklärung wann abgegeben hat. Es kann sie nicht prüfen, lesen Sie daher zuerst die Bedingungen. Der Anbieter kann seine Regeln ändern oder ein Konto sperren, das sie nicht einhält.
 
-- Nur Ihre eigenen virtuellen Schlüssel und die virtuellen Schlüssel der von Ihnen erstellten Dienstkonten können das Konto nutzen. Niemand sonst kann es nutzen, auch kein Administrator und nicht der Installationsinhaber. Diese Personen können nur den Status sehen und das Konto entfernen.
+- Nur Ihre eigenen virtuellen Schlüssel und die virtuellen Schlüssel der von Ihnen erstellten Dienstkonten können das Konto nutzen. Niemand sonst kann es nutzen, auch kein Administrator und nicht der Eigentümer der Installation. Diese Personen können nur den Status sehen und das Konto entfernen.
 - Das Gateway verwendet nur dokumentierte APIs des Anbieters mit einem API-Schlüssel, den Sie für diesen Zweck erstellen. Es verwendet nie die gespeicherte Anmeldung eines anderen Werkzeugs.
 
 ### Abonnements mit einer Vorlage {#subscriptions}
@@ -61,7 +61,7 @@ Um ein Konto zu verbinden, benötigen Sie nur die Berechtigung `manage_keys`. Di
 
 5. [Verbinden Sie einen Coding-Agenten](/de/guide/gateway/applications#coding-agents) mit dem Alias oder [stellen Sie einen virtuellen Schlüssel aus](/de/guide/gateway/virtual-keys). Stellen Sie den Schlüssel selbst aus: Ein Schlüssel, den eine andere Person für Sie ausgestellt hat, kann Ihre Konten nicht nutzen.
 
-Öffnen Sie in der Konsole **Accounts** und wählen Sie **+ Connect account**. Das Formular bietet die Abonnements an. Verwenden Sie für andere Dienste die CLI. Um einen Alias an den Pool zu binden, wählen Sie im [Aliasformular](/de/guide/gateway/routing#bind) unter **Route to** die Option **Account pool**.
+Öffnen Sie in der Konsole **Konten** und wählen Sie **+ Konto verbinden**. Das Formular bietet nur die Abonnements an. Verwenden Sie für andere Dienste die CLI. Um einen Alias an den Pool zu binden, wählen Sie im [Aliasformular](/de/guide/gateway/routing#bind) unter **Weiterleiten an** die Option **Konto-Pool**.
 
 ### Ergebnis der Prüfung {#result}
 
@@ -101,7 +101,7 @@ Fügen Sie auf einem entfernten Computer `--no-callback` hinzu und geben Sie den
 
 ### Mehrere Konten verbinden {#batch}
 
-`--batch` liest bis zu 64 Konten eines Dienstes aus der Standardeingabe. Der Befehl prüft zuerst alle Zeilen und verbindet dann jedes Konto einzeln.
+`--batch` liest bis zu 64 Konten eines Dienstes aus der Standardeingabe. Der Befehl prüft zuerst alle Zeilen und verbindet dann die Konten einzeln.
 
 ```sh
 delino-gateway account connect opencode-go --pool plans --batch --own-account < <accounts-file>
@@ -118,7 +118,7 @@ Erstellen Sie die Datei an einem geschützten Ort und löschen Sie sie danach.
 
 ## Pool ändern {#pool}
 
-Öffnen Sie in der Konsole **Accounts** und wählen Sie **Edit pool**. Mit der CLI ersetzt `pool.set` den gesamten Pool:
+Öffnen Sie in der Konsole **Konten** und wählen Sie **Pool bearbeiten**. Mit der CLI ersetzt `pool.set` den gesamten Pool:
 
 ```bash
 printf '%s\n' '{
@@ -135,19 +135,19 @@ printf '%s\n' '{
 
 `Strategy` wählt innerhalb einer Stufe das Konto für eine neue Sitzung:
 
-| Strategie                  | Bezeichnung in der Konsole | Zuerst genutztes Konto                                                                                                                                                                         |
-| -------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reset_soonest` (Standard) | **Reset soonest first**    | Das Konto, dessen [Nutzungsfenster](#usage) am frühesten zurückgesetzt wird und noch Kontingent übrig hat. Ein Konto mit einem aufgebrauchten Fenster steht in seiner Stufe an letzter Stelle. |
-| `balanced`                 | **Balanced**               | Das Konto, das am längsten nicht genutzt wurde.                                                                                                                                                |
-| `ordered`                  | **Listed order**           | Das erste Konto in der Liste.                                                                                                                                                                  |
+| Strategie                  | Bezeichnung in der Konsole        | Zuerst genutztes Konto                                                                                                                                                                         |
+| -------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `reset_soonest` (Standard) | **Früheste Zurücksetzung zuerst** | Das Konto, dessen [Nutzungsfenster](#usage) am frühesten zurückgesetzt wird und noch Kontingent übrig hat. Ein Konto mit einem aufgebrauchten Fenster steht in seiner Stufe an letzter Stelle. |
+| `balanced`                 | **Ausgewogen**                    | Das Konto, das am längsten nicht genutzt wurde.                                                                                                                                                |
+| `ordered`                  | **Listenreihenfolge**             | Das erste Konto in der Liste.                                                                                                                                                                  |
 
 Eine bestehende [Sitzung](/de/guide/gateway/routing#sessions) bleibt bei ihrem Konto, solange dieses antworten kann. [Fallback](/de/guide/gateway/routing#fallback) und [gesperrte Schlüssel](/de/guide/gateway/routing#blocked-keys) funktionieren wie bei anderen Routen. Alle API-Formate eines Kontos teilen sich dessen Kontingent und dessen Sperre.
 
-Ein Konto kann mehrere Anbieter haben, einen für jede Basis-URL des Dienstes. Das Gateway verwendet den ersten Anbieter, der das Modell anbietet, den der virtuelle Schlüssel und die Limits erlauben und der fehlerfrei arbeitet. Nach einem Fehler dieses Anbieters kann der nächste Anbieter desselben Kontos die Anfrage beantworten.
+Ein Konto kann mehrere Anbieter haben, einen für jede Basis-URL des Dienstes. Das Gateway verwendet den ersten Anbieter, der das Modell anbietet, den der virtuelle Schlüssel und die Limits erlauben und der als funktionsfähig gilt. Fällt dieser Anbieter aus, kann der nächste Anbieter des Kontos die Anfrage beantworten.
 
 Eine Route mit `Pool` kann auch `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` und Preise haben. Sie kann `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` und `RetentionDays` nicht haben. Ein Alias mit `LocalOnly` kann keinen Pool verwenden.
 
-Ein Alias kann die Pools mehrerer Personen enthalten. Jede Person erreicht nur den eigenen Pool. Nur der Inhaber kann einen Pool erstellen oder ändern. Ein Administrator kann ihn löschen. Wenn Sie [eine Sicherung wiederherstellen](/de/guide/gateway/backup-upgrade#restore), bleiben die Pools anderer Personen in ihrem aktuellen Zustand.
+Ein Alias kann die Pools mehrerer Personen enthalten. Jede Person erreicht nur den eigenen Pool. Nur der Eigentümer kann einen Pool erstellen oder ändern, ein Administrator kann ihn aber löschen. Wenn Sie [eine Sicherung wiederherstellen](/de/guide/gateway/backup-upgrade#restore), bleiben die Pools anderer Personen in ihrem aktuellen Zustand.
 
 ## Tarif und Nutzung ansehen {#usage}
 
@@ -156,7 +156,7 @@ delino-gateway account list
 delino-gateway account status go-1
 ```
 
-In der Konsole zeigt **Accounts** dieselben Daten: die verfügbaren Konten, das nächste Zurücksetzen, die Nutzung jedes Fensters und den Vergleich mit der Tarifgebühr.
+In der Konsole zeigt **Konten** dieselben Daten: die verfügbaren Konten, das nächste Zurücksetzen, die Nutzung jedes Fensters und den Vergleich mit der Tarifgebühr.
 
 | Status              | Bedeutung                                                                                                                                                  |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -228,12 +228,12 @@ delino-gateway account reconnect go-1
 delino-gateway account remove go-1
 ```
 
-- `reconnect` ersetzt den Schlüssel, hebt die Sperre auf und behält den Pool und den Tarif bei. Es gibt dieselben [Möglichkeiten, den Schlüssel zu übergeben](#key-input), außer `--batch`. Wählen Sie in der Konsole **Reconnect**.
+- `reconnect` ersetzt den Schlüssel, hebt die Sperre auf und behält den Pool und den Tarif bei. Es gibt dieselben [Möglichkeiten, den Schlüssel zu übergeben](#key-input), außer `--batch`. Wählen Sie in der Konsole **Neu verbinden**.
 - `remove` löscht den Schlüssel aus dem Gateway und das Konto aus seinen Pools. Beim Anbieter bleibt der Schlüssel gültig. Löschen Sie ihn daher auch dort.
 - Nach einer Passwortwiederherstellung fordert das Gateway Sie auf, jedes Konto erneut zu bestätigen. Verwenden Sie `reconnect` mit `--own-account`.
 
 ## Nächste Schritte
 
-- [Coding-Agenten verbinden](/de/guide/gateway/applications#coding-agents) nutzt den Alias in Claude Code, Codex oder OpenCode.
-- [Mit einem KI-Agenten betreiben](/de/guide/gateway/ai-agents) lässt einen Agenten Konten verbinden, ohne dass er die Schlüssel sieht.
+- [Coding-Agenten verbinden](/de/guide/gateway/applications#coding-agents) zeigt, wie Sie den Alias in Claude Code, Codex oder OpenCode nutzen.
+- [Mit einem KI-Agenten betreiben](/de/guide/gateway/ai-agents) zeigt, wie ein Agent Konten verbindet, ohne die Schlüssel zu sehen.
 - [Fehlerbehebung](/de/guide/gateway/troubleshooting#denied) erklärt, warum ein Konto oder ein Pool eine Anfrage nicht beantwortet hat.

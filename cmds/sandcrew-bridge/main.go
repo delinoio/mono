@@ -26,6 +26,7 @@ import (
 	"syscall"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/bridge"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/gitexclude"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/logfile"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/logging"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/pins"
@@ -116,6 +117,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, configure
 		return bridge.ExitUsage
 	}
 
+	// The exclusion comes before the first file that the bridge writes, so no
+	// bridge file is ever eligible for staging in an enclosing Git worktree.
+	exclusion, err := gitexclude.Ensure(dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "sandcrew-bridge: state directory Git exclusion: %v\n", err)
+		return bridge.ExitUsage
+	}
+
 	// bridge.log and stderr carry the same structured JSON records without
 	// ANSI color: they are machine-read. The records also go through the
 	// OpenTelemetry log bridge (internal/logging).
@@ -132,6 +141,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, configure
 		"bridge_version", version.String(),
 		"protocol_version", fmt.Sprintf("%d.%d", bridge.ProtocolMajor, bridge.ProtocolMinor),
 	)
+	logger.Info("state directory is excluded from Git", "git_exclusion", string(exclusion))
 
 	target, ok := pins.TargetFor(runtime.GOOS, runtime.GOARCH)
 	if !ok {

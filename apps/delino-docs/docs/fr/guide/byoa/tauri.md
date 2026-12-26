@@ -2,7 +2,7 @@
 
 Le plugin Rust `tauri-plugin-byoa` lance la commande `byoa` pour une fenêtre et transmet les messages entre la commande et le contenu web. Le code Rust de votre application définit la politique. Le contenu web ne peut pas la modifier.
 
-Pour créer une première application complète, consultez le [Guide de démarrage rapide](/fr/guide/byoa/quickstart).
+Pour créer une première application complète, consultez le [Démarrage rapide](/fr/guide/byoa/quickstart).
 
 ## Versions
 
@@ -31,7 +31,7 @@ tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.
 ```
 
 - La première compilation télécharge l’intégralité du dépôt `delinoio/mono`, mais Cargo ne compile que le plugin et ses dépendances.
-- `Cargo.lock` enregistre le commit exact. Incluez ce fichier dans un commit.
+- `Cargo.lock` enregistre le commit exact. Versionnez ce fichier avec votre code.
 - Pour utiliser un commit plutôt qu’un tag, remplacez `tag` par `rev = "581f3c9ea380c28d94bb4d3b737602476c54aa40"`. Il s’agit du commit correspondant à `byoa@0.1.0`.
 - La version de la crate est `0.0.0`. Le tag indique quelle version publiée vous utilisez.
 
@@ -199,8 +199,8 @@ Pour une version destinée à la distribution, [livrez `byoa` avec votre applica
 - Chaque connexion dispose de son propre processus `byoa`. Elle appartient à la webview qui l’a ouverte et aucune autre webview ne peut l’utiliser.
 - `ByoaProvider` ouvre une seule connexion et la ferme lorsque React supprime le fournisseur.
 - Une connexion se ferme également lorsque la webview charge une autre page, lorsque sa fenêtre se ferme et lorsque l’application se termine.
-- Lorsqu’une connexion se ferme, `byoa` annule ses exécutions et ses procédures de connexion, arrête les agents et se termine. S’il ne se termine pas dans les 30 secondes, le plugin force son arrêt. Après la fermeture de l’application, `byoa` s’arrête de lui-même dans un délai maximal de 25 secondes.
-- Lorsque `byoa` se termine de manière inattendue, les exécutions en cours échouent et les composants React affichent **BYOA s’est arrêté**. **Vérifier à nouveau** ouvre une nouvelle connexion. BYOA ne relance jamais une exécution de sa propre initiative.
+- Lorsqu’une connexion se ferme, `byoa` annule ses exécutions et ses procédures de connexion, arrête les agents et se termine. S’il ne se termine pas dans les 30 secondes, le plugin force son arrêt. Après la fermeture de l’application, `byoa` s’arrête de lui-même en 25 secondes au maximum.
+- Lorsque `byoa` se termine de manière inattendue, les exécutions en cours échouent et les composants React affichent **BYOA stopped**. **Check again** ouvre une nouvelle connexion. BYOA ne relance jamais une exécution de sa propre initiative.
 
 ## Journaux {#logs}
 

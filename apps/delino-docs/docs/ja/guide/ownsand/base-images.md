@@ -10,7 +10,7 @@
 | macOS    | macOS                 | [`ownsand-agent image build`](/ja/guide/ownsand/macos-devices#macos-base-image)     | デフォルトで 64 GiB                |
 | Windows  | Windows (x64)         | [`ownsand-agent image build`](/ja/guide/ownsand/windows-devices#windows-base-image) | デフォルトで 32 GiB                |
 
-サンドボックスを作成すると、OwnSand は指定したディスクサイズでイメージのコピーを作成します。サンドボックス内のファイルシステムは、このサイズまで拡張されます。サンドボックスのディスクをイメージより小さくすることはできません。
+サンドボックスを作成すると、OwnSand は指定したサイズのディスクにイメージをコピーし、サンドボックス内のファイルシステムはこのサイズまで拡張されます。サンドボックスのディスクをイメージより小さくすることはできません。
 
 ## Linux イメージ {#linux-image}
 
@@ -41,7 +41,7 @@ cmds/ownsand-agent/images/linux/build-image.sh <amd64|arm64> <output-directory> 
 - デバイスのアーキテクチャを指定してください。異なるアーキテクチャ向けのビルドも可能ですが、Docker でエミュレーションが必要になり、ビルドに時間がかかります。
 - カーネルのソースは `~/.cache/ownsand-kernel` に保存され、次回以降のビルドで再利用されます。`OWNSAND_KERNEL_CACHE` で別のディレクトリを指定できます。
 
-小容量イメージに含まれるのは BusyBox のみです。Bash、パッケージマネージャー、共有ライブラリ、TLS 証明書は含まれていません。共有ライブラリを必要とするプログラムは起動できません。ほとんどの作業には、[より大きな Linux イメージ](/ja/guide/ownsand/larger-linux-image)を使用してください。
+小容量イメージに含まれるのは BusyBox のみです。Bash、パッケージマネージャー、共有ライブラリ、TLS 証明書は含まれていません。共有ライブラリを必要とするプログラムは起動できません。ほとんどの作業には、[大容量の Linux イメージ](/ja/guide/ownsand/larger-linux-image)を使用してください。
 
 ### Linux サンドボックスの特徴
 
@@ -70,12 +70,12 @@ macOS または Windows イメージを置き換えるには、`ownsand-agent im
 
 ## 複数のデバイスで同じイメージを使用する
 
-OwnSand は、要求されたベースイメージがあるデバイスを選択しますが、イメージの内容は比較しません。デバイスごとに Linux イメージが異なる場合、サンドボックスはどのイメージで起動することもあります。
+OwnSand は、要求されたベースイメージがあるデバイスを選択しますが、イメージの内容は比較しません。デバイスごとに Linux イメージが異なる場合、サンドボックスはそのどれからでも起動する可能性があります。
 
 - 同じアーキテクチャのすべてのデバイスに、同じ `vmlinux` と `rootfs.ext4` をコピーします。
 - または、準備済みのサンドボックスから[テンプレート](/ja/guide/ownsand/snapshots-and-templates)を作成し、そのスナップショットをエクスポートします。同じオペレーティングシステムとアーキテクチャを使用する他のデバイスは、必要に応じてそのスナップショットをダウンロードします。
 
 ## 次のステップ
 
-- [より大きな Linux イメージ](/ja/guide/ownsand/larger-linux-image)：Linux ディストリビューションからイメージをビルドします。
+- [大容量の Linux イメージ](/ja/guide/ownsand/larger-linux-image)：Linux ディストリビューションからイメージをビルドします。
 - [スナップショットとテンプレート](/ja/guide/ownsand/snapshots-and-templates)：サンドボックスにツールをインストールし、その結果を保存します。

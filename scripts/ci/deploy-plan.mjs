@@ -104,10 +104,6 @@ const cgoPlatforms = new Set([ReleasePlatform.DarwinArm64]);
 // The executable name, which also names the release assets.
 const binaryName = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
-// Commands with a release that are not in `cmds/`. `require_binaries` in
-// release-binaries.sh has the same list.
-const ossReleaseDirs = ["oss/byoa/cmd/byoa"];
-
 // GitHub must preserve license asset names so they match SHA256SUMS.
 const licenseAssetName = /^[A-Za-z0-9_+@-]+(?:\.[A-Za-z0-9_+@-]+)*$/;
 
@@ -551,11 +547,9 @@ function deployable(pkg) {
           : ` or use the matching @${rule.root}/ scope and directory name`),
     );
   }
-  const ossRelease =
-    rule.kind === DeployKind.Binary && ossReleaseDirs.includes(pkg.dir);
-  if (!ossRelease && !pkg.dir.startsWith(`${rule.root}/`)) {
+  if (!pkg.dir.startsWith(`${rule.root}/`)) {
     throw new DeployPlanError(
-      `${name}: deploy.target ${deploy.target} is allowed only under ${rule.root}/${rule.kind === DeployKind.Binary ? ` or in ${ossReleaseDirs.join(" or ")}` : ""}`,
+      `${name}: deploy.target ${deploy.target} is allowed only under ${rule.root}/`,
     );
   }
   const needs = deploy.needs ?? [];

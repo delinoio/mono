@@ -28,7 +28,7 @@ const (
 	// LinkCallTimeout bounds one LinkOrganization call of a link attempt.
 	LinkCallTimeout = 15 * time.Second
 	// linkCallGrace is added to LinkCallTimeout for the deadline of the call:
-	// the time that delino-accounts can still need after the client gave up.
+	// the time that Delino Accounts can still need after the client gave up.
 	linkCallGrace = 15 * time.Second
 )
 
@@ -53,7 +53,7 @@ func BeginLinkAttemptTx(ctx context.Context, tx pgx.Tx, orgID, attemptID, billin
 // LinkCallBudget returns how long the LinkOrganization call of an attempt
 // with the persisted call deadline may run when it is dispatched at now: at
 // most LinkCallTimeout, and short enough that the call and the time that
-// delino-accounts can still need after the client gave up end before the
+// Delino Accounts can still need after the client gave up end before the
 // deadline, after which a cleanup may remove the attempt row. A budget of
 // zero or less means the call must not be started: the attempt is too old
 // for a call to end before its row can be removed.
@@ -101,7 +101,7 @@ func (s *Statuses) ReleaseLinkAttempt(ctx context.Context, orgID, attemptID stri
 }
 
 // AbandonLinkAttempt deletes the matching attempt if dispatch did not start
-// or delino-accounts definitively rejected the call.
+// or Delino Accounts definitively rejected the call.
 func (s *Statuses) AbandonLinkAttempt(ctx context.Context, q db.Querier, orgID, attemptID string) error {
 	_, err := q.Exec(ctx, "DELETE FROM billing_pending_unlinks WHERE organization_id = $1 AND link_attempt_id = $2", orgID, attemptID)
 	return err

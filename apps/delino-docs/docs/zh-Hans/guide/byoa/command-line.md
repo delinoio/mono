@@ -1,10 +1,10 @@
 # 命令行
 
-`byoa` 命令可用于查看、登录和运行你计算机上的编程智能体。本页介绍如何在终端中使用该命令。要在应用程序中使用 `byoa`，请参阅 [Tauri 集成](/zh-Hans/guide/byoa/tauri)。
+`byoa` 命令可用于查看、登录和运行您计算机上的编程智能体。本页介绍如何在终端中使用该命令。要在应用程序中使用 `byoa`，请参阅 [Tauri 集成](/zh-Hans/guide/byoa/tauri)。
 
 ## 安装
 
-从[发行版 `byoa@0.1.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0) 下载适用于你所在平台的可执行文件。目前不提供适用于 Homebrew、npm 或其他包管理器的安装包。
+从[发行版 `byoa@0.1.0`](https://github.com/delinoio/mono/releases/tag/byoa%400.1.0) 下载适用于您所在平台的可执行文件。目前不提供适用于 Homebrew、npm 或其他包管理器的安装包。
 
 | 平台              | 文件                     |
 | ----------------- | ------------------------ |
@@ -53,11 +53,11 @@
 
    该命令会输出 `0.1.0`。
 
-在 Windows 上，将文件重命名为 `byoa.exe`，然后将其移至 `PATH` 中的某个目录。macOS 版文件已经过签名和公证。Windows 版文件未签名，因此 Windows 可能会在首次启动前显示警告。
+在 Windows 上，将文件重命名为 `byoa.exe`，然后移至 `PATH` 中的某个目录。macOS 版文件已经过签名和公证。Windows 版文件未签名，因此 Windows 可能会在首次启动前显示警告。
 
 要更新 `byoa`，请用较新发行版的文件替换现有文件。要卸载它，删除该文件即可。`byoa` 不存储任何设置或数据。
 
-## 查看你的智能体
+## 查看您的智能体
 
 ```sh
 byoa status
@@ -97,12 +97,12 @@ byoa login grok
 byoa login antigravity
 ```
 
-- 对于 Codex，该命令会输出登录页面的网址。请在本机上打开该页面并完成登录。使用 `--device-code` 时，该命令会输出登录页面的网址和验证码，你可以在另一台计算机上使用浏览器登录。
+- 对于 Codex，该命令会输出登录页面的网址。请在本机上打开该页面并完成登录。使用 `--device-code` 时，该命令会输出登录页面的网址和验证码，您可以在另一台计算机上使用浏览器登录。
 - 对于 Grok，登录时始终使用验证码。
-- 对于 Antigravity，智能体会打开你的浏览器。该命令也会输出登录页面的网址。
+- 对于 Antigravity，智能体会打开您的浏览器。该命令也会输出登录页面的网址。
 - 对于 Claude Code 和 OpenCode，`byoa` 无法启动登录流程。它会输出智能体自身的登录命令：`claude auth login` 或 `opencode auth login`。
 
-该命令会等待你完成登录，然后输出类似 `Codex is logged in.` 的消息。要停止该命令，请按 Ctrl+C。
+该命令会等待您完成登录，然后输出类似 `Codex is logged in.` 的消息。要停止该命令，请按 Ctrl+C。
 
 要退出 Codex、Grok 或 Antigravity 的登录：
 
@@ -110,7 +110,7 @@ byoa login antigravity
 byoa logout codex
 ```
 
-**警告：** 退出登录会影响已安装的智能体，而不仅仅是 `byoa`。该智能体也会在你的终端和所有其他应用程序中退出登录。
+**警告：** 退出登录会影响已安装的智能体，而不仅仅是 `byoa`。该智能体也会在您的终端和所有其他应用程序中退出登录。
 
 ## 运行提示词 {#run-a-prompt}
 
@@ -169,7 +169,7 @@ Rejected, because the terminal cannot ask. Use --auto-approve to permit actions.
 
 要让智能体无需询问即可执行操作，请添加 `--auto-approve`。
 
-**警告：** 使用 `--auto-approve` 时，智能体可以运行你的用户账号有权运行的任何命令，并更改该账号有权更改的任何文件。对于 Codex，此选项还会关闭 Codex 的沙箱。请仅在不含重要数据的虚拟机或容器中使用此选项。
+**警告：** 使用 `--auto-approve` 时，智能体可以运行您的用户账号有权运行的任何命令，并更改该账号有权更改的任何文件。对于 Codex，此选项还会关闭 Codex 的沙箱。请仅在不含重要数据的虚拟机或容器中使用此选项。
 
 如果运行失败、模型拒绝请求或智能体因达到自身限制而停止，运行将以退出码 1 结束。请参阅[所有退出码](/zh-Hans/guide/byoa/command-reference#exit-codes)。
 

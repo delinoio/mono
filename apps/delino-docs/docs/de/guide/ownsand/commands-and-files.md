@@ -1,6 +1,6 @@
 # Befehle und Dateien
 
-Sie verwenden eine laufende Sandbox über Befehle und Dateioperationen. Diese Seite zeigt, wie das mit der CLI funktioniert. Das [Go SDK](/de/guide/ownsand/go-sdk) bietet dieselben Funktionen. Die Konsole zeigt weder Befehlsausgaben noch Dateien an.
+Sie verwenden eine laufende Sandbox über Befehle und Dateioperationen. Diese Seite zeigt, wie das mit der CLI geht. Mit dem [Go SDK](/de/guide/ownsand/go-sdk) können Sie dasselbe tun. Die Konsole zeigt weder Befehlsausgaben noch Dateien an.
 
 Für die Befehle benötigen Sie einen [API-Schlüssel](/de/guide/ownsand/organizations#api-keys) in `OWNSAND_API_KEY` und die Organisations-ID in `OWNSAND_ORG`.
 
@@ -10,7 +10,7 @@ Für die Befehle benötigen Sie einen [API-Schlüssel](/de/guide/ownsand/organiz
 ownsand sandbox exec <sandbox-id> -- uname -a
 ```
 
-Die Argumente nach `--` geben das Programm und seine Argumente an. Die CLI schreibt die Ausgabe des Befehls in ihre eigene Standardausgabe und Standardfehlerausgabe und beendet sich mit dem Exit-Code des Befehls.
+Alles nach `--` ist das Programm mit seinen Argumenten. Die CLI schreibt die Ausgabe des Befehls in ihre eigene Standardausgabe und Standardfehlerausgabe und beendet sich mit dem Exit-Code des Befehls.
 
 OwnSand startet keine Shell. Um Pipes, Variablen oder mehrere Befehle zu verwenden, starten Sie selbst eine Shell:
 
@@ -36,7 +36,7 @@ ownsand sandbox exec <sandbox-id> -- cmd /c "dir C:\ & whoami"
 
 Geben Sie die Flags vor der Sandbox-ID oder direkt danach an, aber vor `--`.
 
-Ein Wert in `--env` ist für andere Benutzer Ihres Computers sichtbar, die Prozesse auflisten können. Schreiben Sie vertrauliche Daten in eine Datei mit dem Modus `0600` in der Sandbox und lesen Sie die Datei im Befehl ein.
+Andere Benutzer Ihres Computers, die Prozesse auflisten können, sehen die Werte von `--env`. Schreiben Sie vertrauliche Daten in eine Datei mit dem Modus `0600` in der Sandbox und lesen Sie die Datei im Befehl ein.
 
 ### Was einem Befehl zur Verfügung steht
 
@@ -50,7 +50,7 @@ Ein Wert in `--env` ist für andere Benutzer Ihres Computers sichtbar, die Proze
 Der Befehl läuft unabhängig von der Verbindung auf dem Gerät. Wenn die Verbindung abbricht, stellt die CLI sie wieder her und setzt die Ausgabe fort.
 
 - Strg+C beendet nur die CLI. Der Befehl läuft in der Sandbox weiter. Um einen Befehl zu beenden, verwenden Sie `--timeout` oder beenden Sie seinen Prozess mit einem zweiten Befehl.
-- Die CLI kann die Verbindung zu einem früher gestarteten Befehl nicht wieder aufnehmen. Das SDK kann dies.
+- Die CLI kann die Verbindung zu einem früher gestarteten Befehl nicht wieder aufnehmen. Mit dem SDK geht das.
 - Wenn das Zeitlimit abläuft, fordert OwnSand die Prozesse in einer Linux- oder macOS-Sandbox auf, sich zu beenden, und beendet sie 10 Sekunden später zwangsweise. In einer Windows-Sandbox beendet OwnSand sie sofort.
 - Für den Fall eines Verbindungsabbruchs speichert das Gerät jeweils die letzten 8 MiB der Standardausgabe und der Standardfehlerausgabe. Geht mehr verloren, gibt die CLI `warning: output was lost` aus. Schreiben Sie große Ausgaben in eine Datei in der Sandbox und lesen Sie die Datei aus.
 
@@ -117,12 +117,12 @@ Regeln:
 - Das übergeordnete Verzeichnis muss vorhanden sein. Erstellen Sie es zuerst mit einem Befehl.
 - `file write` ersetzt eine vorhandene Datei. Der neue Inhalt wird am Ende in einem Schritt sichtbar, sodass ein Programm nie eine unvollständige Datei liest. Wenn die Übertragung abbricht, bleibt die alte Datei erhalten.
 - `--mode` legt die Berechtigungen als Oktalzahl fest. Der Standardwert ist `0644`. Verwenden Sie für vertrauliche Daten `--mode 0600`. Windows-Sandboxes ignorieren den Modus.
-- `file read` liest nur reguläre Dateien. Die Sandbox erstellt zuerst eine private Kopie der Datei. Dafür benötigt sie genauso viel freien Speicherplatz, wie die Datei belegt, und Sie erhalten immer eine konsistente Version.
+- `file read` liest nur reguläre Dateien. Die Sandbox erstellt zuerst eine private Kopie der Datei. So erhalten Sie immer eine konsistente Version, aber die Sandbox benötigt genauso viel freien Speicherplatz, wie die Datei belegt.
 - `file read --to` ersetzt die lokale Datei erst nach vollständiger Übertragung.
 
 ## Direkte Verbindung und Relay {#transport}
 
-Die CLI versucht zunächst, eine direkte, verschlüsselte Verbindung zum Gerät herzustellen. Wenn die Netzwerke dies nicht innerhalb von etwa 10 Sekunden zulassen, verwendet die CLI das Relay von Delino. Das Relay leitet die Daten weiter und speichert sie nicht, seine Nutzung ist jedoch [kostenpflichtig](/de/guide/accounts-billing/prices).
+Die CLI versucht zunächst, eine direkte, verschlüsselte Verbindung zum Gerät herzustellen. Wenn die Netzwerke dies nicht innerhalb von etwa 10 Sekunden zulassen, verwendet die CLI das Relay von Delino. Das Relay leitet die Daten weiter, ohne sie zu speichern, seine Nutzung ist jedoch [kostenpflichtig](/de/guide/accounts-billing/prices).
 
 Mit `--transport` oder der Variablen `OWNSAND_TRANSPORT` ändern Sie dieses Verhalten:
 

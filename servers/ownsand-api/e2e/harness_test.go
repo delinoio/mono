@@ -78,7 +78,7 @@ type stack struct {
 	// processRuntime is true when the agents use the process runtime, whose
 	// snapshots hold only the files of the sandbox root.
 	processRuntime bool
-	// accounts is the fake delino-accounts API of usage reporting and
+	// accounts is the fake Delino Accounts API of usage reporting and
 	// billing, and billingAccountID the billing account that the
 	// organization is linked to, in which the user is the billing owner.
 	accounts         *accountstest.Server
@@ -826,7 +826,7 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 		)
 	}
 	// Billing: the control plane reports usage to, polls statuses from and
-	// links organizations through a fake delino-accounts. The organization
+	// links organizations through a fake Delino Accounts. The organization
 	// below is linked to a billing account in good standing, so the suite
 	// runs as an organization in good standing.
 	s.accounts = accountstest.New(t, nil)
@@ -920,7 +920,7 @@ func (s *stack) billingClient() ownsandv1connect.BillingServiceClient {
 
 // linkBilling links the organization to the suite's billing account (again)
 // and returns the billing status from the response; a repeated link applies
-// the current status that the fake delino-accounts returns.
+// the current status that the fake Delino Accounts returns.
 func (s *stack) linkBilling(ctx context.Context) *ownsandv1.OrganizationBilling {
 	s.t.Helper()
 	resp, err := s.billingClient().LinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.LinkBillingAccountRequest{OrganizationId: s.orgID, BillingAccountId: s.billingAccountID}))

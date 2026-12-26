@@ -88,7 +88,7 @@ OpenCode에는 로그인이 필요 없는 모델이 있으므로 항상 `ready` 
 
 ## 로그인
 
-`byoa`는 에이전트의 로그인 절차를 시작합니다. 인증 정보는 에이전트가 저장하며 `byoa`는 이를 읽지 않습니다.
+`byoa`는 에이전트의 로그인 절차를 시작합니다. 자격 증명은 에이전트가 저장하며 `byoa`는 이를 읽지 않습니다.
 
 ```sh
 byoa login codex
@@ -149,7 +149,7 @@ Session: 3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10
 byoa run --agent claude-code --session 3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10 "Now fix the first failure"
 ```
 
-`--model`을 추가하지 않으면 실행할 때마다 에이전트의 기본 모델을 사용합니다. 이전 실행의 모델을 사용하지 않습니다.
+`--model`을 추가하지 않으면 이전 실행의 모델이 아니라 에이전트의 기본 모델을 사용합니다.
 
 ### 스크립트에서 사용
 
@@ -175,5 +175,5 @@ Rejected, because the terminal cannot ask. Use --auto-approve to permit actions.
 
 ## 다음 단계
 
-- [지원되는 에이전트](/ko/guide/byoa/agents)에서는 에이전트 간의 차이점을 설명합니다.
+- [지원 에이전트](/ko/guide/byoa/agents)에서는 에이전트 간의 차이점을 설명합니다.
 - [명령어 참조](/ko/guide/byoa/command-reference)에서는 모든 플래그를 확인할 수 있습니다.

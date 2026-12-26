@@ -1,10 +1,10 @@
 # Estilos y texto
 
-Puedes cambiar los colores y el texto de los componentes completos o crear tu propio marcado a partir de componentes sin estilos.
+Puede cambiar los colores y el texto de los componentes completos o crear su propio marcado a partir de componentes sin estilos.
 
 ## Colores y fuentes
 
-`AgentSetup` y `RunView` siguen el modo claro u oscuro del sistema. Define variables CSS en un elemento que los contenga para cambiar su aspecto:
+`AgentSetup` y `RunView` siguen el modo claro u oscuro del sistema. Defina variables CSS en un elemento que los contenga para cambiar su aspecto:
 
 ```css
 :root {
@@ -30,12 +30,12 @@ Puedes cambiar los colores y el texto de los componentes completos o crear tu pr
 | `--byoa-color-success`                                                         | Líneas añadidas en un cambio                                                               |
 | `--byoa-color-warning`                                                         | Borde de una solicitud de permiso                                                          |
 | `--byoa-color-danger`, `--byoa-color-danger-hover`, `--byoa-color-danger-text` | Botón de cierre de sesión, errores y líneas eliminadas                                     |
-| `--byoa-font`, `--byoa-font-mono`                                              | Fuentes. La fuente de texto predeterminada es la de tu aplicación.                         |
+| `--byoa-font`, `--byoa-font-mono`                                              | Fuentes. La fuente de texto predeterminada es la de su aplicación.                         |
 | `--byoa-radius`                                                                | Radio de las esquinas del contenedor exterior. El valor predeterminado es `12px`.          |
 
-Para definir un color para el modo claro y otro para el oscuro, indica ambos valores: `--byoa-color-surface: light-dark(#fff, #111)`.
+Para definir un color para el modo claro y otro para el oscuro, indique ambos valores: `--byoa-color-surface: light-dark(#fff, #111)`.
 
-Todas las reglas del paquete están en la capa de cascada `byoa`. Las reglas de tu aplicación que no están en ninguna capa tienen prioridad sin necesidad de usar `!important`. Si tu aplicación usa capas, define el orden:
+Todas las reglas del paquete están en la capa de cascada `byoa`. Las reglas de su aplicación que no están en ninguna capa tienen prioridad sin necesidad de usar `!important`. Si su aplicación usa capas, defina el orden:
 
 ```css
 @layer byoa, app;
@@ -43,7 +43,7 @@ Todas las reglas del paquete están en la capa de cascada `byoa`. Las reglas de 
 
 ## Texto {#text}
 
-El texto de los componentes está en inglés. Pasa `messages` a `ByoaProvider` para sustituirlo en su totalidad o en parte. Algunas entradas son funciones:
+El texto de los componentes está en inglés. Pase `messages` a `ByoaProvider` para sustituirlo en su totalidad o en parte. Algunas entradas son funciones:
 
 ```tsx
 import {
@@ -82,13 +82,13 @@ export function GermanSetup() {
 }
 ```
 
-El tipo `Messages` de TypeScript enumera todas las entradas. Mantén el objeto `messages` fuera del componente.
+El tipo `Messages` de TypeScript enumera todas las entradas. Mantenga el objeto `messages` fuera del componente.
 
-Las etiquetas de las opciones de permiso, como **Permitir una vez**, no están en `messages`. Proceden de `byoa` o del agente. Para traducirlas, renderiza las opciones por tu cuenta y elige un texto según el valor de `option.kind`: `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` o `REJECT_ALWAYS`. Conserva la etiqueta original de `ALLOW_ALWAYS`, ya que puede describir lo que se permite.
+Las etiquetas de las opciones de permiso, como **Allow once**, no están en `messages`. Proceden de `byoa` o del agente. Para traducirlas, renderice las opciones por su cuenta y elija un texto según el valor de `option.kind`: `ALLOW_ONCE`, `ALLOW_ALWAYS`, `REJECT_ONCE` o `REJECT_ALWAYS`. Conserve la etiqueta original de `ALLOW_ALWAYS`, ya que puede describir lo que se permite.
 
 ## Componentes sin estilos
 
-Los grupos `Agent`, `Login`, `Setup` y `Run` incluyen pequeños componentes con el comportamiento y los atributos de accesibilidad, pero sin estilos. Cada componente renderiza un solo elemento. No necesitas `styles.css` para usarlos.
+Los grupos `Agent`, `Login`, `Setup` y `Run` incluyen pequeños componentes con el comportamiento y los atributos de accesibilidad, pero sin estilos. Cada componente renderiza un solo elemento. Usted no necesita `styles.css` para usarlos.
 
 ```tsx
 import { Agent, Login, Setup, useAgents } from "@delino/byoa-react";
@@ -143,21 +143,21 @@ Un componente no renderiza nada cuando no tiene ninguna función en el estado ac
 
 | Componente                                                      | Finalidad                                                                                                             |
 | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `Agent.List`                                                    | El grupo de botones de opción, con `value` y `onValueChange`. Asígnale un nombre.                                     |
+| `Agent.List`                                                    | El grupo de botones de opción, con `value` y `onValueChange`. Asígnele un nombre.                                     |
 | `Agent.Root`                                                    | Un agente. Los componentes de `Agent`, `Login` y `Setup` que contiene usan este agente.                               |
 | `Agent.Radio`, `Agent.Name`, `Agent.Status`                     | La selección, el nombre y el estado del agente.                                                                       |
 | `Login.Trigger`                                                 | Inicia el proceso de inicio de sesión. La propiedad `method` permite elegir un método.                                |
 | `Login.Hint`, `Login.DeviceCode`                                | Lo que debe hacer el usuario en ese momento y el código.                                                              |
 | `Login.OpenPage`, `Login.CopyCode`, `Login.Cancel`              | Los controles de un inicio de sesión en curso.                                                                        |
 | `Login.LoginError`                                              | El error del último inicio o cierre de sesión.                                                                        |
-| `Login.Logout`, `Login.LogoutHint`                              | El cierre de sesión. Muestra la indicación antes de que el usuario pueda pulsar el botón.                             |
+| `Login.Logout`, `Login.LogoutHint`                              | El cierre de sesión. Muestre la indicación antes de que el usuario pueda pulsar el botón.                             |
 | `Login.CopyButton`                                              | Copia el valor de la propiedad `text`.                                                                                |
-| `Setup.InstallGuide`                                            | Contiene el siguiente comando que se debe ejecutar en un terminal: instalar, actualizar o iniciar sesión.             |
+| `Setup.InstallGuide`                                            | Contiene el siguiente comando que se debe ejecutar en una terminal: instalar, actualizar o iniciar sesión.            |
 | `Setup.Hint`, `Setup.Command`, `Setup.CopyCommand`              | Las partes de la guía.                                                                                                |
 | `Setup.Refresh`                                                 | Vuelve a consultar los agentes.                                                                                       |
 | `Setup.useCommandProblem()`                                     | El título, el texto y el comando para un problema del propio `byoa`.                                                  |
 | `Run.Root`                                                      | Contiene una ejecución. Requiere la propiedad `run`.                                                                  |
-| `Run.Output`                                                    | Renderiza cada elemento con la función que le pasas como hijo.                                                        |
+| `Run.Output`                                                    | Renderiza cada elemento con la función que usted le pasa como hijo.                                                   |
 | `Run.Diff`                                                      | Un cambio en formato unificado. Cada línea tiene el atributo `data-line`: `added`, `removed`, `position` o `context`. |
 | `Run.Permission`, `Run.PermissionTitle`, `Run.PermissionOption` | Una solicitud de permiso, su título y una de sus opciones.                                                            |
 | `Run.Status`, `Run.Detail`, `Run.Cancel`                        | El estado, la explicación de una ejecución finalizada y el control para detenerla.                                    |
@@ -186,11 +186,11 @@ export const StopButton = () => (
 );
 ```
 
-Tus propiedades tienen prioridad. Tu controlador de eventos se ejecuta primero. Si llama a `preventDefault()`, el componente no realiza su propia acción.
+Las propiedades que usted define tienen prioridad y su controlador de eventos se ejecuta primero. Si este llama a `preventDefault()`, el componente no realiza su propia acción.
 
 ### Aplicar estilos según el estado
 
-Los componentes tienen el atributo `data-state` para que puedas usar selectores CSS:
+Los componentes tienen el atributo `data-state` para que usted pueda usar selectores CSS:
 
 | Componentes                                                        | Valores de `data-state`                                                                                                     |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
@@ -202,5 +202,5 @@ Los componentes tienen el atributo `data-state` para que puedas usar selectores 
 
 ## Siguientes pasos
 
-- [Hooks de React](/es/guide/byoa/react-hooks) proporciona el mismo estado en forma de valores simples.
+- [Hooks de React](/es/guide/byoa/react-hooks) proporcionan el mismo estado en forma de valores simples.
 - [Ejecuciones y permisos](/es/guide/byoa/runs) describe lo que debe mostrar una solicitud de permiso.

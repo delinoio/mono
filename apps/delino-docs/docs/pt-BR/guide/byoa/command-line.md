@@ -104,13 +104,13 @@ byoa login antigravity
 
 O comando aguarda até que você conclua o login e, em seguida, exibe, por exemplo, `Codex is logged in.` Para interrompê-lo, pressione Ctrl+C.
 
-Para sair do Codex, Grok ou Antigravity:
+Para fazer logout do Codex, Grok ou Antigravity:
 
 ```sh
 byoa logout codex
 ```
 
-**Aviso:** Ao sair, você encerra a sessão do agente instalado, não apenas no `byoa`. A sessão do agente também é encerrada no terminal e em todos os outros aplicativos.
+**Aviso:** O logout vale para o agente instalado, não apenas para o `byoa`. A sessão do agente também é encerrada no terminal e em todos os outros aplicativos.
 
 ## Execute um prompt {#run-a-prompt}
 
@@ -149,7 +149,7 @@ Informe o ID da sessão da execução anterior. Use o mesmo agente e o mesmo dir
 byoa run --agent claude-code --session 3f0c2b1e-7a55-4c1d-9b52-0d5f7f6d9a10 "Now fix the first failure"
 ```
 
-Cada execução usa o modelo padrão do agente, a menos que você adicione `--model`. O modelo da execução anterior não é reutilizado.
+Cada execução usa o modelo padrão do agente, e não o da execução anterior, a menos que você adicione `--model`.
 
 ### Use em um script
 
@@ -169,7 +169,7 @@ Uma execução ainda pode terminar com o código de saída 0 após a rejeição 
 
 Para permitir que o agente aja sem fazer perguntas, adicione `--auto-approve`.
 
-**Aviso:** Com `--auto-approve`, o agente pode executar qualquer comando e alterar qualquer arquivo que sua conta de usuário tenha permissão para executar ou alterar. No caso do Codex, essa opção também desativa a sandbox do Codex. Use-a apenas em uma máquina virtual ou em um contêiner sem dados importantes.
+**Aviso:** Com `--auto-approve`, o agente pode executar qualquer comando e alterar qualquer arquivo que sua conta de usuário tenha permissão para executar ou alterar. No caso do Codex, essa opção também desativa o sandbox do Codex. Use-a apenas em uma máquina virtual ou em um contêiner sem dados importantes.
 
 Uma execução termina com o código de saída 1 quando falha, quando o modelo recusa a solicitação ou quando o agente para ao atingir seu próprio limite. Consulte [todos os códigos de saída](/pt-BR/guide/byoa/command-reference#exit-codes).
 

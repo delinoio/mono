@@ -10,7 +10,7 @@ Une application a besoin de trois valeurs : l’adresse de la passerelle, une cl
 | Anthropic                 | `https://gateway.example.org`    | Clé virtuelle comme clé d’API | Nom de l’alias |
 | Google Gen AI             | `https://gateway.example.org`    | Clé virtuelle comme clé d’API | Nom de l’alias |
 
-Le format de la requête doit être le format natif du fournisseur associé à l’alias. La passerelle ne convertit pas les formats. Pour le SDK Anthropic, utilisez un alias dont les routes mènent à un fournisseur qui autorise `/v1/messages`. Pour le SDK Google, utilisez un alias dont les routes mènent à un fournisseur qui autorise les opérations Gemini.
+La requête doit utiliser le format natif du fournisseur associé à l’alias. La passerelle ne convertit pas les formats. Pour le SDK Anthropic, utilisez un alias dont les routes mènent à un fournisseur qui autorise `/v1/messages`. Pour le SDK Google, utilisez un alias dont les routes mènent à un fournisseur qui autorise les opérations Gemini.
 
 Conservez la clé virtuelle dans votre gestionnaire de secrets et transmettez-la sous forme de variable d’environnement. Ne l’intégrez pas au code d’une application web exécutée dans le navigateur ou d’une application mobile.
 
@@ -93,7 +93,7 @@ print(response.text)
 
 ## Connecter un agent de programmation {#coding-agents}
 
-`delino-gateway setup` configure Claude Code, Codex ou OpenCode 2 pour un alias. La commande fonctionne sous Linux et macOS et nécessite une version ultérieure à la version 0.3.0. Les versions publiées ne contiennent que des exécutables Linux : sous macOS, [compilez la commande à partir du code source](/fr/guide/gateway/installation#build).
+`delino-gateway setup` configure Claude Code, Codex ou OpenCode 2 pour un alias. La commande fonctionne sous Linux et macOS et nécessite une version ultérieure à la 0.3.0. Les versions publiées ne contiennent que des exécutables Linux : sous macOS, [compilez la commande à partir du code source](/fr/guide/gateway/installation#build).
 
 1. Préparez l’alias. Son fournisseur doit autoriser l’opération du client, et ses routes ont besoin des fonctionnalités `streaming`, `tools` et `reasoning` :
 
@@ -116,15 +116,15 @@ La commande ne modifie que les paramètres de votre utilisateur et conserve vos 
 
 | Option               | Signification                                                                                                                                                          |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--model <alias>`    | Alias pour tout le travail du client, y compris en arrière-plan.                                                                                                       |
+| `--model <alias>`    | Alias pour toutes les tâches du client, y compris en arrière-plan.                                                                                                     |
 | `--context <tokens>` | Taille du contexte de l’alias. Sans cette option, le client utilise sa propre valeur pour un modèle inconnu. Claude Code utilise un million de jetons.                 |
 | `--issue-key`        | Crée une clé virtuelle avec votre connexion. Si vous répétez la commande, elle conserve la clé déjà créée. Cette option nécessite les autorisations `manage` et `use`. |
 | `--cloud`            | Utilise [Gateway Cloud](/fr/guide/gateway/cloud) et sa connexion.                                                                                                      |
 | `--url <url>`        | Adresse de la passerelle. Avec `--issue-key`, la valeur par défaut est le serveur de votre connexion enregistrée.                                                      |
-| `--dry-run`          | Affiche les modifications. La commande n’écrit aucun fichier et ne crée aucune clé.                                                                                    |
+| `--dry-run`          | Affiche les modifications sans écrire de fichier ni émettre de clé.                                                                                                    |
 | `--undo`             | Rétablit les paramètres précédents. Un paramètre que vous avez modifié ensuite est conservé.                                                                           |
 
-Pour revenir en arrière :
+Pour annuler les modifications :
 
 ```bash
 delino-gateway setup claude-code --undo
@@ -140,18 +140,18 @@ Pour que l’agent gère aussi la passerelle, consultez [Exploiter avec un agent
 
 ## Streaming
 
-Utilisez la fonction de streaming du SDK. Deux conditions s’appliquent :
+Utilisez la fonctionnalité de streaming du SDK. Deux conditions s’appliquent :
 
 - Le fournisseur doit autoriser l’opération.
 - La route doit disposer de la [fonctionnalité](/fr/guide/gateway/routing#route-fields) `streaming`. Dans le cas contraire, la requête reçoit le statut 422 avec le code `no_eligible_route`.
 
 La même règle s’applique à `tools`, `structured_outputs`, `images` et `reasoning`.
 
-Si la connexion est interrompue pendant un flux, la passerelle ne reprend pas le flux et n’envoie pas la requête à un autre fournisseur.
+Si la connexion est interrompue pendant un flux, la passerelle ne le reprend pas et n’envoie pas la requête à un autre fournisseur.
 
 ## Nouvelles tentatives {#retries}
 
-De nombreux SDK renvoient les requêtes qui ont échoué. La passerelle essaie déjà les autres routes. Des tentatives supplémentaires peuvent donc multiplier la charge et les coûts. Désactivez les nouvelles tentatives automatiques du SDK, comme dans les exemples, et décidez de la suite en fonction de la réponse :
+De nombreux SDK renvoient les requêtes qui ont échoué. La passerelle essaie déjà les autres routes, donc des tentatives supplémentaires peuvent multiplier la charge et les coûts. Désactivez les nouvelles tentatives automatiques du SDK, comme dans les exemples, et appuyez-vous sur la réponse pour décider :
 
 - Lisez l’en-tête `X-Delino-Gateway-Retryable`. Si sa valeur est `true`, vous pouvez renvoyer la requête. Si la réponse contient un en-tête `Retry-After`, attendez le délai indiqué.
 - Si la valeur est `false`, ne renvoyez pas la requête. Le code `uncertain` indique que le fournisseur a peut-être déjà exécuté la tâche.
@@ -190,11 +190,11 @@ Le Playground envoie une même entrée à 16 alias au maximum et affiche les ré
 
 1. Ouvrez la section **Requêtes**, puis l’onglet **Playground**.
 2. Collez le jeton d’une clé virtuelle. Saisissez les alias et le texte d’entrée.
-3. Sélectionnez **J’autorise ces appels et les frais associés**, puis **Comparer les modèles**.
+3. Sélectionnez **J’autorise ces appels et leurs frais**, puis **Comparer les modèles**.
 
 **Avertissement :** le Playground envoie des requêtes réelles. Le fournisseur les facture.
 
 ## Étapes suivantes
 
 - [API d’inférence](/fr/guide/gateway/inference-api) répertorie les opérations, les en-têtes et les codes d’erreur.
-- [Dépannage](/fr/guide/gateway/troubleshooting) vous aide à résoudre les problèmes de requêtes refusées.
+- [Dépannage](/fr/guide/gateway/troubleshooting) vous aide en cas de requêtes refusées.

@@ -9,7 +9,7 @@ Auf dieser Seite finden Sie die Befehle, Einstellungen, Dateien und Exitcodes vo
 | `ownsand-agent enroll`          | Das Gerät mit einem einmaligen Registrierungstoken zu einer Organisation hinzufügen      |
 | `ownsand-agent run`             | Den Agenten ausführen. Der Dienst verwendet diesen Befehl                                |
 | `ownsand-agent status`          | Registrierung, Verbindung, Prüfungen, Sandboxes, Snapshots und Update anzeigen           |
-| `ownsand-agent image build`     | Das Basisimage für macOS oder Windows erstellen                                          |
+| `ownsand-agent image build`     | Das Basis-Image für macOS oder Windows erstellen                                         |
 | `ownsand-agent reset --yes`     | Alle lokalen Daten und den Geräteschlüssel löschen                                       |
 | `ownsand-agent service print`   | Die Dienstdefinition ausgeben, ohne Änderungen vorzunehmen                               |
 | `ownsand-agent service install` | Die Dienstdefinition installieren                                                        |
@@ -36,7 +36,7 @@ Die Optionen finden Sie unter [macOS-Geräte](/de/guide/ownsand/macos-devices#ma
 
 ### status
 
-`status` liest lokale Dateien und funktioniert daher auch, wenn der Dienst nicht läuft. Die Zeile `Connection` zeigt den Zeitpunkt an, von dem die Daten stammen. Auf einem Linux-Gerät sieht die Ausgabe so aus:
+`status` liest lokale Dateien und funktioniert daher auch, wenn der Dienst nicht läuft. Die Zeile `Connection` zeigt, wann ihre Daten erfasst wurden. Auf einem Linux-Gerät sieht die Ausgabe so aus:
 
 ```text
 Enrollment: enrolled (device <device-id>, organization <organization-id>)
@@ -57,7 +57,7 @@ Unter [Fehlerbehebung](/de/guide/ownsand/troubleshooting#device-checks) werden d
 
 ## Umgebungsvariablen {#environment-variables}
 
-Legen Sie die gewünschte Variable fest, wenn Sie `service install` ausführen. Der Befehl übernimmt alle Variablen, denen ein Wert zugewiesen ist, in die Dienstdefinition. Wenn Sie später einen Wert ändern, führen Sie `service install` erneut aus und starten Sie den Dienst neu. Unter Windows verhindert ein bereits installierter Dienst die erneute Ausführung von `service install`. Entfernen Sie daher zuerst den Dienst.
+Legen Sie die Variablen fest, wenn Sie `service install` ausführen. Der Befehl übernimmt alle Variablen, denen ein Wert zugewiesen ist, in die Dienstdefinition. Wenn Sie später einen Wert ändern, führen Sie `service install` erneut aus und starten Sie den Dienst neu. Unter Windows verhindert ein bereits installierter Dienst die erneute Ausführung von `service install`. Entfernen Sie daher zuerst den Dienst.
 
 | Variable                             | Standardwert                                                                    | Bedeutung                                                            |
 | ------------------------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
@@ -83,7 +83,7 @@ Die letzten vier Variablen müssen Sie nicht ändern. Der Wert `process` für `O
 | Agentenprotokoll | systemd-Journal                             | `/Library/Logs/ownsand-agent.log`                      | `agent.log` im Verzeichnis der Agentendaten |
 | Dienst           | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | Dienst `ownsand-agent`                      |
 
-Die Agentendaten enthalten den Geräteschlüssel, die Sandbox-Datenträger, Snapshots und Basisimages. Nur root bzw. unter Windows `SYSTEM` und Administratoren können diese Daten lesen. Erstellen Sie keine Sicherungskopie von `identity.json`, um sie auf einem anderen Rechner wiederherzustellen: Zwei Rechner können nicht dieselbe Geräteidentität verwenden.
+Die Agentendaten enthalten den Geräteschlüssel, die Sandbox-Datenträger, Snapshots und Basis-Images. Nur root bzw. unter Windows `SYSTEM` und Administratoren können diese Daten lesen. Sichern Sie `identity.json` nicht, um die Datei auf einem anderen Rechner wiederherzustellen, denn zwei Rechner können sich keine Geräteidentität teilen.
 
 Das Protokoll liegt im JSON-Format vor. Es enthält weder Befehle noch Befehlsausgaben, Dateiinhalte oder Anmeldedaten.
 

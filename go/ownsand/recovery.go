@@ -157,8 +157,9 @@ func (r *recovery) pauseClock() {
 func (r *recovery) checkStreamFrame(ctx context.Context, accepted bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// A response body read can finish successfully after cancellation.
-	if err := ctx.Err(); err != nil {
+	// A response body read can finish successfully after cancellation, or
+	// after the caller's deadline while the context still reports no error.
+	if err := contextEnded(ctx); err != nil {
 		return err
 	}
 	if !r.active || r.paused {

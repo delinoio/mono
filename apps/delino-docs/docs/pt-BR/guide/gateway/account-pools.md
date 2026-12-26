@@ -1,6 +1,6 @@
 # Pools das suas próprias contas
 
-Um pool reúne várias contas de provedor que pertencem a você, por exemplo, duas assinaturas. Um único alias usa todas elas. Se uma conta atingir um limite, o gateway continuará com outra conta do pool.
+Um pool reúne, em um único alias, várias contas de provedor que pertencem a você, por exemplo, duas assinaturas. Se uma conta atingir um limite, o gateway continuará com outra conta do pool.
 
 Os recursos desta página exigem uma versão posterior à 0.4.0. Eles funcionam na sua própria instalação e no [Gateway Cloud](/pt-BR/guide/gateway/cloud). Para o Gateway Cloud, adicione `--cloud` aos comandos `account` e use `cloud rpc` em vez de `rpc`.
 
@@ -11,7 +11,7 @@ Uma conta em um pool deve ser sua. Ao conectá-la, você declara que estas duas 
 - A conta pertence a você.
 - Os termos do provedor permitem que você use a conta por meio de um gateway.
 
-O gateway registra o horário e a pessoa que fez essa declaração. Ele não pode verificá-la, portanto leia os termos primeiro. O provedor pode mudar suas regras ou suspender uma conta que não as siga.
+O gateway registra quem fez essa declaração e quando. Ele não pode verificá-la, portanto leia os termos primeiro. O provedor pode mudar suas regras ou suspender uma conta que não as siga.
 
 - Somente suas próprias chaves virtuais e as chaves virtuais das contas de serviço que você criou podem usar a conta. Ninguém mais pode usá-la, nem mesmo um administrador ou o proprietário da instalação. Eles podem apenas ver o status e remover a conta.
 - O gateway usa somente APIs documentadas do provedor, com uma chave de API que você cria para essa finalidade. Ele nunca usa o login salvo de outra ferramenta.
@@ -52,7 +52,7 @@ Para conectar uma conta, você precisa somente da permissão `manage_keys`. A bu
    O comando adiciona os provedores que faltam, salva a chave uma única vez para todos os formatos de API do serviço e adiciona a conta ao pool. Se uma etapa falhar, nada será alterado. Em seguida, o comando aguarda até 30 segundos por uma verificação gratuita da chave.
 
 3. Repita a etapa 2 com um `--name` diferente para cada conta.
-4. Vincule um alias ao pool. Se você conectar outra conta depois, o alias a usará sem nenhuma alteração.
+4. Vincule um alias ao pool. Se você conectar outra conta depois, o alias a usará sem que você precise alterar nada.
 
    ```bash
    printf '%s\n' '{"Name":"coding","Routes":[{"Pool":"plans","Model":"glm-5.3"}]}' |
@@ -61,18 +61,18 @@ Para conectar uma conta, você precisa somente da permissão `manage_keys`. A bu
 
 5. [Conecte um agente de programação](/pt-BR/guide/gateway/applications#coding-agents) ao alias ou [emita uma chave virtual](/pt-BR/guide/gateway/virtual-keys). Emita a chave você mesmo: uma chave que outra pessoa emitiu para você não pode usar suas contas.
 
-No console, abra **Accounts** e selecione **+ Connect account**. O formulário oferece as assinaturas. Para outros serviços, use a CLI. Para vincular um alias ao pool, selecione **Account pool** em **Route to** no [formulário de alias](/pt-BR/guide/gateway/routing#bind).
+No console, abra **Contas** e selecione **+ Conectar conta**. O formulário oferece apenas as assinaturas. Para outros serviços, use a CLI. Para vincular um alias ao pool, selecione **Pool de contas** em **Rotear para** no [formulário de alias](/pt-BR/guide/gateway/routing#bind).
 
 ### Resultado da verificação {#result}
 
-| Resultado    | Significado                                                                                                                                                                                               |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connected`  | O provedor aceitou a chave.                                                                                                                                                                               |
-| `unverified` | A chave foi salva, mas ainda não há indicação de que o provedor a aceita. Consulte `account status` mais tarde. Sem a permissão `view`, o comando não consegue verificar a chave e mostra este resultado. |
-| `rejected`   | A chave foi salva, mas o provedor a recusou. [Substitua a chave](#manage).                                                                                                                                |
-| `failed`     | O gateway não salvou nada. A saída mostra o motivo.                                                                                                                                                       |
+| Resultado    | Significado                                                                                                                                                                                              |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connected`  | O provedor aceitou a chave.                                                                                                                                                                              |
+| `unverified` | A chave foi salva, mas ainda não foi confirmado que o provedor a aceita. Consulte `account status` mais tarde. Sem a permissão `view`, o comando não consegue verificar a chave e mostra este resultado. |
+| `rejected`   | A chave foi salva, mas o provedor a recusou. [Substitua a chave](#manage).                                                                                                                               |
+| `failed`     | O gateway não salvou nada. A saída mostra o motivo.                                                                                                                                                      |
 
-`--test` envia uma solicitação real curta com a conta. Isso pode gerar custos e precisa das permissões `view`, `manage` e `use`. Selecione o modelo com `--test-model`. Se o provedor recusar a chave, o resultado será `rejected`, e a próxima etapa será `reconnect`.
+`--test` envia uma solicitação real curta com a conta. Isso pode gerar custos e exige as permissões `view`, `manage` e `use`. Selecione o modelo com `--test-model`. Se o provedor recusar a chave, o resultado será `rejected`, e a próxima etapa será `reconnect`.
 
 A saída também mostra as próximas etapas. `add_models` significa que o gateway não conhece nenhum modelo da conta. Se o provedor permitir `/v1/models`, essa etapa oferecerá `model.sync`. Para outro provedor, adicione cada modelo e o preço dele com [`model.set`](/pt-BR/guide/gateway/providers#models).
 
@@ -85,12 +85,12 @@ O comando nunca aceita a chave como argumento, nunca a exibe e nunca a grava em 
 | `DELINO_GATEWAY_PROVIDER_KEY` | Lê a chave da variável de ambiente.                                                                                                                                                   |
 | Terminal, ou `--open`         | Mostra o endereço da página em que você cria a chave e lê a chave sem mostrá-la. `--open` também abre a página.                                                                       |
 | `--stdin`                     | Lê uma chave de um pipe, por exemplo, de um gerenciador de segredos.                                                                                                                  |
-| `--oauth`                     | Somente para `openrouter`: você aprova uma nova chave no OpenRouter e não copia nenhuma chave.                                                                                        |
+| `--oauth`                     | Somente para `openrouter`: você aprova uma nova chave no OpenRouter em vez de copiar uma.                                                                                             |
 | `--local-form`                | Abre em `127.0.0.1` uma página em que você cola a chave. Ela tem um endereço aleatório, aceita um único envio e fecha após 10 minutos. Um agente de IA não consegue ver a chave nela. |
 
 No terminal ou na página, você mesmo confirma a declaração sobre a conta. Com as outras formas, adicione `--own-account`. `--no-browser` exibe um endereço sem abri-lo.
 
-No OpenRouter, você pode sugerir um limite de gastos e um prazo de validade para a nova chave:
+No OpenRouter, você pode sugerir um limite de gastos e uma data de expiração para a nova chave:
 
 ```bash
 delino-gateway account connect openrouter --name router --pool plans --oauth \
@@ -118,7 +118,7 @@ Crie o arquivo em um local protegido e exclua-o depois.
 
 ## Alterar um pool {#pool}
 
-No console, abra **Accounts** e selecione **Edit pool**. Com a CLI, `pool.set` substitui o pool inteiro:
+No console, abra **Contas** e selecione **Editar pool**. Com a CLI, `pool.set` substitui o pool inteiro:
 
 ```bash
 printf '%s\n' '{
@@ -135,15 +135,15 @@ printf '%s\n' '{
 
 `Strategy` seleciona a conta de um nível para uma nova sessão:
 
-| Estratégia               | Rótulo no console       | Conta usada primeiro                                                                                                                         |
-| ------------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `reset_soonest` (padrão) | **Reset soonest first** | A conta cuja [janela de uso](#usage) reinicia primeiro e ainda tem franquia. Uma conta com uma janela esgotada fica por último no seu nível. |
-| `balanced`               | **Balanced**            | A conta que está há mais tempo sem uso.                                                                                                      |
-| `ordered`                | **Listed order**        | A primeira conta da lista.                                                                                                                   |
+| Estratégia               | Rótulo no console                     | Conta usada primeiro                                                                                                                             |
+| ------------------------ | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `reset_soonest` (padrão) | **Redefinição mais próxima primeiro** | A conta cuja [janela de uso](#usage) é redefinida primeiro e ainda tem franquia. Uma conta com uma janela esgotada fica por último no seu nível. |
+| `balanced`               | **Balanceada**                        | A conta que está há mais tempo sem uso.                                                                                                          |
+| `ordered`                | **Ordem da lista**                    | A primeira conta da lista.                                                                                                                       |
 
-Uma [sessão](/pt-BR/guide/gateway/routing#sessions) existente permanece na sua conta enquanto a conta puder responder. As [rotas alternativas](/pt-BR/guide/gateway/routing#fallback) e as [chaves bloqueadas](/pt-BR/guide/gateway/routing#blocked-keys) funcionam como nas outras rotas. Todos os formatos de API de uma conta compartilham a cota e o bloqueio dela.
+Uma [sessão](/pt-BR/guide/gateway/routing#sessions) existente permanece na sua conta enquanto a conta puder responder. O [fallback](/pt-BR/guide/gateway/routing#fallback) e as [chaves bloqueadas](/pt-BR/guide/gateway/routing#blocked-keys) funcionam como nas outras rotas. Todos os formatos de API de uma conta compartilham a cota e o bloqueio dela.
 
-Uma conta pode ter vários provedores, um para cada URL base do serviço. O gateway usa o primeiro provedor que oferece o modelo, que a chave virtual e os limites permitem e que está íntegro. Após uma falha desse provedor, o próximo provedor da mesma conta pode responder à solicitação.
+Uma conta pode ter vários provedores, um para cada URL base do serviço. O gateway usa o primeiro provedor íntegro que oferece o modelo e que a chave virtual e os limites permitem. Se esse provedor falhar, o próximo provedor da mesma conta pode responder à solicitação.
 
 Uma rota com `Pool` também pode ter `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` e preços. Ela não pode ter `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` nem `RetentionDays`. Um alias com `LocalOnly` não pode usar um pool.
 
@@ -156,21 +156,21 @@ delino-gateway account list
 delino-gateway account status go-1
 ```
 
-No console, **Accounts** mostra os mesmos dados: as contas disponíveis, a próxima reinicialização, o uso de cada janela e a comparação com a mensalidade.
+No console, **Contas** mostra os mesmos dados: as contas disponíveis, a próxima redefinição, o uso de cada janela e a comparação com a mensalidade.
 
-| Status              | Significado                                                                                                            |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `active`            | A conta pode responder às solicitações.                                                                                |
-| `waiting_for_reset` | Um limite do provedor termina no horário indicado em `Until`.                                                          |
-| `exhausted`         | Não há franquia restante e o provedor não informou um horário. O gateway tenta novamente no horário de `Until`.        |
-| `reconnect_needed`  | O provedor recusou a chave, a chave expirou ou você precisa confirmar a conta novamente. [Substitua a chave](#manage). |
-| `unknown`           | A conta ainda não foi usada e não há nenhum relatório do provedor.                                                     |
+| Status              | Significado                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `active`            | A conta pode responder às solicitações.                                                                                         |
+| `waiting_for_reset` | Um limite do provedor termina no horário indicado em `Until`.                                                                   |
+| `exhausted`         | Não há franquia restante e o provedor não informou quando ela será redefinida. O gateway tenta novamente no horário de `Until`. |
+| `reconnect_needed`  | O provedor recusou a chave, a chave expirou ou você precisa confirmar a conta novamente. [Substitua a chave](#manage).          |
+| `unknown`           | A conta ainda não foi usada e não há nenhum relatório do provedor.                                                              |
 
 ### Janelas oficiais e estimadas {#windows}
 
 Uma janela de uso é um limite do plano para 5 horas, um dia, uma semana ou um mês.
 
-- **Oficial:** No OpenCode Go e no MiniMax M Plan, o gateway lê com a sua chave a API de uso documentada do provedor. Ele a consulta a cada 5 minutos enquanto você usa a conta e a cada 30 minutos no restante do tempo. Se o relatório mostrar que não há franquia restante, o gateway não usará a conta até a reinicialização.
+- **Oficial:** No OpenCode Go e no MiniMax M Plan, o gateway lê com a sua chave a API de uso documentada do provedor. Ele a consulta a cada 5 minutos enquanto você usa a conta e a cada 30 minutos no restante do tempo. Se o relatório mostrar que não há franquia restante, o gateway não usará a conta até a redefinição.
 - **Estimada:** Nos outros planos, o gateway soma o seu uso a preços de tabela desde o início da janela e compara o total com `LimitUSD`. Ele não consegue ver o seu uso em outras ferramentas. Uma estimativa nunca bloqueia uma conta. Ela só altera a ordem no pool e pode gerar um alerta. Sem `LimitUSD`, a parte utilizada é desconhecida.
 
 ### Descrever o plano {#plan}
@@ -199,16 +199,16 @@ O valor a preços de tabela não é uma cobrança do provedor. Um plano sem pre�
 delino-gateway rpc account.usage --json
 ```
 
-| Campo                   | Significado                                                                                                                                                                                                                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Details.ListValueUSD`  | Valor do seu uso a preços de tabela desde `Details.Since`. Não inclui as cobranças que o provedor informa. É `null` se nenhuma das solicitações tinha um preço de tabela.                                                                                                     |
-| `Details.Ratio`         | `ListValueUSD` dividido pela mensalidade.                                                                                                                                                                                                                                     |
-| `Details.ModelListAt`   | Última vez que um provedor retornou a lista de modelos dele para a chave atual. É `null` se ainda não houve nenhuma lista para essa chave.                                                                                                                                    |
-| `DepletedAt` de um pool | Momento em que nenhuma conta terá cota disponível se você continuar no mesmo ritmo. É `null` se, antes disso, uma janela de uso for redefinida ou uma conta bloqueada se recuperar, ou se faltarem dados. Um horário no passado significa que a cota provavelmente já acabou. |
+| Campo                   | Significado                                                                                                                                                                                                                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Details.ListValueUSD`  | Valor do seu uso a preços de tabela desde `Details.Since`. Não inclui as cobranças que o provedor informa. É `null` se nenhuma das solicitações tinha um preço de tabela.                                                                                                             |
+| `Details.Ratio`         | `ListValueUSD` dividido pela mensalidade.                                                                                                                                                                                                                                             |
+| `Details.ModelListAt`   | Última vez que um provedor retornou a lista de modelos dele para a chave atual. É `null` se ainda não houve nenhuma lista para essa chave.                                                                                                                                            |
+| `DepletedAt` de um pool | Momento em que nenhuma conta terá franquia disponível se você continuar no mesmo ritmo. É `null` se, antes disso, uma janela de uso for redefinida ou uma conta bloqueada se recuperar, ou se faltarem dados. Um horário no passado significa que a franquia provavelmente já acabou. |
 
 ## Receber um alerta {#alerts}
 
-Estas regras registram um alerta quando metade de um pool não pode responder, quando a previsão é que a franquia acabe em até 24 horas, 7 dias antes da expiração de uma chave e 3 dias antes de uma renovação:
+Estas regras registram um alerta quando metade de um pool não pode responder, quando a franquia vai acabar em até 24 horas, 7 dias antes da expiração de uma chave e 3 dias antes de uma renovação:
 
 ```bash
 printf '%s\n' '{"Rules": [
@@ -228,12 +228,12 @@ delino-gateway account reconnect go-1
 delino-gateway account remove go-1
 ```
 
-- `reconnect` substitui a chave, encerra o bloqueio e mantém o pool e o plano. Ele aceita as mesmas [formas de fornecer a chave](#key-input), exceto `--batch`. No console, selecione **Reconnect**.
+- `reconnect` substitui a chave, encerra o bloqueio e mantém o pool e o plano. Ele aceita as mesmas [formas de fornecer a chave](#key-input), exceto `--batch`. No console, selecione **Reconectar**.
 - `remove` exclui a chave do gateway e a conta dos pools em que ela está. A chave continua válida no provedor, portanto exclua-a lá também.
 - Depois de uma recuperação de senha, o gateway pede que você confirme cada conta novamente. Use `reconnect` com `--own-account`.
 
 ## Próximas etapas
 
-- [Conectar um agente de programação](/pt-BR/guide/gateway/applications#coding-agents) usa o alias no Claude Code, no Codex ou no OpenCode.
-- [Operar com um agente de IA](/pt-BR/guide/gateway/ai-agents) permite que um agente conecte contas sem ver as chaves.
+- [Conectar um agente de programação](/pt-BR/guide/gateway/applications#coding-agents) explica como usar o alias no Claude Code, no Codex ou no OpenCode.
+- [Operar com um agente de IA](/pt-BR/guide/gateway/ai-agents) explica como deixar um agente conectar contas sem ver as chaves.
 - [Solução de problemas](/pt-BR/guide/gateway/troubleshooting#denied) explica por que uma conta ou um pool não respondeu a uma solicitação.

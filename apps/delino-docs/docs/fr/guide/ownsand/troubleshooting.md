@@ -5,7 +5,7 @@ Recherchez le message ou le symptôme et appliquez la solution indiquée. Commen
 - Sur l’appareil : exécutez `ownsand-agent status` en tant que root ou administrateur. Consultez ensuite le [journal de l’agent](/fr/guide/ownsand/agent#files).
 - Sur votre ordinateur : exécutez à nouveau la commande de la CLI avec `--verbose`.
 
-## Enregistrement {#enrollment}
+## Inscription {#enrollment}
 
 | Message                                                        | Cause et solution                                                                                                                                                                                    |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -21,19 +21,19 @@ Recherchez le message ou le symptôme et appliquez la solution indiquée. Commen
 1. Vérifiez que le service est en cours d’exécution. Utilisez les commandes pour [Linux](/fr/guide/ownsand/linux-devices#service), [macOS](/fr/guide/ownsand/macos-devices#service) ou [Windows](/fr/guide/ownsand/windows-devices#service).
 2. Consultez les dernières lignes du journal.
 
-| Message du journal ou symptôme                                       | Cause et solution                                                                                                                                                                       |
-| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `the device is not enrolled`                                         | L’appareil n’est pas enregistré ou a été retiré. Le service s’arrête avec le code 3. Enregistrez l’appareil et démarrez le service                                                      |
-| `open state directory failed`                                        | L’agent ne peut pas utiliser son répertoire de données. Vérifiez que celui-ci se trouve sur un disque disponible et que seuls root ou les administrateurs en sont propriétaires         |
-| `sandbox runtime unavailable`                                        | Consultez le champ `error` du message. Si vous avez défini `OWNSAND_AGENT_RUNTIME`, supprimez cette variable et réinstallez le service                                                  |
-| `config: invalid OWNSAND_AGENT_LOG_LEVEL`                            | Utilisez `debug`, `info`, `warn` ou `error` et réinstallez le service                                                                                                                   |
-| Erreurs de connexion répétées                                        | Un pare-feu bloque le port TCP 443, ou un proxy ne prend pas en charge HTTP/2 de bout en bout                                                                                           |
-| L’appareil se connecte et se déconnecte sans cesse                   | Deux machines peuvent avoir la même identité, par exemple après la copie d’un disque. [Réinitialisez](/fr/guide/ownsand/manage-devices#reset) l’une d’elles et enregistrez-la à nouveau |
-| L’appareil est un ordinateur portable ou un Mac qui se met en veille | Désactivez la mise en veille                                                                                                                                                            |
+| Message du journal ou symptôme                                       | Cause et solution                                                                                                                                                                     |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `the device is not enrolled`                                         | L’appareil n’est pas inscrit ou a été retiré. Le service s’arrête avec le code 3. Inscrivez l’appareil et démarrez le service                                                         |
+| `open state directory failed`                                        | L’agent ne peut pas utiliser son répertoire de données. Vérifiez que celui-ci se trouve sur un disque disponible et que seuls root ou les administrateurs en sont propriétaires       |
+| `sandbox runtime unavailable`                                        | Consultez le champ `error` du message. Si vous avez défini `OWNSAND_AGENT_RUNTIME`, supprimez cette variable et réinstallez le service                                                |
+| `config: invalid OWNSAND_AGENT_LOG_LEVEL`                            | Utilisez `debug`, `info`, `warn` ou `error` et réinstallez le service                                                                                                                 |
+| Erreurs de connexion répétées                                        | Un pare-feu bloque le port TCP 443, ou un proxy ne prend pas en charge HTTP/2 de bout en bout                                                                                         |
+| L’appareil se connecte et se déconnecte sans cesse                   | Deux machines peuvent avoir la même identité, par exemple après la copie d’un disque. [Réinitialisez](/fr/guide/ownsand/manage-devices#reset) l’une d’elles et inscrivez-la à nouveau |
+| L’appareil est un ordinateur portable ou un Mac qui se met en veille | Désactivez la mise en veille                                                                                                                                                          |
 
 ## Vérifications de l’appareil {#device-checks}
 
-`ownsand-agent status` affiche la liste des vérifications de l’appareil. Une vérification dont l’état est `failed` limite les possibilités d’exécution de bacs à sable sur l’appareil.
+`ownsand-agent status` affiche la liste des vérifications de l’appareil. Une vérification dont l’état est `failed` limite les bacs à sable que l’appareil peut exécuter.
 
 | Vérification                 | Appareil | Solution                                                                                                                                                                                          |
 | ---------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -51,7 +51,7 @@ Si l’état indique `Capabilities: unknown`, l’agent en cours d’exécution 
 
 ## Aucun appareil ne peut exécuter le bac à sable {#placement-errors}
 
-Le message commence par `no device can run the sandbox:` et se termine par un motif. S’il existe plusieurs appareils, le message n’affiche qu’un seul motif.
+Le message commence par `no device can run the sandbox:` et se termine par un motif. Même si vous avez plusieurs appareils, le message n’affiche qu’un seul motif.
 
 Les motifs suivants correspondent au code `failed_precondition`. Modifiez la requête ou l’appareil :
 
@@ -84,7 +84,7 @@ Les motifs suivants correspondent au code `unavailable`. Réessayez plus tard :
 
 L’erreur `device not found` signifie que `--device` désigne un appareil qui n’existe pas dans cette organisation.
 
-## Le bac à sable se termine avec le message « Create failed » {#create-failed}
+## Le bac à sable se termine avec « Échec de la création » {#create-failed}
 
 OwnSand ne transmet pas la cause à la console ni à la CLI. Recherchez `sandbox create failed` et l’ID du bac à sable dans le journal de l’agent. Sur un appareil Linux :
 
@@ -95,28 +95,28 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 Causes courantes :
 
 - **Le disque est trop petit.** Le journal contient `the Linux base image needs at least` ou `the snapshot disk needs at least` ainsi que la taille requise. Demandez un disque plus grand. Pour un bac à sable macOS ou Windows, comparez la taille du disque à celle de l’image.
-- **Le système invité ne répond pas.** Le bac à sable reste longtemps en cours de création, puis la création échoue. Dans votre propre image Linux, vérifiez que `/sbin/init` est le programme auxiliaire du système invité, que ce programme est un exécutable statique adapté à l’architecture de l’appareil et que l’image ne contient pas de table de partitions.
+- **Le système invité ne répond pas.** Le bac à sable reste un certain temps en cours de création, puis échoue. Dans votre propre image Linux, vérifiez que `/sbin/init` est l’utilitaire invité, que cet utilitaire est un exécutable statique adapté à l’architecture de l’appareil et que l’image ne contient pas de table de partitions.
 - **Le réseau ne peut pas démarrer.** Sous Linux, une interface de l’appareil utilise une adresse dans la plage `172.30.0.0/16`, ou `nft` a signalé une erreur. Faites un essai avec `--network none`.
 - **L’appareil n’a plus d’espace disque disponible**, ou une limite a été modifiée au même moment.
 - **Le téléchargement d’un instantané exporté a échoué.** Vérifiez que l’appareil peut joindre `*.r2.cloudflarestorage.com`.
 
 ## Le bac à sable se termine de manière inattendue {#ended}
 
-| Motif                                   | Cause et solution                                                                                                                                                                        |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Délai d’inactivité (TTL) expiré**     | Aucune commande n’a été exécutée et aucun fichier n’a été copié. Un processus en arrière-plan ne compte pas. Allongez le délai d’inactivité ou laissez une commande en cours d’exécution |
-| **Durée de vie maximale (TTL) écoulée** | Le bac à sable a atteint sa durée de vie maximale. Le temps passé en pause est comptabilisé                                                                                              |
-| **Perdu sur l’appareil**                | L’agent ou l’appareil a redémarré, une mise à jour du système d’exploitation a redémarré l’ordinateur, ou le système du bac à sable a planté ou s’est arrêté                             |
-| **Appareil retiré**                     | Un administrateur a retiré l’appareil                                                                                                                                                    |
+| Motif                             | Cause et solution                                                                                                                                                                        |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Délai d’inactivité expiré**     | Aucune commande n’a été exécutée et aucun fichier n’a été copié. Un processus en arrière-plan ne compte pas. Allongez le délai d’inactivité ou laissez une commande en cours d’exécution |
+| **Durée de vie maximale écoulée** | Le bac à sable a atteint sa durée de vie maximale. Le temps passé en pause est comptabilisé                                                                                              |
+| **Perdu sur l’appareil**          | L’agent ou l’appareil a redémarré, une mise à jour du système d’exploitation a redémarré l’ordinateur, ou le système du bac à sable a planté ou s’est arrêté                             |
+| **Appareil retiré**               | Un administrateur a retiré l’appareil                                                                                                                                                    |
 
 ## Commandes et fichiers {#operations}
 
 | Message                                                                                                       | Cause et solution                                                                                                                                                                                                 |
 | ------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `the command could not start (program-not-found)`                                                             | Le programme n’existe pas dans le bac à sable ou ne figure pas dans le `PATH`. La petite image Linux contient uniquement BusyBox                                                                                  |
-| `program interpreter is not available`                                                                        | Le programme nécessite des bibliothèques partagées ou un interpréteur absents de l’image. Utilisez une [image plus complète](/fr/guide/ownsand/larger-linux-image)                                                |
+| `program interpreter is not available`                                                                        | Le programme nécessite des bibliothèques partagées ou un interpréteur absents de l’image. Utilisez une [image plus volumineuse](/fr/guide/ownsand/larger-linux-image)                                             |
 | `the command could not start (permission-denied)`                                                             | Le fichier n’est pas exécutable. Définissez son mode avec `file write --mode 0755`                                                                                                                                |
-| `sandbox is not in a state that allows this request`                                                          | Le bac à sable est en pause ou en cours d’arrêt. Reprenez son exécution                                                                                                                                           |
+| `sandbox is not in a state that allows this request`                                                          | Le bac à sable est en pause ou en cours d’arrêt. S’il est en pause, reprenez-le                                                                                                                                   |
 | `operation expired, or the caller's clock may be behind`, `operation ID is more than 5 minutes in the future` | Les horloges de votre ordinateur et de l’appareil ne sont pas synchronisées. L’horloge de votre ordinateur peut avoir au maximum 15 minutes de retard ou 5 minutes d’avance. Réglez l’heure sur les deux machines |
 | `write: parent directory does not exist`                                                                      | Créez d’abord le répertoire à l’aide d’une commande                                                                                                                                                               |
 | `write: target is a directory`                                                                                | Indiquez le chemin complet du fichier, et non celui du répertoire                                                                                                                                                 |
@@ -124,7 +124,7 @@ Causes courantes :
 | `no space left on the guest disk`                                                                             | Supprimez des fichiers ou créez un bac à sable avec un disque plus grand. Une lecture nécessite également de l’espace pour une copie                                                                              |
 | `warning: output was lost`                                                                                    | La commande a produit plus de données en sortie que la connexion ne pouvait en transférer. Redirigez la sortie vers un fichier                                                                                    |
 | `data path: ...` et code de sortie 255                                                                        | La connexion a échoué. Avant de relancer la commande, vérifiez dans le bac à sable si elle a déjà été exécutée                                                                                                    |
-| Chaque commande démarre après environ 10 secondes                                                             | La connexion directe échoue d’abord, puis le relais est utilisé. Autorisez le trafic UDP ou définissez `OWNSAND_TRANSPORT=relay`                                                                                  |
+| Chaque commande démarre après environ 10 secondes                                                             | Le relais n’est utilisé qu’après l’échec de la connexion directe. Autorisez le trafic UDP ou définissez `OWNSAND_TRANSPORT=relay`                                                                                 |
 
 ## Mise en pause, reprise, instantanés et modèles {#snapshots}
 
@@ -141,15 +141,15 @@ Causes courantes :
 
 ## Accès {#access}
 
-| Message                                                     | Cause et solution                                                                                                        |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | Définissez [`OWNSAND_API_KEY`](/fr/guide/ownsand/cli#sign-in)                                                            |
-| `this command needs an organization`                        | Définissez `OWNSAND_ORG` ou utilisez `--org`                                                                             |
-| `invalid organization_id: must be a canonical UUID v7`      | Copiez l’ID de l’organisation depuis les **Paramètres**. Le nom de l’organisation ne fonctionne pas                      |
-| `unauthenticated: invalid API key`                          | La clé est incorrecte ou a été révoquée                                                                                  |
-| `not_found: organization not found`                         | La clé appartient à une autre organisation que celle indiquée par `OWNSAND_ORG`                                          |
-| `permission_denied: API keys cannot perform this action`    | La commande nécessite l’intervention d’une personne. Utilisez la console                                                 |
-| `rate limit exceeded`                                       | Les requêtes incorrectes sont trop nombreuses ou les requêtes se succèdent trop rapidement. Patientez et vérifiez la clé |
+| Message                                                     | Cause et solution                                                                                   |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'ownsand login' or set OWNSAND_API_KEY` | Définissez [`OWNSAND_API_KEY`](/fr/guide/ownsand/cli#sign-in)                                       |
+| `this command needs an organization`                        | Définissez `OWNSAND_ORG` ou utilisez `--org`                                                        |
+| `invalid organization_id: must be a canonical UUID v7`      | Copiez l’ID de l’organisation depuis les **Paramètres**. Le nom de l’organisation ne fonctionne pas |
+| `unauthenticated: invalid API key`                          | La clé est incorrecte ou a été révoquée                                                             |
+| `not_found: organization not found`                         | La clé appartient à une autre organisation que celle indiquée par `OWNSAND_ORG`                     |
+| `permission_denied: API keys cannot perform this action`    | La commande nécessite un utilisateur connecté. Utilisez la console                                  |
+| `rate limit exceeded`                                       | Trop de requêtes non valides, ou requêtes trop rapprochées. Patientez et vérifiez la clé            |
 
 ## Facturation {#billing}
 
@@ -159,10 +159,10 @@ Causes courantes :
 | `billing blocked`          | L’abonnement n’est pas actif ou le solde est inférieur ou égal à 0 | Même effet                                                                                                                                                                |
 | `billing suspended`        | L’une de ces situations a persisté pendant 3 jours                 | OwnSand met également en pause les bacs à sable en cours d’exécution et refuse les commandes et les opérations sur les fichiers                                           |
 
-Pour résoudre ce problème, associez un compte de facturation dans **Paramètres**, **Facturation et utilisation**, ou renouvelez votre abonnement et rechargez votre crédit dans [Delino Accounts](https://accounts.delino.io). OwnSand prend en compte la modification au bout d’une minute environ. Il reprend alors l’exécution des bacs à sable qu’il a mis en pause, à condition qu’ils n’aient pas atteint leur durée de vie maximale (TTL). Les lectures et les suppressions restent toujours possibles. Ne renvoyez pas une requête refusée tant que le problème de facturation n’est pas résolu.
+Pour résoudre ce problème, associez un compte de facturation dans **Paramètres**, **Facturation et consommation**, ou renouvelez votre abonnement et rechargez votre crédit dans [Delino Accounts](https://accounts.delino.io). OwnSand prend en compte la modification au bout d’une minute environ. Il reprend alors l’exécution des bacs à sable qu’il a mis en pause, à condition qu’ils n’aient pas atteint leur durée de vie maximale (TTL). Les lectures et les suppressions restent toujours possibles. Ne renvoyez pas une requête refusée tant que le problème de facturation n’est pas résolu.
 
 `ownsand billing status` affiche l’état actuel.
 
 ## Obtenir de l’aide
 
-Si vous ne parvenez pas à résoudre le problème, ouvrez un ticket dans [le dépôt GitHub](https://github.com/delinoio/mono/issues). Indiquez les versions de l’agent et du système d’exploitation, le message et l’ID du bac à sable ou de l’appareil. N’incluez pas de clés API ni de jetons d’enregistrement.
+Si vous ne parvenez pas à résoudre le problème, ouvrez un ticket dans [le dépôt GitHub](https://github.com/delinoio/mono/issues). Indiquez les versions de l’agent et du système d’exploitation, le message et l’ID du bac à sable ou de l’appareil. N’incluez pas de clés API ni de jetons d’inscription.

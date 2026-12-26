@@ -1,5 +1,35 @@
 # @apps/ownsand
 
+## 0.3.3
+
+### Patch Changes
+
+- e0b21fd: Give every device in the sandbox **Device** filter a different label, also when a device name equals the label that the console generates for another device.
+- cd01963: Keep **Unlink billing account** available to the owner when a refresh of the billing status fails temporarily.
+- c594c56: Add `AgentVersionPolicy.revision`, an ordering token that the control plane increments when it changes the agent version policy, so the console keeps a newer policy with the same update time when a delayed save response arrives.
+- da5ceee: Billing settings reads usage again after it sees an organization unlinked and then linked, so an admin no longer sees the previous billing account.
+- ef292b9: Do not link a billing account that the latest account list no longer includes. The owner must choose an account from the refreshed list.
+- 08ab358: Refresh the sandbox list when the reply to a sandbox create request is lost, so a sandbox that the service created is visible after you dismiss the dialog.
+- a7ae26f: Hide "Try again" in the OwnSand console after a read is denied with `permission_denied`, because a retry cannot succeed.
+- 37bd205: Show the template ID in the sandbox Source picker when two template names look the same.
+- e6cc13e: Stop the OwnSand console from revoking an enrollment token that its latest loaded row shows as used or expired, and close the stale confirmation.
+- f67f37a: Send no template create request after a complete snapshot list read omits the source, also before the form updates.
+- db8509c: The sandbox page closes its delete confirmation when the sandbox ends and sends no delete request for an ended sandbox.
+- 152186a: Leave organization checks the caller's current role again when the confirmation is submitted, so a caller who became the owner sends no request.
+- 30a60d0: Make the console text easier to read in every language, and use the same term for the same thing on every page.
+- Updated dependencies [f146801]
+- Updated dependencies [52f0aab]
+- Updated dependencies [a5d347b]
+- Updated dependencies [8b0d814]
+- Updated dependencies [1743a24]
+- Updated dependencies [20ff96b]
+- Updated dependencies [0954341]
+- Updated dependencies [e6885d5]
+- Updated dependencies [c594c56]
+- Updated dependencies [f28f1a9]
+  - delino-i18n@0.1.5
+  - @delino/ownsand-protos@0.4.0
+
 ## 0.3.2
 
 ### Patch Changes

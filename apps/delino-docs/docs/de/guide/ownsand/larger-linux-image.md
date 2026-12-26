@@ -1,6 +1,6 @@
 # Größere Linux-Images
 
-Das kleine Linux-Basisimage enthält weder einen Paketmanager noch gemeinsam genutzte Bibliotheken. Auf dieser Seite erstellen Sie aus einer Linux-Distribution ein Root-Dateisystem mit den Paketen Ihrer Wahl und installieren es auf einem Gerät. [SandRun](/de/guide/sandrun) benötigt ein solches Image.
+Das kleine Linux-Basis-Image enthält weder einen Paketmanager noch gemeinsam genutzte Bibliotheken. Diese Seite zeigt, wie Sie aus einer Linux-Distribution ein Root-Dateisystem mit den Paketen Ihrer Wahl erstellen und auf einem Gerät installieren. [SandRun](/de/guide/sandrun) benötigt ein solches Image.
 
 Sie erstellen nur die Datei `rootfs.ext4`. Als Kernel dient weiterhin die Datei `vmlinux` aus dem kleinen Image.
 
@@ -12,13 +12,13 @@ Sie erstellen nur die Datei `rootfs.ext4`. Als Kernel dient weiterhin die Datei 
 - `/etc/resolv.conf` als reguläre Datei, nicht als symbolischer Link. Das Gasthilfsprogramm trägt dort bei jedem Start den Nameserver ein.
 - Einen Eintrag für `localhost` in `/etc/hosts`.
 
-Das Beispiel erfüllt alle diese Anforderungen. Sie benötigen dafür keine Root-Rechte auf Ihrem Computer.
+Das Beispiel auf dieser Seite erfüllt alle diese Anforderungen und benötigt keine Root-Rechte auf Ihrem Computer.
 
 ## Bevor Sie beginnen
 
 Sie benötigen Git, Docker und Go 1.26 oder höher. Wenn auf dem Gerät noch kein Linux-Image vorhanden ist, [erstellen Sie zuerst das kleine Image](/de/guide/ownsand/base-images#linux-image) und installieren Sie es. Sie benötigen die darin enthaltene Datei `vmlinux`.
 
-Die Befehle verwenden `amd64`. Für ein Gerät mit der Architektur `arm64` ersetzen Sie `amd64` in jedem Befehl.
+Die Befehle verwenden `amd64`. Für ein Gerät mit der Architektur `arm64` ersetzen Sie `amd64` in jedem Befehl durch `arm64`.
 
 ## 1. Gasthilfsprogramm erstellen {#build-the-guest-helper}
 
@@ -79,11 +79,11 @@ Das Ergebnis ist `out/rootfs.ext4`. Wenn `mkfs.ext4` die Meldung `Could not allo
 docker build --platform linux/amd64 --build-arg IMAGE_SIZE=8G --output type=local,dest=out .
 ```
 
-`IMAGE_SIZE` legt zugleich die Mindestgröße der Festplatte für eine Sandbox aus diesem Image fest. Halten Sie diesen Wert klein. Das Dateisystem jeder Sandbox wächst auf die von Ihnen angeforderte Festplattengröße an.
+`IMAGE_SIZE` legt zugleich die Mindestgröße der Festplatte für eine Sandbox aus diesem Image fest. Halten Sie den Wert daher klein. Das Dateisystem jeder Sandbox wächst auf die von Ihnen angeforderte Festplattengröße an.
 
 ## 4. Image auf dem Gerät installieren {#install-the-image}
 
-Kopieren Sie `out/rootfs.ext4` auf das Gerät und installieren Sie das Image. Die Pfade für macOS und Windows finden Sie unter [Basisimages](/de/guide/ownsand/base-images#linux-image).
+Kopieren Sie `out/rootfs.ext4` auf das Gerät und installieren Sie das Image. Die Pfade für macOS und Windows finden Sie unter [Basis-Images](/de/guide/ownsand/base-images#linux-image).
 
 Auf einem Linux-Gerät:
 
@@ -110,7 +110,7 @@ Die Ausgabe zeigt den Namen der Distribution, ein Root-Dateisystem mit etwa 10 G
 ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y --no-install-recommends file'
 ```
 
-Wenn die Sandbox im Zustand `failed` endet, lesen Sie den Abschnitt [Fehlerbehebung](/de/guide/ownsand/troubleshooting#create-failed).
+Wenn die Sandbox im Zustand `failed` endet, lesen Sie die Seite [Fehlerbehebung](/de/guide/ownsand/troubleshooting#create-failed).
 
 ## Unterschiede zu einem installierten System
 

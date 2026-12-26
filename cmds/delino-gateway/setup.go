@@ -437,7 +437,7 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 			assign(others, w.path, nil, true)
 		}
 		if files.keyUsed(others) {
-			return result, fmt.Errorf("another setting in %s reads %s, and its gateway can be a different one. Remove that setting or the key file first", config, files.key)
+			return result, fmt.Errorf("another setting in %s reads %s and may use a different gateway. Remove that setting or the key file first", config, files.key)
 		}
 	}
 	key, keyID, err := o.setupKey(ctx, in, files, args, base, stored, plan.next.KeyID)
@@ -759,7 +759,7 @@ func issueSetupKey(ctx context.Context, client setupClient, connection login.Con
 	}
 	if err != nil {
 		// The name is not unique, so only the person can select the key.
-		return "", "", fmt.Errorf("%w. The gateway can have issued a virtual key with the name %q and without an expiry, which nothing uses. Before you run the command again, look for a new key with this name in the result of rpc key.list, and revoke it with rpc key.revoke", err, name)
+		return "", "", fmt.Errorf("%w. The gateway may have issued a virtual key with the name %q and without an expiry, which nothing uses. Before you run the command again, look for a new key with this name in the result of rpc key.list, and revoke it with rpc key.revoke", err, name)
 	}
 	return issued.Token, issued.KeyID, nil
 }
@@ -845,7 +845,7 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 		}
 	} else if !state.Created {
 		kept = true
-		result.Notes = append(result.Notes, state.Config+" no longer exists. Setup did not bring it back.")
+		result.Notes = append(result.Notes, state.Config+" no longer exists. Setup did not restore it.")
 	}
 	if kept && current != nil {
 		result.Notes = append(result.Notes, "Settings that changed after setup were kept.")

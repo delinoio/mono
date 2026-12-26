@@ -30,6 +30,7 @@ import {
 } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
 import { ExecResultKind } from "./operations/exec.ts";
+import type { Sandbox } from "./sandbox.ts";
 import { LogEvent, type LogRecord } from "./logger.ts";
 import { execBinding, requestDigest } from "./digest.ts";
 import { isUuidV7 } from "./uuidv7.ts";
@@ -2249,6 +2250,111 @@ describe("createSandbox", () => {
       expect(sandbox.info).toBeUndefined();
     });
   });
+});
+
+describe("a lifecycle reply after the caller canceled", () => {
+  const reason = new Error("caller gave up");
+
+  const operations = [
+    {
+      name: "pause",
+      rpc: "PauseSandbox",
+      run: (sandbox: Sandbox, signal: AbortSignal) => sandbox.pause(signal),
+    },
+    {
+      name: "resume",
+      rpc: "ResumeSandbox",
+      run: (sandbox: Sandbox, signal: AbortSignal) => sandbox.resume(signal),
+    },
+    {
+      name: "delete",
+      rpc: "DeleteSandbox",
+      run: (sandbox: Sandbox, signal: AbortSignal) => sandbox.delete(signal),
+    },
+    {
+      name: "snapshot",
+      rpc: "CreateSnapshot",
+      run: (sandbox: Sandbox, signal: AbortSignal) => sandbox.snapshot(signal),
+    },
+  ];
+
+  function answerLifecycle(h: Harness): void {
+    const reply = (req: { sandboxId: string }) => ({
+      sandbox: { sandboxId: req.sandboxId, state: SandboxState.PAUSED },
+    });
+    h.api.unary(SandboxService, "PauseSandbox", reply);
+    h.api.unary(SandboxService, "ResumeSandbox", reply);
+    h.api.unary(SandboxService, "DeleteSandbox", reply);
+    h.api.unary(SnapshotService, "CreateSnapshot", () => ({
+      snapshot: { snapshotId: "snapshot-1" },
+    }));
+  }
+
+  test.each(operations)(
+    "$name() rejects when the logger aborts after the reply is decoded",
+    async ({ rpc, run }) => {
+      const abort = new AbortController();
+      const h = setup({
+        logger: (record) => {
+          if (record.rpc?.endsWith(`/${rpc}`)) {
+            abort.abort(reason);
+          }
+        },
+      });
+      answerLifecycle(h);
+      const sandbox = h.client.sandbox(SANDBOX);
+      await sandbox.get();
+      const cached = sandbox.info;
+      await expect(run(sandbox, abort.signal)).rejects.toBe(reason);
+      expect(h.api.callsOf(rpc)).toHaveLength(1);
+      expect(sandbox.info).toBe(cached);
+    },
+  );
+
+  test.each(operations)(
+    "$name() rejects a held reply when a custom fetch ignores the abort",
+    async ({ rpc, run }) => {
+      let release = (): void => {};
+      let gate: Promise<void> | undefined;
+      const h: Harness = setup({
+        fetch: async (input, init) => {
+          await gate;
+          return h.api.fetch(input, { ...init, signal: undefined });
+        },
+      });
+      answerLifecycle(h);
+      const sandbox = h.client.sandbox(SANDBOX);
+      await sandbox.get();
+      const cached = sandbox.info;
+      gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const abort = new AbortController();
+      const outcome = run(sandbox, abort.signal).catch((e) => e);
+      await nextMacrotask();
+      abort.abort(reason);
+      release();
+      expect(await outcome).toBe(reason);
+      expect(h.api.callsOf(rpc)).toHaveLength(1);
+      expect(sandbox.info).toBe(cached);
+    },
+  );
+
+  test.each(operations)(
+    "$name() resolves a timely reply with a live signal",
+    async ({ name, run }) => {
+      const h = setup();
+      answerLifecycle(h);
+      const sandbox = h.client.sandbox(SANDBOX);
+      const got = await run(sandbox, new AbortController().signal);
+      if (name === "snapshot") {
+        expect(got).toMatchObject({ snapshotId: "snapshot-1" });
+      } else {
+        expect(got).toMatchObject({ state: SandboxState.PAUSED });
+        expect(sandbox.info).toBe(got);
+      }
+    },
+  );
 });
 
 describe("sandbox ID canonicalization", () => {

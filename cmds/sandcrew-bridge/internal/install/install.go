@@ -359,6 +359,13 @@ func (i *Installer) installRuntime(ctx context.Context, name pins.RuntimeName, r
 	if err := writeMarker(staging, archive.SHA256); err != nil {
 		return "", installFailed("mark %s: %w", final, err)
 	}
+	i.Logger.Debug("staged runtime is ready to publish", "runtime", name, "version", runtimePins.Version, "staging", staging)
+	// The context can also end after the check above, while the staged files
+	// are checked and marked. Check it again directly before the first change
+	// of the destination. A publication that has begun runs to its end.
+	if err := ctx.Err(); err != nil {
+		return "", installFailed("publish %s: %w", final, err)
+	}
 	if err := fsutil.RemoveAll(final); err != nil {
 		return "", installFailed("remove stale %s: %w", final, err)
 	}

@@ -1,8 +1,8 @@
 # SandRun
 
-SandRun runs GitHub Actions jobs, coding-agent sessions and dev sessions on the devices of an OwnSand organization. Each job or session gets a new sandbox, and SandRun deletes the sandbox when the work ends.
+SandRun runs GitHub Actions jobs, coding-agent sessions and dev sessions on the devices of an OwnSand organization. Each job or session gets a new sandbox, which SandRun deletes when the work ends.
 
-SandRun is for teams that already own a few machines and want to use all of them for all work. CI jobs, agents and builds wait in one queue, so no device stays idle for one type of work while another type waits.
+SandRun is for teams that already own a few machines and want every machine to take any kind of work. CI jobs, agents and builds wait in one queue, so no device stays idle for one type of work while another type waits.
 
 ## Types of work
 
@@ -15,15 +15,15 @@ SandRun is for teams that already own a few machines and want to use all of them
 ## Concepts
 
 - An **organization** holds the members, the settings and the queue. It links to one OwnSand organization, which owns the devices.
-- An **integration** brings work to SandRun. It is a GitHub installation or an account of a coding-agent vendor. Dev sessions need no integration.
+- An **integration** brings work to SandRun. It is a GitHub installation or an account with a coding-agent vendor. Dev sessions need no integration.
 - A **runner profile** describes one kind of runner: the type of work, the guest operating system, the image, the resources, the time limits and the priority.
 - A **request** is one unit of work: one job, one agent session or one dev session. It waits in the queue until a device has capacity.
 - A **runner** is one OwnSand sandbox that SandRun creates from a runner profile. It serves at most one request and is never used again.
 
-This is the path of all work:
+All work follows the same path:
 
 1. An event creates a request for a runner profile, and the request enters the queue.
-2. SandRun asks OwnSand for a sandbox. OwnSand selects a device that has enough free resources.
+2. SandRun asks OwnSand for a sandbox. OwnSand selects a device with enough free resources.
 3. SandRun prepares the sandbox and starts the work.
 4. The work ends, and SandRun deletes the sandbox with all its files.
 
@@ -41,14 +41,14 @@ This is the path of all work:
 - Runners cannot use Windows. The console shows Windows as a guest system, but you cannot save such a profile.
 - GitHub Actions jobs need a GitHub organization on github.com. SandRun does not support repositories of personal accounts or GitHub Enterprise Server.
 - Agent sessions need a vendor plan that includes self-hosted runners. OpenAI Codex sessions are not available. The console lists OpenAI Codex as a vendor, but you cannot save a runner profile for it.
-- The CLI works with a personal API key, and such a key works only for dev sessions. Use the console for all other tasks. See [CLI reference](/guide/sandrun/cli).
-- Dev sessions have no interactive terminal and no standard input. You cannot pause them or forward a port.
+- The CLI uses a personal API key, which works only for dev sessions. Use the console for everything else. See [CLI reference](/guide/sandrun/cli).
+- Dev sessions have no interactive terminal and no standard input. You cannot forward a port.
 - SandRun does not stop running work to make room for work with a higher priority.
 - SandRun sends no notifications and has no public webhook.
 
 ## Costs
 
-SandRun does not charge you in this version. OwnSand charges its usual [usage prices](/guide/accounts-billing/prices) for the sandboxes that SandRun creates. SandRun reaches the sandboxes through the Delino relay, so command output and file transfers of dev sessions count as relay data.
+SandRun itself is free of charge in this version. OwnSand charges its usual [usage prices](/guide/accounts-billing/prices) for the sandboxes that SandRun creates. SandRun reaches the sandboxes through the Delino relay, so command output and file transfers of dev sessions count as relay data.
 
 ## Find a page
 
@@ -56,7 +56,7 @@ SandRun does not charge you in this version. OwnSand charges its usual [usage pr
 | --------------------------------------------------- | ------------------------------------------------- |
 | Set up SandRun and run a first command              | [Quickstart](/guide/sandrun/quickstart)           |
 | Connect or change the OwnSand organization          | [OwnSand link](/guide/sandrun/ownsand-link)       |
-| Build an image with the tools that your work needs  | [Runner images](/guide/sandrun/images)            |
+| Build an image with the tools your work needs       | [Runner images](/guide/sandrun/images)            |
 | Set resources, time limits and priorities           | [Runner profiles](/guide/sandrun/profiles)        |
 | Run CI jobs                                         | [GitHub Actions](/guide/sandrun/github-actions)   |
 | Run Claude Code, Cursor or Devin                    | [Agent sessions](/guide/sandrun/agent-sessions)   |

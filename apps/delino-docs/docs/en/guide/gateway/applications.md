@@ -1,18 +1,18 @@
 # Connect an application
 
-An application needs three values: the address of the gateway, a virtual key and the name of an alias. Most SDKs need no other change.
+An application needs three values: the gateway address, a virtual key and an alias name. Most SDKs need no other changes.
 
 ## Values for each SDK {#values}
 
-| SDK                       | Base URL                         | Key                    | Model             |
-| ------------------------- | -------------------------------- | ---------------------- | ----------------- |
-| OpenAI and compatible SDK | `https://gateway.example.org/v1` | Virtual key as API key | Name of the alias |
-| Anthropic                 | `https://gateway.example.org`    | Virtual key as API key | Name of the alias |
-| Google Gen AI             | `https://gateway.example.org`    | Virtual key as API key | Name of the alias |
+| SDK                        | Base URL                         | Key                    | Model      |
+| -------------------------- | -------------------------------- | ---------------------- | ---------- |
+| OpenAI and compatible SDKs | `https://gateway.example.org/v1` | Virtual key as API key | Alias name |
+| Anthropic                  | `https://gateway.example.org`    | Virtual key as API key | Alias name |
+| Google Gen AI              | `https://gateway.example.org`    | Virtual key as API key | Alias name |
 
-The format of the request must be the native format of the provider behind the alias. The gateway does not convert formats. For the Anthropic SDK, use an alias with routes to a provider that permits `/v1/messages`. For the Google SDK, use an alias with routes to a provider that permits the Gemini operations.
+The request must use the native format of the provider behind the alias. The gateway does not convert formats. For the Anthropic SDK, use an alias with routes to a provider that allows `/v1/messages`. For the Google SDK, use an alias with routes to a provider that allows the Gemini operations.
 
-Keep the virtual key in your secret manager, and supply it as an environment variable. Do not put it in the code of a browser or mobile application.
+Keep the virtual key in your secret manager and supply it as an environment variable. Do not put it in browser or mobile application code.
 
 ## OpenAI SDK
 
@@ -74,7 +74,7 @@ message = client.messages.create(
 print(message.content[0].text)
 ```
 
-The methods under `client.beta` work for messages and for the count of tokens. The gateway forwards their query parameter `beta=true`, and the `Anthropic-Version` and `Anthropic-Beta` headers. Version 0.3.0 and earlier versions refuse `beta=true` with status 400.
+The methods under `client.beta` work for messages and token counting. The gateway forwards their `beta=true` query parameter and the `Anthropic-Version` and `Anthropic-Beta` headers. Version 0.3.0 and earlier versions refuse `beta=true` with status 400.
 
 ## Google Gen AI SDK
 
@@ -93,9 +93,9 @@ print(response.text)
 
 ## Connect a coding agent {#coding-agents}
 
-`delino-gateway setup` configures Claude Code, Codex or OpenCode 2 for one alias. It works on Linux and macOS, and needs a version after 0.3.0. The releases contain only Linux executables, so [build the command from the source](/guide/gateway/installation#build) on macOS.
+`delino-gateway setup` configures Claude Code, Codex or OpenCode 2 for one alias. It works on Linux and macOS, and requires a version later than 0.3.0. Releases contain only Linux executables, so on macOS, [build the command from source](/guide/gateway/installation#build).
 
-1. Prepare the alias. Its provider must permit the operation of the client, and its routes need the features `streaming`, `tools` and `reasoning`:
+1. Prepare the alias. Its provider must allow the client's operation, and its routes need the features `streaming`, `tools` and `reasoning`:
 
    | Client      | Argument      | Operation              | Changed file                        |
    | ----------- | ------------- | ---------------------- | ----------------------------------- |
@@ -103,38 +103,38 @@ print(response.text)
    | Codex       | `codex`       | `/v1/responses`        | `~/.codex/config.toml`              |
    | OpenCode 2  | `opencode`    | `/v1/chat/completions` | `~/.config/opencode/opencode.jsonc` |
 
-2. [Save a login](/guide/gateway/cli#saved-login). Then look at the changes, and apply them:
+2. [Save a login](/guide/gateway/cli#saved-login). Then preview the changes and apply them:
 
    ```bash
    delino-gateway setup claude-code --model coding --issue-key --dry-run
    delino-gateway setup claude-code --model coding --issue-key
    ```
 
-3. Restart the running sessions of the client.
+3. Restart the client's running sessions.
 
-The command changes only the settings of your user, and keeps your other settings and a backup. `--issue-key` issues a virtual key with the name of the client and the computer, and writes it to a private file that only you can read. To use a key that you already have, set `DELINO_GATEWAY_KEY`, or pipe the key to the command.
+The command changes only your user settings, and keeps your other settings and a backup. `--issue-key` issues a virtual key named after the client and the computer and writes it to a private file that only you can read. To use a key that you already have, set `DELINO_GATEWAY_KEY`, or pipe the key to the command.
 
-| Option               | Meaning                                                                                                                                 |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `--model <alias>`    | Alias for all work of the client, including background work.                                                                            |
-| `--context <tokens>` | Context size of the alias. Without it, the client uses its own value for an unknown model. Claude Code uses one million tokens.         |
-| `--issue-key`        | Issue a virtual key with your login. If you repeat the command, it keeps the issued key. This needs the `manage` and `use` permissions. |
-| `--cloud`            | Use [Gateway Cloud](/guide/gateway/cloud) and its login.                                                                                |
-| `--url <url>`        | Address of the gateway. With `--issue-key`, the default is the server of your saved login.                                              |
-| `--dry-run`          | Show the changes. The command writes no file and issues no key.                                                                         |
-| `--undo`             | Restore the previous settings. A setting that you changed afterward stays.                                                              |
+| Option               | Meaning                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--model <alias>`    | Alias for all of the client's work, including background work.                                                                             |
+| `--context <tokens>` | Context size of the alias. Without it, the client uses its own value for an unknown model. Claude Code uses one million tokens.            |
+| `--issue-key`        | Issue a virtual key with your login. If you repeat the command, it keeps the issued key. This requires the `manage` and `use` permissions. |
+| `--cloud`            | Use [Gateway Cloud](/guide/gateway/cloud) and its login.                                                                                   |
+| `--url <url>`        | Address of the gateway. With `--issue-key`, the default is the server of your saved login.                                                 |
+| `--dry-run`          | Show the changes without writing a file or issuing a key.                                                                                  |
+| `--undo`             | Restore the previous settings. A setting that you changed afterward stays.                                                                 |
 
-To go back:
+To revert the changes:
 
 ```bash
 delino-gateway setup claude-code --undo
 ```
 
-- The virtual key still works after `--undo`. The command shows its ID, so that you can [revoke it](/guide/gateway/virtual-keys).
+- The virtual key still works after `--undo`. The command shows its ID so that you can [revoke it](/guide/gateway/virtual-keys).
 - Long answers need a higher [time limit](/guide/gateway/inference-api#limits). Set `TimeoutSeconds` in the workspace and in each route, for example to `1800`.
 - Claude Code uses adaptive thinking. Select a model that supports it.
-- Do not turn on the model discovery of a client, because `GET /v1/models` does not list the aliases. Codex asks for this list by itself, and continues when the gateway refuses the request.
-- The command does not change a configuration directory in a Git repository. If a variable in your terminal has priority over the settings, for example `ANTHROPIC_AUTH_TOKEN`, the output names it.
+- Do not turn on the model discovery of a client, because `GET /v1/models` does not list the aliases. Codex requests this list on its own and continues when the gateway refuses the request.
+- The command does not change a configuration directory in a Git repository. If a variable in your terminal overrides the settings, for example `ANTHROPIC_AUTH_TOKEN`, the output names it.
 
 To let the agent also manage the gateway, see [Operate with an AI agent](/guide/gateway/ai-agents).
 
@@ -142,25 +142,25 @@ To let the agent also manage the gateway, see [Operate with an AI agent](/guide/
 
 Use the streaming function of the SDK. Two conditions apply:
 
-- The provider must permit the operation.
+- The provider must allow the operation.
 - The route must have the `streaming` [feature](/guide/gateway/routing#route-fields). Without it, the request gets status 422 with the code `no_eligible_route`.
 
 The same rule applies to `tools`, `structured_outputs`, `images` and `reasoning`.
 
-If the connection breaks during a stream, the gateway does not continue it, and does not send the request to another provider.
+If the connection breaks during a stream, the gateway does not resume it or send the request to another provider.
 
 ## Retries {#retries}
 
-Many SDKs send a failed request again. The gateway already tries the other routes, so more retries can multiply the load and the cost. Turn off the automatic retries of the SDK, as in the examples, and decide with the response:
+Many SDKs retry failed requests. The gateway already tries the other routes, so more retries can multiply the load and the cost. Turn off the SDK's automatic retries, as in the examples, and use the response to decide:
 
-- Read `X-Delino-Gateway-Retryable`. If it is `true`, you can send the request again. If the response has a `Retry-After` header, wait for this time.
-- If the value is `false`, do not send the request again. For the code `uncertain`, the provider possibly did the work.
+- Read `X-Delino-Gateway-Retryable`. If it is `true`, you can send the request again. If the response has a `Retry-After` header, wait that long.
+- If the value is `false`, do not send the request again. For the code `uncertain`, the provider may have done the work.
 
 If you must be sure that a request runs only once, send an [`Idempotency-Key`](/guide/gateway/inference-api#idempotency).
 
 ## Keep the request ID
 
-Each response has an `X-Request-ID` header. Write it to the log of your application. It identifies the request in **Requests** in the console, and in `request.get`.
+Each response has an `X-Request-ID` header. Write it to your application's log. It identifies the request in **Requests** in the console, and in `request.get`.
 
 ```python
 raw = client.chat.completions.with_raw_response.create(
@@ -186,7 +186,7 @@ The gateway stores the labels with the usage. Do not put personal data or secret
 
 ## Compare models in the Playground {#playground}
 
-The Playground sends one input to a maximum of 16 aliases, and shows the answers, the latency, the tokens and the cost.
+The Playground sends one input to up to 16 aliases and shows the answers, the latency, the tokens and the cost.
 
 1. Open **Requests**, and then the **Playground** tab.
 2. Paste the token of a virtual key. Enter the aliases and the input.

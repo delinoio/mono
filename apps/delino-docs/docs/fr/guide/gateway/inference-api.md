@@ -4,7 +4,7 @@ La passerelle accepte les API HTTP natives des fournisseurs à sa propre adresse
 
 ## Authentification
 
-Envoyez exactement une clé virtuelle, à l’un des emplacements suivants :
+Envoyez une seule clé virtuelle, à l’un des emplacements suivants :
 
 - `Authorization: Bearer <virtual-key>`
 - `X-Api-Key: <virtual-key>`, pour les clients Anthropic
@@ -39,7 +39,7 @@ La passerelle transmet la requête dans son format natif. Consultez la documenta
 
 - Envoyez l’alias dans le champ `model`. Pour Gemini, l’alias figure dans l’URL : `/v1beta/models/<alias>:generateContent`.
 - Si un `DefaultAlias` est défini dans l’espace de travail, les chemins suivants fonctionnent sans modèle : `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` et `/v1/audio/speech`. Sans alias par défaut, la requête reçoit le code d’état 400.
-- Les opérations qui ne précisent pas de modèle utilisent les routes de l’alias par défaut. C’est notamment le cas de `GET /v1/models` et des opérations sur les fichiers et les lots. Définissez un `DefaultAlias` dans la [configuration de l’espace de travail](/fr/guide/gateway/configuration#settings) avant de les utiliser.
+- Les opérations qui ne précisent pas de modèle, comme `GET /v1/models` ou celles sur les fichiers et les lots, utilisent les routes de l’alias par défaut. Définissez un `DefaultAlias` dans la [configuration de l’espace de travail](/fr/guide/gateway/configuration#settings) avant de les utiliser.
 - `GET /v1/models` renvoie la liste des modèles du fournisseur associé à l’alias par défaut. Cette liste ne contient pas les alias.
 
 Si le corps d’une requête Gemini répète le modèle, celui-ci doit prendre la forme `models/<alias>`. La passerelle n’autorise ce champ que dans `embedContent`, dans les éléments de `batchEmbedContents` et dans le champ `generateContentRequest` de `countTokens`.
@@ -64,7 +64,7 @@ La passerelle n’envoie au fournisseur que les en-têtes `Accept`, `Range`, `Co
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `X-Request-ID`               | ID de la requête dans la passerelle.                                                                                      |
 | `X-Delino-Gateway-Code`      | Code d’erreur. Présent uniquement en cas d’erreur de la passerelle.                                                       |
-| `X-Delino-Gateway-Retryable` | `true` si la même requête peut aboutir ultérieurement sans risque de double exécution.                                    |
+| `X-Delino-Gateway-Retryable` | `true` si la même requête peut aboutir ultérieurement sans risque d’effectuer le travail deux fois.                       |
 | `X-Delino-Gateway-Cache`     | `hit` si la réponse provient du cache des résultats.                                                                      |
 | `Retry-After`                | Nombre de secondes avant que la première route soit de nouveau disponible, ou délai d’attente indiqué par le fournisseur. |
 
@@ -142,7 +142,7 @@ Le fournisseur stocke ces objets. La passerelle remplace les ID du fournisseur p
 | Élément                                          | Limite                                                                                       |
 | ------------------------------------------------ | -------------------------------------------------------------------------------------------- |
 | Corps de la requête                              | 64 Mio                                                                                       |
-| Corps de la réponse sans diffusion en continu    | 64 Mio                                                                                       |
+| Corps de la réponse sans streaming               | 64 Mio                                                                                       |
 | Un événement envoyé par le serveur               | 8 Mio                                                                                        |
 | Un message Realtime                              | 16 Mio                                                                                       |
 | Délai de réception de la requête                 | 2 minutes                                                                                    |

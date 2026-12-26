@@ -2,7 +2,7 @@
 
 O gateway registra os tokens e o custo de cada solicitação real. Ele usa esses registros para orçamentos, relatórios e comparações com as faturas dos seus provedores. As solicitações simuladas não são registradas.
 
-Os valores são expressos em microdólares americanos: USD 1 equivale a 1000000. O gateway calcula e compara custos. Ele não paga ao provedor nem emite faturas para você.
+Os valores são expressos em micro-USD: USD 1 equivale a 1000000. O gateway calcula e compara custos. Ele não paga ao provedor nem emite faturas para você.
 
 ## Ver o custo
 
@@ -19,7 +19,7 @@ printf '%s\n' '{
   jq '.Groups | map_values({Requests, Tokens, MicroUSD, Unpriced})'
 ```
 
-`From` é inclusivo e `To` é exclusivo. Você precisa da permissão `view`.
+O período inclui `From` e exclui `To`. Você precisa da permissão `view`.
 
 ### Agrupar e filtrar {#group}
 
@@ -34,7 +34,7 @@ O gateway usa o preço vigente no momento da execução da solicitação. Uma al
 | Base        | Significado                                                                                                     |
 | ----------- | --------------------------------------------------------------------------------------------------------------- |
 | `measured`  | Contagens de tokens informadas pelo provedor, multiplicadas pelo preço da rota.                                 |
-| `provider`  | O provedor informou o custo, como faz o OpenRouter, ou uma pessoa conciliou a solicitação.                      |
+| `provider`  | O provedor informou o custo, como faz o OpenRouter, ou uma pessoa liquidou a solicitação.                       |
 | `estimated` | O provedor não informou as contagens de tokens. O gateway usou a própria estimativa feita antes da solicitação. |
 | `free`      | A rota é gratuita.                                                                                              |
 | `unknown`   | Falta o preço ou uma quantidade. `Unpriced` contabiliza essas solicitações, e o custo delas não entra no total. |
@@ -49,11 +49,11 @@ As contagens de entrada e saída incluem tokens em cache e tokens de raciocínio
 
 Em uma assinatura, o custo é o valor do uso a preços de tabela, e não uma cobrança do provedor. [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools#usage) mostra como compará-lo com a mensalidade.
 
-## Conciliar uma solicitação de custo incerto {#settle}
+## Liquidar uma solicitação de custo incerto {#settle}
 
-Uma solicitação fica pendente de conciliação quando o gateway não sabe o custo final. Isso pode ocorrer por interrupção da conexão, tempo limite atingido após o envio da solicitação, cancelamento do streaming, bloqueio da resposta ou interrupção de um processo do gateway. O status é `uncertain`, e a solicitação mantém sua reserva em todos os orçamentos.
+Uma solicitação fica não liquidada quando o gateway não sabe o custo final. Isso pode ocorrer por interrupção da conexão, tempo limite atingido após o envio da solicitação, cancelamento do streaming, bloqueio da resposta ou interrupção de um processo do gateway. O status é `uncertain`, e a solicitação mantém sua reserva em todos os orçamentos.
 
-1. No console, abra **Solicitações** e selecione o filtro **Pendentes de conciliação**. Na CLI:
+1. No console, abra **Requisições** e selecione o filtro **Não liquidada**. Na CLI:
 
    ```bash
    delino-gateway rpc request.list --json |
@@ -61,7 +61,7 @@ Uma solicitação fica pendente de conciliação quando o gateway não sabe o cu
    ```
 
 2. Localize a solicitação nos registros de uso do provedor. Não presuma que uma solicitação interrompida não teve custo.
-3. Em **Uso**, selecione **Conciliar uma solicitação**. Insira o ID da solicitação e o valor verificado da cobrança em USD. Na CLI, `ChargeUSD` é uma string com um valor decimal, e `Input` e `Output` são contagens opcionais de tokens:
+3. Em **Uso**, selecione **Liquidar uma requisição**. Insira o ID da solicitação e o valor verificado da cobrança em USD. Na CLI, `ChargeUSD` é uma string com um valor decimal, e `Input` e `Output` são contagens opcionais de tokens:
 
    ```bash
    printf '%s\n' '{"ID":"<request-id>","ChargeUSD":"0.0042","Input":1200,"Output":300}' |
@@ -74,8 +74,8 @@ O status muda para `reconciled`. O custo é contabilizado no período orçament�
 
 Um extrato representa o valor que um provedor cobrou de uma conta em um período. O gateway mostra a diferença entre esse valor e o de seus próprios registros.
 
-1. Localize o nome da conta: abra a aba **Registros de uso** ou use `usage.list`. O valor tem o formato `<provider>/<account>`. Se a chave do provedor não tiver `Account`, a segunda parte será o nome da chave.
-2. Na aba **Conciliação de faturamento**, selecione **Inserir extrato**. Na CLI:
+1. Para encontrar o nome da conta, abra a aba **Registros de uso** ou use `usage.list`. O valor tem o formato `<provider>/<account>`. Se a chave do provedor não tiver `Account`, a segunda parte será o nome da chave.
+2. Na aba **Conciliação de faturamento**, selecione **Informar fatura**. Na CLI:
 
    ```bash
    printf '%s\n' '{
@@ -89,7 +89,7 @@ Um extrato representa o valor que um provedor cobrou de uma conta em um período
      jq '{MicroUSD, DeltaMicroUSD, Unpriced}'
    ```
 
-3. Para ver a comparação novamente, selecione **Comparar extrato** ou use `billing.get` com a mesma conta, o mesmo provedor, o mesmo período e a mesma moeda.
+3. Para ver a comparação novamente, selecione **Comparar fatura** ou use `billing.get` com a mesma conta, o mesmo provedor, o mesmo período e a mesma moeda.
 
 `DeltaMicroUSD` é o valor do extrato menos o valor registrado pelo gateway. Se a diferença for positiva, procure solicitações que não passaram pelo gateway, solicitações sem preço e preços incorretos. A única moeda aceita é `USD`.
 
@@ -126,9 +126,9 @@ Para um período de um dia em UTC, `billing.get` também retorna `Sync`. `Sync.F
 
 ## Retenção
 
-O gateway mantém os registros de uso por 365 dias e os detalhes das solicitações por 30 dias. As solicitações pendentes de conciliação são mantidas até que você as concilie. As configurações [`USAGE_TTL` e `REQUEST_TTL`](/pt-BR/guide/gateway/settings) alteram esses prazos.
+O gateway mantém os registros de uso por 365 dias e os detalhes das solicitações por 30 dias. As solicitações não liquidadas são mantidas até que você as liquide. As configurações [`USAGE_TTL` e `REQUEST_TTL`](/pt-BR/guide/gateway/settings) alteram esses prazos.
 
 ## Próximos passos
 
-- [Políticas e orçamentos](/pt-BR/guide/gateway/policies): bloqueie solicitações quando o orçamento atingir o limite.
-- [Solicitações e monitoramento](/pt-BR/guide/gateway/monitoring): envie uma notificação antes que o orçamento se esgote.
+- [Políticas e orçamentos](/pt-BR/guide/gateway/policies) explica como interromper as solicitações ao atingir um orçamento.
+- [Solicitações e monitoramento](/pt-BR/guide/gateway/monitoring) explica como enviar uma notificação antes que um orçamento se esgote.

@@ -8,21 +8,21 @@ Para alterar provedores e chaves de provedor, você precisa da permissão `manag
 
 ## Adicionar um provedor pelo console
 
-1. Abra **Provedores** e selecione a guia **Catálogo de predefinições**.
+1. Abra **Provedores** e selecione a aba **Catálogo de predefinições**.
 2. Pesquise o provedor. Se o provedor tiver valores de configuração padrão, serão exibidos a URL base e o botão **Usar predefinição**. Para as outras entradas, selecione **Configurar manualmente**.
 3. Confira os valores e altere-os se necessário:
 
-   | Campo                                                  | Significado                                                                                                                                  |
-   | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-   | **Nome**                                               | O nome que as rotas usam. Não pode conter `/`.                                                                                               |
-   | **URL base**                                           | A origem da API, sem o caminho da operação. Por exemplo, `https://api.openai.com`.                                                           |
-   | **Provedor auto-hospedado**                            | Marca o provedor como local. Apenas [aliases exclusivamente locais](/pt-BR/guide/gateway/routing#local-only) e políticas usam essa marcação. |
-   | **Exigir uma chave de provedor**                       | Recusa rotas que não tenham uma chave de provedor.                                                                                           |
-   | **Caminhos de API permitidos, separados por vírgulas** | As operações que o gateway pode enviar a esse provedor.                                                                                      |
+   | Campo                                                 | Significado                                                                                                                                  |
+   | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+   | **Nome**                                              | O nome que as rotas usam. Não pode conter `/`.                                                                                               |
+   | **URL base**                                          | A origem da API, sem o caminho da operação. Por exemplo, `https://api.openai.com`.                                                           |
+   | **Provedor auto-hospedado**                           | Marca o provedor como local. Apenas [aliases exclusivamente locais](/pt-BR/guide/gateway/routing#local-only) e políticas usam essa marcação. |
+   | **Exigir uma chave de provedor**                      | Recusa rotas que não tenham uma chave de provedor.                                                                                           |
+   | **Caminhos de API permitidos, separados por vírgula** | As operações que o gateway pode enviar a esse provedor.                                                                                      |
 
 4. Selecione **Adicionar provedor**.
 
-Uma predefinição é apenas um conjunto de valores sugeridos. Ela não comprova que sua conta pode usar a API. O [catálogo de modelos](#models) fornece os preços.
+Uma predefinição é apenas um conjunto de valores sugeridos. Ela não garante que sua conta possa usar a API. O [catálogo de modelos](#models) fornece os preços.
 
 Uma predefinição do tipo `subscription` serve para um plano com valor fixo. Para um plano desse tipo, leia primeiro as regras do provedor e depois siga [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools). Essas predefinições exigem uma versão posterior à 0.3.0.
 
@@ -52,23 +52,23 @@ O console só adiciona provedores com um nome novo. Se o nome já existir, ele e
    }' | delino-gateway rpc provider.set --input -
    ```
 
-`provider.set` substitui toda a configuração do provedor. Com `"CreateOnly": true`, o comando recusa nomes que já existem. Ao alterar um provedor, omita `CreateOnly` e envie todos os campos novamente. Você não pode alterar a `BaseURL` enquanto o provedor tiver uma chave de provedor. Primeiro, revogue as chaves ou adicione um provedor com um nome novo.
+`provider.set` substitui todo o provedor. Com `"CreateOnly": true`, o comando recusa nomes que já existem. Ao alterar um provedor, omita `CreateOnly` e envie todos os campos novamente. Você não pode alterar a `BaseURL` enquanto o provedor tiver uma chave de provedor. Primeiro, revogue as chaves ou adicione um provedor com um nome novo.
 
 ### Campos do provedor {#fields}
 
-| Campo              | Padrão                    | Significado                                                                                                                                    |
-| ------------------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Name`             | Obrigatório               | Nome de até 512 bytes, sem `/`.                                                                                                                |
-| `BaseURL`          | Obrigatório               | Origem HTTPS, com um prefixo de caminho opcional. Não pode conter nome de usuário, consulta ou fragmento.                                      |
-| `RequiresKey`      | `false`                   | Recusa rotas sem uma chave de provedor.                                                                                                        |
-| `Operations`       | Apenas conclusões de chat | [Caminhos de operação](/pt-BR/guide/gateway/inference-api#operations) permitidos. Sem esse campo, apenas `/v1/chat/completions` funciona.      |
-| `Local`            | `false`                   | As solicitações permanecem nos seus próprios sistemas. Defina esse campo somente depois de verificar onde o provedor processa as solicitações. |
-| `Limits`           | Nenhum                    | [Limites](/pt-BR/guide/gateway/policies#limits) para todas as solicitações do espaço de trabalho a esse provedor.                              |
-| `Auth`             | Cabeçalho da API nativa   | `bearer` envia a chave como token Bearer em todas as operações.                                                                                |
-| `SessionHeader`    | Nenhum                    | `x-opencode-session` envia um pseudônimo da [sessão](/pt-BR/guide/gateway/routing#sessions). O OpenCode Go precisa dele.                       |
-| `ForwardUserAgent` | `false`                   | Envia ao provedor o `User-Agent` do cliente.                                                                                                   |
-| `Mock`             | `false`                   | Cria um [provedor simulado](#mock). Ele não tem `BaseURL` nem chave.                                                                           |
-| `Steps`            | Nenhum                    | Respostas programadas de um provedor simulado.                                                                                                 |
+| Campo              | Padrão                  | Significado                                                                                                                                    |
+| ------------------ | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Name`             | Obrigatório             | Nome de até 512 bytes, sem `/`.                                                                                                                |
+| `BaseURL`          | Obrigatório             | Origem HTTPS, com um prefixo de caminho opcional. Não pode conter nome de usuário, consulta ou fragmento.                                      |
+| `RequiresKey`      | `false`                 | Recusa rotas sem uma chave de provedor.                                                                                                        |
+| `Operations`       | Apenas chat completions | [Caminhos de operação](/pt-BR/guide/gateway/inference-api#operations) permitidos. Sem esse campo, apenas `/v1/chat/completions` funciona.      |
+| `Local`            | `false`                 | As solicitações permanecem nos seus próprios sistemas. Defina esse campo somente depois de verificar onde o provedor processa as solicitações. |
+| `Limits`           | Nenhum                  | [Limites](/pt-BR/guide/gateway/policies#limits) para todas as solicitações do espaço de trabalho a esse provedor.                              |
+| `Auth`             | Cabeçalho da API nativa | `bearer` envia a chave como token Bearer em todas as operações.                                                                                |
+| `SessionHeader`    | Nenhum                  | `x-opencode-session` envia um pseudônimo da [sessão](/pt-BR/guide/gateway/routing#sessions). O OpenCode Go precisa dele.                       |
+| `ForwardUserAgent` | `false`                 | Envia ao provedor o `User-Agent` do cliente.                                                                                                   |
+| `Mock`             | `false`                 | Cria um [provedor simulado](#mock). Ele não tem `BaseURL` nem chave.                                                                           |
+| `Steps`            | Nenhum                  | Respostas programadas de um provedor simulado.                                                                                                 |
 
 O HTTP sem criptografia funciona apenas com `localhost` e endereços IP de loopback, como no caso do Ollama, do LM Studio ou do vLLM no host do gateway. Em um contêiner, um endereço de loopback aponta para o próprio contêiner.
 
@@ -78,7 +78,7 @@ O gateway envia a chave de provedor no cabeçalho da API nativa: `X-Api-Key` par
 
 ## Adicionar uma chave de provedor {#keys}
 
-No console, abra **Chaves de provedor** e selecione **+ Salvar chave de provedor**. Insira o nome do provedor, um nome para a chave e o segredo e selecione **Salvar chave de provedor**.
+No console, abra **Chaves de provedor** e selecione **+ Salvar chave do provedor**. Insira o nome do provedor, um nome para a chave e o segredo e selecione **Salvar chave do provedor**.
 
 Na CLI, envie o segredo pela entrada padrão:
 
@@ -107,16 +107,16 @@ O gateway criptografa o segredo com a chave de instalação. Nenhum comando ou p
 
 Se você omitir uma lista, ela não adicionará nenhuma restrição. Uma lista vazia não permite nada.
 
-### Usar um cofre de segredos {#secret-reference}
+### Usar um armazenamento de segredos {#secret-reference}
 
-O gateway pode ler uma chave de provedor do Vault, do Infisical, do AWS Secrets Manager, do Google Secret Manager ou do Azure Key Vault. O operador registra o segredo na [configuração `SECRET_STORES`](/pt-BR/guide/gateway/settings#secret-stores). Em seguida, envie o nome de referência em vez do segredo:
+O gateway pode ler uma chave de provedor do Vault, do Infisical, do AWS Secrets Manager, do Google Secret Manager ou do Azure Key Vault. O operador registra o segredo na [configuração `SECRET_STORES`](/pt-BR/guide/gateway/settings#secret-stores). Depois disso, você envia o nome de referência em vez do segredo:
 
 ```bash
 printf '%s\n' '{"Name":"service","Provider":"openai","Ref":"team-inference"}' |
   delino-gateway rpc credential.set --input -
 ```
 
-O gateway consulta o cofre a cada solicitação. Se o cofre não responder, o gateway não usará um valor antigo. Ele ignora as rotas dessa chave por 30 segundos e tenta outra rota, se o alias tiver uma.
+O gateway consulta o armazenamento a cada solicitação. Se o armazenamento não responder, o gateway não usará um valor antigo. Ele ignora as rotas dessa chave por 30 segundos e tenta outra rota, se o alias tiver uma.
 
 ### Rotacionar uma chave de provedor {#rotate}
 
@@ -137,7 +137,7 @@ printf '%s\n' '{"Name":"service"}' |
 
 ## Catálogo de modelos e preços {#models}
 
-O catálogo de um espaço de trabalho armazena o tamanho do contexto, os preços, os recursos e a data de desativação dos modelos. O gateway usa esses valores para as rotas que não os especificam.
+O catálogo de um espaço de trabalho armazena o tamanho do contexto, os preços, os recursos e a data de desativação de cada modelo. O gateway usa esses valores para as rotas que não os especificam.
 
 Para cada valor, o gateway usa a primeira destas fontes que o contém:
 
@@ -182,11 +182,11 @@ printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]
 
 `model.list` mostra a origem de cada valor em `Fields` e os valores que não estão em uso em `Hidden`. Esse comportamento requer uma versão posterior à 0.3.0.
 
-### Analisar grandes alterações de preço {#price-review}
+### Revisar grandes alterações de preço {#price-review}
 
 Uma sincronização aplica imediatamente o primeiro preço de um modelo e as pequenas alterações de preço. Uma alteração aguarda a sua decisão se zerar um preço, se multiplicá-lo por mais de 4 ou se reduzi-lo a menos de um quarto. Até lá, o preço atual continua em uso.
 
-No console, abra **Modelos**. Se houver uma alteração pendente, a tabela **Price changes to review** mostrará o preço atual e o novo por um milhão de tokens. Compare o novo preço com a página de preços do provedor e selecione **Accept** ou **Keep current**.
+No console, abra **Modelos**. Se houver uma alteração pendente, a tabela **Mudanças de preço a revisar** mostrará o preço atual e o novo por um milhão de tokens. Compare o novo preço com a página de preços do provedor e selecione **Aceitar** ou **Manter atual**.
 
 Com a CLI:
 
@@ -203,11 +203,11 @@ printf '%s\n' '{
 
 - Com a decisão `keep`, o gateway só pergunta novamente quando o novo preço muda.
 - Se o novo preço tiver mudado depois que você o leu, o comando falhará com o código `already_exists`. Leia a lista novamente.
-- Um preço que você mesmo define é aplicado imediatamente e encerra a análise.
+- Um preço que você mesmo define é aplicado imediatamente e encerra a revisão.
 
 ### Preços zerados {#zero-prices}
 
-O gateway nunca marca uma rota como gratuita porque o preço no catálogo é zero.
+O gateway nunca marca uma rota como gratuita só porque o preço no catálogo é zero.
 
 - Em uma predefinição do tipo `subscription`, um preço zero do models.dev é um preço conhecido. As solicitações funcionam e contam para os limites de tokens e de solicitações, mas não para um orçamento.
 - Em uma predefinição do tipo `metered`, um primeiro preço zero do models.dev também pode significar que o preço está ausente. Nesse caso, o preço continua desconhecido e o gateway recusa a rota. Se o modelo for gratuito, defina `Free` na rota.
@@ -216,15 +216,15 @@ O gateway nunca marca uma rota como gratuita porque o preço no catálogo é zer
 
 Um modelo pode ter uma data de desativação e um substituto. A partir dessa data, o gateway recusa o modelo com o motivo `retired_model`.
 
-Abra a guia **Próximas desativações** ou use `model.retirements` com `{"Days":90}`. O resultado mostra os aliases que usam cada modelo, as chaves que podem chamá-lo e as solicitações dos últimos 30 dias. Uma [regra de alerta](/pt-BR/guide/gateway/monitoring#alerts) pode enviar um webhook antes da data.
+Abra a aba **Próximas descontinuações** ou use `model.retirements` com `{"Days":90}`. O resultado mostra os aliases que usam cada modelo, as chaves que podem chamá-lo e as solicitações dos últimos 30 dias. Uma [regra de alerta](/pt-BR/guide/gateway/monitoring#alerts) pode enviar um webhook antes da data.
 
 ## Usar um provedor simulado {#mock}
 
-Um provedor simulado retorna respostas programadas. Use-o para testes, demonstrações e para examinar o comportamento de fallback.
+Um provedor simulado retorna respostas programadas. Use-o para testes e demonstrações e para verificar o comportamento de fallback.
 
-Sem etapas, ele retorna uma conclusão de chat com o conteúdo `Mock` ou o mesmo conteúdo em streaming. Para os formatos da Anthropic e do Gemini, forneça um corpo no formato correspondente.
+Sem etapas, ele retorna uma resposta de chat com o conteúdo `Mock` ou o mesmo conteúdo em streaming. Para os formatos da Anthropic e do Gemini, forneça um corpo no formato correspondente.
 
-Este provedor falha uma vez e depois responde com sucesso:
+Este provedor falha uma vez e depois funciona:
 
 ```bash
 printf '%s\n' '{
@@ -239,14 +239,14 @@ printf '%s\n' '{
 
 Cada solicitação usa a próxima etapa. Após a última etapa, o provedor a repete. Quando você salva o provedor novamente, ele recomeça pela primeira etapa.
 
-| Campo da etapa | Significado                                                                                                              |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `Status`       | Status HTTP de 200 a 599. O padrão é 200.                                                                                |
-| `Body`         | Corpo da resposta.                                                                                                       |
-| `ContentType`  | O padrão é `application/json`.                                                                                           |
-| `Chunks`       | Lista de eventos brutos enviados pelo servidor para um fluxo de streaming. Cada bloco deve terminar com uma linha vazia. |
-| `Delay`        | Tempo antes da resposta, em nanossegundos.                                                                               |
-| `Ambiguous`    | Simula uma conexão que é interrompida após a solicitação. O resultado é `uncertain`.                                     |
+| Campo da etapa | Significado                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `Status`       | Status HTTP de 200 a 599. O padrão é 200.                                                                           |
+| `Body`         | Corpo da resposta.                                                                                                  |
+| `ContentType`  | O padrão é `application/json`.                                                                                      |
+| `Chunks`       | Lista de eventos brutos enviados pelo servidor (SSE), para streaming. Cada bloco deve terminar com uma linha vazia. |
+| `Delay`        | Tempo antes da resposta, em nanossegundos.                                                                          |
+| `Ambiguous`    | Simula uma conexão que é interrompida após a solicitação. O resultado é `uncertain`.                                |
 
 Um alias não pode ter rotas simuladas e rotas reais ao mesmo tempo.
 

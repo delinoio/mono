@@ -1,6 +1,6 @@
 # Go SDK
 
-The Go SDK gives a Go program the same functions as the CLI: it creates sandboxes, runs commands, copies files and reads devices and snapshots. It uses the Apache License 2.0.
+With the Go SDK, a Go program can do the same things as the CLI: create sandboxes, run commands, copy files, and read devices and snapshots. The SDK uses the Apache License 2.0.
 
 There is a TypeScript SDK in the source repository, but it is not published to npm in this version.
 
@@ -25,16 +25,16 @@ client, err := ownsand.New(ownsand.Options{})
 
 Without options, the client reads the API key from `OWNSAND_API_KEY` and the organization ID from `OWNSAND_ORG`. If one is missing, you get `ownsand.ErrNoCredential` or `ownsand.ErrNoOrganization`.
 
-| Option           | Default                         | Meaning                                                              |
-| ---------------- | ------------------------------- | -------------------------------------------------------------------- |
-| `APIKey`         | `OWNSAND_API_KEY`               | API key of the organization                                          |
-| `OrganizationID` | `OWNSAND_ORG`                   | Organization for all calls                                           |
-| `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`, `TransportPeerToPeer` or `TransportRelay`           |
-| `Logger`         | no log                          | `*slog.Logger`. It never gets credentials, commands or file contents |
-| `HTTPClient`     | client of the SDK               | Your own `*http.Client`                                              |
-| `BaseURL`        | `https://ownsand.api.delino.io` | Address of the OwnSand API                                           |
+| Option           | Default                         | Meaning                                                                  |
+| ---------------- | ------------------------------- | ------------------------------------------------------------------------ |
+| `APIKey`         | `OWNSAND_API_KEY`               | API key of the organization                                              |
+| `OrganizationID` | `OWNSAND_ORG`                   | Organization for all calls                                               |
+| `Transport`      | `ownsand.TransportAuto`         | `TransportAuto`, `TransportPeerToPeer` or `TransportRelay`               |
+| `Logger`         | no log                          | `*slog.Logger`. It never receives credentials, commands or file contents |
+| `HTTPClient`     | client of the SDK               | Your own `*http.Client`                                                  |
+| `BaseURL`        | `https://ownsand.api.delino.io` | Address of the OwnSand API                                               |
 
-A client is safe for concurrent use. Create one for your program.
+A client is safe for concurrent use. Create one client for your program.
 
 The SDK does not read `OWNSAND_TRANSPORT`. Only the CLI does.
 
@@ -133,16 +133,16 @@ The program prints `hello` and the architecture of the sandbox.
 
 ## Sandboxes {#sandboxes}
 
-`CreateSandbox` checks the parameters, sends the request and returns a handle. If the network loses the answer, it asks again with the same request ID for up to 60 seconds, so it does not create a second sandbox.
+`CreateSandbox` checks the parameters, sends the request and returns a handle. If the response is lost on the network, it retries with the same request ID for up to 60 seconds, so it does not create a second sandbox.
 
 - Call `WaitStable` before you use the sandbox. It returns when the sandbox is running, paused, failed or deleted. It has no time limit of its own, so use a context with a deadline.
-- Without `MaxTTL`, or with the value 0, the sandbox has [no maximum lifetime](/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` is always necessary.
-- Always compare the state with `SANDBOX_STATE_RUNNING`. A failed sandbox is not an error of `WaitStable`.
+- Without `MaxTTL`, or with the value 0, the sandbox has [no maximum lifetime](/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` is always required.
+- Always compare the state with `SANDBOX_STATE_RUNNING`. `WaitStable` does not return an error for a failed sandbox.
 - `client.Sandbox("", sandboxID)` returns a handle for a sandbox that already exists.
 - `Pause`, `Resume`, `Snapshot`, `Get` and `Delete` are methods of the handle.
-- `Close` closes the connection to the device. It does not delete the sandbox and does not stop commands.
+- `Close` closes the connection to the device. It does not delete the sandbox or stop commands.
 
-One handle can run more than one command and file operation at the same time.
+One handle can run several commands and file operations at the same time.
 
 ## Commands {#commands}
 
@@ -155,7 +155,7 @@ One handle can run more than one command and file operation at the same time.
 | `ExecResultSandboxEnded` | The sandbox ended first. Read `EndReason`                              |
 
 - An exit code other than 0 is a result, not an error.
-- If `Incomplete` is true, a part of the output was lost.
+- If `Incomplete` is true, part of the output was lost.
 - If you cancel the context, or if `OnEvent` returns an error, `Exec` ends, but the command keeps running in the sandbox. Use `Timeout` to stop a command.
 
 To continue a command from another process, set `ExecID` to a UUID version 7 that you store. Then call `AttachExec` with this ID and the number of bytes that you already have. The device keeps the result and the last 8 MiB of each output stream for 10 minutes after the command ends.
@@ -218,8 +218,8 @@ default:
 }
 ```
 
-- `validate.IsValidationError(err)` from `github.com/delinoio/mono/go/ownsand/validate` is true for an incorrect parameter. The SDK then sent no request.
-- After a `DataPathError`, do not run a command again without a check. If `OutcomeUnknown` is true, the SDK cannot know whether the command ended.
+- `validate.IsValidationError(err)` from `github.com/delinoio/mono/go/ownsand/validate` is true if a parameter is invalid. In that case, the SDK sent no request.
+- After a `DataPathError`, do not run a command again without checking first. If `OutcomeUnknown` is true, the SDK cannot tell whether the command ended.
 - [Troubleshooting](/guide/ownsand/troubleshooting) explains the messages.
 
 ## Next steps

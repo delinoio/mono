@@ -10,9 +10,9 @@ Eine Anwendung benötigt drei Werte: die Adresse des Gateways, einen virtuellen 
 | Anthropic                  | `https://gateway.example.org`    | Virtueller Schlüssel als API-Schlüssel | Name des Alias |
 | Google Gen AI              | `https://gateway.example.org`    | Virtueller Schlüssel als API-Schlüssel | Name des Alias |
 
-Das Format der Anfrage muss dem nativen Format des Anbieters hinter dem Alias entsprechen. Das Gateway konvertiert keine Formate. Verwenden Sie für das Anthropic SDK einen Alias mit Routen zu einem Anbieter, der `/v1/messages` zulässt. Verwenden Sie für das Google SDK einen Alias mit Routen zu einem Anbieter, der die Gemini-Operationen zulässt.
+Die Anfrage muss das native Format des Anbieters hinter dem Alias verwenden. Das Gateway konvertiert keine Formate. Verwenden Sie für das Anthropic SDK einen Alias mit Routen zu einem Anbieter, der `/v1/messages` zulässt. Verwenden Sie für das Google SDK einen Alias mit Routen zu einem Anbieter, der die Gemini-Operationen zulässt.
 
-Speichern Sie den virtuellen Schlüssel in Ihrem Secret Manager und stellen Sie ihn als Umgebungsvariable bereit. Fügen Sie ihn nicht in den Code einer Browser- oder Mobilanwendung ein.
+Speichern Sie den virtuellen Schlüssel in Ihrem Secret-Manager und stellen Sie ihn als Umgebungsvariable bereit. Fügen Sie ihn nicht in den Code einer Browser- oder Mobilanwendung ein.
 
 ## OpenAI SDK
 
@@ -93,7 +93,7 @@ print(response.text)
 
 ## Coding-Agenten verbinden {#coding-agents}
 
-`delino-gateway setup` richtet Claude Code, Codex oder OpenCode 2 für einen Alias ein. Der Befehl funktioniert unter Linux und macOS und erfordert eine neuere Version als 0.3.0. Die Releases enthalten nur ausführbare Dateien für Linux. [Erstellen Sie den Befehl](/de/guide/gateway/installation#build) unter macOS daher aus dem Quellcode.
+`delino-gateway setup` richtet Claude Code, Codex oder OpenCode 2 für einen Alias ein. Der Befehl funktioniert unter Linux und macOS und erfordert eine neuere Version als 0.3.0. Die Releases enthalten nur ausführbare Dateien für Linux. [Kompilieren Sie den Befehl](/de/guide/gateway/installation#build) unter macOS daher aus dem Quellcode.
 
 1. Bereiten Sie den Alias vor. Sein Anbieter muss die Operation des Clients zulassen, und seine Routen benötigen die Funktionen `streaming`, `tools` und `reasoning`:
 
@@ -112,12 +112,12 @@ print(response.text)
 
 3. Starten Sie die laufenden Sitzungen des Clients neu.
 
-Der Befehl ändert nur die Einstellungen Ihres Benutzers und behält Ihre übrigen Einstellungen sowie eine Sicherung. `--issue-key` stellt einen virtuellen Schlüssel mit dem Namen des Clients und des Computers aus und schreibt ihn in eine private Datei, die nur Sie lesen können. Um einen vorhandenen Schlüssel zu verwenden, setzen Sie `DELINO_GATEWAY_KEY` oder übergeben Sie den Schlüssel dem Befehl per Pipe.
+Der Befehl ändert nur Ihre Benutzereinstellungen, behält Ihre übrigen Einstellungen bei und legt eine Sicherung an. `--issue-key` stellt einen virtuellen Schlüssel mit dem Namen des Clients und des Computers aus und schreibt ihn in eine private Datei, die nur Sie lesen können. Um einen vorhandenen Schlüssel zu verwenden, setzen Sie `DELINO_GATEWAY_KEY` oder übergeben Sie den Schlüssel dem Befehl per Pipe.
 
 | Option               | Bedeutung                                                                                                                                                                                                |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--model <alias>`    | Alias für die gesamte Arbeit des Clients, einschließlich der Hintergrundarbeit.                                                                                                                          |
-| `--context <tokens>` | Kontextgröße des Alias. Ohne diese Option verwendet der Client seinen eigenen Wert für ein unbekanntes Modell. Claude Code verwendet eine Million Token.                                                 |
+| `--context <tokens>` | Kontextgröße des Alias. Ohne diese Option verwendet der Client seinen eigenen Wert für ein unbekanntes Modell. Claude Code verwendet eine Million Tokens.                                                |
 | `--issue-key`        | Stellt mit Ihrer Anmeldung einen virtuellen Schlüssel aus. Bei einer Wiederholung des Befehls bleibt der ausgestellte Schlüssel erhalten. Dafür sind die Berechtigungen `manage` und `use` erforderlich. |
 | `--cloud`            | Verwendet [Gateway Cloud](/de/guide/gateway/cloud) und die zugehörige Anmeldung.                                                                                                                         |
 | `--url <url>`        | Adresse des Gateways. Mit `--issue-key` ist der Server Ihrer gespeicherten Anmeldung der Standardwert.                                                                                                   |
@@ -134,16 +134,16 @@ delino-gateway setup claude-code --undo
 - Lange Antworten benötigen ein höheres [Zeitlimit](/de/guide/gateway/inference-api#limits). Setzen Sie `TimeoutSeconds` im Arbeitsbereich und in jeder Route, zum Beispiel auf `1800`.
 - Claude Code verwendet adaptives Denken (adaptive thinking). Wählen Sie ein Modell, das dies unterstützt.
 - Aktivieren Sie die Modellerkennung eines Clients nicht, da `GET /v1/models` die Aliasse nicht auflistet. Codex fragt diese Liste von selbst ab und arbeitet weiter, wenn das Gateway die Anfrage ablehnt.
-- Der Befehl ändert kein Konfigurationsverzeichnis in einem Git-Repository. Hat eine Variable in Ihrem Terminal Vorrang vor den Einstellungen, zum Beispiel `ANTHROPIC_AUTH_TOKEN`, nennt die Ausgabe ihren Namen.
+- Der Befehl ändert kein Konfigurationsverzeichnis in einem Git-Repository. Hat eine Variable in Ihrem Terminal Vorrang vor den Einstellungen, zum Beispiel `ANTHROPIC_AUTH_TOKEN`, wird sie in der Ausgabe genannt.
 
 Wenn der Agent auch das Gateway verwalten soll, lesen Sie [Mit einem KI-Agenten betreiben](/de/guide/gateway/ai-agents).
 
 ## Streaming
 
-Verwenden Sie die Streaming-Funktion des SDKs. Dabei gelten zwei Bedingungen:
+Verwenden Sie die Streaming-Funktion des SDKs. Dafür müssen zwei Bedingungen erfüllt sein:
 
 - Der Anbieter muss die Operation zulassen.
-- Die Route muss über die [Funktion](/de/guide/gateway/routing#route-fields) `streaming` verfügen. Andernfalls erhält die Anfrage den Status 422 mit dem Code `no_eligible_route`.
+- Die Route muss die [Funktion](/de/guide/gateway/routing#route-fields) `streaming` haben. Andernfalls erhält die Anfrage den Status 422 mit dem Code `no_eligible_route`.
 
 Dieselbe Regel gilt für `tools`, `structured_outputs`, `images` und `reasoning`.
 
@@ -160,7 +160,7 @@ Wenn Sie sicherstellen müssen, dass eine Anfrage nur einmal ausgeführt wird, s
 
 ## Anfrage-ID speichern
 
-Jede Antwort enthält einen `X-Request-ID`-Header. Schreiben Sie dessen Wert in das Protokoll Ihrer Anwendung. Damit lässt sich die Anfrage in der Konsole unter **Anfragen** und in `request.get` identifizieren.
+Jede Antwort enthält einen `X-Request-ID`-Header. Schreiben Sie dessen Wert in das Protokoll Ihrer Anwendung. Damit finden Sie die Anfrage in der Konsole unter **Anfragen** und mit `request.get`.
 
 ```python
 raw = client.chat.completions.with_raw_response.create(
@@ -172,7 +172,7 @@ print(raw.headers["x-request-id"], raw.parse().choices[0].message.content)
 
 ## Kostenlabels hinzufügen {#labels}
 
-Senden Sie im Header `X-Delino-Gateway-Tags` ein JSON-Objekt mit Textwerten. Anschließend können Sie die [Kosten gruppieren](/de/guide/gateway/usage#group), und zwar nach jedem einzelnen Label.
+Senden Sie im Header `X-Delino-Gateway-Tags` ein JSON-Objekt mit Textwerten. Anschließend können Sie die [Kosten](/de/guide/gateway/usage#group) nach jedem Label gruppieren.
 
 ```python
 response = client.chat.completions.create(
@@ -182,7 +182,7 @@ response = client.chat.completions.create(
 )
 ```
 
-Das Gateway speichert die Labels zusammen mit den Nutzungsdaten. Geben Sie darin keine personenbezogenen Daten oder Geheimnisse an.
+Das Gateway speichert die Labels zusammen mit den Nutzungsdaten. Geben Sie darin keine personenbezogenen Daten oder Secrets an.
 
 ## Modelle im Playground vergleichen {#playground}
 
@@ -190,11 +190,11 @@ Der Playground sendet eine Eingabe an maximal 16 Aliasse und zeigt die Antworten
 
 1. Öffnen Sie **Anfragen** und dann die Registerkarte **Playground**.
 2. Fügen Sie das Token eines virtuellen Schlüssels ein. Geben Sie die Aliasse und die Eingabe ein.
-3. Wählen Sie **Ich autorisiere diese Aufrufe und die damit verbundenen Kosten** und dann **Modelle vergleichen**.
+3. Wählen Sie **Ich autorisiere diese Aufrufe und Kosten** und dann **Modelle vergleichen**.
 
 **Warnung:** Der Playground sendet echte Anfragen. Der Anbieter stellt diese in Rechnung.
 
 ## Nächste Schritte
 
 - Die [Inferenz-API](/de/guide/gateway/inference-api) listet die Operationen, Header und Fehlercodes auf.
-- Die [Fehlerbehebung](/de/guide/gateway/troubleshooting) hilft bei abgelehnten Anfragen.
+- Die [Fehlerbehebung](/de/guide/gateway/troubleshooting) hilft Ihnen bei abgelehnten Anfragen.

@@ -100,6 +100,7 @@ const noChecks = {
   workspace: false,
   workflows: false,
   delidev: false,
+  licenses: false,
 };
 
 test("a pull request compares the first parent of its test merge commit", (t) => {

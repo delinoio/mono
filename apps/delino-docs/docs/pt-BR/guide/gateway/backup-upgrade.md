@@ -1,6 +1,6 @@
 # Backup e atualização
 
-Há dois tipos de backup. Um backup do banco de dados salva a instalação completa. Um arquivo de backup do espaço de trabalho salva a configuração e o uso de um espaço de trabalho para que você possa restaurá-lo ou movê-lo.
+Há dois tipos de backup. Um backup do banco de dados salva toda a instalação. Um arquivo de backup do espaço de trabalho salva a configuração e o uso de um espaço de trabalho para que você possa restaurá-lo ou movê-lo.
 
 |                   | Backup do banco de dados  | Arquivo de backup do espaço de trabalho                                            |
 | ----------------- | ------------------------- | ---------------------------------------------------------------------------------- |
@@ -45,7 +45,7 @@ O arquivo contém o backup como texto em Base64. Ele não contém a senha. As ch
 
 A restauração exige as permissões `manage` e `manage_keys`. Ela tem duas etapas: uma prévia e uma confirmação.
 
-No console, abra a aba **Importação e backups** e selecione **Visualizar restauração**. Insira a senha e o arquivo de backup, examine as alterações e selecione **Restaurar backup**.
+No console, abra a aba **Importação e backups** e selecione **Pré-visualizar restauração**. Insira a senha e o arquivo de backup, revise as alterações e selecione **Restaurar backup**.
 
 Com a CLI:
 
@@ -78,10 +78,10 @@ Se outra pessoa alterar o espaço de trabalho entre as duas etapas, o gateway re
 
 Você pode restaurar um arquivo de backup em outro espaço de trabalho, inclusive em outra instalação.
 
-1. Interrompa o tráfego para o espaço de trabalho antigo e [liquide](/pt-BR/guide/gateway/usage#settle) todas as solicitações com situação incerta. Não é possível mover um arquivo de backup com reservas em aberto ou solicitações sem preço.
+1. Interrompa o tráfego para o espaço de trabalho antigo e [liquide](/pt-BR/guide/gateway/usage#settle) todas as solicitações de resultado incerto. Não é possível mover um arquivo de backup com reservas em aberto ou solicitações sem preço.
 2. Crie o arquivo de backup.
 3. Crie um novo espaço de trabalho. Ele não pode ter provedores, aliases, chaves de provedor nem registros de uso.
-4. Restaure o arquivo de backup no novo espaço de trabalho. Adicione `SourceWorkspace` com o ID do espaço de trabalho antigo nas duas etapas. O console tem o campo **ID do espaço de trabalho de origem para um destino vazio**.
+4. Restaure o arquivo de backup no novo espaço de trabalho. Adicione `SourceWorkspace` com o ID do espaço de trabalho antigo nas duas etapas. O console tem o campo **ID do workspace de origem para um destino vazio**.
 5. Adicione as chaves de provedor, vincule as rotas e emita novas chaves virtuais. O arquivo de backup não as contém.
 
 A restauração também transfere os custos liquidados dos orçamentos. Por padrão, nenhuma função é transferida. Para copiar funções, use uma nova equipe que tenha apenas o espaço de trabalho padrão e adicione `GrantMappings` nas duas etapas:
@@ -106,7 +106,7 @@ Não há garantia de compatibilidade entre versões preliminares. Primeiro, leia
 1. Anote a versão atual usando `delino-gateway version` e guarde o executável ou a imagem da versão antiga.
 2. Faça um backup do banco de dados.
 3. Teste a nova versão com uma cópia do banco de dados em um host separado.
-4. Interrompa **todos** os processos do gateway. Não execute duas versões com o mesmo banco de dados ao mesmo tempo.
+4. Interrompa **todos** os processos do gateway. Nunca execute duas versões com o mesmo banco de dados ao mesmo tempo.
 5. Instale a nova versão e inicie-a com as mesmas configurações.
 6. Verifique `GET /readyz`, entre no console e envie uma solicitação por meio de um alias simulado. Em seguida, envie uma solicitação a um provedor real.
 
@@ -114,4 +114,4 @@ Se a nova versão não funcionar, interrompa-a e inicie a versão antiga. Se a n
 
 ## Próximas etapas
 
-- [Segurança e dados](/pt-BR/guide/gateway/security) mostra o que o estado contém.
+- [Segurança e dados](/pt-BR/guide/gateway/security) descreve o que o estado contém.

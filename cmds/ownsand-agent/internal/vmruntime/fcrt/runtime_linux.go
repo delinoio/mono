@@ -301,12 +301,12 @@ func fileExists(p string) bool {
 
 // isPinnedVersionBanner reports whether the first line of `firecracker
 // --version` names exactly the pinned release: the line must read
-// "Firecracker <PinnedVersion>" and the version must be a whole token, so that
-// "v1.17.0-rc.1", "v1.17.01" and text that merely quotes the pinned version
-// ("unknown (expected v1.17.0)") do not count as a match.
+// "Firecracker <PinnedVersion>" with no other token, so that "v1.17.0-rc.1",
+// "v1.17.01", a build suffix ("v1.17.0 custom-build") and text that merely
+// quotes the pinned version ("unknown (expected v1.17.0)") do not count as a
+// match.
 func isPinnedVersionBanner(line string) bool {
-	fields := strings.Fields(line)
-	return len(fields) >= 2 && fields[0] == "Firecracker" && fields[1] == PinnedVersion
+	return line == "Firecracker "+PinnedVersion
 }
 
 // Capabilities runs the hypervisor checks.

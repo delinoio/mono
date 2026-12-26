@@ -19,7 +19,7 @@ Set the URL of your relay in the DeliDev app before you enable notifications for
    TRUSTED_PROXIES=172.16.0.0/12
    ```
 
-   The relay sees the connections of a proxy on the host with the address of the Docker network. Docker usually selects a network in `172.16.0.0/12`. Set the network of your installation.
+   When a proxy runs on the host, the relay sees its connections as coming from the Docker network's address. Docker usually selects a network in `172.16.0.0/12`. Set the network that your installation uses.
 
 2. Start the relay from the repository root:
 
@@ -27,7 +27,7 @@ Set the URL of your relay in the DeliDev app before you enable notifications for
    docker compose -f oss/delidev/packaging/compose.yaml up --build --detach --wait
    ```
 
-3. Send the HTTPS traffic of your host name to `127.0.0.1:8080`. The proxy must append the client address to `X-Forwarded-For` and must not buffer responses. It must allow a response that lasts 14 minutes, because the desktop app keeps an event stream open. With Caddy:
+3. Route the HTTPS traffic for your host name to `127.0.0.1:8080`. The proxy must append the client address to `X-Forwarded-For` and must not buffer responses. It must allow responses that last 14 minutes, because the desktop app keeps an event stream open. With Caddy:
 
    ```text
    relay.example.com {
@@ -37,7 +37,7 @@ Set the URL of your relay in the DeliDev app before you enable notifications for
 
 4. Check `https://relay.example.com/healthz`. It returns `ok`.
 
-The access log of a proxy can contain the path of each request, and the path of a webhook contains the endpoint secret. Turn off the access log for `/v1/hooks/`, or remove the path from it.
+A proxy's access log can contain the path of each request, and a webhook's path contains the endpoint secret. Turn off the access log for `/v1/hooks/`, or remove the path from it.
 
 ## Build only the image
 
@@ -50,11 +50,11 @@ The image runs as the user `nonroot` and listens on port 8080. `docker build --p
 
 ## Operate the relay
 
-- **Update:** pull the repository and start Compose again. The relay applies its migrations when it starts. It has no way to undo a migration, so back up the database first.
-- **Back up:** the database has the devices and the endpoints. Without it, every user must register again and create new endpoints, because the relay stores only hashes of the secrets.
-- **More than one process:** give each process the same `DATABASE_URL`. Do not use a connection pooler in transaction mode. Each process counts the rate limits on its own.
+- **Update:** pull the repository and start Compose again. The relay applies its migrations when it starts. It cannot undo a migration, so back up the database first.
+- **Back up:** the database holds the devices and endpoints. Without it, every user must register again and create new endpoints, because the relay stores only hashes of the secrets.
+- **More than one process:** give each process the same `DATABASE_URL`. Do not use a connection pooler in transaction mode. Each process counts rate limits separately.
 - **Move:** the webhook URLs contain the host name, so keep it when you move the relay to another server.
 
 ## Check the packaging
 
-`oss/delidev/packaging/check-image.sh` builds the image, starts it with a temporary database and checks its health, its user and its licenses.
+`oss/delidev/packaging/check-image.sh` builds the image, starts it with a temporary database and checks its health, user and licenses.

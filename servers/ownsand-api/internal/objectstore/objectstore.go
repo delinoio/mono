@@ -219,6 +219,16 @@ func (r *R2) do(ctx context.Context, method string, u *url.URL) (*http.Response,
 	if client == nil {
 		client = &http.Client{Timeout: 60 * time.Second}
 	}
+	if method == http.MethodDelete {
+		// Only the direct response to the signed DeleteObject confirms a
+		// deletion. net/http turns a DELETE into a GET after a 301, 302 or
+		// 303, and the success status of that read would pass as a deletion.
+		// Return every redirect response to the caller instead of following
+		// it. The copy leaves a supplied client unchanged.
+		direct := *client
+		direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &direct
+	}
 	return client.Do(req)
 }
 

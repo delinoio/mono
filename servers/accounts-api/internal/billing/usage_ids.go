@@ -9,7 +9,7 @@ import (
 )
 
 // Stable identifiers of services and meters
-// (docs/protos-delino-accounts-api-contract.md, Enums). The database, the
+// (docs/protos-accounts-api-contract.md, Enums). The database, the
 // ledger and the configuration store them; they never change.
 
 // ServiceKey returns the stable identifier of a service (its enum name

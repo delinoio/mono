@@ -1,6 +1,6 @@
 # Go SDK
 
-Das Go SDK bietet einem Go-Programm dieselben Funktionen wie die CLI: Es erstellt Sandboxen, führt Befehle aus, kopiert Dateien und liest Informationen zu Geräten und Snapshots aus. Es steht unter der Apache-Lizenz 2.0.
+Mit dem Go SDK kann ein Go-Programm dasselbe wie die CLI: Sandboxes erstellen, Befehle ausführen, Dateien kopieren und Informationen zu Geräten und Snapshots lesen. Das SDK steht unter der Apache License 2.0.
 
 Im Quellcode-Repository gibt es ein TypeScript SDK, das in dieser Version jedoch nicht auf npm veröffentlicht ist.
 
@@ -40,7 +40,7 @@ Das SDK liest `OWNSAND_TRANSPORT` nicht aus. Das tut nur die CLI.
 
 ## Vollständiges Beispiel {#example}
 
-Dieses Programm erstellt eine Sandbox, schreibt eine Datei, führt einen Befehl aus und löscht die Sandbox. Es benötigt ein Gerät mit einem Linux-Basisimage.
+Dieses Programm erstellt eine Sandbox, schreibt eine Datei, führt einen Befehl aus und löscht die Sandbox. Es benötigt ein Gerät mit einem Linux-Basis-Image.
 
 ```go
 package main
@@ -131,13 +131,13 @@ go run .
 
 Das Programm gibt `hello` und die Architektur der Sandbox aus.
 
-## Sandboxen {#sandboxes}
+## Sandboxes {#sandboxes}
 
 `CreateSandbox` prüft die Parameter, sendet die Anfrage und gibt ein Handle zurück. Geht die Antwort im Netzwerk verloren, wiederholt die Methode die Anfrage bis zu 60 Sekunden lang mit derselben Anfrage-ID, sodass keine zweite Sandbox erstellt wird.
 
 - Rufen Sie `WaitStable` auf, bevor Sie die Sandbox verwenden. Die Methode kehrt zurück, sobald die Sandbox läuft, pausiert ist, fehlgeschlagen ist oder gelöscht wurde. Sie hat kein eigenes Zeitlimit. Verwenden Sie daher einen Kontext mit einer Frist.
 - Ohne `MaxTTL` oder mit dem Wert 0 hat die Sandbox [keine maximale Lebensdauer](/de/guide/ownsand/sandboxes#no-maximum-ttl). `IdleTTL` ist immer erforderlich.
-- Vergleichen Sie den Zustand immer mit `SANDBOX_STATE_RUNNING`. Eine fehlgeschlagene Sandbox gilt für `WaitStable` nicht als Fehler.
+- Vergleichen Sie den Zustand immer mit `SANDBOX_STATE_RUNNING`. `WaitStable` gibt für eine fehlgeschlagene Sandbox keinen Fehler zurück.
 - `client.Sandbox("", sandboxID)` gibt ein Handle für eine bereits vorhandene Sandbox zurück.
 - `Pause`, `Resume`, `Snapshot`, `Get` und `Delete` sind Methoden des Handles.
 - `Close` schließt die Verbindung zum Gerät. Die Methode löscht weder die Sandbox noch beendet sie Befehle.
@@ -177,7 +177,7 @@ Der Client bietet auch Zugriff auf die einzelnen Gruppen von API-Aufrufen. Die A
 
 | Methode              | Ressourcen                                    | API-Schlüssel   |
 | -------------------- | --------------------------------------------- | --------------- |
-| `client.Sandboxes()` | Sandboxen                                     | Ja              |
+| `client.Sandboxes()` | Sandboxes                                     | Ja              |
 | `client.Snapshots()` | Snapshots und Vorlagen                        | Ja              |
 | `client.Devices()`   | Geräte und Versionsrichtlinie für den Agenten | Nur Lesezugriff |
 | `client.Billing()`   | Abrechnungsstatus                             | Nur `GetStatus` |
@@ -218,8 +218,8 @@ default:
 }
 ```
 
-- `validate.IsValidationError(err)` aus dem Paket `github.com/delinoio/mono/go/ownsand/validate` gibt bei einem ungültigen Parameter den Wert „wahr“ zurück. In diesem Fall hat das SDK keine Anfrage gesendet.
-- Führen Sie nach einem `DataPathError` einen Befehl nicht ohne vorherige Prüfung erneut aus. Wenn `OutcomeUnknown` wahr ist, kann das SDK nicht feststellen, ob der Befehl beendet wurde.
+- `validate.IsValidationError(err)` aus dem Paket `github.com/delinoio/mono/go/ownsand/validate` gibt bei einem ungültigen Parameter true zurück. In diesem Fall hat das SDK keine Anfrage gesendet.
+- Prüfen Sie nach einem `DataPathError` zuerst die Lage, bevor Sie einen Befehl erneut ausführen. Wenn `OutcomeUnknown` wahr ist, kann das SDK nicht feststellen, ob der Befehl beendet wurde.
 - Unter [Fehlerbehebung](/de/guide/ownsand/troubleshooting) finden Sie Erklärungen zu den Meldungen.
 
 ## Nächste Schritte

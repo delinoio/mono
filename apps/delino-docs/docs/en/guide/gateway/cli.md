@@ -1,6 +1,6 @@
 # Command reference
 
-`delino-gateway` is the server and the management tool in one executable. `init` and the field `ExpiresAt` of `service.create` are in version 0.3.0. These functions need version 0.4.0 or later: `setup`, `whoami`, `logout`, the options `--save` and `--token`, the actions for price reviews, and the fields `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear`. These functions need a version after 0.4.0: `account`, `mcp`, `skill`, `actions`, and the actions for accounts and pools.
+`delino-gateway` is the server and the management tool in one executable. `init` and the `ExpiresAt` field of `service.create` were added in version 0.3.0. These features require version 0.4.0 or later: `setup`, `whoami`, `logout`, the options `--save` and `--token`, the price review actions, and the fields `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear`. These features require a version later than 0.4.0: `account`, `mcp`, `skill`, `actions`, and the account and pool actions.
 
 ## Commands
 
@@ -38,41 +38,41 @@
 | `delino-gateway version`                                               | Prints the version.                                                                                  |
 | `delino-gateway help`                                                  | Prints the list of commands.                                                                         |
 
-`-h`, `--help` and `--version` after a command only print the help or the version. The command does not run.
+`-h`, `--help` and `--version` after a command only print the help or the version, and the command does not run.
 
 `<client>` is `claude-code`, `codex` or `opencode`. For Gateway Cloud, add `--cloud` to `setup`, `account`, `mcp` and `mcp install`.
 
 ## Options
 
-| Option             | Default                                                                         | Meaning                                                                                                               |
-| ------------------ | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `--input <file>`   | `{}`                                                                            | File with one JSON object of up to 32 MiB. `-` reads standard input. Only for `rpc`, `cloud rpc` and `cloud publish`. |
-| `--save`           | Off                                                                             | Saves the login. Only for `login` and `cloud login`.                                                                  |
-| `--token`          | Off                                                                             | Reads the token of a service account from standard input. Only for `login` and `cloud login`, with `--save`.          |
-| `--cloud`          | Off                                                                             | Uses Gateway Cloud and its login. Only for `setup`, `account`, `mcp` and `mcp install`.                               |
-| `--dry-run`        | Off                                                                             | Shows the changes, and writes nothing. Only for `init`, `setup`, `mcp install` and `skill install`.                   |
-| `--undo`           | Off                                                                             | Restores the previous state. Only for `setup`, `mcp install` and `skill install`.                                     |
-| `--json`           | Off                                                                             | Prints the result, and errors, as JSON.                                                                               |
-| `--url <url>`      | `DELINO_GATEWAY_URL`, the server of the saved login, or `http://127.0.0.1:8080` | Address of the gateway. For `cloud` commands and with `--cloud`, the default is `https://gateway.api.delino.io`.      |
-| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`, or the workspace of the saved login                 | Workspace of the action. The `cloud` commands do not use the variable.                                                |
+| Option             | Default                                                                    | Meaning                                                                                                               |
+| ------------------ | -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `--input <file>`   | `{}`                                                                       | File with one JSON object of up to 32 MiB. `-` reads standard input. Only for `rpc`, `cloud rpc` and `cloud publish`. |
+| `--save`           | Off                                                                        | Saves the login. Only for `login` and `cloud login`.                                                                  |
+| `--token`          | Off                                                                        | Reads a service account token from standard input. Only for `login` and `cloud login`, with `--save`.                 |
+| `--cloud`          | Off                                                                        | Uses Gateway Cloud and its login. Only for `setup`, `account`, `mcp` and `mcp install`.                               |
+| `--dry-run`        | Off                                                                        | Shows the changes without writing anything. Only for `init`, `setup`, `mcp install` and `skill install`.              |
+| `--undo`           | Off                                                                        | Restores the previous state. Only for `setup`, `mcp install` and `skill install`.                                     |
+| `--json`           | Off                                                                        | Prints the result, and errors, as JSON.                                                                               |
+| `--url <url>`      | `DELINO_GATEWAY_URL`, the saved login's server, or `http://127.0.0.1:8080` | Address of the gateway. For `cloud` commands and with `--cloud`, the default is `https://gateway.api.delino.io`.      |
+| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`, or the saved login's workspace                 | Workspace for the action. The `cloud` commands do not use the variable.                                               |
 
-The address must use HTTPS. HTTP works only with a loopback IP address, such as `127.0.0.1`. The name `localhost` is refused.
+The address must use HTTPS. HTTP works only with a loopback IP address, such as `127.0.0.1`. The name `localhost` is not accepted.
 
 ## Environment variables
 
-| Variable                        | Meaning                                                                                                                         |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`            | Address of the gateway for `login` and `rpc`.                                                                                   |
-| `DELINO_GATEWAY_TOKEN`          | Token of a personal session or a service account for `rpc` and `actions`. Without it, they use the [saved login](#saved-login). |
-| `DELINO_GATEWAY_WORKSPACE`      | Workspace ID for `rpc`.                                                                                                         |
-| `DELINO_GATEWAY_PASSWORD`       | Password for `bootstrap` and `login`. If it is not set, pipe the password.                                                      |
-| `DELINO_GATEWAY_KEY`            | Virtual key for `setup`.                                                                                                        |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | Provider key for `account connect` and `account reconnect`.                                                                     |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | Access token for the `cloud` commands.                                                                                          |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Sign-in endpoint for `cloud login`.                                                                                             |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | Application ID for `cloud login`.                                                                                               |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (default) or `file`. Place for a [saved login](#saved-login).                                                        |
-| `NO_COLOR`                      | Any value turns off the color of errors.                                                                                        |
+| Variable                        | Meaning                                                                                                                  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `DELINO_GATEWAY_URL`            | Address of the gateway for `login` and `rpc`.                                                                            |
+| `DELINO_GATEWAY_TOKEN`          | Personal session or service account token for `rpc` and `actions`. Without it, they use the [saved login](#saved-login). |
+| `DELINO_GATEWAY_WORKSPACE`      | Workspace ID for `rpc`.                                                                                                  |
+| `DELINO_GATEWAY_PASSWORD`       | Password for `bootstrap` and `login`. If it is not set, pipe the password.                                               |
+| `DELINO_GATEWAY_KEY`            | Virtual key for `setup`.                                                                                                 |
+| `DELINO_GATEWAY_PROVIDER_KEY`   | Provider key for `account connect` and `account reconnect`.                                                              |
+| `DELINO_GATEWAY_CLOUD_TOKEN`    | Access token for the `cloud` commands.                                                                                   |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Sign-in endpoint for `cloud login`.                                                                                      |
+| `DELINO_GATEWAY_LOGTO_APP_ID`   | Application ID for `cloud login`.                                                                                        |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (default) or `file`. Where a [saved login](#saved-login) is stored.                                           |
+| `NO_COLOR`                      | Any value turns off color in errors.                                                                                     |
 
 The command never asks for a password in the terminal. It stores a login only with `--save`.
 
@@ -89,17 +89,17 @@ delino-gateway whoami
 delino-gateway rpc policy.get
 ```
 
-A personal session ends after 12 hours. For an AI agent or another program, save the token of a [service account](/guide/gateway/access#service-accounts). The command reads the token from standard input:
+A personal session ends after 12 hours. For an AI agent or another program, save a [service account](/guide/gateway/access#service-accounts) token. The command reads the token from standard input:
 
 ```sh
 delino-gateway login --token --save --url https://gateway.example.org < <token-file>
 ```
 
-- The CLI keeps the login in the keychain of the operating system. Without a usable keychain, it writes the token without encryption to `delino-gateway/logins.json` in your configuration directory, for example `~/.config`, and tells you. Only your user can read the file.
+- The CLI keeps the login in the operating system's keychain. If no usable keychain is available, it writes the token unencrypted to `delino-gateway/logins.json` in your configuration directory, for example `~/.config`, and tells you. Only your user can read the file.
 - On a computer where the keychain is locked, for example for a scheduled job, set `DELINO_GATEWAY_LOGIN_STORE=file` when you sign in.
-- The CLI sends the token only to the URL for which you saved it. `DELINO_GATEWAY_TOKEN` has priority over a saved login.
-- `whoami` checks the login, and shows the server, the account, the workspace and the end date. It never shows a token.
-- `logout` ends the session on the server and deletes the saved login. It does not revoke the token of a service account.
+- The CLI sends the token only to the URL that you saved it for. `DELINO_GATEWAY_TOKEN` takes precedence over a saved login.
+- `whoami` checks the login, and shows the server, the account, the workspace and the expiration date. It never shows a token.
+- `logout` ends the session on the server and deletes the saved login. It does not revoke a service account token.
 - `cloud login`, `cloud whoami` and `cloud logout` do the same for [Gateway Cloud](/guide/gateway/cloud#sign-in).
 
 ## Keep a session in the terminal {#session}
@@ -113,32 +113,32 @@ export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace
 unset password session
 ```
 
-The session expires after 12 hours. `login` selects your first workspace. To list all your workspaces, use `delino-gateway rpc identity.list`. For programs, use the token of a [service account](/guide/gateway/access#service-accounts).
+The session expires after 12 hours. `login` selects your first workspace. To list all your workspaces, use `delino-gateway rpc identity.list`. For programs, use a [service account](/guide/gateway/access#service-accounts) token.
 
 ## Output and exit status
 
 - Results go to standard output, and errors to standard error.
-- Without `--json`, the output starts with the `Request ID` of the operation and shows one field on each line. An empty list prints `No results.`
-- If an input is incorrect, the error contains a `message`, the `field` and often a `hint`. The field is a path in the input, such as `/Routes/0/Provider`.
-- The exit status is 0 for success and 1 for each error.
+- Without `--json`, the output starts with the operation's `Request ID` and shows one field per line. An empty list prints `No results.`
+- If the input is incorrect, the error contains a `message`, the `field` and often a `hint`. The `field` is a path in the input, such as `/Routes/0/Provider`.
+- The exit status is 0 for success and 1 for any error.
 - Each call has a time limit of two minutes. The command never repeats a call.
 
 If the connection breaks during a change, read the current state or the [audit log](/guide/gateway/access#audit) before you send the change again.
 
 ## Management actions {#actions}
 
-Send the fields as one JSON object. The names of the fields start with a capital letter. A list action returns all entries of the workspace. There is no pagination.
+Send the fields as one JSON object. Field names start with a capital letter. A list action returns all of the workspace's entries, without pagination.
 
-The column **Permission** is the necessary [permission](/guide/gateway/access#roles) in the workspace.
+The **Permission** column shows the [permission](/guide/gateway/access#roles) required in the workspace.
 
-The gateway describes its actions itself. Both commands use your [saved login](#saved-login) or `DELINO_GATEWAY_TOKEN`. The first command lists all actions with the permission, and the second command shows the input schema and an example of one action:
+The gateway can describe its own actions. Both commands use your [saved login](#saved-login) or `DELINO_GATEWAY_TOKEN`. The first command lists all actions with their permissions, and the second shows the input schema and an example of one action:
 
 ```bash
 delino-gateway actions
 delino-gateway actions alias.set
 ```
 
-With `--json`, the description also shows the fields that carry a secret, and whether an action is available and destructive.
+With `--json`, the description also shows which fields carry a secret and whether the action is available and destructive.
 
 ### Providers and models
 
@@ -160,7 +160,7 @@ With `--json`, the description also shows the fields that carry a secret, and wh
 | `model.list`        | `view`        | `Provider`                                                                                                                                                                                     |
 | `model.status`      | `view`        | `Provider`                                                                                                                                                                                     |
 | `model.set`         | `manage`      | `Provider`, `ID`, `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt`, `Deprecated`, `Replacement`, `Clear`                                     |
-| `model.review`      | `view`        | `Provider`, `All`. Lists the [price changes](/guide/gateway/providers#price-review) that wait                                                                                                  |
+| `model.review`      | `view`        | `Provider`, `All`. Lists the [price changes](/guide/gateway/providers#price-review) awaiting review                                                                                            |
 | `model.resolve`     | `manage`      | `Provider`, `ID`, `Proposal`, `Decision`: `accept` or `keep`                                                                                                                                   |
 | `model.compare`     | `view`        | `Models`: list of 2 to 32 objects with `Provider` and `ID`                                                                                                                                     |
 | `model.retirements` | `view`        | `Days` from 0 to 3650, `Provider`                                                                                                                                                              |
@@ -223,16 +223,16 @@ With `--json`, the description also shows the fields that carry a secret, and wh
 
 ### Accounts and access
 
-These actions need no workspace. The gateway checks your role on the organization or the team in the input.
+These actions do not need a workspace. The gateway checks your role on the organization or team in the input.
 
 | Action                          | Who can use it                   | Input                                               |
 | ------------------------------- | -------------------------------- | --------------------------------------------------- |
-| `login`                         | Everybody                        | `Email`, `Password`                                 |
+| `login`                         | Anyone                           | `Email`, `Password`                                 |
 | `accept`, `reset`               | A person with the one-time token | `Token`, `Password`                                 |
 | `oidc.login`                    | A person with a linked account   | `Token`                                             |
 | `oidc.link`                     | Your account                     | `Token`                                             |
 | `identity.list`, `session.list` | Your account                     | None                                                |
-| `action.describe`               | Everybody who is signed in       | `Action`                                            |
+| `action.describe`               | Anyone who is signed in          | `Action`                                            |
 | `session.revoke`                | Your account                     | `ID`                                                |
 | `organization.create`           | Installation owner               | `Name`                                              |
 | `team.create`                   | `manage` on the organization     | `Name`, `Organization`                              |
@@ -247,7 +247,7 @@ These actions need no workspace. The gateway checks your role on the organizatio
 | `hybrid.status`                 | Installation owner               | None                                                |
 | `hybrid.replay`                 | Installation owner               | `ID`                                                |
 
-A service account can use `identity.list` and `action.describe`, but not the other actions of this table.
+A service account can use `identity.list` and `action.describe`, but not the other actions in this table.
 
 ## Call the management API directly {#api}
 
@@ -263,16 +263,16 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 
 - `inputJson` is the input object as a JSON string. A message can have up to 16 MiB.
 - A successful response contains `requestId` and `resultJson`. Decode `resultJson` as JSON.
-- An error has a [Connect](https://connectrpc.com/docs/protocol/#error-codes) code in `code`, and the gateway code in `message`. The `X-Request-ID` header has the request ID.
-- For an incorrect input, the error details contain a text, the `field` and often a `hint`.
+- An error has a [Connect](https://connectrpc.com/docs/protocol/#error-codes) code in `code`, and the gateway code in `message`. The `X-Request-ID` header contains the request ID.
+- For incorrect input, the error details contain a text, the `field` and often a `hint`.
 
-| `code`                | `message`                 | Meaning                                                                      |
-| --------------------- | ------------------------- | ---------------------------------------------------------------------------- |
-| `invalid_argument`    | `invalid_input`           | Unknown action or field, or a value that is not permitted.                   |
-| `unauthenticated`     | `authentication_required` | The token is missing, wrong or expired.                                      |
-| `permission_denied`   | `permission_denied`       | The role does not permit the action, or the object belongs to another scope. |
-| `already_exists`      | `conflict`                | The object exists, or its state does not permit the change.                  |
-| `failed_precondition` | `preview_required`        | The confirmation does not match the current state.                           |
-| `not_found`           | `resource_unavailable`    | The object does not exist.                                                   |
-| `unavailable`         | `provider_unavailable`    | The model list of the provider could not be read.                            |
-| `unavailable`         | `state_unavailable`       | The database is not available. The change was possibly saved.                |
+| `code`                | `message`                 | Meaning                                                                     |
+| --------------------- | ------------------------- | --------------------------------------------------------------------------- |
+| `invalid_argument`    | `invalid_input`           | Unknown action or field, or a value that is not allowed.                    |
+| `unauthenticated`     | `authentication_required` | The token is missing, wrong or expired.                                     |
+| `permission_denied`   | `permission_denied`       | The role does not allow the action, or the object belongs to another scope. |
+| `already_exists`      | `conflict`                | The object exists, or its state does not allow the change.                  |
+| `failed_precondition` | `preview_required`        | The confirmation does not match the current state.                          |
+| `not_found`           | `resource_unavailable`    | The object does not exist.                                                  |
+| `unavailable`         | `provider_unavailable`    | The provider's model list could not be read.                                |
+| `unavailable`         | `state_unavailable`       | The database is not available. The change may have been saved.              |

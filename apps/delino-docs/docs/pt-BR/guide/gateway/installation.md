@@ -37,7 +37,7 @@ Você não precisa de uma conta Delino.
    delino-gateway version
    ```
 
-O arquivo compactado também contém `LICENSE`, `NOTICE` e `THIRD_PARTY_NOTICES`. Mantenha esses arquivos se distribuir o executável para outras pessoas.
+O arquivo compactado também contém `LICENSE`, `NOTICE` e `THIRD_PARTY_NOTICES`. Mantenha esses arquivos se repassar o executável a outras pessoas.
 
 ## Usar a imagem de contêiner
 
@@ -66,7 +66,7 @@ pnpm exec turbo run build --filter=@apps/gateway
 go install -tags=gateway_console ./cmds/delino-gateway
 ```
 
-Adicione o diretório de executáveis do Go ao seu `PATH`. O comando `go env GOPATH` exibe o diretório pai; os executáveis ficam em `bin`.
+Adicione o diretório de executáveis do Go ao seu `PATH`. O comando `go env GOPATH` exibe o diretório pai, e os executáveis ficam em `bin`.
 
 Sem `-tags=gateway_console`, o executável contém apenas a API e a ferramenta de linha de comando. A página web retorna o código de status 503 e o texto `This Gateway build includes the API and CLI only.` Um executável compilado a partir do código-fonte informa a versão `dev`.
 
@@ -112,7 +112,7 @@ Salve o valor em um gerenciador de segredos e forneça-o a todos os processos do
    unset password
    ```
 
-O comando cria as tabelas, a conta do proprietário e uma organização, uma equipe e um espaço de trabalho com o nome `Default`. Ele também exibe uma sessão pessoal, que é uma credencial. Os exemplos descartam essa credencial.
+O comando cria as tabelas, a conta do proprietário e uma organização, uma equipe e um espaço de trabalho, todos com o nome `Default`. Ele também exibe uma sessão pessoal, que é uma credencial. Os exemplos descartam essa credencial.
 
 Você só pode executar `bootstrap` uma vez por banco de dados. Na segunda tentativa, o comando falha com a mensagem `bootstrap failed. Check installation settings and password requirements. If an owner exists, use login`.
 
@@ -137,5 +137,5 @@ Por padrão, o servidor aceita conexões apenas do mesmo host. Antes de permitir
 
 ## Próximas etapas
 
-- O [Guia de início rápido](/pt-BR/guide/gateway/quickstart) mostra como enviar a primeira solicitação.
+- O [Início rápido](/pt-BR/guide/gateway/quickstart) mostra como enviar a primeira solicitação.
 - A [Referência de configurações](/pt-BR/guide/gateway/settings) lista todas as variáveis de ambiente.

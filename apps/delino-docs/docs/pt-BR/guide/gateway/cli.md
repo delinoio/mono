@@ -1,6 +1,6 @@
 # Referência de comandos
 
-O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um único executável. O comando `init` e o campo `ExpiresAt` de `service.create` estão disponíveis na versão 0.3.0. Estes recursos exigem a versão 0.4.0 ou posterior: `setup`, `whoami`, `logout`, as opções `--save` e `--token`, as ações para análises de preços e os campos `CachedUSD`, `CacheWriteUSD`, `Tiers` e `Clear`. Estes recursos exigem uma versão posterior à 0.4.0: `account`, `mcp`, `skill`, `actions` e as ações para contas e pools.
+O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um único executável. O comando `init` e o campo `ExpiresAt` de `service.create` foram adicionados na versão 0.3.0. Estes recursos exigem a versão 0.4.0 ou posterior: `setup`, `whoami`, `logout`, as opções `--save` e `--token`, as ações para análises de preços e os campos `CachedUSD`, `CacheWriteUSD`, `Tiers` e `Clear`. Estes recursos exigem uma versão posterior à 0.4.0: `account`, `mcp`, `skill`, `actions` e as ações para contas e pools.
 
 ## Comandos
 
@@ -29,7 +29,7 @@ O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um únic
 | `delino-gateway cloud whoami`                                          | Verifica o login salvo do Gateway Cloud.                                                                         |
 | `delino-gateway cloud logout`                                          | Revoga e exclui o login salvo do Gateway Cloud.                                                                  |
 | `delino-gateway cloud rpc <action> [--input <file>]`                   | Executa uma ação de gerenciamento no Gateway Cloud.                                                              |
-| `delino-gateway cloud register <name>`                                 | Registra uma instalação para o modo híbrido.                                                                     |
+| `delino-gateway cloud register <name>`                                 | Registra uma instalação para o Hybrid.                                                                           |
 | `delino-gateway cloud list`                                            | Lista suas instalações.                                                                                          |
 | `delino-gateway cloud get <id> [<before-unix>]`                        | Mostra a política, o status e o uso de uma instalação.                                                           |
 | `delino-gateway cloud publish <id> <expected-version> --input <file>`  | Publica uma política.                                                                                            |
@@ -38,7 +38,7 @@ O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um únic
 | `delino-gateway version`                                               | Exibe a versão.                                                                                                  |
 | `delino-gateway help`                                                  | Exibe a lista de comandos.                                                                                       |
 
-As opções `-h`, `--help` e `--version` após um comando apenas exibem a ajuda ou a versão. O comando não é executado.
+As opções `-h`, `--help` e `--version` após um comando apenas exibem a ajuda ou a versão, e o comando não é executado.
 
 `<client>` é `claude-code`, `codex` ou `opencode`. Para o Gateway Cloud, adicione `--cloud` a `setup`, `account`, `mcp` e `mcp install`.
 
@@ -50,7 +50,7 @@ As opções `-h`, `--help` e `--version` após um comando apenas exibem a ajuda 
 | `--save`           | Desativada                                                                 | Salva o login. Somente para `login` e `cloud login`.                                                                        |
 | `--token`          | Desativada                                                                 | Lê o token de uma conta de serviço da entrada padrão. Somente para `login` e `cloud login`, com `--save`.                   |
 | `--cloud`          | Desativada                                                                 | Usa o Gateway Cloud e o login dele. Somente para `setup`, `account`, `mcp` e `mcp install`.                                 |
-| `--dry-run`        | Desativada                                                                 | Mostra as alterações e não grava nada. Somente para `init`, `setup`, `mcp install` e `skill install`.                       |
+| `--dry-run`        | Desativada                                                                 | Mostra as alterações sem gravar nada. Somente para `init`, `setup`, `mcp install` e `skill install`.                        |
 | `--undo`           | Desativada                                                                 | Restaura o estado anterior. Somente para `setup`, `mcp install` e `skill install`.                                          |
 | `--json`           | Desativada                                                                 | Exibe o resultado e os erros em JSON.                                                                                       |
 | `--url <url>`      | `DELINO_GATEWAY_URL`, o servidor do login salvo ou `http://127.0.0.1:8080` | Endereço do gateway. Para os comandos `cloud` e com `--cloud`, o padrão é `https://gateway.api.delino.io`.                  |
@@ -119,7 +119,7 @@ A sessão expira após 12 horas. `login` seleciona seu primeiro espaço de traba
 
 - Os resultados são enviados para a saída padrão e os erros para a saída de erro padrão.
 - Sem `--json`, a saída começa com o `Request ID` da operação e mostra um campo por linha. Uma lista vazia exibe `No results.`
-- Se uma entrada estiver incorreta, o erro conterá uma `message`, o `field` e, muitas vezes, um `hint`. O campo é um caminho na entrada, como `/Routes/0/Provider`.
+- Se uma entrada estiver incorreta, o erro conterá uma `message`, o `field` e, muitas vezes, um `hint`. `field` é um caminho na entrada, como `/Routes/0/Provider`.
 - O código de saída é 0 em caso de sucesso e 1 em caso de qualquer erro.
 - Cada chamada tem um limite de tempo de dois minutos. O comando nunca repete uma chamada.
 
@@ -127,11 +127,11 @@ Se a conexão cair durante uma alteração, consulte o estado atual ou o [log de
 
 ## Ações de gerenciamento {#actions}
 
-Envie os campos como um único objeto JSON. Os nomes dos campos começam com letra maiúscula. Uma ação de listagem retorna todas as entradas do espaço de trabalho. Não há paginação.
+Envie os campos como um único objeto JSON. Os nomes dos campos começam com letra maiúscula. Uma ação de listagem retorna todas as entradas do espaço de trabalho, sem paginação.
 
 A coluna **Permissão** indica a [permissão](/pt-BR/guide/gateway/access#roles) necessária no espaço de trabalho.
 
-O próprio gateway descreve suas ações. Os dois comandos usam o seu [login salvo](#saved-login) ou `DELINO_GATEWAY_TOKEN`. O primeiro comando lista todas as ações com a permissão, e o segundo mostra o esquema de entrada e um exemplo de uma ação:
+O gateway pode descrever suas próprias ações. Os dois comandos usam o seu [login salvo](#saved-login) ou `DELINO_GATEWAY_TOKEN`. O primeiro comando lista todas as ações com a permissão, e o segundo mostra o esquema de entrada e um exemplo de uma ação:
 
 ```bash
 delino-gateway actions
