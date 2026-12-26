@@ -552,6 +552,20 @@ function decodeYamlDoubleQuoted(written) {
   }
 }
 
+// Whether a flow entry starts at `index`: after `[`, `{`, `,` or `?`, with only
+// whitespace and comments between them. A line start is not enough, because a
+// plain scalar of a flow collection can continue on the next line. `comments`
+// maps the end of each comment before `index` to its start.
+function startsFlowEntry(yamlText, index, comments) {
+  let cursor = index - 1;
+  while (cursor >= 0) {
+    if (comments.has(cursor)) cursor = comments.get(cursor) - 1;
+    else if (/\s/u.test(yamlText[cursor])) cursor--;
+    else break;
+  }
+  return /[[{,?]/u.test(yamlText[cursor] ?? "");
+}
+
 // The text before a block-context scalar on its line: indentation, any
 // sequence or explicit-key markers (`- `, `? `), an optional mapping key (plain
 // or quoted) with its colon, and any anchors or tags. A quote that follows
@@ -606,11 +620,13 @@ const FRONTMATTER_LINK_KEY = /(?:"link"|'link'|link)[ \t]*:/uy;
 function* frontmatterLinkValues(yamlText) {
   let flowDepth = 0;
   let index = 0;
+  const comments = new Map();
   while (index < yamlText.length) {
     const char = yamlText[index];
     const boundary = index === 0 || /[\s,[{]/u.test(yamlText[index - 1]);
     if (char === "#" && boundary) {
       const lineEnd = yamlText.indexOf("\n", index);
+      comments.set(lineEnd, index);
       index = lineEnd === -1 ? yamlText.length : lineEnd;
       continue;
     }
@@ -633,7 +649,12 @@ function* frontmatterLinkValues(yamlText) {
     const key = FRONTMATTER_LINK_KEY.exec(yamlText);
     const quotedKey = key?.[0].startsWith('"') || key?.[0].startsWith("'");
     const afterKey = yamlText[index + (key?.[0].length ?? 0)] ?? "";
-    if (key && (quotedKey || /^[ \t\r\n]?$/u.test(afterKey))) {
+    // YAML needs no space after the colon only behind a quoted key that starts a
+    // flow entry (`{"link":/guide}`). Elsewhere `"link":/guide` is text, for
+    // example inside a plain scalar that continues on the next line.
+    const adjacent =
+      quotedKey && flowDepth > 0 && startsFlowEntry(yamlText, index, comments);
+    if (key && (adjacent || /^[ \t\r\n]?$/u.test(afterKey))) {
       let cursor = index + key[0].length;
       cursor += yamlText.slice(cursor).match(/^[ \t]*/u)[0].length;
       const valueCursor = cursor;
