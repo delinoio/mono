@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useHandleSignInCallback } from "@logto/react";
+import { PersistKey, useHandleSignInCallback } from "@logto/react";
+import { logtoSignInSessionState, SignInSessionState } from "delino-auth";
 import { useEffect, useRef, useState } from "react";
-import { logtoSignInSessionState, SignInSessionState } from "../auth.tsx";
 import { SignedOutTopBar } from "../components/shell.tsx";
 import { ErrorNotice, Loading } from "../components/ui.tsx";
 import { useI18n } from "../i18n.ts";
@@ -15,7 +15,7 @@ const UNREADABLE_SESSION = new Error(
 export function LogtoCallbackPage({ appId }: { appId: string }) {
   // Capture the state before the SDK can complete and remove the session.
   const [state] = useState(() =>
-    logtoSignInSessionState(appId, window.location),
+    logtoSignInSessionState(appId, PersistKey.SignInSession, window.location),
   );
   // The SDK checks the session before its callback error handler runs.
   if (state === SignInSessionState.Invalid) {

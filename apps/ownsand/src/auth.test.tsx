@@ -3,13 +3,7 @@ import { LogtoProvider } from "@logto/react";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { StrictMode, useEffect, useState } from "react";
-import {
-  type Auth,
-  LogtoBridge,
-  logtoSignInSessionState,
-  SignInSessionState,
-  useAuth,
-} from "./auth.tsx";
+import { type Auth, LogtoBridge, useAuth } from "./auth.tsx";
 import { pendingInvitation } from "./invitation.ts";
 import { FakeLogtoClient } from "./logto-client.fixture.ts";
 import { LogtoCallbackPage } from "./pages/callback.tsx";
@@ -503,124 +497,6 @@ describe("LogtoCallbackPage", () => {
       expect(window.location.pathname).toBe("/");
       expect(navigations).toEqual(["organizations"]);
     });
-  });
-});
-
-describe("logtoSignInSessionState", () => {
-  const location = { origin: "https://console.test", pathname: "/callback" };
-  const session = (redirectUri: string) =>
-    JSON.stringify({ redirectUri, codeVerifier: "v", state: "s" });
-  const state = logtoSignInSessionState;
-  const storage = (items: Record<string, string>) => ({
-    getItem: (key: string) => items[key] ?? null,
-  });
-
-  test("is false without a stored session", () => {
-    expect(state("app", location, storage({}))).toBe(SignInSessionState.None);
-    expect(state("app", location, undefined)).toBe(SignInSessionState.None);
-  });
-
-  test("is true when the session redirect URI is this address", () => {
-    const items = {
-      "logto:app:signInSession": session("https://console.test/callback"),
-    };
-    expect(state("app", location, storage(items))).toBe(
-      SignInSessionState.Pending,
-    );
-  });
-
-  test("reads the legacy session key", () => {
-    const items = { "logto:app": session("https://console.test/callback") };
-    expect(state("app", location, storage(items))).toBe(
-      SignInSessionState.Pending,
-    );
-  });
-
-  test("ignores the session of another application", () => {
-    const items = {
-      "logto:other:signInSession": session("https://console.test/callback"),
-    };
-    expect(state("app", location, storage(items))).toBe(
-      SignInSessionState.None,
-    );
-  });
-
-  test("is false when the session belongs to another address", () => {
-    const items = {
-      "logto:app:signInSession": session("https://console.test/other"),
-    };
-    expect(state("app", location, storage(items))).toBe(
-      SignInSessionState.None,
-    );
-  });
-
-  test("is invalid for a session that the SDK cannot read", () => {
-    const unreadable = [
-      "{not json",
-      "{}",
-      "null",
-      "[]",
-      '"text"',
-      JSON.stringify({ codeVerifier: "v", state: "s" }),
-      JSON.stringify({
-        redirectUri: "https://console.test/callback",
-        state: "s",
-      }),
-      JSON.stringify({
-        redirectUri: "https://console.test/callback",
-        codeVerifier: "v",
-      }),
-      JSON.stringify({
-        redirectUri: "https://console.test/callback",
-        codeVerifier: 1,
-        state: "s",
-      }),
-    ];
-    for (const value of unreadable) {
-      expect(
-        state("app", location, storage({ "logto:app:signInSession": value })),
-      ).toBe(SignInSessionState.Invalid);
-      expect(state("app", location, storage({ "logto:app": value }))).toBe(
-        SignInSessionState.Invalid,
-      );
-    }
-  });
-
-  test("is none for an empty stored value", () => {
-    expect(
-      state("app", location, storage({ "logto:app:signInSession": "" })),
-    ).toBe(SignInSessionState.None);
-  });
-
-  test("is invalid when a read of the storage throws", () => {
-    const throwing = {
-      getItem: () => {
-        throw new Error("blocked");
-      },
-    };
-    expect(state("app", location, throwing)).toBe(SignInSessionState.Invalid);
-  });
-
-  test("is invalid when the sessionStorage getter throws", () => {
-    const descriptor = Object.getOwnPropertyDescriptor(
-      window,
-      "sessionStorage",
-    );
-    Object.defineProperty(window, "sessionStorage", {
-      configurable: true,
-      get() {
-        throw new DOMException("Storage denied", "SecurityError");
-      },
-    });
-    try {
-      expect(state("app", location)).toBe(SignInSessionState.Invalid);
-    } finally {
-      if (descriptor) {
-        Object.defineProperty(window, "sessionStorage", descriptor);
-      } else {
-        Reflect.deleteProperty(window, "sessionStorage");
-      }
-    }
   });
 });
 
