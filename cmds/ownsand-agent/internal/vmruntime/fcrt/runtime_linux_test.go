@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,8 +15,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/unix"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -91,9 +90,16 @@ func waitChildEnded(read procStatReader, pid int, wait time.Duration) error {
 	}
 }
 
+// fixtureOwnerEnv marks the children of one fixtureChildren in their
+// environment. Its value is the pid record of the fixture, which is unique.
+const fixtureOwnerEnv = "FCRT_TEST_FIXTURE_OWNER"
+
 // fixtureChildren records the pid of every child that a stand-in script starts
-// and, at test cleanup, kills each of them and verifies that none still runs.
-// The cleanup runs after the test body, so it also covers a failed assertion.
+// and, at test cleanup, kills each of them that still runs and verifies that it
+// ended. A recorded child can end and leave its pid to another process before
+// the cleanup, so the cleanup signals only a process that carries the mark of
+// the fixture. The cleanup runs after the test body, so it also covers a failed
+// assertion.
 type fixtureChildren struct {
 	pidFile string
 	// shellFile receives the pid of the stand-in shell itself, and reachedFile
@@ -132,20 +138,58 @@ func newFixtureChildrenIn(t *testing.T, dir string, want int) *fixtureChildren {
 		reachedFile: filepath.Join(dir, "reached"),
 	}
 	t.Cleanup(func() {
-		pids, err := c.consumeRecord(want)
-		if err != nil {
-			t.Errorf("fixture setup failure: %v", err)
-		}
-		for _, pid := range pids {
-			_ = unix.Kill(pid, unix.SIGKILL)
-		}
-		for _, pid := range pids {
-			if err := waitChildEnded(readProcStat, pid, 5*time.Second); err != nil {
-				t.Errorf("fixture child: %v", err)
-			}
+		if err := c.teardown(want); err != nil {
+			t.Error(err)
 		}
 	})
 	return c
+}
+
+// teardown releases every recorded child, also when the record does not hold
+// the want pids.
+func (c *fixtureChildren) teardown(want int) error {
+	pids, err := c.consumeRecord(want)
+	if err != nil {
+		err = fmt.Errorf("fixture setup failure: %w", err)
+	}
+	errs := []error{err}
+	for _, pid := range pids {
+		errs = append(errs, c.release(pid))
+	}
+	return errors.Join(errs...)
+}
+
+// release kills the fixture child pid and waits for it to end. It does nothing
+// when that child already ended, also when another process has its pid now.
+// The process handle is opened before the ownership check, so the signal
+// reaches the checked process or none.
+func (c *fixtureChildren) release(pid int) error {
+	handle, err := newLinuxProcs().open(pid)
+	if errors.Is(err, errProcessGone) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open fixture child %d: %w", pid, err)
+	}
+	defer handle.close()
+	env, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
+	switch {
+	case procEntryGone(err), errors.Is(err, os.ErrPermission):
+		// Ended, or a process that the test must not inspect: not a child of
+		// this fixture.
+		return nil
+	case err != nil:
+		return fmt.Errorf("read the environment of fixture child %d: %w", pid, err)
+	case !slices.Contains(strings.Split(string(env), "\x00"), fixtureOwnerEnv+"="+c.pidFile):
+		return nil
+	}
+	if err := handle.kill(); err != nil && !errors.Is(err, errProcessGone) {
+		return fmt.Errorf("kill fixture child %d: %w", pid, err)
+	}
+	if err := waitChildEnded(readProcStat, pid, 5*time.Second); err != nil {
+		return fmt.Errorf("fixture child: %w", err)
+	}
+	return nil
 }
 
 // consumeRecord returns the pids recorded in pidFile, and an error when the
@@ -300,17 +344,112 @@ func (c *fixtureChildren) verifyHeldPipeAfterExit() error {
 	return c.holdingPipe(1)
 }
 
+// mark returns the shell assignment that gives one command the mark of the
+// fixture.
+func (c *fixtureChildren) mark() string {
+	return fixtureOwnerEnv + "=" + shellQuote(c.pidFile) + " "
+}
+
 // background returns script lines that start `sleep 30` in the background and
 // record its pid.
 func (c *fixtureChildren) background() string {
-	return "sleep 30 &\necho $! >> " + shellQuote(c.pidFile) + "\n"
+	return c.mark() + "sleep 30 &\necho $! >> " + shellQuote(c.pidFile) + "\n"
 }
 
 // foreground returns a script line that runs `sleep 30` in the foreground and
 // records its pid. The inner shell appends its own pid and then execs sleep,
 // which keeps that pid, so the recorded pid is the one that holds the pipe.
 func (c *fixtureChildren) foreground() string {
-	return "sh -c 'echo $$ >> \"$1\"; exec sleep 30' sh " + shellQuote(c.pidFile) + "\n"
+	return c.mark() + "sh -c 'echo $$ >> \"$1\"; exec sleep 30' sh " + shellQuote(c.pidFile) + "\n"
+}
+
+func TestFixtureChildrenTeardownStopsRunningChildren(t *testing.T) {
+	t.Parallel()
+	c := &fixtureChildren{pidFile: filepath.Join(t.TempDir(), "children.pid")}
+	cmd := exec.Command("/bin/sh", "-c", c.background()+c.foreground())
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = stdout.Close()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	deadline := time.Now().Add(readinessBound)
+	for c.holdingPipe(2) != nil && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := c.holdingPipe(2); err != nil {
+		t.Errorf("setup failure: %v", err)
+	}
+	pids := c.pids()
+	if err := c.teardown(2); err != nil {
+		t.Fatal(err)
+	}
+	for _, pid := range pids {
+		if !processGone(pid) {
+			t.Errorf("fixture child %d still runs after teardown", pid)
+		}
+	}
+}
+
+// A recorded pid can name another process after the fixture child ended. The
+// processes here are children of this test, so no unrelated process is at
+// risk.
+func TestFixtureChildrenTeardownLeavesUnownedProcesses(t *testing.T) {
+	t.Parallel()
+	c := &fixtureChildren{pidFile: filepath.Join(t.TempDir(), "children.pid")}
+	record := func(pid int) {
+		t.Helper()
+		if err := os.WriteFile(c.pidFile, []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(owner string) *exec.Cmd {
+		t.Helper()
+		cmd := exec.Command("sleep", "30")
+		cmd.Env = append(os.Environ(), fixtureOwnerEnv+"="+owner)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+		return cmd
+	}
+
+	ended := start(c.pidFile)
+	if err := ended.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = ended.Wait()
+	record(ended.Process.Pid)
+	if err := c.teardown(1); err != nil {
+		t.Fatalf("teardown with an ended child: %v", err)
+	}
+
+	// Models a reused pid: the process has the mark of another fixture.
+	other := start(c.pidFile + ".other")
+	record(other.Process.Pid)
+	if err := c.teardown(1); err != nil {
+		t.Fatalf("teardown with a reused pid: %v", err)
+	}
+	// A SIGKILL from the teardown would end the process before this SIGTERM.
+	if err := other.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := other.Wait(); !errors.As(err, &exit) {
+		t.Fatalf("wait for the unowned process: %v", err)
+	}
+	if status, ok := exit.Sys().(syscall.WaitStatus); !ok || status.Signal() != syscall.SIGTERM {
+		t.Fatalf("unowned process ended with %v, want SIGTERM only", exit)
+	}
 }
 
 func TestCapabilitiesVersionProbeNormal(t *testing.T) {
