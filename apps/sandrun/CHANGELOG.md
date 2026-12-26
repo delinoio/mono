@@ -1,5 +1,24 @@
 # @apps/sandrun
 
+## 0.4.0
+
+### Minor Changes
+
+- 356f10a: Remove vendor-initiated agent sessions from the console, CLI and SDKs. Use SandCrew for coding agents. GitHub Actions runners, dev sessions and the MCP server remain available.
+
+### Patch Changes
+
+- b9e374e: Address users formally ("您") in the Simplified Chinese consoles and app.
+- 570a6bb: Address users formally ("usted") in the Spanish consoles, app and website.
+- c2a81b3: Share the access token refresh failure handling of the web consoles through `delino-auth`. No behavior changes.
+- 0ab710f: Show the `delino sandrun` commands in the quick start and the API key pages.
+- Updated dependencies [633a42e]
+- Updated dependencies [356f10a]
+- Updated dependencies [c2a81b3]
+  - @delino/sandrun-protos@0.2.1
+  - sandrun-sdk@0.2.0
+  - delino-auth@0.0.2
+
 ## 0.3.1
 
 ### Patch Changes

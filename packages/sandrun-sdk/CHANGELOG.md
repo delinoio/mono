@@ -1,5 +1,16 @@
 # sandrun-sdk
 
+## 0.2.0
+
+### Minor Changes
+
+- 356f10a: Remove vendor-initiated agent sessions from the console, CLI and SDKs. Use SandCrew for coding agents. GitHub Actions runners, dev sessions and the MCP server remain available.
+
+### Patch Changes
+
+- Updated dependencies [633a42e]
+  - @delino/sandrun-protos@0.2.1
+
 ## 0.1.1
 
 ### Patch Changes

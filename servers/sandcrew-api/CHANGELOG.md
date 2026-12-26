@@ -1,5 +1,16 @@
 # @servers/sandcrew-api
 
+## 0.1.2
+
+### Patch Changes
+
+- e31a434: Keep the error text of the agent out of the start failure event and log. The message now holds only the JSON-RPC error code or the failure class.
+- a6225e5: Deploy Accounts, Gateway Cloud, SandRun and SandCrew on Fly.io in Ashburn while keeping OwnSand and its relay on the existing server. Preserve existing public API domains.
+- 4e92a5e: Do not write an ACP request or notification that reaches the writer after the connection closed. The call now reports the closed connection.
+- 7e36d75: Finish a database commit that already started when its caller is canceled, so that a session change keeps its log record, its metrics and its push notification.
+- bf65472: Release a lease that was acquired while the instance stopped, so that the next instance does not wait for it to expire before it runs the background work.
+- dcae799: Do not announce a final credential update when the credential file is empty or holds an incomplete JSON object after the agent ends.
+
 ## 0.1.1
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 [package]
 name = "delidev"
-version = "0.2.1"
+version = "0.3.0"
 description = "DeliDev desktop and mobile app"
 edition.workspace = true
 license.workspace = true

@@ -1,5 +1,15 @@
 # @apps/sandcrew
 
+## 0.1.6
+
+### Patch Changes
+
+- b9e374e: Address users formally ("您") in the Simplified Chinese consoles and app.
+- 570a6bb: Address users formally ("usted") in the Spanish consoles, app and website.
+- c2a81b3: Share the access token refresh failure handling of the web consoles through `delino-auth`. No behavior changes.
+- Updated dependencies [c2a81b3]
+  - delino-auth@0.0.2
+
 ## 0.1.5
 
 ### Patch Changes

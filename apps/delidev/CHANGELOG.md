@@ -1,5 +1,22 @@
 # @apps/delidev
 
+## 0.3.0
+
+### Minor Changes
+
+- aa4f12e: DeliDev now opens SandCrew sessions, SandRun jobs and OwnSand environments. Third-party service connections, their notifications and settings sync are no longer available. The app leaves previous local files and cloud copies untouched.
+
+### Patch Changes
+
+- a5c3cce: Include the licenses of the bundled system libraries, for example GTK, GLib and Pango, in the Linux AppImage, with the addresses of their source packages. The AppImage no longer contains icons of other programs from the build machine.
+- cdd62d8: Include the export compliance declaration in iOS builds so TestFlight can distribute updates to internal testers without waiting for a manual response on each upload.
+- 8a3339e: Include the licenses of the open source Rust and npm packages in the app, in the `licenses` directory of its resources. The list also tells you where to get the source code of the packages that use MPL-2.0.
+- b9e374e: Address users formally ("您") in the Simplified Chinese consoles and app.
+- 570a6bb: Address users formally ("usted") in the Spanish consoles, app and website.
+- 2cc983f: Update the `cookie` crate to 0.18.3 (RUSTSEC-2026-0594).
+- Updated dependencies [633a42e]
+  - @delino/sandrun-protos@0.2.1
+
 ## 0.2.1
 
 ### Patch Changes

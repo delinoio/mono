@@ -1,5 +1,11 @@
 # delino-gateway
 
+## 0.6.2
+
+### Patch Changes
+
+- f4b196e: Apply tool policies to the `web_search_options` field of Chat Completions requests. The gateway checks it as a tool with the name and type `web_search`, so a policy that does not allow this tool now rejects the request before the provider call.
+
 ## 0.6.1
 
 ### Patch Changes
