@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { Console } from "./console";
 import {
   formatCompactTokens,
@@ -69,7 +75,9 @@ test("the menu lists every language by its native name and applies a selection",
     }),
   ).toBeTruthy();
   expect(document.documentElement.lang).toBe("ko");
-  expect(document.title).toBe(korean["signIn.delinoGatewayConsole"]);
+  await waitFor(() =>
+    expect(document.title).toBe(korean["signIn.delinoGatewayConsole"]),
+  );
   expect(localStorage.getItem("delino.language")).toBe("ko");
 });
 
@@ -104,7 +112,9 @@ test("a selection translates an open page and keeps its data and route", async (
     screen.getByRole("button", { name: korean["page.virtualKeys"] }),
   ).toBeTruthy();
   expect(screen.getByText("1,234")).toBeTruthy();
-  expect(document.title).toBe(`${korean["page.overview"]} · Delino Gateway`);
+  await waitFor(() =>
+    expect(document.title).toBe(`${korean["page.overview"]} · Delino Gateway`),
+  );
   // The selection does not load the page again.
   expect(rs.mocked(fetch).mock.calls.length).toBe(requests);
 
