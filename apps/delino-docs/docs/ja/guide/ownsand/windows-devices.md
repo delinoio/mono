@@ -105,7 +105,7 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
    .\ownsand-agent.exe image build --iso C:\iso\windows.iso --edition 2 --guest-binary .\ownsand-guest.exe
    ```
 
-完了すると、`Built the GUEST_OS_WINDOWS base image` と表示されます。実行中のエージェントが新しいイメージを OwnSand に報告するため、エージェントを再起動する必要はありません。
+完了すると、`Built the Windows base image` と表示されます。実行中のエージェントが新しいイメージを OwnSand に報告するため、エージェントを再起動する必要はありません。
 
 | フラグ           | デフォルト                                                                        | 説明                                                  |
 | ---------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------- |

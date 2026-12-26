@@ -30,7 +30,7 @@ if launchctl print "system/$label" >/dev/null 2>&1; then
   trap 'launchctl bootstrap system "$plist" || true' EXIT
 fi
 after="$(impact)"
-[[ "$before" == "$after" ]] || { echo "The local inventory changed. Check the affected jobs again." >&2; exit 1; }
+[[ "$before" == "$after" ]] || { echo "The local data changed after you confirmed, so nothing was removed. Remove OwnSand again to review it." >&2; exit 1; }
 env -i PATH="$PATH" "$agent" reset --state-dir "$state" --yes
 trap - EXIT
 rm -f "$plist" "$agent" "$agent.plist" /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall

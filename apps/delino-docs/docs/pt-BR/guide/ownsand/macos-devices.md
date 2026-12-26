@@ -83,7 +83,7 @@ O agente instala o macOS em uma nova imagem de disco. Ele baixa da Apple a vers�
    sudo ownsand-agent image build --guest-binary ./ownsand-guest
    ```
 
-O processo de criação exibe o progresso em linhas JSON. Ao final, exibe `Built the GUEST_OS_MACOS base image`. O agente em execução informa ao OwnSand que a nova imagem está disponível. Não é necessário reiniciar o agente.
+O processo de criação exibe o progresso em linhas JSON. Ao final, exibe `Built the macOS base image`. O agente em execução informa ao OwnSand que a nova imagem está disponível. Não é necessário reiniciar o agente.
 
 | Opção            | Padrão                                                          | Descrição                                                 |
 | ---------------- | --------------------------------------------------------------- | --------------------------------------------------------- |

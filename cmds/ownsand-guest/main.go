@@ -126,7 +126,7 @@ func runWithHooks(ctx context.Context, args []string, openLog func(stateDir stri
 	stateDir := fs.String("state-dir", envOr(envStateDir, defaultStateDir()), "directory for read snapshots and write records on the guest disk (env "+envStateDir+")")
 	clock := fs.String("clock", envOr(envClock, "set"), "set: SetClock sets the system clock; ignore: SetClock changes nothing (env "+envClock+")")
 	logLevel := fs.String("log-level", envOr(envLogLevel, "info"), "debug, info, warn or error (env "+envLogLevel+")")
-	growDisk := fs.Bool("grow-disk", envOr(envGrowDisk, "") == "1", "grow the guest's system disk to the size of its disk at start; set only by guest images, never on a host (env "+envGrowDisk+"=1)")
+	growDisk := fs.Bool("grow-disk", envOr(envGrowDisk, "") == "1", "at start, grow the guest's system volume to fill its disk; set only by guest images, never on a host (env "+envGrowDisk+"=1)")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if hooks.invalidArguments != nil {
 		// The hook reports the failure instead of the parser, whose text

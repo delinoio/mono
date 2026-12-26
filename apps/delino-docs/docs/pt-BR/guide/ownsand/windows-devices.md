@@ -105,7 +105,7 @@ O agente cria a imagem a partir de uma ISO de instalação do Windows para x64. 
    .\ownsand-agent.exe image build --iso C:\iso\windows.iso --edition 2 --guest-binary .\ownsand-guest.exe
    ```
 
-Ao final, o comando exibe `Built the GUEST_OS_WINDOWS base image`. O agente em execução informa o OwnSand sobre a nova imagem. Não é necessário reiniciá-lo.
+Ao final, o comando exibe `Built the Windows base image`. O agente em execução informa o OwnSand sobre a nova imagem. Não é necessário reiniciá-lo.
 
 | Opção            | Padrão                                                   | Significado                                               |
 | ---------------- | -------------------------------------------------------- | --------------------------------------------------------- |

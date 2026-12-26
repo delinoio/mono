@@ -7,7 +7,7 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 umask 077
 
 fail() { echo "OwnSand: $*" >&2; exit 1; }
-[[ "$3" == / && "$(uname -m)" == arm64 ]] || fail "Use the startup volume of an Apple silicon Mac."
+[[ "$3" == / && "$(uname -m)" == arm64 ]] || fail "Install OwnSand on the startup volume of an Apple silicon Mac."
 src="$(cd "$(dirname "$0")" && pwd)"
 helpers=/Library/PrivilegedHelperTools
 label=io.delino.ownsand-agent
@@ -63,7 +63,7 @@ fi
 plutil -replace ProgramArguments -json "[\"$agent\",\"run\",\"--service-manager\",\"launchd\"]" "$work/daemon"
 [[ "$state" == /* && "$state" != / && ! -L "$state" ]] || fail "Invalid agent state directory."
 if [[ -d "$state" ]]; then
-  [[ "$(stat -f %u "$state")" == 0 && "$(stat -f %Lp "$state")" == 700 ]] || fail "Expected private, root-owned agent state."
+  [[ "$(stat -f %u "$state")" == 0 && "$(stat -f %Lp "$state")" == 700 ]] || fail "The agent state directory must be owned by root and private (mode 700)."
 else
   install -d -o root -g wheel -m 700 "$state"
 fi
@@ -86,7 +86,7 @@ check_installed() {
       chmod 700 "$work/current"
       check_version "$("$work/current" version)"
     elif [[ ! -s "$state/status.json" && ! -s "$state/package-version" ]]; then
-      fail "Cannot establish the installed version. Check the service before repair."
+      fail "Cannot determine the installed version. Check the service before you repair OwnSand."
     fi
     rm "$work/current"
   done
