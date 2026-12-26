@@ -216,24 +216,44 @@ function processInspectionProblem() {
 // - StillLive: successful listings kept reporting a live member until the
 //   deadline, so the group is confirmed live.
 // - Unconfirmed: the listing failed and the fallback group signal could not
-//   confirm that the group is gone (the failure is logged). Callers keep the
-//   historic behavior for this case and continue.
+//   confirm that the group is gone, because it failed or the group still
+//   existed at the deadline (the failure is logged).
+// Only Exited lets the launcher go on. After another result a member of the
+// group may still run.
 const GroupExit = Object.freeze({
   Exited: "exited",
   StillLive: "still-live",
   Unconfirmed: "unconfirmed",
 });
 
-// Thrown by `run` when the group of a phase is confirmed live after the wait
-// deadline. The phase is not over, so the caller must neither remove the build
-// output nor start another phase.
-class GroupStillLiveError extends Error {
-  constructor(phase, groupId) {
-    super(
+// The failure record of each wait result that does not confirm the exit.
+const GroupNotStoppedReport = Object.freeze({
+  [GroupExit.StillLive]: {
+    event: "sandrun_api_dev_group_still_live",
+    reason: (phase, groupId) =>
       `The ${phase} process group ${groupId} still has a live member after SIGKILL`,
-    );
+    action:
+      "A process that SIGKILL cannot end yet (for example one in uninterruptible sleep) is still a member of the process group. The launcher left the build directory in place and started no further phase. Once the process has exited, remove the build directory.",
+  },
+  [GroupExit.Unconfirmed]: {
+    event: "sandrun_api_dev_group_exit_unconfirmed",
+    reason: (phase, groupId) =>
+      `The exit of the ${phase} process group ${groupId} is not confirmed`,
+    action:
+      "`ps` failed and the SIGKILL of the process group did not confirm that the group is gone. The launcher left the build directory in place and started no further phase. Check that `ps` works and that the process group has no member, then remove the build directory.",
+  },
+});
+
+// Thrown by `run` when the group of a phase is not confirmed stopped after the
+// wait. The phase is not over, so the caller must neither remove the build
+// output nor start another phase.
+class GroupNotStoppedError extends Error {
+  constructor(phase, groupId, groupExit) {
+    const report = GroupNotStoppedReport[groupExit];
+    super(report.reason(phase, groupId));
     this.phase = phase;
     this.groupId = groupId;
+    this.report = report;
   }
 }
 
@@ -514,8 +534,9 @@ function run(phase, command, args, env, launcherLifetime) {
             if (error?.code !== "ESRCH") logFailure(error);
           }
         }
-        if ((await waitForGroupExit(child.pid)) === GroupExit.StillLive) {
-          reject(new GroupStillLiveError(phase, child.pid));
+        const groupExit = await waitForGroupExit(child.pid);
+        if (groupExit !== GroupExit.Exited) {
+          reject(new GroupNotStoppedError(phase, child.pid, groupExit));
           return;
         }
         resolvePromise(
@@ -620,8 +641,8 @@ async function main() {
 
 async function runPhases(env, launcherAllowsPhase, launcherLifetime) {
   const buildDir = await mkdtemp(join(resolve(tmpdir()), "sandrun-api-dev-"));
-  // Set when a phase's process group is confirmed live: removing the build
-  // output then would pull it from under a running process.
+  // Set when a phase's process group is not confirmed stopped: removing the
+  // build output then could pull it from under a running process.
   let keepBuildDir = false;
   try {
     if (launcherAllowsPhase && !(await launcherAllowsPhase())) return 1;
@@ -649,18 +670,17 @@ async function runPhases(env, launcherAllowsPhase, launcherLifetime) {
     );
     return received ? stoppedStatus() : serverStatus;
   } catch (error) {
-    if (!(error instanceof GroupStillLiveError)) throw error;
+    if (!(error instanceof GroupNotStoppedError)) throw error;
     // Report a failure instead of the stop status: the phase did not stop.
     keepBuildDir = true;
     console.error(
       JSON.stringify({
-        event: "sandrun_api_dev_group_still_live",
+        event: error.report.event,
         phase: error.phase,
         processGroupId: error.groupId,
         buildDir,
         reason: String(error),
-        action:
-          "A process that SIGKILL cannot end yet (for example one in uninterruptible sleep) is still a member of the process group. The launcher left the build directory in place and started no further phase. Once the process has exited, remove the build directory.",
+        action: error.report.action,
       }),
     );
     return 1;
