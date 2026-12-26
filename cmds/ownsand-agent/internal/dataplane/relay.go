@@ -239,8 +239,11 @@ type relay struct {
 	running   bool
 	idleFrom  time.Time
 	wake      chan struct{}
-	ctx       context.Context
-	cancel    context.CancelFunc
+	// granted wakes the back-off wait of the loop after grant installed a
+	// grant while the loop runs.
+	granted chan struct{}
+	ctx     context.Context
+	cancel  context.CancelFunc
 
 	// requestDone is a test hook that the request worker of a stream calls as
 	// its last step, after the stream ended. A test fixture sets it before it
@@ -333,7 +336,7 @@ func (c *rconn) noteRecv() { c.markRecv() }
 
 func newRelay(d *DataPlane) *relay {
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &relay{d: d, limits: d.opts.Limits.withDefaults(), grants: map[string]*grant{}, wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
+	r := &relay{d: d, limits: d.opts.Limits.withDefaults(), grants: map[string]*grant{}, wake: make(chan struct{}, 1), granted: make(chan struct{}, 1), ctx: ctx, cancel: cancel}
 	if d.opts.HTTP != nil {
 		hc := *d.opts.HTTP
 		base := hc.Transport
@@ -428,8 +431,14 @@ func (r *relay) grant(ch agent.Channel, pg *ownsandv1.RelayGrant) *ownsandv1.Rel
 	logger.Info("relay grant installed", "operation_kind", g.kind.String(), "expires_in_s", int64(expiresIn.Seconds()))
 	if start {
 		go r.loop(ch)
-	} else if conn != nil {
-		r.probe(conn)
+	} else {
+		select {
+		case r.granted <- struct{}{}:
+		default:
+		}
+		if conn != nil {
+			r.probe(conn)
+		}
 	}
 	r.poke()
 	return ack
@@ -465,9 +474,10 @@ func (r *relay) probe(c *rconn) {
 // loop keeps one relay connection while the current channel has a live
 // grant. It follows r.ch: a grant of a new channel that arrives while the
 // loop still serves the previous channel does not start a second loop, so
-// this loop dials for the new channel next. The decision to stop and the
-// reset of r.running happen under one lock, so a grant that arrives
-// meanwhile starts a new loop.
+// this loop dials for the new channel next, without the rest of a back-off
+// wait of the previous channel. The decision to stop and the reset of
+// r.running happen under one lock, so a grant that arrives meanwhile starts
+// a new loop.
 func (r *relay) loop(ch agent.Channel) {
 	b := backoff.Backoff{Min: 200 * time.Millisecond, Max: r.d.timing.ReconnectMax}
 	for {
@@ -515,7 +525,7 @@ func (r *relay) loop(ch agent.Channel) {
 			delay := b.Next()
 			r.d.logger.Warn("relay connection ended", "error", err,
 				"open_ms", lived.Milliseconds(), "retry_in_ms", delay.Milliseconds())
-			if r.waitBeforeRetry(delay) != nil {
+			if r.waitBeforeRetry(ch, delay) != nil {
 				r.mu.Lock()
 				r.running = false
 				r.mu.Unlock()
@@ -537,12 +547,46 @@ func (r *relay) connectionLived(openedAt time.Time) time.Duration {
 	return time.Since(openedAt)
 }
 
-// waitBeforeRetry waits d before the next dial or until the relay closes.
-func (r *relay) waitBeforeRetry(d time.Duration) error {
+// waitBeforeRetry waits d before the next dial for channel ch. The delay
+// belongs to the failures of ch, so the wait also ends as soon as another
+// channel is current and has a live grant. It returns an error only when the
+// relay closes.
+func (r *relay) waitBeforeRetry(ch agent.Channel, d time.Duration) error {
+	waitCtx, cancel := context.WithCancel(r.ctx)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		// The check runs before the first receive, so a grant that arrived
+		// before this wait started also ends it.
+		for !r.replaced(ch) {
+			select {
+			case <-r.granted:
+			case <-waitCtx.Done():
+				return
+			}
+		}
+		r.d.logger.Info("relay back-off wait ended for a new agent channel",
+			"previous_generation", ch.Generation(), "skipped_retry_in_ms", d.Milliseconds())
+		cancel()
+	}()
+	wait := backoff.Sleep
 	if r.retryWait != nil {
-		return r.retryWait(r.ctx, d)
+		wait = r.retryWait
 	}
-	return backoff.Sleep(r.ctx, d)
+	// The only error of a wait is its ended context, which r.ctx tells apart
+	// from the end for a new channel.
+	_ = wait(waitCtx, d)
+	cancel()
+	<-watchDone
+	return r.ctx.Err()
+}
+
+// replaced reports whether a channel other than ch is current and has a live
+// grant.
+func (r *relay) replaced(ch agent.Channel) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ch != ch && r.hasLiveGrantLocked(time.Now())
 }
 
 var (
