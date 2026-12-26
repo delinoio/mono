@@ -21,6 +21,10 @@ import {
 } from "./fixture-portless-probe.mjs";
 import { createPsFixture } from "./fixture-portless-ps.mjs";
 
+// Preflight ignores state that a group can write to. Keep the fixture
+// directories private where the developer's umask is 0002.
+process.umask(0o022);
+
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const preflight = join(root, "scripts", "dev", "start-portless-proxy.mjs");
 
