@@ -1617,6 +1617,58 @@ func TestReadAndWrite(t *testing.T) {
 	}
 }
 
+// Two spellings of one read_id name one snapshot. A peer request arrives as
+// the caller wrote it, and the control plane forwards a relay request in
+// lowercase with a grant over the lowercase text.
+func TestReadContinuationAcrossUUIDCaseKeepsTheSnapshot(t *testing.T) {
+	const original, changed = "original content", "changed content!"
+	for _, tc := range []struct {
+		name                    string
+		firstUpper, secondUpper bool
+		firstRelay, secondRelay bool
+	}{
+		{name: "uppercase peer then relay", firstUpper: true, secondRelay: true},
+		{name: "relay then uppercase peer", firstRelay: true, secondUpper: true},
+		{name: "uppercase peer then lowercase peer", firstUpper: true},
+		{name: "lowercase peer continuation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			path := filepath.Join(t.TempDir(), "data")
+			if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			req := e.readReq(path)
+			read := func(upper, relay bool, offset int64) {
+				t.Helper()
+				r := proto.Clone(req).(*ownsandv1.ReadFileRequest)
+				r.Offset = offset
+				if upper {
+					r.ReadId = strings.ToUpper(r.GetReadId())
+				}
+				var grant *ops.GrantCheck
+				if relay {
+					grant = &ops.GrantCheck{Kind: ownsandv1.RelayOperationKind_RELAY_OPERATION_KIND_READ_FILE, OperationID: r.GetReadId(), Digest: relaybinding.ReadFileDigest(r)}
+				}
+				out, frames, _ := e.handle(r, grant)
+				var data []byte
+				for _, f := range frames {
+					data = append(data, f.GetFileReadEvent().GetChunk().GetData()...)
+				}
+				if out.Error != nil || !out.Finished || string(data) != original[offset:] ||
+					last(frames).GetFileReadEvent().GetEnd().GetSizeBytes() != int64(len(original)) {
+					t.Fatalf("read at offset %d: outcome %+v, data %q, want %q", offset, out, data, original[offset:])
+				}
+			}
+			read(tc.firstUpper, tc.firstRelay, 0)
+			if err := os.WriteFile(path, []byte(changed), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			read(tc.secondUpper, tc.secondRelay, 4)
+		})
+	}
+}
+
 func (e *env) readReq(path string) *ownsandv1.ReadFileRequest {
 	return &ownsandv1.ReadFileRequest{
 		OrganizationId: orgID, SandboxId: e.sandbox,
