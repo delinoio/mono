@@ -22,6 +22,7 @@
 //   for a change that cannot have a test, such as a rename; say why in the
 //   pull request.
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { posix } from "node:path";
 import { parseArgs } from "node:util";
 import { readWorkspacePackages } from "./workspace-packages.mjs";
@@ -47,13 +48,29 @@ export function isSourcePath(path) {
   );
 }
 
-// Package names in the front matter of a changeset (`"name": patch`).
+// Workaround: the check must read a changeset as the release does, so it loads
+// the `@changesets/parse` that `@changesets/cli` brings instead of reading the
+// YAML itself. pnpm does not hoist this transitive dependency, so it is resolved
+// through the CLI and `@changesets/read`. Remove this when the root
+// `package.json` declares `@changesets/parse`.
+function releaseChangesetParser() {
+  const cli = createRequire(import.meta.url).resolve(
+    "@changesets/cli/package.json",
+  );
+  const read = createRequire(cli).resolve("@changesets/read/package.json");
+  return createRequire(read)("@changesets/parse").parseChangesetFile;
+}
+
+const parseChangesetFile = releaseChangesetParser();
+
+// Package names in the front matter of a changeset (`"name": patch`), or null
+// when the release parser rejects the text.
 export function changesetPackages(text) {
-  const match = /^---\r?\n([\s\S]*?)^---\s*$/m.exec(text);
-  if (!match) return null;
-  return [
-    ...match[1].matchAll(/^\s*["']?([^"':\s][^"':]*?)["']?\s*:\s*\w+\s*$/gm),
-  ].map((entry) => entry[1]);
+  try {
+    return parseChangesetFile(text).releases.map((release) => release.name);
+  } catch {
+    return null;
+  }
 }
 
 // `packages` is [{ dir, name }] of the deployed packages; `changesets` maps a
@@ -170,6 +187,12 @@ export function main(
     } catch {
       changesets[path] = null;
     }
+    // Such a file neither names a package nor exempts one.
+    if (
+      changesets[path] !== null &&
+      changesetPackages(changesets[path]) === null
+    )
+      stderr.write(`change_coverage_unreadable_changeset path=${path}\n`);
   }
   const problems = coverageProblems({
     paths,
