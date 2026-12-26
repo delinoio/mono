@@ -1,18 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
-import { create, fromBinary } from "@bufbuild/protobuf";
+import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { OwnSandClient } from "./client.ts";
 import { ActivityRegistry, createApiTransport } from "./connection.ts";
 import {
   classifyFailure,
+  errorDetailOf,
   FailureClass,
   OwnSandConfigError,
   OwnSandCredentialError,
   OwnSandError,
   redactError,
 } from "./errors.ts";
-import { BaseImage, SandboxState } from "@delino/ownsand-protos/v1/common_pb";
+import {
+  BaseImage,
+  BillingReason,
+  ErrorDetailSchema,
+  SandboxState,
+  SessionEndReason,
+} from "@delino/ownsand-protos/v1/common_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import {
   CreateSandboxRequestSchema,
@@ -22,6 +29,7 @@ import {
   OwnSandConfigError as RootOwnSandConfigError,
   OwnSandCredentialError as RootOwnSandCredentialError,
 } from "./index.ts";
+import { ownsandError } from "./testing/fake-api.ts";
 import { API_KEY, ORG, SANDBOX, setup } from "./testing/harness.ts";
 
 const HOUR = 3_600_000;
@@ -856,5 +864,151 @@ describe("a Connect error whose optional cause cannot be read", () => {
     expect(error).toBeInstanceOf(ConnectError);
     expect(error.message).toContain("[redacted]");
     expect(classifyFailure(error)).toBe(FailureClass.Interruption);
+  });
+});
+
+describe("structured error details", () => {
+  const TOKEN = "sentinel-detail-token";
+
+  /** A rejection whose message and ErrorDetail echo the request credential. */
+  function echo(authorization: string | null): ConnectError {
+    return ownsandError(Code.PermissionDenied, `denied ${authorization}`, {
+      retryAfterMs: 1500,
+      sessionEndReason: SessionEndReason.GRANT_INVALID,
+    });
+  }
+
+  /** Everything that a caller can read from the details of an error. */
+  function detailText(error: ConnectError): string {
+    return JSON.stringify(
+      error.details.map((d) =>
+        "desc" in d
+          ? [d.desc.typeName, d.value]
+          : [d.type, Buffer.from(d.value).toString("latin1"), d.debug],
+      ),
+      (_key, value) => (typeof value === "bigint" ? String(value) : value),
+    );
+  }
+
+  const clients = [
+    [
+      "an API key",
+      API_KEY,
+      () => {
+        const h = setup();
+        return { h, client: h.client };
+      },
+    ],
+    ["an access token", TOKEN, () => tokenSetup(() => TOKEN)],
+  ] as const;
+
+  function expectRedactedDetail(error: any, secret: string) {
+    expect(error).toBeInstanceOf(ConnectError);
+    expect(error.code).toBe(Code.PermissionDenied);
+    expect(detailText(error)).not.toContain(secret);
+    expect(errorDetailOf(error)).toMatchObject({
+      code: Code.PermissionDenied,
+      message: "denied Bearer [redacted]",
+      retryAfter: { seconds: 1n, nanos: 500_000_000 },
+      sessionEndReason: SessionEndReason.GRANT_INVALID,
+      billingReason: BillingReason.UNSPECIFIED,
+    });
+  }
+
+  test.each(clients)(
+    "redacts %s from the detail of a unary error",
+    async (_name, secret, start) => {
+      const { h, client } = start();
+      h.api.unary(SandboxService, "GetSandbox", (_req, call) => {
+        throw echo(call.headers.get("authorization"));
+      });
+      const error = await client
+        .sandbox(SANDBOX)
+        .get()
+        .catch((e) => e);
+      expectRedactedDetail(error, secret);
+    },
+  );
+
+  test.each(clients)(
+    "redacts %s from the detail of a stream failure",
+    async (_name, secret, start) => {
+      const { h, client } = start();
+      h.api.stream(RelayService, "Exec", function* (_req, call) {
+        throw echo(call.headers.get("authorization"));
+      });
+      const error = await h.clock
+        .run(
+          client
+            .sandbox(SANDBOX)
+            .exec({ command: ["x"] })
+            .wait(),
+        )
+        .catch((e) => e);
+      expectRedactedDetail(error, secret);
+    },
+  );
+
+  test("redacts a detail also when the error message is clean", async () => {
+    const h = setup();
+    h.api.unary(SandboxService, "GetSandbox", () => {
+      throw new ConnectError("denied", Code.PermissionDenied, undefined, [
+        {
+          desc: ErrorDetailSchema,
+          value: { code: Code.PermissionDenied, message: `key ${API_KEY}` },
+        },
+      ]);
+    });
+    const error: any = await h.client
+      .sandbox(SANDBOX)
+      .get()
+      .catch((e) => e);
+    expect(error.rawMessage).toBe("denied");
+    expect(detailText(error)).not.toContain(API_KEY);
+    expect(errorDetailOf(error)?.message).toBe("key [redacted]");
+  });
+
+  /** An ErrorDetail as the Connect client parses it from the wire. */
+  function wireDetail(message: string, debug?: string) {
+    return {
+      type: ErrorDetailSchema.typeName,
+      value: toBinary(
+        ErrorDetailSchema,
+        create(ErrorDetailSchema, { message }),
+      ),
+      ...(debug === undefined ? {} : { debug: { message: debug } }),
+    };
+  }
+
+  function withDetails(details: ConnectError["details"]): ConnectError {
+    const error = new ConnectError("denied", Code.PermissionDenied);
+    error.details = details;
+    return error;
+  }
+
+  test("keeps an error whose details hold no secret", () => {
+    const error = withDetails([wireDetail("quota", "quota")]);
+    expect(redactError(error, [KEY])).toBe(error);
+  });
+
+  test("removes the debug copy of a secret", () => {
+    const redacted = redactError(
+      withDetails([wireDetail("quota", `key ${KEY}`)]),
+      [KEY],
+    ) as ConnectError;
+    expect(detailText(redacted)).not.toContain(KEY);
+    expect(errorDetailOf(redacted)?.message).toBe("quota");
+  });
+
+  test("drops only a detail of another type that holds the secret", () => {
+    const clean = { type: "google.rpc.ErrorInfo", value: Uint8Array.of(1) };
+    const leaky = {
+      type: "google.rpc.DebugInfo",
+      value: new TextEncoder().encode(`key ${KEY}`),
+    };
+    const redacted = redactError(withDetails([leaky, clean]), [
+      KEY,
+    ]) as ConnectError;
+    expect(redacted.details).toEqual([clean]);
   });
 });
