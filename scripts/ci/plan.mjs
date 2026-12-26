@@ -104,6 +104,13 @@ const fixtureTestInputs = new Map([
   ["servers/sandflow-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/ownsand-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/sandrun-api/scripts/dev.mjs", [workspaceNodeTest]],
+  // The launcher that the lino-api and sandflow-api entry points import.
+  ["oss-servers/gateway/dev/dev.mjs", [workspaceNodeTest]],
+  // The DeliDev release tests require this file.
+  [
+    "apps/delidev/src-tauri/entitlements/helper.plist",
+    ["scripts/ci/delidev-release.test.mjs"],
+  ],
 ]);
 
 // Publish only fixed test paths. A shared or unknown tooling input selects

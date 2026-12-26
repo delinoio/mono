@@ -381,6 +381,8 @@ test("files that tooling tests read select those tests", async (t) => {
     ["servers/sandflow-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/ownsand-api/scripts/dev.mjs", [workspaceNode]],
     ["servers/sandrun-api/scripts/dev.mjs", [workspaceNode]],
+    ["oss-servers/gateway/dev/dev.mjs", [workspaceNode]],
+    ["apps/delidev/src-tauri/entitlements/helper.plist", [delidevRelease]],
   ]) {
     await t.test(path, (t) => {
       for (const selected of expected)
@@ -407,6 +409,28 @@ function importClosure(entry) {
   }
   return [...modules];
 }
+
+test("the modules that the server launchers import select their tests", (t) => {
+  const launchers = readdirSync(join(root, "servers"))
+    .map((name) => `servers/${name}/scripts/dev.mjs`)
+    .filter((path) => existsSync(join(root, path)));
+  const shared = launchers
+    .flatMap((launcher) => importClosure(launcher))
+    .filter(
+      (path) => !path.startsWith("scripts/") && !launchers.includes(path),
+    );
+  assert.ok(shared.includes("oss-servers/gateway/dev/dev.mjs"));
+  for (const path of new Set(shared)) {
+    const f = fixture(t);
+    f.write(path);
+    assert.ok(
+      plan(f.cwd, f.base, f.commit()).fixtureTests.includes(
+        "scripts/ci/workspace-node.test.mjs",
+      ),
+      path,
+    );
+  }
+});
 
 test("the modules that a selected job imports select that job", () => {
   for (const [entry, selects] of [
