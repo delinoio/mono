@@ -1804,7 +1804,7 @@ describe("exec helper", () => {
   // The collector must report the abort of the signal it followed, even when
   // the caller clears or replaces `input.signal` while the exec runs.
   describe("collector abort reason after the input signal changes", () => {
-    type Mutation = (input: ExecInput, other: AbortSignal) => void;
+    type Mutation = (input: ExecInput) => void;
     const mutations: { name: string; mutate: Mutation }[] = [
       { name: "unmutated", mutate: () => {} },
       {
@@ -1815,14 +1815,14 @@ describe("exec helper", () => {
       },
       {
         name: "replaced by an unaborted signal",
-        mutate: (input, other) => {
-          input.signal = other;
+        mutate: (input) => {
+          input.signal = new AbortController().signal;
         },
       },
       {
         name: "replaced by an aborted signal",
-        mutate: (input, other) => {
-          input.signal = other;
+        mutate: (input) => {
+          input.signal = AbortSignal.abort(new Error("replacement reason"));
         },
       },
     ];
@@ -1831,7 +1831,6 @@ describe("exec helper", () => {
       "rejects with the original reason when the signal is $name",
       async ({ mutate }) => {
         const abort = new AbortController();
-        const other = AbortSignal.abort(new Error("replacement reason"));
         const reason = new Error("exec canceled");
         const reading = Promise.withResolvers<void>();
         const release = Promise.withResolvers<void>();
@@ -1843,7 +1842,7 @@ describe("exec helper", () => {
         const input: ExecInput = { ...execInput, signal: abort.signal };
         const result = runDevSessionExec(caller, input);
         await reading.promise;
-        mutate(input, other);
+        mutate(input);
         abort.abort(reason);
         release.resolve();
         await expect(result).rejects.toBe(reason);
