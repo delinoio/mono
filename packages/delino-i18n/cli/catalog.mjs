@@ -57,19 +57,67 @@ async function optionalMapping(path) {
     throw new Error(`${path}: expected a JSON object.`);
   return value;
 }
-async function optionalState(path) {
-  const state = await optionalMapping(path);
-  for (const [lang, entries] of Object.entries(state)) {
-    if (containerKind(entries) !== "mapping")
-      throw new Error(`${path}: state for ${lang} must be a JSON object.`);
-    for (const [id, fingerprint] of Object.entries(entries)) {
-      if (typeof fingerprint !== "string")
-        throw new Error(
-          `${path}: fingerprint for ${lang}/${id} must be a string.`,
-        );
-    }
+function assertStateEntries(path, lang, entries) {
+  if (containerKind(entries) !== "mapping")
+    throw new Error(`${path}: state for ${lang} must be a JSON object.`);
+  for (const [id, fingerprint] of Object.entries(entries)) {
+    if (typeof fingerprint !== "string")
+      throw new Error(
+        `${path}: fingerprint for ${lang}/${id} must be a string.`,
+      );
   }
-  return state;
+}
+
+const STATE_FILE = "i18n/state.json";
+const STATE_DIRECTORY = "i18n/state";
+
+/**
+ * Reads the fingerprints of one app. An app keeps them in `i18n/state.json`,
+ * or in one `i18n/state/<lang>.json` per language when that directory exists.
+ * A large catalog needs the second layout, because one file for every language
+ * would exceed the repository limit for files without Git LFS.
+ */
+async function loadState(root) {
+  const file = join(root, STATE_FILE);
+  const directory = join(root, STATE_DIRECTORY);
+  const exists = (path) =>
+    lstat(path).then(
+      () => true,
+      (error) => {
+        if (error.code === "ENOENT") return false;
+        throw error;
+      },
+    );
+  if (!(await exists(directory))) {
+    const state = await optionalMapping(file);
+    for (const [lang, entries] of Object.entries(state))
+      assertStateEntries(file, lang, entries);
+    return { state, splitState: false };
+  }
+  if (await exists(file))
+    throw new Error(
+      `Keep the translation state in ${STATE_FILE} or in ${STATE_DIRECTORY}/, not in both.`,
+    );
+  const state = {};
+  for (const name of await files(directory)) {
+    // Skip what an interrupted write can leave beside the state files.
+    if (name.endsWith(".tmp")) continue;
+    const lang = /^([^/]+)\.json$/u.exec(name)?.[1];
+    if (lang === undefined)
+      throw new Error(`Unexpected file in ${STATE_DIRECTORY}/: ${name}`);
+    const path = join(directory, name);
+    const entries = await json(path);
+    assertStateEntries(path, lang, entries);
+    state[lang] = entries;
+  }
+  return { state, splitState: true };
+}
+
+/** Saves the fingerprints after a change to those of `lang`. */
+async function saveState({ root, state, splitState }, lang) {
+  if (splitState)
+    await writeJson(join(root, STATE_DIRECTORY, `${lang}.json`), state[lang]);
+  else await writeJson(join(root, STATE_FILE), state);
 }
 export async function writeJson(path, data) {
   await mkdir(dirname(path), { recursive: true });
@@ -1382,7 +1430,7 @@ export async function loadProject(root) {
     for (const unit of units.filter((unit) => unit.markdown))
       validateDocumentLinks(unit.originalText, routes, unit.path);
   }
-  const state = await optionalState(join(root, "i18n/state.json"));
+  const { state, splitState } = await loadState(root);
   return {
     root,
     sourceLang,
@@ -1390,6 +1438,7 @@ export async function loadProject(root) {
     locales,
     units,
     state,
+    splitState,
     preservedRoutes,
     routes,
     validateRoutes: Boolean(registry.sourceOnly),
@@ -1431,7 +1480,11 @@ export async function inspect(project, lang) {
   for (const lang of Object.keys(project.state)) {
     if (!registered.has(lang))
       obsolete.push(
-        `${lang}: obsolete translation state in i18n/state.json. Remove this locale entry explicitly.`,
+        `${lang}: obsolete translation state in ${
+          project.splitState
+            ? `${STATE_DIRECTORY}/${lang}.json. Remove this file`
+            : `${STATE_FILE}. Remove this locale entry`
+        } explicitly.`,
       );
   }
   const issues = [...obsolete];
@@ -1655,7 +1708,7 @@ async function generateProject(project, translate, lang, concurrency) {
           join(project.root, `i18n/messages/${locale.lang}.json`),
           messages,
         );
-        await writeJson(join(project.root, "i18n/state.json"), project.state);
+        await saveState(project, locale.lang);
         count += batch.length;
         console.log(
           JSON.stringify({
