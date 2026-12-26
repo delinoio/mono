@@ -289,15 +289,17 @@ func TestRealtimeUpstreamNormalClose(t *testing.T) {
 	}
 }
 
-// A deadline after frames were exchanged does not establish that the provider
+// A deadline of an established session does not establish that the provider
 // stopped generating or charging, so the outcome must stay unresolved.
 func TestRealtimeTimeoutAfterFramesIsUncertain(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		idle, total time.Duration
+		name               string
+		first, idle, total time.Duration
+		echo               bool
 	}{
-		{"idle", 200 * time.Millisecond, 3 * time.Second},
-		{"total", 0, 500 * time.Millisecond},
+		{"first", 200 * time.Millisecond, 0, 3 * time.Second, false},
+		{"idle", 0, 200 * time.Millisecond, 3 * time.Second, true},
+		{"total", 0, 0, 500 * time.Millisecond, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -312,9 +314,11 @@ func TestRealtimeTimeoutAfterFramesIsUncertain(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				if err := c.Write(r.Context(), typ, b); err != nil {
-					t.Error(err)
-					return
+				if tc.echo {
+					if err := c.Write(r.Context(), typ, b); err != nil {
+						t.Error(err)
+						return
+					}
 				}
 				// Stay silent so that the gateway deadline ends the session.
 				_, _, _ = c.Read(r.Context())
@@ -327,7 +331,7 @@ func TestRealtimeTimeoutAfterFramesIsUncertain(t *testing.T) {
 					t.Error(err)
 					return
 				}
-				finished <- Dispatch(r.Context(), w, r, q, Target{BaseURL: upstream.URL, Model: "actual", Total: tc.total, Idle: tc.idle})
+				finished <- Dispatch(r.Context(), w, r, q, Target{BaseURL: upstream.URL, Model: "actual", Total: tc.total, First: tc.first, Idle: tc.idle})
 			}))
 			defer proxy.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
@@ -340,12 +344,103 @@ func TestRealtimeTimeoutAfterFramesIsUncertain(t *testing.T) {
 			if err := c.Write(ctx, websocket.MessageBinary, []byte("frame")); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := c.Read(ctx); err != nil {
-				t.Fatal(err)
+			if tc.echo {
+				if _, _, err := c.Read(ctx); err != nil {
+					t.Fatal(err)
+				}
 			}
 			select {
 			case res := <-finished:
 				if res.Status != http.StatusGatewayTimeout || res.Code != "timeout" || !res.Committed || !res.Uncertain || res.Retryable {
+					t.Fatal(res)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
+}
+
+// The idle timeout measures the whole session. Either direction can stay
+// silent while the other one sends frames.
+func TestRealtimeIdleTimeoutWithOneActiveDirection(t *testing.T) {
+	const idle = 400 * time.Millisecond
+	const frames = 12
+	for _, active := range []string{"provider", "client"} {
+		t.Run(active, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				c, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer c.CloseNow()
+				typ, b, err := c.Read(r.Context())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if active == "provider" {
+					for range frames {
+						time.Sleep(idle / 4)
+						if err := c.Write(r.Context(), typ, b); err != nil {
+							return
+						}
+					}
+				} else {
+					for range frames {
+						if _, _, err := c.Read(r.Context()); err != nil {
+							return
+						}
+					}
+				}
+				_ = c.Close(websocket.StatusNormalClosure, "")
+			}))
+			defer upstream.Close()
+			finished := make(chan Result, 1)
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				q, err := Parse(r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				finished <- Dispatch(r.Context(), w, r, q, Target{BaseURL: upstream.URL, Model: "actual", Total: 20 * time.Second, Idle: idle})
+			}))
+			defer proxy.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+			defer cancel()
+			c, _, err := websocket.Dial(ctx, proxy.URL+"/v1/realtime?model=alias", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.CloseNow()
+			if err := c.Write(ctx, websocket.MessageBinary, []byte("frame")); err != nil {
+				t.Fatal(err)
+			}
+			received := 0
+			if active == "client" {
+				for range frames {
+					time.Sleep(idle / 4)
+					if err := c.Write(ctx, websocket.MessageBinary, []byte("frame")); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for {
+				if _, _, err = c.Read(ctx); err != nil {
+					break
+				}
+				received++
+			}
+			if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+				t.Fatal(received, err)
+			}
+			if active == "provider" && received != frames {
+				t.Fatal(received)
+			}
+			select {
+			case res := <-finished:
+				if res.Status != http.StatusSwitchingProtocols || res.Code != "" || res.Uncertain {
 					t.Fatal(res)
 				}
 			case <-ctx.Done():

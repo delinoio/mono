@@ -5,6 +5,7 @@ package native
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"time"
 
@@ -49,26 +50,41 @@ func realtime(ctx context.Context, w http.ResponseWriter, r *http.Request, q Req
 	defer client.CloseNow()
 	peer.SetReadLimit(16 << 20)
 	client.SetReadLimit(16 << 20)
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// Every deadline ends the session through ctx, so that it has one outcome
+	// whichever direction was waiting.
+	expire := func() { cancel(context.DeadlineExceeded) }
+	// The idle timeout measures the whole session: a frame in either direction
+	// restarts it. No limit applies before the first frame.
+	active := func() {}
+	if t.Idle > 0 {
+		idle := time.AfterFunc(math.MaxInt64, expire)
+		defer idle.Stop()
+		active = func() { idle.Reset(t.Idle) }
+	}
+	provider := active
+	if t.First > 0 {
+		first := time.AfterFunc(t.First, expire)
+		defer first.Stop()
+		provider = func() {
+			first.Stop()
+			active()
+		}
+	}
 	type relayResult struct {
 		err       error
 		closePeer *websocket.Conn
 	}
 	done := make(chan relayResult, 2)
-	relay := func(src, dst *websocket.Conn, filter func([]byte) ([]byte, error), timeout time.Duration) {
+	relay := func(src, dst *websocket.Conn, filter func([]byte) ([]byte, error), received func()) {
 		for {
-			read, stop := ctx, func() {}
-			if timeout > 0 {
-				read, stop = context.WithTimeout(ctx, timeout)
-			}
-			kind, b, err := src.Read(read)
-			stop()
+			kind, b, err := src.Read(ctx)
 			if err != nil {
 				done <- relayResult{err: err, closePeer: dst}
 				return
 			}
-			timeout = t.Idle
+			received()
 			if filter != nil {
 				b, err = filter(b)
 				if err != nil {
@@ -83,29 +99,36 @@ func realtime(ctx context.Context, w http.ResponseWriter, r *http.Request, q Req
 				done <- relayResult{err: err}
 				return
 			}
+			// A slow write must not consume the idle time of the next frame.
+			active()
 		}
 	}
-	go relay(peer, client, t.Filter, t.First)
-	go relay(client, peer, t.Input, 0)
+	go relay(peer, client, t.Filter, provider)
+	go relay(client, peer, t.Input, active)
 	first := <-done
 	err = first.err
+	// The cause identifies a deadline. The relay error often does not, because
+	// the library reports the connection that the cancellation closed.
+	expired := errors.Is(context.Cause(ctx), context.DeadlineExceeded)
 	// Record the initiating close before the handshake unblocks the other
 	// relay. Its resulting transport error must not replace a normal close.
 	if first.closePeer != nil && websocket.CloseStatus(err) == websocket.StatusNormalClosure {
 		_ = first.closePeer.Close(websocket.StatusNormalClosure, "")
 	}
-	cancel()
+	cancel(nil)
 	<-done
 	res := Result{Status: http.StatusSwitchingProtocols, Committed: true}
 	switch {
 	case errors.Is(err, ErrInvalid):
 		res.Status, res.Code = 403, "policy_denied"
-	case errors.Is(err, context.DeadlineExceeded):
-		// An idle or total deadline interrupts an established session. It does
-		// not establish that the provider stopped generating or charging, so
-		// the outcome stays unresolved and the session is never replayed.
+	case websocket.CloseStatus(err) == websocket.StatusNormalClosure:
+	case expired:
+		// A first-frame, idle or total deadline interrupts an established
+		// session. It does not establish that the provider stopped generating
+		// or charging, so the outcome stays unresolved and the session is never
+		// replayed.
 		res.Status, res.Code, res.Uncertain = 504, "timeout", true
-	case websocket.CloseStatus(err) != websocket.StatusNormalClosure:
+	default:
 		res.Status, res.Code, res.Uncertain = 502, "uncertain", true
 	}
 	return res
