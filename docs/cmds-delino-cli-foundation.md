@@ -7,6 +7,7 @@ This contract owns the shared parts of the `delino` command, component `delino-c
 - `cmds/delino/main.go`: process entry point, interrupts and output streams.
 - `cmds/delino/internal/cli`: shared commands and the selection of a service.
 - `cmds/delino/internal/signin`: the sign-in and the access tokens of the services.
+- `cmds/delino/internal/protoview`: the values that the service commands print from protobuf messages: JSON field names, the `key: value` pairs of text mode, enum names and times.
 - `cmds/delino/internal/term`: colors, escaping of untrusted text and the log format.
 - `cmds/delino/internal/version`: the release version.
 

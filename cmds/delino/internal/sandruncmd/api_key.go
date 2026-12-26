@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/go/sandrun"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
@@ -67,7 +68,7 @@ func (a *app) apiKeyList(ctx context.Context, name string, args []string) error 
 	}
 	rows := make([][]string, 0, len(items))
 	for _, k := range items {
-		rows = append(rows, []string{k.GetApiKeyId(), k.GetName(), k.GetDisplayPrefix(), enumName(k.GetState()), ts(k.GetExpiresAt()), ts(k.GetLastUsedAt())})
+		rows = append(rows, []string{k.GetApiKeyId(), k.GetName(), k.GetDisplayPrefix(), protoview.EnumName(k.GetState()), protoview.Time(k.GetExpiresAt()), protoview.Time(k.GetLastUsedAt())})
 	}
 	return a.printList(&sandrunv1.ListApiKeysResponse{ApiKeys: items}, []string{"id", "name", "prefix", "state", "expires", "last used"}, rows)
 }
