@@ -121,7 +121,7 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 	c := d.candidate
 	var refresh error
 	if c.Key != "" {
-		d.target.Key, refresh = secrets.Resolve(ctx, g.key, d.access.Workspace, c.Key, d.credential.Value)
+		d.target.Key, refresh = secrets.Resolve(ctx, g.key, d.access.Workspace, c.Key, d.target.BaseURL, d.credential.Value)
 	}
 	err := g.db.Update(ctx, func(s *state) error {
 		now := time.Now().UTC()

@@ -129,7 +129,7 @@ BYOA nunca repite una ejecución fallida, porque el agente podría haber modific
 
 - `byoa` recorta la salida y los cambios de una llamada a herramienta cuando la llamada supera los 3 MiB. En ese caso, el campo `truncated` es true.
 - Una instrucción y su solicitud deben caber en un solo mensaje de 4 MiB.
-- El ID de sesión y el nombre del modelo tienen un máximo de 256 caracteres cada uno. Solo pueden contener letras, dígitos y `. _ : / @ + [ ] -`, y deben empezar por una letra o un dígito.
+- El ID de sesión tiene un máximo de 1024 caracteres y el nombre del modelo, de 256. Solo pueden contener letras, dígitos y `. _ : / @ + [ ] -`, y deben empezar por una letra o un dígito.
 
 ## Próximos pasos
 

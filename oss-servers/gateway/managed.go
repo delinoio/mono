@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -48,6 +49,16 @@ func (m *Managed) Close()                                       { m.g.db.Close()
 func (m *Managed) Ping(ctx context.Context) error               { return m.g.db.Ping(ctx) }
 func (m *Managed) RunWorkers(ctx context.Context)               { m.g.workers(ctx) }
 func (m *Managed) Infer(w http.ResponseWriter, r *http.Request) { m.g.infer(w, r) }
+
+// Serve runs handler on listener until ctx ends and then drains it as the
+// standalone server does. Request contexts do not end with ctx. Requests in
+// flight have window to finish, and inference that has not reached a provider
+// answers 503. Serve returns nil when every request finishes within window.
+// Otherwise it cancels the remaining requests, waits for them to record their
+// outcome and returns the deadline error. Call it at most once, before Close.
+func (m *Managed) Serve(ctx context.Context, listener net.Listener, handler http.Handler, window time.Duration) error {
+	return m.g.serve(ctx, listener, handler, window)
+}
 
 // ExecuteAs accepts only the subject verified by the embedding server.
 // Request headers never select a management identity.

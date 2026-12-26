@@ -299,6 +299,23 @@ func TestResumeFromPaused(t *testing.T) {
 
 func errorOf[T any](_ T, err error) error { return err }
 
+// A collector can attach to the running dev session before the server reads
+// that it runs again. Its stream stays open, so it attaches again.
+func TestCatchUpWithOpenStream(t *testing.T) {
+	e := newEnv(t).setup()
+	s, m := e.idleSession(e.manual())
+	attaches := len(m.g.Attaches(m.x))
+	m.g.SetState(devPausing)
+	e.reach(s.SessionId, pausing)
+	// The stream of the collector stays open over this change.
+	m.g.SetState(devRunning)
+	e.reach(s.SessionId, waiting)
+	e.eventually("the new attach", func() bool { return len(m.g.Attaches(m.x)) > attaches })
+	// The new stream delivers events.
+	m.emit(activity(working))
+	e.reach(s.SessionId, running)
+}
+
 // The processes of the guest are gone after the resume, so the bridge starts
 // again on its log.
 func TestBridgeRestartAfterResume(t *testing.T) {

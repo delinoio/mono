@@ -46,6 +46,7 @@ The gateway exports only traces, and only if one of these variables is set. The 
     "Workspace": "<workspace-id>",
     "Ref": "team-inference",
     "Purpose": "provider",
+    "Origin": "https://api.openai.com",
     "Backend": "vault",
     "Endpoint": "https://vault.example.org",
     "Mount": "kv",
@@ -61,6 +62,7 @@ The gateway exports only traces, and only if one of these variables is set. The 
 | `Workspace` | ID of the workspace that can use the entry.                                                                                                                                              |
 | `Ref`       | Name of the entry. It is unique in the workspace.                                                                                                                                        |
 | `Purpose`   | `provider`: the gateway reads a [provider key](/guide/gateway/providers#secret-reference). `delivery`: the gateway writes a [rotated virtual key](/guide/gateway/virtual-keys#schedule). |
+| `Origin`    | Required for `provider`: the provider origin that can receive the key, such as `https://api.openai.com`. See [Approved origins](#secret-origin).                                         |
 | `Backend`   | `vault`, `infisical`, `aws`, `google` or `azure`.                                                                                                                                        |
 | `Secret`    | Name or path of the secret in the store.                                                                                                                                                 |
 | `TokenEnv`  | Name of the environment variable that contains the store's token. It is optional only for `aws`, where it is the session token.                                                          |
@@ -76,6 +78,14 @@ The gateway exports only traces, and only if one of these variables is set. The 
 - The gateway uses the token as is and does not renew it. If the token is short-lived, another process must supply a new one and restart the gateway.
 - Use a read-only identity for `provider` and a separate write-only identity for `delivery`.
 - One incorrect entry makes all entries unusable. The server still starts, but every use of a reference fails.
+
+### Approved origins {#secret-origin}
+
+A `provider` entry names the one provider origin that can receive its key. Set `Origin` to the scheme, host and any port of the provider's base URL, without a path. For the base URL `https://api.openai.com/v1`, the origin is `https://api.openai.com`. Write the port only if the base URL writes it. Plain HTTP is valid only for `localhost` or a loopback address.
+
+You can use the reference only for a provider on that origin. The gateway checks the origin when you save the key and again before it reads the store. A `delivery` entry does not use `Origin`.
+
+If you upgrade from a release without `Origin`, add it to each `provider` entry and restart the gateway. Until then, the gateway does not read the secret. You do not need to save the key again.
 
 ## Webhook destinations {#webhooks}
 

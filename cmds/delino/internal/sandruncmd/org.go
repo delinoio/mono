@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/cmds/delino/internal/term"
 	"github.com/delinoio/mono/go/sandrun"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -39,7 +40,7 @@ func (a *app) orgList(ctx context.Context, name string, args []string) error {
 		if strings.EqualFold(o.GetOrganizationId(), selected) {
 			mark = "*"
 		}
-		rows = append(rows, []string{mark, o.GetOrganizationId(), o.GetName(), enumName(o.GetCallerRole())})
+		rows = append(rows, []string{mark, o.GetOrganizationId(), o.GetName(), protoview.EnumName(o.GetCallerRole())})
 	}
 	return a.printList(&sandrunv1.ListOrganizationsResponse{Organizations: orgs}, []string{"", "id", "name", "role"}, rows)
 }

@@ -129,7 +129,7 @@ BYOA wiederholt eine fehlgeschlagene Ausführung niemals, da der Agent bereits D
 
 - `byoa` kürzt die Ausgabe und die Änderungen eines Werkzeugaufrufs, wenn dieser größer als 3 MiB ist. Das Feld `truncated` hat dann den Wert true.
 - Ein Prompt und die zugehörige Anfrage müssen in eine einzelne Nachricht von 4 MiB passen.
-- Eine Sitzungs-ID und ein Modellname dürfen jeweils höchstens 256 Zeichen lang sein. Sie dürfen nur Buchstaben, Ziffern und `. _ : / @ + [ ] -` enthalten und müssen mit einem Buchstaben oder einer Ziffer beginnen.
+- Eine Sitzungs-ID darf höchstens 1024 Zeichen lang sein, ein Modellname höchstens 256. Beide dürfen nur Buchstaben, Ziffern und `. _ : / @ + [ ] -` enthalten und müssen mit einem Buchstaben oder einer Ziffer beginnen.
 
 ## Nächste Schritte
 

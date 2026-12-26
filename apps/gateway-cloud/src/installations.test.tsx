@@ -181,6 +181,26 @@ test("registration shows the credentials once and reloads the list", async () =>
   expect(within(row).getByText("Not published")).toBeTruthy();
 });
 
+test("registration explains a used name and the installation limit", async () => {
+  const codes = [Code.AlreadyExists, Code.ResourceExhausted];
+  open({
+    listInstallations: () => ({ installations: [] }),
+    registerInstallation: () => {
+      throw new ConnectError("rejected", codes.shift()!);
+    },
+  });
+  await screen.findByText("No installations yet");
+  click("Register installation");
+  const name = screen.getByLabelText<HTMLInputElement>("Name");
+  fireEvent.change(name, { target: { value: "edge-seoul" } });
+  click("Register");
+  await screen.findByText(/already uses this name/);
+  click("Register");
+  await screen.findByText(/reached the installation limit/);
+  // The rejected input stays available.
+  expect(name.value).toBe("edge-seoul");
+});
+
 test("publishing replaces the version that the editor shows", async () => {
   const published: unknown[] = [];
   open({

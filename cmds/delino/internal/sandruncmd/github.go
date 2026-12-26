@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/cmds/delino/internal/protoview"
 	"github.com/delinoio/mono/go/sandrun"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
@@ -39,7 +40,7 @@ func (a *app) githubInstallURL(ctx context.Context, name string, args []string) 
 	if _, err := fmt.Fprintln(a.env.Stderr, githubInstallBrowserSignIn); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(a.env.Stderr, "Open the URL before %s. The SandRun console completes the link.\n", ts(res.Msg.GetExpireTime())); err != nil {
+	if _, err := fmt.Fprintf(a.env.Stderr, "Open the URL before %s. The SandRun console completes the link.\n", protoview.Time(res.Msg.GetExpireTime())); err != nil {
 		return err
 	}
 	return nil
@@ -60,7 +61,7 @@ func (a *app) githubList(ctx context.Context, name string, args []string) error 
 	}
 	rows := make([][]string, 0, len(items))
 	for _, i := range items {
-		rows = append(rows, []string{i.GetInstallationId(), i.GetGithubAccountLogin(), enumName(i.GetState()), i.GetRunnerGroupName()})
+		rows = append(rows, []string{i.GetInstallationId(), i.GetGithubAccountLogin(), protoview.EnumName(i.GetState()), i.GetRunnerGroupName()})
 	}
 	return a.printList(&sandrunv1.ListGitHubInstallationsResponse{Installations: items}, []string{"id", "account", "state", "runner group"}, rows)
 }

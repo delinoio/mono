@@ -154,6 +154,7 @@ Use a separate binding for each workspace and purpose. For example, the followin
     "Workspace": "workspace-id",
     "Ref": "team-inference",
     "Purpose": "provider",
+    "Origin": "https://api.openai.com",
     "Backend": "vault",
     "Endpoint": "https://vault.example.org",
     "Mount": "kv",
@@ -167,6 +168,10 @@ Use a separate binding for each workspace and purpose. For example, the followin
 For `pnpm dev` and `pnpm exec turbo run dev:gateway`, export credentials under names beginning with `STORE_` and reference those names in `TokenEnv`, `AccessKeyEnv` and `SecretKeyEnv`. Only the gateway development tasks receive this prefix. When running the binary directly, you can choose other environment variable names.
 
 Each entry needs `Workspace`, unique local `Ref`, `Purpose` (`provider` for reads or `delivery` for writes), `Backend` and store-local `Secret`. Set `TokenEnv` except for AWS without a session token. Additional fields depend on the backend.
+
+An entry with the purpose `provider` also needs `Origin`. It approves the one provider origin that can receive the secret: the scheme, host and any port of the provider's base URL, without a path. For the base URL `https://api.openai.com/v1`, set `Origin` to `https://api.openai.com`. Write the port only if the base URL writes it. Plain HTTP is valid only for `localhost` or a loopback address. `credential.set` and `account.connect` refuse the reference for a provider on another origin, and the gateway checks the origin again before each read of the store. A `delivery` entry does not use `Origin`.
+
+Upgrading from a release without `Origin`: check each `provider` entry and add the origin that you approve for it on every replica, then restart the replica. Until then, the gateway does not read that secret, and requests with its credentials fail or use another route of the alias. The log message `provider secret reference refused` names the workspace, the credential and the reason. You do not need to save the credential again.
 
 | Backend     | Required settings                                                                        |
 | ----------- | ---------------------------------------------------------------------------------------- |
@@ -626,6 +631,8 @@ Register providers locally before enabling Hybrid. Set `HYBRID` to a JSON object
 The installation initiates outbound Connect calls. Status includes version, last sync, expiry, serving state, sync failure and held count. Usage includes UTC hour, request count, input and output tokens and micro-USD across the installation. Delivery includes installation and event IDs. Mock traffic is excluded from billing. Keep inference, credentials and tool data local.
 
 If sync fails, changes may be delayed until connectivity returns. The last valid policy permits calls only within its validity window. Expiry blocks new requests. The installation owner can check `hybrid.status`, restore connectivity and verify the active version before resuming. Investigate held items before `hybrid.replay` with the original `ID`. The receiver must deduplicate acknowledged events.
+
+Cloud stores a limited number of event IDs for each installation. At that capacity it rejects new events with `resource_exhausted`, and the installation holds them after `MaxAttempts`. Policy renewals continue. A held status report also stops newer reports to the same destination. After the Cloud operator raises the capacity, replay each held ID that `hybrid.status` names.
 
 ## Backup, upgrade and rollback
 

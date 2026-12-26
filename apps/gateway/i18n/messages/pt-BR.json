@@ -613,6 +613,7 @@
   "policyForm.allowedModelsCommaSeparatedOptional": "Modelos permitidos, separados por vírgula (opcional)",
   "policyForm.allowedProvidersCommaSeparatedOptional": "Provedores permitidos, separados por vírgula (opcional)",
   "policyForm.contentAndToolRulesJson": "Regras de conteúdo e ferramentas (JSON)",
+  "policyForm.leaveBlankToKeepTheStoredRules": "Deixe em branco para manter as regras armazenadas. Digite {} para removê-las.",
   "policyForm.limitsJson": "Limites (JSON)",
   "policyForm.accessRulesJson": "Regras de acesso (JSON)",
   "policyForm.replaceTheSelectedPolicy": "Substituir a política selecionada",

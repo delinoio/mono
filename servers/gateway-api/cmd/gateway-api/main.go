@@ -10,11 +10,11 @@ import (
 	"flag"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
 	"path"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -31,8 +31,31 @@ import (
 
 const resource = "https://gateway.api.delino.io"
 
+// shutdownWindow is how long requests in flight can continue after the process
+// receives SIGINT or SIGTERM. The deployment waits longer before it kills the
+// process.
+const shutdownWindow = 15 * time.Second
+
 // defaultCORSOrigin is the production console origin.
 const defaultCORSOrigin = "https://gateway.delino.io"
+
+// defaultMaxInstallations bounds the installations of one owner when
+// MAX_INSTALLATIONS_PER_USER is unset.
+const defaultMaxInstallations = 100
+
+// defaultMaxReceipts bounds the event receipts of one installation when
+// MAX_RECEIPTS_PER_INSTALLATION is unset. One status report each minute fills
+// it in about 3.8 years.
+const defaultMaxReceipts = 2_000_000
+
+// limits bounds the Hybrid state that a user can make the service keep.
+type limits struct {
+	// installations is the number of installations of one owner. Revoked
+	// installations count, because their rows stay in the database.
+	installations int64
+	// receipts is the number of event IDs that one installation can store.
+	receipts int64
+}
 
 type config struct {
 	addr, database, issuer string
@@ -40,6 +63,19 @@ type config struct {
 	providers              map[string]bool
 	corsOrigins            []string
 	modelsDev              string
+	limits                 limits
+}
+
+// positiveLimit reads an optional positive integer setting.
+func positiveLimit(value string, fallback int64) (int64, error) {
+	if value == "" {
+		return fallback, nil
+	}
+	n, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || n < 1 {
+		return 0, errors.New("limit must be a positive integer")
+	}
+	return n, nil
 }
 
 func validOrigin(value string) bool {
@@ -90,6 +126,12 @@ func load(get func(string) string, dev bool) (config, error) {
 		return config{}, errors.New("invalid master key")
 	}
 	c.key = key
+	if c.limits.installations, err = positiveLimit(get("MAX_INSTALLATIONS_PER_USER"), defaultMaxInstallations); err != nil {
+		return config{}, errors.New("invalid installation limit")
+	}
+	if c.limits.receipts, err = positiveLimit(get("MAX_RECEIPTS_PER_INSTALLATION"), defaultMaxReceipts); err != nil {
+		return config{}, errors.New("invalid receipt limit")
+	}
 	tenant, ok := strings.CutSuffix(c.issuer, "/oidc")
 	if !ok || !validOrigin(tenant) {
 		return config{}, errors.New("invalid issuer")
@@ -172,7 +214,7 @@ func run(ctx context.Context, c config) error {
 	if err := engine.UseModelsDev(c.modelsDev); err != nil {
 		return errors.New("MODELS_DEV_URL")
 	}
-	control, err := openControl(ctx, c.database, c.key)
+	control, err := openControl(ctx, c.database, c.key, c.limits)
 	if err != nil {
 		return errors.New("hybrid database")
 	}
@@ -186,21 +228,14 @@ func run(ctx context.Context, c config) error {
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); engine.RunWorkers(workerCtx) }()
 	defer func() { cancel(); <-stopped }()
-	srv := http.Server{Handler: cors(c.corsOrigins, api.handler()), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 90 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(listener) }()
 	slog.Info("gateway_server_started")
-	select {
-	case <-done:
-		return errors.New("serve")
-	case <-ctx.Done():
-		timeout, stop := context.WithTimeout(context.Background(), 15*time.Second)
-		defer stop()
-		if err := srv.Shutdown(timeout); err != nil {
-			_ = srv.Close()
-			return errors.New("shutdown")
+	// The engine keeps request contexts alive at the signal and cancels only the
+	// requests that do not finish within the window.
+	if err := engine.Serve(ctx, listener, cors(c.corsOrigins, api.handler()), shutdownWindow); err != nil {
+		if ctx.Err() == nil {
+			return errors.New("serve")
 		}
-		<-done
-		return nil
+		return errors.New("shutdown")
 	}
+	return nil
 }

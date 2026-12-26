@@ -26,11 +26,18 @@ var supervisorSignalTimeout = 5 * time.Second
 
 // supervisorCleanupBudget bounds the supervisor's cleanup of the helper's exec
 // workers: the stop confirmations and the process listings share it. When it
-// ends, the supervisor still kills and reaps the helper.
+// ends, the supervisor still kills the helper's session and reaps the helper.
 const supervisorCleanupBudget = helperStopTimeout
 
+// supervisorSessionKillReserve is the least time that the supervisor gives the
+// kill of the helper's session, also after the earlier steps used the whole
+// cleanup budget. It comes out of supervisorReapMargin, so it must stay below
+// it.
+const supervisorSessionKillReserve = time.Second
+
 // supervisorReapMargin is the time that the supervisor gets after its cleanup
-// budget to send the final signals, reap the helper and exit.
+// budget to finish the session kill, send the final signals, reap the helper
+// and exit.
 const supervisorReapMargin = 3 * time.Second
 
 // supervisorReapGrace is how long reapUnresponsiveSupervisor lets a supervisor

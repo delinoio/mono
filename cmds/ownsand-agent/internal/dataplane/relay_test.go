@@ -33,6 +33,7 @@ import (
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/ownsand/relaybinding"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 type authFunc func(context.Context) (string, error)
@@ -1602,6 +1603,177 @@ func TestRelayLoopFollowsNewChannel(t *testing.T) {
 			e.openOK(rc, 1, g.GetGrantId())
 		})
 	}
+}
+
+// backoffWait is one back-off wait of the relay loop, held by
+// holdRelayRetries until the test releases it or the loop ends it.
+type backoffWait struct {
+	ctx     context.Context
+	delay   time.Duration
+	release chan struct{}
+}
+
+// holdRelayRetries replaces the back-off timer of the relay of e, so a wait
+// never elapses on its own. It must run before the first grant starts the
+// loop.
+func holdRelayRetries(e *relayEnv) <-chan backoffWait {
+	waits := make(chan backoffWait, 16)
+	e.dp.relay.retryWait = func(ctx context.Context, d time.Duration) error {
+		w := backoffWait{ctx: ctx, delay: d, release: make(chan struct{})}
+		waits <- w
+		select {
+		case <-w.release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return waits
+}
+
+// nextBackoffWait returns the next held wait and checks that its delay is in
+// the jittered range of the back-off step.
+func nextBackoffWait(t *testing.T, waits <-chan backoffWait, step time.Duration) backoffWait {
+	t.Helper()
+	select {
+	case w := <-waits:
+		wantDelays(t, []time.Duration{w.delay}, step)
+		return w
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay loop did not start a back-off wait")
+		return backoffWait{}
+	}
+}
+
+// holdFirstRelayStream keeps the stream of the first relay connection from
+// being established until its request is canceled.
+type holdFirstRelayStream struct {
+	base http.RoundTripper
+	held atomic.Bool
+}
+
+func (h *holdFirstRelayStream) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Path == ownsandv1connect.RelayAgentServiceConnectProcedure && h.held.CompareAndSwap(false, true) {
+		<-req.Context().Done()
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, req.Context().Err()
+	}
+	return h.base.RoundTrip(req)
+}
+
+// A grant of a new agent channel does not wait for the back-off delay that the
+// failures of the previous channel raised: the wait after the lost connection
+// ends and the loop dials for the new channel.
+func TestRelayNewChannelGrantEndsBackoffWait(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// grantBeforeWait delivers the new grant after the old connection
+		// ended and before the loop started its wait.
+		grantBeforeWait bool
+		// streamPending loses the channel before the stream of the installed
+		// connection is established.
+		streamPending bool
+	}{
+		{name: "grant during the wait"},
+		{name: "grant before the wait", grantBeforeWait: true},
+		{name: "stream not yet established", streamPending: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var wrap func(http.RoundTripper) http.RoundTripper
+			if tc.streamPending {
+				wrap = func(base http.RoundTripper) http.RoundTripper { return &holdFirstRelayStream{base: base} }
+			}
+			e := newRelayEnvWrapped(t, Timing{ReconnectMax: time.Second, FlushDeadline: 200 * time.Millisecond}, RelayLimits{}, wrap)
+			waits := holdRelayRetries(e)
+			ended := make(chan struct{})
+			proceed := make(chan struct{})
+			release := sync.OnceFunc(func() { close(proceed) })
+			t.Cleanup(release)
+			var first atomic.Bool
+			e.dp.relay.connLived = func(time.Time) time.Duration {
+				if first.CompareAndSwap(false, true) {
+					close(ended)
+					<-proceed
+				}
+				return 0
+			}
+			if !tc.grantBeforeWait {
+				release()
+			}
+
+			// Three credential failures escalate the back-off before the
+			// connection opens.
+			hook := func(context.Context) error { return errors.New("credential unavailable") }
+			e.beforeAuth.Store(&hook)
+			e.execGrant(e.execReq("/bin/sh", "-c", ":"))
+			for _, step := range []time.Duration{200 * time.Millisecond, 400 * time.Millisecond} {
+				close(nextBackoffWait(t, waits, step).release)
+			}
+			third := nextBackoffWait(t, waits, 800*time.Millisecond)
+			e.beforeAuth.Store(nil)
+			close(third.release)
+			if tc.streamPending {
+				waitFor(t, "the installed relay connection", func() bool {
+					e.dp.relay.mu.Lock()
+					defer e.dp.relay.mu.Unlock()
+					return e.dp.relay.conn != nil
+				})
+			} else {
+				e.conn()
+			}
+			e.ch.Close()
+			e.dp.ChannelLost(e.ch)
+
+			var w backoffWait
+			if tc.grantBeforeWait {
+				select {
+				case <-ended:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the lost relay connection did not end")
+				}
+			} else {
+				w = nextBackoffWait(t, waits, time.Second)
+			}
+			e.ch = newChannel(2)
+			e.dp.ChannelOpened(e.ch)
+			g := e.execGrant(e.execReq("/bin/sh", "-c", ":"))
+			if tc.grantBeforeWait {
+				release()
+				w = nextBackoffWait(t, waits, time.Second)
+			}
+			select {
+			case <-w.ctx.Done():
+			case <-time.After(5 * time.Second):
+				t.Fatal("the grant of the new channel did not end the back-off wait")
+			}
+			e.openOK(e.conn(), 1, g.GetGrantId())
+		})
+	}
+}
+
+// Another grant of the same channel leaves the back-off wait and its
+// escalation unchanged.
+func TestRelaySameChannelGrantKeepsBackoffWait(t *testing.T) {
+	t.Parallel()
+	e := newRelayEnv(t, Timing{ReconnectMax: time.Second}, RelayLimits{})
+	waits := holdRelayRetries(e)
+	hook := func(context.Context) error { return errors.New("credential unavailable") }
+	e.beforeAuth.Store(&hook)
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
+	close(nextBackoffWait(t, waits, 200*time.Millisecond).release)
+	w := nextBackoffWait(t, waits, 400*time.Millisecond)
+	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
+	select {
+	case <-w.ctx.Done():
+		t.Fatal("a grant of the same channel ended the back-off wait")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(w.release)
+	nextBackoffWait(t, waits, 800*time.Millisecond)
 }
 
 // A credential request that never returns is canceled when its agent

@@ -26,11 +26,12 @@ import (
 )
 
 type controlPlane struct {
-	pool *pgxpool.Pool
-	box  cipher.AEAD
+	pool   *pgxpool.Pool
+	box    cipher.AEAD
+	limits limits
 }
 
-func openControl(ctx context.Context, url string, key []byte) (*controlPlane, error) {
+func openControl(ctx context.Context, url string, key []byte, limits limits) (*controlPlane, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
@@ -43,7 +44,7 @@ func openControl(ctx context.Context, url string, key []byte) (*controlPlane, er
 	if err != nil {
 		return nil, err
 	}
-	return &controlPlane{pool, box}, nil
+	return &controlPlane{pool, box, limits}, nil
 }
 
 func invalid() error {
@@ -58,6 +59,16 @@ func storageError(err error) error {
 	}
 	slog.Error("hybrid_storage_failed", "kind", fmt.Sprintf("%T", err))
 	return connect.NewError(connect.CodeUnavailable, errors.New("installation state unavailable"))
+}
+
+// transactionError keeps the RPC error that a transaction returned and hides
+// every other cause.
+func transactionError(err error) error {
+	var rpc *connect.Error
+	if errors.As(err, &rpc) {
+		return rpc
+	}
+	return storageError(err)
 }
 
 func installationID(id string) bool {
@@ -77,6 +88,24 @@ func (c *controlPlane) credentials(id string) (*v1.InstallationCredentials, []by
 	return credentials, digest[:], c.box.Seal(nil, nil, key, []byte("gateway/signing/"+id))
 }
 
+// registrationLock is the advisory lock class of installation registration.
+const registrationLock int32 = 1
+
+type rejection string
+
+const (
+	rejectedName  rejection = "name_in_use"
+	rejectedLimit rejection = "installation_limit"
+)
+
+func rejectRegistration(ctx context.Context, owner string, reason rejection) error {
+	slog.WarnContext(ctx, "hybrid_registration_rejected", "reason", string(reason), "subject", owner)
+	if reason == rejectedName {
+		return connect.NewError(connect.CodeAlreadyExists, errors.New("installation name is in use. Rotate its credentials or use another name"))
+	}
+	return connect.NewError(connect.CodeResourceExhausted, errors.New("installation limit reached"))
+}
+
 func (s *server) RegisterInstallation(ctx context.Context, req *connect.Request[v1.RegisterInstallationRequest]) (*connect.Response[v1.RegisterInstallationResponse], error) {
 	owner, err := s.authenticate(ctx, req.Header())
 	if err != nil {
@@ -88,9 +117,33 @@ func (s *server) RegisterInstallation(ctx context.Context, req *connect.Request[
 	}
 	id := uuid.Must(uuid.NewV7()).String()
 	credentials, digest, key := s.control.credentials(id)
-	_, err = s.control.pool.Exec(ctx, `INSERT INTO hybrid_installations (id,owner_subject,name,token_digest,signing_key) VALUES ($1,$2,$3,$4,$5)`, id, owner, name, digest, key)
+	err = pgx.BeginFunc(ctx, s.control.pool, func(tx pgx.Tx) error {
+		// Serialize the registrations of one owner across replicas, so that
+		// concurrent calls cannot pass the checks together. The two-key lock
+		// space is separate from the one-key locks of migrations and state.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1,hashtext($2))`, registrationLock, owner); err != nil {
+			return err
+		}
+		// This statement starts after the lock, so it sees every registration
+		// that committed before.
+		var total, sameName int64
+		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE name=$2 AND NOT revoked)
+   FROM hybrid_installations WHERE owner_subject=$1`, owner, name).Scan(&total, &sameName); err != nil {
+			return err
+		}
+		// A repeated registration creates nothing. The credentials are never
+		// disclosed again, so the owner rotates them instead.
+		if sameName > 0 {
+			return rejectRegistration(ctx, owner, rejectedName)
+		}
+		if total >= s.control.limits.installations {
+			return rejectRegistration(ctx, owner, rejectedLimit)
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO hybrid_installations (id,owner_subject,name,token_digest,signing_key) VALUES ($1,$2,$3,$4,$5)`, id, owner, name, digest, key)
+		return err
+	})
 	if err != nil {
-		return nil, storageError(err)
+		return nil, transactionError(err)
 	}
 	slog.InfoContext(ctx, "hybrid_registered", "installation_id", id, "subject", owner)
 	return connect.NewResponse(&v1.RegisterInstallationResponse{Credentials: credentials}), nil

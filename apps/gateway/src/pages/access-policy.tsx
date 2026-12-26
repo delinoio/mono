@@ -486,6 +486,22 @@ function guardSettings(policy: Values) {
   return settings;
 }
 
+// The gateway reads a missing list as no restriction and an empty list as a
+// denial of everything, so the two must not look the same.
+function AllowedList({
+  list,
+  unrestricted,
+}: {
+  list: unknown;
+  unrestricted: string;
+}) {
+  if (!Array.isArray(list)) return <Badge>{unrestricted}</Badge>;
+  if (list.length === 0) {
+    return <Badge tone={BadgeTone.Warning}>{t("keys.grantsNothing")}</Badge>;
+  }
+  return (list as string[]).map((item) => <Badge key={item}>{item}</Badge>);
+}
+
 export function PoliciesPage({
   session,
   permissions,
@@ -589,8 +605,6 @@ export function PoliciesPage({
     })),
     { label: t("policies.virtualKeyPolicy"), settings: guardSettings(direct) },
   ].filter((layer) => layer.settings.length > 0);
-  const allowedModels = asArray<string>(effective.Models);
-  const allowedProviders = asArray<string>(effective.Providers);
   const priorities = Object.keys(asRecord(queue.Priorities));
 
   const budgetDisplay =
@@ -759,21 +773,19 @@ export function PoliciesPage({
             <div className="kv-row">
               <dt>{t("policies.allowedModels")}</dt>
               <dd className="pill-list">
-                {allowedModels.length > 0 ? (
-                  allowedModels.map((m) => <Badge key={m}>{m}</Badge>)
-                ) : (
-                  <Badge>{t("policies.allWorkspaceAliases")}</Badge>
-                )}
+                <AllowedList
+                  list={effective.Models}
+                  unrestricted={t("policies.allWorkspaceAliases")}
+                />
               </dd>
             </div>
             <div className="kv-row">
               <dt>{t("policies.allowedProviders")}</dt>
               <dd className="pill-list">
-                {allowedProviders.length > 0 ? (
-                  allowedProviders.map((p) => <Badge key={p}>{p}</Badge>)
-                ) : (
-                  <Badge>{t("policies.allConfiguredProviders")}</Badge>
-                )}
+                <AllowedList
+                  list={effective.Providers}
+                  unrestricted={t("policies.allConfiguredProviders")}
+                />
               </dd>
             </div>
             <div className="kv-row">

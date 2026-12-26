@@ -327,7 +327,7 @@ func (g *gateway) syncPlanUsage(ctx context.Context) (bool, error) {
 	}); err != nil || !due {
 		return false, err
 	}
-	key, refresh := secrets.Resolve(ctx, g.key, job.workspace, job.key, job.credential.Value)
+	key, refresh := secrets.Resolve(ctx, g.key, job.workspace, job.key, job.reporter.URL, job.credential.Value)
 	resolved := time.Now().UTC()
 	var readings []plans.Reading
 	err := plans.ErrUnavailable

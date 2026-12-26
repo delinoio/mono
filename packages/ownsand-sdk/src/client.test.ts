@@ -1826,6 +1826,67 @@ describe("createSandbox", () => {
         expect(h.api.calls).toHaveLength(0);
       });
     });
+
+    // Starts a create whose hook replaces the signal on the caller's input, as
+    // a caller that reuses the input for another create does, and stays
+    // pending until `release` is called.
+    function createWithReplacedSignal() {
+      const h = setup();
+      h.api.unary(SandboxService, "CreateSandbox", answer);
+      const original = new AbortController();
+      const replacement = new AbortController();
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const input: CreateSandboxInput = {
+        ...validCreate,
+        signal: original.signal,
+        onCreateRequest: () => {
+          input.signal = replacement.signal;
+          return held;
+        },
+      };
+      const created = h.client.createSandbox(input);
+      let settled = false;
+      const outcome = created
+        .catch((e: unknown) => e)
+        .finally(() => (settled = true));
+      return {
+        h,
+        original,
+        replacement,
+        release,
+        created,
+        outcome,
+        isSettled: () => settled,
+      };
+    }
+
+    test("observes an abort of the original signal after the hook replaces it", async () => {
+      await withoutUnhandled(async () => {
+        const create = createWithReplacedSignal();
+        await create.h.clock.settle();
+        const reason = new Error("caller gave up");
+        create.original.abort(reason);
+        await create.h.clock.settle();
+        expect(create.isSettled()).toBe(true);
+        expect(await create.outcome).toBe(reason);
+        expect(create.h.api.calls).toHaveLength(0);
+      });
+    });
+
+    test("ignores an abort of a signal that replaced the original one", async () => {
+      await withoutUnhandled(async () => {
+        const create = createWithReplacedSignal();
+        await create.h.clock.settle();
+        create.replacement.abort(new Error("another create gave up"));
+        await create.h.clock.settle();
+        expect(create.isSettled()).toBe(false);
+        expect(create.h.api.calls).toHaveLength(0);
+        create.release();
+        await create.h.clock.run(create.created);
+        expect(create.h.api.callsOf("CreateSandbox")).toHaveLength(1);
+      });
+    });
   });
 
   describe("a forced PEER_TO_PEER transport without WebRTC", () => {
