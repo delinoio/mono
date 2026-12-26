@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 )
 
 const resendPayloadConflictCode = "invalid_idempotent_request"
@@ -20,8 +21,8 @@ type resendResponseKey struct{}
 // valid acknowledgement is a small JSON object with the email ID.
 const maxAcknowledgementBody = 64 << 10
 
-// errAcknowledgementInvalid marks a 2xx body that is not exactly one JSON
-// object with a nonblank email ID. It carries no provider text.
+// errAcknowledgementInvalid marks a 2xx body that is not exactly one UTF-8
+// JSON object with a nonblank email ID. It carries no provider text.
 var errAcknowledgementInvalid = errors.New("resend acknowledgement is not valid")
 
 // errAcknowledgementRead marks a failed read of a 2xx body, including an
@@ -130,7 +131,8 @@ func (e *errorBodyReader) Read(p []byte) (int, error) {
 }
 
 // validateAcknowledgement reads the whole 2xx body under a size bound and
-// requires a clean EOF, exactly one JSON object and a nonblank string "id".
+// requires a clean EOF, valid UTF-8, exactly one JSON object and a nonblank
+// string "id".
 // The SDK decodes only the first JSON value and ignores read errors that
 // follow it, so without this check a truncated or padded acknowledgement
 // would count as provider acceptance. The read runs inside the request
@@ -158,6 +160,11 @@ func validateAcknowledgement(resp *http.Response, outcome *resendResponse) {
 
 func checkAcknowledgement(data []byte) error {
 	if len(data) > maxAcknowledgementBody {
+		return errAcknowledgementInvalid
+	}
+	// encoding/json replaces invalid UTF-8 in a string with U+FFFD, which
+	// would turn malformed bytes into a nonblank ID.
+	if !utf8.Valid(data) {
 		return errAcknowledgementInvalid
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
