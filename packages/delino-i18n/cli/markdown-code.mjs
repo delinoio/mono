@@ -851,12 +851,13 @@ function skipReferenceDefinitions(text, start, end, starts, last = {}) {
 // direct text child of the heading; it flattens the text of these spans, so a
 // marker inside one becomes part of the generated anchor instead. The scan
 // follows the CommonMark delimiter run algorithm, with a tilde run of one or
-// two characters as GFM strikethrough. Reference-style links resolve through
-// definitions that a heading cannot see, so their labels count as direct text.
-// Remove this limit when heading scans receive the document's definitions.
+// two characters as GFM strikethrough. A full, collapsed or shortcut reference
+// is a link only when `resolves` finds a definition for its label; otherwise
+// it is literal direct text.
 const UNICODE_WHITESPACE = /^[\s - ]$/u;
 const UNICODE_PUNCTUATION = /^[\p{P}\p{S}]$/u;
-function nonDirectHeadingSpans(text, start, end, code, prefixes) {
+const SECOND_LABEL = /\[((?:\\[\s\S]|[^\[\]\\])*)\]/uy;
+function nonDirectHeadingSpans(text, start, end, code, prefixes, resolves) {
   const spans = [];
   const delimiters = [];
   const brackets = [];
@@ -876,17 +877,33 @@ function nonDirectHeadingSpans(text, start, end, code, prefixes) {
     }
     if (token[0] === "\\") continue;
     if (token === "[" || token === "![") {
-      brackets.push(tokens.lastIndex);
+      brackets.push({ start: tokens.lastIndex, image: token === "![" });
     } else if (token === "]") {
-      const label = brackets.pop();
+      const opener = brackets.pop();
+      if (!opener || opener.inactive) continue;
       const link =
-        label !== undefined &&
         text[tokens.lastIndex] === "(" &&
         scanInlineLinkDestination(text, tokens.lastIndex + 1, prefixes);
-      if (link) {
-        spans.push({ start: label, end: position });
-        // The destination and title are not inline text.
-        tokens.lastIndex = link.close + 1;
+      let next = link ? link.close + 1 : undefined;
+      if (!link) {
+        SECOND_LABEL.lastIndex = tokens.lastIndex;
+        let second = SECOND_LABEL.exec(text);
+        if (second && SECOND_LABEL.lastIndex > end) second = null;
+        // An empty second label (`[text][]`) names the first label.
+        const named = second && /[^\t\n\r ]/u.test(second[1]);
+        const labelStart = named ? tokens.lastIndex + 1 : opener.start;
+        const labelEnd = named ? SECOND_LABEL.lastIndex - 1 : position;
+        if (resolves(labelStart, labelEnd))
+          next = second ? SECOND_LABEL.lastIndex : tokens.lastIndex;
+      }
+      if (next !== undefined) {
+        spans.push({ start: opener.start, end: position });
+        // The destination, title and second label are not inline text.
+        tokens.lastIndex = next;
+        // A link never contains a link, so earlier `[` openers go inactive.
+        if (!opener.image)
+          for (const earlier of brackets)
+            if (!earlier.image) earlier.inactive = true;
       }
     } else {
       const before = edge(position - 1);
@@ -953,15 +970,29 @@ function nonDirectHeadingSpans(text, start, end, code, prefixes) {
 // The explicit `{#id}` markers of a heading that the renderer reads as the
 // heading ID: markers outside code that sit in direct text. A marker inside
 // emphasis, strong emphasis, strikethrough or a link or image label is part of
-// the generated anchor, so it is not an explicit ID.
-function headingIds(text, start, end, code, codeIndex, prefixes) {
+// the generated anchor, so it is not an explicit ID. `isDefined` tells whether
+// a written reference label has a definition. `escaped` is the offset of the
+// `{#` that Rspress escapes on the heading line, or -1.
+function headingIds(
+  text,
+  { start, end, codeIndex, prefixes, escaped },
+  code,
+  isDefined,
+) {
   const ids = [];
+  const resolves = (from, to) =>
+    isDefined(
+      escaped >= from && escaped < to
+        ? `${text.slice(from, escaped)}\\${text.slice(escaped, to)}`
+        : text.slice(from, to),
+    );
   const spans = nonDirectHeadingSpans(
     text,
     start,
     end,
     code.slice(codeIndex),
     prefixes,
+    resolves,
   );
   for (const match of text.slice(start, end).matchAll(/\{#[^{}\r\n]+\}/gu)) {
     const offset = start + match.index;
@@ -1049,10 +1080,28 @@ function yamlScalarRanges(frontmatter) {
     });
 }
 
+// Workaround: before it parses a page, Rspress escapes the first `{#` of each
+// line that starts with `#` to `\{#`. A reference label that holds this marker
+// is then written differently from the same text in a definition, so the
+// renderer does not resolve it and the marker stays direct text. Returns the
+// offset of the escaped `{#` in the ATX heading line at `start`, or -1 when
+// nothing changes. Scope: reference labels in ATX headings at column 0. Remove
+// it when Rspress no longer rewrites heading source
+// (`escapeMarkdownHeadingIds` in `@rspress/core` 2.1.6).
+function escapedHeadingMarker(text, start, end) {
+  if (text[start] !== "#") return -1;
+  const offset = text.slice(start, end).indexOf("{#");
+  if (offset === -1 || text[start + offset - 1] === "\\") return -1;
+  return start + offset;
+}
+
 // `rawHtml` holds, in document order, the ranges of the HTML blocks (comment
 // blocks included) and of the inline HTML comments. Their text is not Markdown,
-// so link scanning and route localization skip it.
-export function scanMarkdown(text, bodyStart = 0) {
+// so link scanning and route localization skip it. A heading ID depends on
+// which reference labels have a definition, which only the whole scan can
+// tell, so `definedLabels` receives that scan and returns the test for a
+// written label. Without it, no reference resolves.
+export function scanMarkdown(text, bodyStart = 0, definedLabels) {
   const code = [];
   const rawHtml = [];
   const headings = [];
@@ -1112,25 +1161,30 @@ export function scanMarkdown(text, bodyStart = 0) {
     if (block.level) {
       headings.push({
         level: block.level,
-        ids: headingIds(
-          text,
-          // An ATX heading has no Setext text start.
-          block.textStart ?? inlineStart,
-          block.end,
-          code,
-          codeIndex,
-          block.prefixes,
-        ),
+        // An ATX heading has no Setext text start.
+        start: block.textStart ?? inlineStart,
+        end: block.end,
+        codeIndex,
+        prefixes: block.prefixes,
+        escaped:
+          block.textStart === undefined
+            ? escapedHeadingMarker(text, block.start, block.end)
+            : -1,
       });
     }
   }
-  return {
+  const scan = {
     code,
     rawHtml,
-    headings,
     continuations,
     blocks,
     definitionStarts,
     prefixes,
   };
+  const isDefined = definedLabels?.(scan) ?? (() => false);
+  scan.headings = headings.map((heading) => ({
+    level: heading.level,
+    ids: headingIds(text, heading, code, isDefined),
+  }));
+  return scan;
 }
