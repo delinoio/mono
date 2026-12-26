@@ -18,6 +18,12 @@ import (
 
 // claudeLeaseOrder spawns one order whose hook ran for hookDelay before it
 // sent the request, and returns the request.
+// hookAtOnce models a hook that sends its request at once: it reports zero
+// milliseconds. A zero HookDelay instead reports the real run time of the hook,
+// which on a slow host moves the queue time behind the fake clock. A test that
+// compares the queue time exactly must use this value.
+const hookAtOnce = time.Nanosecond
+
 func (w *claudeWorld) claudeLeaseOrder(t *testing.T, order string, hookDelay time.Duration) *sandrunv1.Request {
 	t.Helper()
 	if code, stderr := w.proc(t).Spawn(claudefake.Spawn{OrderID: order, SessionID: "session_03", WorkOrder: claudeWorkOrder, HookDelay: hookDelay}); code != 0 {
@@ -84,7 +90,7 @@ func TestClaudeWorkOrderLeaseCountsIntakeTime(t *testing.T) {
 		w := newClaudeWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, expectedSpawn)
 		w.full()
 		base := w.env.Clock.Now()
-		r := w.claudeLeaseOrder(t, "order-lease-timely", 0)
+		r := w.claudeLeaseOrder(t, "order-lease-timely", hookAtOnce)
 		id := r.GetRequestId()
 		if got := r.GetQueuedAt().AsTime(); !got.Equal(base) {
 			t.Fatalf("queued at %v, want the insert time %v", got, base)
@@ -151,7 +157,7 @@ func TestClaudeWorkOrderLeaseCountsIntakeTime(t *testing.T) {
 		done := make(chan spawned, 1)
 		p := w.proc(t)
 		go func() {
-			code, _, err := p.SpawnErr(claudefake.Spawn{OrderID: order, SessionID: "session_03", WorkOrder: claudeWorkOrder})
+			code, _, err := p.SpawnErr(claudefake.Spawn{OrderID: order, SessionID: "session_03", WorkOrder: claudeWorkOrder, HookDelay: hookAtOnce})
 			done <- spawned{code, err}
 		}()
 		waitForLockWaiter(t, w.env, lockWait{blockerPID: blocker, query: "sandrun.direct-demand"})
