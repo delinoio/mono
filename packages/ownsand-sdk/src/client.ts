@@ -234,7 +234,7 @@ export class OwnSandClient {
     return org;
   }
 
-  /** Returns a handle of an existing sandbox. */
+  /** Returns a handle for an existing sandbox. */
   sandbox(
     sandboxId: string,
     options: { organizationId?: string } = {},

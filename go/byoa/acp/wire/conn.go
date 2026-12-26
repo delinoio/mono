@@ -199,7 +199,7 @@ func (c *Conn) Err() error {
 }
 
 // Call sends a request and waits for its response. When ctx ends first,
-// also while the request waits to be written, Call returns the context
+// even while the request waits to be written, Call returns the context
 // error. It ignores the first valid late reply to a retained ID that was
 // accepted by the writer.
 func (c *Conn) Call(ctx context.Context, method string, params any, result any) error {
@@ -211,8 +211,9 @@ func (c *Conn) Call(ctx context.Context, method string, params any, result any) 
 // send error. The writer keeps accepted messages in order. The argument of
 // sent is true only when the request is known to have reached the agent: the
 // writer finished it, or the agent already replied to it. It is false when the
-// write failed, never started, or cannot be told from a closure of the
-// connection; the request may still have been written then.
+// write failed or never started, and when the connection closed before the
+// write was known to be finished; the request may still have been written
+// then.
 func (c *Conn) CallSent(ctx context.Context, method string, params any, result any, sent func(written bool)) error {
 	_, err := c.call(ctx, method, params, result, sent)
 	return err

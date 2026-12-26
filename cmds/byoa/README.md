@@ -51,7 +51,7 @@ The packages `@delino/byoa-protocol`, `@delino/byoa-react` and `@delino/byoa-tau
 
 The Rust crate has no release yet. See the [open decisions](../../docs/project-byoa.md#open-decisions).
 
-Build the command with a version from a checkout at the repository root:
+To build the command with a version number, run this command at the root of a checkout:
 
 ```sh
 go build -trimpath -ldflags "-X github.com/delinoio/mono/cmds/byoa/internal/version.Version=0.1.0" -o byoa ./cmds/byoa

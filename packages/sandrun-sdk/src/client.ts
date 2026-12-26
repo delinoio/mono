@@ -153,7 +153,7 @@ export interface SandRunServices {
   readonly audit: Client<typeof AuditService>;
 }
 
-/** Creates the clients of every public service on a transport. */
+/** Creates a client for every public service on a transport. */
 export function createSandRunServices(transport: Transport): SandRunServices {
   return {
     organizations: createClient(OrganizationService, transport),
@@ -266,10 +266,11 @@ export function createSandRunIterators(
 }
 
 /**
- * The SandRun client: a client of every public service of `delino.sandrun.v1`
- * with the generated request and response types, pagination iterators and
- * the `WatchQueue` and exec helpers. RPC errors are `ConnectError` values
- * with the server's Connect code. The client does not log.
+ * The SandRun client: a client for every public service of
+ * `delino.sandrun.v1`, with the generated request and response types,
+ * pagination iterators and the `WatchQueue` and exec helpers. RPC errors are
+ * `ConnectError` values with the server's Connect code. The client does not
+ * log.
  */
 export class SandRunClient implements SandRunServices {
   readonly origin: string;
