@@ -1,0 +1,39 @@
+#!/bin/bash
+# SPDX-License-Identifier: FSL-1.1-ALv2
+set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+[[ "$EUID" == 0 ]] || { echo "Administrator access is required." >&2; exit 1; }
+label=io.delino.ownsand-agent
+plist="/Library/LaunchDaemons/$label.plist"
+agent="/Library/PrivilegedHelperTools/$label"
+state="/Library/Application Support/ownsand-agent"
+[[ -f "$plist" && ! -L "$plist" ]] || { echo "Repair OwnSand before removing it." >&2; exit 1; }
+plutil -lint "$plist" > /dev/null
+if custom="$(plutil -extract EnvironmentVariables.OWNSAND_AGENT_STATE_DIR raw "$plist" 2>/dev/null)"; then
+  state="$custom"
+fi
+impact() { env -i PATH="$PATH" "$agent" impact --state-dir "$state"; }
+before="$(impact)"
+count="$(plutil -extract sandboxes raw - <<< "$before")"
+images="$(plutil -extract images raw - <<< "$before")"
+snapshots="$(plutil -extract snapshots raw - <<< "$before")"
+ids="$(plutil -extract sandbox_ids json -o - - <<< "$before" | tr -d '[]"')"
+osascript - "$state" "$count" "$snapshots" "$images" "$ids" <<'APPLESCRIPT'
+on run argv
+  set removalText to "Stop and remove " & (item 2 of argv) & " sandboxes, " & (item 3 of argv) & " snapshots and " & (item 4 of argv) & " images?" & return & "This deletes the device key and all local data in " & (item 1 of argv) & "."
+  if (item 5 of argv) is not "" then set removalText to removalText & return & return & "Affected sandboxes" & return & (item 5 of argv)
+  display dialog removalText with title "Remove OwnSand" buttons {"Cancel", "Remove"} default button "Cancel" cancel button "Cancel" with icon caution
+end run
+APPLESCRIPT
+if launchctl print "system/$label" >/dev/null 2>&1; then
+  launchctl bootout "system/$label"
+  trap 'launchctl bootstrap system "$plist" || true' EXIT
+fi
+after="$(impact)"
+[[ "$before" == "$after" ]] || { echo "The local inventory changed. Check the affected jobs again." >&2; exit 1; }
+env -i PATH="$PATH" "$agent" reset --state-dir "$state" --yes
+trap - EXIT
+rm -f "$plist" "$agent" "$agent.plist" /Library/PrivilegedHelperTools/io.delino.ownsand-uninstall
+if pkgutil --pkg-info io.delino.ownsand-agent.service >/dev/null 2>&1; then
+  pkgutil --forget io.delino.ownsand-agent.service
+fi

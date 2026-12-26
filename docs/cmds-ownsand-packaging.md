@@ -1,0 +1,23 @@
+# OwnSand system service packages
+
+## Scope
+
+The [OwnSand agent](cmds-ownsand-agent-foundation.md) ships independently of Lino Desktop. A device owner can use the same package with or without Lino. Installing or removing Lino alone leaves the service, its updates, registration and sandboxes intact. Linux keeps the CLI installation.
+
+## Interfaces and security
+
+- On Apple silicon open the signed `ownsand-agent-darwin-arm64.pkg`. The installer runs on the startup volume. To remove the package, run `/Library/PrivilegedHelperTools/io.delino.ownsand-uninstall` as an administrator.
+- On Windows run `ownsand-agent-windows-amd64-setup.exe` or `ownsand-agent-windows-arm64-setup.exe` for the native architecture. Select installation or removal, or invoke the same signed package with `--install` or `--uninstall`. UAC grants administration only to the setup process. Linux guests require Hyper-V. Users without it can use Lino for conversation only.
+- The OS administrator authorizes installation, repair, adoption and removal. The first installation grants local management to the interactive user (console UID on macOS, desktop shell SID on Windows). An install without a logged-in user fails. The protected `desktop-owner` file in the agent state directory retains the grant across repairs. Changing accounts or organizations requires explicit administrative action.
+- Use the existing launchd job or Windows service, its environment and its state directory. The installer never submits an enrollment token. Registration, sandboxes, images and snapshots stay in place. Unsupported custom service commands fail before replacement. The package compares its version with the installed executable, the saved package version, the last agent status and any pending update. It refuses an older package. For a repair, use the same or a later release. Self-updates stay with the agent.
+- Removal shows affected sandbox IDs and counts of snapshots and images and asks for confirmation before stopping the service. It checks the inventory again before reset. A changed inventory requires a new confirmation. Cancellation keeps the installation and data. Confirmed removal uses the agent's reset checks, removes the service and package files, and does not change the server registration.
+
+## Runtime and language
+
+The setup program uses Go, the agent's store and service packages, the existing Windows API bindings and the operating system's service tools. Privileged processes accept no client-supplied path, principal, enrollment secret or shell command. Apple Installer executes the package's postinstall script. Windows setup embeds the executable and notices at build time.
+
+## Build and test
+
+The [binary release workflow](repository-workflow-contract.md#binary-releases) owns versions, credentials, signatures and publication. It publishes the installers as additional assets of the agent release and includes the FSL, Go and third-party notices. The installer records in each signed release have the same platform, URL and SHA-256 fields as executable records. An installer cannot be selected by the agent updater.
+
+Run the packaging and manifest Go tests, build for both Windows architectures and macOS arm64, and check the assembled installer contents. On disposable supported devices test first installation, cancellation of elevation, repeated installation, repair after a missing executable, CLI adoption with a custom state directory, rejection of a stale package after a self-update, reboot, cancellation of removal, and confirmed removal. Check that the service identity and local registration do not change during repair.

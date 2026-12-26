@@ -31,6 +31,7 @@ The project has one hosted server deployable (the control plane on the shared VP
 - [servers-ownsand-api-foundation.md](servers-ownsand-api-foundation.md): control plane, relay and STUN.
 - [cmds-ownsand-agent-foundation.md](cmds-ownsand-agent-foundation.md): device agent, guest helper, isolation, networking and agent updates.
 - [Local device management](cmds-ownsand-local-management.md)
+- [Independent service installers](cmds-ownsand-packaging.md)
 - [Signed Linux images](cmds-ownsand-linux-image.md)
 - [cmds-ownsand-cli-foundation.md](cmds-ownsand-cli-foundation.md): `delino ownsand` commands.
 - [apps-ownsand-console-foundation.md](apps-ownsand-console-foundation.md): web console.
