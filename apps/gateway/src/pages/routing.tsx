@@ -1530,6 +1530,20 @@ export function ModelsPage({
    Aliases Page (Redesigned)
    ========================================================================== */
 
+/**
+ * The routes of an alias in the order the gateway tries them: by `Priority`,
+ * then `KeyPriority`, then listed order. A weight makes the order random for
+ * each request, so an alias with a weight keeps its listed order.
+ */
+function attemptOrder(routes: Values[]): Values[] {
+  if (routes.some((route) => Number(route.Weight) > 0)) return routes;
+  return [...routes].sort(
+    (a, b) =>
+      Number(a.Priority ?? 0) - Number(b.Priority ?? 0) ||
+      Number(a.KeyPriority ?? 0) - Number(b.KeyPriority ?? 0),
+  );
+}
+
 export function AliasesPage({
   requestedTab,
   setTab,
@@ -1753,7 +1767,7 @@ export function AliasesPage({
                       role="list"
                       aria-label={t("aliases.routesFor", { name })}
                     >
-                      {routes.map((route, idx) => {
+                      {attemptOrder(routes).map((route, idx) => {
                         const weight =
                           typeof route.Weight === "number" && route.Weight > 0
                             ? t("aliases.weight", { weight: route.Weight })
