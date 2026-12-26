@@ -188,6 +188,67 @@ func checkWriteIdentity(path string, identity fileIdentity) (bool, error) {
 	return err == nil && current == identity, err
 }
 
+// reservationDirectory reaches the entries of one reservation directory that
+// still has the recorded identity, by its path or through an open handle.
+type reservationDirectory interface {
+	// matches reports whether name holds the file with identity.
+	matches(name string, identity fileIdentity) (bool, error)
+	// remove removes the entry name; an absent entry is not an error.
+	remove(name string) error
+	entryNames() ([]string, error)
+	// removeSelf removes the directory, which must be empty.
+	removeSelf() error
+	close()
+}
+
+// pathReservation reaches a reservation directory by its path.
+type pathReservation string
+
+func (p pathReservation) matches(name string, identity fileIdentity) (bool, error) {
+	return checkWriteIdentity(siblingPath(string(p), name), identity)
+}
+
+func (p pathReservation) remove(name string) error {
+	if err := os.Remove(siblingPath(string(p), name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (p pathReservation) entryNames() ([]string, error) {
+	items, err := os.ReadDir(string(p))
+	names := make([]string, len(items))
+	for i, item := range items {
+		names[i] = item.Name()
+	}
+	return names, err
+}
+
+func (p pathReservation) removeSelf() error {
+	if err := os.Remove(string(p)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (p pathReservation) close() {}
+
+// openReservation returns the reservation directory of e, or nil when it is
+// gone or another directory has its place. A reservation in the destination
+// directory moves together with that directory, so a pinned write reaches it
+// through the pin and not through its recorded path.
+func (e *writeEntry) openReservation() (reservationDirectory, error) {
+	r := e.reservation
+	if e.stageDir != nil && e.reservationWorkspace != "" {
+		return e.openPinnedReservation()
+	}
+	owned, err := checkWriteIdentity(r.Dir, r.Identity)
+	if err != nil || !owned {
+		return nil, err
+	}
+	return pathReservation(r.Dir), nil
+}
+
 // ownsStaging requires the original reservation file to exist. That link
 // prevents the filesystem from reusing the original file identity after a
 // replacement at the staging path.
@@ -195,11 +256,12 @@ func (e *writeEntry) ownsStaging() (bool, error) {
 	if e.identity == nil {
 		return false, nil
 	}
-	owned, err := checkWriteIdentity(e.reservation.Dir, e.reservation.Identity)
-	if err != nil || !owned {
+	dir, err := e.openReservation()
+	if err != nil || dir == nil {
 		return false, err
 	}
-	return checkWriteIdentity(e.reservation.file(), *e.identity)
+	defer dir.close()
+	return dir.matches(writeSeedName, *e.identity)
 }
 
 func (e *writeEntry) removeReservation() error {
@@ -210,79 +272,78 @@ func (e *writeEntry) removeReservation() error {
 	if r.Acquiring {
 		return r.removeAcquisition()
 	}
-	owned, err := checkWriteIdentity(r.Dir, r.Identity)
-	if err != nil || !owned {
+	dir, err := e.openReservation()
+	if err != nil || dir == nil {
 		return err
 	}
+	defer dir.close()
 
-	seed := r.file()
+	var owned bool
 	if e.identity != nil {
 		// A finish can leave this link after a failure or a restart.
-		publish := siblingPath(r.Dir, writePublishName)
-		if owned, err := checkWriteIdentity(publish, *e.identity); err != nil {
+		if published, err := dir.matches(writePublishName, *e.identity); err != nil {
 			return err
-		} else if owned {
-			if err := os.Remove(publish); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		} else if published {
+			if err := dir.remove(writePublishName); err != nil {
 				return err
 			}
 		}
-		if err := removeRetiredStaging(r.Dir, *e.identity); err != nil {
+		if err := removeRetiredStaging(dir, *e.identity); err != nil {
 			return err
 		}
-		owned, err = checkWriteIdentity(seed, *e.identity)
+		owned, err = dir.matches(writeSeedName, *e.identity)
 	} else {
 		// The initial intent only authorizes cleanup inside the verified,
 		// private directory. The helper creates only one empty regular
 		// file there before it records that file's identity.
 		var info fs.FileInfo
-		info, err = os.Lstat(seed)
+		// A write without a recorded file identity is never pinned, so
+		// the reservation path is current.
+		info, err = os.Lstat(r.file())
 		owned = err == nil && info.Mode().IsRegular() && info.Size() == 0
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if owned {
-		if err := os.Remove(seed); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := dir.remove(writeSeedName); err != nil {
 			return err
 		}
 	}
 	// Preserve a reservation that contains any entries we did not verify.
-	items, err := os.ReadDir(r.Dir)
+	names, err := dir.entryNames()
 	if isAbsentError(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if len(items) == 0 {
-		if err := os.Remove(r.Dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
+	if len(names) == 0 {
+		return dir.removeSelf()
 	}
 	return nil
 }
 
 // removeRetiredStaging removes the staging link that an interrupted cleanup
 // left under a private name in dir. Another file under such a name stays.
-func removeRetiredStaging(dir string, identity fileIdentity) error {
-	items, err := os.ReadDir(dir)
+func removeRetiredStaging(dir reservationDirectory, identity fileIdentity) error {
+	names, err := dir.entryNames()
 	if isAbsentError(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	for _, item := range items {
-		if !strings.HasPrefix(item.Name(), writeRetirePrefix) {
+	for _, name := range names {
+		if !strings.HasPrefix(name, writeRetirePrefix) {
 			continue
 		}
-		path := siblingPath(dir, item.Name())
-		owned, err := checkWriteIdentity(path, identity)
+		owned, err := dir.matches(name, identity)
 		if err != nil {
 			return err
 		}
 		if owned {
-			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := dir.remove(name); err != nil {
 				return err
 			}
 		}

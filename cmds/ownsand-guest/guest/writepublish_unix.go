@@ -67,11 +67,15 @@ func (e *writeEntry) openPrivateReservation(parent int) (int, error) {
 	const access = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
 	var private int
 	var err error
-	if e.reservation.Workspace != nil {
-		private, err = unix.Open(e.reservation.Dir, access, 0)
-	} else {
-		_, reservation := splitTarget(e.reservation.Dir)
+	_, reservation := splitTarget(e.reservation.Dir)
+	switch {
+	case e.reservation.Workspace == nil:
 		private, err = unix.Openat(parent, reservation, access, 0)
+	case e.stageDir != nil && e.reservationWorkspace != "" && parent == int(e.stageDir.Fd()):
+		// The workspace moves with the pinned directory.
+		private, err = unix.Openat(parent, e.reservationWorkspace+"/"+reservation, access, 0)
+	default:
+		private, err = unix.Open(e.reservation.Dir, access, 0)
 	}
 	if err != nil {
 		return -1, stagingLookupError(err)

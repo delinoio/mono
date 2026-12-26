@@ -560,13 +560,13 @@ func (m *writeManager) cleanup(e *writeEntry) error {
 	if err := m.syncStagingDir(e); err != nil {
 		return err
 	}
-	// The staging name is gone or kept for good, so the directory needs no
-	// further pin. A failed cleanup returned above and keeps the pin for the
-	// retry.
-	e.closeStageDir()
 	if err := e.removeReservation(); err != nil {
 		return err
 	}
+	// The staging name is gone or kept for good, and so is the reservation,
+	// which can lie below the pinned directory. A failed cleanup returned
+	// above and keeps the pin for the retry.
+	e.closeStageDir()
 	return m.removeRecord(e.recordPath)
 }
 

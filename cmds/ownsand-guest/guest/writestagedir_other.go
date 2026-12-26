@@ -19,6 +19,11 @@ func linkStaging(seed string, _ *os.File, staging string) error {
 	return os.Link(seed, staging)
 }
 
+// openPinnedReservation is unreachable here because no directory is pinned.
+func (e *writeEntry) openPinnedReservation() (reservationDirectory, error) {
+	return nil, errors.ErrUnsupported
+}
+
 // removePinnedStaging is unreachable here because no directory is pinned.
 func (m *writeManager) removePinnedStaging(*writeEntry) error { return errors.ErrUnsupported }
 
