@@ -53,6 +53,7 @@ import {
   useSnapshots,
   useTemplates,
 } from "../snapshot-lists.ts";
+import { collidingTemplateIdLabels } from "../template-labels.ts";
 import { enumText, type MessageKey } from "../text.ts";
 
 enum SnapshotsView {
@@ -193,33 +194,8 @@ export function SnapshotsPage() {
       : snapshotId;
   };
 
-  // Template names that look the same once the whitespace is collapsed, as in
-  // the rendered row. The API accepts interior runs of spaces, so "Base image"
-  // and "Base  image" are two templates with one visible name. Only rows of
-  // such a group show the template id, so ordinary names keep their wording.
-  const templateNameCounts = new Map<string, number>();
-  const templateNameKey = (name: string) => name.replace(/\s+/g, " ").trim();
-  for (const { name } of templates.rows) {
-    const key = templateNameKey(name);
-    templateNameCounts.set(key, (templateNameCounts.get(key) ?? 0) + 1);
-  }
-  const isNameCollision = (template: Template) =>
-    (templateNameCounts.get(templateNameKey(template.name)) ?? 0) > 1;
-  // A null entry means more than one displayed template has the abbreviation.
-  const templateIdByAbbreviation = new Map<string, string | null>();
-  for (const { templateId } of templates.rows) {
-    const shortId = shortIdText(templateId);
-    templateIdByAbbreviation.set(
-      shortId,
-      templateIdByAbbreviation.has(shortId) ? null : templateId,
-    );
-  }
-  const templateLabel = (templateId: string) => {
-    const shortId = shortIdText(templateId);
-    return templateIdByAbbreviation.get(shortId) === templateId
-      ? shortId
-      : templateId;
-  };
+  // Only templates whose names look the same as another name show their id.
+  const templateIdLabels = collidingTemplateIdLabels(templates.rows);
 
   const terminalSnapshotError = isTerminalError(snapshots.boundary.error);
   const sourceSnapshot = templateFrom
@@ -432,14 +408,13 @@ export function SnapshotsPage() {
               ) : (
                 <ul className="list" aria-label={t("templates.list")}>
                   {templates.rows.map((template) => {
-                    const collides = isNameCollision(template);
-                    const label = templateLabel(template.templateId);
+                    const label = templateIdLabels.get(template.templateId);
                     return (
                       <li key={template.templateId} className="list-row">
                         <div className="list-main">
                           <span className="list-title">{template.name}</span>
                           <span className="muted">
-                            {collides
+                            {label !== undefined
                               ? i18n.rich("templates.rowDetailsWithId", {
                                   snapshot: (
                                     <ShortId id={template.snapshotId} />
@@ -465,7 +440,7 @@ export function SnapshotsPage() {
                           variant={ButtonVariant.Danger}
                           size={ButtonSize.Small}
                           aria-label={
-                            collides
+                            label !== undefined
                               ? t("templates.deleteNamedWithId", {
                                   name: template.name,
                                   template: label,
@@ -478,9 +453,7 @@ export function SnapshotsPage() {
                           }
                           onClick={(event) => {
                             setTemplateOpener(event.currentTarget);
-                            setDeletingTemplateLabel(
-                              collides ? label : undefined,
-                            );
+                            setDeletingTemplateLabel(label);
                             setDeletingTemplate(template);
                           }}
                         >

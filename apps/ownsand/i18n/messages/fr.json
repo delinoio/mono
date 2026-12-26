@@ -252,6 +252,7 @@
   "sandboxes.labels.list": "Étiquettes",
   "sandboxes.source.baseImage": "Image de base {image}",
   "sandboxes.source.template": "Modèle : {name}",
+  "sandboxes.source.templateWithId": "Modèle {template} : {name}",
   "sandboxes.source.snapshot": "Snapshot {id} · {time}",
   "sandboxes.createDialog.title": "Créer un sandbox",
   "sandboxes.createDialog.description": "Choisissez la source, les ressources et les limites de durée. Les durées de vie (TTL) d’inactivité et maximale sont préremplies à 60 minutes et 24 heures ; modifiez-les si nécessaire.",

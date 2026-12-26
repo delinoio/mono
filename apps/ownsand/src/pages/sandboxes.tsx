@@ -105,6 +105,7 @@ import {
   useCreateAttempts,
 } from "../sandbox-create-attempts.tsx";
 import { useSnapshots, useTemplates } from "../snapshot-lists.ts";
+import { collidingTemplateIdLabels } from "../template-labels.ts";
 import { enumText, type Text } from "../text.ts";
 import { uuidV7 } from "../uuid.ts";
 
@@ -777,6 +778,7 @@ function CreateSandboxDialog({
     labelText,
   };
   const sourceRequest = sourceOf(source);
+  const templateIdLabels = collidingTemplateIdLabels(templates.rows);
   const sourceOptions = [
     ...[BaseImage.LINUX, BaseImage.MACOS, BaseImage.WINDOWS].map((image) => ({
       value: `base:${image}`,
@@ -784,10 +786,21 @@ function CreateSandboxDialog({
         image: enumText(i18n, labels.baseImage, image),
       }),
     })),
-    ...templates.rows.map((template) => ({
-      value: `template:${template.templateId}`,
-      label: t("sandboxes.source.template", { name: template.name }),
-    })),
+    ...templates.rows.map((template) => {
+      // Names that look the same also get the template id. It comes before the
+      // name, so the one-line trigger cannot cut it off.
+      const id = templateIdLabels.get(template.templateId);
+      return {
+        value: `template:${template.templateId}`,
+        label:
+          id === undefined
+            ? t("sandboxes.source.template", { name: template.name })
+            : t("sandboxes.source.templateWithId", {
+                template: id,
+                name: template.name,
+              }),
+      };
+    }),
     ...snapshotOptions,
   ];
   const selectedSource = sourceOptions.find(
