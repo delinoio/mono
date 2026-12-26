@@ -20,10 +20,10 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	"github.com/delinoio/mono/protos/delino/accounts/v1/accountsv1connect"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/janitor"
@@ -57,7 +57,7 @@ type Options struct {
 	CORSOrigins []string
 	// ClientAddressMode selects the source of the client address for rate
 	// limits. The zero value gives requests no client address.
-	ClientAddressMode config.ClientAddressMode
+	ClientAddressMode clientaddr.Mode
 
 	DisplayNames api.DisplayNameSource
 	// Limits overrides the default rate limits (tests).

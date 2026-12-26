@@ -26,9 +26,9 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/grants"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
@@ -1944,7 +1944,7 @@ func TestDataPathSaturatedEnqueue(t *testing.T) {
 				// still receive the status over HTTP.
 				var cancelHandler context.CancelFunc
 				svc := env.App.Service
-				interceptors := svc.Interceptors(&api.Authenticator{Service: svc}, config.ClientAddressDirect)
+				interceptors := svc.Interceptors(&api.Authenticator{Service: svc}, clientaddr.ModeDirect)
 				interceptors = append(interceptors, connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 					return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 						ctx, cancel := context.WithCancel(ctx)

@@ -18,6 +18,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/weborigin"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/secrets"
@@ -72,39 +73,6 @@ const (
 	DefaultGitHubWebOrigin = "https://github.com"
 )
 
-// ClientAddressMode selects where the client address of a request comes
-// from. The address keys the per-client rate limit. The rules are the same
-// as in ownsand-api.
-type ClientAddressMode string
-
-const (
-	// ClientAddressNone gives requests no client address, so the per-client
-	// rate limit does not apply. It is the default: behind a reverse proxy
-	// that is not verified, the TCP peer is the proxy and would put every
-	// caller in one bucket.
-	ClientAddressNone ClientAddressMode = "none"
-	// ClientAddressDirect uses the TCP peer address and ignores forwarded
-	// headers. Use it only when callers connect to the server directly.
-	ClientAddressDirect ClientAddressMode = "direct"
-	// ClientAddressVerifiedProxy uses the last entry of the last
-	// X-Forwarded-For header, which is the value that the verified Caddy
-	// reverse proxy appends.
-	ClientAddressVerifiedProxy ClientAddressMode = "verified_proxy"
-)
-
-// ResolveClientAddressMode returns the client address mode for the two
-// settings. The verified proxy takes precedence over direct connections.
-func ResolveClientAddressMode(trustProxy, allowDirect bool) ClientAddressMode {
-	switch {
-	case trustProxy:
-		return ClientAddressVerifiedProxy
-	case allowDirect:
-		return ClientAddressDirect
-	default:
-		return ClientAddressNone
-	}
-}
-
 // LogLevel is the accepted set of log level values.
 type LogLevel string
 
@@ -156,7 +124,7 @@ type Config struct {
 	// ClientAddressMode.
 	TrustProxyClientAddress  bool
 	AllowDirectClientAddress bool
-	ClientAddressMode        ClientAddressMode
+	ClientAddressMode        clientaddr.Mode
 
 	// SecretKeys encrypts the stored organization credentials.
 	SecretKeys *secrets.Keyring
@@ -294,7 +262,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if cfg.AllowDirectClientAddress, err = parseBool(EnvAllowDirectClientAddress, get(EnvAllowDirectClientAddress), false); err != nil {
 		return Config{}, err
 	}
-	cfg.ClientAddressMode = ResolveClientAddressMode(cfg.TrustProxyClientAddress, cfg.AllowDirectClientAddress)
+	cfg.ClientAddressMode = clientaddr.Resolve(cfg.TrustProxyClientAddress, cfg.AllowDirectClientAddress)
 
 	keys := get(EnvSecretKeys)
 	if keys == "" {

@@ -27,12 +27,12 @@ import (
 	"github.com/delinoio/mono/go/uuidv7"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/accounts/accountstest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/objectstore"
@@ -209,7 +209,7 @@ func newEnv(t testing.TB, clock *Clock, skipPeriodicRevocationSweep bool, opts .
 		Limits:         &limits,
 		Timing:         &timing,
 		// Tests connect to the server directly, so the TCP peer is the client.
-		ClientAddressMode: config.ClientAddressDirect,
+		ClientAddressMode: clientaddr.ModeDirect,
 		Objects:           objects,
 		STUNURLs:          []string{"stun:127.0.0.1:3478"},
 		RelayTiming: &api.RelayTiming{Rotation: 3 * time.Second, Keepalive: 200 * time.Millisecond, Acceptance: time.Second,

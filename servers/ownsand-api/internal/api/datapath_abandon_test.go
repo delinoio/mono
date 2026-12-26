@@ -18,9 +18,9 @@ import (
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/api"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -361,7 +361,7 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 			t.Cleanup(func() { env.App.Plane.SetAfterSignalingDecision(nil) })
 			handlerErrors := make(chan error, 1)
 			svc := env.App.Service
-			interceptors := svc.Interceptors(&api.Authenticator{Service: svc}, config.ClientAddressDirect)
+			interceptors := svc.Interceptors(&api.Authenticator{Service: svc}, clientaddr.ModeDirect)
 			interceptors = append(interceptors, connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 				return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 					ctx, end := context.WithCancelCause(ctx)

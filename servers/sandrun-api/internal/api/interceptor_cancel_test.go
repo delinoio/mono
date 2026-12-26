@@ -21,9 +21,9 @@ import (
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
 )
 
 const cancelTestAudience = "https://sandrun.api.delino.io"
@@ -95,7 +95,7 @@ func newCancelFixture(t *testing.T) cancelFixture {
 	validator := auth.NewLogtoValidator(auth.LogtoConfig{Issuer: issuer, Audience: cancelTestAudience, JWKSURL: srv.URL, Now: func() time.Time { return now }})
 	svc := &api.Service{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now}
 	return cancelFixture{
-		interceptors: svc.Interceptors(&api.Authenticator{Service: svc, Logto: validator}, config.ClientAddressDirect),
+		interceptors: svc.Interceptors(&api.Authenticator{Service: svc, Logto: validator}, clientaddr.ModeDirect),
 		token:        token,
 		arrived:      seen,
 		release:      release,

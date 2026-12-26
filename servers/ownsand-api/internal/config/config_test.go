@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/delinoio/mono/servers/internal/clientaddr"
 )
 
 func env(values map[string]string) func(string) (string, bool) {
@@ -29,7 +31,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Addr != DefaultAddr || cfg.LogtoAudience != DefaultAudience || cfg.LogtoJWKSURL != "https://tenant.logto.app/oidc/jwks" ||
-		!cfg.RunMigrations || cfg.NonceKey != nil || cfg.TrustProxyClientAddress || cfg.AllowDirectClientAddress || cfg.ClientAddressMode != ClientAddressNone {
+		!cfg.RunMigrations || cfg.NonceKey != nil || cfg.TrustProxyClientAddress || cfg.AllowDirectClientAddress || cfg.ClientAddressMode != clientaddr.ModeNone {
 		t.Fatalf("defaults = %+v", cfg)
 	}
 	if !slices.Equal(cfg.CORSOrigins, []string{"https://ownsand.delino.io"}) {
@@ -650,14 +652,14 @@ func TestLoadClientAddressMode(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		trust, allow string
-		want         ClientAddressMode
+		want         clientaddr.Mode
 	}{
-		{"neither", "", "", ClientAddressNone},
-		{"both false", "false", "false", ClientAddressNone},
-		{"direct", "", "true", ClientAddressDirect},
-		{"verified proxy", "true", "", ClientAddressVerifiedProxy},
-		{"verified proxy takes precedence", "true", "true", ClientAddressVerifiedProxy},
-		{"trust false allows direct", "false", "true", ClientAddressDirect},
+		{"neither", "", "", clientaddr.ModeNone},
+		{"both false", "false", "false", clientaddr.ModeNone},
+		{"direct", "", "true", clientaddr.ModeDirect},
+		{"verified proxy", "true", "", clientaddr.ModeVerifiedProxy},
+		{"verified proxy takes precedence", "true", "true", clientaddr.ModeVerifiedProxy},
+		{"trust false allows direct", "false", "true", clientaddr.ModeDirect},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			v := minimal()
