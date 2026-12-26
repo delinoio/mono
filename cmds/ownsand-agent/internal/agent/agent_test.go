@@ -59,11 +59,19 @@ func TestMain(m *testing.M) {
 	os.Exit(run(m))
 }
 
+// guestBinaryEnv names the guest helper that a subprocess of the tests uses.
+const guestBinaryEnv = "OWNSAND_AGENT_TEST_GUEST_BINARY"
+
 // run builds the guest helper into a scratch directory, runs the tests and
 // returns the process exit code. The scratch directory is removed on every
 // path, including a failed or timed-out build, because the deferred cleanup
 // runs before TestMain calls os.Exit.
 func run(m *testing.M) int {
+	// A test that runs this binary again passes the helper that it built.
+	if path := os.Getenv(guestBinaryEnv); path != "" {
+		guestBinary = path
+		return m.Run()
+	}
 	dir, err := os.MkdirTemp("", "ownsand-agent-test-")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create guest helper scratch directory: %v\n", err)
