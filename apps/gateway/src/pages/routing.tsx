@@ -1380,12 +1380,13 @@ export function ModelsPage({
                 );
               })}
             </div>
-          ) : (
+          ) : retirements && !retireError ? (
+            // Only a successful reply can report that nothing retires.
             <EmptyState
               title={t("models.noRetirementsInThisWindow")}
               description={t("models.noConfiguredModelsAreScheduled", { days })}
             />
-          )}
+          ) : null}
         </article>
       )}
 

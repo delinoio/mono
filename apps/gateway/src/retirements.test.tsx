@@ -161,3 +161,33 @@ test("a new selection clears the error of the previous one", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
   expect(row("year-model")).toBeTruthy();
 });
+
+const empty = () => screen.queryByText("No retirements in this window");
+
+test("a failed first load is not shown as an empty list", async () => {
+  const requests = openRetirements();
+  const first = await request(requests, 0);
+  expect(checking()).toBeTruthy();
+  await first.release(new Error("failed"));
+
+  expect(screen.getByRole("alert").textContent).toContain("Request failed.");
+  expect(empty()).toBeNull();
+});
+
+test("a failed window change after an empty result shows no empty state", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release([]);
+  fireEvent.click(pill("90 days"));
+  await (await request(requests, 1)).release(new Error("failed"));
+
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(empty()).toBeNull();
+});
+
+test("an empty result shows the empty state", async () => {
+  const requests = openRetirements();
+  await (await request(requests, 0)).release([]);
+
+  expect(empty()).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
