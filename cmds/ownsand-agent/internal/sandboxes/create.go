@@ -496,8 +496,9 @@ func (m *Manager) publishRunning(ctx context.Context, sb *sandbox, vm vmruntime.
 			sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING
 	}
 	var lastErr error
-	// savedUnpublished reports that a RUNNING record was saved but never
-	// published because the VM exited during the save.
+	// savedUnpublished reports that a RUNNING record was saved but not
+	// published: the VM exited during the save, or the save that renews an
+	// expired idle deadline failed.
 	savedUnpublished := false
 	publishedRevision := sb.rec.Revision
 publish:
@@ -510,7 +511,7 @@ publish:
 		}
 		if deadlinePassed(sb.rec.MaxDeadline, m.now()) {
 			m.mu.Unlock()
-			return m.endExpiredCreate(sb, false)
+			return m.endExpiredCreate(sb, savedUnpublished)
 		}
 		if attempt > 1 && ctx.Err() != nil {
 			m.mu.Unlock()
@@ -542,28 +543,44 @@ publish:
 			if m.afterRunningSave != nil {
 				m.afterRunningSave()
 			}
-			// A slow save can cross the deadline. Keep RUNNING private
-			// until the deadline check allows publication. The saved RUNNING
-			// record is not published, so a failed expiry commit restores the
-			// published CREATING record.
-			if deadlinePassed(sb.rec.MaxDeadline, m.now()) {
-				m.mu.Unlock()
-				return m.endExpiredCreate(sb, true)
-			}
-			// The exit watcher waits for sb.cmdMu, which Create holds, so a
-			// VM that exited during the save is still unreported. Do not
-			// publish RUNNING for it: fail the create through the normal
-			// create-failure path below. The saved RUNNING record stays
-			// unpublished, and a failed teardown restores the published
+			// A slow save can cross a deadline, so keep RUNNING private until
+			// the checks below allow publication. The saved RUNNING record is
+			// not published, so a failed expiry commit restores the published
 			// CREATING record.
-			select {
-			case <-vm.Exited():
-				m.mu.Unlock()
-				lastErr = errors.New("sandbox VM exited while the running record was saved")
-				savedUnpublished = true
-				break publish
-			default:
+			for renewed := false; ; renewed = true {
+				if deadlinePassed(sb.rec.MaxDeadline, m.now()) {
+					m.mu.Unlock()
+					return m.endExpiredCreate(sb, true)
+				}
+				// The exit watcher waits for sb.cmdMu, which Create holds, so a
+				// VM that exited during the save is still unreported. Do not
+				// publish RUNNING for it: fail the create through the normal
+				// create-failure path below. The saved RUNNING record stays
+				// unpublished, and a failed teardown restores the published
+				// CREATING record.
+				select {
+				case <-vm.Exited():
+					m.mu.Unlock()
+					lastErr = errors.New("sandbox VM exited while the running record was saved")
+					savedUnpublished = true
+					break publish
+				default:
+				}
+				// The idle deadline passed during the save, so the next tick
+				// would end the sandbox before it had any idle time. Save the
+				// same revision again with an idle TTL from now. Only once:
+				// an idle TTL that is shorter than a save must not loop.
+				if renewed || !deadlinePassed(rec.IdleDeadline, m.now()) {
+					break
+				}
+				rec.IdleDeadline = m.now().Add(rec.IdleTTL)
+				if err = m.saveRecordLocked(&rec); err != nil {
+					stage, savedUnpublished = recordCommitSave, true
+					break
+				}
 			}
+		}
+		if err == nil {
 			sb.rec.State, sb.rec.RestorePath, sb.rec.IdleDeadline = rec.State, rec.RestorePath, rec.IdleDeadline
 			sb.rec.InitialIdleDeadline = rec.InitialIdleDeadline
 			sb.rec.Revision, sb.rec.Acked = rec.Revision, rec.Acked
@@ -599,7 +616,7 @@ publish:
 	}
 	if deadlinePassed(sb.rec.MaxDeadline, m.now()) {
 		m.mu.Unlock()
-		return m.endExpiredCreate(sb, false)
+		return m.endExpiredCreate(sb, savedUnpublished)
 	}
 	sb.ending = true
 	m.mu.Unlock()
