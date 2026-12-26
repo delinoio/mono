@@ -43,6 +43,12 @@ type Execution struct {
 	OrganizationID, RunnerProfileID, Vendor string
 }
 
+func (e Execution) canonical() Execution {
+	e.OrganizationID = strings.ToLower(e.OrganizationID)
+	e.RunnerProfileID = strings.ToLower(e.RunnerProfileID)
+	return e
+}
+
 type Message struct {
 	ID, Role, Text string
 	MemoryIDs      []string
@@ -166,10 +172,11 @@ func (s *State) Configure(settings Settings, execution Execution) error {
 		(execution.Vendor != "CODEX" && execution.Vendor != "CLAUDE")) {
 		return ErrInvalid
 	}
+	execution = execution.canonical()
 	now := time.Now().UTC()
 	// Do not dispatch an earlier pending request into a newly
 	// selected workspace, or send further requests to the old workspace.
-	if s.Execution != (Execution{}) && execution != s.Execution {
+	if s.Execution != (Execution{}) && execution != s.Execution.canonical() {
 		hasChat := slices.ContainsFunc(s.Turns, func(v turn) bool { return v.Operation == plan || v.Operation == recall })
 		s.cancel(func(turn) bool { return true }, now)
 		for i := range s.Tasks {

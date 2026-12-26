@@ -365,3 +365,32 @@ func TestCanceledRecallCannotSaveDocument(t *testing.T) {
 		t.Fatal("canceled turn left a document")
 	}
 }
+
+func TestExecutionCanonicalUUIDs(t *testing.T) {
+	f := setup(t)
+	lower := f.state.Execution
+	upper := Execution{OrganizationID: strings.ToUpper(lower.OrganizationID), RunnerProfileID: strings.ToUpper(lower.RunnerProfileID), Vendor: lower.Vendor}
+	f.message("pending question")
+	if err := f.state.Configure(f.state.Settings, upper); err != nil {
+		t.Fatal(err)
+	}
+	if f.state.Execution != lower || len(f.state.Turns) != 1 {
+		t.Fatal("letter case changed execution or canceled the turn")
+	}
+	// A persisted creation from before normalization should still reconcile.
+	c, err := f.worker.client(t.Context(), testOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := turn{ID: newID(t), Operation: plan, Prompt: "request", Execution: lower}
+	if _, err := c.session(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+	v.Execution = upper
+	if _, err := c.session(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+	if f.crew.starts != 1 {
+		t.Fatal("duplicate session")
+	}
+}

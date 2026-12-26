@@ -45,6 +45,8 @@ func request[T any](c client, body *T) *connect.Request[T] {
 const readOnly = crew.PermissionMode_PERMISSION_MODE_READ_ONLY
 
 func (c client) session(ctx context.Context, v turn) (*crew.Session, error) {
+	// Earlier persisted turns may still use uppercase UUIDs.
+	v.Execution = v.Execution.canonical()
 	var session *crew.Session
 	vendor := crew.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
 	if v.Execution.Vendor == "CLAUDE" {
