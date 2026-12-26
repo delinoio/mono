@@ -1649,9 +1649,10 @@ export function parseConcurrency(text) {
 }
 
 // A link above the locale directories, such as a linked `docs/`, passes the
-// input checks. Resolve the nearest existing part of a generated page path, so
-// that nothing is created or replaced outside the app.
-async function assertInsideApp(appRoot, path) {
+// input checks. Resolve the nearest existing part of a generated output path, so
+// that nothing is created or replaced outside the app. `output` names the kind
+// of path in the error.
+async function assertInsideApp(appRoot, path, output) {
   let existing = path;
   let resolved;
   while (resolved === undefined) {
@@ -1665,7 +1666,7 @@ async function assertInsideApp(appRoot, path) {
   const inside = relative(appRoot, resolved);
   if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside))
     throw new Error(
-      `Generated page ${path} resolves outside the app, to ${resolved}. Replace the symbolic link in that path with a regular directory.`,
+      `Generated ${output} ${path} resolves outside the app, to ${resolved}. Replace the symbolic link in that path with a regular directory.`,
     );
 }
 
@@ -1712,13 +1713,23 @@ async function generateProject(project, translate, lang, concurrency) {
     throw new Error("Unknown target language.");
   const { obsolete, pending } = await inspect(project, lang);
   if (obsolete.length) throw new Error(obsolete.join("\n"));
-  // Check every pending page before the first request and the first write.
+  // Check every output before the first request and the first write.
   const appRoot = await realpath(project.root);
+  // Every saved batch writes a message catalog, also a batch of pages.
+  // `writeJson` renames a new file into the catalog directory, so that
+  // directory decides where each catalog lands.
+  if (pending.length)
+    await assertInsideApp(
+      appRoot,
+      join(project.root, "i18n/messages"),
+      "message catalog directory",
+    );
   for (const { locale, unit } of pending) {
     if (unit.markdown)
       await assertInsideApp(
         appRoot,
         join(project.root, "docs", locale.lang, unit.path),
+        "page",
       );
   }
   let count = 0;
