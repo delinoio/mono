@@ -178,7 +178,7 @@ function recording(transport: Transport) {
 }
 
 const INCOMPLETE_REPLY_MESSAGE =
-  "The service answered without the new session. Check the session list, then try again.";
+  "The service did not return the new session. Check the session list, then try again.";
 
 /**
  * A transport whose reply to one method carries the given session (`undefined`
@@ -612,7 +612,7 @@ describe("organization loss on organization-scoped reads", () => {
     });
     expect(
       await screen.findByText(
-        "It was not found, or you no longer have access to it. (not_found)",
+        "This item was not found, or you no longer have access to it. (not_found)",
       ),
     ).toBeTruthy();
     expect(screen.queryByText(lossNotice)).toBeNull();
@@ -702,7 +702,7 @@ describe("organization route with a differently cased id", () => {
     });
     expect(
       await screen.findByText(
-        "Only owners and admins of the organization change its SandCrew settings.",
+        "Only the organization's owners and admins can change its SandCrew settings.",
       ),
     ).toBeTruthy();
     expect(readSelectedOrganization()).toBe(MEMBER_ORG);
@@ -838,7 +838,7 @@ describe("organization shell", () => {
     renderConsole(`/orgs/${MOCK_IDS.northwind}/settings/organization`);
     expect(
       await screen.findByText(
-        "Only owners and admins of the organization change its SandCrew settings.",
+        "Only the organization's owners and admins can change its SandCrew settings.",
       ),
     ).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "Organization" });
@@ -875,7 +875,7 @@ describe("session list", () => {
     expect(within(list).getByText("Disconnected")).toBeTruthy();
     expect(
       within(list).getByText(
-        /^The sandbox is deleted on .* unless the session resumes\./,
+        /^The sandbox will be deleted on .* unless the session resumes\./,
       ),
     ).toBeTruthy();
     expect(within(list).queryByText("Refactor the billing module")).toBeNull();
@@ -2485,7 +2485,7 @@ describe("new-session form", () => {
       name: "First message",
     });
     await waitFor(() => expect(document.activeElement).toBe(message));
-    expect(screen.queryByText(/You have no Claude Code credential/)).toBeNull();
+    expect(screen.queryByText(/There is no Claude Code credential/)).toBeNull();
     await type(message, "Clone the repository");
     await type(
       screen.getByRole("textbox", { name: "Label (optional)" }),
@@ -2715,7 +2715,7 @@ describe("new-session form", () => {
       "OpenAI Codex",
     );
     expect(
-      await screen.findByText(/You have no OpenAI Codex credential/),
+      await screen.findByText(/There is no OpenAI Codex credential/),
     ).toBeTruthy();
     expect(
       screen.getByRole("link", { name: "Add a credential in your settings" }),
@@ -2733,7 +2733,7 @@ describe("new-session form", () => {
     renderConsole(`/orgs/${MOCK_IDS.northwind}/sessions/new`);
     expect(
       await screen.findByText(
-        /Ask an owner or admin of the organization to allow a runner profile/,
+        /Ask an organization owner or admin to allow a runner profile/,
       ),
     ).toBeTruthy();
     expect(
@@ -3146,7 +3146,7 @@ describe("chat view", () => {
       ),
     ).toBeTruthy();
     expect(
-      within(transcript).getByText("The agent exited with the code 0."),
+      within(transcript).getByText("The agent exited with code 0."),
     ).toBeTruthy();
     expect(within(transcript).getByText(/Ask before tools run/)).toBeTruthy();
     const tool = within(transcript).getByRole("article", {
@@ -4188,7 +4188,9 @@ describe("chat view", () => {
       transport,
     });
     const banner = await screen.findByRole("status", { name: "Session state" });
-    expect(within(banner).getByText(/The sandbox is deleted on/)).toBeTruthy();
+    expect(
+      within(banner).getByText(/The sandbox will be deleted on/),
+    ).toBeTruthy();
     await click(within(banner).getByRole("button", { name: "Resume again" }));
     expect(calls.some((c) => c.method === "ResumeSession")).toBe(true);
     await waitFor(() =>
@@ -4348,7 +4350,7 @@ describe("chat view", () => {
         await click(resume);
         if (!late) {
           await act(async () => reply.resolve());
-          await screen.findByText(/resume waits in the SandRun queue/);
+          await screen.findByText(/waiting in the SandRun queue to resume/);
           expect(state()).toBe(replyState);
         }
         await act(async () => watchUpdate.resolve());
@@ -4493,7 +4495,7 @@ describe("chat view", () => {
         } else {
           // Nothing wrote to the cache meanwhile: the reply applies at once.
           await waitFor(() => expect(state()).toBe(SessionState.RESUME_QUEUED));
-          await screen.findByText(/resume waits in the SandRun queue/);
+          await screen.findByText(/waiting in the SandRun queue to resume/);
           expect(reads).toBe(1);
         }
       } finally {
@@ -4615,7 +4617,7 @@ describe("chat view", () => {
           await waitFor(() => expect(reads).toBe(3));
         } else {
           // The reply is newer than the lookup in flight: it cancels it.
-          await screen.findByText(/resume waits in the SandRun queue/);
+          await screen.findByText(/waiting in the SandRun queue to resume/);
           expect(state()).toBe(SessionState.RESUME_QUEUED);
         }
         await act(async () => lookup.resolve());
@@ -4631,7 +4633,7 @@ describe("chat view", () => {
           // The stale lookup did not overwrite the reply.
           expect(state()).toBe(SessionState.RESUME_QUEUED);
           expect(
-            screen.getByText(/resume waits in the SandRun queue/),
+            screen.getByText(/waiting in the SandRun queue to resume/),
           ).toBeTruthy();
         }
       } finally {
@@ -4922,7 +4924,7 @@ describe("chat view", () => {
   test("shows the device-offline banner", async () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.disconnectedSession}`);
     expect(
-      await screen.findByText(/The device of the session is offline/),
+      await screen.findByText(/The session's device is offline/),
     ).toBeTruthy();
   });
 
@@ -4975,7 +4977,7 @@ describe("chat view", () => {
     renderConsole(`/orgs/${ACME}/sessions/${target.sessionId}`, { transport });
     const banner = await screen.findByRole("status", { name: "Session state" });
     expect(banner.textContent).toBe(
-      "The session is pausing. You can send a message now. The session resumes after the pause completes.",
+      "The session is pausing. If you send a message now, the session resumes after the pause completes.",
     );
     // The composer stays usable and keeps the plain label: only PAUSED says
     // "Send and resume".
@@ -5218,7 +5220,7 @@ describe("chat view", () => {
     renderConsole(`/orgs/${ACME}/sessions/${MOCK_IDS.installFailedSession}`);
     expect(
       await screen.findByText(
-        /The session could not install the agent in the sandbox/,
+        /The agent could not be installed in the sandbox/,
       ),
     ).toBeTruthy();
   });
@@ -5232,7 +5234,7 @@ describe("chat view", () => {
     });
     expect(
       await screen.findByText(
-        "This session belongs to another member. Only its owner reads the chat.",
+        "This session belongs to another member. Only its owner can read the chat.",
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Transcript" })).toBeNull();
@@ -5244,7 +5246,11 @@ describe("chat view", () => {
     renderConsole(chatPath);
     await click(await screen.findByRole("button", { name: "Delete session" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/transcript permanently/)).toBeTruthy();
+    expect(
+      within(dialog).getByText(
+        /permanently deletes the session's sandbox and transcript/,
+      ),
+    ).toBeTruthy();
     await click(within(dialog).getByRole("button", { name: "Delete session" }));
     await waitFor(() =>
       expect(window.location.pathname).toBe(`/orgs/${ACME}/sessions`),
@@ -5306,7 +5312,7 @@ describe("chat view", () => {
       });
       expect(
         await screen.findByText(
-          "It was not found, or you no longer have access to it. (not_found)",
+          "This item was not found, or you no longer have access to it. (not_found)",
         ),
       ).toBeTruthy();
     }
@@ -5357,7 +5363,7 @@ describe("chat view", () => {
     );
     expect(
       await screen.findByText(
-        "It was not found, or you no longer have access to it. (not_found)",
+        "This item was not found, or you no longer have access to it. (not_found)",
       ),
     ).toBeTruthy();
   });
