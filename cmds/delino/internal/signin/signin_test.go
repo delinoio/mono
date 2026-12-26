@@ -225,6 +225,42 @@ func TestSourceFollowsTheStoredSession(t *testing.T) {
 	}
 }
 
+// A source must also stop using an access token that is still valid.
+func TestSourceWithAFreshTokenFollowsTheStoredSession(t *testing.T) {
+	f := newFixture(t)
+	source := func() *signin.Source {
+		t.Helper()
+		f.login(t)
+		src, err := f.client().Source(t.Context(), signin.OwnSand)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if _, err := src.Token(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return src
+	}
+	removed := source()
+	if _, err := f.client().Logout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := removed.Token(t.Context()); !errors.Is(err, signin.ErrRemoved) {
+		t.Fatalf("after logout: %v", err)
+	}
+	replaced := source()
+	f.login(t)
+	for range 2 {
+		if _, err := replaced.Token(t.Context()); !errors.Is(err, signin.ErrReplaced) {
+			t.Fatalf("after a new login: %v", err)
+		}
+	}
+	if n := f.logto.Refreshes(signin.OwnSand.Resource); n != 2 {
+		t.Fatalf("%d refreshes, want 2", n)
+	}
+}
+
 func TestSourceRejectsAnotherConfiguration(t *testing.T) {
 	f := newFixture(t)
 	signintest.Store(t, f.dir, f.logto.URL, "session", "refresh", []string{signin.OwnSand.Resource}, nil)

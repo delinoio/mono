@@ -463,8 +463,8 @@ type Source struct {
 
 	mu     sync.Mutex
 	cached accessToken
-	// stale is set once the session was removed or replaced. The source then
-	// refuses to use the token that it holds.
+	// stale is set once a read of the store finds that the session was removed
+	// or replaced. The source then refuses to use the token that it holds.
 	stale error
 }
 
@@ -504,7 +504,29 @@ func mismatch(name string) error {
 // SessionID identifies the sign-in of the source.
 func (s *Source) SessionID() string { return s.session }
 
-// Token returns an access token for the service. It returns at the end of ctx
+// load reads the stored sign-in and reports ErrRemoved or ErrReplaced when it
+// is not the session of the source anymore.
+func (s *Source) load(ctx context.Context) (*record, error) {
+	r, err := load(ctx, s.st)
+	switch {
+	case errors.Is(err, credstore.ErrNotFound):
+		err = ErrRemoved
+	case err != nil:
+		return nil, err
+	case r.SessionID != s.session:
+		err = ErrReplaced
+	default:
+		return r, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stale = err
+	return nil, err
+}
+
+// Token returns an access token for the service. It reads the stored sign-in
+// on every call, so that a sign-out or a new sign-in also ends the use of a
+// token that is still valid. It returns at the end of ctx
 // with the context error. A token request that already runs then finishes in
 // the background, because Logto has spent the refresh token; Client.Drain
 // waits for it.
@@ -519,6 +541,9 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 		return "", stale
 	}
 	if cached.fresh() {
+		if _, err := s.load(ctx); err != nil {
+			return "", err
+		}
 		return cached.Token, nil
 	}
 	type result struct {
@@ -530,14 +555,11 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 	go func() {
 		defer end()
 		token, err := s.exchange(ctx)
-		s.mu.Lock()
-		switch {
-		case err == nil:
+		if err == nil {
+			s.mu.Lock()
 			s.cached = token
-		case errors.Is(err, ErrRemoved), errors.Is(err, ErrReplaced):
-			s.stale = err
+			s.mu.Unlock()
 		}
-		s.mu.Unlock()
 		done <- result{token, err}
 	}()
 	select {
@@ -561,14 +583,9 @@ func (s *Source) exchange(ctx context.Context) (accessToken, error) {
 		return none, err
 	}
 	defer unlock()
-	r, err := load(ctx, s.st)
-	switch {
-	case errors.Is(err, credstore.ErrNotFound):
-		return none, ErrRemoved
-	case err != nil:
+	r, err := s.load(ctx)
+	if err != nil {
 		return none, err
-	case r.SessionID != s.session:
-		return none, ErrReplaced
 	}
 	if t := r.AccessTokens[s.service.Resource]; t.fresh() {
 		s.c.opts.Logger.Debug("delino uses the access token that another command stored", "service", s.service.Name)
