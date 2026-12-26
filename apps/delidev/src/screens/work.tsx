@@ -54,6 +54,17 @@ const sandboxes: MessageKey[] = [
   "labels.sandboxState.failed",
   "labels.sandboxState.unreachable",
 ];
+// Product names, which are not translated.
+const hostOsNames: Record<number, string> = {
+  [HostOs.LINUX]: "Linux",
+  [HostOs.MACOS]: "macOS",
+  [HostOs.WINDOWS]: "Windows",
+};
+const guestOsNames: Record<number, string> = {
+  [GuestOs.LINUX]: "Linux",
+  [GuestOs.MACOS]: "macOS",
+  [GuestOs.WINDOWS]: "Windows",
+};
 
 export function Runs({ organizationId }: { organizationId: string }) {
   const { t } = useI18n();
@@ -207,7 +218,7 @@ export function Environments({ organizationId }: { organizationId: string }) {
               <Row
                 key={d.deviceId}
                 title={d.name || d.deviceId}
-                detail={HostOs[d.hostOs]}
+                detail={hostOsNames[d.hostOs] ?? t("enum.unknown")}
                 end={t(devices[d.state] ?? "enum.unknown")}
               />
             ))}
@@ -229,7 +240,7 @@ export function Environments({ organizationId }: { organizationId: string }) {
                 key={g.sandboxId}
                 title={g.sandboxId}
                 detail={[
-                  GuestOs[g.guestOs],
+                  guestOsNames[g.guestOs] ?? t("enum.unknown"),
                   hosts.data?.find((d) => d.deviceId === g.deviceId)?.name ||
                     g.deviceId,
                 ].join(" · ")}

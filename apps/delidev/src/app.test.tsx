@@ -128,7 +128,9 @@ test("cancels the confirmed attempt of a queued run", async () => {
 });
 test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   const backend = signedIn({
-    ListDevices: () => ({ devices: [{ name: "Builder", deviceId: "d" }] }),
+    ListDevices: () => ({
+      devices: [{ name: "Builder", deviceId: "d", hostOs: "HOST_OS_MACOS" }],
+    }),
     ListSandboxes: () => ({
       sandboxes: [
         { sandboxId: "box", state: "SANDBOX_STATE_PAUSED", deviceId: "d" },
@@ -138,6 +140,9 @@ test("lists the devices and resumes a paused OwnSand sandbox", async () => {
   });
   renderApp(backend, "#/environments/org");
   expect(await screen.findByText("Builder")).toBeTruthy();
+  expect(screen.getByText("macOS")).toBeTruthy();
+  // A sandbox without a reported guest OS has no enum name to show.
+  expect(await screen.findByText("Unknown · Builder")).toBeTruthy();
   fireEvent.click(await screen.findByText("Resume"));
   await waitFor(() =>
     expect(backend.argsOf("sand_rpc")).toContainEqual({
