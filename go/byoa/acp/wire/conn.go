@@ -317,14 +317,12 @@ func (c *Conn) forget(id string, abandon bool) {
 	delete(c.pending, id)
 }
 
-// send hands m to the writer goroutine and waits for the write. It returns
-// when ctx ends or the connection closes first. The writer checks the
-// context at admission and writes each admitted message whole. The boolean
-// reports whether the writer admitted the message.
 // send queues m for the writer and waits until it is written. admitted is true
 // when the writer accepted m. written is true only when the writer finished
 // the write of m. After an error with admitted and not written, m may or may
-// not have reached the agent.
+// not have reached the agent. It returns when ctx ends or the connection
+// closes before the write ends. The writer admits no message after ctx ended
+// or the connection closed.
 func (c *Conn) send(ctx context.Context, m any) (admitted, written bool, err error) {
 	data, err := json.Marshal(m)
 	if err != nil {
@@ -374,9 +372,9 @@ func (c *Conn) write() {
 	for {
 		select {
 		case req := <-c.out:
-			ctxErr := req.ctx.Err()
-			req.admission <- ctxErr
-			if ctxErr != nil {
+			admitErr := c.admit(req.ctx)
+			req.admission <- admitErr
+			if admitErr != nil {
 				continue
 			}
 			n, err := c.w.Write(req.data)
@@ -392,6 +390,22 @@ func (c *Conn) write() {
 			return
 		}
 	}
+}
+
+// admit decides whether the writer starts the write of a message. The
+// connection can close after send queued the message and before the writer
+// takes it, so the context of the caller is not enough. A write that was
+// admitted before the closure can still finish.
+func (c *Conn) admit(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return ErrClosed
+	}
+	return nil
 }
 
 // closeCalls releases callers as ErrClosed. The transport error goes to
