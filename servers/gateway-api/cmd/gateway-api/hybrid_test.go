@@ -16,6 +16,7 @@ import (
 	"github.com/delinoio/mono/oss-servers/gateway/hybrid"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
+	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -32,7 +33,7 @@ func TestHybridLifecycle(t *testing.T) {
 	owner, other := token("alice", "gateway:manage"), token("bob", "gateway:manage")
 	replica := func() *httptest.Server {
 		key := make([]byte, 32)
-		control, err := openControl(ctx, database, key)
+		control, err := openControl(ctx, database, key, limits{installations: defaultMaxInstallations})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,5 +167,105 @@ func TestHybridLifecycle(t *testing.T) {
 	list, err := cloud.ListInstallations(ctx, authorized(owner, &v1.ListInstallationsRequest{}))
 	if err != nil || len(list.Msg.Installations) != 1 || !list.Msg.Installations[0].Revoked {
 		t.Fatal("revocation missing")
+	}
+}
+
+// cloudReplicas serves one new database from two servers with the given limits.
+func cloudReplicas(t *testing.T, validator *logtojwt.Validator, bounds limits) (string, []*httptest.Server) {
+	t.Helper()
+	database := fixture.NewEmptyURL(t)
+	var replicas []*httptest.Server
+	for range 2 {
+		control, err := openControl(t.Context(), database, make([]byte, 32), bounds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(control.pool.Close)
+		engine, err := gateway.OpenManaged(t.Context(), database, make([]byte, 32), func(string) bool { return false })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(engine.Close)
+		api := server{control: control, engine: engine, validator: validator}
+		srv := httptest.NewServer(api.handler())
+		t.Cleanup(srv.Close)
+		replicas = append(replicas, srv)
+	}
+	return database, replicas
+}
+
+func TestInstallationLimit(t *testing.T) {
+	ctx := t.Context()
+	validator, token := testAuth(t)
+	owner, other := token("alice", "gateway:manage"), token("bob", "gateway:manage")
+	_, replicas := cloudReplicas(t, validator, limits{installations: 2})
+	cloud := func(i int) gatewayv1connect.CloudServiceClient {
+		srv := replicas[i%len(replicas)]
+		return gatewayv1connect.NewCloudServiceClient(srv.Client(), srv.URL)
+	}
+	register := func(i int, auth, name string) (string, error) {
+		res, err := cloud(i).RegisterInstallation(ctx, authorized(auth, &v1.RegisterInstallationRequest{Name: name}))
+		if err != nil {
+			return "", err
+		}
+		return res.Msg.Credentials.InstallationId, nil
+	}
+	// race sends the registrations at once and counts the result codes.
+	race := func(names ...string) (map[connect.Code]int, string) {
+		t.Helper()
+		type result struct {
+			id  string
+			err error
+		}
+		results := make(chan result, len(names))
+		for i, name := range names {
+			go func() {
+				id, err := register(i, owner, name)
+				results <- result{id, err}
+			}()
+		}
+		codes, created := map[connect.Code]int{}, ""
+		for range names {
+			if r := <-results; r.err != nil {
+				codes[connect.CodeOf(r.err)]++
+			} else {
+				codes[0]++
+				created = r.id
+			}
+		}
+		return codes, created
+	}
+
+	// One name, sent many times, makes one installation.
+	codes, id := race("edge", "edge", " edge ", "edge", "edge", "edge", "edge", "edge")
+	if codes[0] != 1 || codes[connect.CodeAlreadyExists] != 7 {
+		t.Fatalf("repeated registration: %v", codes)
+	}
+	// Different names cannot pass the limit together.
+	codes, _ = race("a", "b", "c", "d", "e", "f", "g", "h")
+	if codes[0] != 1 || codes[connect.CodeResourceExhausted] != 7 {
+		t.Fatalf("concurrent registration at the limit: %v", codes)
+	}
+	// An existing name reports itself, also at the limit.
+	if _, err := register(0, owner, "edge"); connect.CodeOf(err) != connect.CodeAlreadyExists {
+		t.Fatal("repeated registration at the limit", err)
+	}
+	// Each owner has a separate allowance and separate names.
+	if _, err := register(1, other, "edge"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cloud(0).RotateInstallation(ctx, authorized(owner, &v1.RotateInstallationRequest{InstallationId: id})); err != nil {
+		t.Fatal("limit blocked rotation", err)
+	}
+	// A revoked installation keeps its place.
+	if _, err := cloud(1).RevokeInstallation(ctx, authorized(owner, &v1.RevokeInstallationRequest{InstallationId: id})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := register(0, owner, "edge"); connect.CodeOf(err) != connect.CodeResourceExhausted {
+		t.Fatal("revocation freed capacity", err)
+	}
+	list, err := cloud(0).ListInstallations(ctx, authorized(owner, &v1.ListInstallationsRequest{}))
+	if err != nil || len(list.Msg.Installations) != 2 {
+		t.Fatal("unexpected installations", err)
 	}
 }

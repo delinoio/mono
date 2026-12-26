@@ -11,6 +11,7 @@
         "LOGTO_ISSUER",
         "PROVIDER_ORIGINS",
         "CORS_ORIGINS",
+        "MAX_INSTALLATIONS_PER_USER",
         "OTEL_*",
         "SENTRY_*",
         "PYROSCOPE_*"

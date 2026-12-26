@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -34,12 +35,36 @@ const resource = "https://gateway.api.delino.io"
 // defaultCORSOrigin is the production console origin.
 const defaultCORSOrigin = "https://gateway.delino.io"
 
+// defaultMaxInstallations bounds the installations of one owner when
+// MAX_INSTALLATIONS_PER_USER is unset.
+const defaultMaxInstallations = 100
+
+// limits bounds the Hybrid state that a user can make the service keep.
+type limits struct {
+	// installations is the number of installations of one owner. Revoked
+	// installations count, because their rows stay in the database.
+	installations int64
+}
+
 type config struct {
 	addr, database, issuer string
 	key                    []byte
 	providers              map[string]bool
 	corsOrigins            []string
 	modelsDev              string
+	limits                 limits
+}
+
+// positiveLimit reads an optional positive integer setting.
+func positiveLimit(value string, fallback int64) (int64, error) {
+	if value == "" {
+		return fallback, nil
+	}
+	n, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || n < 1 {
+		return 0, errors.New("limit must be a positive integer")
+	}
+	return n, nil
 }
 
 func validOrigin(value string) bool {
@@ -90,6 +115,9 @@ func load(get func(string) string, dev bool) (config, error) {
 		return config{}, errors.New("invalid master key")
 	}
 	c.key = key
+	if c.limits.installations, err = positiveLimit(get("MAX_INSTALLATIONS_PER_USER"), defaultMaxInstallations); err != nil {
+		return config{}, errors.New("invalid installation limit")
+	}
 	tenant, ok := strings.CutSuffix(c.issuer, "/oidc")
 	if !ok || !validOrigin(tenant) {
 		return config{}, errors.New("invalid issuer")
@@ -172,7 +200,7 @@ func run(ctx context.Context, c config) error {
 	if err := engine.UseModelsDev(c.modelsDev); err != nil {
 		return errors.New("MODELS_DEV_URL")
 	}
-	control, err := openControl(ctx, c.database, c.key)
+	control, err := openControl(ctx, c.database, c.key, c.limits)
 	if err != nil {
 		return errors.New("hybrid database")
 	}

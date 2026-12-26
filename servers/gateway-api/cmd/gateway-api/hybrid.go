@@ -107,11 +107,7 @@ func (s *server) Deliver(ctx context.Context, req *connect.Request[v1.HybridEven
 		return storeEvent(ctx, tx, event, sha256.Sum256(raw))
 	})
 	if err != nil {
-		var rpc *connect.Error
-		if errors.As(err, &rpc) {
-			return nil, rpc
-		}
-		return nil, storageError(err)
+		return nil, transactionError(err)
 	}
 	return connect.NewResponse(&v1.HybridReceipt{InstallationId: id, EventId: event.EventId}), nil
 }

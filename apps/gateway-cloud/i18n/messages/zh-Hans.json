@@ -2,6 +2,8 @@
   "cloud.accessDenied": "访问被拒绝。您的账户无法管理安装实例。",
   "cloud.installationNotAvailable": "此安装实例不可用，可能已被吊销。请刷新列表。",
   "cloud.installationChanged": "安装实例已发生变化。请关闭此对话框，刷新列表并查看当前策略。",
+  "cloud.installationNameInUse": "已有安装实例使用此名称。请换一个名称；如果凭据丢失，请轮换凭据。",
+  "cloud.installationLimitReached": "已达到安装实例数量上限。已撤销的安装实例也计算在内。",
   "cloud.signInIncomplete": "无法完成登录。请重试。",
   "cloud.signInDocumentTitle": "登录 · Delino Gateway Cloud",
   "cloud.storageBlocked": "您的浏览器阻止了此网站使用存储。请允许后重新加载页面。",

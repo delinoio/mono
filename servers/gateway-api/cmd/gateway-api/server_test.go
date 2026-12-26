@@ -43,6 +43,20 @@ func TestConfiguration(t *testing.T) {
 		t.Error("production needs ADDR")
 	}
 	env["ADDR"] = ":8080"
+	if c.limits.installations != defaultMaxInstallations {
+		t.Error("default installation limit")
+	}
+	env["MAX_INSTALLATIONS_PER_USER"] = "3"
+	if c, err = load(get, false); err != nil || c.limits.installations != 3 {
+		t.Fatal("configured installation limit", err)
+	}
+	for _, value := range []string{"0", "-1", "1.5", "many", "9223372036854775808"} {
+		env["MAX_INSTALLATIONS_PER_USER"] = value
+		if _, err := load(get, false); err == nil {
+			t.Errorf("accepted installation limit %q", value)
+		}
+	}
+	delete(env, "MAX_INSTALLATIONS_PER_USER")
 	for _, value := range []string{"http://localhost", "https://user@api.example", "https://api.example?q", "https://api.example/path", "https://api.example,"} {
 		env["PROVIDER_ORIGINS"] = value
 		if _, err := load(get, false); err == nil {

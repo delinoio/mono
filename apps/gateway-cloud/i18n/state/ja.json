@@ -2,6 +2,8 @@
   "messages/cloud.accessDenied": "33a3a6ce86d45fa121cb5c5377b14985591a43f6d87c075c1506e833be2c8e02",
   "messages/cloud.installationNotAvailable": "7616b17a3bc32b5cb66818593a0cc18d075b40cabd8c3280df47691c55933e2c",
   "messages/cloud.installationChanged": "d093e9da1e201ebd11932949f1051c91be2a9904c40a4881517de51847956302",
+  "messages/cloud.installationNameInUse": "faa2c91d1f93f8cd3ae24a2ae55cf8107c1c3393b3f500588efb573da99512f4",
+  "messages/cloud.installationLimitReached": "8a390860ba1e79d6ce2b0bac49069a6a4b80d7c8a3782b58867cd7df14acad08",
   "messages/cloud.signInIncomplete": "8c4f1e9ff2740fbdd52b13e1078e981f045cf296af8b57406ac1462871f253a8",
   "messages/cloud.signInDocumentTitle": "6aff7e49be106ac042503c3a474fc45aaa27c5d2c04d183f5242a95aec1a657a",
   "messages/cloud.storageBlocked": "87c2b9e7f07b44c472f18e0db19e1c48cc2fe4bd45b2d15c9261f00f34aa19fb",

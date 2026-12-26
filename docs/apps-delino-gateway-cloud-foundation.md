@@ -26,6 +26,7 @@ On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in
 
 **Installations** lists the installations of the signed-in user. Show `Serving` only while the last report says so and its lease is valid. Otherwise show `Not connected`, `Lease expired`, `Not serving`, `Serving · sync failed` or `Revoked`. Update the state when a lease expires while the page is open. A failed refresh keeps the known rows and shows the problem.
 
+- Registration explains a name that is in use and a reached [installation limit](servers-gateway-api-contract.md#hybrid-management), and keeps the input.
 - Registration and rotation show the token, the base64 signing key and the matching `HYBRID` settings once. Show them also when the user closes the form before the reply arrives.
 - Publishing starts from the current policy and sends the version that the editor loaded. A newer version fails the request and keeps the input. Check that the input is one JSON object of at most 2 MiB. The API and the installation validate the rest.
 - Rotation, revocation and publishing need an explicit confirmation.
