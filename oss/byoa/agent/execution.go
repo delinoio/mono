@@ -189,7 +189,7 @@ func (s *sink) Permission(request *byoav1.PermissionRequest, answer func(string)
 		return func() {}
 	}
 	if e.request.AutoApprove {
-		if option := approval(request.GetOptions()); option != "" {
+		if option := Approval(request.GetOptions()).GetOptionId(); option != "" {
 			e.mu.Unlock()
 			answer(option)
 			return func() {}
@@ -237,19 +237,20 @@ func fitPermission(request *byoav1.PermissionRequest) bool {
 	return true
 }
 
-// approval prefers the option with the smallest effect.
-func approval(options []*byoav1.PermissionOption) string {
+// Approval returns the first one-time grant, then the first persistent
+// grant, or nil if the agent offers no grant. The caller owns the fallback.
+func Approval(options []*byoav1.PermissionOption) *byoav1.PermissionOption {
 	for _, kind := range []byoav1.PermissionOptionKind{
 		byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE,
 		byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ALWAYS,
 	} {
 		for _, option := range options {
 			if option.GetKind() == kind {
-				return option.GetOptionId()
+				return option
 			}
 		}
 	}
-	return ""
+	return nil
 }
 
 // maximumPaths limits the paths of a tool call that is too large.

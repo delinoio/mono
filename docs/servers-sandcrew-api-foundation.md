@@ -220,6 +220,7 @@ End reasons:
 - Reads (`ListSessionEvents`, `WatchSession`): chunks from R2 for sequences that were flushed, then the tail. The server reads R2 itself; no signed URL leaves the server.
 - Retention: a transcript is kept while its session exists. It is deleted immediately and permanently only when the owner deletes the session, when the owner's membership in the organization ends, or when the SandRun organization is deleted (both through the [membership reconciliation](#membership)). No RPC returns it from that commit on; [session deletion](#session-deletion) says when its R2 objects are removed.
 - Transcript file for a new session: `RestartSessionFromTranscript` renders the previous transcript as Markdown (user messages, agent messages, tool call titles with their status, plans, diffs as unified diffs and permission records; thoughts and raw tool input and output are omitted) and writes it to `.sandcrew/previous-session.md` in the new workspace before the bridge starts. The first prompt says that the file holds the previous session's transcript, gives its path and says that the workspace is otherwise empty, followed by the user's message. The new session records `previous_session_id`.
+- The API uses the [BYOA](project-byoa.md) Go package `agent` to render unified diffs for a restart. Each hunk includes up to three unchanged lines at each end. A new empty file keeps its path and an empty hunk. An unchanged file has no diff.
 
 ### Chunk upload
 

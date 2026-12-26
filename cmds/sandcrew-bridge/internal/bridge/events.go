@@ -8,9 +8,9 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
+	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 

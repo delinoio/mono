@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/delinoio/mono/oss/byoa/agent"
 	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 )
@@ -137,26 +138,12 @@ func unified(out *strings.Builder, d *pb.Diff) {
 	if d.OldText == nil {
 		before = "/dev/null"
 	}
-	span := func(text string) string {
-		if text == "" {
-			return "0,0"
-		}
-		return fmt.Sprintf("1,%d", strings.Count(strings.TrimSuffix(text, "\n"), "\n")+1)
+	fmt.Fprintf(out, "\n~~~diff\n--- %s\n+++ b/%s\n", before, d.Path)
+	if d.OldText == nil && d.NewText == "" {
+		// An empty new file still needs an entry in the restart transcript.
+		out.WriteString("@@ -0,0 +0,0 @@\n")
+	} else {
+		out.WriteString(agent.ReplacedTextDiff(d.GetOldText(), d.NewText))
 	}
-	fmt.Fprintf(out, "\n~~~diff\n--- %s\n+++ b/%s\n@@ -%s +%s @@\n", before, d.Path, span(d.GetOldText()), span(d.NewText))
-	lines := func(prefix, text string) {
-		for line := range strings.SplitAfterSeq(text, "\n") {
-			if line == "" {
-				continue
-			}
-			out.WriteString(prefix)
-			out.WriteString(line)
-			if !strings.HasSuffix(line, "\n") {
-				out.WriteString("\n\\ No newline at end of file\n")
-			}
-		}
-	}
-	lines("-", d.GetOldText())
-	lines("+", d.NewText)
 	out.WriteString("~~~\n")
 }

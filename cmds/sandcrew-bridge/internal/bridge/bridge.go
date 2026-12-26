@@ -15,13 +15,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/credwatch"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/inbox"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/vendor"
+	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 

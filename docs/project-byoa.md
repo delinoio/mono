@@ -105,7 +105,7 @@ The package has hooks, unstyled components, the assembled components `AgentSetup
 
 ### Relation to SandCrew
 
-This project does not change SandCrew. The [SandCrew contracts](project-sandcrew.md) own its credential storage, its bridge and its event schema. Use of the BYOA Go packages, components or schemas in SandCrew needs a change of those contracts.
+[SandCrew](project-sandcrew.md) uses the BYOA Go packages for ACP sessions in the guest, automatic approval and unified diffs in restart transcripts. SandCrew owns its pinned adapters, credential storage, bridge and event schema. The BYOA command runs independently of these adapters.
 
 ### Open decisions
 

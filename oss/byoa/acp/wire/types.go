@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package acp
+package wire
 
 import (
 	"bytes"
@@ -8,7 +8,7 @@ import (
 	"errors"
 )
 
-// ProtocolVersion is the ACP major version that the bridge speaks.
+// ProtocolVersion is the ACP major version that the client speaks.
 const ProtocolVersion = 1
 
 // ACP method names.
@@ -31,7 +31,7 @@ type InitializeRequest struct {
 	ClientInfo         *Implementation    `json:"clientInfo,omitempty"`
 }
 
-// ClientCapabilities: the bridge offers no file system or terminal
+// ClientCapabilities: the client offers no file system or terminal
 // capability, so the agent uses its own tools in the sandbox.
 type ClientCapabilities struct {
 	FS       FileSystemCapability `json:"fs"`
@@ -148,16 +148,21 @@ type Mode struct {
 	Description string
 }
 
-// ContentBlock is an ACP content block that the bridge sends.
+// ContentBlock is an ACP content block that the client sends.
 type ContentBlock struct {
 	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Text string `json:"text"`
 }
 
 // PromptRequest is the params of `session/prompt`.
 type PromptRequest struct {
 	SessionID string         `json:"sessionId"`
 	Prompt    []ContentBlock `json:"prompt"`
+}
+
+// TextPrompt builds one turn with a single text block.
+func TextPrompt(sessionID, text string) PromptRequest {
+	return PromptRequest{SessionID: sessionID, Prompt: []ContentBlock{{Type: "text", Text: text}}}
 }
 
 // PromptResponse is the result of `session/prompt`.

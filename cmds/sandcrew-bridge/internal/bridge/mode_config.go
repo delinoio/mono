@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
-	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
+	byoa "github.com/delinoio/mono/oss/byoa/acp"
+	acp "github.com/delinoio/mono/oss/byoa/acp/wire"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
 
@@ -133,7 +133,7 @@ func (b *Bridge) applyPermissionMode(mode sandcrewv1.PermissionMode, keepOnRejec
 		}
 		slices.Sort(ids)
 		for _, requestID := range ids {
-			if optionID, ok := allowOption(b.pending[requestID].options); ok {
+			if optionID, ok := byoa.Approval(b.pending[requestID].options); ok {
 				b.resolveLocked(requestID, acp.PermissionOutcome{Outcome: acp.OutcomeSelected, OptionID: optionID}, true)
 			}
 		}
@@ -182,7 +182,7 @@ func (b *Bridge) setConfigOption(ctx context.Context, configID string, value any
 	}
 	options, err := normalize.ConfigOptions(raws)
 	if err != nil {
-		return agent.ErrMalformedConfigOptionsReply
+		return acp.ErrMalformedConfigOptionsReply
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -256,7 +256,7 @@ func (b *Bridge) optionChangeError(err error, rejection string, atStart bool) op
 		b.logger.Error("the agent ended during the start configuration", "error", err)
 		return optionAdapterLost
 	}
-	if errors.Is(err, agent.ErrMalformedConfigOptionsReply) {
+	if errors.Is(err, acp.ErrMalformedConfigOptionsReply) {
 		b.ProtocolError(err)
 		return optionContinue
 	}

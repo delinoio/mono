@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package acp is the client side of the Agent Client Protocol (ACP): a
+// Package wire is the client side of the Agent Client Protocol (ACP): a
 // JSON-RPC 2.0 connection over newline-delimited JSON on the stdio of the
-// agent process, and the ACP messages that the bridge uses. See
+// agent process, and the ACP messages for a session. See
 // https://agentclientprotocol.com/protocol/schema.
-package acp
+package wire
 
 import (
 	"bufio"
