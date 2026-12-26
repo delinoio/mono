@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from "react";
 
+export { canReadLogtoSession } from "./session-storage.ts";
 export {
   logtoSignInSessionState,
   SignInSessionState,

@@ -2,7 +2,7 @@
 
 ## Scope
 
-`packages/delino-auth/` coordinates initial sign-in and the return from shared sign-out in Delino web apps, reads the pending sign-in session on the callback route, and classifies failed access token refreshes.
+`packages/delino-auth/` coordinates initial sign-in and the return from shared sign-out in Delino web apps, reads the pending sign-in session on the callback route, checks that the stored session can be read, and classifies failed access token refreshes.
 
 ## Runtime and Language
 
@@ -20,13 +20,15 @@ Call `useSignInOnEntry` in the app's persistent route component. The app selects
 
 `logtoSignInSessionState` tells a callback page, before it mounts the SDK hook, whether the stored Logto sign-in session in `sessionStorage` names this address (`Pending`), does not (`None`) or cannot be read (`Invalid`). It applies the rules of `@logto/client` 3.2.x: the current key `logto:<appId>:<session key name>`, else the legacy key `logto:<appId>`; a missing or empty value is `None`; a value that is not an object with string `redirectUri`, `codeVerifier` and `state` fields, a denied or missing `sessionStorage` and a throwing read are `Invalid`. The app passes the session key name (`PersistKey.SignInSession` of the SDK). [OwnSand](apps-ownsand-console-foundation.md), [SandRun](apps-sandrun-console-foundation.md), [SandCrew](apps-sandcrew-console-foundation.md), [Gateway Cloud](apps-delino-gateway-cloud-foundation.md) and [SandFlow](apps-sandflow-console.md) use it. [Accounts](apps-accounts-foundation.md) treats an empty stored value as unreadable, so it keeps its own reader.
 
+`canReadLogtoSession` tells an app, before it mounts the SDK provider, whether the browser allows the read of the SDK's ID token (`logto:<appId>:<ID token key name>` in `localStorage`). `@logto/react` 4.1.3 leaves its provider loading when that read rejects, so the app reports that sign-in is unavailable instead. The read changes nothing, and the app passes the key name (`PersistKey.IdToken` of the SDK). Accounts, OwnSand, SandRun, SandCrew, Gateway Cloud and SandFlow use it. Remove the check when the SDK handles denied storage.
+
 An app's `getAccessToken` rejects with `TokenRefreshError` when a refresh failed for a transient reason, so the app can keep the session and retry. `isTransientTokenError` decides this from the Logto SDK error of the refresh. A network failure (`TypeError`), a request abort or timeout, a rate limit (HTTP 429) and a server error (HTTP 500–599) are transient. Anything else, including a missing refresh token and an OAuth rejection such as `invalid_grant`, is not. For a `LogtoRequestError` or `LogtoError`, the HTTP status of the response in `cause` decides whatever the body says; the pinned `@logto/client` patch keeps that response in a `LogtoError`. `responseStatus` reads that status.
 
 [OwnSand](apps-ownsand-console-foundation.md), [SandRun](apps-sandrun-console-foundation.md), [SandCrew](apps-sandcrew-console-foundation.md) and [Gateway Cloud](apps-delino-gateway-cloud-foundation.md) use `isTransientTokenError`. [Accounts](apps-accounts-foundation.md) also treats a request timeout (HTTP 408) as transient, so it keeps its own classifier and uses only `TokenRefreshError` and `responseStatus`.
 
 ## Storage
 
-For the automatic sign-in check, the tab's `sessionStorage` holds only a flag named `delino.sign-out-return`. The callback reader only reads the SDK's session record and writes nothing. If the browser denies access, leave sign-in to the user. The marker never blocks sign-out.
+For the automatic sign-in check, the tab's `sessionStorage` holds only a flag named `delino.sign-out-return`. The callback reader only reads the SDK's session record and writes nothing. The session read check reads the SDK's ID token key in `localStorage` and writes nothing. If the browser denies access, leave sign-in to the user. The marker never blocks sign-out.
 
 ## Security
 
@@ -38,11 +40,11 @@ The package emits no logs. Apps keep their existing error reporting and never lo
 
 ## Build and Test
 
-Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape and each token refresh error shape.
+Run `pnpm exec turbo run typecheck test --filter=delino-auth`. Test session restoration, repeated renders, excluded routes, storage failures, sign-out returns, each stored sign-in session shape, a denied session read and each token refresh error shape.
 
 ## Dependencies and Integrations
 
-React is a peer dependency. The apps supply their own Logto actions. The package does not import the Logto SDK; it matches the SDK errors by their documented names, and the app passes the SDK's session key name to the callback reader.
+React is a peer dependency. The apps supply their own Logto actions. The package does not import the Logto SDK; it matches the SDK errors by their documented names, and the app passes the SDK's session key name to the callback reader and its ID token key name to the session read check.
 
 ## Change Triggers
 
