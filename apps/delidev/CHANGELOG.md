@@ -1,5 +1,14 @@
 # @apps/delidev
 
+## 0.2.1
+
+### Patch Changes
+
+- 48be7d4: Move the `byoa` command, the BYOA npm packages and the Tauri plugin to the repository directories for their kind. The names of the packages, the command, the crate and the release files stay the same.
+- 442cb6d: Update the embedded Chromium from version 154 to 156. The Linux packages also depend on GTK 3 in addition to GTK 4.
+- be605f7: Make the text of the app easier to read in every language.
+- 1738427: Fail mobile init in a Git checkout when a required launcher icon source is on disk but Git does not track it.
+
 ## 0.2.0
 
 ### Minor Changes

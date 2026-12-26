@@ -1,6 +1,6 @@
 {
   "name": "@apps/delidev",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -13,7 +13,7 @@
     "dev": "rsbuild dev",
     "preview": "rsbuild preview",
     "tauri": "node tauri.mjs",
-    "test": "delino-i18n check && node --test tauri.test.mjs byoa-sidecar.test.mjs && rstest run",
+    "test": "delino-i18n check && node --test tauri.test.mjs byoa-sidecar.test.mjs third-party-licenses.test.mjs && rstest run",
     "typecheck": "tsc --noEmit",
     "i18n:check": "delino-i18n check",
     "i18n:translate": "delino-i18n translate"

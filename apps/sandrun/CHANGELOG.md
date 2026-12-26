@@ -1,5 +1,32 @@
 # @apps/sandrun
 
+## 0.3.1
+
+### Patch Changes
+
+- df04f6d: Accept a Devin outpost name of only U+FEFF in the SandRun console mock and keep it unchanged, as the SandRun API does.
+- 0a662c3: Close the member removal and Leave organization confirmations without a request when the caller's latest role no longer permits the action, also before the page shows the new role.
+- 4f3180b: Count the runners that wait for work in the Overview warm runner number, as the Runners page does.
+- 03594e9: Make the text of the SandRun console easier to read in all eight languages.
+- 5dd49a8: Reject a request page token with a malformed request ID in the SandRun console mock, as the SandRun API does.
+- 4bba830: Show a field error for a runner profile duration edit that contains a fraction of a millisecond, also when the number rounds to the saved duration.
+- f264831: Show the not-found page for a SandRun console path with an empty organization ID segment, such as `/orgs//requests`, instead of loading the section name as an organization.
+- 729539f: Confirm an invitation acceptance whose database commit reply was lost, and refresh the organization list in the console after a failed acceptance.
+- 13c7279: State in Settings that the dev session limit per user also counts paused sessions.
+- 992e3b6: Call runners "executores" in the Brazilian Portuguese warnings for organization deletion.
+- Updated dependencies [f146801]
+- Updated dependencies [52f0aab]
+- Updated dependencies [a5d347b]
+- Updated dependencies [8b0d814]
+- Updated dependencies [1743a24]
+- Updated dependencies [20ff96b]
+- Updated dependencies [0954341]
+- Updated dependencies [e6885d5]
+- Updated dependencies [f28f1a9]
+- Updated dependencies [888ac73]
+  - delino-i18n@0.1.5
+  - sandrun-sdk@0.1.1
+
 ## 0.3.0
 
 ### Minor Changes

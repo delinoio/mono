@@ -1,5 +1,21 @@
 # @servers/accounts-api
 
+## 0.3.0
+
+### Minor Changes
+
+- 1c7f7f2: Replace Paddle with Polar as the payment provider. Before the deployment, configure the Polar organization as the server contract describes and set `POLAR_ENVIRONMENT`, `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET`, `POLAR_SUBSCRIPTION_PRODUCT_ID` and `POLAR_TOP_UP_PRODUCT_ID`. The server does not start without them and no longer reads the `PADDLE_*` settings. The migration ends all Paddle subscriptions and keeps the credit, so start a new subscription for each billing account. Top-ups can now ask the customer to authenticate the payment, and stop while a payment is disputed.
+
+### Patch Changes
+
+- 3527d19: Read the access check and the ledger page of `ListLedgerEntries` from one database snapshot. Before, a request that overlapped the deletion of a billing account could return the entries of the deletion with the access of the live account.
+- 0cdc6b8: A refund or chargeback of a payment that matched a billing account only through checkout metadata now removes only the unused credit of that payment. It no longer takes other credit and no longer creates debt.
+- 12d5c19: Improve the wording of billing account invitation and notification emails.
+- b45e809: Read the answer to a top-up charge during the complete 20-second deadline. Before, the server stopped after 15 seconds and reported a slower charge as unconfirmed until the payment webhook arrived.
+- 0ba8b19: Do not count a Resend response with invalid UTF-8 as acceptance of an email.
+- f758b5c: Log the failures of a subscription cancellation reconciliation run when a server shutdown interrupts it. Before, the shutdown could hide a failure that had already occurred.
+- b8bc29b: Return the new billing account when the server confirms that it was saved, even if the confirming database transaction then fails to close. Before, the request failed and a retry could create a second account with the same name.
+
 ## 0.2.5
 
 ### Patch Changes

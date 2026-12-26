@@ -34,8 +34,32 @@ func Open(ctx context.Context, url string) (*DB, error) {
 	return &DB{Pool: pool}, nil
 }
 func (d *DB) Close() { d.Pool.Close() }
+
+// commitTimeout bounds a commit that no longer follows its caller.
+const commitTimeout = 5 * time.Second
+
+// InTx runs fn in one transaction. A canceled ctx rolls the transaction back
+// until the commit starts, but does not interrupt the commit. PostgreSQL can
+// apply a commit whose reply the client stopped reading, and the caller would
+// then skip the log record, the metrics and the notifications that follow it.
+// The change notification of a commit can cancel its own caller: the worker
+// stops the collector as soon as it reads the ended session.
 func (d *DB) InTx(ctx context.Context, fn func(pgx.Tx) error) error {
-	return pgx.BeginFunc(ctx, d.Pool, fn)
+	tx, err := d.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	// After a commit this returns pgx.ErrTxClosed and changes nothing.
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	commit, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
+	defer cancel()
+	return tx.Commit(commit)
 }
 
 func (d *DB) Migrate(ctx context.Context) error {

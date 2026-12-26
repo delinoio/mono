@@ -4,3 +4,8 @@
 /gen/.delidev-pending-icons-*
 # The byoa sidecar that the Tauri wrapper builds.
 /binaries
+# The third-party license files that the Tauri wrapper generates, and the copies
+# that a mobile build puts into the host projects.
+/licenses
+/gen/android/app/src/main/assets/licenses
+/gen/apple/assets

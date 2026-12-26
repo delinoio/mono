@@ -96,6 +96,9 @@ jobs:
             app="target/$target/release/bundle/macos/DeliDev.app"
             lipo -archs "$app/Contents/MacOS/delidev"
             test -f "$app/Contents/Resources/cef/LICENSE.txt"
+            for file in npm/LICENSES.txt rust/LICENSES.txt rust/STANDARD-LIBRARY.html; do
+              test -s "$app/Contents/Resources/licenses/$file"
+            done
           done
       - name: Collect the build output
         run: |
@@ -174,6 +177,11 @@ jobs:
           set -euo pipefail
           pnpm --filter @apps/delidev tauri build --ci --bundles nsis
           ls -l target/release/bundle/nsis/*-setup.exe
+          # 7-Zip lists the files of the installer with backslashes.
+          files="$(7z l target/release/bundle/nsis/*-setup.exe)"
+          for file in npm/LICENSES.txt rust/LICENSES.txt rust/STANDARD-LIBRARY.html; do
+            grep -F "licenses/$file" <<< "${files//\\//}"
+          done
       - name: Collect the build output
         shell: bash
         run: |
@@ -256,6 +264,10 @@ jobs:
         run: |
           set -euo pipefail
           pnpm --filter @apps/delidev tauri build --ci --bundles deb,rpm
+          files="$(dpkg-deb --contents target/release/bundle/deb/*.deb)"
+          for file in npm/LICENSES.txt rust/LICENSES.txt rust/STANDARD-LIBRARY.html; do
+            grep -F "/licenses/$file" <<< "$files"
+          done
           # The Tauri CLI downloads its AppImage script with one request, so one
           # server error of raw.githubusercontent.com fails the bundle. Repeat
           # only the bundle of the compiled app, and only for a 5xx status.
@@ -354,7 +366,12 @@ jobs:
         run: |
           set -euo pipefail
           pnpm --filter @apps/delidev tauri android build --ci --aab
-          ls -l apps/delidev/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
+          bundle=apps/delidev/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
+          ls -l "$bundle"
+          files="$(unzip -l "$bundle")"
+          for file in npm/LICENSES.txt rust/LICENSES.txt rust/STANDARD-LIBRARY.html; do
+            grep -F "base/assets/licenses/$file" <<< "$files"
+          done
       - name: Check that the build changed no committed project file
         run: git diff --exit-code
       - name: Collect the build output
@@ -426,7 +443,10 @@ jobs:
         run: |
           set -euo pipefail
           pnpm --filter @apps/delidev tauri ios build --ci --archive-only --no-sign
-          ls -d apps/delidev/src-tauri/gen/apple/build/delidev_iOS.xcarchive/Products/Applications/DeliDev.app
+          app=apps/delidev/src-tauri/gen/apple/build/delidev_iOS.xcarchive/Products/Applications/DeliDev.app
+          for file in npm/LICENSES.txt rust/LICENSES.txt rust/STANDARD-LIBRARY.html; do
+            ls -l "$app/assets/licenses/$file"
+          done
       - name: Check that the build changed no committed project file
         run: git diff --exit-code
       - name: Collect the build output

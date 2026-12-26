@@ -1,5 +1,30 @@
 # @apps/gateway
 
+## 0.4.1
+
+### Patch Changes
+
+- 8f9ada9: Keep the console text in one catalog and show the names of the usage dimensions consistently.
+- 350f74d: Count usage records with an unknown basis as unsettled in the console Usage Requests caption instead of showing "All settled".
+- 50078e8: On the Policies page, show only the policy of the selected virtual key when you change the selection quickly.
+- cc8825f: List held Hybrid deliveries on the Access page of the console, each with its own **Retry delivery** button.
+- c42fb87: Make the console text easier to read in every language.
+- 88e03b8: Refresh the revision history on the Configuration page after you apply a configuration or roll back.
+- 6e38963: Remove a revoked session from the Active sessions list on the console Access page without a manual refresh.
+- 43f3814: Show the earliest scheduled key rotation as the next one on the console Virtual keys page, also when the times have different UTC offsets or fraction widths.
+- e534c57: Show only the error when the console cannot load the revision history or your sessions, not a message that none exist.
+- f323b2f: Show the console in Korean, Japanese, Simplified Chinese, Spanish, French, German or Brazilian Portuguese. The console starts in the language of the browser. Select another language in the top bar.
+- Updated dependencies [f146801]
+- Updated dependencies [52f0aab]
+- Updated dependencies [a5d347b]
+- Updated dependencies [8b0d814]
+- Updated dependencies [1743a24]
+- Updated dependencies [20ff96b]
+- Updated dependencies [0954341]
+- Updated dependencies [e6885d5]
+- Updated dependencies [f28f1a9]
+  - delino-i18n@0.1.5
+
 ## 0.4.0
 
 ### Minor Changes

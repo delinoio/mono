@@ -1,5 +1,11 @@
 # @delino/sandcrew-protos
 
+## 0.0.3
+
+### Patch Changes
+
+- 6d7abd0: Adding a session secret no longer replaces an existing secret with the same name when the settings page shows an older list. The console now reports that the name is in use.
+
 ## 0.0.2
 
 ### Patch Changes
