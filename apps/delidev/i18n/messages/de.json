@@ -123,5 +123,18 @@
   "nav.inbox": "Posteingang",
   "inbox.empty": "Keine Sitzung erfordert Ihre Eingabe.",
   "console.open": "{product} im Browser öffnen",
-  "auth.verify": "Bestätigen Sie diesen Code im Browser."
+  "auth.verify": "Bestätigen Sie diesen Code im Browser.",
+  "nav.group.workspace": "Arbeitsbereich",
+  "nav.group.preferences": "Einstellungen",
+  "shell.organization": "Organisation",
+  "sessions.kpi.active": "Aktive Sitzungen",
+  "sessions.kpi.paused": "Pausierte Sitzungen",
+  "sessions.kpi.ended": "Beendete Sitzungen",
+  "requests.kpi.queued": "Eingereihte Anfragen",
+  "requests.kpi.running": "Laufende Anfragen",
+  "requests.kpi.failed": "Fehlgeschlagene Anfragen",
+  "requests.kpi.ended": "Beendete Anfragen",
+  "devices.kpi.online": "Online-Geräte",
+  "sandboxes.kpi.running": "Laufende Sandboxes",
+  "sandboxes.kpi.paused": "Pausierte Sandboxes"
 }

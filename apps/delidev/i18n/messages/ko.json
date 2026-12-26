@@ -123,5 +123,18 @@
   "nav.inbox": "받은 편지함",
   "inbox.empty": "응답이 필요한 세션이 없습니다.",
   "console.open": "브라우저에서 {product} 열기",
-  "auth.verify": "브라우저에서 이 코드를 확인하세요."
+  "auth.verify": "브라우저에서 이 코드를 확인하세요.",
+  "nav.group.workspace": "워크스페이스",
+  "nav.group.preferences": "환경설정",
+  "shell.organization": "조직",
+  "sessions.kpi.active": "활성 세션",
+  "sessions.kpi.paused": "일시 중지된 세션",
+  "sessions.kpi.ended": "종료된 세션",
+  "requests.kpi.queued": "대기 중 요청",
+  "requests.kpi.running": "실행 중 요청",
+  "requests.kpi.failed": "실패한 요청",
+  "requests.kpi.ended": "종료된 요청",
+  "devices.kpi.online": "온라인 기기",
+  "sandboxes.kpi.running": "실행 중인 샌드박스",
+  "sandboxes.kpi.paused": "일시 중지된 샌드박스"
 }

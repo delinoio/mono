@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Banner, BannerVariant } from "delino-ui/banner";
 import { Button } from "delino-ui/button";
+import { PageHeader } from "delino-ui/page-header";
 import { Component, type ReactNode } from "react";
 import { useI18n } from "../i18n.ts";
 import { hrefOf, Link } from "../router.tsx";
 import { reportError } from "../telemetry.ts";
-import { Screen } from "./screen.tsx";
 
 /** Keeps the navigation when a screen has a defect. */
 export class ErrorBoundary extends Component<
@@ -39,16 +40,29 @@ export class ErrorBoundary extends Component<
 function CrashedScreen() {
   const { t } = useI18n();
   return (
-    <Screen title={t("app.crashed")}>
-      <p role="alert">{t("app.crashedText")}</p>
-      <div className="buttons">
-        <Button onClick={() => window.location.reload()}>
-          {t("app.reload")}
-        </Button>
-        <Link to={hrefOf()} className="text-link">
-          {t("home.title")}
-        </Link>
-      </div>
-    </Screen>
+    <div className="section-stack">
+      <PageHeader title={t("app.crashed")} />
+      <Banner
+        variant={BannerVariant.Danger}
+        role="alert"
+        actions={
+          <>
+            <Button onClick={() => window.location.reload()}>
+              {t("app.reload")}
+            </Button>
+            <Link
+              to={hrefOf()}
+              className="dui-button"
+              data-variant="secondary"
+              data-size="medium"
+            >
+              {t("home.title")}
+            </Link>
+          </>
+        }
+      >
+        {t("app.crashedText")}
+      </Banner>
+    </div>
   );
 }
