@@ -638,6 +638,8 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
+  cmds/byoa: {}
+
   cmds/delino-gateway: {}
 
   cmds/ownsand: {}
@@ -647,8 +649,6 @@ importers:
   cmds/sandcrew-bridge: {}
 
   cmds/sandrun: {}
-
-  oss/byoa/cmd/byoa: {}
 
   oss/byoa/react:
     dependencies:

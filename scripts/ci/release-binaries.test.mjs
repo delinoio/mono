@@ -3792,26 +3792,10 @@ test("malformed plans and arguments fail", { skip }, async (t) => {
   });
 });
 
-test("build accepts the byoa command outside cmds/", { skip }, (t) => {
+test("build rejects a command outside cmds/", { skip }, (t) => {
   const f = fixture(t);
-  const byoa = {
-    ...cli,
-    name: "byoa",
-    dir: "oss/byoa/cmd/byoa",
-    binary: "byoa",
-    licenseFiles: ["oss/byoa/LICENSE", "oss/byoa/NOTICE"],
-  };
-  const out = join(f.dir, "out");
-  let result = f.run(["build", "cross", out], {}, [byoa]);
-  assert.equal(result.status, 0, result.stderr);
-  assert.ok(
-    loggedArgs(result, "go", "build").some(
-      (args) => args.at(-1) === "./oss/byoa/cmd/byoa",
-    ),
-    result.log,
-  );
-  result = f.run(["build", "cross", out], {}, [
-    { ...byoa, dir: "oss/byoa/cmd/other" },
+  const result = f.run(["build", "cross", join(f.dir, "out")], {}, [
+    { ...cli, dir: "oss/tool/cmd/tool" },
   ]);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /BINARIES is not a nonempty list/);

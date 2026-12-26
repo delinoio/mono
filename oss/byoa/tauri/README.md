@@ -1,6 +1,6 @@
 # @delino/byoa-tauri
 
-Connects a Tauri 3 application to the `byoa` command of [BYOA by Delino](https://github.com/delinoio/mono/tree/main/oss/byoa). BYOA ("Bring Your Own Agent") lets an application run a coding agent with its user's login.
+Connects a Tauri 3 application to the `byoa` command of [BYOA by Delino](https://github.com/delinoio/mono/tree/main/cmds/byoa). BYOA ("Bring Your Own Agent") lets an application run a coding agent with its user's login.
 
 ```ts
 import { createTauriTransport } from "@delino/byoa-tauri";

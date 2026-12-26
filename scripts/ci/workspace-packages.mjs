@@ -23,8 +23,8 @@ export const workspaceRoots = ["apps", "packages", "protos/delino", "servers"];
 // contract). Gateway also has workspace checks for the full source tree.
 // plan.test.mjs checks that they declare no scripts.
 export const releaseOnlyPackageDirs = [
-  "oss/byoa/cmd/byoa",
   "cmds/delino-gateway",
+  "cmds/byoa",
   "cmds/ownsand",
   "cmds/ownsand-agent",
   "cmds/sandrun",

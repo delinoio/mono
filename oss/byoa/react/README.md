@@ -1,6 +1,6 @@
 # @delino/byoa-react
 
-React hooks and components for [BYOA by Delino](https://github.com/delinoio/mono/tree/main/oss/byoa). BYOA ("Bring Your Own Agent") lets an application run a coding agent with its user's login.
+React hooks and components for [BYOA by Delino](https://github.com/delinoio/mono/tree/main/cmds/byoa). BYOA ("Bring Your Own Agent") lets an application run a coding agent with its user's login.
 
 ```sh
 npm install @delino/byoa-react @delino/byoa-tauri

@@ -218,7 +218,7 @@ test("the self-hosted release covers the whole Gateway", () => {
 });
 
 test("the byoa release covers the Go code of BYOA only", () => {
-  const byoa = { dir: "oss/byoa/cmd/byoa", name: "byoa" };
+  const byoa = { dir: "cmds/byoa", name: "byoa" };
   const problems = (path) =>
     kinds(
       coverageProblems({
@@ -228,8 +228,8 @@ test("the byoa release covers the Go code of BYOA only", () => {
       }),
     );
   for (const path of [
-    "oss/byoa/cmd/byoa/main.go",
-    "oss/byoa/cmd/byoa/package.json",
+    "cmds/byoa/main.go",
+    "cmds/byoa/package.json",
     "go/byoa/agent/find.go",
     "go/byoa/serve/server.go",
   ]) {

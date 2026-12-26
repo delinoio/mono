@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/cmds/byoa/internal/version"
 	"github.com/delinoio/mono/go/byoa/agent"
 	"github.com/delinoio/mono/go/byoa/byoatest"
-	"github.com/delinoio/mono/oss/byoa/cmd/byoa/internal/version"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
 

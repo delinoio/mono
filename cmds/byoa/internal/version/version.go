@@ -4,5 +4,5 @@
 package version
 
 // Version is the version of byoa. Release builds set it with
-// -ldflags "-X github.com/delinoio/mono/oss/byoa/cmd/byoa/internal/version.Version=<version>".
+// -ldflags "-X github.com/delinoio/mono/cmds/byoa/internal/version.Version=<version>".
 var Version = "0.0.0-dev"

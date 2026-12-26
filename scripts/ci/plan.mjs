@@ -458,7 +458,7 @@ export function isDelidevBuildInput(path) {
     // The Go packages and the generated protocol of the `byoa` command.
     (/^(?:go\/byoa|internal|protos\/delino\/byoa\/v1)\/.+\.go$/.test(path) &&
       !path.endsWith("_test.go")) ||
-    (/^(?:apps\/delidev|oss\/byoa)\//.test(path) &&
+    (/^(?:apps\/delidev|cmds\/byoa|oss\/byoa)\//.test(path) &&
       !/\.md$|\.test\.mjs$|_test\.go$/.test(path) &&
       // The npm packages are not part of the app.
       !/^oss\/byoa\/(?:react|tauri)\//.test(path))

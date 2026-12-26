@@ -4,7 +4,7 @@
 
 This contract owns the component `byoa-command` of [`byoa`](project-byoa.md) (Apache-2.0):
 
-- `oss/byoa/cmd/byoa/`: the command `byoa`.
+- `cmds/byoa/`: the command `byoa`.
 - `go/byoa/serve/`: the server of the [protocol](protos-byoa-contract.md) and the policy of the host application.
 - `go/byoa/agent/`: the `Driver` interface, `Execution`, the search for programs, processes, the shared connection pool and JSON-RPC.
 - `go/byoa/codex/`, `go/byoa/claude/` and `go/byoa/acp/`: the drivers.
@@ -118,15 +118,15 @@ The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the
 
 ## Build and Test
 
-- `go test -race ./go/byoa/... ./oss/byoa/...` runs all tests. The test binaries act as fake agents, so the tests need no installed agent, login or network.
+- `go test -race ./go/byoa/... ./cmds/byoa/...` runs all tests. The test binaries act as fake agents, so the tests need no installed agent, login or network.
 - Before a change of a driver or of a minimum version, check the real agent through `byoa serve --stdio`: a rejected, a permitted and an automatic action, a cancellation, a continued session, an unknown session and an unknown model. Record the agent versions in the pull request. CI does not do this check, because it needs the login of a user.
 
 ## Release
 
-- `oss/byoa/cmd/byoa/package.json` is the release-only workspace package `byoa`. A changeset that names `byoa` selects the command for the [deployment workflow](repository-workflow-contract.md#binary-releases), which publishes the GitHub Release `byoa@<version>`.
+- `cmds/byoa/package.json` is the release-only workspace package `byoa`. A changeset that names `byoa` selects the command for the [deployment workflow](repository-workflow-contract.md#binary-releases), which publishes the GitHub Release `byoa@<version>`.
 - The release has the bare executables `byoa-<GOOS>-<GOARCH>` (`.exe` for Windows) for Linux, macOS and Windows on `amd64` and `arm64`, `LICENSE`, `NOTICE`, `GO-LICENSE`, `THIRD-PARTY-LICENSES.txt` and `SHA256SUMS`. The workflow signs and notarizes the macOS executables. The Windows executables have no signature.
 - The release uses the credentials of the `releases` environment and needs no other secret.
-- The build sets the version in `oss/byoa/cmd/byoa/internal/version`. It fails when `byoa version` prints anything else.
+- The build sets the version in `cmds/byoa/internal/version`. It fails when `byoa version` prints anything else.
 - An application that contains `byoa` must also ship these license files.
 - The first release ends the draft state of the [protocol](protos-byoa-contract.md#scope).
 
@@ -140,7 +140,7 @@ The ACP driver and [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) use the
 
 - Update the [project index](project-byoa.md) when an agent, a login or the security boundary changes.
 - Update the [protocol contract](protos-byoa-contract.md) in the same change as a message.
-- Update `oss/byoa/README.md` when a command, a flag or a minimum version changes.
+- Update `cmds/byoa/README.md` when a command, a flag or a minimum version changes.
 
 ## References
 

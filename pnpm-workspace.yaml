@@ -5,8 +5,8 @@ packages:
   - servers/*
   # Release-only Go command packages. Their manifests declare no tasks and
   # exist so that Changesets versions them (docs/repository-workflow-contract.md).
-  - oss/byoa/cmd/byoa
   - cmds/delino-gateway
+  - cmds/byoa
   - cmds/ownsand
   - cmds/ownsand-agent
   - cmds/sandrun
