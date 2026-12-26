@@ -28,7 +28,7 @@ describe("agent integration replacement retry", () => {
     const name = dialog.getByLabel("Name");
     const environmentKey = dialog.getByLabel("Environment key");
     const webhookSecret = dialog.getByLabel("Webhook secret");
-    const error = "Enter the replacement again before saving.";
+    const error = "Enter the new value again before saving.";
     const updates = () =>
       browser.evaluate(() => window.sandrunCredentialReentry!.updates);
 

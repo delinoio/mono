@@ -2247,7 +2247,7 @@ describe("overlapping role changes", () => {
       );
     });
     await waitFor(() => expect(success).toHaveBeenCalledTimes(2));
-    expect(success).toHaveBeenLastCalledWith("The role is changed.");
+    expect(success).toHaveBeenLastCalledWith("Role changed.");
   });
 
   test("re-enables the row after a failed change", async () => {
@@ -4314,7 +4314,7 @@ describe("integrations", () => {
       expect(calls).toHaveLength(1);
       expect(dialog.isConnected).toBe(true);
       expect(
-        form.getAllByText("Enter the replacement again before saving."),
+        form.getAllByText("Enter the new value again before saving."),
       ).toHaveLength(2);
 
       await type(environmentKey, "synthetic-retry-environment");
@@ -4363,7 +4363,7 @@ describe("integrations", () => {
     );
     expect(form.queryByRole("alert")).toBeNull();
     expect(
-      form.queryByText("Enter the replacement again before saving."),
+      form.queryByText("Enter the new value again before saving."),
     ).toBeNull();
     await click(form.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(second.isConnected).toBe(false));
@@ -4834,7 +4834,7 @@ describe("GitHub setup callback", () => {
     });
   const refreshNotice = /The last refresh failed/;
   const eligibilityNotice = /Only an owner or admin/;
-  const restartNotice = /The installation link is single-use/;
+  const restartNotice = /The installation link works only once/;
 
   async function chooseOrganization(name: string) {
     await screen.findByRole("combobox", { name: "SandRun organization" });
@@ -5695,7 +5695,7 @@ describe("GitHub setup callback", () => {
     expect(message.closest('[role="alert"]')).toBeTruthy();
     expect(
       screen.getByText(
-        /The installation link is single-use. Start the installation again/,
+        /The installation link works only once. Start the installation again/,
       ),
     ).toBeTruthy();
     expect(window.location.pathname).toBe("/github/setup");
@@ -5729,7 +5729,7 @@ describe("GitHub setup callback", () => {
 
       expect(
         await screen.findByText(
-          /Start the installation again from the integrations/,
+          /Start the installation again from your organization/,
         ),
       ).toBeTruthy();
       expect(window.location.pathname).toBe("/github/setup");
@@ -6401,7 +6401,7 @@ describe("runner profiles", () => {
     const form = within(dialog);
     expect(
       form.getByText(
-        "Windows is not available yet: Windows guests cannot use the outbound networking that SandRun requires.",
+        "Windows is not available yet because Windows guests cannot use the outbound networking that SandRun requires.",
       ),
     ).toBeTruthy();
     await click(form.getByRole("combobox", { name: "Guest OS" }));
@@ -7164,7 +7164,7 @@ describe("runner profiles", () => {
       });
       const invalid = "Enter a valid UUID v7 for the template ID.";
       for (const [value, message] of [
-        ["   ", "Enter the ID of an OwnSand template of this guest OS."],
+        ["   ", "Enter the ID of an OwnSand template for this guest OS."],
         ["not-a-uuid", invalid],
         ["0193a000-0000-4000-8000-0000000000c9", invalid],
         ["0193a000-0000-7000-4000-0000000000c9", invalid],
@@ -7576,7 +7576,7 @@ describe("runner profiles", () => {
     await type(path, `/home/${"a".repeat(250)}`);
     await click(save);
     expect(
-      form.getByText(/^Use a final workspace path component of at most 191/),
+      form.getByText(/^Limit the last component of the workspace path to 191/),
     ).toBeTruthy();
     expect(path.getAttribute("aria-invalid")).toBe("true");
     expect(creates).toHaveLength(0);
@@ -8267,7 +8267,7 @@ describe("setup guidance", () => {
       ).toBeNull();
       if (route === "/runners") {
         expect(
-          await screen.findByText(/Runners start for waiting requests/),
+          await screen.findByText(/Runners start to handle waiting requests/),
         ).toBeTruthy();
         expect(screen.queryByRole("link", { name: "Link OwnSand" })).toBeNull();
       }
@@ -8434,7 +8434,7 @@ describe("setup guidance", () => {
         ).toBeNull();
         await click(screen.getByRole("link", { name: "Runners" }));
         expect(
-          await screen.findByText(/Runners start for waiting requests/),
+          await screen.findByText(/Runners start to handle waiting requests/),
         ).toBeTruthy();
       }
     },
@@ -8501,7 +8501,7 @@ describe("setup guidance", () => {
       );
       await click(screen.getByRole("link", { name: "Runners" }));
       expect(
-        await screen.findByText(/Runners start for waiting requests/),
+        await screen.findByText(/Runners start to handle waiting requests/),
       ).toBeTruthy();
       expect(screen.queryByRole("link", { name: step })).toBeNull();
 
@@ -9105,7 +9105,7 @@ describe("work", () => {
     const table = await screen.findByRole("table", { name: "Requests" });
     expect(
       screen.getByText(
-        "Each request is one GitHub Actions job, agent session or dev session. Active requests appear by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
+        "Each request is one GitHub Actions job, agent session or dev session. Active requests are sorted by priority, highest first, then by queue time, oldest first. When shown, ended requests follow, most recently ended first.",
       ),
     ).toBeTruthy();
     const requestIds = (table: HTMLElement) =>
@@ -11317,7 +11317,7 @@ describe("failed query refreshes", () => {
     test.each([
       [
         Code.NotFound,
-        "It was not found, or you no longer have access to it.",
+        "This item was not found, or you no longer have access to it.",
         retry,
       ],
       [Code.PermissionDenied, "You do not have permission to do this.", retry],
@@ -11457,7 +11457,10 @@ describe("failed query refreshes", () => {
   });
 
   for (const [code, message] of [
-    [Code.NotFound, "It was not found, or you no longer have access to it."],
+    [
+      Code.NotFound,
+      "This item was not found, or you no longer have access to it.",
+    ],
     [Code.PermissionDenied, "You do not have permission to do this."],
     [Code.Unauthenticated, "Your session ended. Sign in again."],
   ] as const) {
@@ -12375,7 +12378,7 @@ describe("confirmation dialog requests", () => {
       );
       expect(
         screen.queryByText(
-          "It was not found, or you no longer have access to it.",
+          "This item was not found, or you no longer have access to it.",
         ),
       ).toBeNull();
     },
@@ -12408,7 +12411,7 @@ describe("confirmation dialog requests", () => {
 
       await act(async () => calls[0].settle());
       await screen.findByText(
-        "It was not found, or you no longer have access to it.",
+        "This item was not found, or you no longer have access to it.",
       );
       expect(listReads).toHaveBeenCalledTimes(2);
       expect(window.location.pathname).toBe(requestsPath);
@@ -12753,7 +12756,7 @@ describe("invitations", () => {
   });
 
   const invalidInvitationNotice =
-    "It was not found, or you no longer have access to it.";
+    "This item was not found, or you no longer have access to it.";
   const invitationRecoveryNotice = "You may have joined the organization.";
 
   function invitationInput() {
@@ -13422,7 +13425,7 @@ describe("settings", () => {
       await screen.findByRole("button", { name: "Delete organization" }),
     );
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("Uninstall the SandRun GitHub App");
+    expect(dialog.textContent).toContain("uninstall it in GitHub yourself");
   });
 
   test("an admin changes the dev session limit; the owner actions stay hidden", async () => {
@@ -13880,7 +13883,7 @@ describe("localized copy corrections", () => {
       await settle();
 
       const invitation = await screen.findByRole("dialog", {
-        name: "Dein Einladungslink",
+        name: "Ihr Einladungslink",
       });
       expect(invitation.textContent).toContain(
         "Dieser Wert wird nur einmal angezeigt. Kopieren Sie ihn jetzt",
@@ -13912,7 +13915,7 @@ describe("localized copy corrections", () => {
       await settle();
 
       const key = await screen.findByRole("dialog", {
-        name: "Dein neuer persönlicher API-Schlüssel",
+        name: "Ihr neuer persönlicher API-Schlüssel",
       });
       expect(key.textContent).toContain(
         "Dieser Wert wird nur einmal angezeigt. Kopieren Sie ihn jetzt",
