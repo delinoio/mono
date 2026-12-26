@@ -23,18 +23,19 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	"github.com/delinoio/mono/cmds/ownsand-agent/releasemanifest"
 	"github.com/delinoio/mono/internal/semver"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-const maxManifestBytes = 1 << 20
+const maxManifestBytes = releasemanifest.MaxManifestBytes
 
 // MaxArtifactBytes is the inclusive size limit for an update executable.
 const MaxArtifactBytes = 512 << 20
 
 // MaxSignatureBytes is the inclusive size limit for the downloaded manifest
 // signature file. The release-manifest tool applies the same limit.
-const MaxSignatureBytes = 4096
+const MaxSignatureBytes = releasemanifest.MaxSignatureBytes
 
 const artifactRetryDelay = time.Second
 

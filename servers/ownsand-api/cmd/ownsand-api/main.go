@@ -30,6 +30,10 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/stun"
 )
 
+// The end-to-end harness sets this at link time so its locally built
+// agents cannot be replaced by a published version during a test.
+var useTestReleaseCatalog string
+
 // shutdownTimeout bounds the drain after a signal or listener failure. Long-lived
 // streams (the agent channel and relay connections) end with the drain.
 const shutdownTimeout = 10 * time.Second
@@ -161,8 +165,9 @@ func run() (runErr error) {
 	billingUnlinkCtx, stopBillingUnlinks := context.WithCancel(context.Background())
 	defer stopBillingUnlinks()
 	a, err := app.New(app.Options{
-		DB:     database,
-		Logger: logger,
+		DB:                database,
+		SyncAgentReleases: useTestReleaseCatalog != "1",
+		Logger:            logger,
 		Logto: auth.NewLogtoValidator(auth.LogtoConfig{
 			Issuer:   cfg.LogtoIssuer,
 			Audience: cfg.LogtoAudience,

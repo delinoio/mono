@@ -30,6 +30,7 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/objectstore"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/relay"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/releases"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/server"
 )
 
@@ -43,6 +44,10 @@ type Options struct {
 	CommandElapsed func() time.Duration
 
 	Logto api.TokenValidator
+
+	// SyncAgentReleases enables the production release host. In-process
+	// tests supply their own release rows and must not contact that host.
+	SyncAgentReleases bool
 
 	// NonceKey and NonceKeyPrevious authenticate device nonces. A nil
 	// NonceKey selects a random key for this process.
@@ -310,6 +315,13 @@ func (a *App) Run(ctx context.Context) {
 		defer wg.Done()
 		a.Billing.Run(ctx)
 	}()
+	if a.opts.SyncAgentReleases {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			releases.Run(ctx, a.opts.DB, a.opts.Logger)
+		}()
+	}
 	if !a.opts.ManualBillingEnforcement {
 		wg.Add(1)
 		go func() {

@@ -1241,17 +1241,16 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 	if err != nil {
 		return updateDecision{}, err
 	}
+	// A signed catalog refresh replaces all releases in one transaction.
+	// Read its default and both revocations in a single statement so a
+	// recovery cannot select the old default after a new revocation.
 	var def string
-	err = s.DB.Pool.QueryRow(ctx, "SELECT version FROM agent_releases WHERE host_os = $1 AND arch = $2 AND is_default", hostOS, arch).Scan(&def)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return updateDecision{}, err
-	}
-	revoked := func(v string) (bool, error) {
-		var r bool
-		err := s.DB.Pool.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM agent_releases WHERE version = $1 AND host_os = $2 AND arch = $3 AND revoked)", v, hostOS, arch).Scan(&r)
-		return r, err
-	}
-	runningRevoked, err := revoked(running)
+	var runningRevoked, pinnedRevoked bool
+	err = s.DB.Pool.QueryRow(ctx, `SELECT
+		COALESCE((SELECT version FROM agent_releases WHERE host_os = $1 AND arch = $2 AND is_default), ''),
+		EXISTS (SELECT 1 FROM agent_releases WHERE host_os = $1 AND arch = $2 AND version = $3 AND revoked),
+		EXISTS (SELECT 1 FROM agent_releases WHERE host_os = $1 AND arch = $2 AND version = $4 AND revoked)`,
+		hostOS, arch, running, policy.GetPinnedVersion()).Scan(&def, &runningRevoked, &pinnedRevoked)
 	if err != nil {
 		return updateDecision{}, err
 	}
@@ -1260,10 +1259,6 @@ func (s *Service) updateTarget(ctx context.Context, deviceID string) (updateDeci
 	}
 	switch policy.GetMode() {
 	case ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_PIN:
-		pinnedRevoked, err := revoked(policy.GetPinnedVersion())
-		if err != nil {
-			return updateDecision{}, err
-		}
 		if pinnedRevoked {
 			return updateDecision{target: def, recovery: true}, nil
 		}

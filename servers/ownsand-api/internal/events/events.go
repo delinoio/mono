@@ -47,6 +47,9 @@ const (
 	// deleted; send the delete-snapshot command to a connected device that
 	// holds a local copy.
 	KindSnapshotDeleted
+	// KindAgentReleasesChanged: all live devices must evaluate their own
+	// policy against the newly committed signed release catalog.
+	KindAgentReleasesChanged
 )
 
 // Event is one control event.

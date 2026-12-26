@@ -88,7 +88,7 @@ Status: the optional `max_ttl` and the memory-state pause are implemented. The m
 ### Licensing and code sharing
 
 - `servers/ownsand-api/`, `cmds/ownsand-agent/` and `cmds/ownsand-guest/` use `FSL-1.1-ALv2` according to the [license contract](repository-license-contract.md). The control plane, the device agent and the guest helper hold the parts that a competing sandbox service would need. Every other OwnSand path uses Apache-2.0, including the CLI (`cmds/delino/`), the SDKs and the schemas, because external users import or install them.
-- The agent, the guest helper, the CLI and the SDKs must not import code from `servers/`. The CLI, the SDKs and the schemas must not import code from `cmds/ownsand-agent/` or `cmds/ownsand-guest/`. The agent and the guest helper can import each other. They share the Logs SDK bridge in `cmds/ownsand-agent/runtimelog/`. Code that the control plane shares with them lives in `protos/delino/ownsand/v1/`, `go/ownsand/`, `go/uuidv7/` or a root [shared internal Go package](repository-workflow-contract.md#shared-internal-go-packages).
+- The agent, the guest helper, the CLI and the SDKs must not import code from `servers/`. The CLI, the SDKs and the schemas must not import code from `cmds/ownsand-agent/` or `cmds/ownsand-guest/`. The agent and the guest helper can import each other. They share the Logs SDK bridge in `cmds/ownsand-agent/runtimelog/`. The agent and the control plane share the FSL-1.1-ALv2 signed release manifest reader in `cmds/ownsand-agent/releasemanifest/`. Other code that the control plane shares with them lives in `protos/delino/ownsand/v1/`, `go/ownsand/`, `go/uuidv7/` or a root [shared internal Go package](repository-workflow-contract.md#shared-internal-go-packages).
 
 ### Billing
 
