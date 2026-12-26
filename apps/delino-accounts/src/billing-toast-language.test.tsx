@@ -114,9 +114,7 @@ describe("success text of a deferred role change", () => {
     const { held } = await startRoleChange(() => {});
     await goTo("/billing");
     await screen.findByRole("link", { name: /Acme Robotics/ });
-    expect(await newToastTitles(held.release)).toEqual([
-      "The role is changed.",
-    ]);
+    expect(await newToastTitles(held.release)).toEqual(["Role changed."]);
   });
 
   test("shows the server error text as received in the new language", async () => {

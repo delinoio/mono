@@ -113,7 +113,7 @@ describe("automatic top-up save", () => {
       }),
     ]);
     expect(successToasts.mock.calls.map((call) => String(call[0]))).toEqual([
-      "Automatic top-up is saved.",
+      "Automatic top-up settings saved.",
     ]);
     expect(amountValue()).toBe("50.00");
   });

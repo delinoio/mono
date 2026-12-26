@@ -2044,7 +2044,8 @@ describe("members", () => {
       await screen.findByRole("list", { name: "Members" });
       // Record the not-found text at every DOM change and at the navigation
       // itself, so that a flash between the removal and the navigation counts.
-      const notFound = "It was not found, or you no longer have access to it.";
+      const notFound =
+        "This item was not found, or you no longer have access to it.";
       const seen: string[] = [];
       const record = (where: string) => {
         if (document.body.textContent?.includes(notFound)) seen.push(where);
@@ -3488,7 +3489,7 @@ describe("failed background refetches", () => {
       expect(
         screen.getByText(
           code === Code.NotFound
-            ? "It was not found, or you no longer have access to it."
+            ? "This item was not found, or you no longer have access to it."
             : "the account is gone",
         ),
       ).toBeTruthy();
