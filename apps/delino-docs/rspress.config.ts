@@ -174,6 +174,7 @@ export default defineConfig({
   // not exist yet. Pages that have their own description keep it.
   llms: { llmsTxt: renderLlmsTxt },
   icon: "../../assets/delino-logo-96.png",
+  head: [["link", { rel: "apple-touch-icon", href: "/delino-logo.png" }]],
   logo: "/delino-logo-96.png",
   logoText: "Delino Docs",
   // One absolute origin: Rspress derives hreflang alternates, Markdown

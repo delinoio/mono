@@ -105,7 +105,7 @@ The desktop navbar and both compact navigation panels use the same native appear
 
 ### Logo
 
-Every language uses the 96 px Delino logo for the favicon and navbar and the 512 px logo for the home page hero. Both PNGs come from the repository’s `assets/` directory and are served from the site’s own origin.
+Every language uses the 96 px Delino logo for the favicon and navbar and the 512 px logo for the home page hero and Apple touch icon. The site serves both PNGs from its own origin.
 
 ### Brand colors
 

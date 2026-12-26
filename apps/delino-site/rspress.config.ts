@@ -183,6 +183,7 @@ export default defineConfig({
   description: "Delino",
   llms: { llmsTxt: renderLlmsTxt },
   icon: "../../assets/delino-logo-96.png",
+  head: [["link", { rel: "apple-touch-icon", href: "/delino-logo.png" }]],
   logo: "/delino-logo-96.png",
   logoText: "Delino",
   // The marketing site has no documentation search; docs.delino.io owns it.
