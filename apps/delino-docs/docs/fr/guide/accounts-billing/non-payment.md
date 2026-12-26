@@ -57,7 +57,7 @@ Elle affiche également la date et l’heure du début du blocage et de la suspe
    | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
    | Aucun compte de facturation associé       | Le propriétaire de l’organisation [associe un compte de facturation](/fr/guide/accounts-billing#set-up-billing).                                                                                         |
    | Aucun abonnement ou abonnement **Annulé** | Un propriétaire ou un administrateur du compte de facturation [démarre l’abonnement](/fr/guide/accounts-billing/credit#start).                                                                           |
-   | **Abonnement inactif**                    | Un paiement de renouvellement a échoué. [Corrigez le moyen de paiement](/fr/guide/accounts-billing/credit#payment-method), puis attendez que Paddle encaisse le paiement.                                |
+   | **Abonnement inactif**                    | Un paiement de renouvellement a échoué. [Corrigez le moyen de paiement](/fr/guide/accounts-billing/credit#payment-method), puis attendez que Polar encaisse le paiement.                                 |
    | Le solde est inférieur ou égal à 0 $      | [Ajoutez du crédit](/fr/guide/accounts-billing/credit#top-up) jusqu’à ce que le solde soit supérieur à 0 $. Le crédit sert d’abord à rembourser la dette : achetez donc un montant supérieur à celle-ci. |
 
 3. Attendez quelques minutes. OwnSand vérifie l’état de la facturation toutes les minutes.

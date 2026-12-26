@@ -63,7 +63,7 @@ At the end of the month, the billing account shows the OwnSand usage of all this
 | Exported snapshots                               | Storage that Delino manages. A snapshot leaves a device only when you export it.                                                                 |
 | Command output and file contents                 | Sent directly between your computer and the device when the network permits it. Otherwise, a Delino relay forwards them and does not store them. |
 | Organizations, members, devices and sandbox list | The control planes of OwnSand and SandRun, which Delino hosts.                                                                                   |
-| Billing accounts, usage, credit and invoices     | Delino Accounts. Paddle processes the payments and keeps the payment details.                                                                    |
+| Billing accounts, usage, credit and invoices     | Delino Accounts. Polar processes the payments and keeps the payment details.                                                                     |
 
 ## Source code and licenses
 

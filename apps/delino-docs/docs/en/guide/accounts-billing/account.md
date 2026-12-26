@@ -36,7 +36,7 @@ Each console has a **Language** menu at the top of the page, before and after yo
 
 - A console first uses the language of your browser, if it is available, and English otherwise.
 - The browser stores your selection separately for each console. Another browser or device does not get it.
-- The Paddle checkout opens in the language of Delino Accounts.
+- The Polar checkout opens in the language of Delino Accounts. Polar has no Simplified Chinese version, so the checkout is in English for that language.
 - Emails about invitations and billing are always in English. Some error messages from the server are also in English.
 
 Amounts and dates follow the selected language. In amount fields, always use a period as the decimal separator, for example `1,000.00`.
@@ -54,7 +54,7 @@ You can do these steps yourself:
 ## Data in Delino Accounts
 
 - Members of a billing account see your display name, your role and the date when you joined. If your account has no display name, they see your user ID.
-- You enter payment details only in the Paddle checkout. Delino does not receive card numbers.
+- You enter payment details only in the Polar checkout. Delino does not receive card numbers.
 - Delino keeps usage records, the ledger, credit records and billing audit events for 7 years, also after you delete a billing account or an organization.
 
 ## Next steps

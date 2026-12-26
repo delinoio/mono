@@ -14,9 +14,9 @@ Tax is added to these amounts. It does not add credit. All prices and balances a
 
 1. Open the billing account, and then **Overview**.
 2. Select **Start subscription**.
-3. Complete the payment in the Paddle checkout. Paddle saves the payment method for the next payments and for top-ups.
+3. Complete the payment in the Polar checkout. Polar saves the payment method for the next payments and for top-ups.
 
-The status is **Waiting for payment** until Paddle confirms the payment, and then **Active**. The credit can appear a short time after the status. If you closed the checkout before you paid, select **Continue checkout**.
+The status is **Waiting for payment** until Polar confirms the payment, and then **Active**. The credit can appear a short time after the status. If you closed the checkout before you paid, select **Continue checkout**.
 
 The credit of a subscription payment is the amount that you paid, before tax and after discounts, up to $10. A payment that is fully discounted adds no credit.
 
@@ -42,7 +42,9 @@ Top-ups need an active subscription. A top-up charges the payment method of the 
 2. Enter an amount from $25 to $10,000 in whole cents.
 3. Select **Top up** to pay.
 
-The page confirms that Paddle accepted the top-up. The credit appears in **Balance** when Paddle confirms the payment.
+The page confirms that Polar accepted the top-up. The credit appears in **Balance** when Polar confirms the payment.
+
+If the page says that your bank wants you to confirm the payment, nothing is charged yet. Select **Confirm payment**, and confirm on the Polar page that opens. The credit then appears in **Balance**. The link works for one hour. If it stops working, select **Retry top-up** to get a new one.
 
 If the result of the payment is unknown, open **Top up** again and select **Retry top-up**. The retry checks the same top-up and does not charge you again. The page offers it for 24 hours and only while you stay on the page. After that, check **Invoices** before you select **Make another top-up**, because another top-up is a new charge.
 
@@ -81,11 +83,11 @@ Usage can also make the balance negative, because OwnSand reports it a few minut
 
 ## Payment method {#payment-method}
 
-Delino Accounts has no page to change the payment method. Paddle keeps it. The emails from Paddle about your subscription contain a link to the Paddle customer portal, where you can change the payment method.
+Delino Accounts has no page to change the payment method. Polar keeps it. The emails from Polar about your subscription contain a link to the Polar customer portal, where you can add a payment method and make it the default. Polar sends these emails to the person who started the subscription.
 
 ## Invoices and receipts {#invoices}
 
-Owners and admins can open **Invoices** to see the payments, newest first. Each row shows the type, the amount without tax, the date and the transaction ID. Select **Open invoice** to get the PDF file from Paddle. The link works only for a short time, so open it from this page each time.
+Owners and admins can open **Invoices** to see the payments, newest first. Each row shows the type, the amount without tax, the date and the transaction ID. Select **Open invoice** to get the PDF file from Polar. The link works only for a short time, so open it from this page each time.
 
 If the browser blocks the new window, the PDF opens in the current tab.
 
@@ -93,7 +95,7 @@ If the browser blocks the new window, the PDF opens in the current tab.
 
 Credit is not refundable. This includes the credit that remains when you cancel the subscription or delete the billing account.
 
-If a payment is refunded or charged back in spite of this, the credit of that purchase leaves the balance as **Refund** in the ledger. The balance can become negative, and then the linked organizations are blocked. If Paddle rejects a chargeback, the credit returns as **Chargeback reversal**.
+If a payment is refunded or charged back in spite of this, the credit of that purchase leaves the balance as **Refund** in the ledger. The balance can become negative, and then the linked organizations are blocked. If a chargeback is decided in favor of Delino, the credit returns as **Chargeback reversal**. While a chargeback is open, you cannot add credit with a top-up.
 
 ## Billing emails {#emails}
 

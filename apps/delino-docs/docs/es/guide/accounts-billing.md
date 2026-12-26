@@ -23,7 +23,7 @@ Una cuenta de facturación puede cubrir los costes de varias organizaciones. Cad
 
 La cuenta de facturación requiere una suscripción de 10 USD al mes. Cada pago añade hasta 10 USD de crédito, por lo que puedes destinar el importe de la suscripción al uso de los servicios. No hay ningún plan gratuito ni periodo de prueba.
 
-Los precios no incluyen impuestos. Paddle es el vendedor oficial: procesa los pagos, añade los impuestos y emite las facturas.
+Los precios no incluyen impuestos. Polar es el vendedor oficial: procesa los pagos, añade los impuestos y emite las facturas.
 
 ## Configurar la facturación {#set-up-billing}
 
@@ -31,8 +31,8 @@ Necesitas una cuenta de Delino. Para vincular una organización, debes ser el pr
 
 1. Inicia sesión en [Delino Accounts](https://accounts.delino.io) y abre **Facturación**.
 2. Selecciona **Crear cuenta de facturación**, introduce un nombre y selecciona **Crear**. Se abre la página de la nueva cuenta de facturación. Eres su propietario.
-3. En **Resumen**, selecciona **Iniciar suscripción**. Completa el pago en la página de pago de Paddle.
-4. Espera hasta que la suscripción muestre el estado **Activa**. La página se actualiza cuando Paddle confirma el pago. El crédito aparece en **Saldo**, a veces poco después de que se actualice el estado.
+3. En **Resumen**, selecciona **Iniciar suscripción**. Completa el pago en la página de pago de Polar.
+4. Espera hasta que la suscripción muestre el estado **Activa**. La página se actualiza cuando Polar confirma el pago. El crédito aparece en **Saldo**, a veces poco después de que se actualice el estado.
 5. En la [consola de OwnSand](https://ownsand.delino.io), abre la organización, luego **Configuración** y, a continuación, **Facturación y uso**.
 6. Selecciona **Vincular una cuenta de facturación**, elige la cuenta de facturación y selecciona **Vincular**.
 

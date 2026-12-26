@@ -23,7 +23,7 @@ Un compte de facturation peut couvrir les frais de plusieurs organisations. Chaq
 
 Le compte de facturation nécessite un abonnement de 10 $ par mois. Chaque paiement ajoute jusqu’à 10 $ de crédit. Vous pouvez donc utiliser le montant de l’abonnement pour couvrir vos frais d’utilisation. Il n’existe ni offre gratuite ni période d’essai.
 
-Les prix s’entendent hors taxes. Paddle est le vendeur officiel : il traite les paiements, ajoute les taxes et émet les factures.
+Les prix s’entendent hors taxes. Polar est le vendeur officiel : il traite les paiements, ajoute les taxes et émet les factures.
 
 ## Configurer la facturation {#set-up-billing}
 
@@ -31,8 +31,8 @@ Vous devez disposer d’un compte Delino. Pour associer une organisation à un c
 
 1. Connectez-vous à [Delino Accounts](https://accounts.delino.io) et ouvrez **Facturation**.
 2. Sélectionnez **Créer un compte de facturation**, saisissez un nom et sélectionnez **Créer**. La page du nouveau compte de facturation s’ouvre. Vous en êtes le propriétaire.
-3. Dans **Vue d’ensemble**, sélectionnez **Souscrire un abonnement**. Finalisez le paiement sur la page de paiement de Paddle.
-4. Attendez que l’abonnement affiche le statut **Actif**. La page se met à jour lorsque Paddle confirme le paiement. Le crédit apparaît dans **Solde**, parfois peu après la mise à jour du statut.
+3. Dans **Vue d’ensemble**, sélectionnez **Souscrire un abonnement**. Finalisez le paiement sur la page de paiement de Polar.
+4. Attendez que l’abonnement affiche le statut **Actif**. La page se met à jour lorsque Polar confirme le paiement. Le crédit apparaît dans **Solde**, parfois peu après la mise à jour du statut.
 5. Dans la [console OwnSand](https://ownsand.delino.io), ouvrez l’organisation, puis **Paramètres** et **Facturation et utilisation**.
 6. Sélectionnez **Associer un compte de facturation**, choisissez le compte de facturation et sélectionnez **Associer**.
 

@@ -23,7 +23,7 @@ Ein Abrechnungskonto kann die Kosten mehrerer Organisationen decken. Jede Organi
 
 Für das Abrechnungskonto ist ein Abonnement für 10 US-Dollar pro Monat erforderlich. Mit jeder Zahlung erhalten Sie bis zu 10 US-Dollar Guthaben, sodass Sie den Abonnementpreis für die Nutzung ausgeben können. Es gibt weder einen kostenlosen Tarif noch einen Testzeitraum.
 
-Die Preise verstehen sich zuzüglich Steuern. Paddle ist der rechtliche Verkäufer (Merchant of Record): Paddle wickelt die Zahlungen ab, schlägt die Steuern auf und stellt die Rechnungen aus.
+Die Preise verstehen sich zuzüglich Steuern. Polar ist der rechtliche Verkäufer (Merchant of Record): Polar wickelt die Zahlungen ab, schlägt die Steuern auf und stellt die Rechnungen aus.
 
 ## Abrechnung einrichten {#set-up-billing}
 
@@ -31,8 +31,8 @@ Sie benötigen ein Delino-Konto. Um eine Organisation zu verknüpfen, müssen Si
 
 1. Melden Sie sich bei [Delino Accounts](https://accounts.delino.io) an und öffnen Sie **Abrechnung**.
 2. Wählen Sie **Abrechnungskonto erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Die Seite des neuen Abrechnungskontos öffnet sich. Sie sind der Inhaber.
-3. Wählen Sie unter **Übersicht** die Option **Abonnement starten**. Schließen Sie die Zahlung im Checkout von Paddle ab.
-4. Warten Sie, bis das Abonnement den Status **Aktiv** anzeigt. Die Seite wird aktualisiert, sobald Paddle die Zahlung bestätigt. Das Guthaben erscheint unter **Kontostand**, manchmal erst kurz nach der Statusänderung.
+3. Wählen Sie unter **Übersicht** die Option **Abonnement starten**. Schließen Sie die Zahlung im Checkout von Polar ab.
+4. Warten Sie, bis das Abonnement den Status **Aktiv** anzeigt. Die Seite wird aktualisiert, sobald Polar die Zahlung bestätigt. Das Guthaben erscheint unter **Kontostand**, manchmal erst kurz nach der Statusänderung.
 5. Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) die Organisation, dann **Einstellungen** und anschließend **Abrechnung und Nutzung**.
 6. Wählen Sie **Abrechnungskonto verknüpfen**, wählen Sie das Abrechnungskonto aus und klicken Sie auf **Verknüpfen**.
 

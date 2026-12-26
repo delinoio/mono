@@ -63,7 +63,7 @@ Al final del mes, la cuenta de facturación muestra el uso de OwnSand correspond
 | Instantáneas exportadas                                                   | Almacenamiento gestionado por Delino. Una instantánea solo sale de un dispositivo cuando la exportas.                                                                       |
 | Salida de comandos y contenido de archivos                                | Se transmiten directamente entre tu equipo y el dispositivo cuando la red lo permite. De lo contrario, un servidor de retransmisión de Delino los reenvía sin almacenarlos. |
 | Organizaciones, miembros, dispositivos y lista de entornos aislados       | Los planos de control de OwnSand y SandRun, alojados por Delino.                                                                                                            |
-| Cuentas de facturación, uso, crédito y facturas                           | Delino Accounts. Paddle procesa los pagos y conserva los datos de pago.                                                                                                     |
+| Cuentas de facturación, uso, crédito y facturas                           | Delino Accounts. Polar procesa los pagos y conserva los datos de pago.                                                                                                      |
 
 ## Código fuente y licencias
 

@@ -63,7 +63,7 @@ Une équipe dispose d’un serveur Linux et de deux Mac. Elle souhaite les utili
 | Instantanés exportés                                               | Dans un espace de stockage géré par Delino. Un instantané ne quitte un appareil que lorsque vous l’exportez.                                  |
 | Sorties des commandes et contenu des fichiers                      | Transmis directement entre votre ordinateur et l’appareil lorsque le réseau le permet. Sinon, un relais Delino les transmet sans les stocker. |
 | Organisations, membres, appareils et liste des bacs à sable        | Dans les plans de contrôle d’OwnSand et de SandRun, hébergés par Delino.                                                                      |
-| Comptes de facturation, consommation, crédit et factures           | Dans Delino Accounts. Paddle traite les paiements et conserve les informations de paiement.                                                   |
+| Comptes de facturation, consommation, crédit et factures           | Dans Delino Accounts. Polar traite les paiements et conserve les informations de paiement.                                                    |
 
 ## Code source et licences
 

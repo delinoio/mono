@@ -36,7 +36,7 @@ Cada consola tiene un menú **Idioma** en la parte superior de la página, tanto
 
 - Al principio, cada consola usa el idioma de tu navegador si está disponible y, en caso contrario, el inglés.
 - El navegador guarda tu selección por separado para cada consola. La selección no se transfiere a otros navegadores ni dispositivos.
-- La página de pago de Paddle se abre en el idioma de Delino Accounts.
+- La página de pago de Polar se abre en el idioma de Delino Accounts. Polar no admite el chino simplificado, por lo que en ese idioma la página de pago aparece en inglés.
 - Los correos electrónicos sobre invitaciones y facturación siempre están en inglés. Algunos mensajes de error del servidor también están en inglés.
 
 El formato de los importes y las fechas se ajusta al idioma seleccionado. En los campos de importe, usa siempre un punto como separador decimal, por ejemplo, `1,000.00`.
@@ -54,7 +54,7 @@ Puedes realizar las siguientes acciones por tu cuenta:
 ## Datos en Delino Accounts
 
 - Los miembros de una cuenta de facturación ven tu nombre para mostrar, tu rol y la fecha en que te uniste. Si tu cuenta no tiene un nombre para mostrar, ven tu ID de usuario.
-- Solo introduces los datos de pago en la página de pago de Paddle. Delino no recibe números de tarjeta.
+- Solo introduces los datos de pago en la página de pago de Polar. Delino no recibe números de tarjeta.
 - Delino conserva los registros de uso, el libro mayor, los registros de créditos y los eventos de auditoría de facturación durante 7 años, incluso después de que elimines una cuenta de facturación o una organización.
 
 ## Siguientes pasos

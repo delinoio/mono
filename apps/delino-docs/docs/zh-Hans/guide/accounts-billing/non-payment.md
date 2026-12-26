@@ -57,7 +57,7 @@ billing account: linked
    | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
    | 未关联结算账户             | 由组织所有者[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。                                                     |
    | 没有订阅，或订阅**已取消** | 由结算账户的所有者或管理员[开通订阅](/zh-Hans/guide/accounts-billing/credit#start)。                                             |
-   | **订阅未生效**             | 续订付款失败。请[更正付款方式](/zh-Hans/guide/accounts-billing/credit#payment-method)，然后等待 Paddle 收款。                    |
+   | **订阅未生效**             | 续订付款失败。请[更正付款方式](/zh-Hans/guide/accounts-billing/credit#payment-method)，然后等待 Polar 收款。                     |
    | 余额为 $0 或更低           | [充值](/zh-Hans/guide/accounts-billing/credit#top-up)直至余额高于 $0。充值金额会优先用于偿还欠款，因此充值金额必须高于欠款金额。 |
 
 3. 等待几分钟。OwnSand 每分钟检查一次结算状态。

@@ -14,9 +14,9 @@ A estos importes se les suman los impuestos. Los impuestos no generan crédito. 
 
 1. Abre la cuenta de facturación y, a continuación, **Resumen**.
 2. Selecciona **Iniciar suscripción**.
-3. Completa el pago en la página de pago de Paddle. Paddle guarda el método de pago para los próximos pagos y las recargas.
+3. Completa el pago en la página de pago de Polar. Polar guarda el método de pago para los próximos pagos y las recargas.
 
-El estado es **En espera del pago** hasta que Paddle confirma el pago y luego pasa a **Activa**. El crédito puede aparecer poco después del cambio de estado. Si cerraste la página de pago antes de pagar, selecciona **Continuar con el pago**.
+El estado es **En espera del pago** hasta que Polar confirma el pago y luego pasa a **Activa**. El crédito puede aparecer poco después del cambio de estado. Si cerraste la página de pago antes de pagar, selecciona **Continuar con el pago**.
 
 El crédito que genera un pago de la suscripción equivale al importe que pagaste, antes de impuestos y después de aplicar los descuentos, hasta un máximo de $10. Un pago con un descuento del 100 % no genera crédito.
 
@@ -42,7 +42,9 @@ Las recargas requieren una suscripción activa. Las recargas se cobran mediante 
 2. Introduce un importe de entre $25 y $10,000 en centavos enteros.
 3. Selecciona **Recargar** para pagar.
 
-La página confirma que Paddle ha aceptado la recarga. El crédito aparece en **Saldo** cuando Paddle confirma el pago.
+La página confirma que Polar ha aceptado la recarga. El crédito aparece en **Saldo** cuando Polar confirma el pago.
+
+Si la página indica que tu banco te pide que confirmes el pago, todavía no se ha hecho ningún cargo. Selecciona **Confirmar el pago** y confírmalo en la página de Polar que se abre. Después, el crédito aparece en **Saldo**. El enlace funciona durante una hora. Si deja de funcionar, selecciona **Reintentar recarga** para obtener uno nuevo.
 
 Si se desconoce el resultado del pago, vuelve a abrir **Recargar** y selecciona **Reintentar recarga**. El reintento comprueba la misma recarga y no vuelve a cobrarte. La página ofrece esta opción durante 24 horas y solo mientras permanezcas en ella. Después, consulta **Facturas** antes de seleccionar **Hacer otra recarga**, porque otra recarga supone un nuevo cargo.
 
@@ -81,11 +83,11 @@ El uso también puede hacer que el saldo sea negativo, porque OwnSand informa de
 
 ## Método de pago {#payment-method}
 
-Delino Accounts no tiene una página para cambiar el método de pago. Paddle lo guarda. Los correos electrónicos de Paddle sobre tu suscripción contienen un enlace al portal de clientes de Paddle, donde puedes cambiar el método de pago.
+Delino Accounts no tiene una página para cambiar el método de pago. Polar lo guarda. Los correos electrónicos de Polar sobre tu suscripción contienen un enlace al portal de clientes de Polar, donde puedes añadir un método de pago y establecerlo como predeterminado. Polar envía estos correos a la persona que inició la suscripción.
 
 ## Facturas y recibos {#invoices}
 
-Los propietarios y administradores pueden abrir **Facturas** para ver los pagos, del más reciente al más antiguo. Cada fila muestra el tipo, el importe sin impuestos, la fecha y el ID de la transacción. Selecciona **Abrir factura** para obtener el archivo PDF de Paddle. El enlace solo funciona durante un breve período, así que ábrelo desde esta página cada vez.
+Los propietarios y administradores pueden abrir **Facturas** para ver los pagos, del más reciente al más antiguo. Cada fila muestra el tipo, el importe sin impuestos, la fecha y el ID de la transacción. Selecciona **Abrir factura** para obtener el archivo PDF de Polar. El enlace solo funciona durante un breve período, así que ábrelo desde esta página cada vez.
 
 Si el navegador bloquea la ventana nueva, el PDF se abre en la pestaña actual.
 
@@ -93,7 +95,7 @@ Si el navegador bloquea la ventana nueva, el PDF se abre en la pestaña actual.
 
 El crédito no es reembolsable. Esto incluye el crédito que queda cuando cancelas la suscripción o eliminas la cuenta de facturación.
 
-Si, a pesar de ello, se reembolsa un pago o se produce un contracargo, el crédito de esa compra se descuenta del saldo y aparece como **Reembolso** en el registro de movimientos. El saldo puede quedar en negativo, en cuyo caso las organizaciones vinculadas quedan bloqueadas. Si Paddle rechaza un contracargo, el crédito se restituye como **Reversión de contracargo**.
+Si, a pesar de ello, se reembolsa un pago o se produce un contracargo, el crédito de esa compra se descuenta del saldo y aparece como **Reembolso** en el registro de movimientos. El saldo puede quedar en negativo, en cuyo caso las organizaciones vinculadas quedan bloqueadas. Si un contracargo se resuelve a favor de Delino, el crédito se restituye como **Reversión de contracargo**. Mientras haya un contracargo abierto, no puedes hacer recargas.
 
 ## Correos electrónicos de facturación {#emails}
 

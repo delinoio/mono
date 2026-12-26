@@ -14,9 +14,9 @@ Les taxes s’ajoutent à ces montants. Elles ne donnent pas droit à du crédit
 
 1. Ouvrez le compte de facturation, puis **Vue d’ensemble**.
 2. Sélectionnez **Souscrire un abonnement**.
-3. Effectuez le paiement sur la page de paiement de Paddle. Paddle enregistre le moyen de paiement pour les prochains paiements et les recharges.
+3. Effectuez le paiement sur la page de paiement de Polar. Polar enregistre le moyen de paiement pour les prochains paiements et les recharges.
 
-Le statut reste **En attente de paiement** jusqu’à ce que Paddle confirme le paiement, puis passe à **Actif**. Le crédit peut apparaître peu après le changement de statut. Si vous avez fermé la page de paiement avant de payer, sélectionnez **Poursuivre le paiement**.
+Le statut reste **En attente de paiement** jusqu’à ce que Polar confirme le paiement, puis passe à **Actif**. Le crédit peut apparaître peu après le changement de statut. Si vous avez fermé la page de paiement avant de payer, sélectionnez **Poursuivre le paiement**.
 
 Le crédit accordé pour un paiement d’abonnement correspond au montant que vous avez payé, hors taxes et après déduction des remises, dans la limite de 10 $. Un paiement bénéficiant d’une remise de 100 % n’ajoute aucun crédit.
 
@@ -42,7 +42,9 @@ Les recharges nécessitent un abonnement actif. Le montant de la recharge est d�
 2. Saisissez un montant compris entre 25 $ et 10 000 $, au centime près.
 3. Sélectionnez **Recharger** pour payer.
 
-La page confirme que Paddle a accepté la recharge. Le crédit apparaît dans **Solde** lorsque Paddle confirme le paiement.
+La page confirme que Polar a accepté la recharge. Le crédit apparaît dans **Solde** lorsque Polar confirme le paiement.
+
+Si la page indique que votre banque vous demande de confirmer le paiement, rien n’a encore été débité. Sélectionnez **Confirmer le paiement**, puis confirmez-le sur la page Polar qui s’ouvre. Le crédit apparaît ensuite dans **Solde**. Le lien est valable une heure. S’il ne fonctionne plus, sélectionnez **Réessayer la recharge** pour en obtenir un nouveau.
 
 Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sélectionnez **Réessayer la recharge**. Cette nouvelle tentative vérifie la même recharge sans vous débiter à nouveau. La page propose cette option pendant 24 heures et uniquement tant que vous restez sur la page. Passé ce délai, consultez **Factures** avant de sélectionner **Effectuer une autre recharge**, car une autre recharge entraîne un nouveau débit.
 
@@ -81,11 +83,11 @@ L’utilisation peut aussi rendre le solde négatif, car OwnSand signale l’uti
 
 ## Moyen de paiement {#payment-method}
 
-Delino Accounts ne propose pas de page pour modifier le moyen de paiement. C’est Paddle qui le conserve. Les e-mails de Paddle concernant votre abonnement contiennent un lien vers le portail client de Paddle, où vous pouvez modifier le moyen de paiement.
+Delino Accounts ne propose pas de page pour modifier le moyen de paiement. C’est Polar qui le conserve. Les e-mails de Polar concernant votre abonnement contiennent un lien vers le portail client de Polar, où vous pouvez ajouter un moyen de paiement et le définir par défaut. Polar envoie ces e-mails à la personne qui a souscrit l’abonnement.
 
 ## Factures et reçus {#invoices}
 
-Les propriétaires et les administrateurs peuvent ouvrir **Factures** pour consulter les paiements, du plus récent au plus ancien. Chaque ligne indique le type de paiement, le montant hors taxes, la date et l’identifiant de transaction. Sélectionnez **Ouvrir la facture** pour obtenir le fichier PDF auprès de Paddle. Le lien n’est valable que peu de temps. Ouvrez-le donc depuis cette page à chaque fois.
+Les propriétaires et les administrateurs peuvent ouvrir **Factures** pour consulter les paiements, du plus récent au plus ancien. Chaque ligne indique le type de paiement, le montant hors taxes, la date et l’identifiant de transaction. Sélectionnez **Ouvrir la facture** pour obtenir le fichier PDF auprès de Polar. Le lien n’est valable que peu de temps. Ouvrez-le donc depuis cette page à chaque fois.
 
 Si le navigateur bloque la nouvelle fenêtre, le PDF s’ouvre dans l’onglet actuel.
 
@@ -93,7 +95,7 @@ Si le navigateur bloque la nouvelle fenêtre, le PDF s’ouvre dans l’onglet a
 
 Le crédit n’est pas remboursable. Cela inclut le crédit restant lorsque vous résiliez l’abonnement ou supprimez le compte de facturation.
 
-Si un paiement fait malgré tout l’objet d’un remboursement ou d’une rétrofacturation, le crédit correspondant à cet achat est déduit du solde et apparaît dans le registre des opérations sous le libellé **Remboursement**. Le solde peut devenir négatif, auquel cas les organisations liées sont bloquées. Si Paddle rejette une rétrofacturation, le crédit est rétabli sous le libellé **Annulation de rétrofacturation**.
+Si un paiement fait malgré tout l’objet d’un remboursement ou d’une rétrofacturation, le crédit correspondant à cet achat est déduit du solde et apparaît dans le registre des opérations sous le libellé **Remboursement**. Le solde peut devenir négatif, auquel cas les organisations liées sont bloquées. Si une rétrofacturation est tranchée en faveur de Delino, le crédit est rétabli sous le libellé **Annulation de rétrofacturation**. Tant qu’une rétrofacturation est en cours, vous ne pouvez pas effectuer de recharge.
 
 ## E-mails de facturation {#emails}
 

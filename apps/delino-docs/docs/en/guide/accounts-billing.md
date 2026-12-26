@@ -23,7 +23,7 @@ One billing account can pay for more than one organization. Each organization ha
 
 The billing account needs a subscription of $10 per month. Each payment adds up to $10 of credit, so you can spend the subscription price on usage. There is no free tier or trial.
 
-Prices do not include tax. Paddle is the merchant of record: it processes the payments, adds the tax and issues the invoices.
+Prices do not include tax. Polar is the merchant of record: it processes the payments, adds the tax and issues the invoices.
 
 ## Set up billing {#set-up-billing}
 
@@ -31,8 +31,8 @@ You need a Delino account. To link an organization, you must be the owner of the
 
 1. Sign in to [Delino Accounts](https://accounts.delino.io) and open **Billing**.
 2. Select **Create billing account**, enter a name and select **Create**. The page of the new billing account opens. You are its owner.
-3. In **Overview**, select **Start subscription**. Complete the payment in the Paddle checkout.
-4. Wait until the subscription shows **Active**. The page updates when Paddle confirms the payment. The credit appears in **Balance**, sometimes a short time after the status.
+3. In **Overview**, select **Start subscription**. Complete the payment in the Polar checkout.
+4. Wait until the subscription shows **Active**. The page updates when Polar confirms the payment. The credit appears in **Balance**, sometimes a short time after the status.
 5. In the [OwnSand console](https://ownsand.delino.io), open the organization, then **Settings**, and then **Billing & Usage**.
 6. Select **Link a billing account**, choose the billing account and select **Link**.
 
