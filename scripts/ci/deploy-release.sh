@@ -89,6 +89,16 @@ fi
 # `changeset version` changes only the npm manifest of a native app. Copy that
 # version to its Cargo and Tauri files in the same commit.
 node "$script_dir/native-version.mjs" sync
+# Workaround: the Changesets changelog generator indents the blank lines of a
+# changeset body, and the formatter rejects that. The `format` job checks the
+# files that a push changes, so such a version commit fails CI on `main`.
+# Format only the changelogs that this run changed. A formatter failure must
+# not stop the release of a deployment that already ran. Remove this when the
+# generator writes changelogs that the formatter accepts.
+mapfile -d '' changelogs < <(git ls-files -z --modified --others --exclude-standard -- CHANGELOG.md '*/CHANGELOG.md')
+if [[ "${#changelogs[@]}" -gt 0 ]] && ! pnpm exec rs fmt "${changelogs[@]}"; then
+  echo "::warning::Could not format the changelogs; the version commit can fail the format check."
+fi
 pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
 git add -A
 if git diff --cached --quiet; then
