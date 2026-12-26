@@ -10,6 +10,7 @@ import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { MemberService } from "@delino/sandrun-protos/v1/member_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { expect, test } from "@rstest/core";
 import {
   createMockTransport,
@@ -149,4 +150,44 @@ test("rejects a transfer to the current owner and removal of the owner", async (
       userId: "mock-user-ada",
     }),
   ).rejects.toMatchObject({ code: Code.PermissionDenied });
+});
+
+test("checks the request ID of an active request page token", async () => {
+  const work = createClient(WorkService, createMockTransport());
+  const all = await work.listRequests({ organizationId: MOCK_IDS.acme });
+  // End the first page at a queued request, which the caller can cancel.
+  const cursor = all.requests.findIndex(
+    (request) => request.state === RequestState.QUEUED,
+  );
+  const list = { organizationId: MOCK_IDS.acme, pageSize: cursor + 1 };
+  const first = await work.listRequests(list);
+  const fields = first.nextPageToken.split(":");
+
+  for (const requestId of [
+    "not-an-id",
+    MOCK_IDS.queuedJob.toUpperCase(),
+    ` ${MOCK_IDS.queuedJob}`,
+  ]) {
+    const pageToken = [...fields.slice(0, -1), requestId].join(":");
+    await expect(
+      work.listRequests({ ...list, pageToken }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+
+  // The token still resumes after its queue position when its request has left
+  // the active list.
+  await work.cancelRequest({
+    organizationId: MOCK_IDS.acme,
+    requestId: all.requests[cursor]!.requestId,
+  });
+  const next = await work.listRequests({
+    ...list,
+    pageToken: first.nextPageToken,
+  });
+  expect(next.requests.map((request) => request.requestId)).toEqual(
+    all.requests
+      .slice(cursor + 1, cursor + 1 + list.pageSize)
+      .map((request) => request.requestId),
+  );
+  expect(next.requests).not.toHaveLength(0);
 });
