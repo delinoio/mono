@@ -36,7 +36,8 @@ Los comandos, la salida y los archivos de las sesiones de desarrollo pasan por e
 | Clave de API de OwnSand                         | Nadie después de que la guardes. SandRun la usa para crear entornos aislados. Nunca está en un ejecutor. |
 | Clave de entorno de Claude Code                 | Nadie. El ejecutor recibe una credencial válida para una sola sesión.                                    |
 | Token de API de Devin                           | Nadie. Nunca está en un ejecutor.                                                                        |
-| Clave de API de la cuenta de servicio de Cursor | El código de una sesión de Cursor                                                                        |
+| Clave de API de la cuenta de servicio de Cursor | Nadie. Nunca está en un ejecutor.                                                                        |
+| Token de sesión de Cursor                       | El código de esa sesión de Cursor. Solo sirve para esa sesión.                                           |
 | Token de outpost de Devin                       | El código de una sesión de Devin                                                                         |
 | Registro de un ejecutor en GitHub               | El código del trabajo. El registro es válido para un solo ejecutor y un solo trabajo.                    |
 | Clave de API personal                           | La persona que la creó, en el momento de crearla                                                         |

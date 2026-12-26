@@ -77,6 +77,8 @@ So bereiten Sie Cursor vor:
 
 Erstellen Sie in SandRun eine Integration mit Cursor als Anbieter, dem **API-Schlüssel des Dienstkontos** und dem **Namen des selbst gehosteten Cursor-Pools**.
 
+SandRun behält den API-Schlüssel. Jeder Worker erhält ein Sitzungstoken, das nur für die Sitzung dieses Workers gilt. Wenn Sie die Cursor CLI selbst im Image installieren, verwenden Sie eine Version, die die Option `--auth-token-file` unterstützt.
+
 Um eine Sitzung zu starten, wählen Sie den Pool in der Cloud Agents-Web-App aus. Fügen Sie in Slack der Nachricht an den Agenten `pool=<pool-name>` hinzu. Wenn ein Administrator den Zugriff auf den Pool auf eine Liste von Benutzern beschränkt hat, fügen Sie das Dienstkonto von SandRun dieser Liste hinzu.
 
 **Repositorys.** Der Agent startet im Home-Verzeichnis ohne Repository. SandRun aktiviert das automatische Klonen von Cursor nicht. Der Agent muss das Repository selbst klonen. Daher muss das Image für private Repositorys Git-Zugangsdaten bereitstellen. Sie können im Image unter `~/.cursor/rules` eine Cursor-Regel mit Anweisungen zum Klonen hinterlegen.
@@ -120,10 +122,10 @@ Der Agent und sämtlicher Code, den er ausführt, befinden sich in der Sandbox. 
 | Anbieter    | Zugangsdaten in der Sandbox        | Zugangsdaten, die in SandRun bleiben |
 | ----------- | ---------------------------------- | ------------------------------------ |
 | Claude Code | Zugangsdaten nur für diese Sitzung | Umgebungsschlüssel                   |
-| Cursor      | API-Schlüssel des Dienstkontos     | —                                    |
+| Cursor      | Zugangsdaten nur für diese Sitzung | API-Schlüssel des Dienstkontos       |
 | Devin       | Outpost-Token                      | API-Token                            |
 
-**Warnung:** Bei Cursor und Devin kann der in einer Sitzung ausgeführte Code Zugangsdaten lesen, mit denen Worker eine Verbindung zu Ihrem Pool oder Outpost herstellen können. Verwenden Sie für SandRun ein separates Dienstkonto und einen separaten Outpost mit möglichst wenigen Berechtigungen.
+**Warnung:** Bei Devin kann der in einer Sitzung ausgeführte Code Zugangsdaten lesen, mit denen Worker eine Verbindung zu Ihrem Outpost herstellen können. Verwenden Sie für SandRun einen separaten Outpost mit möglichst wenigen Berechtigungen.
 
 Eine Sitzung hat außerdem Zugriff auf das Internet und auf alle Inhalte des Images.
 

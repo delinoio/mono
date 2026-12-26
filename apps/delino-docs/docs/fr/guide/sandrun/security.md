@@ -36,7 +36,8 @@ Les commandes, les sorties et les fichiers des sessions de développement transi
 | Clé API OwnSand                     | Personne après son enregistrement. SandRun l’utilise pour créer des bacs à sable. Elle n’est jamais présente dans un runner. |
 | Clé d’environnement Claude Code     | Personne. Un runner reçoit un identifiant valable pour une seule session.                                                    |
 | Jeton API Devin                     | Personne. Il n’est jamais présent dans un runner.                                                                            |
-| Clé API de compte de service Cursor | Le code exécuté dans une session Cursor                                                                                      |
+| Clé API de compte de service Cursor | Personne. Elle n’est jamais présente dans un runner.                                                                         |
+| Jeton de session Cursor             | Le code exécuté dans cette session Cursor. Il ne fonctionne que pour cette session.                                          |
 | Jeton d’outpost Devin               | Le code exécuté dans une session Devin                                                                                       |
 | Enregistrement d’un runner GitHub   | Le code exécuté dans la tâche. L’enregistrement est valable pour un seul runner et une seule tâche.                          |
 | Clé API personnelle                 | La personne qui l’a créée, au moment de sa création                                                                          |

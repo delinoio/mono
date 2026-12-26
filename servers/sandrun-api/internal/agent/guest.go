@@ -183,9 +183,11 @@ if ($LASTEXITCODE -ne 0) { exit 1 }
 }
 
 // WriteCredential creates the runner directory and writes the runner
-// credential to its credential file (mode 0600). The start script reads it
-// into the program's environment and deletes it, so after the start only
-// the runner process has the value. The credential never appears in an
+// credential to its credential file (mode 0600). With
+// CredentialInEnvironment, the start script reads it into the program's
+// environment and deletes it, so after the start only the runner process has
+// the value. With CredentialInFile, the program reads the file itself and the
+// file stays in the runner directory. The credential never appears in an
 // exec command or environment that OwnSand sees.
 func WriteCredential(ctx context.Context, g *work.Guest, value string) (dir string, err error) {
 	guest := g.Runner.GuestOS
@@ -212,16 +214,36 @@ func WriteCredential(ctx context.Context, g *work.Guest, value string) (dir stri
 // HomeArg + "/claude-workspace").
 const HomeArg = "\x00home"
 
+// CredentialFileArg is a program argument that the start script replaces with
+// the path of the credential file. Only CredentialInFile programs use it.
+const CredentialFileArg = "\x00credential"
+
+// CredentialDelivery is how a runner program receives its credential.
+type CredentialDelivery uint8
+
+const (
+	// CredentialInEnvironment: the start script reads the credential file into
+	// CredentialEnv and deletes the file before it runs the program.
+	CredentialInEnvironment CredentialDelivery = iota
+	// CredentialInFile: the program reads the credential file itself and can
+	// read it again later, so the file stays. CredentialFileArg in Args names
+	// it.
+	CredentialInFile
+)
+
 // Program is a runner program start.
 type Program struct {
 	// Dir is the runner directory of WriteCredential.
 	Dir string
+	// Credential is how the program receives the runner credential.
+	Credential CredentialDelivery
 	// CredentialEnv is the environment variable that receives the runner
-	// credential from the credential file.
+	// credential from the credential file (CredentialInEnvironment).
 	CredentialEnv string
 	// Env are more environment variables (no secrets).
 	Env [][2]string
-	// Args is the program and its arguments; HomeArg is the home directory.
+	// Args is the program and its arguments; HomeArg is the home directory and
+	// CredentialFileArg is the credential file.
 	Args []string
 	// ExtraBins are more bin directories relative to $HOME (Linux, macOS).
 	ExtraBins []string
@@ -230,11 +252,12 @@ type Program struct {
 	FirstBins []string
 }
 
-// StartScript returns the script that reads the credential file into the
-// environment, deletes the file, changes to the home directory and runs
-// the program with its output appended to the runner log. Exit code 20
-// means the credential file could not be read. Exit code 22 means it
-// could not be removed.
+// StartScript returns the script that hands the credential to the program,
+// changes to the home directory and runs the program with its output appended
+// to the runner log. CredentialInEnvironment reads the credential file into
+// the environment and deletes the file. CredentialInFile checks the file and
+// keeps it. Exit code 20 means the credential file could not be read. Exit
+// code 22 means it could not be removed.
 func StartScript(guest sandrunv1.GuestOs, p Program) string {
 	var b strings.Builder
 	b.WriteString(ScriptPrelude(guest, p.ExtraBins...))
@@ -242,8 +265,13 @@ func StartScript(guest sandrunv1.GuestOs, p Program) string {
 	cred := JoinPath(guest, p.Dir, CredentialFile)
 	log := JoinPath(guest, p.Dir, LogFile)
 	if IsWindows(guest) {
-		fmt.Fprintf(&b, "try { $env:%s = [IO.File]::ReadAllText(%s) } catch { exit 20 }\n", p.CredentialEnv, Quote(guest, cred))
-		fmt.Fprintf(&b, "try { Remove-Item -Force -LiteralPath %s -ErrorAction Stop } catch { exit 22 }\n", Quote(guest, cred))
+		switch p.Credential {
+		case CredentialInEnvironment:
+			fmt.Fprintf(&b, "try { $env:%s = [IO.File]::ReadAllText(%s) } catch { exit 20 }\n", p.CredentialEnv, Quote(guest, cred))
+			fmt.Fprintf(&b, "try { Remove-Item -Force -LiteralPath %s -ErrorAction Stop } catch { exit 22 }\n", Quote(guest, cred))
+		case CredentialInFile:
+			fmt.Fprintf(&b, "if (-not (Test-Path -LiteralPath %s -PathType Leaf)) { exit 20 }\n", Quote(guest, cred))
+		}
 		for _, kv := range p.Env {
 			fmt.Fprintf(&b, "$env:%s = %s\n", kv[0], Quote(guest, kv[1]))
 		}
@@ -259,7 +287,9 @@ func StartScript(guest sandrunv1.GuestOs, p Program) string {
 			if i > 0 {
 				b.WriteByte(' ')
 			}
-			if rest, ok := strings.CutPrefix(a, HomeArg); ok {
+			if a == CredentialFileArg {
+				b.WriteString(Quote(guest, cred))
+			} else if rest, ok := strings.CutPrefix(a, HomeArg); ok {
 				if rest != "" {
 					b.WriteString("($env:USERPROFILE + " + Quote(guest, rest) + ")")
 				} else {
@@ -272,14 +302,21 @@ func StartScript(guest sandrunv1.GuestOs, p Program) string {
 		fmt.Fprintf(&b, " *>> %s\nexit $LASTEXITCODE\n", Quote(guest, log))
 		return b.String()
 	}
-	fmt.Fprintf(&b, "%s=$(cat %s) || exit 20\nrm -f %s >/dev/null 2>&1 || exit 22\nexport %s\n", p.CredentialEnv, Quote(guest, cred), Quote(guest, cred), p.CredentialEnv)
+	switch p.Credential {
+	case CredentialInEnvironment:
+		fmt.Fprintf(&b, "%s=$(cat %s) || exit 20\nrm -f %s >/dev/null 2>&1 || exit 22\nexport %s\n", p.CredentialEnv, Quote(guest, cred), Quote(guest, cred), p.CredentialEnv)
+	case CredentialInFile:
+		fmt.Fprintf(&b, "[ -r %s ] || exit 20\n", Quote(guest, cred))
+	}
 	for _, kv := range p.Env {
 		fmt.Fprintf(&b, "export %s=%s\n", kv[0], Quote(guest, kv[1]))
 	}
 	b.WriteString("cd \"$HOME\" || exit 21\nexec")
 	for _, a := range p.Args {
 		b.WriteByte(' ')
-		if rest, ok := strings.CutPrefix(a, HomeArg); ok {
+		if a == CredentialFileArg {
+			b.WriteString(Quote(guest, cred))
+		} else if rest, ok := strings.CutPrefix(a, HomeArg); ok {
 			b.WriteString(`"$HOME"`)
 			if rest != "" {
 				b.WriteString(Quote(guest, rest))

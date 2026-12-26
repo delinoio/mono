@@ -77,6 +77,8 @@ Préparez Cursor :
 
 Dans SandRun, créez une intégration avec le fournisseur Cursor, la **Clé API du compte de service** et le **Nom du pool auto-hébergé Cursor**.
 
+SandRun conserve la clé API. Il fournit à chaque worker un jeton de session qui ne fonctionne que pour la session de ce worker. Si vous installez vous-même la CLI Cursor dans l’image, utilisez une version qui prend en charge l’option `--auth-token-file`.
+
 Pour démarrer une session, sélectionnez le pool dans l’application web Cloud Agents. Dans Slack, ajoutez `pool=<pool-name>` au message destiné à l’agent. Si un administrateur a restreint l’accès au pool à une liste d’utilisateurs, ajoutez le compte de service de SandRun à cette liste.
 
 **Dépôts.** L’agent démarre dans le répertoire personnel, sans dépôt. SandRun n’active pas le clonage automatique de Cursor. L’agent doit cloner lui-même le dépôt ; l’image doit donc fournir des identifiants Git pour les dépôts privés. Vous pouvez placer une règle Cursor contenant les instructions de clonage dans `~/.cursor/rules` dans l’image.
@@ -120,10 +122,10 @@ L’agent et tout le code qu’il exécute se trouvent dans le bac à sable. Ils
 | Fournisseur | Identifiant dans le bac à sable       | Identifiant conservé dans SandRun |
 | ----------- | ------------------------------------- | --------------------------------- |
 | Claude Code | Un identifiant propre à cette session | Clé d’environnement               |
-| Cursor      | La clé API du compte de service       | —                                 |
+| Cursor      | Un identifiant propre à cette session | La clé API du compte de service   |
 | Devin       | Le jeton d’outpost                    | Jeton API                         |
 
-**Avertissement :** Pour Cursor et Devin, le code exécuté dans une session peut lire un identifiant qui permet de connecter des workers à votre pool ou à votre outpost. Utilisez un compte de service et un outpost distincts pour SandRun, avec le minimum d’autorisations possible.
+**Avertissement :** Pour Devin, le code exécuté dans une session peut lire un identifiant qui permet de connecter des workers à votre outpost. Utilisez un outpost distinct pour SandRun, avec le minimum d’autorisations possible.
 
 Une session a également accès à Internet et à tout le contenu de l’image.
 

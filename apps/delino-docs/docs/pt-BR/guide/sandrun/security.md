@@ -36,7 +36,8 @@ Os comandos, as saídas e os arquivos das sessões de desenvolvimento passam pel
 | Chave de API do OwnSand                    | Ninguém depois que você a salva. O SandRun a usa para criar sandboxes. Ela nunca fica em um runner. |
 | Chave de ambiente do Claude Code           | Ninguém. O runner recebe uma credencial válida para apenas uma sessão.                              |
 | Token de API do Devin                      | Ninguém. Ele nunca fica em um runner.                                                               |
-| Chave de API da conta de serviço do Cursor | Código executado em uma sessão do Cursor                                                            |
+| Chave de API da conta de serviço do Cursor | Ninguém. Ela nunca fica em um runner.                                                               |
+| Token de sessão do Cursor                  | Código executado nessa sessão do Cursor. Ele funciona apenas nessa sessão.                          |
 | Token de outpost do Devin                  | Código executado em uma sessão do Devin                                                             |
 | Registro de um runner no GitHub            | Código executado na tarefa. O registro é válido para apenas um runner e uma tarefa.                 |
 | Chave de API pessoal                       | A pessoa que a criou, no momento da criação                                                         |

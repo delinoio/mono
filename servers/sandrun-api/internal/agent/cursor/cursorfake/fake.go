@@ -139,8 +139,12 @@ type Fake struct {
 	blockedClaim  *blockedClaim
 	streamCursors []string
 	auth          []string
+	// sessionTokens are the session tokens issued for each request, in order.
+	sessionTokens map[string][]string
 	// failClaimCalls makes release and fail answer 503.
 	failClaimCalls bool
+	// failTokenCalls makes the session token endpoint answer 503.
+	failTokenCalls bool
 	// failClaimOnce holds request IDs whose next claim answers 503.
 	failClaimOnce map[string]bool
 }
@@ -148,7 +152,8 @@ type Fake struct {
 // New starts a fake for a pool with one service account key.
 func New(t testing.TB, key, pool string) *Fake {
 	f := &Fake{Key: key, Pool: pool, claims: map[string]liveClaim{}, connected: map[string]bool{}, failed: map[string]string{},
-		failAttempts: map[string]int{}, releaseAttempts: map[string]int{}, released: map[string]int{}, claimsN: map[string]int{}, streams: map[int]*streamQueue{}, closing: make(chan struct{})}
+		failAttempts: map[string]int{}, releaseAttempts: map[string]int{}, released: map[string]int{}, claimsN: map[string]int{}, streams: map[int]*streamQueue{}, closing: make(chan struct{}),
+		sessionTokens: map[string][]string{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.close)
 	return f
@@ -287,12 +292,18 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if f.failTokenCalls {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
+			return
+		}
 		claim, ok := f.claims[body.ID]
 		if !ok || claim.workerID != body.WorkerID {
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no matching claim"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"id": body.ID, "workerId": body.WorkerID, "token": "unused-test-token"})
+		token := fmt.Sprintf("cursor-session-token-%s-%d", body.WorkerID, len(f.sessionTokens[body.ID])+1)
+		f.sessionTokens[body.ID] = append(f.sessionTokens[body.ID], token)
+		writeJSON(w, http.StatusOK, map[string]string{"id": body.ID, "workerId": body.WorkerID, "token": token})
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/v0/private-workers/claims/"):
 		rest := strings.TrimPrefix(path, "/v0/private-workers/claims/")
 		id, action, _ := strings.Cut(rest, "/")
@@ -640,6 +651,20 @@ func (f *Fake) FailClaimCalls(on bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.failClaimCalls = on
+}
+
+// FailTokenCalls makes the session token endpoint answer 503 while on is true.
+func (f *Fake) FailTokenCalls(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failTokenCalls = on
+}
+
+// SessionTokens returns the session tokens issued for a request, in order.
+func (f *Fake) SessionTokens(id string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sessionTokens[id])
 }
 
 // AuthHeaders returns every Authorization header that the fake received.

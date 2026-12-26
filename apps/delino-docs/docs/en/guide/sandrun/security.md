@@ -36,7 +36,8 @@ The commands, output and files of dev sessions go through the SandRun service to
 | OwnSand API key                 | Nobody, after you save it. SandRun uses it to create sandboxes. It is never in a runner. |
 | Claude Code environment key     | Nobody. A runner gets a credential for only one session.                                 |
 | Devin API token                 | Nobody. It is never in a runner.                                                         |
-| Cursor service account API key  | Code in a Cursor session                                                                 |
+| Cursor service account API key  | Nobody. It is never in a runner.                                                         |
+| Cursor session token            | Code in that Cursor session. It works only for that session.                             |
 | Devin outpost token             | Code in a Devin session                                                                  |
 | GitHub registration of a runner | Code in the job. It is valid for one runner and one job.                                 |
 | Personal API key                | The person who created it, at the time of its creation                                   |

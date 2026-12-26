@@ -77,6 +77,8 @@ Prepare Cursor:
 
 In SandRun, create an integration with the vendor Cursor, the **Service account API key** and the **Cursor self-hosted pool name**.
 
+SandRun keeps the API key. It gives each worker a session token that works only for the session of that worker. If you install the Cursor CLI in the image yourself, use a version that supports the `--auth-token-file` option.
+
 To start a session, select the pool in the Cloud Agents web app. In Slack, add `pool=<pool-name>` to the message for the agent. If an admin restricted the pool to a list of users, add the service account of SandRun to this list.
 
 **Repositories.** The agent starts in the home directory, without a repository. SandRun does not turn on the automatic clone of Cursor. The agent must clone the repository itself, so the image must supply a Git credential for private repositories. You can put a Cursor rule with the clone instructions in `~/.cursor/rules` in the image.
@@ -120,10 +122,10 @@ The agent and all code that it runs are in the sandbox. They can read the creden
 | Vendor      | Credential in the sandbox         | Credential that stays in SandRun |
 | ----------- | --------------------------------- | -------------------------------- |
 | Claude Code | A credential for this one session | Environment key                  |
-| Cursor      | The service account API key       | —                                |
+| Cursor      | A credential for this one session | The service account API key      |
 | Devin       | The outpost token                 | API token                        |
 
-**Warning:** For Cursor and Devin, code in a session can read a credential that connects workers to your pool or outpost. Use a separate service account and a separate outpost for SandRun, with the smallest possible permissions.
+**Warning:** For Devin, code in a session can read a credential that connects workers to your outpost. Use a separate outpost for SandRun, with the smallest possible permissions.
 
 A session also has access to the internet and to everything in the image.
 

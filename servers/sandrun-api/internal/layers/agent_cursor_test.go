@@ -446,10 +446,11 @@ func TestCursorClaimDuringProfileDeletionRetriesRelease(t *testing.T) {
 }
 
 // TestCursorRequestLifecycle: a pending request is claimed with a SandRun
-// worker ID and becomes a request; the runner installs nothing new, gets
-// the key only in its credential file, starts `agent worker ... start` with
-// the claim's worker ID, becomes BUSY when the worker connects, and its
-// exit ends the request (ENDED, COMPLETED) and the runner.
+// worker ID and becomes a request; the runner installs nothing new, gets a
+// session token of the claim in its credential file and never the service
+// account API key, starts `agent worker ... start` with the claim's worker ID,
+// becomes BUSY when the worker connects, and its exit ends the request
+// (ENDED, COMPLETED) and the runner.
 func TestCursorRequestLifecycle(t *testing.T) {
 	t.Parallel()
 	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
@@ -468,21 +469,25 @@ func TestCursorRequestLifecycle(t *testing.T) {
 	sandboxID := runner.GetOwnsandSandboxId()
 	dir := agent.RunnerDir(sandrunv1.GuestOs_GUEST_OS_LINUX, runner.GetRunnerId())
 	cred, ok := w.fake.File(w.osOrg, sandboxID, dir+"/"+agent.CredentialFile)
-	if !ok || string(cred) != cursorKey {
-		t.Fatalf("credential file %q %v", cred, ok)
+	tokens := w.cursor.SessionTokens("bc-1")
+	if !ok || len(tokens) != 1 || string(cred) != tokens[0] {
+		t.Fatalf("credential file %q %v, session tokens %v", cred, ok, tokens)
 	}
 	script := w.guest.startScript(sandboxID)
 	for _, want := range []string{
 		"export CURSOR_AGENT_WORKER_ID='" + workerID + "'",
-		"exec 'agent' 'worker' '--pool' 'sandrun-pool' '--worker-dir' \"$HOME\" '--idle-release-timeout' '600' 'start' >>'" + dir + "/runner.log' 2>&1",
-		"CURSOR_API_KEY=$(cat '" + dir + "/credential')",
+		"exec 'agent' 'worker' '--pool' 'sandrun-pool' '--worker-dir' \"$HOME\" '--idle-release-timeout' '600' '--auth-token-file' '" + dir + "/credential' 'start' >>'" + dir + "/runner.log' 2>&1",
+		"[ -r '" + dir + "/credential' ] || exit 20",
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("start script lacks %q:\n%s", want, script)
 		}
 	}
-	if strings.Contains(w.guest.all(), cursorKey) {
-		t.Fatal("an exec command or environment carries the API key")
+	if strings.Contains(script, "CURSOR_API_KEY") || strings.Contains(script, "rm -f") {
+		t.Fatalf("the worker must read the kept token file, not an API key:\n%s", script)
+	}
+	if all := w.guest.all(); strings.Contains(all, cursorKey) || strings.Contains(all, tokens[0]) {
+		t.Fatal("an exec command or environment carries a Cursor credential")
 	}
 	if w.request(t, req.GetRequestId()).GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING {
 		t.Fatal("not STARTING before the worker connects")
@@ -515,8 +520,33 @@ func TestCursorRequestLifecycle(t *testing.T) {
 			t.Fatalf("auth header %q", h)
 		}
 	}
-	if strings.Contains(w.env.Logs.String(), cursorKey) {
-		t.Fatal("the API key reached the log")
+	logs := w.env.Logs.String()
+	if strings.Contains(logs, cursorKey) || strings.Contains(logs, tokens[0]) {
+		t.Fatal("a Cursor credential reached the log")
+	}
+}
+
+// Without a session token of the claim, no worker starts: SandRun does not
+// fall back to the service account API key.
+func TestCursorSessionTokenFailureStartsNoWorker(t *testing.T) {
+	t.Parallel()
+	w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+	w.cursor.FailTokenCalls(true)
+	w.cursor.AddRequest("bc-no-token", true)
+	req := w.requestBySource(t, "bc-no-token")
+	failed := w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_FAILED)
+	if failed.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_START_FAILED {
+		t.Fatalf("end reason = %s", failed.GetEndReason())
+	}
+	if all := w.guest.all(); strings.Contains(all, cursorKey) || strings.Contains(all, "--auth-token-file") {
+		t.Fatalf("a worker start or the API key reached the guest:\n%s", all)
+	}
+	logs := w.env.Logs.String()
+	if !strings.Contains(logs, "create the Cursor session token") {
+		t.Error("the startup diagnostic lacks the session token step")
+	}
+	if strings.Contains(logs, cursorKey) {
+		t.Error("the API key reached the log")
 	}
 }
 

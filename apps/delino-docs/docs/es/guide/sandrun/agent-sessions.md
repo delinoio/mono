@@ -77,6 +77,8 @@ Configura Cursor:
 
 En SandRun, crea una integración con el proveedor Cursor, la **Clave de API de la cuenta de servicio** y el **Nombre del grupo autohospedado de Cursor**.
 
+SandRun conserva la clave de API. Entrega a cada proceso de trabajo un token de sesión que solo sirve para la sesión de ese proceso. Si instalas tú mismo la CLI de Cursor en la imagen, usa una versión que admita la opción `--auth-token-file`.
+
 Para iniciar una sesión, selecciona el grupo en la aplicación web de Cloud Agents. En Slack, añade `pool=<pool-name>` al mensaje para el agente. Si un administrador ha restringido el acceso al grupo a una lista de usuarios, añade la cuenta de servicio de SandRun a esa lista.
 
 **Repositorios.** El agente se inicia en el directorio personal, sin ningún repositorio. SandRun no activa la clonación automática de Cursor. El propio agente debe clonar el repositorio, por lo que la imagen debe proporcionar una credencial de Git para los repositorios privados. Puedes incluir en la imagen una regla de Cursor con las instrucciones de clonación en `~/.cursor/rules`.
@@ -117,13 +119,13 @@ Solo puedes eliminar una integración si ningún perfil de ejecutor la utiliza. 
 
 El agente y todo el código que ejecuta se encuentran en el entorno aislado. Pueden leer la credencial que SandRun proporciona al ejecutor:
 
-| Proveedor   | Credencial en el entorno aislado          | Credencial que permanece en SandRun |
-| ----------- | ----------------------------------------- | ----------------------------------- |
-| Claude Code | Una credencial exclusiva para esta sesión | Clave de entorno                    |
-| Cursor      | La clave de API de la cuenta de servicio  | —                                   |
-| Devin       | El token del outpost                      | Token de API                        |
+| Proveedor   | Credencial en el entorno aislado          | Credencial que permanece en SandRun      |
+| ----------- | ----------------------------------------- | ---------------------------------------- |
+| Claude Code | Una credencial exclusiva para esta sesión | Clave de entorno                         |
+| Cursor      | Una credencial exclusiva para esta sesión | La clave de API de la cuenta de servicio |
+| Devin       | El token del outpost                      | Token de API                             |
 
-**Advertencia:** En Cursor y Devin, el código de una sesión puede leer una credencial que permite conectar procesos de trabajo a tu grupo u outpost. Usa una cuenta de servicio y un outpost exclusivos para SandRun, con los mínimos permisos posibles.
+**Advertencia:** En Devin, el código de una sesión puede leer una credencial que permite conectar procesos de trabajo a tu outpost. Usa un outpost exclusivo para SandRun, con los mínimos permisos posibles.
 
 Una sesión también tiene acceso a Internet y a todo el contenido de la imagen.
 

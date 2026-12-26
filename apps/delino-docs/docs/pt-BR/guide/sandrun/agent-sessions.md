@@ -77,6 +77,8 @@ Prepare o Cursor:
 
 No SandRun, crie uma integração com o fornecedor Cursor, a **Chave de API da conta de serviço** e o **Nome do pool auto-hospedado do Cursor**.
 
+O SandRun mantém a chave de API. Ele fornece a cada worker um token de sessão que funciona apenas na sessão desse worker. Se você mesmo instalar a CLI do Cursor na imagem, use uma versão compatível com a opção `--auth-token-file`.
+
 Para iniciar uma sessão, selecione o pool no aplicativo web do Cloud Agents. No Slack, adicione `pool=<pool-name>` à mensagem para o agente. Se um administrador tiver restringido o acesso ao pool a uma lista de usuários, adicione a conta de serviço do SandRun a essa lista.
 
 **Repositórios.** O agente é iniciado no diretório pessoal, sem um repositório. O SandRun não ativa a clonagem automática do Cursor. O próprio agente deve clonar o repositório, por isso a imagem deve fornecer uma credencial do Git para repositórios privados. Você pode incluir uma regra do Cursor com as instruções de clonagem em `~/.cursor/rules` na imagem.
@@ -120,10 +122,10 @@ O agente e todo o código que ele executa ficam na sandbox. Eles podem ler a cre
 | Fornecedor  | Credencial na sandbox                     | Credencial que permanece no SandRun |
 | ----------- | ----------------------------------------- | ----------------------------------- |
 | Claude Code | Uma credencial exclusiva para essa sessão | Chave do ambiente                   |
-| Cursor      | A chave de API da conta de serviço        | —                                   |
+| Cursor      | Uma credencial exclusiva para essa sessão | A chave de API da conta de serviço  |
 | Devin       | O token do outpost                        | Token de API                        |
 
-**Aviso:** No Cursor e no Devin, o código executado em uma sessão pode ler uma credencial que conecta workers ao seu pool ou outpost. Use uma conta de serviço e um outpost exclusivos para o SandRun, com o mínimo possível de permissões.
+**Aviso:** No Devin, o código executado em uma sessão pode ler uma credencial que conecta workers ao seu outpost. Use um outpost exclusivo para o SandRun, com o mínimo possível de permissões.
 
 Uma sessão também tem acesso à internet e a tudo o que há na imagem.
 

@@ -36,7 +36,8 @@ Die Befehle, Ausgaben und Dateien von Entwicklungssitzungen werden über den San
 | OwnSand-API-Schlüssel                 | Niemand, nachdem Sie ihn gespeichert haben. SandRun verwendet ihn zum Erstellen von Sandboxes. Er gelangt nie in einen Runner. |
 | Umgebungsschlüssel für Claude Code    | Niemand. Ein Runner erhält Zugangsdaten für nur eine Sitzung.                                                                  |
 | Devin-API-Token                       | Niemand. Es gelangt nie in einen Runner.                                                                                       |
-| API-Schlüssel des Cursor-Dienstkontos | Code in einer Cursor-Sitzung                                                                                                   |
+| API-Schlüssel des Cursor-Dienstkontos | Niemand. Er gelangt nie in einen Runner.                                                                                       |
+| Cursor-Sitzungstoken                  | Code in dieser Cursor-Sitzung. Es gilt nur für diese Sitzung.                                                                  |
 | Devin-Outpost-Token                   | Code in einer Devin-Sitzung                                                                                                    |
 | GitHub-Registrierung eines Runners    | Code im Job. Die Registrierung gilt für einen einzigen Runner und einen einzigen Job.                                          |
 | Persönlicher API-Schlüssel            | Die Person, die ihn erstellt hat, zum Zeitpunkt der Erstellung                                                                 |

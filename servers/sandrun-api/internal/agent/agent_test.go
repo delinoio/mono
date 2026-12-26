@@ -362,6 +362,54 @@ func TestStartScriptPOSIX(t *testing.T) {
 	}
 }
 
+// A CredentialInFile program reads the credential file itself, so the script
+// keeps the file and puts no credential in the environment.
+func TestStartScriptPOSIXCredentialInFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell test")
+	}
+	const token = "fixture-session-token"
+	dir, home := filepath.Join(t.TempDir(), "runner dir"), t.TempDir()
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cred := filepath.Join(dir, CredentialFile)
+	if err := os.WriteFile(cred, []byte(token), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := StartScript(linux, Program{
+		Dir: dir, Credential: CredentialInFile,
+		Args: []string{"/bin/sh", "-c", `printf '%s|' "$1"; cat "$1"; env | grep -c fixture-session || true`, "program", CredentialFileArg},
+	})
+	if strings.Contains(script, token) {
+		t.Fatal("the script contains the credential")
+	}
+	cmd := exec.Command("/bin/sh", "-c", script)
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	log, err := os.ReadFile(filepath.Join(dir, LogFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := cred + "|" + token + "0\n"; string(log) != want {
+		t.Fatalf("log %q, want %q", log, want)
+	}
+	if _, err := os.Stat(cred); err != nil {
+		t.Fatalf("the program must be able to read the credential file again: %v", err)
+	}
+	// A missing credential file stops the start with exit code 20.
+	if err := os.Remove(cred); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command("/bin/sh", "-c", script)
+	cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+	if err := cmd.Run(); err == nil || cmd.ProcessState.ExitCode() != 20 {
+		t.Fatalf("missing credential: %v", err)
+	}
+}
+
 func TestStartScriptPOSIXCleanupFailure(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
@@ -421,6 +469,26 @@ func TestStartScriptWindows(t *testing.T) {
 	setLocation := "try { Set-Location -LiteralPath $env:USERPROFILE -ErrorAction Stop } catch { exit 21 }\n"
 	if i, j := strings.Index(s, setLocation), strings.Index(s, "& 'agent'"); i < 0 || j < 0 || i > j {
 		t.Fatalf("guarded Set-Location must precede the runner invocation (%d, %d):\n%s", i, j, s)
+	}
+}
+
+func TestStartScriptWindowsCredentialInFile(t *testing.T) {
+	s := StartScript(windows, Program{
+		Dir: `C:\ProgramData\sandrun\runners\r1`, Credential: CredentialInFile,
+		Args: []string{"agent", "worker", "--auth-token-file", CredentialFileArg, "start"},
+	})
+	for _, want := range []string{
+		`if (-not (Test-Path -LiteralPath 'C:\ProgramData\sandrun\runners\r1\credential' -PathType Leaf)) { exit 20 }`,
+		`& 'agent' 'worker' '--auth-token-file' 'C:\ProgramData\sandrun\runners\r1\credential' 'start' *>> `,
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("script lacks %q:\n%s", want, s)
+		}
+	}
+	for _, unwanted := range []string{"ReadAllText", "Remove-Item"} {
+		if strings.Contains(s, unwanted) {
+			t.Fatalf("script must keep the credential file, found %q:\n%s", unwanted, s)
+		}
 	}
 }
 

@@ -5,9 +5,11 @@
 // and watches the pool's pending requests with the integration's service
 // account API key, claims each request with a worker ID that SandRun chooses,
 // creates the SandRun request, and starts one `agent worker` per claimed
-// request in an OwnSand sandbox. The owning contract is the Cursor and Devin
-// section of docs/servers-sandrun-api-foundation.md, which records the
-// endpoints, the command line and the gaps of the Cursor documentation.
+// request in an OwnSand sandbox. The API key stays in SandRun: the worker
+// gets a session token that serves only its claim. The owning contract is the
+// Cursor and Devin section of docs/servers-sandrun-api-foundation.md, which
+// records the endpoints, the command line and the gaps of the Cursor
+// documentation.
 //
 // Cursor API (https://cursor.com/docs/cloud-agent/self-hosted/pool and the
 // Workers and Pools sections of https://cursor.com/docs/cloud-agent/api/endpoints):
@@ -26,6 +28,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -325,22 +328,34 @@ func (v *Vendor) ObserveAdmission(ctx context.Context, in integration.Integratio
 }
 
 func observeBinding(ctx context.Context, c *vendorhttp.Client, cl *agent.Claim) (agent.AdmissionOwner, error) {
-	var binding struct {
-		ID       string `json:"id"`
-		WorkerID string `json:"workerId"`
-	}
-	err := c.Do(ctx, "observe_claim", http.MethodPost, "/v0/private-workers/tokens", nil,
-		map[string]string{"id": cl.VendorRequestID, "workerId": cl.WorkerID}, &binding)
+	_, err := createSessionToken(ctx, c, "observe_claim", cl)
 	if vendorhttp.Status(err) == http.StatusNotFound {
 		return agent.AdmissionNotOurs, nil
 	}
 	if err != nil {
 		return agent.AdmissionUnknown, err
 	}
-	if binding.ID != cl.VendorRequestID || binding.WorkerID != cl.WorkerID {
-		return agent.AdmissionUnknown, errors.New("CURSOR observe_claim: invalid claim binding")
-	}
 	return agent.AdmissionOurs, nil
+}
+
+// createSessionToken asks Cursor for a session token of the claim and checks
+// that the answer names the same request and worker. The token connects only
+// that worker and stops working when the claim is released. Cursor answers 404
+// when no claim binds the worker to the request. op names the call in logs.
+func createSessionToken(ctx context.Context, c *vendorhttp.Client, op string, cl *agent.Claim) (string, error) {
+	var binding struct {
+		ID       string `json:"id"`
+		WorkerID string `json:"workerId"`
+		Token    string `json:"token"`
+	}
+	if err := c.Do(ctx, op, http.MethodPost, "/v0/private-workers/tokens", nil,
+		map[string]string{"id": cl.VendorRequestID, "workerId": cl.WorkerID}, &binding); err != nil {
+		return "", err
+	}
+	if binding.ID != cl.VendorRequestID || binding.WorkerID != cl.WorkerID {
+		return "", fmt.Errorf("CURSOR %s: invalid claim binding", op)
+	}
+	return binding.Token, nil
 }
 
 type workerStatus struct {
@@ -511,36 +526,51 @@ agent --version >/dev/null 2>&1 || exit 13
 `
 }
 
-// Start writes the service account API key to the runner's credential file
+// Start writes a session token of the claim to the runner's credential file
 // and starts one pool worker for the claim:
 //
-//	CURSOR_API_KEY=<key> CURSOR_AGENT_WORKER_ID=<claim workerId> \
-//	  agent worker --pool <pool> --worker-dir <home> --idle-release-timeout 600 start
+//	CURSOR_AGENT_WORKER_ID=<claim workerId> \
+//	  agent worker --pool <pool> --worker-dir <home> --idle-release-timeout 600 \
+//	  --auth-token-file <credential file> start
 //
 // The options come before `start`, as the Cursor reference documents. The
+// service account API key stays in SandRun and never reaches the guest. The
+// token expires 7 days after it is created, which is not shorter than the
+// largest max_ttl of an agent sandbox, so SandRun does not replace it. The
 // worker serves the one agent of the claim and exits when its claim is
 // released or at the idle release timeout (exit code 0).
 func (v *Vendor) Start(ctx context.Context, g *work.Guest, in integration.Integration, cl *agent.Claim) (work.StartResult, error) {
 	if g.ProgramExecID == "" {
 		return work.StartResult{}, errors.New("the Cursor program exec ID must be reserved before start")
 	}
-	key, err := v.hub.Credential(ctx, in, sandrunv1.AgentCredential_AGENT_CREDENTIAL_SERVICE_ACCOUNT_API_KEY)
+	c, err := v.api(ctx, in)
 	if err != nil {
 		return work.StartResult{}, err
 	}
-	dir, err := agent.WriteCredential(ctx, g, key)
+	c.CallTimeout = vendorhttp.DefaultCallTimeout
+	token, err := createSessionToken(ctx, c, "create_session_token", cl)
+	if err != nil {
+		// %v, not %w: no exec was sent yet, so a deadline of this call must
+		// not count as an unconfirmed program start (work.StartUncertain).
+		return work.StartResult{}, fmt.Errorf("create the Cursor session token: %v", err)
+	}
+	if token == "" {
+		return work.StartResult{}, errors.New("CURSOR create_session_token: the answer has no token")
+	}
+	dir, err := agent.WriteCredential(ctx, g, token)
 	if err != nil {
 		return work.StartResult{}, err
 	}
 	return agent.StartProgram(ctx, g, Program(dir, cl, v.opts.IdleReleaseTimeout))
 }
 
-// Program returns the runner program of a claim.
+// Program returns the runner program of a claim. The worker reads the session
+// token from the credential file, and reads it again when it reconnects.
 func Program(dir string, cl *agent.Claim, idleRelease int) agent.Program {
 	return agent.Program{
-		Dir: dir, CredentialEnv: "CURSOR_API_KEY",
+		Dir: dir, Credential: agent.CredentialInFile,
 		Env: [][2]string{{"CURSOR_AGENT_WORKER_ID", cl.WorkerID}},
 		Args: []string{"agent", "worker", "--pool", cl.Scope, "--worker-dir", agent.HomeArg,
-			"--idle-release-timeout", strconv.Itoa(idleRelease), "start"},
+			"--idle-release-timeout", strconv.Itoa(idleRelease), "--auth-token-file", agent.CredentialFileArg, "start"},
 	}
 }
