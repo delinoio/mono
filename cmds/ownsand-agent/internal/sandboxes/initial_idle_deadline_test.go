@@ -133,3 +133,41 @@ func TestCreateWithoutCreateTimeUsesCurrentTime(t *testing.T) {
 		t.Fatalf("idle deadline = %v, want %v", entry.GetIdleDeadline().AsTime(), want)
 	}
 }
+
+// TestCreateRenewsReservationDeadlineThatPassesDuringSave checks that a
+// reservation deadline that expires while the RUNNING record is saved is not
+// published: the saved record and the first RUNNING entry hold the publication
+// time plus the idle TTL, at the saved revision, and the next tick keeps the
+// sandbox.
+func TestCreateRenewsReservationDeadlineThatPassesDuringSave(t *testing.T) {
+	const idle = 10 * time.Minute
+	e := newEnv(t)
+	cmd := e.createCmd(1, idle, 2*time.Hour)
+	id := cmd.GetSandboxId()
+	var savedRevision uint64
+	e.m.afterRunningSave = func() {
+		e.m.afterRunningSave = nil
+		savedRevision = persistedRecord(t, e.st, id).Revision
+		// The save took until after the reservation deadline.
+		e.clk.Advance(2 * time.Second)
+	}
+	finish := startDelayedCreate(t, e, cmd)
+	e.clk.Advance(idle - time.Second)
+	entry := finish()
+
+	want := e.clk.Now().Add(idle)
+	if got := entry.GetIdleDeadline().AsTime(); !got.Equal(want) {
+		t.Fatalf("published idle deadline = %v, want %v", got, want)
+	}
+	saved := persistedRecord(t, e.st, id)
+	if !saved.IdleDeadline.Equal(want) || !saved.InitialIdleDeadline.IsZero() {
+		t.Fatalf("saved record idle = %v initial = %v, want %v and zero", saved.IdleDeadline, saved.InitialIdleDeadline, want)
+	}
+	if savedRevision == 0 || saved.Revision != savedRevision || entry.GetRevision().GetCounter() != savedRevision {
+		t.Fatalf("revisions: first save %d, saved %d, published %d, want one revision", savedRevision, saved.Revision, entry.GetRevision().GetCounter())
+	}
+	e.m.Tick(context.Background(), true)
+	if state, _ := e.m.State(id); state != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+		t.Fatalf("state after the next tick = %v, want RUNNING", state)
+	}
+}
