@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# A relay with its own PostgreSQL. Run it from a checkout of the repository. See
+# README.md in this directory.
+name: delidev-relay
+services:
+  relay:
+    build:
+      context: ../../..
+      dockerfile: oss-servers/delidev/packaging/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # The reverse proxy on this host connects here and adds TLS.
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DATABASE_URL: postgres://relay:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/relay?sslmode=disable
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      APNS_KEY: ${APNS_KEY:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_TOPIC: ${APNS_TOPIC:-}
+      APNS_ENVIRONMENT: ${APNS_ENVIRONMENT:-production}
+      FCM_SERVICE_ACCOUNT: ${FCM_SERVICE_ACCOUNT:-}
+  postgres:
+    image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: relay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: relay
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "relay"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+volumes:
+  postgres:

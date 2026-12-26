@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
 // Command delidev-api is the server that Delino hosts for DeliDev. It runs the
-// push relay of oss/delidev.
+// push relay of oss-servers/delidev.
 package main
 
 import (
@@ -12,7 +12,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/delinoio/mono/oss/delidev/relay"
+	"github.com/delinoio/mono/oss-servers/delidev/relay"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/telemetry"
 )

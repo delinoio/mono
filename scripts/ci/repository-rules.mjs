@@ -160,7 +160,7 @@ const ComponentRoots = Object.freeze([
   "crates/",
   "go/",
   "internal/",
-  "oss/",
+  "oss-servers/",
   "packages/",
   "protos/delino/",
   "servers/",

@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/` with its schema in `protos/delino/delidev/`, and `delidev-api`, the server in `servers/delidev-api/` that Delino hosts. `delidev-api` runs the relay and has no other feature now. It is not deployed yet. The relay is implemented, and people can [host it](../oss/delidev/packaging/README.md) from source. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
+This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss-servers/delidev/` with its schema in `protos/delino/delidev/`, and `delidev-api`, the server in `servers/delidev-api/` that Delino hosts. `delidev-api` runs the relay and has no other feature now. It is not deployed yet. The relay is implemented, and people can [host it](../oss-servers/delidev/packaging/README.md) from source. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
 
 ## Runtime and Language
 
@@ -67,7 +67,7 @@ Only callers that cannot use Connect RPC use plain HTTP:
 - The relay never registers itself with a service, because it has no credential of the service. The [service connections contract](apps-delidev-services-contract.md#notifications) owns the registration rules.
 - For Grafana, use the Alert notifications API, because the older contact point endpoints are deprecated. The app does not write the notification policies, because a write replaces the policies of the user.
 - Supabase gives platform webhooks only to organizations on its early access list and answers other organizations with the error code `access_disabled`. Remove the check requests for `supabase` when Supabase gives the webhooks to every organization.
-- Firebase sends alerts only to its console, email and functions. `oss/delidev/firebase/` contains the source of the function and defines the body that it sends. The function forwards Crashlytics, Performance Monitoring and App Distribution alerts.
+- Firebase sends alerts only to its console, email and functions. `oss-servers/delidev/firebase/` contains the source of the function and defines the body that it sends. The function forwards Crashlytics, Performance Monitoring and App Distribution alerts.
 - The body for `firebase` is a JSON object with `version` (1), `id` (the ID of the Firebase event), `alertType` (the Firebase alert type), `title` and the optional `appId` and `resourceId`. The function sends no name, email address, device identifier or feedback text of a tester. It keeps the endpoint URL in Secret Manager and accepts only an HTTPS URL. Cloud Functions repeats an alert after a network failure, HTTP 429 or a 5XX response, and the function drops an alert that is older than one hour.
 - The relay reads three Sentry formats: service hooks, the webhooks integration of a project and an internal integration. A Sentry service hook for `event.created` sends a webhook for each event of an issue, so the app does not select it.
 - The relay reads only the fields that an event needs and ignores unknown fields. It rejects a body in another format with HTTP 400. A type that it does not know becomes an event with a general event type.
@@ -120,7 +120,7 @@ iOS shows the title of an event as the notification. The app reads the other val
 - Never accept or store a credential of a third-party service.
 - Limit a webhook body to 1 MiB. Limit registrations for each source address, and endpoints and events for each device. An IPv6 source address counts as its /64 network. The relay reads `X-Forwarded-For` only from the reverse proxies that the operator lists. By default, a source address can register 20 devices each hour, and a device can create 60 endpoints each hour and have 50 subscriptions. The rates count in the memory of each relay process. Reject RPCs over a limit with `resource_exhausted`, webhooks over a rate limit with HTTP 429 and larger webhook bodies with HTTP 413. By default, a device receives at most 120 events each hour. The relay rejects a webhook when every subscribed device is over this limit, and otherwise sends the event to the other devices.
 - An unknown or deleted endpoint returns the same HTTP 404 response.
-- Push platform keys are secrets and follow the [environment contract](repository-environment-contract.md). The command reads them from the variables in the [relay guide](../oss/delidev/README.md#send-pushes). A relay without the keys of a platform drops the pushes for that platform. A self-hosted relay needs its own platform keys and an app build signed for them, because the push platforms bind keys to an app.
+- Push platform keys are secrets and follow the [environment contract](repository-environment-contract.md). The command reads them from the variables in the [relay guide](../oss-servers/delidev/README.md#send-pushes). A relay without the keys of a platform drops the pushes for that platform. A self-hosted relay needs its own platform keys and an app build signed for them, because the push platforms bind keys to an app.
 
 ## Hosted server
 
@@ -139,16 +139,16 @@ Use `log/slog`. Log the device ID, endpoint ID, event ID, service ID, result and
 ## Build and Test
 
 - Tests cover each event source, authorization between devices, shared endpoints, duplicates, limits, expired push tokens, stream reconnection, check schedules and log redaction, with local fixtures for both push platforms.
-- Run the tests with `go test -race -count=1 ./oss/delidev/...`. `DELIDEV_RELAY_TEST_DATABASE_URL` is the URL of a disposable PostgreSQL server where the tests can create databases. Without it, the database tests are skipped.
+- Run the tests with `go test -race -count=1 ./oss-servers/delidev/...`. `DELIDEV_RELAY_TEST_DATABASE_URL` is the URL of a disposable PostgreSQL server where the tests can create databases. Without it, the database tests are skipped.
 - Run the tests of the hosted server with `go test -race -count=1 ./servers/delidev-api/...` and the same variable.
 - `pnpm --filter @servers/delidev-api dev` runs the hosted server at `http://127.0.0.1:18900`. It skips the start when `DATABASE_URL` is missing.
-- `oss/delidev/packaging/Dockerfile` builds the container image of a self-hosted relay from the repository root. The image runs the static command as a user without privileges and carries the license, the notice, `GO-LICENSE` and `THIRD-PARTY-LICENSES.txt` in `/usr/share/licenses/delidev-relay/`. Run `oss/delidev/packaging/check-image.sh` after a change to the packaging. It needs Docker with Compose, and CI does not run it. No workflow publishes the image.
+- `oss-servers/delidev/packaging/Dockerfile` builds the container image of a self-hosted relay from the repository root. The image runs the static command as a user without privileges and carries the license, the notice, `GO-LICENSE` and `THIRD-PARTY-LICENSES.txt` in `/usr/share/licenses/delidev-relay/`. Run `oss-servers/delidev/packaging/check-image.sh` after a change to the packaging. It needs Docker with Compose, and CI does not run it. No workflow publishes the image.
 - The tests of `@delino/delidev-firebase` compare its body with the fixture that the relay tests read. Run them with `pnpm --filter @delino/delidev-firebase test`.
 - Run `pnpm check:changed` before each commit.
 
 ## Dependencies and Integrations
 
-- The hosted server imports the relay from `oss/delidev/`. The relay never imports `servers/`.
+- The hosted server imports the relay from `oss-servers/delidev/`. The relay never imports `servers/`.
 - The hosted deployment follows the [deployment workflow](repository-workflow-contract.md#deployment-workflow).
 - The relay does not call or import another Delino service.
 

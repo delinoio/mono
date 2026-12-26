@@ -320,8 +320,8 @@ build() {
         # publisher loads these exact smoke-tested images without building.
         target="$out/release/$name"
         mkdir -p "$target"
-        go run ./oss/gateway/packaging build "v$version" "$out/gateway" < /dev/null
-        go run ./oss/gateway/packaging images "$out/gateway" < /dev/null
+        go run ./oss-servers/gateway/packaging build "v$version" "$out/gateway" < /dev/null
+        go run ./oss-servers/gateway/packaging images "$out/gateway" < /dev/null
         cp "$out/gateway/$binary-v$version-linux-"{amd64,arm64}.tar.gz "$target/"
         docker save "$binary:v$version-amd64" "$binary:v$version-arm64" | gzip > "$out/gateway-images.tar.gz"
         sed 's/^/- /' "$out/gateway/SHA256SUMS" >> "$summary"

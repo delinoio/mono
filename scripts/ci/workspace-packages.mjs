@@ -35,14 +35,17 @@ export const releaseOnlyPackageDirs = [
 // checks. The Go jobs compile and test the code. The planner tests reject
 // duplicate `build` or `lint` scripts. Every path inside them is a workspace input, like a package under a
 // workspace root.
-export const taskPackageDirs = ["cmds/sandcrew-bridge", "oss/gateway/dev"];
+export const taskPackageDirs = [
+  "cmds/sandcrew-bridge",
+  "oss-servers/gateway/dev",
+];
 
 // Single workspace packages outside the workspace roots. plan.test.mjs checks
 // that `pnpm-workspace.yaml` lists exactly these directories.
 export const workspacePackageDirs = [
   ...releaseOnlyPackageDirs,
   ...taskPackageDirs,
-  "oss/delidev/firebase",
+  "oss-servers/delidev/firebase",
 ];
 
 // Directories with the source of the self-hosted Gateway. The release-only
@@ -50,7 +53,7 @@ export const workspacePackageDirs = [
 export const gatewaySourceDirs = [
   "apps/gateway",
   "cmds/delino-gateway",
-  "oss/gateway",
+  "oss-servers/gateway",
   "protos/delino/gateway",
 ];
 

@@ -275,8 +275,8 @@ function binaryFields(name, deploy, dir) {
       versionVariable ||
       deploy.updateManifest !== undefined ||
       licenseFiles.length !== 2 ||
-      !licenseFiles.includes("oss/gateway/LICENSE") ||
-      !licenseFiles.includes("oss/gateway/NOTICE"))
+      !licenseFiles.includes("oss-servers/gateway/LICENSE") ||
+      !licenseFiles.includes("oss-servers/gateway/NOTICE"))
   ) {
     throw new DeployPlanError(
       `${name}: the delino-gateway package must match the Gateway Linux archive and image build`,

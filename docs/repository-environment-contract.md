@@ -6,7 +6,7 @@ The public repository contains no secret values, Infisical project identifiers o
 
 Servers under `servers/` read their runtime configuration from environment variables without a project or service prefix, for example `DATABASE_URL`, `LOGTO_ISSUER` and `CORS_ORIGINS`, not `OWNSAND_DATABASE_URL`. Each server runs as its own process with its own environment, so a prefix adds no isolation. This rule applies to the configuration that a deployed server reads. It does not apply to command-line tools, device-side programs, SDKs or web app builds, which share an environment with other programs, or to the variables that opt in to tests.
 
-The [self-hosted Gateway](project-delino-gateway.md) runs under the operator's control. The operator supplies installation settings and secret references as described in the [operator guide](../oss/gateway/OPERATIONS.md). The executable needs no Delino deployment credentials. The Gateway uses the shared Infisical launcher only for local development.
+The [self-hosted Gateway](project-delino-gateway.md) runs under the operator's control. The operator supplies installation settings and secret references as described in the [operator guide](../oss-servers/gateway/OPERATIONS.md). The executable needs no Delino deployment credentials. The Gateway uses the shared Infisical launcher only for local development.
 
 ## Local state
 
@@ -20,20 +20,20 @@ The packages below run their development commands through the shared launcher `s
 node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- <command> [args...]
 ```
 
-| Package                   | Directory              | `dev` command after `--`                               | Infisical folder             |
-| ------------------------- | ---------------------- | ------------------------------------------------------ | ---------------------------- |
-| `@delino-gateway/gateway` | `oss/gateway/dev`      | `node dev.mjs`                                         | `/gateway`                   |
-| `@servers/gateway-api`    | `servers/gateway-api`  | `node dev.mjs`                                         | `/servers/gateway-api`       |
-| `@servers/accounts-api`   | `servers/accounts-api` | `node scripts/dev.mjs`                                 | `/servers/accounts-api`      |
-| `@servers/delidev-api`    | `servers/delidev-api`  | `node dev.mjs`                                         | `/servers/delidev-api`       |
-| `@servers/ownsand-api`    | `servers/ownsand-api`  | `node scripts/dev.mjs`                                 | `/servers/ownsand-api`       |
-| `@servers/sandrun-api`    | `servers/sandrun-api`  | `node scripts/dev.mjs`                                 | `/servers/sandrun-api`       |
-| `@servers/sandcrew-api`   | `servers/sandcrew-api` | `node scripts/dev.mjs`                                 | `/servers/sandcrew-api`      |
-| `@apps/accounts`          | `apps/accounts`        | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-accounts`      |
-| `@apps/gateway-cloud`     | `apps/gateway-cloud`   | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-gateway-cloud` |
-| `@apps/ownsand`           | `apps/ownsand`         | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/ownsand`              |
-| `@apps/sandrun`           | `apps/sandrun`         | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandrun`              |
-| `@apps/sandcrew`          | `apps/sandcrew`        | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandcrew`             |
+| Package                   | Directory                 | `dev` command after `--`                               | Infisical folder             |
+| ------------------------- | ------------------------- | ------------------------------------------------------ | ---------------------------- |
+| `@delino-gateway/gateway` | `oss-servers/gateway/dev` | `node dev.mjs`                                         | `/gateway`                   |
+| `@servers/gateway-api`    | `servers/gateway-api`     | `node dev.mjs`                                         | `/servers/gateway-api`       |
+| `@servers/accounts-api`   | `servers/accounts-api`    | `node scripts/dev.mjs`                                 | `/servers/accounts-api`      |
+| `@servers/delidev-api`    | `servers/delidev-api`     | `node dev.mjs`                                         | `/servers/delidev-api`       |
+| `@servers/ownsand-api`    | `servers/ownsand-api`     | `node scripts/dev.mjs`                                 | `/servers/ownsand-api`       |
+| `@servers/sandrun-api`    | `servers/sandrun-api`     | `node scripts/dev.mjs`                                 | `/servers/sandrun-api`       |
+| `@servers/sandcrew-api`   | `servers/sandcrew-api`    | `node scripts/dev.mjs`                                 | `/servers/sandcrew-api`      |
+| `@apps/accounts`          | `apps/accounts`           | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-accounts`      |
+| `@apps/gateway-cloud`     | `apps/gateway-cloud`      | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-gateway-cloud` |
+| `@apps/ownsand`           | `apps/ownsand`            | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/ownsand`              |
+| `@apps/sandrun`           | `apps/sandrun`            | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandrun`              |
+| `@apps/sandcrew`          | `apps/sandcrew`           | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandcrew`             |
 
 The self-hosted Gateway keeps `/gateway`, the Gateway Cloud web console keeps `/apps/delino-gateway-cloud` and the Delino Accounts web app keeps `/apps/delino-accounts` so existing development settings remain available when the source moves. For all other packages, the Infisical folder is its directory relative to the repository root, with a leading `/`. The folder tree therefore mirrors the repository layout: `/servers/` holds server folders and `/apps/` holds frontend folders. The folder follows the directory, not the package name; for example, `@apps/ownsand` lives in `apps/ownsand` and uses `/apps/ownsand`. When a package directory moves or is renamed, move its Infisical folder and update `--path` in the same change.
 

@@ -92,7 +92,7 @@ const texts: Record<ServiceId, NotificationText> = {
     intro: "notify.intro.firebase",
     steps: ["notify.steps.firebase1", "notify.steps.firebase2"],
     guide:
-      "https://github.com/delinoio/mono/blob/main/oss/delidev/firebase/README.md",
+      "https://github.com/delinoio/mono/blob/main/oss-servers/delidev/firebase/README.md",
   },
 };
 

@@ -24,8 +24,8 @@ import (
 	console "github.com/delinoio/mono/apps/gateway"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
-	gateway "github.com/delinoio/mono/oss/gateway"
-	"github.com/delinoio/mono/oss/gateway/store"
+	gateway "github.com/delinoio/mono/oss-servers/gateway"
+	"github.com/delinoio/mono/oss-servers/gateway/store"
 )
 
 var version = "dev"

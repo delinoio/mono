@@ -18,9 +18,9 @@ DeliDev is a collection of tools for developers. Each tool is one feature of the
 
 - `apps/delidev/`: workspace package `@apps/delidev`, the Rsbuild React frontend and the Tauri CLI scripts.
 - `apps/delidev/src-tauri/`: Rust crate `delidev` (library `delidev_lib`), the Tauri app shell. It is a member of the root Cargo workspace.
-- `oss/delidev/`: the push relay in Go, with its command, and the functions that forward Firebase alerts. Anyone can host the relay. `relay/` is the package that a server imports, `cmd/delidev-relay/` is the command, `firebase/` is the workspace package `@delino/delidev-firebase` and `packaging/` owns the distribution files and release instructions.
+- `oss-servers/delidev/`: the push relay in Go, with its command, and the functions that forward Firebase alerts. Anyone can host the relay. `relay/` is the package that a server imports, `cmd/delidev-relay/` is the command, `firebase/` is the workspace package `@delino/delidev-firebase` and `packaging/` owns the distribution files and release instructions.
 - `protos/delino/delidev/`: the `delino.delidev.v1` schema of the push relay, its committed Go bindings and the TypeScript workspace package `@delino/delidev-protos`.
-- `servers/delidev-api/`: workspace package `@servers/delidev-api`, the server that Delino hosts. It runs the relay from `oss/delidev/` and owns every feature that only the hosted service has.
+- `servers/delidev-api/`: workspace package `@servers/delidev-api`, the server that Delino hosts. It runs the relay from `oss-servers/delidev/` and owns every feature that only the hosted service has.
 
 Create each planned path in the change that starts its implementation.
 
@@ -40,7 +40,7 @@ The project has two deployables: the native app, with one bundle per target plat
 | ------------------ | ------------------------- | ------------------------------------------------ |
 | `delidev-frontend` | `apps/delidev/`           | Web frontend that the webview loads.             |
 | `delidev-shell`    | `apps/delidev/src-tauri/` | Tauri app shell, commands and runtime selection. |
-| `delidev-relay`    | `oss/delidev/`            | Push relay that anyone can host.                 |
+| `delidev-relay`    | `oss-servers/delidev/`    | Push relay that anyone can host.                 |
 | `delidev-api`      | `servers/delidev-api/`    | Server that Delino hosts. It runs the relay.     |
 
 - Webview runtime per target, as the stable `WebviewRuntime` values that the `app_info` command returns:
@@ -70,8 +70,8 @@ The Chromium Embedded Framework (CEF) has no Android or iOS port, so mobile targ
 - Service IDs, used in stored connections and relay events: `sentry`, `glitchtip`, `grafana`, `cloudflare`, `posthog`, `search_console`, `supabase` and `firebase`.
 - The app reads and manages each service directly, not through the relay. Service credentials never reach the relay or another Delino server. The feature needs no Delino account and keeps the same setup on every device of a user.
 - The relay is a required part of the feature: it starts every notification, on every platform and for every service ID.
-- The app and the relay use Apache-2.0 and must build without `servers/`. The hosted server uses FSL-1.1-ALv2 under the [license contract](repository-license-contract.md) and imports the relay from `oss/delidev/`.
-- The self-hosted relay is free. Do not put billing code in `oss/delidev/`.
+- The app and the relay use Apache-2.0 and must build without `servers/`. The hosted server uses FSL-1.1-ALv2 under the [license contract](repository-license-contract.md) and imports the relay from `oss-servers/delidev/`.
+- The self-hosted relay is free. Do not put billing code in `oss-servers/delidev/`.
 - Deviations from repository defaults: the function that forwards Firebase alerts uses TypeScript, because Cloud Functions for Firebase does not support Go. Requests to a third-party service use the API of that service, and the relay accepts webhooks over plain HTTP because the sending service defines their format.
 
 ### Identity exception

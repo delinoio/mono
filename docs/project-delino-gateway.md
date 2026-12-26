@@ -10,14 +10,14 @@ Give teams one self-hosted endpoint to change model routes and credentials, limi
 
 ## Domain Ownership Map
 
-- `oss/gateway/` owns the gateway. The `dev/` workspace package runs local development and checks the embedded build. The `catalog/snapshot/` command refreshes the provider inventory. The `acceptance/` directory owns the two-replica SDK and CLI rehearsal.
+- `oss-servers/gateway/` owns the gateway. The `dev/` workspace package runs local development and checks the embedded build. The `catalog/snapshot/` command refreshes the provider inventory. The `acceptance/` directory owns the two-replica SDK and CLI rehearsal.
 - `cmds/delino-gateway/` owns the operator command. `cmds/delino-gateway/internal/connect/` owns its flow for upstream accounts, `cmds/delino-gateway/internal/login/` owns the saved logins and `cmds/delino-gateway/internal/mcpserver/` owns the MCP server.
-- `oss/gateway/skills/` owns the agent skill that the command contains. The [operator command contract](cmds-delino-gateway-contract.md#mcp-server) covers it.
+- `oss-servers/gateway/skills/` owns the agent skill that the command contains. The [operator command contract](cmds-delino-gateway-contract.md#mcp-server) covers it.
 - `apps/gateway/` owns the private Rsbuild package `@apps/gateway` and the Go HTTP handler. The React components and TypeScript management client live in `src/`. Rsbuild generates `dist/` for the embedded build.
 - `protos/delino/gateway/` owns the API schemas and the Go and TypeScript bindings in `v1/`.
-- `oss/gateway/packaging/` owns the distribution.
+- `oss-servers/gateway/packaging/` owns the distribution.
 
-The [quickstart](../oss/gateway/README.md) and [operator guide](../oss/gateway/OPERATIONS.md) document the public interface.
+The [quickstart](../oss-servers/gateway/README.md) and [operator guide](../oss-servers/gateway/OPERATIONS.md) document the public interface.
 
 The command uses the shared device authorization client in `internal/logto/`. The root Go module `github.com/delinoio/mono` ties the packages into one deliverable. The self-hosted installation owns its database, identities, provider costs and budgets. It can run without a Delino account or a hosted service. Its optional Hybrid connection uses the versioned API. Any Delino-hosted service and customer billing remain separate from this executable.
 

@@ -14,7 +14,7 @@ define.fmt({
     "**/fixtures/**",
     "protos/gen/**",
     "protos/**/*_pb.ts",
-    "oss/*/proto/**/*_pb.ts",
+    "oss-servers/*/proto/**/*_pb.ts",
     "**/*.generated.*",
     "**/pnpm-lock.yaml",
     "**/package-lock.json",

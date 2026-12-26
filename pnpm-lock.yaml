@@ -650,7 +650,7 @@ importers:
 
   cmds/sandrun: {}
 
-  oss/delidev/firebase:
+  oss-servers/delidev/firebase:
     dependencies:
       firebase-admin:
         specifier: 14.6.0
@@ -669,7 +669,7 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
-  oss/gateway/dev:
+  oss-servers/gateway/dev:
     devDependencies:
       portless:
         specifier: 0.18.1

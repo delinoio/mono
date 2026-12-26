@@ -56,6 +56,23 @@ const registration = {
 };
 
 describe("a connection without notifications", () => {
+  test("opens the Firebase setup guide in the relay source tree", async () => {
+    const apps = connection(ServiceId.Firebase, "Apps");
+    const backend = backendFor(apps, null).on("link_open", () => null);
+    renderApp(backend, screenOf(apps));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Add the webhook yourself/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open the guide" }),
+    );
+    expect(backend.argsOf("link_open")).toEqual([
+      {
+        url: "https://github.com/delinoio/mono/blob/main/oss-servers/delidev/firebase/README.md",
+      },
+    ]);
+  });
+
   test("creates the endpoint only after a choice, and hides the URL", async () => {
     const lab = connection(ServiceId.Grafana, "Lab");
     const backend = backendFor(lab, null).on("notification_url_read", () => ({

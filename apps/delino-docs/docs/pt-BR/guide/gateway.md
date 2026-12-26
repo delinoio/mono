@@ -100,4 +100,4 @@ O [Gateway Cloud](/pt-BR/guide/gateway/cloud) é uma versão preliminar hospedad
 
 ## Licença
 
-O Delino Gateway usa a Licença Apache 2.0. O [código-fonte](https://github.com/delinoio/mono/tree/main/oss/gateway) é público.
+O Delino Gateway usa a Licença Apache 2.0. O [código-fonte](https://github.com/delinoio/mono/tree/main/oss-servers/gateway) é público.

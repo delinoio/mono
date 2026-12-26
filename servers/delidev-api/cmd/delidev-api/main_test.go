@@ -13,7 +13,7 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/delinoio/mono/oss/delidev/relay"
+	"github.com/delinoio/mono/oss-servers/delidev/relay"
 	delidevv1 "github.com/delinoio/mono/protos/delino/delidev/v1"
 	"github.com/delinoio/mono/protos/delino/delidev/v1/delidevv1connect"
 	"github.com/delinoio/mono/servers/internal/dbfixture"

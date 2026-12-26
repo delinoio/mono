@@ -24,7 +24,7 @@ Root `LICENSE-FSL` exists so that the repository license summary on GitHub lists
 
 Apache-2.0 code must not import FSL-1.1-ALv2 code. Code in FSL-1.1-ALv2 directories can import Apache-2.0 code. Code that Apache-2.0 apps, packages, crates or command tools consume must live outside the FSL-1.1-ALv2 directories under Apache-2.0. Project indexes can add stricter import rules between FSL-1.1-ALv2 directories, for example between deployables. Moving code between an FSL-1.1-ALv2 directory and an Apache-2.0 directory changes its license and requires an explicit relicensing decision.
 
-The [self-hosted Gateway](project-delino-gateway.md) uses Apache-2.0 for the core, operator command, console, API and packaging tools. Each Linux archive and container image carries `oss/gateway/LICENSE`, `oss/gateway/NOTICE` and the Go and third-party terms in `THIRD_PARTY_NOTICES`. The [distribution contract](packages-delino-gateway-contract.md) covers the archive and image checks.
+The [self-hosted Gateway](project-delino-gateway.md) uses Apache-2.0 for the core, operator command, console, API and packaging tools. Each Linux archive and container image carries `oss-servers/gateway/LICENSE`, `oss-servers/gateway/NOTICE` and the Go and third-party terms in `THIRD_PARTY_NOTICES`. The [distribution contract](packages-delino-gateway-contract.md) covers the archive and image checks.
 
 ## Imported material
 

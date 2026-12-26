@@ -316,7 +316,7 @@ const goWorkspaceInputs = new Set([
 // Postgres-backed tests (and the OwnSand end-to-end suite) that the go-test
 // job runs.
 const goMigrations =
-  /^(?:oss\/delidev\/internal\/store|servers\/[^/]+\/internal\/db)\/migrations\//;
+  /^(?:oss-servers\/delidev\/internal\/store|servers\/[^/]+\/internal\/db)\/migrations\//;
 
 // The relay request digest vectors are read by the Go relaybinding tests and by
 // the TypeScript SDK digest test of `packages/ownsand-sdk`, so a change selects
@@ -328,7 +328,7 @@ const relayDigestVectors =
 // (the Go tool ignores such directories as packages, so it holds no `.go`
 // package sources that the `.go` selector would catch).
 const goTestdata =
-  /^(?:go|cmds|internal|oss\/delidev|servers)\/(?:.+\/)?testdata\//;
+  /^(?:go|cmds|internal|oss-servers\/delidev|servers)\/(?:.+\/)?testdata\//;
 
 // The golangci-lint configuration that the go-vet job runs.
 const golangciConfig = ".golangci.yml";
