@@ -167,7 +167,9 @@ const empty = () => screen.queryByText("No retirements in this window");
 test("a failed first load is not shown as an empty list", async () => {
   const requests = openRetirements();
   const first = await request(requests, 0);
-  expect(checking()).toBeTruthy();
+  // The console sends this request from an effect, and React renders the
+  // pending state in a later task. Wait for the text, not only the request.
+  await expect.poll(checking).toBeTruthy();
   await first.release(new Error("failed"));
 
   expect(screen.getByRole("alert").textContent).toContain("Request failed.");

@@ -116,8 +116,12 @@ test("a provider that a refresh adds gets its status", async () => {
   catalog.providers = ["alpha", "beta"];
   refreshWorkspace();
   await expect.poll(() => catalog.held.get("beta")).toBeTruthy();
+  // The console sends this request from an effect, and React renders the
+  // pending state in a later task. Wait for the text, not only the request.
+  await expect
+    .poll(() => row("beta").queryByText("Loading status…"))
+    .toBeTruthy();
   // Only the added provider is pending. The loaded row keeps its state.
-  expect(row("beta").getByText("Loading status…")).toBeTruthy();
   expect(row("alpha").getByText("Synced")).toBeTruthy();
 
   catalog.held.get("beta")!();
