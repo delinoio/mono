@@ -1507,6 +1507,22 @@ test("release pushes the version commit and tags atomically", { skip }, (t) => {
   assert.match(result.summary, /`b@0.0.1`/);
 });
 
+test("release formats the changelogs that it writes", { skip }, (t) => {
+  const { remote, work } = releaseFixture(t);
+  writeFileSync(
+    join(work, ".changeset/one.md"),
+    '---\n"a": patch\n---\n\nChange one:\n\n- first\n- second\n',
+  );
+  commitAll(work, "changeset one");
+  git(work, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+  const sha = git(work, "rev-parse", "HEAD");
+  const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const changelog = remoteGit(remote, "show", "main:pkgs/a/CHANGELOG.md");
+  assert.match(changelog, /- first/);
+  assert.doesNotMatch(changelog, /^[ \t]+$/m);
+});
+
 // The `jq` stub fails only the tag extraction; every other call reaches the
 // real `jq`.
 for (const [name, extraction, error] of [
