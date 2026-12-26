@@ -76,7 +76,7 @@
 | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `the device is offline`                                                                                                             | 请参阅[设备离线](#offline)                                                      |
 | `running sandboxes hold the vCPU capacity`，以及针对内存和磁盘的类似消息                                                            | 等待或删除沙箱。已暂停的沙箱也会占用资源容量                                    |
-| `the device has not enough free disk`                                                                                               | 删除快照，或释放设备上的磁盘空间                                                |
+| `the device does not have enough free disk space`                                                                                   | 删除快照，或释放设备上的磁盘空间                                                |
 | `the device runs two macOS guests`                                                                                                  | 等待或删除一个 macOS 沙箱                                                       |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 源自同一原始沙箱的 macOS 沙箱一次只能运行一个。请等待或删除另一个沙箱           |
 | `the device has not reported its capabilities`                                                                                      | 代理刚刚建立连接。请在一分钟后重试                                              |
@@ -135,7 +135,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `PauseSandbox is not allowed in state ...` 及类似消息                                | 沙箱不处于运行中或已暂停状态                   |
 | `only a ready snapshot can be exported`、`only a ready snapshot can back a template` | 等待快照就绪。如果创建失败，请重新创建快照     |
 | `a template references the snapshot`                                                 | 先删除模板                                     |
-| `a template with this name exists`                                                   | 使用其他名称                                   |
+| `a template with this name already exists`                                           | 使用其他名称                                   |
 | `no device that holds the snapshot has a live agent channel`                         | 存有快照的设备已离线                           |
 | `invalid resources.disk_gib: must be at least the snapshot's disk size`              | 请求更大的磁盘                                 |
 

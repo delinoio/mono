@@ -76,7 +76,7 @@
 | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `the device is offline`                                                                                                             | [デバイスがオフライン](#offline)を参照してください                                                                                           |
 | `running sandboxes hold the vCPU capacity`、およびメモリとディスクに関する同様のメッセージ                                          | しばらく待つか、サンドボックスを削除してください。一時停止中のサンドボックスもリソースを消費します                                           |
-| `the device has not enough free disk`                                                                                               | スナップショットを削除するか、デバイスのディスクに空き容量を確保してください                                                                 |
+| `the device does not have enough free disk space`                                                                                   | スナップショットを削除するか、デバイスのディスクに空き容量を確保してください                                                                 |
 | `the device runs two macOS guests`                                                                                                  | しばらく待つか、macOS サンドボックスを削除してください                                                                                       |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 同じ元の環境から作成された macOS サンドボックスは、一度に 1 つしか実行できません。しばらく待つか、もう一方のサンドボックスを削除してください |
 | `the device has not reported its capabilities`                                                                                      | エージェントが接続したばかりです。1 分後に再試行してください                                                                                 |
@@ -135,7 +135,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `PauseSandbox is not allowed in state ...` などのメッセージ                          | サンドボックスが実行中でも一時停止中でもありません                                                           |
 | `only a ready snapshot can be exported`、`only a ready snapshot can back a template` | スナップショットの準備が完了するまで待ってください。失敗した場合は、新しいスナップショットを作成してください |
 | `a template references the snapshot`                                                 | 先にテンプレートを削除してください                                                                           |
-| `a template with this name exists`                                                   | 別の名前を使用してください                                                                                   |
+| `a template with this name already exists`                                           | 別の名前を使用してください                                                                                   |
 | `no device that holds the snapshot has a live agent channel`                         | スナップショットを保持しているデバイスがオフラインです                                                       |
 | `invalid resources.disk_gib: must be at least the snapshot's disk size`              | より大きなディスクをリクエストしてください                                                                   |
 

@@ -9,7 +9,7 @@
 | `invalid ownsand_api_key: must be an OwnSand organization API key (osk_...)`                    | 別の種類のキーを入力しています。SandRun ではなく、OwnSand コンソールでキーを作成してください。                                                    |
 | `invalid ownsand_api_key: OwnSand rejected the key`                                             | キーが正しくないか、失効しています。新しいキーを作成してください。                                                                                |
 | `invalid ownsand_api_key: the key does not belong to OwnSand organization ...`                  | 組織 ID とキーが異なる組織のものです。                                                                                                            |
-| `another SandRun organization links this OwnSand organization`                                  | 1 つの OwnSand 組織と連携できる SandRun 組織は 1 つだけです。先にもう一方の連携を解除してください。                                               |
+| `this OwnSand organization is already linked to another SandRun organization`                   | 1 つの OwnSand 組織と連携できる SandRun 組織は 1 つだけです。先にもう一方の連携を解除してください。                                               |
 | **リクエストの割り当てが停止しました**                                                          | OwnSand が保存済みの API キーを拒否しました。[キーを交換してください](/ja/guide/sandrun/ownsand-link)。                                           |
 | **デバイスプール**に**デバイスがありません**と表示される                                        | OwnSand 組織にデバイスがありません。[デバイスを追加してください](/ja/guide/ownsand/quickstart)。                                                  |
 | `invalid state: unknown, expired, already used or created by another user or organization; ...` | GitHub のインストールリンクの作成から 10 分以上経過しているか、リンクがすでに使用されています。もう一度 **GitHub を接続**を選択してください。     |

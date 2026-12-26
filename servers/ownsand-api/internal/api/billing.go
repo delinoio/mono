@@ -332,7 +332,7 @@ func (s *Service) authorizeBillingOwnerLocked(ctx context.Context, tx pgx.Tx, or
 func pendingUnlinkError(err error) error {
 	switch {
 	case errors.Is(err, billing.ErrLinkInProgress):
-		return errUnavailable("a billing link of the organization is in progress; try again shortly")
+		return errUnavailable("a billing link attempt for the organization is in progress; try again shortly")
 	case errors.Is(err, billing.ErrUnlinkFailed), errors.Is(err, billing.ErrReportingDisabled):
 		return errUnavailable("Delino Accounts is unavailable; try again later")
 	}
@@ -504,7 +504,7 @@ func (h BillingHandler) finishLinkAttempt(ctx context.Context, orgID string, att
 	if !running {
 		h.Logger.WarnContext(ctx, "billing_link_attempt_superseded_before_dispatch", slog.String("organization_id", orgID), slog.String("billing_account_id", attempt.accountID),
 			slog.String("link_attempt_id", attempt.id))
-		return billing.Status{}, billing.Change{}, "", connect.NewError(connect.CodeAborted, errors.New("the billing link was interrupted by another change of the organization; try again"))
+		return billing.Status{}, billing.Change{}, "", connect.NewError(connect.CodeAborted, errors.New("the billing link was interrupted by another change to the organization; try again"))
 	}
 	// The ownership read can also use up the window. Sample the context
 	// clock first so converting the service-clock budget cannot extend it.
@@ -551,7 +551,7 @@ func (h BillingHandler) finishLinkAttempt(ctx context.Context, orgID string, att
 		// that the call may have created.
 		h.Logger.WarnContext(ctx, "billing_link_attempt_superseded", slog.String("organization_id", orgID), slog.String("billing_account_id", attempt.accountID),
 			slog.String("link_attempt_id", attempt.id))
-		return billing.Status{}, billing.Change{}, "", connect.NewError(connect.CodeAborted, errors.New("the billing link was interrupted by another change of the organization; try again"))
+		return billing.Status{}, billing.Change{}, "", connect.NewError(connect.CodeAborted, errors.New("the billing link was interrupted by another change to the organization; try again"))
 	}
 	if err != nil {
 		// The record stays for the reconciliation.

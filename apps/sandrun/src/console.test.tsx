@@ -6246,7 +6246,7 @@ describe("runner profiles", () => {
       }),
     ).rejects.toMatchObject({
       code: Code.AlreadyExists,
-      rawMessage: "a runner profile with this name exists",
+      rawMessage: "a runner profile with this name already exists",
     });
 
     const [profilesAfter, auditAfter] = await Promise.all([
@@ -6294,7 +6294,9 @@ describe("runner profiles", () => {
     await click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     expect(
-      await within(dialog).findByText("a runner profile with this name exists"),
+      await within(dialog).findByText(
+        "a runner profile with this name already exists",
+      ),
     ).toBeTruthy();
     expect(screen.getByRole("dialog", { name: "Edit linux-build" })).toBe(
       dialog,

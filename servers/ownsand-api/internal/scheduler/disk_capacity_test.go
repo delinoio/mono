@@ -63,7 +63,7 @@ func TestDiskCapacityCheck(t *testing.T) {
 	req.DiskGiB = 2
 	d := linuxDevice("d")
 	d.Capabilities.FreeDiskBytes = 1 << 30
-	if got, reason := Evaluate(req, d, now); got != Transient || reason != "the device has not enough free disk" {
+	if got, reason := Evaluate(req, d, now); got != Transient || reason != "the device does not have enough free disk space" {
 		t.Fatalf("Evaluate = %v (%q), want a transient free-disk result", got, reason)
 	}
 

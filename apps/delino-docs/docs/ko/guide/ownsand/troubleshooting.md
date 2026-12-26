@@ -76,7 +76,7 @@
 | ----------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `the device is offline`                                                                                                             | [기기가 오프라인 상태임](#offline)을 참조하세요                                                                |
 | `running sandboxes hold the vCPU capacity`, 그리고 메모리와 디스크에 관한 같은 메시지                                               | 기다리거나 샌드박스를 삭제하세요. 일시 중지된 샌드박스도 용량을 사용합니다                                     |
-| `the device has not enough free disk`                                                                                               | 스냅샷을 삭제하거나 기기의 디스크 공간을 확보하세요                                                            |
+| `the device does not have enough free disk space`                                                                                   | 스냅샷을 삭제하거나 기기의 디스크 공간을 확보하세요                                                            |
 | `the device runs two macOS guests`                                                                                                  | 기다리거나 macOS 샌드박스를 삭제하세요                                                                         |
 | `a running sandbox uses the macOS machine identifier of the snapshot`                                                               | 동일한 원본에서 만든 macOS 샌드박스는 한 번에 하나만 실행할 수 있습니다. 기다리거나 다른 샌드박스를 삭제하세요 |
 | `the device has not reported its capabilities`                                                                                      | 에이전트가 연결된 지 얼마 되지 않았습니다. 1분 후에 다시 시도하세요                                            |
@@ -135,7 +135,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `PauseSandbox is not allowed in state ...` 및 유사한 메시지                          | 샌드박스가 실행 중 또는 일시 중지 상태가 아닙니다                                |
 | `only a ready snapshot can be exported`, `only a ready snapshot can back a template` | 스냅샷이 준비될 때까지 기다리세요. 실패했다면 새 스냅샷을 만드세요               |
 | `a template references the snapshot`                                                 | 먼저 템플릿을 삭제하세요                                                         |
-| `a template with this name exists`                                                   | 다른 이름을 사용하세요                                                           |
+| `a template with this name already exists`                                           | 다른 이름을 사용하세요                                                           |
 | `no device that holds the snapshot has a live agent channel`                         | 스냅샷이 있는 기기가 오프라인 상태입니다                                         |
 | `invalid resources.disk_gib: must be at least the snapshot's disk size`              | 더 큰 디스크를 요청하세요                                                        |
 

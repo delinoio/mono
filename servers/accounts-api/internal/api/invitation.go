@@ -173,7 +173,7 @@ func (h *BillingAccountHandler) CreateInvitation(ctx context.Context, req *conne
 			return err
 		}
 		if pending {
-			return alreadyExists("a pending invitation for this email address exists")
+			return alreadyExists("a pending invitation for this email address already exists")
 		}
 		if err := h.enforceInvitationRate(ctx, tx, accountID, userID, key, now); err != nil {
 			return err
@@ -245,7 +245,7 @@ func (h *BillingAccountHandler) reconcileInvitationSend(ctx context.Context, inv
 	h.logger.WarnContext(ctx, "invitation_email_unconfirmed",
 		slog.String("billing_account_id", inv.BillingAccountID), slog.String("invitation_id", inv.ID),
 		slog.String("invitation_state", state.String()))
-	const unconfirmed = "provider acceptance of the invitation email could not be confirmed"
+	const unconfirmed = "could not confirm that the email provider accepted the invitation email"
 	if state == accountsv1.InvitationState_INVITATION_STATE_PENDING {
 		return invitation{}, time.Time{}, unavailable(unconfirmed + "; the invitation remains pending")
 	}
