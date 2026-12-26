@@ -42,7 +42,7 @@ Todos los tipos de trabajo siguen estos pasos:
 - Los trabajos de GitHub Actions necesitan una organización de GitHub en github.com. SandRun no admite repositorios de cuentas personales ni GitHub Enterprise Server.
 - Las sesiones de agentes requieren un plan del proveedor que incluya ejecutores autohospedados. Las sesiones de OpenAI Codex no están disponibles. La consola muestra OpenAI Codex como proveedor, pero no puedes guardar un perfil de ejecutor para él.
 - La CLI funciona con una clave de API personal y este tipo de clave solo sirve para las sesiones de desarrollo. Usa la consola para todas las demás tareas. Consulta la [referencia de la CLI](/es/guide/sandrun/cli).
-- Las sesiones de desarrollo no tienen terminal interactivo ni entrada estándar. No puedes pausarlas ni redirigir puertos.
+- Las sesiones de desarrollo no tienen terminal interactivo ni entrada estándar. Tampoco puede redirigir puertos.
 - SandRun no detiene los trabajos en ejecución para dar paso a otros con mayor prioridad.
 - SandRun no envía notificaciones ni ofrece un webhook público.
 

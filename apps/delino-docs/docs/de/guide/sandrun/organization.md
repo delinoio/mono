@@ -9,6 +9,7 @@ Eine Organisation in SandRun hat eigene Mitglieder, Schlüssel, Einstellungen un
 | Mitglieder, Profile, Integrationen, Anfragen, Runner, Geräte und Audit-Ereignisse anzeigen | Ja      | Ja     | Ja         |
 | Entwicklungssitzungen und persönliche API-Schlüssel erstellen                              | Ja      | Ja     | Ja         |
 | Befehle in einer Entwicklungssitzung ausführen und Dateien kopieren                        | Eigene  | Eigene | Eigene     |
+| Eine Entwicklungssitzung pausieren und fortsetzen                                          | Eigene  | Eigene | Eigene     |
 | Eine Entwicklungssitzung löschen                                                           | Alle    | Alle   | Nur eigene |
 | Anfragen abbrechen und Runner löschen                                                      | Ja      | Ja     | Nein       |
 | Runner-Profile ändern                                                                      | Ja      | Ja     | Nein       |
@@ -59,7 +60,7 @@ Um einen Schlüssel zu ersetzen, erstellen Sie einen neuen Schlüssel, stellen S
 
 ## Entwicklungssitzungen pro Benutzer begrenzen
 
-Standardmäßig kann ein Mitglied beliebig viele Entwicklungssitzungen erstellen. Um ein Limit festzulegen, öffnen Sie **Einstellungen**, geben Sie unter **Limit pro Nutzer** eine Zahl ein und wählen Sie **Limit speichern**. Für das Limit zählen Sitzungen, die sich in der Warteschlange befinden, gerade starten oder laufen. Ein niedrigeres Limit beendet keine bestehenden Sitzungen. Um das Limit aufzuheben, leeren Sie das Feld und speichern Sie die Änderung.
+Standardmäßig kann ein Mitglied beliebig viele Entwicklungssitzungen erstellen. Um ein Limit festzulegen, öffnen Sie **Einstellungen**, geben Sie unter **Limit pro Nutzer** eine Zahl ein und wählen Sie **Limit speichern**. Für das Limit zählen alle nicht beendeten Sitzungen, auch wartende und pausierte. Ein niedrigeres Limit beendet keine bestehenden Sitzungen. Um das Limit aufzuheben, leeren Sie das Feld und speichern Sie die Änderung.
 
 ## Audit-Ereignisse
 

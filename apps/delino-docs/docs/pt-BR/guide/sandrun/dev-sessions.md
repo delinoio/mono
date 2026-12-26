@@ -2,7 +2,7 @@
 
 Uma sessão de desenvolvimento é um sandbox para um único usuário. Você copia seus arquivos de trabalho para ele, executa compilações e testes em outro sistema e baixa os resultados. Por exemplo, você pode testar uma compilação para macOS a partir de um computador com Linux.
 
-As sessões de desenvolvimento são usadas com a [CLI](/pt-BR/guide/sandrun/cli), o [servidor MCP](/pt-BR/guide/sandrun/mcp) para agentes de programação ou o [SDK para Go](/pt-BR/guide/sandrun/go-sdk). No console, você pode ver a lista de sessões e excluí-las, mas não pode ver os comandos, a saída nem os arquivos.
+As sessões de desenvolvimento são usadas com a [CLI](/pt-BR/guide/sandrun/cli), o [servidor MCP](/pt-BR/guide/sandrun/mcp) para agentes de programação ou o [SDK para Go](/pt-BR/guide/sandrun/go-sdk). No console, você pode ver a lista de sessões, pausá-las, retomá-las e excluí-las, mas não pode ver os comandos, a saída nem os arquivos.
 
 ## Antes de começar
 
@@ -27,15 +27,19 @@ O `session profiles` lista os perfis com os respectivos sistemas, recursos, cami
 
 Uma sessão pode ter os seguintes estados:
 
-| Estado     | Significado                                                                                             |
-| ---------- | ------------------------------------------------------------------------------------------------------- |
-| `queued`   | A sessão está aguardando capacidade disponível em um dispositivo.                                       |
-| `starting` | O SandRun está preparando o sandbox.                                                                    |
-| `running`  | Você pode executar comandos e copiar arquivos.                                                          |
-| `ended`    | Você excluiu a sessão ou ela atingiu um limite de tempo.                                                |
-| `canceled` | A sessão foi excluída antes de iniciar, ou o perfil dela ou o vínculo com o OwnSand foi removido.       |
-| `expired`  | A sessão ultrapassou o tempo máximo de espera na fila.                                                  |
-| `failed`   | Não foi possível iniciar o sandbox, nenhum dispositivo pode executar o perfil ou o sandbox foi perdido. |
+| Estado          | Significado                                                                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `queued`        | A sessão está aguardando capacidade disponível em um dispositivo.                                                                                       |
+| `starting`      | O SandRun está preparando o sandbox.                                                                                                                    |
+| `running`       | Você pode executar comandos e copiar arquivos.                                                                                                          |
+| `pausing`       | O SandRun está pausando a sessão.                                                                                                                       |
+| `paused`        | A sessão está em pausa. Ela mantém os arquivos e processos, mas você não pode executar comandos nem copiar arquivos.                                    |
+| `resume-queued` | Você retomou a sessão, e ela está aguardando até que o dispositivo possa continuá-la.                                                                   |
+| `resuming`      | A sessão está sendo retomada.                                                                                                                           |
+| `ended`         | Você excluiu a sessão ou ela atingiu um limite de tempo.                                                                                                |
+| `canceled`      | A sessão foi excluída antes de iniciar, ou o perfil dela ou o vínculo com o OwnSand foi removido.                                                       |
+| `expired`       | A sessão ultrapassou o tempo máximo de espera na fila.                                                                                                  |
+| `failed`        | Não foi possível iniciar o sandbox, nenhum dispositivo pode executar o perfil, não foi possível restaurar uma sessão em pausa ou o sandbox foi perdido. |
 
 O `sandrun session get <session-id>` mostra o estado no formato `REQUEST_STATE_RUNNING`. Para uma sessão encerrada, `end_reason` indica a causa. A página [Fila e executores](/pt-BR/guide/sandrun/queue) explica todos os motivos.
 
@@ -122,6 +126,27 @@ O primeiro caminho fica no sistema convidado: um caminho absoluto ou um caminho 
 
 Os limites são de 500 MiB por arquivo e 2 GiB no total. Para baixar um volume maior, compacte ou divida os arquivos na sessão.
 
+## Pausar e retomar a sessão
+
+```sh
+sandrun session pause <session-id>
+```
+
+A pausa mantém os arquivos e os comandos em execução da sessão. Os comandos continuam quando você retoma a sessão:
+
+```sh
+sandrun session resume <session-id>
+sandrun session wait --timeout 10m <session-id>
+```
+
+No console, selecione **Pausar** ou **Retomar** na página **Sessões de desenvolvimento**. Somente o proprietário de uma sessão pode pausá-la e retomá-la.
+
+- Os dois comandos terminam imediatamente. Você pode retomar a sessão quando o estado dela é `paused`.
+- Uma sessão retomada aguarda na fila com a prioridade e o tempo máximo de espera na fila do perfil. Ela só pode continuar no dispositivo em que está o sandbox dela.
+- Se o tempo máximo de espera na fila acabar antes, a sessão volta para `paused` e você pode executar `resume` novamente. `wait` não termina enquanto a sessão está em `paused`, portanto defina `--timeout`.
+- O **TTL de inatividade** não corre enquanto a sessão está em pausa, mas o **TTL máximo** sim.
+- Uma sessão em pausa continua contando para o limite de sessões por usuário. Com as configurações padrão do agente do dispositivo, ela também mantém as vCPUs e a memória no dispositivo e é perdida se o dispositivo ou o agente for reiniciado. Consulte [Pausar e retomar no OwnSand](/pt-BR/guide/ownsand/sandboxes#pause).
+
 ## Excluir a sessão
 
 ```sh
@@ -133,15 +158,16 @@ Isso exclui todos os arquivos da sessão e interrompe todos os comandos em execu
 Se você não excluir a sessão, o OwnSand a excluirá quando ela atingir um dos limites do perfil:
 
 - o **TTL de inatividade**, se nenhum comando estiver em execução e ninguém copiar arquivos durante esse período
-- o **TTL máximo** após a criação do sandbox, mesmo que haja um comando em execução
+- o **TTL máximo** após a criação do sandbox, mesmo que haja um comando em execução ou que a sessão esteja em pausa. Um perfil pode não ter TTL máximo.
 
-A sessão não termina quando você fecha o terminal. Para ver suas sessões, execute `sandrun session list`. Não é possível pausar uma sessão nem estender seus limites de tempo.
+A sessão não termina quando você fecha o terminal. Para ver suas sessões, execute `sandrun session list`. Não é possível estender os limites de tempo de uma sessão.
 
 ## Quem pode usar uma sessão
 
 | Ação                                                   | Proprietário da sessão | Proprietário e administrador da organização | Outros membros |
 | ------------------------------------------------------ | ---------------------- | ------------------------------------------- | -------------- |
 | Executar comandos, copiar e baixar arquivos            | Sim                    | Não                                         | Não            |
+| Pausar e retomar a sessão                              | Sim                    | Não                                         | Não            |
 | Ver a sessão, o rótulo, o estado e o proprietário dela | Sim                    | Sim                                         | Sim            |
 | Excluir a sessão                                       | Sim                    | Sim                                         | Não            |
 

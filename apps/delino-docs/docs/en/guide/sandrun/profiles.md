@@ -22,8 +22,8 @@ Owners and admins create, change and delete profiles. All members can see them.
 | **vCPUs**                        | `2`                          | 1 to 1024                                                                                                                                                                     |
 | **Memory (MiB)**                 | `4096`                       | 1 to 16777216                                                                                                                                                                 |
 | **Disk (GiB)**                   | `32`                         | 1 to 1048576, and at least the disk size of the image or template                                                                                                             |
-| **Idle TTL (minutes)**           | `30`                         | Greater than zero, and not longer than the maximum TTL                                                                                                                        |
-| **Maximum TTL (hours)**          | `6`                          | Greater than zero, at most 168 hours (7 days)                                                                                                                                 |
+| **Idle TTL (minutes)**           | `30`                         | Greater than zero, and not longer than the maximum TTL. Without a maximum TTL, at most 10080 minutes (7 days)                                                                 |
+| **Maximum TTL (hours)**          | `6`                          | Greater than zero, at most 168 hours (7 days). For dev sessions without a maximum lifetime, leave the field empty                                                             |
 | **Maximum queue wait (minutes)** | `60`                         | Greater than zero, at most 1440 minutes (24 hours)                                                                                                                            |
 | **Priority**                     | Default of the workload kind | **High**, **Normal** or **Low**. The default is **High** for GitHub jobs, and **Normal** for agent sessions and dev sessions.                                                 |
 | **Warm count**                   | `0`                          | 0 to 10 runners that wait for work                                                                                                                                            |
@@ -34,8 +34,8 @@ The resources must also fit within the limits of at least one device. If no devi
 
 ## Time limits
 
-- **Maximum TTL** is the longest time that a sandbox can exist. It starts when the sandbox is created, so it includes preparation and the time that a warm runner waits. When it runs out, OwnSand deletes the sandbox and the work in it stops. Set it longer than your longest job or session.
-- **Idle TTL** deletes a sandbox in which nothing runs. A running job, agent or command keeps the sandbox active. For a dev session, each command and file transfer restarts the timer.
+- **Maximum TTL** is the longest time that a sandbox can exist. It starts when the sandbox is created, so it includes preparation and the time that a warm runner waits. When it runs out, OwnSand deletes the sandbox and the work in it stops. Set it longer than your longest job or session. Only a dev session profile can have no maximum TTL. Its sessions continue until someone deletes them, their idle TTL ends or they fail.
+- **Idle TTL** deletes a sandbox in which nothing runs. A running job, agent or command keeps the sandbox active. For a dev session, each command and file transfer restarts the timer. The timer does not run while a dev session is paused.
 - **Maximum queue wait** is the longest time that a request waits for a runner. After that, the request ends with **Expired**. For Claude Code, the wait is at most 15 minutes, even if the profile has a higher value.
 
 ## Priority

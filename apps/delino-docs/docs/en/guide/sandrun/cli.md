@@ -2,7 +2,7 @@
 
 Use the `sandrun` command to work with dev sessions from a terminal or a script. It also includes the [MCP server](/guide/sandrun/mcp) for coding agents.
 
-This page describes version `0.0.3`.
+This page describes version `0.1`.
 
 ## Install and update
 
@@ -87,6 +87,8 @@ You can write global flags before or after the command. In commands with a `--` 
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | Runs a command.                                                                     |
 | `sandrun session attach [flags] <session-id> <exec-id>`              | Shows the output and the result of a command that `exec` started.                   |
 | `sandrun session download <session-id> <guest-path> <local-path>`    | Copies a file or directory to your computer.                                        |
+| `sandrun session pause <session-id>`                                 | Pauses a session.                                                                   |
+| `sandrun session resume <session-id>`                                | Puts a paused session in the queue to continue it.                                  |
 | `sandrun session delete <session-id>`                                | Deletes a session, or cancels it while it waits.                                    |
 
 | Command  | Flag                      | Default   | Effect                                            |

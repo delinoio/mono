@@ -70,20 +70,20 @@ SandRun tried three times. The console does not show the detailed cause. Create 
 
 ## CLI and dev sessions
 
-| Message                                                                            | Cause and fix                                                                                              |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `not signed in: run 'sandrun login' or set SANDRUN_API_KEY`                        | The variable `SANDRUN_API_KEY` is not set in this terminal.                                                |
-| `logto: the tenant endpoint and the application ID are required ...`               | `sandrun login` is not available in this version. Use an API key. See [CLI reference](/guide/sandrun/cli). |
-| `unauthenticated: invalid personal API key`                                        | The key is incorrect, has expired or was revoked. Create a new key.                                        |
-| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | The command needs a sign-in. Use the console.                                                              |
-| `not_found: organization not found`                                                | The key belongs to another organization, or you are no longer a member. Check `--org` and `SANDRUN_ORG`.   |
-| `this command needs an organization: ...`                                          | Run `sandrun org use <organization-id>`.                                                                   |
-| `no dev session profile is named "..."`                                            | Use a name from `sandrun session profiles`. Profiles for other types of work do not appear there.          |
-| `the per-user dev session limit of the organization is reached`                    | Delete a session that you do not need, or ask an admin to increase the limit.                              |
-| `the dev session is not RUNNING`                                                   | The session is waiting or starting, or has ended. Run `sandrun session get <session-id>`.                  |
-| `only the session owner can run commands and transfer files`                       | You cannot use another member's session. Create your own.                                                  |
-| `the command could not start (program-not-found): ...`                             | The program is not in the image or in the `PATH`. For shell commands, use `sh -c`.                         |
-| `rate limit exceeded; retry in ... s`                                              | There were too many failed attempts with an API key. Check the key, wait, and then try again.              |
+| Message                                                                            | Cause and fix                                                                                                                                                              |
+| ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not signed in: run 'sandrun login' or set SANDRUN_API_KEY`                        | The variable `SANDRUN_API_KEY` is not set in this terminal.                                                                                                                |
+| `logto: the tenant endpoint and the application ID are required ...`               | `sandrun login` is not available in this version. Use an API key. See [CLI reference](/guide/sandrun/cli).                                                                 |
+| `unauthenticated: invalid personal API key`                                        | The key is incorrect, has expired or was revoked. Create a new key.                                                                                                        |
+| `permission_denied: a personal API key is accepted only on DevSessionService RPCs` | The command needs a sign-in. Use the console.                                                                                                                              |
+| `not_found: organization not found`                                                | The key belongs to another organization, or you are no longer a member. Check `--org` and `SANDRUN_ORG`.                                                                   |
+| `this command needs an organization: ...`                                          | Run `sandrun org use <organization-id>`.                                                                                                                                   |
+| `no dev session profile is named "..."`                                            | Use a name from `sandrun session profiles`. Profiles for other types of work do not appear there.                                                                          |
+| `the per-user dev session limit of the organization is reached`                    | Delete a session that you do not need, or ask an admin to increase the limit.                                                                                              |
+| `the dev session is not RUNNING`                                                   | The session is waiting, starting or paused, or has ended. Run `sandrun session get <session-id>`. To continue a paused session, run `sandrun session resume <session-id>`. |
+| `only the session owner can run commands and transfer files`                       | You cannot use another member's session. Create your own.                                                                                                                  |
+| `the command could not start (program-not-found): ...`                             | The program is not in the image or in the `PATH`. For shell commands, use `sh -c`.                                                                                         |
+| `rate limit exceeded; retry in ... s`                                              | There were too many failed attempts with an API key. Check the key, wait, and then try again.                                                                              |
 
 ## Sync and download
 

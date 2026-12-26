@@ -146,7 +146,7 @@ Fix the test, run it there until it passes, and delete the session at the end.
 
 ## 智能体停止运行时
 
-开发会话不依赖于 MCP 服务器。如果智能体或其服务器停止运行，会话仍会继续，直到有人将其删除或达到时限。在新对话中，智能体可以使用 `list_sessions` 找到该会话。
+开发会话不依赖于 MCP 服务器。如果智能体或其服务器停止运行，会话仍会继续，直到有人将其删除或达到时限。在新对话中，智能体可以使用 `list_sessions` 找到该会话。MCP 服务器没有用于暂停或恢复会话的工具。请使用 [CLI](/zh-Hans/guide/sandrun/cli) 或控制台。
 
 仍在进行的 `sync` 或 `download` 操作会随服务器一起停止。下次执行 `sync` 时会发送缺失的文件。
 

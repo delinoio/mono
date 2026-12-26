@@ -146,7 +146,7 @@ Wenn Sie diesen Ablauf häufig verwenden, beschreiben Sie ihn in der Anweisungsd
 
 ## Wenn der Agent beendet wird
 
-Entwicklungssitzungen sind unabhängig vom MCP-Server. Wenn der Agent oder sein Server beendet wird, läuft die Sitzung weiter, bis jemand sie löscht oder ein Zeitlimit sie beendet. In einer neuen Unterhaltung kann der Agent sie mit `list_sessions` finden.
+Entwicklungssitzungen sind unabhängig vom MCP-Server. Wenn der Agent oder sein Server beendet wird, läuft die Sitzung weiter, bis jemand sie löscht oder ein Zeitlimit sie beendet. In einer neuen Unterhaltung kann der Agent sie mit `list_sessions` finden. Der MCP-Server hat keine Tools zum Pausieren oder Fortsetzen einer Sitzung. Verwenden Sie dafür die [CLI](/de/guide/sandrun/cli) oder die Konsole.
 
 Ein noch laufender `sync`- oder `download`-Vorgang wird zusammen mit dem Server beendet. Der nächste Aufruf von `sync` überträgt die fehlenden Dateien.
 

@@ -27,15 +27,19 @@ Une demande exigeante en ressources peut attendre longtemps si des demandes moin
 
 ## États d’une demande
 
-| État                     | Signification                                                                                                                                       |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **En file d’attente**    | La demande attend un exécuteur. Une tâche GitHub reste dans cet état jusqu’à ce que GitHub l’attribue à un exécuteur.                               |
-| **Démarrage en cours**   | Une session d’agent ou de développement dispose d’un bac à sable que SandRun prépare.                                                               |
-| **En cours d’exécution** | La tâche ou la session est en cours d’exécution.                                                                                                    |
-| **Terminée**             | Le travail est terminé. SandRun n’indique pas si une tâche GitHub a réussi.                                                                         |
-| **Annulée**              | La demande a pris fin avant son démarrage à la suite d’une action d’un utilisateur ou de la source du travail, ou de la suppression d’un paramètre. |
-| **Expirée**              | La demande a dépassé son temps d’attente maximal en file.                                                                                           |
-| **Échec**                | L’exécuteur n’a pas pu démarrer ou a été perdu.                                                                                                     |
+| État                      | Signification                                                                                                                                                                                            |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **En file d’attente**     | La demande attend un exécuteur. Une tâche GitHub reste dans cet état jusqu’à ce que GitHub l’attribue à un exécuteur.                                                                                    |
+| **Démarrage en cours**    | Une session d’agent ou de développement dispose d’un bac à sable que SandRun prépare.                                                                                                                    |
+| **En cours d’exécution**  | La tâche ou la session est en cours d’exécution.                                                                                                                                                         |
+| **Mise en pause**         | SandRun met une session de développement en pause.                                                                                                                                                       |
+| **En pause**              | Le propriétaire a mis la session de développement en pause. Elle n’est pas dans la file d’attente.                                                                                                       |
+| **En attente de reprise** | Le propriétaire a repris la session de développement, qui attend dans la file l’appareil contenant son bac à sable.                                                                                      |
+| **Reprise en cours**      | La session de développement reprend.                                                                                                                                                                     |
+| **Terminée**              | Le travail est terminé. SandRun n’indique pas si une tâche GitHub a réussi.                                                                                                                              |
+| **Annulée**               | La demande a pris fin avant son démarrage à la suite d’une action d’un utilisateur ou de la source du travail, ou de la suppression d’un paramètre.                                                      |
+| **Expirée**               | La demande a dépassé son temps d’attente maximal en file. Une session de développement reprise n’expire pas. Lorsque son temps d’attente maximal en file est écoulé, elle repasse à l’état **En pause**. |
+| **Échec**                 | L’exécuteur n’a pas pu démarrer ou a été perdu.                                                                                                                                                          |
 
 ## Motifs de fin d’une demande
 
@@ -52,6 +56,7 @@ Une demande exigeante en ressources peut attendre longtemps si des demandes moin
 | **Intégration retirée**                | Quelqu’un a supprimé la liaison avec OwnSand ou l’installation GitHub, ou GitHub a suspendu l’application.                                               | Rétablissez la connexion et relancez le travail.                                                                          |
 | **Session supprimée**                  | Quelqu’un a supprimé la session de développement ou son exécuteur.                                                                                       | —                                                                                                                         |
 | **Durée de vie de la session écoulée** | La session de développement a atteint sa durée d’inactivité autorisée ou sa durée de vie maximale.                                                       | Augmentez les limites de durée du profil.                                                                                 |
+| **Échec de la restauration**           | OwnSand n’a pas pu restaurer la session de développement en pause.                                                                                       | Créez une nouvelle session.                                                                                               |
 | **Membre retiré**                      | Le propriétaire de la session de développement a quitté l’organisation.                                                                                  | —                                                                                                                         |
 
 Lorsqu’un exécuteur ne démarre pas, SandRun supprime le bac à sable et replace la demande à sa position initiale dans la file d’attente. Après la troisième tentative infructueuse, la demande prend fin.
@@ -71,15 +76,15 @@ Lorsqu’un exécuteur ne démarre pas, SandRun supprime le bac à sable et repl
 
 Motifs de fin d’un exécuteur :
 
-| Motif de fin                      | Cause                                                                                                                                                                                                                                       |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Travail terminé**               | La tâche ou la session est terminée.                                                                                                                                                                                                        |
-| **Excédentaire**                  | Le pool comptait plus d’exécuteurs en attente que de tâches en attente, par exemple après l’annulation d’un workflow.                                                                                                                       |
-| **Exécuteur préchauffé récupéré** | SandRun avait besoin des ressources d’un exécuteur préchauffé.                                                                                                                                                                              |
-| **Supprimé par l’utilisateur**    | Un propriétaire ou un administrateur a supprimé l’exécuteur, ou un utilisateur a supprimé la session de développement.                                                                                                                      |
-| **Échec du démarrage**            | Le bac à sable ou le programme de l’exécuteur n’a pas pu démarrer.                                                                                                                                                                          |
-| **Bac à sable arrêté**            | OwnSand a arrêté le bac à sable. Le texte entre parenthèses indique le motif dans OwnSand : `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (le bac à sable ne se trouve plus sur l’appareil) ou `CREATE_FAILED`. |
-| **Nettoyage**                     | SandRun a supprimé l’exécuteur parce que son profil, son intégration, sa liaison ou sa demande n’existe plus.                                                                                                                               |
+| Motif de fin                      | Cause                                                                                                                                                                                                                                                         |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Travail terminé**               | La tâche ou la session est terminée.                                                                                                                                                                                                                          |
+| **Excédentaire**                  | Le pool comptait plus d’exécuteurs en attente que de tâches en attente, par exemple après l’annulation d’un workflow.                                                                                                                                         |
+| **Exécuteur préchauffé récupéré** | SandRun avait besoin des ressources d’un exécuteur préchauffé.                                                                                                                                                                                                |
+| **Supprimé par l’utilisateur**    | Un propriétaire ou un administrateur a supprimé l’exécuteur, ou un utilisateur a supprimé la session de développement.                                                                                                                                        |
+| **Échec du démarrage**            | Le bac à sable ou le programme de l’exécuteur n’a pas pu démarrer.                                                                                                                                                                                            |
+| **Bac à sable arrêté**            | OwnSand a arrêté le bac à sable. Le texte entre parenthèses indique le motif dans OwnSand : `IDLE_TTL_EXPIRED`, `MAX_TTL_EXPIRED`, `DEVICE_REMOVED`, `LOST_ON_DEVICE` (le bac à sable ne se trouve plus sur l’appareil), `CREATE_FAILED` ou `RESTORE_FAILED`. |
+| **Nettoyage**                     | SandRun a supprimé l’exécuteur parce que son profil, son intégration, sa liaison ou sa demande n’existe plus.                                                                                                                                                 |
 
 ## Annuler une demande
 

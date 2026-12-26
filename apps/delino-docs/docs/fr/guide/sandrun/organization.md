@@ -9,6 +9,7 @@ Une organisation dans SandRun possède ses propres membres, clés, paramètres e
 | Consulter les membres, les profils, les intégrations, les demandes, les exécuteurs, les appareils et les événements d’audit | Oui                  | Oui                  | Oui                             |
 | Créer des sessions de développement et des clés API personnelles                                                            | Oui                  | Oui                  | Oui                             |
 | Exécuter des commandes et copier des fichiers dans une session de développement                                             | Ses propres sessions | Ses propres sessions | Ses propres sessions            |
+| Mettre en pause et reprendre une session de développement                                                                   | Ses propres sessions | Ses propres sessions | Ses propres sessions            |
 | Supprimer une session de développement                                                                                      | Toutes               | Toutes               | Ses propres sessions uniquement |
 | Annuler des demandes et supprimer des exécuteurs                                                                            | Oui                  | Oui                  | Non                             |
 | Modifier les profils d’exécuteur                                                                                            | Oui                  | Oui                  | Non                             |
@@ -59,7 +60,7 @@ Pour remplacer une clé, créez-en une nouvelle, configurez vos programmes pour 
 
 ## Limiter le nombre de sessions de développement par utilisateur
 
-Par défaut, un membre peut créer autant de sessions de développement qu’il le souhaite. Pour définir une limite, ouvrez **Paramètres**, saisissez un nombre dans **Limite par utilisateur** et sélectionnez **Enregistrer la limite**. La limite prend en compte les sessions en file d’attente, en cours de démarrage ou en cours d’exécution. Abaisser la limite ne met pas fin aux sessions existantes. Pour supprimer la limite, effacez le contenu du champ et enregistrez.
+Par défaut, un membre peut créer autant de sessions de développement qu’il le souhaite. Pour définir une limite, ouvrez **Paramètres**, saisissez un nombre dans **Limite par utilisateur** et sélectionnez **Enregistrer la limite**. La limite prend en compte toutes les sessions qui ne sont pas terminées, y compris celles en file d’attente ou en pause. Abaisser la limite ne met pas fin aux sessions existantes. Pour supprimer la limite, effacez le contenu du champ et enregistrez.
 
 ## Événements d’audit
 

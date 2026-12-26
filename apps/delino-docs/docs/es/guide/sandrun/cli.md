@@ -2,7 +2,7 @@
 
 El comando `sandrun` permite usar sesiones de desarrollo desde una terminal o un script. También incluye el [servidor MCP](/es/guide/sandrun/mcp) para agentes de programación.
 
-Esta página describe la versión `0.0.3`.
+Esta página describe la versión `0.1`.
 
 ## Instalación y actualización
 
@@ -87,6 +87,8 @@ Puedes escribir las opciones globales antes o después del comando. En los coman
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | Ejecuta un comando.                                                                            |
 | `sandrun session attach [flags] <session-id> <exec-id>`              | Muestra la salida y el resultado de un comando iniciado con `exec`.                            |
 | `sandrun session download <session-id> <guest-path> <local-path>`    | Copia un archivo o directorio a tu equipo.                                                     |
+| `sandrun session pause <session-id>`                                 | Pausa una sesión.                                                                              |
+| `sandrun session resume <session-id>`                                | Pone en cola una sesión en pausa para continuarla.                                             |
 | `sandrun session delete <session-id>`                                | Elimina una sesión o la cancela si está en espera.                                             |
 
 | Comando  | Opción                    | Valor predeterminado | Efecto                                                        |

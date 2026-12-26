@@ -2,7 +2,7 @@
 
 `sandrun` コマンドを使うと、ターミナルやスクリプトから開発セッションを利用できます。コーディングエージェント向けの [MCP サーバー](/ja/guide/sandrun/mcp)も含まれています。
 
-このページではバージョン `0.0.3` について説明します。
+このページではバージョン `0.1` について説明します。
 
 ## インストールと更新
 
@@ -87,6 +87,8 @@ API キーを使用する場合は、そのキーを作成した組織を指定�
 | `sandrun session exec [flags] <session-id> -- <command> [arguments]` | コマンドを実行します。                                                               |
 | `sandrun session attach [flags] <session-id> <exec-id>`              | `exec` で開始したコマンドの出力と実行結果を表示します。                              |
 | `sandrun session download <session-id> <guest-path> <local-path>`    | ファイルまたはディレクトリを自分のコンピューターにコピーします。                     |
+| `sandrun session pause <session-id>`                                 | セッションを一時停止します。                                                         |
+| `sandrun session resume <session-id>`                                | 一時停止中のセッションをキューに入れて再開します。                                   |
 | `sandrun session delete <session-id>`                                | セッションを削除します。待機中の場合はキャンセルします。                             |
 
 | コマンド | フラグ                    | デフォルト     | 効果                                               |
