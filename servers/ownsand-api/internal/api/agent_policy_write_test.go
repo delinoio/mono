@@ -153,3 +153,45 @@ func assertPolicyWrite(t *testing.T, policy *ownsandv1.AgentVersionPolicy, orgID
 		t.Fatalf("policy update_time = %v, want %s", actualTime, updateTime.Format(time.RFC3339Nano))
 	}
 }
+
+// update_time does not move back, so two policies can share it. The revision
+// orders them for a client.
+func TestAgentVersionPolicyRevisionOrdersWrites(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	org := env.NewOrg("alice")
+	get := func() *ownsandv1.AgentVersionPolicy {
+		t.Helper()
+		res, err := org.OwnerClient.Device.GetAgentVersionPolicy(t.Context(), connect.NewRequest(&ownsandv1.GetAgentVersionPolicyRequest{OrganizationId: org.ID}))
+		if err != nil {
+			t.Fatalf("get agent version policy: %v", err)
+		}
+		return res.Msg.GetPolicy()
+	}
+	update := func(mode ownsandv1.AgentVersionPolicyMode) *ownsandv1.AgentVersionPolicy {
+		t.Helper()
+		res, err := org.OwnerClient.Device.UpdateAgentVersionPolicy(t.Context(), connect.NewRequest(&ownsandv1.UpdateAgentVersionPolicyRequest{
+			OrganizationId: org.ID, Mode: mode,
+		}))
+		if err != nil {
+			t.Fatalf("update agent version policy: %v", err)
+		}
+		return res.Msg.GetPolicy()
+	}
+
+	if got := get(); got.Revision == nil || got.GetRevision() != 0 {
+		t.Fatalf("default policy revision = %v, want present 0", got.Revision)
+	}
+	first := update(ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_HOLD)
+	env.Clock.StepWall(-time.Second)
+	second := update(ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_FOLLOW_DEFAULT)
+	if !second.GetUpdateTime().AsTime().Equal(first.GetUpdateTime().AsTime()) {
+		t.Fatalf("update_time = %v, want the retained %v", second.GetUpdateTime(), first.GetUpdateTime())
+	}
+	if first.GetRevision() != 1 || second.GetRevision() != 2 {
+		t.Fatalf("revisions = %d, %d, want 1, 2", first.GetRevision(), second.GetRevision())
+	}
+	if got := get(); !proto.Equal(got, second) {
+		t.Fatalf("Get policy = %v, want %v", got, second)
+	}
+}

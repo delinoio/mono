@@ -905,17 +905,18 @@ func (s *Service) loadPolicy(ctx context.Context, q db.Querier, orgID string) (*
 	var mode, kind int16
 	var pinned, updatedBy string
 	var updated time.Time
-	err := q.QueryRow(ctx, "SELECT mode, pinned_version, update_time, updated_by_kind, updated_by_id FROM agent_version_policies WHERE organization_id = $1", orgID).
-		Scan(&mode, &pinned, &updated, &kind, &updatedBy)
+	var revision int64
+	err := q.QueryRow(ctx, "SELECT mode, pinned_version, update_time, updated_by_kind, updated_by_id, revision FROM agent_version_policies WHERE organization_id = $1", orgID).
+		Scan(&mode, &pinned, &updated, &kind, &updatedBy, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return &ownsandv1.AgentVersionPolicy{OrganizationId: orgID, Mode: ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_FOLLOW_DEFAULT}, nil
+		return &ownsandv1.AgentVersionPolicy{OrganizationId: orgID, Mode: ownsandv1.AgentVersionPolicyMode_AGENT_VERSION_POLICY_MODE_FOLLOW_DEFAULT, Revision: &revision}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
 	return &ownsandv1.AgentVersionPolicy{
 		OrganizationId: orgID, Mode: ownsandv1.AgentVersionPolicyMode(mode), PinnedVersion: pinned,
-		UpdateTime: ts(updated), UpdatedBy: principalProto(kind, updatedBy),
+		UpdateTime: ts(updated), UpdatedBy: principalProto(kind, updatedBy), Revision: &revision,
 	}, nil
 }
 
@@ -983,11 +984,14 @@ func (h DeviceHandler) UpdateAgentVersionPolicy(ctx context.Context, req *connec
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.agent-version-policy:' || $1::text, 0))", orgID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO agent_version_policies (organization_id, mode, pinned_version, update_time, updated_by_kind, updated_by_id)
-			VALUES ($1, $2, $3, $4, $5, $6)
+		// The advisory lock orders the writers, so the revision follows the
+		// commit order.
+		if _, err := tx.Exec(ctx, `INSERT INTO agent_version_policies (organization_id, mode, pinned_version, update_time, updated_by_kind, updated_by_id, revision)
+			VALUES ($1, $2, $3, $4, $5, $6, 1)
 			ON CONFLICT (organization_id) DO UPDATE SET mode = EXCLUDED.mode, pinned_version = EXCLUDED.pinned_version,
 				update_time = GREATEST(agent_version_policies.update_time, EXCLUDED.update_time),
-				updated_by_kind = EXCLUDED.updated_by_kind, updated_by_id = EXCLUDED.updated_by_id`,
+				updated_by_kind = EXCLUDED.updated_by_kind, updated_by_id = EXCLUDED.updated_by_id,
+				revision = agent_version_policies.revision + 1`,
 			orgID, int16(mode), pinned, h.now(), int16(p.Kind), p.ID); err != nil {
 			return err
 		}
