@@ -12651,6 +12651,39 @@ describe("invitations", () => {
     },
   );
 
+  test("offers a refreshed organization list after a failed acceptance that joined", async () => {
+    const mock = createMockTransport();
+    const transport: Transport = {
+      ...mock,
+      async unary(method, ...args) {
+        const response = await mock.unary(method, ...args);
+        if (method.name === MemberService.method.acceptInvitation.name) {
+          // The server joined the caller and the reply was lost.
+          throw new ConnectError("Reply lost", Code.Internal);
+        }
+        return response;
+      },
+    };
+    renderConsole("/", { transport, staleTime: Infinity });
+    await screen.findByRole("list", { name: "Your organizations" });
+    expect(screen.queryByRole("link", { name: /Contoso/ })).toBeNull();
+    await act(async () => {
+      window.history.pushState(null, "", "/invitations/accept");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await type(invitationInput(), MOCK_INVITATION_SECRET);
+    await click(screen.getByRole("button", { name: "Join organization" }));
+
+    expect(
+      await screen.findByText("Something went wrong. Try again."),
+    ).toBeTruthy();
+    expect(screen.queryByText(invitationRecoveryNotice)).toBeNull();
+    expect(invitationInput().value).toBe(MOCK_INVITATION_SECRET);
+    await click(screen.getByRole("link", { name: "Go to your organizations" }));
+    expect(window.location.pathname).toBe("/");
+    expect(await screen.findByRole("link", { name: /Contoso/ })).toBeTruthy();
+  });
+
   test("restores the form when a replacement link opens after recovery", async () => {
     const { transport, release, requested } = holdInvitationAccept(null);
     renderConsole(`/invitations/accept#secret=${MOCK_INVITATION_SECRET}`, {
