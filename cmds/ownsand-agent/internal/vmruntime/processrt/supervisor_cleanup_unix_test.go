@@ -5,10 +5,13 @@
 package processrt
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -268,6 +271,9 @@ func TestReapGraceCoversSupervisorCleanup(t *testing.T) {
 	if supervisorReapGrace >= stopTimeout {
 		t.Fatalf("supervisorReapGrace = %v; want less than stopTimeout = %v, the wait of Delete for the exit", supervisorReapGrace, stopTimeout)
 	}
+	if longest := supervisorCleanupBudget + supervisorSessionKillReserve; supervisorReapGrace <= longest {
+		t.Fatalf("supervisorReapGrace = %v; want more than the cleanup budget with the session kill reserve = %v", supervisorReapGrace, longest)
+	}
 	clean := defaultGuestCleanup()
 	clean.observeStopped = func(context.Context, int) (bool, error) { return false, errors.New("ps is slow") }
 	s := startSupervisedHelper(t, clean)
@@ -516,4 +522,83 @@ func TestSuperviseGuestBoundsCleanupAfterHelperExit(t *testing.T) {
 	}
 	s.requireHelperGone(t)
 	requireFixtureStopped(t, "helper-group", workers.Member, duration)
+}
+
+// TestSuperviseGuestKillsSessionWhenBudgetEnds checks that a cleanup step that
+// uses the whole budget does not keep the supervisor from listing the helper's
+// session. A worker in a process group of its own survives the kill of the
+// helper's group, so only that listing reaches it. The test is not parallel,
+// because it replaces the default logger to read the supervisor's error log.
+func TestSuperviseGuestKillsSessionWhenBudgetEnds(t *testing.T) {
+	const budget = 400 * time.Millisecond
+	withBudget := func(observe func(context.Context, int) (bool, error)) guestCleanup {
+		clean := defaultGuestCleanup()
+		clean.budget = budget
+		clean.observeStopped = observe
+		return clean
+	}
+	var listings atomic.Int32
+	slowListing := withBudget(func(context.Context, int) (bool, error) { return true, nil })
+	// Only the worker listing is slow; the session kill lists normally.
+	slowListing.list = func(ctx context.Context) ([]process, error) {
+		if listings.Add(1) == 1 {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		return listProcesses(ctx)
+	}
+	for _, tc := range []struct {
+		name  string
+		clean guestCleanup
+		// wantError is the failed step that the error log names, or "" for a
+		// cleanup that logs no error.
+		wantError string
+	}{
+		{"stop confirmation reports an error", withBudget(func(context.Context, int) (bool, error) {
+			return false, errors.New("ps failed")
+		}), "confirm guest helper stopped"},
+		{"stop confirmation is slow", withBudget(func(ctx context.Context, _ int) (bool, error) {
+			<-ctx.Done()
+			return false, ctx.Err()
+		}), "confirm guest helper stopped"},
+		{"worker listing is slow", slowListing, "list guest exec process groups"},
+		// The control keeps the production budget, so that load cannot end it.
+		{"stop confirmation succeeds", defaultGuestCleanup(), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger, writer, flags := slog.Default(), log.Writer(), log.Flags()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			// SetDefault also redirects the log package, which the restore of
+			// the previous logger does not undo.
+			t.Cleanup(func() {
+				slog.SetDefault(logger)
+				log.SetOutput(writer)
+				log.SetFlags(flags)
+			})
+			s, workers, duration := startWorkerHelper(t, tc.clean)
+
+			s.closeAndWait(t, supervisorReapGrace)
+
+			s.requireHelperGone(t)
+			requireFixtureStopped(t, "exec", workers.Exec, duration)
+			requireFixtureStopped(t, "helper-group", workers.Member, duration)
+			requireFixtureStopped(t, "reparented", workers.Reparented, duration)
+			got := logs.String()
+			if tc.wantError == "" {
+				if strings.Contains(got, "level=ERROR") {
+					t.Errorf("supervisor log = %q; want no error", got)
+				}
+				return
+			}
+			for _, want := range []string{"level=ERROR", "helper_exited=false", tc.wantError} {
+				if !strings.Contains(got, want) {
+					t.Errorf("supervisor log = %q; want it to contain %q", got, want)
+				}
+			}
+			if strings.Contains(got, "kill guest session") {
+				t.Errorf("supervisor log = %q; want a session kill without an error", got)
+			}
+		})
+	}
 }
