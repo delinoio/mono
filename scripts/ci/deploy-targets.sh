@@ -188,9 +188,14 @@ deploy_servers() {
       docker tag "$image_name:$SHA" "$ref" < /dev/null
       docker push --quiet "$ref" < /dev/null
     fi
-    # Deploy by digest, even when the tag moves.
+    # Fly reports the running platform manifest. An index can also include
+    # BuildKit attestations, so only a unique linux/amd64 image can match.
     digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' < /dev/null \
-      | jq -r '.digest')"
+      | jq -r --arg target "$target" '
+          if $target == "fly" and has("manifests") then
+            [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
+            | if length == 1 then .[0].digest else error("expected one linux/amd64 manifest") end
+          else .digest end')"
     if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
       echo "::error::The registry returned no digest for $ref: ${digest:-<empty>}" >&2
       exit 1
