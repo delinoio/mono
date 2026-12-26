@@ -57,6 +57,18 @@ func TestConfiguration(t *testing.T) {
 		}
 	}
 	delete(env, "MAX_INSTALLATIONS_PER_USER")
+	if c.limits.receipts != defaultMaxReceipts {
+		t.Error("default receipt limit")
+	}
+	env["MAX_RECEIPTS_PER_INSTALLATION"] = "7"
+	if c, err = load(get, false); err != nil || c.limits.receipts != 7 {
+		t.Fatal("configured receipt limit", err)
+	}
+	env["MAX_RECEIPTS_PER_INSTALLATION"] = "0"
+	if _, err := load(get, false); err == nil {
+		t.Error("accepted an empty receipt capacity")
+	}
+	delete(env, "MAX_RECEIPTS_PER_INSTALLATION")
 	for _, value := range []string{"http://localhost", "https://user@api.example", "https://api.example?q", "https://api.example/path", "https://api.example,"} {
 		env["PROVIDER_ORIGINS"] = value
 		if _, err := load(get, false); err == nil {

@@ -107,7 +107,7 @@ delino-gateway rpc config.get --json |
 
 For multiple workspaces, combine all configured workspaces in one JSON object keyed by local workspace ID. Review the settings before upload. Keep secrets and customer data out of route names, URLs and Mock responses.
 
-Each of your installations needs its own name until you revoke it. If you register a name again, the command fails with `already_exists` and creates nothing. Use `cloud rotate ID` to replace lost credentials. Cloud also limits the number of installations for each account, including revoked ones. At that limit, registration fails with `resource_exhausted`.
+Each of your installations needs its own name until you revoke it. If you register a name again, the command fails with `already_exists` and creates nothing. Use `cloud rotate ID` to replace lost credentials. Cloud also limits the number of installations for each account, including revoked ones. At that limit, registration fails with `resource_exhausted`. Cloud also stores a limited number of events for each installation. See [Hybrid recovery](OPERATIONS.md#hybrid-installations) if an installation holds its deliveries.
 
 Transfer the returned `.credentials.token` and base64 `.credentials.signingKey` to the installation's secret manager as `HYBRID_TOKEN` and `HYBRID_SIGNING_KEY`. These values are available only once. Clear `registration` from the shell. Set `HYBRID` to the following JSON with your installation ID and restart the installation.
 

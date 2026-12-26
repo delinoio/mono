@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -87,8 +88,9 @@ func (s *server) Deliver(ctx context.Context, req *connect.Request[v1.HybridEven
 	err = pgx.BeginFunc(ctx, s.control.pool, func(tx pgx.Tx) error {
 		// Serialize credential changes with receipt creation and aggregation.
 		var sealed []byte
-		err := tx.QueryRow(ctx, `SELECT signing_key FROM hybrid_installations
-   WHERE id=$1 AND token_digest=$2 AND NOT revoked FOR UPDATE`, id, digest).Scan(&sealed)
+		var receipts int64
+		err := tx.QueryRow(ctx, `SELECT signing_key,receipt_count FROM hybrid_installations
+   WHERE id=$1 AND token_digest=$2 AND NOT revoked FOR UPDATE`, id, digest).Scan(&sealed, &receipts)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return unauthorized()
 		}
@@ -104,7 +106,8 @@ func (s *server) Deliver(ctx context.Context, req *connect.Request[v1.HybridEven
 		if !hmac.Equal([]byte(sigs[0]), []byte("sha256="+hex.EncodeToString(mac.Sum(nil)))) {
 			return unauthorized()
 		}
-		return storeEvent(ctx, tx, event, sha256.Sum256(raw))
+		// The row lock keeps this count current until the transaction ends.
+		return storeEvent(ctx, tx, event, sha256.Sum256(raw), receipts >= s.control.limits.receipts)
 	})
 	if err != nil {
 		return nil, transactionError(err)
@@ -112,7 +115,9 @@ func (s *server) Deliver(ctx context.Context, req *connect.Request[v1.HybridEven
 	return connect.NewResponse(&v1.HybridReceipt{InstallationId: id, EventId: event.EventId}), nil
 }
 
-func storeEvent(ctx context.Context, tx pgx.Tx, event *v1.HybridEvent, digest [32]byte) error {
+// storeEvent records the receipt of one event and applies the event once. A
+// full installation accepts only event IDs that it already stored.
+func storeEvent(ctx context.Context, tx pgx.Tx, event *v1.HybridEvent, digest [32]byte, full bool) error {
 	id := event.InstallationId
 	tag, err := tx.Exec(ctx, `INSERT INTO hybrid_receipts VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, id, event.EventId, digest[:])
 	if err != nil {
@@ -127,6 +132,12 @@ func storeEvent(ctx context.Context, tx pgx.Tx, event *v1.HybridEvent, digest [3
 			return connect.NewError(connect.CodeAlreadyExists, errors.New("event ID has different data"))
 		}
 		return nil
+	}
+	if full {
+		// The error rolls back the new receipt. The installation keeps the
+		// event and can deliver it after the capacity is raised.
+		slog.WarnContext(ctx, "hybrid_receipt_capacity_reached", "installation_id", id)
+		return connect.NewError(connect.CodeResourceExhausted, errors.New("installation event capacity reached"))
 	}
 	if u := event.GetUsage(); u != nil {
 		_, err = tx.Exec(ctx, `INSERT INTO hybrid_usage VALUES ($1,$2,$3,$4,$5,$6)

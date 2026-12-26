@@ -39,11 +39,18 @@ const defaultCORSOrigin = "https://gateway.delino.io"
 // MAX_INSTALLATIONS_PER_USER is unset.
 const defaultMaxInstallations = 100
 
+// defaultMaxReceipts bounds the event receipts of one installation when
+// MAX_RECEIPTS_PER_INSTALLATION is unset. One status report each minute fills
+// it in about 3.8 years.
+const defaultMaxReceipts = 2_000_000
+
 // limits bounds the Hybrid state that a user can make the service keep.
 type limits struct {
 	// installations is the number of installations of one owner. Revoked
 	// installations count, because their rows stay in the database.
 	installations int64
+	// receipts is the number of event IDs that one installation can store.
+	receipts int64
 }
 
 type config struct {
@@ -117,6 +124,9 @@ func load(get func(string) string, dev bool) (config, error) {
 	c.key = key
 	if c.limits.installations, err = positiveLimit(get("MAX_INSTALLATIONS_PER_USER"), defaultMaxInstallations); err != nil {
 		return config{}, errors.New("invalid installation limit")
+	}
+	if c.limits.receipts, err = positiveLimit(get("MAX_RECEIPTS_PER_INSTALLATION"), defaultMaxReceipts); err != nil {
+		return config{}, errors.New("invalid receipt limit")
 	}
 	tenant, ok := strings.CutSuffix(c.issuer, "/oidc")
 	if !ok || !validOrigin(tenant) {

@@ -12,6 +12,7 @@
         "PROVIDER_ORIGINS",
         "CORS_ORIGINS",
         "MAX_INSTALLATIONS_PER_USER",
+        "MAX_RECEIPTS_PER_INSTALLATION",
         "OTEL_*",
         "SENTRY_*",
         "PYROSCOPE_*"

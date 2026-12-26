@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
 	"github.com/delinoio/mono/protos/delino/gateway/v1/gatewayv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -33,7 +35,7 @@ func TestHybridLifecycle(t *testing.T) {
 	owner, other := token("alice", "gateway:manage"), token("bob", "gateway:manage")
 	replica := func() *httptest.Server {
 		key := make([]byte, 32)
-		control, err := openControl(ctx, database, key, limits{installations: defaultMaxInstallations})
+		control, err := openControl(ctx, database, key, limits{installations: defaultMaxInstallations, receipts: defaultMaxReceipts})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,16 +111,7 @@ func TestHybridLifecycle(t *testing.T) {
 	// Race the same late delta on both replicas as after a lost receipt.
 	event := &v1.HybridEvent{InstallationId: id, EventId: "late", Data: &v1.HybridEvent_Usage{Usage: &v1.HybridUsage{HourUnix: hour.Unix(), Requests: 1, InputTokens: 4, MicroUsd: 11}}}
 	deliver := func(srv *httptest.Server, key []byte) error {
-		raw, err := (proto.MarshalOptions{Deterministic: true}).Marshal(event)
-		if err != nil {
-			return err
-		}
-		mac := hmac.New(sha256.New, key)
-		mac.Write(raw)
-		req := authorized(credentials.Token, event)
-		req.Header().Set("X-Delino-Gateway-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-		_, err = gatewayv1connect.NewHybridServiceClient(srv.Client(), srv.URL).Deliver(ctx, req)
-		return err
+		return deliverEvent(ctx, srv, credentials.Token, key, event)
 	}
 	if connect.CodeOf(deliver(first, make([]byte, 32))) != connect.CodeUnauthenticated {
 		t.Fatal("invalid signature accepted")
@@ -170,6 +163,20 @@ func TestHybridLifecycle(t *testing.T) {
 	}
 }
 
+// deliverEvent signs and delivers one event as an installation does.
+func deliverEvent(ctx context.Context, srv *httptest.Server, token string, key []byte, event *v1.HybridEvent) error {
+	raw, err := (proto.MarshalOptions{Deterministic: true}).Marshal(event)
+	if err != nil {
+		return err
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write(raw)
+	req := authorized(token, event)
+	req.Header().Set("X-Delino-Gateway-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	_, err = gatewayv1connect.NewHybridServiceClient(srv.Client(), srv.URL).Deliver(ctx, req)
+	return err
+}
+
 // cloudReplicas serves one new database from two servers with the given limits.
 func cloudReplicas(t *testing.T, validator *logtojwt.Validator, bounds limits) (string, []*httptest.Server) {
 	t.Helper()
@@ -181,12 +188,7 @@ func cloudReplicas(t *testing.T, validator *logtojwt.Validator, bounds limits) (
 			t.Fatal(err)
 		}
 		t.Cleanup(control.pool.Close)
-		engine, err := gateway.OpenManaged(t.Context(), database, make([]byte, 32), func(string) bool { return false })
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(engine.Close)
-		api := server{control: control, engine: engine, validator: validator}
+		api := server{control: control, engine: replicaEngine(t, database), validator: validator}
 		srv := httptest.NewServer(api.handler())
 		t.Cleanup(srv.Close)
 		replicas = append(replicas, srv)
@@ -268,4 +270,124 @@ func TestInstallationLimit(t *testing.T) {
 	if err != nil || len(list.Msg.Installations) != 2 {
 		t.Fatal("unexpected installations", err)
 	}
+}
+
+func TestReceiptCapacity(t *testing.T) {
+	ctx := t.Context()
+	validator, token := testAuth(t)
+	owner := token("alice", "gateway:manage")
+	database, replicas := cloudReplicas(t, validator, limits{installations: 2, receipts: 3})
+	cloud := gatewayv1connect.NewCloudServiceClient(replicas[0].Client(), replicas[0].URL)
+	register := func(name string) *v1.InstallationCredentials {
+		t.Helper()
+		res, err := cloud.RegisterInstallation(ctx, authorized(owner, &v1.RegisterInstallationRequest{Name: name}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Msg.Credentials
+	}
+	first, second := register("first"), register("second")
+	hour := time.Now().UTC().Truncate(time.Hour).Add(-time.Hour).Unix()
+	usage := func(credentials *v1.InstallationCredentials, id string, requests int64) *v1.HybridEvent {
+		return &v1.HybridEvent{InstallationId: credentials.InstallationId, EventId: id, Data: &v1.HybridEvent_Usage{Usage: &v1.HybridUsage{HourUnix: hour, Requests: requests}}}
+	}
+	deliver := func(i int, credentials *v1.InstallationCredentials, event *v1.HybridEvent) connect.Code {
+		t.Helper()
+		err := deliverEvent(ctx, replicas[i%len(replicas)], credentials.Token, credentials.SigningKey, event)
+		if err != nil {
+			return connect.CodeOf(err)
+		}
+		return 0
+	}
+	// race delivers distinct events at once and returns the accepted IDs.
+	race := func(credentials *v1.InstallationCredentials, ids ...string) (accepted, rejected []string) {
+		t.Helper()
+		type result struct {
+			id  string
+			err error
+		}
+		results := make(chan result, len(ids))
+		for i, id := range ids {
+			go func() {
+				results <- result{id, deliverEvent(ctx, replicas[i%len(replicas)], credentials.Token, credentials.SigningKey, usage(credentials, id, 1))}
+			}()
+		}
+		for range ids {
+			switch r := <-results; {
+			case r.err == nil:
+				accepted = append(accepted, r.id)
+			case connect.CodeOf(r.err) == connect.CodeResourceExhausted:
+				rejected = append(rejected, r.id)
+			default:
+				t.Fatal(r.err)
+			}
+		}
+		return accepted, rejected
+	}
+	accepted, rejected := race(first, "a", "b", "c", "d", "e", "f", "g", "h")
+	if len(accepted) != 3 || len(rejected) != 5 {
+		t.Fatalf("accepted %v, rejected %v", accepted, rejected)
+	}
+
+	// Stored IDs keep their idempotency at capacity.
+	for i, id := range accepted {
+		if code := deliver(i, first, usage(first, id, 1)); code != 0 {
+			t.Fatal("retry of a stored event", code)
+		}
+		if code := deliver(i, first, usage(first, id, 2)); code != connect.CodeAlreadyExists {
+			t.Fatal("conflicting retry", code)
+		}
+	}
+	status := &v1.HybridEvent{InstallationId: first.InstallationId, EventId: "status", Data: &v1.HybridEvent_Status{Status: &v1.HybridStatus{Version: 1, Serving: true}}}
+	if code := deliver(0, first, status); code != connect.CodeResourceExhausted {
+		t.Fatal("status report at capacity", code)
+	}
+	// A rejected event leaves no receipt, usage or status.
+	state := func(credentials *v1.InstallationCredentials, database string) (receipts, counted, requests int64, reported bool) {
+		t.Helper()
+		pool, err := pgxpool.New(ctx, database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer pool.Close()
+		err = pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM hybrid_receipts WHERE installation_id=i.id), i.receipt_count,
+   (SELECT coalesce(sum(requests),0) FROM hybrid_usage WHERE installation_id=i.id), i.status IS NOT NULL
+   FROM hybrid_installations i WHERE i.id=$1`, credentials.InstallationId).Scan(&receipts, &counted, &requests, &reported)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return receipts, counted, requests, reported
+	}
+	if receipts, counted, requests, reported := state(first, database); receipts != 3 || counted != 3 || requests != 3 || reported {
+		t.Fatal("unexpected state at capacity", receipts, counted, requests, reported)
+	}
+	// Each installation has its own capacity.
+	if code := deliver(1, second, usage(second, rejected[0], 1)); code != 0 {
+		t.Fatal("another installation", code)
+	}
+
+	// A raised capacity accepts a rejected event.
+	control, err := openControl(ctx, database, make([]byte, 32), limits{installations: 2, receipts: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.pool.Close()
+	raised := httptest.NewServer((&server{control: control, engine: replicaEngine(t, database), validator: validator}).handler())
+	defer raised.Close()
+	if err := deliverEvent(ctx, raised, first.Token, first.SigningKey, usage(first, rejected[0], 1)); err != nil {
+		t.Fatal(err)
+	}
+	if receipts, counted, requests, _ := state(first, database); receipts != 4 || counted != 4 || requests != 4 {
+		t.Fatal("unexpected state after the raise", receipts, counted, requests)
+	}
+}
+
+func replicaEngine(t *testing.T, database string) *gateway.Managed {
+	t.Helper()
+	engine, err := gateway.OpenManaged(t.Context(), database, make([]byte, 32), func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.Close)
+	return engine
 }

@@ -40,7 +40,9 @@ Publish a complete JSON map from local workspace IDs to Gateway settings, at mos
 
 Only an installation token for the requested ID authorizes Fetch and Deliver. Deliver also verifies the v1 HMAC. The server stores the event digest and updates status or adds a closed UTC hour's delta in one transaction. Identical retries succeed without changing totals. Reuse of an ID with different data fails. The most recent status includes the receipt time. GetInstallation returns up to 168 usage hours newest first. Use the oldest returned hour as the exclusive upper bound for the next page. Provider totals do not create a Delino charge.
 
-Use forward-only Goose migrations at startup with a direct PostgreSQL session. The installation table stores the token digest, encrypted signing key and policy. Keep event digests for the installation lifetime so delayed retries remain idempotent. The database contains aggregate counts and costs only for Hybrid installations.
+Use forward-only Goose migrations at startup with a direct PostgreSQL session. The installation table stores the token digest, encrypted signing key and policy. Keep event digests for the installation lifetime so delayed retries remain idempotent.
+
+`MAX_RECEIPTS_PER_INSTALLATION` bounds the event IDs that one installation can store, for status and usage events together. It is a positive integer and defaults to 2000000, which holds about 3.8 years of one status report each minute. The server stops at startup on any other value. Use the same value on every replica. A full installation rejects a new event ID with `resource_exhausted` and stores nothing: no receipt, usage or status. A stored ID stays idempotent: the same data succeeds and different data fails with `already_exists`. Receipts are never removed, so a full installation accepts new events only after the operator raises the value. Its owner then [replays the held deliveries](../oss-servers/gateway/OPERATIONS.md#hybrid-installations). Fetch continues to renew the lease. The database counts the receipts of each installation. The database contains aggregate counts and costs only for Hybrid installations.
 
 ## Storage
 
