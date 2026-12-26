@@ -553,6 +553,12 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 		if err := api.LockOrganization(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
+		// Authorize read the membership without a lock, before the key
+		// validation. A removal or demotion that commits first denies the
+		// write and its audit event.
+		if err := s.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageIntegrations); err != nil {
+			return err
+		}
 		now := s.NowUTC()
 		active := int16(sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)
 		if expectedID != "" {
@@ -673,7 +679,7 @@ func (h *Handler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sa
 	if err := s.DB.CheckOwnSandTeardownAdmission(ctx); err != nil {
 		return nil, s.Internal(ctx, "check OwnSand teardown admission", err)
 	}
-	claim, err := l.ClaimRemoval(ctx, c.OrganizationID, expectedID)
+	claim, err := l.claimRemovalAs(ctx, c, expectedID)
 	if err != nil {
 		return nil, s.Internal(ctx, "claim ownsand link removal", err)
 	}
@@ -704,6 +710,9 @@ func (h *Handler) RemoveOwnSandLink(ctx context.Context, req *connect.Request[sa
 	var afterCommit []func(context.Context)
 	err = db.InTxWithContexts(cleanupCtx, ctx, s.DB.Pool.Begin, func(tx pgx.Tx) error {
 		if err := api.LockOrganization(cleanupCtx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		if err := s.RecheckMembershipLocked(cleanupCtx, tx, c, authz.ActionManageIntegrations); err != nil {
 			return err
 		}
 		if err := l.CheckRemoval(cleanupCtx, tx, claim); err != nil {

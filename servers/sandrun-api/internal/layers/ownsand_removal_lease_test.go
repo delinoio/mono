@@ -96,7 +96,14 @@ func TestOwnSandRemovalClaimLostReply(t *testing.T) {
 					reply := make(chan claimResult, 1)
 					newToken := api.NewID()
 					proxy := newAdmissionProxy(t, admissionDropAck)
-					proxy.dropReplyToQuery = "UPDATE ownsand_links AS link SET removing = true"
+					const claimQuery = "UPDATE ownsand_links AS link SET removing = true"
+					if rpc.name == "unlink" {
+						// The unlink claim commits in a transaction with the
+						// membership recheck, so drop the reply to its COMMIT.
+						proxy.commitAfterQuery = claimQuery
+					} else {
+						proxy.dropReplyToQuery = claimQuery
+					}
 					proxy.onQueryReady = func() {
 						ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 						defer cancel()

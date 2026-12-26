@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 )
 
 const removalDBTimeout = 10 * time.Second
@@ -39,16 +41,31 @@ func (c RemovalClaim) HasLink() bool { return c.linkID != "" }
 // ClaimRemoval stops dispatch before an unlink attempt starts cleanup.
 // A supplied expected ID must match the link when the claim takes the row lock.
 func (l *Links) ClaimRemoval(ctx context.Context, orgID string, expectedID *string) (RemovalClaim, error) {
-	return l.claimRemoval(ctx, orgID, api.NewID(), expectedID)
+	return l.claimRemoval(ctx, orgID, api.NewID(), expectedID, nil)
+}
+
+// claimRemovalAs is ClaimRemoval for the unlink RPC of caller c. The claim
+// starts cleanup that cannot be undone, so it commits only with a membership
+// that the same transaction rechecked under a lock.
+func (l *Links) claimRemovalAs(ctx context.Context, c api.Caller, expectedID *string) (RemovalClaim, error) {
+	return l.claimRemoval(ctx, c.OrganizationID, api.NewID(), expectedID, func(ctx context.Context, tx pgx.Tx) error {
+		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		return l.svc.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageIntegrations)
+	})
 }
 
 // ClaimOrganizationRemoval uses the authorized organization deletion ID as
 // the link lease token. The claim runs on the session that owns the intent.
 func (l *Links) ClaimOrganizationRemoval(ctx context.Context, d api.OrganizationDeletion) (RemovalClaim, error) {
-	return l.claimRemoval(ctx, d.OrganizationID, d.AttemptID, nil)
+	return l.claimRemoval(ctx, d.OrganizationID, d.AttemptID, nil, nil)
 }
 
-func (l *Links) claimRemoval(ctx context.Context, orgID, token string, expectedID *string) (RemovalClaim, error) {
+// claimRemoval claims the link of orgID. A nil authorize runs the claim on the
+// session of the organization deletion or the pool. Otherwise authorize and
+// the claim run in one transaction.
+func (l *Links) claimRemoval(ctx context.Context, orgID, token string, expectedID *string, authorize func(context.Context, pgx.Tx) error) (RemovalClaim, error) {
 	if err := ctx.Err(); err != nil {
 		return RemovalClaim{}, err
 	}
@@ -59,10 +76,10 @@ func (l *Links) claimRemoval(ctx context.Context, orgID, token string, expectedI
 
 	claim := RemovalClaim{orgID: orgID, token: token}
 	var wasRemoving, legacy bool
-	q := api.OrganizationDeletionQuerier(ctx, l.svc.DB.Pool)
-	// Lock before evaluating expiry so a waiter uses the current claim and
-	// database time. Keep removing set through the entire takeover.
-	err := q.QueryRow(claimCtx, `WITH locked AS MATERIALIZED (
+	claimRow := func(q db.Querier) error {
+		// Lock before evaluating expiry so a waiter uses the current claim and
+		// database time. Keep removing set through the entire takeover.
+		return q.QueryRow(claimCtx, `WITH locked AS MATERIALIZED (
 		SELECT ownsand_link_id, removing, removal_token, removal_expires_at,
 			($5::uuid IS NULL OR ownsand_link_id = $5) AS matches
 		FROM ownsand_links WHERE organization_id = $1 FOR UPDATE
@@ -77,7 +94,23 @@ func (l *Links) claimRemoval(ctx context.Context, orgID, token string, expectedI
 	)
 	SELECT COALESCE((SELECT ownsand_link_id::text FROM claimed), ''), removing, removal_token IS NULL
 	FROM locked WHERE matches`,
-		orgID, token, l.removalInterval(), l.removal.ReclaimLegacy, expectedID).Scan(&claim.linkID, &wasRemoving, &legacy)
+			orgID, token, l.removalInterval(), l.removal.ReclaimLegacy, expectedID).Scan(&claim.linkID, &wasRemoving, &legacy)
+	}
+	var err, denied error
+	if authorize == nil {
+		err = claimRow(api.OrganizationDeletionQuerier(ctx, l.svc.DB.Pool))
+	} else {
+		err = l.svc.DB.InTx(claimCtx, func(tx pgx.Tx) error {
+			if denied = authorize(claimCtx, tx); denied != nil {
+				return denied
+			}
+			return claimRow(tx)
+		})
+	}
+	if denied != nil {
+		// Nothing was claimed.
+		return RemovalClaim{}, denied
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		if expectedID != nil {
 			return RemovalClaim{}, api.ErrPrecondition("the OwnSand link changed; refresh and try again")
