@@ -12,7 +12,6 @@ packages:
   # Go command package with package tasks (docs/repository-workflow-contract.md).
   - cmds/sandcrew-bridge
   - oss/gateway/dev
-  - oss/delidev/firebase
 
 patchedDependencies:
   "@logto/browser@3.1.2": patches/@logto__browser@3.1.2.patch

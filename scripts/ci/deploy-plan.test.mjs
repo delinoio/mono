@@ -1725,7 +1725,7 @@ test("repository deployables use the documented targets", () => {
   const result = plan(status(...all), packages);
   assert.deepEqual(
     result.servers.map((d) => d.target),
-    ["fly", "fly", "fly", "vps", "fly", "fly"],
+    ["fly", "fly", "vps", "fly", "fly"],
   );
   assert.deepEqual(
     result.servers.map((d) => [
@@ -1741,14 +1741,6 @@ test("repository deployables use the documented targets", () => {
         "@servers/accounts-api",
         "accounts-api",
         "accounts.api.delino.io",
-        "8080",
-        "http1",
-        "none",
-      ],
-      [
-        "@servers/delidev-api",
-        "delidev-api",
-        "delidev.api.delino.io",
         "8080",
         "http1",
         "none",

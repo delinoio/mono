@@ -1,8 +1,0 @@
-{
-  "version": 1,
-  "id": "1234",
-  "alertType": "crashlytics.newFatalIssue",
-  "appId": "1:1234567890:android:321abc456def7890",
-  "title": "NullPointerException: MainActivity.onCreate",
-  "resourceId": "5f3c"
-}

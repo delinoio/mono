@@ -78,7 +78,6 @@
 
 - [Project index](project-delidev.md)
 - [Desktop and mobile app foundation](apps-delidev-foundation.md)
-- [Push relay and hosted server](servers-delidev-relay-contract.md)
 
 ### ownsand
 
