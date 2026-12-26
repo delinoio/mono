@@ -1009,26 +1009,42 @@ test("platform Go jobs split the full suite and propagate errors", (t) => {
   assert.equal(goTestRunner(job, agent)("other").status, 1);
 });
 
-// The gateway-api PostgreSQL tests skip, and the job stays green, when a job
-// that runs them does not set their database URL.
-test("the nightly and repeat jobs run the gateway-api PostgreSQL tests", () => {
-  const url = "postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable";
+// PostgreSQL tests skip, and the job stays green, when a job that runs them
+// does not set their database URL. Read the variable names from the Go sources,
+// so that a new database fixture cannot stay skipped.
+test("every job with PostgreSQL sets the database URL of every Go test", () => {
+  const sources = spawnSync(
+    "git",
+    ["grep", "-hE", '"[A-Z_]+_TEST_DATABASE_URL"', "--", "*.go"],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(sources.status, 0, sources.stderr);
+  const names = new Set(
+    sources.stdout.match(/[A-Z_]+_TEST_DATABASE_URL/gu) ?? [],
+  );
+  assert.ok(names.has("SANDCREW_TEST_DATABASE_URL"));
   const nightly = readFileSync(
     join(root, ".github/workflows/nightly-tests.yml"),
     "utf8",
   ).replaceAll("\r\n", "\n");
-  assert.ok(
-    workflowJobs(nightly)
-      .get("go-linux")
-      .includes(`\n          GATEWAY_API_TEST_DATABASE_URL: ${url}\n`),
-  );
-  assert.ok(
-    validationJobs()
-      .get("flaky-test")
-      .includes(
-        `\n          GATEWAY_API_TEST_DATABASE_URL: \${{ contains(inputs.flakyRunners, 'go') && '${url}' || '' }}\n`,
-      ),
-  );
+  const jobs = new Map([
+    ["go-test", validationJobs().get("go-test")],
+    ["flaky-test", validationJobs().get("flaky-test")],
+    ["nightly go-linux", workflowJobs(nightly).get("go-linux")],
+  ]);
+  const url = "postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable";
+  for (const [job, text] of jobs) {
+    for (const name of names) {
+      // The repeat job can leave the URL empty when it runs no Go test.
+      assert.ok(
+        text.includes(`\n          ${name}: ${url}\n`) ||
+          text.includes(
+            `\n          ${name}: \${{ contains(inputs.flakyRunners, 'go') && '${url}' || '' }}\n`,
+          ),
+        `${job} does not set ${name}`,
+      );
+    }
+  }
 });
 
 test("the repeat job runs both test groups against the planned comparison", () => {

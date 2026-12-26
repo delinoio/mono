@@ -196,6 +196,8 @@ Each suite runs ten times at the same commit. Go and Rust run on Linux, macOS an
 
 The Linux Go and browser suites each use two runners in parallel. The first runs rounds 1 through 5 and the second runs rounds 6 through 10. Each Linux Go runner has its own PostgreSQL service and runs both the Gateway race tests and the full Go suite for its five rounds. Each other suite runs all ten rounds on one runner per platform.
 
+A Go database test skips when its `*_TEST_DATABASE_URL` variable is empty. Therefore the `go-test`, `flaky-test` and nightly Linux Go jobs set every such variable that the Go sources name (`flaky-test` can leave one empty when it repeats no Go test). `scripts/ci/ci-workflows.test.mjs` checks this.
+
 Each round starts a new process. The step summary records the command, commit and exit status of every completed round. A failed round leaves the step red even if later rounds pass. Other rounds and matrix jobs continue after a test failure. Cancellation or a job timeout can leave an incomplete set of results.
 
 A separate T3 Code task checks completed scheduled runs from the past 72 hours daily at 07:17 in Korea. It compares results for the same test at the same commit and distinguishes intermittent failures from regressions and infrastructure errors. For each reproducible cause it checks for duplicate work, verifies the fix with at least 20 fresh runs and `pnpm check:changed`, then opens a separate pull request for review. It never merges a fix.
