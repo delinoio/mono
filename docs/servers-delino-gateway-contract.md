@@ -120,6 +120,10 @@ A report blocks an account only when the vendor refuses all its requests, until 
 
 `GET /llms.txt` tells an AI agent how to send requests and how to operate the gateway, with links to the documentation, `action.describe` and the MCP command. An installation and Gateway Cloud return the same embedded file. It needs no sign-in, reads no state and contains nothing about the installation. Update it when a documentation address, an inference path or the MCP command changes.
 
+### Role changes
+
+A team binding sets the effective role of a person in that team. Without it, the organization role applies. `role.bind`, `role.remove` and `team.transfer` on a team protect an organization owner also when a team binding gives a lower effective role. Only an actor whose effective role in the team is `owner` can make these changes.
+
 ### Service accounts
 
 A service account is a management identity for a program. A person who can manage roles creates it with `service.create` in a team, an organization or one workspace. For a workspace ID in `Scope`, the service reports the team in `Scope` and the workspace in `Workspace`, and it has no access to other workspaces of the team. Its authority is the intersection of its own permissions, its role and the current role of its owner. It cannot manage identities: services, roles, teams, workspaces, invitations and sessions always need a person.
