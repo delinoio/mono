@@ -89,7 +89,7 @@ func New(cfg Config) *Server {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{cfg: cfg, ctx: ctx, cancel: cancel, transfers: map[string]*transfer{}}
 	s.mcp = mcp.NewServer(&mcp.Implementation{Name: "sandrun", Title: "SandRun dev sessions", Version: cfg.Version}, &mcp.ServerOptions{
-		Instructions: "Dev sessions are sandboxes with another guest OS (Linux, macOS or Windows) on the team's SandRun device pool. " +
+		Instructions: "Dev sessions are Linux, macOS or Windows sandboxes on the team's SandRun device pool. " +
 			"Call list_profiles, create_session and wait_session until the state is RUNNING, then sync the local working tree, " +
 			"run builds and tests with exec, read more output with exec_output, and copy results back with download. " +
 			"Tool calls wait at most 50 seconds; call wait_session, exec_output or transfer_status again while work continues. " +
@@ -174,15 +174,15 @@ type noArgs struct{}
 
 func (s *Server) register() {
 	addTool(s.mcp, &mcp.Tool{Name: "list_profiles", Description: "List the dev session profiles: name, guest OS, resources, workspace path, TTLs (without max_ttl, a session has no maximum lifetime) and maximum queue wait."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.listProfiles)))
-	addTool(s.mcp, &mcp.Tool{Name: "create_session", Description: "Create a dev session of a profile. Returns at once with the session ID and state; a session without free capacity is QUEUED. Call wait_session until it is RUNNING."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.createSession)))
-	addTool(s.mcp, &mcp.Tool{Name: "wait_session", Description: "Wait until a dev session is RUNNING or ended, or the wait passes, and return its state. Call it again while the state is QUEUED, STARTING, RESUME_QUEUED or RESUMING. The owner resumes a PAUSED session with 'delino sandrun session resume'."}, s.waitSession)
+	addTool(s.mcp, &mcp.Tool{Name: "create_session", Description: "Create a dev session from a profile. Returns at once with the session ID and state; a session without free capacity is QUEUED. Call wait_session until it is RUNNING."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.createSession)))
+	addTool(s.mcp, &mcp.Tool{Name: "wait_session", Description: "Wait until a dev session is RUNNING or ended, or until the wait expires, and return its state. Call it again while the state is QUEUED, STARTING, RESUME_QUEUED or RESUMING. The owner resumes a PAUSED session with 'delino sandrun session resume'."}, s.waitSession)
 	addTool(s.mcp, &mcp.Tool{Name: "list_sessions", Description: "List your own dev sessions with ID, profile, guest OS, state, label and times."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.listSessions)))
 	addTool(s.mcp, &mcp.Tool{Name: "get_session", Description: "Read one dev session."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.getSession)))
-	addTool(s.mcp, &mcp.Tool{Name: "delete_session", Description: "Delete a dev session (cancel it when queued) and return its final state."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.deleteSession)))
+	addTool(s.mcp, &mcp.Tool{Name: "delete_session", Description: "Delete a dev session (a queued session is canceled) and return its final state."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.deleteSession)))
 	addTool(s.mcp, &mcp.Tool{Name: "exec", Description: "Run a command (an argument array, no shell unless you call one) in a running dev session. " +
 		"When it ends within the wait: the exit code or signal, timed_out and the output. Otherwise: the exec_id, running true, the output so far and the next offsets for exec_output; the command keeps running. " +
 		"Each stream returns at most the first 8 KiB and the last 24 KiB of new output, with the omitted byte range. Standard input is not supported."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.exec)))
-	addTool(s.mcp, &mcp.Tool{Name: "exec_output", Description: "Read the output of an exec from the given offsets and its result when it ended within the wait. The guest keeps the last 8 MiB of each stream until 10 minutes after the command ends."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.execOutput)))
+	addTool(s.mcp, &mcp.Tool{Name: "exec_output", Description: "Read the output of an exec from the given offsets, plus its result if it ends within the wait. The guest keeps the last 8 MiB of each stream until 10 minutes after the command ends."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.execOutput)))
 	addTool(s.mcp, &mcp.Tool{Name: "sync", Description: "Copy the local Git working tree (tracked and untracked files that are not ignored) into the workspace of a running dev session, incrementally. " +
 		"When it ends within the wait: the uploaded, deleted and skipped file counts, the bytes sent and the warnings. Otherwise: a transfer_id for transfer_status."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.sync)))
 	addTool(s.mcp, &mcp.Tool{Name: "download", Description: "Copy a guest file or directory to a local path; an existing local path is replaced. " +
