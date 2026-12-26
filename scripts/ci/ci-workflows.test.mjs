@@ -1170,9 +1170,11 @@ test("formatting, tooling and pending changesets run in separate jobs", () => {
 // are complements, so together they select every workspace package.
 test("CI workflow runs every workspace package in the workspace jobs", () => {
   const jobs = validationJobs();
+  // Two tasks at a time: the test suites run several times slower when they
+  // all share the runner.
   assert.match(
     jobs.get("workspace-packages"),
-    /^\s+run: pnpm exec turbo run build lint typecheck test --continue '--filter=!\.\/servers\/\*'$/m,
+    /^\s+run: pnpm exec turbo run build lint typecheck test --continue --concurrency=2 '--filter=!\.\/servers\/\*'$/m,
   );
   // The accounts-api launcher tests build the real server within a time limit,
   // so the build step must fill the Go build cache before the launcher tests.
