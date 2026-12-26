@@ -4,7 +4,7 @@
 
 ## 安装 {#install}
 
-1. 从最新的 [OwnSand CLI 发行版](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)下载适用于你所用系统的文件以及 `SHA256SUMS`。
+1. 从最新的 [OwnSand CLI 发行版](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)下载适用于您所用系统的文件以及 `SHA256SUMS`。
 
    | 系统    | 文件                                                     |
    | ------- | -------------------------------------------------------- |
@@ -153,7 +153,7 @@ ownsand sandbox list --state running --page-size 200 --format json |
 | `0`    | 成功                                 |
 | `1`    | 操作失败。标准错误中的消息会说明原因 |
 | `2`    | 命令或选项不正确。CLI 未发送任何请求 |
-| `130`  | 你按下了 Ctrl+C                      |
+| `130`  | 您按下了 Ctrl+C                      |
 
 `sandbox exec` 有[自己的退出状态](/zh-Hans/guide/ownsand/commands-and-files#exit-status)。
 

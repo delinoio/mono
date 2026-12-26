@@ -18,7 +18,7 @@ BYOA 本身不是智能体。它不调用模型，没有工具，也没有智能
 | `tauri-plugin-byoa`     | Rust 插件，为 Tauri 应用启动 `byoa`，并设置 Web 内容可以执行的操作。 | 将 `delinoio/mono` 仓库添加为 Git 依赖 |
 | `@delino/byoa-tauri`    | 连接 Web 内容与 Rust 插件。                                          | npm                                    |
 | `@delino/byoa-react`    | 用于设置、登录、运行和处理权限请求的 React Hook 和组件。             | npm                                    |
-| `@delino/byoa-protocol` | 消息类型和 `Transport` 接口，供你构建自己的客户端或连接。            | npm                                    |
+| `@delino/byoa-protocol` | 消息类型和 `Transport` 接口，供您构建自己的客户端或连接。            | npm                                    |
 
 在 Tauri 应用中，各部分按以下顺序协同工作：
 

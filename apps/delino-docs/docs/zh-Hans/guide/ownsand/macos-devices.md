@@ -66,7 +66,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
 ## 添加 macOS 基础镜像 {#macos-base-image}
 
-代理会将 macOS 安装到新的磁盘镜像中。除非你提供恢复镜像，否则代理会从 Apple 下载这台 Mac 支持的最新 macOS 版本。你的组织负责遵守 macOS 的许可条款。
+代理会将 macOS 安装到新的磁盘镜像中。除非您提供恢复镜像，否则代理会从 Apple 下载这台 Mac 支持的最新 macOS 版本。您的组织负责遵守 macOS 的许可条款。
 
 1. 使用与代理版本对应的源代码构建客户机辅助程序。代理会将其安装到镜像中。此步骤需要 Git 和 Go 1.26 或更高版本。
 
@@ -96,7 +96,7 @@ Mac 使用 Apple 的 Virtualization 框架运行 Linux 沙箱和 macOS 沙箱。
 
 macOS 沙箱的磁盘不能小于镜像的磁盘。使用默认值时，请为 macOS 沙箱分配至少 64 GiB 的磁盘空间。恢复镜像也可能对 vCPU 数量和内存大小有最低要求。
 
-macOS 沙箱以 root 身份运行命令，没有可用于登录的用户账户。构建过程会关闭睡眠、Spotlight 索引和 macOS 更新自动检查。你无法在客户机中更新 macOS。如需获取新版本，请重新构建镜像。
+macOS 沙箱以 root 身份运行命令，没有可用于登录的用户账户。构建过程会关闭睡眠、Spotlight 索引和 macOS 更新自动检查。您无法在客户机中更新 macOS。如需获取新版本，请重新构建镜像。
 
 ## 服务 {#service}
 

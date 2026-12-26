@@ -105,7 +105,7 @@ func reject(execution *agent.Execution, request *byoav1.PermissionRequest) {
 | `SessionID`   | 继续已有会话。留空则启动新会话。                                             |
 | `Model`       | 智能体使用的模型。留空则选择默认模型。                                       |
 
-**警告：** 驱动程序不会检查策略。你的程序必须自行决定允许访问哪些目录。如果会话 ID 或模型来自外部，请使用 `agent.ValidIdentifier` 进行检查，因为它们会作为参数传递给智能体。
+**警告：** 驱动程序不会检查策略。您的程序必须自行决定允许访问哪些目录。如果会话 ID 或模型来自外部，请使用 `agent.ValidIdentifier` 进行检查，因为它们会作为参数传递给智能体。
 
 ## 状态和登录
 

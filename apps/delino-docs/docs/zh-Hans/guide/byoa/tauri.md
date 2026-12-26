@@ -33,7 +33,7 @@ tauri-plugin-byoa = { git = "https://github.com/delinoio/mono", tag = "byoa@0.1.
 - 首次构建会下载完整的 `delinoio/mono` 仓库，但 Cargo 只编译该插件及其依赖项。
 - `Cargo.lock` 会记录确切的提交。请将此文件提交到版本库。
 - 如需使用提交而非标签，请将 `tag` 替换为 `rev = "581f3c9ea380c28d94bb4d3b737602476c54aa40"`。这是 `byoa@0.1.0` 对应的提交。
-- 该 crate 的版本为 `0.0.0`。你使用的发行版由标签标明。
+- 该 crate 的版本为 `0.0.0`。您使用的发行版由标签标明。
 
 为 Web 内容安装 npm 包：
 
@@ -57,7 +57,7 @@ npm install @delino/byoa-tauri @delino/byoa-react
 
 ### 让用户选择目录
 
-请在 Rust 代码中处理目录选择。如果 Web 内容可以将路径发送给你自定义的命令，它就能把任意目录设为允许。
+请在 Rust 代码中处理目录选择。如果 Web 内容可以将路径发送给您自定义的命令，它就能把任意目录设为允许。
 
 此示例使用对话框插件（`tauri-plugin-dialog = "=3.0.0-alpha.3"`）：
 
@@ -192,7 +192,7 @@ Web 内容需要 `byoa:default` 权限。请将其添加到 `src-tauri/capabilit
 2. `~/.local/bin` 和 `~/go/bin`。
 3. 在 macOS 和 Linux 上：`/opt/homebrew/bin`、`/usr/local/bin` 和 `/home/linuxbrew/.linuxbrew/bin`。在 Windows 上：`%LOCALAPPDATA%\Microsoft\WinGet\Links`。
 
-发布应用时，请[将 `byoa` 随应用一起分发](/zh-Hans/guide/byoa/distribution)，并设置 `command_path`。这样，应用就会始终使用你测试过的版本。
+发布应用时，请[将 `byoa` 随应用一起分发](/zh-Hans/guide/byoa/distribution)，并设置 `command_path`。这样，应用就会始终使用您测试过的版本。
 
 ## 连接的生命周期
 
@@ -214,7 +214,7 @@ tracing_subscriber::fmt().init();
 
 ## 不使用 React 的情况下使用插件
 
-`createTauriTransport()` 返回 `@delino/byoa-protocol` 包中的 `Transport`。你可以将其与自己的客户端搭配使用。请参阅[协议和传输](/zh-Hans/guide/byoa/protocol)。
+`createTauriTransport()` 返回 `@delino/byoa-protocol` 包中的 `Transport`。您可以将其与自己的客户端搭配使用。请参阅[协议和传输](/zh-Hans/guide/byoa/protocol)。
 
 ## 后续步骤
 

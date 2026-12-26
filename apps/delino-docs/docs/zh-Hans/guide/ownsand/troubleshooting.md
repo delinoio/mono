@@ -3,14 +3,14 @@
 找到对应的消息或症状，然后按照说明解决问题。先运行以下命令：
 
 - 在设备上：以 root 或管理员身份运行 `ownsand-agent status`。然后查看[代理日志](/zh-Hans/guide/ownsand/agent#files)。
-- 在你的计算机上：加上 `--verbose` 选项，重新运行 CLI 命令。
+- 在您的计算机上：加上 `--verbose` 选项，重新运行 CLI 命令。
 
 ## 注册 {#enrollment}
 
 | 消息                                                           | 原因和解决方法                                                                                                                                             |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `invalid enrollment token`                                     | 令牌不正确、已过期、已撤销或已使用。请创建新令牌                                                                                                           |
-| `the enrollment token is empty`                                | 你没有输入令牌就按了 Enter 键，或者令牌文件为空                                                                                                            |
+| `the enrollment token is empty`                                | 您没有输入令牌就按了 Enter 键，或者令牌文件为空                                                                                                            |
 | `this device is already enrolled; run ... reset first`         | 这台计算机已属于某个组织。请从该组织中移除它，然后[重置设备](/zh-Hans/guide/ownsand/manage-devices#reset)                                                  |
 | `billing account required` 或 `billing blocked`                | 该组织目前无法添加设备。请参阅[计费](#billing)                                                                                                             |
 | `enrollment timed out`、`connection refused` 或 `no such host` | 设备无法通过 TCP 端口 443 连接到 `ownsand-relay.api.delino.io`。请检查[防火墙](/zh-Hans/guide/ownsand/networking#firewall)，然后使用同一个令牌重新运行命令 |
@@ -117,7 +117,7 @@ sudo journalctl -u ownsand-agent | grep 'sandbox create failed' | tail
 | `program interpreter is not available`                                                                        | 程序需要镜像中没有的共享库或解释器。请使用[更大的镜像](/zh-Hans/guide/ownsand/larger-linux-image) |
 | `the command could not start (permission-denied)`                                                             | 文件不可执行。请使用 `file write --mode 0755` 设置文件权限                                        |
 | `sandbox is not in a state that allows this request`                                                          | 沙箱已暂停或正在结束。如果已暂停，请恢复沙箱                                                      |
-| `operation expired, or the caller's clock may be behind`、`operation ID is more than 5 minutes in the future` | 你的计算机与设备的时钟不同步。你的计算机时钟最多可以慢 15 分钟或快 5 分钟。请校正两者的时间       |
+| `operation expired, or the caller's clock may be behind`、`operation ID is more than 5 minutes in the future` | 您的计算机与设备的时钟不同步。您的计算机时钟最多可以慢 15 分钟或快 5 分钟。请校正两者的时间       |
 | `write: parent directory does not exist`                                                                      | 先运行命令创建目录                                                                                |
 | `write: target is a directory`                                                                                | 提供文件的完整路径，而不是目录的路径                                                              |
 | `read: path is not a regular file`                                                                            | 使用 `tar` 打包目录，然后读取归档文件                                                             |

@@ -1,6 +1,6 @@
 # React Hook
 
-这些 Hook 以普通值的形式提供 BYOA 的状态和操作，不包含任何标记。当[完整组件](/zh-Hans/guide/byoa/react-components)不适合你的界面时，可以使用这些 Hook。所有 Hook 都需要在上层组件中设置 `ByoaProvider`。
+这些 Hook 以普通值的形式提供 BYOA 的状态和操作，不包含任何标记。当[完整组件](/zh-Hans/guide/byoa/react-components)不适合您的界面时，可以使用这些 Hook。所有 Hook 都需要在上层组件中设置 `ByoaProvider`。
 
 ## useAgents
 
@@ -275,7 +275,7 @@ export function Chat({
 
 - `code` 为 `ErrorCode`，如果在收到响应前连接已断开，则为 `undefined`。
 - `retryTime` 为 `Date`，仅在智能体报告用量限额重置时间时提供。
-- `message` 是面向开发者的英文文本。请勿向用户显示此文本。请根据 `code` 选择你自己的提示文本。
+- `message` 是面向开发者的英文文本。请勿向用户显示此文本。请根据 `code` 选择您自己的提示文本。
 
 [故障排查](/zh-Hans/guide/byoa/troubleshooting#error-codes)列出了所有错误代码。
 

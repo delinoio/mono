@@ -15,12 +15,12 @@
 
 | 消息                                                                                | 原因                                                                  | 解决方法                                                                           |
 | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `the invitation was sent to another email address`                                  | 你账户的主电子邮件地址与受邀地址不一致。                              | 使用正确的账户登录，或请对方将邀请发送到你的电子邮件地址。                         |
+| `the invitation was sent to another email address`                                  | 您账户的主电子邮件地址与受邀地址不一致。                              | 使用正确的账户登录，或请对方将邀请发送到您的电子邮件地址。                         |
 | `the invitation is no longer valid`                                                 | 邀请已过期、已被撤销或已被使用。                                      | 请所有者或管理员发送新邀请。                                                       |
-| `the caller is already a member of the billing account`                             | 你之前已接受过邀请。                                                  | 打开**账单**，查看结算账户。                                                       |
+| `the caller is already a member of the billing account`                             | 您之前已接受过邀请。                                                  | 打开**账单**，查看结算账户。                                                       |
 | `This page needs the link from an invitation email.`                                | 当前网址中不包含邀请信息。                                            | 打开邮件中的完整链接。                                                             |
-| `a pending invitation for this email address exists`                                | 你已向此地址发送过邀请。                                              | 等待对方接受邀请，或选择**撤销**后重新邀请对方。                                   |
-| `too many invitations; try again later`                                             | 你在 24 小时内发送了超过 30 份邀请，或向同一地址发送了超过 5 份邀请。 | 等到距之前发送邀请的时间满 24 小时后再试。                                         |
+| `a pending invitation for this email address exists`                                | 您已向此地址发送过邀请。                                              | 等待对方接受邀请，或选择**撤销**后重新邀请对方。                                   |
+| `too many invitations; try again later`                                             | 您在 24 小时内发送了超过 30 份邀请，或向同一地址发送了超过 5 份邀请。 | 等到距之前发送邀请的时间满 24 小时后再试。                                         |
 | 发送邀请时出现 `Delino Accounts is not available right now. Try again in a moment.` | 服务器无法确认邮件是否已发送。                                        | 查看**待接受的邀请**。如果其中有该邀请，请让对方查收邮件，或撤销该邀请。然后重试。 |
 
 ## 订阅和付款
@@ -29,7 +29,7 @@
 | --------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | 状态一直为**待付款**                                                                    | 结账页面已关闭，或 Polar 尚未确认付款。                        | 选择**继续结账**。如果已付款，请稍候。                                                                                                     |
 | `the billing account already has a subscription`                                        | 页面显示的是旧状态。                                           | 重新加载页面。                                                                                                                             |
-| `add an email address to your Delino account before you start a subscription`           | 你的 Delino 账户没有电子邮件地址。Polar 需要该地址来发送收据。 | 当前版本没有添加电子邮件地址的页面。请让 Delino 账户有电子邮件地址的所有者或管理员开始订阅，或使用有电子邮件地址的 Delino 账户的结算账户。 |
+| `add an email address to your Delino account before you start a subscription`           | 您的 Delino 账户没有电子邮件地址。Polar 需要该地址来发送收据。 | 当前版本没有添加电子邮件地址的页面。请让 Delino 账户有电子邮件地址的所有者或管理员开始订阅，或使用有电子邮件地址的 Delino 账户的结算账户。 |
 | 订阅状态为**生效中**，但没有额度                                                        | Polar 会单独确认额度。                                         | 等待几分钟后重新加载页面。全额折扣的付款不会增加额度。                                                                                     |
 | **充值**不可用，出现 `Top-ups need an active subscription.`                             | 订阅未生效。                                                   | 开通订阅，或修正付款方式。                                                                                                                 |
 | `the payment provider rejected the top-up`                                              | Polar 未能通过该付款方式扣款。                                 | 检查付款方式，然后重试。                                                                                                                   |
@@ -45,8 +45,8 @@
 
 | 消息                                                                  | 原因                                       | 解决方法                                                                          |
 | --------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------- |
-| `the caller's role in the billing account does not allow this action` | 你的角色已变更，或当前角色不允许此操作。   | 请联系所有者或管理员。参阅[角色](/zh-Hans/guide/accounts-billing/members#roles)。 |
-| `This item was not found, or you no longer have access to it.`        | 结算账户已删除，或你已不再是该账户的成员。 | 请所有者或管理员向你发送邀请。                                                    |
+| `the caller's role in the billing account does not allow this action` | 您的角色已变更，或当前角色不允许此操作。   | 请联系所有者或管理员。参阅[角色](/zh-Hans/guide/accounts-billing/members#roles)。 |
+| `This item was not found, or you no longer have access to it.`        | 结算账户已删除，或您已不再是该账户的成员。 | 请所有者或管理员向您发送邀请。                                                    |
 | `a billing account with a negative balance cannot be deleted`         | 结算账户有欠款。                           | 充值，直至余额达到或超过 $0。                                                     |
 | `a billing account with linked organizations cannot be deleted`       | 仍有关联的组织。                           | 在 OwnSand 控制台中逐一解除各组织的关联。                                         |
 | `a top-up payment is still awaiting confirmation`                     | Polar 尚未确认一笔充值付款。               | 等待付款确认后重试。                                                              |
@@ -65,10 +65,10 @@
 
 | 消息                                                         | 原因                               | 解决方法                                 |
 | ------------------------------------------------------------ | ---------------------------------- | ---------------------------------------- |
-| `You are not an owner or admin of any billing account.`      | 你没有可关联的结算账户。           | 创建结算账户，或申请**管理员**角色。     |
+| `You are not an owner or admin of any billing account.`      | 您没有可关联的结算账户。           | 创建结算账户，或申请**管理员**角色。     |
 | `the organization is linked to another billing account`      | 每个组织最多只能关联一个结算账户。 | 先解除当前结算账户的关联。               |
 | `OwnSand is not available right now. Try again in a moment.` | OwnSand 无法确认关联是否成功。     | 等待一分钟，然后重新关联同一个结算账户。 |
 
-如果找不到某个组织的用量，请检查所选月份（UTC），并等待 10 分钟。关联结算账户之前产生的用量不会显示，你也无需为这些用量付费。
+如果找不到某个组织的用量，请检查所选月份（UTC），并等待 10 分钟。关联结算账户之前产生的用量不会显示，您也无需为这些用量付费。
 
 如果上述方法均无法解决问题，请[获取帮助](/zh-Hans/guide/getting-started#get-help)。付款问题请提供交易 ID，但不要提供发票或付款详情。

@@ -8,7 +8,7 @@
 npm install @delino/byoa-react
 ```
 
-该包需要 React 19，不依赖 Tauri。你需要为它提供一个连接，例如 `@delino/byoa-tauri` 的 `createTauriTransport()`。
+该包需要 React 19，不依赖 Tauri。您需要为它提供一个连接，例如 `@delino/byoa-tauri` 的 `createTauriTransport()`。
 
 导入一次样式即可：
 
@@ -103,7 +103,7 @@ export function AgentSettings() {
 
 ## RunView
 
-`RunView` 显示一次运行的情况。首次运行前，它不显示任何内容。你的应用负责提供提示词输入框，并使用 `useRun` Hook 启动运行。
+`RunView` 显示一次运行的情况。首次运行前，它不显示任何内容。您的应用负责提供提示词输入框，并使用 `useRun` Hook 启动运行。
 
 ```tsx
 import { type AgentId, RunView, useRun } from "@delino/byoa-react";

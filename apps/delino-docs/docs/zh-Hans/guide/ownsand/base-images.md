@@ -1,6 +1,6 @@
 # 基础镜像
 
-基础镜像是新沙箱启动时使用的磁盘。每台设备最多可拥有 Linux、macOS 和 Windows 基础镜像各一个。镜像由你构建，并保留在设备上。Delino 不提供镜像，OwnSand 也不会将基础镜像从一台设备复制到另一台设备。
+基础镜像是新沙箱启动时使用的磁盘。每台设备最多可拥有 Linux、macOS 和 Windows 基础镜像各一个。镜像由您构建，并保留在设备上。Delino 不提供镜像，OwnSand 也不会将基础镜像从一台设备复制到另一台设备。
 
 ## 可用镜像
 
@@ -10,7 +10,7 @@
 | macOS   | macOS                 | [`ownsand-agent image build`](/zh-Hans/guide/ownsand/macos-devices#macos-base-image)     | 默认 64 GiB      |
 | Windows | Windows (x64)         | [`ownsand-agent image build`](/zh-Hans/guide/ownsand/windows-devices#windows-base-image) | 默认 32 GiB      |
 
-创建沙箱时，OwnSand 会将镜像复制到一个大小符合你请求的磁盘上，沙箱中的文件系统会扩展到该大小。沙箱磁盘不能小于镜像。
+创建沙箱时，OwnSand 会将镜像复制到一个大小符合您请求的磁盘上，沙箱中的文件系统会扩展到该大小。沙箱磁盘不能小于镜像。
 
 ## Linux 镜像 {#linux-image}
 
