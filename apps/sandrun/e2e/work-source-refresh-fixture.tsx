@@ -9,10 +9,6 @@ import {
   createQueryOptions,
 } from "@connectrpc/connect-query";
 import {
-  AgentIntegrationService,
-  ListAgentIntegrationsRequestSchema,
-} from "@delino/sandrun-protos/v1/agent_integration_pb";
-import {
   GitHubInstallationSchema,
   GitHubService,
   ListGitHubInstallationsRequestSchema,
@@ -35,18 +31,13 @@ function deferred<T>() {
 
 function createFixture() {
   const mode = new URLSearchParams(window.location.search).get("mode");
-  const agent = mode === "agent";
   // Organization A (Globex) submits the delayed setup. Organization B (Acme)
   // shows an installations list whose Show more request is held.
   const pagination = mode === "github-pagination";
   const overview = `/orgs/${MOCK_IDS.globex}`;
   const target = mode === "github-list" ? `${overview}/integrations` : overview;
-  const listMethod = agent
-    ? "ListAgentIntegrations"
-    : "ListGitHubInstallations";
-  const writeMethod = agent
-    ? "CreateAgentIntegration"
-    : "LinkGitHubInstallation";
+  const listMethod = "ListGitHubInstallations";
+  const writeMethod = "LinkGitHubInstallation";
   const mock = linkedSetupTransport(createMockTransport(), []);
   const queryClient = createQueryClient();
   const write = deferred<boolean>();
@@ -106,10 +97,7 @@ function createFixture() {
       );
       if (method.name === listMethod) {
         const input = create(method.input, args[3]);
-        if (
-          !isMessage(input, ListAgentIntegrationsRequestSchema) &&
-          !isMessage(input, ListGitHubInstallationsRequestSchema)
-        )
+        if (!isMessage(input, ListGitHubInstallationsRequestSchema))
           return response;
         if (
           pagination &&
@@ -146,8 +134,7 @@ function createFixture() {
           await otherRead.promise;
         } else if (
           input.organizationId === MOCK_IDS.globex &&
-          path === target &&
-          (!agent || input.pageSize === 1)
+          path === target
         ) {
           readCount += 1;
           if (readCount === 1) {
@@ -221,26 +208,18 @@ function createFixture() {
     startOtherRead: () => {
       const input = { organizationId: MOCK_IDS.acme, pageSize: 1 };
       const options = { transport };
-      const result = agent
-        ? queryClient.fetchQuery(
-            createQueryOptions(
-              AgentIntegrationService.method.listAgentIntegrations,
-              input,
-              options,
-            ),
-          )
-        : queryClient.fetchQuery(
-            createQueryOptions(
-              GitHubService.method.listGitHubInstallations,
-              input,
-              options,
-            ),
-          );
+      const result = queryClient.fetchQuery(
+        createQueryOptions(
+          GitHubService.method.listGitHubInstallations,
+          input,
+          options,
+        ),
+      );
       void result.catch(() => {});
     },
     releaseOtherRead: otherRead.resolve,
   };
-  return { agent, fixture, queryClient, transport };
+  return { fixture, queryClient, transport };
 }
 
 declare global {
@@ -249,14 +228,12 @@ declare global {
   }
 }
 
-const { agent, fixture, queryClient, transport } = createFixture();
+const { fixture, queryClient, transport } = createFixture();
 window.workSourceRefresh = fixture;
 window.history.replaceState(
   null,
   "",
-  agent
-    ? `/orgs/${MOCK_IDS.globex}/integrations`
-    : "/github/setup?installation_id=51000001&code=fixture-code&state=mock-state",
+  "/github/setup?installation_id=51000001&code=fixture-code&state=mock-state",
 );
 createRoot(document.getElementById("root")!).render(
   <MockAuthProvider>

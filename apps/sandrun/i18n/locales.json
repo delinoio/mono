@@ -1,6 +1,6 @@
 {
   "sourceLang": "en",
-  "context": "User interface text of the SandRun web console. SandRun runs GitHub Actions jobs, coding-agent sessions and dev sessions on the devices of a linked OwnSand organization, with one shared queue. Keep product and vendor names (SandRun, OwnSand, Delino, GitHub, GitHub Actions, Claude Code, Cursor, OpenAI Codex, Devin) unchanged.",
+  "context": "User interface text of the SandRun web console. SandRun runs GitHub Actions jobs and dev sessions on the devices of a linked OwnSand organization, with one shared queue. Keep product names (SandRun, OwnSand, Delino, GitHub, GitHub Actions, SandCrew) unchanged.",
   "locales": [
     {
       "lang": "en",

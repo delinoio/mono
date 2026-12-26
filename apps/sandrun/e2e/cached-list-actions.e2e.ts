@@ -76,31 +76,6 @@ const actions = [
     terminalFailures,
   },
   {
-    page: "agent-integrations",
-    label: "agent integration edit",
-    rowRole: "listitem",
-    row: "claude-team · Claude Code",
-    opener: "Edit",
-    role: "dialog",
-    title: "Edit claude-team",
-    confirm: "Save changes",
-    mutation: "UpdateAgentIntegration",
-    originalName: "claude-team",
-    terminalFailures,
-  },
-  {
-    page: "agent-integrations",
-    label: "agent integration deletion",
-    rowRole: "listitem",
-    row: "claude-team · Claude Code",
-    opener: "Delete",
-    role: "alertdialog",
-    title: "Delete claude-team?",
-    confirm: "Delete integration",
-    mutation: "DeleteAgentIntegration",
-    terminalFailures,
-  },
-  {
     page: "integrations",
     label: "GitHub unlink",
     rowRole: "listitem",
@@ -306,91 +281,6 @@ describe("cached list actions", () => {
       await expect.poll(mutations).toEqual([action.mutation]);
     });
   }
-
-  const staleIntegrationActions = actions.filter(
-    (action) =>
-      action.page === "agent-integrations" &&
-      (action.opener === "Edit" || action.opener === "Delete"),
-  );
-  for (const action of staleIntegrationActions) {
-    test(`closes ${action.label} when a complete refresh omits the integration and keeps it on a partial page`, async ({
-      app,
-      browser,
-      screen,
-    }) => {
-      await app.open("/");
-      await screen.getByRole("button", "Sign in with Delino").tap();
-      await expect(screen.getByRole("heading", "Organizations")).toBeVisible();
-      await app.open(
-        "/cached-list-actions-fixture.html?page=agent-integrations&paged",
-      );
-      const { opener, dialog, confirm } = actionLocators(screen, action);
-      const mutations = () =>
-        browser.evaluate(() => window.sandrunCachedListActions.mutations);
-      const name = dialog.getByLabel("Name", { exact: true });
-      async function openAndDraft() {
-        await opener.tap();
-        if (action.opener === "Edit") await name.fill("claude-team-updated");
-        await expect(confirm).toBeEnabled();
-      }
-
-      // Control: a partial first page never proves that the integration is gone.
-      await openAndDraft();
-      await browser.evaluate(() => {
-        window.sandrunCachedListActions.cachePartialAgentIntegrations();
-        return null;
-      });
-      await expect(opener).toHaveCount(0);
-      await expect(dialog).toBeVisible();
-      await expect(confirm).toBeEnabled();
-      await app.screenshot(`stale-${action.mutation}-partial-page`);
-      await browser.evaluate(() => {
-        window.sandrunCachedListActions.releaseAgentIntegrationContinuation();
-        return null;
-      });
-      await expect(opener).toBeVisible();
-      await expect(dialog).toBeVisible();
-
-      // A complete refresh that omits the record closes the dialog.
-      await browser.evaluate(
-        (id) => window.sandrunCachedListActions.omitAgentIntegration(id),
-        MOCK_IDS.claudeIntegration,
-      );
-      await expect(dialog).toHaveCount(0);
-      await expect(opener).toHaveCount(0);
-      await expect(
-        screen.getByRole("listitem").filter({ hasText: "codex-prod" }),
-      ).toBeVisible();
-      expect(await mutations()).toEqual([]);
-      await waitForDialogExit(browser);
-      await app.screenshot(`stale-${action.mutation}-complete-refresh`);
-    });
-  }
-
-  test("opens the agent integration creation form while the list loads", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await openFixture({ app, screen }, "agent-integrations", true);
-    await expect(
-      screen.getByRole("status", "Loading agent integrations"),
-    ).toBeVisible();
-    await screen.getByRole("button", "Create agent integration").tap();
-    const dialog = screen.getByRole("dialog", "Create an agent integration");
-    const name = dialog.getByLabel("Name", { exact: true });
-    await name.fill("new integration draft");
-    await app.screenshot("agent-creation-during-initial-load");
-
-    await browser.evaluate(() => {
-      window.sandrunCachedListActions.releaseList();
-      return null;
-    });
-    await expect(
-      screen.getByText("claude-team · Claude Code", { exact: true }),
-    ).toBeVisible();
-    await expect(name).toHaveValue("new integration draft");
-  });
 
   test("retires request cancellation when the work cache resets", async ({
     app,

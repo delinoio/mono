@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createClient, type Transport } from "@connectrpc/connect";
-import { AgentIntegrationService } from "@delino/sandrun-protos/v1/agent_integration_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { QueryClient } from "@tanstack/react-query";
@@ -57,7 +56,7 @@ async function escape(dialog: HTMLElement) {
   await settle();
 }
 
-function renderPage(page: "profiles" | "integrations") {
+function renderPage(page: "profiles") {
   const transport = createMockTransport();
   window.history.replaceState(null, "", `/orgs/${ORGANIZATION_ID}/${page}`);
   const client = new QueryClient({
@@ -94,7 +93,7 @@ function renderPage(page: "profiles" | "integrations") {
 }
 
 interface FormPage {
-  page: "profiles" | "integrations";
+  page: "profiles";
   list: string;
   createButton: string;
   createTitle: string;
@@ -120,37 +119,6 @@ const PAGES: FormPage[] = [
       await client.deleteRunnerProfile({
         organizationId: ORGANIZATION_ID,
         runnerProfileId: profiles[0]!.runnerProfileId,
-      });
-    },
-  },
-  {
-    page: "integrations",
-    list: "Agent integrations",
-    createButton: "Create agent integration",
-    createTitle: "Create an agent integration",
-    createSubmit: "Create integration",
-    nameLabel: "Name",
-    removeFirst: async (transport) => {
-      const client = createClient(AgentIntegrationService, transport);
-      const { integrations } = await client.listAgentIntegrations({
-        organizationId: ORGANIZATION_ID,
-      });
-      const agentIntegrationId = integrations[0]!.agentIntegrationId;
-      // The server refuses to delete an integration that a profile names.
-      const profileClient = createClient(RunnerProfileService, transport);
-      const { profiles } = await profileClient.listRunnerProfiles({
-        organizationId: ORGANIZATION_ID,
-      });
-      for (const profile of profiles) {
-        if (profile.agentIntegrationId !== agentIntegrationId) continue;
-        await profileClient.deleteRunnerProfile({
-          organizationId: ORGANIZATION_ID,
-          runnerProfileId: profile.runnerProfileId,
-        });
-      }
-      await client.deleteAgentIntegration({
-        organizationId: ORGANIZATION_ID,
-        agentIntegrationId,
       });
     },
   },

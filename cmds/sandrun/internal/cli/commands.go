@@ -29,9 +29,6 @@ var commandOperands = map[string][]string{
 	"github runner-groups":               {"installation-id"},
 	"github set-runner-group":            {"installation-id", "github-runner-group-id"},
 	"github unlink":                      {"installation-id"},
-	"integration delete":                 {"integration-id"},
-	"integration get":                    {"integration-id"},
-	"integration update":                 {"integration-id"},
 	"member remove":                      {"user-id"},
 	"member revoke-invite":               {"invitation-id"},
 	"member set-role":                    {"user-id"},
@@ -225,15 +222,11 @@ var (
 		"linux": sandrunv1.GuestOs_GUEST_OS_LINUX, "macos": sandrunv1.GuestOs_GUEST_OS_MACOS, "windows": sandrunv1.GuestOs_GUEST_OS_WINDOWS,
 	}
 	kindValues = map[string]sandrunv1.WorkloadKind{
-		"github-job": sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB, "agent-session": sandrunv1.WorkloadKind_WORKLOAD_KIND_AGENT_SESSION,
+		"github-job":  sandrunv1.WorkloadKind_WORKLOAD_KIND_GITHUB_JOB,
 		"dev-session": sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION,
 	}
 	priorityValues = map[string]sandrunv1.Priority{
 		"high": sandrunv1.Priority_PRIORITY_HIGH, "normal": sandrunv1.Priority_PRIORITY_NORMAL, "low": sandrunv1.Priority_PRIORITY_LOW,
-	}
-	vendorValues = map[string]sandrunv1.AgentVendor{
-		"claude-code": sandrunv1.AgentVendor_AGENT_VENDOR_CLAUDE_CODE, "cursor": sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR,
-		"openai-codex": sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX, "devin": sandrunv1.AgentVendor_AGENT_VENDOR_DEVIN,
 	}
 	requestStateValues = map[string]sandrunv1.RequestState{
 		"queued": sandrunv1.RequestState_REQUEST_STATE_QUEUED, "starting": sandrunv1.RequestState_REQUEST_STATE_STARTING,
