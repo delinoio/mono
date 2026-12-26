@@ -3,13 +3,20 @@
 package fcrt
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 )
 
 // makeWedgedLog replaces the firecracker log of dir by a FIFO that nothing
@@ -113,5 +120,143 @@ func TestStartProcessStrayDescendantDoesNotHoldExit(t *testing.T) {
 	}
 	if string(got) != "before\n" {
 		t.Fatalf("log = %q, want the output written before the exit", got)
+	}
+}
+
+// stallingSink is a log sink that stalls on the first record that contains
+// match and releases it when the test ends. The slog handler holds its mutex
+// across the write, so every later record waits behind it, as on a stalled
+// stderr of the agent.
+type stallingSink struct {
+	match   []byte
+	stalled chan struct{}
+	release chan struct{}
+	once    sync.Once
+
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func newStallingSink(t *testing.T, match string) *stallingSink {
+	t.Helper()
+	s := &stallingSink{match: []byte(match), stalled: make(chan struct{}), release: make(chan struct{})}
+	t.Cleanup(s.unstall)
+	return s
+}
+
+func (s *stallingSink) unstall() {
+	select {
+	case <-s.release:
+	default:
+		close(s.release)
+	}
+}
+
+func (s *stallingSink) Write(p []byte) (int, error) {
+	if bytes.Contains(p, s.match) {
+		s.once.Do(func() { close(s.stalled) })
+		<-s.release
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *stallingSink) contains(sub string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Contains(s.buf.String(), sub)
+}
+
+// A console teardown diagnostic that the log sink never takes must not keep the
+// exit of a reaped child unpublished, and a later stop must not time out: the
+// cap warning holds the output copy and then the close of the log, and the
+// diagnostics of the output cleanup run after the copy budget expired. The
+// diagnostics appear once the sink takes records again.
+func TestStartProcessStalledDiagnosticDoesNotHoldExit(t *testing.T) {
+	// Slightly more than the cap, so that the rest of the output fits in the
+	// pipe and the child exits although the copy stalls in the cap warning.
+	overCap := fmt.Sprintf(`head -c %d /dev/zero | tr '\0' a; exit 0`, vmruntime.ConsoleLogLimit+1000)
+	for name, tc := range map[string]struct {
+		body    string
+		stallOn string
+		want    []string
+		// wantSize is the expected size of the console log.
+		wantSize int64
+		wedged   bool
+	}{
+		"cap warning": {
+			body: overCap, stallOn: "reached the cap", wantSize: vmruntime.ConsoleLogLimit,
+			want: []string{"reached the cap", "firecracker log write is stalled after the child exit"},
+		},
+		"open pipe diagnostic": {
+			body: `echo before; sleep 3 & exit 0`, stallOn: "did not reach EOF", wantSize: int64(len("before\n")),
+			want: []string{"did not reach EOF"},
+		},
+		"stalled write diagnostic": {
+			body: `head -c 120000 /dev/zero | tr '\0' a; exit 0`, stallOn: "stalled after the child exit", wedged: true,
+			want: []string{"firecracker log write is stalled after the child exit"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := bareRuntime(Options{Binary: writeFakeFirecracker(t, tc.body), VMsDir: t.TempDir()})
+			sink := newStallingSink(t, tc.stallOn)
+			r.logger = slog.New(slog.NewJSONHandler(sink, nil))
+			r.logDrainTimeout, r.logAbandonTimeout = 300*time.Millisecond, 300*time.Millisecond
+			r.stopTimeout = 5 * time.Second
+			dir := r.vmDir("sbx")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, logFile)
+			t.Cleanup(func() { vmruntime.ForgetCappedLog(path) })
+			if tc.wedged {
+				makeWedgedLog(t, dir)
+			}
+			v := &vm{id: "sbx", dir: dir}
+
+			// The fake never opens the API socket, so startProcess fails; the
+			// exit channel is what is under test.
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_ = r.startProcess(context.Background(), v)
+			}()
+			select {
+			case <-done:
+			case <-time.After(15 * time.Second):
+				t.Fatal("startProcess did not return after the child exit")
+			}
+			select {
+			case <-v.exited:
+			case <-time.After(10 * time.Second):
+				t.Fatal("a stalled diagnostic kept the exit of the reaped child unpublished")
+			}
+			if err := r.stop(v); err != nil {
+				t.Fatalf("stop after the exit: %v", err)
+			}
+			select {
+			case <-sink.stalled:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("no diagnostic with %q reached the sink", tc.stallOn)
+			}
+			if !tc.wedged {
+				st, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if st.Size() != tc.wantSize {
+					t.Fatalf("log size = %d, want %d", st.Size(), tc.wantSize)
+				}
+			}
+			sink.unstall()
+			for _, want := range tc.want {
+				for deadline := time.Now().Add(10 * time.Second); !sink.contains(want); time.Sleep(10 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("diagnostic %q did not reach the sink", want)
+					}
+				}
+			}
+		})
 	}
 }

@@ -68,7 +68,12 @@ func (lc *logCopy) abort() {
 // without waiting further. A copy that is abandoned ends when its write
 // returns; the closed log discards that write's remainder and every later
 // one. Closing the log never waits for a stalled write.
+//
+// The diagnostics of finish run on their own goroutine: the sink of logger can
+// stall, and the caller publishes the exit of the child only after finish
+// returned.
 func (lc *logCopy) finish(logger *slog.Logger, sandboxID string, drain, abandon time.Duration) {
+	var diagnose func()
 	timer := time.NewTimer(drain)
 	select {
 	case <-lc.done:
@@ -78,16 +83,29 @@ func (lc *logCopy) finish(logger *slog.Logger, sandboxID string, drain, abandon 
 		timer.Reset(abandon)
 		select {
 		case <-lc.done:
-			logger.Warn("firecracker output pipe did not reach EOF after the child exit; closed it",
-				"sandbox_id", sandboxID, "timeout", drain)
+			diagnose = func() {
+				logger.Warn("firecracker output pipe did not reach EOF after the child exit; closed it",
+					"sandbox_id", sandboxID, "timeout", drain)
+			}
 		case <-timer.C:
-			logger.Error("firecracker log write is stalled after the child exit; abandoning the output copy",
-				"sandbox_id", sandboxID, "timeout", drain+abandon, "abandoned", true)
+			diagnose = func() {
+				logger.Error("firecracker log write is stalled after the child exit; abandoning the output copy",
+					"sandbox_id", sandboxID, "timeout", drain+abandon, "abandoned", true)
+			}
 		}
 		timer.Stop()
 	}
 	lc.r.Close()
-	if err := lc.log.Close(); err != nil {
-		logger.Warn("close firecracker log failed", "sandbox_id", sandboxID, "error", err)
+	closeErr := lc.log.Close()
+	if diagnose == nil && closeErr == nil {
+		return
 	}
+	go func() {
+		if diagnose != nil {
+			diagnose()
+		}
+		if closeErr != nil {
+			logger.Warn("close firecracker log failed", "sandbox_id", sandboxID, "error", closeErr)
+		}
+	}()
 }
