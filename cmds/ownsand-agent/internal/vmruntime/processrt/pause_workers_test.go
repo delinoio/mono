@@ -310,9 +310,10 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 			listings := 0
 			target.listProcesses = func(ctx context.Context) ([]process, error) {
 				listings++
-				// The first scan discovers groups. Delay the next scan,
-				// which runs inside worker confirmation.
-				if listings == 2 {
+				// The first scan discovers groups and the second one verifies
+				// them before the stop. Delay the next scan, which runs
+				// inside worker confirmation.
+				if listings == 3 {
 					select {
 					case <-time.After(3 * stopPoll):
 					case <-ctx.Done():
@@ -324,8 +325,8 @@ func TestProcessPauseRollsBackFailedWorkerConfirmation(t *testing.T) {
 			if _, err := mgr.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: target.id}); err != nil {
 				t.Fatalf("retry Pause: %v", err)
 			}
-			if listings < 3 {
-				t.Fatalf("retry Pause completed after %d process listings, want discovery and at least two confirmation scans", listings)
+			if listings < 4 {
+				t.Fatalf("retry Pause completed after %d process listings, want discovery, the group check and at least two confirmation scans", listings)
 			}
 			assertManagedState(t, mgr, target, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
 			if _, err := mgr.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: target.id}); err != nil {

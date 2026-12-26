@@ -57,6 +57,9 @@ const (
 	// rollbackStopTimeout bounds the confirmation that a Resume rollback
 	// stopped the helper and the worker groups. It covers both stop budgets.
 	rollbackStopTimeout = helperStopTimeout + workerStopTimeout
+	// groupListTimeout bounds the process listing that verifies the worker
+	// groups before a signal.
+	groupListTimeout = 5 * time.Second
 )
 
 // errHelperExited reports that the runtime has ended signaling for an exited
@@ -832,7 +835,7 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 		}
 	}
 	if err == nil {
-		err = r.signalGroups(v, groups, sigStop)
+		err = r.signalGroups(ctx, v, groups, sigStop)
 	}
 	if err == nil {
 		// The confirmation can find more groups, and the rollback below must
@@ -842,7 +845,7 @@ func (r *Runtime) Pause(ctx context.Context, m vmruntime.VM) error {
 	if err != nil {
 		// groups is empty when the wait or the enumeration failed, so only
 		// the helper was stopped. A group that was not stopped ignores SIGCONT.
-		rollbackErr := errors.Join(r.signalGroups(v, groups, sigCont), ignoreExited(v.signalHelper(sigCont)))
+		rollbackErr := errors.Join(r.signalGroups(ctx, v, groups, sigCont), ignoreExited(v.signalHelper(sigCont)))
 		if rollbackErr != nil {
 			r.logger.Error("process sandbox pause rollback failed; the sandbox may stay stopped", "sandbox_id", v.id, "error", rollbackErr)
 			return errors.Join(err, rollbackErr, vmruntime.ErrStateUncertain)
@@ -941,14 +944,14 @@ func (r *Runtime) Resume(ctx context.Context, m vmruntime.VM) error {
 		// it drops the groups that come with the error.
 		return err
 	}
-	err = r.signalGroups(v, groups, sigCont)
+	err = r.signalGroups(ctx, v, groups, sigCont)
 	if err == nil {
 		err = v.signalHelper(sigCont)
 	}
 	if err != nil {
 		// SIGSTOP to a group that is still stopped changes nothing, so the
 		// rollback can signal every enumerated group. SIGSTOP does not use ctx.
-		rollbackErr := errors.Join(r.signalGroups(v, groups, sigStop), ignoreExited(v.signalHelper(sigStop)))
+		rollbackErr := errors.Join(r.signalGroups(ctx, v, groups, sigStop), ignoreExited(v.signalHelper(sigStop)))
 		if rollbackErr == nil {
 			// A signal is only queued when the call returns, so delivery does
 			// not show that the sandbox stopped. Confirm the observed stop,
@@ -999,13 +1002,13 @@ func (v *vm) confirmRollbackStopped(ctx context.Context, groups []int) error {
 func (r *Runtime) killDescendants(ctx context.Context, v *vm) error {
 	groups, err := r.execGroups(ctx, v)
 	if err == nil {
-		err = r.signalGroups(v, groups, sigStop)
+		err = r.signalGroups(ctx, v, groups, sigStop)
 	}
 	if err == nil && !v.hasExited() {
 		groups, err = v.waitWorkersStopped(ctx, groups)
 	}
 	groups = slices.DeleteFunc(groups, func(pgid int) bool { return pgid == v.helper.pid })
-	return errors.Join(err, r.signalGroups(v, groups, sigKill))
+	return errors.Join(err, r.signalGroups(ctx, v, groups, sigKill))
 }
 
 // execGroups returns the process groups of the processes below the helper,
@@ -1044,22 +1047,28 @@ func (r *Runtime) execGroups(ctx context.Context, v *vm) ([]int, error) {
 	return groups, nil
 }
 
-func (r *Runtime) signalGroups(v *vm, groups []int, sig syscall.Signal) error {
-	if err := signalExecGroups(groups, sig); err != nil {
+// signalGroups sends sig to the worker groups of groups that still belong to
+// the sandbox. It reads a new process listing for that check, because groups
+// come from an earlier enumeration. It does not use the cancellation of ctx:
+// a rollback and a cleanup must also signal for a canceled caller.
+func (r *Runtime) signalGroups(ctx context.Context, v *vm, groups []int, sig syscall.Signal) error {
+	if len(groups) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), groupListTimeout)
+	defer cancel()
+	list := v.listProcesses
+	if list == nil {
+		list = listProcesses
+	}
+	procs, err := list(ctx)
+	if err == nil {
+		err = signalSandboxGroups(procs, v.helper.pid, groups, sig)
+	}
+	if err != nil {
 		return fmt.Errorf("processrt: signal exec process groups of sandbox %s: %w", v.id, err)
 	}
 	return nil
-}
-
-// signalExecGroups continues after a signal fails so it can reach every group.
-func signalExecGroups(groups []int, sig syscall.Signal) error {
-	var errs []error
-	for _, pgid := range groups {
-		if err := signalGroupID(pgid, sig); err != nil {
-			errs = append(errs, fmt.Errorf("signal exec process group %d: %w", pgid, err))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // Snapshot copies the sandbox root directory as its disk. A snapshot of the

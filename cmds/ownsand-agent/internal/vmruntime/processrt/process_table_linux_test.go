@@ -220,6 +220,7 @@ func TestUnreadableEntryClassification(t *testing.T) {
 
 			// First scan: the unreadable entry precedes the readable worker.
 			v := &vm{
+				helper:               helperProcess{pid: helperPID},
 				listProcesses:        func(context.Context) ([]process, error) { return []process{hidden, worker}, nil },
 				observeWorkerStopped: func(context.Context, int) (bool, error) { return true, nil },
 			}
@@ -385,13 +386,17 @@ func TestDescendantGroupsUnreadableParent(t *testing.T) {
 // case of the final scan: a readable member that appears after the first
 // listing is still confirmed.
 func TestPendingWorkerFinalScanConfirmsNewReadableMember(t *testing.T) {
-	const group = 4100
+	const (
+		group     = 4100
+		helperPID = 600
+	)
 	stubProcessGroups(t, map[int]int{4100: group, 4101: group}, nil)
 	lists := 0
 	v := &vm{
+		helper: helperProcess{pid: helperPID},
 		listProcesses: func(context.Context) ([]process, error) {
 			lists++
-			first := process{pid: 4100, ppid: 1, pgid: group}
+			first := process{pid: 4100, ppid: helperPID, pgid: group}
 			if lists == 1 {
 				return []process{first}, nil
 			}
