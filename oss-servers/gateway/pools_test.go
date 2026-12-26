@@ -99,7 +99,11 @@ func (p *people) call(actor, action string, in any) (any, error) {
 		p.t.Fatal(err)
 	}
 	p.now = p.now.Add(time.Millisecond)
-	out, err := p.g.dispatchManagement(p.s, actor, p.ws, action, raw, preparation{}, p.now)
+	var prepared preparation
+	if action == "backup.create" || action == "backup.restore" {
+		prepared.archive = inlineArchiveKey(action, raw)
+	}
+	out, err := p.g.dispatchManagement(p.s, actor, p.ws, action, raw, prepared, p.now)
 	if err != nil {
 		*p.s = state{}
 		if e := json.Unmarshal(before, p.s); e != nil {

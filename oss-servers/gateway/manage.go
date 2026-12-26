@@ -190,6 +190,49 @@ func managementActor(s *state, h http.Header, now time.Time) (string, error) {
 	return s.Identity.Authenticate(token, now)
 }
 
+// managementCaller authenticates the caller of an action that is not public.
+func managementCaller(s *state, caller *externalCaller, h http.Header, action string, now time.Time) (string, error) {
+	if caller != nil {
+		return caller.actor(s, action, now)
+	}
+	return managementActor(s, h, now)
+}
+
+// authorizeManagement checks the grant of an actor for an action. Its error is
+// the refusal of the call.
+func authorizeManagement(s *state, actor, ws, action string) error {
+	scope, permission := managementScopeOf(action, ws)
+	switch scope {
+	case unknownAction:
+		return unknownActionError(errInvalid, action)
+	case installationAction:
+		if s.Identity.Owner != actor {
+			return errDenied
+		}
+	case workspaceAction:
+		// Restoring or replacing an entire configuration affects both
+		// provider credentials and workspace policy.
+		replacesPolicy := action == "config.apply" || action == "config.rollback" || action == "backup.restore"
+		if ws == "" {
+			return errNoWorkspace
+		}
+		if !s.Identity.Authorize(actor, ws, permission) || (replacesPolicy && !s.Identity.Authorize(actor, ws, identity.Manage)) {
+			return errDenied
+		}
+	}
+	return nil
+}
+
+// managementScopeOf is managementGrant for one request: audit.list without a
+// workspace reads the whole installation.
+func managementScopeOf(action, ws string) (managementScope, identity.Permission) {
+	scope, permission := managementGrant(action)
+	if action == "audit.list" && ws == "" {
+		scope = installationAction
+	}
+	return scope, permission
+}
+
 func (g *gateway) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
 	return g.execute(ctx, req, nil)
 }
@@ -204,10 +247,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			action = ""
 		}
 	}
-	scope, permission := managementGrant(action)
-	if action == "audit.list" && ws == "" {
-		scope = installationAction
-	}
+	scope, _ := managementScopeOf(action, ws)
 	entry := audit{ID: newID(), Action: action, Outcome: "success"}
 	if scope == unknownAction {
 		entry.Action = "unknown"
@@ -228,9 +268,14 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			prepared.verified, verifyErr = g.oidc.Verify(ctx, input.Token)
 		}
 		verifyErr = explain(action, raw, verifyErr)
-	case "login", "accept", "reset":
+	case "login", "accept", "reset", "backup.create", "backup.restore":
 		var err error
-		if prepared.password, err = g.preparePassword(ctx, action, raw); err != nil {
+		if action == "backup.create" || action == "backup.restore" {
+			prepared.archive, err = g.prepareArchive(ctx, caller, req.Header(), ws, action, raw)
+		} else {
+			prepared.password, err = g.preparePassword(ctx, action, raw)
+		}
+		if err != nil {
 			slog.WarnContext(ctx, "management key derivation did not run", "request_id", entry.ID, "action", entry.Action, "outcome", managementError(entry.ID, err).Message())
 			return nil, managementError(entry.ID, err)
 		}
@@ -250,33 +295,14 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			}
 		}
 		if scope != publicAction {
-			if caller != nil {
-				entry.Actor, rejected = caller.actor(s, action, now)
-			} else {
-				entry.Actor, rejected = managementActor(s, req.Header(), now)
-			}
+			entry.Actor, rejected = managementCaller(s, caller, req.Header(), action, now)
 			if rejected != nil {
 				return rejected
 			}
 		}
-		switch scope {
-		case unknownAction:
-			rejected = unknownActionError(errInvalid, action)
-		case installationAction:
-			if s.Identity.Owner != entry.Actor {
-				rejected = errDenied
-			}
-		case workspaceAction:
-			// Restoring or replacing an entire configuration affects both
-			// provider credentials and workspace policy.
-			replacesPolicy := action == "config.apply" || action == "config.rollback" || action == "backup.restore"
-			if ws == "" {
-				rejected = errNoWorkspace
-			} else if !s.Identity.Authorize(entry.Actor, ws, permission) || (replacesPolicy && !s.Identity.Authorize(entry.Actor, ws, identity.Manage)) {
-				rejected = errDenied
-			} else {
-				entry.Workspace = ws
-			}
+		rejected = authorizeManagement(s, entry.Actor, ws, action)
+		if rejected == nil && scope == workspaceAction {
+			entry.Workspace = ws
 		}
 		if rejected != nil {
 			return rejected
@@ -452,9 +478,11 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 		return g.reconcile(s, ws, raw, now)
 	case "estimate", "simulate":
 		return g.simulate(s, ws, action, raw, now)
-	case "provider.set", "provider.delete", "alias.set", "alias.delete", "policy.set", "config.apply", "config.rollback", "backup.restore",
+	case "backup.create", "backup.restore":
+		return restoreSettings(s, actor, ws, action, raw, prepared.archive, now)
+	case "provider.set", "provider.delete", "alias.set", "alias.delete", "policy.set", "config.apply", "config.rollback",
 		"pool.set", "pool.delete", "pool.list", "account.connect",
-		"credential.set", "credential.revoke", "provider.list", "credential.list", "alias.list", "policy.get", "config.get", "config.preview", "config.import", "config.history", "backup.create", "cache.invalidate":
+		"credential.set", "credential.revoke", "provider.list", "credential.list", "alias.list", "policy.get", "config.get", "config.preview", "config.import", "config.history", "cache.invalidate":
 		return g.configure(s, actor, ws, action, raw, now)
 	case "key.issue", "key.list", "key.rotate", "key.update", "key.schedule", "key.derive", "key.cancel", "key.revoke", "run.list", "run.start", "run.stop", "run.get", "run.confirm", "tool.record":
 		return g.manageKeys(s, actor, ws, action, raw, now)

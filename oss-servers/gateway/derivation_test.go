@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/delinoio/mono/oss-servers/gateway/config"
 	"github.com/delinoio/mono/oss-servers/gateway/identity"
 	"github.com/delinoio/mono/oss-servers/gateway/store"
 	v1 "github.com/delinoio/mono/protos/delino/gateway/v1"
@@ -111,7 +112,9 @@ func duringDerivation(t *testing.T, g *gateway, call func() error, change func()
 		t.Fatal("the derivation holds the state lock")
 	}
 	release()
-	return <-done
+	err := <-done
+	g.kdf.run = nil
+	return err
 }
 
 func TestPasswordChecksRunOutsideTheStateLock(t *testing.T) {
@@ -236,5 +239,96 @@ func TestKeyDerivationIsBounded(t *testing.T) {
 	<-k.slots
 	if err := k.do(t.Context(), func() { ran = true }); err != nil || !ran {
 		t.Fatal("did not run in a free slot", err)
+	}
+}
+
+func TestArchiveKeysAreDerivedOutsideTheStateLock(t *testing.T) {
+	t.Parallel()
+	g, owner := newInstallation(t)
+	ws := owner.Workspace
+	var team string
+	if err := g.db.View(t.Context(), func(s *state) error {
+		team = s.Identity.Workspaces[ws].Team
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	must := func(token, ws, action string, in, out any) {
+		t.Helper()
+		result, err := executeAction(t.Context(), g, token, ws, action, in)
+		if err != nil {
+			t.Fatal(action, err)
+		}
+		if out != nil && json.Unmarshal([]byte(result), out) != nil {
+			t.Fatal("invalid result of", action)
+		}
+	}
+	join := func(email, role string) (session identity.Session) {
+		t.Helper()
+		var ticket identity.Ticket
+		must(owner.Token, "", "invite", map[string]string{"Email": email, "Scope": team, "Role": role}, &ticket)
+		must("", "", "accept", map[string]string{"Token": ticket.Token, "Password": fixturePassword}, &session)
+		return session
+	}
+	admin, viewer := join("admin@example.test", "admin"), join("viewer@example.test", "viewer")
+
+	input := map[string]any{"Password": "an archive password"}
+	call := func(token, action string) func() error {
+		return func() error {
+			_, err := executeAction(t.Context(), g, token, ws, action, input)
+			return err
+		}
+	}
+	unrelated := func() {
+		must(owner.Token, "", "organization.create", map[string]string{"Name": "Unrelated"}, nil)
+	}
+	// A caller who cannot run the action does not reach the derivation.
+	g.kdf.run = func(func()) { t.Error("derived for a refused caller") }
+	for token, want := range map[string]connect.Code{"": connect.CodeUnauthenticated, viewer.Token: connect.CodePermissionDenied} {
+		for _, action := range []string{"backup.create", "backup.restore"} {
+			if err := call(token, action)(); connect.CodeOf(err) != want {
+				t.Fatal(action, "got", err, "want", want)
+			}
+		}
+	}
+	g.kdf.run = nil
+
+	var archive struct{ Archive []byte }
+	if err := duringDerivation(t, g, func() error {
+		out, err := executeAction(t.Context(), g, admin.Token, ws, "backup.create", input)
+		if err == nil {
+			err = json.Unmarshal([]byte(out), &archive)
+		}
+		return err
+	}, unrelated); err != nil || len(archive.Archive) <= saltSize {
+		t.Fatal("backup failed", err)
+	}
+	input["Archive"] = archive.Archive
+	preview := func() {
+		t.Helper()
+		delete(input, "Confirmation")
+		var p config.Preview
+		must(admin.Token, ws, "backup.restore", input, &p)
+		input["Confirmation"] = p.Confirmation
+	}
+
+	// The transaction checks the confirmation and the grant of the state after
+	// the derivation, not of the state before it.
+	preview()
+	if err := duringDerivation(t, g, call(admin.Token, "backup.restore"), func() {
+		must(owner.Token, ws, "policy.set", map[string]any{"Customer": "changed"}, nil)
+	}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatal("restored over a change that the preview did not show", err)
+	}
+	preview()
+	if err := duringDerivation(t, g, call(admin.Token, "backup.restore"), func() {
+		must(owner.Token, ws, "role.remove", map[string]string{"User": admin.Actor, "Scope": team}, nil)
+	}); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatal("restored for a caller without a grant", err)
+	}
+	must(owner.Token, ws, "role.bind", map[string]string{"User": admin.Actor, "Scope": team, "Role": "admin"}, nil)
+	preview()
+	if err := duringDerivation(t, g, call(admin.Token, "backup.restore"), unrelated); err != nil {
+		t.Fatal("restore failed", err)
 	}
 }
