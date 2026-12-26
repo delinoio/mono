@@ -55,7 +55,6 @@ type Fake struct {
 	seq             int
 	eventLog        []loggedEvent
 	listTimes       []time.Time
-	failWatch       int
 	htmlWatches     int
 	watchDelay      time.Duration
 	failedWatches   []time.Time
@@ -65,6 +64,7 @@ type Fake struct {
 	redirectRelease bool
 	messageStatus   int
 	dropMsgReply    bool
+	holdMsgReply    chan struct{}
 	messageAttempts map[string]int
 	queuePages      map[string]map[string]any
 	claimAttempts   []string
@@ -381,6 +381,23 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid operator-message body"})
 				return
 			}
+			if f.holdMsgReply != nil {
+				// The message is delivered and the reply waits until the caller
+				// gives up, so the caller cannot learn the result. The handler
+				// releases the lock while it waits.
+				f.messages[sid] = append(f.messages[sid], body.Message)
+				entered := f.holdMsgReply
+				f.holdMsgReply = nil
+				done := f.doneLocked()
+				close(entered)
+				f.mu.Unlock()
+				select {
+				case <-r.Context().Done():
+				case <-done:
+				}
+				f.mu.Lock()
+				panic(http.ErrAbortHandler)
+			}
 			if f.dropMsgReply {
 				// The message is delivered and the connection closes without a
 				// reply, which the client sees as an error without a status.
@@ -421,15 +438,6 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 		f.sleep(r, delay)
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, "<html>Maintenance</html>")
-		f.recordFailedWatch()
-		return
-	}
-	if f.failWatch > 0 {
-		f.failWatch--
-		delay := f.watchDelay
-		f.mu.Unlock()
-		f.sleep(r, delay)
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "unavailable"})
 		f.recordFailedWatch()
 		return
 	}
@@ -559,6 +567,14 @@ func (f *Fake) AddSession(sid string, announce bool) {
 	}
 }
 
+// SetCreatedAt changes the creation time of a session's queue entry, which is
+// its demand marker, so the entry is a new demand.
+func (f *Fake) SetCreatedAt(sid string, createdAt int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.entries[sid].CreatedAt = createdAt
+}
+
 // Announce sends the current state of a session again (a duplicate).
 func (f *Fake) Announce(sid string) {
 	f.mu.Lock()
@@ -677,7 +693,7 @@ func (f *Fake) recordFailedWatch() {
 	f.failedWatches = append(f.failedWatches, time.Now())
 }
 
-// DelayFailedWatches holds every scripted watch failure (HTML or 503) back by
+// DelayFailedWatches holds every scripted watch failure (HTML) back by
 // d before the fake writes it. It lets a test show that the time spent on the
 // failed call does not count toward the wait before the next attempt.
 func (f *Fake) DelayFailedWatches(d time.Duration) {
@@ -693,13 +709,6 @@ func (f *Fake) FailedWatchTimes() []time.Time {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.failedWatches)
-}
-
-// FailWatches makes the next n watch calls fail with 503.
-func (f *Fake) FailWatches(n int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.failWatch = n
 }
 
 // ServeHTMLWatches returns a maintenance page for the next n watch calls.
@@ -787,6 +796,16 @@ func (f *Fake) DropMessageReplies(drop bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.dropMsgReply = drop
+}
+
+// HoldMessageReply makes the next operator-message call deliver its message
+// and withhold the reply until the caller gives up. The returned channel
+// closes once the message is delivered.
+func (f *Fake) HoldMessageReply() <-chan struct{} {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.holdMsgReply = make(chan struct{})
+	return f.holdMsgReply
 }
 
 // MessageAttempts returns the number of operator-message calls of a session,

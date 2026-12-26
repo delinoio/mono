@@ -78,13 +78,6 @@ func (f *Fake) Respond(id string, status int, body string) {
 	})
 }
 
-// Delete removes a session.
-func (f *Fake) Delete(id string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.sessions, id)
-}
-
 // Fail makes session reads answer status (0 restores them).
 func (f *Fake) Fail(status int) {
 	f.mu.Lock()

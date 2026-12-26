@@ -28,11 +28,17 @@ import (
 
 func operationTestDB(t *testing.T) (*gateway, identity.Session, string) {
 	t.Helper()
+	return operationTestInstallation(t, newID())
+}
+
+// operationTestInstallation is operationTestDB with the installation name that
+// the test selects, for tests that query the rows of the installation.
+func operationTestInstallation(t *testing.T, name string) (*gateway, identity.Session, string) {
+	t.Helper()
 	url := os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("requires disposable PostgreSQL")
 	}
-	name := newID()
 	secret := make([]byte, 32)
 	ctx := t.Context()
 	db, err := store.Open[state](ctx, url, name, secret)
@@ -77,6 +83,7 @@ func operationTestDB(t *testing.T) (*gateway, identity.Session, string) {
 }
 
 func TestPlaygroundAuthorization(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{
 		`{"Token":"bad","Text":"ask","Models":["one"]}`,
 		`{"Confirm":true,"Token":"bad","Text":"ask","Models":["one","one"]}`,
@@ -89,6 +96,7 @@ func TestPlaygroundAuthorization(t *testing.T) {
 }
 
 func TestPlaygroundCalls(t *testing.T) {
+	t.Parallel()
 	g, person, token := operationTestDB(t)
 	ctx := withOperationPeer(t.Context(), "198.51.100.8:8443")
 	input := playgroundInput{Token: token, Models: []string{"one", "two"}, Text: "ask", Confirm: true}
@@ -125,6 +133,7 @@ func TestPlaygroundCalls(t *testing.T) {
 }
 
 func TestOperationModelSync(t *testing.T) {
+	t.Parallel()
 	g, person, _ := operationTestDB(t)
 	ctx := t.Context()
 	ws := person.Workspace
@@ -171,6 +180,7 @@ func TestOperationModelSync(t *testing.T) {
 
 // Plain HTTP base URLs that registration accepts must also reach the model index.
 func TestLocalhostProviderSyncAndProbe(t *testing.T) {
+	t.Parallel()
 	g, person, _ := operationTestDB(t)
 	ctx := t.Context()
 	ws := person.Workspace
@@ -250,6 +260,7 @@ func TestLocalhostProviderSyncAndProbe(t *testing.T) {
 }
 
 func TestRegistrationAndModelIndexAcceptSameHosts(t *testing.T) {
+	t.Parallel()
 	client := &http.Client{Transport: &http.Transport{Proxy: func(*http.Request) (*url.URL, error) {
 		return nil, errors.New("no network in this test")
 	}}}

@@ -101,12 +101,6 @@ func (p *pipeObserver) deliveredText() string {
 	return string(p.delivered)
 }
 
-type blockedOutputRun struct {
-	code     int
-	stderr   string
-	observer *pipeObserver
-}
-
 // runBlockedOutput runs one exec or attach command whose standard output is a
 // pipe. Closed readers and draining readers are set up by the callers.
 func runBlockedOutput(t *testing.T, ctx context.Context, srv *blockedOutputServer, command, format string, stdout io.Writer, blocked chan struct{}) (int, string, *pipeObserver) {

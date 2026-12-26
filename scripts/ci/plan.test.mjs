@@ -19,7 +19,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import {
   ASCII_CONTROL_NAME,
-  entryPath,
   tryNamedEntry,
   writeNamedEntry,
 } from "./fixture-named-entry.mjs";
@@ -1248,8 +1247,8 @@ test("task single workspace packages declare tasks and select workspace checks",
     "protos/delino/gateway/v1/hybrid_pb.ts",
     "internal/atomicfile/atomicfile.go",
     "internal/logto/logto.go",
-    "oss/gateway/console/src/main.tsx",
-    "oss/gateway/console/rsbuild.config.ts",
+    "apps/gateway/src/main.tsx",
+    "apps/gateway/rsbuild.config.ts",
     "protos/delino/gateway/v1/management.proto",
     "cmds/sandcrew-bridge/main.go",
     "cmds/sandcrew-bridge/internal/pins/pins.json",
@@ -1322,7 +1321,9 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "servers/accounts-api/internal/db/migrations/00001_billing_accounts.sql",
     "servers/gateway-api/internal/db/migrations/00001_hybrid.sql",
     "oss/delidev/internal/store/migrations/00001_devices.sql",
+    "servers/sandcrew-api/internal/db/migrations/00001_initial.sql",
     "servers/sandrun-api/internal/db/migrations/00001_core.sql",
+    "servers/ownsand-api/Dockerfile",
     "go/ownsand/relaybinding/testdata/request-digest-vectors.json",
     "servers/ownsand-api/scripts/dev.mjs",
     ".golangci.yml",
@@ -1374,9 +1375,9 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
 
 test("every server package path selects the Linux Go checks but no platform job", async (t) => {
   // The workspace-servers job runs no Go test, so these paths select go-test.
+  // None of them is a listed Go input, which would also select go-platforms.
   for (const path of [
-    "servers/ownsand-api/Dockerfile",
-    "servers/sandcrew-api/internal/db/migrations/00001_initial.sql",
+    "servers/sandcrew-api/grafana/alerts.yaml",
     "servers/example/internal/prompt/templates/system.txt",
     "servers/example/package.json",
     "servers/example/turbo.json",

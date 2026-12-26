@@ -8,6 +8,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
+import { SandboxService } from "@delino/ownsand-protos/v1/sandbox_pb";
 import { systemClock } from "./clock.ts";
 import {
   BaseImage,
@@ -25,6 +26,7 @@ import {
   BillingControlStatus,
   CLEANUP_STEP_TIMEOUT_MS,
   createSandboxWithinBudget,
+  RequestCounter,
   trackSnapshotCleanup,
   transitionBilling,
   waitForSandboxStartup,
@@ -61,7 +63,11 @@ const decoder = new TextDecoder();
  * gets the body signal. If its outcome is uncertain, the recovery looks the
  * sandbox up by the original request and deletes only a confirmed one.
  */
-function createFixtureSandbox(client: OwnSandClient, bodyDeadline: number) {
+function createFixtureSandbox(
+  client: OwnSandClient,
+  requests: RequestCounter,
+  bodyDeadline: number,
+) {
   return createSandboxWithinBudget({
     create: (signal, onRequest) =>
       client.createSandbox({
@@ -73,6 +79,7 @@ function createFixtureSandbox(client: OwnSandClient, bodyDeadline: number) {
         signal,
         onCreateRequest: onRequest,
       }),
+    createSent: () => requests.count(CREATE_SANDBOX_PATH) > 0,
     lookup: async (createRequest, signal) => {
       const { sandbox } = await client.sandboxes.getSandboxByCreateRequest(
         { createRequest },
@@ -112,32 +119,7 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 
 const AUTHORIZE_RELAY_PATH = `/${DataPathService.typeName}/${DataPathService.method.authorizeRelay.name}`;
 const RELAY_SERVICE_PREFIX = `/${RelayService.typeName}/`;
-
-/** Counts the API requests of a client by URL path. */
-class RequestCounter {
-  readonly #paths: string[] = [];
-
-  readonly fetch: typeof globalThis.fetch = (input, init) => {
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
-    this.#paths.push(new URL(url).pathname);
-    return globalThis.fetch(input, init);
-  };
-
-  /** Forgets the requests counted so far. */
-  reset(): void {
-    this.#paths.length = 0;
-  }
-
-  /** The number of requests whose path starts with the prefix. */
-  count(prefix: string): number {
-    return this.#paths.filter((path) => path.startsWith(prefix)).length;
-  }
-}
+const CREATE_SANDBOX_PATH = `/${SandboxService.typeName}/${SandboxService.method.createSandbox.name}`;
 
 /**
  * Runs a relay operation of a suspended organization and checks that it
@@ -173,15 +155,21 @@ async function expectSuspended(
       "runs the sandbox lifecycle over the relay",
       async () => {
         const bodyDeadline = systemClock.now() + BODY_BUDGET_MS;
+        const requests = new RequestCounter();
         const client = new OwnSandClient({
           origin: apiUrl,
           apiKey,
           organizationId: org,
           transport: DataPathTransport.RELAY,
           webrtc: false,
+          fetch: requests.fetch,
           env: {},
         });
-        const sandbox = await createFixtureSandbox(client, bodyDeadline);
+        const sandbox = await createFixtureSandbox(
+          client,
+          requests,
+          bodyDeadline,
+        );
         // The cleanup deletes the snapshot also when its poll fails or
         // times out. If the create reply is lost, it lists the snapshots of
         // this sandbox and deletes them.
@@ -339,7 +327,11 @@ async function expectSuspended(
           fetch: requests.fetch,
           env: {},
         });
-        const sandbox = await createFixtureSandbox(client, bodyDeadline);
+        const sandbox = await createFixtureSandbox(
+          client,
+          requests,
+          bodyDeadline,
+        );
         await withBillingCleanup(
           async (body) => {
             const { signal, checkDeadline } = body;

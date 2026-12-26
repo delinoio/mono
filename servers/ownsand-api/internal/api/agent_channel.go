@@ -259,8 +259,20 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 	// committed between that observation and the baseline, because the
 	// event processor only dispatches events after the baseline. The agent
 	// reconnects through its backoff until the baseline exists.
+	//
+	// Before that step, the database must confirm the lease. The local
+	// ownership deadline does not advance while the host is suspended, so it
+	// can stay valid after the database lease expired or moved to another
+	// instance. The read runs after the fence wait and outside the lease's
+	// ownership lock.
 	var period *lease.Period
+	var confirmErr error
 	conn, err := h.Hub.RegisterAdmitted(ctx, p.ID, p.OrganizationID, func(register func()) bool {
+		confirmed, err := h.Lease.ConfirmHolder(ctx)
+		if err != nil || !confirmed {
+			confirmErr = err
+			return false
+		}
 		return h.admitChannel(func(current *lease.Period) {
 			period = current
 			register()
@@ -268,6 +280,9 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 	})
 	if err != nil {
 		return h.internal(ctx, "agent channel admission", err)
+	}
+	if confirmErr != nil {
+		return h.internal(ctx, "confirm the instance lease", confirmErr)
 	}
 	if conn == nil {
 		return errUnavailable("this instance does not accept agent channels now")

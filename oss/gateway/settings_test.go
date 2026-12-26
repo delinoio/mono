@@ -34,6 +34,7 @@ func settingsCall(t *testing.T, s *state, ws, action string, params any, ok bool
 }
 
 func TestProviderPresets(t *testing.T) {
+	t.Parallel()
 	paths := make(map[string]bool)
 	for _, operation := range native.Operations() {
 		_, path, _ := strings.Cut(operation, " ")
@@ -65,6 +66,7 @@ func TestProviderPresets(t *testing.T) {
 }
 
 func TestSettingsCredentialScope(t *testing.T) {
+	t.Parallel()
 	s := &state{}
 	run := func(action, input string, ok bool) any {
 		t.Helper()
@@ -106,6 +108,7 @@ func TestSettingsCredentialScope(t *testing.T) {
 }
 
 func TestSettingsRevisionsAndPolicy(t *testing.T) {
+	t.Parallel()
 	s := &state{}
 	run := func(action, input string, ok bool) any {
 		t.Helper()
@@ -137,6 +140,7 @@ func TestSettingsRevisionsAndPolicy(t *testing.T) {
 }
 
 func TestSettingsBackupRecovery(t *testing.T) {
+	t.Parallel()
 	s := &state{}
 	run := func(action, input string) any {
 		t.Helper()
@@ -175,6 +179,7 @@ func TestSettingsBackupRecovery(t *testing.T) {
 // The settings actions accept these values, so the revision and backup actions
 // must accept a workspace that holds them.
 func TestRevisionsKeepNamesAndPatterns(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ name, pattern, action string }{
 		{"token", `https?://\S+`, "mask"},
 		{"secret", `https://internal\.example\.com/[^ ]*`, "block"},
@@ -184,6 +189,7 @@ func TestRevisionsKeepNamesAndPatterns(t *testing.T) {
 		{"https://example.com/?a=1#b", `https?://\S+`, "mask"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			s := &state{}
 			run := func(ws, action string, params any) any {
 				t.Helper()
@@ -240,6 +246,7 @@ func TestRevisionsKeepNamesAndPatterns(t *testing.T) {
 }
 
 func TestCreateOnlyProvider(t *testing.T) {
+	t.Parallel()
 	s := &state{}
 	input := json.RawMessage(`{"Name":"existing","BaseURL":"https://example.test","RequiresKey":true,"Operations":["/v1/messages"],"Limits":{"RPM":30},"CreateOnly":true}`)
 	settingsCall(t, s, "w", "provider.set", input, true)

@@ -66,6 +66,7 @@ func (f *settlementFixture) finish(res native.Result) error {
 	return f.g.finishAttempt(&f.s, "request", f.a, f.req, f.c, f.p, f.quote, res, f.retention, resources.Request{}, map[string]string{"\x00customer": "customer", "project": "team"}, f.now)
 }
 func TestSettlementActualAndOverspend(t *testing.T) {
+	t.Parallel()
 	f := newSettlement(t)
 	f.s.Requests["request"].Shadow = true
 	res := native.Result{Status: 200, First: time.Millisecond, Body: []byte(`{"content":"secret result","usage":{"input_tokens":2,"output_tokens":3}}`)}
@@ -101,6 +102,7 @@ func TestSettlementActualAndOverspend(t *testing.T) {
 }
 
 func TestSettlementUncertainAndReconcile(t *testing.T) {
+	t.Parallel()
 	for _, test := range []string{"uncertain", "unpriced", "lost", "blocked"} {
 		t.Run(test, func(t *testing.T) {
 			f := newSettlement(t)
@@ -166,6 +168,7 @@ func TestSettlementUncertainAndReconcile(t *testing.T) {
 }
 
 func TestSettlementExclusionsAndRetention(t *testing.T) {
+	t.Parallel()
 	for _, test := range []string{"mock", "rejected", "cache", "stream", "job"} {
 		t.Run(test, func(t *testing.T) {
 			f := newSettlement(t)
@@ -223,6 +226,7 @@ func TestSettlementExclusionsAndRetention(t *testing.T) {
 }
 
 func TestSettlementPostgres(t *testing.T) {
+	t.Parallel()
 	url := os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("requires isolated PostgreSQL")
@@ -271,6 +275,7 @@ func TestSettlementPostgres(t *testing.T) {
 }
 
 func TestSettlementMediaAndManagedRetention(t *testing.T) {
+	t.Parallel()
 	f := newSettlement(t)
 	f.quote.Images = 1
 	f.p.ImageUSD = "0.000002"
@@ -289,6 +294,7 @@ func TestSettlementMediaAndManagedRetention(t *testing.T) {
 }
 
 func TestBudgetMonitoringWithoutLedgerThresholds(t *testing.T) {
+	t.Parallel()
 	f := newSettlement(t)
 	w := &monitor.Workspace{Config: monitor.Config{Rules: []monitor.Rule{{Name: "spend", Kind: monitor.Budget, Threshold: 80, Destination: "ops", MaxAttempts: 1}}}, Active: map[string]bool{}}
 	f.s.Monitor.Workspaces = map[string]*monitor.Workspace{"ws": w}
@@ -317,6 +323,7 @@ func TestBudgetMonitoringWithoutLedgerThresholds(t *testing.T) {
 // A late settlement for an earlier calendar window must not change the
 // threshold latch of the window that is current when it settles.
 func TestBudgetLatchIsScopedToCalendarWindow(t *testing.T) {
+	t.Parallel()
 	f := newSettlement(t)
 	w := &monitor.Workspace{Config: monitor.Config{Rules: []monitor.Rule{{Name: "spend", Kind: monitor.Budget, Threshold: 80, Destination: "ops", MaxAttempts: 1}}}, Active: map[string]bool{}}
 	f.s.Monitor.Workspaces = map[string]*monitor.Workspace{"ws": w}
@@ -349,6 +356,7 @@ func TestBudgetLatchIsScopedToCalendarWindow(t *testing.T) {
 }
 
 func TestPreparationFailureIsNotProviderOutage(t *testing.T) {
+	t.Parallel()
 	f := newSettlement(t)
 	local := native.Result{Status: 503, Code: "dispatch_unavailable", Retryable: true}
 	if providerOutcome(local) != "" || providerOutcome(native.Result{Status: 503, Code: "upstream_failure"}) != routing.Failure {
@@ -363,6 +371,7 @@ func TestPreparationFailureIsNotProviderOutage(t *testing.T) {
 }
 
 func TestCachedRequestDebit(t *testing.T) {
+	t.Parallel()
 	f := newSettlement(t)
 	tr := f.s.Requests["request"]
 	tr.Attempts = nil

@@ -19,11 +19,6 @@
     "test": {
       "dependsOn": ["^build"]
     },
-    "test:non-go": {
-      "cache": false,
-      "dependsOn": ["^build"],
-      "passThroughEnv": ["TMPDIR"]
-    },
     "test:e2e": {
       "cache": false,
       "passThroughEnv": [

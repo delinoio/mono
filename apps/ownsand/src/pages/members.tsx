@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   createInfiniteQueryOptions,
+  createQueryOptions,
   useMutation,
   useTransport,
 } from "@connectrpc/connect-query";
@@ -22,7 +23,10 @@ import {
   MemberService,
   type UpdateMemberRoleRequest,
 } from "@delino/ownsand-protos/v1/member_pb";
-import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
+import {
+  type GetOrganizationResponse,
+  OrganizationService,
+} from "@delino/ownsand-protos/v1/organization_pb";
 import { useMemo, useRef, useState } from "react";
 import { invalidateServices } from "../api.ts";
 import { useAuth } from "../auth.tsx";
@@ -72,6 +76,7 @@ export function MembersPage() {
   const latestT = useLatestTranslate();
   const { navigate } = useRouter();
   const queryClient = useQueryClient();
+  const transport = useTransport();
   const latestRefresh = useRef<Promise<void> | undefined>(undefined);
   const refresh = () => {
     const started = invalidateServices(
@@ -126,6 +131,11 @@ export function MembersPage() {
   const [removingUserId, setRemovingUserId] = useState<string>();
   const [leaving, setLeaving] = useState(false);
   const canLeave = !!userId && can(role, Permission.LeaveOrganization);
+  const organizationKey = createQueryOptions(
+    OrganizationService.method.getOrganization,
+    { organizationId },
+    { transport },
+  ).queryKey;
 
   if (!canLeave && leaving) {
     setLeaving(false);
@@ -309,7 +319,18 @@ export function MembersPage() {
         description={t("members.leaveDialog.description")}
         confirmLabel={t("members.leave")}
         onConfirm={async (opening) => {
-          if (!canLeave) return;
+          // A response can reach the cache before React renders its role.
+          const current =
+            queryClient.getQueryData<GetOrganizationResponse>(organizationKey);
+          if (
+            !canLeave ||
+            !can(
+              current?.organization?.callerRole,
+              Permission.LeaveOrganization,
+            )
+          ) {
+            return;
+          }
           await leave.mutateAsync({
             organizationId,
             userId,

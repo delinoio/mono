@@ -82,7 +82,7 @@ func TestCanceledStartupDuringAddressResolution(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				done <- startAndServe(ctx, func() { stopCalls.Add(1) }, cfg, tel, http.NotFoundHandler(),
-					listen, func(context.Context) { workerCalls.Add(1) })
+					listen, func(_, _ context.Context) { workerCalls.Add(1) })
 			}()
 
 			select {
@@ -155,7 +155,7 @@ func TestListenFailureOverlappingStopKeepsDiagnostics(t *testing.T) {
 			}
 			var workerCalls atomic.Int32
 			err := startAndServe(ctx, func() {}, cfg, tel, http.NotFoundHandler(),
-				listen, func(context.Context) { workerCalls.Add(1) })
+				listen, func(_, _ context.Context) { workerCalls.Add(1) })
 			if !errors.Is(err, errBind) {
 				t.Errorf("startAndServe error = %v, want %v", err, errBind)
 			}

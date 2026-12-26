@@ -82,7 +82,7 @@ function invitationListQueryKey(transport: Transport, organizationId: string) {
 export function MembersPage() {
   const { lang, t } = useI18n();
   const showSuccessToast = useSuccessToast(t);
-  const { organizationId, role } = useOrg();
+  const { organizationId, role, currentRole } = useOrg();
   const { userId } = useAuth();
   const { navigate } = useRouter();
   const { signInError, startAction } = useActionSignInNotice();
@@ -297,12 +297,13 @@ export function MembersPage() {
         onConfirm={async () => {
           if (!selectedMember || removalInvalid) return;
           // The render that created this callback can be older than the
-          // roster in the cache. Check the target against the cache again.
+          // caller role and the roster in the cache. Check both the caller and
+          // the target against the cache again.
           const cached = currentRoster(queryClient, roster.queryKey);
           const current = cached?.members.find(
             (member) => member.userId === selectedMember.userId,
           );
-          if (!current || !canManageMember(role, userId, current)) {
+          if (!current || !canManageMember(currentRole(), userId, current)) {
             setRemovingUserId(undefined);
             return;
           }
@@ -326,7 +327,10 @@ export function MembersPage() {
         description={t("members.leaveDialog.description")}
         confirmLabel={t("members.leave")}
         onConfirm={async (opening) => {
-          if (!canLeave) return;
+          // The cached caller role can be newer than the one of the render
+          // that created this callback. Returning closes the confirmation.
+          if (!canLeave || !can(currentRole(), Permission.LeaveOrganization))
+            return;
           // Capture the submitting scope: the response can arrive after the
           // user opened another organization or transport.
           const submittedOrganizationId = organizationId;

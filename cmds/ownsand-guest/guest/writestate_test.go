@@ -331,6 +331,8 @@ func TestWriteRecoveryTimestampRange(t *testing.T) {
 			if err := json.Unmarshal(data, &fields); err != nil {
 				t.Fatal(err)
 			}
+			// Only Unix helpers pin a destination directory and record it.
+			delete(fields, "directory")
 			if len(fields) != 7 || string(fields["version"]) != "4" ||
 				fields["last_chunk_unix_seconds"] == nil || fields["last_chunk_nanosecond"] == nil ||
 				fields["reservation"] == nil {

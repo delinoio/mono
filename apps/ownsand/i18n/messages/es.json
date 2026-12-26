@@ -252,6 +252,7 @@
   "sandboxes.labels.list": "Etiquetas",
   "sandboxes.source.baseImage": "Imagen base {image}",
   "sandboxes.source.template": "Plantilla: {name}",
+  "sandboxes.source.templateWithId": "Plantilla {template}: {name}",
   "sandboxes.source.snapshot": "Snapshot {id} · {time}",
   "sandboxes.createDialog.title": "Crear un sandbox",
   "sandboxes.createDialog.description": "Elige el origen, los recursos y los límites de tiempo. El TTL de inactividad y el máximo empiezan en 60 minutos y 24 horas; cámbialos si lo necesitas.",

@@ -290,7 +290,6 @@ type fakeCP struct {
 
 	agent *fakeAgent
 	auths []string // Authorization headers seen
-	other []string // requests seen by nobody but the redirect target
 
 	// heldEntered receives one value each time a held relay stream starts
 	// (after the start is recorded), so a test can wait until the relay
@@ -1376,7 +1375,6 @@ type fakeAgent struct {
 	// mutateWriteReply changes the wire reply without changing the stored outcome.
 	mutateWriteReply func(attempt int, res *ownsandv1.WriteFileResponse)
 
-	watchers  []chan struct{}
 	writeReqs []*ownsandv1.WriteFileRequest
 	readReqs  []*ownsandv1.ReadFileRequest
 	execReqs  []*ownsandv1.ExecRequest

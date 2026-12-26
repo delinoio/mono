@@ -13,7 +13,6 @@ packages:
   # Go command package with package tasks (docs/repository-workflow-contract.md).
   - cmds/sandcrew-bridge
   - oss/gateway/dev
-  - oss/gateway/console
   - oss/byoa/tauri
   - oss/byoa/react
   - oss/delidev/firebase

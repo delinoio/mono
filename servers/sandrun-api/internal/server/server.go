@@ -74,10 +74,11 @@ const (
 // unchanged, when the pattern is invalid, conflicts with a pattern that mux
 // already holds or would take precedence over the built-in `GET /healthz` and
 // `HEAD /healthz` for any host. http.ServeMux reports the first two by panic;
-// Handle recovers it. ServeMux does not report the third as a conflict: a
-// host-qualified pattern such as "GET example.com/healthz" or "example.com/"
-// is more specific than the built-in route for its host and silently
-// displaces the readiness response there, so Handle checks for it.
+// Handle recovers it. ServeMux does not always report the third as a
+// conflict: a host-qualified pattern such as "GET example.com/healthz" or
+// "example.com/" is more specific than the built-in route for its host, and
+// "HEAD /healthz" is more specific than it for HEAD requests. Each silently
+// displaces the readiness response, so Handle checks for it.
 func Handle(mux *http.ServeMux, pattern string, h http.Handler) (err error) {
 	defer func() {
 		if rec := recover(); rec != nil {
@@ -85,8 +86,12 @@ func Handle(mux *http.ServeMux, pattern string, h http.Handler) (err error) {
 		}
 	}()
 	if displaced := displacesHealthz(pattern, h); displaced != "" {
-		return fmt.Errorf("server: route %q cannot be registered: it would take precedence over the built-in %s %s for host %q",
-			pattern, displaced, healthzPath, patternHost(pattern))
+		scope := "every host"
+		if host := patternHost(pattern); host != "" {
+			scope = fmt.Sprintf("host %q", host)
+		}
+		return fmt.Errorf("server: route %q cannot be registered: it would take precedence over the built-in %s %s for %s",
+			pattern, displaced, healthzPath, scope)
 	}
 	mux.Handle(pattern, h)
 	return nil
@@ -106,15 +111,12 @@ func patternHost(pattern string) string {
 // displacesHealthz returns the method (GET or HEAD) whose built-in readiness
 // request the pattern would take over, or "" when it takes over none. It
 // registers the pattern on a throwaway mux that also holds the built-in route
-// and asks which pattern serves the readiness request for the pattern's host. A pattern without a host never
-// displaces the built-in route: ServeMux already rejects it as a conflict or
-// ranks the built-in route as more specific. An invalid pattern panics in
-// mux.Handle, which Handle recovers.
+// and asks which pattern serves the readiness request for the pattern's host,
+// which is empty for a pattern without one. An invalid pattern and a pattern
+// that conflicts with the built-in route panic in mux.Handle, which Handle
+// recovers.
 func displacesHealthz(pattern string, h http.Handler) string {
 	host := patternHost(pattern)
-	if host == "" {
-		return ""
-	}
 	probe := NewMux()
 	probe.Handle(pattern, h)
 	for _, method := range []string{http.MethodGet, http.MethodHead} {

@@ -25,6 +25,7 @@ import (
 )
 
 func TestReplicaDispatch(t *testing.T) {
+	t.Parallel()
 	url := os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("requires isolated PostgreSQL")
@@ -164,6 +165,7 @@ func TestReplicaDispatch(t *testing.T) {
 // the database. The pre-dispatch transaction must not forward its upstream
 // identifier or consume provider quota.
 func TestDispatchRevalidatesResourceGrants(t *testing.T) {
+	t.Parallel()
 	g, person, token := operationTestDB(t)
 	g.idempotencyTTL = 24 * time.Hour
 	ctx := t.Context()
@@ -239,7 +241,7 @@ func TestDispatchRevalidatesResourceGrants(t *testing.T) {
 	}
 }
 
-func TestServerConfiguration(t *testing.T) {
+func TestServerConfiguration(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	t.Setenv("REQUEST_TTL", "1h")
 	t.Setenv("USAGE_TTL", "2h")
 	t.Setenv("AUDIT_TTL", "3h")
@@ -259,7 +261,7 @@ func TestServerConfiguration(t *testing.T) {
 	}
 }
 
-func TestStopAttemptsConfiguration(t *testing.T) {
+func TestStopAttemptsConfiguration(t *testing.T) { //nolint:paralleltest // Not parallel: changes the process environment.
 	const name = "STOP_ATTEMPTS"
 	t.Setenv(name, "")
 	if err := os.Unsetenv(name); err != nil {
@@ -285,6 +287,7 @@ func TestStopAttemptsConfiguration(t *testing.T) {
 // flag of the request. A provider can answer a streaming request with one JSON
 // body, and a non-streaming request with server-sent events.
 func TestGuardResponseFraming(t *testing.T) {
+	t.Parallel()
 	mask := guard.Policy{Rules: []guard.Rule{{ID: "secret", Pattern: "secret-output", Action: guard.Mask}}}
 	deny := guard.Policy{DenyNames: []string{"erase"}}
 	jsonText := `{"choices":[{"message":{"role":"assistant","content":"secret-output"}}]}`

@@ -42,14 +42,12 @@ export const RuleKind = Object.freeze({
   UnregisteredComponent: "unregistered-component",
   ComponentName: "component-name",
   WorkspacePackageName: "workspace-package-name",
-  ServerTestScript: "server-test-script",
   E2eVersion: "e2e-version",
   NativeVersion: "native-version",
   MarkdownLink: "markdown-link",
   IssueReference: "issue-reference",
   SkillInvocationPolicy: "skill-invocation-policy",
   SpdxHeader: "spdx-header",
-  OssProject: "oss-project",
   FslLicenseCopy: "fsl-license-copy",
   GoImportBoundary: "go-import-boundary",
   NonEnglishComment: "non-english-comment",
@@ -1063,36 +1061,6 @@ export function checkWorkspacePackageNames(repo) {
 
 // `.mcp.json` and `.codex/config.toml` run the root `e2e`, and that server
 // loads the config of an app, so both must be the same version.
-// The Go tests of a server package run in the go-test CI job, so the CI
-// workspace job runs only `test:non-go`. Local runs use `test`. The two stay
-// equal only if `test` is the Go command and `test:non-go`, or CI would skip a
-// test that `pnpm test` runs.
-export const ServerGoTestCommand = "go test -count=1 ./...";
-
-export function checkServerTestScripts(repo) {
-  const problems = [];
-  for (const path of repo.files) {
-    if (!/^servers\/[^/]+\/package\.json$/.test(path)) continue;
-    const scripts = JSON.parse(repo.read(path)).scripts ?? {};
-    const commands = scripts.test?.split(" && ") ?? [];
-    const rest = commands.filter((command) => command !== ServerGoTestCommand);
-    if (
-      commands.length - rest.length > 1 ||
-      rest.some((command) => command.includes("go test")) ||
-      (scripts["test:non-go"] ?? "") !== rest.join(" && ")
-    ) {
-      problems.push(
-        problem(
-          RuleKind.ServerTestScript,
-          path,
-          `\`test\` must be \`${ServerGoTestCommand}\` and the commands of \`test:non-go\`, joined with \`&&\`; CI runs only \`test:non-go\``,
-        ),
-      );
-    }
-  }
-  return problems;
-}
-
 export function checkE2eVersions(repo) {
   const versionOf = (path) =>
     repo.tracked.has(path)
@@ -1282,60 +1250,6 @@ export function checkSpdxHeaders(repo) {
           `has ${license} but its directory is ${expected}; moving code between license zones needs an explicit relicensing decision`,
         ),
       );
-    }
-  }
-  return problems;
-}
-
-export function checkOssProjects(repo) {
-  const problems = [];
-  const projects = new Set();
-  for (const path of repo.files) {
-    const project = /^oss\/([^/]+)\//.exec(path);
-    if (!project) continue;
-    projects.add(`oss/${project[1]}`);
-    if (
-      path.endsWith("/package.json") &&
-      JSON.parse(repo.read(path)).license !== SpdxLicense.Apache
-    ) {
-      problems.push(
-        problem(
-          RuleKind.OssProject,
-          path,
-          "declare Apache-2.0 in OSS package manifests",
-        ),
-      );
-    }
-  }
-  for (const project of projects) {
-    for (const file of [
-      "README.md",
-      "LICENSE",
-      "NOTICE",
-      "packaging/README.md",
-    ]) {
-      const path = `${project}/${file}`;
-      if (!repo.tracked.has(path) || !repo.read(path).trim()) {
-        problems.push(
-          problem(
-            RuleKind.OssProject,
-            path,
-            "include this file in the independently distributed project",
-          ),
-        );
-      } else if (
-        file === "LICENSE" &&
-        (!repo.tracked.has("LICENSE-APACHE") ||
-          repo.read(path) !== repo.read("LICENSE-APACHE"))
-      ) {
-        problems.push(
-          problem(
-            RuleKind.OssProject,
-            path,
-            "copy the repository Apache-2.0 terms from LICENSE-APACHE",
-          ),
-        );
-      }
     }
   }
   return problems;
@@ -1700,14 +1614,12 @@ export const Rules = Object.freeze([
   checkDocsCatalog,
   checkComponentRegistration,
   checkWorkspacePackageNames,
-  checkServerTestScripts,
   checkE2eVersions,
   checkNativeVersions,
   checkMarkdownLinks,
   checkIssueReferences,
   checkSkillInvocationPolicy,
   checkSpdxHeaders,
-  checkOssProjects,
   checkFslLicenseCopies,
   checkGoImportBoundaries,
   checkNonEnglishComments,

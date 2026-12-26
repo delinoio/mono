@@ -1242,14 +1242,6 @@ func (z vzMachine) Stop() error {
 	return err
 }
 
-// StopVMForCleanup confirms that machine reached a terminal state. It uses
-// the runtime stop timeout for both the request and the wait. It returns
-// primary, if any, on success. If termination is unconfirmed, it joins the
-// stop failure and ErrVMMayRun with primary.
-func StopVMForCleanup(primary error, machine *vz.VirtualMachine, exited <-chan struct{}) error {
-	return stopForCleanup(primary, vzMachine{machine}, exited, StopTimeout)
-}
-
 // consoleDrainTimeout bounds the wait for the framework to close its pipe.
 const consoleDrainTimeout = time.Second
 

@@ -466,18 +466,51 @@ func (s *stream) awaitStarted() error {
 	return nil
 }
 
+// awaitStdout receives events until stdout equals want. It reports an error when
+// the exec ends first, so a caller knows that the command still ran when it
+// printed the output.
+func (s *stream) awaitStdout(want string) error {
+	var got string
+	for got != want {
+		resp, err := s.s.Receive()
+		if err != nil {
+			return fmt.Errorf("receive exec output after %q: %w", got, err)
+		}
+		f := resp.GetFrame()
+		if f.GetError() != nil {
+			return fmt.Errorf("error frame after stdout %q: %v", got, f.GetError())
+		}
+		switch ev := f.GetExecEvent(); ev.GetEvent().(type) {
+		case *ownsandv1.ExecEvent_Exited, *ownsandv1.ExecEvent_Failed:
+			return fmt.Errorf("exec ended after stdout %q, want it to run after %q: %v", got, want, ev)
+		default:
+			got += string(ev.GetStdout().GetData())
+		}
+		if !strings.HasPrefix(want, got) {
+			return fmt.Errorf("stdout %q, want %q", got, want)
+		}
+	}
+	return nil
+}
+
 func TestExecRunsIndependentlyAndAttach(t *testing.T) {
 	t.Parallel()
 	// serveEnded receives one value for each Serve call that has returned on
 	// the server side.
 	serveEnded := make(chan struct{}, 4)
 	h := newHarness(t, func(c *Config) { c.serveDone = func() { serveEnded <- struct{}{} } })
-	markerPath := filepath.Join(t.TempDir(), "starts")
+	dir := t.TempDir()
+	markerPath := filepath.Join(dir, "starts")
+	releasePath := filepath.Join(dir, "release")
+	// The command cannot finish before the test creates the release file, so
+	// it is still running when the first stream ends.
 	req := execReq(t, "/bin/sh", "-c", `printf 'started\n' >> "$EXEC_MARKER" || exit 1
 printf hello
-sleep 0.3
+while [ ! -e "$EXEC_RELEASE" ]; do sleep 0.01; done
 printf world`)
-	req.Env = map[string]string{"EXEC_MARKER": markerPath}
+	req.Env = map[string]string{"EXEC_MARKER": markerPath, "EXEC_RELEASE": releasePath}
+	req.Timeout = durationpb.New(execFixtureLifetime)
+	t.Cleanup(func() { releaseFixtureChild(t, releasePath) })
 	requireOneStart := func() {
 		t.Helper()
 		marker, err := os.ReadFile(markerPath)
@@ -498,6 +531,9 @@ printf world`)
 	if err := s.awaitStarted(); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.awaitStdout("hello"); err != nil {
+		t.Fatal(err)
+	}
 	// End the first stream the way the production client does: close the
 	// request body, then cancel the call. The command keeps running. Attach
 	// only after the server finished the first Serve call, so that the attach
@@ -516,9 +552,15 @@ printf world`)
 	defer cancel2()
 	s2 := h.open(ctx2)
 	s2.send(5, &ownsandv1.AttachExecRequest{SandboxId: testSandbox, ExecId: req.GetExecId(), StdoutOffset: 2})
+	// The replay starts at the requested offset. The release file does not
+	// exist yet, so an exit here shows that the disconnect ended the command.
+	if err := s2.awaitStdout("llo"); err != nil {
+		t.Fatal(err)
+	}
+	releaseFixtureChild(t, releasePath)
 	evs := s2.collectExec()
 	stdout, _ := outputs(evs)
-	if stdout != "lloworld" {
+	if stdout != "world" {
 		t.Fatalf("attach events %v", evs)
 	}
 	if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {

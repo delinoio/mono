@@ -17,6 +17,7 @@ import (
 )
 
 func TestSessionHeaderSelection(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		p    provider
 		want native.SessionHeader
@@ -37,6 +38,7 @@ func TestSessionHeaderSelection(t *testing.T) {
 }
 
 func TestUpstreamSession(t *testing.T) {
+	t.Parallel()
 	id := func(change func(*dispatch, *call)) string {
 		d := &dispatch{target: native.Target{SessionHeader: native.OpenCodeSession}}
 		d.decision.Request = routing.Request{Workspace: "w", Key: "k", Session: "private-session"}
@@ -73,6 +75,7 @@ func TestUpstreamSession(t *testing.T) {
 
 // Native identifiers keep each conversation on the account that served it.
 func TestClientSessionAffinity(t *testing.T) {
+	t.Parallel()
 	g, person, token := operationTestDB(t)
 	g.idempotencyTTL = time.Hour
 	var mu sync.Mutex

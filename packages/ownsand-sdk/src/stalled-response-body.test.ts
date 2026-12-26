@@ -341,6 +341,48 @@ describe("guardedFetch body ownership", () => {
     expect(original.locked).toBe(false);
   });
 
+  test("a cancel of the response body does not wait for the source cancel", async () => {
+    const stalled = stalledStream("application/proto");
+    const reason = new Error("consumer stopped");
+    const fetch = guardedFetch(connection(async () => stalled.response));
+    const response = await fetch(STREAM_URL, {
+      signal: new AbortController().signal,
+    });
+    let settled = false;
+    void response.body!.cancel(reason).then(() => {
+      settled = true;
+    });
+    // One macrotask is enough for a cancel that does not wait for the source.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(settled).toBe(true);
+    expect(stalled.state.cancels).toBe(1);
+    expect(stalled.state.reasons[0]).toBe(reason);
+    expect(stalled.body.locked).toBe(false);
+  });
+
+  test("a cancel of the response body ignores a failed source cancel", async () => {
+    let cancels = 0;
+    const source = new Response(
+      new ReadableStream<Uint8Array>({
+        pull: () => new Promise<void>(() => {}),
+        cancel: () => {
+          cancels++;
+          return Promise.reject(new Error("source cancel failed"));
+        },
+      }),
+    );
+    const original = source.body!;
+    const fetch = guardedFetch(connection(async () => source));
+    const response = await fetch(STREAM_URL, {
+      signal: new AbortController().signal,
+    });
+    await expect(
+      response.body!.cancel(new Error("consumer stopped")),
+    ).resolves.toBeUndefined();
+    expect(cancels).toBe(1);
+    expect(original.locked).toBe(false);
+  });
+
   test("an abort in the middle of a body settles the read and unlocks the source", async () => {
     const stalled = stalledStream("application/connect+proto");
     const controller = new AbortController();

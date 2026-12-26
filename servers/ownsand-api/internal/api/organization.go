@@ -398,12 +398,6 @@ func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect
 		return nil, err
 	}
 	target := req.Msg.GetUserId()
-	if target == "" {
-		return nil, errInvalidf("invalid user_id: is required")
-	}
-	if err := validate.NoNUL("user_id", target); err != nil {
-		return nil, errInvalid(err)
-	}
 	var unlink billing.Change
 	var unlinkPending bool
 	auditID := newID() // identifies this attempt's commit, see DeleteOrganization
@@ -412,6 +406,14 @@ func (h OrganizationHandler) TransferOwnership(ctx context.Context, req *connect
 		p, _, err := h.authorizeOwnerLocked(ctx, tx, orgID)
 		if err != nil {
 			return err
+		}
+		// The target is checked after the owner role, like the other member
+		// RPCs, so only an owner gets a field validation error.
+		if target == "" {
+			return errInvalidf("invalid user_id: is required")
+		}
+		if err := validate.NoNUL("user_id", target); err != nil {
+			return errInvalid(err)
 		}
 		if target == p.ID {
 			return errInvalidf("invalid user_id: the caller is already the owner")

@@ -16,6 +16,7 @@ import (
 )
 
 func TestSubscriptionConnection(t *testing.T) {
+	t.Parallel()
 	g, person, token := operationTestDB(t)
 	sent := make(chan http.Header, 1)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +90,7 @@ func TestSubscriptionConnection(t *testing.T) {
 }
 
 func TestConversationStart(t *testing.T) {
+	t.Parallel()
 	for body, want := range map[string]string{
 		`{"messages":[{"role":"system","content":"today"},{"role":"user","content":"a"},{"role":"user","content":"b"}]}`: `{"role":"user","content":"a"}`,
 		`{"input":"text"}`: `"text"`,
@@ -104,6 +106,7 @@ func TestConversationStart(t *testing.T) {
 }
 
 func TestConnectionSettings(t *testing.T) {
+	t.Parallel()
 	s := &state{}
 	for _, invalid := range []string{`"Auth":"basic"`, `"SessionHeader":"Authorization"`} {
 		settingsCall(t, s, "w", "provider.set", json.RawMessage(`{"Name":"p","BaseURL":"https://api.example.org",`+invalid+`}`), false)

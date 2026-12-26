@@ -72,11 +72,6 @@ func WatchVMExit(notify <-chan vz.VirtualMachineState) *VMExit {
 	return &VMExit{done: watcher.exited, watcher: watcher}
 }
 
-// WatchStopped returns a channel that is closed when machine stops or fails.
-func WatchStopped(machine *vz.VirtualMachine) <-chan struct{} {
-	return watchMachine(machine.StateChangedNotify(), terminalState).exited
-}
-
 // DialGuest connects to a vsock port of the guest through the virtio socket
 // device of machine. It gives up when ctx ends, after dialTimeout or when
 // exited is closed.

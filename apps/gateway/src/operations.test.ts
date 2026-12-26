@@ -378,7 +378,7 @@ test("personal and scope actions are independent of workspace selection", () => 
 test("the console reaches every v1 action with its required grant", () => {
   const proto = readFileSync(
     new URL(
-      "../../../../protos/delino/gateway/v1/management.proto",
+      "../../../protos/delino/gateway/v1/management.proto",
       import.meta.url,
     ),
     "utf8",

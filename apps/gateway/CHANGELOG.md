@@ -1,4 +1,4 @@
-# @apps/delino-gateway
+# @apps/gateway
 
 ## 0.4.0
 

@@ -247,7 +247,15 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 	}
 	hash := auth.HashSecret(secret)
 	var resp *sandrunv1.AcceptInvitationResponse
+	// acceptedID names the invitation in the logs of an uncertain COMMIT, and
+	// settled is the status that PostgreSQL reports for that transaction.
+	var acceptedID string
+	var settled db.CommitOutcome
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
+		resp = nil
+		// The callback makes InTx ask PostgreSQL for the final status of an
+		// uncertain COMMIT before it returns.
+		db.OnCommitSettled(tx, func(outcome db.CommitOutcome) { settled = outcome })
 		// Lock order: organization row first, invitation row second, the
 		// order of DeleteOrganization. The first read takes no lock and only
 		// names the organization; every condition is checked again under
@@ -314,6 +322,7 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 		}); err != nil {
 			return err
 		}
+		acceptedID = invID
 		resp = &sandrunv1.AcceptInvitationResponse{
 			Organization: organizationProto(orgID, orgName, orgCreated, sandrunv1.Role(role), maxDev, settingsRevision),
 			Member:       &sandrunv1.Member{OrganizationId: orgID, UserId: p.UserID, Role: sandrunv1.Role(role), JoinTime: Timestamp(joinTime)},
@@ -321,6 +330,28 @@ func (h MemberHandler) AcceptInvitation(ctx context.Context, req *connect.Reques
 		return nil
 	})
 	if err != nil {
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The invitation is then used, so a
+		// retry would answer not_found although the caller is a member. Return
+		// the response only when PostgreSQL reports this transaction as
+		// committed; resp is set only after the body finished.
+		if resp != nil && !db.CommitRejected(err) {
+			attrs := []any{slog.String("organization_id", resp.GetOrganization().GetOrganizationId()),
+				slog.String("invitation_id", acceptedID), slog.Any("commit_error", err)}
+			switch settled {
+			case db.CommitOutcomeCommitted:
+				h.Logger.WarnContext(ctx, "invitation_accept_commit_recovered", attrs...)
+				return connect.NewResponse(resp), nil
+			case db.CommitOutcomeAborted:
+				// Nothing was stored, so the invitation is still usable.
+				h.Logger.WarnContext(ctx, "invitation_accept_commit_aborted", attrs...)
+				return nil, ErrUnavailable("invitation was not accepted; retry the request")
+			default:
+				// The transaction may still commit later, so neither success
+				// nor a retry is safe to promise.
+				h.Logger.ErrorContext(ctx, "invitation_accept_commit_unknown", attrs...)
+			}
+		}
 		return nil, h.Internal(ctx, "accept invitation", err)
 	}
 	return connect.NewResponse(resp), nil

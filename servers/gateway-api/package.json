@@ -13,7 +13,7 @@
     "build": "go build -buildvcs=false -o dist/gateway-api ./cmd/gateway-api",
     "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/gateway-api -- node dev.mjs",
     "lint": "go vet ./...",
-    "test": "node --test dev.test.mjs && go test -count=1 ./...",
-    "test:non-go": "node --test dev.test.mjs"
+    "test": "pnpm run test:launcher && go test -count=1 ./...",
+    "test:launcher": "node --test dev.test.mjs"
   }
 }

@@ -17,6 +17,7 @@ import (
 )
 
 func TestManagedBoundary(t *testing.T) {
+	t.Parallel()
 	approved := func(url string) bool { return url == "https://api.openai.com" }
 	c := externalCaller{subject: "subject", approved: approved}
 	for _, tc := range []struct {
@@ -73,6 +74,7 @@ func TestManagedBoundary(t *testing.T) {
 }
 
 func TestManagedConfiguration(t *testing.T) {
+	t.Parallel()
 	g := gateway{key: make([]byte, 32), approved: func(url string) bool { return url == "https://api.openai.com" }}
 	s := &state{}
 	call := func(action string, input any) (any, error) {
@@ -149,6 +151,7 @@ fallbacks: [{a: [b]}]
 
 // An anonymous caller must not grow the state that all hosted users share.
 func TestUnknownServiceTokenLeavesNoAudit(t *testing.T) {
+	t.Parallel()
 	url := os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("requires isolated PostgreSQL")
@@ -195,6 +198,7 @@ func TestUnknownServiceTokenLeavesNoAudit(t *testing.T) {
 }
 
 func TestExternalDirectory(t *testing.T) {
+	t.Parallel()
 	var s identity.State
 	now := time.Now()
 	if _, err := s.ExternalActor("alice", false, now); err == nil {
@@ -220,6 +224,7 @@ func TestExternalDirectory(t *testing.T) {
 }
 
 func TestHybridPublisherValidation(t *testing.T) {
+	t.Parallel()
 	const policy = `{"ws":{"Providers":{"p":{"Name":"p","RequiresKey":true,"BaseURL":"https://example.org"}},"Aliases":{"m":{"Name":"m","Routes":[{"Provider":"p","Key":"local","Model":"test"}]}}}}`
 	if err := ValidateHybridConfiguration([]byte(policy)); err != nil {
 		t.Fatal(err)

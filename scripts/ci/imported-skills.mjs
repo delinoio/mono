@@ -52,7 +52,7 @@ import {
   readFileSync,
   writeSync,
 } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 // Workaround: import the namespace instead of `parseArgs`. Node.js before
 // 18.3 lacks that export, and a missing named export fails at link time,

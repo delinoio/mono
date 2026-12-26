@@ -107,6 +107,9 @@ type Lease struct {
 	// next period. A loss during a drain leaves it nil, because OnDrain owns
 	// that cleanup.
 	cleanup chan struct{}
+	// workerDone is the Done channel of the context of Run. It is nil until
+	// Run starts.
+	workerDone <-chan struct{}
 }
 
 func (l *Lease) init() {
@@ -141,6 +144,21 @@ func (l *Lease) Held() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.heldLocked()
+}
+
+// ShuttingDown reports whether the context of Run has ended. It turns true at
+// once, while Held still reports true until the drain starts, which waits for
+// a renewal call in flight. Work that must not start during a shutdown checks
+// it, as Supervisor does before it runs a component.
+func (l *Lease) ShuttingDown() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	select {
+	case <-l.workerDone:
+		return true
+	default:
+		return false
+	}
 }
 
 // WhileHeld runs fn while this instance holds the lease and reports whether
@@ -414,7 +432,7 @@ func (l *Lease) applyRenewalOnce(ctx context.Context, epoch uint64, ok bool, rea
 		acquireCtx, cancel := context.WithTimeout(ctx, expireAt.Sub(now))
 		defer cancel()
 		l.mu.Unlock()
-		l.Logger.Info("lease_acquired", slog.String("instance_id", l.InstanceID))
+		l.logAcquired(acquireCtx)
 		// A slow logger can return after the confirmed expiry. The expiry
 		// transition waits for transitionMu, so this period is still marked
 		// held, but it must not start work: OnAcquire would start components
@@ -433,6 +451,28 @@ func (l *Lease) applyRenewalOnce(ctx context.Context, epoch uint64, ok bool, rea
 		l.mu.Unlock()
 	}
 	return wait, after
+}
+
+// logAcquired writes the lease_acquired record and waits for the write only
+// until ctx ends. The caller holds transitionMu, which the shutdown needs
+// before it can release the lease and the expiry transition needs before it
+// can end the period.
+func (l *Lease) logAcquired(ctx context.Context) {
+	logger, instanceID := l.Logger, l.InstanceID
+	logged := make(chan struct{})
+	// Workaround for a log sink that blocks (a full stdout pipe). The
+	// goroutine is abandoned when the sink never returns. It holds no lock and
+	// owns no cleanup, so the only cost is the lost record. Scope: the
+	// acquisition log. Remove it when the logger can no longer block its
+	// caller.
+	go func() {
+		defer close(logged)
+		logger.Info("lease_acquired", slog.String("instance_id", instanceID))
+	}()
+	select {
+	case <-logged:
+	case <-ctx.Done():
+	}
 }
 
 // snapshot returns the ownership period and its expiry for the next renewal.
@@ -527,8 +567,18 @@ func (l *Lease) confirmRenewal(ctx, callCtx context.Context, renew func(context.
 // the components, renews only the current lease, and then releases it. The
 // whole shutdown, including a wait for a loss cleanup that is already running,
 // ends at the component drain deadline.
-func (l *Lease) Run(ctx context.Context) {
+func (l *Lease) Run(ctx context.Context) { l.RunAfterStartup(context.Background(), ctx) }
+
+// RunAfterStartup is Run for a process that can still be starting: it starts
+// no acquisition when startup ends before the first one. ctx does not end with
+// a startup cancellation, because the lease keeps renewing while the caller
+// shuts down, so Run cannot see that cancellation by itself. startup has no
+// other effect: after the first call started, only ctx stops the lease.
+func (l *Lease) RunAfterStartup(startup, ctx context.Context) {
 	l.init()
+	l.mu.Lock()
+	l.workerDone = ctx.Done()
+	l.mu.Unlock()
 	interval := l.renewEvery
 	if interval <= 0 {
 		interval = RenewInterval
@@ -555,6 +605,11 @@ func (l *Lease) Run(ctx context.Context) {
 	loopDone := make(chan struct{})
 	go func() {
 		defer close(loopDone)
+		// The check is next to the first call, so that a cancellation at any
+		// earlier point of the startup prevents the acquisition.
+		if startup.Err() != nil {
+			return
+		}
 		for {
 			l.renewOnceWithin(ctx, callCtx)
 			select {

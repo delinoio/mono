@@ -149,7 +149,6 @@ type env struct {
 	profile  string
 	key      *ecdsa.PrivateKey
 	pushURL  string
-	push     func() []string // reasons are in the payload, which only the browser reads
 	posthog  *logs
 	posted   *atomic.Int32
 	postCode *atomic.Int32

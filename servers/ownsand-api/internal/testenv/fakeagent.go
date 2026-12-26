@@ -795,13 +795,6 @@ func (a *FakeAgent) SetSandbox(id string, state ownsandv1.SandboxState, reason o
 	return a.setSandbox(id, state, reason, ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED)
 }
 
-// SetSandboxRestorePath is SetSandbox for a record with restorePath, as a
-// record that a create command made. A test seeds a paused or running record
-// with it to exercise a later pause or resume command.
-func (a *FakeAgent) SetSandboxRestorePath(id string, state ownsandv1.SandboxState, reason ownsandv1.SandboxEndReason, restorePath ownsandv1.SandboxRestorePath) *ownsandv1.SandboxStateEntry {
-	return a.setSandbox(id, state, reason, restorePath)
-}
-
 func (a *FakeAgent) setSandbox(id string, state ownsandv1.SandboxState, reason ownsandv1.SandboxEndReason, restorePath ownsandv1.SandboxRestorePath) *ownsandv1.SandboxStateEntry {
 	a.mu.Lock()
 	defer a.mu.Unlock()

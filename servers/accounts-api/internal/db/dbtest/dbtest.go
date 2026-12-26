@@ -28,12 +28,6 @@ var fixture = dbfixture.Fixture{
 	Migrate:    migrate,
 }
 
-// URL returns the admin URL or skips the test.
-func URL(t testing.TB) string {
-	t.Helper()
-	return fixture.AdminURL(t)
-}
-
 // NewURL creates a fresh database with a unique name, applies every
 // migration and returns its URL. The database is dropped when the test ends.
 func NewURL(t testing.TB) string {

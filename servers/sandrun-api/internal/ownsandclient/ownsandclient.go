@@ -354,9 +354,15 @@ func (c *Instrumented) TemplateGuestOS(ctx context.Context, templateID string) (
 	start := time.Now()
 	var g ownsandv1.GuestOs
 	var err error
+	// The log names the RPC that failed. It stays ListTemplates for a success
+	// and for an error that SandRun derives from the list itself.
+	loggedRPC := "ListTemplates"
 	if sdk, ok := c.Inner.(*sdkClient); ok {
 		g, err = sdk.templateGuestOS(ctx, templateID, func(rpc string, err error) {
 			c.Metrics.OwnSandCall(rpc, Code(err))
+			if err != nil {
+				loggedRPC = rpc
+			}
 		})
 	} else {
 		g, err = c.Inner.TemplateGuestOS(ctx, templateID)
@@ -365,7 +371,7 @@ func (c *Instrumented) TemplateGuestOS(ctx context.Context, templateID string) (
 		c.Metrics.OwnSandCall("ListTemplates", Code(err))
 	}
 	// Keep one log and at most one key invalidation for the complete lookup.
-	c.logAndInvalidate(ctx, "ListTemplates", start, err, Code(err), slog.String("ownsand_template_id", templateID))
+	c.logAndInvalidate(ctx, loggedRPC, start, err, Code(err), slog.String("ownsand_template_id", templateID))
 	return g, err
 }
 

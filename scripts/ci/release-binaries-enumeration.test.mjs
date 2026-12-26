@@ -20,28 +20,10 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
+import { realJq, skip } from "./fixture-release-binaries.mjs";
+
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = join(root, "scripts/ci/release-binaries.sh");
-const [bashMajor, bashMinor] = (
-  spawnSync("bash", ["-c", 'echo "${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}"'], {
-    encoding: "utf8",
-  }).stdout ?? ""
-)
-  .trim()
-  .split(" ")
-  .map(Number);
-const realJq = spawnSync("sh", ["-c", "command -v jq"], {
-  encoding: "utf8",
-}).stdout?.trim();
-function skipReason() {
-  if (process.platform === "win32") return "the release scripts run on Linux";
-  if (!realJq) return "jq is not installed";
-  if (!(bashMajor > 4 || (bashMajor === 4 && bashMinor >= 4))) {
-    return `the release scripts need Bash 4.4 or newer, found ${bashMajor}.${bashMinor}`;
-  }
-  return false;
-}
-const skip = skipReason();
 
 const sha = "c".repeat(40);
 

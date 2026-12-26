@@ -213,6 +213,9 @@ func New(opts Options) (*App, error) {
 		OnLose:      supervisor.Stop,
 		OnDrain:     supervisor.BeginStop,
 	}
+	// The worker context can end between the check of OnAcquire and the Run of
+	// a component, before OnDrain cancels the components.
+	supervisor.ShuttingDown = l.ShuttingDown
 	daily := &jobs.Daily{Logger: opts.Logger, Now: opts.Now, Interval: opts.DailyJobInterval}
 	authn := &api.Authenticator{Service: svc, Logto: opts.Logto}
 	r := &Registry{
@@ -255,4 +258,10 @@ func (a *App) Handler() http.Handler { return a.handler }
 // The HTTP server drains after Run releases the lease and returns.
 func (a *App) Run(ctx context.Context) {
 	a.Lease.Run(ctx)
+}
+
+// RunAfterStartup is Run for a process that can still be starting: it makes no
+// first lease acquisition when startup is canceled before it.
+func (a *App) RunAfterStartup(startup, ctx context.Context) {
+	a.Lease.RunAfterStartup(startup, ctx)
 }

@@ -421,8 +421,20 @@ func TestOpenSessionEndedContextOnSuccessfulAnswer(t *testing.T) {
 				t.Fatal("OpenSession did not reach the handler")
 			}
 
-			requireAbandonedSessionRevoked(t, env, agent, sessionID)
-			requireRevocationCount(t, env, agent, org, sandboxID, handlers, sessionID, 1)
+			want := 1
+			if tc.revokeFirst {
+				// The answer arrived after the event removed the session, and
+				// the agent can have reserved it after the event's revocation,
+				// so the answer is revoked too.
+				want = 2
+				testenv.Eventually(t, "revocation of the late answer", func() bool { return len(revocationsOf(agent, sessionID)) == 2 })
+				if n := env.App.Plane.OpenSessionCount(); n != 0 {
+					t.Fatalf("tracked sessions = %d, want 0", n)
+				}
+			} else {
+				requireAbandonedSessionRevoked(t, env, agent, sessionID)
+			}
+			requireRevocationCount(t, env, agent, org, sandboxID, handlers, sessionID, want)
 		})
 	}
 }

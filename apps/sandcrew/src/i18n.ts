@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { type FormatValues, Translator } from "delino-i18n";
+import type { FormatValues } from "delino-i18n";
 import { createI18n } from "delino-i18n/react";
 import {
   type ComponentProps,
@@ -98,18 +98,3 @@ export interface Localizer {
   readonly lang: string;
   readonly t: Translate;
 }
-
-const sourceTranslator = new Translator<MessageKey>(
-  registry.sourceLang,
-  source,
-  source,
-);
-
-/**
- * The source language translator, for unit tests of helpers that take a
- * `Translate` function. Components use `useI18n()` instead.
- */
-export const sourceLocalizer: Localizer = {
-  lang: registry.sourceLang,
-  t: (key, values) => sourceTranslator.t(key, values),
-};

@@ -62,7 +62,7 @@ Use este procedimento em sistemas para os quais não há uma versão publicada, 
 git clone https://github.com/delinoio/mono.git
 cd mono
 pnpm install --frozen-lockfile
-pnpm exec turbo run build --filter=@apps/delino-gateway
+pnpm exec turbo run build --filter=@apps/gateway
 go install -tags=gateway_console ./cmds/delino-gateway
 ```
 

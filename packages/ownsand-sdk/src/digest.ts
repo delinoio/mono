@@ -12,9 +12,6 @@ import type {
 /** Size of a binding salt: 32 random bytes per operation. */
 export const BINDING_SALT_SIZE = 32;
 
-/** Size of a request digest (SHA-256). */
-export const REQUEST_DIGEST_SIZE = 32;
-
 /**
  * The fields of a `RelayRequestBinding`. The request digest is the SHA-256 of
  * its protobuf encoding with fields in field-number order. The relay grants

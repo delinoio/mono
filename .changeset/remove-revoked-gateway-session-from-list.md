@@ -1,5 +1,5 @@
 ---
-"@apps/delino-gateway": patch
+"@apps/gateway": patch
 "delino-gateway": patch
 ---
 

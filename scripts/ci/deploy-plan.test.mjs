@@ -3483,7 +3483,7 @@ test("only a Gateway version bump selects image publication", (t) => {
   for (const [name, type, version] of [
     ["delino-gateway", "patch", "1.2.3"],
     ["delino-gateway", "none", ""],
-    ["@apps/delino-gateway", "patch", ""],
+    ["@apps/gateway", "patch", ""],
     ["sandrun-cli", "patch", ""],
   ]) {
     writeFileSync(input, JSON.stringify(status([name, "1.2.3", type])));

@@ -95,18 +95,65 @@ func TestDailyRunOnceLogsIndependentFailureDuringCancellation(t *testing.T) {
 }
 
 func TestDailyRunOnceStaysSilentOnCancellationError(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var logs bytes.Buffer
-	d := &jobs.Daily{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Jobs: []jobs.Job{
-		{Name: "canceled", Run: func(ctx context.Context, _ time.Time) (int64, error) {
-			cancel()
-			return 0, fmt.Errorf("delete rows: %w", ctx.Err())
-		}},
-	}}
-	d.RunOnce(ctx, time.Now())
-	if logs.Len() != 0 {
-		t.Fatalf("a cancellation error must not be logged: %s", logs.String())
+	for name, wrap := range map[string]func(error) error{
+		"wrapped": func(err error) error { return fmt.Errorf("delete rows: %w", err) },
+		"joined": func(err error) error {
+			return errors.Join(err, fmt.Errorf("close rows: %w", err))
+		},
+		"wrapped join": func(err error) error {
+			return fmt.Errorf("re-encrypt: %w", errors.Join(err))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var logs bytes.Buffer
+			d := &jobs.Daily{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Jobs: []jobs.Job{
+				{Name: "canceled", Run: func(ctx context.Context, _ time.Time) (int64, error) {
+					cancel()
+					return 0, wrap(ctx.Err())
+				}},
+			}}
+			d.RunOnce(ctx, time.Now())
+			if logs.Len() != 0 {
+				t.Fatalf("a cancellation error must not be logged: %s", logs.String())
+			}
+		})
+	}
+}
+
+func TestDailyRunOnceLogsFailureJoinedWithCancellationError(t *testing.T) {
+	for name, join := range map[string]func(ctxErr, failure error) error{
+		"joined": func(ctxErr, failure error) error { return errors.Join(ctxErr, failure) },
+		"wrapped join": func(ctxErr, failure error) error {
+			return fmt.Errorf("delete rows: %w", errors.Join(failure, ctxErr))
+		},
+		"two wrap verbs": func(ctxErr, failure error) error { return fmt.Errorf("%w: %w", ctxErr, failure) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var logs bytes.Buffer
+			var ran []string
+			d := &jobs.Daily{Logger: slog.New(slog.NewJSONHandler(&logs, nil)), Jobs: []jobs.Job{
+				{Name: "fails", Run: func(ctx context.Context, _ time.Time) (int64, error) {
+					ran = append(ran, "fails")
+					cancel()
+					return 0, join(ctx.Err(), errors.New("storage failure"))
+				}},
+				{Name: "second", Run: func(context.Context, time.Time) (int64, error) { ran = append(ran, "second"); return 1, nil }},
+			}}
+			d.RunOnce(ctx, time.Now())
+			if got := strings.Count(logs.String(), `"daily_job_failed"`); got != 1 {
+				t.Fatalf("daily_job_failed logged %d times, want 1; logs: %s", got, logs.String())
+			}
+			if !strings.Contains(logs.String(), `"job":"fails"`) || !strings.Contains(logs.String(), "storage failure") {
+				t.Fatalf("logs lack the job or error: %s", logs.String())
+			}
+			if strings.Join(ran, ",") != "fails" {
+				t.Fatalf("ran %v, want only fails", ran)
+			}
+		})
 	}
 }
 

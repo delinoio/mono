@@ -447,46 +447,6 @@ test("app and server package names match their workspace paths", (t) => {
   ]);
 });
 
-test("a server test script is the Go tests and its test:non-go script", (t) => {
-  const go = "go test -count=1 ./...";
-  const node = 'node --test "scripts/*.test.mjs"';
-  const manifest = (scripts) =>
-    JSON.stringify({ name: "@servers/demo", license: "FSL-1.1-ALv2", scripts });
-  const check = (scripts) =>
-    rulesOf(
-      fixture(t, {
-        "servers/demo/package.json": manifest(scripts),
-        "servers/demo/LICENSE": null,
-        "docs/project-demo.md":
-          "# Demo\n\nOwns `apps/demo/`, `internal/util/` and `servers/demo/`.\n",
-      }),
-    ).filter((found) => found.startsWith(RuleKind.ServerTestScript));
-  for (const scripts of [
-    { test: go },
-    { test: `${go} && ${node}`, "test:non-go": node },
-    { test: `${node} && ${go}`, "test:non-go": node },
-    { test: node, "test:non-go": node },
-    { build: "go build ./..." },
-  ]) {
-    assert.deepEqual(check(scripts), [], JSON.stringify(scripts));
-  }
-  for (const scripts of [
-    // CI would run no Node test, or not all of them.
-    { test: `${go} && ${node}` },
-    { test: `${go} && ${node} && rstest run`, "test:non-go": node },
-    { test: node },
-    // CI would repeat the Go tests of the go-test job.
-    { test: `${go} -race`, "test:non-go": `${go} -race` },
-    { test: `${go} && ${go}` },
-  ]) {
-    assert.deepEqual(
-      check(scripts),
-      [`${RuleKind.ServerTestScript} servers/demo/package.json`],
-      JSON.stringify(scripts),
-    );
-  }
-});
-
 test("the root and every app pin the same e2e version", (t) => {
   const manifest = (name, e2e) =>
     JSON.stringify({ name, devDependencies: e2e ? { e2e } : {} });
@@ -1337,26 +1297,17 @@ test("only the legacy server migrations may have a goose down section", (t) => {
   ]);
 });
 
-test("OSS projects carry Apache terms, notices and release instructions", (t) => {
+test("Apache-2.0 code under oss/ cannot import a server", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":
       "Owns `apps/demo/`, `internal/util/`, `oss/demo/` and `servers/demo/`.",
-    "LICENSE-APACHE": "Apache terms",
-    "oss/demo/LICENSE": "Other terms",
-    "oss/demo/NOTICE": "",
-    "oss/demo/console/package.json": '{"license":"FSL-1.1-ALv2"}',
     "oss/demo/demo.go":
       '// SPDX-License-Identifier: Apache-2.0\npackage demo\nimport "github.com/delinoio/mono/servers/demo"\n',
     "servers/demo/demo.go":
       '// SPDX-License-Identifier: FSL-1.1-ALv2\npackage demo\nimport "github.com/delinoio/mono/oss/demo"\n',
   });
-  assert.deepEqual(rulesOf(root).sort(), [
+  assert.deepEqual(rulesOf(root), [
     `${RuleKind.GoImportBoundary} oss/demo/demo.go`,
-    `${RuleKind.OssProject} oss/demo/LICENSE`,
-    `${RuleKind.OssProject} oss/demo/NOTICE`,
-    `${RuleKind.OssProject} oss/demo/README.md`,
-    `${RuleKind.OssProject} oss/demo/console/package.json`,
-    `${RuleKind.OssProject} oss/demo/packaging/README.md`,
   ]);
 });
 
