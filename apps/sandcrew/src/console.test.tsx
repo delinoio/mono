@@ -3121,10 +3121,13 @@ describe("chat view", () => {
     const link = within(transcript).getByRole("link", { name: "the docs" });
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
     expect(link.getAttribute("target")).toBe("_blank");
-    expect(
-      within(transcript).getByLabelText("Changes in uploader/upload_test.go")
-        .textContent,
-    ).toContain("+ \twaitForRetry(t)");
+    const diff = within(transcript).getByLabelText(
+      "Changes in uploader/upload_test.go",
+    );
+    expect(diff.tabIndex).toBe(0);
+    expect(diff.querySelector('[data-line="added"]')?.textContent).toContain(
+      "+ \twaitForRetry(t)",
+    );
     expect(within(transcript).getByText("Auto-approved")).toBeTruthy();
     expect(
       within(transcript).getByText(/The agent rejected an option/),
@@ -3182,6 +3185,11 @@ describe("chat view", () => {
         .getAllByRole("button")
         .map((b) => b.textContent),
     ).toEqual(["Allow once", "Always allow", "Reject"]);
+    expect(
+      within(request)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("data-kind")),
+    ).toEqual(["allow-once", "allow-always", "reject-once"]);
     await click(within(request).getByRole("button", { name: "Allow once" }));
     expect(
       calls.find((c) => c.method === "AnswerPermission")?.input,

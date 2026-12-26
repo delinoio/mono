@@ -99,6 +99,7 @@ All components use Apache-2.0.
 
 The package has hooks, unstyled components, the assembled components `AgentSetup` and `RunView`, and optional default styles. An application can use any of these layers. The [React contract](packages-byoa-react-foundation.md) defines them.
 
+- The [SandCrew console](apps-sandcrew-console-foundation.md#chat-view) uses the unstyled run components with its own session RPCs. These components can display output and send answers without a local BYOA process.
 - The package has no dialog, select or toast. The application puts the components in its own dialog.
 - The default text is English. The `messages` property of the provider replaces it.
 - The UI selects its text from enum values such as `ErrorCode`, not from diagnostic messages.

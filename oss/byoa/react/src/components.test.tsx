@@ -30,6 +30,8 @@ import {
   ByoaProvider,
   type ByoaProviderProps,
   Platform,
+  Run,
+  RunStatus,
   type RunRequest,
   RunView,
   useRun,
@@ -522,5 +524,48 @@ describe("RunView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
     await waitFor(() => expect(status()).toBe("You stopped this run"));
+  });
+});
+
+describe("application-managed runs", () => {
+  test("accepts one answer at a time without opening a connection", async () => {
+    const pending = Promise.withResolvers<void>();
+    const submit = rs.fn((_id: string) => pending.promise);
+    render(
+      <Run.PermissionOptions
+        options={[
+          { id: "once", label: "Once", kind: PermissionOptionKind.ALLOW_ONCE },
+          { id: "deny", label: "Deny", kind: PermissionOptionKind.REJECT_ONCE },
+        ]}
+        onAnswer={submit}
+      />,
+    );
+    const once = screen.getByRole("button", { name: "Once" });
+    const deny = screen.getByRole("button", { name: "Deny" });
+    fireEvent.click(once);
+    expect(once.getAttribute("aria-busy")).toBe("true");
+    expect(deny.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(deny);
+    expect(submit.mock.calls).toEqual([["once"]]);
+    await act(async () => pending.resolve());
+    expect(deny.hasAttribute("disabled")).toBe(false);
+    await act(async () => {
+      fireEvent.click(deny);
+    });
+    expect(submit.mock.calls).toEqual([["once"], ["deny"]]);
+  });
+
+  test("stops a waiting run and hides the control after completion", () => {
+    const cancel = rs.fn();
+    const control = (status: RunStatus) => (
+      <Run.CancelButton status={status} onCancel={cancel}>
+        Stop
+      </Run.CancelButton>
+    );
+    const view = render(control(RunStatus.WaitingForPermission));
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(cancel).toHaveBeenCalledTimes(1);
+    view.rerender(control(RunStatus.Completed));
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

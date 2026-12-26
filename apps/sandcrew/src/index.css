@@ -896,11 +896,11 @@ h2 {
   display: block;
 }
 
-.diff-added {
+.diff-line[data-line="added"] {
   color: var(--dui-color-accent-graphic);
 }
 
-.diff-removed {
+.diff-line[data-line="removed"] {
   color: var(--dui-color-danger-text);
 }
 
