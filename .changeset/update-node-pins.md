@@ -1,5 +1,5 @@
 ---
-"sandcrew-bridge": patch
+"@servers/sandcrew-api": patch
 ---
 
 Install Node.js 24.24.0 in guests, which fixes CVE-2026-143941,
