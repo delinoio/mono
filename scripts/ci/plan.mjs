@@ -240,9 +240,9 @@ const workspaceTaskInputs = new Set([
 // Any path inside a workspace package (under a workspace root or a single
 // package directory with tasks), or a root input of its tasks, selects the
 // `workspace-packages` and `workspace-servers` jobs. Together they run the
-// build, lint, typecheck and test tasks of every workspace package, because
-// `turbo run --affected` selects no package
-// when only a root input such as `package.json`, `turbo.json` or `go.mod`
+// tasks of every workspace package (except the Go checks of the server
+// packages, which the `go` output selects), because `turbo run --affected`
+// selects no package when only a root input such as `package.json`, `turbo.json` or `go.mod`
 // changes (checked with turbo 2.11.11). A release-only package has no tasks, so
 // only its manifest is an input.
 export function isWorkspaceInput(path) {
@@ -311,16 +311,11 @@ const goWorkspaceInputs = new Set([
   "pnpm-workspace.yaml",
 ]);
 
-// The API schema migrations, embedded into
-// each service and applied by the Postgres-backed tests (and the OwnSand
-// end-to-end suite) that the go-test job runs.
-const goMigrations = [
-  "oss/delidev/internal/store/migrations/",
-  "servers/accounts-api/internal/db/migrations/",
-  "servers/gateway-api/internal/db/migrations/",
-  "servers/ownsand-api/internal/db/migrations/",
-  "servers/sandrun-api/internal/db/migrations/",
-];
+// The schema migrations, embedded into each service and applied by the
+// Postgres-backed tests (and the OwnSand end-to-end suite) that the go-test
+// job runs.
+const goMigrations =
+  /^(?:oss\/delidev\/internal\/store|servers\/[^/]+\/internal\/db)\/migrations\//;
 
 // The relay request digest vectors are read by the Go relaybinding tests and by
 // the TypeScript SDK digest test of `packages/ownsand-sdk`, so a change selects
@@ -369,7 +364,8 @@ const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 // `TestClassifyPublishedTable` in `servers/ownsand-api/internal/billing` reads
 // the RPC table of the OwnSand protos contract, so a change to that document
 // alone must select the Go checks. Every other document under `docs/` stays
-// unselected.
+// unselected. `dockerfile_test.go` in `servers/ownsand-api/internal/config`
+// reads the Dockerfile of the service.
 const goTestInputs = new Set([
   "cmds/ownsand-agent/internal/imagebuild/ownsand-guest-license.txt",
   "cmds/ownsand-guest/LICENSE",
@@ -382,6 +378,7 @@ const goTestInputs = new Set([
   "cmds/ownsand-agent/images/linux/fetch-kernel.sh",
   "cmds/ownsand-agent/package.json",
   "docs/protos-ownsand-api-contract.md",
+  "servers/ownsand-api/Dockerfile",
 ]);
 
 // The OwnSand macOS installer compiles and includes these files through cgo
@@ -402,7 +399,7 @@ export function isGoInput(path) {
     protoTypeScriptPackageInput.test(path) ||
     goWorkspaceInputs.has(path) ||
     path.startsWith(ownsandSdkPackage) ||
-    goMigrations.some((prefix) => path.startsWith(prefix)) ||
+    goMigrations.test(path) ||
     isGatewaySource(path) ||
     path === relayDigestVectors ||
     path === ownsandApiLauncher ||

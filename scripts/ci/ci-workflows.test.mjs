@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1164,15 +1170,38 @@ test("formatting, tooling and pending changesets run in separate jobs", () => {
 // are complements, so together they select every workspace package.
 test("CI workflow runs every workspace package in the workspace jobs", () => {
   const jobs = validationJobs();
-  const command = "pnpm exec turbo run build lint typecheck test --continue";
   assert.match(
     jobs.get("workspace-packages"),
-    new RegExp(`^\\s+run: ${command} '--filter=!\\./servers/\\*'$`, "m"),
+    /^\s+run: pnpm exec turbo run build lint typecheck test --continue '--filter=!\.\/servers\/\*'$/m,
   );
+  // The accounts-api launcher tests build the real server within a time limit,
+  // so the build step must fill the Go build cache before the launcher tests.
   assert.match(
     jobs.get("workspace-servers"),
-    new RegExp(`^\\s+run: ${command} '--filter=\\./servers/\\*'$`, "m"),
+    /^\s+id: build\n(?:\s+#.*\n)*\s+run: pnpm exec turbo run build --continue '--filter=\.\/servers\/\*'\n\s+- name: .*\n(?:\s+#.*\n)*\s+if: \$\{\{ !cancelled\(\) && steps\.build\.outcome != 'skipped' \}\}\n\s+run: pnpm exec turbo run test:launcher --continue --concurrency=2 '--filter=\.\/servers\/\*'$/m,
   );
+});
+
+// The workspace-servers job skips the `lint`, `typecheck` and `test` tasks of
+// the server packages, because the go-vet and go-test jobs run the same Go
+// checks. A server package therefore must not add another check to them.
+test("server packages have no check that CI skips", () => {
+  const servers = readdirSync(join(root, "servers"), { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join(root, "servers", entry.name, "package.json"))
+    .filter((manifest) => existsSync(manifest));
+  assert.notEqual(servers.length, 0);
+  for (const manifest of servers) {
+    const { scripts } = JSON.parse(readFileSync(manifest, "utf8"));
+    assert.equal(scripts.lint, "go vet ./...", manifest);
+    assert.equal(scripts.typecheck, undefined, manifest);
+    assert.deepEqual(
+      scripts.test.split(" && ").sort(),
+      ["go test -count=1 ./...", "pnpm run test:launcher"],
+      manifest,
+    );
+    assert.match(scripts["test:launcher"], /^node --test /, manifest);
+  }
 });
 
 // Read-only text check: the workflows job lints and audits the workflows with

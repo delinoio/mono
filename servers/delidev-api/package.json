@@ -13,6 +13,7 @@
     "build": "go build -buildvcs=false -o dist/delidev-api ./cmd/delidev-api",
     "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/delidev-api -- node dev.mjs",
     "lint": "go vet ./...",
-    "test": "node --test dev.test.mjs && go test -count=1 ./..."
+    "test": "pnpm run test:launcher && go test -count=1 ./...",
+    "test:launcher": "node --test dev.test.mjs"
   }
 }
