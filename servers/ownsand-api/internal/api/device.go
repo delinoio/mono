@@ -89,6 +89,11 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 		return nil, err
 	}
 	var resp *ownsandv1.CreateEnrollmentTokenResponse
+	// The token and audit event IDs identify this attempt, so the outcome of
+	// a COMMIT that failed is reconciled against this attempt and no other
+	// creation, see resolveSecretCreateCommit.
+	id, auditID := newID(), newID()
+	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		p, _, err := h.authorize(ctx, tx, orgID, authz.ActionManageDevices)
 		if err != nil {
@@ -108,7 +113,11 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 		if err != nil {
 			return err
 		}
-		id := newID()
+		// The lock is held until COMMIT or ROLLBACK finishes on the server,
+		// so commit recovery can wait for a COMMIT that is still settling.
+		if err := lockEnrollmentTokenCreate(ctx, tx, id); err != nil {
+			return err
+		}
 		now := h.now()
 		expires := now.Add(req.Msg.GetTtl().AsDuration())
 		// PostgreSQL timestamps store whole microseconds. Store each timestamp's remaining nanoseconds separately.
@@ -122,16 +131,24 @@ func (h DeviceHandler) CreateEnrollmentToken(ctx context.Context, req *connect.R
 			return err
 		}
 		if err := h.writeAudit(ctx, tx, auditEvent{
-			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ENROLLMENT_TOKEN_CREATED, Actor: p,
+			ID: auditID, OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ENROLLMENT_TOKEN_CREATED, Actor: p,
 			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_ENROLLMENT_TOKEN, TargetID: id,
 		}); err != nil {
 			return err
 		}
 		resp = &ownsandv1.CreateEnrollmentTokenResponse{Token: token, EnrollmentToken: secret.Value}
+		prepared = true
 		return nil
 	})
 	if err != nil {
-		return nil, h.internal(ctx, "create enrollment token", err)
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The token exists only in resp,
+		// so returning an error would strand a committed token that nobody
+		// holds. The callback succeeds only after its last statement, so a
+		// failure of any statement is a definite rollback: pgx sent no COMMIT.
+		if !prepared || !db.IsCommitOutcomeUnknown(err) || !h.resolveSecretCreateCommit(ctx, secretRecordEnrollmentToken, orgID, id, auditID, err) {
+			return nil, h.internal(ctx, "create enrollment token", err)
+		}
 	}
 	return connect.NewResponse(resp), nil
 }
