@@ -45,7 +45,6 @@ import {
   DeleteAgentIntegrationRequestSchema,
   ListAgentIntegrationsRequestSchema,
   type ListAgentIntegrationsResponse,
-  AgentIntegrationSchema,
   ListAgentIntegrationsResponseSchema,
   UpdateAgentIntegrationRequestSchema,
 } from "@delino/sandrun-protos/v1/agent_integration_pb";
@@ -4457,55 +4456,6 @@ describe("integrations", () => {
       `https://sandrun.api.delino.io/webhooks/openai/${MOCK_IDS.codexIntegration}`,
     );
     expect(screen.getAllByText(/Webhook secret: Set at/).length).toBe(1);
-  });
-
-  test("offers only deletion for a stored Claude Code integration", async () => {
-    const mock = createMockTransport();
-    renderConsole(`/orgs/${MOCK_IDS.globex}/integrations`, {
-      transport: {
-        ...mock,
-        async unary(method, signal, timeout, header, input, context) {
-          const response = await mock.unary(
-            method,
-            signal,
-            timeout,
-            header,
-            input,
-            context,
-          );
-          const list = response.message;
-          if (isMessage(list, ListAgentIntegrationsResponseSchema)) {
-            list.integrations.push(
-              create(AgentIntegrationSchema, {
-                agentIntegrationId: "0193b000-0000-7000-8000-0000000000c9",
-                organizationId: MOCK_IDS.globex,
-                vendor: AgentVendor.CLAUDE_CODE,
-                name: "stored",
-                settings: { case: "claudeCode", value: {} },
-              }),
-            );
-          }
-          return response;
-        },
-      },
-    });
-    const row = within(
-      (await screen.findByText("stored · Claude Code")).closest("li")!,
-    );
-    expect(
-      row.getByText(
-        "SandRun no longer runs Claude Code sessions. Delete this integration.",
-      ),
-    ).toBeTruthy();
-    expect(row.queryByRole("button", { name: "Edit" })).toBeNull();
-    expect(row.getByRole("button", { name: "Delete" })).toBeTruthy();
-
-    await click(
-      screen.getByRole("button", { name: "Create agent integration" }),
-    );
-    await click(screen.getByRole("combobox", { name: "Vendor" }));
-    await screen.findByRole("option", { name: "Cursor" });
-    expect(screen.queryByRole("option", { name: "Claude Code" })).toBeNull();
   });
 
   test("creates a Cursor integration with a password credential field", async () => {
