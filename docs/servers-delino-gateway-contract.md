@@ -164,6 +164,8 @@ Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspac
 
 Project credential quota, cooldown and block reason from the routing state under the same workspace, provider, account and quota group as dispatch. Show provider and model observations separately from key failures. Keep these diagnostics on authenticated management calls. Public status uses only the configured publication fields.
 
+Public status labels are unique in the installation. Reject a new label that another workspace publishes, without naming that workspace. Keep a shared label that an earlier version saved, and add a number to each later row in the order of the workspace IDs, such as `Assistant (2)`. Never publish a workspace ID.
+
 An `incident` rule with a `Destination` raises one webhook event, with one event ID, for each open incident of a provider and model. Keep this fact apart from the delivery record until the incident recovers, so that delivery retention cannot announce an open incident again.
 
 Keep a held webhook delivery for 30 days from the hold and allow its replay during that time. Then discard it, count it in `Discarded` of `monitor.get` and log the count. A replay ends the hold. Retention never discards an unacknowledged delivery that is not held.

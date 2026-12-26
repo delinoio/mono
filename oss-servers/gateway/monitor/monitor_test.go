@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/oss-servers/gateway/schema"
 	"go.opentelemetry.io/otel"
 )
 
@@ -559,5 +561,74 @@ func TestDiscardedIncidentNotAnnouncedAgain(t *testing.T) {
 	s.Observe(v, at)
 	if deliveries, discarded := view(t, s); len(deliveries) != 0 || discarded != 1 {
 		t.Fatal("announced the incident again after the discard", deliveries, discarded)
+	}
+}
+
+func TestPublicLabelsAcrossWorkspaces(t *testing.T) {
+	s := setup(t)
+	configure := func(workspace string, labels ...string) error {
+		var cfg Config
+		for _, label := range labels {
+			cfg.Publish = append(cfg.Publish, Publication{Provider: "p", Model: label, Label: label, Fields: []PublicField{PublicHealth}})
+		}
+		raw, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.Execute(workspace, "monitor.configure", raw, now)
+		return err
+	}
+	published := func() string {
+		var labels []string
+		for _, row := range s.Public(now) {
+			labels = append(labels, row.Label)
+		}
+		return strings.Join(labels, ",")
+	}
+
+	// setup publishes "Assistant" for the workspace "tenant".
+	err := configure("second", "Search", "Assistant")
+	var rejected *schema.Error
+	if !errors.As(err, &rejected) || rejected.Field != "/Publish/1/Label" || strings.Contains(rejected.Message+rejected.Hint, "tenant") {
+		t.Fatal("shared label", err)
+	}
+	if published() != "Assistant" {
+		t.Fatal("a rejected configuration changed the page", published())
+	}
+	if err := configure("second", "Search"); err != nil {
+		t.Fatal(err)
+	}
+	if published() != "Assistant,Search" {
+		t.Fatal("unique labels", published())
+	}
+
+	// An earlier version saved one label in several workspaces.
+	for _, id := range []string{"b-workspace", "a-workspace"} {
+		w := s.workspace(id)
+		w.Config.Publish = []Publication{{Provider: "p", Model: id, Label: "Assistant", Fields: []PublicField{PublicHealth}}}
+		w.Services[serviceID("p", id)] = &Service{Updated: now, Failures: map[string]int{"a-workspace": 0, "b-workspace": 1}[id]}
+	}
+	for range 20 {
+		if got := published(); got != "Assistant,Assistant (2),Assistant (3),Search" {
+			t.Fatal("shared labels", got)
+		}
+		rows := s.Public(now)
+		if rows[0].Health != "healthy" || rows[1].Health != "degraded" || rows[2].Health != "unknown" {
+			t.Fatal("unstable attribution", rows)
+		}
+	}
+	// A shared label does not block other changes of its owners.
+	if err := configure("b-workspace", "Assistant", "Images"); err != nil {
+		t.Fatal(err)
+	}
+	if err := configure("b-workspace", "Assistant", "Search"); err == nil {
+		t.Fatal("accepted a new shared label")
+	}
+	// A removed label cannot return while another workspace publishes it.
+	if err := configure("b-workspace", "Images"); err != nil {
+		t.Fatal(err)
+	}
+	if err := configure("b-workspace", "Assistant"); err == nil {
+		t.Fatal("accepted a shared label again")
 	}
 }

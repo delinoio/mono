@@ -599,6 +599,8 @@ The gateway keeps a held delivery for 30 days from the time it held the delivery
 
 Use `status.get` to check private status. Only add approved public labels in `Publish`. Each entry needs `Provider, Model, Label` and a `Fields` selection from `health`, `availability`, `incidents` and `updated`. Never include internal names or endpoint details in labels.
 
+The public status page combines the entries of all workspaces and names no workspace, so each `Label` must be different in the whole installation. `monitor.configure` rejects a label that another workspace publishes. If an earlier version saved the same label in two or more workspaces, the workspaces keep their entries and the page numbers the later ones, for example `Assistant` and `Assistant (2)`. To remove the number, use a different label in one of the workspaces.
+
 ### Hybrid installations
 
 Register providers locally before enabling Hybrid. Set `HYBRID` to a JSON object with HTTPS `Endpoint`, `InstallationID`, `Validity` in nanoseconds (at least 1000000000), `MaxAttempts` (1–32) and optional HTTPS `WebhookURL`. Supply an installation-specific token and a separate base64 signing key of at least 32 bytes. Cloud selects routes within the local registry. Local configuration edits are restricted while Hybrid is active.

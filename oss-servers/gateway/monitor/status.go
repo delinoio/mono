@@ -3,6 +3,7 @@
 package monitor
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -133,6 +134,30 @@ func (w *Workspace) status(now time.Time) []Status {
 	return result
 }
 
+func (w *Workspace) publishes(label string) bool {
+	return w != nil && slices.ContainsFunc(w.Config.Publish, func(p Publication) bool { return p.Label == label })
+}
+
+// checkLabels rejects a new public label that another workspace publishes. The
+// public status page names no workspace, so the label alone must identify a
+// service. A label that the workspace already publishes stays valid, so a shared
+// label from an earlier version does not block other changes. The error names
+// no other workspace.
+func (s *State) checkLabels(workspace string, next []Publication) error {
+	own := s.Workspaces[workspace]
+	for i, p := range next {
+		if own.publishes(p.Label) {
+			continue
+		}
+		for id, other := range s.Workspaces {
+			if id != workspace && other.publishes(p.Label) {
+				return schema.New(errConfig, schema.Path("Publish", i, "Label"), "The public status page already uses this label.", "Use a different label.")
+			}
+		}
+	}
+	return nil
+}
+
 // PublicStatus deliberately has no fields for upstream addresses, provider IDs,
 // request or traffic counts. Only a separately configured label is public.
 type PublicStatus struct {
@@ -145,9 +170,19 @@ type PublicStatus struct {
 
 func (s *State) Public(now time.Time) []PublicStatus {
 	result := []PublicStatus{}
-	for _, w := range s.Workspaces {
+	seen := make(map[string]int)
+	// The order of the workspaces decides the number of a shared label, so it
+	// must not change between two reads.
+	for _, id := range slices.Sorted(maps.Keys(s.Workspaces)) {
+		w := s.Workspaces[id]
 		for _, p := range w.Config.Publish {
 			row := PublicStatus{Label: p.Label}
+			// An earlier version accepted one label in two workspaces. A label
+			// cannot contain parentheses, so a numbered label is never taken.
+			seen[p.Label]++
+			if n := seen[p.Label]; n > 1 {
+				row.Label += " (" + strconv.Itoa(n) + ")"
+			}
 			v := w.Services[serviceID(p.Provider, p.Model)]
 			if v == nil {
 				v = &Service{}

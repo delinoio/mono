@@ -255,6 +255,9 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		if err := cfg.Validate(workspace); err != nil {
 			return nil, err
 		}
+		if err := s.checkLabels(workspace, cfg.Publish); err != nil {
+			return nil, err
+		}
 		w := s.workspace(workspace)
 		w.Config = cfg
 		w.Active = make(map[string]bool)
