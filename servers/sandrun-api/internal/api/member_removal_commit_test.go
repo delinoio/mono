@@ -14,9 +14,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -146,21 +146,21 @@ func TestRemoveMemberUncertainCommit(t *testing.T) {
 		for _, tc := range []struct {
 			name string
 			// mode is the injected commit fault; CommitFaultOff injects nothing.
-			mode dbtest.CommitFaultMode
+			mode dbfixture.CommitFaultMode
 			// failAudit makes the audit insert fail inside the transaction and
 			// failHook makes the membership end hook fail in the transaction.
 			failAudit, failHook bool
 			committed           bool
 		}{
-			{name: "acknowledged commit", mode: dbtest.CommitFaultOff, committed: true},
-			{name: "lost commit reply is recovered", mode: dbtest.CommitFaultLoseReply, committed: true},
-			{name: "connection lost before commit keeps the error", mode: dbtest.CommitFaultDropBeforeCommit},
+			{name: "acknowledged commit", mode: dbfixture.CommitFaultOff, committed: true},
+			{name: "lost commit reply is recovered", mode: dbfixture.CommitFaultLoseReply, committed: true},
+			{name: "connection lost before commit keeps the error", mode: dbfixture.CommitFaultDropBeforeCommit},
 			{name: "audit insert failure keeps the error", failAudit: true},
 			{name: "hook failure keeps the error", failHook: true},
 		} {
 			t.Run(who+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
-				fault := dbtest.NewCommitFault(marker)
+				fault := dbfixture.NewCommitFault(marker)
 				var calls membershipEndCalls
 				env := testenv.New(t, testenv.WithCommitFault(t, fault), calls.extension())
 				if tc.failAudit {
@@ -176,7 +176,7 @@ func TestRemoveMemberUncertainCommit(t *testing.T) {
 				fault.Arm(tc.mode)
 				err := f.remove(t.Context(), env)
 				wantFired := 0
-				if tc.mode != dbtest.CommitFaultOff {
+				if tc.mode != dbfixture.CommitFaultOff {
 					wantFired = 1
 				}
 				if fault.Fired() != wantFired {
@@ -212,7 +212,7 @@ func TestRemoveMemberUncertainCommit(t *testing.T) {
 func TestRemoveMemberRejoinBeforeLookup(t *testing.T) {
 	t.Parallel()
 	const marker = "remove-member-rejoin"
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	var env *testenv.Env
 	var org testenv.Org
 	var rejoined atomic.Bool
@@ -230,7 +230,7 @@ func TestRemoveMemberRejoinBeforeLookup(t *testing.T) {
 	if err := env.DB.Pool.QueryRow(t.Context(), "SELECT membership_id::text FROM memberships WHERE organization_id = $1 AND user_id = $2", org.ID, org.Admin).Scan(&oldID); err != nil {
 		t.Fatal(err)
 	}
-	fault.Arm(dbtest.CommitFaultLoseReply)
+	fault.Arm(dbfixture.CommitFaultLoseReply)
 	_, err := env.User(org.Owner).Member.RemoveMember(t.Context(), connect.NewRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: org.ID, UserId: org.Admin}))
 	if fault.Fired() != 1 || !rejoined.Load() {
 		t.Fatalf("faults fired = %d, rejoined = %v, want 1 and true", fault.Fired(), rejoined.Load())
@@ -255,7 +255,7 @@ func TestRemoveMemberRejoinBeforeLookup(t *testing.T) {
 func TestRemoveMemberOtherAttemptCannotConfirm(t *testing.T) {
 	t.Parallel()
 	const marker = "remove-member-other-attempt"
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	var env *testenv.Env
 	var org testenv.Org
 	var hooked atomic.Bool
@@ -274,7 +274,7 @@ func TestRemoveMemberOtherAttemptCannotConfirm(t *testing.T) {
 	env = testenv.New(t, testenv.WithCommitFault(t, fault), testenv.WithQueryTracer(t, hook), calls.extension())
 	installRemovalTrigger(t, env, marker)
 	org = env.NewOrg("alice")
-	fault.Arm(dbtest.CommitFaultDropBeforeCommit)
+	fault.Arm(dbfixture.CommitFaultDropBeforeCommit)
 	_, err := env.User(org.Owner).Member.RemoveMember(t.Context(), connect.NewRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: org.ID, UserId: org.Admin}))
 	if fault.Fired() != 1 || !hooked.Load() {
 		t.Fatalf("faults fired = %d, lookup ran = %v, want 1 and true", fault.Fired(), hooked.Load())
@@ -294,7 +294,7 @@ func TestRemoveMemberOtherAttemptCannotConfirm(t *testing.T) {
 func TestRemoveMemberLookupFailureKeepsError(t *testing.T) {
 	t.Parallel()
 	const marker = "remove-member-lookup-failure"
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	var broke atomic.Bool
 	var calls membershipEndCalls
 	hook := transferQueryHook{match: removalLookupSQL, fn: func(ctx context.Context, conn *pgx.Conn) {
@@ -304,7 +304,7 @@ func TestRemoveMemberLookupFailureKeepsError(t *testing.T) {
 	env := testenv.New(t, testenv.WithCommitFault(t, fault), testenv.WithQueryTracer(t, hook), calls.extension())
 	installRemovalTrigger(t, env, marker)
 	f := newRemovalFixture(t, env, false)
-	fault.Arm(dbtest.CommitFaultLoseReply)
+	fault.Arm(dbfixture.CommitFaultLoseReply)
 	err := f.remove(t.Context(), env)
 	if fault.Fired() != 1 || !broke.Load() {
 		t.Fatalf("faults fired = %d, lookup broken = %v, want 1 and true", fault.Fired(), broke.Load())
@@ -326,7 +326,7 @@ func TestRemoveMemberRecoveryWaitsForInFlightCommit(t *testing.T) {
 	t.Parallel()
 	const marker = "remove-member-in-flight"
 	const lockKey = 4403
-	fault := dbtest.NewCommitFault(marker)
+	fault := dbfixture.NewCommitFault(marker)
 	var env *testenv.Env
 	var release func()
 	var waiting atomic.Bool
@@ -383,7 +383,7 @@ func TestRemoveMemberRecoveryWaitsForInFlightCommit(t *testing.T) {
 		}
 	}()
 
-	fault.Arm(dbtest.CommitFaultDropAfterSend)
+	fault.Arm(dbfixture.CommitFaultDropAfterSend)
 	err = f.remove(ctx, env)
 	if fault.Fired() != 1 || !waiting.Load() {
 		t.Fatalf("faults fired = %d, lookup started = %v, want 1 and true", fault.Fired(), waiting.Load())

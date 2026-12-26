@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
-package dbtest
+package dbfixture
 
 import (
 	"context"
@@ -24,6 +24,10 @@ import (
 )
 
 const faultTestMarker = "commit-fault-test-marker"
+
+// faultFixture gives the fault tests an empty database; they create their own
+// tables. It borrows the URL of accounts-api, as the migratelock tests do.
+var faultFixture = Fixture{EnvVar: "ACCOUNTS_TEST_DATABASE_URL", NamePrefix: "commitfault_test_"}
 
 // TestCommitFault checks that the fault disrupts only the next marked COMMIT
 // on the URL that the test environment configures and on a TLS connection. The
@@ -51,7 +55,7 @@ func TestCommitFault(t *testing.T) {
 // passes through a fault.
 func commitFaultFixture(t *testing.T) (*pgxpool.Config, *pgxpool.Pool) {
 	t.Helper()
-	cfg, err := pgxpool.ParseConfig(NewURL(t))
+	cfg, err := pgxpool.ParseConfig(faultFixture.NewEmptyURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -11,8 +11,8 @@ import (
 	"connectrpc.com/connect"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
@@ -28,7 +28,7 @@ type uncertainRemovalFixture struct {
 	env   *testenv.Env
 	wired layers.Layers
 	fake  *ownsandfake.Fake
-	fault *dbtest.CommitFault
+	fault *dbfixture.CommitFault
 	org   testenv.Org
 	osOrg string
 }
@@ -37,7 +37,7 @@ func newUncertainRemovalFixture(t *testing.T) *uncertainRemovalFixture {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	t.Cleanup(cancel)
-	f := &uncertainRemovalFixture{t: t, ctx: ctx, fake: ownsandfake.New(), fault: dbtest.NewCommitFault(unlinkCommitMarker)}
+	f := &uncertainRemovalFixture{t: t, ctx: ctx, fake: ownsandfake.New(), fault: dbfixture.NewCommitFault(unlinkCommitMarker)}
 	f.env = testenv.New(t, testenv.WithCommitFault(t, f.fault), testenv.WithLayers(f.fake, &f.wired))
 	// The notice marks the transaction that deletes the link for the fault.
 	for _, stmt := range []string{
@@ -89,7 +89,7 @@ func (f *uncertainRemovalFixture) linkRows() int {
 // fails, the link is durably gone and the cached client must not survive.
 func TestUnlinkEvictsOwnSandClientAfterLostCommitReply(t *testing.T) {
 	f := newUncertainRemovalFixture(t)
-	f.fault.Arm(dbtest.CommitFaultLoseReply)
+	f.fault.Arm(dbfixture.CommitFaultLoseReply)
 	if err := f.unlink(); err == nil {
 		t.Fatal("unlink with a lost COMMIT reply succeeded, want an error")
 	}
@@ -109,7 +109,7 @@ func TestUnlinkEvictsOwnSandClientAfterLostCommitReply(t *testing.T) {
 func TestUnlinkKeepsOwnSandClientAfterRollback(t *testing.T) {
 	f := newUncertainRemovalFixture(t)
 	before, _ := f.wired.Links.CachedRevisionForTest(f.org.ID)
-	f.fault.Arm(dbtest.CommitFaultDropBeforeCommit)
+	f.fault.Arm(dbfixture.CommitFaultDropBeforeCommit)
 	if err := f.unlink(); err == nil {
 		t.Fatal("unlink with a dropped COMMIT succeeded, want an error")
 	}

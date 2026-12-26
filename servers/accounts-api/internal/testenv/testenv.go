@@ -34,6 +34,7 @@ import (
 	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 	"github.com/delinoio/mono/servers/accounts-api/internal/polar"
 	"github.com/delinoio/mono/servers/accounts-api/internal/polar/polartest"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 )
 
 // Polar configuration of the test server.
@@ -130,14 +131,14 @@ type Option func(*options)
 
 type options struct {
 	minPoolConns int
-	commitFault  *dbtest.CommitFault
+	commitFault  *dbfixture.CommitFault
 }
 
 // WithCommitFault routes the connections of the application pool, which the
 // handlers and the billing service use, through fault, which can lose the
 // reply of a COMMIT. The application gets its own pool on the same database;
 // Env.DB keeps the unmodified pool for reads and setup.
-func WithCommitFault(fault *dbtest.CommitFault) Option {
+func WithCommitFault(fault *dbfixture.CommitFault) Option {
 	return func(o *options) { o.commitFault = fault }
 }
 

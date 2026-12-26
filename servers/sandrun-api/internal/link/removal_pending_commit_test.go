@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/internal/dbfixture"
 )
 
 const unlinkCommitGate = "hashtext('ownsand-unlink-commit-gate')"
@@ -60,7 +60,7 @@ func startHeldUnlink(f *uncertainRemovalFixture, rollback bool) *heldUnlink {
 	// Cleanups run in reverse order: unlock before the connection returns.
 	f.t.Cleanup(h.release)
 
-	f.fault.Arm(dbtest.CommitFaultDropAfterSend)
+	f.fault.Arm(dbfixture.CommitFaultDropAfterSend)
 	go func() { h.done <- f.unlink() }()
 	return h
 }
