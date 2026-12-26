@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/crc32"
 	"io"
@@ -17,7 +18,7 @@ import (
 
 func TestEncryptedRotation(t *testing.T) {
 	key := bytes.Repeat([]byte{1}, 32)
-	c, err := Seal(key, "w", "id", "private-value", "")
+	c, err := Seal(key, "w", "id", "", "private-value", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +31,7 @@ func TestEncryptedRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	if value, err := Resolve(ctx, key, "w", "id", loaded); err != nil || value != "private-value" {
+	if value, err := Resolve(ctx, key, "w", "id", "", loaded); err != nil || value != "private-value" {
 		t.Fatal("reload failed")
 	}
 	for _, bad := range []struct {
@@ -39,29 +40,34 @@ func TestEncryptedRotation(t *testing.T) {
 	}{
 		{key, "w2", "id"}, {key, "w", "id2"}, {key[:16], "w", "id"}, {make([]byte, 32), "w", "id"},
 	} {
-		if value, err := Resolve(ctx, bad.key, bad.workspace, bad.id, c); err != ErrUnavailable || value != "" {
+		if value, err := Resolve(ctx, bad.key, bad.workspace, bad.id, "", c); err != ErrUnavailable || value != "" {
 			t.Fatal("unbound credential")
 		}
 	}
 	for _, bad := range [][2]string{{"", ""}, {"value", "ref"}, {"secret\nvalue", ""}, {" value", ""}} {
-		if _, err := Seal(key, "w", "id", bad[0], bad[1]); err != ErrInvalid {
+		if _, err := Seal(key, "w", "id", "", bad[0], bad[1]); err != ErrInvalid {
 			t.Fatal("accepted invalid input")
 		}
 	}
 	for _, value := range []string{"private-value", "replacement"} {
-		next, err := Seal(key, "w", "id", value, "")
+		next, err := Seal(key, "w", "id", "", value, "")
 		if err != nil || bytes.Equal(c.Ciphertext, next.Ciphertext) {
 			t.Fatal("rotation reused ciphertext")
 		}
-		if got, err := Resolve(ctx, key, "w", "id", next); got != value || err != nil {
+		if got, err := Resolve(ctx, key, "w", "id", "", next); got != value || err != nil {
 			t.Fatal("failed to resolve replacement")
 		}
 	}
 	loaded.Ciphertext[0] ^= 1
-	if value, err := Resolve(ctx, key, "w", "id", loaded); err != ErrUnavailable || value != "" {
+	if value, err := Resolve(ctx, key, "w", "id", "", loaded); err != ErrUnavailable || value != "" {
 		t.Fatal("tamper accepted")
 	}
 }
+
+const (
+	testOrigin  = "https://provider.test"
+	testBaseURL = testOrigin + "/v1"
+)
 
 type roundTrip func(*http.Request) (*http.Response, error)
 
@@ -109,8 +115,9 @@ func TestResolveAndDeliver(t *testing.T) {
 		t.Run(string(tc.store.Backend), func(t *testing.T) {
 			read := tc.store
 			read.Workspace, read.Ref, read.Purpose, read.Secret, read.TokenEnv = "w", "read", provider, "source", "STORE_TEST_TOKEN"
+			read.Origin = testOrigin
 			write := read
-			write.Ref, write.Purpose, write.Secret = "write", delivery, "target"
+			write.Ref, write.Purpose, write.Secret, write.Origin = "write", delivery, "target", ""
 			configure(t, read, write)
 			if ValidateDelivery("w", "write") != nil || ValidateDelivery("other", "write") != ErrInvalid || ValidateDelivery("w", "read") != ErrInvalid {
 				t.Fatal("delivery preflight did not enforce binding")
@@ -171,21 +178,21 @@ func TestResolveAndDeliver(t *testing.T) {
 				return response(200, tc.writeBody), nil
 			})
 			key := make([]byte, 32)
-			c, err := Seal(key, "w", "id", "", "read")
+			c, err := Seal(key, "w", "id", testBaseURL, "", "read")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Seal(key, "other", "id", "", "read"); err != ErrInvalid {
+			if _, err := Seal(key, "other", "id", testBaseURL, "", "read"); err != ErrInvalid {
 				t.Fatal("cross-workspace read")
 			}
-			if _, err := Seal(key, "w", "id", "", "write"); err != ErrInvalid {
+			if _, err := Seal(key, "w", "id", testBaseURL, "", "write"); err != ErrInvalid {
 				t.Fatal("read delivery reference")
 			}
 			if err := Deliver(t.Context(), "w", "read", "replacement"); err != ErrDelivery {
 				t.Fatal("write provider reference")
 			}
 			for _, expected = range []string{"before", "after"} {
-				if value, err := Resolve(t.Context(), key, "w", "id", c); err != nil || value != expected {
+				if value, err := Resolve(t.Context(), key, "w", "id", testBaseURL, c); err != nil || value != expected {
 					t.Fatalf("refresh failed: %v", err)
 				}
 			}
@@ -197,10 +204,10 @@ func TestResolveAndDeliver(t *testing.T) {
 }
 
 func TestFailedRefreshHasNoFallback(t *testing.T) {
-	s := store{Workspace: "w", Ref: "read", Purpose: provider, Backend: infisical, Project: "proj", Environment: "prod", Endpoint: "https://store.test", Secret: "source", TokenEnv: "STORE_TEST_TOKEN"}
+	s := store{Workspace: "w", Ref: "read", Purpose: provider, Origin: testOrigin, Backend: infisical, Project: "proj", Environment: "prod", Endpoint: "https://store.test", Secret: "source", TokenEnv: "STORE_TEST_TOKEN"}
 	configure(t, s)
 	key := make([]byte, 32)
-	c, err := Seal(key, "w", "id", "", "read")
+	c, err := Seal(key, "w", "id", testBaseURL, "", "read")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +239,7 @@ func TestFailedRefreshHasNoFallback(t *testing.T) {
 	now := time.Unix(100, 0)
 	var status Status
 	for i := 0; i < 6; i++ {
-		value, err := Resolve(t.Context(), key, "w", "id", c)
+		value, err := Resolve(t.Context(), key, "w", "id", testBaseURL, c)
 		status.Record(now.Add(time.Duration(i)*time.Second), err)
 		if i == 0 {
 			if err != nil || value != "private" || !status.Verified {
@@ -251,7 +258,7 @@ func TestFailedRefreshHasNoFallback(t *testing.T) {
 	if err := Deliver(t.Context(), "w", "read", "token"); err != ErrDelivery || calls != 7 {
 		t.Fatal("pending approval counted as success")
 	}
-	if value, err := Resolve(t.Context(), key, "w", "id", c); value != "" || err != ErrUnavailable {
+	if value, err := Resolve(t.Context(), key, "w", "id", testBaseURL, c); value != "" || err != ErrUnavailable {
 		t.Fatal("deleted binding still resolves")
 	}
 	configure(t, s, s)
@@ -262,6 +269,92 @@ func TestFailedRefreshHasNoFallback(t *testing.T) {
 	configure(t, s)
 	if err := Deliver(t.Context(), "w", "read", "token"); err != ErrDelivery {
 		t.Fatal("unencrypted delivery accepted")
+	}
+}
+
+func TestProviderOriginBinding(t *testing.T) {
+	approved := store{Workspace: "w", Ref: "read", Purpose: provider, Origin: testOrigin, Backend: infisical, Project: "proj", Environment: "prod", Endpoint: "https://store.test", Secret: "source", TokenEnv: "STORE_TEST_TOKEN"}
+	configure(t, approved)
+	lookups := 0
+	fakeStore(t, func(*http.Request) (*http.Response, error) {
+		lookups++
+		return response(200, `{"secret":{"secretKey":"source","secretValue":"private"}}`), nil
+	})
+	key := make([]byte, 32)
+	c, err := Seal(key, "w", "id", testBaseURL, "", "read")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, destination := range []string{testOrigin, testOrigin + "/other/path", "HTTPS://Provider.TEST/v1"} {
+		if value, err := Resolve(t.Context(), key, "w", "id", destination, c); err != nil || value != "private" {
+			t.Fatalf("%s: approved origin refused: %v", destination, err)
+		}
+	}
+
+	lookups = 0
+	refused := func(want error, destination string) {
+		t.Helper()
+		if _, err := Seal(key, "w", "id", destination, "", "read"); !errors.Is(err, want) {
+			t.Errorf("%q: bound with %v", destination, err)
+		}
+		value, err := Resolve(t.Context(), key, "w", "id", destination, c)
+		if value != "" || !errors.Is(err, ErrUnavailable) || !errors.Is(err, want) {
+			t.Errorf("%q: resolved with %v", destination, err)
+		}
+	}
+	for _, destination := range []string{
+		"", "provider.test", "http://provider.test/v1", "https://other.test/v1",
+		"https://provider.test.other.test", "https://api.provider.test", "https://provider.test:8443",
+		"https://provider.test:443", "https://provider.test@other.test",
+	} {
+		refused(ErrOriginMismatch, destination)
+	}
+	// U+212A folds to k, so a comparison without the ASCII check would accept it.
+	kelvin := approved
+	kelvin.Origin = "https://k.test"
+	configure(t, kelvin)
+	refused(ErrOriginMismatch, "https://\u212a.test")
+
+	// A binding from a release without Origin needs a new approval. The sealed
+	// credential works again after it.
+	legacy := approved
+	legacy.Origin = ""
+	configure(t, legacy)
+	refused(ErrOriginMissing, testBaseURL)
+	if lookups != 0 {
+		t.Fatalf("a refused reference read the store %d times", lookups)
+	}
+	configure(t, approved)
+	if value, err := Resolve(t.Context(), key, "w", "id", testBaseURL, c); err != nil || value != "private" {
+		t.Fatalf("approved binding: %v", err)
+	}
+
+	// A legacy provider entry does not disable the other entries.
+	other := approved
+	other.Ref = "other"
+	write := legacy
+	write.Ref, write.Purpose = "write", delivery
+	configure(t, legacy, other, write)
+	if _, err := Seal(key, "w", "id", testBaseURL, "", "other"); err != nil {
+		t.Fatal("legacy entry disabled another provider entry:", err)
+	}
+	if err := ValidateDelivery("w", "write"); err != nil {
+		t.Fatal("legacy entry disabled delivery:", err)
+	}
+
+	for origin, valid := range map[string]bool{
+		"http://localhost:8000": true, "http://127.0.0.1:8000": true, "http://[::1]:8000": true,
+		"https://provider.test:8443": true,
+		"http://provider.test":       false, "https://provider.test/": false, "https://provider.test/v1": false,
+		"https://user@provider.test": false, "provider.test": false, "ftp://provider.test": false,
+	} {
+		s := approved
+		s.Origin = origin
+		configure(t, s)
+		_, err := Seal(key, "w", "id", origin, "", "read")
+		if valid && err != nil || !valid && err != ErrInvalid {
+			t.Errorf("origin %q: %v", origin, err)
+		}
 	}
 }
 

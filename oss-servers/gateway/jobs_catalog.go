@@ -276,7 +276,7 @@ func (g *gateway) syncProviderModels(ctx context.Context) (bool, error) {
 	var token string
 	var refreshErr error
 	if job.key != "" {
-		token, refreshErr = secrets.Resolve(ctx, g.key, job.workspace, job.key, job.credential.Value)
+		token, refreshErr = secrets.Resolve(ctx, g.key, job.workspace, job.key, job.target.BaseURL, job.credential.Value)
 	}
 	resolved := time.Now().UTC()
 	var updates []catalog.Update

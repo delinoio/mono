@@ -46,6 +46,7 @@
     "Workspace": "<workspace-id>",
     "Ref": "team-inference",
     "Purpose": "provider",
+    "Origin": "https://api.openai.com",
     "Backend": "vault",
     "Endpoint": "https://vault.example.org",
     "Mount": "kv",
@@ -61,6 +62,7 @@
 | `Workspace` | 항목을 사용할 수 있는 워크스페이스의 ID입니다.                                                                                                                                                |
 | `Ref`       | 항목 이름입니다. 워크스페이스 내에서 고유해야 합니다.                                                                                                                                         |
 | `Purpose`   | `provider`: 게이트웨이가 [제공업체 키](/ko/guide/gateway/providers#secret-reference)를 읽습니다. `delivery`: 게이트웨이가 [교체된 가상 키](/ko/guide/gateway/virtual-keys#schedule)를 씁니다. |
+| `Origin`    | `provider`에는 필수입니다. 키를 받을 수 있는 제공업체 출처이며, 예를 들면 `https://api.openai.com`입니다. [승인된 출처](#secret-origin)를 참고하세요.                                         |
 | `Backend`   | `vault`, `infisical`, `aws`, `google` 또는 `azure`입니다.                                                                                                                                     |
 | `Secret`    | 저장소에 있는 시크릿의 이름 또는 경로입니다.                                                                                                                                                  |
 | `TokenEnv`  | 저장소의 토큰이 들어 있는 환경 변수의 이름입니다. `aws`에서만 선택 사항이며, 이 경우 토큰은 세션 토큰입니다.                                                                                  |
@@ -76,6 +78,14 @@
 - 게이트웨이는 토큰을 그대로 사용하며 갱신하지 않습니다. 토큰의 유효 기간이 짧으면 다른 프로세스가 새 토큰을 제공하고 게이트웨이를 다시 시작해야 합니다.
 - `provider`에는 읽기만 가능한 ID를 사용하고, `delivery`에는 쓰기만 가능한 별도의 ID를 사용하세요.
 - 항목 하나라도 잘못되면 모든 항목을 사용할 수 없습니다. 서버는 정상적으로 시작되지만 참조를 사용할 때마다 실패합니다.
+
+### 승인된 출처 {#secret-origin}
+
+`provider` 항목은 해당 키를 받을 수 있는 제공업체 출처 하나를 지정합니다. `Origin`에는 제공업체 기본 URL의 스킴, 호스트, 포트(있는 경우)를 경로 없이 설정합니다. 기본 URL이 `https://api.openai.com/v1`이면 출처는 `https://api.openai.com`입니다. 포트는 기본 URL에 적혀 있을 때만 적습니다. 일반 HTTP는 `localhost` 또는 루프백 주소에만 사용할 수 있습니다.
+
+참조는 해당 출처의 제공업체에만 사용할 수 있습니다. 게이트웨이는 키를 저장할 때 출처를 확인하고, 저장소를 읽기 전에 다시 확인합니다. `delivery` 항목은 `Origin`을 사용하지 않습니다.
+
+`Origin`이 없는 릴리스에서 업그레이드하는 경우, 모든 `provider` 항목에 이 필드를 추가하고 게이트웨이를 다시 시작하세요. 그때까지 게이트웨이는 시크릿을 읽지 않습니다. 키를 다시 저장할 필요는 없습니다.
 
 ## 웹훅 대상 {#webhooks}
 

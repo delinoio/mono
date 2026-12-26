@@ -46,6 +46,7 @@ La passerelle exporte uniquement les traces, et seulement si l’une de ces vari
     "Workspace": "<workspace-id>",
     "Ref": "team-inference",
     "Purpose": "provider",
+    "Origin": "https://api.openai.com",
     "Backend": "vault",
     "Endpoint": "https://vault.example.org",
     "Mount": "kv",
@@ -61,6 +62,7 @@ La passerelle exporte uniquement les traces, et seulement si l’une de ces vari
 | `Workspace` | Identifiant de l’espace de travail qui peut utiliser l’entrée.                                                                                                                                                   |
 | `Ref`       | Nom de l’entrée. Il est unique dans l’espace de travail.                                                                                                                                                         |
 | `Purpose`   | `provider` : la passerelle lit une [clé de fournisseur](/fr/guide/gateway/providers#secret-reference). `delivery` : la passerelle écrit une [clé virtuelle renouvelée](/fr/guide/gateway/virtual-keys#schedule). |
+| `Origin`    | Obligatoire pour `provider` : l’origine du fournisseur qui peut recevoir la clé, par exemple `https://api.openai.com`. Consultez [Origines approuvées](#secret-origin).                                          |
 | `Backend`   | `vault`, `infisical`, `aws`, `google` ou `azure`.                                                                                                                                                                |
 | `Secret`    | Nom ou chemin du secret dans le coffre.                                                                                                                                                                          |
 | `TokenEnv`  | Nom de la variable d’environnement qui contient le jeton du coffre. Ce champ est facultatif uniquement pour `aws`, où le jeton est celui de la session.                                                          |
@@ -76,6 +78,14 @@ La passerelle exporte uniquement les traces, et seulement si l’une de ces vari
 - La passerelle utilise le jeton tel quel et ne le renouvelle pas. Si le jeton a une durée de vie courte, un autre processus doit en fournir un nouveau et redémarrer la passerelle.
 - Utilisez une identité disposant uniquement de droits de lecture pour `provider` et une autre disposant uniquement de droits d’écriture pour `delivery`.
 - Une seule entrée incorrecte rend toutes les entrées inutilisables. Le serveur démarre tout de même, mais chaque utilisation d’une référence échoue.
+
+### Origines approuvées {#secret-origin}
+
+Une entrée `provider` désigne la seule origine de fournisseur qui peut recevoir sa clé. Définissez `Origin` avec le schéma, l’hôte et le port éventuel de l’URL de base du fournisseur, sans chemin. Pour l’URL de base `https://api.openai.com/v1`, l’origine est `https://api.openai.com`. N’indiquez le port que si l’URL de base le précise. Le protocole HTTP non chiffré n’est valide que pour `localhost` ou une adresse de bouclage.
+
+Vous ne pouvez utiliser la référence que pour un fournisseur de cette origine. La passerelle vérifie l’origine lorsque vous enregistrez la clé, puis de nouveau avant de lire le coffre. Une entrée `delivery` n’utilise pas `Origin`.
+
+Si vous effectuez la mise à niveau depuis une version sans `Origin`, ajoutez ce champ à chaque entrée `provider` et redémarrez la passerelle. Jusque-là, la passerelle ne lit pas le secret. Vous n’avez pas besoin d’enregistrer à nouveau la clé.
 
 ## Destinations des webhooks {#webhooks}
 

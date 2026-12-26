@@ -154,6 +154,7 @@ Use a separate binding for each workspace and purpose. For example, the followin
     "Workspace": "workspace-id",
     "Ref": "team-inference",
     "Purpose": "provider",
+    "Origin": "https://api.openai.com",
     "Backend": "vault",
     "Endpoint": "https://vault.example.org",
     "Mount": "kv",
@@ -167,6 +168,10 @@ Use a separate binding for each workspace and purpose. For example, the followin
 For `pnpm dev` and `pnpm exec turbo run dev:gateway`, export credentials under names beginning with `STORE_` and reference those names in `TokenEnv`, `AccessKeyEnv` and `SecretKeyEnv`. Only the gateway development tasks receive this prefix. When running the binary directly, you can choose other environment variable names.
 
 Each entry needs `Workspace`, unique local `Ref`, `Purpose` (`provider` for reads or `delivery` for writes), `Backend` and store-local `Secret`. Set `TokenEnv` except for AWS without a session token. Additional fields depend on the backend.
+
+An entry with the purpose `provider` also needs `Origin`. It approves the one provider origin that can receive the secret: the scheme, host and any port of the provider's base URL, without a path. For the base URL `https://api.openai.com/v1`, set `Origin` to `https://api.openai.com`. Write the port only if the base URL writes it. Plain HTTP is valid only for `localhost` or a loopback address. `credential.set` and `account.connect` refuse the reference for a provider on another origin, and the gateway checks the origin again before each read of the store. A `delivery` entry does not use `Origin`.
+
+Upgrading from a release without `Origin`: check each `provider` entry and add the origin that you approve for it on every replica, then restart the replica. Until then, the gateway does not read that secret, and requests with its credentials fail or use another route of the alias. The log message `provider secret reference refused` names the workspace, the credential and the reason. You do not need to save the credential again.
 
 | Backend     | Required settings                                                                        |
 | ----------- | ---------------------------------------------------------------------------------------- |

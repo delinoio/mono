@@ -2,8 +2,10 @@
 
 // Package secrets binds provider credentials to a workspace and key ID.
 // A reference names an operator-approved destination, never a client-specified
-// endpoint or environment variable. Each dispatch reads the current value.
-// No decrypted value is persisted or used as a fallback after a failed refresh.
+// endpoint or environment variable. A provider reference also has an approved
+// provider origin, and its secret goes to no other origin. Each dispatch reads
+// the current value. No decrypted value is persisted or used as a fallback
+// after a failed refresh.
 package secrets
 
 import (
@@ -12,6 +14,8 @@ import (
 	"crypto/cipher"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode"
@@ -22,6 +26,10 @@ var (
 	ErrInvalid     = errors.New("invalid credential or secret binding")
 	ErrUnavailable = errors.New("credential refresh failed")
 	ErrDelivery    = errors.New("secret delivery not confirmed")
+	// ErrOriginMissing and ErrOriginMismatch report a provider reference that
+	// its binding does not permit for the origin of the destination.
+	ErrOriginMissing  = errors.New("secret reference has no approved origin")
+	ErrOriginMismatch = errors.New("secret reference does not approve this origin")
 )
 
 // Credential belongs in encrypted storage. Only return Status to API clients.
@@ -80,14 +88,20 @@ func validValue(value string) bool {
 
 // Seal encrypts exactly one of plaintext and ref. Rotation creates a new
 // credential for the same ID. The caller swaps the two in one transaction.
-func Seal(key []byte, workspace, id, plaintext, ref string) (Credential, error) {
+// destination is the base URL of the provider. A ref is accepted only if its
+// binding approves the origin of that URL.
+func Seal(key []byte, workspace, id, destination, plaintext, ref string) (Credential, error) {
 	aead, aad, err := binding(key, workspace, id)
 	if err != nil || (plaintext == "") == (ref == "") {
 		return Credential{}, ErrInvalid
 	}
 	if ref != "" {
-		if _, err := lookup(workspace, ref, provider); err != nil {
+		store, err := lookup(workspace, ref, provider)
+		if err != nil {
 			return Credential{}, ErrInvalid
+		}
+		if err := store.approves(destination); err != nil {
+			return Credential{}, err
 		}
 	} else if !validValue(plaintext) {
 		return Credential{}, ErrInvalid
@@ -98,7 +112,9 @@ func Seal(key []byte, workspace, id, plaintext, ref string) (Credential, error) 
 
 // Resolve must run outside the transaction. Callers exclude the route on
 // error, including on timeouts, configuration changes and missing bindings.
-func Resolve(ctx context.Context, key []byte, workspace, id string, c Credential) (string, error) {
+// destination is the URL that receives the returned value. The binding of a
+// reference is checked again, before the store is read.
+func Resolve(ctx context.Context, key []byte, workspace, id, destination string, c Credential) (string, error) {
 	aead, aad, err := binding(key, workspace, id)
 	if err != nil || ctx.Err() != nil {
 		return "", ErrUnavailable
@@ -115,6 +131,12 @@ func Resolve(ctx context.Context, key []byte, workspace, id string, c Credential
 		store, err := lookup(workspace, m.Ref, provider)
 		if err != nil {
 			return "", ErrUnavailable
+		}
+		if err := store.approves(destination); err != nil {
+			// The operator needs this to find an entry to approve. Never log the
+			// reference or the destination.
+			slog.WarnContext(ctx, "provider secret reference refused", "workspace", workspace, "credential", id, "reason", err)
+			return "", fmt.Errorf("%w: %w", ErrUnavailable, err)
 		}
 		m.Value, err = store.exchange(ctx, "")
 		if err != nil {
