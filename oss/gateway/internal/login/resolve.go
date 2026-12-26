@@ -116,7 +116,7 @@ func (c *Connection) load(ctx context.Context, kind Kind) error {
 	if err != nil {
 		return err
 	}
-	x, err := s.read()
+	x, err := s.readUnlocked(ctx)
 	if err != nil {
 		return err
 	}

@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/zalando/go-keyring"
+
+	"github.com/delinoio/mono/internal/atomicfile"
 )
 
 const (
@@ -130,9 +132,29 @@ func Open() (*Store, error) {
 // Path is the index file, for a notice to the user.
 func (s *Store) Path() string { return filepath.Join(s.dir, indexName) }
 
+// read reads the index. The caller holds the lock.
 func (s *Store) read() (index, error) {
-	x := index{Version: indexVersion, Logins: map[string]record{}}
+	return s.decode(os.ReadFile(s.Path()))
+}
+
+// readUnlocked reads the index without the lock, so that a command does not
+// wait for the token refresh of another process. When a writer replaces the
+// file at this moment, it waits for that writer and reads under the lock.
+func (s *Store) readUnlocked(ctx context.Context) (index, error) {
 	raw, err := os.ReadFile(s.Path())
+	if !s.replacing(err) {
+		return s.decode(raw, err)
+	}
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return index{}, err
+	}
+	defer unlock()
+	return s.read()
+}
+
+func (s *Store) decode(raw []byte, err error) (index, error) {
+	x := index{Version: indexVersion, Logins: map[string]record{}}
 	if errors.Is(err, os.ErrNotExist) {
 		return x, nil
 	}
@@ -147,6 +169,10 @@ func (s *Store) read() (index, error) {
 	return x, nil
 }
 
+// replaceWait bounds the retries of a replacement that an open reader blocks on
+// Windows.
+const replaceWait = 2 * time.Second
+
 // write replaces the index atomically. The caller holds the lock.
 func (s *Store) write(x index) error {
 	failed := errors.New("cannot write the saved logins in " + s.dir)
@@ -154,18 +180,10 @@ func (s *Store) write(x index) error {
 	if err != nil {
 		return failed
 	}
-	// CreateTemp restricts the file to its owner before it holds a secret.
-	f, err := os.CreateTemp(s.dir, indexName+".*")
-	if err != nil {
-		return failed
-	}
-	_, err = f.Write(raw)
-	err = errors.Join(err, f.Sync(), f.Close())
-	if err == nil {
-		err = os.Rename(f.Name(), s.Path())
-	}
-	if err != nil {
-		_ = os.Remove(f.Name())
+	// The mode restricts the file to its owner before it holds a secret. A
+	// command that reads the file must not lose a rotated refresh token, so the
+	// replacement waits for it.
+	if atomicfile.WriteFile(s.Path(), raw, atomicfile.Options{Perm: 0o600, Sync: true, ReplaceRetryTimeout: replaceWait}) != nil {
 		return failed
 	}
 	return nil
@@ -337,7 +355,7 @@ type Removal struct {
 // Remove revokes a saved login and then deletes it. An empty URL selects the
 // default server. The lock stays held, so no refresh can restore the login.
 func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(context.Context, Login, Secret) error) (Removal, error) {
-	if _, err := os.Stat(s.Path()); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(s.Path()); errors.Is(err, os.ErrNotExist) && !s.replacing(err) {
 		return Removal{}, ErrNotSaved
 	}
 	unlock, err := s.lock(ctx)
