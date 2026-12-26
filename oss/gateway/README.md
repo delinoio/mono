@@ -48,7 +48,7 @@ docker run --rm --network none -u "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
   "ghcr.io/delinoio/mono/delino-gateway:v$version" init delino-gateway
 ```
 
-See the [command reference](cmd/delino-gateway/README.md#create-a-docker-compose-installation) for the options and the [operator guide](OPERATIONS.md#docker-compose-installation) for upgrades and backups.
+See the [command reference](../../cmds/delino-gateway/README.md#create-a-docker-compose-installation) for the options and the [operator guide](OPERATIONS.md#docker-compose-installation) for upgrades and backups.
 
 ## Start a local installation
 
@@ -145,15 +145,15 @@ delino-gateway setup claude-code --model coding --issue-key --dry-run
 delino-gateway setup claude-code --model coding --issue-key
 ```
 
-The command edits only your user-level configuration and keeps the other settings and a backup. It stores the key in a separate private file. To restore the previous settings, run `delino-gateway setup claude-code --undo`. Check [what each client needs](OPERATIONS.md#coding-agents) and the [options](cmd/delino-gateway/README.md#connect-a-coding-agent), for example for Gateway Cloud.
+The command edits only your user-level configuration and keeps the other settings and a backup. It stores the key in a separate private file. To restore the previous settings, run `delino-gateway setup claude-code --undo`. Check [what each client needs](OPERATIONS.md#coding-agents) and the [options](../../cmds/delino-gateway/README.md#connect-a-coding-agent), for example for Gateway Cloud.
 
 ## Let an AI agent operate the gateway
 
-`delino-gateway mcp install claude-code` registers an MCP server that shows an AI agent your accounts, usage and problems. Add `--allow manage` to let it connect accounts and issue client keys with your approval. The agent never sees a provider key. See [the command reference](cmd/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway).
+`delino-gateway mcp install claude-code` registers an MCP server that shows an AI agent your accounts, usage and problems. Add `--allow manage` to let it connect accounts and issue client keys with your approval. The agent never sees a provider key. See [the command reference](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway).
 
 ## Contributing
 
-See the [CLI guide](cmd/delino-gateway/README.md) and [Linux release instructions](packaging/README.md).
+See the [CLI guide](../../cmds/delino-gateway/README.md) and [Linux release instructions](packaging/README.md).
 
 For the source checkout, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run the gateway and workspace tests before submitting changes.
 
