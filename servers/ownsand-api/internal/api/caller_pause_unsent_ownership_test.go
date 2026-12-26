@@ -95,8 +95,18 @@ func reconnectPausedAgent(t *testing.T, f *lateFixture, id string, fence bool) {
 	replacement.Connect()
 	replacement.WaitFor("state report ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateAck().GetStateReport() != nil })
 	f.agent = replacement
-	// The agent reports a newer revision than the reconnect baseline.
-	f.agent.SendUpdate(f.agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0))
+	// The agent reports a newer revision than its reconnect report. Wait for
+	// the acknowledgement: the channel handles messages in order, so an update
+	// that a test leaves in flight can wait for a sandbox row that the test
+	// holds, in front of a later fence answer. The stored revision cannot show
+	// this, because the replacement agent keeps the epoch of the device and
+	// restarts its counter, so the earlier agent can have stored the same one.
+	updated := f.agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
+	f.agent.SendUpdate(updated)
+	replacement.WaitFor("sandbox update ack", func(e *ownsandv1.AgentEnvelope) bool {
+		ack := e.GetStateAck().GetSandboxUpdate()
+		return ack.GetSandboxId() == id && ack.GetRevision().GetCounter() == updated.GetRevision().GetCounter()
+	})
 }
 
 // TestCallerPauseUnsentMarkerKeepsBillingOwnershipAndResumes strands a marker
@@ -178,13 +188,6 @@ func TestCallerPauseUnsentFenceAnswerDuringRetirementKeepsBillingOwnership(t *te
 	marker := strandUnsentCallerPause(t, f, id)
 	dropPauseCleanupFault(t, f)
 	reconnectPausedAgent(t, f, id, true)
-	// The reported revision must be stored before the row is held, or the
-	// state update would wait for the row in place of the fence answer.
-	reported := f.agent.Sandbox(id).GetRevision().GetCounter()
-	testenv.Eventually(t, "state update applied", func() bool {
-		var stored uint64
-		return f.env.DB.Pool.QueryRow(t.Context(), "SELECT revision_counter FROM sandboxes WHERE sandbox_id = $1", id).Scan(&stored) == nil && stored == reported
-	})
 	setOrgPhase(t, f.env, f.org, billing.PhaseAllowed)
 
 	holder, err := f.env.DB.Pool.Begin(t.Context())
