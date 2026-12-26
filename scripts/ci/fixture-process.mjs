@@ -1,59 +1,91 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // POSIX fixture commands run in a group owned by a dedicated Node process.
-import { execFileSync, fork, spawn } from "node:child_process";
+import { execFileSync, fork, spawn, spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { finished } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
+// Lists every process by PID with its parent, group and start time. The start
+// time tells a process apart from a later one that got the same PID. Returns
+// undefined when `ps` cannot list.
+function listProcesses() {
+  const probe = spawnSync("ps", ["-A", "-o", "pid=,ppid=,pgid=,lstart="], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 2_000,
+  });
+  if (probe.error || probe.status !== 0) return undefined;
+  const processes = new Map();
+  for (const line of probe.stdout.split("\n")) {
+    const [pid, ppid, pgid, ...started] = line.trim().split(/\s+/);
+    if (started.length === 0) continue;
+    processes.set(Number(pid), {
+      ppid: Number(ppid),
+      pgid: Number(pgid),
+      started: started.join(" "),
+    });
+  }
+  // The listing process itself has exited.
+  processes.delete(probe.pid);
+  return processes;
+}
+
 // A descendant can leave the owner's group. GNU timeout does so with setpgid,
 // and its group keeps the captured pipes open after the group kill. Kill those
 // descendants and their groups first; the owner's own group is killed after.
-function killForeignDescendants() {
-  let table;
-  try {
-    table = execFileSync("ps", ["-A", "-o", "pid=,ppid=,pgid="], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2_000,
-    });
-  } catch {
-    // Without a process table the owner group kill is the only teardown.
-    return;
-  }
+// Tests replace the parameters to simulate processes.
+export function killForeignDescendants({
+  root = process.pid,
+  list = listProcesses,
+  kill = (target, signal) => process.kill(target, signal),
+} = {}) {
+  const listed = list();
+  // Without a process table the owner group kill is the only teardown.
+  if (!listed) return;
 
   const children = new Map();
-  const groups = new Map();
-  for (const line of table.split("\n")) {
-    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
-    if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
-    groups.set(pid, pgid);
+  for (const [pid, { ppid }] of listed)
     children.set(ppid, [...(children.get(ppid) ?? []), pid]);
-  }
 
-  const ownGroup = groups.get(process.pid);
+  const ownGroup = listed.get(root)?.pgid;
   const descendants = [];
-  for (const queue = [process.pid]; queue.length > 0;) {
+  for (const queue = [root]; queue.length > 0;) {
     for (const child of children.get(queue.shift()) ?? []) {
       descendants.push(child);
       queue.push(child);
     }
   }
 
-  const foreignGroups = new Set(
-    descendants
-      .map((pid) => groups.get(pid))
-      .filter((pgid) => pgid > 1 && pgid !== ownGroup),
-  );
-  const targets = [...[...foreignGroups].map((pgid) => -pgid), ...descendants];
-  for (const target of targets) {
+  // The listing proves ownership only for the time it was taken. A target can
+  // exit and its number can go to an unrelated process or group, so list again
+  // before each signal. A change between that listing and the signal stays
+  // possible, because POSIX has no atomic check and signal by number.
+  const isSameProcess = (current, pid) =>
+    current.get(pid)?.started === listed.get(pid).started;
+  const signalIfOwned = (target, isOwned) => {
+    const current = list();
+    if (!current || !isOwned(current)) return;
     try {
-      process.kill(target, "SIGKILL");
+      kill(target, "SIGKILL");
     } catch {
-      // The target exited after the snapshot.
+      // The target exited after the listing.
     }
+  };
+
+  const groups = Map.groupBy(descendants, (pid) => listed.get(pid).pgid);
+  for (const [pgid, members] of groups) {
+    if (pgid <= 1 || pgid === ownGroup) continue;
+    // A group stays the fixture's while a listed descendant is its member.
+    signalIfOwned(-pgid, (current) =>
+      members.some(
+        (pid) => isSameProcess(current, pid) && current.get(pid).pgid === pgid,
+      ),
+    );
   }
+  for (const pid of descendants)
+    signalIfOwned(pid, (current) => isSameProcess(current, pid));
 }
 
 // Whether the group of a lost owner still has a running member. A zombie holds
