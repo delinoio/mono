@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/delinoio/mono/oss/gateway/internal/login"
+	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
 	"github.com/zalando/go-keyring"
 )
 

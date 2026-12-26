@@ -46,6 +46,7 @@ func newTestClient(t *testing.T, cred string) (*Client, *sandruntest.Server, str
 }
 
 func TestNewValidatesOptions(t *testing.T) {
+	t.Parallel()
 	for _, base := range []string{"ftp://x", "https://x/path", "https://x?q", "https://u@x", "https://x#f"} {
 		if _, err := New(Options{BaseURL: base, APIKey: "k"}); err == nil {
 			t.Errorf("New(%q) accepted an invalid origin", base)
@@ -67,6 +68,7 @@ func TestNewValidatesOptions(t *testing.T) {
 }
 
 func TestTokenSourceAndErrorMapping(t *testing.T) {
+	t.Parallel()
 	srv := sandruntest.New()
 	defer srv.Close()
 	calls := 0
@@ -126,6 +128,7 @@ func TestTokenSourceAndErrorMapping(t *testing.T) {
 }
 
 func TestAPIKeyOnlyOnDevSessionService(t *testing.T) {
+	t.Parallel()
 	c, srv, org := newTestClient(t, sandruntest.DefaultAPIKey)
 	ctx := context.Background()
 	_, err := c.Organizations().GetOrganization(ctx, connect.NewRequest(&sandrunv1.GetOrganizationRequest{OrganizationId: org}))
@@ -141,6 +144,7 @@ func TestAPIKeyOnlyOnDevSessionService(t *testing.T) {
 }
 
 func TestIssuedPersonalAPIKey(t *testing.T) {
+	t.Parallel()
 	admin, srv, org := newTestClient(t, "")
 	ctx := t.Context()
 	issue := func(expiresAt *timestamppb.Timestamp) (*Client, string) {
@@ -237,6 +241,7 @@ func TestIssuedPersonalAPIKey(t *testing.T) {
 }
 
 func TestPagination(t *testing.T) {
+	t.Parallel()
 	c, srv, first := newTestClient(t, "")
 	wantIDs := []string{first}
 	for i := range 119 {
@@ -274,6 +279,7 @@ func TestPagination(t *testing.T) {
 }
 
 func TestPaginationConcurrentNilRequest(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	tokenCounts := make(map[string]int)
 	handler := connect.NewUnaryHandler(sandrunv1connect.OrganizationServiceListOrganizationsProcedure,
@@ -338,6 +344,7 @@ func TestPaginationConcurrentNilRequest(t *testing.T) {
 }
 
 func TestFakePageSizeValidation(t *testing.T) {
+	t.Parallel()
 	c, srv, _ := newTestClient(t, "")
 	for i := range 200 {
 		srv.AddOrganization(fmt.Sprintf("org-%d", i))
@@ -390,6 +397,7 @@ func TestFakePageSizeValidation(t *testing.T) {
 }
 
 func TestPaginationRepeatedStartingToken(t *testing.T) {
+	t.Parallel()
 	const loopError = "sandrun: the server returned the page token of an earlier page again"
 	const pageSize = 10
 	for _, tc := range []struct {
@@ -508,6 +516,7 @@ func TestPaginationRepeatedStartingToken(t *testing.T) {
 }
 
 func TestWatchQueueReconnects(t *testing.T) {
+	t.Parallel()
 	const timeout = 5 * time.Second
 	c, srv, org := newTestClient(t, "")
 	srv.AddRequest(&sandrunv1.Request{RequestId: "r1", OrganizationId: org, State: sandrunv1.RequestState_REQUEST_STATE_QUEUED})
@@ -727,6 +736,7 @@ func (h watchReconnectLogHandler) Handle(ctx context.Context, record slog.Record
 }
 
 func TestBackoffBounds(t *testing.T) {
+	t.Parallel()
 	const initial = time.Second
 	const capped = 30 * time.Second
 	b := backoff{min: initial, max: capped}
@@ -754,6 +764,7 @@ func TestBackoffBounds(t *testing.T) {
 }
 
 func TestWaitDevSession(t *testing.T) {
+	t.Parallel()
 	c, srv, org := newTestClient(t, "")
 	prof := srv.AddDevSessionProfile(org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
 	srv.NewSessionState = sandrunv1.RequestState_REQUEST_STATE_QUEUED
@@ -800,6 +811,7 @@ func (s waitDevSessionClientStub) GetDevSession(ctx context.Context, _ *connect.
 }
 
 func TestWaitDevSessionDeadline(t *testing.T) {
+	t.Parallel()
 	const (
 		sessionID = "session"
 		queued    = sandrunv1.RequestState_REQUEST_STATE_QUEUED
@@ -857,6 +869,7 @@ func TestWaitDevSessionDeadline(t *testing.T) {
 // TestPauseAndResumeDevSession pauses and resumes a dev session with a personal
 // API key, and waits through the queue of the resume.
 func TestPauseAndResumeDevSession(t *testing.T) {
+	t.Parallel()
 	c, srv, org := newTestClient(t, sandruntest.DefaultAPIKey)
 	srv.PauseSettleAfterGets = 2
 	prof := srv.AddDevSessionProfile(org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())

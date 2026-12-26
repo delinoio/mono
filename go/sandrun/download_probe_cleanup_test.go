@@ -57,7 +57,7 @@ func reserveCaseAlias(t *testing.T, dest string) {
 	t.Cleanup(held.release)
 }
 
-func TestDownloadReportsProbeRemovalFailureAsWarning(t *testing.T) {
+func TestDownloadReportsProbeRemovalFailureAsWarning(t *testing.T) { //nolint:paralleltest // Not parallel: replaces removeProbeDir.
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())
@@ -107,7 +107,7 @@ func TestDownloadReportsProbeRemovalFailureAsWarning(t *testing.T) {
 	}
 }
 
-func TestDownloadHasNoProbeWarningWhenRemovalSucceeds(t *testing.T) {
+func TestDownloadHasNoProbeWarningWhenRemovalSucceeds(t *testing.T) { //nolint:paralleltest // Not parallel: replaces removeProbeDir.
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())
@@ -142,7 +142,7 @@ func TestDownloadHasNoProbeWarningWhenRemovalSucceeds(t *testing.T) {
 	}
 }
 
-func TestDownloadKeepsOriginalErrorWhenProbeRemovalFails(t *testing.T) {
+func TestDownloadKeepsOriginalErrorWhenProbeRemovalFails(t *testing.T) { //nolint:paralleltest // Not parallel: replaces removeProbeDir.
 	needPOSIX(t)
 	c, srv, org := newTestClient(t, "")
 	ds := newSession(t, c, srv, org, posixGuestOS())

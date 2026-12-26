@@ -8,8 +8,8 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/delinoio/mono/oss/gateway/internal/connect"
-	"github.com/delinoio/mono/oss/gateway/internal/login"
+	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
+	"github.com/delinoio/mono/cmds/delino-gateway/internal/login"
 )
 
 // manager runs management actions for a command that needs several of them. It

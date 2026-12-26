@@ -2,7 +2,7 @@
 
 ## Scope
 
-The operator command lives in `oss/gateway/cmd/delino-gateway/`.
+The operator command lives in `cmds/delino-gateway/`.
 
 ## Runtime and Language
 
@@ -28,7 +28,7 @@ Use `DELINO_GATEWAY_CLOUD_TOKEN` only for Cloud. Cloud defaults to the resource 
 
 ### Own upstream accounts
 
-`account connect SERVICE --name NAME --pool POOL` is the single step to add an upstream account of the caller. It resolves the server with `login.Resolve` and works the same for an installation and, with `--cloud`, for Gateway Cloud. `oss/gateway/internal/connect` owns the steps, so that other client surfaces reuse them.
+`account connect SERVICE --name NAME --pool POOL` is the single step to add an upstream account of the caller. It resolves the server with `login.Resolve` and works the same for an installation and, with `--cloud`, for Gateway Cloud. `cmds/delino-gateway/internal/connect` owns the steps, so that other client surfaces reuse them.
 
 - Read the key from `DELINO_GATEWAY_PROVIDER_KEY`, standard input, a terminal prompt without echo, the local page or the OpenRouter sign-in. Never accept it as an argument, print it, log it or write it to disk. Send it in exactly one `account.connect` or `credential.set` call. Never repeat an unknown option or a bad line, because a person can paste the key in the wrong place.
 - Require an explicit statement of the person that the account is their own and that the provider's terms allow the use. Accept `--own-account`, the answer in a terminal or the check box on the local page. Never set it for the person. `reconnect` keeps the recorded statement. It sends a new one only for `--own-account` or the check box on the local page.
@@ -45,7 +45,7 @@ The OpenRouter sign-in follows its [documented PKCE flow](https://openrouter.ai/
 
 ### MCP server
 
-`mcp [--allow read|configure|manage]` serves one MCP client on the standard streams for an installation or, with `--cloud`, for Gateway Cloud. Standard output carries only the protocol. `oss/gateway/internal/mcpserver` uses the MCP Go SDK and calls only management actions with the login of the person. A missing login is an error of each tool call and does not stop the server.
+`mcp [--allow read|configure|manage]` serves one MCP client on the standard streams for an installation or, with `--cloud`, for Gateway Cloud. Standard output carries only the protocol. `cmds/delino-gateway/internal/mcpserver` uses the MCP Go SDK and calls only management actions with the login of the person. A missing login is an error of each tool call and does not stop the server.
 
 - Offer tasks and not one tool for each action. `describe_action` and `run_action` cover the rest.
 - `read` is the default level. `configure` adds settings that a person can change back. `manage` adds accounts, keys, providers and deletion. Do not list a tool outside the level. An action that writes needs `manage` unless the server lists it as reversible, so that a new action is not reachable by accident. A document or a rollback that changes a provider needs `manage`, because the address of a provider decides where its key goes.
@@ -64,7 +64,7 @@ The OpenRouter sign-in follows its [documented PKCE flow](https://openrouter.ai/
 
 Saving a login is opt-in. `login EMAIL --save`, `cloud login --save` and, for a service token on stdin, `login --token --save` and `cloud login --token --save` keep a login for later commands. `--token` accepts only a `dgsa_` token, never as an argument. Before it stores a login, the command identifies the account with `identity.list`. It stores nothing when the server rejects the token or when the account cannot see the selected workspace, and then revokes the new session. The result shows the server, account, workspace, expiry and storage. No command prints a saved token.
 
-`oss/gateway/internal/login` resolves the server, token and workspace of every command through `login.Resolve`. Use it for each new client command. The order is flag, environment variable, saved login, built-in default:
+`cmds/delino-gateway/internal/login` resolves the server, token and workspace of every command through `login.Resolve`. Use it for each new client command. The order is flag, environment variable, saved login, built-in default:
 
 - `DELINO_GATEWAY_TOKEN` and `DELINO_GATEWAY_CLOUD_TOKEN` win over a saved login. A token from the environment never uses the server or the workspace of a saved login.
 - A saved login matches its kind (installation or Cloud), its exact canonical server URL with the path and, for Cloud, its API resource. A command for another server gets no saved token.

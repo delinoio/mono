@@ -20,6 +20,7 @@ import (
 // archive and keep the destination. A case-sensitive volume keeps both
 // entries. The test records which of the two the volume does.
 func TestDownloadDirectoryFileAliasCollision(t *testing.T) {
+	t.Parallel()
 	const dirName, fileName, anchor = "Logs", "logs", "anchor.txt"
 	parent := t.TempDir()
 	probe := filepath.Join(parent, "probe")
@@ -186,7 +187,7 @@ func checkDirectoryAfterOmittedSymlink(t *testing.T, dest string, result *Downlo
 // creation with the extractor hook on a volume that the publisher treats as
 // aliasing. The symlink that precedes the directory is omitted with a warning,
 // so no collision exists and the directory publishes, on every host.
-func TestDownloadDirectoryFileAliasSymlinkUnavailable(t *testing.T) {
+func TestDownloadDirectoryFileAliasSymlinkUnavailable(t *testing.T) { //nolint:paralleltest // Not parallel: replaces probeDistinctNames.
 	const dirName, fileName, anchor = "Logs", "logs", "anchor.txt"
 	original := probeDistinctNames
 	probeDistinctNames = func(string) (bool, *probeCleanupFailure) { return false, nil }

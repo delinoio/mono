@@ -189,11 +189,11 @@ test("documentation, test-only and non-deployed changes need nothing", () => {
 
 test("the self-hosted release covers the whole Gateway", () => {
   const gateway = {
-    dir: "oss/gateway/cmd/delino-gateway",
+    dir: "cmds/delino-gateway",
     name: "delino-gateway",
   };
   for (const path of [
-    "oss/gateway/cmd/delino-gateway/main.go",
+    "cmds/delino-gateway/main.go",
     "oss/gateway/packaging/Dockerfile",
     "oss/gateway/console/src/main.tsx",
     "protos/delino/gateway/v1/management.pb.go",

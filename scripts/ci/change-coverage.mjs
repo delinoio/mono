@@ -89,7 +89,7 @@ export function coverageProblems({
 }) {
   const roots = packages.flatMap((pkg) => {
     // The Gateway command releases the entire self-hosted project.
-    if (pkg.dir === "oss/gateway/cmd/delino-gateway")
+    if (pkg.dir === "cmds/delino-gateway")
       return gatewaySourceDirs.map((dir) => ({ ...pkg, dir }));
     // The BYOA command releases the Go code of its project. The npm packages
     // and the Rust crate in the same directory are not part of it.

@@ -19,8 +19,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/delinoio/mono/cmds/delino-gateway/internal/connect"
 	gateway "github.com/delinoio/mono/oss/gateway"
-	"github.com/delinoio/mono/oss/gateway/internal/connect"
 	"github.com/delinoio/mono/oss/gateway/plans"
 	"github.com/delinoio/mono/oss/gateway/schema"
 	"golang.org/x/term"

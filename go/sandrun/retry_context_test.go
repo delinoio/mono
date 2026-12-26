@@ -42,6 +42,7 @@ func (c *endingContext) Err() error {
 }
 
 func TestWaitDevSessionRetryClassification(t *testing.T) {
+	t.Parallel()
 	queued := &sandrunv1.DevSession{DevSessionId: "session", State: sandrunv1.RequestState_REQUEST_STATE_QUEUED}
 	running := &sandrunv1.DevSession{DevSessionId: "session", State: sandrunv1.RequestState_REQUEST_STATE_RUNNING}
 	unavailable := connect.NewError(connect.CodeUnavailable, errors.New("unavailable"))
@@ -120,6 +121,7 @@ func (s watchQueueClientStub) WatchQueue(context.Context, *connect.Request[sandr
 }
 
 func TestWatchQueueRetryClassification(t *testing.T) {
+	t.Parallel()
 	// A plain stream error is transient while the caller is active.
 	transientErr := errors.New("stream broke")
 	denied := connect.NewError(connect.CodePermissionDenied, errors.New("denied"))

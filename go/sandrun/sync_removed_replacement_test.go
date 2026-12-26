@@ -18,6 +18,7 @@ import (
 )
 
 func TestSplitAbandonedReplacements(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		osys         sandrunv1.GuestOs
@@ -62,6 +63,7 @@ func TestSplitAbandonedReplacements(t *testing.T) {
 // replaces it with a directory, fails the manifest write, removes the local
 // path and retries.
 func TestSyncRemovedPathAfterFailedDirectoryReplacement(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, guestOS := range []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS} {
 		t.Run(guestOS.String(), func(t *testing.T) {
@@ -200,6 +202,7 @@ func testRemovedDirectoryReplacement(t *testing.T, guestOS sandrunv1.GuestOs, ch
 // TestSyncRemovedPathWithUnappliedReplacement retries when a failed sync saved
 // the pending list but did not apply, so the guest still holds the file.
 func TestSyncRemovedPathWithUnappliedReplacement(t *testing.T) {
+	t.Parallel()
 	needPOSIX(t)
 	for _, guestOS := range []sandrunv1.GuestOs{sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS} {
 		t.Run(guestOS.String(), func(t *testing.T) {

@@ -68,7 +68,7 @@ Run `delino-gateway version` to identify the binary. Use `delino-gateway bootstr
 
 `DELINO_GATEWAY_URL` defaults to `http://127.0.0.1:8080`. Use an HTTPS URL for remote installations. `DELINO_GATEWAY_TOKEN` supplies the management bearer token. `DELINO_GATEWAY_WORKSPACE` selects the workspace for scoped actions. The flags `--url` and `--workspace` override the corresponding environment variables.
 
-Add `--save` to `login` to [keep the login](cmd/delino-gateway/README.md#sign-in) in the OS keychain or in a private file. Use `delino-gateway login --token --save` for a service token on standard input, `delino-gateway whoami` to check the login and `delino-gateway logout` to revoke and delete it. The environment variables win over a saved login.
+Add `--save` to `login` to [keep the login](../../cmds/delino-gateway/README.md#sign-in) in the OS keychain or in a private file. Use `delino-gateway login --token --save` for a service token on standard input, `delino-gateway whoami` to check the login and `delino-gateway logout` to revoke and delete it. The environment variables win over a saved login.
 
 Direct clients use Connect JSON over `POST /delino.gateway.v1.ManagementService/Execute`. Set `Content-Type: application/json`, `Connect-Protocol-Version: 1` and `Authorization: Bearer <management token>` for authenticated calls. The request contains an action name, workspace ID and JSON object encoded as a string. Generated clients can set the `operation` enum in place of `action`. Set only one selector. Keep each Connect message within the 16 MiB gateway request limit.
 
@@ -228,7 +228,7 @@ You need the `manage_keys` permission for `account.connect` and `pool.set`, `man
    delino-gateway account connect opencode-go --name go-1 --pool plans --open
    ```
 
-   On a computer without a terminal session, for example when an AI agent runs the command, a one-time local page asks for the key. The agent does not see it. The [command reference](cmd/delino-gateway/README.md#connect-your-own-ai-accounts) describes the other ways, the import of several accounts and the OpenRouter sign-in.
+   On a computer without a terminal session, for example when an AI agent runs the command, a one-time local page asks for the key. The agent does not see it. The [command reference](../../cmds/delino-gateway/README.md#connect-your-own-ai-accounts) describes the other ways, the import of several accounts and the OpenRouter sign-in.
 
    A program can also call `account.connect` directly:
 
@@ -341,7 +341,7 @@ Files and video bytes stay with the provider. Keep the authorized workspace, key
 
 ### Coding agents
 
-`delino-gateway setup` configures Claude Code, Codex and OpenCode for an alias. See the [command reference](cmd/delino-gateway/README.md#connect-a-coding-agent). Prepare the alias and the workspace first.
+`delino-gateway setup` configures Claude Code, Codex and OpenCode for an alias. See the [command reference](../../cmds/delino-gateway/README.md#connect-a-coding-agent). Prepare the alias and the workspace first.
 
 | Client      | Operation                                                      | Notes                                                                                                                                                                                  |
 | ----------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -358,7 +358,7 @@ Files and video bytes stay with the provider. Keep the authorized workspace, key
 
 An AI agent can operate the gateway for you in three ways:
 
-- The [MCP server](cmd/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway) `delino-gateway mcp` offers tasks, such as finding out why requests fail or connecting an account. Register it with `delino-gateway mcp install CLIENT`. `--allow read` is the default.
+- The [MCP server](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway) `delino-gateway mcp` offers tasks, such as finding out why requests fail or connecting an account. Register it with `delino-gateway mcp install CLIENT`. `--allow read` is the default.
 - The agent skill from `delino-gateway skill install CLIENT` describes the usual procedures and what always needs you.
 - [`action.describe`](#discover-actions-and-correct-inputs) returns the schema of every management action for other programs.
 

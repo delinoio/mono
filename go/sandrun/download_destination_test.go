@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestDownloadResolvesLocalDestination(t *testing.T) {
+func TestDownloadResolvesLocalDestination(t *testing.T) { //nolint:paralleltest // Not parallel: changes the working directory.
 	needPOSIX(t)
 	c, server, org := newTestClient(t, "")
 	session := newSession(t, c, server, org, posixGuestOS())
@@ -75,6 +75,7 @@ func TestDownloadResolvesLocalDestination(t *testing.T) {
 }
 
 func TestDownloadArchiveRootEntry(t *testing.T) {
+	t.Parallel()
 	for _, existing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "absent", true: "existing"}[existing], func(t *testing.T) {
 			file := &tar.Header{Name: "./file.txt", Typeflag: tar.TypeReg, Mode: 0o644, Size: 1}

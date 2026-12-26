@@ -24,6 +24,13 @@ import (
 var platforms = []string{"amd64", "arm64"}
 var versionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$`)
 
+// The source directories of the release archive: every repository package that
+// the command or the console compiles.
+var sources = []string{
+	"cmds/delino-gateway", "oss/gateway", "protos/delino/gateway",
+	"internal/atomicfile", "internal/logto", "packages/delino-i18n",
+}
+
 type candidate struct {
 	Version, Revision string
 	Archives          map[string]string
@@ -83,10 +90,9 @@ func build(version, out string) error {
 		return err
 	}
 	// Untracked files and local secrets must never reach Go embed or the Docker context.
-	tree, err := command("", "", "git", "archive", rev, "--", "go.mod", "go.sum",
-		"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches",
-		"oss/gateway", "protos/delino/gateway",
-		"internal/logto", "packages/delino-i18n")
+	args := append([]string{"archive", rev, "--", "go.mod", "go.sum",
+		"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches"}, sources...)
+	tree, err := command("", "", "git", args...)
 	if err != nil {
 		return err
 	}
@@ -122,7 +128,7 @@ func build(version, out string) error {
 	c := candidate{version, rev, map[string]string{}}
 	for _, arch := range platforms {
 		name := c.name(arch)
-		if _, err = command(src, arch, "go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags=timetzdata,gateway_console", "-ldflags=-X main.version="+version, "-o", "delino-gateway", "./oss/gateway/cmd/delino-gateway"); err != nil {
+		if _, err = command(src, arch, "go", "build", "-mod=readonly", "-buildvcs=false", "-trimpath", "-tags=timetzdata,gateway_console", "-ldflags=-X main.version="+version, "-o", "delino-gateway", "./cmds/delino-gateway"); err != nil {
 			return err
 		}
 		notices, err := licenses(src, arch)
@@ -195,7 +201,7 @@ func checksum(path string) (string, error) {
 // Read the license files for the actual packages selected for each target.
 // Collect nested notices too, e.g. third-party code vendored by the Go runtime.
 func licenses(src, arch string) ([]byte, error) {
-	data, err := command(src, arch, "go", "list", "-mod=readonly", "-tags=timetzdata,gateway_console", "-deps", "-json=Dir,Module,Standard", "./oss/gateway/cmd/delino-gateway")
+	data, err := command(src, arch, "go", "list", "-mod=readonly", "-tags=timetzdata,gateway_console", "-deps", "-json=Dir,Module,Standard", "./cmds/delino-gateway")
 	if err != nil {
 		return nil, err
 	}

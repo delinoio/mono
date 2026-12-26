@@ -107,7 +107,7 @@ const binaryName = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 // Commands of independent open source projects, which stay in their project
 // directory instead of `cmds/`. `require_binaries` in release-binaries.sh has
 // the same list.
-const ossReleaseDirs = ["oss/gateway/cmd/delino-gateway", "oss/byoa/cmd/byoa"];
+const ossReleaseDirs = ["oss/byoa/cmd/byoa"];
 
 // GitHub must preserve license asset names so they match SHA256SUMS.
 const licenseAssetName = /^[A-Za-z0-9_+@-]+(?:\.[A-Za-z0-9_+@-]+)*$/;
@@ -271,7 +271,7 @@ function binaryFields(name, deploy, dir) {
   // The Gateway packager owns the archive layout and builds both images
   // from the same console. Never fall back to a CLI-only Go build.
   if (
-    dir === "oss/gateway/cmd/delino-gateway" &&
+    dir === "cmds/delino-gateway" &&
     (name !== "delino-gateway" ||
       deploy.binary !== name ||
       platforms.length !== 2 ||
@@ -1251,7 +1251,7 @@ export function main({
         `has_npm_packages=${result.npmPackages.length > 0}`,
         `delidev_version=${result.nativeApps[0]?.version ?? ""}`,
         `delidev_google_play=${result.nativeApps[0]?.googlePlay ?? false}`,
-        `gateway_version=${result.binaries.find((d) => d.dir === "oss/gateway/cmd/delino-gateway")?.version ?? ""}`,
+        `gateway_version=${result.binaries.find((d) => d.dir === "cmds/delino-gateway")?.version ?? ""}`,
         // The macOS build job runs only for a cgo platform, and the macOS
         // signing job only for a darwin platform.
         `has_cgo_binaries=${result.binaries.some((d) => d.cgoPlatforms.length > 0)}`,

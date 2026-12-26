@@ -20,6 +20,7 @@ import (
 // the caller's absolute deadline, even when the context has not reported the
 // expiry yet. A timely dispatch and a running handler keep their semantics.
 func TestWatchQueueDiscardsDispatchAtDeadline(t *testing.T) {
+	t.Parallel()
 	handlerErr := errors.New("handler stopped")
 	snapshot := &sandrunv1.WatchQueueResponse{
 		Event: &sandrunv1.WatchQueueResponse_SnapshotComplete{SnapshotComplete: &sandrunv1.WatchQueueSnapshotComplete{}},

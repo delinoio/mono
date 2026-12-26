@@ -595,6 +595,8 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
+  cmds/delino-gateway: {}
+
   cmds/ownsand: {}
 
   cmds/ownsand-agent: {}
@@ -691,8 +693,6 @@ importers:
       typescript:
         specifier: 6.0.3
         version: 6.0.3
-
-  oss/gateway/cmd/delino-gateway: {}
 
   oss/gateway/console:
     dependencies:

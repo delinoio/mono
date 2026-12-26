@@ -23,10 +23,12 @@ import (
 )
 
 func TestSyncLockMissingExitStatus(t *testing.T) {
+	t.Parallel()
 	testSyncMissingExitStatus(t, opLock)
 }
 
 func TestSyncApplyMissingExitStatus(t *testing.T) {
+	t.Parallel()
 	testSyncMissingExitStatus(t, opApply)
 }
 

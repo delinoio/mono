@@ -36,7 +36,7 @@ func failExtraction(t *testing.T) (restore func()) {
 // TestSyncReportsExtractionFailureAfterPrune checks that a failure after a
 // successful prune is not reported as retained guest data, while data that
 // blocks the prune keeps that diagnostic.
-func TestSyncReportsExtractionFailureAfterPrune(t *testing.T) {
+func TestSyncReportsExtractionFailureAfterPrune(t *testing.T) { //nolint:paralleltest // Not parallel: replaces a guest script.
 	needPOSIX(t)
 	const (
 		tracked = "tracked"

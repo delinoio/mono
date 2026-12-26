@@ -17,7 +17,7 @@ delino-gateway cloud login --save
 delino-gateway cloud whoami
 ```
 
-The CLI stores the login in the OS keychain or, without one, in a [private file](cmd/delino-gateway/README.md#sign-in). It saves your first workspace as the default for `cloud rpc`. Pass `--workspace` to `cloud login --save` or to a command to select another one. If a command reports that the login is no longer valid, sign in again. Run `delino-gateway cloud logout` to revoke and delete the login. `DELINO_GATEWAY_CLOUD_TOKEN` wins over a saved login.
+The CLI stores the login in the OS keychain or, without one, in a [private file](../../cmds/delino-gateway/README.md#sign-in). It saves your first workspace as the default for `cloud rpc`. Pass `--workspace` to `cloud login --save` or to a command to select another one. If a command reports that the login is no longer valid, sign in again. Run `delino-gateway cloud logout` to revoke and delete the login. `DELINO_GATEWAY_CLOUD_TOKEN` wins over a saved login.
 
 To keep the token in the current shell only, run the following examples in Bash with `jq` installed. Disable shell tracing. Follow the prompt in your browser. The command sends the sign-in instructions to stderr and returns the access token on stdout. Capture the token without printing it.
 
@@ -81,7 +81,7 @@ unset issued
 
 Install the OpenAI Python SDK before running this example. For a paid route, follow the [provider setup](README.md#connect-an-authorized-provider) with `cloud rpc` and `--workspace`. Use an approved HTTPS origin and set `RequiresKey` to true. Send your provider credential in the `Secret` field of `credential.set` through stdin. Local secret references are unavailable. Check model prices and limits before issuing keys. Use `cloud rpc usage.get` and `cloud rpc request.list` with the workspace ID to review costs and request IDs.
 
-An AI agent can operate your workspace with the [MCP server](cmd/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway). Run `delino-gateway mcp install claude-code --cloud` after `cloud login --save`. To connect your own subscriptions, run [`delino-gateway account connect SERVICE --name NAME --pool POOL --cloud`](cmd/delino-gateway/README.md#connect-your-own-ai-accounts).
+An AI agent can operate your workspace with the [MCP server](../../cmds/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway). Run `delino-gateway mcp install claude-code --cloud` after `cloud login --save`. To connect your own subscriptions, run [`delino-gateway account connect SERVICE --name NAME --pool POOL --cloud`](../../cmds/delino-gateway/README.md#connect-your-own-ai-accounts).
 
 Run `cloud rpc action.describe` to list the actions with their input schemas. `Available` shows whether the hosted service supports an action. Send `{"Action":"alias.set"}` as input to see one action.
 

@@ -25,6 +25,7 @@ import (
 )
 
 func TestDownloadProgress(t *testing.T) {
+	t.Parallel()
 	const contents = "xxx"
 	archive, err := io.ReadAll(tarOf(t, &tar.Header{Name: "file", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(contents))}))
 	if err != nil {
@@ -108,6 +109,7 @@ func TestDownloadProgress(t *testing.T) {
 }
 
 func TestDownloadReadLimit(t *testing.T) {
+	t.Parallel()
 	const contents = "xxxxxxxxxx"
 	archive, err := io.ReadAll(tarOf(t, &tar.Header{Name: "file", Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(contents))}))
 	if err != nil {
