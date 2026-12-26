@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { resolveChildEnv } from "./dev.mjs";
 
@@ -866,5 +866,158 @@ test(
     // Cleanup and the next phase are unchanged once the group is empty.
     assert.equal(existsSync(serverMarker), true, "the server did not start");
     assert.deepEqual(readdirSync(tmp), [], "the build directory stayed");
+  },
+);
+
+// A `ps` whose listings start to fail once `failFile` exists. The launcher's
+// prerequisite check runs before that, with the real `ps`.
+function fakePsFailingAfter(t) {
+  const dir = mkdtempSync(join(tmpdir(), "sandrun-api-failing-ps-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const realPs = ["/bin/ps", "/usr/bin/ps"].find((file) => existsSync(file));
+  const failFile = join(dir, "fail");
+  writeFileSync(
+    join(dir, "ps"),
+    `#!/bin/sh\nif [ -e "${failFile}" ]; then exit 1; fi\nexec ${realPs} "$@"\n`,
+  );
+  chmodSync(join(dir, "ps"), 0o755);
+  return { psDir: dir, failFile };
+}
+
+// No test can keep a real process group alive through SIGKILL, so this preload
+// replaces the coordinator's group SIGKILL: it either reports success while the
+// group stays in place or fails with EPERM. The supervisors keep the real call.
+function groupKillFault(t, fault) {
+  const dir = mkdtempSync(join(tmpdir(), "sandrun-api-group-kill-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const preload = join(dir, "preload.mjs");
+  const calls = join(dir, "calls");
+  writeFileSync(
+    preload,
+    `import { appendFileSync } from "node:fs";
+if (process.argv[2] === "--coordinate") {
+  const kill = process.kill.bind(process);
+  process.kill = (pid, signal) => {
+    if (pid >= 0 || signal !== "SIGKILL") return kill(pid, signal);
+    appendFileSync(${JSON.stringify(calls)}, "x");
+    if (${JSON.stringify(fault)} === "denied") {
+      throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    }
+    return true;
+  };
+}
+`,
+  );
+  return {
+    nodeOptions: [
+      process.env.NODE_OPTIONS,
+      `--import=${pathToFileURL(preload).href}`,
+    ]
+      .filter(Boolean)
+      .join(" "),
+    calls: () => (existsSync(calls) ? readFileSync(calls, "utf8").length : 0),
+  };
+}
+
+const unconfirmedGroupRecords = (output) =>
+  output
+    .split("\n")
+    .filter((line) =>
+      line.includes('"event":"sandrun_api_dev_group_exit_unconfirmed"'),
+    );
+
+function assertUnconfirmedStop({ output, tmp }, phase) {
+  const records = unconfirmedGroupRecords(output);
+  assert.equal(records.length, 1, output);
+  const record = JSON.parse(records[0]);
+  assert.equal(record.phase, phase);
+  assert.ok(record.processGroupId > 1, output);
+  assert.deepEqual(readdirSync(tmp), [record.buildDir.split("/").pop()]);
+}
+
+test(
+  "a failed ps and an expired fallback wait start no server and keep the build directory",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const { psDir, failFile } = fakePsFailingAfter(t);
+    const fault = groupKillFault(t, "ignored");
+    const markerDir = mkdtempSync(join(tmpdir(), "sandrun-api-server-ran-"));
+    t.after(() => rmSync(markerDir, { recursive: true, force: true }));
+    const serverMarker = join(markerDir, "ran");
+    // The build succeeds, and every later listing fails.
+    const goDir = fakeGo(
+      t,
+      [
+        'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+        `cat > "$out" <<'SERVER'\n#!/bin/sh\n: > "$SERVER_MARKER"\nSERVER`,
+        'chmod 755 "$out"',
+        ': > "$PS_FAIL_FILE"',
+        "exit 0",
+      ].join("\n"),
+    );
+    const started = performance.now();
+    const run = await runLauncher(t, {
+      env: {
+        DATABASE_URL: "postgres://launcher-test",
+        NODE_OPTIONS: fault.nodeOptions,
+        PS_FAIL_FILE: failFile,
+        SERVER_MARKER: serverMarker,
+        PATH: [psDir, goDir, process.env.PATH].join(delimiter),
+      },
+      goDir,
+    });
+    const elapsed = performance.now() - started;
+
+    assert.equal(run.code, 1, run.output);
+    assert.ok(fault.calls() > 1, "the fallback did not repeat its signal");
+    assert.ok(elapsed >= 4_500, `the wait ended early after ${elapsed} ms`);
+    assert.ok(elapsed < CleanupTimeout, `the wait took ${elapsed} ms`);
+    assert.equal(existsSync(serverMarker), false, "the server started");
+    assertUnconfirmedStop(run, "build");
+  },
+);
+
+test(
+  "a failed group signal during server shutdown keeps the build directory",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const { psDir, failFile } = fakePsFailingAfter(t);
+    const fault = groupKillFault(t, "denied");
+    // The server makes later listings fail, then drains on SIGTERM.
+    const goDir = fakeGo(
+      t,
+      [
+        'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+        `cat > "$out" <<'SERVER'\n#!/bin/sh\ntrap 'exit 0' TERM\n: > "$PS_FAIL_FILE"\necho server-ready\nsleep 30 &\nwait\nSERVER`,
+        'chmod 755 "$out"',
+      ].join("\n"),
+    );
+    const tmp = mkdtempSync(join(tmpdir(), "sandrun-api-dev-test-"));
+    const env = {
+      ...process.env,
+      DATABASE_URL: "postgres://launcher-test",
+      NODE_OPTIONS: fault.nodeOptions,
+      PS_FAIL_FILE: failFile,
+      PATH: [psDir, goDir, process.env.PATH].join(delimiter),
+      TMPDIR: tmp,
+    };
+    const run = start(t, env, tmp);
+    const ready = new Promise((resolveReady) => {
+      run.child.stdout.on("data", () => {
+        if (run.output().includes("server-ready")) resolveReady(true);
+      });
+    });
+    assert.equal(
+      await Promise.race([ready, run.closed.then(() => false)]),
+      true,
+      run.output(),
+    );
+    run.child.kill("SIGTERM");
+    const { code } = await run.closed;
+
+    // The failure replaces the stop status 143.
+    assert.equal(code, 1, run.output());
+    assert.ok(fault.calls() > 0, "the group signal was not attempted");
+    assertUnconfirmedStop({ output: run.output(), tmp }, "server");
   },
 );
