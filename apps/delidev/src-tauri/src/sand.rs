@@ -78,6 +78,23 @@ struct Config {
     app_id: String,
 }
 impl Config {
+    fn from_build() -> Option<Self> {
+        // The mobile CLI wrapper forwards the pair under Tauri's prefix.
+        // Use the original names for desktop and direct Cargo builds.
+        if cfg!(mobile)
+            && let (Some(endpoint), Some(app_id)) = (
+                option_env!("TAURI_DELIDEV_LOGTO_ENDPOINT"),
+                option_env!("TAURI_DELIDEV_LOGTO_APP_ID"),
+            )
+        {
+            return Self::new(endpoint, app_id);
+        }
+        Self::new(
+            option_env!("DELIDEV_LOGTO_ENDPOINT")?,
+            option_env!("DELIDEV_LOGTO_APP_ID")?,
+        )
+    }
+
     fn new(endpoint: &str, app_id: &str) -> Option<Self> {
         let tenant = Url::parse(endpoint).ok()?;
         (tenant.scheme() == "https"
@@ -142,10 +159,7 @@ pub struct Sand {
 impl Sand {
     pub fn new(http: Result<HttpClient>) -> Self {
         Self {
-            config: Config::new(
-                option_env!("DELIDEV_LOGTO_ENDPOINT").unwrap_or_default(),
-                option_env!("DELIDEV_LOGTO_APP_ID").unwrap_or_default(),
-            ),
+            config: Config::from_build(),
             http,
             session: Mutex::default(),
             attempt: Mutex::default(),
@@ -232,6 +246,13 @@ impl Sand {
                 )
                 .await;
             let response = match response {
+                // The OS can close the app's connections while the user signs
+                // in through the browser. Keep the same grant and poll
+                // interval.
+                Err(e) if e.code == ErrorCode::Unreachable => {
+                    tracing::warn!(?e.code, "retrying interrupted device authorization poll");
+                    continue;
+                }
                 Err(e) if e.code == ErrorCode::TimedOut => {
                     interval = interval.saturating_mul(2);
                     continue;
@@ -455,6 +476,35 @@ mod tests {
             "https://tenant.test:3000/",
         ] {
             assert!(!config.verify(&Url::parse(url).unwrap()));
+        }
+    }
+
+    #[test]
+    fn resumes_device_authorization_after_a_dropped_connection() {
+        let fixture = Fixture::with_url(|url| {
+            vec![
+                ok(
+                    json!({"verification_uri":url,"user_code":"ABCD","device_code":"device","expires_in":60,"interval":1}),
+                ),
+                // Close the first poll's connection without a response.
+                String::new(),
+                respond(400, &[], r#"{"error":"authorization_pending"}"#),
+                ok(json!({"refresh_token":"granted"})),
+            ]
+        });
+        let sand = sand(&fixture);
+        tauri::async_runtime::block_on(async {
+            let id = Uuid::now_v7();
+            *sand.attempt.lock().await = Some(id);
+            let device = sand.device().await.unwrap();
+            assert_eq!(sand.poll(id, device).await.unwrap(), id);
+            assert_eq!(sand.session.lock().await.as_ref().unwrap().id, id);
+        });
+        let requests = fixture.received();
+        assert_eq!(requests.len(), 4);
+        for poll in &requests[1..] {
+            assert_eq!(poll.line, "POST /oidc/token");
+            assert!(poll.body.contains("device_code=device"));
         }
     }
 
