@@ -205,8 +205,10 @@ func (s sessionAPI) WatchSession(ctx context.Context, r *connect.Request[pb.Watc
 		if err := w.wait(sub.C(), beat.C, heartbeat); err != nil {
 			return rotated(err)
 		}
-		// The next reads see every change that led to the signal, so the lost
-		// changes of the listener need no other handling.
+		// The next reads start at the cursor of this stream, so they see every
+		// change that led to the signal. A lost listener needs no other
+		// handling: the hub signals again once it listens, and the reads then
+		// also see the changes that committed without a notification.
 		sub.Take()
 	}
 }
