@@ -150,7 +150,7 @@ printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v2","
 
 ## 정리
 
-1. 만료되기 전에 세션을 끝내려면 두 번째 터미널에서 세션을 폐기합니다. 콘솔에서는 **로그아웃**을 선택합니다. 세션은 12시간 후에 만료됩니다.
+1. 세션은 12시간 후에 만료됩니다. 그 전에 세션을 끝내려면 콘솔에서 **로그아웃**을 선택하세요. 두 번째 터미널의 세션은 `delino-gateway rpc session.list`와 `session.revoke`로 폐기하세요.
 2. 터미널에서 자격 증명을 삭제합니다.
 
    ```bash
@@ -166,7 +166,7 @@ printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v2","
 
 ## 다음 단계
 
-- [제공업체 및 키](/ko/guide/gateway/providers)에서는 실제 제공업체를 연결합니다.
+- [제공업체 및 키](/ko/guide/gateway/providers)에서는 실제 제공업체를 연결하는 방법을 설명합니다.
 - [애플리케이션 연결](/ko/guide/gateway/applications)에서는 SDK 설정을 살펴봅니다.
-- [코딩 에이전트 연결](/ko/guide/gateway/applications#coding-agents)에서는 Claude Code, Codex 또는 OpenCode를 설정합니다.
-- [정책 및 예산](/ko/guide/gateway/policies)에서는 비용이 발생하기 전에 한도를 설정합니다.
+- [코딩 에이전트 연결](/ko/guide/gateway/applications#coding-agents)에서는 Claude Code, Codex 또는 OpenCode를 설정하는 방법을 설명합니다.
+- [정책 및 예산](/ko/guide/gateway/policies)에서는 비용이 발생하기 전에 한도를 설정하는 방법을 설명합니다.

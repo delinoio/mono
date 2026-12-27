@@ -11,10 +11,7 @@ Necesita una [cuenta de Delino](/es/guide/accounts-billing/account).
 
 ## Usar la consola web {#console}
 
-1. Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente. Los enlaces de productos abren su organización personal. Para trabajar en equipo, seleccione primero la organización del equipo en Delino Console y abra el producto desde allí.
-
-   [Gateway Cloud](https://console.delino.io/products/gateway) → **Vista general**. En Gateway Cloud, un administrador de Gateway crea el primer equipo y espacio de trabajo en **Acceso**.
-
+1. Inicie sesión en [Delino Console](https://console.delino.io). Su organización personal se crea automáticamente. Abra [Gateway Cloud](https://console.delino.io/products/gateway), que muestra **Resumen** en su organización personal. Para trabajar en equipo, seleccione primero la organización del equipo en Delino Console y abra allí Gateway Cloud. Después, un administrador de Gateway crea el primer equipo y espacio de trabajo en **Acceso**.
 2. Añada un proveedor, una clave de proveedor y un alias. Las páginas son las mismas que en la consola de su propia instalación, salvo por las funciones que [Gateway Cloud no ofrece](#differences).
 3. Emita una clave virtual. **Resumen** muestra la URL base para los SDK.
 4. Para usar varias de sus propias suscripciones, abra **Cuentas**. **Modelos** muestra los cambios de precio importantes que esperan su decisión.
@@ -27,7 +24,7 @@ En las siguientes secciones se describe cómo realizar las mismas tareas desde l
 
 ## Preparar la línea de comandos {#before-you-start}
 
-- [Instale el archivo comprimido o la imagen](/es/guide/gateway/installation) de `delino-gateway` versión 0.2.0 o posterior.
+- [Instale el archivo comprimido o la imagen](/es/guide/gateway/installation) de `delino-gateway` versión 0.7.0 o posterior.
 - Solicite al administrador que le dio acceso el endpoint de inicio de sesión y el ID de aplicación de la versión preliminar. El comando no tiene valores predeterminados para estos parámetros.
 - Instale `jq`. Los ejemplos son para Bash.
 
@@ -50,7 +47,7 @@ En las siguientes secciones se describe cómo realizar las mismas tareas desde l
 
 El comando [guarda los datos de inicio de sesión](/es/guide/gateway/cli#saved-login) y su primer espacio de trabajo para los siguientes comandos `cloud`. Renueva el token de acceso automáticamente. Para revocar el acceso y eliminar los datos de inicio de sesión, ejecute `delino-gateway cloud logout`.
 
-`--save` requiere una versión posterior a la 0.3.0. Para conservar el token solo en la terminal actual, use este comando:
+Si prefiere conservar el token solo en la terminal actual, use este comando:
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"

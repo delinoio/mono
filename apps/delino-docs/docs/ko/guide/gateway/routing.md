@@ -69,7 +69,7 @@ Gemini 경로에서는 별칭 이름이 URL의 일부입니다. 이러한 이름
 
 **가격을 알 수 없는 라우트는 작동하지 않습니다.** 게이트웨이는 가격을 모르면 예산을 확인할 수 없으므로 `price_unknown`으로 응답합니다. 많은 제공업체의 가격은 [모델 카탈로그](/ko/guide/gateway/providers#models)에서 제공합니다. 그 밖의 제공업체에는 가격을 설정하거나 라우트를 무료로 표시하세요. 관리자는 [워크스페이스 구성](/ko/guide/gateway/configuration#settings)의 `AllowUnknownPrice`로 알 수 없는 가격을 허용할 수 있습니다.
 
-`Free`와 기능 목록은 직접 입력한 값을 그대로 따릅니다. 제공업체 문서와 대조해 확인하세요.
+게이트웨이는 `Free`와 기능 목록에 입력한 값을 그대로 믿습니다. 제공업체 문서와 대조해 확인하세요.
 
 ### 대용량 입력의 가격 {#price-tiers}
 
@@ -186,7 +186,7 @@ printf '%s\n' '{"Key":"<virtual-key-id>","Model":"coding","Text":"Hello"}' |
 }
 ```
 
-- `Task`는 설정값을 `X-Delino-Gateway-Task` 헤더와 비교합니다.
+- `Task`는 `X-Delino-Gateway-Task` 헤더 값과 비교합니다.
 - `Keywords`는 입력에 단어 중 하나라도 포함되어 있으면 일치합니다. 대소문자를 구분하지 않습니다.
 - `MinComplexity`는 추정 토큰 수로 나타낸 최소 입력 크기이며, 토큰당 4바이트로 계산합니다.
 

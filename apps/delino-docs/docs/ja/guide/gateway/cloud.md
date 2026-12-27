@@ -11,10 +11,7 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 
 ## Web コンソールを使用する {#console}
 
-1. [Delino Console](https://console.delino.io) にログインしてください。個人組織が自動的に作成されます。 製品リンクは個人組織を開きます。チームで作業するには、Delino Console でチームの組織を選択してから、その組織で製品を開いてください。
-
-   [Gateway Cloud](https://console.delino.io/products/gateway) → **概要**. Gateway Cloud の **アクセス** で Gateway 管理者が最初のチームとワークスペースを作成します。
-
+1. [Delino Console](https://console.delino.io) にログインしてください。個人組織が自動的に作成されます。[Gateway Cloud](https://console.delino.io/products/gateway) を開くと、個人組織の**概要**が表示されます。チームで作業するには、先に Delino Console でチームの組織を選択してから、その組織で Gateway Cloud を開いてください。その後、Gateway 管理者が**アクセス**で最初のチームとワークスペースを作成します。
 2. プロバイダー、プロバイダーキー、エイリアスを追加します。各ページは、[Gateway Cloud で利用できない機能](#differences)を除き、自分のインストール環境のコンソールと同じです。
 3. 仮想キーを発行します。**概要**に SDK 用のベース URL が表示されます。
 4. 自分のサブスクリプションを複数使用するには、**アカウント** を開きます。**モデル** には、判断待ちの大きな料金変更が表示されます。
@@ -27,7 +24,7 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 
 ## コマンドの使用準備 {#before-you-start}
 
-- `delino-gateway` バージョン 0.2.0 以降の[アーカイブまたはイメージをインストールします](/ja/guide/gateway/installation)。
+- `delino-gateway` バージョン 0.7.0 以降の[アーカイブまたはイメージをインストールします](/ja/guide/gateway/installation)。
 - アクセス権を付与した管理者から、プレビュー用のログインエンドポイントとアプリケーション ID を取得します。コマンドにはこれらの値のデフォルトがありません。
 - `jq` をインストールします。例では Bash を使用します。
 
@@ -50,7 +47,7 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。2 つ�
 
 コマンドは、以降の `cloud` コマンドで使用するために、[ログイン情報を保存](/ja/guide/gateway/cli#saved-login)し、最初のワークスペースも保存します。アクセストークンは自動的に更新されます。ログイン情報を失効させて削除するには、`delino-gateway cloud logout` を実行します。
 
-`--save` には 0.3.0 より新しいバージョンが必要です。現在のターミナルにのみトークンを保持するには、次のコマンドを使用します。
+代わりに現在のターミナルにのみトークンを保持するには、次のコマンドを使用します。
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"

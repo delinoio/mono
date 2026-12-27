@@ -31,9 +31,14 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 ## Replace a policy
 
-**Warning:** `policy.set` and the console replace the entire policy. A field that you omit is unrestricted afterward. Read the current policy first.
+**Warning:** `policy.set` replaces the entire policy. A field that you omit is unrestricted afterward. Read the current policy first.
 
-In the console, select **Replace policy**. The **Guided** form starts with a budget of USD 1, 60 requests per minute and a concurrency of 5. It does not contain budget windows, token limits per minute or network rules. If the current policy has one of these, use **Advanced JSON** or the CLI.
+In the console, select **Replace policy**. The form starts with the current values of the selected policy and saves only your changes, so the other settings stay as they are. If you clear a field, you remove that limit or restriction.
+
+- The **Guided** form has the budget, the request rate, the concurrency, the request and token caps, and the allowed models and providers. For budget windows, token limits per minute, network rules and other settings, use **Advanced JSON**.
+- The **Content and tool rules (JSON)** field is always empty. Leave it empty to keep the stored rules, or enter `{}` to remove them.
+
+To save, select **Replace the selected policy**, and then select **Replace policy**. In version 0.6.4 and earlier, the form does not read the current policy, and it resets the settings that it does not show.
 
 With the CLI, specify the scope with `Key` or `Customer`. Without either, you replace the workspace policy.
 

@@ -4,7 +4,7 @@ An AI agent such as Claude Code, Codex or OpenCode can operate the gateway for y
 
 This page is about an agent that manages the gateway. To send an agent's model requests through the gateway, [connect the coding agent](/guide/gateway/applications#coding-agents). To limit a single agent execution, use [agent runs](/guide/gateway/agent-runs).
 
-The features on this page require a version later than 0.4.0. They work with your own installation and with [Gateway Cloud](/guide/gateway/cloud).
+The features on this page require version 0.6.0 or later. They work with your own installation and with [Gateway Cloud](/guide/gateway/cloud).
 
 ## Connect the MCP server {#mcp}
 

@@ -31,9 +31,14 @@ printf '%s\n' '{"Key":"<virtual-key-id>"}' |
 
 ## Richtlinie ersetzen
 
-**Warnung:** Sowohl `policy.set` als auch die Konsole ersetzen die gesamte Richtlinie. Für ein Feld, das Sie weglassen, gilt danach keine Einschränkung mehr. Lesen Sie zuerst die aktuelle Richtlinie aus.
+**Warnung:** `policy.set` ersetzt die gesamte Richtlinie. Für ein Feld, das Sie weglassen, gilt danach keine Einschränkung mehr. Lesen Sie zuerst die aktuelle Richtlinie aus.
 
-Wählen Sie in der Konsole **Richtlinie ersetzen**. Das Formular **Geführt** ist mit einem Budget von 1 USD, 60 Anfragen pro Minute und 5 gleichzeitigen Anfragen vorbelegt. Es enthält keine Budgetfenster, Tokenlimits pro Minute oder Netzwerkregeln. Wenn die aktuelle Richtlinie eine dieser Einstellungen enthält, verwenden Sie **Erweitertes JSON** oder die CLI.
+Wählen Sie in der Konsole **Richtlinie ersetzen**. Das Formular ist mit den aktuellen Werten der ausgewählten Richtlinie vorbelegt und speichert nur Ihre Änderungen; die übrigen Einstellungen bleiben erhalten. Wenn Sie ein Feld leeren, entfernen Sie dieses Limit oder diese Einschränkung.
+
+- Das Formular **Geführt** enthält das Budget, die Anfragerate, die Anzahl gleichzeitiger Anfragen, die Obergrenzen für Anfragen und Tokens sowie die erlaubten Modelle und Anbieter. Für Budgetfenster, Tokenlimits pro Minute, Netzwerkregeln und andere Einstellungen verwenden Sie **Erweitertes JSON**.
+- Das Feld **Inhalts- und Tool-Regeln (JSON)** ist immer leer. Lassen Sie es leer, um die gespeicherten Regeln zu behalten, oder geben Sie `{}` ein, um sie zu entfernen.
+
+Wählen Sie zum Speichern **Ausgewählte Richtlinie ersetzen** und dann **Richtlinie ersetzen**. In Version 0.6.4 und früher liest das Formular die aktuelle Richtlinie nicht und setzt die Einstellungen zurück, die es nicht anzeigt.
 
 Geben Sie in der CLI den Geltungsbereich mit `Key` oder `Customer` an. Ohne diese Angabe ersetzen Sie die Richtlinie des Arbeitsbereichs.
 

@@ -82,7 +82,7 @@
 
 ## 다음 단계
 
-- [빠른 시작](/ko/guide/gateway/quickstart)에서는 모의 모델을 구성하고 첫 요청을 보냅니다. 콘솔 또는 CLI에 해당하는 섹션부터 시작하세요.
-- [제공업체 및 키](/ko/guide/gateway/providers)에서는 실제 제공업체를 연결합니다.
-- [본인 계정 풀](/ko/guide/gateway/account-pools)에서는 AI 구독을 연결합니다.
-- [AI 에이전트로 운영](/ko/guide/gateway/ai-agents)에서는 에이전트에게 설치 환경 관리를 맡깁니다.
+- [빠른 시작](/ko/guide/gateway/quickstart)에서는 모의 모델을 구성하고 첫 요청을 보내는 방법을 설명합니다. 콘솔 또는 CLI에 해당하는 섹션부터 시작하세요.
+- [제공업체 및 키](/ko/guide/gateway/providers)에서는 실제 제공업체를 연결하는 방법을 설명합니다.
+- [본인 계정 풀](/ko/guide/gateway/account-pools)에서는 AI 구독을 연결하는 방법을 설명합니다.
+- [AI 에이전트로 운영](/ko/guide/gateway/ai-agents)에서는 에이전트에게 설치 환경 관리를 맡기는 방법을 설명합니다.

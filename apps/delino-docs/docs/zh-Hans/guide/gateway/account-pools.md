@@ -2,7 +2,7 @@
 
 账号池把属于您的多个提供商账号（例如两个订阅）合并在一起。一个别名即可使用池中的所有账号。如果某个账号达到限制，网关会改用池中的其他账号继续处理。
 
-本页的功能需要高于 0.4.0 的版本，适用于您自己的安装实例和 [Gateway Cloud](/zh-Hans/guide/gateway/cloud)。对于 Gateway Cloud，请在 `account` 命令中添加 `--cloud`，并用 `cloud rpc` 代替 `rpc`。
+`account` 命令和**账号**页面需要 0.6.0 或更高版本。用于账号和账号池的操作需要 0.5.0 或更高版本。这些功能均适用于您自己的安装实例和 [Gateway Cloud](/zh-Hans/guide/gateway/cloud)。对于 Gateway Cloud，请在 `account` 命令中添加 `--cloud`，并用 `cloud rpc` 代替 `rpc`。
 
 ## 账号规则 {#rules}
 
@@ -33,9 +33,9 @@ Z.AI 的 GLM Coding Plan 以及阿里云的 Coding Plan 和 Token Plan 没有预
 
 ## 连接账号 {#connect}
 
-连接账号只需要 `manage_keys` 权限。第 1 步的搜索、免费检查、状态显示以及其他 `account` 命令还需要 `view` 权限。别名需要 `manage` 权限，虚拟密钥需要 `manage` 和 `use` 权限。请先[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)。
+`account connect` 本身只需要 `manage_keys` 权限。第 1 步的搜索、免费检查、状态显示以及其他 `account` 命令还需要 `view` 权限。别名需要 `manage` 权限，虚拟密钥需要 `manage` 和 `use` 权限。请先[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)。
 
-1. 查找服务，并阅读 `Policy` 中的页面：
+1. 查找服务，并通过 `Policy` 中的地址阅读提供商的政策：
 
    ```bash
    printf '%s\n' '{"Query":"opencode"}' |
