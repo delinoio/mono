@@ -528,7 +528,7 @@ func (e *Engine) MarkBusyStartedTx(ctx context.Context, tx pgx.Tx, orgID, runner
 	r, err = e.setRunnerTx(ctx, tx, r.ID, []sandrunv1.RunnerState{runWaiting, runPrep, runWarm}, runBusy, "request_id = $4", nullable(requestID))
 	if err != nil || r == nil {
 		if err == nil {
-			err = api.ErrPrecondition("the runner does not wait for work")
+			err = api.ErrPrecondition("the runner is not waiting for work")
 		}
 		return false, err
 	}
@@ -589,7 +589,7 @@ func (e *Engine) MarkBusyForEndedRequestTx(ctx context.Context, tx pgx.Tx, orgID
 		return err
 	}
 	if r == nil {
-		return api.ErrPrecondition("the runner does not wait for work")
+		return api.ErrPrecondition("the runner is not waiting for work")
 	}
 	_, err = tx.Exec(ctx, "UPDATE requests SET runner_id = $2 WHERE request_id = $1 AND runner_id IS NULL", requestID, r.ID)
 	return err
