@@ -653,7 +653,8 @@ h2[tabindex="-1"]:focus {
   position: absolute;
 }
 
-.device-filter-status:not(:empty) {
+.device-filter-status:not(:empty),
+.search-partial-status:not(:empty) {
   margin-bottom: 16px;
   overflow-wrap: anywhere;
 }

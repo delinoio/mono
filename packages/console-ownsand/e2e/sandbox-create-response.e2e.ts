@@ -299,6 +299,41 @@ describe("sandbox create replies", () => {
   );
 
   createSandbox(
+    "shows why no device can run the sandbox and accepts a smaller request",
+    async ({ app, browser, screen, fixture }) => {
+      await fixture.open("valid");
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      await dialog.getByRole("combobox", "Device").tap();
+      await screen.getByRole("option", "build-box-1 (Online)").tap();
+      // The device allows 16 vCPUs for one sandbox and has 14 free.
+      const vcpus = dialog.getByLabel("vCPUs");
+      await vcpus.fill("16");
+      await dialog.getByRole("button", "Create").tap();
+      const alert = dialog.getByRole("alert");
+      await expect(alert).toContainText(
+        "No device can run the sandbox now, so no sandbox was created.",
+      );
+      await expect(alert).toContainText(
+        "no device can run the sandbox: running sandboxes hold the vCPU capacity",
+      );
+      await expect(vcpus).toBeEnabled();
+      await expect(vcpus).toHaveValue("16");
+      await expect(browser).toHaveURL(SANDBOXES);
+      expect(await fixture.creates()).toEqual([]);
+      await app.screenshot("sandbox-create-no-device");
+
+      await vcpus.fill("2");
+      await dialog.getByRole("button", "Create").tap();
+      await expect(browser).toHaveURL(
+        new RegExp(`${SANDBOXES}/[0-9a-f-]{36}$`),
+      );
+      const [created] = await fixture.creates();
+      await expect(browser).toHaveURL(`${SANDBOXES}/${created!.sandboxId}`);
+      await app.screenshot("sandbox-create-after-no-device");
+    },
+  );
+
+  createSandbox(
     "opens the sandbox when the current reply has a valid ID",
     async ({ browser, screen, fixture }) => {
       await fixture.open("valid");

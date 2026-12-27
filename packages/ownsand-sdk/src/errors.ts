@@ -411,11 +411,40 @@ function redactDetails(
 }
 
 /**
- * With a redaction secret, replaces every occurrence in the error message
- * and in the structured details (see `redactDetails`) and discards the
- * original cause even if the message is clean. A rebuilt Connect error keeps
- * its code, metadata, other detail content and failure classification (see
- * `replacementCause`).
+ * Removes the secrets from the metadata of a Connect error, which holds the
+ * response headers and trailers that a server or proxy can echo a credential
+ * into, and returns `undefined` if no entry holds one. A value gets its
+ * secrets redacted. An entry whose name holds a secret is dropped. `Headers`
+ * lowercases names, so names are compared without case.
+ */
+function redactMetadata(
+  metadata: Headers,
+  secrets: readonly string[],
+  redact: (text: string) => string,
+): Headers | undefined {
+  const names = secrets.map((s) => s.toLowerCase());
+  let changed = false;
+  const out = new Headers();
+  for (const [name, value] of metadata) {
+    if (names.some((s) => name.includes(s))) {
+      changed = true;
+      continue;
+    }
+    const redacted = redact(value);
+    if (redacted !== value) {
+      changed = true;
+    }
+    out.append(name, redacted);
+  }
+  return changed ? out : undefined;
+}
+
+/**
+ * With a redaction secret, replaces every occurrence in the error message,
+ * in the metadata (see `redactMetadata`) and in the structured details (see
+ * `redactDetails`) and discards the original cause even if the message is
+ * clean. A rebuilt Connect error keeps its code, other metadata and detail
+ * content and failure classification (see `replacementCause`).
  */
 export function redactError(
   error: unknown,
@@ -439,6 +468,10 @@ export function redactError(
   const { cause, readable } = readCause(error);
   if (error instanceof ConnectError) {
     const raw = redact(error.rawMessage);
+    const metadata = redactMetadata(error.metadata, present, redact);
+    if (metadata !== undefined) {
+      changed = true;
+    }
     const details = redactDetails(error.details, present, redact);
     if (details !== undefined) {
       changed = true;
@@ -452,7 +485,7 @@ export function redactError(
     const copy = new ConnectError(
       raw,
       error.code,
-      error.metadata,
+      metadata ?? error.metadata,
       undefined,
       replacementCause(cause, redact),
     );

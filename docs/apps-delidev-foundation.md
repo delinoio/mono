@@ -114,6 +114,7 @@ Every bundle contains the license texts of the code that the app consists of. Th
 - An npm package that `patches/` changes is marked as modified.
 - When a package has no license file, the build uses the license file of its repository from `license-texts/`, if a maintainer reviewed the package, or else the standard text of Apache-2.0 or MPL-2.0, if the package offers that license. The entry names the source of the text. In all other cases, the build fails. To fix it, copy the license file of the repository to `license-texts/` without changes and add it to `upstreamTexts`. Never write a copyright notice yourself.
 - For `@bufbuild/protobuf`, include both the Apache license of the repository and the BSD notice from the header of `packages/protobuf/src/wire/varint.ts`.
+- For Windows, include the MIT license from [webview2-rs](https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE) for `webview2-com` and `webview2-com-sys` when the crates omit it.
 - A caller `--config` that clears `bundle.resources` or replaces it with a list removes these files, so do not distribute such a bundle.
 - Each `delidev-*` CI job checks that its bundle contains the files. The Linux job checks the AppImage and the Debian package.
 - The files do not contain the Java and Kotlin libraries of the Android host project. Add these libraries before the first Google Play release.

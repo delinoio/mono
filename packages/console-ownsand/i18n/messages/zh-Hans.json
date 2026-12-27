@@ -109,6 +109,7 @@
   "errors.notFound": "未找到该资源，或者您已无权访问。",
   "errors.alreadyExists": "该资源已存在。",
   "errors.unavailable": "OwnSand 暂时不可用，请稍后重试。",
+  "errors.noDeviceAvailable": "目前没有可以运行沙箱的设备，因此未创建沙箱。服务器消息：{message}",
   "errors.billing": "由于计费问题，无法执行此操作。请前往 {url} 查看计费信息。",
   "errors.billingAccountRequired": "此组织尚未关联结算账户。组织所有者必须在“设置”中关联一个结算账户。请前往 {url} 管理计费。",
   "errors.billingBlocked": "关联的结算账户没有有效订阅或没有余额。请前往 {url} 管理计费。",
@@ -282,6 +283,7 @@
   "sandboxes.createDialog.labelsDescription": "每行一个 key=value。所有成员和 API 密钥均可读取标签，请勿在其中存放机密信息。",
   "sandboxes.createDialog.unconfirmedExpired": "沙箱可能已创建，但重试期限已过。请先查看沙箱列表，再创建新的沙箱。",
   "sandboxes.createDialog.unconfirmedRetry": "沙箱可能已创建。请重试原始请求以找回该沙箱。",
+  "sandboxes.createDialog.retryNoDevice": "由于没有可以运行沙箱的设备，最近一次重试被拒绝。服务器消息：{message}",
   "sandboxes.createDialog.reviewEarlier": "查看之前的请求",
   "sandboxes.createDialog.earlierUnconfirmed": "之前的请求（{source}，发送时间：{time}）尚未确认结果。沙箱可能已创建。",
   "sandboxes.createDialog.earlierExpired": "之前的请求（{source}，发送时间：{time}）可能已创建沙箱，但重试期限已过。请先查看沙箱列表，再创建新的沙箱。",
@@ -598,5 +600,7 @@
   "browser.continue": "在此处继续",
   "browser.help": "如果页面未打开，请从应用菜单中选择“在浏览器中打开”。",
   "billing.credits.one": "{count} 点额度",
-  "billing.credits.other": "{count} 点额度"
+  "billing.credits.other": "{count} 点额度",
+  "sandboxes.empty.partialTitle": "已加载的沙箱中没有匹配项",
+  "sandboxes.search.partial": "当前为部分搜索，仅涵盖目前已加载的沙箱。"
 }

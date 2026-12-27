@@ -55,6 +55,7 @@ import {
   HostOs,
   InvitationState,
   NetworkMode,
+  PlacementFailureReason,
   PrincipalKind,
   type Resources,
   Role,
@@ -760,13 +761,13 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
         optionalMaxTtlSupported: true,
       },
       limits: {
-        vcpuCount: 0,
-        memoryMib: 0n,
-        diskGib: 0n,
+        vcpuCount: 8,
+        memoryMib: 32768n,
+        diskGib: 200n,
         vcpuOvercommitPercent: 100,
       },
-      effectiveVcpuLimit: 0,
-      effectiveVcpuLimitCount: 0n,
+      effectiveVcpuLimit: 8,
+      effectiveVcpuLimitCount: 8n,
       limitsRevision: 0n,
       allocation: {
         vcpuCount: 2,
@@ -966,9 +967,15 @@ export interface MockTransportOptions {
    * in DELETING while a deletion is pending.
    */
   sandboxDisplayState?: (sandbox: Sandbox) => SandboxState | undefined;
-  /** Platform and availability overrides for seeded devices, keyed by ID. */
+  /**
+   * Platform, availability and limit overrides for seeded devices, keyed by
+   * ID.
+   */
   devicePlacement?: Readonly<
-    Record<string, Partial<Pick<Device, "hostOs" | "arch" | "state">>>
+    Record<
+      string,
+      Partial<Pick<Device, "hostOs" | "arch" | "state" | "limits">>
+    >
   >;
   /**
    * IDs of seeded snapshots that start exported. ExportSnapshot of a
@@ -1045,6 +1052,7 @@ function placementMismatch(
   device: Device,
   placement: Placement | undefined,
   source: ResolvedSandboxSource,
+  resources: Resources,
 ): string | undefined {
   const { hostOs, arch } = placement ?? {};
   if (
@@ -1063,6 +1071,19 @@ function placementMismatch(
     (device.hostOs !== snapshot.hostOs || device.arch !== snapshot.arch)
   ) {
     return "the snapshot needs a device with the same OS and architecture";
+  }
+  // A request that exceeds the limits of the device can never run there.
+  if (resources.vcpuCount > (device.limits?.vcpuCount ?? 0)) {
+    return "the request has more vCPUs than the device vCPU limit";
+  }
+  if (
+    reservedMemoryMib(device, resources.memoryMib) >
+    (device.limits?.memoryMib ?? 0n)
+  ) {
+    return "the request needs more memory than the device limit";
+  }
+  if (resources.diskGib > (device.limits?.diskGib ?? 0n)) {
+    return "the request needs more disk than the device limit";
   }
   const caps = device.capabilities;
   if (
@@ -1131,42 +1152,95 @@ function assertGuestNetwork(
 }
 
 /**
+ * Why a device that could run the request cannot run it now, with the reason
+ * text of the control plane, or undefined when it can. The request must
+ * already fit within the limits of the device, so the subtractions cannot go
+ * below the int64 range.
+ */
+function transientReason(
+  device: Device,
+  resources: Resources,
+): string | undefined {
+  if (device.state !== DeviceState.ONLINE) return "the device is offline";
+  const limits = device.limits;
+  const vcpuLimit = effectiveVcpuLimit(
+    limits?.vcpuCount ?? 0,
+    limits?.vcpuOvercommitPercent ?? 0,
+  );
+  if (
+    deviceAllocatedVcpu(device) + BigInt(resources.vcpuCount) >
+    BigInt(vcpuLimit)
+  ) {
+    return "running sandboxes hold the vCPU capacity";
+  }
+  if (
+    (device.allocation?.memoryMib ?? 0n) >
+    (limits?.memoryMib ?? 0n) - reservedMemoryMib(device, resources.memoryMib)
+  ) {
+    return "running sandboxes hold the memory capacity";
+  }
+  if (
+    (device.allocation?.diskGib ?? 0n) >
+    (limits?.diskGib ?? 0n) - resources.diskGib
+  ) {
+    return "running sandboxes hold the disk capacity";
+  }
+  return undefined;
+}
+
+/**
+ * The refusal of the control plane when no device can run the sandbox now:
+ * `unavailable` with the placement failure reason, before any reservation.
+ */
+function noDeviceAvailableError(reason: string): ConnectError {
+  const message = `no device can run the sandbox: ${reason}`;
+  return new ConnectError(message, Code.Unavailable, undefined, [
+    {
+      desc: ErrorDetailSchema,
+      value: {
+        code: ErrorCode.UNAVAILABLE,
+        message,
+        placementFailureReason: PlacementFailureReason.NO_DEVICE_AVAILABLE,
+      },
+    },
+  ]);
+}
+
+/**
  * An explicit device is exclusive and its permanent rules precede availability.
- * Automatic placement uses the first compatible online device in fixture order.
- * A compatible offline device makes a failed automatic placement retryable,
- * unless a permanent guest network rule already rejects the request.
+ * Automatic placement uses the first compatible online device with free
+ * capacity in fixture order. A compatible device that is offline or full makes
+ * a failed automatic placement retryable, with the reason of the last such
+ * device like the control plane, unless a permanent guest network rule already
+ * rejects the request.
  */
 function placeSandbox(
   devices: Device[],
   placement: Placement | undefined,
   source: ResolvedSandboxSource,
   networkMode: NetworkMode,
+  resources: Resources,
 ): Device {
   const deviceId = placement?.deviceId;
   if (deviceId === undefined) {
-    const online = devices.find(
+    const compatible = devices.filter(
       (d) =>
-        d.state === DeviceState.ONLINE &&
-        placementMismatch(d, placement, source) === undefined,
+        (d.state === DeviceState.ONLINE || d.state === DeviceState.OFFLINE) &&
+        placementMismatch(d, placement, source, resources) === undefined,
     );
-    if (online !== undefined) {
+    const free = compatible.find(
+      (d) => transientReason(d, resources) === undefined,
+    );
+    if (free !== undefined) {
       assertGuestNetwork(source, networkMode);
-      return online;
+      return free;
     }
-    if (
-      devices.some(
-        (d) =>
-          d.state === DeviceState.OFFLINE &&
-          placementMismatch(d, placement, source) === undefined,
-      )
-    ) {
+    const last = compatible.at(-1);
+    if (last !== undefined) {
       // The permanent guest network rule precedes availability, so an offline
       // host never turns a request that no device can ever run into a retry.
       assertGuestNetwork(source, networkMode);
-      throw new ConnectError(
-        "a compatible device is offline",
-        Code.Unavailable,
-      );
+      throw noDeviceAvailableError(transientReason(last, resources)!);
     }
     throw new ConnectError(
       "no device can run this sandbox",
@@ -1179,13 +1253,14 @@ function placeSandbox(
   if (device === undefined) {
     throw new ConnectError("device not found", Code.NotFound);
   }
-  const mismatch = placementMismatch(device, placement, source);
+  const mismatch = placementMismatch(device, placement, source, resources);
   if (mismatch !== undefined) {
     throw new ConnectError(mismatch, Code.FailedPrecondition);
   }
   assertGuestNetwork(source, networkMode);
-  if (device.state !== DeviceState.ONLINE) {
-    throw new ConnectError("the device is offline", Code.Unavailable);
+  const reason = transientReason(device, resources);
+  if (reason !== undefined) {
+    throw noDeviceAvailableError(reason);
   }
   return device;
 }
@@ -1343,25 +1418,6 @@ function reservedMemoryMib(device: Device, memoryMib: bigint): bigint {
     memoryMib < MAX_INT64
     ? memoryMib + 1n
     : memoryMib;
-}
-
-/**
- * Rejects a reservation that would push the allocated memory of a device above
- * the int64 limit, like the control plane. The caller runs this before it
- * changes any state, so a rejected create leaves the sandbox list, the
- * allocation and the create keys as they were.
- */
-function requireMemoryReservation(device: Device, sandbox: Sandbox): void {
-  const { resources } = sandbox;
-  if (resources === undefined) return;
-  const memory = reservedMemoryMib(device, resources.memoryMib);
-  const allocated = device.allocation?.memoryMib ?? 0n;
-  if (memory > MAX_INT64 - allocated) {
-    throw new ConnectError(
-      "the allocated memory of the device would exceed the maximum",
-      Code.Unavailable,
-    );
-  }
 }
 
 function adjustDeviceAllocation(
@@ -2491,6 +2547,7 @@ function createMockTransportFor(
           req.placement,
           source,
           req.network?.mode ?? NetworkMode.OUTBOUND,
+          req.resources!,
         );
         const createTime = timestampFromMs(nowMs);
         const sandbox = create(SandboxSchema, {
@@ -2516,8 +2573,6 @@ function createMockTransportFor(
           createdBy: { kind: PrincipalKind.USER, id: userId },
           createTime,
         });
-        // Reject an overflowing reservation before any state changes.
-        requireMemoryReservation(device, sandbox);
         org.sandboxes.unshift(sandbox);
         adjustDeviceAllocation(device, sandbox, 1n);
         org.createKeys.set(req.idempotencyKey, {

@@ -2671,8 +2671,7 @@ describe("agent version policy while a save is pending", () => {
 
 describe("sandbox create form resources", () => {
   /** A mock transport that records the resources of every CreateSandbox. */
-  function recordingTransport() {
-    const mock = createMockTransport();
+  function recordingTransport(mock: Transport = createMockTransport()) {
     const created: Resources[] = [];
     const transport: Transport = {
       ...mock,
@@ -2844,7 +2843,18 @@ describe("sandbox create form resources", () => {
   });
 
   test("creates with the largest vCPU count of the int32 range", async () => {
-    const { transport, created } = recordingTransport();
+    const mock = createMockTransport();
+    await createClient(DeviceService, mock).replaceDeviceLimits({
+      organizationId: MOCK_IDS.acme,
+      deviceId: MOCK_IDS.buildBox,
+      limits: {
+        vcpuCount: 2147483647,
+        memoryMib: 65536n,
+        diskGib: 500n,
+        vcpuOvercommitPercent: 150,
+      },
+    });
+    const { transport, created } = recordingTransport(mock);
     const dialog = await openForm(transport);
     await commit(within(dialog).getByLabelText("vCPUs"), "2147483647");
     await create(dialog);
