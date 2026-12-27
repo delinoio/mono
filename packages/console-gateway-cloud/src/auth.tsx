@@ -176,7 +176,10 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
     if (signingIn.current) return;
     signingIn.current = true;
     setSignInFailed(false);
-    saveSignInDestination(window.location.hash);
+    // A retry from the callback screen has no page hash. The destination that
+    // the original attempt saved stays until a successful callback takes it.
+    const retryingCallback = window.location.pathname === CALLBACK_PATH;
+    if (!retryingCallback) saveSignInDestination(window.location.hash);
     try {
       // The pinned SDK patch gives sign-in its own rejection. The plain
       // `signIn` records a failure in the provider's shared error field, which
@@ -186,8 +189,9 @@ export function LogtoBridge({ children }: { children: ReactNode }) {
       // patches/@logto__react@4.1.3.patch.
       await signInOrThrow(window.location.origin + CALLBACK_PATH);
     } catch {
-      // Discard the destination of the attempt that did not start.
-      saveSignInDestination();
+      // Discard the destination of the attempt that did not start, unless it
+      // belongs to the earlier attempt that this retry continues.
+      if (!retryingCallback) saveSignInDestination();
       setSignInFailed(true);
     } finally {
       signingIn.current = false;
