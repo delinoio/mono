@@ -2,6 +2,7 @@
 import { AgentId, RunStatus } from "@delino/byoa-react";
 import { expect, test } from "@rstest/core";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -1067,4 +1068,47 @@ test("paginates SandFlow workflows and runs when loading Inbox approvals", async
           (call.body as Record<string, unknown>).pageToken === "run-page-2",
       ),
   ).toBe(true);
+});
+
+test("preserves Enter activation and syncs highlight for focused command palette buttons", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({ sessions: [] }),
+    ListRequests: () => ({ requests: [] }),
+  });
+  renderApp(backend, "#/sessions");
+  await screen.findByText("You have no sessions yet");
+
+  fireEvent.keyDown(window, { key: "k", metaKey: true });
+  const dialog = await screen.findByRole("dialog");
+  const inboxBtn = within(dialog).getByRole("button", { name: /^Inbox/ });
+
+  act(() => {
+    inboxBtn.focus();
+  });
+  expect(inboxBtn.getAttribute("aria-current")).toBe("true");
+
+  const enterOnButton = new KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+  });
+  inboxBtn.dispatchEvent(enterOnButton);
+  expect(enterOnButton.defaultPrevented).toBe(false);
+  expect(window.location.hash).toBe("#/sessions");
+
+  // ArrowDown while focused on a command button moves both highlight and focus.
+  fireEvent.keyDown(inboxBtn, { key: "ArrowDown" });
+  const sessionsBtn = within(dialog).getByRole("button", {
+    name: /^Sessions/,
+  });
+  expect(sessionsBtn.getAttribute("aria-current")).toBe("true");
+  expect(document.activeElement).toBe(sessionsBtn);
+
+  // Focusing Inbox again and pressing Enter in the search input runs Inbox.
+  act(() => {
+    inboxBtn.focus();
+  });
+  const searchInput = within(dialog).getByLabelText("Search commands");
+  fireEvent.keyDown(searchInput, { key: "Enter" });
+  expect(window.location.hash).toBe("#/inbox");
 });

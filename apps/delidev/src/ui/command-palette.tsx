@@ -2,7 +2,7 @@
 import { Badge, BadgeVariant } from "delino-ui/badge";
 import { Dialog, DialogContent, DialogTitle } from "delino-ui/dialog";
 import { TextField } from "delino-ui/text-field";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n.ts";
 import { hrefOf, navigate } from "../router.tsx";
 import { useWorkspace } from "../workspace-context.tsx";
@@ -26,6 +26,7 @@ export function CommandPalette({
   const workspace = useWorkspace();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -184,19 +185,30 @@ export function CommandPalette({
         <div
           className="palette-inner"
           onKeyDown={(event) => {
-            if (event.key === "ArrowDown") {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
-              setActiveIndex((i) =>
-                filtered.length ? (i + 1) % filtered.length : 0,
-              );
-            } else if (event.key === "ArrowUp") {
-              event.preventDefault();
-              setActiveIndex((i) =>
-                filtered.length
-                  ? (i - 1 + filtered.length) % filtered.length
-                  : 0,
-              );
-            } else if (event.key === "Enter" && filtered[safeIndex]) {
+              if (filtered.length === 0) {
+                setActiveIndex(0);
+                return;
+              }
+              const delta = event.key === "ArrowDown" ? 1 : -1;
+              const nextIndex =
+                (safeIndex + delta + filtered.length) % filtered.length;
+              setActiveIndex(nextIndex);
+              if (
+                event.target instanceof HTMLElement &&
+                listRef.current?.contains(event.target)
+              ) {
+                listRef.current
+                  .querySelectorAll<HTMLButtonElement>("button")
+                  [nextIndex]?.focus();
+              }
+            } else if (
+              event.key === "Enter" &&
+              !event.nativeEvent.isComposing &&
+              event.target instanceof HTMLInputElement &&
+              filtered[safeIndex]
+            ) {
               event.preventDefault();
               filtered[safeIndex].run();
             }
@@ -215,7 +227,11 @@ export function CommandPalette({
           {filtered.length === 0 ? (
             <p className="palette-empty muted">{t("palette.empty")}</p>
           ) : (
-            <ul className="palette-list" aria-label={t("palette.title")}>
+            <ul
+              ref={listRef}
+              className="palette-list"
+              aria-label={t("palette.title")}
+            >
               {filtered.map((item, index) => (
                 <li key={item.id}>
                   <button
@@ -226,6 +242,7 @@ export function CommandPalette({
                         : "palette-row"
                     }
                     aria-current={index === safeIndex ? "true" : undefined}
+                    onFocus={() => setActiveIndex(index)}
                     onMouseEnter={() => setActiveIndex(index)}
                     onClick={item.run}
                   >
