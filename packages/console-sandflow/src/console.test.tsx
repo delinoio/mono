@@ -600,6 +600,45 @@ test("tells an event delivery apart from a manual start when the event has the m
   ]);
 });
 
+test("labels each workflow in the list with every configured trigger", async () => {
+  mount(<Workflows />, {
+    listWorkflows: () => ({
+      workflows: [
+        {
+          workflowId: "both",
+          name: "Both",
+          mode: Mode.GOAL,
+          intervalSeconds: 3600,
+          eventName: "release",
+        },
+        {
+          workflowId: "schedule",
+          name: "Schedule only",
+          mode: Mode.GOAL,
+          intervalSeconds: 3600,
+        },
+        {
+          workflowId: "event",
+          name: "Event only",
+          mode: Mode.TYPESCRIPT,
+          eventName: "release",
+        },
+        { workflowId: "manual", name: "Neither", mode: Mode.GOAL },
+      ],
+    }),
+    listRuns: () => ({ runs: [] }),
+  });
+  await screen.findByText(messages.noRuns);
+  const label = (name: string) =>
+    screen.getByText(name, { selector: "strong" }).nextElementSibling
+      ?.textContent;
+  const { goal, schedule, event, manual } = messages;
+  expect(label("Both")).toBe(`${goal} · ${schedule} · ${event}`);
+  expect(label("Schedule only")).toBe(`${goal} · ${schedule}`);
+  expect(label("Event only")).toBe(`TypeScript · ${event}`);
+  expect(label("Neither")).toBe(`${goal} · ${manual}`);
+});
+
 test.each(registry.locales.map((locale) => locale.lang))(
   "keeps the manual and event trigger labels distinct in %s",
   (lang) => {

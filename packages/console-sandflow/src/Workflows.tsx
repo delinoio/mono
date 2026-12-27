@@ -123,25 +123,31 @@ export function Workflows({
                   </button>
                 )}
                 <div className="choices">
-                  {items.map((w) => (
-                    <button
-                      key={w.workflowId}
-                      type="button"
-                      aria-current={active?.workflowId === w.workflowId}
-                      onClick={() => open(w)}
-                    >
-                      <strong>{w.name}</strong>
-                      <small>
-                        {w.mode === Mode.TYPESCRIPT ? "TypeScript" : t("goal")}{" "}
-                        ·{" "}
-                        {w.intervalSeconds
-                          ? t("schedule")
-                          : w.eventName
-                            ? t("event")
-                            : t("manual")}
-                      </small>
-                    </button>
-                  ))}
+                  {items.map((w) => {
+                    // A workflow can have a schedule and an event trigger.
+                    const triggers = [
+                      w.intervalSeconds ? t("schedule") : "",
+                      w.eventName ? t("event") : "",
+                    ].filter(Boolean);
+                    return (
+                      <button
+                        key={w.workflowId}
+                        type="button"
+                        aria-current={active?.workflowId === w.workflowId}
+                        onClick={() => open(w)}
+                      >
+                        <strong>{w.name}</strong>
+                        <small>
+                          {[
+                            w.mode === Mode.TYPESCRIPT
+                              ? "TypeScript"
+                              : t("goal"),
+                            ...(triggers.length ? triggers : [t("manual")]),
+                          ].join(" · ")}
+                        </small>
+                      </button>
+                    );
+                  })}
                   <More list={list} />
                 </div>
               </div>
