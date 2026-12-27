@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
@@ -84,6 +85,20 @@ func (s *Service) Authorize(ctx context.Context, q db.Querier, orgID string, act
 		}
 	default:
 		return c, ErrPermission("this credential is not accepted here")
+	}
+	if s.Directory != nil {
+		grant, ok := ctx.Value(checkedGrantKey{}).(productaccess.Grant)
+		if !ok || grant.OrganizationID != orgID {
+			grant, err = s.admit(ctx, p, orgID)
+			if err != nil {
+				return c, err
+			}
+		}
+		c.MembershipID, c.Role = grant.MembershipID, productRole(grant)
+		if (p.IsAPIKey() && !authz.APIKeyAllowed(action)) || !authz.RoleAllowed(c.Role, action) {
+			return c, ErrPermission("the caller cannot perform this action")
+		}
+		return c, nil
 	}
 	var role int16
 	err = q.QueryRow(ctx, "SELECT membership_id::text, role FROM memberships WHERE organization_id = $1 AND user_id = $2", orgID, p.UserID).
@@ -185,7 +200,7 @@ func (s *Service) AllowOwnSandLinkValidation(ctx context.Context, userID string)
 // transaction rolls back, so it leaves no state and no audit event.
 func (s *Service) RecheckMembershipLocked(ctx context.Context, tx pgx.Tx, c Caller, action authz.Action) error {
 	var role int16
-	err := tx.QueryRow(ctx, "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR SHARE", c.OrganizationID, c.UserID).Scan(&role)
+	err := tx.QueryRow(ctx, "SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2 AND membership_id=$3 FOR SHARE", c.OrganizationID, c.UserID, c.MembershipID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound("organization")
 	}

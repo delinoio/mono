@@ -24,9 +24,11 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	accounts "github.com/delinoio/mono/protos/delino/accounts/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
+	"github.com/delinoio/mono/servers/internal/productaccess"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
@@ -161,6 +163,101 @@ func TestDelegationRPCMatrix(t *testing.T) {
 		wantCode(t, path+" personal key", call(key, w.org.Member), connect.CodeInvalidArgument)
 	}
 	t.Logf("checked %d RPCs", len(methods))
+}
+
+type delegatedDirectory struct {
+	api.Directory
+	admin, member   productaccess.Grant
+	direct, revoked bool
+}
+
+func (directory *delegatedDirectory) Check(_ context.Context, user, org string) (productaccess.Grant, error) {
+	if org == directory.admin.OrganizationID {
+		if user == "admin" {
+			return directory.admin, nil
+		}
+		if user == "viewer" && directory.direct {
+			return directory.member, nil
+		}
+	}
+	return productaccess.Grant{}, productaccess.ErrDenied
+}
+
+func (directory *delegatedDirectory) CheckDelegated(_ context.Context, user, org, client string) (productaccess.Grant, error) {
+	if user == "viewer" && org == directory.member.OrganizationID && (client == serviceID || client == "workflow" && !directory.revoked) {
+		return directory.member, nil
+	}
+	return productaccess.Grant{}, productaccess.ErrDenied
+}
+
+func TestSharedDelegatedSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	org := api.NewID()
+	directory := &delegatedDirectory{
+		admin:  productaccess.Grant{OrganizationID: org, MembershipID: api.NewID(), Name: "Studio", Created: time.Now(), Role: accounts.ProductRole_PRODUCT_ROLE_ADMIN},
+		member: productaccess.Grant{OrganizationID: org, MembershipID: api.NewID(), Name: "Studio", Created: time.Now(), Role: accounts.ProductRole_PRODUCT_ROLE_MEMBER},
+	}
+	opt, token, _ := delegationTokens(t)
+	fake := ownsandfake.New()
+	fake.AddOrg(org, ownsandKey('a'))
+	env := testenv.New(t, testenv.WithLayerOptions(layers.Options{OwnSand: fake}, &layers.Layers{}), opt, func(options *app.Options) {
+		options.Directory = directory
+		options.SandCrewClientID = serviceID
+	})
+	env.StopBackground()
+	admin := env.User("admin")
+	if _, err := admin.OwnSandLink.SetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{OrganizationId: org, OwnsandOrganizationId: org, OwnsandApiKey: ownsandKey('a')})); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: org, Profile: devProfileProto("delegated", 0, 0)}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := env.Bearer(token)
+	create := actingAs("viewer", &sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: profile.Msg.Profile.RunnerProfileId})
+	create.Header().Set("Delino-Origin-Client", "workflow")
+	created, err := service.DevSession.CreateDevSession(ctx, create)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.DevSession.DevSessionId
+	var activation string
+	if err := env.DB.Pool.QueryRow(ctx, `SELECT (SELECT membership_id::text FROM sandrun_activations)`).Scan(&activation); err != nil || activation != directory.admin.MembershipID {
+		t.Fatalf("activation = %q, %v", activation, err)
+	}
+	get := &sandrunv1.GetDevSessionRequest{OrganizationId: org, DevSessionId: id}
+	delegated := actingAs("viewer", get)
+	_, err = service.DevSession.GetDevSession(ctx, delegated)
+	wantCode(t, "different origin", err, connect.CodeNotFound)
+	delegated.Header().Set("Delino-Origin-Client", "workflow")
+	if _, err := service.DevSession.GetDevSession(ctx, delegated); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.App.Service.CheckSessionDispatch(ctx, org, "viewer", id); err != nil {
+		t.Fatal(err)
+	}
+	directory.direct = true
+	for _, client := range []*testenv.Clients{admin, env.User("viewer")} {
+		_, err = client.DevSession.GetDevSession(ctx, connect.NewRequest(get))
+		wantCode(t, "direct read", err, connect.CodeNotFound)
+		_, err = client.DevSession.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: org, DevSessionId: id}))
+		wantCode(t, "direct delete", err, connect.CodeNotFound)
+		list, err := client.DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: org}))
+		if err != nil || len(list.Msg.DevSessions) != 0 {
+			t.Fatalf("sessions: %v %v", list, err)
+		}
+		_, err = client.Work.GetRequest(ctx, connect.NewRequest(&sandrunv1.GetRequestRequest{OrganizationId: org, RequestId: id}))
+		wantCode(t, "direct request", err, connect.CodeNotFound)
+		requests, err := client.Work.ListRequests(ctx, connect.NewRequest(&sandrunv1.ListRequestsRequest{OrganizationId: org}))
+		if err != nil || len(requests.Msg.Requests) != 0 {
+			t.Fatalf("requests: %v %v", requests, err)
+		}
+	}
+	directory.revoked = true
+	_, err = service.DevSession.GetDevSession(ctx, delegated)
+	wantCode(t, "revoked origin", err, connect.CodeNotFound)
+	wantCode(t, "revoked dispatch", env.App.Service.CheckSessionDispatch(ctx, org, "viewer", id), connect.CodeNotFound)
 }
 
 func TestDelegatedSession(t *testing.T) {

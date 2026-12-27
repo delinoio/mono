@@ -280,6 +280,8 @@ func (h *Handler) ExecDevSession(ctx context.Context, req *connect.Request[sandr
 	if err != nil {
 		return err
 	}
+	ctx, stop := h.svc.WatchGrant(ctx, sess.caller)
+	defer stop()
 	execID, err := lowerUUIDv7("exec_id", m.GetExecId())
 	if err != nil {
 		return err
@@ -318,6 +320,8 @@ func (h *Handler) AttachDevSessionExec(ctx context.Context, req *connect.Request
 	if err != nil {
 		return err
 	}
+	ctx, stop := h.svc.WatchGrant(ctx, sess.caller)
+	defer stop()
 	execID, err := lowerUUIDv7("exec_id", m.GetExecId())
 	if err != nil {
 		return err
@@ -372,6 +376,8 @@ func (h *Handler) ReadDevSessionFile(ctx context.Context, req *connect.Request[s
 	if err != nil {
 		return err
 	}
+	ctx, stop := h.svc.WatchGrant(ctx, sess.caller)
+	defer stop()
 	readID, err := lowerUUIDv7("read_id", m.GetReadId())
 	if err != nil {
 		return err

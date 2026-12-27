@@ -20,7 +20,29 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 )
+
+func (h *Handler) visibleRunner() string {
+	if h.e.svc.Directory == nil {
+		return "TRUE"
+	}
+	return `(request_id IS NULL OR EXISTS (SELECT 1 FROM requests AS direct WHERE direct.request_id=runners.request_id AND direct.session_client=''))`
+}
+
+func (h *Handler) requireDirectRequest(ctx context.Context, query db.Querier, id string) error {
+	if h.e.svc.Directory == nil || id == "" {
+		return nil
+	}
+	var direct bool
+	if err := query.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM requests WHERE request_id=$1 AND session_client='')`, id).Scan(&direct); err != nil {
+		return err
+	}
+	if !direct {
+		return api.ErrNotFound("request")
+	}
+	return nil
+}
 
 // Handler serves WorkService.
 type Handler struct {
@@ -249,7 +271,7 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 	byOffset = byOffset || order == requestListEnded
 
 	query := "SELECT " + requestColumns + ` FROM requests
-		WHERE organization_id = $1 AND ($2 = '' OR runner_profile_id::text = $2) AND ($3 = 0 OR kind = $3) AND ($4::smallint[] IS NULL OR state = ANY($4))`
+		WHERE organization_id = $1 AND session_client='' AND ($2 = '' OR runner_profile_id::text = $2) AND ($3 = 0 OR kind = $3) AND ($4::smallint[] IS NULL OR state = ANY($4))`
 	args := []any{c.OrganizationID, profileID, int16(kind), states, limit}
 	const historyOrder = `
 		ORDER BY (state IN (4, 5, 6, 7)),
@@ -337,6 +359,9 @@ func (h *Handler) GetRequest(ctx context.Context, req *connect.Request[sandrunv1
 		return nil, s.Internal(ctx, "get request", err)
 	}
 	defer tx.Rollback(ctx)
+	if err := h.requireDirectRequest(ctx, tx, id); err != nil {
+		return nil, s.Internal(ctx, "check request visibility", err)
+	}
 	r, err := h.e.GetRequest(ctx, tx, c.OrganizationID, id)
 	if err != nil {
 		return nil, s.Internal(ctx, "get request", err)
@@ -361,6 +386,9 @@ func (h *Handler) CancelRequest(ctx context.Context, req *connect.Request[sandru
 			return err
 		}
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		if err := h.requireDirectRequest(ctx, tx, id); err != nil {
 			return err
 		}
 		if _, err := e.GetRequest(ctx, tx, c.OrganizationID, id); err != nil {
@@ -420,7 +448,7 @@ func (h *Handler) ListRunners(ctx context.Context, req *connect.Request[sandrunv
 		return nil, err
 	}
 	rows, err := s.DB.Pool.Query(ctx, "SELECT "+runnerColumns+` FROM runners
-		WHERE organization_id = $1 AND runner_id > $2 AND ($3 = '' OR runner_profile_id::text = $3) AND ($4::smallint[] IS NULL OR state = ANY($4))
+		WHERE organization_id = $1 AND `+h.visibleRunner()+` AND runner_id > $2 AND ($3 = '' OR runner_profile_id::text = $3) AND ($4::smallint[] IS NULL OR state = ANY($4))
 		ORDER BY runner_id LIMIT $5`, c.OrganizationID, api.AfterKey(after), profileID, states, limit)
 	if err != nil {
 		return nil, s.Internal(ctx, "list runners", err)
@@ -457,6 +485,9 @@ func (h *Handler) GetRunner(ctx context.Context, req *connect.Request[sandrunv1.
 	if err != nil {
 		return nil, s.Internal(ctx, "get runner", err)
 	}
+	if err := h.requireDirectRequest(ctx, s.DB.Pool, r.RequestID); err != nil {
+		return nil, s.Internal(ctx, "check runner visibility", err)
+	}
 	return connect.NewResponse(&sandrunv1.GetRunnerResponse{Runner: r.Proto()}), nil
 }
 
@@ -481,6 +512,9 @@ func (h *Handler) DeleteRunner(ctx context.Context, req *connect.Request[sandrun
 			return err
 		}
 		if cur, err = e.GetRunner(ctx, tx, c.OrganizationID, id); err != nil {
+			return err
+		}
+		if err := h.requireDirectRequest(ctx, tx, cur.RequestID); err != nil {
 			return err
 		}
 		d, err = e.DeleteRunnerTx(ctx, tx, c.OrganizationID, id, sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER, DeleteByUser)

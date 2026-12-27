@@ -33,7 +33,9 @@ func (k PrincipalKind) String() string {
 
 // Principal identifies both the acting user and the credential used.
 type Principal struct {
-	Kind PrincipalKind
+	OriginClientID  string
+	KeyMembershipID string
+	Kind            PrincipalKind
 	// UserID is the acting user's Logto ID for every credential kind.
 	UserID string
 	// ClientID is the Logto application ID only for delegated calls.

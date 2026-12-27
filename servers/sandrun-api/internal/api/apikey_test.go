@@ -206,7 +206,7 @@ func TestCreateApiKeyChecksExpiryAfterLockWait(t *testing.T) {
 	}{
 		{name: "membership", hold: func(t *testing.T, env *testenv.Env, org testenv.Org) heldTx {
 			return holdTx(t, env, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", org.ID, org.Member)
-		}, queryPrefix: "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR KEY SHARE"},
+		}, queryPrefix: "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 AND membership_id=$3 FOR KEY SHARE"},
 		{name: "organization", hold: func(t *testing.T, env *testenv.Env, org testenv.Org) heldTx {
 			return holdTx(t, env, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org.ID)
 		}, queryPrefix: "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"},
@@ -438,7 +438,7 @@ func TestCreateApiKeyAfterConcurrentRemoval(t *testing.T) {
 		_, err := env.User(org.Member).APIKey.CreateApiKey(ctx, connect.NewRequest(&sandrunv1.CreateApiKeyRequest{OrganizationId: org.ID, Name: "late"}))
 		errc <- err
 	}()
-	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR KEY SHARE"})
+	waitForLockWaiter(t, ctx, env, lockWait{blockerPID: holder.pid, queryPrefix: "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 AND membership_id=$3 FOR KEY SHARE"})
 	holder.commit()
 	wantCode(t, "create after removal", <-errc, connect.CodeNotFound)
 	var keys int

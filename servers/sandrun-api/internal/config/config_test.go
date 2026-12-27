@@ -63,6 +63,26 @@ func TestLoadDirectDatabaseURL(t *testing.T) {
 	}
 }
 
+func TestDirectoryConfiguration(t *testing.T) {
+	env := baseEnv(t)
+	env["ACCOUNTS_API_URL"] = "https://accounts.api.delino.io"
+	if _, err := Load(lookup(env)); err == nil {
+		t.Fatal("accepted incomplete machine identity")
+	}
+	env["LOGTO_M2M_CLIENT_ID"] = "run"
+	env["LOGTO_M2M_CLIENT_SECRET"] = "test"
+	env["SANDCREW_CLIENT_ID"] = "crew"
+	env["LOGTO_TOKEN_ENDPOINT"] = "https://identity.example/token"
+	cfg, err := Load(lookup(env))
+	if err != nil || !slices.Contains(cfg.CORSOrigins, "https://console.delino.io") {
+		t.Fatalf("directory origin: %v", err)
+	}
+	env["LOGTO_TOKEN_ENDPOINT"] = "http://identity.example/token"
+	if _, err := Load(lookup(env)); err == nil {
+		t.Fatal("accepted insecure machine token endpoint")
+	}
+}
+
 func TestDefaults(t *testing.T) {
 	cfg, err := Load(lookup(baseEnv(t)))
 	if err != nil {
