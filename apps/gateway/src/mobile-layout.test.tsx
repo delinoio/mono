@@ -287,6 +287,56 @@ test("standalone mode keeps topbar and opens grouped mobile drawer at <= 900px",
   expect(document.querySelector("aside.app-sidebar")).toBeTruthy();
 });
 
+test("mobile navigation drawer uses a modal dialog and traps keyboard focus", async () => {
+  mockMatchMedia(true);
+  render(
+    <Workspace
+      session={{ ID: "local" }}
+      onReset={rs.fn()}
+      onSignOut={rs.fn()}
+    />,
+  );
+
+  await screen.findByRole("heading", { name: "Overview" });
+  const topbar = screen.getByRole("banner");
+  const trigger = within(topbar).getByRole("button", {
+    name: "Delino Gateway console",
+  });
+  const refreshButton = within(topbar).getByRole("button", { name: "Refresh" });
+
+  trigger.focus();
+  fireEvent.click(trigger);
+
+  const drawer = screen.getByRole("dialog", {
+    name: "Workspace",
+  }) as HTMLDialogElement;
+  expect(drawer.tagName).toBe("DIALOG");
+  expect(drawer.open).toBe(true);
+  expect(drawer.getAttribute("aria-modal")).toBe("true");
+
+  const buttons = within(drawer).getAllByRole("button");
+  const closeButton = buttons[0];
+  const lastNavButton = buttons[buttons.length - 1];
+  expect(document.activeElement).toBe(closeButton);
+
+  // Shift+Tab on the first focusable control wraps to the last nav item.
+  fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).toBe(lastNavButton);
+
+  // Tab on the last focusable control wraps back to the close button.
+  fireEvent.keyDown(window, { key: "Tab" });
+  expect(document.activeElement).toBe(closeButton);
+
+  // Focus moving outside the drawer while open is redirected back inside.
+  fireEvent.focusIn(refreshButton);
+  expect(document.activeElement).toBe(closeButton);
+
+  // Clicking the dialog backdrop closes the drawer and restores trigger focus.
+  fireEvent.click(drawer);
+  expect(screen.queryByRole("dialog", { name: "Workspace" })).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});
+
 test("console.css isolates element rules so none leak outside Gateway shells", () => {
   const css = readFileSync(new URL("./console.css", import.meta.url), "utf8");
   const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");

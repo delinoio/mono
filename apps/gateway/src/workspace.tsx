@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { OperationDialog, type DialogView } from "./dialog";
 import { language, type MessageKey, t, useLanguage } from "./i18n";
 import { LanguageSelect } from "./language";
@@ -190,9 +196,13 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const [hostNavReady, setHostNavReady] = useState(false);
   const isMobileNav = useIsMobileNav();
   const navTriggerRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDialogElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const restoreFocusOnCloseRef = useRef(false);
   const selection = useRef(session.Workspace);
   const reset = useEffectEvent(onReset);
+  const hasOpenOperationDialog = useEffectEvent(() => Boolean(dialog));
   // `offeredRoute` admits only offered pages, and every host offers Overview.
   const [method, description] = pageDefinition(page)!;
   const host = getHost();
@@ -213,8 +223,8 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   });
 
   function closeMobileNav(restoreFocus = false) {
+    restoreFocusOnCloseRef.current = restoreFocus;
     setMobileNavOpen(false);
-    if (restoreFocus) navTriggerRef.current?.focus();
   }
 
   function refresh() {
@@ -364,20 +374,69 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
     );
   }, [embedded, mobileNavOpen]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!mobileNavOpen) return;
+    const node = drawerRef.current;
+    if (!node) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    if (!node.open) node.showModal();
     drawerCloseRef.current?.focus();
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !dialog) closeMobileNav(true);
+      if (hasOpenOperationDialog()) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeMobileNav(true);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(
+        node.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      );
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      if (event.shiftKey) {
+        if (!active || active === first || !node.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (!active || active === last || !node.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (hasOpenOperationDialog()) return;
+      const target = event.target;
+      if (target instanceof Node && !node.contains(target)) {
+        drawerCloseRef.current?.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("focusin", onFocusIn);
     return () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("focusin", onFocusIn);
+      if (node.open) node.close();
+      if (restoreFocusOnCloseRef.current) {
+        restoreFocusOnCloseRef.current = false;
+        const target = navTriggerRef.current ?? previousFocusRef.current;
+        if (target?.isConnected) target.focus();
+      }
     };
-  }, [mobileNavOpen, dialog]);
+  }, [mobileNavOpen]);
 
   useEffect(() => {
     if (!snapshot?.updated) return;
@@ -635,19 +694,21 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
         </main>
       </div>
       {mobileNavOpen && (
-        <div
-          className="gw-nav-drawer-backdrop"
+        <dialog
+          ref={drawerRef}
+          id="gw-mobile-nav-drawer"
+          className="gw-nav-drawer"
+          aria-modal="true"
+          aria-label={t("workspace.workspace")}
+          onCancel={(event) => {
+            event.preventDefault();
+            if (!dialog) closeMobileNav(true);
+          }}
           onClick={(event) => {
             if (event.target === event.currentTarget) closeMobileNav(true);
           }}
         >
-          <div
-            id="gw-mobile-nav-drawer"
-            className="gw-nav-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("workspace.workspace")}
-          >
+          <div className="gw-nav-drawer-panel">
             <div className="gw-nav-drawer-header">
               <Brand compact />
               <button
@@ -666,13 +727,13 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
               <NavGroups
                 page={page}
                 onSelect={(name) => {
-                  setMobileNavOpen(false);
+                  closeMobileNav(false);
                   navigate(name);
                 }}
               />
             </div>
           </div>
-        </div>
+        </dialog>
       )}
       {dialog && snapshot && (
         <OperationDialog

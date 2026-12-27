@@ -839,27 +839,43 @@ body:has(
   }
 }
 
-.gw-nav-drawer-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  background: var(--gw-backdrop);
-  backdrop-filter: blur(2px);
-  display: flex;
-  justify-content: flex-start;
-}
-
-.gw-nav-drawer {
+:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
+  dialog.gw-nav-drawer {
+  margin: 0;
+  margin-inline-end: auto;
+  padding: 0;
   width: min(296px, calc(100vw - 48px));
   max-width: 100%;
   height: 100%;
-  background: var(--gw-surface);
+  max-height: 100dvh;
+  border: 0;
   border-inline-end: 1px solid var(--gw-border);
+  border-radius: 0;
+  background: var(--gw-surface);
+  color: var(--gw-text);
   box-shadow: var(--gw-shadow-dialog);
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
   animation: gw-drawer-slide-in 0.18s ease-out;
+}
+
+:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
+  dialog.gw-nav-drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
+  dialog.gw-nav-drawer::backdrop {
+  background: var(--gw-backdrop);
+  backdrop-filter: blur(2px);
+}
+
+.gw-nav-drawer-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 
 .gw-nav-drawer-header {
@@ -1694,7 +1710,8 @@ strong.value {
    Modal Dialog (<dialog>)
    ========================================================================== */
 
-:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen) dialog {
+:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
+  dialog:not(.gw-nav-drawer) {
   width: min(33rem, calc(100vw - 2rem));
   max-height: min(88dvh, 52rem);
   padding: 0;
@@ -1706,7 +1723,8 @@ strong.value {
   overflow: hidden;
 }
 
-:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen) dialog[open] {
+:where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
+  dialog:not(.gw-nav-drawer)[open] {
   display: flex;
   flex-direction: column;
 }
@@ -2714,7 +2732,8 @@ strong.value {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  :where(#shell.gw-app-shell, .entry-shell, .signing-out-screen) dialog,
+  :where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
+    dialog:not(.gw-nav-drawer),
   :where(#shell.gw-app-shell, .entry-shell, .signing-out-screen)
     dialog.dialog-wide {
     width: calc(100vw - 1.5rem);
