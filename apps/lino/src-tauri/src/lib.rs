@@ -312,7 +312,9 @@ mod share {
                 .unwrap(),
             requests
         );
-        fs::File::open(path.join("items.json"))
+        fs::File::options()
+            .write(true)
+            .open(path.join("items.json"))
             .unwrap()
             .set_modified(std::time::SystemTime::now() - TTL)
             .unwrap();
