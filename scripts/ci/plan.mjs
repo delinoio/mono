@@ -115,8 +115,9 @@ const fixtureTestInputs = new Map([
   ["apps/delidev/third-party-licenses.mjs", [workspaceNodeTest]],
   ["servers/ownsand-api/scripts/dev.mjs", [workspaceNodeTest]],
   ["servers/sandrun-api/scripts/dev.mjs", [workspaceNodeTest]],
-  // The environment module that the Go server entry points import.
+  // The modules that the Go server entry points import.
   ["servers/internal/devlauncher/env.mjs", [workspaceNodeTest]],
+  ["servers/internal/devlauncher/group.mjs", [workspaceNodeTest]],
   // The launcher that the lino-api and sandflow-api entry points import.
   ["oss-servers/gateway/dev/dev.mjs", [workspaceNodeTest]],
   // The DeliDev release tests require this file.
@@ -454,8 +455,8 @@ const golangciConfig = ".golangci.yml";
 // launcher test (`dev.test.mjs`) and the accounts-api launcher run no Go test.
 const ownsandApiLauncher = "servers/ownsand-api/scripts/dev.mjs";
 
-// The environment module that the development launchers import. The ownsand-api
-// launcher test above runs it.
+// The modules that the development launchers import. The ownsand-api launcher
+// tests above run them.
 const devLauncherModules = "servers/internal/devlauncher/";
 
 // The shell scripts and the package manifest of the device agent that Go tests

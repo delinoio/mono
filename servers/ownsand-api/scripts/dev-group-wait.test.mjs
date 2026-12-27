@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { waitForGroupGone } from "./dev.mjs";
+import { waitForGroupGone } from "../../internal/devlauncher/group.mjs";
 
+// The accounts-api and ownsand-api launchers share this wait.
 // These tests drive waitForGroupGone with a fake monotonic clock, sleep and
 // group probe, so they spawn nothing, run on every platform and do not depend
 // on the host clock. The grace period is 5000 ms and the poll interval 50 ms.
@@ -39,12 +40,12 @@ test("waitForGroupGone returns at once when the group is already empty", async (
   await waitForGroupGone(4321, {
     ...clock,
     ...liveGroup,
-    kill: (id) => {
-      probed.push(id);
+    kill: (pid, signal) => {
+      probed.push([pid, signal]);
       throw esrch();
     },
   });
-  assert.deepEqual(probed, [-4321]);
+  assert.deepEqual(probed, [[-4321, 0]]);
   assert.deepEqual(clock.sleeps, []);
 });
 
