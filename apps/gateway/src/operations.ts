@@ -858,6 +858,20 @@ export class ManagementError extends Error {
   }
 }
 
+type ExpiryListener = (session: Partial<Session>, message: string) => void;
+const expiryListeners = new Set<ExpiryListener>();
+
+/**
+ * Subscribes to a rejected session. Every request that carries a signed-in
+ * session reports an `unauthenticated` answer here, so a request of any page
+ * ends the session the same way as the page loader does. A sign-in request
+ * carries no session and reports nothing.
+ */
+export function onSessionExpired(listener: ExpiryListener) {
+  expiryListeners.add(listener);
+  return () => void expiryListeners.delete(listener);
+}
+
 export function friendly(error: unknown) {
   return error instanceof ManagementError
     ? error.message
@@ -936,10 +950,11 @@ export async function execute<T = unknown>(
               ? located || t("form.checkYourInputAndTry")
               : (body.code === "already_exists" && located) ||
                 t("form.requestFailedCheckItsStatus");
-    throw new ManagementError(
-      body.code || "failed",
-      id ? t("form.reasonWithRequestId", { reason, id }) : reason,
-    );
+    const message = id ? t("form.reasonWithRequestId", { reason, id }) : reason;
+    if (expired && (host || session.ID || session.Token)) {
+      for (const listener of expiryListeners) listener(session, message);
+    }
+    throw new ManagementError(body.code || "failed", message);
   }
   return { id, data: JSON.parse(body.resultJson || "null") };
 }

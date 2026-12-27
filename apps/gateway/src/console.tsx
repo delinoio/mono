@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState, type SubmitEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type SubmitEvent,
+} from "react";
 import { flushSync } from "react-dom";
 import { t, useLanguage } from "./i18n";
 import {
   execute,
   friendly,
+  onSessionExpired,
   rememberSession,
   restoreSession,
   type Session,
@@ -272,6 +279,17 @@ export function Console() {
       window.removeEventListener("pageshow", show);
     };
   }, []);
+
+  // A request outside the page loader can learn that the session ended, for
+  // example a Health sub-tab or a dialog. Only the request of the current
+  // session ends it, so a late answer cannot sign out a newer session.
+  const current = session;
+  const expire = useEffectEvent(
+    (expired: Partial<Session>, message: string) => {
+      if (current && expired.ID === current.ID) reset(message);
+    },
+  );
+  useEffect(() => onSessionExpired(expire), []);
 
   function reset(message = "") {
     rememberSession(window, null);
