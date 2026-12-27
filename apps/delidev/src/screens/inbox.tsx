@@ -305,13 +305,22 @@ export function Inbox({
   // Keyboard triage: J/K navigate, A approve, D deny, Enter open.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
       const target = event.target as HTMLElement | null;
       if (
         target &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
-          target.isContentEditable)
+          target.isContentEditable ||
+          target.closest("[role='dialog'], [role='alertdialog']"))
       ) {
         return;
       }
@@ -325,6 +334,13 @@ export function Inbox({
           visibleItems[(idx - 1 + visibleItems.length) % visibleItems.length];
         if (prev) setSelectedId(prev.id);
       } else if (event.key === "Enter") {
+        if (
+          target?.closest(
+            "button, a[href], summary, [role='button'], [role='link'], [role='menuitem'], [role='option'], [role='radio'], [role='tab'], [role='combobox']",
+          )
+        ) {
+          return;
+        }
         if (selected.category === InboxFilter.Permissions) {
           navigate(hrefOf("sessions", organizationId, selected.sessionId));
         } else if (selected.category === InboxFilter.Approvals) {

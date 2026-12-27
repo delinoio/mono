@@ -821,3 +821,34 @@ test("gates SandCrew inbox queries by product access and isolates SandCrew error
     await screen.findByText("DeliDev could not do this. Try again."),
   ).toBeTruthy();
 });
+
+test("preserves Enter activation on focused buttons inside Inbox instead of hijacking navigation", async () => {
+  const backend = signedIn({
+    ListSessions: () => ({
+      sessions: [
+        {
+          sessionId: "s-1",
+          label: "First waiting",
+          state: "SESSION_STATE_WAITING_FOR_INPUT",
+        },
+        {
+          sessionId: "s-2",
+          label: "Second waiting",
+          state: "SESSION_STATE_WAITING_FOR_INPUT",
+        },
+      ],
+    }),
+    ListRequests: () => ({ requests: [] }),
+  });
+  renderApp(backend, "#/inbox");
+  const secondBtn = await screen.findByRole("button", {
+    name: /Second waiting/,
+  });
+  secondBtn.focus();
+  fireEvent.keyDown(secondBtn, { key: "Enter" });
+  expect(window.location.hash).toBe("#/inbox");
+
+  // Pressing Enter on a non-interactive target still opens the selected item.
+  fireEvent.keyDown(document.body, { key: "Enter" });
+  expect(window.location.hash).toBe("#/sessions/org/s-1");
+});
