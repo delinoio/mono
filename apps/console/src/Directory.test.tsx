@@ -450,6 +450,52 @@ test("keeps the general message for another creation failure", async () => {
   ).not.toBe("true");
 });
 
+test.each([
+  ["filled from the name", "name", "Personal Team"],
+  ["typed by hand", "slug", "personal-team"],
+] as const)(
+  "explains a reserved personal- URL %s without sending it",
+  (_case, field, value) => {
+    const onSubmit = rs.fn();
+    render(
+      <I18nProvider initial={{ lang: "en", messages }}>
+        <CreateOrganizationDialog
+          open
+          onOpenChange={() => {}}
+          pending={false}
+          error={null}
+          onSubmit={onSubmit}
+        />
+      </I18nProvider>,
+    );
+    const dialog = screen.getByRole("dialog");
+    const name = within(dialog).getByLabelText(messages.name);
+    const slug = within(dialog).getByLabelText(
+      messages.slug,
+    ) as HTMLInputElement;
+    const create = within(dialog).getByRole("button", {
+      name: messages.create,
+    });
+    if (field === "slug")
+      fireEvent.change(name, { target: { value: "Operations" } });
+
+    fireEvent.change(field === "name" ? name : slug, { target: { value } });
+    expect(slug.value).toBe("personal-team");
+    expect(within(dialog).getByText(messages.slugReserved)).toBeTruthy();
+    expect(slug.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(create);
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(slug);
+
+    fireEvent.change(slug, { target: { value: "personal" } });
+    expect(within(dialog).queryByText(messages.slugReserved)).toBeNull();
+    fireEvent.click(create);
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ slug: "personal" }),
+    );
+  },
+);
+
 test("does not fall back to a personal product on an inaccessible route", async () => {
   mount("/studio/ownsand", {
     listOrganizations: () => ({

@@ -61,6 +61,7 @@
   "slugDescription": "URL に使用されます: console.delino.io/{slug}。3〜63 文字の小文字、数字、ハイフンを入力してください。",
   "namePlaceholder": "Studio",
   "slugPlaceholder": "studio",
+  "slugReserved": "「personal-」で始まる URL は予約されています。別の URL を指定してください。",
   "slugTaken": "URL「{slug}」はすでに使用されています。別の URL を指定してください。",
   "createdOn": "作成日: {date}",
   "activeProducts": "有効な製品",

@@ -1062,6 +1062,9 @@ export function CreateOrganizationDialog({
   const [submittedSlug, setSubmittedSlug] = useState("");
   const slugTaken =
     error !== null && ConnectError.from(error).code === Code.AlreadyExists;
+  // The Accounts API keeps this prefix for personal organizations. A team name
+  // such as "Personal Team" fills the URL with it.
+  const slugReserved = slug.trim().startsWith("personal-");
 
   function handleOpenChange(next: boolean) {
     if (!next) {
@@ -1090,6 +1093,11 @@ export function CreateOrganizationDialog({
           className="console-dialog-form"
           onSubmit={(event) => {
             event.preventDefault();
+            if (slugReserved) {
+              const field = event.currentTarget.elements.namedItem("slug");
+              (field as HTMLInputElement).focus();
+              return;
+            }
             setSubmittedSlug(slug.trim());
             onSubmit({ name: name.trim(), slug: slug.trim() });
           }}
@@ -1120,7 +1128,9 @@ export function CreateOrganizationDialog({
               slug: slug || t("slugPlaceholder"),
             })}
             error={
-              slugTaken && slug.trim() === submittedSlug ? (
+              slugReserved ? (
+                t("slugReserved")
+              ) : slugTaken && slug.trim() === submittedSlug ? (
                 <span role="alert">
                   {t("slugTaken", { slug: submittedSlug })}
                 </span>

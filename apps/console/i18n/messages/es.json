@@ -61,6 +61,7 @@
   "slugDescription": "Se utiliza en las URL: console.delino.io/{slug}. Utilice entre 3 y 63 letras minúsculas, números o guiones.",
   "namePlaceholder": "Studio",
   "slugPlaceholder": "studio",
+  "slugReserved": "Las URL que empiezan por «personal-» están reservadas. Elija otra URL.",
   "slugTaken": "La URL «{slug}» ya está en uso. Elija otra URL.",
   "createdOn": "Creada el {date}",
   "activeProducts": "Productos activos",
