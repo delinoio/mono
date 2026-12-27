@@ -373,6 +373,7 @@ impl Telemetry {
                 url,
                 allow_http,
                 credential: None,
+                organization_id: None,
                 body: Some(body),
             })
             .await;

@@ -95,6 +95,8 @@ pub struct Request<'a> {
     pub allow_http: bool,
     /// Sent as a bearer token.
     pub credential: Option<&'a Secret>,
+    /// Sent as `Delino-Organization-Id` for shared-directory services.
+    pub organization_id: Option<uuid::Uuid>,
     pub body: Option<Body>,
 }
 
@@ -214,6 +216,7 @@ impl HttpClient {
                 url,
                 allow_http,
                 credential: None,
+                organization_id: None,
                 body: Some(Body::Form(form)),
             })
             .await?;
@@ -253,6 +256,11 @@ impl HttpClient {
                 .map_err(|_| ErrorCode::Internal)?;
             value.set_sensitive(true);
             builder = builder.header(AUTHORIZATION, value);
+        }
+        if let Some(organization_id) = request.organization_id {
+            let value = HeaderValue::from_str(&organization_id.to_string())
+                .map_err(|_| ErrorCode::Internal)?;
+            builder = builder.header("Delino-Organization-Id", value);
         }
         if let Some(body) = request.body {
             if matches!(body, Body::Rpc(_)) {
@@ -499,6 +507,7 @@ mod tests {
             url: url.clone(),
             allow_http,
             credential: Some(&Secret::new("secret-token")),
+            organization_id: None,
             body: None,
         }))
     }
