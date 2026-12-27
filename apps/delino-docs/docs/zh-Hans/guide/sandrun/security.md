@@ -70,7 +70,7 @@ SandRun 负责调度工作，您的设备负责执行。本页介绍各类数据
 | 浏览器                      | `https://sandrun.delino.io`、`https://sandrun.api.delino.io` 和 Delino 登录页面 |
 | GitHub Actions 运行器       | GitHub 以及您的作业使用的服务器                                                 |
 
-SandRun 从不直接连接到您的网络。它使用 OwnSand 设备代理建立的连接。
+SandRun 从不直接连接到您的网络。它使用 OwnSand 设备代理程序建立的连接。
 
 ## 报告安全问题
 

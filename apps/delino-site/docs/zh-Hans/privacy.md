@@ -17,9 +17,9 @@ Delino 软件的设计遵循一条简单的原则：让任务在您掌控的设�
 | Lino 后台任务执行                          | 在您 OwnSand 设备上的临时只读沙箱中运行。沙箱无法访问您的桌面或其他本地文件。                              |
 | OwnSand 沙箱磁盘和本地快照                 | 保留在运行沙箱的设备上。只有您主动导出快照时，快照才会离开您的设备。                                       |
 | 命令输出和沙箱文件传输                     | 网络条件允许时，数据在您的计算机与设备之间直接传输；否则由 Delino 中继服务转发，不做存储。                 |
-| 自托管的 Delino Gateway 数据库、密钥和日志 | 完全保留在您自行部署的 Delino Gateway 环境中。                                                             |
+| 自托管的 Delino Gateway 数据库、密钥和日志 | 完全保留在您自行部署的 Delino Gateway 安装实例中。                                                         |
 | BYOA 智能体的提示词和会话                  | 仅保留在用户的计算机和智能体所用的模型提供商处。Delino 不会收到任何数据。                                  |
-| 计费账户、额度和发票                       | 由 [Delino Accounts](https://accounts.delino.io) 管理。Polar 负责处理付款并保管支付信息。                  |
+| 结算账户、额度和发票                       | 由 [Delino Accounts](https://accounts.delino.io) 管理。Polar 负责处理付款并保管支付信息。                  |
 
 ## Lino 的明确边界
 

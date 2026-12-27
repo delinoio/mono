@@ -89,7 +89,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | ------------ | ----------------------------- | ---------- | ----------------------------------------------------------------------------------------- |
 | 400          | `invalid_request`             | 否         | 路径、字段或查询参数未知，JSON 无效，或者未指定模型且没有默认别名。                       |
 | 401          | `authentication`              | 否         | 虚拟密钥缺失、未知、已过期或已吊销，或者指定的运行不正确或已停止。                        |
-| 402          | `budget_exhausted`            | 否         | 预算已用尽，或已达到请求数或令牌数上限。                                                  |
+| 402          | `budget_exhausted`            | 否         | 预算已用尽，或已达到请求数或 Token 数上限。                                               |
 | 403          | `permission_denied`           | 否         | 内容规则或工具规则拦截了请求，密钥所有者失去了访问权限，或者不允许使用该请求头。          |
 | 403          | `policy_denied`               | 否         | 内容规则或工具规则拦截了响应。                                                            |
 | 404          | `resource_unavailable`        | 否         | 文件、批处理任务、视频或响应未知、已过期或属于其他密钥。                                  |
@@ -97,7 +97,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | 409          | `unavailable`、`uncertain`    | 否         | 使用此 `Idempotency-Key` 的请求已结束，但其结果不可用。                                   |
 | 413          | `payload_too_large`           | 否         | 请求体超过 64 MiB。                                                                       |
 | 422          | `no_eligible_route`           | 否         | 没有可处理该请求的路由。请[模拟请求](/zh-Hans/guide/gateway/routing#simulate)以查看原因。 |
-| 429          | `rate_limit`                  | 是         | 已达到网关或提供商的每分钟请求数或令牌数限制。                                            |
+| 429          | `rate_limit`                  | 是         | 已达到网关或提供商的每分钟请求数或 Token 数限制。                                         |
 | 429          | `capacity`                    | 是         | 所有并发槽位均已占用。                                                                    |
 | 429          | `queue_full`、`queue_expired` | 是         | 队列已满，或请求等待时间过长。                                                            |
 | 499          | `cancelled`                   | 否         | 有人停止了运行，或客户端断开了连接。                                                      |

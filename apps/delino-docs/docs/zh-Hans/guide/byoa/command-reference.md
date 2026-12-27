@@ -49,7 +49,7 @@ byoa login [--device-code] <agent>
 byoa logout <agent>
 ```
 
-退出智能体登录，所有使用同一安装实例的程序都会受到影响。适用于 `codex`、`grok` 和 `antigravity`。执行前不会要求确认。
+退出智能体登录，所有使用同一安装的程序都会受到影响。适用于 `codex`、`grok` 和 `antigravity`。执行前不会要求确认。
 
 ## byoa run
 

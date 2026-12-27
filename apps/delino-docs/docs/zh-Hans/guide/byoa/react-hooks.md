@@ -252,18 +252,18 @@ export function Chat({
 | `cancel`      | `() => void`                                       | 停止当前运行。                                     |
 | `answer`      | `(permissionId: string, optionId: string) => void` | 响应权限请求。                                     |
 
-| `RunStatus`            | 含义                                           |
-| ---------------------- | ---------------------------------------------- |
-| `Idle`                 | 尚未启动过运行任务。                           |
-| `Starting`             | 智能体尚未启动。                               |
-| `Running`              | 智能体正在工作。                               |
-| `WaitingForPermission` | 至少有一个待处理的权限请求。                   |
-| `Completed`            | 智能体已完成本轮任务。                         |
-| `Refused`              | 模型拒绝了请求。                               |
-| `LimitReached`         | 智能体已达到自身的令牌数或步数上限并停止运行。 |
-| `Rejected`             | 用户拒绝某项操作后，智能体停止了运行。         |
-| `Cancelled`            | 用户停止了运行。                               |
-| `Failed`               | 运行失败。`error` 包含失败原因。               |
+| `RunStatus`            | 含义                                              |
+| ---------------------- | ------------------------------------------------- |
+| `Idle`                 | 尚未启动过运行任务。                              |
+| `Starting`             | 智能体尚未启动。                                  |
+| `Running`              | 智能体正在工作。                                  |
+| `WaitingForPermission` | 至少有一个待处理的权限请求。                      |
+| `Completed`            | 智能体已完成本轮任务。                            |
+| `Refused`              | 模型拒绝了请求。                                  |
+| `LimitReached`         | 智能体已达到自身的 Token 数或步数上限并停止运行。 |
+| `Rejected`             | 用户拒绝某项操作后，智能体停止了运行。            |
+| `Cancelled`            | 用户停止了运行。                                  |
+| `Failed`               | 运行失败。`error` 包含失败原因。                  |
 
 **警告：** 当使用 `useRun` 的组件卸载时，该 Hook 会取消当前运行。请将此 Hook 放在用户打开其他视图时仍保持挂载的组件中。
 

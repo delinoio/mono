@@ -175,12 +175,12 @@ go run .
 
 客户端还允许访问各组 API。请求和响应类型位于 `github.com/delinoio/mono/protos/delino/ownsand/v1` 包中。
 
-| 方法                 | 资源               | API 密钥权限     |
-| -------------------- | ------------------ | ---------------- |
-| `client.Sandboxes()` | 沙箱               | 支持             |
-| `client.Snapshots()` | 快照和模板         | 支持             |
-| `client.Devices()`   | 设备和代理版本策略 | 只读             |
-| `client.Billing()`   | 计费状态           | 仅限 `GetStatus` |
+| 方法                 | 资源                   | API 密钥权限     |
+| -------------------- | ---------------------- | ---------------- |
+| `client.Sandboxes()` | 沙箱                   | 支持             |
+| `client.Snapshots()` | 快照和模板             | 支持             |
+| `client.Devices()`   | 设备和代理程序版本策略 | 只读             |
+| `client.Billing()`   | 计费状态               | 仅限 `GetStatus` |
 
 此示例读取设备列表的所有分页：
 

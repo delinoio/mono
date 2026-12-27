@@ -19,7 +19,7 @@ Linux 镜像包含两个文件：
 - `vmlinux` 是适用于设备处理器的未压缩 Linux 内核。
 - `rootfs.ext4` 是一个磁盘镜像，包含一个 ext4 文件系统，没有分区表。其中的 `/sbin/init` 是 OwnSand 客户机辅助程序。
 
-代理从以下目录读取这两个文件。如需使用其他路径，请设置变量 `OWNSAND_AGENT_LINUX_KERNEL` 和 `OWNSAND_AGENT_LINUX_ROOTFS`。
+代理程序从以下目录读取这两个文件。如需使用其他路径，请设置变量 `OWNSAND_AGENT_LINUX_KERNEL` 和 `OWNSAND_AGENT_LINUX_ROOTFS`。
 
 | 设备    | 目录                                                       |
 | ------- | ---------------------------------------------------------- |
@@ -64,9 +64,9 @@ sudo install -m 0600 "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/im
 sudo mv /var/lib/ownsand-agent/images/linux/rootfs.ext4.new /var/lib/ownsand-agent/images/linux/rootfs.ext4
 ```
 
-要替换 macOS 或 Windows 镜像，请重新运行 `ownsand-agent image build`。代理会保留旧镜像，直到新镜像已启动过一次且构建完成。如果构建失败，代理会继续使用旧镜像。
+要替换 macOS 或 Windows 镜像，请重新运行 `ownsand-agent image build`。代理程序会保留旧镜像，直到新镜像已启动过一次且构建完成。如果构建失败，代理程序会继续使用旧镜像。
 
-首次添加某一类型的镜像后，代理会自动向 OwnSand 上报该镜像，无需重启。在 OwnSand 收到上报信息之前，创建沙箱会失败，并提示 `the device has not built the base image`。
+首次添加某一类型的镜像后，代理程序会自动向 OwnSand 上报该镜像，无需重启。在 OwnSand 收到上报信息之前，创建沙箱会失败，并提示 `the device has not built the base image`。
 
 ## 在多台设备上使用同一镜像
 

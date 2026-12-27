@@ -9,7 +9,7 @@ Windows 设备使用 Hyper-V 运行 Linux 沙箱和 Windows 沙箱。
 | Windows | Windows Server，或 Windows 11 专业版、企业版或教育版。Windows 11 家庭版不支持 Hyper-V |
 | 处理器  | x64。Windows 沙箱和 Windows 镜像构建均不支持 Arm 版 Windows                           |
 | Hyper-V | 已启用                                                                                |
-| 权限    | 所有代理命令都需要在具有管理员权限的命令提示符下运行。服务以 `SYSTEM` 身份运行        |
+| 权限    | 所有代理程序命令都需要在具有管理员权限的命令提示符下运行。服务以 `SYSTEM` 身份运行    |
 | 网络    | 允许出站连接到[防火墙表](/zh-Hans/guide/ownsand/networking#firewall)中列出的主机      |
 
 要启用 Hyper-V，请以管理员身份打开 PowerShell，运行适用于您的 Windows 版本的命令，然后重启计算机。
@@ -26,12 +26,12 @@ Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All
 Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 ```
 
-## 安装代理
+## 安装代理程序
 
 请以管理员身份打开 PowerShell，并在其中完成所有步骤。
 
-1. 创建组织并关联计费账户。具体步骤请参阅[快速入门](/zh-Hans/guide/ownsand/quickstart#create-an-organization)。
-2. 从最新的[设备代理发行版](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-windows-amd64.exe` 和 `SHA256SUMS`。
+1. 创建组织并关联结算账户。具体步骤请参阅[快速入门](/zh-Hans/guide/ownsand/quickstart#create-an-organization)。
+2. 从最新的[设备代理程序发行版](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)下载 `ownsand-agent-windows-amd64.exe` 和 `SHA256SUMS`。
 3. 将哈希值与 `SHA256SUMS` 中的对应条目进行比较：
 
    ```powershell
@@ -62,7 +62,7 @@ Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
 8. 使用 `.\ownsand-agent.exe status` 检查设备。连接状态应为 `connected`，`hyper-v` 检查结果应为 `passed`。
 9. 在控制台中打开**设备**，选择该设备并设置其限额。
 
-`service install` 会将代理复制到 `C:\Program Files\OwnSand Agent`。服务运行此副本，更新时会替换此副本。
+`service install` 会将代理程序复制到 `C:\Program Files\OwnSand Agent`。服务运行此副本，更新时会替换此副本。
 
 ## 添加 Linux 基础镜像
 
@@ -88,9 +88,9 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
 
 ## 添加 Windows 基础镜像 {#windows-base-image}
 
-代理使用 x64 版 Windows 安装 ISO 构建镜像。您需要自行提供 ISO。您的组织负责遵守 Windows 的许可条款。Delino 不提供 ISO 或产品密钥。
+代理程序使用 x64 版 Windows 安装 ISO 构建镜像。您需要自行提供 ISO。您的组织负责遵守 Windows 的许可条款。Delino 不提供 ISO 或产品密钥。
 
-1. 在安装了 Git 和 Go 1.26 或更高版本的计算机上，使用与您的代理版本对应的源代码构建客户机辅助程序。在 `bash` shell 中运行：
+1. 在安装了 Git 和 Go 1.26 或更高版本的计算机上，使用与您的代理程序版本对应的源代码构建客户机辅助程序。在 `bash` shell 中运行：
 
    ```bash
    git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source
@@ -98,24 +98,24 @@ Copy-Item .\vmlinux, .\rootfs.ext4 $images
    GOOS=windows GOARCH=amd64 go build -o ../ownsand-guest.exe ./cmds/ownsand-guest
    ```
 
-2. 将 `ownsand-guest.exe` 复制到代理所在的文件夹。
+2. 将 `ownsand-guest.exe` 复制到代理程序所在的文件夹。
 3. 构建镜像：
 
    ```powershell
    .\ownsand-agent.exe image build --iso C:\iso\windows.iso --edition 2 --guest-binary .\ownsand-guest.exe
    ```
 
-构建完成后，命令会输出 `Built the Windows base image`。正在运行的代理会向 OwnSand 报告新镜像，无需重启代理。
+构建完成后，命令会输出 `Built the Windows base image`。正在运行的代理程序会向 OwnSand 报告新镜像，无需重启代理程序。
 
-| 参数             | 默认值                                                         | 含义                                   |
-| ---------------- | -------------------------------------------------------------- | -------------------------------------- |
-| `--os`           | 在 Windows 设备上为 `windows`                                  | 客户机操作系统                         |
-| `--iso`          | 无，必填                                                       | 安装 ISO                               |
-| `--edition`      | `1`                                                            | ISO 中 Windows 版本的索引或名称        |
-| `--guest-binary` | 先在代理所在目录中查找 `ownsand-guest.exe`，再在 `PATH` 中查找 | 适用于 x64 版 Windows 的客户机辅助程序 |
-| `--disk-gib`     | `32`，最小为 `16`                                              | 镜像磁盘大小                           |
-| `--cpus`         | `2`                                                            | 用于构建镜像的虚拟机的 vCPU 数量       |
-| `--memory-mib`   | `4096`                                                         | 用于构建镜像的虚拟机的内存大小         |
+| 参数             | 默认值                                                             | 含义                                   |
+| ---------------- | ------------------------------------------------------------------ | -------------------------------------- |
+| `--os`           | 在 Windows 设备上为 `windows`                                      | 客户机操作系统                         |
+| `--iso`          | 无，必填                                                           | 安装 ISO                               |
+| `--edition`      | `1`                                                                | ISO 中 Windows 版本的索引或名称        |
+| `--guest-binary` | 先在代理程序所在目录中查找 `ownsand-guest.exe`，再在 `PATH` 中查找 | 适用于 x64 版 Windows 的客户机辅助程序 |
+| `--disk-gib`     | `32`，最小为 `16`                                                  | 镜像磁盘大小                           |
+| `--cpus`         | `2`                                                                | 用于构建镜像的虚拟机的 vCPU 数量       |
+| `--memory-mib`   | `4096`                                                             | 用于构建镜像的虚拟机的内存大小         |
 
 一个 ISO 可以包含多个版本，例如带桌面的版本和不带桌面的版本。要列出各版本的索引，请挂载 ISO，然后使用其盘符运行以下命令：
 
@@ -129,12 +129,12 @@ Windows 沙箱以 `LocalSystem` 身份运行命令。使用 Windows 客户端版
 
 ## 服务 {#service}
 
-| 任务         | 命令                                                         |
-| ------------ | ------------------------------------------------------------ |
-| 启动         | `sc.exe start ownsand-agent`                                 |
-| 停止         | `sc.exe stop ownsand-agent`                                  |
-| 查看日志     | `Get-Content -Wait $env:ProgramData\ownsand-agent\agent.log` |
-| 查看代理状态 | `.\ownsand-agent.exe status`                                 |
+| 任务             | 命令                                                         |
+| ---------------- | ------------------------------------------------------------ |
+| 启动             | `sc.exe start ownsand-agent`                                 |
+| 停止             | `sc.exe stop ownsand-agent`                                  |
+| 查看日志         | `Get-Content -Wait $env:ProgramData\ownsand-agent\agent.log` |
+| 查看代理程序状态 | `.\ownsand-agent.exe status`                                 |
 
 服务随 Windows 一同启动，并在发生故障 5 秒后重新启动。如果服务无法打开日志文件，则会在 Windows 应用程序事件日志中写入一条错误记录，事件源为 `ownsand-agent`。
 

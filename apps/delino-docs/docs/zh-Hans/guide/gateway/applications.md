@@ -74,7 +74,7 @@ message = client.messages.create(
 print(message.content[0].text)
 ```
 
-`client.beta` 下的方法可用于消息和令牌计数。网关会转发这些方法的查询参数 `beta=true`，以及 `Anthropic-Version` 和 `Anthropic-Beta` 请求头。0.3.0 及更早版本会拒绝 `beta=true` 并返回状态码 400。
+`client.beta` 下的方法可用于消息和 Token 计数。网关会转发这些方法的查询参数 `beta=true`，以及 `Anthropic-Version` 和 `Anthropic-Beta` 请求头。0.3.0 及更早版本会拒绝 `beta=true` 并返回状态码 400。
 
 ## Google Gen AI SDK
 
@@ -117,7 +117,7 @@ print(response.text)
 | 选项                 | 含义                                                                                                |
 | -------------------- | --------------------------------------------------------------------------------------------------- |
 | `--model <alias>`    | 客户端所有工作（包括后台工作）使用的别名。                                                          |
-| `--context <tokens>` | 别名的上下文大小。如果不指定，客户端会按未知模型使用自己的默认值。Claude Code 使用一百万令牌。      |
+| `--context <tokens>` | 别名的上下文大小。如果不指定，客户端会按未知模型使用自己的默认值。Claude Code 使用一百万 Token。    |
 | `--issue-key`        | 使用您的登录信息签发虚拟密钥。如果重复执行该命令，则保留已签发的密钥。需要 `manage` 和 `use` 权限。 |
 | `--cloud`            | 使用 [Gateway Cloud](/zh-Hans/guide/gateway/cloud) 及其登录信息。                                   |
 | `--url <url>`        | 网关的地址。使用 `--issue-key` 时，默认值为已保存登录信息中的服务器。                               |
@@ -186,7 +186,7 @@ response = client.chat.completions.create(
 
 ## 在 Playground 中比较模型 {#playground}
 
-Playground 会将同一份输入发送给最多 16 个别名，并显示回答、延迟、令牌数和费用。
+Playground 会将同一份输入发送给最多 16 个别名，并显示回答、延迟、Token 数和费用。
 
 1. 打开**请求**，然后切换到 **Playground** 选项卡。
 2. 粘贴虚拟密钥的令牌。输入别名和输入内容。

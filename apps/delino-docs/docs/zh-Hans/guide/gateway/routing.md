@@ -47,25 +47,25 @@ printf '%s\n' '{
 
 ### 路由字段 {#route-fields}
 
-| 字段                                           | 含义                                                                                                                                        |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Provider`                                     | 提供商名称。必填，带有 `Pool` 的路由除外。                                                                                                  |
-| `Model`                                        | 模型在提供商处的 ID。必填。                                                                                                                 |
-| `Key`                                          | 提供商密钥名称。如果提供商要求使用密钥，则为必填项。                                                                                        |
-| `Pool`                                         | [自有账号池](/zh-Hans/guide/gateway/account-pools#pool)的名称。用于代替 `Provider` 和 `Key`。                                               |
-| `Context`                                      | 上下文大小，以令牌数计。对于真实提供商，请在此处或模型目录中设置。如果未设置，网关会拒绝该路由，原因为 `context_limit`。模拟路由使用 8192。 |
-| `Features`                                     | 模型支持的功能：`streaming`、`tools`、`structured_outputs`、`images`、`reasoning`。如果请求需要的功能不在列表中，网关会拒绝该路由。         |
-| `InputUSD`, `OutputUSD`                        | 每个令牌的价格，以美元计。                                                                                                                  |
-| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | 缓存读取、缓存写入和推理令牌的价格。默认情况下，缓存使用输入价格（[例外](#price-tiers)除外），推理使用输出价格。                            |
-| `Tiers`                                        | 针对输入量较大的请求设置的[更高价格](#price-tiers)。                                                                                        |
-| `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | 每张图片、每秒音频和每秒视频的价格。                                                                                                        |
-| `Free`                                         | 如果路由不产生费用，则设为 `true`。不能同时设置价格。                                                                                       |
-| `Priority`, `KeyPriority`                      | 路由顺序。数值越小，优先级越高。默认为 0。                                                                                                  |
-| `Weight`                                       | 优先级相同的路由之间的请求分配比例。                                                                                                        |
-| `TimeoutSeconds`                               | 在此路由上进行单次尝试的时间限制。默认为 120 秒，同时还受工作区时间限制的约束。                                                             |
-| `Region`, `RetentionDays`                      | [访问规则](/zh-Hans/guide/gateway/policies#access)可以检查的路由属性。网关不会验证这些属性。                                                |
-| `Version`                                      | 模型版本的名称。[结果缓存](/zh-Hans/guide/gateway/configuration#cache)需要此字段。                                                          |
-| `ExpectedOutput`, `BytesPerToken`              | 用于估算费用的参数。默认值分别为 256 个输出令牌和每个令牌 4 字节。                                                                          |
+| 字段                                           | 含义                                                                                                                                           |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Provider`                                     | 提供商名称。必填，带有 `Pool` 的路由除外。                                                                                                     |
+| `Model`                                        | 模型在提供商处的 ID。必填。                                                                                                                    |
+| `Key`                                          | 提供商密钥名称。如果提供商要求使用密钥，则为必填项。                                                                                           |
+| `Pool`                                         | [自有账号池](/zh-Hans/guide/gateway/account-pools#pool)的名称。用于代替 `Provider` 和 `Key`。                                                  |
+| `Context`                                      | 上下文大小，以 Token 数计。对于真实提供商，请在此处或模型目录中设置。如果未设置，网关会拒绝该路由，原因为 `context_limit`。模拟路由使用 8192。 |
+| `Features`                                     | 模型支持的功能：`streaming`、`tools`、`structured_outputs`、`images`、`reasoning`。如果请求需要的功能不在列表中，网关会拒绝该路由。            |
+| `InputUSD`, `OutputUSD`                        | 每个 Token 的价格，以美元计。                                                                                                                  |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | 缓存读取、缓存写入和推理 Token 的价格。默认情况下，缓存使用输入价格（[例外](#price-tiers)除外），推理使用输出价格。                            |
+| `Tiers`                                        | 针对输入量较大的请求设置的[更高价格](#price-tiers)。                                                                                           |
+| `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | 每张图片、每秒音频和每秒视频的价格。                                                                                                           |
+| `Free`                                         | 如果路由不产生费用，则设为 `true`。不能同时设置价格。                                                                                          |
+| `Priority`, `KeyPriority`                      | 路由顺序。数值越小，优先级越高。默认为 0。                                                                                                     |
+| `Weight`                                       | 优先级相同的路由之间的请求分配比例。                                                                                                           |
+| `TimeoutSeconds`                               | 在此路由上进行单次尝试的时间限制。默认为 120 秒，同时还受工作区时间限制的约束。                                                                |
+| `Region`, `RetentionDays`                      | [访问规则](/zh-Hans/guide/gateway/policies#access)可以检查的路由属性。网关不会验证这些属性。                                                   |
+| `Version`                                      | 模型版本的名称。[结果缓存](/zh-Hans/guide/gateway/configuration#cache)需要此字段。                                                             |
+| `ExpectedOutput`, `BytesPerToken`              | 用于估算费用的参数。默认值分别为 256 个输出 Token 和每个 Token 4 字节。                                                                        |
 
 **价格未知的路由无法使用。** 网关在不知道价格的情况下无法检查预算，因此会返回 `price_unknown`。对于许多提供商，[模型目录](/zh-Hans/guide/gateway/providers#models)会提供价格。对于其他提供商，请设置价格或将路由标记为免费。管理员可以在[工作区配置](/zh-Hans/guide/gateway/configuration#settings)中使用 `AllowUnknownPrice` 允许未知价格。
 
@@ -73,7 +73,7 @@ printf '%s\n' '{
 
 ### 大输入量的价格 {#price-tiers}
 
-某些模型在输入量超过一定阈值后会收取更高的费用。`Tiers` 用于描述这些价格。在此示例中，如果请求的输入令牌数超过 200,000，则该请求的所有令牌均按较高的价格计费：
+某些模型在输入量超过一定阈值后会收取更高的费用。`Tiers` 用于描述这些价格。在此示例中，如果请求的输入 Token 数超过 200,000，则该请求的所有 Token 均按较高的价格计费：
 
 ```json
 {
@@ -188,7 +188,7 @@ printf '%s\n' '{"Key":"<virtual-key-id>","Model":"coding","Text":"Hello"}' |
 
 - `Task` 会与 `X-Delino-Gateway-Task` 请求头的值比较。
 - `Keywords` 在输入中包含任一关键词时匹配，不区分大小写。
-- `MinComplexity` 是以估算令牌数表示的最小输入量，按每个令牌 4 字节估算。
+- `MinComplexity` 是以估算 Token 数表示的最小输入量，按每个 Token 4 字节估算。
 
 网关按列表顺序评估规则。控制台表单不显示规则或策略。请使用 CLI 或在 [YAML 配置](/zh-Hans/guide/gateway/configuration)中设置它们。
 

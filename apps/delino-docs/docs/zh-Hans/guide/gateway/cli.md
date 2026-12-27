@@ -8,7 +8,7 @@
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `delino-gateway serve`                                                 | 启动服务器。服务器会读取[设置](/zh-Hans/guide/gateway/settings)。                                           |
 | `delino-gateway bootstrap <email>`                                     | 为新的安装实例创建所有者，仅可执行一次。此命令直接连接数据库。                                              |
-| `delino-gateway init [<directory>]`                                    | 生成 [Docker Compose 安装文件](/zh-Hans/guide/gateway/docker-compose)。                                     |
+| `delino-gateway init [<directory>]`                                    | 生成 [Docker Compose 安装实例](/zh-Hans/guide/gateway/docker-compose)。                                     |
 | `delino-gateway login <email>`                                         | 登录并输出个人会话。                                                                                        |
 | `delino-gateway whoami`                                                | 检查[已保存的登录信息](#saved-login)，并显示对应的账号和工作区。                                            |
 | `delino-gateway logout`                                                | 结束会话并删除已保存的登录信息。                                                                            |

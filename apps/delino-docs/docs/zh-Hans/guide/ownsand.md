@@ -11,7 +11,7 @@ OwnSand 不提供计算机。您必须先添加至少一台 Linux、macOS 或 Wi
 ## OwnSand 的工作原理
 
 - **组织**包含设备、沙箱、成员和 API 密钥。不同组织之间不共享任何内容。
-- **设备**是运行 OwnSand 设备代理的计算机。每台设备仅属于一个组织。
+- **设备**是运行 OwnSand 设备代理程序的计算机。每台设备仅属于一个组织。
 - **控制平面**是由 Delino 托管的服务。它为每个沙箱选择设备并检查访问权限，但不运行沙箱。
 - **基础镜像**是新沙箱启动时使用的磁盘镜像。它由您安装或构建，并保存在设备上。
 - **沙箱**是在一台设备上运行的虚拟机。在沙箱结束之前，它始终位于该设备上。
@@ -40,7 +40,7 @@ OwnSand 不提供计算机。您必须先添加至少一台 Linux、macOS 或 Wi
 - Delino 只提供 Linux 基础镜像。macOS 和 Windows 基础镜像需要您自行构建。
 - 沙箱不接受任何来自网络的连接。您只能通过命令和文件使用沙箱。
 - 命令不接收标准输入，因此无法运行交互式程序。
-- 停止或重启设备代理会导致设备上的所有沙箱结束，包括已暂停的沙箱。
+- 停止或重启设备代理程序会导致设备上的所有沙箱结束，包括已暂停的沙箱。
 - 沙箱不会迁移到其他设备。
 - TypeScript SDK 尚未发布。
 
@@ -62,7 +62,7 @@ OwnSand 不提供计算机。您必须先添加至少一台 Linux、macOS 或 Wi
 ## 管理和参考
 
 - [组织与访问权限](/zh-Hans/guide/ownsand/organizations)：成员、角色和 API 密钥。
-- [命令行工具](/zh-Hans/guide/ownsand/cli)、[设备代理](/zh-Hans/guide/ownsand/agent)和 [Go SDK](/zh-Hans/guide/ownsand/go-sdk)。
+- [命令行工具](/zh-Hans/guide/ownsand/cli)、[设备代理程序](/zh-Hans/guide/ownsand/agent)和 [Go SDK](/zh-Hans/guide/ownsand/go-sdk)。
 - [安全与数据](/zh-Hans/guide/ownsand/security)：各类数据的存储位置，以及如何替换凭据。
 - [故障排除](/zh-Hans/guide/ownsand/troubleshooting)：提示信息、原因和解决方法。
 
