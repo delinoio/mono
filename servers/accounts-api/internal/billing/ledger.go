@@ -346,8 +346,12 @@ func (s *Service) addGrant(ctx context.Context, tx pgx.Tx, observations *TxObser
 // only through metadata is the exception: at most its own remaining credit is
 // removed, so no other credit and no debt changes. removed is the amount of
 // the entry; when it is zero, no entry is written and entryID is empty. A
-// positive amount is required.
+// positive amount is required. It runs the low-balance check also when it
+// removes nothing, because the due credit that it expires first is a decrease.
 func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, observations *TxObservations, acct *accountState, grantID, transactionID string, amount int64, now time.Time) (entryID string, removed int64, err error) {
+	// The balance before the inline expiry is the baseline of the low-balance
+	// check, so that a due expiry counts as a decrease.
+	before := acct.Balance
 	if err := s.expireDue(ctx, tx, observations, acct, now); err != nil {
 		return "", 0, err
 	}
@@ -363,9 +367,13 @@ func (s *Service) removeCredit(ctx context.Context, tx pgx.Tx, observations *TxO
 		amount = min(amount, remaining)
 	}
 	if amount <= 0 {
+		// The worker does not see the grants that are forfeited above, so
+		// check here whether their expiry crossed the threshold.
+		if _, err := s.afterDecrease(ctx, tx, observations, acct, before, now, false); err != nil {
+			return "", 0, err
+		}
 		return "", 0, nil
 	}
-	before := acct.Balance
 	if err := consumeGrants(ctx, tx, acct.ID, amount, now, grantID); err != nil {
 		return "", 0, err
 	}
