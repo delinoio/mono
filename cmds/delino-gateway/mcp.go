@@ -396,11 +396,21 @@ func (o options) skill(out io.Writer) error {
 				return errors.New("could not remove " + files.state)
 			}
 		} else {
+			rollback, err := files.snapshot()
+			if err != nil {
+				return err
+			}
+			// Write the record before the file that it describes, so that --undo
+			// knows every file that the command wrote.
 			record, err := json.Marshal(setupState{Config: path, Created: current == nil || state != nil && state.Created, Written: digest(next)})
 			if err != nil || files.store(files.state, record) != nil {
 				return errors.New("could not write the record of the skill")
 			}
 			if err := replaceConfig(path, current, next, mode); err != nil {
+				// The file did not change, so only the previous record describes it.
+				if rollback() != nil {
+					return errors.New(err.Error() + ". Could not restore the previous files in " + files.directory)
+				}
 				return err
 			}
 		}

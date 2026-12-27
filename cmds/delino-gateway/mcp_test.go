@@ -490,3 +490,87 @@ func TestSkill(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillRestoresRecordAfterFailedWrite(t *testing.T) {
+	home := setupHome(t)
+	if os.Getuid() == 0 {
+		t.Skip("permission bits do not stop root")
+	}
+	path := filepath.Join(home, ".claude/skills/delino-gateway/SKILL.md")
+	files, err := newSetupFiles(clientClaudeCode + "-skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	install := func(args ...string) string {
+		t.Helper()
+		out, err := command(t, "", nil, append([]string{"skill", "install", "claude-code"}, args...)...)
+		if err != nil {
+			t.Fatal(args, out, err)
+		}
+		return out
+	}
+	failInstall := func() {
+		t.Helper()
+		if err := os.Chmod(filepath.Dir(path), 0o500); err != nil {
+			t.Fatal(err)
+		}
+		_, err := command(t, "", nil, "skill", "install", "claude-code")
+		if e := os.Chmod(filepath.Dir(path), 0o700); e != nil {
+			t.Fatal(e)
+		}
+		if err == nil || err.Error() != "could not write "+path {
+			t.Fatalf("error %v", err)
+		}
+	}
+
+	// A failed first installation leaves no record.
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	failInstall()
+	if _, err := os.Lstat(files.state); !os.IsNotExist(err) {
+		t.Fatal("kept a record for a file that was not written", err)
+	}
+
+	// Make the file and the record of an older version.
+	older := "older skill\n"
+	outdate := func() string {
+		t.Helper()
+		install()
+		setupWrite(t, path, older)
+		record, err := json.Marshal(setupState{Config: path, Created: true, Written: digest([]byte(older))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := files.store(files.state, record); err != nil {
+			t.Fatal(err)
+		}
+		return string(record)
+	}
+	record := outdate()
+	failInstall()
+	if setupRead(t, path) != older || setupRead(t, files.state) != record {
+		t.Fatal("the failed update changed the file or the record", setupRead(t, files.state))
+	}
+	if out := install("--undo"); strings.Contains(out, "it was kept") {
+		t.Fatal(out)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("the undo kept the file", err)
+	}
+	outdate()
+	failInstall()
+	if install(); setupRead(t, path) != skills.Gateway {
+		t.Fatal("did not update the skill")
+	}
+
+	// A file that somebody changed stays, also after the rollback.
+	record = outdate()
+	setupWrite(t, path, "mine")
+	if _, err := command(t, "", nil, "skill", "install", "claude-code"); err == nil || setupRead(t, path) != "mine" || setupRead(t, files.state) != record {
+		t.Fatal("replaced a skill of the person", err)
+	}
+	if install("--undo"); setupRead(t, path) != "mine" {
+		t.Fatal("removed a skill of the person")
+	}
+}
