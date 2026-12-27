@@ -206,13 +206,15 @@ fi`,
 	// entry is a mode character (h: hash a regular file, e: check existence)
 	// followed by a workspace-relative path. The line is "absent" when the path
 	// does not exist, "file" or "file <sha256>" for a regular file, "unverified"
-	// when the hash cannot be computed or, on Windows, when the path or one of
-	// its parents cannot be inspected, and "other" for a symbolic link, a
-	// directory, any other entry, or a path below a symbolic link.
+	// when the hash cannot be computed or when the path or one of its parents
+	// cannot be inspected, and "other" for a symbolic link, a directory, any
+	// other entry, or a path below a symbolic link. On Linux and macOS, only
+	// mode h reports a denied lookup as "unverified"; mode e reports it as
+	// "absent".
 	opInspect: `set -e
 cd "$SANDRUN_SYNC_INSPECT_WORKSPACE"
 : > "$SANDRUN_SYNC_INSPECT_RESULT"
-xargs -0 sh -c '` + posixLinked + `
+xargs -0 sh -c '` + posixLinked + posixDenied + `
   sha() {
     if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum < "$1") || return 1
     elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 < "$1") || return 1
@@ -227,7 +229,8 @@ xargs -0 sh -c '` + posixLinked + `
     if linked "$p"; then state=other; fi
     if [ -z "$state" ]; then
       if [ -L "$p" ]; then state=other
-      elif [ ! -e "$p" ]; then state=absent
+      elif [ ! -e "$p" ]; then
+        if [ "$mode" = h ] && denied "$p"; then state=unverified; else state=absent; fi
       elif [ ! -f "$p" ]; then state=other
       elif [ "$mode" = h ]; then
         if h=$(sha "$p"); then state="file $h"; else state=unverified; fi
